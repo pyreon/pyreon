@@ -1,6 +1,6 @@
 import { For, onMount, onUnmount, Show } from '@pyreon/core'
 import { computed, effectScope, signal } from '@pyreon/reactivity'
-import { batchUrlUpdates, setUrlRouter, useUrlState } from '@pyreon/url-state'
+import { useUrlState } from '@pyreon/url-state'
 import { font, paper, weight } from '../theme'
 import { el, txt } from '../kit/bases'
 import { DemoSurface } from '../kit/cards'
@@ -30,9 +30,14 @@ const PRODUCTS: readonly Product[] = [
  * The demo's params carry a `shop-` prefix so they can never collide with
  * anything else the site puts in the query.
  */
-const SOURCE = `const q = useUrlState('shop-q', '', { debounceMs: 300 })
+const SOURCE = `const q = useUrlState('shop-q', '', {
+  debounceMs: 300,
+  resets: 'shop-page',
+})
 const sort = useUrlState('shop-sort', 'name')
-const inStock = useUrlState('shop-stock', false)
+const inStock = useUrlState('shop-stock', false, {
+  resets: 'shop-page',
+})
 const page = useUrlState('shop-page', 1)`
 
 const Stack = el.config({ name: 'UsStack' }).attrs({ block: true, gap: 14, contentAlignX: 'block' })
@@ -125,35 +130,29 @@ const Empty = txt
 /**
  * URL-state demo (`urlstate.json` → demo): four real `useUrlState` signals
  * from `@pyreon/url-state`, bound to the PAGE's query string. Defaults are
- * dropped from the URL, the search is debounced 300 ms, and the in-stock
- * toggle resets the page in one `batchUrlUpdates` write. Reload the page with
- * the params set and the controls come back from the URL.
+ * dropped from the URL, the search is debounced 300 ms, and a filter takes the
+ * page number out in the same write (`resets`). Reload the page with the
+ * params set and the controls come back from the URL.
  *
- * SSR: the server has no URL, so it renders the defaults; the hydrating
+ * SSR: this page is prerendered, so its HTML shows the defaults. The hydrating
  * client renders the defaults too (`ready` is false until mount) and then
- * switches to the URL's values, so hydration never sees the query.
+ * switches to the URL's values.
  *
- * Writes go through `setUrlRouter` with a minimal history bridge, so the demo
- * can show on screen the exact URL each write produced and drop writes once
- * the page is gone (below). It keeps `history.state`, as url-state's own
- * raw-history branch also does.
+ * The address on screen is read back from the address bar, so the demo shows
+ * what a write really left there.
  *
- * Teardown: the four signals live in an `effectScope` this demo stops itself.
- * A zero island is never unmounted on client-side navigation (#4387; its hydration
- * root is not disposed; reported with the products-b demos), so `onUnmount`
- * alone would leave url-state's popstate listeners and a pending debounced
- * write alive, and that write would land in the NEXT page's URL. The demo
- * stops the scope when its root leaves the document, and the bridge drops any
- * write once the path is no longer this page's.
+ * Teardown: a zero island is never unmounted on client-side navigation (#4387),
+ * so the cells live in an `effectScope` that the demo stops itself when its
+ * root leaves the document.
  */
 export default function DemoUrlstate() {
   const scope = effectScope()
   const { q, sort, inStock, page } = scope.runInScope(() => ({
-    q: useUrlState('shop-q', '', { debounceMs: 300 }),
+    q: useUrlState('shop-q', '', { debounceMs: 300, resets: 'shop-page' }),
     sort: useUrlState<Sort>('shop-sort', 'name', {
       deserialize: (raw: string): Sort => SORTS.find((s) => s === raw) ?? 'name',
     }),
-    inStock: useUrlState('shop-stock', false),
+    inStock: useUrlState('shop-stock', false, { resets: 'shop-page' }),
     page: useUrlState('shop-page', 1),
   }))
 
@@ -164,30 +163,21 @@ export default function DemoUrlstate() {
 
   let root: HTMLElement | null = null
   let observer: MutationObserver | undefined
-  let live = true
+  let timer: ReturnType<typeof setInterval> | undefined
   const teardown = () => {
-    if (!live) return
-    live = false
+    clearInterval(timer)
     observer?.disconnect()
-    scope.stop()
-    setUrlRouter(null)
+    scope.dispose()
   }
 
   onMount(() => {
-    const path = window.location.pathname
-    href.set(path + window.location.search)
-    setUrlRouter({
-      mode: 'history',
-      replace: (next: string) => {
-        if (!root?.isConnected || window.location.pathname !== path) {
-          teardown()
-          return
-        }
-        window.history.replaceState(window.history.state, '', next)
-        href.set(next.split('#')[0] ?? next)
-        writes.update((n) => n + 1)
-      },
-    })
+    const address = () => window.location.pathname + window.location.search
+    href.set(address())
+    timer = setInterval(() => {
+      if (address() === href.peek()) return
+      href.set(address())
+      writes.update((n) => n + 1)
+    }, 50)
     observer = new MutationObserver(() => {
       if (!root?.isConnected) teardown()
     })
@@ -229,13 +219,7 @@ export default function DemoUrlstate() {
   const setQ = (v: string) => {
     edits.update((n) => n + 1)
     q.set(v)
-    if (page() !== 1) page.set(1)
   }
-  const setStock = (v: boolean) =>
-    batchUrlUpdates(() => {
-      inStock.set(v)
-      page.set(1)
-    })
 
   return (
     <div
@@ -295,7 +279,7 @@ export default function DemoUrlstate() {
                 <input
                   type="checkbox"
                   checked={vstock()}
-                  onChange={(e: Event) => setStock((e.target as HTMLInputElement).checked)}
+                  onChange={(e: Event) => inStock.set((e.target as HTMLInputElement).checked)}
                 />
                 In stock
               </Checkbox>

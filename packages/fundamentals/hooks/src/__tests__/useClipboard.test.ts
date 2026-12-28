@@ -33,7 +33,7 @@ describe('useClipboard', () => {
     vi.useFakeTimers()
     mockClipboard(vi.fn().mockResolvedValue(undefined))
 
-    const { copy, copied } = useClipboard({ timeout: 500 })
+    const { copy, copied } = useClipboard({ timeoutMs: 500 })
     await copy('test')
 
     expect(copied()).toBe(true)
@@ -58,7 +58,7 @@ describe('useClipboard', () => {
     vi.useFakeTimers()
     mockClipboard(vi.fn().mockResolvedValue(undefined))
 
-    const { copy, copied } = useClipboard({ timeout: 1000 })
+    const { copy, copied } = useClipboard({ timeoutMs: 1000 })
 
     await copy('first')
     vi.advanceTimersByTime(500)

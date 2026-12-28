@@ -100,7 +100,7 @@ describe('createApp — double-layout defense', () => {
 })
 
 // PR E — subpath / base-path wiring. `zero({ base: '/blog/' })` must
-// reach createRouter via createApp's `base` option so RouterLink hrefs
+// reach createRouter via createApp's `base` option so Link hrefs
 // render with the prefix. Pre-PR-E this surface was disconnected: the
 // `base` option didn't exist on CreateAppOptions, and the router defaulted
 // to `'/'` regardless of the user's zero config.
@@ -108,9 +108,9 @@ describe('createApp — base option (PR E)', () => {
   const Page: ComponentFn = () =>
     h('span', { 'data-testid': 'home', id: 'page' }, 'page')
 
-  it('forwards `base` to createRouter so RouterLink hrefs are prefixed', () => {
+  it('forwards `base` to createRouter so Link hrefs are prefixed', () => {
     // Use the router exposed by createApp to verify the base reached
-    // through. RouterLink rendering is downstream — if the router has
+    // through. Link rendering is downstream — if the router has
     // the right base, links get the prefix.
     //
     // Router's `normalizeBase('/blog/')` strips the trailing slash and

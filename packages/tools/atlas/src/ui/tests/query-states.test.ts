@@ -44,7 +44,7 @@ describe('success', () => {
     expect(q.status()).toBe('success')
     expect(q.isSuccess()).toBe(true)
     expect(q.isFetching()).toBe(false)
-    expect(q.error()).toBeNull()
+    expect(q.error()).toBeUndefined()
   })
 })
 

@@ -16,7 +16,7 @@
 //     source has no faithful element value). Proving the refusal does NOT fire
 //     for a body of kind X means the walker traversed X and found no free `el`.
 //   • `walkLowerParams` — a route `loader: (ctx) => body` rewrites
-//     `ctx.params.x` to `params["x"]` anywhere in the body, and flags a
+//     `ctx.params.x` to `__pyreonParams["x"]` anywhere in the body, and flags a
 //     residual `ctx` read. One body shape per arm.
 
 import { describe, expect, it } from 'vitest'
@@ -226,11 +226,11 @@ const loadOf = (loader: string, target: 'swift' | 'kotlin' = 'swift'): string =>
 
 describe('walkLowerParams — `ctx.params.x` lowering per ExprIR arm', () => {
   it('member form `ctx.params.id` → a defaulted dict read', () => {
-    expect(loadOf('(ctx) => fetchUser(ctx.params.id)')).toContain('(params["id"] ?? "")')
+    expect(loadOf('(ctx) => fetchUser(ctx.params.id)')).toContain('(__pyreonParams["id"] ?? "")')
   })
 
   it('index form `ctx.params["id"]` lowers IDENTICALLY', () => {
-    expect(loadOf('(ctx) => fetchUser(ctx.params["id"])')).toContain('(params["id"] ?? "")')
+    expect(loadOf('(ctx) => fetchUser(ctx.params["id"])')).toContain('(__pyreonParams["id"] ?? "")')
   })
 
   it('a bare `ctx` read is RESIDUAL — the loader is dropped with a named warning', () => {
@@ -258,7 +258,7 @@ describe('walkLowerParams — `ctx.params.x` lowering per ExprIR arm', () => {
     ['arrow body', '(ctx) => [1].map((x) => x + Number(ctx.params.id))'],
   ])('descends into a %s body and lowers the param read', (_name, loader) => {
     const line = loadOf(loader)
-    expect(line).toContain('params["id"]')
+    expect(line).toContain('__pyreonParams["id"]')
     expect(line).not.toContain('ctx.params')
   })
 
@@ -267,6 +267,6 @@ describe('walkLowerParams — `ctx.params.x` lowering per ExprIR arm', () => {
   })
 
   it('KOTLIN lowers the same body to the same dict read (one shared walker)', () => {
-    expect(loadOf('(ctx) => fetchUser(ctx.params.id)', 'kotlin')).toContain('(params["id"] ?: "")')
+    expect(loadOf('(ctx) => fetchUser(ctx.params.id)', 'kotlin')).toContain('(__pyreonParams["id"] ?: "")')
   })
 })

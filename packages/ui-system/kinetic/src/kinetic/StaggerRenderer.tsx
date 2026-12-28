@@ -15,9 +15,9 @@ type StaggerRendererProps = {
   /** Construction-time — a first-mount question, spent once the ref wires up. */
   appear?: boolean | undefined
   /** Live: the animation-end deadline is re-armed per cycle. */
-  timeout?: number | (() => number | undefined) | undefined
+  timeoutMs?: number | (() => number | undefined) | undefined
   /** Construction-time — baked into each child's static delay style below. */
-  interval?: number | undefined
+  intervalMs?: number | undefined
   /** Construction-time — decides which child owns `onAfterLeave`, once. */
   reverseLeave?: boolean | undefined
   /** A LIVE HOLDER — read each entry through `readLive` at the point of call. */
@@ -35,19 +35,19 @@ const StaggerRenderer = ({
   htmlProps,
   show,
   appear,
-  timeout,
-  interval,
+  timeoutMs: timeout,
+  intervalMs: interval,
   reverseLeave,
   callbacks,
   children,
 }: StaggerRendererProps): VNode | null => {
-  // `interval` / `reverseLeave` are construction-time: the `.map()` below runs
+  // `intervalMs` / `reverseLeave` are construction-time: the `.map()` below runs
   // ONCE over an already-resolved child array and bakes each child's delay into
-  // a static style object. `timeout` is live — it is re-armed per cycle — so it
+  // a static style object. `timeoutMs` is live — it is re-armed per cycle — so it
   // travels down as an accessor rather than a resolved number.
   const effectiveAppear = appear ?? config.appear ?? false
-  const effectiveTimeout = () => resolveLive(timeout) ?? config.timeout ?? 5000
-  const effectiveInterval = interval ?? config.interval ?? 50
+  const effectiveTimeout = () => resolveLive(timeout) ?? config.timeoutMs ?? 5000
+  const effectiveInterval = interval ?? config.intervalMs ?? 50
   const effectiveReverseLeave = reverseLeave ?? config.reverseLeave ?? false
 
   // Every animatable child, whatever its shape: unwrapped accessors (nested —
@@ -72,7 +72,7 @@ const StaggerRenderer = ({
         key={(child as { key?: string | number | null }).key ?? index}
         show={show}
         appear={effectiveAppear}
-        timeout={() => effectiveTimeout() + maxDelay}
+        timeoutMs={() => effectiveTimeout() + maxDelay}
         enterStyle={config.enterStyle}
         enterToStyle={config.enterToStyle}
         enterTransition={config.enterTransition}
@@ -101,14 +101,14 @@ const StaggerRenderer = ({
             childProps(child),
             {
               style: {
-                '--stagger-index': index,
-                '--stagger-interval': `${effectiveInterval}ms`,
+                '--pyreon-kinetic-index': index,
+                '--pyreon-kinetic-interval': `${effectiveInterval}ms`,
                 // Stable delay sources — survive the `transition` shorthand reset
                 // AND the `transition=''` reset at 'entered'; `setTransition`
-                // restores `transition-delay` from `--kinetic-delay` on enter and
-                // `--kinetic-leave-delay` on leave.
-                '--kinetic-delay': `${enterDelay}ms`,
-                '--kinetic-leave-delay': `${leaveDelay}ms`,
+                // restores `transition-delay` from `--pyreon-kinetic-delay` on enter and
+                // `--pyreon-kinetic-leave-delay` on leave.
+                '--pyreon-kinetic-delay': `${enterDelay}ms`,
+                '--pyreon-kinetic-leave-delay': `${leaveDelay}ms`,
                 transitionDelay: `${enterDelay}ms`,
               } as CSSProperties,
             },

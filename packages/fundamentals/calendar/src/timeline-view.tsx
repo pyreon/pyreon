@@ -105,7 +105,7 @@ function Row<Meta>(props: RowProps<Meta>): VNodeChild {
       <div class="pcal-tl-name" role="rowheader">
         {r.resource.title}
       </div>
-      <div class="pcal-tl-lane" role="none" data-resource={r.resource.id} style={() => `--pcal-tl-days:${props.model().dates.length}`}>
+      <div class="pcal-tl-lane" role="none" data-resource={r.resource.id} style={() => `--pyreon-calendar-tl-days:${props.model().dates.length}`}>
         {() => open().map((w) => <div class="pcal-tl-open" aria-hidden="true" style={`inset-inline-start:${(w.start * 100).toFixed(3)}%;inline-size:${(w.size * 100).toFixed(3)}%`} />)}
         {() => (selected() === undefined ? null : <div class="pcal-tl-selection" aria-hidden="true" style={selected()} />)}
         <For each={() => props.model().dates.map((date, i) => ({ date, i }))} by={(d: { date: PlainDate }) => d.date}>
@@ -263,7 +263,7 @@ export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VN
       aria-colcount={() => model().dates.length + 1}
       // a grid with no cells is still a scrolling region: it takes the focus itself so a keyboard can reach and scroll it
       tabIndex={() => (empty() ? 0 : -1)}
-      style={() => `--pcal-tl-days:${model().dates.length}`}
+      style={() => `--pyreon-calendar-tl-days:${model().dates.length}`}
       ref={(el: HTMLElement | null) => {
         root = el
       }}

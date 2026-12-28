@@ -1,10 +1,16 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
+/** Is this path ignored? Pass `true` for a folder: a pattern like `out/` matches folders only. */
+export type IgnoreFilter = (path: string, isFolder?: boolean) => boolean
+
 /**
  * Create a filter function that returns true if a file path should be ignored.
  *
- * Loads patterns from `.pyreonlintignore` and `.gitignore` in the given directory.
+ * Reads `.pyreonlintignore` and `.gitignore` in the given directory, and no
+ * ignore file above or below it. The patterns work as in git: the last one that
+ * matches decides, `!pattern` brings a path back, and nothing inside an ignored
+ * folder can be brought back.
  *
  * @example
  * ```ts
@@ -17,106 +23,79 @@ import { join, relative, resolve } from 'node:path'
 export function createIgnoreFilter(
   cwd: string,
   extraIgnore?: string | undefined,
-): (filePath: string) => boolean {
-  const patterns: string[] = []
+): IgnoreFilter {
   const resolvedCwd = resolve(cwd)
+  const files = [join(resolvedCwd, '.pyreonlintignore'), join(resolvedCwd, '.gitignore')]
+  if (extraIgnore) files.push(resolve(extraIgnore))
+  // Each file decides on its own, so a `!pattern` in `.gitignore` cannot bring
+  // back what `.pyreonlintignore` excludes.
+  const ignoreFiles = files.map(readRules).filter((rules) => rules.length > 0)
+  const folders = new Map<string, boolean>()
 
-  // Load .pyreonlintignore
-  loadPatternsFromFile(join(resolvedCwd, '.pyreonlintignore'), patterns)
+  const ignores = (path: string, isFolder: boolean): boolean =>
+    ignoreFiles.some((rules) => {
+      const last = rules.findLast((rule) => (isFolder || !rule.folderOnly) && rule.matches(path))
 
-  // Load .gitignore
-  loadPatternsFromFile(join(resolvedCwd, '.gitignore'), patterns)
+      return last !== undefined && !last.negated
+    })
 
-  // Load extra ignore file if provided
-  if (extraIgnore) {
-    loadPatternsFromFile(resolve(extraIgnore), patterns)
+  const isFolderIgnored = (folder: string): boolean => {
+    if (folder === '') return false
+    let ignored = folders.get(folder)
+    if (ignored === undefined) {
+      ignored = isFolderIgnored(parentOf(folder)) || ignores(folder, true)
+      folders.set(folder, ignored)
+    }
+
+    return ignored
   }
 
-  // Compile patterns into matchers
-  const matchers = patterns.map((p) => compileMatcher(p))
+  return (filePath, isFolder = false) => {
+    const path = relative(resolvedCwd, resolve(filePath)).replace(/\\/g, '/')
+    // The patterns say nothing about the folders outside of `cwd`.
+    if (path.startsWith('../')) return ignores(path, isFolder)
 
-  return (filePath: string): boolean => {
-    const rel = relative(resolvedCwd, resolve(filePath))
-    // Normalize to forward slashes
-    const normalized = rel.replace(/\\/g, '/')
-
-    for (const matcher of matchers) {
-      if (matcher(normalized)) return true
-    }
-    return false
+    return isFolder ? isFolderIgnored(path) : isFolderIgnored(parentOf(path)) || ignores(path, false)
   }
 }
 
-function loadPatternsFromFile(filePath: string, patterns: string[]): void {
-  if (!existsSync(filePath)) return
+const parentOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+
+interface IgnoreRule {
+  negated: boolean
+  folderOnly: boolean
+  matches: (path: string) => boolean
+}
+
+function readRules(file: string): IgnoreRule[] {
+  if (!existsSync(file)) return []
   try {
-    const content = readFileSync(filePath, 'utf-8')
-    for (const line of content.split('\n')) {
-      const trimmed = line.trim()
-      // Skip empty lines and comments
-      if (!trimmed || trimmed.startsWith('#')) continue
-      patterns.push(trimmed)
-    }
+    return readFileSync(file, 'utf-8')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '' && !line.startsWith('#'))
+      .map(compileRule)
   } catch {
-    // Ignore read errors
+    return []
   }
 }
 
 /**
- * Compile a gitignore-style pattern into a matcher function.
- * Supports: `*` (any non-slash chars), `**` (any path segment), `?` (single char),
- * leading `/` (root-anchored), trailing `/` (directory only).
+ * Compile one line of an ignore file. Supports `*` (any characters but a
+ * slash), `**` (any folders), `?` (one character), a leading `!` (bring back)
+ * and a trailing `/` (folders only). A slash anywhere else ties the pattern to
+ * the folder of the ignore file; without one it matches a name at any depth.
  */
-function compileMatcher(pattern: string): (path: string) => boolean {
-  let p = pattern
-  let anchored = false
+function compileRule(line: string): IgnoreRule {
+  const negated = line.startsWith('!')
+  const folderOnly = line.endsWith('/')
+  const pattern = line.slice(negated ? 1 : 0, folderOnly ? -1 : undefined)
+  const regex = globToRegex(pattern.startsWith('/') ? pattern.slice(1) : pattern)
 
-  // Negated patterns (not supported — just skip them)
-  if (p.startsWith('!')) {
-    return () => false
-  }
-
-  // Leading slash means anchored to root
-  if (p.startsWith('/')) {
-    anchored = true
-    p = p.slice(1)
-  }
-
-  // Trailing slash means only match directories (we treat all paths as files, so strip it
-  // and match as a prefix)
-  let dirOnly = false
-  if (p.endsWith('/')) {
-    dirOnly = true
-    p = p.slice(0, -1)
-  }
-
-  const regex = globToRegex(p)
-
-  return (path: string): boolean => {
-    if (dirOnly) {
-      // Match as prefix: the pattern should match a directory portion
-      if (anchored) {
-        return regex.test(path) || path.startsWith(`${p}/`) || path === p
-      }
-      // Unanchored directory pattern — match anywhere in path
-      return regex.test(path) || path.includes(`/${p}/`) || path.startsWith(`${p}/`) || path === p
-    }
-
-    if (anchored) {
-      return regex.test(path)
-    }
-
-    // Unanchored pattern — try matching the full path, or just the basename
-    if (regex.test(path)) return true
-
-    // Also try matching against just the filename
-    const lastSlash = path.lastIndexOf('/')
-    if (lastSlash !== -1) {
-      const basename = path.slice(lastSlash + 1)
-      return regex.test(basename)
-    }
-
-    return false
+  return {
+    negated,
+    folderOnly,
+    matches: (path) => regex.test(pattern.includes('/') ? path : path.slice(path.lastIndexOf('/') + 1)),
   }
 }
 

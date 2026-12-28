@@ -46,11 +46,11 @@ const failure = async (p: Promise<unknown>): Promise<UploadError> => {
   throw new Error('expected the upload to fail')
 }
 
-const presign = vi.fn(async () => ({ url: 'http://s3.test/bucket/small?sig=ok&X-Amz-Expires=60', headers: { 'content-type': 'video/quicktime' } }))
+const presign = vi.fn(async () => ({ url: 'http://s3.test/bucket/small?sig=ok&X-Amz-Expires=60', key: 'small', headers: { 'content-type': 'video/quicktime' } }))
 
 describe('s3Transport: options', () => {
   it('refuses bad options with [Pyreon] errors', () => {
-    expect(() => s3Transport({} as never)).toThrow('[Pyreon] s3Transport: expected { presign: (file) => Promise<{ url, headers? }> }.')
+    expect(() => s3Transport({} as never)).toThrow('[Pyreon] s3Transport: expected { presign: (file) => Promise<{ url, key, headers? }> }.')
     expect(() => s3Transport(null as never)).toThrow(TypeError)
     expect(() => s3Transport({ presign, parallel: 0 })).toThrow(/parallel must be a whole number from 1, got 0/)
     expect(() => s3Transport({ presign, partSize: 0 })).toThrow(/partSize must be a whole number of bytes, got 0/)
@@ -59,12 +59,12 @@ describe('s3Transport: options', () => {
 })
 
 describe('s3Transport: one presigned PUT', () => {
-  it('a file up to partSize is one PUT with the signed headers; the result is the URL without the query', async () => {
+  it('a file up to partSize is one PUT with the signed headers; the result is its key and size', async () => {
     const s3 = s3Server()
     const s = serve(s3.handler)
     const ctx = ctxOf()
 
-    await expect(s3Transport({ presign, multipart: s3.multipart, withCredentials: true }).upload(tf(1000), ctx)).resolves.toEqual({ url: 'http://s3.test/bucket/small', size: 1000 })
+    await expect(s3Transport({ presign, multipart: s3.multipart, withCredentials: true }).upload(tf(1000), ctx)).resolves.toEqual({ key: 'small', size: 1000 })
     expect(s.log).toEqual(['PUT /bucket/small'])
     expect(xhr.requests[0]!.header('content-type')).toBe('video/quicktime')
     expect(xhr.requests[0]!.withCredentials).toBe(true)
@@ -76,13 +76,13 @@ describe('s3Transport: one presigned PUT', () => {
   it('a method from the presigned answer is used; without multipart a big file is still one request', async () => {
     const s = serve(() => new Response(null, { status: 204 }))
 
-    await s3Transport({ presign: async () => ({ url: 'http://s3.test/form', method: 'POST' }) }).upload(tf(9 * MiB), ctxOf())
+    await s3Transport({ presign: async () => ({ url: 'http://s3.test/form', key: 'form', method: 'POST' }) }).upload(tf(9 * MiB), ctxOf())
     expect(s.log).toEqual(['POST /form'])
   })
 
   it('a bad signature is a 403: a server error that is not retried; a presign that throws fails the upload', async () => {
     serve(s3Server().handler)
-    expect(await failure(s3Transport({ presign: async () => ({ url: 'http://s3.test/k?sig=bad' }) }).upload(tf(10), ctxOf()))).toMatchObject({ kind: 'server', status: 403, retryable: false, body: expect.stringContaining('SignatureDoesNotMatch') })
+    expect(await failure(s3Transport({ presign: async () => ({ url: 'http://s3.test/k?sig=bad', key: 'k' }) }).upload(tf(10), ctxOf()))).toMatchObject({ kind: 'server', status: 403, retryable: false, body: expect.stringContaining('SignatureDoesNotMatch') })
     await expect(s3Transport({ presign: async () => { throw new Error('not signed in') } }).upload(tf(10), ctxOf())).rejects.toThrow('not signed in')
   })
 })

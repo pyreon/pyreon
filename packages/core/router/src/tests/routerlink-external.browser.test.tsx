@@ -2,7 +2,7 @@ import { h } from '@pyreon/core'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { LinkConfig } from '../index'
-import { createRouter, RouterLink, RouterProvider } from '../index'
+import { createRouter, Link, RouterProvider } from '../index'
 import { setActiveRouter } from '../router'
 
 const routes = [
@@ -10,7 +10,7 @@ const routes = [
   { path: '/about', component: () => h('div', { id: 'about' }, 'about') },
 ]
 
-/** Mount a single `<RouterLink>` and return its rendered `<a>` + a cleanup. */
+/** Mount a single `<Link>` and return its rendered `<a>` + a cleanup. */
 function mountLink(
   props: Record<string, unknown>,
   opts: { mode?: 'hash' | 'history'; links?: LinkConfig } = {},
@@ -21,13 +21,13 @@ function mountLink(
     ...(opts.links ? { links: opts.links } : {}),
   })
   const { container, unmount } = mountInBrowser(
-    h(RouterProvider, { router }, h(RouterLink, { id: 'link', ...props }, 'go')),
+    h(RouterProvider, { router }, h(Link, { id: 'link', ...props }, 'go')),
   )
   const anchor = () => container.querySelector<HTMLAnchorElement>('#link')!
   return { router, anchor, unmount }
 }
 
-describe('RouterLink — external-link detection + attributes', () => {
+describe('Link — external-link detection + attributes', () => {
   beforeEach(() => {
     window.location.hash = ''
   })
@@ -105,7 +105,7 @@ describe('RouterLink — external-link detection + attributes', () => {
   })
 })
 
-describe('RouterLink — per-router LinkConfig', () => {
+describe('Link — per-router LinkConfig', () => {
   beforeEach(() => {
     window.location.hash = ''
   })
@@ -152,7 +152,7 @@ describe('RouterLink — per-router LinkConfig', () => {
   })
 })
 
-describe('RouterLink — per-link overrides', () => {
+describe('Link — per-link overrides', () => {
   beforeEach(() => {
     window.location.hash = ''
   })
@@ -198,7 +198,7 @@ describe('RouterLink — per-link overrides', () => {
   })
 })
 
-describe('RouterLink — navigation vs full-load', () => {
+describe('Link — navigation vs full-load', () => {
   let stopNav: ((e: MouseEvent) => void) | null = null
   beforeEach(() => {
     window.location.hash = ''

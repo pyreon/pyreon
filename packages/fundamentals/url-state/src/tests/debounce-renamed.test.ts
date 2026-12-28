@@ -5,16 +5,17 @@
  * key now draws a dev warning that names the replacement.
  *
  * Bisect-verified: without the `'debounce' in options` check in
- * `createUrlSignal`, the first spec sees no warning.
+ * `makeCell`, the first spec sees no warning.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UrlStateOptions } from '../types'
-import { setUrlRouter } from '../url'
 import { useUrlState } from '../use-url-state'
+import { ownScope } from './helpers'
+
+ownScope()
 
 beforeEach(() => {
   history.replaceState(null, '', '/')
-  setUrlRouter(null)
 })
 
 afterEach(() => {

@@ -48,7 +48,7 @@ Each arm is written the way its framework's documentation writes these things, w
 
 `bun setup.ts` installs the Pyreon arm from **npm**: the published `@pyreon/*` packages at the version its lockfile pins. That is what an application installs, and it is the only source a published result may use. `bun setup.ts pyreon --pyreon=workspace` builds the arm against the repository's own packages instead, for measuring a change before it is released. Every run records which source it measured.
 
-The pinned release, 0.54.0, passes the correctness gate, and CI gates the published packages on every change to the app. The release before it, 0.53.0, did not: the two links in the app's header reloaded the whole page instead of navigating on the client, because a compiled template that is a child of a component (here the header's `<nav>`, a child of the router's provider) was built before the provider had run, so the links inside it found no router. Pull request #4174 fixed that, with a regression test, and 0.54.0 is the first release with the fix. The arm was not changed to work around it.
+The pinned release, 0.60.1, passes the correctness gate, and CI gates the published packages on every change to the app. An earlier one, 0.53.0, did not: the two links in the app's header reloaded the whole page instead of navigating on the client, because a compiled template that is a child of a component (here the header's `<nav>`, a child of the router's provider) was built before the provider had run, so the links inside it found no router. Pull request #4174 fixed that, with a regression test, and 0.54.0 is the first release with the fix. The arm was not changed to work around it.
 
 ## What is measured, and how
 

@@ -103,6 +103,28 @@ describe('camelCase HTML props on SVG/MathML elements (real Chromium, #4466)', (
     dispose()
   })
 
+  it('the case follows the element’s own namespace: HTML in a foreignObject, and a tag that both have', () => {
+    const props = { tabIndex: 0, refX: '1', crossOrigin: 'anonymous' }
+    const inSvg = ['tabindex', 'refX', 'crossorigin']
+    const inHtml = ['tabindex', 'refx', 'crossorigin']
+    const root = host()
+    const dispose = mount(
+      h('svg', null, h('a', props as never), h('g', props as never), h('foreignObject', null, h('a', props as never), h('td', props as never))),
+      root,
+    )
+    const [link, g, htmlLink, td] = root.querySelectorAll('a, g, td') as unknown as [Element, Element, Element, Element]
+    expect([link, g].map((el) => el.namespaceURI)).toEqual(['http://www.w3.org/2000/svg', 'http://www.w3.org/2000/svg'])
+    expect([htmlLink, td].map((el) => el.namespaceURI)).toEqual(['http://www.w3.org/1999/xhtml', 'http://www.w3.org/1999/xhtml'])
+    expect([link, g, htmlLink, td].map((el) => el.getAttributeNames())).toEqual([inSvg, inSvg, inHtml, inHtml])
+    for (const tag of ['a', 'title', 'script', 'style']) {
+      const own = document.createElementNS('http://www.w3.org/2000/svg', tag)
+      const html = document.createElement(tag)
+      for (const el of [own, html]) for (const [name, value] of Object.entries(props)) _setAttr(el, name, value)
+      expect([own.getAttributeNames(), html.getAttributeNames()], tag).toEqual([inSvg, inHtml])
+    }
+    dispose()
+  })
+
   it('hydration: a reactive tabIndex on a server-rendered <g> keeps ONE attribute', () => {
     const root = host()
     root.innerHTML = '<svg><g id="h" tabindex="0"></g></svg>'

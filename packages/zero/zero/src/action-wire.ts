@@ -14,11 +14,27 @@
  *
  * @internal
  */
+import { resetSignal } from '@pyreon/reactivity'
+import { _deliverTransfer } from '@pyreon/reactivity/internal'
 import { classifyRedirectTarget } from '@pyreon/router'
 import { reportNavigationFailure } from './navigation-failure'
 
+/** `false` in an app that signs nobody out (client-flags-plugin.ts). */
+declare const __ZERO_USERS__: boolean | undefined
+
+/** Aborted when the user of this page signs out; `null` in an app that signs nobody out, which then carries nothing for it. */
+export const untilSignOut = (): AbortSignal | null => (typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__ ? resetSignal() : null)
+
 /** Request header marking a framework caller: the server answers {@link EnhancedActionResponse} JSON. */
 export const ENHANCED_ACTION_HEADER = 'X-Zero-Action'
+
+/**
+ * Request header of a direct call to the page's own origin: the path of the
+ * page it is sent from (`location.pathname`). The `Referer` says the same, but an app's
+ * `Referrer-Policy` may leave it out or cut it to the origin. Like it, it is
+ * only what the caller says.
+ */
+export const ACTION_PAGE_HEADER = 'X-Zero-Action-Page'
 
 /**
  * Response header on every {@link EnhancedActionResponse} the server sends.
@@ -34,11 +50,16 @@ export const ACTION_ANSWER_HEADER = 'X-Zero-Action-Answer'
  * absent when the handler returned nothing. A `redirect` is the action's
  * `redirect()` (a router path), or with `document: true` a gate's redirect
  * in front of the action (a sign-in page), which loads as a document.
+ *
+ * `invalidate`, on any outcome of an action that ran: the query keys it named
+ * (`ctx.invalidate`). The one thing an answer can tell the browser's state
+ * packages: it is not a way to write their state.
  */
-export type EnhancedActionResponse =
+export type EnhancedActionResponse = (
   | { kind: 'data'; status: number; data?: unknown }
   | { kind: 'redirect'; to: string; document?: boolean }
   | { kind: 'error'; message: string }
+) & { invalidate?: unknown[][] | undefined }
 
 /** How an action request ended, as a caller sees it. */
 export type ActionAnswer =
@@ -86,6 +107,9 @@ export async function readActionAnswer(response: Response): Promise<ActionAnswer
     // it (a 307/308 in front of the action keeps the method and body, so the
     // action ran and this is its result).
     const body = (await response.json().catch(() => null)) as EnhancedActionResponse | null
+    // Before the caller acts on the outcome: a redirect or a revalidation
+    // that follows must already see the invalidated queries.
+    if (body?.invalidate) _deliverTransfer('invalidate', body.invalidate)
     // The header is the server's own mark: its envelope is read as sent.
     if (body?.kind === 'data' || body?.kind === 'redirect') return body
     if (body?.kind === 'error') message = body.message

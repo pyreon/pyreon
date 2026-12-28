@@ -86,7 +86,7 @@ On 5 November we re-ran the benchmark record end to end and rebuilt its confiden
 - **No independent benchmark run.** The keyed implementation for krausest/js-framework-benchmark is staged in `contrib/krausest/pyreon-keyed/`. As of 10 November it is not submitted yet.
 - **Native is pre-1.0 and still filling in.** The capability matrix in the [multiplatform docs](/docs/multiplatform) credits a category only for behaviour asserted on a simulator or emulator, and its weakest rows (payments, crash reporting, push, store release) are low.
 - **A full-stack benchmark without results.** A suite that runs `@pyreon/zero` against eight meta-frameworks now lives in the repo (`examples/stacks-bench`). No result from it is published yet.
-- **Bundle size.** 18.5 KB for the benchmark app is more than twice Solid's 7.7 KB, and it grew a little over the autumn instead of shrinking.
+- **Bundle size.** The benchmark app is 21.7 KB with version 0.60, measured on 24 December. That is almost three times Solid's 7.7 KB, and it went the wrong way: on 20 October it was 16.6 KB, so it grew by about 5 KB in two months.
 - **Contributors.** For most of the year there was one. That is the thing I most want to change in 2027.
 
 ## 2027 starts on phones

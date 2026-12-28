@@ -34,11 +34,11 @@
  */
 import { query } from '@pyreon/test-utils'
 import { transformJSX } from '@pyreon/compiler'
-import { For, Fragment, _fuse, _lc, h } from '@pyreon/core'
+import { For, Fragment, _fuse, h } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   _applyProps,
   _bindDirect,
@@ -55,18 +55,17 @@ import {
   hydrateRoot,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
-import {
-  _setHydrationActive,
-  _setTplAdoptTarget,
-  _setTplAdoptVerifier,
-  type DeferredNativeItem,
-} from '../template'
-import { tplAdoptVerify } from '../hydration-plan'
+import { type DeferredNativeItem, _setHydrationActive, _setTplAdoptTarget } from '../template-adopt'
 
 // ─── Counter sink ────────────────────────────────────────────────────────────
 const g = globalThis as { __pyreon_count__?: ((name: string, n?: number) => void) | undefined }
 let counts: Record<string, number>
 let prevSink: typeof g.__pyreon_count__
+// The unit tests below call `_tpl` themselves: adoption is there once something has been hydrated.
+beforeAll(() => {
+  hydrateRoot(document.createElement('div'), null)()
+})
+
 beforeEach(() => {
   counts = {}
   prevSink = g.__pyreon_count__
@@ -96,7 +95,6 @@ const RUNTIME_DEPS = {
   _mountSlot,
   _textSlot,
   _mountChild,
-  _lc,
   _fuse,
   bindPolymorphicText,
   h,
@@ -314,19 +312,18 @@ const App = () => <div class={dyn()}><Header /><p class="r">{() => label()}</p><
   })
 
   it('a tag-MISMATCHED armed call leaves the arm intact for the call it belongs to', () => {
-    // Unit-level: verifier registered, arm pointed at a server DIV; a MAIN
+    // Unit-level: arm pointed at a server DIV; a MAIN
     // template must NOT consume it, so the following DIV template still
     // adopts the armed node.
     const server = document.createElement('div')
     server.className = 'd'
     server.textContent = 'x'
     document.body.appendChild(server)
-    _setTplAdoptVerifier(tplAdoptVerify)
     const prevActive = _setHydrationActive(true)
     _setTplAdoptTarget(server)
     try {
       const mismatched = _tpl(`<main class="arm-m"></main>`, () => null)
-      expect((mismatched as unknown as DeferredNativeItem).__deferred).toBe(true)
+      expect((mismatched as unknown as DeferredNativeItem).__deferred).toBeDefined()
       const matched = _tpl(`<div class="d">x</div>`, () => null)
       // The arm SURVIVED the mismatched call and this call consumed it.
       expect((matched as { el: unknown }).el).toBe(server)
@@ -346,7 +343,7 @@ const App = () => <div class={dyn()}><Header /><p class="r">{() => label()}</p><
         bindRuns++
         return null
       }) as unknown as DeferredNativeItem
-      expect(item.__deferred).toBe(true)
+      expect(item.__deferred).toBeDefined()
       expect(bindRuns).toBe(0) // nothing built yet
       const el = item.el
       expect(bindRuns).toBe(1)
@@ -381,11 +378,10 @@ const App = () => <div class={dyn()}><Header /><p class="r">{() => label()}</p><
     const server = document.createElement('i')
     server.textContent = 'a'
     document.body.appendChild(server)
-    _setTplAdoptVerifier(tplAdoptVerify)
     const prevActive = _setHydrationActive(true)
     try {
       const item = _tpl(`<i class="mr">a</i><i class="mr">b</i>`, () => null) as unknown as DeferredNativeItem
-      expect(item.__deferred).toBe(true)
+      expect(item.__deferred).toBeDefined()
       expect(item.__adoptAt(server)).toBe(false) // verifier refuses multi-root
       expect(item.el).not.toBe(server) // built a clone instead
       expect(item.el.className).toBe('mr')

@@ -230,7 +230,7 @@
   },
   {
    "title": "Web APIs vary by browser",
-   "text": "Web Bluetooth, the Share API and wake lock are not in every browser. Check the hook's own flag first: `canShare()` on `useShare`, `available()` on `useBluetooth`, `supported()` on `useWakeLock`."
+   "text": "Web Bluetooth, the Share API and wake lock are not in every browser. Check the hook's own flag first: `canShare()` on `useShare`, `supported()` on `useBluetooth` and `useWakeLock`."
   },
   {
    "title": "Native lowering is experimental",

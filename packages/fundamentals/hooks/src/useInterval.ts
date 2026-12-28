@@ -1,5 +1,6 @@
 import { onUnmount } from '@pyreon/core'
 import { effect, isServer } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export type UseInterval = (
   callback: () => void,
@@ -28,28 +29,29 @@ export const useInterval: UseInterval = (callback, delay) => {
   // never unmount) and would keep the process alive. Schedule nothing.
   if (isServer) return
 
-  let intervalId: ReturnType<typeof setInterval> | null = null
+  _lasting(useInterval, { callback, delay }, (now) => {
+    let intervalId: ReturnType<typeof setInterval> | null = null
+    let current: number | null = null
 
-  const stop = () => {
-    if (intervalId != null) {
-      clearInterval(intervalId)
-      intervalId = null
+    const stop = () => {
+      if (intervalId != null) {
+        clearInterval(intervalId)
+        intervalId = null
+      }
     }
-  }
 
-  if (typeof delay === 'function') {
-    // Reactive: re-run on signal changes inside the getter
     effect(() => {
-      const d = (delay as () => number | null)()
+      const { delay: given } = now()
+      const next = typeof given === 'function' ? given() : given
+      // The same time again does not start it over: a component that runs every second has one that is due in ten.
+      if (next === current) return
+      current = next
       stop()
-      if (d == null) return
-      intervalId = setInterval(() => callback(), d)
+      if (next != null) intervalId = setInterval(() => now().callback(), next)
     })
-  } else if (delay != null) {
-    intervalId = setInterval(() => callback(), delay)
-  }
 
-  onUnmount(stop)
+    onUnmount(stop)
+  })
 }
 
 export default useInterval

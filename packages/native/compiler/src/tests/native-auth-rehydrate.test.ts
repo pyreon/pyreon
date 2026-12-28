@@ -41,7 +41,7 @@ export function App() {
   })
   return (
     <Stack data-testid="auth-page">
-      <Text>Auth: {auth.isAuthenticated ? 'in' : 'out'}</Text>
+      <Text>Auth: {auth.isAuthenticated() ? 'in' : 'out'}</Text>
       <Button onPress={() => { secrets.write('session-user', 'vit'); auth.signInSucceeded({ name: 'vit' }) }}>In</Button>
       <Button onPress={() => { secrets.remove('session-user'); auth.signOut() }}>Out</Button>
     </Stack>

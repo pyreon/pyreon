@@ -159,3 +159,31 @@ describe('feature.Field', () => {
     expect(msg).toContain('title') // lists the real ones so the fix is obvious
   })
 })
+
+describe('feature.Field on a date', () => {
+  it('converts in and out without a dev warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const F = defineFeature<{ born: Date }>({
+      name: 'born-field',
+      api: '/api/x',
+      schema: z.object({ born: z.date() }),
+      fetcher: noopFetcher,
+      initialValues: { born: new Date('2026-01-31') },
+    })
+    let read: (() => unknown) | undefined
+    const host = render(() => {
+      const form = F.useForm()
+      read = () => form.fields.born.value()
+
+      return h(F.Field, { form, name: 'born' })
+    })
+    const input = host.querySelector('input')!
+    expect(input.value).toBe('2026-01-31')
+    input.value = '2026-02-01'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await Promise.resolve()
+    expect(read!()).toEqual(new Date('2026-02-01'))
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('register("born")'))).toEqual([])
+    warn.mockRestore()
+  })
+})

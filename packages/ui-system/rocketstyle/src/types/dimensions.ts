@@ -139,13 +139,24 @@ type DimensionTypesHelper<D extends Dimensions, DKP extends TDKP> = {
   [I in ExtractDimensionKey<D[keyof D]> & keyof DKP]: keyof DKP[I]
 }
 
+/**
+ * The props of the dimensions that have values. After the first dimension call
+ * the keys of ALL dimensions are in `DKP`, the others with the type `unknown`.
+ * Those are left out, so a prop of the wrapped component with that name stays.
+ * Only a dimension that declares `multi` takes a list; the runtime ignores a
+ * list for any other.
+ */
 export type DimensionObjAttrs<D extends Dimensions, DKP extends TDKP> = {
-  [I in ExtractDimensionKey<D[keyof D]> & keyof DKP]: ExtractDimensionMulti<
-    D[I & keyof D]
-  > extends true
-    ? keyof DKP[I] | Array<keyof DKP[I]>
-    : keyof DKP[I]
+  -readonly [K in keyof D as DimensionPropWithValues<D[K], DKP>]: ExtractDimensionMulti<D[K]> extends true
+    ? DimensionKeywords<D[K], DKP> | Array<DimensionKeywords<D[K], DKP>>
+    : DimensionKeywords<D[K], DKP>
 }
+
+type DimensionKeywords<V extends DimensionValue, DKP extends TDKP> = keyof DKP[ExtractDimensionKey<V>]
+
+type DimensionPropWithValues<V extends DimensionValue, DKP extends TDKP> = [DimensionKeywords<V, DKP>] extends [never]
+  ? never
+  : ExtractDimensionKey<V> & keyof DKP
 
 export type DimensionBooleanAttrs<D extends Dimensions, DKP extends TDKP> = Partial<
   Record<ValueOf<DimensionTypesHelper<D, DKP>>, boolean>

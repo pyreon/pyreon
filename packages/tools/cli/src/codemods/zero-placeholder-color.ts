@@ -1,4 +1,4 @@
-import { loadTs } from './load-ts'
+import { loadTs } from '../typescript'
 import type { Codemod } from './types'
 
 /**

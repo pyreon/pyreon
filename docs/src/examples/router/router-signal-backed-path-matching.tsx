@@ -1,56 +1,51 @@
-import { signal, computed } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+import { For } from '@pyreon/core'
+import { createRouter, Link, RouterProvider, RouterView, useParams } from '@pyreon/router'
 
-interface Route {
-  path: string
-  label: string
-  render: () => string
+const Home = () => <p>Choose a book.</p>
+
+function Book() {
+  const params = useParams<{ id: string }>()
+
+  return <p>You are reading book {params.id}.</p>
 }
 
+const NotFound = () => <p>There is no page at this address.</p>
+
+const links = [
+  { to: '/', label: 'Home' },
+  { to: '/books/1', label: 'Book 1' },
+  { to: '/books/2', label: 'Book 2' },
+  { to: '/missing', label: 'Broken link' },
+]
+
 /**
- * Migrated from `<Playground>` — Router — signal-backed path matching.
- *
- * The original playground ran inline JS inside an iframe via `mount(ui, app)`.
- * This is the same code as a real Pyreon component file: typechecked, lint-
- * covered, refactor-safe. See `<Example>` in docs/zero-content for the
- * inline-mount + signal-share contract.
+ * Follow the links: the first route whose pattern fits the path is shown.
+ * `mode: 'memory'` keeps the path inside this example; an app leaves it out.
  */
 export default function RouterSignalBackedPathMatching() {
-  // At its core a router is just a signal-typed path + a match table.
-  // The real createRouter() adds history sync, lazy components, guards,
-  // loaders, prefetching, and View Transitions on top of this shape.
-  const route = signal('/')
-  const routes: Route[] = [
-    { path: '/',        label: 'Home',    render: () => 'Welcome 👋'                },
-    { path: '/about',   label: 'About',   render: () => 'A tiny signal-based router.' },
-    { path: '/contact', label: 'Contact', render: () => 'hello@pyreon.dev'           },
-  ]
+  const router = createRouter({
+    mode: 'memory',
+    routes: [
+      { path: '/', component: Home },
+      { path: '/books/:id', component: Book },
+      { path: '(.*)', component: NotFound },
+    ],
+  })
 
-  const current = computed((): Pick<Route, 'render'> =>
-    routes.find(r => r.path === route()) ??
-    { render: () => '404 — not found' }
-  )
-
-  const navItem = (r: Route) =>
-    h('a', {
-      href: '#' + r.path,
-      onClick: (e: MouseEvent) => { e.preventDefault(); route.set(r.path) },
-      'aria-current': () => route() === r.path ? 'page' : null,
-      style: () => ({
-        padding: '4px 10px',
-        borderRadius: '6px',
-        textDecoration: 'none',
-        color: route() === r.path ? 'var(--accent)' : 'inherit',
-        fontWeight: route() === r.path ? '600' : '400',
-        background: route() === r.path ? 'var(--surface)' : 'transparent',
-      }),
-    }, r.label)
-
-  return h('div', { class: 'col' },
-    h('nav', { class: 'row' }, ...routes.map(navItem)),
-    h('div', { class: 'card' },
-      h('div', { class: 'muted' }, () => route()),
-      h('div', { style: { marginTop: '6px', fontSize: '16px' } }, () => current().render()),
-    ),
+  return (
+    <RouterProvider router={router}>
+      <div class="col">
+        <nav class="row" aria-label="Example">
+          <For each={links} by={(link) => link.to}>
+            {(link) => <Link to={link.to}>{link.label}</Link>}
+          </For>
+          <button onClick={() => router.back()}>Back</button>
+        </nav>
+        <div class="card">
+          <div class="muted">Path: {router.currentRoute().path}</div>
+          <RouterView />
+        </div>
+      </div>
+    </RouterProvider>
   )
 }

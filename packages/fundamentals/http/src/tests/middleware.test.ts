@@ -207,7 +207,7 @@ describe('retry', () => {
     const api = createHttp({
       use: [
         retry({ limit: 3, backoff: () => 0 }),
-        createMock([{ path: '/slow', delay: 100, json: {} }]).middleware,
+        createMock([{ path: '/slow', delayMs: 100, json: {} }]).middleware,
       ],
       transport: (request) => {
         calls += 1
@@ -350,7 +350,7 @@ describe('retry', () => {
     expect(calls).toBeLessThanOrEqual(2)
   })
 
-  it('clamps a huge backoff to maxDelay', async () => {
+  it('clamps a huge backoff to maxDelayMs', async () => {
     let calls = 0
     const transport: Transport = (request) => {
       calls += 1
@@ -361,7 +361,7 @@ describe('retry', () => {
     const started = Date.now()
     const api = createHttp({
       transport,
-      use: [retry({ limit: 1, backoff: () => 60_000, maxDelay: 5 })],
+      use: [retry({ limit: 1, backoff: () => 60_000, maxDelayMs: 5 })],
     })
 
     expect((await api.get('/x')).status).toBe(200)
@@ -376,7 +376,7 @@ describe('retry', () => {
         toHttpResponse(new Response('{}', { status: calls === 1 ? 503 : 200 }), request),
       )
     }
-    const api = createHttp({ transport, use: [retry({ limit: 1, maxDelay: 5 })] })
+    const api = createHttp({ transport, use: [retry({ limit: 1, maxDelayMs: 5 })] })
     expect((await api.get('/x')).status).toBe(200)
     expect(calls).toBe(2)
   })

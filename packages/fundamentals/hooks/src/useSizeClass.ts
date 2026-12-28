@@ -1,4 +1,5 @@
 import { computed } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { useMediaQuery } from './useMediaQuery'
 
 /**
@@ -29,6 +30,10 @@ import { useMediaQuery } from './useMediaQuery'
  * ```
  */
 export function useSizeClass(): () => 'compact' | 'regular' {
+  return _lasting(useSizeClass, null, makeSizeClass)
+}
+
+function makeSizeClass(): () => 'compact' | 'regular' {
   const wide = useMediaQuery('(min-width: 600px)')
   return computed(() => (wide() ? 'regular' : 'compact'))
 }

@@ -1,3 +1,4 @@
+import { validateHeaderValue } from 'node:http'
 import { describe, expect, it } from 'vitest'
 import {
   classifyRedirectTarget,
@@ -148,6 +149,21 @@ describe('safeRedirectLocation() — the server Location value', () => {
   it('is idempotent (a sanitized value re-sanitizes to itself)', () => {
     for (const p of ['/x', 'https://a.test/y', '/']) {
       expect(safeRedirectLocation(safeRedirectLocation(p))).toBe(safeRedirectLocation(p))
+    }
+  })
+
+  // The header writer of every runtime takes it, and the browser goes to the
+  // page the target named.
+  it('is a sendable header value that names the same URL, for every character', () => {
+    const chars = Array.from({ length: 0x300 }, (_, code) => String.fromCharCode(code))
+    for (const ch of [...chars, '\u20ac', '\ud83d\ude00', '\ud83d', '\ude00', '%41', '%zz']) {
+      for (const target of [`/a${ch}b?q=a${ch}b`, `https://a.test/a${ch}b?q=a${ch}b`]) {
+        const location = safeRedirectLocation(target)
+        expect(location, JSON.stringify(target)).toMatch(/^[\x21-\x7e]+$/)
+        expect(() => validateHeaderValue('Location', location)).not.toThrow()
+        expect(new URL(location, 'https://a.test').href).toBe(new URL(target, 'https://a.test').href)
+        expect(safeRedirectLocation(location)).toBe(location)
+      }
     }
   })
 })

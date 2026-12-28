@@ -10,6 +10,7 @@ import type {
   VerifyVerdict,
 } from '../core'
 import { CHECK_KEYS, finding } from '../core'
+import { loadRequestFix } from '../verify/requests'
 
 // Re-exported: this was their home before they moved down to `core`, where the
 // type they enumerate lives. Kept so existing importers do not have to care.
@@ -58,7 +59,14 @@ export const SKIP_REASON = {
  * interaction, leak and parity rows all name the one cause instead of each
  * inventing a vaguer one.
  */
-export function unmountableSkip(ci: { loadError?: string | undefined }): VerifyCheck {
+export function unmountableSkip(ci: { loadError?: string | undefined; loadRequest?: string | undefined }): VerifyCheck {
+  if (ci.loadRequest) {
+    return skipped(
+      'load-needs-request',
+      `module not loaded — it waits for ${ci.loadRequest} while it loads, and Atlas closed that request`,
+      loadRequestFix(ci.loadRequest),
+    )
+  }
   if (ci.loadError) {
     return skipped(
       'load-failed',

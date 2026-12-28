@@ -9,14 +9,14 @@ describe('createResource', () => {
       (id) => Promise.resolve(`user-${id}`),
     )
 
-    expect(resource.loading()).toBe(true)
+    expect(resource.pending()).toBe(true)
     expect(resource.data()).toBeUndefined()
     expect(resource.error()).toBeUndefined()
 
     await new Promise((r) => setTimeout(r, 10))
 
     expect(resource.data()).toBe('user-1')
-    expect(resource.loading()).toBe(false)
+    expect(resource.pending()).toBe(false)
     expect(resource.error()).toBeUndefined()
   })
 
@@ -31,11 +31,11 @@ describe('createResource', () => {
     expect(resource.data()).toBe('user-1')
 
     userId.set(2)
-    expect(resource.loading()).toBe(true)
+    expect(resource.pending()).toBe(true)
 
     await new Promise((r) => setTimeout(r, 10))
     expect(resource.data()).toBe('user-2')
-    expect(resource.loading()).toBe(false)
+    expect(resource.pending()).toBe(false)
   })
 
   test('handles fetcher errors', async () => {
@@ -49,8 +49,21 @@ describe('createResource', () => {
 
     expect(resource.error()).toBeInstanceOf(Error)
     expect((resource.error() as Error).message).toBe('network error')
-    expect(resource.loading()).toBe(false)
+    expect(resource.pending()).toBe(false)
     expect(resource.data()).toBeUndefined()
+  })
+
+  test('a rejection without a reason is an Error, not "nothing found"', async () => {
+    const id = signal(1)
+    const resource = createResource(
+      () => id(),
+      () => Promise.reject(),
+    )
+
+    await vi.waitFor(() => expect(resource.pending()).toBe(false))
+    expect(resource.error()).toBeInstanceOf(Error)
+    expect((resource.error() as Error).message).toContain('without a reason')
+    resource.dispose()
   })
 
   test('refetch re-runs the fetcher with current source', async () => {
@@ -139,14 +152,14 @@ describe('createResource', () => {
     )
 
     await new Promise((r) => setTimeout(r, 10))
-    expect(resource.loading()).toBe(false)
+    expect(resource.pending()).toBe(false)
     expect(resource.data()).toBe('user-1')
 
     resource.refetch()
-    expect(resource.loading()).toBe(true)
+    expect(resource.pending()).toBe(true)
 
     await new Promise((r) => setTimeout(r, 10))
-    expect(resource.loading()).toBe(false)
+    expect(resource.pending()).toBe(false)
   })
 
   test('error is cleared on successful refetch', async () => {
@@ -186,7 +199,7 @@ describe('createResource', () => {
     src.set(2)
     // Error should be cleared immediately when new fetch starts
     expect(resource.error()).toBeUndefined()
-    expect(resource.loading()).toBe(true)
+    expect(resource.pending()).toBe(true)
 
     await new Promise((r) => setTimeout(r, 10))
     expect(resource.data()).toBe('success')
@@ -296,7 +309,7 @@ describe('createResource', () => {
       )
 
       // Don't resolve yet — fetch is in flight.
-      expect(resource.loading()).toBe(true)
+      expect(resource.pending()).toBe(true)
       resource.dispose()
 
       // Now resolve — handlers should see the bumped requestId and discard.
@@ -305,9 +318,9 @@ describe('createResource', () => {
 
       expect(resource.data()).toBeUndefined()
       // loading was true at dispose; response was discarded so the
-      // post-fetch `loading.set(false)` never ran. That's the documented
+      // post-fetch `pending.set(false)` never ran. That's the documented
       // contract — dispose freezes the resource at its current state.
-      expect(resource.loading()).toBe(true)
+      expect(resource.pending()).toBe(true)
     })
 
     test('dispose is idempotent', () => {

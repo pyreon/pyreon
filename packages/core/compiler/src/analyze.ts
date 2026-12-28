@@ -18,6 +18,7 @@ export type { SourceSyntaxError } from './syntax-check'
 export { findSyntaxErrors } from './syntax-check'
 export type { PyreonDiagnostic, PyreonDiagnosticCode } from './pyreon-intercept'
 export { detectPyreonPatterns, hasPyreonPatterns } from './pyreon-intercept'
+export type { SourceOptions } from './pyreon-names'
 export type {
   PyreonMigrationChange,
   PyreonMigrationResult,

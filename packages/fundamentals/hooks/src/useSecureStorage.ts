@@ -58,7 +58,8 @@
  * ```
  */
 
-import { isServer } from '@pyreon/reactivity'
+import { getCurrentScope, isServer } from '@pyreon/reactivity'
+import { _forUser, _held } from '@pyreon/reactivity/internal'
 
 /**
  * When a secret can be read and whether it may leave the device — the iOS
@@ -133,7 +134,8 @@ export interface SecureStorage {
 // user. It is the wrong scope for a SERVER, where one process serves everyone:
 // a component that writes a secret during SSR would leave it in this map for
 // every LATER request to read. See `serverSecureStorage` below.
-const memoryStore = new Map<string, string>()
+// `resetScope()` empties it: a secret belongs to who signed in with it.
+const memoryStore = /* @__PURE__ */ _held(new Map<string, string>())
 
 const webSecureStorage: SecureStorage = {
   write(key, value) {
@@ -177,5 +179,11 @@ const serverSecureStorage: SecureStorage = {
 // `options` only matters natively (the compiler reads `accessibility` from the
 // literal): the web store is process memory, which no backup or transfer copies.
 export function useSecureStorage(_options?: SecureStorageOptions): SecureStorage {
-  return isServer ? serverSecureStorage : webSecureStorage
+  if (isServer) return serverSecureStorage
+  // Made for the page: it goes on for the next user.
+  if (getCurrentScope() === null) return webSecureStorage
+  // A component's: a token that arrives after its user signed out is not stored.
+  const signedOut = _forUser()
+
+  return { ...webSecureStorage, write: (key, value) => !signedOut() && webSecureStorage.write(key, value) }
 }

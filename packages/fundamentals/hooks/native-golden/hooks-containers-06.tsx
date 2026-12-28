@@ -11,10 +11,10 @@ export function Account() {
     <Stack>
       <Text>{auth.status()}</Text>
       <Text>{auth.user()?.name ?? 'guest'}</Text>
-      <Text>{auth.error ? 'failed' : 'ok'}</Text>
-      <Text>{auth.error}</Text>
-      <Show when={auth.isAuthenticated}><Text>in</Text></Show>
-      <Show when={auth.isSigningIn}><Text>busy</Text></Show>
+      <Text>{auth.error() ? 'failed' : 'ok'}</Text>
+      <Text>{auth.error()}</Text>
+      <Show when={auth.isAuthenticated()}><Text>in</Text></Show>
+      <Show when={auth.pending()}><Text>busy</Text></Show>
       <Button onPress={() => auth.beginSignIn()}>go</Button>
       <Button onPress={() => auth.signInSucceeded({ id: '1', name: 'a' })}>ok</Button>
       <Button onPress={() => auth.signOut()}>out</Button>

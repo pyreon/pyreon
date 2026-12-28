@@ -285,6 +285,28 @@ val pluralCases: List<Triple<String, Double, String>> = listOf(
 )
 // </plural-cases>
 
+// <number-text-cases>
+// SHARED with the Swift suite: every text is what the web `t()` writes for that number.
+val numberTextCases: List<Pair<Double, String>> = listOf(
+    Pair(0.0, "0"),
+    Pair(-0.0, "0"),
+    Pair(1.0, "1"),
+    Pair(5.0, "5"),
+    Pair(-3.0, "-3"),
+    Pair(5.5, "5.5"),
+    Pair(0.1, "0.1"),
+    Pair(1234567.0, "1234567"),
+    Pair(1234567.89, "1234567.89"),
+    Pair(1e15, "1000000000000000"),
+    Pair(1e20, "100000000000000000000"),
+    Pair(1e21, "1e+21"),
+    Pair(1.5e300, "1.5e+300"),
+    Pair(0.000001, "0.000001"),
+    Pair(1e-7, "1e-7"),
+    Pair(-2.5e-9, "-2.5e-9"),
+)
+// </number-text-cases>
+
 fun testI18nLookup() {
     val i18n = PyreonI18n(
         initialLocale = "de",
@@ -304,6 +326,51 @@ fun testI18nInterpolation() {
     )
     check(i18n.t("greet", mapOf("name" to "Ada", "n" to 3)) == "Hello Ada, you have 3!") {
         "{{name}} placeholders replace with stringified values"
+    }
+}
+
+/** A number in a text reads as on the web, as `{{name}}` and as `{{count}}`. */
+fun testI18nNumberText() {
+    val i18n = PyreonI18n("en", mapOf("en" to mapOf("value" to "{{v}} m", "counted" to "{{count}} m")))
+    fun expect(key: String, name: String, value: Any?, text: String) {
+        val out = i18n.t(key, mapOf(name to value))
+        check(out == "$text m") { "{{$name}} with $value: $out" }
+    }
+    val special = listOf(
+        Double.NaN to "NaN",
+        Double.POSITIVE_INFINITY to "Infinity",
+        Double.NEGATIVE_INFINITY to "-Infinity",
+    )
+    for ((number, text) in numberTextCases + special) {
+        expect("value", "v", number, text)
+        expect("counted", "count", number, text)
+    }
+    expect("value", "v", 5, "5")
+    expect("value", "v", Long.MAX_VALUE, "9223372036854775807")
+    expect("value", "v", true, "true")
+    for (text in listOf("5.0", "1e21", "-0", "nan", "007")) {
+        expect("value", "v", text, text)
+        expect("counted", "count", text, text)
+    }
+}
+
+/** The text of the count does not change which plural form is chosen. */
+fun testI18nNumberTextKeepsThePluralForm() {
+    val i18n = PyreonI18n(
+        "en",
+        mapOf("en" to mapOf("items_zero" to "none", "items_one" to "{{count}} item", "items_other" to "{{count}} items")),
+    )
+    val forms = listOf<Pair<Any, String>>(
+        1.0 to "1 item",
+        2.0 to "2 items",
+        -0.0 to "none",
+        1e21 to "1e+21 items",
+        Double.NaN to "NaN items",
+        "1.0" to "1.0 item",
+    )
+    for ((count, text) in forms) {
+        val out = i18n.t("items", mapOf("count" to count))
+        check(out == text) { "count $count: $out, not $text" }
     }
 }
 
@@ -418,6 +485,8 @@ fun testPreferredLocalesReadsTheSource() {
 fun main() {
     testI18nLookup()
     testI18nInterpolation()
+    testI18nNumberText()
+    testI18nNumberTextKeepsThePluralForm()
     testI18nPlurals()
     testI18nCldrAndLocaleSwitch()
     testI18nBareKeyIsSingular()

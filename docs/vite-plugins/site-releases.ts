@@ -12,6 +12,10 @@
  *   - `git log` → the date each version was written (omitted when git or the
  *     history is unavailable, e.g. a shallow clone).
  *
+ * The one thing the repository does not know is which versions npm has. The
+ * docs deploy asks npm and passes the list in `PYREON_NPM_VERSIONS`; without it
+ * (a local build, npm not answering) every version in the changelogs is shown.
+ *
  * Never fails the build, like `open-stats.ts`: any error yields
  * `{ ok: false, reason }` and the page says the history is unavailable.
  */
@@ -19,7 +23,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Logger, Plugin } from 'vite'
-import { mergeReleases, summarizeChangesets, type ReleaseData } from '../src/site/releases/parse'
+import { mergeReleases, parseNpmVersions, summarizeChangesets, type ReleaseData } from '../src/site/releases/parse'
 
 const VIRTUAL_ID = 'virtual:pyreon-site-releases'
 const RESOLVED_ID = `\0${VIRTUAL_ID}`
@@ -92,18 +96,21 @@ function gitDate(root: string, version: string): string | null {
   }
 }
 
-export function collect(root: string): ReleaseData {
+export function collect(root: string, npmVersions = process.env.PYREON_NPM_VERSIONS): ReleaseData {
   try {
     const changelogs = publishedChangelogs(root)
     if (changelogs.length === 0) return { ok: false, reason: 'no package CHANGELOG.md found', releases: [], unreleased: null }
-    const releases = mergeReleases(changelogs, RELEASES_SHOWN, (v) => gitDate(root, v))
+    const { releases, waiting } = mergeReleases(changelogs, RELEASES_SHOWN, (v) => gitDate(root, v), { onNpm: parseNpmVersions(npmVersions) })
     const csDir = join(root, '.changeset')
+    // In pre mode the changeset files stay after a release candidate took them up; `pre.json` lists those.
+    const pre = join(csDir, 'pre.json')
+    const taken = existsSync(pre) ? (JSON.parse(readFileSync(pre, 'utf8')) as { changesets?: string[] }).changesets ?? [] : []
     const files = existsSync(csDir)
       ? readdirSync(csDir)
-          .filter((f) => f.endsWith('.md') && f !== 'README.md')
+          .filter((f) => f.endsWith('.md') && f !== 'README.md' && !taken.includes(f.slice(0, -3)))
           .map((f) => readFileSync(join(csDir, f), 'utf8'))
       : []
-    return { ok: true, reason: '', releases, unreleased: summarizeChangesets(files) }
+    return { ok: true, reason: '', releases, unreleased: summarizeChangesets(files, waiting) }
   } catch (err) {
     return { ok: false, reason: (err as Error).message, releases: [], unreleased: null }
   }

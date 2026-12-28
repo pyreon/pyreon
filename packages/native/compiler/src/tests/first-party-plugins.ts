@@ -108,6 +108,29 @@ export function transform(source: string, options: EmitOptions): TransformResult
   return firstPartyCompiler.transform(source, options)
 }
 
+/** A compile the compiler refused: no code, the refusal's reasons as `warnings`, and the whole message as `refused`. */
+export interface Refusable extends TransformResult {
+  readonly refused?: string | undefined
+}
+
+/**
+ * `transform`, where the compiler may REFUSE the source with a `[Pyreon]` compile error — a declaration that cannot lower
+ * while the component still reads it, or a request that cannot be built (#5162). A refusal comes back as `refused`, with
+ * the reasons it lists as `warnings` and no code, so a test of WHY a construct cannot lower reads the reasons the same way
+ * either way. Every such test must still assert which outcome it expects (`refused` set, or not).
+ */
+export function transformOrRefusal(source: string, options: EmitOptions): Refusable {
+  try {
+    return firstPartyCompiler.transform(source, options)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (!message.startsWith('[Pyreon] ')) throw error
+    const reasons = message.split('\n  - ').slice(1)
+
+    return { code: '', warnings: reasons, refused: message }
+  }
+}
+
 /** Explicit first-party fixture stubs; callers may also provide their own plugin augmentations. */
 function fixtureOptions(options?: ValidateOptions): ValidateOptions {
   return {

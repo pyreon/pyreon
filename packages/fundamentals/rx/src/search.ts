@@ -1,5 +1,4 @@
-import { computed } from '@pyreon/reactivity'
-import type { ReadableSignal } from './types'
+import { computed, type ReadonlySignal } from '@pyreon/reactivity'
 import { isSignal } from './types'
 
 /**
@@ -12,26 +11,26 @@ import { isSignal } from './types'
  * ```
  */
 export function search<T>(
-  source: ReadableSignal<readonly T[]>,
-  query: ReadableSignal<string> | string,
+  source: ReadonlySignal<readonly T[]>,
+  query: ReadonlySignal<string> | string,
   keys: readonly (keyof T)[],
 ): ReturnType<typeof computed<T[]>>
 export function search<T>(
   source: readonly T[],
-  query: ReadableSignal<string>,
+  query: ReadonlySignal<string>,
   keys: readonly (keyof T)[],
 ): ReturnType<typeof computed<T[]>>
 export function search<T>(source: readonly T[], query: string, keys: readonly (keyof T)[]): T[]
 export function search<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
-  query: ReadableSignal<string> | string,
+  source: ReadonlySignal<readonly T[]> | readonly T[],
+  query: ReadonlySignal<string> | string,
   keys: readonly (keyof T)[],
 ): any {
   const isReactive = isSignal(source) || isSignal(query)
 
   const doSearch = (): T[] => {
-    const arr = isSignal(source) ? (source as ReadableSignal<readonly T[]>)() : source
-    const q = (isSignal(query) ? (query as ReadableSignal<string>)() : query).toLowerCase().trim()
+    const arr = isSignal(source) ? (source as ReadonlySignal<readonly T[]>)() : source
+    const q = (isSignal(query) ? (query as ReadonlySignal<string>)() : query).toLowerCase().trim()
     // An empty query returns the source array itself, as before: a copy would
     // give a new reference on every whitespace-only keystroke and re-notify
     // every computed downstream. The source is only read through the result.

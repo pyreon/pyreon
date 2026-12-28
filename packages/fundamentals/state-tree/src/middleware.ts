@@ -41,8 +41,7 @@ export function runAction(
   args: unknown[],
 ): unknown {
   // Guard: an action invoked on a destroyed instance is almost always a bug
-  // (a stale handler firing after teardown). Dev-warn + no-op; direct signal
-  // writes stay unguarded (the documented escape hatch). Tree-shaken in prod.
+  // (a stale handler firing after teardown). Dev-warn + no-op. Tree-shaken in prod.
   if (!meta.alive) {
     /* v8 ignore start -- dev-only warning; the production branch is tree-shaken and never taken under test */
     if (process.env.NODE_ENV !== 'production') {
@@ -55,21 +54,30 @@ export function runAction(
     return undefined
   }
 
+  // The chain of this call. `addMiddleware` and its unsubscribe function replace
+  // the list instead of changing it, so a middleware that removes itself while
+  // it runs does not move the others, and none of them is skipped. One that is
+  // added while the call runs starts with the next call.
+  const chain = meta.middlewares
+
   // Zero-middleware fast path (the overwhelmingly common case — middleware is
   // opt-in). Without it, every action call allocated the `call` object literal,
   // the `` `/${name}` `` path string (read only by middleware), and the
   // `dispatch` closure, only to fall straight through to `fn(...args)`. Mirrors
   // `@pyreon/store`'s `wrapAction`, which already skips its ActionContext
   // allocation when there are no listeners.
-  if (meta.middlewares.length === 0) return fn(...args)
+  if (chain.length === 0) return fn(...args)
 
   const call: ActionCall = { name, args, path: `/${name}` }
 
   const dispatch = (idx: number, c: ActionCall): unknown => {
-    if (idx >= meta.middlewares.length) return fn(...c.args)
-    const mw = meta.middlewares[idx]
+    let i = idx
+    // One that was removed since the call began (or by `destroy`) does not run.
+    while (i < chain.length && !meta.middlewares.includes(chain[i]!)) i++
+    const mw = chain[i]
     if (!mw) return fn(...c.args)
-    return mw(c, (nextCall) => dispatch(idx + 1, nextCall))
+
+    return mw(c, (nextCall) => dispatch(i + 1, nextCall))
   }
 
   return dispatch(0, call)
@@ -94,10 +102,14 @@ export function runAction(
 export function addMiddleware(instance: object, middleware: MiddlewareFn): () => void {
   const meta = instanceMeta.get(instance)
   if (!meta) throw new Error('[Pyreon] state-tree addMiddleware: not a model instance')
-  meta.middlewares.push(middleware)
+  // Each registration has an identity of its own, so the unsubscribe function
+  // removes this one, also when the same middleware is added twice. A missing
+  // function (untyped code) passes the call on.
+  const entry: MiddlewareFn = (call, next) => (middleware ? middleware(call, next) : next(call))
+  meta.middlewares = [...meta.middlewares, entry]
+
   return () => {
-    const idx = meta.middlewares.indexOf(middleware)
-    if (idx !== -1) meta.middlewares.splice(idx, 1)
+    meta.middlewares = meta.middlewares.filter((mw) => mw !== entry)
   }
 }
 

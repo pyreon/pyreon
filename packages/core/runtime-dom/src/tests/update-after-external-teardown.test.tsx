@@ -18,7 +18,7 @@ import type { VNode } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../index'
-import { query } from '@pyreon/test-utils'
+import { expectCleanUpdate, query } from '@pyreon/test-utils'
 
 let container: HTMLElement
 let errors: string[]
@@ -71,7 +71,7 @@ describe('a <For> whose markers were removed from underneath it', () => {
     const rows = signal<Row[]>([{ id: 1 }])
     const dispose = mount(app(() => rows()), container)
     wipe()
-    expect(() => rows.set([{ id: 1 }, { id: 2 }])).not.toThrow()
+    expectCleanUpdate(() => rows.set([{ id: 1 }, { id: 2 }]))
     expect(errors.join('\n'), 'and nothing was reported').not.toMatch(/effect error/i)
     dispose()
   })
@@ -91,7 +91,7 @@ describe('a <For> whose markers were removed from underneath it', () => {
     const rows = signal<Row[]>([{ id: 1 }, { id: 2 }])
     const dispose = mount(app(() => rows()), container)
     wipe()
-    expect(() => rows.set([])).not.toThrow()
+    expectCleanUpdate(() => rows.set([]))
     dispose()
   })
 
@@ -99,7 +99,7 @@ describe('a <For> whose markers were removed from underneath it', () => {
     const rows = signal<Row[]>([{ id: 1 }, { id: 2 }, { id: 3 }])
     const dispose = mount(app(() => rows()), container)
     wipe()
-    expect(() => rows.set([{ id: 3 }, { id: 1 }, { id: 2 }])).not.toThrow()
+    expectCleanUpdate(() => rows.set([{ id: 3 }, { id: 1 }, { id: 2 }]))
     dispose()
   })
 
@@ -128,7 +128,7 @@ describe('a keyed ARRAY whose markers were removed from underneath it', () => {
     const items = signal([1])
     const dispose = mount(render(() => items()), container)
     wipe()
-    expect(() => items.set([1, 2, 3])).not.toThrow()
+    expectCleanUpdate(() => items.set([1, 2, 3]))
     expect(container.querySelectorAll('li')).toHaveLength(0)
     dispose()
   })
@@ -137,7 +137,7 @@ describe('a keyed ARRAY whose markers were removed from underneath it', () => {
     const items = signal([1, 2])
     const dispose = mount(render(() => items()), container)
     wipe()
-    expect(() => items.set([])).not.toThrow()
+    expectCleanUpdate(() => items.set([]))
     dispose()
   })
 })
@@ -155,7 +155,7 @@ describe('a reactive TEXT binding whose node was removed from underneath it', ()
     const v = signal('a')
     const dispose = mount(h('p', { class: 'host' }, () => v()), container)
     wipe()
-    expect(() => v.set('b')).not.toThrow()
+    expectCleanUpdate(() => v.set('b'))
     expect(container.textContent).toBe('')
     dispose()
   })
@@ -166,7 +166,7 @@ describe('a reactive TEXT binding whose node was removed from underneath it', ()
     const v = signal<string | VNode>('a')
     const dispose = mount(h('p', { class: 'host' }, () => v()), container)
     wipe()
-    expect(() => v.set(h('em', { class: 'up' }, 'x'))).not.toThrow()
+    expectCleanUpdate(() => v.set(h('em', { class: 'up' }, 'x')))
     expect(container.querySelector('.up')).toBeNull()
     dispose()
   })
@@ -191,7 +191,7 @@ describe('a reactive ATTRIBUTE binding whose element was removed', () => {
     const dispose = mount(h('p', { class: () => cls() }, 'x'), container)
     const el = query(container, 'p')
     el.remove()
-    expect(() => cls.set('b')).not.toThrow()
+    expectCleanUpdate(() => cls.set('b'))
     expect(el.className, 'it still wrote, to the detached node').toBe('b')
     dispose()
   })

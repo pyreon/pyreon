@@ -21,8 +21,9 @@ export type {
   SpeculationRules,
   StyleTag,
   UseHeadInput,
+  WithDataAttributes,
 } from './context'
 export { createHeadContext, HeadContext } from './context'
 export type { HeadProviderProps } from './provider'
-export { HeadProvider } from './provider'
+export { HeadProvider, provideHead } from './provider'
 export { useHead } from './use-head'

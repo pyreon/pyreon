@@ -11,7 +11,7 @@
  * - the `equals: (a, b) => a === b` memoizer firing on re-eval
  * - the reactive-update ref wrapper (with/without a user-supplied ref,
  *   function and object forms)
- * - the renderEffect's classList toggle when `el` is set and the class
+ * - the renderEffect's class swap when `el` is set and the class
  *   changes (remove-old + add-new)
  * - the Tier-2 `classCache` and Element-layer `elClassCache` hit paths
  * - the final `h()` children spread (array, single, none)
@@ -23,27 +23,13 @@ import { sheet } from '../sheet'
 import { styled } from '../styled'
 import { ThemeContext } from '../theme-context'
 
-// A minimal element double that records classList mutations, so the
-// renderEffect's `el.classList.remove/add` can be asserted without a real
-// DOM mount (styler has no @pyreon/runtime-dom dependency).
-interface FakeEl {
-  classes: Set<string>
-  classList: { add(c: string): void; remove(c: string): void }
-}
-function fakeEl(initial?: string): FakeEl {
-  const classes = new Set<string>()
-  if (initial) classes.add(initial)
-  return {
-    classes,
-    classList: {
-      add: (c: string) => {
-        classes.add(c)
-      },
-      remove: (c: string) => {
-        classes.delete(c)
-      },
-    },
-  }
+// The class swap of the renderEffect works on whatever element the ref gets, so
+// a detached one is enough (styler has no @pyreon/runtime-dom dependency).
+const element = (initial = ''): HTMLElement => {
+  const el = document.createElement('div')
+  el.className = initial
+
+  return el
 }
 
 function pushTheme() {
@@ -59,7 +45,7 @@ describe('DynamicStyled — reactive client path', () => {
     sheet.clearCache()
   })
 
-  it('both axes reactive: ref fires, signal change toggles classList', () => {
+  it('both axes reactive: ref fires, signal change swaps the class', () => {
     const color = signal('rgb(1, 0, 0)')
     const rs = () => ({ color: color() })
     const rsState = () => ({ state: 'a' })
@@ -70,13 +56,35 @@ describe('DynamicStyled — reactive client path', () => {
     expect(initial).toMatch(/^pyr-/)
     expect(typeof vnode.props.ref).toBe('function')
 
-    const el = fakeEl(initial)
+    const el = element(initial)
     vnode.props.ref(el) // anonymous ref wrapper, no originalRef
 
-    color.set('rgb(2, 0, 0)') // computed re-evals → equals(a,b) → renderEffect toggles
-    const after = [...el.classes]
+    color.set('rgb(2, 0, 0)') // computed re-evals → equals(a,b) → renderEffect swaps
+    const after = [...el.classList]
     expect(after.length).toBe(1)
     expect(after[0]).not.toBe(initial)
+  })
+
+  it.each([
+    ['one level', (css: any) => css('div')],
+    ['two levels', (css: any) => styled(css('div') as any)`margin: 0;`],
+  ])('the new class stands where the old one was, between the class of the component inside and that of the caller: %s', (_name, make) => {
+    const color = signal('rgb(1, 0, 0)')
+    const Comp = make((tag: any) => styled(tag)`color: ${(p: any) => p.$rocketstyle?.color};`) as any
+    const vnode = Comp({ $rocketstyle: () => ({ color: color() }), $rocketstate: () => ({}) })
+    const first = vnode.props.class as string
+    const el = element(`inside ${first} caller`)
+    vnode.props.ref(el)
+
+    color.set('rgb(2, 0, 0)')
+    const next = el.className.split(' ')
+    expect(next).toHaveLength(first.split(' ').length + 2)
+    expect(next.at(0)).toBe('inside')
+    expect(next.at(-1)).toBe('caller')
+    expect(el.className).not.toBe(`inside ${first} caller`)
+
+    color.set('rgb(1, 0, 0)')
+    expect(el.className).toBe(`inside ${first} caller`)
   })
 
   it('one axis reactive, the other a static object (computed mixed-read branch)', () => {
@@ -87,10 +95,10 @@ describe('DynamicStyled — reactive client path', () => {
     const Comp = styled('div')`color: ${(p: any) => p.$rocketstyle?.color};` as any
     const vnode = Comp({ $rocketstyle: rs, $rocketstate: { state: 's' } })
     expect(vnode.props.class).toMatch(/^pyr-/)
-    const el = fakeEl(vnode.props.class)
+    const el = element(vnode.props.class)
     vnode.props.ref(el)
     color.set('rgb(4, 0, 0)')
-    expect([...el.classes][0]).not.toBe(vnode.props.class)
+    expect([...el.classList][0]).not.toBe(vnode.props.class)
   })
 
   it('reactive ref wrapper forwards a user-supplied FUNCTION ref', () => {
@@ -101,7 +109,7 @@ describe('DynamicStyled — reactive client path', () => {
       received = node
     }
     const vnode = Comp({ $rocketstyle: rs, $rocketstate: () => ({}), ref: userRef })
-    const el = fakeEl()
+    const el = element()
     vnode.props.ref(el)
     expect(received).toBe(el) // originalRef function branch fired
   })
@@ -111,7 +119,7 @@ describe('DynamicStyled — reactive client path', () => {
     const Comp = styled('div')`color: ${(p: any) => p.$rocketstyle?.color};` as any
     const userRef: { current: unknown } = { current: null }
     const vnode = Comp({ $rocketstyle: rs, $rocketstate: () => ({}), ref: userRef })
-    const el = fakeEl()
+    const el = element()
     vnode.props.ref(el)
     expect(userRef.current).toBe(el) // originalRef object branch fired
   })
@@ -129,10 +137,10 @@ describe('DynamicStyled — reactive client path', () => {
     const vnode = Comp({ $rocketstyle: { color: 'red' }, $rocketstate: rsState })
     const initial = vnode.props.class as string
     expect(initial).toMatch(/^pyr-/)
-    const el = fakeEl(initial)
+    const el = element(initial)
     vnode.props.ref(el)
     stateSig.set('b') // computed reruns; $rs read via the static arm
-    expect([...el.classes][0]).not.toBe(initial)
+    expect([...el.classList][0]).not.toBe(initial)
   })
 
   it('transition from an EMPTY initial class to a non-empty class (newClass/currentClassName guards)', () => {
@@ -147,14 +155,14 @@ describe('DynamicStyled — reactive client path', () => {
     const vnode = Comp({ $rocketstyle: rs, $rocketstate: () => ({}) })
     // Empty CSS → empty class → buildProps sets no `class` prop at all.
     expect(vnode.props.class).toBeUndefined()
-    const el = fakeEl() // no initial class
+    const el = element() // no initial class
     vnode.props.ref(el)
     on.set(true) // empty → non-empty: currentClassName falsy, newClass truthy
-    const afterOn = [...el.classes]
+    const afterOn = [...el.classList]
     expect(afterOn.length).toBe(1)
     expect(afterOn[0]).toMatch(/^pyr-/)
     on.set(false) // non-empty → empty: currentClassName truthy, newClass falsy
-    expect([...el.classes]).toEqual([])
+    expect([...el.classList]).toEqual([])
   })
 
   it('signal change to the SAME resolved class does not toggle (equals short-circuit)', () => {
@@ -168,10 +176,10 @@ describe('DynamicStyled — reactive client path', () => {
     const Comp = styled('div')`color: ${(p: any) => p.$rocketstyle?.color};` as any
     const vnode = Comp({ $rocketstyle: rs, $rocketstate: () => ({}) })
     const initial = vnode.props.class as string
-    const el = fakeEl(initial)
+    const el = element(initial)
     vnode.props.ref(el)
     tick.set(1) // computed reruns but resolves the same class
-    expect([...el.classes]).toEqual([initial])
+    expect([...el.classList]).toEqual([initial])
   })
 })
 

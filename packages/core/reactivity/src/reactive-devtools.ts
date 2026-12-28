@@ -1005,8 +1005,8 @@ export function _rdSelectorUpdater(
  * @internal — label a binding after the fact, for helpers whose kind the DOM
  * setters cannot report (text nodes, child subtrees, lists). `handle` is what
  * the helper holds: the disposer `renderEffect` / `_bind` returned, the
- * `Effect` an `effect()` returned, or the raw updater it passed to
- * `direct()`. A dead binding (`_noopDispose`) carries no id and is ignored.
+ * `Effect` an `effect()` returned, or what `direct()` stored for its updater
+ * (`_directRunner`). A dead binding (`_noopDispose`) carries no id and is ignored.
  *
  * `kind === null` keeps whatever the first run's DOM setter reported (`dom`
  * when none did) and only applies `loc`. `mounted` counts the helper's own
@@ -1028,8 +1028,7 @@ export function _rdLabelBinding(
   mounted = false,
 ): void {
   if (process.env.NODE_ENV !== 'production') {
-    let id = (handle as { __pxRdId?: number }).__pxRdId
-    if (id === undefined) id = (_directWrap.get(handle) as { __pxRdId?: number } | undefined)?.__pxRdId
+    const id = (handle as { __pxRdId?: number }).__pxRdId
     if (id === undefined) return
     const rec = _byId.get(id)
     if (rec === undefined) return

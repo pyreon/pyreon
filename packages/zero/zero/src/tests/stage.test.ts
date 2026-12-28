@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { materialize, stageClientThenServer } from '../adapters/stage'
+import { materialize, stageClientThenServer, stagePrerenderedPaths } from '../adapters/stage'
 
 // Real-fs tests for the adapter staging primitive. The bug this guards
 // (Bug A — "SSR/ISR unrunnable") is a copy-into-self EINVAL that fires ONLY
@@ -138,6 +138,37 @@ describe('stageClientThenServer', () => {
     expect(existsSync(join(dist, 'client', 'server'))).toBe(false)
     // Server stays in place (same-dir dest → no-op).
     expect(existsSync(join(dist, 'server', 'entry-server.js'))).toBe(true)
+  })
+
+  it('leaves the build-internal files out of the client, whose files are all served', async () => {
+    const dist = join(TMP, 'internal')
+    await mkdir(join(dist, '.vite'), { recursive: true })
+    await mkdir(join(dist, 'server'), { recursive: true })
+    await writeFile(join(dist, 'index.html'), '<html></html>')
+    await writeFile(join(dist, '.vite', 'manifest.json'), '{}')
+    await writeFile(join(dist, '_pyreon-ssg-paths.json'), '{"paths":["/"]}')
+    await writeFile(join(dist, 'server', 'entry-server.js'), 'export default () => {}')
+
+    await stageClientThenServer(
+      { clientOutDir: dist, serverEntry: join(dist, 'server', 'entry-server.js') },
+      { clientDest: join(dist, 'client'), serverDest: join(dist, 'server') },
+    )
+
+    expect(await readdir(join(dist, 'client'))).toEqual(['index.html'])
+    expect(existsSync(join(dist, '_pyreon-ssg-paths.json'))).toBe(true)
+  })
+
+  it('puts the list of prerendered paths beside the server, and removes an old one', async () => {
+    const dist = join(TMP, 'paths')
+    const list = join(dist, '_pyreon-ssg-paths.json')
+    await mkdir(join(dist, 'server'), { recursive: true })
+    await writeFile(list, '{"paths":["/"]}')
+    await stagePrerenderedPaths(dist, join(dist, 'server'))
+    expect(await readFile(join(dist, 'server', '_pyreon-ssg-paths.json'), 'utf8')).toBe('{"paths":["/"]}')
+
+    await rm(list)
+    await stagePrerenderedPaths(dist, join(dist, 'server'))
+    expect(existsSync(join(dist, 'server', '_pyreon-ssg-paths.json'))).toBe(false)
   })
 
   it('copies the server bundle to a disjoint dest (vercel/netlify/cloudflare shape)', async () => {

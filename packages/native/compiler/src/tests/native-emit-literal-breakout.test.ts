@@ -28,7 +28,7 @@ import {
   emitKotlinRocketstyleModifier,
   emitSwiftRocketstyleModifier,
 } from '../../../../ui-system/rocketstyle/src/native-plugin/emit-rocketstyle'
-import { parseRocketstyle } from '../../../../ui-system/rocketstyle/src/native-plugin/parse-rocketstyle'
+import { parseRocketstyle } from './parse-rocketstyle'
 import { transform } from './first-party-plugins'
 
 type Target = 'swift' | 'kotlin'

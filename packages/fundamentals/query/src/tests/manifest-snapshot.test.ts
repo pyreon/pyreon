@@ -16,7 +16,7 @@ import queryManifest from '../manifest'
 
 describe('gen-docs — query snapshot', () => {
   it('renders @pyreon/query to its expected llms.txt bullet', () => {
-    expect(renderLlmsTxtLine(queryManifest)).toMatchInlineSnapshot(`"- [@pyreon/query](https://pyreon.dev/docs/reference/query): TanStack Query adapter with signal-driven results + WebSocket subscriptions + SSE (useSSE). \`useQuery\` / \`useInfiniteQuery\` / \`useQueries\` / \`useSuspenseQuery\` take options as a FUNCTION (not an object) so \`queryKey\` and other fields can read Pyreon signals. TanStack core uses an object; Pyreon wraps so changing a tracked signal re-runs the observer options and refetches automatically."`)
+    expect(renderLlmsTxtLine(queryManifest)).toMatchInlineSnapshot(`"- [@pyreon/query](https://pyreon.dev/docs/reference/query): TanStack Query adapter with signal-driven results + WebSocket subscriptions + SSE (useSSE). \`useQuery\` / \`useInfiniteQuery\` / \`useQueries\` take options as a FUNCTION (not an object) so \`queryKey\` and other fields can read Pyreon signals. TanStack core uses an object; Pyreon wraps so changing a tracked signal re-runs the observer options and refetches automatically."`)
   })
 
   it('renders @pyreon/query to its expected llms-full.txt section — full body snapshot', () => {
@@ -35,9 +35,8 @@ describe('gen-docs — query snapshot', () => {
         useInfiniteQuery,
         useSubscription,
         useSSE,
-        useSuspenseQuery,
-        QuerySuspense,
       } from '@pyreon/query'
+      import { Async } from '@pyreon/core'
 
       // 1. Declare the client once. It is request-scoped on a server: during a
       //    server request every call (hooks, loaders, dehydrate) runs on that
@@ -97,20 +96,20 @@ describe('gen-docs — query snapshot', () => {
       })
       // sse.data() — last parsed message. sse.lastEventId() honours SSE \`id\` field.
 
-      // 6. Suspense — useSuspenseQuery narrows \`data\` to Signal<TData> (never
-      //    undefined). Pair with QuerySuspense to gate children on success.
-      const profile = useSuspenseQuery(() => ({
+      // 6. <Async> from @pyreon/core shows the states of a query. The content gets
+      //    the data as an accessor and updates in place; an array shows several.
+      const profile = useQuery(() => ({
         queryKey: ['profile', userId()],
         queryFn: fetchProfile,
       }))
 
-      <QuerySuspense
-        query={profile}
-        fallback={<Spinner />}
-        error={(err) => <ErrorCard message={String(err)} />}
+      <Async
+        of={profile}
+        pending={<Spinner />}
+        error={(err) => <ErrorCard message={String(err)} retry={() => profile.refetch()} />}
       >
-        {() => <ProfileCard name={profile.data().name} />}
-      </QuerySuspense>
+        {(data) => <ProfileCard name={data().name} />}
+      </Async>
 
       // 7. useInfiniteQuery — reactive pages + fetchNextPage / fetchPreviousPage.
       const feed = useInfiniteQuery(() => ({
@@ -121,13 +120,15 @@ describe('gen-docs — query snapshot', () => {
       }))
       \`\`\`
 
-      > **Options as a function**: \`useQuery\` / \`useInfiniteQuery\` / \`useQueries\` / \`useSuspenseQuery\` take options as a FUNCTION (not an object) so \`queryKey\` and other fields can read Pyreon signals. TanStack core uses an object; Pyreon wraps so changing a tracked signal re-runs the observer options and refetches automatically.
+      > **Options as a function**: \`useQuery\` / \`useInfiniteQuery\` / \`useQueries\` take options as a FUNCTION (not an object) so \`queryKey\` and other fields can read Pyreon signals. TanStack core uses an object; Pyreon wraps so changing a tracked signal re-runs the observer options and refetches automatically.
       >
       > **Signals all the way down**: \`result.data\`, \`.error\`, \`.isFetching\`, etc. are independent \`Signal<T>\` values — not plain properties. Call them (\`user.data()\`) to read, and each field-level read only subscribes to that field so templates re-render with maximum precision.
       >
       > **Real-time + cache**: \`useSubscription\` (WebSocket) and \`useSSE\` (Server-Sent Events) both hand their \`onMessage\` callback the active \`QueryClient\`. Invalidate or patch queries directly from push updates instead of duplicating server state in a parallel signal store.
       >
-      > **Suspense data is non-undefined**: \`useSuspenseQuery\` narrows \`data: Signal<TData>\` (never undefined). Read it unconditionally inside \`QuerySuspense\` children — the boundary guarantees success before rendering. Outside the boundary, use \`useQuery\` and handle the undefined case.
+      > **Data without the undefined**: \`query.data()\` is undefined until the first load, and its type says so. Inside \`<Async of={query}>\` the content gets an accessor that always has data: \`{(user) => <h1>{user().name}</h1>}\`. There is no separate suspense hook.
+      >
+      > **Sign-out**: Query data belongs to the signed-in user: \`resetScope('user')\` (from \`@pyreon/reactivity\`) cancels the fetches, empties the cache of every client and what is persisted of it, and queries still on the page fetch again. Every mutation in flight ends for good: no callback runs, nothing is retried, and \`mutateAsync()\` rejects with an \`AbortError\`. That includes the one that signs out: end the session, reset and navigate inside its \`mutationFn\`, or mark it \`perUser: false\` when it navigates in \`onSuccess\`. Pass \`perUser: false\` to a query (or in \`defaultOptions.queries\`) for data every user shares, such as a price list. A client that was never given to a \`<QueryClientProvider>\` is not known here: clear it in a \`registerReset()\`.
       "
     `)
   })
@@ -146,10 +147,6 @@ describe('gen-docs — query snapshot', () => {
     expect(keys).toContain('query/usePrefetchInfiniteQuery')
     expect(keys).toContain('query/useSubscription')
     expect(keys).toContain('query/useSSE')
-    expect(keys).toContain('query/useSuspenseQuery')
-    expect(keys).toContain('query/useSuspenseInfiniteQuery')
-    expect(keys).toContain('query/useSuspenseQueries')
-    expect(keys).toContain('query/QuerySuspense')
     expect(keys).toContain('query/useIsFetching')
     expect(keys).toContain('query/useIsMutating')
     expect(keys).toContain('query/QueryErrorResetBoundary')
@@ -161,11 +158,11 @@ describe('gen-docs — query snapshot', () => {
     expect(keys).toContain('query/QueryDevtools')
     expect(keys).toContain('query/Persistence subpath re-exports')
     expect(keys).toContain('query/TanStack core re-exports')
-    expect(keys.length).toBe(31)
+    expect(keys.length).toBe(28)
 
     // Spot-check flagship entry density
     const useQuery = record['query/useQuery']!
-    expect(useQuery.mistakes?.split('\n').length).toBe(5)
+    expect(useQuery.mistakes?.split('\n').length).toBe(6)
     expect(useQuery.notes).toContain('fine-grained reactive signals')
     expect(useQuery.notes).toContain('FUNCTION')
     expect(useQuery.notes).toContain('See also:')
@@ -181,11 +178,6 @@ describe('gen-docs — query snapshot', () => {
     expect(mut.mistakes?.split('\n').length).toBe(3)
     expect(mut.notes).toContain('plain OBJECT')
     expect(mut.notes).toContain('imperative')
-
-    // useSuspenseInfiniteQuery carries boundary-requirement mistakes
-    const suspInf = record['query/useSuspenseInfiniteQuery']!
-    expect(suspInf.mistakes?.split('\n').length).toBe(2)
-    expect(suspInf.mistakes).toContain('QuerySuspense')
 
     // useQueries warns about static arrays
     const queries = record['query/useQueries']!

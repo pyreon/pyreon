@@ -55,11 +55,11 @@ describe('useGeolocation (web)', () => {
     const g = installGeolocation()
     try {
       const geo = useGeolocation()
-      expect(geo.latitude).toBeNull()
-      expect(geo.longitude).toBeNull()
-      expect(geo.accuracy).toBeNull()
-      expect(geo.error).toBeNull()
-      expect(geo.isTracking).toBe(false)
+      expect(geo.latitude()).toBeNull()
+      expect(geo.longitude()).toBeNull()
+      expect(geo.accuracy()).toBeNull()
+      expect(geo.error()).toBeUndefined()
+      expect(geo.isTracking()).toBe(false)
       // Nothing starts on construction — a watch is a battery cost, so it is
       // opt-in, same as the native container.
       expect(g.watchPosition).not.toHaveBeenCalled()
@@ -73,12 +73,12 @@ describe('useGeolocation (web)', () => {
     try {
       const geo = useGeolocation()
       geo.start()
-      expect(geo.isTracking).toBe(true)
+      expect(geo.isTracking()).toBe(true)
       g.emit(37.3349, -122.009, 8)
-      expect(geo.latitude).toBe(37.3349)
-      expect(geo.longitude).toBe(-122.009)
-      expect(geo.accuracy).toBe(8)
-      expect(geo.error).toBeNull()
+      expect(geo.latitude()).toBe(37.3349)
+      expect(geo.longitude()).toBe(-122.009)
+      expect(geo.accuracy()).toBe(8)
+      expect(geo.error()).toBeUndefined()
     } finally {
       g.restore()
     }
@@ -107,7 +107,7 @@ describe('useGeolocation (web)', () => {
       geo.start()
       geo.stop()
       expect(g.clearWatch).toHaveBeenCalledWith(42)
-      expect(geo.isTracking).toBe(false)
+      expect(geo.isTracking()).toBe(false)
 
       geo.stop()
       expect(g.clearWatch).toHaveBeenCalledTimes(1)
@@ -125,11 +125,11 @@ describe('useGeolocation (web)', () => {
       // Prefixed for identification (the `no-error-without-prefix` gate), but
       // the browser's own message must still survive — an app reporting these
       // needs the actual cause, not just a framework tag.
-      expect(geo.error).toContain('[Pyreon]')
-      expect(geo.error).toContain('User denied Geolocation')
+      expect(geo.error()).toContain('[Pyreon]')
+      expect(geo.error()).toContain('User denied Geolocation')
       // A denial ends the watch on every browser; leaving isTracking stuck
       // true would misreport the state forever.
-      expect(geo.isTracking).toBe(false)
+      expect(geo.isTracking()).toBe(false)
     } finally {
       g.restore()
     }
@@ -147,7 +147,7 @@ describe('useGeolocation (web)', () => {
       geo.start()
       expect(g.watchPosition).toHaveBeenCalledTimes(2)
       // The retry clears the stale error rather than leaving it visible.
-      expect(geo.error).toBeNull()
+      expect(geo.error()).toBeUndefined()
     } finally {
       g.restore()
     }
@@ -163,9 +163,9 @@ describe('useGeolocation (web)', () => {
     try {
       const geo = useGeolocation()
       expect(() => geo.start()).not.toThrow()
-      expect(geo.error).toContain('[Pyreon]')
-      expect(geo.error).toContain('unavailable')
-      expect(geo.isTracking).toBe(false)
+      expect(geo.error()).toContain('[Pyreon]')
+      expect(geo.error()).toContain('unavailable')
+      expect(geo.isTracking()).toBe(false)
     } finally {
       Object.defineProperty(globalThis, 'navigator', {
         value: original,

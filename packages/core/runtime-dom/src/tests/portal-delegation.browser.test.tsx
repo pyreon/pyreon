@@ -18,7 +18,9 @@
 import { query } from '@pyreon/test-utils'
 import { describe, expect, it } from 'vitest'
 import { h, Portal } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
+import { mount } from '../index'
 
 describe('<Portal> — event delegation', () => {
   it('delegated onClick fires inside a Portal to document.body', async () => {
@@ -44,6 +46,37 @@ describe('<Portal> — event delegation', () => {
     expect(clicks).toBe(2)
 
     unmount()
+  })
+
+  it('delegated onClick fires inside a Portal to a shadow root', async () => {
+    let clicks = 0
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = host.attachShadow({ mode: 'open' })
+    const { unmount } = mountInBrowser(
+      h('div', null, h(Portal, { target: root }, h('button', { onClick: () => clicks++ }, 'portal'))),
+    )
+    await flush()
+    root.querySelector('button')!.click()
+
+    expect(clicks).toBe(1)
+    unmount()
+    host.remove()
+  })
+
+  it('a page in a shadow root removes what goes away', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = host.attachShadow({ mode: 'open' })
+    const on = signal(true)
+    const unmount = mount([h('i', null, 'stays'), () => (on() ? h('b', null, 'goes') : null)], root)
+
+    expect(root.textContent).toBe('staysgoes')
+    on.set(false)
+    expect(root.textContent).toBe('stays')
+    unmount()
+    expect(root.textContent).toBe('')
+    host.remove()
   })
 
   it('does NOT double-fire app handlers when the portal target is an ancestor (document.body)', async () => {

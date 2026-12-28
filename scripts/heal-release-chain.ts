@@ -16,6 +16,10 @@
  * 3.7-8.9x slower JS transform. The same shape had already eaten v0.46.0
  * and v0.49.0. Three instances = a class, per the repo rule.
  *
+ * Since then the order has changed: `release.ts` pushes the tag and has the
+ * platform packages published BEFORE the JS packages. This script still creates
+ * the GitHub Release, and repairs whatever a version published another way lacks.
+ *
  * ## The design — two layers, each with the RIGHT source of truth
  *
  * PHASE 1 — this run, LOCAL truth. `publish.ts` writes `publish-result.json`
@@ -327,7 +331,7 @@ async function npmVersionExists(pkg: string, version: string): Promise<boolean> 
 
 // ─── chain operations (shared by both phases) ─────────────────────────────
 
-async function ensureUmbrellaTag(tag: string, target: string): Promise<void> {
+export async function ensureUmbrellaTag(tag: string, target: string): Promise<void> {
   console.log(`[heal-release-chain] creating ${tag} at ${target}`)
   sh(['git', 'tag', '--force', tag, target])
   if (!(await pushWithRetry([tag]))) {
@@ -344,31 +348,35 @@ async function ensureUmbrellaTag(tag: string, target: string): Promise<void> {
  * Never double-fires: a second PUBLISHING run after the first would die
  * republishing the same versions.
  */
-async function ensureNativeRun(tag: string): Promise<void> {
+export async function ensureNativeRun(tag: string): Promise<void> {
   // Poll rather than check once: GitHub's run listing lags the push. On
   // 0.53.0 a single check 20s after the tag push saw no run although the
   // push-triggered one had been created 20s earlier, and the dispatch started
   // a duplicate publishing run. release-native's publish step is idempotent,
   // so a duplicate is now harmless — this keeps it from happening at all.
+  let listed = false
   for (let waited = 0; waited < NATIVE_RUN_WAIT_MS; waited += NATIVE_RUN_POLL_MS) {
     await new Promise((r) => setTimeout(r, NATIVE_RUN_POLL_MS))
     const again = sh(
       ['gh', 'run', 'list', '--workflow', NATIVE_WORKFLOW, '--branch', tag, '--limit', '1', '--json', 'databaseId'],
       { allowFail: true },
     )
+    listed = again.ok
     if (!again.ok) {
-      // "No run" and "cannot SEE runs" are different facts. Dispatching blind on
-      // a failed listing could start a SECOND publishing run on top of one the
-      // tag push already triggered — refuse to act on unverifiable state.
-      console.error(
-        `[heal-release-chain] cannot list ${NATIVE_WORKFLOW} runs — refusing to dispatch blind:\n${again.out}`,
-      )
-      process.exit(2)
-    }
-    if (again.out.includes('databaseId')) {
+      console.warn(`[heal-release-chain] cannot list ${NATIVE_WORKFLOW} runs, asking again:\n${again.out}`)
+    } else if (again.out.includes('databaseId')) {
       console.log(`[heal-release-chain] tag push triggered ${NATIVE_WORKFLOW} on its own — no dispatch needed`)
       return
     }
+  }
+  if (!listed) {
+    // "No run" and "cannot SEE runs" are different facts. Dispatching blind on
+    // a failed listing could start a SECOND publishing run on top of one the
+    // tag push already triggered — refuse to act on unverifiable state.
+    console.error(
+      `::error title=Cannot see the ${NATIVE_WORKFLOW} runs of ${tag}::GitHub gave no answer, so none was started. Re-run this job.`,
+    )
+    process.exit(2)
   }
   console.log(`[heal-release-chain] dispatching ${NATIVE_WORKFLOW} for ${tag} (publish=true)`)
   const d = sh(
@@ -482,13 +490,8 @@ async function finalizeCurrentRun(): Promise<void> {
   if (!obs.originHasUmbrellaTag) await ensureUmbrellaTag(tag, 'HEAD')
   if (result.incomplete.length > 0) refuseReleaseForPartial(result.version, result.incomplete)
   else if (!obs.releaseExists) createGithubRelease(tag, result.version)
-  // Fresh publish: the binaries CANNOT be on npm yet (they build from this
-  // tag), so the only question is whether a run exists (retry-run case) —
-  // UNLESS the package the binaries belong to did not publish (see
-  // `nativeDispatchBlockedBy`).
-  const blocker = nativeDispatchBlockedBy(result.incomplete)
-  if (blocker) refuseNativeForPartial(result.version, blocker)
-  else if (!obs.nativeRunExists) await ensureNativeRun(tag)
+  // No native run here: `release.ts` publishes nothing before npm has every
+  // platform package of this version.
   await pushMissingPerPkgTags(result.version)
   console.log('[heal-release-chain] phase 1 done')
 }

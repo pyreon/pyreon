@@ -79,6 +79,27 @@ describe('rocketstyle under cssVariables — measured mode flip', () => {
     unmount()
   })
 
+  it('sheet.clearAll() (HMR) keeps the values of the pairs, for components that render later too', () => {
+    init({ cssVariables: true })
+    const mode = signal<'light' | 'dark'>('light')
+    const Box = makeBox('PurgedBox')
+    const color = (id: string) => {
+      const { container, unmount } = mountInBrowser(h(PyreonUI as any, { theme, mode: () => mode() }, h(Box, { id })))
+      const read = () => getComputedStyle(container.querySelector(`#${id}`)!).backgroundColor
+
+      return { read, unmount }
+    }
+    const before = color('before')
+    expect(before.read()).toBe('rgb(10, 20, 30)')
+    before.unmount()
+    sheet.clearAll()
+    const after = color('after')
+    expect(after.read()).toBe('rgb(10, 20, 30)')
+    mode.set('dark')
+    expect(after.read()).toBe('rgb(200, 100, 50)')
+    after.unmount()
+  })
+
   it('control (flag off): the classic flip re-resolves — the work the var mode removes', () => {
     const mode = signal<'light' | 'dark'>('light')
     const Box = makeBox('ClassicBox')

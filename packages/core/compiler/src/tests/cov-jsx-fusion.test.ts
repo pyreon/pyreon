@@ -145,7 +145,7 @@ describe('jsx.ts — a `key` keeps the template', () => {
   })
 
   it('on a NESTED element: the key is dropped (a DOM parent never reads it)', () => {
-    const out = transformJSX_JS('<div><span key="k" id="a"/></div>', 'in.tsx').code
+    const out = transformJSX_JS('const App = () => <div><span key="k" id="a"/></div>', 'in.tsx').code
     expect(out).toContain('_tpl("<div><span id=\\"a\\"></span></div>", () => null)')
   })
 

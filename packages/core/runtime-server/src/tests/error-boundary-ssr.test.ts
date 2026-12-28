@@ -14,12 +14,21 @@ import {
 } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { createErrorBoundary, _readServerFallback } from '@pyreon/core/internal'
+import { _markFlowControl } from '@pyreon/reactivity/internal'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
 import { _openHandlerScope, _requestShowedFallback } from '../internal'
 
-async function collect(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+/** What the router's `redirect()` and `notFound()` throw, as far as this package sees it (it cannot import the router). */
+const flowControl = (message: string): Error => {
+  const err = new Error(message)
+  _markFlowControl(err)
+
+  return err
+}
+
+async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { value, done } = await reader.read()
@@ -31,8 +40,8 @@ async function collect(stream: ReadableStream<string>): Promise<string> {
 }
 
 /** Every chunk the stream delivered, in order. */
-async function chunks(stream: ReadableStream<string>): Promise<string[]> {
-  const reader = stream.getReader()
+async function chunks(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string[]> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   const out: string[] = []
   for (;;) {
     const { value, done } = await reader.read()
@@ -59,17 +68,18 @@ const EXPECTED = `<main><h1>before</h1>${FALLBACK_RANGE}<footer>after</footer></
 
 /** The late-swap script body (#5185), locked byte for byte (the browser test pins the same). */
 const LATE_SWAP =
-  '(function(i,k,s,h){var t=s.previousSibling,w=document.createTreeWalker(document,128),m,e,n,p,d=0,f,x,z,c,a=[],j,r;' +
+  '(function(i,k,s){var t=s.previousSibling,w=document.createTreeWalker(document,128),m,e,n,p,d=0,f,x,z,c,a=[],j;' +
   'while(m=w.nextNode())if(m.data==="pyreon-l:"+i)break;' +
   'e=m&&m.previousSibling;n=e&&e.previousSibling;p=e&&e.parentNode;' +
   'for(;;){if(!n){if(p&&/^(TBODY|TR|COLGROUP)$/.test(p.nodeName)){n=p.previousSibling;p=p.parentNode;continue}break}' +
   'if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
-  'if(n&&e.nodeType===8&&e.data==="/$"){if(h==null)f=t&&t.content;' +
-  'else try{r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);f=r.createContextualFragment(h)}catch(_){}' +
+  'if(n&&e.nodeType===8&&e.data==="/$"){f=t&&t.content;' +
   'if(f){if(k){x=f.firstChild;while(x.firstChild)f.insertBefore(x.firstChild,x);f.removeChild(x)}' +
   'z=e.parentNode;for(c=n;c!==e;)if(c.contains(e))c=c.firstChild;else{a.push(c);c=c.nextSibling}' +
-  'if(n.parentNode!==z)while((x=f.firstChild)&&x.nodeType===8)n.parentNode.insertBefore(x,n);z.insertBefore(f,e);' +
-  'for(j=0;j<a.length;j++)a[j].remove();e.remove()}}m&&m.remove();t&&t.remove();s.remove()})'
+  'if(n.parentNode!==z){while((x=f.firstChild)&&/^(#c|TEM)/.test(x.nodeName))n.parentNode.insertBefore(x,n);' +
+  'if(!/^(T[DHR]|COL)$/.test((x||s).nodeName))n.parentNode.insertBefore(f,n)}z.insertBefore(f,e);' +
+  'for(j=0;j<a.length;j++)a[j].remove();e.remove()}}m&&m.remove();t&&t.remove();s.remove();' +
+  'z&&!z.firstChild&&document.addEventListener("readystatechange",function(){z.firstChild||z.remove()},{once:1})})'
 
 /** What a released boundary writes after its range when its children failed late (#5185). */
 const lateSwap = (range: string, id = 0, nonce = ''): string =>
@@ -149,10 +159,8 @@ describe('<ErrorBoundary> in renderToString', () => {
 
   it('passes redirect() and notFound() through: they are not errors', async () => {
     quiet()
-    const redirectErr = Object.assign(new Error('Redirect to /login'), {
-      [Symbol.for('pyreon.redirect')]: { url: '/login', status: 307 },
-    })
-    const notFoundErr = Object.assign(new Error('Not Found'), { [Symbol.for('pyreon.notFound')]: true })
+    const redirectErr = flowControl('Redirect to /login')
+    const notFoundErr = flowControl('Not Found')
     const Redirects: ComponentFn = () => {
       throw redirectErr
     }
@@ -249,7 +257,7 @@ describe('<ErrorBoundary> in renderToStream', () => {
       return h('i', null, 'late')
     }
     const Content: ComponentFn = () => h('section', null, h('b', null, 'early'), h(Slow as unknown as ComponentFn, null))
-    const reader = renderToStream(page(h(Content, null)) as never).getReader()
+    const reader = renderToStream(page(h(Content, null)) as never).pipeThrough(new TextDecoderStream()).getReader()
     // Nothing settles the child until the content before it has arrived.
     const first = await reader.read()
     expect(first.value).toBe('<main><h1>before</h1><!--$--><section><b>early</b><!--$pas-->')
@@ -307,12 +315,12 @@ describe('<ErrorBoundary> in renderToStream', () => {
       throw new Error('boom')
     }
     const html = await collect(renderToStream(page(h('div', null, h(LateBoom as unknown as ComponentFn, null))) as never, { nonce: 'n0nce' }))
-    expect(html).toContain(`<!--pyreon-l:0--><template>${FALLBACK_RANGE}</template><script nonce="n0nce">(function(i,k,s,h){`)
+    expect(html).toContain(`<!--pyreon-l:0--><template>${FALLBACK_RANGE}</template><script nonce="n0nce">(function(i,k,s){`)
   })
 
   it('a released boundary passes on what it does not take: redirect() is left out as before', async () => {
     quiet()
-    const redirecting = Object.assign(new Error('redirect'), { [Symbol.for('pyreon.redirect')]: { url: '/x', status: 302 } })
+    const redirecting = flowControl('redirect')
     async function LateRedirect(): Promise<VNodeChild> {
       await tick(2)
       throw redirecting
@@ -364,7 +372,7 @@ describe('<ErrorBoundary> in renderToStream', () => {
         ) as never,
       ),
     )
-    expect(html).toContain(`<template id="pyreon-t-0"><!--$-->${FALLBACK_RANGE}<!--/$--></template>`)
+    expect(html).toContain(`<template id="pyreon-t-0">${FALLBACK_RANGE}</template>`)
     expect(html).not.toContain('partial')
   })
 
@@ -404,7 +412,7 @@ describe('<ErrorBoundary> in renderToStream', () => {
   it('passes redirect() through: the boundary does not render its fallback for it', async () => {
     quiet()
     const Redirects: ComponentFn = () => {
-      throw Object.assign(new Error('Redirect to /login'), { [Symbol.for('pyreon.redirect')]: { url: '/login', status: 307 } })
+      throw flowControl('Redirect to /login')
     }
     const html = await collect(renderToStream(page(h(Redirects, null)) as never))
     expect(html).not.toContain('fallback:')
@@ -431,10 +439,10 @@ describe('<ErrorBoundary> in renderToStream', () => {
     )
     expect(html).not.toContain('loading A')
     expect(html).not.toContain('pyreon-t-0')
-    // The swap helper went out with the dropped attempt; the next boundary writes it again.
-    expect(html).toContain('function __NS(')
+    // The swap helper is no part of the dropped attempt.
+    expect(html.split('function __NS(')).toHaveLength(2)
     expect(html.indexOf('function __NS(')).toBeLessThan(html.indexOf('__NS("pyreon-s-1"'))
-    expect(html).toContain('<template id="pyreon-t-1"><!--$--><!--$pas--><b>B</b><!--$pae--><!--/$--></template>')
+    expect(html).toContain('<template id="pyreon-t-1"><!--$pas--><b>B</b><!--$pae--></template>')
   })
 
   it('a late Suspense child that throws keeps the Suspense fallback (the boundary was already written)', async () => {
@@ -450,7 +458,7 @@ describe('<ErrorBoundary> in renderToStream', () => {
     )
     expect(html).toContain('<i>loading</i>')
     expect(html).not.toContain('fallback: boom')
-    expect(html).not.toContain('<template')
+    expect(html).not.toContain('pyreon-t-')
   })
 
   it('a shell component error stays contained while a Suspense boundary resolves', async () => {
@@ -477,7 +485,7 @@ describe('<ErrorBoundary> in renderToStream', () => {
     )
     // The failed async component's range is closed, so hydration can find its end.
     expect(html).toContain('<!--$pas--><!--pyreon-error--><!--$pae--></div>')
-    expect(html).toContain('<template id="pyreon-t-0"><!--$--><!--$pas--><b>slow</b><!--$pae--><!--/$--></template>')
+    expect(html).toContain('<template id="pyreon-t-0"><!--$pas--><b>slow</b><!--$pae--></template>')
   })
 
   it('writes nothing of the error into production HTML', async () => {
@@ -522,5 +530,24 @@ describe('the request records that a boundary showed its fallback (#5185)', () =
     await other.run(() => collect(renderToStream(page(h('span', null, 'ok')) as never)))
     expect(other.showedFallback).toBe(false)
     other.release()
+  })
+
+  it('a <Suspense> boundary that timed out counts too: the page keeps its fallback', async () => {
+    quiet()
+    async function Slow(): Promise<VNodeChild> {
+      await tick(30)
+      return h('i', null, 'late')
+    }
+    const suspended = (): VNodeChild =>
+      h('div', null, h(Suspense, { fallback: h('b', null, 'waiting') }, h(Slow as unknown as ComponentFn, null)))
+    for (const [suspenseTimeoutMs, showed] of [[1, true], [5_000, false]] as const) {
+      const scope = _openHandlerScope(new Request('http://localhost/'))
+      const html = await scope.run(() => collect(renderToStream(suspended() as never, { suspenseTimeoutMs })))
+      expect(html.includes('<i>late</i>')).toBe(!showed)
+      expect(scope.showedFallback).toBe(showed)
+      scope.release()
+    }
+    // A boundary that failed counts as well: this one only timed out.
+    expect(console.error).not.toHaveBeenCalled()
   })
 })

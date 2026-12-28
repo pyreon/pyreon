@@ -21,6 +21,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { For, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { expectCleanUpdate } from '@pyreon/test-utils'
 import { mount } from '../index'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -206,7 +207,7 @@ describe('a reactive binding swaps between text and a subtree in place', () => {
     const dispose = mount(h('div', null, () => v() as never), container)
     dispose()
     expect(container.textContent).toBe('')
-    expect(() => v.set('after'), 'and the binding is dead').not.toThrow()
+    expectCleanUpdate(() => v.set('after')) // and the binding is dead
   })
 })
 

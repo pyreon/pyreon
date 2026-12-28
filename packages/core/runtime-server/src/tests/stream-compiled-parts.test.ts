@@ -22,8 +22,8 @@ import {
   _setStreamFlushBytes,
 } from '../internal'
 
-async function chunks(s: ReadableStream<string>): Promise<string[]> {
-  const reader = s.getReader()
+async function chunks(s: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string[]> {
+  const reader = s.pipeThrough(new TextDecoderStream()).getReader()
   const out: string[] = []
   for (;;) {
     const { done, value } = await reader.read()
@@ -87,7 +87,7 @@ describe('streamed compiled page — every hole kind', () => {
     const node = _ssrDeferred(
       () => _ssr(['<main>', '', '</main>'], _ssrNode(h(Em, { t: 'shell' })), gate) as never,
     )
-    const reader = renderToStream(asNode(node)).getReader()
+    const reader = renderToStream(asNode(node)).pipeThrough(new TextDecoderStream()).getReader()
     const first = await reader.read()
     // The shell reached the consumer while the hole is still pending.
     expect(first.value).toBe('<main><em>shell</em>')
@@ -134,10 +134,10 @@ describe('renderToStream — abort edges', () => {
       )
     ).join('')
     // The shell (swap helper + fallback) went out before the wait …
-    expect(out).toContain('<div id="pyreon-s-0"><i>fb</i></div>')
+    expect(out).toContain('<!--$--><template id="pyreon-s-0"></template><i>fb</i><!--/$-->')
     // … and nothing resolved after the abort was delivered.
     expect(out).not.toContain('too-late')
-    expect(out).not.toContain('<template')
+    expect(out).not.toContain('pyreon-t-0')
   })
 
   it('closes cleanly (no stream error) when the render throws after an abort', async () => {
@@ -176,8 +176,8 @@ describe('renderToStream — Suspense with no children and no timeout', () => {
         }),
       )
     ).join('')
-    expect(html).toContain('<div id="pyreon-s-0"><i>fb</i></div>')
-    expect(html).toContain('<template id="pyreon-t-0"><!--$--><!--/$--></template>')
+    expect(html).toContain('<!--$--><template id="pyreon-s-0"></template><i>fb</i><!--/$-->')
+    expect(html).toContain('<template id="pyreon-t-0"></template>')
     expect(html).toContain('__NS("pyreon-s-0","pyreon-t-0")')
   })
 })

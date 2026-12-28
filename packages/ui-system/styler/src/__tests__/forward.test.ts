@@ -240,6 +240,79 @@ describe('buildProps', () => {
       const result = buildProps({}, '', true)
       expect(result.class).toBeUndefined()
     })
+
+    it.each([true, false])('takes a list, an object and a mix, as a plain element does (isDOM %s)', (isDOM) => {
+      const classOf = (value: unknown) => buildProps({ class: value }, 'pyr-abc', isDOM).class
+      expect(classOf(['a', false, 'b', null])).toBe('pyr-abc a b')
+      expect(classOf({ on: true, off: false })).toBe('pyr-abc on')
+      expect(classOf(['a', [{ b: true, c: false }, ['d']], undefined])).toBe('pyr-abc a b d')
+      expect(buildProps({ className: ['a', 'b'] }, 'pyr-abc', isDOM).class).toBe('pyr-abc a b')
+    })
+
+    it('an empty value adds nothing: no space at the end and no empty class', () => {
+      for (const value of [[], [false, null], {}, { off: false }, '', false, true, null]) {
+        expect(buildProps({ class: value }, 'pyr-abc', true).class).toBe('pyr-abc')
+        expect('class' in buildProps({ class: value }, '', true)).toBe(false)
+      }
+    })
+
+    it('reads an accessor and a live class in the binding, not when the props are built', () => {
+      let reads = 0
+      const read = () => {
+        reads++
+
+        return ['a', reads > 1 && 'b']
+      }
+      const live = { enumerable: true, configurable: true, get: read }
+      for (const props of [{ class: read }, Object.defineProperty({}, 'class', live), Object.defineProperty({}, 'className', live)]) {
+        reads = 0
+        const result = buildProps(props, 'pyr-abc', true)
+        expect(reads).toBe(0)
+        expect(result.class).toBe('pyr-abc a')
+        expect(result.class).toBe('pyr-abc a b')
+      }
+    })
+
+    it('a live class may give an accessor', () => {
+      const props = Object.defineProperty({}, 'class', { enumerable: true, get: () => () => ({ on: true }) })
+      expect(buildProps(props, 'pyr-abc', true).class).toBe('pyr-abc on')
+      expect(buildProps(props, '', true).class).toBe('on')
+    })
+
+    it('a live class is read together with the current generated class', () => {
+      let generated = 'pyr-one'
+      const props = { class: () => 'u' }
+      const result = buildProps(props, () => generated, true)
+      expect(result.class).toBe('pyr-one u')
+      generated = 'pyr-two'
+      expect(result.class).toBe('pyr-two u')
+    })
+
+    it.each([true, false])('a function as the generated class makes the class live (tag: %s)', (isDOM) => {
+      let generated = 'pyr-one'
+      const result = buildProps({ class: 'u' }, () => generated, isDOM)
+      expect(result.class).toBe('pyr-one u')
+      generated = 'pyr-two'
+      expect(result.class).toBe('pyr-two u')
+      // Handed on to a styled tag inside, it is still live.
+      const inner = buildProps(result, 'pyr-in', true)
+      expect(inner.class).toBe('pyr-in pyr-two u')
+      generated = ''
+      expect(inner.class).toBe('pyr-in u')
+    })
+
+    it('text stays text', () => {
+      const own = Object.getOwnPropertyDescriptor(buildProps({ class: 'u' }, 'pyr-one', false), 'class')
+      expect(own?.value).toBe('pyr-one u')
+      expect('class' in buildProps({}, '', true)).toBe(false)
+    })
+
+    it('with `textClass`, a function as the generated class is a getter only next to a live class', () => {
+      const isLive = (props: object) => !!Object.getOwnPropertyDescriptor(buildProps(props, () => 'pyr-one', true, undefined, true), 'class')?.get
+      const getter = (key: string) => Object.defineProperty({}, key, { enumerable: true, get: () => 'u' })
+      for (const props of [getter('class'), getter('className'), { class: () => 'u' }, { className: () => 'u' }]) expect(isLive(props)).toBe(true)
+      for (const props of [{}, { class: 'u' }, { className: 'u' }, { class: ['u'] }, { class: undefined }]) expect(isLive(props)).toBe(false)
+    })
   })
 
   describe('isDOM=false (component target)', () => {

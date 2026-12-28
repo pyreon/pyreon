@@ -35,6 +35,8 @@ import { defineAtlasPlugin } from './define'
 import { installRouteFor } from './router'
 import type { AtlasPlugin, VerifyContext } from './types'
 import { type DomEnv, ensureDom } from '../verify/dom'
+import { loadRequestGuard } from '../verify/load-request-guard'
+import { type AllowRequests, type SeenRequest, withSuppressedRequests } from '../verify/requests'
 import { defaultRuntime, driveInteractions, type MountedScenario, type MountRuntime, mountScenario } from '../verify/harness'
 
 /**
@@ -100,6 +102,8 @@ export interface MountPluginOptions {
    * but the fix is a wrapper, so the finding says so when there is none.
    */
   wrapper?: ComponentRef
+  /** Origins the mounted components may send requests to: see `AtlasConfig.allowRequests`. */
+  allowRequests?: AllowRequests | undefined
   /**
    * The framework instances to mount with — see `MountRuntime`.
    *
@@ -158,6 +162,8 @@ async function settleGraph(
 interface ScenarioVerdict {
   interaction: VerifyCheck
   leak: VerifyCheck
+  /** `Exercised.requests`, reported when the verdict is read: a late request is in them by then. */
+  requests?: Exercised['requests']
 }
 
 /** What exercising one scenario produced, with no handle to the mounted tree. */
@@ -173,21 +179,48 @@ interface Exercised {
   playFailure?: string
   /** `[Pyreon] …` dev warnings the framework emitted while this scenario ran. */
   warnings: string[]
+  /** Every request the scenario made, and its answer. A list still grows when one comes late. */
+  requests: readonly (readonly SeenRequest[])[]
+}
+
+/** What a component's warm-up mount produced: see `withWarmup`. */
+type Warmup = { warnings: readonly string[]; requests: readonly SeenRequest[] }
+
+/** Mount and dispose a component with its first scenario's args, before any is exercised. */
+async function warmUp(
+  dom: DomEnv,
+  runtime: MountRuntime,
+  component: ComponentRef,
+  first: { id: string; args?: Record<string, unknown> },
+  options: MountPluginOptions,
+): Promise<Warmup> {
+  const { whileVerifying } = await loadRequestGuard()
+  const requests: SeenRequest[] = []
+  const scope = { allowRequests: options.allowRequests, seen: requests, name: first.id }
+  const warnings = syncFrameworkWarnings(() =>
+    whileVerifying(scope, () =>
+      mountScenario(dom, runtime, component, first.args ?? {}, options.wrapper).dispose(),
+    ),
+  )
+
+  return { warnings, requests }
 }
 
 /**
- * Fold the warm-up mount's warnings into the first scenario's.
+ * Fold the warm-up mount's warnings and requests into the first scenario's.
  *
  * The warm-up mounts the component with its FIRST scenario's args before any
  * scenario is exercised, and many framework warnings fire once per process —
  * so a defect the first scenario hits is often reported during the warm-up
  * and then never again. Dropping those would hide exactly the warnings that
- * matter most: the ones every mount of the component triggers.
+ * matter most: the ones every mount of the component triggers. A request whose
+ * promise the component's module keeps is the same case.
  */
-function withWarmup(ex: Exercised, warm: readonly string[] | undefined): Exercised {
-  if (!warm || warm.length === 0) return ex
-  const merged = [...warm.filter((w) => !ex.warnings.includes(w)), ...ex.warnings]
-  return { ...ex, warnings: merged }
+function withWarmup(ex: Exercised, warm: Warmup | undefined): Exercised {
+  if (!warm) return ex
+  const warnings = [...warm.warnings.filter((w) => !ex.warnings.includes(w)), ...ex.warnings]
+
+  return { ...ex, warnings, requests: [warm.requests, ...ex.requests] }
 }
 
 /**
@@ -205,12 +238,17 @@ async function exercise(
   runtime: MountRuntime,
   component: ComponentRef,
   scenario: { id: string; args?: Record<string, unknown>; play?: PlayFn; route?: string; source?: string },
-  wrapper: ComponentRef | undefined,
+  options: MountPluginOptions,
 ): Promise<Exercised> {
+  const { whileVerifying } = await loadRequestGuard()
+  const requests: SeenRequest[] = []
+  const scope = { allowRequests: options.allowRequests, seen: requests, name: scenario.id }
   const { result, warnings } = await withFrameworkWarnings(() =>
-    exerciseOnce(dom, runtime, component, scenario, wrapper),
+    whileVerifying(scope, () =>
+      exerciseOnce(dom, runtime, component, scenario, options.wrapper),
+    ),
   )
-  return { ...result, warnings }
+  return { ...result, warnings, requests: [requests] }
 }
 
 async function exerciseOnce(
@@ -219,7 +257,7 @@ async function exerciseOnce(
   component: ComponentRef,
   scenario: { id: string; args?: Record<string, unknown>; play?: PlayFn; route?: string; source?: string },
   wrapper: ComponentRef | undefined,
-): Promise<Omit<Exercised, 'warnings'>> {
+): Promise<Omit<Exercised, 'warnings' | 'requests'>> {
   const args = scenario.args ?? {}
   // A scenario carrying a `route` must MOUNT under it. The route axis used to
   // add the scenarios and nothing installed the router, so two different URLs
@@ -463,59 +501,78 @@ export function mountPlugin(options: MountPluginOptions = {}): AtlasPlugin {
   /** The catalog-wide pass, started once and awaited by every later scenario. */
   let catalogRun: Promise<void> | undefined
 
+  /** The two checks of one exercised scenario. */
+  const scenarioVerdict = (ex: Exercised, name: string, hasWrapper: boolean, leak: VerifyCheck): ScenarioVerdict => ({
+    interaction: interactionVerdict(ex, hasWrapper, gated(name)),
+    leak,
+    requests: ex.requests,
+  })
+
   return defineAtlasPlugin({
     name: 'atlas:mount',
     async verify(ctx: VerifyContext): Promise<{ interaction: VerifyCheck; leak: VerifyCheck }> {
-      const component = ctx.component.component
-      if (typeof component !== 'function') {
-        // Metadata-only intelligence, or a module that failed to load: the
-        // catalog knows the component's shape but was never handed the
-        // function. Nothing to mount — and the skip says which of the two.
-        const why = unmountableSkip(ctx.component)
-        return { interaction: why, leak: why }
+      // The leak probes send nothing either. They repeat what the scenario
+      // itself is reported for, so theirs are not kept.
+      // First of all: a guard that does not load ends the scan here. Further down it would pass for a missing DOM.
+      const { whileVerifying } = await loadRequestGuard()
+      const verdict = await whileVerifying({ allowRequests: options.allowRequests }, () => verifyScenario(ctx))
+      return {
+        interaction: withSuppressedRequests(verdict.interaction, verdict.requests?.flat() ?? []),
+        leak: verdict.leak,
       }
-
-      // The WHOLE CATALOG is verified together, on the first scenario that asks.
-      //
-      // The pipeline calls this hook once per scenario, but the expensive half —
-      // proving nothing was retained — is answered for a whole SWEEP of
-      // scenarios by a single GC, and that sweep does not care which component
-      // each scenario belonged to. Verifying per component therefore pays one
-      // collection per component for an answer a handful of collections give
-      // for the entire catalog: on a 1400-component monorepo that is ~2400
-      // sweeps against ~10.
-      //
-      // `ctx.components` is what makes it possible — the pipeline decorates
-      // everything before verifying anything, so the full set is in hand here.
-      // A caller that does not supply it (a plugin driven directly, as the unit
-      // tests do) falls back to this component alone, which is the previous
-      // behaviour exactly.
-      if (!catalogRun) catalogRun = verifyCatalog(ctx.components ?? [ctx.component])
-      await catalogRun
-      let byId = verified.get(ctx.component)
-      if (!byId) {
-        byId = await verifyComponent(ctx.component, component)
-        verified.set(ctx.component, byId)
-      }
-      const found = byId.get(ctx.scenario.id)
-      if (found) return found
-
-      // A scenario the component pass did not see. It can only happen if the
-      // scenario list changed between decorate and verify, which nothing does
-      // today — but returning a fabricated pass for an unknown id is exactly
-      // the false-green `checked` exists to prevent, so it is verified alone.
-      const single = await verifyComponent(
-        { ...ctx.component, scenarios: [ctx.scenario] },
-        component,
-      )
-      const one = single.get(ctx.scenario.id)
-      if (one) {
-        byId.set(ctx.scenario.id, one)
-        return one
-      }
-      return { interaction: { status: 'skip' }, leak: { status: 'skip' } }
     },
   })
+
+  async function verifyScenario(ctx: VerifyContext): Promise<ScenarioVerdict> {
+    const component = ctx.component.component
+    if (typeof component !== 'function') {
+      // Metadata-only intelligence, or a module that failed to load: the
+      // catalog knows the component's shape but was never handed the
+      // function. Nothing to mount — and the skip says which of the two.
+      const why = unmountableSkip(ctx.component)
+      return { interaction: why, leak: why }
+    }
+
+    // The WHOLE CATALOG is verified together, on the first scenario that asks.
+    //
+    // The pipeline calls this hook once per scenario, but the expensive half —
+    // proving nothing was retained — is answered for a whole SWEEP of
+    // scenarios by a single GC, and that sweep does not care which component
+    // each scenario belonged to. Verifying per component therefore pays one
+    // collection per component for an answer a handful of collections give
+    // for the entire catalog: on a 1400-component monorepo that is ~2400
+    // sweeps against ~10.
+    //
+    // `ctx.components` is what makes it possible — the pipeline decorates
+    // everything before verifying anything, so the full set is in hand here.
+    // A caller that does not supply it (a plugin driven directly, as the unit
+    // tests do) falls back to this component alone, which is the previous
+    // behaviour exactly.
+    if (!catalogRun) catalogRun = verifyCatalog(ctx.components ?? [ctx.component])
+    await catalogRun
+    let byId = verified.get(ctx.component)
+    if (!byId) {
+      byId = await verifyComponent(ctx.component, component)
+      verified.set(ctx.component, byId)
+    }
+    const found = byId.get(ctx.scenario.id)
+    if (found) return found
+
+    // A scenario the component pass did not see. It can only happen if the
+    // scenario list changed between decorate and verify, which nothing does
+    // today — but returning a fabricated pass for an unknown id is exactly
+    // the false-green `checked` exists to prevent, so it is verified alone.
+    const single = await verifyComponent(
+      { ...ctx.component, scenarios: [ctx.scenario] },
+      component,
+    )
+    const one = single.get(ctx.scenario.id)
+    if (one) {
+      byId.set(ctx.scenario.id, one)
+      return one
+    }
+    return { interaction: { status: 'skip' }, leak: { status: 'skip' } }
+  }
 
   /**
    * Verify the WHOLE catalog with as few garbage collections as possible.
@@ -602,14 +659,9 @@ export function mountPlugin(options: MountPluginOptions = {}): AtlasPlugin {
     // Warm every component up FIRST. A component's first mount may create
     // module-level singletons it retains by design, and those have to be inside
     // the baseline rather than showing up as group-wide retention.
-    const warmWarnings = new Map<object, string[]>()
+    const warmups = new Map<object, Warmup>()
     for (const ci of mountable) {
-      warmWarnings.set(
-        ci,
-        syncFrameworkWarnings(() =>
-          mountScenario(dom, rt, ci.component as ComponentRef, ci.scenarios[0]!.args ?? {}, options.wrapper).dispose(),
-        ),
-      )
+      warmups.set(ci, await warmUp(dom, rt, ci.component as ComponentRef, ci.scenarios[0]!, options))
     }
     const baseline = await settleGraph(graphSize, gc, restingGraph ?? 0)
 
@@ -620,9 +672,9 @@ export function mountPlugin(options: MountPluginOptions = {}): AtlasPlugin {
     for (const ci of mountable) {
       const byId = new Map<string, ScenarioVerdict>()
       for (const [index, scenario] of ci.scenarios.entries()) {
-        const ran = await exercise(dom, rt, ci.component as ComponentRef, scenario, options.wrapper)
-        const ex = index === 0 ? withWarmup(ran, warmWarnings.get(ci)) : ran
-        byId.set(ex.id, { interaction: interactionVerdict(ex, hasWrapper, gated(ci.name)), leak: { status: 'pass' } })
+        const ran = await exercise(dom, rt, ci.component as ComponentRef, scenario, options)
+        const ex = index === 0 ? withWarmup(ran, warmups.get(ci)) : ran
+        byId.set(ex.id, scenarioVerdict(ex, ci.name, hasWrapper, { status: 'pass' }))
       }
       pending.set(ci, byId)
     }
@@ -712,11 +764,8 @@ export function mountPlugin(options: MountPluginOptions = {}): AtlasPlugin {
       // No leak verdict is possible, so there is nothing to batch for — just
       // exercise each scenario for its interaction verdict.
       for (const s of scenarios) {
-        const ex = await exercise(dom.env, runtime, component, s, options.wrapper)
-        out.set(s.id, {
-          interaction: interactionVerdict(ex, hasWrapper, gated(ci.name)),
-          leak: skipped('no-gc-hook', leakReason),
-        })
+        const ex = await exercise(dom.env, runtime, component, s, options)
+        out.set(s.id, scenarioVerdict(ex, ci.name, hasWrapper, skipped('no-gc-hook', leakReason)))
       }
       return out
     }
@@ -727,10 +776,7 @@ export function mountPlugin(options: MountPluginOptions = {}): AtlasPlugin {
     // attributes only per-instance retention to the scenario — the thing that
     // actually leaks per mount.
     const tWarm = PROFILE ? performance.now() : 0
-    const warmRuntime = runtime
-    const warmWarnings = syncFrameworkWarnings(() =>
-      mountScenario(dom.env, warmRuntime, component, scenarios[0]!.args ?? {}, options.wrapper).dispose(),
-    )
+    const warmed = await warmUp(dom.env, runtime, component, scenarios[0]!, options)
     step('warmup mount+dispose', tWarm)
     // The warm-up's OWN garbage is deliberately left for the first batch's
     // sweep. Settling here as well would collect it a few milliseconds earlier
@@ -742,8 +788,8 @@ export function mountPlugin(options: MountPluginOptions = {}): AtlasPlugin {
       const batch = scenarios.slice(i, i + LEAK_BATCH)
       const exercised: Exercised[] = []
       for (const s of batch) {
-        const ran = await exercise(dom.env, runtime, component, s, options.wrapper)
-        exercised.push(s === scenarios[0] ? withWarmup(ran, warmWarnings) : ran)
+        const ran = await exercise(dom.env, runtime, component, s, options)
+        exercised.push(s === scenarios[0] ? withWarmup(ran, warmed) : ran)
       }
 
       const tA = PROFILE ? performance.now() : 0
@@ -755,7 +801,7 @@ export function mountPlugin(options: MountPluginOptions = {}): AtlasPlugin {
         // every scenario in the batch — so none of them retained anything. One
         // sweep, one answer, for all of them.
         for (const ex of exercised) {
-          out.set(ex.id, { interaction: interactionVerdict(ex, hasWrapper, gated(ci.name)), leak: { status: 'pass' } })
+          out.set(ex.id, scenarioVerdict(ex, ci.name, hasWrapper, { status: 'pass' }))
         }
         baseline = after
         continue
@@ -787,7 +833,7 @@ export function mountPlugin(options: MountPluginOptions = {}): AtlasPlugin {
         // is one-time, not per-mount. Every scenario in the batch passes, and
         // the new resting value becomes the floor.
         for (const ex of exercised) {
-          out.set(ex.id, { interaction: interactionVerdict(ex, hasWrapper, gated(ci.name)), leak: { status: 'pass' } })
+          out.set(ex.id, scenarioVerdict(ex, ci.name, hasWrapper, { status: 'pass' }))
         }
         baseline = again
         continue
@@ -800,7 +846,7 @@ export function mountPlugin(options: MountPluginOptions = {}): AtlasPlugin {
       let floor = again
       for (const ex of exercised) {
         const leak = await bisectLeak(dom.env, runtime!, component, ex, floor, graphSize!, gc!)
-        out.set(ex.id, { interaction: interactionVerdict(ex, hasWrapper, gated(ci.name)), leak: leak.check })
+        out.set(ex.id, scenarioVerdict(ex, ci.name, hasWrapper, leak.check))
         floor = leak.resting
       }
       baseline = floor

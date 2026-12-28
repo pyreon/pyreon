@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTerm } from '@pyreon/ansi'
-import { add, detectPackageManager, devInstallCommand, normalizePackageName, renderAddGuide } from '../add'
+import { add, devInstallCommand, normalizePackageName, renderAddGuide } from '../add'
+import { detectPackageManager } from '../package-manager'
 
 let tmp: string
 let logs: string[]
@@ -42,6 +43,29 @@ describe('detectPackageManager', () => {
   it('yarn.lock → yarn', () => expect(withLock('yarn.lock')).toBe('yarn'))
   it('package-lock.json → npm', () => expect(withLock('package-lock.json')).toBe('npm'))
   it('no lockfile → npm (default)', () => expect(detectPackageManager(tmp).name).toBe('npm'))
+  it.each(['bun', 'pnpm', 'yarn', 'npm'])('packageManager in package.json decides before a lockfile: %s', (name) => {
+    writeFileSync(join(tmp, name === 'yarn' ? 'bun.lock' : 'yarn.lock'), '')
+    writeFileSync(join(tmp, 'package.json'), JSON.stringify({ packageManager: `${name}@10.4.1+sha512.abc` }))
+    const sub = join(tmp, 'apps', 'web')
+    mkdirSync(sub, { recursive: true })
+    writeFileSync(join(sub, 'package.json'), '{}')
+    expect(detectPackageManager(sub).name).toBe(name)
+  })
+  // One walk: what is nearer decides, whether it is a field or a lockfile.
+  it.each([
+    ['package-lock.json', 'pnpm@10.4.1', 'npm'],
+    ['bun.lock', 'yarn@4.1.0', 'bun'],
+  ])('its own %s wins over %s in a folder above', (lockfile, packageManager, name) => {
+    writeFileSync(join(tmp, 'package.json'), JSON.stringify({ packageManager }))
+    const app = join(tmp, 'examples', 'x')
+    mkdirSync(app, { recursive: true })
+    writeFileSync(join(app, lockfile), '')
+    expect(detectPackageManager(app).name).toBe(name)
+  })
+  it.each([{ packageManager: 'deno@2' }, { packageManager: 7 }, '{ <<<<<<< HEAD'])('%j says nothing, so the lockfile decides', (manifest) => {
+    writeFileSync(join(tmp, 'package.json'), typeof manifest === 'string' ? manifest : JSON.stringify(manifest))
+    expect(withLock('pnpm-lock.yaml')).toBe('pnpm')
+  })
   it('walks UP to the nearest lockfile from a subdir', () => {
     writeFileSync(join(tmp, 'pnpm-lock.yaml'), '')
     const sub = join(tmp, 'apps', 'web')

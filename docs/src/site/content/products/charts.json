@@ -13,7 +13,7 @@
   "facts": [
    {
     "key": "vs ECharts 6",
-    "value": "2.5–8.7× faster<small>all four timed operations, one run</small>"
+    "value": "2.5–8.7× faster<small>all four timed operations, one run, 2026-11-05</small>"
    },
    {
     "key": "line chart, gzip",
@@ -33,7 +33,7 @@
   {
    "stat": "8.7×",
    "label": "faster than ECharts 6 to mount a 100,000-point line (4.36 vs 37.95 ms).",
-   "source": "BENCHMARKS.md §2, charts vs ECharts 6, final pass, one run, real Chromium, M3 Max"
+   "source": "BENCHMARKS.md §2, charts vs ECharts 6, one run, 2026-11-05, real Chromium, M3 Max"
   },
   {
    "stat": "40.3 KB",
@@ -299,8 +299,8 @@
  },
  "benchmarks": {
   "rival": "vs ECharts 6, uPlot 1.6, Chart.js 4 and Recharts 3 · real Chromium, M3 Max",
-  "run": "final pass: ECharts one run, uPlot / Chart.js / Recharts two runs (Recharts run 1 only); bundle sizes re-measured 2026-11-19 (size build)",
-  "h": "8.7× faster than ECharts at 100,000 points.",
+  "run": "final pass, 2026-11-05: ECharts one run, uPlot / Chart.js / Recharts two runs (Recharts run 1 only); bundle sizes re-measured 2026-11-19 (size build)",
+  "h": "8.7× faster than ECharts mounting 100,000 points.",
   "p": "Every ECharts row is a win, and the line chart ships at a quarter of the size. Against uPlot and Chart.js, updates and bar mounts win and two line mounts tie. The default row-object input loses two line mounts by 1.16–1.20×; they are in the table. Every Pyreon run also builds an offscreen accessible data table, which no other library draws.",
   "rows": [
    {
@@ -432,7 +432,7 @@
    "title": "An option object becomes a mark.",
    "before": "import * as echarts from 'echarts/core'\nimport { PieChart } from 'echarts/charts'\nimport { LegendComponent, TooltipComponent } from 'echarts/components'\nimport { CanvasRenderer } from 'echarts/renderers'\n\necharts.use([PieChart, TooltipComponent, LegendComponent, CanvasRenderer])\n\ntype Share = { browser: string; pct: number }\n\nexport function mountBrowsers(el: HTMLElement, share: Share[]) {\n  const chart = echarts.init(el)\n  chart.setOption({\n    tooltip: { trigger: 'item' },\n    legend: {},\n    series: [\n      {\n        type: 'pie',\n        radius: ['40%', '70%'],\n        data: share.map((d) => ({ name: d.browser, value: d.pct })),\n      },\n    ],\n  })\n  return () => chart.dispose()\n}",
    "after": "import { Arc, Chart, Legend, Tooltip } from '@pyreon/charts'\n\ntype Share = { browser: string; pct: number }\n\nexport const Browsers = (props: { share: Share[] }) => (\n  <Chart<Share> data={props.share} height={280}>\n    <Arc value=\"pct\" label=\"browser\" innerRadius={0.57} />\n    <Tooltip />\n    <Legend />\n  </Chart>\n)",
-   "note": "`innerRadius={0.57}` is ECharts' `['40%', '70%']` as a fraction of the outer radius. The docs' migration table maps each series type to its mark: `bar` to `<Bar>`, `pie` to `<Arc>`, `markLine` to `<Rule>`, `dataZoom` to `<Zoom>`. On the four timed operations in the record, the same engine is 2.5–8.7× faster than ECharts 6 (one run)."
+   "note": "`innerRadius={0.57}` is ECharts' `['40%', '70%']` as a fraction of the outer radius. The docs' migration table maps each series type to its mark: `bar` to `<Bar>`, `pie` to `<Arc>`, `markLine` to `<Rule>`, `dataZoom` to `<Zoom>`. On the four timed operations in the record, the same engine is 2.5–8.7× faster than ECharts 6 (one run, 2026-11-05)."
   },
   {
    "lib": "Chart.js",

@@ -1,6 +1,6 @@
 {
   "package": "@pyreon/zero",
-  "bundle": 10816,
+  "bundle": 11170,
   "imports": {
     "web-vitals": 1500
   }

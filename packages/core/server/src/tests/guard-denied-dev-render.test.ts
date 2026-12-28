@@ -29,8 +29,8 @@ describe('#5140 review: a guard-denied page is not "unmatched" in dev SSR', () =
     const make = () => createRouter({ routes: routes(), mode: 'history', url: '/x' })
     const dev = await renderPage(App, make, '/x', { bailOnUnmatched: true })
     const prod = await renderPage(App, make, '/x', {})
-    expect(dev.kind).toBe('html')
-    expect(dev.kind).toBe(prod.kind)
+    expect(dev).toMatchObject({ kind: 'html', status: 403 })
+    expect(prod).toMatchObject({ kind: 'html', status: 403 })
     expect(JSON.stringify(dev)).not.toContain('SECRET')
   })
 

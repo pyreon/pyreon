@@ -45,7 +45,7 @@ describe('_enterCleanupFrame / _exitCleanupFrame', () => {
 })
 
 describe('EffectScope.runInScope owns setup-time onCleanup', () => {
-  test('runs on stop(), not on an enclosing effect re-run', async () => {
+  test('runs on dispose(), not on an enclosing effect re-run', async () => {
     const { effectScope } = await import('../index')
     const log: string[] = []
     const s = signal(0)
@@ -55,7 +55,7 @@ describe('EffectScope.runInScope owns setup-time onCleanup', () => {
     })
     s.set(1)
     expect(log).toEqual([])
-    scope.stop()
+    scope.dispose()
     expect(log).toEqual(['scoped'])
     e.dispose()
   })

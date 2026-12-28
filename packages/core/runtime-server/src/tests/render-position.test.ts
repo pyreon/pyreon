@@ -9,8 +9,8 @@ import { vi } from 'vitest'
 import { type RenderToStreamOptions, renderToStream, renderToString, runWithRequestContext } from '../index'
 import { _renderPosition, type RenderSlot } from '../internal'
 
-async function drain(s: ReadableStream<string>): Promise<string> {
-  const reader = s.getReader()
+async function drain(s: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = s.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -80,7 +80,7 @@ describe('_renderPosition liveness', () => {
     const nestedInFallback = h(Suspense, { fallback: null }, h(take('nested'), null))
     const reader = renderToStream(
       h(Suspense, { fallback: h('div', null, h(take('fallback'), null), nestedInFallback) }, h(Late, null)),
-    ).getReader()
+    ).pipeThrough(new TextDecoderStream()).getReader()
     await reader.read()
     expect(seen.fallback?.fallback).toBe(true)
     expect(seen.fallback?.path).toEqual([0, 0, 0])
@@ -143,7 +143,7 @@ describe('_renderPosition liveness', () => {
       return node
     }) as unknown as ComponentFn
     const ac = new AbortController()
-    const reader = renderToStream(h(Suspense, { fallback: null }, h(Content, null)), { signal: ac.signal }).getReader()
+    const reader = renderToStream(h(Suspense, { fallback: null }, h(Content, null)), { signal: ac.signal }).pipeThrough(new TextDecoderStream()).getReader()
     await reader.read()
     await new Promise<void>((r) => queueMicrotask(r))
     ac.abort()

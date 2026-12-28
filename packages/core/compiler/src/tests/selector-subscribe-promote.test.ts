@@ -181,7 +181,7 @@ describe('Compiler: selector.subscribe auto-promotion', () => {
       const src = `
         import { createSelector, signal } from '@pyreon/reactivity'
         const sel = createSelector(signal(null))
-        export const X = (k) => <a aria-current={() => sel(k) ? 'page' : 'false'}>x</a>
+        export const X = (k) => <span aria-current={() => sel(k) ? 'page' : 'false'}>x</span>
       `
       const out = transform(src).code
       expect(out).toContain('sel.subscribe(k,')

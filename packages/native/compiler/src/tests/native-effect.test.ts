@@ -9,8 +9,8 @@
 // - Swift runs it `.onAppear` and on `.onChange(of:)` each reactive read; Compose runs it in a `DisposableEffect`
 //   keyed by the same reads, whose `onDispose` is the returned cleanup.
 //
-// The re-run triggers are the body's reactive reads, statically (`effect-deps.ts`) — a superset of the web's last-run
-// set, shared by both targets.
+// The re-run triggers are what the effect reads while it runs itself, found in the source (`effect-deps.ts`), shared by
+// both targets: `native-effect-triggers.test.ts`.
 
 import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
@@ -187,7 +187,7 @@ export function App(props: { onTick: () => void }) {
     expect(emit(src, 'swift').warnings.join('\n')).toContain('effect() reads `onTick`, whose value Swift cannot compare')
   })
 
-  it('an `effect` imported from another module is not the framework effect', () => {
+  it('an `effect` imported from another module is not the framework effect: it can do anything, so the build stops', () => {
     const src = `import { signal } from '@pyreon/reactivity'
 import { effect } from './my-effects'
 import { Stack, Text } from '@pyreon/primitives'
@@ -196,8 +196,8 @@ export function App() {
   effect(() => n.set(1))
   return (<Stack><Text>{n()}</Text></Stack>)
 }`
-    const { code } = emit(src, 'swift')
-    expect(code).not.toContain('__pyEffect0')
+    expect(() => emit(src, 'swift')).toThrow("`effect` cannot be read: './my-effects' was not found")
+    expect(() => emit(src.replace('./my-effects', '@acme/effects'), 'swift')).toThrow("the compiler cannot read the package '@acme/effects'")
   })
 })
 
@@ -247,6 +247,12 @@ export function App() {
     const kotlin = emit(src, 'kotlin')
     expect(kotlin.code).toMatch(/run \{\n\s*a = 1L\n\s*b = 2L\n\s*\}/)
     expect(kotlin.warnings).toEqual([])
+  })
+  it('a body that is one write', () => {
+    const one = src.replace('batch(() => { a.set(1); b.set(2) })', 'batch(() => a.set(1))')
+    expect(emit(one, 'swift').code).toContain('(a = 1)')
+    // An assignment is no expression in Kotlin.
+    expect(emit(one, 'kotlin').code).toContain('run { a = 1L }')
   })
   it('a block body that returns a value is named', () => {
     const v = src.replace('batch(() => { a.set(1); b.set(2) })', 'batch(() => { a.set(1); return a() })')

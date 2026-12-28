@@ -384,8 +384,8 @@ describe('deep state — literal object/array initializers lower to signal(creat
     const r = P(
       `${HEADER}let user = state({ name: 'a', age: 1 })\nlet flag = state(false)\neffect(() => { if (flag) log(user.name) })\n`,
     )!
-    // Optionally chained: the prologue runs BEFORE the body's own null-guard.
-    expect(r.code).toContain(`void (user(), user()?.name);`)
+    // Read on its own: the prologue runs BEFORE the body's own null-guard.
+    expect(r.code).toContain(`{ try { user().name } catch {} if (flag())`)
   })
 
   it('an unconditional path is NOT hoisted; a conditional writer does not hoist its own target', () => {
@@ -395,16 +395,15 @@ describe('deep state — literal object/array initializers lower to signal(creat
     // reader effect: unconditional read → no prologue at all
     expect(r.code).toContain(`effect(() => { log(user().name) })`)
     // writer effect: the WRITE target path must not appear in the prologue
-    expect(r.code).toContain(`void (user());`)
-    expect(r.code).not.toContain(`user().n)`)
+    expect(r.code).toContain(`effect(() => { try { user() } catch {} if (flag()) user().n = 1 })`)
   })
 
-  it('non-static paths (computed keys, optional chains) are skipped — root hoist only', () => {
+  it('a computed key and `?.` follow the root and the key, no path', () => {
     const r = P(
       `${HEADER}let m = state({ a: 1 })\nlet k = state('a')\nlet flag = state(false)\neffect(() => { if (flag) log(m[k], m?.a) })\n`,
     )!
     expect(r.code).toContain(`m()[k()]`)
-    expect(r.code).not.toContain(`void (flag(), m(), k(), m()[`)
+    expect(r.code).toContain(`{ try { m() } catch {} try { k() } catch {} if (flag())`)
   })
 
   it('deep state is live in every JSX position (root reads become tracked calls)', () => {
@@ -469,7 +468,7 @@ describe('derived', () => {
   it('conditional reads inside a derived expression get a total-tracking prologue', () => {
     const r = P(`${HEADER}let f = state(true)\nlet a = state(1)\nlet b = state(2)\nconst d = derived(f ? a : b)\n`)!
     // f is read unconditionally (the test); a and b only in branches.
-    expect(r.code).toMatch(/computed\(\(\) => \(\(void \((a\(\), b\(\)|b\(\), a\(\))\), f\(\) \? a\(\) : b\(\)\)\)\)/)
+    expect(r.code).toContain(`computed(() => { try { a() } catch {} try { b() } catch {} return (f() ? a() : b()) })`)
   })
 })
 
@@ -482,18 +481,17 @@ describe('effect + total tracking', () => {
 
   it('a branch-only read is hoisted into a prologue', () => {
     const r = P(`${HEADER}let f = state(false)\nlet a = state(1)\neffect(() => { if (f) console.log(a) })\n`)!
-    expect(r.code).toContain(`{ void (a());`)
-    expect(r.code).toContain(`if (f()) console.log(a())`)
+    expect(r.code).toContain(`effect(() => { try { a() } catch {} if (f()) console.log(a()) })`)
   })
 
   it('unconditional reads get NO prologue', () => {
     const r = P(`${HEADER}let a = state(1)\neffect(() => { console.log(a) })\n`)!
-    expect(r.code).not.toContain(`void (`)
+    expect(r.code).toContain(`effect(() => { console.log(a()) })`)
   })
 
   it('reads after an await are treated as conditional (subscription survives)', () => {
     const r = P(`${HEADER}let a = state(1)\neffect(async () => { await tick(); console.log(a) })\n`)!
-    expect(r.code).toContain(`void (a());`)
+    expect(r.code).toContain(`effect(async () => { try { a() } catch {} await tick(); console.log(a()) })`)
   })
 
   it('reads inside a NESTED function are NOT hoisted (classic never subscribes to them)', () => {
@@ -503,18 +501,17 @@ describe('effect + total tracking', () => {
     // effect forever). The read is rewritten and left where it is.
     const r = P(`${HEADER}let a = state(1)\neffect(() => { const t = () => a; use(t) })\n`)!
     expect(r.code).toContain(`effect(() => { const t = () => a(); use(t) })`)
-    expect(r.code).not.toContain(`void (`)
   })
 
   it('a WRITE-only binding is never hoisted (no self-retrigger loop)', () => {
     const r = P(`${HEADER}let a = state(1)\nlet b = state(2)\neffect(() => { if (b) a = 5 })\n`)!
-    // a is only written — must NOT appear in the prologue.
-    expect(r.code).not.toMatch(/void \([^)]*a\(\)/)
+    // a is only written, so nothing goes into a prologue.
+    expect(r.code).toContain(`effect(() => { if (b()) a.set(5) })`)
   })
 
   it('expression-bodied effect wraps the body when a prologue is needed', () => {
     const r = P(`${HEADER}let f = state(false)\nlet a = state(1)\neffect(() => f && log(a))\n`)!
-    expect(r.code).toContain(`effect(() => (void (a()), f() && log(a())))`)
+    expect(r.code).toContain(`effect(() => { try { a() } catch {} return (f() && log(a())) })`)
   })
 
   it('non-function effect argument warns', () => {
@@ -591,6 +588,33 @@ describe('component props', () => {
     const r = P(src)!
     expect(r.code).toContain('export function B({ a }) { a = 1; return <i>{a}</i> }')
     expect(r.warnings.some((w) => w.message.includes('`a` is written:'))).toBe(true)
+  })
+})
+
+describe('a prop or state as a JSX tag', () => {
+  // mounted in `@pyreon/runtime-dom` `src/tests/compiled-plain-tags.test.ts`
+  const RENDERS: Array<[string, string, string]> = [
+    ['a prop with a default', "const C = ({ as: Tag = 'div' }) => <Tag>x</Tag>", "<D _tag={(props.as ?? ('div'))}>x</D>"],
+    ['a member of a prop', 'const C = ({ ui }) => <ui.list.Row a={1} />', '<D a={1} _tag={props.ui.list.Row} />'],
+    ['beside a spread and a prop named `component`', 'const C = ({ Row, ...rest }) => <Row {...rest} component={X} />', '<D {...rest} component={X} _tag={props.Row} />'],
+    ['behind a spread, an element as an attribute and type arguments', 'const C = ({ Row, icon, ...rest }) => <Row<string> icon=<b title={icon}>i</b> {...rest}>x</Row>', '<D<string> icon=<b title={props.icon}>i</b> {...rest} _tag={props.Row}>x</D>'],
+    ['behind an attribute that ends with a tag of its own', 'const C = ({ Row, Icon }) => <Row icon=<Icon />>x</Row>', '<D icon=<D _tag={props.Icon} /> _tag={props.Row}>x</D>'],
+    ['a state', 'let View = state.raw(Home); const C = () => <main><View /></main>', '<main><D _tag={View()} /></main>'],
+    ['a derived', "const V = derived(on ? 'b' : 'i'); const C = () => <V>x</V>", '<D _tag={V()}>x</D>'],
+    ['in the default of another prop', 'const C = ({ Row, icon = <Row /> }) => <p>{icon}</p>', 'const __default0 = () => (<D _tag={props.Row} />); return (<p>{(props.icon ?? __default0())}</p>)'],
+  ]
+  it.each(RENDERS)('%s', (_name, source, jsx) => {
+    const r = P(HEADER + source)!
+    expect(r.code).toContain(jsx.replaceAll(/(<\/?)D\b/g, '$1__plainTag'))
+    expect(r.code).toMatch(/import \{ .*_tag as __plainTag \} from '@pyreon\/core'/)
+    expect(r.warnings).toEqual([])
+  })
+
+  it('any other tag stays: an element, an import, a local, a parameter', () => {
+    const jsx = '<item><Row /><Local.Row />{list.map((Tag) => <Tag />)}</item>'
+    const r = P(`${HEADER}import { Row } from './row'\nconst C = ({ item, Tag }) => { const Local = make(Tag); return ${jsx} }`)!
+    expect(r.code).toContain(jsx)
+    expect(r.code).not.toContain('_tag')
   })
 })
 
@@ -825,9 +849,9 @@ effect(() => {
 })\n`
     const r = P(src)!
     // The thunk-form derived hoists its branch-only reads too.
-    expect(r.code).toMatch(/computed\(\(\) => \{ void \((a\(\), b\(\)|b\(\), a\(\))\);/)
+    expect(r.code).toContain(`computed(() => { try { a() } catch {} try { b() } catch {}`)
     // Inner effect hoists `a`; outer hoists nothing (b is unconditional).
-    expect(r.code).toContain(`effect(() => { void (a()); if (gate()) use(a()) })`)
+    expect(r.code).toContain(`effect(() => { try { a() } catch {} if (gate()) use(a()) })`)
   })
 
   it('export default arrow component + object methods + getters walk', () => {
@@ -980,16 +1004,14 @@ describe('effect total tracking — scope discipline (round 2)', () => {
     // hoisted the outer `a` anyway (and, worse, rewrote the inner read to a
     // call) — the effect re-ran on a signal its body never reads.
     const r = P(`${HEADER}let a = state(1)\nlet f = state(true)\neffect(() => { const a = 2; if (f) log(a) })\n`)!
-    expect(r.code).not.toContain(`void (a()`)
-    expect(r.code).toContain(`log(a)`)
+    expect(r.code).toContain(`effect(() => { const a = 2; if (f()) log(a) })`)
   })
 
-  it('a conditionally-read deep path is hoisted OPTIONALLY chained (no TDZ / null throw)', () => {
+  it('a conditionally-read deep path is read on its own (it may not exist yet)', () => {
     const r = P(
       `${HEADER}let s = state({ items: [{ id: 1 }] })\nlet f = state(false)\neffect(() => { if (f) log(s.items[0].id) })\n`,
     )!
-    expect(r.code).toContain(`s()?.items?.[0]?.id`)
-    expect(r.code).not.toMatch(/void \([^;]*s\(\)\.items/)
+    expect(r.code).toContain(`effect(() => { try { s().items[0].id } catch {} if (f()) log(s().items[0].id) })`)
   })
 })
 

@@ -23,7 +23,7 @@
 type AnyNode = Record<string, any>
 
 /** Every `CrdtDoc` member, classified by whether the native runtimes have it. */
-export const CRDT_DOC_SURFACE: Record<'getMap' | 'transact' | 'destroy', boolean> = {
+export const CRDT_DOC_SURFACE: Record<'getMap' | 'transact' | 'dispose', boolean> = {
   // Shipped on both runtimes as `PyreonCrdtDoc.getMap(_:)` returning a
   // `PyreonCrdtMap` handle.
   getMap: true,
@@ -32,7 +32,7 @@ export const CRDT_DOC_SURFACE: Record<'getMap' | 'transact' | 'destroy', boolean
   // cosmetic: the web contract states writes MUST happen inside it.
   transact: false,
   // NOT lowered. The native doc holds no resources needing an explicit teardown.
-  destroy: false,
+  dispose: false,
 }
 
 /** Every `CrdtMap` member, classified the same way. */
@@ -46,7 +46,7 @@ const DOC_REMEDY: Record<string, string> = {
     'the native engine is a flat LWW op log with no transaction batching. Write the keys ' +
     'directly (`map.set(...)`) — each write is its own op and converges the same way; you ' +
     'lose only the group-observers-once semantic.',
-  destroy:
+  dispose:
     'the native doc holds no resources needing teardown — drop the call, or guard it behind ' +
     '`isServer`/a web-only module if you need it on web.',
 }

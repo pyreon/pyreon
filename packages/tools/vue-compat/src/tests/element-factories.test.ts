@@ -60,7 +60,7 @@ describe('vue-compat element factories wrap user components', () => {
       jsx(TransitionGroup as never, {
         tag: 'ul',
         items: () => [1, 2, 3],
-        keyFn: (n: number) => n,
+        by: (n: number) => n,
         render: (n: number) => jsx('li', { children: String(n) }),
       }),
       c,

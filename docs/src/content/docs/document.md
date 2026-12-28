@@ -46,7 +46,7 @@ bun add exceljs   # for render(node, 'xlsx')
 bun add pptxgenjs # for render(node, 'pptx')
 ```
 
-Each renderer imports its library lazily and throws a named, actionable error if it is missing (`[@pyreon/document] PDF renderer requires "pdfmake" package. Install it: bun add pdfmake`), so an app that never emits PDF never pays for pdfmake — in install weight or in that library's CVE surface.
+Each renderer imports its library lazily and throws a named, actionable error if it is missing (`[@pyreon/document] PDF renderer requires "pdfmake" package. Install it: bun add pdfmake (or npm/pnpm/yarn)`), so an app that never emits PDF never pays for pdfmake — in install weight or in that library's CVE surface.
 
 ## Why One Template, Many Formats?
 
@@ -380,7 +380,7 @@ createDocument().list(['First step', 'Second step'], { ordered: true })
 ### Code blocks
 
 ```tsx
-<Code language="typescript">const total = items.reduce((s, i) => s + i.price, 0)</Code>
+<Code language="typescript">{'const total = items.reduce((s, i) => s + i.price, 0)'}</Code>
 ```
 
 ### Links, dividers, spacers, quotes
@@ -394,7 +394,7 @@ createDocument().list(['First step', 'Second step'], { ordered: true })
 
 ## Tables
 
-The most-used primitive. Columns accept either bare strings or `TableColumn` objects with `header`, `width`, and `align`; rows are arrays of strings or numbers.
+The most-used primitive. Columns accept either bare strings or `DocTableColumn` objects with `header`, `width`, and `align`; rows are arrays of strings or numbers.
 
 ```tsx
 <Table
@@ -716,7 +716,7 @@ type OutputFormat =
 
 ### Exported types
 
-`DocNode`, `DocChild`, `NodeType`, `DocPrimitive`, `OptionalPropsDocPrimitive`, `BinaryOutputFormat` (`'pdf' | 'docx' | 'xlsx' | 'pptx'`), `TextOutputFormat`, `DocumentProps`, `DocumentBuilder`, `DocumentRenderer`, `RenderOptions`, `RenderResult`, `ResolvedStyles`, `OutputFormat`, `PageSize`, `PageOrientation`, and the per-primitive prop interfaces (`PageProps`, `SectionProps`, `RowProps`, `ColumnProps`, `HeadingProps`, `TextProps`, `LinkProps`, `ImageProps`, `TableProps`, `TableColumn`, `ListProps`, `ListItemProps`, `CodeProps`, `DividerProps`, `SpacerProps`, `ButtonProps`, `QuoteProps`).
+`DocNode`, `DocChild`, `NodeType`, `DocPrimitive`, `OptionalPropsDocPrimitive`, `BinaryOutputFormat` (`'pdf' | 'docx' | 'xlsx' | 'pptx'`), `TextOutputFormat`, `DocumentProps`, `DocumentBuilder`, `DocumentRenderer`, `RenderOptions`, `RenderResult`, `ResolvedStyles`, `OutputFormat`, `PageSize`, `PageOrientation`, and the per-primitive prop interfaces (`PageProps`, `SectionProps`, `RowProps`, `ColumnProps`, `HeadingProps`, `TextProps`, `LinkProps`, `ImageProps`, `TableProps`, `DocTableColumn`, `ListProps`, `ListItemProps`, `CodeProps`, `DividerProps`, `SpacerProps`, `ButtonProps`, `QuoteProps`).
 
 ## Multiplatform
 

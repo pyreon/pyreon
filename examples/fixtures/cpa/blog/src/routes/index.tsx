@@ -25,7 +25,7 @@ const RecentPosts = (async (): Promise<VNodeChild> => {
       />
       {posts.length > 5 ? (
         <p>
-          <Link href="/blog">View all {posts.length} posts →</Link>
+          <Link to="/blog">View all {posts.length} posts →</Link>
         </p>
       ) : null}
     </>

@@ -1,5 +1,5 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, Show } from '@pyreon/core'
+import { Show } from '@pyreon/core'
 import { runUntracked, watch } from '@pyreon/reactivity'
 import type {
   ClassTransitionProps,
@@ -9,8 +9,9 @@ import type {
   TransitionProps,
 } from './types'
 import { isDynamicProp, readCallbacks, readLive, readLiveValue } from './live-prop'
-import { decorationStyle, decoratedProps } from './live-decoration'
+import { decorationStyle, decoratedProps, shownRef } from './live-decoration'
 import { showAccessorFrom } from './show-accessor'
+import { animatedElement } from './animated-element'
 import useAnimationEnd from './useAnimationEnd'
 import { useReducedMotion } from './useReducedMotion'
 import { applyReducedMotionEnd } from './reduced-motion'
@@ -133,7 +134,7 @@ const Transition = (props: TransitionProps): VNode | null => {
 
   // LIVE. The deadline is re-armed on each active cycle; `useAnimationEnd`
   // resolves the accessor there.
-  const timeout = () => readLiveValue<number>(props, 'timeout') ?? 5000
+  const timeout = () => readLiveValue<number>(props, 'timeoutMs') ?? 5000
 
   const reducedMotion = useReducedMotion()
   const {
@@ -153,11 +154,14 @@ const Transition = (props: TransitionProps): VNode | null => {
   // ref is missing the child's own ref, and the downstream `cloneVNode`
   // calls produce `{type: undefined}` → `<undefined>` DOM tags.
   const child = resolveChildren(props.children) as VNode
-  const elementRef = createRef<HTMLElement>()
+  const shown = animatedElement(stage)
+  const elementRef = shown.ref
   const childProps = (child?.props ?? {}) as Record<string, unknown>
   // The child's own `ref` (callback or object) is forwarded: `cloneVNode` below
   // sets `ref: mergedRef` over the child's props, which would otherwise drop it.
-  const mergedRef = mergeRefs(elementRef, stateRef, consumerRef<HTMLElement>(childProps))
+  // The stand-in of `unmount={false}` is not the element that is animated: only the user's `ref` gets it.
+  const ownRef = consumerRef<HTMLElement>(childProps)
+  const mergedRef = mergeRefs(elementRef, stateRef, ownRef)
 
   // Numeric timing -> the CSS shorthand the web renderer applies. An explicit
   // `enterTransition` / `leaveTransition` still wins, so this only fills a gap
@@ -211,8 +215,8 @@ const Transition = (props: TransitionProps): VNode | null => {
 
   useAnimationEnd({
     ref: elementRef,
-    active: () => (stage() === 'entering' || stage() === 'leaving') && !reducedMotion(),
-    timeout,
+    active: () => (shown.stage() === 'entering' || shown.stage() === 'leaving') && !reducedMotion(),
+    timeoutMs: timeout,
     onEnd: () => {
       // `onEnd` only fires while `active` is true (stage ∈ {entering, leaving}
       // — see the `active` accessor), so the `else` is necessarily the leaving
@@ -230,7 +234,7 @@ const Transition = (props: TransitionProps): VNode | null => {
   })
 
   watch(
-    () => stage(),
+    shown.stage,
     (currentStage) => {
       const el = elementRef.current
       if (!el) return
@@ -274,6 +278,10 @@ const Transition = (props: TransitionProps): VNode | null => {
   // The SSR bug (children dropped from prerendered HTML) only fires for
   // the initially-HIDDEN case below, because `<Show when={false}>`
   // renders `null` on the server.
+  const hidden = {
+    class: props.leaveTo ?? props.enterFrom,
+    style: props.leaveToStyle ?? props.enterStyle,
+  }
   const wasInitiallyShown = showAccessorFrom(props)()
 
   if (wasInitiallyShown) {
@@ -282,7 +290,7 @@ const Transition = (props: TransitionProps): VNode | null => {
       unmount()
         ? null
         : cloneVNode(child, {
-            ref: mergedRef,
+            ref: ownRef,
             style: mergeStyles(
               decorationStyle(childProps),
               { display: 'none' },
@@ -300,7 +308,7 @@ const Transition = (props: TransitionProps): VNode | null => {
         // would exist forever to recompute a constant.
         fallback={unmountCanChange ? hiddenFallback : hiddenFallback()}
       >
-        {cloneVNode(child, decoratedProps(childProps, {}, mergedRef, child.type))}
+        {cloneVNode(child, decoratedProps(childProps, {}, shownRef(childProps, hidden, mergedRef), child.type))}
       </Show>
     )
   }
@@ -341,8 +349,6 @@ const Transition = (props: TransitionProps): VNode | null => {
   // mean handing a FUNCTION-valued `class` / `style` to `cloneVNode`, and the
   // child may be a COMPONENT — changing what `props.class` is for that child,
   // to re-render a state the imperative path already overwrites.
-  const hiddenClass = props.leaveTo ?? props.enterFrom
-  const hiddenStyle = props.leaveToStyle ?? props.enterStyle
   // Recorded for the enter to strip — see `bakedHiddenClass` above.
   //
   // The STYLE half is deliberately NOT cleared on enter. `applyEnter` overwrites
@@ -352,8 +358,8 @@ const Transition = (props: TransitionProps): VNode | null => {
   // transition into a jump. A narrow residue therefore remains, unchanged in
   // kind from before this PR: keys present in the baked style and absent from
   // the live `enterStyle`/`enterToStyle` persist.
-  bakedHiddenClass = hiddenClass
-  const extra = decoratedProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, child.type)
+  bakedHiddenClass = hidden.class
+  const extra = decoratedProps(childProps, hidden, mergedRef, child.type)
 
   return cloneVNode(child, extra)
 }

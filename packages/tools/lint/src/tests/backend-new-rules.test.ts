@@ -201,4 +201,22 @@ describe('pyreon/no-secret-in-shared-module', () => {
   it('reads a computed key when it is a literal', () => {
     expect(only(`export const k = process.env['DATABASE_URL']`, ID, SHARED)).toHaveLength(1)
   })
+
+  const READ = 'export const k = process.env.RESEND_API_KEY'
+
+  it('says how to mark a file that may run only on the server, and the marked file is fine', () => {
+    for (const file of ['src/lib/email.ts', 'C:\\app\\src\\lib\\email.ts']) {
+      const [found] = only(READ, ID, file)
+      expect(found?.message).toContain('is read in a file that client code can import')
+      expect(found?.message).toContain('name it `email.server.ts` or put it into a `server/` folder')
+      // Nothing says that this file runs in the browser.
+      expect(found?.message).not.toContain('also runs on the client')
+    }
+    expect(only(READ, ID, 'src/lib/email.server.ts')).toEqual([])
+    expect(only(READ, ID, 'src/server/email.ts')).toEqual([])
+  })
+
+  it('says of a client file that it runs on the client', () => {
+    expect(only(READ, ID, 'src/entry-client.ts')[0]?.message).toContain('is read from a file that also runs on the client')
+  })
 })

@@ -3,10 +3,9 @@
  * by collapse / SSR pipelines but not by the live-DOM tests.
  *
  * Targets:
- * - isSSR=true branches in mount / hydrateFromTag / injectRules
+ * - isSSR=true branches in mount / injectRules
  * - resetSSRBuffer wholesale buffer drop
  * - getStyleRules return shape
- * - extractClassName edge cases
  * - trackDomRule allocate-on-first-track
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -49,6 +48,16 @@ describe('StyleSheet — SSR mode behavior', () => {
     s.injectRules(['.pyr-dup{color:red}'], 'dup-key')
     s.injectRules(['.pyr-dup{color:red}'], 'dup-key')
     expect(s.getStyleRules().length).toBe(1)
+  })
+
+  it.each(['reset', 'clearCache', 'clearAll'] as const)('a bundle that is injected again after %s() is in the page again', (clear) => {
+    const s = makeSSRSheet()
+    s.injectRules(['.pyr-a{color:red}'], 'a')
+    s[clear]()
+    s.resetSSRBuffer()
+    expect(s.getStyles()).toBe('')
+    s.injectRules(['.pyr-a{color:red}'], 'a')
+    expect(s.getStyles()).toBe('.pyr-a{color:red}')
   })
 
   it('resetSSRBuffer drops all buffered rules', () => {

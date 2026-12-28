@@ -23,7 +23,7 @@ describe('availability', () => {
   it('is false when the platform exposes no adapter', () => {
     vi.stubGlobal('navigator', {})
     const bt = useBluetooth()
-    expect(bt.available()).toBe(false)
+    expect(bt.supported()).toBe(false)
   })
 
   it('scan() on an unavailable platform explains itself rather than throwing', async () => {

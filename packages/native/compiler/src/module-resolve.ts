@@ -39,9 +39,18 @@ export function freshDiskReader(): ReadModule {
 /** A spelling that only an app's own alias uses (`@/x`, `~/x`, `#x`): an app module even when no config maps it. */
 const looksLikeAppAlias = (spec: string): boolean => /^(?:@\/|~\/?|#)/.test(spec)
 
+/** What TypeScript lets an import call a file by: `./bus.js` is `bus.ts` where there is no `bus.js`. */
+const WRITTEN_AS: Readonly<Record<string, readonly string[]>> = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] }
+
+function sourcesFor(base: string): string[] {
+  const written = /\.[cm]?jsx?$/.exec(base)?.[0]
+
+  return written === undefined ? [] : WRITTEN_AS[written]!.map((e) => base.slice(0, -written.length) + e)
+}
+
 /** The module at `base` (a path without or with an extension), with its source; `undefined` when none is readable. */
 function moduleAt(base: string, readModule: ReadModule): { path: string; source: string } | undefined {
-  for (const candidate of [base, ...MODULE_EXTENSIONS.map((e) => base + e)]) {
+  for (const candidate of [base, ...sourcesFor(base), ...MODULE_EXTENSIONS.map((e) => base + e)]) {
     if (/\.(c|m)?[jt]sx?$/.test(candidate) || candidate !== base) {
       const source = readModule(candidate)
       if (source !== undefined) return { path: candidate, source }

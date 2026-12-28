@@ -10,7 +10,8 @@
 // refused hook is never partially substituted).
 
 import { describe, expect, it } from 'vitest'
-import { applyEdits, collectNestedBindings, inlineCustomHooks, lineEnd } from '../inline-hooks'
+import { collectNestedBindings, inlineCustomHooks, lineEnd } from '../inline-hooks'
+import { applyEdits } from '../source-trace'
 
 const ROOT = '/virtual/app'
 const ENTRY = `${ROOT}/App.tsx`

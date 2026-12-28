@@ -62,6 +62,8 @@ const theme = { ...breakpoints, colors: { primary: '#2563eb' } }
 
 The `Breakpoints` type is `typeof breakpoints`.
 
+A theme without `breakpoints`, or an app without `<PyreonUI>`, uses this set. `contentDirection={{ xs: 'rows', md: 'inline' }}` is a column on a phone and a row from 768px up, with no setup. In development a warning says once that the theme has no `breakpoints`, because names or sizes of your own have to be in it. To keep the default ones and lose the warning, spread them into the theme as above.
+
 <Example file="./examples/unistyle/live-breakpoint-detection" title="Live Breakpoint Detection" />
 
 ### `sortBreakpoints(bps)`
@@ -126,7 +128,7 @@ enriched.__PYREON__.sortedBreakpoints // ['xs', 'sm', 'md']
 enriched.__PYREON__.media.sm // tagged template for @media … (min-width: 36em)
 ```
 
-A theme without breakpoints gets `__PYREON__` with both fields `undefined`, and styles then render once with no media queries.
+It adds nothing else to the theme. Without `breakpoints` both fields are `undefined`, and `makeItResponsive` uses the [default breakpoints](#default-breakpoints) where a value needs them.
 
 ## Responsive Values
 
@@ -195,7 +197,7 @@ The responsive engine behind every styled component in the ui-system (`elements`
 
 1. Reads the component's own theme from the `theme` option, or from `props[key]`.
 2. Reads `breakpoints`, `rootSize` and `__PYREON__` from the provider theme (`props.theme`, enriched by `<PyreonUI>`).
-3. With no breakpoints, renders `styles` once with no media queries.
+3. If that theme has no breakpoints, uses the [default ones](#default-breakpoints) for a value that is given per breakpoint. When every value is a single one, it renders `styles` once with no media queries.
 4. Otherwise runs `normalizeTheme` (unless `normalize: false`), then `transformTheme`, then drops any breakpoint whose properties are identical to the previous one.
 5. Renders `styles` once per remaining breakpoint, removes declarations that are unchanged from the previous breakpoint (mobile-first `min-width` queries already inherit them), and wraps each breakpoint's CSS with its media helper.
 
@@ -395,7 +397,7 @@ init({ cssVariables: true })
 // or: init({ cssVariables: { prefix: 'app', attribute: 'data-mode' } })
 ```
 
-With the flag on, `PyreonUI` generates + injects the variables automatically, provides the var-leaf theme tree to every consumer, and renders a layout-neutral `display: contents` wrapper carrying the mode attribute — a dark/light flip becomes a single attribute write (no re-resolution, no className changes), and rocketstyle's component-level `mode(a, b)` pairs become hashed var pairs resolved by the cascade. Set the flag at app boot, before the first render. One caveat: under the flag, `mode(a, b)` values should be unit-complete strings (`mode('8px', '12px')`) — pairs are emitted verbatim into CSS, so numeric values warn in dev.
+With the flag on, `PyreonUI` generates + injects the variables automatically, provides the var-leaf theme tree to every consumer, and writes the mode attribute to `<html>` (a nested provider scopes its theme and mode with a layout-neutral `display: contents` wrapper) — a dark/light flip becomes a single attribute write (no re-resolution, no className changes), and rocketstyle's component-level `mode(a, b)` pairs become hashed var pairs resolved by the cascade. Set the flag at app boot, before the first render. One caveat: under the flag, `mode(a, b)` values should be unit-complete strings (`mode('8px', '12px')`) — pairs are emitted verbatim into CSS, so numeric values warn in dev.
 
 ### Pass-through contract
 

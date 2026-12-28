@@ -52,7 +52,7 @@ describe('loadSearchIndex', () => {
     })
     const ms = await loadSearchIndex(
       '/search-index.json',
-      fetchFn as unknown as typeof fetch,
+      { fetch: fetchFn as unknown as typeof fetch },
     )
     expect(ms).toBeInstanceOf(MiniSearch)
     const results = ms.search('reactive')
@@ -67,8 +67,8 @@ describe('loadSearchIndex', () => {
       }
       return mockResponse({}, false)
     })
-    const a = await loadSearchIndex('/search-index.json', fetchFn as never)
-    const b = await loadSearchIndex('/search-index.json', fetchFn as never)
+    const a = await loadSearchIndex('/search-index.json', { fetch: fetchFn as never })
+    const b = await loadSearchIndex('/search-index.json', { fetch: fetchFn as never })
     expect(a).toBe(b)
     // Catalog should only be fetched once.
     expect(
@@ -81,7 +81,7 @@ describe('loadSearchIndex', () => {
   it('throws when the catalog response is not ok', async () => {
     const fetchFn = vi.fn().mockResolvedValue(mockResponse({}, false))
     await expect(
-      loadSearchIndex('/search-index.json', fetchFn as never),
+      loadSearchIndex('/search-index.json', { fetch: fetchFn as never }),
     ).rejects.toThrow('Failed to load search catalog')
   })
 
@@ -95,13 +95,13 @@ describe('loadSearchIndex', () => {
       return mockResponse({}, false)
     })
     await expect(
-      loadSearchIndex('/search-index.json', fetchFn as never),
+      loadSearchIndex('/search-index.json', { fetch: fetchFn as never }),
     ).rejects.toThrow('Failed to load search index')
   })
 
   it('honours a custom catalogUrl', async () => {
     const fetchFn = vi.fn().mockResolvedValue(mockResponse({ collections: [] }))
-    await loadSearchIndex('/custom/index.json', fetchFn as never)
+    await loadSearchIndex('/custom/index.json', { fetch: fetchFn as never })
     expect(fetchFn).toHaveBeenCalledWith('/custom/index.json')
   })
 })

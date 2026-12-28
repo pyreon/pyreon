@@ -1,12 +1,12 @@
 /**
- * The pre-paint theme script comes from zero (`zero({ theme: true })` injects
- * `themeScript`), never from a copy pasted into a template's index.html.
+ * The pre-paint theme script comes from zero (`zero({ colorMode: true })` injects
+ * `colorModeScript`), never from a copy pasted into a template's index.html.
  *
  * The templates used to paste their own copies, and they had drifted: blog and
- * dashboard read `blog-theme` / `dashboard-theme` while their ThemeToggle
- * (from `@pyreon/zero/theme`) stores `zero-theme`, so a saved choice was never
+ * dashboard read `blog-theme` / `dashboard-theme` while their ColorModeToggle
+ * (from `@pyreon/zero/color-mode`) stores `zero-theme`, so a saved choice was never
  * applied before paint; the app copy lacked `color-scheme` and the favicon
- * swap, and matched no `themeScriptCspHash`.
+ * swap, and matched no `colorModeScriptCspHash`.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -33,7 +33,7 @@ const config: ProjectConfig = {
 
 describe('theme script', () => {
   it('the generated zero() config turns on the injected theme script', () => {
-    expect(generateViteConfig(config)).toContain('theme: true,')
+    expect(generateViteConfig(config)).toContain('colorMode: true,')
   })
 
   it('no template index.html carries an inline script of its own', () => {

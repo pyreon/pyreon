@@ -9,13 +9,8 @@ import {
   _getCompatTarget,
   _isPyreonWorkspaceFile,
   _isTruthyEnv,
-  _extractBalancedArgs,
-  _maskCommentsAndStrings,
-  _maskStringsAndComments,
-  _skipStringLiteral,
   _offsetToLineCol,
   _computeLineStarts,
-  _collectImportedNames,
 } from '../internal'
 
 // ─── _isTruthyEnv — falsy variants ──────────────────────────────────────────
@@ -138,101 +133,6 @@ describe('_isPyreonWorkspaceFile — walk-up behavior', () => {
   })
 })
 
-// ─── _skipStringLiteral / _extractBalancedArgs ──────────────────────────────
-
-describe('_skipStringLiteral', () => {
-  it('returns the position of the closing quote (start is at opening quote)', () => {
-    const code = `"hello"X`
-    const end = _skipStringLiteral(code, 0, '"')
-    // end points to the closing quote position
-    expect(code[end]).toBe('"')
-    expect(code[end + 1]).toBe('X')
-  })
-
-  it('handles escaped quote inside the literal', () => {
-    const code = `"he\\"llo"Y`
-    const end = _skipStringLiteral(code, 0, '"')
-    expect(code[end + 1]).toBe('Y')
-  })
-
-  it('skips a single-quote string', () => {
-    const code = `'world'Z`
-    const end = _skipStringLiteral(code, 0, "'")
-    expect(code[end + 1]).toBe('Z')
-  })
-
-  it('returns end-of-input for unterminated literal', () => {
-    const code = `"unterminated`
-    const end = _skipStringLiteral(code, 0, '"')
-    expect(end).toBe(code.length)
-  })
-})
-
-describe('_extractBalancedArgs', () => {
-  // start is the position AFTER the opening (
-  it('extracts balanced parentheses content', () => {
-    const code = 'fn(a, b, c)'
-    const args = _extractBalancedArgs(code, 3)
-    expect(args).toBe('a, b, c')
-  })
-
-  it('handles nested parentheses', () => {
-    const code = 'fn(a, (b + c), d)'
-    const args = _extractBalancedArgs(code, 3)
-    expect(args).toBe('a, (b + c), d')
-  })
-
-  it('handles string literals containing parentheses', () => {
-    const code = `fn(a, ")", b)`
-    const args = _extractBalancedArgs(code, 3)
-    expect(args).toBe(`a, ")", b`)
-  })
-
-  it('returns null when not balanced', () => {
-    const code = 'fn(unclosed'
-    const args = _extractBalancedArgs(code, 3)
-    expect(args).toBeNull()
-  })
-})
-
-// ─── _maskStringsAndComments / _maskCommentsAndStrings ──────────────────────
-
-describe('mask helpers', () => {
-  it('_maskStringsAndComments replaces strings with spaces', () => {
-    const out = _maskStringsAndComments(`const x = "hello"`)
-    expect(out).not.toContain('hello')
-    expect(out).toContain('const x = ')
-    expect(out.length).toBe(`const x = "hello"`.length)
-  })
-
-  it('_maskStringsAndComments masks line comments', () => {
-    const out = _maskStringsAndComments(`x // comment\ny`)
-    expect(out).not.toContain('comment')
-    expect(out.length).toBe(`x // comment\ny`.length)
-  })
-
-  it('_maskStringsAndComments masks block comments', () => {
-    const out = _maskStringsAndComments(`x /* comment */ y`)
-    expect(out).not.toContain('comment')
-  })
-
-  it('_maskCommentsAndStrings masks line comments', () => {
-    const out = _maskCommentsAndStrings('x // mycomment\ny')
-    expect(out).not.toContain('mycomment')
-  })
-
-  it('_maskCommentsAndStrings masks block comments', () => {
-    const out = _maskCommentsAndStrings('x /* block */ y')
-    expect(out).not.toContain('block')
-  })
-
-  it('mask preserves length (offsets stable)', () => {
-    const code = `const x = "abc"\n// y\n/* z */`
-    expect(_maskStringsAndComments(code).length).toBe(code.length)
-    expect(_maskCommentsAndStrings(code).length).toBe(code.length)
-  })
-})
-
 // ─── _computeLineStarts / _offsetToLineCol ──────────────────────────────────
 
 describe('_computeLineStarts / _offsetToLineCol', () => {
@@ -264,38 +164,6 @@ describe('_computeLineStarts / _offsetToLineCol', () => {
     const starts = _computeLineStarts(code)
     const result = _offsetToLineCol(999, starts)
     expect(result.line).toBeGreaterThanOrEqual(1)
-  })
-})
-
-// ─── _collectImportedNames — additional shapes ──────────────────────────────
-
-describe('_collectImportedNames — additional shapes', () => {
-  it('collects namespace imports', () => {
-    const names = _collectImportedNames(`import * as Lib from 'mod'\n`)
-    expect(names.has('Lib')).toBe(true)
-  })
-
-  it('returns empty Set for no imports', () => {
-    const names = _collectImportedNames('const x = 1\n')
-    expect(names.size).toBe(0)
-  })
-
-  it('handles import with side effect only (no bindings)', () => {
-    const names = _collectImportedNames(`import 'mod'\n`)
-    expect(names.size).toBe(0)
-  })
-
-  it('collects multiple imports from same module', () => {
-    const names = _collectImportedNames(`import { A, B, C } from 'mod'\n`)
-    expect(names.has('A')).toBe(true)
-    expect(names.has('B')).toBe(true)
-    expect(names.has('C')).toBe(true)
-  })
-
-  it('collects import with type modifier', () => {
-    const code = `import type { Type1 } from 'mod'\nimport { Real } from 'other'`
-    const names = _collectImportedNames(code)
-    expect(names.has('Real')).toBe(true)
   })
 })
 

@@ -443,10 +443,11 @@ export function fixEdits(fix: RuleFix): Fix[] {
  *  - **Overlapping fixes are DEFERRED, not applied blind.** Two diagnostics
  *    touching the same range used to both be written, and the later one landed
  *    inside the earlier one's replacement — producing output matching neither
- *    intent. Now the first fix in source order wins and any fix overlapping an
- *    already-applied range is skipped, exactly as ESLint does; the diagnostic
- *    stays reported, so a second `--fix` pass picks it up once the conflict is
- *    gone.
+ *    intent. Now the first fix in source order wins and any fix overlapping or
+ *    touching an already-applied range is skipped, exactly as ESLint does; the
+ *    diagnostic stays reported, so a second `--fix` pass picks it up once the
+ *    conflict is gone. Touching counts because an insertion and a removal at the
+ *    same offset have no order: the removal could eat the inserted text.
  */
 export function applyFixes(sourceText: string, diagnostics: Diagnostic[]): string {
   return applyEdits(sourceText, selectFixes(diagnostics).edits)
@@ -454,14 +455,37 @@ export function applyFixes(sourceText: string, diagnostics: Diagnostic[]): strin
 
 function applyEdits(sourceText: string, edits: readonly Fix[]): string {
   if (edits.length === 0) return sourceText
-  // Apply end-to-start so earlier offsets stay valid.
-  const ordered = [...edits].sort((a, b) => b.span.start - a.span.start)
+  // Apply end-to-start so earlier offsets stay valid, and what one fix inserts
+  // before a range after that range is replaced.
+  const ordered = [...edits].sort((a, b) => b.span.start - a.span.start || b.span.end - a.span.end)
   let result = sourceText
   for (const edit of ordered) {
     result = result.slice(0, edit.span.start) + edit.replacement + result.slice(edit.span.end)
   }
 
   return result
+}
+
+function isValidCode(filePath: string, source: string): boolean {
+  const lang = getLang(getExtension(filePath))
+
+  return !parseSync(filePath, source, { sourceType: 'module', lang }).errors.some((e) => e.severity === 'Error')
+}
+
+/**
+ * The fixes to write for `source`, and the result. `parses` is false when the
+ * result is not valid code. That is a bug in a fix, and then none may be written.
+ * Everything that writes fixes goes through here: the command line and the editor.
+ */
+export function checkedFixes(
+  filePath: string,
+  source: string,
+  diagnostics: readonly Diagnostic[],
+): { edits: Fix[]; applied: Set<Diagnostic>; fixed: string; parses: boolean } {
+  const { edits, applied } = selectFixes(diagnostics)
+  const fixed = applyEdits(source, edits)
+
+  return { edits, applied, fixed, parses: edits.length === 0 || isValidCode(filePath, fixed) }
 }
 
 /**
@@ -472,12 +496,24 @@ function applyEdits(sourceText: string, edits: readonly Fix[]): string {
  * `--fix` pass can apply it.
  *
  * Returns the fixed source when it differs from `source` (the caller writes
- * it), or `undefined` when there was nothing to apply.
+ * it), or `undefined` when there was nothing to apply. A result that does not
+ * parse is a bug in a fix: it is reported and never returned.
  */
 export function applyFileFixes(fileResult: LintFileResult, source: string): string | undefined {
-  const { edits, applied } = selectFixes(fileResult.diagnostics)
+  const { applied, fixed, parses } = checkedFixes(fileResult.filePath, source, fileResult.diagnostics)
   if (applied.size === 0) return undefined
-  const fixed = applyEdits(source, edits)
+  if (!parses) {
+    const rules = [...new Set([...applied].map((d) => d.ruleId))].join(', ')
+    fileResult.diagnostics.push({
+      ruleId: 'pyreon-lint/broken-fix',
+      severity: 'error',
+      message: `The fixes for this file (${rules}) give code that does not parse, so none was written. Fix the findings by hand, and please report this at https://github.com/pyreon/pyreon/issues.`,
+      span: { start: 0, end: 0 },
+      loc: { line: 1, column: 0 },
+    })
+
+    return undefined
+  }
   fileResult.fixed = fileResult.diagnostics.filter((d) => applied.has(d))
   fileResult.diagnostics = fileResult.diagnostics.filter((d) => !applied.has(d))
   if (fixed === source) return undefined
@@ -495,14 +531,9 @@ export function applyFileFixes(fileResult: LintFileResult, source: string): stri
  * return rule) each insert `\n` at the same offset. Applying both would give
  * two blank lines; they are one intent, so they are one edit.
  *
- * Exported so the LSP can turn the same selection into editor `TextEdit`s
- * instead of replacing the whole document.
+ * Returned as edits plus WHICH diagnostics they came from, so the LSP can turn
+ * the same selection into editor `TextEdit`s instead of replacing the document.
  */
-export function selectFixEdits(diagnostics: readonly Diagnostic[]): Fix[] {
-  return selectFixes(diagnostics).edits
-}
-
-/** `selectFixEdits` plus WHICH diagnostics those edits came from. */
 function selectFixes(diagnostics: readonly Diagnostic[]): {
   edits: Fix[]
   applied: Set<Diagnostic>
@@ -539,7 +570,7 @@ function selectFixes(diagnostics: readonly Diagnostic[]): {
       applied.add(c.diagnostic)
       continue
     }
-    if (c.start < claimedUpTo) continue // overlaps something already applied
+    if (c.start <= claimedUpTo) continue // overlaps or touches something already applied
     edits.push(...c.edits)
     applied.add(c.diagnostic)
     for (const k of keys) seen.add(k)

@@ -20,9 +20,11 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import { query } from '@pyreon/test-utils'
+import { HANDLER_NAMES, ON_NAME_FORMS, ORDINARY_ON_NAMES } from '@pyreon/test-utils/url-guard-cases'
 import { Fragment, h, _rp, _rpd, cx } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { _ssrAttrGen, renderToString } from '@pyreon/runtime-server'
+import { transformSync } from 'esbuild'
 import { _tpl, _bindText, _bindDirect, _setChild, _setChildAt } from '../template'
 import {
   _applyProps,
@@ -72,6 +74,7 @@ const RUNTIME_DEPS = {
   signal,
   document,
 } as const
+
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)
 const DEP_VALUES = Object.values(RUNTIME_DEPS)
 
@@ -88,11 +91,17 @@ function stripImports(code: string): string {
  * reaches `_tpl`, and `new Function` would choke on the `<`. Every real app's
  * markup is nested, which is exactly the shape that templatizes, so wrapping
  * tests the path that ships rather than the degenerate top-level one.
+ *
+ * `keepsJsx`: the compiler leaves this source as JSX on purpose (a handler
+ * name), so the JSX transform finishes it, to `h()`, as in a build.
  */
-function compiledMount(source: string, globals: Record<string, unknown>) {
+function compiledMount(source: string, globals: Record<string, unknown>, keepsJsx = false) {
   const { code } = transformJSX(source, 'test.tsx')
-  const body = stripImports(code)
-  if (/^\s*</m.test(body.replace(/^const .*$/gm, '')) && !body.includes('_tpl('))
+  let body = stripImports(code)
+  if (keepsJsx) {
+    expect(body, 'no template for this source').not.toContain('_tpl(')
+    body = transformSync(body, { loader: 'jsx', jsxFactory: 'h', jsxFragment: 'Fragment' }).code
+  } else if (/^\s*</m.test(body.replace(/^const .*$/gm, '')) && !body.includes('_tpl('))
     throw new Error(`source did not templatize (left as raw JSX): ${source}`)
   const fn = new Function(...DEP_NAMES, ...Object.keys(globals), `return ${body}`)
   const result = fn(...DEP_VALUES, ...Object.values(globals))
@@ -103,6 +112,7 @@ function compiledMount(source: string, globals: Record<string, unknown>) {
   // attribute/property writes.
   const container = document.createElement('div')
   const cleanup = mountChild(result, container)
+
   return { container, cleanup, code }
 }
 
@@ -139,6 +149,7 @@ const UNSAFE = [
   '\tjavascript:alert(1)',
   'data:text/html,<script>alert(1)</script>',
 ]
+
 const SAFE = ['/ok', 'https://example.com/x', '#frag', 'mailto:a@b.c']
 
 describe('_setAttr URL guard — compiled ≡ h() ≡ SSR', () => {
@@ -194,7 +205,7 @@ describe('_setAttr URL guard — compiled ≡ h() ≡ SSR', () => {
     const a = container.querySelector('a')!
     expect(a.getAttribute('href')).toBe('/ok')
     src.set('javascript:alert(1)')
-    expect(a.getAttribute('href')).toBe('/ok') // blocked write leaves the last safe value
+    expect(a.hasAttribute('href')).toBe(false) // a refused URL is no attribute, as on the server
     src.set('/next')
     expect(a.getAttribute('href')).toBe('/next')
     cleanup()
@@ -269,6 +280,19 @@ describe('_setStyle string → nullish flip clears — compiled ≡ h()', () => 
     // And a string can be re-applied afterwards (the skip cache was reset).
     on.set('color: red')
     expect(el.style.color).toBe('red')
+    cleanup()
+  })
+
+  it('string style is replaced by an object style, both ways', () => {
+    const on = signal<string | Record<string, string>>('color: red; top: 0px')
+    const { container, cleanup } = hMount(h('div', { style: () => on() }))
+    const el = query(container, 'div')
+    on.set({ color: 'blue' })
+    expect(el.getAttribute('style')).toBe('color: blue;')
+    on.set('top: 1px')
+    expect(el.getAttribute('style')).toBe('top: 1px;')
+    on.set({ left: '2px' })
+    expect(el.getAttribute('style')).toBe('left: 2px;')
     cleanup()
   })
 
@@ -363,15 +387,11 @@ describe('event-handler attributes — compiled ≡ h() ≡ SSR', () => {
       'button',
       'onclick',
     ],
-    // B3 (vendor-legacy `onmousewheel`) moved to event-handler-attr.browser.test.tsx:
-    // the client asks the ELEMENT which names are handlers (`key in el`), and
-    // happy-dom's <button> does not define `onmousewheel` — Chromium's does.
-    // The claim is about Chromium, so it is asserted there.
   ]
 
   for (const [label, jsx, vnode, sel, attr] of SITES) {
     it(`${label} is refused on all three paths`, async () => {
-      const compiled = compiledMount(jsx, { v: 'alert(1)' })
+      const compiled = compiledMount(jsx, { v: 'alert(1)' }, true)
       const via = hMount(vnode())
       const ssr = await renderToString(vnode() as never)
       const compiledVal = compiled.container.querySelector(sel)!.getAttribute(attr)
@@ -414,8 +434,8 @@ describe('event-handler attributes — compiled ≡ h() ≡ SSR', () => {
     // This spec exists to notice the moment the routing changes, and it has:
     // it used to pin that a lowercase `on*` REACHED `_ssrAttrGen`, so that the
     // refusal above was demonstrably on a live path. The compiler now skips
-    // lowercase handlers at the attribute seam (`SSR_EVENT_HANDLER_ATTRS`,
-    // identity-locked to core's `EVENT_HANDLER_ATTRS`), which is strictly
+    // lowercase handlers at the attribute seam (`SSR_HANDLER_NAME_RE`,
+    // identity-locked to core's `isEventHandlerAttr`), which is strictly
     // better — the handler is dropped BEFORE any helper sees it, so it can
     // never be invoked during a render.
     //
@@ -473,12 +493,60 @@ describe('event-handler attributes — compiled ≡ h() ≡ SSR', () => {
   })
 
   it('`once` / `onyx` / `only` are ordinary attributes and still render (control)', () => {
-    // The reason the guard is a NAME SET and not `/^on[a-z]/`; an existing SSR
-    // spec asserts the same, and the client must not disagree with it.
+    // The words the rule excepts; an existing SSR spec asserts the same, and the
+    // client must not disagree with it.
     for (const name of ['once', 'onyx', 'only', 'on']) {
       const el = document.createElement('div')
       _setAttr(el, name, 'x')
       expect(el.getAttribute(name), `${name} is not a handler`).toBe('x')
     }
+  })
+
+  /** The name each path wrote for `name` on `<tag>`, or `null` for no attribute. */
+  const written = async (tag: string, name: string): Promise<Record<string, string | null>> => {
+    // The server's text is read as it is: happy-dom's parser drops names a browser keeps.
+    const inMarkup = (html: string): string | null => /^<[\w-]+ ([^=>]+)="x"/.exec(html)?.[1] ?? null
+    const via = hMount(h(tag, { [name]: 'x' }))
+    const compiled = document.createElement(tag)
+    _setAttr(compiled, name, 'x')
+    const spread = document.createElement(tag)
+    _applyProps(spread, { [name]: 'x' } as never)
+    const out = {
+      'h()': via.container.firstElementChild!.getAttributeNames()[0] ?? null,
+      compiled: compiled.getAttributeNames()[0] ?? null,
+      spread: spread.getAttributeNames()[0] ?? null,
+      server: inMarkup(await renderToString(h(tag, { [name]: 'x' }))),
+      'compiled server': inMarkup(`<${tag}${_ssrAttrGen(name, 'x')}>`),
+    }
+    via.cleanup()
+
+    return out
+  }
+
+  it('a known handler name is written on no path, in either case', async () => {
+    const wrong: string[] = []
+    for (const known of HANDLER_NAMES) {
+      for (const name of [known, known.toUpperCase()]) {
+        for (const [path, attr] of Object.entries(await written('div', name))) if (attr !== null) wrong.push(`${path}: ${name}`)
+      }
+    }
+    expect(wrong).toEqual([])
+  })
+
+  it('an ordinary word is written on every path, also on a custom element', async () => {
+    customElements.define('on-names', class extends HTMLElement {})
+    const wrong: string[] = []
+    for (const tag of ['div', 'on-names', 'on-names-later']) {
+      for (const name of ORDINARY_ON_NAMES) {
+        for (const [path, attr] of Object.entries(await written(tag, name))) if (attr !== name) wrong.push(`${path}: <${tag} ${name}>`)
+      }
+    }
+    expect(wrong).toEqual([])
+  })
+
+  it.each(ON_NAME_FORMS)('the name %s gets one answer on all paths (a handler: %s)', async (name, handler) => {
+    const answers = Object.entries(await written('div', name)).map(([path, attr]) => [path, attr === null])
+    // `h()` and a spread bind the camelCase prop, which is no attribute either.
+    expect(Object.fromEntries(answers)).toEqual({ 'h()': handler, compiled: handler, spread: handler, server: handler, 'compiled server': handler })
   })
 })

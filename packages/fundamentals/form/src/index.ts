@@ -7,24 +7,28 @@ import { registerSingleton } from '@pyreon/reactivity'
 // aid, not a load-bearing identity check.
 registerSingleton(__pkgName, __pkgVersion, import.meta.url)
 
-export { FormProvider, useFormContext } from './context'
+export { FormProvider, provideForm, useFormContext } from './context'
 export type { FormProps, SubmitProps } from './form-component'
 export { Form, Submit } from './form-component'
 export { flattenValues, nestValues } from './path'
 export type {
-  Accessor,
+  FieldError,
+  FieldIssue,
   FieldNames,
+  FieldRegisterCheckboxProps,
+  FieldRegisterFileProps,
   FieldRegisterProps,
   FieldState,
   FieldValue,
   FormState,
   FormValues,
   NestValues,
+  RegisterOptions,
   SchemaValidateFn,
+  SubmitIssueHandler,
   SubmitOptions,
   UseFormOptions,
   ValidateFn,
-  ValidationError,
 } from './types'
 export type { UseFieldResult } from './use-field'
 export { useField } from './use-field'

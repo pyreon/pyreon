@@ -50,6 +50,7 @@ struct PyreonBluetoothTests {
         // This directory's single @main also drives the sibling suites — see
         // PyreonRateLimitTests for why they cannot own their own entry point.
         PyreonRateLimitTests.runAll()
+        PyreonLinkingTests.runAll()
         PyreonFilePickerTests.runAll()
     }
 

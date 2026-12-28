@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { compareVersions, lowestDeclared } from '../upgrade'
+import { lowestDeclared } from '../upgrade'
+import { compareVersions } from '@pyreon/version-order'
 
 describe('compareVersions prerelease and malformed input', () => {
   it('sorts a prerelease below its release, and prereleases by tag', () => {

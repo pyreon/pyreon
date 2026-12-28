@@ -5,7 +5,19 @@ import { int, rng } from './rng'
 import { makeWideCase } from './wide-gen'
 import type { Recurrence } from '../types'
 
-const rules = (n: number): Recurrence[] => Array.from({ length: n }, (_, i) => makeWideCase(i + 1).rule)
+/**
+ * Under coverage (`PYREON_COVERAGE_RUN`, set by `scripts/check-coverage.ts`)
+ * every property runs its first fifth of the generated rules, same seeds. V8
+ * coverage slows the expansion several times over, and on `Coverage (Full)`'s
+ * four packages at once one property took 15.8 s of its 20 s timeout. The
+ * PACKAGE's covered statements, branches, functions and lines are the same with
+ * the sample as with the full counts (measured: identical package-level
+ * counts). The full counts gate in the Test job on every pull request.
+ */
+const SAMPLE = process.env.PYREON_COVERAGE_RUN === '1'
+const sized = (n: number): number => (SAMPLE ? n / 5 : n)
+
+const rules = (n: number): Recurrence[] => Array.from({ length: sized(n) }, (_, i) => makeWideCase(i + 1).rule)
 
 /** A value one millisecond after / before, so "strictly after" can be written as a closed range. */
 const sorted = (list: readonly string[]): boolean => list.every((v, i) => i === 0 || list[i - 1]! < v)
@@ -65,7 +77,7 @@ describe('properties of the expansion', () => {
   it('hourly and minutely occurrences all sit on the rule\'s grid from its start', () => {
     let checked = 0
 
-    for (let seed = 1; seed <= 600; seed++) {
+    for (let seed = 1; seed <= sized(600); seed++) {
       const c = makeCase(seed)
 
       if (c.rule.every !== 'hour' && c.rule.every !== 'minute') continue
@@ -81,7 +93,7 @@ describe('properties of the expansion', () => {
         checked++
       }
     }
-    expect(checked).toBeGreaterThan(100)
+    expect(checked).toBeGreaterThan(sized(100))
   })
 })
 

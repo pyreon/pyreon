@@ -76,6 +76,18 @@ describe('getHighlighter', () => {
     expect(a).not.toBe(b)
   })
 
+  it.each(['starting', 'ready'])('renders pages for two sets of options at once while the first highlighter is %s', async (state) => {
+    _resetHighlighterForTesting()
+    const older = { themes: { light: 'github-light', dark: 'github-dark' } }
+    if (state === 'ready') await getHighlighter(older)
+    const pages = await Promise.all([
+      highlightCode('const x = 1', 'typescript', older),
+      highlightCode('const x = 1', 'typescript', { themes: { light: 'min-light', dark: 'min-dark' } }),
+    ])
+    expect(pages[0]).toContain('github-light')
+    expect(pages[1]).toContain('min-light')
+  })
+
   it('cache key is order-independent across theme map keys', async () => {
     _resetHighlighterForTesting()
     // Both calls describe the SAME (light, dark) theme pair, just

@@ -4,7 +4,7 @@
 
 Reactive client-side storage — `localStorage`, `sessionStorage`, cookies, IndexedDB, custom backends.
 
-`@pyreon/storage` exposes five reactive primitives backed by `@pyreon/reactivity` signals: `useStorage` (localStorage, cross-tab synced), `useSessionStorage` (tab-scoped), `useCookie` (SSR-readable, configurable expiry), `useIndexedDB` (large data, debounced writes), and `useMemoryStorage` (SSR/testing). All return `StorageSignal<T>` — extends `Signal<T>` with `.remove()`. Same key returns the same instance — two `useStorage('theme', 'light')` calls in different components share the SAME signal, so writes propagate instantly without registry wiring. A `createStorage(backend)` factory lets you bring your own backend (encrypted, remote, IPC, …).
+`@pyreon/storage` exposes five reactive primitives backed by `@pyreon/reactivity` signals: `useStorage` (localStorage, cross-tab synced), `useSessionStorage` (tab-scoped), `useCookie` (SSR-readable, configurable expiry), `useIndexedDB` (large data, debounced writes), and `useMemoryStorage` (SSR/testing). All return `StorageSignal<T>` — extends `Signal<T>` with `.remove()`. Same key returns the same instance — two `useStorage('theme', 'light')` calls in different components share the SAME signal, so writes propagate instantly without registry wiring. A `createStorage(backend)` factory lets you bring your own synchronous backend (a key prefix, compression, the storage of a host app).
 
 ## Install
 
@@ -78,8 +78,8 @@ Inherits `Signal<T>`: `()` (read), `.set(v)` (write), `.update(fn)`, `.peek()`, 
 
 | Option            | Type                                       | Description                                                                                              |
 | ----------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `serializer?`     | `(value: T) => string`                     | Default: `JSON.stringify`                                                                                |
-| `deserializer?`   | `(raw: string) => T`                       | Default: `JSON.parse`                                                                                    |
+| `serialize?`     | `(value: T) => string`                     | Default: `JSON.stringify`                                                                                |
+| `deserialize?`   | `(raw: string) => T`                       | Default: `JSON.parse`                                                                                    |
 | `onError?`        | `(error: Error) => T \| void`              | Called on deserialize failure (return a fallback / void) OR on a WRITE failure (quota/blocked — return ignored, notification only) |
 | `version?`        | `number`                                   | Persisted-schema version — wraps the value in a versioned envelope so a later load can `migrate` it       |
 | `migrate?`        | `(persisted: unknown, from: number) => T`  | Transform a value stored under an older `version` (a pre-versioning value is `from = 0`)                 |
@@ -146,7 +146,7 @@ import { setCookieSource } from '@pyreon/storage'
 setCookieSource(() => requestStore.getStore()?.headers.get('cookie') ?? '')
 ```
 
-`setCookieSource(string)` is refused (it throws). Before 0.57 the documented recipe called it per request with the header string, which wrote one module-wide slot: with concurrent requests, a render that resumed after an await could read another visitor's cookies.
+`setCookieSource(string)` is refused (it throws): a server works on several requests at once, so pass a function that gives the header of the current one.
 
 ## Versioned migration — `version` + `migrate`
 
@@ -172,25 +172,27 @@ const profile = useStorage(
 )
 ```
 
-`version` wraps the value in a small JSON envelope; on read, a version mismatch runs `migrate` (its result is used as-is, NOT re-run through `deserializer`). Works on every backend, and the migration is applied on **cross-tab sync** too — a tab holding the old shape upgrades when a newer tab writes.
+`version` wraps the value in a small JSON envelope; on read, a version mismatch runs `migrate` (its result is used as-is, NOT re-run through `deserialize`). Works on every backend, and the migration is applied on **cross-tab sync** too — a tab holding the old shape upgrades when a newer tab writes.
 
 ## Custom backends — `createStorage`
 
 ```ts
 import { createStorage } from '@pyreon/storage'
 
-const useEncryptedStorage = createStorage({
-  get: (key) => decrypt(localStorage.getItem(key)),
-  set: (key, value) => localStorage.setItem(key, encrypt(value)),
-  remove: (key) => localStorage.removeItem(key),
-})
+const useAdminStorage = createStorage({
+  get: (key) => localStorage.getItem(`admin:${key}`),
+  set: (key, value) => localStorage.setItem(`admin:${key}`, value),
+  remove: (key) => localStorage.removeItem(`admin:${key}`),
+}, 'admin')
 
-const secret = useEncryptedStorage('api-key', '')
+const theme = useAdminStorage('theme', 'light') // stored under "admin:theme"
 ```
 
-`createStorage(backend, backendName?)` returns a hook of the same shape as `useStorage`. The `backendName` argument scopes the same-key-same-signal registry per backend — two `createStorage` calls produce hooks with isolated registries.
+`createStorage(backend, backendName?)` returns a hook of the same shape as `useStorage`. Hooks with the same `backendName` share one signal per key, so give every backend its own name. It defaults to `'custom'`.
 
 `StorageBackend` (sync) and `AsyncStorageBackend` (used internally by IndexedDB) are both exported types if you need to type a custom backend manually.
+
+Do not keep API keys, passwords or sign-in tokens in browser storage, encrypted or not: every script on the page can read the value, and the page would also hold the key. Use an `HttpOnly` cookie on the web and `useSecureStorage` from `@pyreon/hooks` on iOS and Android.
 
 ## Cleanup utilities
 
@@ -210,6 +212,18 @@ clearStorage('all') // clear every backend
 
 Both return a promise. Local, session and cookie removals are already done when the call returns; the promise matters for IndexedDB, where it resolves once the delete has committed (`useIndexedDB(...).remove()` returns the same promise).
 
+## Sign-out
+
+A stored value belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) deletes it from its backend and sets the signal back to its default, also a value that an earlier page wrote and nothing on this page uses. For that the package keeps a note per key in web storage (`pyreon:user-data:…`).
+
+```ts
+const theme = useStorage('theme', 'light', { perUser: false }) // stays: every user of the browser shares it
+```
+
+A signal made in a component or a store ends with its user: the next call of the hook makes a new one, and a late write to the old one is dropped. One kept at module level goes on for the next user, back at its default; give a request whose answer you write to it `resetSignal()`.
+
+When web storage has no room for the note, the value is not stored either, and `onError` gets the error. A cookie the server sets as `HttpOnly` is the server's to delete.
+
 ## Internal `_v` getter contract
 
 Every storage signal wraps a base `signal()` with a facade that **forwards `_v` (and `.direct`)** — required by the compiler-emitted `_bindText` / `_bindDirect` fast paths, which read `source._v` directly (skipping the function call) and subscribe via `source.direct(...)` for cached signals. Without the forwarding, every binding writes `''` on initial render and on every subscriber notification. **The canonical way to build such a facade is `wrapSignal(base, { set })` from `@pyreon/reactivity`** — it forwards `_v` / `.direct` / `.peek` / `.subscribe` / `.label` by construction, so the contract can't be forgotten. (Every storage backend here uses it.) The `pyreon/storage-signal-v-forwarding` lint rule still guards against HAND-ROLLED facades that delegate `.direct` but forget `_v`.
@@ -219,7 +233,7 @@ Every storage signal wraps a base `signal()` with a facade that **forwards `_v` 
 | Type                  | Description                                            |
 | --------------------- | ------------------------------------------------------ |
 | `StorageSignal<T>`    | `Signal<T>` + `.remove()`                              |
-| `StorageOptions<T>`   | Shared options — `serializer`, `deserializer`, `onError` |
+| `StorageOptions<T>`   | Shared options — `serialize`, `deserialize`, `onError` |
 | `CookieOptions<T>`    | Cookie-specific options (extends `StorageOptions`)     |
 | `IndexedDBOptions<T>` | IndexedDB-specific options (extends `StorageOptions`)  |
 | `StorageBackend`      | `{ get(key), set(key, value), remove(key) }` (sync)    |

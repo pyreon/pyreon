@@ -69,7 +69,10 @@ export function useNoOptimize(): boolean {
  * </NoOptimize>
  */
 export function NoOptimize(props: {
-  /** When `true`, this boundary OPTS OUT of an outer NoOptimize (re-enables). */
+  /**
+   * When `true`, this boundary OPTS OUT of an outer NoOptimize (re-enables). Read
+   * once, when it is mounted: it chooses the elements of the images in it.
+   */
   disabled?: boolean
   children?: VNodeChild
 }): VNodeChild {

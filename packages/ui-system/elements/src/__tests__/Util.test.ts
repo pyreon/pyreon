@@ -1,4 +1,4 @@
-import type { VNodeChild } from '@pyreon/core'
+import type { VNode, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { describe, expect, it } from 'vitest'
 import Util from '../Util/component'
@@ -30,6 +30,16 @@ describe('Util', () => {
       const child = h('div', { 'data-testid': 'child' }, 'Content')
       const result = Util({ children: child, className: ['cls-a', 'cls-b'] }) as VNodeChild
       expect(result).toBeDefined()
+    })
+
+    it('takes the class values of a plain element, and leaves an accessor to the child', () => {
+      const Child = () => null
+      const classOf = (className: unknown) => (Util({ children: Child, className } as never) as VNode).props.className
+      const live = () => 'a'
+      expect(classOf(['a', false, 'b'])).toBe('a b')
+      expect(classOf({ on: true, off: false })).toBe('on')
+      expect(classOf([false])).toBeUndefined()
+      expect(classOf(live)).toBe(live)
     })
   })
 

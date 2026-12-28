@@ -1,3 +1,7 @@
+import { _errorHandler, _of, type ErrorListener } from './effect'
+import type { WithUsers } from './reset-registry'
+import { _t } from './tracking'
+
 // Batch multiple signal updates into a single notification pass.
 //
 // TWO-TIER FLUSH — every computed value settles before any effect runs, so a
@@ -40,12 +44,59 @@ interface BatchState {
   r: boolean
   /** Current inline recursion depth of `propagateLazyDirty`. */
   c: number
+  /** 0: no flush is running. 1: a flush. 2: a flush, in an effect pass. */
+  f: 0 | 1 | 2
+  /** The owner of what is created now: the innermost `effect()` (or text slot) that is running. */
+  o: QueuedEffect | null
+  /** The stamp of an owner found clear since the last booking (see `EQ`), or -1: none is. */
+  v: number
+  /** The last stamp given out. */
+  n: number
+  /**
+   * `runAgain`, put here by `signal()`: only a write can ask for it, and a page
+   * without a signal does not have to load the queues.
+   */
+  a: ((run: QueuedEffect) => void) | null
+  /** `g` when this flush began: a run whose `_vg` is not above it has not run in this flush. */
+  s: number
+  /**
+   * What this pass did, in bits. 1: ran something that had not run in this flush.
+   * 2: and that is older than the flush. 8: built something new.
+   */
+  p: number
+  // What `resetScope()` puts here (./reset-broken); an app without it carries none of that, and a build without users
+  // does not ask for it either (`WithUsers` in ./reset-registry).
+  /** Hears every error first, and says whether it takes it. The other two only in a browser. */
+  h: ErrorListener | null
+  /** Handles a computed that threw (`evalThrew` in ./computed). Says whether its last value is dropped. */
+  t: ((c: LazyTarget, err: unknown) => boolean) | null
+  /**
+   * Told of an effect or a listener that is over, or that runs without being queued (what is queued has `_vg`): it may be
+   * one that threw. There only while something has.
+   */
+  w: ((run: (() => unknown) | null, other?: (() => unknown) | null) => void) | null
+  /** How often something was read that the server cannot know (./browser-signal). Only compared: did this content read one? */
+  u: number
+  /** Something threw while nobody heard it: `resetScope()` may be loaded long after, and cannot ask what is broken. */
+  e: boolean
 }
-const _b: BatchState = {
+export const _b: BatchState = {
   d: 0,
   g: 1,
   r: false,
   c: 0,
+  f: 0,
+  o: null,
+  v: -1,
+  n: 3,
+  a: null,
+  s: 0,
+  p: 0,
+  h: null,
+  t: null,
+  w: null,
+  u: 0,
+  e: false,
 }
 
 // Tier-1 entries clear their flag BEFORE running (the array analogue of
@@ -56,7 +107,7 @@ interface QueuedRefresh {
   /** @internal tier-1 membership flag — 1 = queued, 0/undefined = idle. Created lazily on first enqueue. */
   _rq?: 0 | 1
 }
-const recomputeQueue: QueuedRefresh[] = []
+export const recomputeQueue: QueuedRefresh[] = []
 
 // Effect-queue intrusive fields. `effect()` creates them up front (see the
 // comment there: lazily created, V8 dispatched queued runs measurably slower);
@@ -69,17 +120,32 @@ const recomputeQueue: QueuedRefresh[] = []
 //   `_vg` — pass GENERATION it last ran in. `_vg === _b.g` ⇔ "already ran
 //           this pass" → a re-enqueue routes to the NEXT pass. The monotonic
 //           counter replaces a Set's wholesale `.clear()` with an O(1) bump.
+//           Negative: it has not been queued yet, and `effect()` made it in a
+//           flush, in the generation `-_vg`.
 // Never-enqueued effects, raw `subscribe` listeners and `direct` updaters read
 // these as undefined/falsy — correctly "not queued, not visited".
+// The `_eq` of an idle OWNER (see "Content waits for its owner") also says what is
+// known about it. From 4 up: clear, neither it nor an owner above it is queued,
+// as long as the number is `_b.v`. Negative: undecided in the pass `-_eq`.
+// `Gone`: a direct updater that was queued once and is disposed (direct.ts).
 const enum EQ {
   Idle = 0,
   Cur = 1,
   Next = 2,
+  Gone = 3,
 }
-interface QueuedEffect {
+export interface QueuedEffect {
   (): void
-  _eq?: EQ
+  _eq?: number
   _vg?: number
+  /** The owner of an owner: what was running when it was created. */
+  _o?: QueuedEffect | null
+  /** The pass in which it runs whatever its owners do: it has waited one pass. */
+  _w?: number
+  /** A binding that was asked for another run in its first one (`askedBinding` in effect.ts). */
+  _ag?: boolean
+  /** Dev only: its name or place, for the warning about an endless loop. */
+  _label?: string
 }
 const curEffects: QueuedEffect[] = []
 const nextEffects: QueuedEffect[] = []
@@ -91,7 +157,24 @@ const nextEffects: QueuedEffect[] = []
 // is an inline-cache hit rather than a hash lookup (measured −13% V8 wide
 // fan-out, and see the PR for JSC). A plain field also costs a computed nothing
 // beyond its existing property storage, where the set held a weak entry each.
-const MAX_PASSES = 32
+
+// The limit of a flush that does not come to rest: a budget, from which each pass
+// takes its cost, by what it did (`_b.p`).
+// - It got to an `effect()` that is older than the flush and had not run in it:
+//   nothing. There are only so many of those, so this is progress and never a loop.
+//   Ten thousand rows that each write the offset of the next one take as many passes.
+// - Everything it ran had run in this flush before: 144, so 64 of these. That is 32
+//   rounds, times two, because a run may wait one pass for its owner in each round.
+// - It got to another run that had not run yet: 1. It may have been made in this
+//   flush. Only `effect()` has a place to say so: a binding or a listener has no
+//   queue fields before it is queued, and they would cost each of them 40 B.
+// - It did that, and built more of them: 9, so 1,024 of these. A loop that mounts
+//   new content every time gets to a new run every time.
+//
+// This counts passes, not runs. A run that makes the next run and then writes what
+// that one reads makes the SAME pass longer, and nothing here ends that.
+const PASS_BUDGET = 9216
+const REPEAT_COST = 144
 
 // Fused-cascade back-ref: `_markRecompute` stamps a LAZY computed's read fn onto
 // its notify as `_c`, letting `propagateLazyDirty` walk a single-subscriber chain
@@ -119,22 +202,26 @@ interface LazySource {
  *  - `DIRTY` (2): a source it read changed, or it sits below a marked node on
  *    an ordinary path (as before). The read re-evaluates.
  *  - 3: disposed while marked (computed.ts `dispose`); never strengthened.
+ *  - 4: server only, one value per request (./request-computeds); linked to no
+ *    source, so never marked again.
  * Plain number literals at every use site (not a `const enum`, which does not
  * inline across modules under isolated transpilation).
  */
-export type Stale = 0 | 1 | 2 | 3
-interface LazyTarget extends LazySource {
+export type Stale = 0 | 1 | 2 | 3 | 4
+export interface LazyTarget extends LazySource {
   _dirty: Stale
   _disposed: boolean
   _d1: (() => void) | null
   _d: Set<() => void> | null
 }
-interface LazyNotify {
+export interface LazyNotify {
   (): void
   /** @internal true on every computed notify (lazy AND eager). */
   _rc?: boolean
   /** @internal back-ref to the lazy computed read fn (the field carrier). */
   _c?: LazyTarget
+  /** @internal the same for one with `equals`, which the dirty walk must call. */
+  _e?: LazyTarget
 }
 
 /**
@@ -146,9 +233,11 @@ interface LazyNotify {
  * dirty cascade can walk chains without calling the closure. The inlined walk
  * body MUST stay in lock-step with `computedLazy`'s recompute.
  */
-export function _markRecompute(fn: () => void, target?: LazyTarget): void {
+export function _markRecompute(fn: () => void, target?: LazyTarget, eager?: boolean): void {
   ;(fn as LazyNotify)._rc = true
-  if (target !== undefined) (fn as LazyNotify)._c = target
+  if (target === undefined) return
+  if (!eager) (fn as LazyNotify)._c = target
+  else if ((globalThis as WithUsers).__PYREON_USERS__ !== false) (fn as LazyNotify)._e = target
 }
 
 /**
@@ -215,20 +304,234 @@ export function enqueueEagerRefresh(refresh: () => void): void {
     q._rq = 1
     recomputeQueue.push(q)
   }
+  // Also when it is booked already: an owner may have read it, and run, since then.
+  if (_b.f === 2) undecided(q as unknown as LazyTarget)
+}
+
+// ─── Content waits for its owner ────────────────────────────────────────────
+//
+// The effect that created some content (a `<Show>`, a list, an effect holding
+// nested effects) OWNS it, and may be about to remove it. So nothing in the
+// content runs while an owner above it is queued: the owner runs first, in the
+// place of its first queued content, and either removes the content or leaves it
+// to run next. Everything else keeps its order, so an effect that measures the
+// page after a binding still sees what that binding wrote.
+//
+// A run therefore never sees a state its owner would have removed it for:
+// `<Show when={hasUser}><p>{user().name}</p></Show>` with a computed condition
+// used to read `null.name`, because the computed is evaluated after the runs
+// that read `user` directly are queued.
+//
+// A run waits for a pass at most once before it runs. Rows that write what their
+// list is computed from would otherwise get one pass each.
+
+/**
+ * Did `run` have to wait for an owner? Then it has been taken care of (run after
+ * its owners, or queued for the next pass) and the caller returns.
+ */
+export function _waits(owner: QueuedEffect | null | undefined, run: QueuedEffect): boolean {
+  return _b.f !== 0 && !!owner && owner._eq !== _b.v && runOwners(owner, run)
+}
+
+function runOwners(owner: QueuedEffect, run: QueuedEffect): boolean {
+  if (_b.v < 0) _b.v = ++_b.n
+  let clear = true
+  let o: QueuedEffect | null | undefined
+  for (o = owner; o && o._eq !== _b.v; o = o._o) {
+    if (o._eq === EQ.Cur) {
+      take(o)
+      // Queued while the owner runs: an owner that removes it takes it out.
+      run._eq = EQ.Cur
+      // It waits for its own owners first, so the outermost one decides first.
+      attempt(o)
+      if (run._eq === EQ.Cur) {
+        run._eq = EQ.Idle
+        // Again from the start: it may have another owner to wait for.
+        run()
+      }
+
+      return true
+    }
+    if (o._eq === EQ.Next || o._eq === -_b.g) {
+      // Only the next pass can tell whether this owner keeps its content.
+      if (run._w !== _b.g) {
+        // The next pass: `_b.g` moves on when this one ends and when that one starts.
+        run._w = _b.g + 2
+        run._eq = EQ.Next
+        nextEffects.push(run)
+
+        return true
+      }
+      clear = false
+    }
+  }
+  // Each owner is looked at once per booking, however much content it has.
+  if (clear) for (o = owner; o && o._eq !== _b.v; o = o._o) o._eq = _b.v
+
+  return false
+}
+
+/**
+ * An effect booked this computed in the middle of a pass, so it is evaluated
+ * after the pass: until then nobody knows whether the owners that read it run.
+ * It is not evaluated right away, because an effect that has yet to run may write
+ * the other half of what it reads.
+ */
+function undecided(c: LazyTarget): void {
+  _b.v = -1
+  // Only an owner has `_o`. One that is queued already stays queued.
+  for (const r of _readers(c)) {
+    if (r._o !== undefined && r._eq !== EQ.Cur && r._eq !== EQ.Next) r._eq = -_b.g
+  }
+}
+
+/**
+ * A direct updater is disposed. Queued, it does not run any more; what it threw in
+ * this update is not reported; and as an owner (a text slot) it lets go of its own.
+ * Only what is there is written: a field on a function that has none costs an
+ * allocation, for every binding of a page that goes.
+ */
+export function _dropRunner(run: QueuedEffect): void {
+  if (run._eq !== undefined) run._eq = EQ.Gone
+  if (run._o) run._o = null
+}
+
+/** Every runner that reads this computed, tracking or direct. */
+export function _readers(c: LazyTarget): QueuedEffect[] {
+  const s = c._s
+  return [c._s1, c._d1, ...(typeof s === 'function' ? [s] : (s ?? [])), ...(c._d ?? [])].filter((r) => r !== null)
+}
+
+/**
+ * The owner of what is created now. Every new run asks for it, now or for a mount
+ * that happens later (`_ownContent`), so a pass in which somebody asks builds
+ * something.
+ */
+export function _contentOwner(): QueuedEffect | null {
+  _b.p |= 8
+  return _b.o
+}
+
+/**
+ * Run `mount` with `slot`, the updater of a text slot, as the owner of what it
+ * creates: the slot replaces that content on its next run.
+ */
+export function _ownContent<T>(slot: QueuedEffect | null, mount: () => T): T {
+  if (slot === null) return mount()
+  const owner = _b.o
+  // Kept from the first time: a direct updater re-runs with no owner around it.
+  if (slot._o === undefined) slot._o = owner
+  _b.o = slot
+  try {
+    return mount()
+  } finally {
+    _b.o = owner
+  }
+}
+
+// ─── Errors of an update ────────────────────────────────────────────────────
+//
+// A reader that throws does not stop the others, and it is not the business of the
+// code that wrote the signal: the update goes on, the write returns, and the error
+// goes to the error handler when the update is over. An update is everything from
+// the outermost write or `batch()` to the end of its flush. Only the body of that
+// `batch()` is the writer's own code, so its error is thrown there, after the
+// readers have run.
+//
+// Reported at the end, because only then is it known whether the reader that
+// failed still exists: an error of a binding that the same flush removed is not an
+// error of the page. An `effect` is not part of the page: its error goes to the
+// handler at once, removed or not.
+
+/** Each reports its error, or nothing when the reader that failed is gone. */
+const failed: (() => void)[] = []
+
+/** Report at the end of the update, or now when none is running. A reader that is called directly runs before the flush. */
+export function _reportLater(report: () => void): void {
+  if (_b.d) failed.push(report)
+  else report()
+}
+
+/**
+ * Run a reader; what it throws is reported when the update is over, unless it is a
+ * direct updater that is gone by then. The caller has a batch window open.
+ */
+export function attempt(run: QueuedEffect): void {
+  try {
+    run()
+  } catch (err) {
+    readerFailed(run, err)
+  }
+}
+
+/** Not in `attempt`: V8 inlines that into the flush by its size, and with this in it a `renderEffect` took 8 % more instructions. */
+function readerFailed(run: QueuedEffect, err: unknown): void {
+  // `_dropRunner` marks what has this field: a reader called directly was never queued.
+  run._eq ??= EQ.Idle
+  // The pass it threw in. It may run well in a later one of the same update.
+  const pass = (globalThis as WithUsers).__PYREON_USERS__ === false ? undefined : (run._vg ?? 0)
+  failed.push(() => {
+    if (run._eq !== EQ.Gone) _errorHandler(err, run, pass)
+  })
+}
+
+/** Is it a binding or a listener? A computed goes before its readers, and an `effect()` or a slot before its content. */
+export function ownsNothing(run: QueuedEffect): boolean {
+  return run._o === undefined && (run as LazyNotify)._rc !== true
+}
+
+/**
+ * Run the reader after one that was called directly. Nothing is queued: now.
+ * Otherwise in the flush, in front of everything the first one queued, which is the
+ * place it has when both are queued. Not now, because an owner of this one can be in
+ * the queue, and only the flush runs owners first.
+ */
+export function attemptNext(run: QueuedEffect): void {
+  if (curEffects.length === 0 && recomputeQueue.length === 0) attempt(run)
+  else {
+    // The first one may have queued it already: then that entry finds it idle.
+    run._eq = EQ.Cur
+    _b.v = -1
+    curEffects.unshift(run)
+  }
+}
+
+/**
+ * @internal The body of a batch window threw. An inner window throws it to its
+ * caller, who may catch it. For the outermost one it is an error of the update.
+ */
+export function _failBatch(err: unknown): void {
+  if (_b.d > 1) throw err
+  failed.push(() => {
+    throw err
+  })
+}
+
+/**
+ * Every report runs, so every error is told. What throws here is the body of a
+ * `batch()`, or the error handler: the writer gets the first of these. A handler
+ * that throws again loses nothing by that, it was told the error it threw on.
+ */
+function reportFailed(): void {
+  let first: { err: unknown } | undefined
+  for (const report of failed.splice(0)) {
+    try {
+      report()
+    } catch (err) {
+      first ??= { err }
+    }
+  }
+  if (first) throw first.err
 }
 
 export function batch(fn: () => void): void {
   _b.d++
   try {
     fn()
+  } catch (err) {
+    _failBatch(err)
   } finally {
-    _b.d--
-    if (_b.d === 0 && (recomputeQueue.length > 0 || curEffects.length > 0)) {
-      // Keep batching active during the flush so cascade notifications enqueue
-      // (and dedup) into the same queues instead of firing inline.
-      _b.d = 1
-      drainQueuesLocked()
-    }
+    closeInlineBatch()
   }
 }
 
@@ -245,19 +548,39 @@ export function openInlineBatch(): void {
   _b.d++
 }
 
-/** @internal Pair of {@link openInlineBatch}. Drains cascades, resets depth. */
+/**
+ * @internal Pair of {@link openInlineBatch}. The outermost window flushes, and
+ * reports the errors of the update.
+ */
 export function closeInlineBatch(): void {
-  _b.d--
-  if (_b.d === 0 && (recomputeQueue.length > 0 || curEffects.length > 0)) {
+  if (--_b.d !== 0) return
+  if (recomputeQueue.length > 0 || curEffects.length > 0) {
+    // Keep batching active during the flush so cascade notifications enqueue
+    // (and dedup) into the same queues instead of firing inline.
     _b.d = 1
     drainQueuesLocked()
   }
+  if (failed.length !== 0) reportFailed()
+}
+
+/**
+ * A run that something asked for while the FIRST run was still going on, by
+ * writing what that run had read. A run inside a run would build the same content
+ * twice (#5499), so it comes right after the first one, or with the batch or
+ * update that is open. A later run needs no such care: it is started with a batch
+ * open, so what it writes is queued.
+ */
+export function runAgain(run: QueuedEffect): void {
+  openInlineBatch()
+  enqueuePendingNotification(run)
+  closeInlineBatch()
 }
 
 /**
  * @internal `batch(fn)` without the closure, for a caller whose batched body is
- * plain code: `_openBatch(); try { body } finally { _closeBatch() }` is EXACTLY
- * `batch(() => body)` — the same depth counter, ONE flush when the outermost
+ * plain code: `_openBatch(); try { body } catch (err) { _failBatch(err) } finally
+ * { _closeBatch() }` is EXACTLY `batch(() => body)`: the same depth counter, ONE
+ * flush when the outermost
  * window closes, the depth restored when the body throws, and a nested window
  * (or a nested `batch()`) only flushes with the outermost. Any core that
  * implements `batch` provides this pair as batch's own prologue and epilogue.
@@ -268,6 +591,13 @@ export const _openBatch: () => void = openInlineBatch
 
 /** @internal Pair of {@link _openBatch}. */
 export const _closeBatch: () => void = closeInlineBatch
+
+/**
+ * @internal Whether this is called from inside an update: an open batch (an event
+ * handler), a run, or a mount that an effect started. What a write made here changes
+ * on the page changes when that work ends.
+ */
+export const _isInUpdate = (): boolean => _b.d !== 0 || _b.o !== null
 
 /**
  * Empty a drain queue, skipping the store when it is already empty.
@@ -289,6 +619,16 @@ function clearQueue(q: unknown[]): void {
   if (q.length !== 0) q.length = 0
 }
 
+/** Take a run out of the current pass, to run it now. */
+function take(run: QueuedEffect): void {
+  run._eq = EQ.Idle // a re-enqueue now routes via _vg
+  // Undefined on a binding that has never been queued: the first time, and its age
+  // is not known (no comparison with it is true).
+  const last = run._vg!
+  if (!(last > _b.s)) _b.p |= -last <= _b.s ? 3 : 1
+  run._vg = _b.g // mark visited this pass
+}
+
 /**
  * Run ONE effect pass over `curEffects`, then promote `nextEffects`.
  * `curEffects.length` is re-read each iteration so newly-enqueued (not yet
@@ -296,12 +636,15 @@ function clearQueue(q: unknown[]): void {
  */
 function runEffectPass(): void {
   _b.g++
+  _b.f = 2
+  _b.p = 0
   const cur = curEffects
   for (let i = 0; i < cur.length; i++) {
     const fn = cur[i]!
-    fn._eq = EQ.Idle // consumed from curEffects — a re-enqueue now routes via _vg
-    fn._vg = _b.g // mark visited this pass
-    fn()
+    // An owner that has run already, in the place of its content.
+    if (fn._eq !== EQ.Cur) continue
+    take(fn)
+    attempt(fn)
   }
   // A single-effect pass (the dominant shape: one write, one effect) empties
   // with `pop()`, which keeps the backing store; see `clearQueue`.
@@ -312,6 +655,8 @@ function runEffectPass(): void {
   if (next.length > 0) {
     for (let i = 0; i < next.length; i++) {
       const f = next[i]!
+      // Not one that was disposed meanwhile.
+      if (f._eq !== EQ.Next) continue
       f._eq = EQ.Cur
       cur.push(f)
     }
@@ -325,28 +670,72 @@ function runEffectPass(): void {
   // in `nextEffects` after the promotion, the drain loop saw both live queues
   // empty and exited, and the effect never re-ran: a lost update.
   _b.g++
+  _b.f = 1
+}
+
+/** A flush reached one of its limits: say so. The caller drops what is still queued. */
+function reportDropped(): void {
+  if (process.env.NODE_ENV !== 'production') {
+    // Name the dropped effects that have a name or a known place.
+    const droppedCount = curEffects.length
+    const labels: string[] = []
+    for (const notify of curEffects) {
+      const label = notify._label
+      if (label) labels.push(label)
+      if (labels.length >= 5) break
+    }
+    const labelHint = labels.length
+      ? ` Sample labels: ${labels.join(', ')}${droppedCount > labels.length ? `, …${droppedCount - labels.length} more` : ''}.`
+      : ''
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[pyreon] batch effect flush exceeded MAX_PASSES (${PASS_BUDGET / (_b.p & 1 ? _b.p : REPEAT_COST)}) — possible infinite re-enqueue loop. ` +
+        `${droppedCount} pending effects dropped.${labelHint} ` +
+        'Common cause: an effect that writes to a signal it also reads, without a guard. ' +
+        'See packages/core/reactivity/src/batch.ts for the multi-pass flush contract.',
+    )
+  } else {
+    // Surface in production TOO — dropping queued effects leaves the
+    // reactive graph inconsistent (some ran, some didn't), a silent
+    // correctness failure. Deliberately terse: the detailed message and
+    // label scan live in the dev branch, which tree-shakes out of prod.
+    // oxlint-disable-next-line no-console
+    console.error('[pyreon] MAX_PASSES exceeded — effects dropped (effect writing a signal it reads?)')
+  }
 }
 
 /**
  * Drain both queues to empty. Caller must hold `_b.d = 1` (so cascade
  * notifications enqueue instead of dispatching inline); this function resets
  * `_b.d` to 0 in its `finally` regardless of outcome.
+ *
+ * What it runs is not part of the run that wrote (an effect that writes in its
+ * first run flushes in the middle of it), so that run's tracking frame is closed
+ * meanwhile, as in `runUntracked`: a listener or a `_bind` opens none of its own,
+ * and its reads would become dependencies of the writer. The owner frame of a
+ * component that is being built is closed for the same reason: its throw would end
+ * the bindings of whatever the write updated.
  */
 function drainQueuesLocked(): void {
+  const { e: reader, n: collector } = _t
+  const frames = _of.d
+  _t.e = _t.n = null
+  _of.d = 0
+  _b.f = 1
+  _b.s = _b.g
   try {
     // Outer loop alternates tier-1 and tier-2 until both queues are empty: an
     // effect can write a signal whose subscribers include `{ equals }` notifies,
     // and those refreshes must drain BEFORE the next effect pass so downstream
-    // effects see the propagated dirty flag. MAX_PASSES caps effect-tier passes
+    // effects see the propagated dirty flag. The limits are of effect-tier passes
     // only — recomputes converge via the `equals` short-circuit.
-    let effectPass = 0
+    let left = PASS_BUDGET
 
     // FAST PATH — the dominant case: effects only, no cascade, one pass. Falls
     // through to the general loop (as pass 2+) if that pass enqueued follow-up
-    // work, with identical run-counts and MAX_PASSES semantics. Skipping tier-1
-    // is sound because we gate on `recomputeQueue.length === 0`.
+    // work, with identical run-counts: the first pass is never a repeat. Skipping
+    // tier-1 is sound because we gate on `recomputeQueue.length === 0`.
     if (recomputeQueue.length === 0 && curEffects.length > 0) {
-      effectPass = 1
       runEffectPass()
       // No follow-up work → done in one pass. Otherwise fall through to the
       // general loop from pass 2.
@@ -367,7 +756,7 @@ function drainQueuesLocked(): void {
       for (let i = 0; i < recomputeQueue.length; i++) {
         const r = recomputeQueue[i]!
         r._rq = 0 // consumed — a genuine post-visit re-dirty re-pushes
-        r()
+        attempt(r)
       }
       clearQueue(recomputeQueue)
 
@@ -375,51 +764,20 @@ function drainQueuesLocked(): void {
       // and cross-pass re-fire routing. Then loop back to tier 1 for anything
       // the effects enqueued.
       if (curEffects.length > 0) {
-        if (++effectPass > MAX_PASSES) {
-          if (process.env.NODE_ENV !== 'production') {
-            // Surface labels of dropped effects when available.
-            const droppedCount = curEffects.length
-            const labels: string[] = []
-            /* v8 ignore start — forward-looking diagnostic: no effect notify
-               currently carries `_label`, so the push/break/labelHint branches
-               are unreachable until a future PR populates the field. */
-            for (const notify of curEffects) {
-              const label = (notify as { _label?: string })._label
-              if (label) labels.push(label)
-              if (labels.length >= 5) break
-            }
-            const labelHint = labels.length
-              ? ` Sample labels: ${labels.join(', ')}${droppedCount > labels.length ? `, …${droppedCount - labels.length} more` : ''}.`
-              : ''
-            /* v8 ignore stop */
-            // oxlint-disable-next-line no-console
-            console.warn(
-              '[pyreon] batch effect flush exceeded MAX_PASSES (32) — possible infinite re-enqueue loop. ' +
-                `${droppedCount} pending effects dropped.${labelHint} ` +
-                'Common cause: an effect that writes to a signal it also reads, without a guard. ' +
-                'See packages/core/reactivity/src/batch.ts for the multi-pass flush contract.',
-            )
-          } else {
-            // Surface in production TOO — dropping queued effects leaves the
-            // reactive graph inconsistent (some ran, some didn't), a silent
-            // correctness failure. Deliberately terse: the detailed message and
-            // label scan live in the dev branch, which tree-shakes out of prod.
-            // oxlint-disable-next-line no-console
-            console.error('[pyreon] MAX_PASSES exceeded — effects dropped (effect writing a signal it reads?)')
-          }
+        if (left <= 0) {
+          reportDropped()
           // Drop the queue so subsequent batches start clean — the `finally`
           // resets the intrusive flags on the dropped entries.
           break
         }
         runEffectPass()
+        left -= _b.p & 2 ? 0 : _b.p & 1 ? _b.p : REPEAT_COST
       }
     }
   } finally {
-    // Reset intrusive membership flags on anything still queued (a notify threw
-    // mid-pass, or MAX_PASSES broke out) so the next batch starts clean. `_vg` is
-    // generation-based and self-stales. No-ops on the normal completion path.
-    // Effects catch internally, but raw `subscribe` listeners can throw straight
-    // past this.
+    // Reset intrusive membership flags on anything still queued (MAX_PASSES broke
+    // out) so the next batch starts clean. `_vg` is generation-based and
+    // self-stales. No-ops on the normal completion path.
     for (let i = 0; i < curEffects.length; i++) curEffects[i]!._eq = EQ.Idle
     clearQueue(curEffects)
     for (let i = 0; i < nextEffects.length; i++) nextEffects[i]!._eq = EQ.Idle
@@ -432,6 +790,10 @@ function drainQueuesLocked(): void {
     // visited" and silently skip its run.
     _b.g++
     _b.d = 0
+    _b.f = 0
+    _t.e = reader
+    _t.n = collector
+    _of.d = frames
   }
 }
 
@@ -658,6 +1020,7 @@ export function enqueuePendingNotification(notify: () => void): void {
     return
   }
   const q = notify as QueuedEffect
+  _b.v = -1
   if (q._vg === _b.g) {
     // Already ran this pass → route to the next pass (cross-pass re-fire,
     // ErrorBoundary's self-dispatch pattern). `_eq === Next` dedups it.

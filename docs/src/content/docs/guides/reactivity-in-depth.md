@@ -43,8 +43,8 @@ Because components run once, a signal is reactive only where it's read inside a 
 ```tsx
 function Counter() {
   const count = signal(0)
-  // Reactive — JSX text expression is a tracking scope:
-  return <button onClick={() => count.set(count() + 1)}>{() => count()}</button>
+
+  return <button onClick={() => count.update((n) => n + 1)}>{count()}</button> // stays up to date
 }
 ```
 
@@ -60,7 +60,10 @@ function Counter() {
 - **`createSelector(source)`** — O(1) keyed membership for large lists (e.g. selected-row highlighting) instead of O(n) per-row checks.
 
 ```tsx
-import { batch, untrack } from '@pyreon/reactivity'
+import { batch, signal } from '@pyreon/reactivity'
+
+const first = signal('Grace')
+const last = signal('Hopper')
 
 batch(() => {
   first.set('Ada')
@@ -71,7 +74,8 @@ batch(() => {
 ## Common pitfalls
 
 - **`signal(5)` to write.** That reads and ignores the argument. Use `signal.set(5)` / `signal.update(n => n + 1)`. (Dev mode warns.)
-- **Conditional reads hide tracking.** `{() => cond() ? a() : ''}` only subscribes to `a` while `cond` is true; a write to `a` in the same batch that flips `cond` is missed. Read both into consts first.
+- **Reading a signal before the JSX.** `const n = count()` in the component body is read once. Write `{count()}` in the JSX: [How to read a signal](/docs/reactivity-rules#how-to-read-a-signal).
+- **Replacing an item in a keyed list.** The row stays as it was built: [When an item changes](/docs/patterns/keyed-lists#when-an-item-changes).
 - **Destructuring props.** `const { value } = props` captures once. Read `props.value` in the reactive scope, or use `splitProps`.
 - **`.peek()` inside an effect/computed.** It bypasses tracking — only use it deliberately for loop-prevention or imperative-ref reads.
 

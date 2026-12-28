@@ -7,7 +7,7 @@
  * on the old build), no `onError`, nothing in a production console.
  *
  * - A stale chunk leaves the SPA through the router's document-load funnel,
- *   the one a stale lazy `validateSearch` uses (#5092): the server serves the
+ *   the one a stale lazy `search` uses (#5092): the server serves the
  *   new build and gates the URL itself.
  * - Any other throw is reported (`onError`, the dev console) and the
  *   navigation is still cancelled: nothing of the target renders.
@@ -231,7 +231,7 @@ describe('a stale lazy LOADER chunk takes the same document load (#5143 review)'
     }
   })
 
-  it('revalidate(): reported, the data on screen stays, no document load', async () => {
+  it('revalidate(): reported, it rejects, the data on screen stays, no document load', async () => {
     const onError = vi.fn()
     let fresh = true
     const loader = () => (fresh ? Promise.resolve('data') : stale())
@@ -239,7 +239,7 @@ describe('a stale lazy LOADER chunk takes the same document load (#5143 review)'
     try {
       expect(await router.push('/g')).toBe('committed')
       fresh = false
-      await router.revalidate()
+      await expect(router.revalidate()).rejects.toThrow('Failed to fetch dynamically imported module')
       expect(onError).toHaveBeenCalledTimes(1)
       expect(assign).not.toHaveBeenCalled()
       expect(reload).not.toHaveBeenCalled()

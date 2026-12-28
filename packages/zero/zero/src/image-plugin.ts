@@ -1,15 +1,19 @@
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { basename, extname, join, posix } from 'node:path'
 import type { Plugin } from 'vite'
 import {
   generatePlaceholder,
   imageMetadataFromBuffer,
   processImage,
+  removeAbandonedWrites,
   resolvePlaceholder,
   resolveQuality,
   type ImageMetadata,
 } from './image-processing'
+import { isRelativeBase } from './config'
+import { joinBase } from './join-base'
 
 // ─── Image processing Vite plugin ──────────────────────────────────────────
 //
@@ -34,32 +38,37 @@ import {
 //   <Image src="/hero.jpg" width={1920} height={1080} optimize />
 
 /**
- * CDN provider — rewrites image URLs to CDN endpoints.
- * Return the rewritten URL, or null to use local processing.
+ * CDN provider: gives the URL of `src` at the CDN for one width and format, or null to use local processing for this image.
+ *
+ * `src` is the path of the original image in your deployed app, for the CDN to fetch: `/photos/a.jpg` for a file in `public/`,
+ * `/assets/img/hero-1a2b3c4d.jpg` for an imported one, which the build puts there. It starts with `/` and does not have the
+ * app's base, because a CDN prefix usually stands in front of it. `base` is there for a service that reads from your site.
  */
 export type ImageCdnProvider = (src: string, opts: {
   width: number
   quality: number
   format: ImageFormat
+  /** Vite's base (`/`, `/blog/` or a full URL). */
+  base: string
 }) => string | null
 
 /** Built-in CDN providers. */
 export const cdnProviders = {
   /** Cloudinary: `https://res.cloudinary.com/{cloud}/image/upload/...` */
   cloudinary: (cloudName: string): ImageCdnProvider => (src, { width, quality, format }) =>
-    `https://res.cloudinary.com/${cloudName}/image/upload/w_${width},q_${quality},f_${format}/${src}`,
+    `https://res.cloudinary.com/${cloudName}/image/upload/w_${width},q_${quality},f_${format}${src}`,
 
   /** Imgix: `https://{domain}.imgix.net/...?w=...&q=...&fm=...` */
   imgix: (domain: string): ImageCdnProvider => (src, { width, quality, format }) =>
-    `https://${domain}.imgix.net/${src}?w=${width}&q=${quality}&fm=${format}&auto=format`,
+    `https://${domain}.imgix.net${src}?w=${width}&q=${quality}&fm=${format}&auto=format`,
 
-  /** Vercel Image Optimization: `/_next/image?url=...&w=...&q=...` */
-  vercel: (): ImageCdnProvider => (src, { width, quality }) =>
-    `/_vercel/image?url=${encodeURIComponent(src)}&w=${width}&q=${quality}`,
+  /** Vercel Image Optimization: `/_vercel/image?url=...&w=...&q=...`. It reads the image from your site. */
+  vercel: (): ImageCdnProvider => (src, { width, quality, base }) =>
+    `/_vercel/image?url=${encodeURIComponent(joinBase(base, src))}&w=${width}&q=${quality}`,
 
   /** Bunny CDN: `https://{pullZone}.b-cdn.net/...?width=...&quality=...` */
   bunny: (pullZone: string): ImageCdnProvider => (src, { width, quality }) =>
-    `https://${pullZone}.b-cdn.net/${src}?width=${width}&quality=${quality}`,
+    `https://${pullZone}.b-cdn.net${src}?width=${width}&quality=${quality}`,
 } as const
 
 /**
@@ -116,8 +125,9 @@ export interface ImagePluginConfig {
   /** File patterns to process. Default: /\.(jpe?g|png|webp|avif)$/i */
   include?: RegExp
   /**
-   * CDN provider for URL rewriting. When set, images are NOT processed
-   * locally — URLs are rewritten to the CDN endpoint.
+   * CDN provider for URL rewriting. When set, a build does not process images
+   * locally: it ships the original, and the page asks the CDN for the sizes and
+   * formats. In dev the page gets the image itself, which no CDN has yet.
    *
    * @example
    * ```ts
@@ -235,6 +245,8 @@ export function imagePlugin(config: ImagePluginConfig = {}): Plugin {
 
   let root = ''
   let isBuild = false
+  let base = '/'
+  const cacheDir = () => join(root, 'node_modules', '.cache', 'pyreon-zero-images')
 
   return {
     name: 'pyreon-zero-images',
@@ -243,6 +255,11 @@ export function imagePlugin(config: ImagePluginConfig = {}): Plugin {
     configResolved(resolvedConfig) {
       root = resolvedConfig.root
       isBuild = resolvedConfig.command === 'build'
+      base = resolvedConfig.base
+    },
+
+    async buildStart() {
+      if (isBuild) await removeAbandonedWrites(cacheDir())
     },
 
     async resolveId(id, importer) {
@@ -336,48 +353,29 @@ export default function SvgComponent(props) {
           ? join(root, 'public', rawPath)
           : rawPath
 
-      // CDN mode — rewrite URLs, no local processing
-      if (cdn) {
-        const metadata = await getImageMetadata(absPath)
-        const sources = defaultWidths.map((w) => ({
-          src:
-            cdn(rawPath, {
-              width: w,
-              quality: qualityFor(defaultFormats[0]!),
-              format: defaultFormats[0]!,
-            }) ?? rawPath,
-          width: w,
-          format: defaultFormats[0]! as string,
-        }))
-        const srcset = sources.map((s) => `${s.src} ${s.width}w`).join(', ')
-        const result: ProcessedImage = {
-          src: sources[sources.length - 1]?.src ?? rawPath,
-          srcset,
-          width: metadata.width,
-          height: metadata.height,
-          placeholder: await generatePlaceholder(absPath, placeholderStrategy, placeholderSize),
-          formats: defaultFormats.map((fmt) => ({
-            type: `image/${fmt}`,
-            srcset: defaultWidths
-              .map(
-                (w) =>
-                  `${cdn(rawPath, { width: w, quality: qualityFor(fmt), format: fmt }) ?? rawPath} ${w}w`,
-              )
-              .join(', '),
-          })),
-          sources,
-        }
-        return emitDescriptor(result)
-      }
-
       if (!isBuild) {
         const result = await loadDevImage(
           absPath,
           rawPath,
+          base,
           placeholderStrategy,
           placeholderSize,
         )
         return emitDescriptor(result)
+      }
+
+      if (cdn) {
+        const image = await loadCdnImage(absPath, rawPath, this, {
+          cdn,
+          base: isRelativeBase(base) ? '/' : base,
+          widths: defaultWidths,
+          formats: defaultFormats,
+          qualityFor,
+          placeholderStrategy,
+          placeholderSize,
+          outSubDir,
+        })
+        if (image) return emitDescriptor(image)
       }
 
       const { image: processed, files } = await processImage(absPath, {
@@ -387,7 +385,8 @@ export default function SvgComponent(props) {
         placeholderStrategy,
         placeholderSize,
         outSubDir,
-        cacheDir: join(root, 'node_modules', '.cache', 'pyreon-zero-images'),
+        cacheDir: cacheDir(),
+        serverBuild: this.environment?.config.consumer === 'server',
       })
 
       emitProcessedSources(processed, files, outSubDir, this)
@@ -398,22 +397,39 @@ export default function SvgComponent(props) {
   }
 }
 
+/**
+ * Whether `rawPath` is a public-dir web path (e.g. `/logo.png`, served from `public/` at the web root). `resolveId` hands
+ * absolute fs paths for relative and aliased imports (`/Users/…/img.png`), and those are real files.
+ */
+function isPublicPath(rawPath: string): boolean {
+  return rawPath.startsWith('/') && !existsSync(rawPath)
+}
+
+interface EmitContext {
+  emitFile: (f: { type: 'asset'; fileName: string; source: Uint8Array }) => string
+}
+
+interface CdnOptions {
+  cdn: ImageCdnProvider
+  base: string
+  widths: number[]
+  formats: ImageFormat[]
+  qualityFor: (format: ImageFormat) => number
+  placeholderStrategy: PlaceholderStrategy
+  placeholderSize: number
+  outSubDir: string
+}
+
 async function loadDevImage(
   absPath: string,
   rawPath: string,
+  base: string,
   strategy: 'blur' | 'color' | 'none',
   placeholderSize: number,
 ): Promise<ProcessedImage> {
   const metadata = await getImageMetadata(absPath)
-  // `rawPath` is a public-dir web path (e.g. `/logo.png`, served from
-  // `public/` at the web root) ONLY when it does NOT resolve to a real
-  // file on disk — the same discriminator the `absPath` derivation uses
-  // above. `resolveId` now hands absolute fs paths for relative/aliased
-  // imports (`/Users/…/img.png`); those ARE real files and must be
-  // served through Vite's `/@fs/` prefix, not as a literal `/Users/…`
-  // URL (which 404s in dev — build mode was unaffected).
-  const isPublicWebPath = rawPath.startsWith('/') && !existsSync(rawPath)
-  const publicPath = isPublicWebPath ? rawPath : `/@fs/${absPath}`
+  // A file on disk goes through Vite's `/@fs/` prefix: a literal `/Users/…` URL is a 404 in dev.
+  const publicPath = joinBase(base, isPublicPath(rawPath) ? rawPath : `/@fs/${absPath}`)
 
   return {
     src: publicPath,
@@ -426,18 +442,52 @@ async function loadDevImage(
   }
 }
 
+/**
+ * CDN mode: the CDN makes the variants of the original, which ships here. Null when the provider returns null for one of them:
+ * the image is then processed locally.
+ */
+async function loadCdnImage(
+  absPath: string,
+  rawPath: string,
+  ctx: EmitContext,
+  opts: CdnOptions,
+): Promise<ProcessedImage | null> {
+  const input = await readFile(absPath)
+  const ext = extname(absPath)
+  const hash = createHash('sha256').update(input).digest('hex').slice(0, 8)
+  const shipped = isPublicPath(rawPath) ? null : posix.join(opts.outSubDir, `${basename(absPath, ext)}-${hash}${ext}`)
+  const src = encodeURI(shipped === null ? rawPath : `/${shipped}`)
+  const sources: ProcessedImage['sources'] = []
+
+  for (const format of opts.formats) {
+    for (const width of opts.widths) {
+      const url = opts.cdn(src, { width, quality: opts.qualityFor(format), format, base: opts.base })
+      if (url == null) return null
+      sources.push({ src: url, width, format })
+    }
+  }
+
+  if (shipped !== null) ctx.emitFile({ type: 'asset', fileName: shipped, source: input })
+  const { width, height } = imageMetadataFromBuffer(input, ext)
+  const placeholder = await generatePlaceholder(absPath, opts.placeholderStrategy, opts.placeholderSize)
+  const image: ProcessedImage = { src, srcset: '', width, height, placeholder, formats: [], sources }
+  rebuildFormatSrcsets(image, src)
+
+  return image
+}
+
 function emitProcessedSources(
   processed: ProcessedImage,
   files: Map<string, Uint8Array>,
   outSubDir: string,
-  ctx: {
-    emitFile: (f: { type: 'asset'; fileName: string; source: Uint8Array }) => void
-  },
+  ctx: EmitContext,
 ) {
   for (const source of processed.sources) {
-    const fileName = join(outSubDir, source.src)
-    ctx.emitFile({ type: 'asset', fileName, source: files.get(source.src)! })
-    source.src = `/${fileName}`
+    const fileName = posix.join(outSubDir, source.src)
+    const ref = ctx.emitFile({ type: 'asset', fileName, source: files.get(source.src)! })
+    // Vite puts the URL here once the bundle is written, as for its own assets: with the base path, a CDN base, `./` or
+    // `renderBuiltUrl`, and encoded, because a space in a file name would split a srcset.
+    source.src = `__VITE_ASSET__${ref}__`
   }
 }
 

@@ -469,8 +469,10 @@ internal class PyreonWebChrome(private val context: Context) {
         if (context.findActivity() == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(intent)
-        } catch (e: ActivityNotFoundException) {
-            Log.w(TAG, "[Pyreon] <WebView>: no app can open \"$url\".")
+        } catch (e: RuntimeException) {
+            // No app opens it (ActivityNotFoundException), or the one that does may not be started from here
+            // (SecurityException).
+            Log.w(TAG, "[Pyreon] <WebView>: \"$url\" could not be opened: $e")
         }
     }
 

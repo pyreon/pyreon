@@ -8,7 +8,7 @@ import { signal } from '@pyreon/reactivity'
 import Stagger from '../Stagger'
 
 describe('Stagger — defensive prop defaults', () => {
-  it('renders with all defaults — no interval, appear, reverseLeave, timeout (arm 1 nullish)', () => {
+  it('renders with all defaults — no intervalMs, appear, reverseLeave, timeoutMs (arm 1 nullish)', () => {
     const show = signal(true)
     const Item: ComponentFn<{ children?: string }> = (p) => h('span', null, p.children ?? 'x')
     const result = Stagger({
@@ -41,15 +41,15 @@ describe('Stagger — defensive prop defaults', () => {
     expect(result).toBeDefined()
   })
 
-  it('explicit interval + appear + timeout overrides defaults (arm 0 truthy)', () => {
+  it('explicit intervalMs + appear + timeoutMs overrides defaults (arm 0 truthy)', () => {
     const show = signal(true)
     const Item: ComponentFn<{ children?: string }> = (p) => h('span', null, p.children ?? 'x')
     const onAfterLeave = vi.fn()
     const result = Stagger({
       show: () => show(),
-      interval: 100,
+      intervalMs: 100,
       appear: true,
-      timeout: 1000,
+      timeoutMs: 1000,
       reverseLeave: false,
       onAfterLeave,
       children: [h(Item, { children: 'a' })],

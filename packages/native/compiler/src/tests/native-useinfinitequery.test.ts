@@ -3,7 +3,7 @@
 // the per-page fetch, then starts the first page; reads are plain fields (Swift) / `.value` (Kotlin).
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const SRC = `
@@ -51,12 +51,26 @@ describe('useInfiniteQuery native lowering', () => {
     expect(r.code).toContain('feed.start()')
   })
 
+  it('a page is handed back with the round it was asked in, so one from before a `client.clear()` does not count', () => {
+    const swift = swiftOf(SRC).code
+    expect(swift).toMatch(/requestPage = \{ pageParam in\n\s*let __began = feed\.round\n\s*_Concurrency\.Task/)
+    expect(swift).toMatch(/feed\.resolve\(.*, param: pageParam, began: __began\)/)
+    expect(swift).toContain('feed.reject(error, began: __began)')
+    const kotlin = kotlinOf(SRC).code
+    expect(kotlin).toMatch(/requestPage = \{ pageParam ->\n\s*val __began = feed\.round\n\s*feedScope\.launch/)
+    expect(kotlin).toMatch(/feed\.resolve\(.*, pageParam, __began\)/)
+    expect(kotlin).toContain('feed.reject(e, __began)')
+  })
+
   it.each([
     ['a fetch init', (s: string) => s.replace(/queryFn:.*\n/, "queryFn: ({ pageParam }) => fetch(`/f?c=${pageParam}`, { method: 'POST' }),\n"), 'init object'],
     ['a missing initialPageParam', (s: string) => s.replace("initialPageParam: '0',\n", ''), 'initialPageParam'],
     ['an unsupported option', (s: string) => s.replace("initialPageParam: '0',", "initialPageParam: '0', staleTime: 10,"), 'staleTime'],
   ])('names the refusal for %s', (_label, mutate, expected) => {
-    expect(swiftOf(mutate(SRC)).warnings.join('\n')).toContain(expected)
+    const r = transformOrRefusal(mutate(SRC), { target: 'swift' })
+    // The feed is read by the view: refused with the reason (#5162), not emitted dangling.
+    expect(r.refused).toMatch(/^\[Pyreon\] `feed` is read in Feed/)
+    expect(r.warnings.join('\n')).toContain(expected)
   })
 
   it.runIf(isSwiftcAvailable())('the Swift output type-checks against the stubs', () => {

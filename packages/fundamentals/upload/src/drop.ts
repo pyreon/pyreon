@@ -22,7 +22,7 @@ export interface FileDropOptions {
 }
 
 export interface FileDrop {
-  /** True while files are dragged over the zone (also over its children: enter and leave are counted). */
+  /** True while files are dragged over the zone (also over its children: enter and leave are followed). */
   isOver(): boolean
   /** While dragging: `false` when the dragged files cannot be accepted (by type or count), `true` when they can; `null` otherwise. */
   isValid(): boolean | null
@@ -44,7 +44,7 @@ function judge(data: DataTransfer, options: FileDropOptions): boolean {
 }
 
 /**
- * State and handlers for a file drop zone. Drag enter and leave are counted, so moving over the zone's children does not make it
+ * State and handlers for a file drop zone. Drag enter and leave are followed, so moving over the zone's children does not make it
  * flicker; the dragged files are judged against `accept` while dragging (`isValid`); folders are read when the browser allows;
  * paste is optional. Spread `dropProps` on an element. Nothing touches the DOM until an event arrives, so it is safe to create on
  * the server.
@@ -54,11 +54,22 @@ function judge(data: DataTransfer, options: FileDropOptions): boolean {
 export function useFileDrop(options: FileDropOptions = {}): FileDrop {
   const over = signal(false)
   const valid = signal<boolean | null>(null)
-  let depth = 0
+  // The element the pointer entered last. Not a count: when the content changes under the pointer, the element that
+  // went never gets its `dragleave` to the zone, and a count would stay above zero.
+  let last: EventTarget | null = null
   let listening = false
 
+  // The browser sends the `dragleave` of an element that is off the page to that element only, so the last one is listened to itself.
+  const onOwnLeave = (e: Event): void => {
+    if (e.target === last) reset()
+  }
+  const follow = (next: EventTarget | null): void => {
+    last?.removeEventListener('dragleave', onOwnLeave)
+    last = next
+    last?.addEventListener('dragleave', onOwnLeave)
+  }
   const reset = (): void => {
-    depth = 0
+    follow(null)
     over.set(false)
     valid.set(null)
     unlisten()
@@ -101,8 +112,9 @@ export function useFileDrop(options: FileDropOptions = {}): FileDrop {
     onDragEnter(e: DragEvent) {
       if (options.disabled === true || !hasFiles(e)) return
       e.preventDefault()
-      depth++
-      if (depth === 1) {
+      const isFirst = last === null
+      follow(e.target)
+      if (isFirst) {
         over.set(true)
         valid.set(judge(e.dataTransfer, options))
         listen()
@@ -114,9 +126,9 @@ export function useFileDrop(options: FileDropOptions = {}): FileDrop {
       e.dataTransfer.dropEffect = valid() === false ? 'none' : 'copy'
     },
     onDragLeave(e: DragEvent) {
-      if (depth === 0 || !hasFiles(e)) return
-      depth--
-      if (depth === 0) reset()
+      if (last === null || !hasFiles(e)) return
+      // Moving to another element enters that one first, so a leave of the last one leaves the zone.
+      if (e.target === last) reset()
     },
     onDrop(e: DragEvent) {
       if (options.disabled === true || !hasFiles(e)) return

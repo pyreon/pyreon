@@ -1,388 +1,294 @@
-import { effect, effectScope } from '@pyreon/reactivity'
+/** Cells of one page share one state: the address and what was written since. */
+import { computed, effect, effectScope, setCurrentScope, signal } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { subscribeKey } from '../sync'
-import { batchUrlUpdates, setUrlRouter, useUrlState } from '../index'
+import { useUrlState } from '../index'
+import { ownScope, tick } from './helpers'
 
-/** Helper: set window.location.search to a given query string. */
-function setSearch(search: string) {
-  const url = new URL(window.location.href)
-  url.search = search
-  history.replaceState(null, '', url.toString())
-}
+const at = (path: string) => history.replaceState(null, '', path)
 
-describe('cross-hook sync', () => {
-  beforeEach(() => {
-    setSearch('')
-    setUrlRouter(null)
-  })
-  afterEach(() => {
-    setSearch('')
-    setUrlRouter(null)
-  })
+ownScope()
+beforeEach(() => at('/'))
 
-  it('two signals bound to the same key stay in sync on .set()', () => {
-    const a = useUrlState('page', 1)
-    const b = useUrlState('page', 1)
-    a.set(5)
-    expect(a()).toBe(5)
-    // b re-reads the URL after a writes — no popstate needed.
-    expect(b()).toBe(5)
-  })
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
-  it('sync propagates through .reset() and .remove()', () => {
-    const a = useUrlState('q', '')
-    const b = useUrlState('q', '')
-    a.set('hello')
-    expect(b()).toBe('hello')
-    a.reset()
-    expect(b()).toBe('')
-    a.set('again')
-    expect(b()).toBe('again')
+describe('two cells of one parameter', () => {
+  it.each([
+    ['text', '', 'hello', {}],
+    ['a list with commas', ['z'], ['x', 'y'], {}],
+    ['a repeated parameter', ['z'], ['x', 'y'], { arrayFormat: 'repeat' }],
+    ['a debounced write', '', 'hello', { debounceMs: 50 }],
+  ] as const)('show the same at once: %s', (_name, fallback, value, options) => {
+    const a = useUrlState<unknown>('k', fallback, options)
+    const b = useUrlState<unknown>('k', fallback, options)
+    a.set(value)
+    expect(b()).toEqual(value)
+    b.reset()
+    expect(a()).toEqual(fallback)
+    a.set(value)
     a.remove()
-    expect(b()).toBe('')
+    expect(b()).toEqual(fallback)
   })
 
-  it('sync works for comma-format arrays', () => {
-    const a = useUrlState('tags', [] as string[])
-    const b = useUrlState('tags', [] as string[])
-    a.set(['x', 'y'])
-    expect(b()).toEqual(['x', 'y'])
+  it('another spelling of the same value is no change', () => {
+    at('/?page=2')
+    const onChange = vi.fn()
+    const page = useUrlState('page', 1, { onChange })
+    at('/?page=02')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(page()).toBe(2)
+    expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('sync works for repeat-format arrays', () => {
-    const a = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
-    const b = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
-    a.set(['a', 'b'])
-    expect(b()).toEqual(['a', 'b'])
-  })
-
-  it('a sibling write fires the other signal onChange', () => {
-    const changes: number[] = []
-    useUrlState('page', 1, { onChange: (v) => changes.push(v) })
-    const writer = useUrlState('page', 1)
-    writer.set(9)
-    expect(changes).toEqual([9])
-  })
-
-  it('the writer signal does NOT fire its own onChange', () => {
-    const writerChanges: number[] = []
-    const observerChanges: number[] = []
-    const writer = useUrlState('page', 1, { onChange: (v) => writerChanges.push(v) })
-    useUrlState('page', 1, { onChange: (v) => observerChanges.push(v) })
+  it('only the other one hears of the write through `onChange`', () => {
+    const own = vi.fn()
+    const other = vi.fn()
+    const unrelated = vi.fn()
+    const writer = useUrlState<number>('page', 1, { onChange: own })
+    useUrlState<number>('page', 1, { onChange: other })
+    useUrlState('q', '', { onChange: unrelated })
     writer.set(4)
-    expect(writerChanges).toEqual([]) // own write — no onChange
-    expect(observerChanges).toEqual([4]) // external write — onChange fires
+    expect(own).not.toHaveBeenCalled()
+    expect(other.mock.calls).toEqual([[4]])
+    expect(unrelated).not.toHaveBeenCalled()
   })
 
-  it('a different key is not notified', () => {
-    const page = useUrlState('page', 1)
-    const q = useUrlState('q', '')
-    const qChanges: string[] = []
-    useUrlState('q', '', { onChange: (v) => qChanges.push(v) })
-    page.set(7)
-    expect(q()).toBe('') // untouched
-    expect(qChanges).toEqual([])
-  })
-
-  it('a disposed sibling is unsubscribed and no longer notified', () => {
-    const observerChanges: number[] = []
+  it('a cell whose component is gone hears nothing more', async () => {
+    const seen = vi.fn()
     const scope = effectScope()
-    scope.runInScope(() => {
-      useUrlState('page', 1, { onChange: (v) => observerChanges.push(v) })
-    })
+    scope.runInScope(() => useUrlState<number>('page', 1, { onChange: seen }))
     const writer = useUrlState('page', 1)
-
     writer.set(2)
-    expect(observerChanges).toEqual([2])
-
-    // Dispose the observer's scope → its subscription is removed.
-    scope.stop()
+    scope.dispose()
     writer.set(3)
-    // No further notifications after dispose.
-    expect(observerChanges).toEqual([2])
-  })
-
-  it('sync propagates through a registered router', () => {
-    setUrlRouter({
-      replace: (path: string) => history.replaceState(null, '', path),
-    })
-    const a = useUrlState('page', 1)
-    const b = useUrlState('page', 1)
-    a.set(6)
-    expect(b()).toBe(6)
+    await tick()
+    expect(seen.mock.calls).toEqual([[2]])
   })
 })
 
-describe('batchUrlUpdates', () => {
-  beforeEach(() => {
-    setSearch('')
-    setUrlRouter(null)
-  })
-  afterEach(() => {
-    setSearch('')
-    setUrlRouter(null)
-  })
+describe('a cell made in an effect', () => {
+  const go = (path: string) => {
+    at(path)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
 
-  it('coalesces multiple param writes into ONE history entry (replace)', () => {
-    const spy = vi.spyOn(history, 'replaceState')
-    const { page, q } = useUrlState({ page: 1, q: '' })
-    const before = spy.mock.calls.length
-
-    batchUrlUpdates(() => {
-      page.set(2)
-      q.set('hello')
+  it.each([
+    ['on its own', () => {}],
+    ['in a component', undefined],
+  ])('%s ends with the run that made it', (_, outside) => {
+    if (outside) setCurrentScope(null)
+    const seen = vi.fn()
+    const again = signal(0)
+    const running = effect(() => {
+      again()
+      useUrlState('z', 0, { onChange: seen })
     })
-
-    // Exactly one replaceState for the two-param update.
-    expect(spy.mock.calls.length - before).toBe(1)
-    expect(new URLSearchParams(window.location.search).get('page')).toBe('2')
-    expect(new URLSearchParams(window.location.search).get('q')).toBe('hello')
-    spy.mockRestore()
+    for (let i = 1; i <= 20; i++) again.set(i)
+    go('/?z=1')
+    expect(seen.mock.calls).toEqual([[1]])
+    running.dispose()
+    go('/?z=2')
+    expect(seen).toHaveBeenCalledTimes(1)
   })
+})
 
-  it('coalesces into ONE pushState when replace:false', () => {
-    let pushes = 0
-    const orig = history.pushState.bind(history)
-    history.pushState = ((...args: unknown[]) =>
-      (pushes++, orig(...(args as [unknown, string, string])))) as typeof history.pushState
-
-    const { page, q } = useUrlState({ page: 1, q: '' }, { replace: false })
-    batchUrlUpdates(() => {
-      page.set(2)
-      q.set('hello')
-    })
-
-    expect(pushes).toBe(1)
-    history.pushState = orig
-  })
-
-  it('mixed single + repeat params commit in one write with the correct URL', () => {
-    const spy = vi.spyOn(history, 'replaceState')
-    const page = useUrlState('page', 1)
+describe('one tick, one history entry', () => {
+  it.each([
+    ['replaceState', true],
+    ['pushState', false],
+  ] as const)('%s runs once for any number of writes', async (method, replace) => {
+    const spy = vi.spyOn(history, method)
+    const { page, q } = useUrlState({ page: 1, q: '' }, { replace })
     const tags = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
-    const before = spy.mock.calls.length
-
-    batchUrlUpdates(() => {
-      page.set(3)
-      tags.set(['a', 'b'])
-    })
-
-    expect(spy.mock.calls.length - before).toBe(1)
-    const params = new URLSearchParams(window.location.search)
-    expect(params.get('page')).toBe('3')
-    expect(params.getAll('tags')).toEqual(['a', 'b'])
-    spy.mockRestore()
+    page.set(2)
+    q.set('hello')
+    page.set(3)
+    tags.set(['a', 'b'])
+    expect(spy).not.toHaveBeenCalled()
+    await tick()
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(location.search).toBe('?page=3&q=hello&tags=a&tags=b')
   })
 
-  it('signal values update synchronously inside the batch', () => {
-    const { page, q } = useUrlState({ page: 1, q: '' })
-    batchUrlUpdates(() => {
-      page.set(2)
-      q.set('hi')
-      // Values are live immediately, before the URL flush.
-      expect(page()).toBe(2)
-      expect(q()).toBe('hi')
-    })
+  it('a write without a delay takes the delayed ones along', async () => {
+    vi.useFakeTimers()
+    const spy = vi.spyOn(history, 'replaceState')
+    const q = useUrlState('q', '', { debounceMs: 100 })
+    const page = useUrlState('page', 1)
+    q.set('hello')
+    page.set(2)
+    await tick()
+    expect(location.search).toBe('?q=hello&page=2')
+    vi.advanceTimersByTime(200)
+    expect(spy).toHaveBeenCalledTimes(1)
   })
 
-  it('coalesces reactive notifications — a subscriber reading two params runs once', () => {
+  it('`reset` waits like a write; `remove` does not, and nothing follows it', async () => {
+    vi.useFakeTimers()
+    at('/?q=hat')
+    const q = useUrlState('q', '', { debounceMs: 50 })
+    q.reset()
+    await vi.advanceTimersByTimeAsync(49)
+    expect(location.search).toBe('?q=hat')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(location.search).toBe('')
+
+    q.set('cap')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(location.search).toBe('?q=cap')
+    q.set('cape')
+    q.remove()
+    await tick()
+    expect([q(), location.search]).toEqual(['', ''])
+    await vi.advanceTimersByTimeAsync(100)
+    expect(location.search).toBe('')
+  })
+
+  it('Back restores what the entry had', async () => {
+    const { page, q } = useUrlState({ page: 1, q: '' }, { replace: false })
+    page.set(2)
+    q.set('a')
+    await tick()
+    const popped = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
+    history.back()
+    await popped
+    expect([page(), q()]).toEqual([1, ''])
+  })
+})
+
+describe('`resets`', () => {
+  it('removes the parameters in the same entry, and never the cell itself', async () => {
+    at('/?page=5&tab=2')
+    const spy = vi.spyOn(history, 'pushState')
+    const { q, page } = useUrlState({ q: '', page: 1 }, { resets: ['page', 'tab'], replace: false })
+    const seen: unknown[] = []
+    effect(() => void seen.push([q(), page()]))
+    q.set('x')
+    expect([q(), page()]).toEqual(['x', 1])
+    await tick()
+    expect(location.search).toBe('?q=x')
+    page.set(3)
+    await tick()
+    expect(location.search).toBe('?q=x&page=3')
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(seen).toEqual([['', 5], ['x', 1], ['x', 3]])
+  })
+
+  /** `/` at page 1, then page 2, then page 3. */
+  const pages = () => {
+    at('/?page=2')
+    history.pushState(null, '', '/?page=3')
+
+    return useUrlState({ q: '', page: 1 }, { resets: 'page', debounceMs: 300 })
+  }
+  const back = () => {
+    at('/?page=2')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+
+  it('hold as long as the edit waits: Back before the delay ends still gives the first page', () => {
+    vi.useFakeTimers()
+    const { q, page } = pages()
+    q.set('hi')
+    expect(page()).toBe(1)
+    back()
+    expect([q(), page()]).toEqual(['hi', 1])
+    vi.advanceTimersByTime(300)
+    expect(location.search).toBe('?q=hi')
+    expect([q(), page()]).toEqual(['hi', 1])
+  })
+
+  it('leave a page chosen after the edit alone', () => {
+    vi.useFakeTimers()
+    const { q, page } = pages()
+    page.set(9)
+    q.set('hi')
+    expect(page()).toBe(1)
+    page.set(4)
+    expect([q(), page()]).toEqual(['hi', 4])
+    vi.advanceTimersByTime(300)
+    expect(location.search).toBe('?page=4&q=hi')
+  })
+
+  it('go with the edit when the address decides about it', () => {
+    vi.useFakeTimers()
+    const { q, page } = pages()
+    q.set('hi')
+    at('/?page=3&q=theirs')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect([q(), page()]).toEqual(['theirs', 3])
+    vi.advanceTimersByTime(300)
+    expect(location.search).toBe('?page=3&q=theirs')
+  })
+
+  it('a write that changes nothing resets nothing', async () => {
+    at('/?q=x&page=5')
+    const { q, page } = useUrlState({ q: '', page: 1 }, { resets: 'page' })
+    q.set('x')
+    await tick()
+    expect(page()).toBe(5)
+    expect(location.search).toBe('?q=x&page=5')
+  })
+})
+
+describe('a cell is a signal', () => {
+  it('has the whole contract: update, peek, subscribe, direct, `_v`, label', () => {
+    const page = useUrlState('page', 1)
+    const double = computed(() => page() * 2)
+    const heard = vi.fn()
+    const direct = vi.fn()
+    page.subscribe(heard)
+    page.direct(direct)
+    page.update((n) => n + 1)
+    expect([page.peek(), double(), (page as unknown as { _v: number })._v]).toEqual([2, 4, 2])
+    expect(heard).toHaveBeenCalledTimes(1)
+    expect(direct).toHaveBeenCalledTimes(1)
+    page.label = 'page'
+    expect(page.debug().name).toBe('page')
+  })
+
+  it('keeps the very value it was given', async () => {
+    const value = { min: 1 }
+    const f = useUrlState('f', { min: 0 })
+    f.set(value)
+    await tick()
+    expect(f()).toBe(value)
+  })
+
+  it('wakes a reader of two cells once per batch of writes from outside', () => {
     const { page, q } = useUrlState({ page: 1, q: '' })
     let runs = 0
-    const fx = effect(() => {
-      page()
-      q()
+    const both = signal('')
+    effect(() => {
+      both.set(`${page()}${q()}`)
       runs++
     })
-    expect(runs).toBe(1) // initial run
-
-    batchUrlUpdates(() => {
-      page.set(2)
-      q.set('x')
-    })
-    // Both writes → a single re-run, not two.
+    at('/?page=2&q=x')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(both()).toBe('2x')
     expect(runs).toBe(2)
-    fx.dispose()
-  })
-
-  it('bypasses debounce (writes land in the batch synchronously)', () => {
-    const spy = vi.spyOn(history, 'replaceState')
-    const page = useUrlState('page', 1, { debounceMs: 500 })
-    const before = spy.mock.calls.length
-
-    batchUrlUpdates(() => {
-      page.set(2)
-    })
-    // No timer — the URL is written immediately as part of the batch.
-    expect(spy.mock.calls.length - before).toBe(1)
-    expect(new URLSearchParams(window.location.search).get('page')).toBe('2')
-    spy.mockRestore()
-  })
-
-  it('returns the value produced by the batch fn', () => {
-    const page = useUrlState('page', 1)
-    const result = batchUrlUpdates(() => {
-      page.set(2)
-      return 'done'
-    })
-    expect(result).toBe('done')
-  })
-
-  it('nested batches flush once (outermost)', () => {
-    const spy = vi.spyOn(history, 'replaceState')
-    const { page, q } = useUrlState({ page: 1, q: '' })
-    const before = spy.mock.calls.length
-
-    batchUrlUpdates(() => {
-      page.set(2)
-      batchUrlUpdates(() => {
-        q.set('nested')
-      })
-    })
-
-    expect(spy.mock.calls.length - before).toBe(1)
-    expect(new URLSearchParams(window.location.search).get('q')).toBe('nested')
-    spy.mockRestore()
-  })
-
-  it('an empty batch performs no history write', () => {
-    const spy = vi.spyOn(history, 'replaceState')
-    const before = spy.mock.calls.length
-    batchUrlUpdates(() => {
-      /* no writes */
-    })
-    expect(spy.mock.calls.length - before).toBe(0)
-    spy.mockRestore()
-  })
-
-  it('coalesces a param REMOVAL inside the batch (single null commit)', () => {
-    setSearch('?page=5&keep=1')
-    const spy = vi.spyOn(history, 'replaceState')
-    const page = useUrlState('page', 1)
-    const before = spy.mock.calls.length
-
-    batchUrlUpdates(() => {
-      page.reset() // → default → param removed → null accumulated
-    })
-
-    expect(spy.mock.calls.length - before).toBe(1)
-    const params = new URLSearchParams(window.location.search)
-    expect(params.has('page')).toBe(false)
-    expect(params.get('keep')).toBe('1') // untouched
-    spy.mockRestore()
-  })
-
-  it('coalesces a repeat-array REMOVAL inside the batch (repeated null commit)', () => {
-    setSearch('?tags=a&tags=b')
-    const spy = vi.spyOn(history, 'replaceState')
-    const tags = useUrlState('tags', [] as string[], { arrayFormat: 'repeat' })
-    const before = spy.mock.calls.length
-
-    batchUrlUpdates(() => {
-      tags.remove() // → null accumulated → commitParams deletes the repeated key
-    })
-
-    expect(spy.mock.calls.length - before).toBe(1)
-    expect(new URLSearchParams(window.location.search).has('tags')).toBe(false)
-    spy.mockRestore()
-  })
-
-  it('coalesces a repeat-array push write inside the batch (replace:false)', () => {
-    let pushes = 0
-    const orig = history.pushState.bind(history)
-    history.pushState = ((...args: unknown[]) =>
-      (pushes++, orig(...(args as [unknown, string, string])))) as typeof history.pushState
-
-    const tags = useUrlState('tags', [] as string[], {
-      arrayFormat: 'repeat',
-      replace: false,
-    })
-    batchUrlUpdates(() => {
-      tags.set(['a', 'b'])
-    })
-
-    expect(pushes).toBe(1)
-    expect(new URLSearchParams(window.location.search).getAll('tags')).toEqual(['a', 'b'])
-    history.pushState = orig
-  })
-
-  it('notifies sibling signals once after the flush, not the writers', () => {
-    const observerChanges: number[] = []
-    useUrlState('page', 1, { onChange: (v) => observerChanges.push(v) })
-    const writerChanges: number[] = []
-    const page = useUrlState('page', 1, { onChange: (v) => writerChanges.push(v) })
-
-    batchUrlUpdates(() => {
-      page.set(2)
-    })
-
-    expect(observerChanges).toEqual([2]) // sibling notified after flush
-    expect(writerChanges).toEqual([]) // writer's own onChange never fires
   })
 })
 
-describe('clearOnDefault option', () => {
-  beforeEach(() => {
-    setSearch('')
-    setUrlRouter(null)
-  })
-  afterEach(() => {
-    setSearch('')
-    setUrlRouter(null)
-  })
-
-  it('defaults to true — the param is removed at the default value', () => {
-    const page = useUrlState('page', 1)
-    page.set(5)
-    page.set(1) // back to default
-    expect(new URLSearchParams(window.location.search).has('page')).toBe(false)
-  })
-
-  it('clearOnDefault:false keeps the param written at the default value', () => {
-    const page = useUrlState('page', 1, { clearOnDefault: false })
-    page.set(5)
-    page.set(1) // back to default — but keep it in the URL
-    expect(new URLSearchParams(window.location.search).get('page')).toBe('1')
-  })
-
-  it('clearOnDefault:false keeps a comma-array at its default', () => {
-    const tags = useUrlState('tags', ['a'] as string[], { clearOnDefault: false })
-    tags.set(['x'])
-    tags.set(['a']) // default
-    expect(new URLSearchParams(window.location.search).get('tags')).toBe('a')
-  })
-
-  it('clearOnDefault:false keeps a repeat-array at its default', () => {
-    const tags = useUrlState('tags', ['a'] as string[], {
-      arrayFormat: 'repeat',
-      clearOnDefault: false,
-    })
-    tags.set(['x'])
-    tags.set(['a']) // default
-    expect(new URLSearchParams(window.location.search).getAll('tags')).toEqual(['a'])
-  })
-
-  it('reset() with clearOnDefault:false writes the default into the URL', () => {
-    const page = useUrlState('page', 1, { clearOnDefault: false })
-    page.set(5)
-    page.reset()
-    expect(new URLSearchParams(window.location.search).get('page')).toBe('1')
-  })
-})
-
-describe('subscribeKey registry (internal)', () => {
-  it('unsubscribe is idempotent — a double call is a safe no-op', () => {
-    const cb = () => {}
-    const unsub = subscribeKey('probe', cb)
-    unsub()
-    // Second call: the key entry was already dropped (set emptied) — must not throw.
-    expect(() => unsub()).not.toThrow()
-  })
-
-  it('a second subscriber keeps the entry alive after the first unsubscribes', () => {
-    const a = subscribeKey('probe2', () => {})
-    const b = subscribeKey('probe2', () => {})
-    a()
-    // b's unsubscribe should still cleanly remove the last entry.
-    expect(() => b()).not.toThrow()
+describe('`clearOnDefault: false`', () => {
+  it.each([
+    ['a number', 1, 5, {}, '?k=1'],
+    ['a list with commas', ['a'], ['x'], {}, '?k=a'],
+    ['a repeated parameter', ['a', 'b'], ['x'], { arrayFormat: 'repeat' }, '?k=a&k=b'],
+  ] as const)('writes the default: %s', async (_name, fallback, value, options, search) => {
+    const cell = useUrlState<unknown>('k', fallback, { ...options, clearOnDefault: false })
+    cell.set(value)
+    cell.set(fallback)
+    await tick()
+    expect(location.search).toBe(search)
+    cell.set(value)
+    cell.reset()
+    await tick()
+    expect(location.search).toBe(search)
+    cell.remove()
+    await tick()
+    expect(location.search).toBe('')
   })
 })

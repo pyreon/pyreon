@@ -21,6 +21,7 @@ import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { createCallRegistry, type CallRegistry } from './call-lowering'
 import { createElementRegistry, type ElementRegistry } from './element-lowering'
 import type { CompilerPlugin } from './plugin'
+import { createExportRoles, type ExportRole } from './export-roles'
 import { createExprRegistry, type ExprRegistry } from './expr-lowering'
 import { createItemRegistry, type ItemRegistry } from './module-items'
 import {
@@ -63,6 +64,8 @@ export interface CompilerRegistries {
   readonly propsTypes: ReadonlyMap<string, RegisteredPropsType>
   /** Receiver, function, member-read, intrinsic and preparation hooks. */
   readonly exprs: ExprRegistry
+  /** Module → export name → what the export does for an app (`CompilerPlugin.exportRoles`). */
+  readonly exportRoles: ReadonlyMap<string, ReadonlyMap<string, ExportRole>>
   /** Per-file scanners, request sources and destructurable hooks. */
   readonly scan: ScanRegistry
   /** The one plugin that renders persisted signals (`CompilerPlugin.persistence`), if any is loaded. */
@@ -122,6 +125,7 @@ export function createRegistries(ordered: readonly CompilerPlugin[]): CompilerRe
     parseRefinements: createParseRefinements(ordered),
     propsTypes: createPropsTypeRegistry(ordered),
     exprs,
+    exportRoles: createExportRoles(ordered),
     scan: createScanRegistry(ordered),
     items: createItemRegistry(ordered),
     persistence: createPersistenceRegistry(ordered),

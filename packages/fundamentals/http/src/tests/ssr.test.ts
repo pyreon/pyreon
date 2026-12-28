@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createHttp } from '../client'
 import { forwardHeaders } from '../middleware'
 import { getAmbientRequest, resolveAgainstAmbientOrigin } from '../request-context'
-import { getRequest, runWithRequest } from '../server'
+import { runWithRequest } from '../server'
 
 let server: Server
 let origin: string
@@ -204,7 +204,7 @@ describe('per-request isolation', () => {
         // Yield again AFTER the request, then re-read — the ambient value
         // must still be ours.
         await new Promise((resolve) => setTimeout(resolve, 10))
-        expect(getRequest()?.headers.get('cookie')).toBe(`session=${who}`)
+        expect(getAmbientRequest()?.headers.get('cookie')).toBe(`session=${who}`)
         return first.cookie
       })
 
@@ -233,20 +233,20 @@ describe('per-request isolation', () => {
 
   it('nests, with the inner request shadowing only its own subtree', async () => {
     await runWithRequest(inbound('session=outer'), async () => {
-      expect(getRequest()?.headers.get('cookie')).toBe('session=outer')
+      expect(getAmbientRequest()?.headers.get('cookie')).toBe('session=outer')
 
       await runWithRequest(inbound('session=inner'), async () => {
         await new Promise((resolve) => setTimeout(resolve, 5))
-        expect(getRequest()?.headers.get('cookie')).toBe('session=inner')
+        expect(getAmbientRequest()?.headers.get('cookie')).toBe('session=inner')
       })
 
-      expect(getRequest()?.headers.get('cookie')).toBe('session=outer')
+      expect(getAmbientRequest()?.headers.get('cookie')).toBe('session=outer')
     })
   })
 
   it('exposes nothing after the scope exits', () => {
     runWithRequest(inbound('session=x'), () => undefined)
-    expect(getRequest()).toBeUndefined()
+    expect(getAmbientRequest()).toBeUndefined()
   })
 
   it('_resetRequestSource() detaches the accessor entirely', async () => {

@@ -126,14 +126,19 @@ export interface ListOptions {
  * record-load state.
  */
 export type FeatureFormState<TValues extends Record<string, unknown>> = FormState<TValues> & {
-  /** `true` while edit mode is fetching the record to edit. */
-  isLoading: Signal<boolean>
-  /**
-   * The error from a failed edit-mode record load (else `undefined`). While
-   * set, the form stays disabled and submitting is refused — so a blank form
-   * can never be PUT over the real record.
-   */
-  loadError: Signal<unknown>
+  /** The record that edit mode loads. `pending` and `error` of the form itself are about submitting. */
+  record: {
+    /** `true` while the record is on its way. */
+    pending: Signal<boolean>
+    /**
+     * What the load failed with (else `undefined`). While set, the form stays
+     * disabled and submitting is refused — so a blank form can never be PUT
+     * over the real record.
+     */
+    error: Signal<unknown>
+    /** The record as the server sent it, or `undefined` until it is there. */
+    data: Signal<TValues | undefined>
+  }
 }
 
 /**

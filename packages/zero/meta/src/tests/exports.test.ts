@@ -30,6 +30,7 @@ describe('@pyreon/meta exports', () => {
     'useIsFetching',
     'useIsMutating',
     'useTable',
+    'controlled',
     'flexRender',
     'useVirtualizer',
     'useWindowVirtualizer',
@@ -140,7 +141,6 @@ describe('@pyreon/meta exports', () => {
     'Toaster',
     // URL state
     'useUrlState',
-    'setUrlRouter',
     // DnD
     'useDragMonitor',
     'useDraggable',
@@ -157,7 +157,6 @@ describe('@pyreon/meta exports', () => {
     'unregisterRenderer',
     // UI Core provider surface
     'PyreonUI',
-    'useMode',
   ]
 
   for (const name of additions) {

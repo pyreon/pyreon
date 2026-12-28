@@ -42,12 +42,30 @@ export function platformCompressionLine(platform: string): string {
 export const EDGE_INIT_FILE = '_pyreon-edge-init.js'
 
 /**
+ * `__pyreonSendable(response)`: the response, or a throw when one of its
+ * headers cannot be sent. A web `Response` accepts a control character in a
+ * header value, HTTP cannot carry one. Refused here, inside the request
+ * callback, it is that request's error like any other, whichever host writes
+ * the response.
+ */
+export const SENDABLE_RESPONSE_RUNTIME = `function __pyreonSendable(response) {
+  for (const [name, value] of response.headers) {
+    if (!/[\\0-\\x08\\x0a-\\x1f\\x7f]/.test(value)) continue
+    if (response.body) response.body.cancel().catch(() => {})
+    throw new Error("[Pyreon] The response header \\"" + name + "\\" holds a control character, which HTTP cannot carry. Encode the value (encodeURIComponent) before setting the header.")
+  }
+  return response
+}
+`
+
+/**
  * The handler body shared by every edge wrapper: forward the Web `Request`,
- * log a failure under a greppable prefix, answer 500.
+ * log a failure under a greppable prefix, answer 500. Needs
+ * {@link SENDABLE_RESPONSE_RUNTIME} and `securityRuntime` in the module.
  */
 export const EDGE_HANDLER_BODY = `  try {
-    return await handler(request)
+    return __pyreonSendable(await handler(request))
   } catch (err) {
     console.error("[Pyreon SSR] handler failed:", err)
-    return new Response("Internal Server Error", { status: 500 })
+    return new Response("Internal Server Error", { status: 500, headers: __pyreonSecurityHeaders(new URL(request.url)) })
   }`

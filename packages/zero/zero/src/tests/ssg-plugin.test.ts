@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SSG_BUILD_FLAG, SSR_BUILD_FLAG, _enterInnerBuild, _exitInnerBuild } from '../build-flags'
 import { _internal, ssgPlugin } from '../ssg-plugin'
+import { endBuild } from './end-build'
 
 describe('ssgPlugin', () => {
   describe('plugin shape', () => {
@@ -45,16 +46,16 @@ describe('ssgPlugin', () => {
       //    points at "/")
       // 3. Delegate the per-page sequence (preload → redirect catch →
       //    render → styler → loader script) to the SHARED `renderPage`
-      //    from @pyreon/server — the same pipeline the production handler
+      //    of @pyreon/server — the same pipeline the production handler
       //    and dev SSR middleware run. The entry must NOT hand-roll the
       //    sequence (that was the drift class renderPage closed).
       // 4. Default-export the renderer
       expect(_internal.renderSsrEntrySource()).toContain('virtual:zero/routes')
       expect(_internal.renderSsrEntrySource()).toContain('@pyreon/zero/server')
       expect(_internal.renderSsrEntrySource()).toContain('createApp')
-      expect(_internal.renderSsrEntrySource()).toContain('url: path')
+      expect(_internal.renderSsrEntrySource()).toContain('+ path,')
       expect(_internal.renderSsrEntrySource()).toContain('renderPage')
-      expect(_internal.renderSsrEntrySource()).toContain('"@pyreon/server"')
+      expect(_internal.renderSsrEntrySource()).toContain('"@pyreon/zero/internal-server"')
       expect(_internal.renderSsrEntrySource()).toContain('export default')
       // Must NOT use createServer — that's the bug we fixed (single-router
       // instance baked in at app creation, can't render different paths).
@@ -1051,6 +1052,32 @@ describe('ssgPlugin', () => {
     })
   })
 
+  describe('withPrerenderTimeout', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('gives what the render gives, or its error, and leaves no timer behind', async () => {
+      vi.useFakeTimers()
+
+      await expect(_internal.withPrerenderTimeout('/a', Promise.resolve('html'))).resolves.toBe('html')
+      await expect(_internal.withPrerenderTimeout('/b', Promise.reject(new Error('no data')))).rejects.toThrow('no data')
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('names the page that takes longer than 30 seconds', async () => {
+      vi.useFakeTimers()
+      const never = new Promise<never>(() => {})
+      const refused = _internal.withPrerenderTimeout('de/404.html', never).catch((error: Error) => error.message)
+
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await refused).toBe('[Pyreon] Prerender timeout for "de/404.html" (30s)')
+      expect(vi.getTimerCount()).toBe(0)
+    })
+  })
+
   describe('runWithConcurrency (PR D)', () => {
     it('processes every item exactly once', async () => {
       const items = ['a', 'b', 'c', 'd', 'e']
@@ -1327,13 +1354,13 @@ describe('ssgPlugin', () => {
       // configResolved must be called first to set distDir.
       plugin.configResolved({ root: '/tmp', build: { outDir: 'dist' } })
       // Should not throw and should not attempt any SSR build
-      await expect(plugin.closeBundle()).resolves.toBeUndefined()
+      await expect(endBuild(plugin)).resolves.toBeUndefined()
     })
 
     it('closeBundle returns silently for SSR mode', async () => {
       const plugin = ssgPlugin({ mode: 'ssr' }) as any
       plugin.configResolved({ root: '/tmp', build: { outDir: 'dist' } })
-      await expect(plugin.closeBundle()).resolves.toBeUndefined()
+      await expect(endBuild(plugin)).resolves.toBeUndefined()
     })
   })
 
@@ -1357,31 +1384,38 @@ describe('ssgPlugin', () => {
         root: '/tmp/pyreon-nonexistent-root',
         build: { outDir: 'dist/server', ssr: 'src/entry-server.ts' },
       })
-      await expect(plugin.closeBundle()).resolves.toBeUndefined()
+      await expect(endBuild(plugin)).resolves.toBeUndefined()
       expect(warn).not.toHaveBeenCalled()
     })
 
-    it('DOES reach the index.html probe (and warns) for a client build', async () => {
+    it('does nothing after a client build that failed: its error is the one to see', async () => {
+      const plugin = ssgPlugin({ mode: 'ssg' }) as any
+      plugin.configResolved({ root: '/tmp/pyreon-nonexistent-root', build: { outDir: 'dist', ssr: false } })
+      await expect(plugin.closeBundle()).resolves.toBeUndefined()
+      // In watch mode a good build can come before the failed one.
+      await expect(endBuild(plugin)).rejects.toThrow('index.html was not found')
+      await expect(plugin.closeBundle()).resolves.toBeUndefined()
+    })
+
+    it('DOES reach the index.html probe (and fails) for a client build', async () => {
       // Discriminating control: with build.ssr falsy, the same missing
-      // root reaches the probe and warns — proving the silent skip
+      // root reaches the probe and fails — proving the silent skip
       // above comes from the guard, not from an earlier bail.
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const plugin = ssgPlugin({ mode: 'ssg' }) as any
       plugin.configResolved({
         root: '/tmp/pyreon-nonexistent-root',
         build: { outDir: 'dist', ssr: false },
       })
-      await plugin.closeBundle()
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Skipping SSG'))
+      await expect(endBuild(plugin)).rejects.toThrow('index.html was not found')
     })
   })
 
   // A leaked inner-build env flag (exported by a parent process / CI
   // shell, not set by a `buildSsrBundle` running in this process)
-  // silently disables the ENTIRE prerender of a top-level mode:'ssg'
-  // build. Still skip (safe), but say so. Genuine in-process sub-builds
-  // stay silent. Mirrors the ssr-plugin's notice.
-  describe('leaked inner-build env flag prints a one-line notice', () => {
+  // turns off the ENTIRE prerender of a top-level mode:'ssg' build. The output
+  // would hold no page, so the build fails. Genuine in-process sub-builds
+  // stay silent. With a server the ssr-plugin prints a notice.
+  describe('leaked inner-build env flag fails a build without a server', () => {
     const RESOLVED = {
       root: '/tmp/pyreon-nonexistent-root',
       build: { outDir: 'dist' },
@@ -1392,28 +1426,23 @@ describe('ssgPlugin', () => {
       vi.restoreAllMocks()
     })
 
-    it('warns for a leaked SSG flag on a top-level ssg build', async () => {
+    it.each([
+      { mode: 'ssg' as const },
+      { mode: 'ssr' as const, adapter: 'static' as const },
+    ])('fails for a leaked SSG flag on a top-level build: %o', async (config) => {
       process.env[SSG_BUILD_FLAG] = '1'
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      const plugin = ssgPlugin({ mode: 'ssg' }) as any
+      const plugin = ssgPlugin(config) as any
       plugin.configResolved(RESOLVED)
-      await plugin.closeBundle()
-      expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('leaked in from the environment'),
-      )
+      await expect(endBuild(plugin)).rejects.toThrow(`${SSG_BUILD_FLAG} is set`)
     })
 
-    it('warns for a leaked SSR flag on a top-level ssg build', async () => {
+    it('fails for a leaked SSR flag on a top-level ssg build', async () => {
       const plugin = ssgPlugin({ mode: 'ssg' }) as any
       plugin.configResolved(RESOLVED)
       // Set AFTER construction — the SSR flag is checked at closeBundle
       // time (it gates the ssr-plugin's inner build re-entering us).
       process.env[SSR_BUILD_FLAG] = '1'
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      await plugin.closeBundle()
-      expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('leaked in from the environment'),
-      )
+      await expect(endBuild(plugin)).rejects.toThrow(`${SSR_BUILD_FLAG} is set`)
     })
 
     it('stays SILENT for a genuine in-process inner sub-build', async () => {
@@ -1423,7 +1452,7 @@ describe('ssgPlugin', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const plugin = ssgPlugin({ mode: 'ssg' }) as any
         plugin.configResolved(RESOLVED)
-        await plugin.closeBundle()
+        await endBuild(plugin)
         expect(warn).not.toHaveBeenCalled()
       } finally {
         _exitInnerBuild()
@@ -1435,233 +1464,8 @@ describe('ssgPlugin', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const plugin = ssgPlugin({ mode: 'ssr' }) as any
       plugin.configResolved(RESOLVED)
-      await plugin.closeBundle()
+      await endBuild(plugin)
       expect(warn).not.toHaveBeenCalled()
-    })
-  })
-
-  // PR I — build-time ISR. The manifest emission step in `closeBundle`
-  // delegates the real work to `buildRevalidateManifest(fileRoutes,
-  // writtenPaths)` — testing that helper directly is the cleanest unit
-  // surface (no synthetic SSR build, no real route files). The
-  // closeBundle path is gated by the `verify-modes ssr-showcase ×
-  // ssg-isr` cell which builds the real ssr-showcase app + asserts
-  // `dist/_pyreon-revalidate.json`.
-  describe('buildRevalidateManifest (PR I)', () => {
-    type StubRoute = {
-      urlPath: string
-      isLayout: boolean
-      isError: boolean
-      isLoading: boolean
-      isNotFound: boolean
-      exports?: { revalidateLiteral?: string }
-    }
-    const route = (
-      urlPath: string,
-      revalidateLiteral?: string,
-      flags: Partial<Pick<StubRoute, 'isLayout' | 'isError' | 'isLoading' | 'isNotFound'>> = {},
-    ): StubRoute => ({
-      urlPath,
-      isLayout: flags.isLayout ?? false,
-      isError: flags.isError ?? false,
-      isLoading: flags.isLoading ?? false,
-      isNotFound: flags.isNotFound ?? false,
-      ...(revalidateLiteral !== undefined ? { exports: { revalidateLiteral } } : {}),
-    })
-
-    it('returns empty object when no routes have a revalidate literal', () => {
-      const result = _internal.buildRevalidateManifest([route('/about'), route('/posts')], [
-        '/about',
-        '/posts',
-      ])
-      expect(result).toEqual({})
-    })
-
-    it('static route — `/about` with `revalidate = 60` maps to manifest', () => {
-      const result = _internal.buildRevalidateManifest([route('/about', '60')], ['/about'])
-      expect(result).toEqual({ '/about': 60 })
-    })
-
-    it('parses `false` literal as the false boolean (never revalidate)', () => {
-      const result = _internal.buildRevalidateManifest([route('/legal', 'false')], ['/legal'])
-      expect(result).toEqual({ '/legal': false })
-    })
-
-    it('dynamic route — `/posts/:id` with revalidate=60 covers ALL enumerated children', () => {
-      // Real-app shape: posts/[id].tsx with `export const revalidate = 60`
-      // and `getStaticPaths` enumerating 3 IDs. The SSG plugin emits
-      // 3 concrete paths to writtenPaths; the manifest must map
-      // EACH concrete path to 60 (the source-pattern's revalidate
-      // value applies uniformly to its children — same shape that
-      // motivated PR H's i18n cross-product).
-      const result = _internal.buildRevalidateManifest(
-        [route('/posts/:id', '60')],
-        ['/posts/1', '/posts/2', '/posts/3'],
-      )
-      expect(result).toEqual({
-        '/posts/1': 60,
-        '/posts/2': 60,
-        '/posts/3': 60,
-      })
-    })
-
-    it('catch-all route — `/blog/:slug*` matches multi-segment paths', () => {
-      const result = _internal.buildRevalidateManifest(
-        [route('/blog/:slug*', '3600')],
-        ['/blog/welcome', '/blog/2025/why-signals'],
-      )
-      expect(result).toEqual({
-        '/blog/welcome': 3600,
-        '/blog/2025/why-signals': 3600,
-      })
-    })
-
-    it('skips layouts / errors / loading / notFound routes (they never appear in writtenPaths anyway)', () => {
-      // Defense-in-depth — the SSG render loop already skips these
-      // route kinds, so they shouldn't reach writtenPaths. The
-      // helper's explicit guard is the regression catcher if a
-      // future change removes the loop-side skip.
-      const result = _internal.buildRevalidateManifest(
-        [
-          route('/_layout', '60', { isLayout: true }),
-          route('/_error', '60', { isError: true }),
-          route('/_loading', '60', { isLoading: true }),
-          route('/_404', '60', { isNotFound: true }),
-          route('/about', '60'),
-        ],
-        ['/_layout', '/_error', '/_loading', '/_404', '/about'],
-      )
-      // Only `/about` survives — the others are layout/error/loading/
-      // notfound and skipped by the helper's `isLayout || isError ||
-      // isLoading || isNotFound` continue.
-      expect(result).toEqual({ '/about': 60 })
-    })
-
-    it('skips routes without a revalidate literal even if writtenPaths includes them', () => {
-      const result = _internal.buildRevalidateManifest(
-        [route('/about'), route('/posts/:id', '60')],
-        ['/about', '/posts/1'],
-      )
-      // /about has no revalidate → omitted; /posts/1 gets 60.
-      expect(result).toEqual({ '/posts/1': 60 })
-    })
-
-    it('skips concrete paths that are NOT in writtenPaths (errored or redirected pages)', () => {
-      // If a route declared `revalidate = 60` but the path errored
-      // out / redirected during render, it never lands in
-      // writtenPaths — the manifest must NOT include it. Adapters
-      // can't revalidate a page that was never prerendered.
-      const result = _internal.buildRevalidateManifest(
-        [route('/posts/:id', '60')],
-        ['/posts/1'], // /posts/2 errored, not in writtenPaths
-      )
-      expect(result).toEqual({ '/posts/1': 60 })
-      expect(result['/posts/2']).toBeUndefined()
-    })
-
-    it('drops routes whose revalidateLiteral is malformed JSON', () => {
-      // Defensive: detectRouteExports's isPureLiteral check should
-      // already filter, but the helper's JSON.parse + type guards
-      // are the second line of defense.
-      const result = _internal.buildRevalidateManifest(
-        [route('/about', 'not-a-number'), route('/posts', '60')],
-        ['/about', '/posts'],
-      )
-      expect(result).toEqual({ '/posts': 60 })
-    })
-
-    it('drops `true` (only `false` is the never-revalidate sentinel)', () => {
-      const result = _internal.buildRevalidateManifest([route('/about', 'true')], ['/about'])
-      expect(result).toEqual({})
-    })
-
-    // ─── PR-S11: specificity-aware route resolution ──────────────────────
-    //
-    // Pre-fix the routes-outer × paths-inner loop used `manifest[path] =
-    // value` overwriting on every match. If two routes matched the same
-    // concrete path (a static AND a catch-all), whichever route iterated
-    // LAST won — silently wrong because the static route is structurally
-    // more specific.
-
-    it('PR-S11: static route wins over catch-all for an overlapping concrete path', () => {
-      // /blog/special/static is matched by BOTH /blog/special/static
-      // (a static route with NO revalidate) AND /blog/:slug* (a
-      // catch-all with revalidate=3600). The static route's MORE
-      // SPECIFIC pattern should claim the path. Since the static route
-      // has no revalidate, the path should NOT appear in the manifest.
-      const result = _internal.buildRevalidateManifest(
-        [
-          route('/blog/special/static'), // no revalidate, most specific
-          route('/blog/:slug*', '3600'), // catch-all with revalidate
-        ],
-        ['/blog/special/static', '/blog/some-other-post'],
-      )
-      // /blog/special/static is NOT in the manifest — its more-specific
-      // static route owns it, and that route has no revalidate.
-      // /blog/some-other-post is matched ONLY by the catch-all.
-      expect(result).toEqual({ '/blog/some-other-post': 3600 })
-    })
-
-    it('PR-S11: static route with revalidate wins over catch-all with different revalidate', () => {
-      // /blog/featured (static, revalidate=60) overlaps with /blog/:slug*
-      // (catch-all, revalidate=3600). The more-specific static route's
-      // value wins.
-      const result = _internal.buildRevalidateManifest(
-        [
-          route('/blog/featured', '60'), // static, more specific
-          route('/blog/:slug*', '3600'), // catch-all, less specific
-        ],
-        ['/blog/featured', '/blog/other-post'],
-      )
-      expect(result).toEqual({
-        '/blog/featured': 60, // static's revalidate wins (not 3600)
-        '/blog/other-post': 3600, // catch-all owns
-      })
-    })
-
-    it('PR-S11: dynamic param route beats catch-all on equal segment count', () => {
-      // /posts/:id (1 dynamic segment after /posts) vs /posts/:slug*
-      // (catch-all). The more-specific dynamic-param route should claim
-      // single-segment paths. (Both have same number of static segments,
-      // but `:id` is single-segment while `:slug*` is wildcard.)
-      //
-      // Note: under the current spec implementation, BOTH routes have
-      // the same `specificity` (1 static segment: "posts") and same
-      // `totalSegments` (2). The tiebreaker would go to whichever was
-      // inserted first. The test documents the current behavior + serves
-      // as a regression catcher if a stricter dynamic-vs-catch-all
-      // heuristic is added later.
-      const result = _internal.buildRevalidateManifest(
-        [
-          route('/posts/:id', '60'),
-          route('/posts/:slug*', '3600'),
-        ],
-        ['/posts/123'],
-      )
-      // Under the current specificity heuristic both match; either
-      // value is acceptable as long as the path appears EXACTLY ONCE.
-      expect(Object.keys(result).length).toBe(1)
-      expect(result['/posts/123']).toBeDefined()
-      // The dynamic-param `/posts/:id` is preferred (inserted first
-      // wins on tie, and a more general improvement would prefer it
-      // anyway since `:id` is single-segment).
-      expect(result['/posts/123']).toBe(60)
-    })
-
-    it('PR-S11: declaration order does NOT change result for non-overlapping paths', () => {
-      // Sanity: reversing the route order should not change the manifest
-      // for paths that only match ONE route. The bug class was
-      // order-dependent ONLY when there was overlap.
-      const a = _internal.buildRevalidateManifest(
-        [route('/about', '60'), route('/contact', '120')],
-        ['/about', '/contact'],
-      )
-      const b = _internal.buildRevalidateManifest(
-        [route('/contact', '120'), route('/about', '60')],
-        ['/about', '/contact'],
-      )
-      expect(a).toEqual(b)
-      expect(a).toEqual({ '/about': 60, '/contact': 120 })
     })
   })
 
@@ -1830,12 +1634,6 @@ describe('ssg.paths precedence warning (Tier-2 F)', () => {
 })
 
 describe("format 'both' auto-canonical (Tier-2 H)", () => {
-  it('joinBaseAndPath composes base and path', () => {
-    expect(_internal.joinBaseAndPath('/', '/resume')).toBe('/resume')
-    expect(_internal.joinBaseAndPath('/docs/', '/resume')).toBe('/docs/resume')
-    expect(_internal.joinBaseAndPath('/docs', '/resume')).toBe('/docs/resume')
-  })
-
   it('injectCanonical inserts before </head> and escapes the href', () => {
     const out = _internal.injectCanonical('<head><title>x</title></head><body></body>', '/a"b&c')
     expect(out).toContain('<link rel="canonical" href="/a&quot;b&amp;c"></head>')
@@ -1848,7 +1646,7 @@ describe("format 'both' auto-canonical (Tier-2 H)", () => {
   it("writeRouteOutputs injects canonical into BOTH copies under format 'both'", async () => {
     const dist = mkdtempSync(path.join(tmpdir(), 'pyreon-canon-'))
     try {
-      const ok = await _internal.writeRouteOutputs(
+      const bytes = await _internal.writeRouteOutputs(
         dist,
         '/resume',
         '<head></head><body>cv</body>',
@@ -1856,7 +1654,7 @@ describe("format 'both' auto-canonical (Tier-2 H)", () => {
         [],
         '/',
       )
-      expect(ok).toBe(true)
+      expect(bytes).toBeGreaterThan(0)
       const dirCopy = readFileSync(path.join(dist, 'resume', 'index.html'), 'utf-8')
       const fileCopy = readFileSync(path.join(dist, 'resume.html'), 'utf-8')
       expect(dirCopy).toContain('<link rel="canonical" href="/resume">')

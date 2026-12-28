@@ -39,7 +39,7 @@ vi.mock('@atlaskit/pragmatic-drag-and-drop-auto-scroll/element', () => ({
     return cleanup
   },
 }))
-vi.mock('@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge', () => ({
+vi.mock('../closest-edge', () => ({
   attachClosestEdge: (data: unknown) => data,
   extractClosestEdge: () => null,
 }))

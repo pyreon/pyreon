@@ -2,7 +2,7 @@
 // loads — a new key, an invalidation, a refetch, `maxPages` — and the shapes an app writes around it (a loading row
 // in the count, a source object built inside the options accessor). Each one used to stall for good or loop.
 import { QueryClient, QueryClientProvider, type UseInfiniteQueryResult, useInfiniteQuery } from '@pyreon/query'
-import { signal } from '@pyreon/reactivity'
+import { batch, computed, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { keepPreviousData } from '@tanstack/query-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -41,6 +41,8 @@ interface Setup {
   key?: () => string
   /** Build the source as an object literal inside the options accessor, and put a loading row in the count. */
   adapted?: boolean
+  /** Put a `computed()` between the query and `count`. */
+  derived?: boolean
 }
 
 /** A list of 10 visible rows (200px / 20px) over an infinite query. Near its end while it has at most 20 rows. */
@@ -79,7 +81,8 @@ function setup(o: Setup) {
           }),
       ...(o.keepPrev === true ? { placeholderData: keepPreviousData } : {}),
     }))
-    const rows = () => q.data()?.pages.reduce((n, p) => n + p.rows.length, 0) ?? 0
+    const sum = () => q.data()?.pages.reduce((n, p) => n + p.rows.length, 0) ?? 0
+    const rows = o.derived === true ? computed(sum) : sum
     const v = useVirtualizer<HTMLDivElement, HTMLElement>(() => ({
       count: rows() + (o.adapted === true && q.isFetchingNextPage() ? 1 : 0),
       getScrollElement: () => scroll,
@@ -165,6 +168,29 @@ describe('loadMore(query) when something else fetches during a page load', () =>
     // k:0, k:1 fill to 20 rows; from then on each page drops one at the front, so the count stays 20.
     expect(t.calls).toHaveLength(2 + MAX_UNCHANGED)
     expect(t.count()).toBe(20)
+    t.done()
+  })
+})
+
+// The query wakes the loader directly, and the options through the computed. The loader is content of the options
+// effect (it is attached inside of it), so an update runs the options first, whichever of the two it queued first.
+describe('loadMore judges the count of the data that is there now', () => {
+  it('a full first page behind a computed: the second page waits for the user', async () => {
+    const t = setup({ pageSize: 200, pages: 5, derived: true })
+    await wait(100)
+    expect(t.count()).toBe(200)
+    expect(t.calls).toEqual(['k:0'])
+    t.done()
+  })
+
+  it('a new query key behind a computed: only its first page loads when that one is long enough', async () => {
+    const key = signal('a')
+    const t = setup({ pageSize: 50, pages: 5, derived: true, key: () => key() })
+    await wait(50)
+    key.set('b')
+    await wait(100)
+    expect(t.calls).toEqual(['a:0', 'b:0'])
+    expect(t.count()).toBe(50)
     t.done()
   })
 })
@@ -301,6 +327,57 @@ describe('loadMore with a hand-written source the app adapts', () => {
     )
     expect(fetchNextPage).not.toHaveBeenCalled()
     u()
+  })
+
+  it('rows and a new measurement in one batch: the new rows count, not the ones before', () => {
+    const rows = signal(Array.from({ length: 50 }, (_, i) => i))
+    const count = computed(() => rows().length)
+    const hasNextPage = signal(false)
+    const fetchNextPage = vi.fn(() => {})
+    const scroll = scrollContainer()
+    let v!: ReturnType<typeof useVirtualizer<HTMLDivElement, HTMLElement>>
+    const u = mountWith(() => {
+      v = useVirtualizer<HTMLDivElement, HTMLElement>(() => ({
+        count: count(),
+        getScrollElement: () => scroll,
+        estimateSize: () => 20,
+        more: loadMore({ hasNextPage, isFetchingNextPage: () => false, fetchNextPage }),
+      }))
+    })
+    rows.set([])
+    batch(() => {
+      hasNextPage.set(true)
+      v.instance.measure()
+      rows.set(Array.from({ length: 50 }, (_, i) => i))
+    })
+    expect(v.instance.options.count).toBe(50)
+    expect(fetchNextPage).not.toHaveBeenCalled()
+    u()
+    scroll.remove()
+  })
+
+  it('another source in the batch that wakes the loader: the new one is asked', () => {
+    const first = vi.fn(() => {})
+    const second = vi.fn(() => {})
+    const hasNextPage = signal(false)
+    const which = signal<'first' | 'second'>('first')
+    const chosen = computed(() =>
+      which() === 'first'
+        ? loadMore({ hasNextPage, isFetchingNextPage: () => false, fetchNextPage: first })
+        : loadMore({ hasNextPage, isFetchingNextPage: () => false, fetchNextPage: second }),
+    )
+    const scroll = scrollContainer()
+    const u = mountWith(() =>
+      useVirtualizer(() => ({ count: 15, getScrollElement: () => scroll, estimateSize: () => 20, more: chosen() })),
+    )
+    batch(() => {
+      hasNextPage.set(true)
+      which.set('second')
+    })
+    expect(first).not.toHaveBeenCalled()
+    expect(second).toHaveBeenCalledTimes(1)
+    u()
+    scroll.remove()
   })
 
   it('a raw source as `more` logs its dev error once, however often the accessor runs; loadMore given later works', () => {

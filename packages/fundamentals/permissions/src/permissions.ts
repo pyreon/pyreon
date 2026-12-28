@@ -1,5 +1,6 @@
 import { batch, computed, signal } from '@pyreon/reactivity'
-import type { PermissionMap, Permissions, PermissionValue } from './types'
+import { _holdsInstance, type Holder } from '@pyreon/reactivity/internal'
+import type { PermissionMap, Permissions, PermissionsOptions, PermissionValue } from './types'
 
 /**
  * Resolve a permission key against the map.
@@ -154,7 +155,12 @@ function resolve(idx: PermIndex, key: string, context?: unknown): boolean {
  * The returned `can` function checks permissions reactively —
  * reads update automatically when permissions change via `set()` or `patch()`.
  *
+ * The grants belong to the signed-in user: `resetScope('user')` (from
+ * `@pyreon/reactivity`) takes them all away at sign-out, so set the next user's
+ * after sign-in. Pass `{ perUser: false }` for a set every user shares.
+ *
  * @param initial - Optional initial permission map
+ * @param options - `perUser: false` keeps the grants at sign-out
  * @returns A callable `Permissions` instance
  *
  * @example
@@ -177,7 +183,27 @@ function resolve(idx: PermIndex, key: string, context?: unknown): boolean {
  * can.patch({ 'users.manage': true })
  * ```
  */
-export function createPermissions(initial?: PermissionMap): Permissions {
+export function createPermissions(initial?: PermissionMap, options?: PermissionsOptions): Permissions {
+  const can = makePermissions(initial)
+  startedFrom.set(can, { perUser: options?.perUser, initial })
+  // Every function on it closes over it, also for an app that keeps only `const { set } = createPermissions()`.
+  _holdsInstance(can, takeAway)
+
+  return can
+}
+
+const startedFrom = /* @__PURE__ */ new WeakMap<Permissions, { perUser: boolean | undefined; initial: PermissionMap | undefined }>()
+
+const takeAway: Holder<Permissions> = (kit, can) => {
+  const { perUser, initial } = startedFrom.get(can)!
+  if (kit.beforeStart || kit.keeps({ perUser })) return
+  if (kit.scope === 'test') can.set(initial ?? {})
+  // Nothing granted, not `initial`: that may hold the grants of the user.
+  else can.clear()
+}
+
+/** @internal A set of its own that no reset touches: the grants are a fixed property of a screen. */
+export function makePermissions(initial?: PermissionMap): Permissions {
   // Internal reactive state — a signal holding the permission map
   const store = signal(toMap(initial))
   // Version counter — incremented on every set/patch to trigger reactive updates

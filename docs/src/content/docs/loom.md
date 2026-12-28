@@ -13,9 +13,25 @@ description: The monorepo dependency observatory — workspace graph, version-sy
 
 ## Installation
 
-```bash
-pyreon add @pyreon/loom
+:::code-group
+
+```bash [npm]
+npm install -D @pyreon/loom
 ```
+
+```bash [bun]
+bun add -d @pyreon/loom
+```
+
+```bash [pnpm]
+pnpm add -D @pyreon/loom
+```
+
+```bash [yarn]
+yarn add -D @pyreon/loom
+```
+
+:::
 
 Or with zero setup: `pyreon loom <cmd>` delegates to the project-local install.
 

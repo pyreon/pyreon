@@ -14,7 +14,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [
     pyreon(),
-    zero({ mode: 'ssg', base: '/blog/', ssg: { paths: ['/', '/about'] } }),
+    zero({ mode: 'ssg', base: '/blog/', ssg: { paths: ['/', '/about', '/portal-probe'] } }),
   ],
   resolve: { conditions: ['bun'] },
 })

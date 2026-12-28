@@ -43,6 +43,29 @@ describe('scanInChild', () => {
     expect(badge.axes).toMatchObject([{ name: 'tone', values: ['a', 'b'] }])
   }, 60_000)
 
+  it('brings back what a component left unhandled after a closed request', async () => {
+    const root = realpathSync(mkdtempSync(join(src, 'verify/tests/fixtures/run-')))
+    roots.push(root)
+    mkdirSync(join(root, 'src'))
+    writeFileSync(
+      join(root, 'src/needs-answer.ts'),
+      `import { h } from '@pyreon/core'
+
+export function NeedsAnswer() {
+  const load = async () => {
+    const answer = await fetch('http://127.0.0.1:1/profile').catch(() => undefined)
+    return answer.status
+  }
+  return h('button', { onClick: () => void load() }, 'Load')
+}
+`,
+    )
+    const scan = await scanInChild({ cwd: root, dir: 'src', moduleUrls, execPath, execArgv: [] })
+    expect(scan.unhandledErrors).toEqual([
+      { error: expect.stringMatching(/^TypeError: [^]*status[^]*needs-answer\.ts/) },
+    ])
+  }, 60_000)
+
   it('fails loudly with the child stderr when the scan cannot run', async () => {
     await expect(
       scanInChild({

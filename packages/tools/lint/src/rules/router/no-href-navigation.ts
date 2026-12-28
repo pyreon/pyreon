@@ -22,7 +22,7 @@ function isNonPageResource(href: string): boolean {
  * An anchor that says it is NOT an in-app navigation: it opens elsewhere
  * (`target`), saves a file (`download`), or names a resource / an outside
  * page through `rel` (`alternate` — a feed or other representation of the
- * page; `external`). `<RouterLink>` would be wrong for each: the router
+ * page; `external`). `<Link>` would be wrong for each: the router
  * would try to match `/blog/rss.xml` as a route. Dynamic hrefs make the
  * href itself unreadable, so these explicit signals are what the rule can
  * trust.
@@ -86,7 +86,7 @@ export const noHrefNavigation: Rule = {
 
         context.report({
           message:
-            '`<a href>` in a router file — use `<Link>` or `<RouterLink>` for client-side navigation.',
+            '`<a href>` in a router file — use `<Link>` for client-side navigation.',
           span: getSpan(node),
         })
       },

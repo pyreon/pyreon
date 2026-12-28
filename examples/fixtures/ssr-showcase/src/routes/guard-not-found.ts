@@ -1,7 +1,9 @@
 /**
- * Production-truth probe (ssr-node / isr-node e2e, #5102): a route guard that
- * throws `notFound()` on the server. The answer is a bare 404: nothing of the
- * app renders (no layout, no page, no loader data), never cached.
+ * Production-truth probe (ssr-node / isr-node e2e, #5102, #5114): a route
+ * guard that throws `notFound()`. The answer is the app's not-found page
+ * (`_404`) inside the root layout, status 404: nothing of this page renders
+ * and its loader never runs. A client navigation renders the same page in
+ * place.
  */
 import { h } from '@pyreon/core'
 import { notFound, useLoaderData } from '@pyreon/router'

@@ -1,58 +1,63 @@
-import { h } from '@pyreon/core'
-import { PyreonUI, type ThemeModeInput, useMode } from '@pyreon/ui-core'
-import { enrichTheme } from '@pyreon/unistyle'
+import { useColorMode, type ColorModeInput } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { PyreonUI } from '@pyreon/ui-core'
 
-// Always run a raw theme through enrichTheme() — it fills in default
-// breakpoints / rootSize / unit utilities PyreonUI's descendants expect.
-const theme = enrichTheme({
-  colors: {
-    light: { bg: '#ffffff', fg: '#1f2937', border: '#e5e7eb', accent: '#2196f3' },
-    dark: { bg: '#1f2937', fg: '#f9fafb', border: '#374151', accent: '#60a5fa' },
-  },
-})
+const colors = {
+  light: { background: '#ffffff', color: '#1f2937' },
+  dark: { background: '#1f2937', color: '#f9fafb' },
+}
+const modes: ColorModeInput[] = ['light', 'dark', 'system']
 
-/**
- * useMode() returns the CURRENT resolved mode, a snapshot — not an
- * accessor. Reading it inside a reactive scope (this style callback runs
- * inside a renderEffect) is what makes it track live; caching the string
- * in a `const` at setup would freeze the panel at whatever mode was
- * active on first render.
- */
 function Panel() {
-  return h('div', {
-    style: () => {
-      const c = theme.colors[useMode()]
-      return { background: c.bg, color: c.fg, border: `1px solid ${c.border}`, borderRadius: '8px', padding: '16px', transition: 'all 200ms' }
-    },
-  },
-    h('div', { style: { marginBottom: '12px', fontSize: '15px', fontWeight: 'bold' } }, () => 'Resolved mode: ' + useMode()),
+  const mode = useColorMode()
+
+  return (
+    <div
+      style={{
+        ...colors[mode()],
+        padding: '16px',
+        border: '1px solid var(--border)',
+        borderRadius: '8px',
+        transition: 'background 0.2s, color 0.2s',
+      }}
+    >
+      The mode here is {mode()}.
+    </div>
   )
 }
 
 /**
- * The live counterpart to the "Quick Start" snippet on the UI Core docs
- * page — a REAL `PyreonUI` provider + `useMode()`, not a hand-rolled
- * theme map. `mode` takes an ACCESSOR so flipping the signal re-resolves
- * every descendant that reads `useMode()` inside a reactive scope, with
- * no re-mount.
+ * Choose a mode: the panel reads it with `useColorMode()`, which gives `light` or `dark`, also for `system`.
+ * `inversed` turns the mode around for everything inside its `<PyreonUI>`.
  */
 export default function ThemeModeProvider() {
-  const mode = signal<ThemeModeInput>('light')
+  const mode = signal<ColorModeInput>('light')
   const inversed = signal(false)
 
-  return h('div', { class: 'col' },
-    h(PyreonUI, { theme, mode: () => mode(), inversed: () => inversed() },
-      h(Panel, {}),
-    ),
-    h('div', { style: { display: 'flex', gap: '8px', margin: '8px 0' } },
-      h('button', { onClick: () => mode.set('light'), style: { padding: '4px 10px', cursor: 'pointer' } }, 'Light'),
-      h('button', { onClick: () => mode.set('dark'), style: { padding: '4px 10px', cursor: 'pointer' } }, 'Dark'),
-      h('button', { onClick: () => mode.set('system'), style: { padding: '4px 10px', cursor: 'pointer' } }, 'System'),
-    ),
-    h('label', { style: { fontSize: '13px' } },
-      h('input', { type: 'checkbox', onChange: (e: any) => inversed.set(e.target.checked) }),
-      ' Inversed (flip for this subtree)',
-    ),
+  return (
+    <div class="col">
+      <div class="row">
+        {modes.map((name) => (
+          <button
+            aria-pressed={mode() === name}
+            onClick={() => mode.set(name)}
+            style={{ borderColor: mode() === name ? 'var(--accent)' : 'var(--border)' }}
+          >
+            {name}
+          </button>
+        ))}
+        <label class="row">
+          <input
+            type="checkbox"
+            checked={inversed()}
+            onChange={(e) => inversed.set(e.currentTarget.checked)}
+          />
+          inversed
+        </label>
+      </div>
+      <PyreonUI theme={{}} mode={mode()} inversed={inversed()}>
+        <Panel />
+      </PyreonUI>
+    </div>
   )
 }

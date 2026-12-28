@@ -11,7 +11,7 @@
 // 1`) and a destructured binding (`const { A } = mod`) are the two spellings
 // that reach those guards from ordinary source.
 import { describe, expect, it } from 'vitest'
-import { transform } from './first-party-plugins'
+import { transform, transformOrRefusal } from './first-party-plugins'
 
 const P = '@pyreon/primitives'
 const swift = (src: string): string => transform(src, { target: 'swift' }).code
@@ -140,19 +140,24 @@ export function S() {
   })
 
   it('a template WITH an interpolation is not statically known — the call stays web', () => {
-    const w = transform(
+    // `u` is read, so the declined declaration refuses the compile, with the reason.
+    const r = transformOrRefusal(
       http('const X = "z"\nconst BASE = `/a${X}`\nconst api = createHttp({ baseUrl: BASE })'),
       { target: 'swift' },
-    ).warnings
+    )
+    expect(r.refused).toMatch(/`u` is read in S, but its declaration/)
+    const w = r.warnings
     expect(w.some((m) => m.includes('needs a LITERAL baseUrl on client api'))).toBe(true)
   })
 
   it('a `let` binding is NOT collected as a string const, even holding a literal', () => {
     // Deliberately narrow: `const` only. A `let` can be reassigned, so baking
     // its first value would ship a stale URL.
-    const w = transform(http(`let BASE = '/str'\nconst api = createHttp({ baseUrl: BASE })`), {
+    const r = transformOrRefusal(http(`let BASE = '/str'\nconst api = createHttp({ baseUrl: BASE })`), {
       target: 'swift',
-    }).warnings
+    })
+    expect(r.refused).toMatch(/`u` is read in S, but its declaration/)
+    const w = r.warnings
     expect(w.some((m) => m.includes('needs a LITERAL baseUrl on client api'))).toBe(true)
   })
 })

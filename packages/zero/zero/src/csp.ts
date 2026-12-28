@@ -22,7 +22,13 @@
  * ```
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { useRequestLocals } from '@pyreon/server'
+// `useNonce` runs in the browser too, so nothing this module imports may reach `node:`.
+import { useRequestLocals } from '@pyreon/server/internal-shared'
+import type { CspDirectives } from './csp-header'
+import { buildCspHeader } from './csp-header'
+
+export type { CspDirectives } from './csp-header'
+export { buildCspHeader } from './csp-header'
 
 /**
  * Read the current CSP nonce in a component.
@@ -55,32 +61,6 @@ export function useNonce(): string {
   return ''
 }
 
-export interface CspDirectives {
-  defaultSrc?: string[]
-  scriptSrc?: string[]
-  styleSrc?: string[]
-  imgSrc?: string[]
-  fontSrc?: string[]
-  connectSrc?: string[]
-  mediaSrc?: string[]
-  objectSrc?: string[]
-  frameSrc?: string[]
-  childSrc?: string[]
-  workerSrc?: string[]
-  frameAncestors?: string[]
-  formAction?: string[]
-  baseUri?: string[]
-  manifestSrc?: string[]
-  /** Reporting endpoint URL. */
-  reportUri?: string
-  /** Reporting endpoint name (CSP Level 3). */
-  reportTo?: string
-  /** Upgrade insecure requests. */
-  upgradeInsecureRequests?: boolean
-  /** Block all mixed content. */
-  blockAllMixedContent?: boolean
-}
-
 export interface CspConfig {
   /** CSP directives. */
   directives: CspDirectives
@@ -90,58 +70,6 @@ export interface CspConfig {
    * Default: false
    */
   reportOnly?: boolean
-}
-
-const DIRECTIVE_MAP: Record<string, string> = {
-  defaultSrc: 'default-src',
-  scriptSrc: 'script-src',
-  styleSrc: 'style-src',
-  imgSrc: 'img-src',
-  fontSrc: 'font-src',
-  connectSrc: 'connect-src',
-  mediaSrc: 'media-src',
-  objectSrc: 'object-src',
-  frameSrc: 'frame-src',
-  childSrc: 'child-src',
-  workerSrc: 'worker-src',
-  frameAncestors: 'frame-ancestors',
-  formAction: 'form-action',
-  baseUri: 'base-uri',
-  manifestSrc: 'manifest-src',
-  reportUri: 'report-uri',
-  reportTo: 'report-to',
-}
-
-/**
- * Build a CSP header string from directives — the value `cspMiddleware`
- * sets, for a hand-written server or a static host's header config.
- */
-export function buildCspHeader(directives: CspDirectives, nonce?: string): string {
-  const parts: string[] = []
-
-  for (const [key, cssProp] of Object.entries(DIRECTIVE_MAP)) {
-    const value = (directives as Record<string, unknown>)[key]
-    if (!value) continue
-
-    if (Array.isArray(value)) {
-      // Replace "'nonce'" placeholder with actual nonce
-      const resolved = nonce
-        ? value.map((v: string) => (v === "'nonce'" ? `'nonce-${nonce}'` : v))
-        : value.filter((v: string) => v !== "'nonce'")
-      parts.push(`${cssProp} ${resolved.join(' ')}`)
-    } else if (typeof value === 'string') {
-      parts.push(`${cssProp} ${value}`)
-    }
-  }
-
-  if (directives.upgradeInsecureRequests) {
-    parts.push('upgrade-insecure-requests')
-  }
-  if (directives.blockAllMixedContent) {
-    parts.push('block-all-mixed-content')
-  }
-
-  return parts.join('; ')
 }
 
 /**
@@ -159,8 +87,8 @@ export function buildCspHeader(directives: CspDirectives, nonce?: string): strin
  * cspMiddleware({ directives: { scriptSrc: ["'self'", hash] } })
  * ```
  *
- * (For zero's own fixed `themeScript`, use the precomputed
- * `themeScriptCspHash` constant — no async needed.)
+ * (For zero's own fixed `colorModeScript`, use the precomputed
+ * `colorModeScriptCspHash` constant — no async needed.)
  *
  * Async because it uses Web Crypto (`crypto.subtle.digest`) — available in
  * Node 18+, Bun, Deno, browsers, and edge workers with no `node:` import,
@@ -222,8 +150,9 @@ function generateNonce(): string {
  *
  * @example
  * ```ts
- * // Apply to all routes
- * export default defineConfig({
+ * // Apply to all routes: src/entry-server.ts
+ * export default createServer({
+ *   routes,
  *   middleware: [
  *     cspMiddleware({
  *       directives: {
@@ -247,12 +176,13 @@ export function cspMiddleware(config: CspConfig): Middleware {
     (v) => Array.isArray(v) && v.includes("'nonce'"),
   )
 
-  // Pre-build header for static case (no nonce)
-  const staticHeader = needsNonce ? null : buildCspHeader(config.directives)
+  // Built here in both cases, so a bad directive fails at startup and not per request.
+  const staticHeader = buildCspHeader(config.directives)
 
   return (ctx: MiddlewareContext) => {
-    if (staticHeader) {
-      ctx.headers.set(headerName, staticHeader)
+    if (!needsNonce) {
+      // An empty policy is no policy: it must not displace the default one.
+      if (staticHeader !== '') ctx.headers.set(headerName, staticHeader)
     } else {
       const nonce = generateNonce()
       ;(ctx.locals as Record<string, unknown>).cspNonce = nonce

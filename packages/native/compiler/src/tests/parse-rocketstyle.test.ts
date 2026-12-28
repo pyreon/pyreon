@@ -5,7 +5,7 @@ import {
   emitKotlinRocketstyleModifier,
   emitSwiftRocketstyleModifier,
 } from '../../../../ui-system/rocketstyle/src/native-plugin/emit-rocketstyle'
-import { parseRocketstyle } from '../../../../ui-system/rocketstyle/src/native-plugin/parse-rocketstyle'
+import { parseRocketstyle } from './parse-rocketstyle'
 
 describe('parse-rocketstyle — single dimension', () => {
   it('parses .states((t) => ({...})) into a state dimension', () => {

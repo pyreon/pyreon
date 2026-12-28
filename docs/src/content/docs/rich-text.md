@@ -151,7 +151,12 @@ editor.chain()?.selectAll().run()
 
 `editor.isActive(name, attrs?)` is the reactive primitive for active-state highlighting. Pair it with `editor.chain()` for commands and `editor.canUndo()` / `editor.canRedo()` for history buttons.
 
+TypeScript does not know the commands of the editor yet, such as `toggleBold()` ([#5550](https://github.com/pyreon/pyreon/issues/5550)). The first line of the example adds them. With pnpm, install `@tiptap/starter-kit` for it.
+
 ```tsx
+import type {} from '@tiptap/starter-kit'
+import type { RichTextEditor } from '@pyreon/rich-text'
+
 function Toolbar({ editor }: { editor: RichTextEditor }) {
   return (
     <div class="toolbar">
@@ -362,4 +367,4 @@ It compiles to `WKWebView` on iOS, an Android `WebView`, and an `<iframe srcdoc>
 
 ## API reference
 
-Exported types include `RichTextConfig`, `RichTextProps`, `BindRichTextToSignalOptions`, `RichTextBinding` and `SignalLike`. See the generated [`@pyreon/rich-text` API reference](/docs/reference/rich-text) for the full typed surface.
+Exported types include `RichTextConfig`, `RichTextProps`, `BindRichTextToSignalOptions`, `RichTextBinding` and `Signal`. See the generated [`@pyreon/rich-text` API reference](/docs/reference/rich-text) for the full typed surface.

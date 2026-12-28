@@ -6,7 +6,6 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { _bind, _renderBind, effect, renderEffect, setErrorHandler } from '../effect'
-import { effectScope } from '../scope'
 import { _hasSubscribers, signal } from '../signal'
 
 afterEach(() => setErrorHandler(() => {}))
@@ -30,28 +29,26 @@ describe('a binding whose first run throws is disposed', () => {
       expect(_hasSubscribers(s)).toBe(false)
     })
 
-    it(`${name}: the same when the throw comes from a flush its first run opened (a throwing listener)`, () => {
-      setErrorHandler(() => {})
+    it(`${name}: a throwing listener in a flush its first run opened is not its error: it lives on`, () => {
+      const told: unknown[] = []
+      setErrorHandler((err) => told.push((err as Error).message))
       const x = signal(0)
       const s = signal(0)
       s.subscribe(() => {
         if (s.peek() === 1) throw new Error('listener')
       })
       let runs = 0
-      const scope = effectScope()
-      expect(() =>
-        scope.runInScope(() =>
-          make(() => {
-            runs++
-            x()
-            if (s.peek() === 0) s.set(1)
-          }),
-        ),
-      ).toThrow('listener')
-      scope.stop()
+      const stop = make(() => {
+        runs++
+        x()
+        if (s.peek() === 0) s.set(1)
+      })
+      expect(told).toEqual(['listener'])
       x.set(1)
+      expect(runs).toBe(2)
+      stop()
       x.set(2)
-      expect(runs).toBe(1)
+      expect(runs).toBe(2)
       expect(_hasSubscribers(x)).toBe(false)
     })
   }

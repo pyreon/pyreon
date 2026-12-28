@@ -1,6 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import { _compatProps, makeReactiveProps, REACTIVE_PROP, _rp, _wrapSpread } from '../props'
+import { h } from '../h'
+import { _child, _compatProps, makeReactiveProps, REACTIVE_PROP, _rp, _wrapSpread } from '../props'
 import { signal } from '@pyreon/reactivity'
+
+describe('_child', () => {
+  const add = (...given: unknown[]): string => `got ${given.length}: ${given.join(', ')}`
+
+  // The renderer calls it without arguments and mounts a function it gets as an
+  // accessor of its own: called here, what that reads would be read by the wrong one.
+  it('gives the child itself when it is called without arguments', () => {
+    for (const child of [add, h('b', null), 'text', null, undefined]) expect(_child(() => child)()).toBe(child)
+  })
+
+  it('hands arguments on, also an `undefined` one', () => {
+    expect(_child(() => add)(1, 'two')).toBe('got 2: 1, two')
+    expect(_child(() => add)(undefined)).toBe('got 1: ')
+    expect(_child(() => _child(() => add))(1)).toBe('got 1: 1')
+  })
+
+  it('gives a child that is no function whatever it is called with', () => {
+    expect(_child(() => 'text')(1)).toBe('text')
+    expect(_child(() => null)(1)).toBe(null)
+  })
+
+  it('reads the child of now', () => {
+    const child = signal<unknown>('text')
+    const given = _child(() => child())
+    child.set(add)
+    expect(given()).toBe(add)
+    expect(given(1)).toBe('got 1: 1')
+  })
+})
 
 describe('makeReactiveProps', () => {
   // Perf contract (deep-tree mount, 2026-11): a null-prototype result is a
@@ -257,5 +287,63 @@ describe('_wrapSpread', () => {
     // via `key as string` for type narrowing but the runtime carries them
     // forward as data properties.
     expect(typeof result.reactive).toBe('function')
+  })
+})
+
+describe('_wrapSpread for an element', () => {
+  /** An object whose every property is a getter over `values`. */
+  const live = (values: Record<string, unknown>) => {
+    const source: Record<string, unknown> = {}
+    for (const key of Object.keys(values)) {
+      Object.defineProperty(source, key, { get: () => values[key], enumerable: true, configurable: true })
+    }
+
+    return source
+  }
+
+  it('returns an object without getters as it is', () => {
+    const source = { title: 'a', onClick: () => {} }
+    expect(_wrapSpread(source, 1)).toBe(source)
+  })
+
+  it('a getter becomes a plain accessor, not a branded one', () => {
+    const values = { title: 'a' }
+    const title = _wrapSpread(live(values), 1)!.title as (() => unknown) & Record<symbol, unknown>
+    expect(title()).toBe('a')
+    values.title = 'b'
+    expect(title()).toBe('b')
+    expect(title[REACTIVE_PROP]).toBeUndefined()
+  })
+
+  it('ref and key are values, read once', () => {
+    const ref = () => {}
+    const values: Record<string, unknown> = { ref, key: 'k' }
+    const out = _wrapSpread(live(values), 1)!
+    values.key = 'other'
+    expect(out).toEqual({ ref, key: 'k' })
+  })
+
+  it('a handler calls the current one of its source, and nothing when there is none', () => {
+    const calls: unknown[] = []
+    const values: Record<string, unknown> = { onClick: (e: unknown) => calls.push(['first', e]) }
+    const onClick = _wrapSpread(live(values), 1)!.onClick as (event: unknown) => void
+    onClick(1)
+    values.onClick = (e: unknown) => calls.push(['second', e])
+    onClick(2)
+    for (const none of [undefined, null, false]) {
+      values.onClick = none
+      expect(() => onClick(3)).not.toThrow()
+    }
+    expect(calls).toEqual([
+      ['first', 1],
+      ['second', 2],
+    ])
+  })
+
+  it('a component still gets the branded accessor for a handler', () => {
+    const onClick = () => {}
+    const out = _wrapSpread(live({ onClick }))!.onClick as (() => unknown) & Record<symbol, unknown>
+    expect(out[REACTIVE_PROP]).toBe(true)
+    expect(out()).toBe(onClick)
   })
 })

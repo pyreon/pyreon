@@ -2,6 +2,9 @@ import type { PluralRules } from './types'
 
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
+/** The CLDR plural categories, which are also the key suffixes (`items_few`). */
+export const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other'] as const
+
 /**
  * Memoized `Intl.PluralRules` per locale. `Intl.PluralRules` construction is
  * expensive (~1–10µs) — allocating one per `t()` plural call dominated plural

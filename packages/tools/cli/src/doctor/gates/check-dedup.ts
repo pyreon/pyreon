@@ -33,8 +33,8 @@ interface ResolvedPackage {
 }
 
 /**
- * Parse bun.lock (JSON format, `lockfileVersion` >= 1). Bun's lockfile
- * is a single JSON object with a `packages: { "<key>": [...] }` map.
+ * Parse bun.lock (JSON with trailing commas, `lockfileVersion` >= 1). Bun's lockfile
+ * is a single object with a `packages: { "<key>": [...] }` map.
  *
  * Key format examples:
  *   - `"@pyreon/core"`            — single resolved version
@@ -49,7 +49,8 @@ export const _parseBunLock = (raw: string): Map<string, ResolvedPackage> => {
   const out = new Map<string, ResolvedPackage>()
   let lock: unknown
   try {
-    lock = JSON.parse(raw)
+    // Bun ends its lists and objects with a comma, which JSON.parse refuses.
+    lock = JSON.parse(raw.replace(/,(?=\s*[}\]])/g, ''))
   } catch {
     return out
   }

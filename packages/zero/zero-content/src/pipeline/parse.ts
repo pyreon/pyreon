@@ -274,12 +274,13 @@ export async function compileMarkdown(
   // `remarkCalloutThreadLocal` wrapper; safe because JS is
   // single-threaded and we never `await` between the assignment and
   // the synchronous `processor.parse`.
-  _currentCalloutContext = { source: body, warnings: compileWarnings }
+  // The plugins cut text out by position, so they need the string that is parsed.
+  const normalized = normalizeDirectiveFences(body)
+  _currentCalloutContext = { source: normalized, warnings: compileWarnings }
   let raw: Root
   let tree: Root
   try {
     const processor = getProcessor(mdxEnabled)
-    const normalized = normalizeDirectiveFences(body)
     raw = processor.parse(normalized) as Root
     // `parse` (sync) → `run` (async; lets remark plugins return promises
     // for future Shiki-as-remark-plugin moves). Currently all our plugins
@@ -403,6 +404,9 @@ export async function compileMarkdown(
  * so we don't accidentally rewrite a code line that happens to start with
  * `::: ` in prose.
  *
+ * Neither run crosses a line end. After the fence, `\s+` made a new directive of a
+ * closing `:::` and a paragraph below it that starts in lower case.
+ *
  * The leading run is `[^\S\n\r\u2028\u2029]*`, not `\s*`: under `m`,
  * `^\s*` restarted at every line start and swept all following blank lines,
  * quadratic in the newline count (1e5 blank lines took seconds). The output is
@@ -412,7 +416,7 @@ export async function compileMarkdown(
  * @internal exported for testing
  */
 export function normalizeDirectiveFences(body: string): string {
-  return body.replace(/^([^\S\n\r\u2028\u2029]*):::\s+([a-z][a-z0-9-]*)/gm, '$1:::$2')
+  return body.replace(/^([^\S\n\r\u2028\u2029]*):::[^\S\n\r\u2028\u2029]+([a-z][a-z0-9-]*)/gm, '$1:::$2')
 }
 
 /**

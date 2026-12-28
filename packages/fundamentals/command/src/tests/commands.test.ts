@@ -70,7 +70,7 @@ describe('registration', () => {
     const scope = effectScope()
     scope.runInScope(() => c.register(cmd('page')))
     expect(ids(c)).toEqual(['page'])
-    scope.stop()
+    scope.dispose()
     expect(ids(c)).toEqual([])
   })
 
@@ -266,7 +266,7 @@ describe('search', () => {
     // the first dynamic registration starts the watcher: it must not belong to this component
     page.runInScope(() => c.register(cmd('first', { title: () => 'first' })))
     c.register([cmd('x', { title: () => (locale() === 'a' ? 'zzz' : 'alpha') }), cmd('y', { title: 'gamma' })])
-    page.stop()
+    page.dispose()
     expect(c.search('a').map((m) => m.id)).toEqual(['y'])
     locale.set('b')
     expect(c.search('al').map((m) => m.id)).toEqual(['x'])
@@ -539,7 +539,7 @@ describe('dispose and cleanup', () => {
     for (let i = 0; i < 1000; i++) {
       const scope = effectScope()
       scope.runInScope(() => c.register(() => ({ id: 'page', title: `n${s()}`, shortcut: 'ctrl+8' })))
-      scope.stop()
+      scope.dispose()
     }
     expect(ids(c)).toEqual([])
     expect(getRegisteredHotkeys()).toHaveLength(0)

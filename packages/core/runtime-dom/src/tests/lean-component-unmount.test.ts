@@ -76,18 +76,18 @@ describe('lean component unmount', () => {
     let ran = 0
     scope.add(() => ran++)
     scope.add({ dispose: () => ran++ })
-    scope.stop()
+    scope.dispose()
     expect(ran).toBe(2)
   })
 
-  it('a render binding in a scope is torn down by scope.stop()', () => {
+  it('a render binding in a scope is torn down by scope.dispose()', () => {
     const s = signal(0)
     const scope = effectScope()
     let runs = 0
     scope.runInScope(() => renderEffect(() => { s(); runs++ }))
     s.set(1)
     expect(runs).toBe(2)
-    scope.stop()
+    scope.dispose()
     s.set(2)
     expect(runs).toBe(2)
     expect(_hasSubscribers(s)).toBe(false)

@@ -1,5 +1,6 @@
 import { enqueuePendingNotification, isBatching } from './batch'
 import { _rdSetTrackFrame } from './binding-targets'
+import { _inContext } from './effect'
 
 /**
  * The tracking frame — every hot piece of module state the tracked-read path
@@ -198,6 +199,17 @@ export function removeSubscriber(host: SubscriberHost, sub: () => void): void {
   if (s !== null && typeof s !== 'function') s.delete(sub)
 }
 
+/** Remove an effect or a computed from every source in its dep list. */
+export function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {
+  if (deps.length === 1) {
+    removeSubscriber(deps[0] as SubscriberHost, fn)
+    deps.pop()
+  } else if (deps.length > 1) {
+    for (let i = 0; i < deps.length; i++) removeSubscriber(deps[i] as SubscriberHost, fn)
+    deps.length = 0
+  }
+}
+
 /**
  * Register the active effect as a subscriber of the given reactive source.
  * Storage is created lazily on the host — sources read only outside effects
@@ -240,16 +252,11 @@ function divergeVerify(host: SubscriberHost, owner: () => void): void {
   // 1. Unsubscribe the unconfirmed tail — those positions are stale-dep
   //    candidates; any that get re-read later in this run re-subscribe via
   //    the collect path below.
-  for (let j = confirmed; j < deps.length; j++) removeSubscriber(deps[j] as SubscriberHost, owner)
-  deps.length = confirmed
-  // 2. Repair the confirmed prefix — step 1 may have removed the owner from a
-  //    host that ALSO sits at a confirmed position (duplicate reads of the
-  //    same source alias the same host).
-  for (let j = 0; j < confirmed; j++) addSubscriber(deps[j] as SubscriberHost, owner)
-  // 3. Exit verify mode (-1 = collect) — the rest of this run collects
+  dropTail(owner, deps, confirmed)
+  // 2. Exit verify mode (-1 = collect) — the rest of this run collects
   //    normally onto the preserved confirmed prefix.
   _t.i = -1
-  // 4. Record the current (diverging) read.
+  // 3. Record the current (diverging) read.
   addSubscriber(host, owner)
   deps.push(host)
 }
@@ -302,12 +309,22 @@ export function runCollect<T>(owner: () => void, deps: SubscriberHost[], fn: () 
 }
 
 /**
+ * Unsubscribe `owner` from `deps` after the first `kept`, then repair those (duplicate reads of the same source alias
+ * the same host). A function of its own: its variables would be in the frame of every computed of a deep chain.
+ */
+function dropTail(owner: () => void, deps: SubscriberHost[], kept: number): void {
+  for (let j = kept; j < deps.length; j++) removeSubscriber(deps[j] as SubscriberHost, owner)
+  deps.length = kept
+  for (let j = 0; j < kept; j++) addSubscriber(deps[j] as SubscriberHost, owner)
+}
+
+/**
  * Enter a VERIFY tracking frame: `fn`'s reactive reads are checked positionally
  * against the previous run's `deps`. Steady state (same sources, same order)
  * costs one identity compare per read — no Set ops, no allocations, and the
  * owner never leaves its subscriber Sets.
  */
-export function runVerify<T>(owner: () => void, deps: SubscriberHost[], fn: () => T): T {
+export function runVerify<T>(owner: () => void, deps: SubscriberHost[], fn: () => T, snapshot: unknown): T {
   const prevEffect = _t.e
   const prevDeps = _t.d
   const prevIndex = _t.i
@@ -315,19 +332,16 @@ export function runVerify<T>(owner: () => void, deps: SubscriberHost[], fn: () =
   _t.d = deps
   _t.i = 0 // verify mode, position 0
   try {
-    const result = fn()
+    // Called right here without a snapshot, as for every computed: a deep chain
+    // pulls through this frame once per computed, and a call more is a frame more.
+    const result = snapshot === null ? fn() : _inContext(snapshot, fn)
     // Shrink: fn stayed in verify mode but read FEWER deps than last run —
     // unsubscribe + truncate the stale tail, then repair the confirmed prefix
     // (duplicate-alias hazard, same as divergeVerify).
     // Deliberately NOT in the finally: if fn threw, the unverified tail stays
     // subscribed + recorded (dispose still removes everything) and the next run
     // re-verifies from index 0.
-    const idx = _t.i
-    if (idx >= 0 && idx < deps.length) {
-      for (let j = idx; j < deps.length; j++) removeSubscriber(deps[j] as SubscriberHost, owner)
-      deps.length = idx
-      for (let j = 0; j < idx; j++) addSubscriber(deps[j] as SubscriberHost, owner)
-    }
+    if (_t.i >= 0 && _t.i < deps.length) dropTail(owner, deps, _t.i)
     return result
   } finally {
     _t.e = prevEffect
@@ -388,15 +402,14 @@ export function runUntracked<T>(fn: () => T): T {
 }
 
 /**
- * @internal The reads the CURRENT collect frame has recorded so far (a copy),
- * or `null` outside a collect frame. With `_replayReads` this lets a caller
+ * @internal The reads the CURRENT run has made so far (a copy; in a later run the
+ * part of the list that is confirmed), or `null` outside a run. With `_replayReads` this lets a caller
  * that already evaluated an accessor once (to classify its value) hand the
  * value AND its dependencies to the machinery that owns the binding, instead
  * of that machinery calling the accessor — user code — a second time.
  */
 export function _frameReads(): SubscriberHost[] | null {
-  if (_t.e === null || _t.i >= 0) return null
-  return (_t.d as SubscriberHost[]).slice()
+  return _t.e === null ? null : (_t.d as SubscriberHost[]).slice(0, _t.i < 0 ? undefined : _t.i)
 }
 
 /**

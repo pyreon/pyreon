@@ -19,7 +19,7 @@
  *      contents included): the payload never becomes a live element, never
  *      swallows one, and never opens or closes a comment.
  *   2. No attribute the author did not write, and never an event-handler
- *      attribute (`EVENT_HANDLER_ATTRS`, every vocabulary).
+ *      attribute (`isEventHandlerAttr`).
  *   3. No URL attribute whose value, after the WHATWG URL parser's own
  *      normalisation (`new URL`), has a script scheme (`javascript:`,
  *      `vbscript:`, or `data:` outside a raster image source).
@@ -35,12 +35,13 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { transformJSX_JS } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
-import { EVENT_HANDLER_ATTRS, URL_ATTRS, h } from '@pyreon/core'
+import { h, isEventHandlerAttr, URL_ATTRS } from '@pyreon/core'
 import * as reactivity from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { parse } from 'parse5'
 import * as server from '../index'
 import { decodeKeyFromMarker, renderToStream, renderToString } from '../index'
+import { styleText } from '../style-text'
 
 // ─── Backends ────────────────────────────────────────────────────────────────
 
@@ -108,8 +109,8 @@ function load(code: string): App {
   return mod.exports.App as App
 }
 
-async function collect(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -302,7 +303,8 @@ const ESCAPED_SCRIPT = (x: string) =>
   x.replace(/<(\/?)(script|style|title|textarea|noscript|noembed|noframes|iframe|xmp)/gi, (m, sl: string, n: string) =>
     sl === '' && n.toLowerCase() !== 'script' ? m : `<${sl}\\u${n.charCodeAt(0).toString(16).padStart(4, '0')}${n.slice(1)}`,
   )
-const ESCAPED_STYLE = (x: string) => x.replace(/<(?=[A-Za-z/])/g, '\\3c ')
+// Its own tests are in `style-text.test.ts`.
+const ESCAPED_STYLE = styleText
 
 const CONTEXTS: Ctx[] = [
   // Text children.
@@ -548,7 +550,7 @@ function check(ctx: Ctx, x: string, html: string, neutralHtml: string): string |
     const neutralNames = new Set(nels[i]!.attrs!.map(attrName))
     for (const a of el.attrs!) {
       const name = attrName(a)
-      if (EVENT_HANDLER_ATTRS.has(a.name.toLowerCase())) return `event-handler attribute ${name} on <${tag}>`
+      if (isEventHandlerAttr(a.name)) return `event-handler attribute ${name} on <${tag}>`
       if (URL_ATTR_NAMES.has(name.toLowerCase()) || a.name.toLowerCase() === 'href') {
         const scheme = scriptScheme(tag, a.name.toLowerCase(), a.value)
         if (scheme) return `${name}=${JSON.stringify(a.value)} on <${tag}> resolves to a ${scheme} URL`

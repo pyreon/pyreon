@@ -52,10 +52,11 @@ describe('JS .charAt / .indexOf → native idiom', () => {
     expect(out).not.toContain('.charAt(')
   })
 
-  it('Kotlin: charAt → getOrNull(i)?.toString() ?: ""; indexOf passes through (native -1)', () => {
+  it('Kotlin: charAt → getOrNull(i)?.toString() ?: ""; string indexOf passes through (native -1), a numeric list searches by value', () => {
     const out = transform(SRC(COMPUTEDS), { target: 'kotlin' }).code
     expect(out).toContain('(name.getOrNull(0)?.toString() ?: "")')
-    expect(out).toContain('ids.indexOf(2L).toLong()')
+    // A numeric list's search compares by value (a Kotlin list may hold `1L` and `2.5`): `numeric-search.ts`.
+    expect(out).toContain('pyreonNumIndexOf(ids, 2L)')
     expect(out).toContain("name.indexOf(\"l\")")
     expect(out).not.toContain('.charAt(')
   })

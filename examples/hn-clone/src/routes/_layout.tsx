@@ -187,48 +187,48 @@ function Nav(_props: NavProps) {
   return (
     <header class="hn-header">
       <div class="hn-header-inner">
-        <Link href="/" class="hn-logo" prefetch="viewport">
+        <Link to="/" class="hn-logo" prefetch="viewport">
           <span class="hn-y">Y</span>
           <span>Hacker News (Pyreon)</span>
         </Link>
         <nav class="hn-nav">
-          <Link href="/" prefetch="hover" exactActiveClass="nav-active">
+          <Link to="/" prefetch="intent" exactActiveClass="nav-active">
             {() => t('nav.top')}
           </Link>
-          <Link href="/new" prefetch="hover" exactActiveClass="nav-active">
+          <Link to="/new" prefetch="intent" exactActiveClass="nav-active">
             {() => t('nav.new')}
           </Link>
-          <Link href="/ask" prefetch="hover" exactActiveClass="nav-active">
+          <Link to="/ask" prefetch="intent" exactActiveClass="nav-active">
             {() => t('nav.ask')}
           </Link>
-          <Link href="/show" prefetch="hover" exactActiveClass="nav-active">
+          <Link to="/show" prefetch="intent" exactActiveClass="nav-active">
             {() => t('nav.show')}
           </Link>
-          <Link href="/jobs" prefetch="hover" exactActiveClass="nav-active">
+          <Link to="/jobs" prefetch="intent" exactActiveClass="nav-active">
             {() => t('nav.jobs')}
           </Link>
-          <Link href="/search" prefetch="hover" activeClass="nav-active">
+          <Link to="/search" prefetch="intent" activeClass="nav-active">
             {() => t('nav.search')}
           </Link>
-          <Link href="/bookmarks" prefetch="hover" activeClass="nav-active">
+          <Link to="/bookmarks" prefetch="intent" activeClass="nav-active">
             {() => t('nav.bookmarks')}
           </Link>
-          <Link href="/submit" prefetch="hover" activeClass="nav-active">
+          <Link to="/submit" prefetch="intent" activeClass="nav-active">
             {() => t('nav.submit')}
           </Link>
-          <Link href="/stats" prefetch="hover" activeClass="nav-active">
+          <Link to="/stats" prefetch="intent" activeClass="nav-active">
             {() => t('nav.stats')}
           </Link>
-          <Link href="/leaderboard" prefetch="hover" activeClass="nav-active">
+          <Link to="/leaderboard" prefetch="intent" activeClass="nav-active">
             {() => t('nav.leaderboard')}
           </Link>
-          <Link href="/prefs" prefetch="hover" activeClass="nav-active">
+          <Link to="/prefs" prefetch="intent" activeClass="nav-active">
             {() => t('nav.prefs')}
           </Link>
-          <Link href="/todos" prefetch="hover" activeClass="nav-active">
+          <Link to="/todos" prefetch="intent" activeClass="nav-active">
             {() => t('nav.todos')}
           </Link>
-          <Link href="/shortcuts" prefetch="hover" activeClass="nav-active">
+          <Link to="/shortcuts" prefetch="intent" activeClass="nav-active">
             {() => t('nav.shortcuts')}
           </Link>
         </nav>

@@ -5,7 +5,7 @@
 One `pyreon.config.ts` for the whole ecosystem — a typed section per package.
 
 ```bash
-bun add -d @pyreon/config
+bun add -D @pyreon/config
 ```
 
 ```ts

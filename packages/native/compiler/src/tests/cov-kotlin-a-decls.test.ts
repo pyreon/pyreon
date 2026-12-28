@@ -25,12 +25,12 @@ export function App() {
   return (<Stack><Text>{t.page()}</Text><For each={t.rows()}>{(u) => <Text>{u.name}</Text>}</For></Stack>)
 }`
 
-  it('a cell is typed off the ROW FIELD: Str for string, Num(.toDouble) for number, interpolated otherwise', () => {
+  it('a cell is typed off the ROW FIELD: Str for string, Num(.toDouble) for number, the web text for a boolean', () => {
     const out = kt(TBL(`{ id: 'name' }, { id: 'age' }, { id: 'vip' }`)).code
     expect(out).toContain('PyreonTableColumn("name") { PyreonCell.Str(it.name) }')
     expect(out).toContain('PyreonTableColumn("age") { PyreonCell.Num((it.age).toDouble()) }')
-    // no Cell kind for Boolean — interpolate so it still renders
-    expect(out).toContain('PyreonTableColumn("vip") { PyreonCell.Str("${it.vip}") }')
+    // no Cell kind for Boolean: the cell holds the text the web's `String(value)` gives
+    expect(out).toContain('PyreonTableColumn("vip") { PyreonCell.Str((it.vip).toString()) }')
   })
 
   it('pageSize is only passed when > 0', () => {
@@ -163,7 +163,7 @@ export function App() {
     expect(missing.warnings.join('\n')).toContain('no top-level zodSchema')
   })
 
-  it('form.isValid() / isSubmitting() drop their parens (native exposes Boolean properties)', () => {
+  it('form.isValid() / pending() drop their parens (native exposes Boolean properties)', () => {
     const out = kt(FORM(`{ initialValues: { email: '' } }`)).code
     expect(out).toContain('form.isValid')
     expect(out).not.toContain('form.isValid()')

@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import { encodeForm } from '../../../../fundamentals/http/src/body'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 const HEAD = `
 import { signal } from '@pyreon/reactivity'
@@ -201,14 +201,16 @@ export function C() {
     ).toMatch(/`fileFromUri\(…\)` without `await`/)
   })
 
-  it('two body encodings at once — the web throws', () => {
-    expect(
-      warningsOf(`
+  it('two body encodings at once — the web throws, and the call that cannot build its request refuses the compile', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transformOrRefusal(`${HEAD}
 export function C() {
   const go = async () => { await upload({ json: { a: 1 }, multipart: { b: 'x' } }) }
   return <Button onPress={go}>Go</Button>
-}`),
-    ).toMatch(/passes `json` and `multipart`/)
+}`, { target })
+      expect(r.refused).toMatch(/`upload\(…\)` cannot build its request on iOS\/Android/)
+      expect(r.warnings.join('\n')).toMatch(/passes `json` and `multipart`/)
+    }
   })
 
 

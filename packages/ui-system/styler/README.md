@@ -9,7 +9,7 @@ Lightweight CSS-in-JS engine — `styled` / `css` / `keyframes` / theme, ~3.8KB 
 ## Install
 
 ```bash
-bun add @pyreon/styler @pyreon/core @pyreon/reactivity
+bun add @pyreon/styler @pyreon/ui-core @pyreon/core @pyreon/reactivity
 ```
 
 ## Quick start
@@ -58,8 +58,10 @@ const StyledLink = styled(Link)`
 `
 const Wider = styled(Box)`
   padding: 24px;
-` // wrap an existing styled
+` // restyle an existing styled one
 ```
+
+`Wider` renders the element of `Box` with the class of `Box` and one of its own, whose rule comes later, so its own CSS wins. The props reach the CSS of both, `as` keeps the CSS of both, and with `shouldForwardProp` on both a prop has to pass each filter. `Link` is not a `styled()` component: it gets the class in its `class` prop.
 
 #### Dynamic interpolations
 
@@ -90,7 +92,7 @@ const Box = styled('div')`color: ${(p) => (p.$active ? 'blue' : 'gray')};`
 ```ts
 const Box = styled('div', {
   shouldForwardProp: (prop) => prop !== 'size',
-})`
+})<{ size: number }>`
   font-size: ${(p) => p.size}px;
 `
 ```
@@ -337,6 +339,7 @@ browser-uniform and engine-dominated).
 - **Theme swaps re-resolve CSS but do NOT remount.** A whole-theme swap (`<PyreonUI theme={B}>` → `<PyreonUI theme={C}>`) updates the className in place. Identity preservation: pass a STABLE theme object via signal/computed if you want maximum cache reuse.
 - **`useTheme()` returns a snapshot.** Inside effects/computeds, use `useThemeAccessor()` to subscribe to live updates.
 - **A component that calls `provide(ThemeContext, …)` in a compat-layer app needs `nativeCompat`.** Mark it with `nativeCompat(Component)` so the compat runtime does not wrap it and swallow the `provide()`. `<PyreonUI>` is already marked.
+- **An interpolated value is CSS source.** The sheet keeps a value inside the rule of its component (a declaration that would end the rule is not used, with a warning in development), but a balanced value can still add declarations. Pass a value the app does not control through the `style` prop or a CSS variable.
 - **`@layer` is opt-in**, not the default. The singleton `sheet` does not wrap in `@layer`.
 - **Failed `insertRule` in production used to be silently swallowed.** Current code uses bare `process.env.NODE_ENV !== 'production'` — bundler-agnostic; do not regress to `import.meta.env.DEV` or `typeof process` guards.
 

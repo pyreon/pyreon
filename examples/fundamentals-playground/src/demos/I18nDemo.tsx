@@ -1,4 +1,4 @@
-import type { VNodeChild } from '@pyreon/core'
+import { onMount, type VNodeChild } from '@pyreon/core'
 import { createI18n, I18nProvider, Trans, useI18n } from '@pyreon/i18n'
 import { state } from '@pyreon/core/plain'
 
@@ -38,7 +38,10 @@ function I18nContent() {
   let count = state(1)
   let seconds = state(0)
 
-  setInterval(() => { seconds = seconds + 1 }, 1000)
+  onMount(() => {
+    const timer = setInterval(() => { seconds = seconds + 1 }, 1000)
+    return () => clearInterval(timer)
+  })
 
   return (
     <div>

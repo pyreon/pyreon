@@ -7,13 +7,20 @@
  * `safeKeyForMarker` fast paths (a `--` reaching markup inside
  * `<!--k:KEY-->` would break out of the comment).
  */
-import { h, For } from '@pyreon/core'
-import { describe, expect, it } from 'vitest'
-import { decodeKeyFromMarker, renderToString } from '../index'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { readFileSync } from 'node:fs'
+import type { ComponentFn, VNode, VNodeChild } from '@pyreon/core'
+import { createContext, For, Fragment, h, provide, useContext } from '@pyreon/core'
+import { computed } from '@pyreon/reactivity'
+import { describe, expect, it, vi } from 'vitest'
+import { _esc, _escSole, _ssr, decodeKeyFromMarker, renderToStream, renderToString } from '../index'
+import { isBlank } from '../place'
 
 async function render(node: unknown): Promise<string> {
   return (await renderToString(node as never)) as string
 }
+
+const stream = (node: VNode): Promise<string> => new Response(renderToStream(node)).text()
 
 describe('escapeHtml — charCode-scan dirty path', () => {
   it('escapes all five entities, mixed with clean runs', async () => {
@@ -97,8 +104,8 @@ describe('toAttrName memo + renderPropSkipped charCode probe', () => {
   it('camelCase fallback kebabs consistently across repeated renders (memo identity)', async () => {
     const a = await render(h('div', { dataTestId: 'x' } as never))
     const b = await render(h('div', { dataTestId: 'y' } as never))
-    expect(a).toBe('<div data-test-id="x"></div>')
-    expect(b).toBe('<div data-test-id="y"></div>')
+    expect(a).toBe('<div datatestid="x"></div>')
+    expect(b).toBe('<div datatestid="y"></div>')
   })
 
   it('boolean-true props emit the bare (pre-escaped) attr name', async () => {
@@ -112,5 +119,153 @@ describe('toAttrName memo + renderPropSkipped charCode probe', () => {
     expect(html).not.toContain('onClick')
     expect(html).toContain('once="x"')
     expect(html).toContain('onyx="y"')
+  })
+})
+
+/** Every lookup in an `AsyncLocalStorage` while `render` runs. */
+async function lookups(render: () => Promise<unknown>): Promise<number> {
+  const spy = vi.spyOn(AsyncLocalStorage.prototype, 'getStore')
+  try {
+    await render()
+
+    return spy.mock.calls.length
+  } finally {
+    spy.mockRestore()
+  }
+}
+
+describe('a component looks the request up once', () => {
+  const Row: ComponentFn = () => 'x'
+  const rows = (n: number): VNode => h(Fragment, null, ...Array.from({ length: n }, () => h(Row, null)))
+
+  // On a page of small components a lookup is a good part of what each one costs.
+  it('in a string', async () => {
+    const [few, many] = [await lookups(() => render(rows(10))), await lookups(() => render(rows(110)))]
+    expect((many - few) / 100).toBe(1)
+  })
+
+  it('in a stream once more, because it may have waited', async () => {
+    const [few, many] = [await lookups(() => stream(rows(10))), await lookups(() => stream(rows(110)))]
+    expect((many - few) / 100).toBe(2)
+  })
+})
+
+describe('what a component provides ends with it', () => {
+  const Theme = createContext('light')
+  const Shown: ComponentFn = () => h('i', null, useContext(Theme))
+  const Dark: ComponentFn = (props) => {
+    provide(Theme, 'dim')
+    provide(Theme, 'dark')
+
+    return props.children as VNodeChild
+  }
+  const Later = (async () => h(Shown, null)) as unknown as ComponentFn
+  const around = (inside: VNodeChild): VNode => h('p', null, h(Shown, null), h(Dark, null, inside), h(Shown, null))
+  const shown = (html: string): string[] => [...html.matchAll(/<i>(\w+)<\/i>/g)].map((m) => m[1]!)
+
+  it.each([
+    ['at once', h(Shown, null)],
+    ['after a wait', h(Later, null)],
+  ])('%s', async (_, inside) => {
+    expect(shown(await render(around(inside)))).toEqual(['light', 'dark', 'light'])
+    expect(shown(await stream(around(inside)))).toEqual(['light', 'dark', 'light'])
+  })
+})
+
+it('what a component provided before it threw does not reach the hole behind it', async () => {
+  const Theme = createContext('light')
+  const seen: string[] = []
+  const Reader: ComponentFn = () => {
+    seen.push(useContext(Theme))
+
+    return null
+  }
+  const Bad: ComponentFn = () => {
+    provide(Theme, 'dark')
+    throw new Error('bad')
+  }
+  // Every hole is rendered before the template throws the error on.
+  const Page: ComponentFn = () =>
+    _ssr(['<p>', '', '</p>'], _esc(h(Bad, null)), _esc(h(Reader, null))) as unknown as VNodeChild
+  await expect(render(h(Page, null))).rejects.toThrow('bad')
+  expect(seen).toEqual(['light'])
+})
+
+describe('a compiled element in the body of a computed', () => {
+  const Theme = createContext('light')
+  const Shown: ComponentFn = () => useContext(Theme)
+  const Dark: ComponentFn = (props) => {
+    provide(Theme, 'dark')
+
+    return props.children as VNodeChild
+  }
+  /** `hole` is evaluated in a computed that was created above `Dark` and is read below it. */
+  const page = (hole: () => unknown): Promise<string> => {
+    const App: ComponentFn = () => {
+      const element = computed(() => _ssr(['<p>', '</p>'], hole()))
+
+      return h(Dark, null, h('div', null, () => element() as unknown as VNode))
+    }
+
+    return render(h(App, null))
+  }
+
+  it('renders its components where it is read, as a browser mounts them', async () => {
+    expect(await page(() => _esc(h(Shown, null)))).toBe('<div><p>dark</p></div>')
+    expect(await page(() => _escSole(h(Shown, null)))).toBe('<div><p>dark</p></div>')
+  })
+
+  it('keeps the markers of an accessor that has siblings, and only those', async () => {
+    expect(await page(() => _esc(() => 'x'))).toBe('<div><p><!--$-->x<!--/$--></p></div>')
+    expect(await page(() => _escSole(() => 'x'))).toBe('<div><p>x</p></div>')
+  })
+})
+
+it('blank are the characters that HTML calls whitespace, and no others', () => {
+  const blank = Array.from({ length: 0x3001 }, (_, code) => code).filter((code) => isBlank(String.fromCharCode(code)))
+  expect(blank).toEqual([9, 10, 12, 13, 32])
+  expect([isBlank(''), isBlank(' \n '), isBlank(' x')]).toEqual([true, true, false])
+})
+
+describe('the only child of an element is an accessor that gives text', () => {
+  const cell = async (value: unknown): Promise<string> => {
+    const Cell: ComponentFn = () => _ssr(['<td>', '</td>'], _escSole(() => value)) as unknown as VNodeChild
+
+    return render(h(Cell, null))
+  }
+
+  it('escapes it, and writes no markers', async () => {
+    expect(await cell('<b> & "c"')).toBe('<td>&lt;b&gt; &amp; &quot;c&quot;</td>')
+    expect(await cell('')).toBe('<td></td>')
+    expect(await cell(0)).toBe('<td>0</td>')
+    expect(await cell(Number.NaN)).toBe('<td>NaN</td>')
+  })
+})
+
+/**
+ * A closure over an argument moves the arguments of its function to the heap at
+ * every call, also when the branch with the closure is not taken. These run for
+ * every text of a page, where that is a good part of the work.
+ */
+describe('what runs for every text and every node holds no closure over its arguments', () => {
+  const source = readFileSync(new URL('../index.ts', import.meta.url), 'utf8')
+  const body = (name: string): string => {
+    const from = source.search(new RegExp(`^(?:export )?function ${name}\\(`, 'm'))
+    expect(from, name).toBeGreaterThan(-1)
+
+    const code = source.slice(source.indexOf('{\n', from), source.indexOf('\n}\n', from))
+
+    // Comments and types write an arrow too.
+    return code.replace(/\/\/.*/g, '').replace(/ as \(\) => \w+/g, '')
+  }
+
+  it.each(['_esc', '_escSole', 'renderHole', 'renderHoleValue'])('%s', (name) => {
+    expect(body(name)).not.toContain('=>')
+  })
+
+  it('renderNode, but for what waits', () => {
+    // `before` is a constant of the block that waits, and `x` an argument of its own.
+    const closures = [...body('renderNode').matchAll(/\([\w, ]*\) => .*/g)].map((m) => m[0])
+    expect(closures).toEqual(['(x) => x.value))', '() => before, renderNode)'])
   })
 })

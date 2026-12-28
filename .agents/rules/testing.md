@@ -7,6 +7,7 @@ Environment choice (happy-dom vs real browser vs e2e) and browser smoke tests li
 - Run `bun run test` (all packages) or `bun run --filter='@pyreon/<pkg>' test`. Never `bun test` — the suites are vitest.
 - Every package `vitest.config.ts` uses `defineNodeConfig` from `@pyreon/vitest-config`; every `vitest.browser.config.ts` uses `defineBrowserConfig`. They apply the shared base in one fixed merge order: 20s `testTimeout`, CI `retry: 2`, the bun condition, and per-category coverage defaults. Hand-rolled `mergeConfig` chains are rejected by the lint rule `pyreon/vitest-config-uses-shared`. Shape: `defineNodeConfig({ category: 'core' | 'fundamentals' | 'ui' | 'tools' | 'zero' | 'internals', environment: 'happy-dom' })`. See `packages/internals/vitest-config/README.md`.
 - The root `vitest.config.mts` is a router, not a config: its `test.projects` maps every package and example config, so `bunx vitest run <path>` from the root runs each file under its own package's config (otherwise it would run on vitest defaults — 5s timeout, parallel files). `packages/internals/test-utils/src/tests/root-vitest-projects.test.ts` asserts the mapping is total.
+- Update one file's snapshots with the file first: `bunx vitest run <file> -u`. `bunx vitest run -u <file>` reads the file as the value of `-u` and runs the whole suite.
 - Vitest globals are on; do not import `describe`/`it`/`expect`/`vi`.
 - Every root-level Playwright config uses `definePlaywrightConfig` from `@pyreon/playwright-config`. It supplies `testDir: './e2e'`, `retries: process.env.CI ? 2 : 0`, headless Chromium, and per-webServer `reuseExistingServer: !process.env.CI` plus a default timeout. A project's `port` becomes its `baseURL`; use `viteDevServer(filter, port)` for the common dev-server boot and a raw `{ command, port, cwd?, env?, timeout? }` for anything else. The package (private) exports `src/index.ts` under a `default` condition because Playwright's config loader resolves through Node CJS. See `packages/internals/playwright-config/README.md`.
 
@@ -62,10 +63,22 @@ Enable only the item under test so a neighbour cannot stand in for it, and asser
 
 Specs can assert broken behaviour (a `??` that swallowed an explicit `null`; an adapter output asserted at the wrong path; `props.children` compared to an eagerly-read value). When an existing test blocks your fix, find the invariant it protects, keep that invariant, rewrite only the assertion, and say so in the PR body.
 
+### An `expect` inside a mock can be swallowed
+
+Code that handles the mock's rejection (`router.push(to).catch(report)`) handles the failed assertion too, and the test passes without the feature. Record what the mock saw and assert on it after the call.
+
+## `expect(() => s.set(x)).not.toThrow()` proves nothing about the page
+
+An error in a binding, a listener or an effect goes to the error handler, never to the code that writes the signal, so the write returns while the page is broken. Use `expectCleanUpdate(() => s.set(x))` from `@pyreon/test-utils`: it runs the update and throws the first error that anything had in it. A test that expects the error collects it with `setErrorHandler`. 23 cases in runtime-dom had the empty form.
+
+## A test never names the current version
+
+An expected text such as `'^0.60.0'` for something that follows the package's own version is right on every PR and wrong on the Version PR, the one that raises it. Take the value from the function or the `package.json` that decides it, and give a version as fixed text only where the test passes that version in itself. To check a suite, raise `version` in its `package.json` for one run and put it back.
+
 ## Timeouts and CI-only failures
 
 - Tests of timing helpers must exercise policy with an injected monotonic clock and deterministic work, rather than run microbenchmarks inside the required coverage pool. `measureComplexity` accepts `clock`; its controls count real linear/nested-loop work, calibration, fastest samples, resampling and flat-growth stops. The default clock is `cpuClock` (this process's CPU time), so waiting for a core under load is not counted. Ratios reduce sensitivity to machine speed, but cache and allocation contention can still skew them; do not claim load independence or retry the helper's own unit tests into passing.
-- **Prove complexity by counting before you reach for a clock.** A no-backtracking or linear-scan claim (every ReDoS fix) is locked with `countStringOps` from `@pyreon/test-utils`: assert the regex executions (none, or an allow-list of reviewed linear patterns) and that the string-method count is the same at two input sizes (or grows linearly, for a scan), then bisect with the vulnerable regex restored. A cursor that re-searches from every position makes a linear number of `indexOf` calls but reads a quadratic number of characters, so a scan also bounds `indexOfScanned`, which counts those characters. A wall-clock test of such a claim can flip under load and often never reaches the vulnerable input at all (`isMarkdownId`'s and `deriveSlug`'s did not). A remaining single-shot "did not hang" budget measures `cpuClock()` deltas, not `performance.now()`/`Date.now()`, and a "settles promptly" claim is an ordering against a timer, not a duration.
+- **Prove complexity by counting before you reach for a clock.** A no-backtracking or linear-scan claim (every ReDoS fix) is locked with `countStringOps` from `@pyreon/test-utils`: assert the regex executions (none, or an allow-list of reviewed linear patterns) and that the string-method count is the same at two input sizes (or grows linearly, for a scan), then bisect with the vulnerable regex restored. A cursor that re-searches from every position makes a linear number of `indexOf` calls but reads a quadratic number of characters, so a scan also bounds `indexOfScanned`, which counts those characters. A claim about the regex itself (a format check that keeps its pattern) is locked with `superLinearInput(run, validSamples)` from `@pyreon/test-utils/regex-steps`, which counts matcher steps and searches for the input (`format-linear-time.test.ts` in validate runs every built-in format through it). A wall-clock test of such a claim can flip under load and often never reaches the vulnerable input at all (`isMarkdownId`'s and `deriveSlug`'s did not). A remaining single-shot "did not hang" budget measures `cpuClock()` deltas, not `performance.now()`/`Date.now()`, and a "settles promptly" claim is an ordering against a timer, not a duration.
 
 - For browser debounce/quiet-period contracts, install Playwright's clock before navigation, pause after hydration, and advance the exact delay. Assert the pre-deadline state and timer restart on a later input. A generous wall-clock assertion still depends on hosted timer delivery; increasing it does not prove cancellation or the quiet period. Run reliability controls with `--retries=0`.
 
@@ -94,6 +107,14 @@ Reference: `packages/fundamentals/sync/src/tests/ws-relay.test.ts`.
 
   This applies to any assertion that fails only remotely (CI, device, load): print the observed state, not just the expectation.
 
+## Never assert a `history.length` delta in a shared-tab browser suite
+
+Chromium caps `history.length` at 50. A browser suite runs its files in one tab, so once earlier tests have pushed 50 entries a `+ 1` assertion fails and an "unchanged" assertion passes whatever the code did. Spy on `history.pushState` and `history.replaceState` and count the calls, or assert the URL or `history.state`.
+
+## `toEqual` does not see that an element was replaced
+
+`toEqual` compares DOM nodes with `isEqualNode`, also inside a list, so an element that was made again with the same content passes as the old one. A test that says "keeps its nodes" compares the nodes themselves: `toBe(el)` for one, `now.every((el, i) => el === nodes[i])` together with the length for a list, or an event on the old node.
+
 ## `mountInBrowser` takes a VNode
 
 `mountInBrowser(() => Comp(props))` passes a function child, i.e. a general reactive accessor, which runs twice at mount (untracked classification sample, then the tracked bind). The sampled instance is never mounted, but its setup already ran, so its effects, observers and timers are live. Use `mountInBrowser(h(Comp, props))` whenever the component owns a timer, observer or subscription.
@@ -110,9 +131,17 @@ Mandatory for every regression test:
 
 If step 3 passes, the test is not load-bearing (for example, a minifier can fold dead code regardless of the gate under test). Record the result in the PR description: "Bisect-verified: reverted to broken, test failed with `<error>`, restored, test passed."
 
+### A changed plugin and Vitest's module cache
+
+Vitest keeps compiled files in `node_modules/.vitest-cache`. The key holds the file, the resolve options, the text of the config file and the NAMES of the plugins. It does not hold a plugin's code, its options or environment variables. `defineNodeConfig` therefore turns the cache off (`test.fsModuleCache: false`) for a config with `overrides.plugins`; browser tests do not use it. A red proof that switches a plugin by an environment variable needs the cache off as well: in a config that does not come from `defineNodeConfig`, or that turns the cache on, pass `--no-fsModuleCache`. Otherwise the second run can serve the output of the first.
+
 ### Route sweeps need independent budgets
 
 Parameterize direct-route boot checks as one test per navigation destination. A loop over every cold route shares one test timeout; longer per-navigation timeouts and retry backoffs cannot extend it. Use the real navigation list, fresh pages, the hydration barrier and visible route content before checking captured page errors. Keep client-side navigation contracts in their own interaction tests. Reference: `e2e/fundamentals/playground.spec.ts`.
+
+### Compat e2e
+
+A page in a compat e2e uses the hooks of the framework it stands for (`useState`, `ref`, `createSignal`), not Pyreon's signals. A signal also works in a component the layer never wrapped: the suite was green for months while the first `useState` in a page threw. `scripts/compat-hook-pages.ts` holds such pages for the scaffolds.
 
 ### Dev-server e2e
 

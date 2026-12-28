@@ -34,7 +34,8 @@ const FIELD_TO_VAR: Record<string, string> = {
 const NAMED: Record<string, string> = { white: '#ffffff', black: '#000000' }
 
 function normalize(color: string): string {
-  const c = color.trim().toLowerCase()
+  // `var(--pyreon-accent, #3b82f6)`: the value when the app sets no shared variable either.
+  const c = color.trim().toLowerCase().replace(/^var\(--pyreon-[a-z]+,\s*([^)]+)\)$/, '$1')
   if (NAMED[c]) return NAMED[c]
   const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(c)
   return short ? `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}` : c
@@ -52,7 +53,7 @@ function sourceFiles(dir: string): string[] {
 function webLightFallbacks(): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>()
   for (const file of sourceFiles(join(root, 'src'))) {
-    for (const m of readFileSync(file, 'utf8').matchAll(/var\(--pyreon-flow-([a-z-]+),\s*([^)]+)\)/g)) {
+    for (const m of readFileSync(file, 'utf8').matchAll(/var\(--pyreon-flow-([a-z-]+),\s*(var\([^)]+\)|[^)]+)\)/g)) {
       const set = out.get(m[1]!) ?? new Set<string>()
       set.add(normalize(m[2]!))
       out.set(m[1]!, set)

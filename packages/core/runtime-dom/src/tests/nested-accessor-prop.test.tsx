@@ -1,9 +1,11 @@
 /**
  * An accessor whose RESULT is itself an accessor must still resolve to a value.
  *
- * The compiler inlines a prop-derived function-valued const at its use site, so
+ * The compiler puts a function that uses a const from the props in where the
+ * function is used, so
  *
- *     const tabIndexFor = () => (props.active ? 0 : -1)
+ *     const active = props.active
+ *     const tabIndexFor = () => (active ? 0 : -1)
  *     return <div {...rest} tabIndex={tabIndexFor} />
  *
  * lowers to `h('div', { ...rest, tabIndex: () => (() => …) })` on the spread
@@ -16,11 +18,11 @@
  * inlines the const, so it cannot produce the double accessor.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { Fragment, h, _rp, _rpd, cx } from '@pyreon/core'
+import { Fragment, h, _rp, _rpd, cx, _wrapSpread } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { _applyProps, _setAttr, _setStyle, _setStyleOnce, bindPolymorphicText, mountChild, _bindProp} from '../index'
+import { _applyProps, _liveSpread, _setAttr, _setStyle, _setStyleOnce, bindPolymorphicText, mountChild, trackSelectOptions, _bindProp} from '../index'
 import { _bindDirect, _bindText, _mountSlot, _textSlot, _setChild, _setChildAt, _tpl } from '../template'
 
 const RUNTIME_DEPS = {
@@ -31,6 +33,9 @@ const RUNTIME_DEPS = {
   _bindProp,
   _bindDirect,
   _applyProps,
+  _liveSpread,
+  _$trackSelectOptions: trackSelectOptions,
+  _wrapSpread,
   _setStyle,
   _setStyleOnce,
   _setAttr,
@@ -84,7 +89,8 @@ describe('applyProp — accessor returning an accessor', () => {
       return <div>{items.map((n) => <Item n={n} rest={{ 'data-n': String(n) }} />)}</div>
     }
     function Item(props) {
-      const tabIndexFor = () => (active() === props.n ? 0 : -1)
+      const mine = props.n
+      const tabIndexFor = () => (active() === mine ? 0 : -1)
       return <span {...props.rest} tabIndex={tabIndexFor}>x</span>
     }`
 
@@ -112,5 +118,26 @@ describe('applyProp — accessor returning an accessor', () => {
     mounted.push(cleanup)
     active.set(3)
     expect([...container.querySelectorAll('span')].map((s) => s.tabIndex)).toEqual([-1, -1, 0])
+  })
+
+  test('the value of a <select>, which is applied after its options', () => {
+    const chosen = signal(1)
+    const { container, cleanup, code } = compileAndMount(
+      `
+      function App() {
+        const pick = () => String(chosen())
+        return <Pick rest={{ 'data-n': '1' }} pick={pick} />
+      }
+      function Pick(props) {
+        return <select {...props.rest} value={props.pick}><option>1</option><option>2</option></select>
+      }`,
+      { chosen },
+    )
+    mounted.push(cleanup)
+    expect(code).toContain('value={() => props.pick}')
+    const select = container.querySelector('select')!
+    expect(select.value).toBe('1')
+    chosen.set(2)
+    expect(select.value).toBe('2')
   })
 })

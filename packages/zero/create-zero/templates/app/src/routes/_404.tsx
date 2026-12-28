@@ -18,7 +18,7 @@ export default function NotFoundPage() {
       </p>
 
       <Link
-        href="/"
+        to="/"
         class="btn btn-primary"
         style="margin-top: var(--space-md);"
       >

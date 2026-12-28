@@ -5,7 +5,7 @@ import {
   sanitizeHref,
   sanitizeImageSrc,
 } from '../sanitize'
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getInlineRuns, getTextContent, hasLinkRun, imagePlaceholderText, warnUnknownNodeType } from '../nodes'
 
 /**
@@ -13,7 +13,7 @@ import { getInlineRuns, getTextContent, hasLinkRun, imagePlaceholderText, warnUn
  * Uses Discord's markdown subset and embed structure.
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -30,7 +30,8 @@ function discordEscape(text: string): string {
   if (!/[\\`*_~|[\]()<>#+-]/.test(text)) return text
   return text
     .replace(/[\\`*_~|[\]()<>]/g, '\\$&')
-    .replace(/^(\s*)([#>+-])/gm, '$1\\$2')
+    // Each line reads its own indentation only, so blank lines are read once.
+    .replace(/^([^\S\n\r\u2028\u2029]*)([#>+-])/gm, '$1\\$2')
 }
 
 /** `[label](dest)`, or just the label when the href was rejected. */
@@ -136,7 +137,7 @@ function nodeToMarkdown(
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
 
       // Use Discord embed fields for small tables

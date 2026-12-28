@@ -119,7 +119,7 @@ export function App() {
     }
   })
 
-  it('a guard falling through allows, and one returning a helper\'s path is dropped by name', () => {
+  it('a guard falling through allows, and one returning a helper\'s path is a compile error', () => {
     const src = `import { createRouter, RouterProvider, RouterView } from '@pyreon/router'
 import { signal } from '@pyreon/reactivity'
 const visits = signal(0)
@@ -130,13 +130,15 @@ function g7(to: { path: string }) { if (to.path === '/x') return false }
 function g8(to: { path: string }) { return pathFor() }
 function Home() { return <Text>Home</Text> }
 export function App() {
-  const router = createRouter({ routes: [{ path: '/', component: Home }], beforeEach: [g2, g3, g7, g8] })
+  const router = createRouter({ routes: [{ path: '/', component: Home }], beforeEach: [g2, g7] })
   return <RouterProvider router={router}><RouterView /></RouterProvider>
 }`
     for (const target of ['swift', 'kotlin'] as const) {
       const r = transform(src, { target })
       for (const g of ['g3', 'g8']) {
-        expect(r.warnings.some((w) => w.includes(`guard \`${g}\` can return something other than true / false`)), `${target} ${g}`).toBe(true)
+        expect(() => transform(src.replace('[g2, g7]', `[g2, ${g}]`), { target }), `${target} ${g}`).toThrow(
+          `guard \`${g}\` can return something other than true / false`,
+        )
       }
       expect(r.warnings.filter((w) => /guard `g[27]`/.test(w))).toEqual([])
       if (target === 'swift') {

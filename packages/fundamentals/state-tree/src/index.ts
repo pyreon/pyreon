@@ -9,7 +9,7 @@ import { registerSingleton } from '@pyreon/reactivity'
 // aid, not a load-bearing identity check.
 registerSingleton(__pkgName, __pkgVersion, import.meta.url)
 
-export type { ModelDefinition } from './model'
+export type { HookOptions, ModelDefinition } from './model'
 export { model, resetAllHooks, resetHook } from './model'
 
 // ─── Snapshot ─────────────────────────────────────────────────────────────────

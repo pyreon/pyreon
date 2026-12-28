@@ -1,7 +1,9 @@
 import { h } from '@pyreon/core'
-import type { ComponentFn, VNode, VNodeChild } from '@pyreon/core'
+import type { ClassValue, ComponentFn, VNode, VNodeChild } from '@pyreon/core'
 import { renderEffect } from '@pyreon/reactivity'
-import { css, normalizeCSS, sheet, useThemeAccessor } from '@pyreon/styler'
+import { buildProps, css, normalizeCSS, sheet, useThemeAccessor } from '@pyreon/styler'
+import { isEmpty } from '@pyreon/ui-core'
+import defaults from './responsive/breakpoints'
 import createMediaQueries from './responsive/createMediaQueries'
 import sortBreakpoints from './responsive/sortBreakpoints'
 import styles from './styles/styles/index'
@@ -29,7 +31,7 @@ import type { InnerTheme } from './styles/styles/types'
  * matching `@media`, and the instance sets every breakpoint's value inline. The
  * class stays value-agnostic (shared); the browser's media cascade selects the
  * active var. Breakpoints come from the theme (`theme.breakpoints`), falling
- * back to a default set.
+ * back to the default set (the `breakpoints` export).
  *
  * Opt-in (zero blast radius on the existing `styled` / `Element` /
  * `rocketstyle` paths). Auto-migrating those defaults is the staged,
@@ -49,16 +51,15 @@ export interface CpseStyledProps {
   /** px→rem base for value conversion. Defaults to `theme.rootSize` ?? 16. */
   rootSize?: number | undefined
   /** Breakpoint map (name→min-width px) for responsive values. Defaults to
-   * `theme.breakpoints` ?? the standard xs/sm/md/lg/xl set. */
+   * `theme.breakpoints`, then to the default set (the `breakpoints` export). */
   breakpoints?: Record<string, number> | undefined
-  class?: string | undefined
+  class?: ClassValue | (() => ClassValue)
   ref?: ((node: Element | null) => void) | { current: Element | null } | undefined
   children?: unknown
   [key: string]: unknown
 }
 
-const RESERVED = new Set(['styles', 'rootSize', 'breakpoints', 'class', 'ref', 'children'])
-const DEFAULT_BREAKPOINTS: Record<string, number> = { xs: 0, sm: 576, md: 768, lg: 992, xl: 1200 }
+const RESERVED = new Set(['styles', 'rootSize', 'breakpoints', 'ref', 'children'])
 
 /** A value is responsive if it's a mobile-first array or a breakpoint object
  * (a `var(--x)` / plain string is NOT — strings are scalar). */
@@ -174,18 +175,17 @@ export function cpseStyled(tag: string): ComponentFn<CpseStyledProps> {
   return (props: CpseStyledProps): VNode => {
     const theme = (useThemeAccessor()() ?? {}) as { rootSize?: number; breakpoints?: Record<string, number> }
     const rootSize = props.rootSize ?? theme.rootSize ?? 16
-    const breakpoints = props.breakpoints ?? theme.breakpoints ?? DEFAULT_BREAKPOINTS
+    const own = props.breakpoints ?? theme.breakpoints
+    const breakpoints = own && !isEmpty(own) ? own : defaults.breakpoints
     const stylesProp = props.styles
     const isDynamic = typeof stylesProp === 'function'
     const getTheme = (): ResponsiveStyleTheme =>
       isDynamic ? (stylesProp as () => ResponsiveStyleTheme)() : ((stylesProp as ResponsiveStyleTheme) ?? {})
 
     const first = resolve(getTheme(), rootSize, breakpoints)
-    const className = props.class ? `${first.className} ${props.class}` : first.className
-
-    // Forward arbitrary HTML props (everything except the reserved CPSE keys).
-    const rest: Record<string, unknown> = {}
-    for (const k in props) if (!RESERVED.has(k)) rest[k] = props[k]
+    // Merges the class and forwards arbitrary HTML props, live ones included
+    // (everything except the reserved CPSE keys).
+    const rest = buildProps(props, first.className, true, (key) => !RESERVED.has(key))
 
     let el: HTMLElement | null = null
     // Browser-only mount plumbing: the ref fires + inline vars patch only on
@@ -220,6 +220,9 @@ export function cpseStyled(tag: string): ComponentFn<CpseStyledProps> {
     // SSR `normalizeStyle` `--`-guard). The renderEffect keeps them current on
     // the client for the dynamic case.
     const children: VNodeChild[] = props.children != null ? [props.children as VNodeChild] : []
-    return h(tag, { class: className, style: first.vars, ref, ...rest }, ...children)
+    if (!('style' in rest)) rest.style = first.vars
+    rest.ref = ref
+
+    return h(tag, rest, ...children)
   }
 }

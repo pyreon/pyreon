@@ -1,13 +1,16 @@
 /**
  * The part of the islands-only dispatch (#4371) that runs before anything is
  * loaded: is this page islands-only, and can its islands hydrate. Imported
- * statically by both client entries, so it imports nothing. Not even
+ * statically by both client entries, so it imports nothing (`signed-out-mark`
+ * and `leave-on-sign-out` import nothing either). Not even
  * `isServer`: with it, the bundler moved @pyreon/core's environment module
  * into a chunk of its own that every page then requested (measured on the
  * `fixture-islands-only` build, caught by `e2e/zero-islands-only.spec.ts`).
  */
 import type { ComponentFn } from '@pyreon/core'
 import type { AutoIslandRegistry } from '@pyreon/server/client'
+import { leaveOnSignOut } from './leave-on-sign-out'
+import { isSignedOut } from './signed-out-mark'
 
 /**
  * The module `@pyreon/vite-plugin` generates as `virtual:pyreon/islands-registry`:
@@ -75,6 +78,10 @@ function watchServerModules(): void {
 }
 
 declare const __ZERO_SERVER_ISLANDS__: boolean | undefined
+/** `false` in an app without `@pyreon/zero/session` (client-flags-plugin.ts). */
+declare const __ZERO_SESSION__: boolean | undefined
+/** `false` in an app that signs nobody out (client-flags-plugin.ts). */
+declare const __ZERO_USERS__: boolean | undefined
 
 /** True when the server marked this page islands-only. */
 export function isIslandsOnlyPage(): boolean {
@@ -85,9 +92,38 @@ export function isIslandsOnlyPage(): boolean {
 
 /**
  * Start an islands-only page: hydrate its islands, start nothing else. A page
- * with no islands loads nothing at all. Returns the cleanup.
+ * with no islands loads nothing at all, unless the app has users. Returns the cleanup.
  */
 export function startIslandsOnlyPage(options: IslandsOnlyOptions): () => void {
+  // This page's HTML shows the user too, and a sign-out in another tab ends it.
+  if (typeof __ZERO_USERS__ === 'undefined' || __ZERO_USERS__) {
+    import('./follow-sign-outs')
+      .then((m) => m.followSignOuts())
+      .catch((err: unknown) => {
+        loadFailed(err)
+        leaveOnSignOut()
+      })
+  }
+  // The answer that led here ended the session: what that user left in the
+  // browser goes before an island can read it. Loaded on such a page only, and
+  // no island starts without it.
+  if ((typeof __ZERO_SESSION__ === 'undefined' || __ZERO_SESSION__) && isSignedOut()) {
+    let stop: (() => void) | undefined
+    let disposed = false
+    import('./signed-out').then((m) => {
+      if (!disposed) stop = m.startSignedOut(() => startIslandsPage(options))
+    }, loadFailed)
+
+    return () => {
+      disposed = true
+      stop?.()
+    }
+  }
+
+  return startIslandsPage(options)
+}
+
+function startIslandsPage(options: IslandsOnlyOptions): () => void {
   // pyreon-lint-disable-next-line pyreon/prefer-isserver -- importing isServer costs every page a request (see the module comment)
   if (typeof document === 'undefined') return () => {}
   watchServerModules()

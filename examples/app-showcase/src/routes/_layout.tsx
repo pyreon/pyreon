@@ -19,7 +19,7 @@ import {
 } from '../styles'
 
 function NavItem(props: { section: Section }) {
-  const isActive = useIsActive(props.section.path, false)
+  const isActive = useIsActive(props.section.path, { exact: false })
   const disabled = !props.section.available
   return (
     <NavLink

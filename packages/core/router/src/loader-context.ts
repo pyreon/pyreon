@@ -1,8 +1,22 @@
-import type { LoaderContext, ResolvedRoute } from './types'
+import type { AnyLoaderContext, ResolvedRoute, RouteRecord } from './types'
 
-/** A route loader's context without a request: every client-side run (navigation, link prefetch). */
-export function loaderContext(route: Pick<ResolvedRoute, 'params' | 'query'>, signal: AbortSignal): LoaderContext {
-  return { params: route.params, query: route.query, signal }
+/** What a loader and a `loaderKey` are given of a route. */
+export type LoaderSource = Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>
+
+/**
+ * What `record`'s functions get of the page they run for, the one place that
+ * says it: its path, its params, and the checked `search` when the record
+ * declares one, else the `query`.
+ */
+export const addressOf = (record: RouteRecord, route: LoaderSource): Pick<AnyLoaderContext, 'path' | 'params' | 'query' | 'search'> =>
+  record.search
+    ? record.search._defineSearch.address(record, route)
+    : ({ path: route.path, params: route.params, query: route.query } as AnyLoaderContext)
+
+/** `record`'s loader context without a request: every client-side run (navigation, link prefetch). */
+export function loaderContext(record: RouteRecord, route: LoaderSource, signal: AbortSignal): AnyLoaderContext {
+  // `assign` onto it, never a spread of it: the development `query` accessor stays where it is.
+  return Object.assign(addressOf(record, route), { signal })
 }
 
 /**
@@ -23,10 +37,10 @@ export function loaderContext(route: Pick<ResolvedRoute, 'params' | 'query'>, si
  * the context with a spread or `Object.assign` (both read every getter): copy
  * its property descriptors instead, as `queryReadKeys()` does.
  */
-export function withRequest(ctx: LoaderContext, request: Request | undefined): LoaderContext {
+export function withRequest(ctx: AnyLoaderContext, request: Request | undefined): AnyLoaderContext {
   if (!request) return ctx
   const attach = (globalThis as { __PYREON_LOADER_REQUEST__?: unknown }).__PYREON_LOADER_REQUEST__
-  if (typeof attach === 'function') (attach as (ctx: LoaderContext, request: Request) => void)(ctx, request)
+  if (typeof attach === 'function') (attach as (ctx: AnyLoaderContext, request: Request) => void)(ctx, request)
   else ctx.request = request
 
   return ctx

@@ -79,7 +79,8 @@ export function getI18nSnapshot(name: string): Record<string, unknown> | undefin
     locale: safeRead(instance, 'locale'),
     availableLocales: safeRead(instance, 'availableLocales', []),
     loadedNamespaces: ns instanceof Set ? [...ns] : [],
-    isLoading: safeRead(instance, 'isLoading', false),
+    pending: safeRead(instance, 'pending', false),
+    error: safeRead(instance, 'error'),
   }
 }
 

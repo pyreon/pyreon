@@ -41,10 +41,12 @@ A callable signal is one identifier with two behaviours — read (no arg) or upd
 ```ts
 const count = signal(0)
 
-count(5)              // DOES NOT WRITE. The argument is read and ignored.
-                      // Dev mode prints a warning; production silently no-ops.
+// TS error: a signal takes no argument. The call reads and writes nothing;
+// in development the console prints a warning.
+count(5)
 
-count.value = 5       // TypeError — signals have no .value property
+// TS error: a signal has no `value`.
+count.value = 5
 ```
 
 ```tsx

@@ -1,5 +1,5 @@
 /* oxlint-disable complexity, max-lines-per-function -- a codemod is one AST pass over shared per-file state (imports, scoped declarations, references, edits); splitting it means threading all of that through helpers */
-import { loadTs } from './load-ts'
+import { loadTs } from '../typescript'
 import type { Codemod } from './types'
 
 type Node = import('typescript').Node

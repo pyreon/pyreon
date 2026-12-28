@@ -24,7 +24,7 @@ import kinetic from '../kinetic'
 // `applyEnter` mutated it — so only a real browser catches this.
 //
 // The fix: kinetic assigns the transition shorthand through a helper that
-// preserves a stable `--kinetic-delay` custom property (survives the
+// preserves a stable `--pyreon-kinetic-delay` custom property (survives the
 // shorthand AND the `transition=''` reset at 'entered', so multi-cycle
 // staggers keep their delay) plus a first-cycle inline `transition-delay`
 // fallback.
@@ -42,7 +42,7 @@ describe('@pyreon/kinetic stagger transition-delay (real DOM)', () => {
       .leave({ opacity: 1 })
       .leaveTo({ opacity: 0 })
       .leaveTransition('opacity 200ms ease-in')
-      .stagger({ interval })
+      .stagger({ intervalMs: interval })
     const show = signal(false)
     const mounted = mountInBrowser(
       h(Staggered, { show, 'data-id': 'stagger-list' }, [
@@ -78,7 +78,7 @@ describe('@pyreon/kinetic stagger transition-delay (real DOM)', () => {
     unmount()
   })
 
-  it('exposes a stable --kinetic-delay custom property per child', async () => {
+  it('exposes a stable --pyreon-kinetic-delay custom property per child', async () => {
     const { container, unmount, show } = mountStagger(100)
     const list = queryOptional<HTMLElement>(container, '[data-id="stagger-list"]')
     show.set(true)
@@ -87,9 +87,9 @@ describe('@pyreon/kinetic stagger transition-delay (real DOM)', () => {
     // The custom property survives BOTH the transition shorthand reset AND a
     // later `transition=''` — the stable source of the stagger delay across
     // multiple show cycles.
-    expect(items[0]!.style.getPropertyValue('--kinetic-delay')).toBe('0ms')
-    expect(items[1]!.style.getPropertyValue('--kinetic-delay')).toBe('100ms')
-    expect(items[2]!.style.getPropertyValue('--kinetic-delay')).toBe('200ms')
+    expect(items[0]!.style.getPropertyValue('--pyreon-kinetic-delay')).toBe('0ms')
+    expect(items[1]!.style.getPropertyValue('--pyreon-kinetic-delay')).toBe('100ms')
+    expect(items[2]!.style.getPropertyValue('--pyreon-kinetic-delay')).toBe('200ms')
     unmount()
   })
 })

@@ -213,7 +213,7 @@ export function MiniMap(props: MiniMapProps & { instance?: FlowInstance }): VNod
     <div
       class="pyreon-flow-minimap"
       style={() =>
-        `position: absolute; bottom: 10px; right: 10px; width: ${widthOf()}px; height: ${heightOf()}px; border: 1px solid var(--pyreon-flow-panel-border, #ddd); background: var(--pyreon-flow-panel-bg, #fff); border-radius: 4px; overflow: hidden; z-index: 5; cursor: pointer;`
+        `position: absolute; bottom: 10px; right: 10px; width: ${widthOf()}px; height: ${heightOf()}px; border: 1px solid var(--pyreon-flow-panel-border, var(--pyreon-border, #ddd)); background: var(--pyreon-flow-panel-bg, var(--pyreon-bg, #fff)); border-radius: 4px; overflow: hidden; z-index: 5; cursor: pointer;`
       }
       onClick={handleClick}
       onPointerDown={handlePointerDown}
@@ -283,7 +283,7 @@ export function MiniMap(props: MiniMapProps & { instance?: FlowInstance }): VNod
           style={() =>
             bounds().empty
               ? 'display: none;'
-              : 'fill: none; stroke: var(--pyreon-flow-accent, #3b82f6); stroke-width: 1.5;'
+              : 'fill: none; stroke: var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)); stroke-width: 1.5;'
           }
           rx="2"
         />

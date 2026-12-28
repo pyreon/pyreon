@@ -1,7 +1,7 @@
 import { signal } from '@pyreon/reactivity'
 import { filter as keep, map, pipe, take, sortBy } from '@pyreon/rx'
 import { Text } from '@pyreon/primitives'
-import { filter } from './mine'
+import { filter } from '@acme/mine'
 
 // The standalone forms resolve through the IMPORT: an aliased name is the export, a same-named import from elsewhere is not.
 export function Standalone() {

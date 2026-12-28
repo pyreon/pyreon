@@ -1,5 +1,5 @@
 /**
- * `_tpl` flag 4 — a template rooted at a bare MathML element is marked at
+ * `_tplNs` flag 4 — a template rooted at a bare MathML element is marked at
  * COMPILE time, in both backends (#5279).
  *
  * `innerHTML` enters MathML foreign content only at a literal `<math>`, so a
@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { transformJSX_JS } from '../jsx'
+import { tplFlags } from './_tpl-calls'
 
 type NativeTransform = (code: string, filename: string, ssr: boolean, knownSignals: string[] | null) => {
   code: string
@@ -34,27 +35,6 @@ try {
 
 const js = (code: string): string => transformJSX_JS(code, 'c.tsx').code
 const rust = (code: string): string | null => nativeTransform?.(code, 'c.tsx', false, null).code ?? null
-
-/** The flag arguments of every `_tpl(...)` call in `out`, in order (null: no flag). */
-function tplFlags(out: string): (string | null)[] {
-  const flags: (string | null)[] = []
-  for (let start = out.indexOf('_tpl('); start >= 0; start = out.indexOf('_tpl(', start + 1)) {
-    // Walk to the call's closing paren, skipping string literals.
-    let depth = 0
-    let end = -1
-    for (let i = start + 4; i < out.length && end < 0; i++) {
-      const c = out[i]
-      if (c === '"') {
-        for (i++; out[i] !== '"'; i++) if (out[i] === '\\') i++
-      } else if (c === '(') depth++
-      else if (c === ')' && --depth === 0) end = i
-    }
-    const m = /, (\d)(?:, [^,]+)?$/.exec(out.slice(start, end))
-    flags.push(m ? (m[1] as string) : null)
-  }
-
-  return flags
-}
 
 const CASES: { name: string; src: string; flags: (string | null)[] }[] = [
   { name: 'bare <mi> root (the #5279 shape)', src: 'export const F = () => <mi data-x="1">x</mi>', flags: ['4'] },
@@ -145,7 +125,7 @@ describe('_tpl MathML-root flag (compile-time)', () => {
     const src = 'export const F = () => <div>{on() ? <mi>a</mi> : null}</div>'
     const out = js(src)
     expect(out).not.toContain('_cond(on, "')
-    expect(out).toContain('_cond(on, () => (_tpl("<mi>a</mi>", () => null, 4))')
+    expect(out).toContain('_cond(on, () => (_tplNs("<mi>a</mi>", () => null, 4))')
     const r = rust(src)
     if (r !== null) expect(r).toBe(out)
   })
@@ -153,7 +133,7 @@ describe('_tpl MathML-root flag (compile-time)', () => {
   it('a keyed row in a hole under <math> builds no template (foreign content, h() path)', () => {
     const src = 'export const F = () => <math>{xs().map((x) => <mi key={x}>{x}</mi>)}</math>'
     const out = js(src)
-    expect(out).not.toContain('_tpl("<mi')
+    expect(out).not.toMatch(/_tpl(Ns)?\("<mi/)
     const r = rust(src)
     if (r !== null) expect(r).toBe(out)
   })
@@ -164,7 +144,7 @@ describe('_tpl MathML-root flag (compile-time)', () => {
     // h() path, as a hole under `<math>` or an SVG-only tag does.
     const src = 'export const F = () => <mrow>{on() && <a href="#">x</a>}</mrow>'
     const out = js(src)
-    expect(out).not.toContain('_tpl("<a')
+    expect(out).not.toMatch(/_tpl(Ns)?\("<a/)
     const r = rust(src)
     if (r !== null) expect(r).toBe(out)
   })

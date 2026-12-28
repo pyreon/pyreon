@@ -42,12 +42,12 @@ function looseParse(s: string): unknown {
 }
 
 /**
- * Serialize a value to a string for storage. Honors `options.serializer`
+ * Serialize a value to a string for storage. Honors `options.serialize`
  * (default JSON.stringify) and, when `options.version` is set, wraps the
  * result in a versioned envelope.
  */
 export function serialize<T>(value: T, options?: StorageOptions<T>): string {
-  const inner = options?.serializer ? options.serializer(value) : JSON.stringify(value)
+  const inner = options?.serialize ? options.serialize(value) : JSON.stringify(value)
   if (options?.version === undefined) return inner
   const envelope: Envelope = { [VERSION_KEY]: options.version, [VALUE_KEY]: inner }
   return JSON.stringify(envelope)
@@ -62,7 +62,7 @@ export function serialize<T>(value: T, options?: StorageOptions<T>): string {
  * treated as version `0`) it runs `options.migrate`.
  */
 export function deserialize<T>(raw: string, defaultValue: T, options?: StorageOptions<T>): T {
-  const deserializer = options?.deserializer
+  const deserializer = options?.deserialize
   const onError = options?.onError
   const version = options?.version
   const migrate = options?.migrate

@@ -202,7 +202,7 @@ export type Validator<T> =
   | ParseFn<T>
   /**
    * A Standard Schema (Tier 2) — the `StandardSchemaV1` type @pyreon/validation owns.
-   * That package is types-only, so the core keeps zero runtime dependencies;
+   * The import is type-only, so the core loads no other package at runtime;
    * the RUNTIME half (detecting + invoking `~standard.validate`) lives in the
    * separate `@pyreon/http/schema` entry.
    */
@@ -320,7 +320,7 @@ export interface RequestOptions {
   /** Caller cancellation. Composed with the timeout signal. */
   signal?: AbortSignal | undefined
   /** Milliseconds before the request aborts. `false` disables. */
-  timeout?: number | false | undefined
+  timeoutMs?: number | false | undefined
   credentials?: RequestCredentials | undefined
   /** Throw {@link HttpError} on a non-2xx status. Defaults to `true`. */
   throwHttpErrors?: boolean | undefined

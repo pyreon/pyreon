@@ -27,7 +27,8 @@ function sources(dir: string, out: string[] = []): string[] {
 /** The Vite calls in `code` that do not set `cacheDir` (`createServer({` / `build({` with a local name from `vite`). */
 export function uncachedViteCalls(code: string): string[] {
   const names = new Set<string>()
-  for (const m of code.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]vite['"]/g)) {
+  // An import statement starts its line; source text inside a string does not.
+  for (const m of code.matchAll(/^import\s*\{([^}]*)\}\s*from\s*['"]vite['"]/gm)) {
     for (const part of m[1]!.split(',')) {
       const name = part.trim()
       if (!name || name.startsWith('type ')) continue
@@ -67,5 +68,7 @@ describe('zero tests: every Vite dev server and build has its own cacheDir', () 
     expect(uncachedViteCalls(`import { createServer } from 'vite'\nawait createServer({\n  root: x,\n})`)).toHaveLength(1)
     expect(uncachedViteCalls(`import { build as viteBuild } from 'vite'\nawait viteBuild({ root: x })`)).toHaveLength(1)
     expect(uncachedViteCalls(`import { createServer } from 'vite'\nawait createServer({\n  cacheDir: testCacheDir(),\n})`)).toEqual([])
+    // Another `createServer`, in a file that has the import of Vite's in a string.
+    expect(uncachedViteCalls(`import { createServer } from '../entry-server'\n  "import { createServer } from 'vite'"\ncreateServer({ routes })`)).toEqual([])
   })
 })

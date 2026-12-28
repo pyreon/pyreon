@@ -80,7 +80,7 @@ describe('bundleWebHostScript', () => {
   it('without a bundler it fails with the install instruction instead of an opaque resolution error', async () => {
     await expect(
       bundleWebHostScript({ source: `window.__X = 1`, resolveDirs: [join(root, 'no-bundler-here')] }),
-    ).rejects.toThrow(/neither `esbuild` nor `rolldown` resolves from this app.*bun add -d esbuild/s)
+    ).rejects.toThrow(/neither `esbuild` nor `rolldown` resolves from this app.*bun add -D esbuild/s)
   })
 
   it('needs at least one directory', async () => {

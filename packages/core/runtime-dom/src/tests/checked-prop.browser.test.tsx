@@ -176,3 +176,32 @@ describe('controlled input checked property through h()', () => {
     }
   })
 })
+
+describe('the selected property of an option through h()', () => {
+  it.each([null, 'b'])('hydration gives the default to the option of the app only (%s)', (chosen) => {
+    const values = ['a', 'b']
+    const container = document.createElement('div')
+    container.innerHTML = `<form><select>${values.map((v) => `<option value="${v}"${v === chosen ? ' selected=""' : ''}>${v}</option>`).join('')}</select></form>`
+    document.body.appendChild(container)
+    const options = [...container.querySelectorAll('option')]
+    const unmount = hydrateRoot(
+      container,
+      h('form', null, h('select', null, ...values.map((v) => h('option', { value: v, selected: v === chosen }, v)))),
+    )
+    try {
+      expect([...container.querySelectorAll('option')]).toEqual(options)
+      // With nothing chosen, the browser shows the first option by itself.
+      expect(options.map((option) => option.selected)).toEqual([chosen === null, chosen === 'b'])
+      expect(options.map((option) => option.hasAttribute('selected'))).toEqual([false, chosen === 'b'])
+
+      // So a reset goes to whatever is first then.
+      const select = container.querySelector('select')!
+      select.prepend(new Option('new', 'new'))
+      container.querySelector('form')!.reset()
+      expect(select.value).toBe(chosen ?? 'new')
+    } finally {
+      unmount()
+      container.remove()
+    }
+  })
+})

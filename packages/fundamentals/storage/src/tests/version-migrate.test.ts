@@ -67,35 +67,35 @@ describe('serialize/deserialize — versioned envelope', () => {
     expect(deserialize(raw, { a: 0 }, { version: 2 })).toEqual({ a: 9 })
   })
 
-  it('best-effort uses the custom deserializer on an enveloped mismatch (no migrate)', () => {
+  it('best-effort uses the custom deserialize on an enveloped mismatch (no migrate)', () => {
     const opts = {
       version: 1,
-      serializer: (v: { n: number }) => `N${v.n}`,
-      deserializer: (s: string) => ({ n: Number(s.slice(1)) }),
+      serialize: (v: { n: number }) => `N${v.n}`,
+      deserialize: (s: string) => ({ n: Number(s.slice(1)) }),
     }
     const raw = serialize({ n: 9 }, opts)
-    // bump version, keep the custom (de)serializer, no migrate → deserializer path
+    // bump version, keep the custom (de)serialize, no migrate → deserialize path
     expect(deserialize(raw, { n: 0 }, { ...opts, version: 2 })).toEqual({ n: 9 })
   })
 
-  it('supports a custom serializer inside the envelope', () => {
+  it('supports a custom serialize inside the envelope', () => {
     const opts = {
       version: 1,
-      serializer: (v: { n: number }) => `N${v.n}`,
-      deserializer: (s: string) => ({ n: Number(s.slice(1)) }),
+      serialize: (v: { n: number }) => `N${v.n}`,
+      deserialize: (s: string) => ({ n: Number(s.slice(1)) }),
     }
     const raw = serialize({ n: 7 }, opts)
     expect(deserialize(raw, { n: 0 }, opts)).toEqual({ n: 7 })
   })
 
-  it('passes the raw persisted inner (loose-parsed) to migrate with a custom serializer', () => {
-    const raw = serialize({ n: 7 }, { version: 1, serializer: (v: { n: number }) => `N${v.n}` })
+  it('passes the raw persisted inner (loose-parsed) to migrate with a custom serialize', () => {
+    const raw = serialize({ n: 7 }, { version: 1, serialize: (v: { n: number }) => `N${v.n}` })
     const migrated = deserialize(
       raw,
       { m: 0 },
       {
         version: 2,
-        serializer: (v: { m: number }) => `M${v.m}`,
+        serialize: (v: { m: number }) => `M${v.m}`,
         migrate: (old) => {
           // custom (non-JSON) inner → loose-parse hands migrate the raw string
           expect(old).toBe('N7')

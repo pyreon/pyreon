@@ -21,9 +21,10 @@
  * a non-Pyreon script attached silently gone.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _fuse, _lc, _slot, For, Fragment, h } from '@pyreon/core'
+import { _fuse, _slot, For, Fragment, h, _wrapSpread } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
+import { expectCleanUpdate } from '@pyreon/test-utils'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -31,7 +32,7 @@ import {
   _bindDirect,
   _bindProp,
   _bindText,
-  _bindSpread,
+  _liveSpread,
   _mountChild,
   _mountSlot,
   _cond,
@@ -62,7 +63,8 @@ const RUNTIME_DEPS = {
   _setStyleOnce,
   _setAttr,
   _setClass,
-  _bindSpread,
+  _liveSpread,
+  _wrapSpread,
   _mountSlot,
   _cond,
   _textSlot,
@@ -72,7 +74,6 @@ const RUNTIME_DEPS = {
   _setHtml,
   _setValue,
   _fuse,
-  _lc,
   _slot,
   bindPolymorphicText,
   h,
@@ -410,7 +411,7 @@ describe('teardown releases what hydration adopted', () => {
       ),
     )
     r.dispose()
-    expect(() => show.set(false)).not.toThrow()
+    expectCleanUpdate(() => show.set(false))
     expect(r.host.textContent).toBe('')
   })
 })

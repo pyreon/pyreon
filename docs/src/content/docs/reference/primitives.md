@@ -833,7 +833,7 @@ function Pairing() {
 
 **Common mistakes**
 
-- Passing a non-literal module name (`useNativeModule(NAME)`) — it is emitted verbatim as the native class name and PMTC resolves one file at a time, so only a STRING LITERAL at the call site works; anything else warns and the declaration is skipped on native.
+- Passing a non-literal module name (`useNativeModule(NAME)`) — it is emitted verbatim as the native class name and PMTC resolves one file at a time, so only a STRING LITERAL at the call site works; anything else skips the declaration with a warning, and a component that reads it stops the native build with an error.
 - Forgetting `defineNativeModule` — native targets compile the call away, so a missing registration only surfaces on WEB, where `useNativeModule` throws.
 - Giving the Android class a no-arg constructor — the Compose emit injects `LocalContext.current`, so it must take a SINGLE `Context` parameter (ignore it if unused); iOS is the opposite (no-argument initialiser).
 - Declaring the Kotlin class in a different package from the generated sources — the emit references it UNQUALIFIED, so it must live in the `--kotlin-package` package.

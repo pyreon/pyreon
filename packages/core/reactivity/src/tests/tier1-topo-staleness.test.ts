@@ -188,71 +188,37 @@ describe('tier-1 topo-staleness ({ equals } computeds)', () => {
     }
   })
 
-  test('a drain aborted by a throwing raw listener strands a dirty { equals } computed — the next bare read self-heals', () => {
-    // A raw `subscribe()` listener throws STRAIGHT THROUGH the drain (effects
-    // wrap their callbacks; raw listeners do not). If an effect that ran
-    // earlier in the same pass wrote a signal feeding an { equals } computed,
-    // that computed's refresh sits flagged in the tier-1 queue when the drain
-    // aborts — the finally resets the flag and drops the entry, leaving the
-    // computed DIRTY outside any batch window. The next bare read must
-    // refresh AND propagate (opening its own inline window — the read path's
-    // non-batching propagate arm), not return the stale value silently.
-    const s = signal(0)
-    const trigger = signal(0)
-    const e = computed(() => s() * 2, { equals: eq })
-    e() // initialize (0)
-    let directRuns = 0
-    e.direct(() => {
-      directRuns++
-    })
-    effect(() => {
-      if (trigger() > 0) s.set(trigger())
-    })
-    trigger.subscribe(() => {
-      throw new Error('raw boom')
-    })
+  // A raw `subscribe()` listener that throws used to abort the drain: whatever an
+  // earlier effect of the pass had booked was dropped, so a computed stayed dirty
+  // and its direct updaters did not run until somebody read it.
+  for (const updaters of [1, 2]) {
+    test(`a raw listener that throws does not stop the flush: an { equals } computed with ${updaters} direct updater(s) booked in the same pass is evaluated`, () => {
+      const s = signal(0)
+      const trigger = signal(0)
+      const e = computed(() => s() * 2, { equals: eq })
+      e() // initialize (0)
+      const runs = Array.from({ length: updaters }, () => 0)
+      for (let i = 0; i < updaters; i++) e.direct(() => runs[i]!++)
+      effect(() => {
+        if (trigger() > 0) s.set(trigger())
+      })
+      trigger.subscribe(() => {
+        throw new Error('raw boom')
+      })
 
-    // The effect (queued first) writes s → e is dirty-marked + its refresh
-    // enqueued; the raw listener then throws → drain aborts → refresh dropped.
-    expect(() => trigger.set(1)).toThrow('raw boom')
-    expect((e as unknown as { _dirty: number })._dirty).toBe(2) // stranded DIRTY
-
-    // Bare read outside any window: refreshes, propagates via its own window.
-    expect(e()).toBe(2)
-    expect(directRuns).toBe(1)
-    expect((e as unknown as { _dirty: number })._dirty).toBe(0)
-  })
-
-  test('a stranded { equals } computed with a PROMOTED direct-Set self-heals too (multi-direct arm)', () => {
-    // Same stranded-drain shape as above, but with TWO direct subscribers so
-    // `_d1` has been promoted into the `_d` Set — the read path's non-batching
-    // propagate must iterate the Set, not just the inline slot.
-    const s = signal(0)
-    const trigger = signal(0)
-    const e = computed(() => s() * 2, { equals: eq })
-    e()
-    let runsA = 0
-    let runsB = 0
-    e.direct(() => {
-      runsA++
+      // The effect (queued first) writes s, which books e's refresh; then the raw
+      // listener throws. The handler gets that error once the flush is over.
+      const told: unknown[] = []
+      setErrorHandler((err) => told.push((err as Error).message))
+      trigger.set(1)
+      setErrorHandler(() => {})
+      expect(told).toEqual(['raw boom'])
+      expect((e as unknown as { _dirty: number })._dirty).toBe(0)
+      expect(runs).toEqual(runs.map(() => 1))
+      expect(e()).toBe(2)
+      expect(runs).toEqual(runs.map(() => 1))
     })
-    e.direct(() => {
-      runsB++
-    })
-    effect(() => {
-      if (trigger() > 0) s.set(trigger())
-    })
-    trigger.subscribe(() => {
-      throw new Error('raw boom')
-    })
-
-    expect(() => trigger.set(1)).toThrow('raw boom')
-    expect((e as unknown as { _dirty: number })._dirty).toBe(2)
-
-    expect(e()).toBe(2)
-    expect(runsA).toBe(1)
-    expect(runsB).toBe(1)
-  })
+  }
 
   test('a deep cascade past the recursion bound still enqueues a non-recompute subscriber (effect at the tail)', () => {
     // Covers the deep-defer arm's effect routing: past MAX_CASCADE_RECURSION

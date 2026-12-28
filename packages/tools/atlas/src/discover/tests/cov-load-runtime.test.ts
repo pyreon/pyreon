@@ -13,7 +13,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { ModuleLoader } from '../load'
-import { loadComponent, loadRuntime, runtimeLoader } from '../load'
+import { componentLoaderPlugin, loadComponent, loadRuntime, runtimeLoader } from '../load'
+import { discoverRocketstyle } from '../rocketstyle'
+import { whileVerifying } from '../../verify/request-guard'
 
 /** A vite-kind loader over a fixed module table. */
 const viteLoader = (modules: Record<string, Record<string, unknown> | Error>): ModuleLoader => ({
@@ -71,6 +73,39 @@ describe('loadRuntime — what the loader must be', () => {
 
   it('does not require a failure callback to survive a failure', async () => {
     expect(await loadRuntime(viteLoader({}))).toBeUndefined()
+  })
+})
+
+describe('the boundary for `notFound()` and `redirect()` — from the core of the project', () => {
+  const load = (internal?: Record<string, unknown>) =>
+    loadRuntime(
+      viteLoader({
+        '@pyreon/core': core,
+        '@pyreon/runtime-dom': dom,
+        '@pyreon/reactivity': {},
+        ...(internal ? { '@pyreon/core/internal': internal } : {}),
+      }),
+    )
+
+  it('is built from the copy the components were compiled against', async () => {
+    const Boundary = () => null
+    const asked: unknown[] = []
+    const _isFlowControl = () => true
+    const createErrorBoundary = (rules: unknown) => {
+      asked.push(rules)
+
+      return Boundary
+    }
+    expect((await load({ createErrorBoundary, _isFlowControl }))?.answerBoundary).toBe(Boundary)
+    expect(asked).toEqual([{ accepts: _isFlowControl }])
+  })
+
+  it('is omitted for a core that cannot build it, and the rest still mounts', async () => {
+    for (const internal of [undefined, {}, { createErrorBoundary: () => () => null }]) {
+      const runtime = await load(internal)
+      expect(runtime?.mount).toBeTypeOf('function')
+      expect(Object.hasOwn(runtime!, 'answerBoundary')).toBe(false)
+    }
   })
 })
 
@@ -178,6 +213,30 @@ describe('loadComponent through an injected loader', () => {
     const result = await loadComponent('/p/Button.tsx', 'Button', loader)
     expect(result.reason).toContain('could not import')
     expect(result.reason).toContain('boom')
+  })
+
+  describe('of a module that waits for a request at its top level', () => {
+    const waiting: ModuleLoader = {
+      kind: 'vite',
+      close: async () => {},
+      load: async () => ({ Button: await fetch('https://api.example.com/flags?token=secret') }),
+    }
+    const REQUEST = 'GET https://api.example.com/flags'
+
+    it('names the closed request on the component', async () => {
+      const ci = { name: 'Button', source: '/p/Button.tsx', controls: [], axes: [], scenarios: [], tags: [] }
+      const loaded = await whileVerifying({}, async () => componentLoaderPlugin(waiting).decorate!(ci, { cwd: '/p' }))
+      expect(loaded.component).toBeUndefined()
+      expect(loaded.loadRequest).toBe(REQUEST)
+      expect(loaded.loadError).toContain('could not import /p/Button.tsx')
+    })
+
+    it('names it for a rocketstyle module, whose components a scan cannot even list', async () => {
+      const reported: (string | undefined)[] = []
+      const options = { loader: waiting, onLoadError: (_file: string, _message: string, request?: string) => reported.push(request) }
+      await whileVerifying({}, () => discoverRocketstyle(['/p/Button.tsx'], options))
+      expect(reported).toEqual([REQUEST])
+    })
   })
 
   it('takes the named export in preference to the default', async () => {

@@ -15,8 +15,8 @@
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { generateRouteModule, parseFileRoutes } from '../fs-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { detectRouteExports, generateRouteModule, generateRouteModuleFromRoutes, parseFileRoutes } from '../fs-router'
 import { expandRoutesForLocales } from '../i18n-routing'
 
 // Temp routes live INSIDE the package so vite-node can transform them.
@@ -198,5 +198,39 @@ describe('group layouts × i18n (prefix-except-default)', () => {
     // duplicated under de/(app) — without the copy the de subtree has no layout)
     expect(layouts.filter((r) => r.dirPath === '(app)').length).toBe(1)
     expect(layouts.filter((r) => r.dirPath === 'de/(app)').length).toBe(1)
+  })
+})
+
+describe('two special files of one kind in one directory: the generator refuses them by itself', () => {
+  function generate(files: Record<string, string>, locales?: string[]): string {
+    const exports = new Map(Object.entries(files).map(([file, source]) => [file, detectRouteExports(source, file)]))
+    const scanned = parseFileRoutes(Object.keys(files), 'ssr', exports)
+
+    return generateRouteModuleFromRoutes(locales ? expandRoutesForLocales(scanned, { locales, defaultLocale: 'en' }) : scanned, '/routes')
+  }
+
+  it.each([
+    ['_layout', 'admin/_layout.ts', 'admin/_layout.tsx'],
+    ['_error', '_error.jsx', '_error.tsx'],
+    ['_loading', '(app)/_loading.js', '(app)/_loading.ts'],
+    ['_404', '_404.tsx', '_not-found.tsx'],
+  ])('%s: each file is named once, also with locales', (kind, one, other) => {
+    const alias = kind === '_404' ? ' (`_not-found` is another name for it)' : ''
+    const text = `[Pyreon] Invalid route file(s):\n  - "${one}" and "${other}": a directory has one ${kind} file${alias}, whatever the extension. `
+      + `0.59.1 used "${other}" on this machine. Keep it and delete "${one}".`
+    const files = { [one]: page('one'), [other]: page('other'), 'index.ts': page('home') }
+    expect(() => generate(files)).toThrow(new Error(text))
+    expect(() => generate(files, ['en', 'de'])).toThrow(new Error(text))
+  })
+
+  it('accepts one file of each kind per directory', () => {
+    const files = ['', 'admin/', '(app)/'].flatMap((dir) => ['_layout', '_error', '_loading', '_404'].map((name) => [`${dir}${name}.ts`, page(name)]))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(generate(Object.fromEntries(files), ['en', 'de'])).toContain('export const routes')
+      expect(warn.mock.calls).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

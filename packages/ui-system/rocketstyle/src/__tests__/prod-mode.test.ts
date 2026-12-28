@@ -50,6 +50,13 @@ describe('rocketstyle — production mode (dev-gate else arms)', () => {
     ).not.toThrow()
   })
 
+  it('does not check the names of params, which development has checked', () => {
+    const define = () => rocketstyle()({ name: 'X', component: Cap }).params({ state: () => ({}) } as any)
+    expect(define).not.toThrow()
+    vi.stubEnv('NODE_ENV', 'development')
+    expect(define).toThrow('Rename the param')
+  })
+
   it('resolves through cache-miss then cache-hit without dev counters', () => {
     const Btn: any = rocketstyle()({ name: 'ProdBtn', component: Cap }).states(() => ({
       primary: { color: 'red' },

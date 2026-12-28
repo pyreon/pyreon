@@ -13,6 +13,10 @@
  * those two, so the entry trails the workspace by at most one release and a
  * release PR never turns red on it.
  *
+ * A version that was given up after its release PR was merged is in the
+ * changelog and not on npm. This script steps over it and writes it into
+ * `contrib/krausest/not-on-npm.json`, so the offline gate accepts the same pin.
+ *
  * It runs as part of `version-packages`, so each release PR moves the pin to
  * the release published just before it. Run it by hand before submitting
  * upstream to move the pin to the current release.
@@ -37,6 +41,8 @@ import {
   checkLockfile,
   checkPackageJson,
   ENTRY_DIR,
+  NOT_ON_NPM_FILE,
+  stableVersions,
   type EntryLockfile,
   type EntryPackageJson,
   pinnedPyreonVersion,
@@ -105,7 +111,8 @@ function regenerateLockfile(): void {
 function main(): void {
   const pkg = readJson<EntryPackageJson>(PACKAGE_JSON)
   const workspaceVersion = readJson<{ version: string }>(join(VERSION_SOURCE_DIR, 'package.json')).version
-  const candidates = acceptablePins(workspaceVersion, readFileSync(join(VERSION_SOURCE_DIR, 'CHANGELOG.md'), 'utf8'))
+  const changelog = readFileSync(join(VERSION_SOURCE_DIR, 'CHANGELOG.md'), 'utf8')
+  const versions = stableVersions(workspaceVersion, changelog)
   const current = pinnedPyreonVersion(pkg)
   const consistent = (): boolean => checkPackageJson(pkg).length === 0 && checkLockfile(pkg, readLock()).length === 0
 
@@ -115,27 +122,32 @@ function main(): void {
   }
 
   let target: string | undefined
-  for (const version of candidates) {
+  const notOnNpm: string[] = []
+  for (const version of versions) {
     const state = releasePublished(pyreonDeps(pkg), version)
     if (state === 'yes') {
       target = version
       break
     }
     if (state === 'unknown') {
-      if (current !== undefined && candidates.includes(current) && consistent()) {
+      const acceptable = acceptablePins(workspaceVersion, changelog, readJson<string[]>(NOT_ON_NPM_FILE))
+      if (current !== undefined && acceptable.includes(current) && consistent()) {
         console.log(`[krausest-pin] npm is unreachable; keeping the ${current} pin, which is still acceptable`)
         return
       }
       console.error('[krausest-pin] ✗ npm is unreachable and the entry needs a new pin or lockfile. Re-run with network access.')
       process.exit(1)
     }
-    console.log(`[krausest-pin] ${version} is not on npm yet`)
+    console.log(`[krausest-pin] ${version} is not on npm`)
+    // The workspace version is about to be published. An older one that npm does not have was not released.
+    if (version !== workspaceVersion) notOnNpm.push(version)
   }
   if (target === undefined) {
-    console.error(`[krausest-pin] ✗ none of ${candidates.join(', ')} is published on npm, so there is nothing the lockfile could name.`)
+    console.error(`[krausest-pin] ✗ none of ${versions.join(', ')} is published on npm, so there is nothing the lockfile could name.`)
     process.exit(1)
   }
 
+  writeFileSync(NOT_ON_NPM_FILE, `${JSON.stringify(notOnNpm)}\n`)
   if (target === current && consistent()) {
     console.log(`[krausest-pin] already at ${current}, the newest published release — no change`)
     return

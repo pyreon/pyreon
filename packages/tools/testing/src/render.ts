@@ -16,7 +16,16 @@ import type { VNodeChild } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { type BoundFunctions, getQueriesForElement, type queries } from '@testing-library/dom'
 
+/**
+ * Something around the tree under test: what `withRouter()`,
+ * `withQueryClient()`, `withI18n()` and `withTheme()` return, or a function of
+ * your own: `(children) => <Providers>{children}</Providers>`.
+ */
+export type Wrapper = (children: VNodeChild) => VNodeChild
+
 export interface RenderOptions {
+  /** What goes around `ui`, the first one outermost. */
+  wrap?: readonly Wrapper[]
   /**
    * Container to mount into. Defaults to a fresh `<div>` appended to
    * `baseElement`. Pass your own when a test needs a specific host element.
@@ -48,11 +57,21 @@ export function _mountedResults(): Set<RenderResult> {
   return mountedResults
 }
 
+/**
+ * Mount `ui`, with what it needs around it.
+ *
+ * @example
+ *   const app = await withRouter({ routes, route: '/cart' })
+ *   const query = withQueryClient()
+ *   query.client.setQueryData(['cart'], [])
+ *   const { getByText } = render(<Shell />, { wrap: [app, query, withTheme({ theme })] })
+ */
 export function render(ui: VNodeChild, options: RenderOptions = {}): RenderResult {
   const baseElement = options.baseElement ?? document.body
   const container = options.container ?? baseElement.appendChild(document.createElement('div'))
 
-  const dispose = mount(ui, container)
+  const tree = (options.wrap ?? []).reduceRight((children, wrap) => wrap(children), ui)
+  const dispose = mount(tree, container)
 
   const result: RenderResult = {
     container,

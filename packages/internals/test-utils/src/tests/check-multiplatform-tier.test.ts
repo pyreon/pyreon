@@ -74,6 +74,11 @@ describe('renderTierTable', () => {
     expect(table.startsWith('{/* gen:multiplatform-tiers:start */}')).toBe(true)
     expect(table.endsWith('{/* gen:multiplatform-tiers:end */}')).toBe(true)
   })
+
+  it('escapes braces and tags in the text, keeps them in code, and never splits the cell', () => {
+    const table = renderTierTable([{ name: '@pyreon/toast', tier: 'shared', rationale: 'takes {x} or <T>; `{ id }` and `a | b`' }])
+    expect(table).toContain('| takes &#123;x&#125; or &lt;T&gt;; `{ id }` and `a \\| b` |')
+  })
 })
 
 describe('listPublishedPackages (real repo)', () => {

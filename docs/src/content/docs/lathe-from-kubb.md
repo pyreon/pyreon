@@ -113,7 +113,7 @@ import { configureApi } from './gen'
 let session: string | undefined
 configureApi({
   baseUrl: 'https://bookshelf.test/v1',
-  headers: () => (session ? { Authorization: `Bearer ${session}` } : {}),
+  headers: (): HeadersInit => (session ? { Authorization: `Bearer ${session}` } : {}),
 })
 session = 'abc'
 ```

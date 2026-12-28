@@ -61,6 +61,44 @@ describe('CompilerPlugin.rewriteElement', () => {
     expect(kotlin).not.toContain('tinted1')
   })
 
+  it('a renamed import reaches it under the name of the file, and the element it changes keeps its lowering', () => {
+    const seen: string[] = []
+    const marked: CompilerPlugin = {
+      name: '@acme/marked',
+      apiVersion: 2,
+      modules: ['@acme/marked'],
+      rewriteElement: (el) => {
+        seen.push(el.tag)
+        return el.tag === 'Label' ? { ...el, children: [{ kind: 'text', value: 'marked' }] } : undefined
+      },
+    }
+    const source = `import { Stack, Text as Label } from '@pyreon/primitives'
+export function App() { return <Stack><Label>a</Label></Stack> }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { code, warnings } = createCompiler({ plugins: [marked] }).transform(source, { target })
+      expect(code, target).toMatch(target === 'swift' ? /Text\("marked"\)/ : /Text\(text = "marked"\)/)
+      expect(code, target).not.toContain('Label')
+      expect(warnings, target).toEqual([])
+    }
+    expect([...new Set(seen)].sort()).toEqual(['Label', 'Stack'])
+  })
+
+  it('an element of a typed name reaches it under the name it stands for too', () => {
+    const marked: CompilerPlugin = {
+      name: '@acme/marked',
+      apiVersion: 2,
+      modules: ['@acme/marked'],
+      rewriteElement: (el) => (el.tag === 'Box' ? { kind: 'jsx-element', tag: 'Stack', attrs: el.attrs, children: el.children } : undefined),
+    }
+    const source = `import { Text } from '@pyreon/primitives'
+import { Box } from '@acme/marked'
+const Row = Box<{ id: string }>
+export function App() { return <Row><Text>a</Text></Row> }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(createCompiler({ plugins: [marked] }).transform(source, { target }).code, target).toMatch(target === 'swift' ? /VStack/ : /Column/)
+    }
+  })
+
   it('without the plugin the tag is left alone', () => {
     expect(createCompiler().transform(SRC, { target: 'swift' }).code).toContain('Warm')
   })

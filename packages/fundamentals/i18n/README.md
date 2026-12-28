@@ -61,7 +61,7 @@ i18n.t('items', { count: 1 }) // '1 item' (fallback to en)
 
 | Option              | Type                                                      | Description                                              |
 | ------------------- | --------------------------------------------------------- | -------------------------------------------------------- |
-| `locale`            | `string`                                                  | Initial locale (e.g. `'en'`)                             |
+| `locale`            | `string \| Signal<string>`                                | A tag the instance owns (per request on a server), or a signal it follows |
 | `fallbackLocale`    | `string`                                                  | Locale to try when key is missing in active locale (after the BCP 47 step-down: `en-US` → `en` → fallback) |
 | `messages`          | `Record<string, TranslationDictionary>`                   | Static messages, keyed by locale                          |
 | `loader`            | `(locale, namespace) => Promise<TranslationDictionary?>`  | Async namespace loader                                    |
@@ -80,40 +80,45 @@ Returns `I18nInstance`:
 | `dir(locale?)`                        | `(string?) => 'ltr' \| 'rtl'`                      | Text direction; no argument = current locale, reactive |
 | `locale`                              | `Signal<string>`                                  | Current locale, writable             |
 | `loadNamespace(ns, locale?)`          | `(string, string?) => Promise<void>`              | Load a namespace; deduped per-request |
-| `isLoading`                           | `Computed<boolean>`                               | True while any namespace is loading  |
-| `loadedNamespaces`                    | `Computed<Set<string>>`                           | Namespaces loaded for current locale |
-| `exists(key)`                         | `(string) => boolean`                             | Check key existence                  |
+| `pending`                           | `Computed<boolean>`                               | True while any namespace is loading  |
+| `error`                               | `() => unknown`                                   | Why a namespace of the current locale (or its fallback) could not be loaded; `undefined` when nothing is missing |
+| `loadedNamespaces`                    | `() => Set<string>`                               | Namespaces loaded for current locale |
+| `exists(key, values?)`                | `(string, InterpolationValues?) => boolean`       | Whether `t()` finds a text; reactive |
 | `addMessages(locale, messages, ns?)`  | `Function`                                        | Add messages at runtime (deep-merge) |
 | `availableLocales`                    | `Computed<string[]>`                              | Locales with any registered messages |
+
+## One locale for every package
+
+`<I18nProvider>` provides the app's one locale source (`provideLocaleSource` from `@pyreon/core`): the instance's locale. `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` read it through `@pyreon/ambient`, so `i18n.locale.set('de')` moves translations, numbers, dates and calendars together with no bridge code. Without those packages nothing extra is loaded; without `<I18nProvider>` they keep their own defaults.
+
+An instance can also follow a signal instead of owning its locale: `createI18n({ locale: lang, messages })`, where `lang` is a `Signal<string>` (zero's `routeLocale`, or your own). `i18n.locale` is that signal, so reads follow it and `i18n.locale.set(tag)` writes it.
+
+On a server, a module-level instance is safe: an instance created with a tag keeps its locale per request, so `i18n.locale.set()` during one request never changes another's. A locale passed to `loader` may contain only letters, digits, `-` and `_`; anything else rejects with a `[Pyreon]` error before the loader runs. Match a locale from a URL, cookie or header against your supported locales (`matchLocale`) before you set it.
 
 ## Pick the starting locale
 
 `matchLocale(requested, supported, defaultLocale)` picks the best of the app's locales for a list of the user's preferences. Where that list comes from depends on where the first render happens.
 
-**Server-rendered (SSR, SSG):** the server picks from the REQUEST, and the client starts from the server's choice. `@pyreon/zero`'s `i18nRouting` negotiates `Accept-Language` with this same `matchLocale` and carries the locale in the URL; `useLocale()` reads it from the URL, so the server render, a prerendered page and the hydrating client all get the same locale:
+**Server-rendered (SSR, SSG):** the server picks from the REQUEST, and the client starts from the server's choice. `@pyreon/zero`'s `zero({ i18n })` negotiates the locale cookie and `Accept-Language` with this same `matchLocale` and carries the locale in the URL. Bind the instance to zero's routed locale, `routeLocale`: every read while a page renders is the URL's locale, so the server render, a prerendered page and the hydrating client agree, a client navigation to `/de/about` switches it, and a module-level instance is safe on the server:
 
 ```tsx
 // @check
 import type { VNodeChild } from '@pyreon/core'
 import { createI18n, I18nProvider } from '@pyreon/i18n'
-import { effect } from '@pyreon/reactivity'
-import { useLocale } from '@pyreon/zero'
+import { routeLocale } from '@pyreon/zero'
 
 const messages = { en: { hello: 'Hello' }, de: { hello: 'Hallo' } }
 
+// Not preferredLocales(): it is [] on the server, so the server would render the default
+// while the client picked the user's own, a hydration mismatch.
+export const i18n = createI18n({ locale: routeLocale, messages, fallbackLocale: 'en' })
+
 export function RootLayout(props: { children?: VNodeChild }) {
-  // Not preferredLocales(): it is [] on the server, so the server would render the default
-  // while the client picked the user's own, a hydration mismatch.
-  const i18n = createI18n({ locale: useLocale(), messages, fallbackLocale: 'en' })
-  // The root layout stays mounted across a client navigation from /about to /de/about,
-  // so the seed above is read once. useLocale() returns a string but reads the current
-  // route, so an effect follows every locale navigation.
-  effect(() => i18n.locale.set(useLocale()))
   return <I18nProvider value={i18n}>{props.children}</I18nProvider>
 }
 ```
 
-The root layout is shared by every locale under zero's default `prefix-except-default` strategy, which is why the effect is needed: without it, the page keeps the first locale after a client-side switch. (Under `strategy: 'prefix'` each locale has its own root layout, which remounts; the effect is harmless there.) It runs only on a navigation, so a locale the app sets itself with `i18n.locale.set(…)` stays until the next one.
+`i18n.locale.set('de')` then calls zero's `switchLocale`, which navigates to the same page under `/de` and then writes the locale cookie. A route loader runs before its page: load messages there with the locale of its path, `await i18n.loadNamespace('shop', extractLocaleFromPath(path).locale)`, and end it with `return null`.
 
 **Client-only (SPA, Web Worker) and native (iOS, Android):** read the device's list with `preferredLocales()`, which returns the user's preferred locales, most preferred first, as BCP 47 tags (`['cs-CZ', 'en-US']`). Both functions are synchronous, so the locale is chosen before the first render, with no flash of the default:
 
@@ -212,7 +217,7 @@ import { createI18n, I18nProvider, useI18n } from '@pyreon/i18n'
 
 const i18n = createI18n({ locale: 'en', messages: { en: { greeting: 'Hello {{name}}' } } })
 
-;<I18nProvider instance={i18n}>
+;<I18nProvider value={i18n}>
   <App />
 </I18nProvider>
 
@@ -221,6 +226,8 @@ function Greeting() {
   return () => <h1>{t('greeting', { name: 'World' })}</h1>
 }
 ```
+
+`provideI18n(i18n)` does the same from the body of a component.
 
 `I18nProvider` is marked `nativeCompat` so it works correctly under `@pyreon/{react,preact,vue,solid}-compat` apps. `useI18n` throws `[@pyreon/i18n] useI18n() must be used within an <I18nProvider>.` at dev time if no provider is mounted above.
 
@@ -284,7 +291,7 @@ const stop = onI18nChange(() => {
 | `NamespaceLoader`       | `(locale: string, namespace: string) => Promise<TranslationDictionary \| undefined>` |
 | `InterpolationValues`   | `Record<string, string \| number>`                                                   |
 | `PluralRules`           | `Record<string, (count: number) => string>`                                          |
-| `I18nProviderProps`     | Props for `I18nProvider`: `{ instance: I18nInstance; children?: VNodeChild }`        |
+| `I18nProviderProps`     | Props for `I18nProvider`: `{ value: I18nInstance; children?: VNodeChild }`        |
 | `TransProps`            | Props for `Trans` component                                                          |
 
 ## Typed translation keys (opt-in)
@@ -324,7 +331,7 @@ Over a messages object typed as `TranslationDictionary` (index signature) the he
 
 ## Native (iOS / Android)
 
-`createI18n({ locale, messages })` (from `@pyreon/i18n/core`) lowers to the `PyreonI18n` container on SwiftUI and Compose, and `i18n.t(key, { count })` to the runtime's dictionary overload. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`createI18n({ locale, messages })` (from `@pyreon/i18n/core`) lowers to the `PyreonI18n` container on SwiftUI and Compose, and `i18n.t(key, { count })` to the runtime's dictionary overload. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 - **Plurals** resolve the full CLDR cardinal category set (`zero` / `one` / `two` / `few` / `many` / `other`) for the ACTIVE locale, in the web's order: `key_zero` (count 0 only), `key_<category>`, then the bare `key` and `key_other` — the bare key is the singular form, so it comes first for `one` and last for every other category. Fractional counts follow CLDR (`cs` `1.5` → `many`). Neither platform offers a public "category for a number" API usable from an app message table, so both runtimes carry the CLDR 48 rules as one shared data table, checked against `Intl.PluralRules` in this package's tests. Covered: en, de, nl, sv, fi, et, it, ca, es, fr, pt, pt-PT, tr, hu, el, nb, no, bg, da, hi, cs, sk, pl, ru, uk, hr, sr, bs, sl, lt, lv, ro, he, ar, ja, zh, ko, th, vi, id, ms. A regional tag steps down (`cs-CZ` → `cs`); any other language uses the English-shaped one/other rule.
 - **Locale switching**: `i18n.locale.set('pl')` lowers to a write of the runtime's observable `locale`, so every `t()` read re-renders; `i18n.locale()` reads it.

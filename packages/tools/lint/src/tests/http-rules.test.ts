@@ -114,7 +114,7 @@ describe('pyreon/query-fn-must-forward-signal', () => {
   it('FIRES with a plain object literal options argument too', () => {
     expect(
       lint(`
-        const q = useSuspenseQuery({
+        const q = useQuery({
           queryKey: ['users'],
           queryFn: () => api.get('/users'),
         })

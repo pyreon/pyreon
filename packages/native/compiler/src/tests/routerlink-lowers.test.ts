@@ -1,5 +1,5 @@
-// `<RouterLink to="/x">` from @pyreon/router is the same concept as `<Link>`
-// and carries the same `to` prop, but it had no entry in either emitter's tag
+// `<Link to="/x">` from @pyreon/router (named `RouterLink` before 0.60) is the same
+// concept as the `<Link>` of @pyreon/primitives and carries the same `to` prop, but it had no entry in either emitter's tag
 // dispatch. So it fell through to the unknown-tag path and emitted
 //
 //     RouterLink(to: "/about") { … }
@@ -17,24 +17,24 @@ import { transform } from '../index'
 import { isSwiftcAvailable, validateSwiftWithStubs } from '../validate'
 
 const SRC = `
-import { RouterLink } from '@pyreon/router'
+import { Link } from '@pyreon/router'
 import { Stack, Text } from '@pyreon/primitives'
 export function Nav() {
-  return (<Stack><RouterLink to="/about"><Text>About</Text></RouterLink></Stack>)
+  return (<Stack><Link to="/about"><Text>About</Text></Link></Stack>)
 }
 `
 
-describe('<RouterLink> lowers to the router runtime, not a verbatim tag', () => {
-  it('Swift emits PyreonLink, never a bare RouterLink', () => {
+describe("the router's <Link> lowers to the router runtime, not a verbatim tag", () => {
+  it('Swift emits PyreonLink, never a bare Link', () => {
     const { code } = transform(SRC, { target: 'swift' })
     expect(code).toContain('PyreonLink("/about")')
-    expect(code).not.toContain('RouterLink(')
+    expect(code).not.toMatch(/(?<!Pyreon)Link\(/)
   })
 
-  it('Kotlin emits PyreonLink, never a bare RouterLink', () => {
+  it('Kotlin emits PyreonLink, never a bare Link', () => {
     const { code } = transform(SRC, { target: 'kotlin' })
     expect(code).toContain('PyreonLink("/about")')
-    expect(code).not.toContain('RouterLink(')
+    expect(code).not.toMatch(/(?<!Pyreon)Link\(/)
   })
 
   it('carries the label through', () => {

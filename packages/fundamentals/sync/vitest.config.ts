@@ -3,6 +3,8 @@ import { defineNodeConfig } from '@pyreon/vitest-config'
 export default defineNodeConfig({
   category: 'fundamentals',
   environment: 'happy-dom',
+  // The real-Chromium IndexedDB suite (`*.browser.test.ts`) runs under `vitest.browser.config.ts`.
+  excludeBrowserTests: true,
   // The native-compiler plugin (`src/native-plugin/`) is tooling that runs in Node, not library code. Its emit is verified
   // by behaviour in the @pyreon/native-compiler suite (the golden corpus plus the synced-signal specs), which owns the swiftc and kotlinc lanes — the same
   // arrangement @pyreon/http and @pyreon/charts document.
@@ -26,5 +28,6 @@ export default defineNodeConfig({
   // is only a few seconds slower — a reliability win that costs almost nothing.
   // The per-test tick-counted deadlines stay as the belt-and-braces backstop.
   // See `src/tests/ws-relay.test.ts` header for the flake history.
-  overrides: { test: { fileParallelism: false } },
+  // `--expose-gc`: reset-scope.test.ts proves that a sign-out reaches what outlives the object it was made with.
+  overrides: { test: { fileParallelism: false, execArgv: ['--expose-gc'] } },
 })

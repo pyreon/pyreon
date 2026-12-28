@@ -241,15 +241,16 @@ describe('OptimizedImage — spreads the full ?optimize descriptor onto <Image>'
 
     // Renders an <Image> (not a bare <img>).
     expect(vnode.type).toBe(Image)
-    // Every descriptor field is present on the forwarded props (these are
-    // static values from the descriptor object, so they read plainly
-    // regardless of the JSX-spread transform).
-    expect(vnode.props.src).toBe('/hero-1920.jpg')
-    expect(vnode.props.srcset).toBe(descriptor.srcset)
-    expect(vnode.props.width).toBe(1920)
-    expect(vnode.props.height).toBe(1080)
-    expect(vnode.props.placeholder).toBe(descriptor.placeholder)
-    expect(vnode.props.formats).toBe(descriptor.formats)
+    // The descriptor goes on whole, as the `src` of `<Image>`…
+    expect(vnode.props.src).toBe(descriptor)
+    // …which passes every field of it to the image it renders.
+    const { props } = Image(vnode.props as never) as { props: Record<string, unknown> }
+    expect(props.src).toBe('/hero-1920.jpg')
+    expect(props.srcset).toBe(descriptor.srcset)
+    expect(props.width).toBe(1920)
+    expect(props.height).toBe(1080)
+    expect(props.placeholder).toBe(descriptor.placeholder)
+    expect(props.formats).toBe(descriptor.formats)
   })
 })
 
@@ -420,11 +421,12 @@ describe('createImage — HOC composition (bisect-verifies render-props contract
       width: 400,
       height: 300,
       raw: true,
-    }) as { type: string; props: { src: string } }
+    }) as { type: string; props: { src: () => string } }
     // The VNode type IS the string 'img' (raw mode returns <img/> directly),
     // not the wrapper function reference.
     expect(vnode.type).toBe('img')
-    expect(vnode.props.src).toBe('/hero.jpg')
+    // An accessor, so the image follows a changed `src`.
+    expect(vnode.props.src()).toBe('/hero.jpg')
   })
 
   it('default Image (bi-modal dispatcher) returns a VNode whose type is the inner component function', async () => {

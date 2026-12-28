@@ -39,7 +39,7 @@ export function App(props: { conf?: { a: number } }) {
     expect(out).toContain('var conf: AppConf? = nil')
   })
 
-  it('a MIXED union degrades to `Any`; an all-nullish union to `Any?`', () => {
+  it('a MIXED union degrades to `Any`; an all-nullish union to `Never?`', () => {
     const out = swift(`import { Stack, Text } from '@pyreon/primitives'
 export function App(props: { nn?: null; mix: string | number }) {
   return (<Stack><Text>{String(props.mix)}</Text></Stack>)
@@ -47,8 +47,8 @@ export function App(props: { nn?: null; mix: string | number }) {
     // two non-nullish branches → structurally inexpressible
     expect(out).toContain('let mix: Any')
     expect(out).not.toContain('mix: String?')
-    // ZERO non-nullish branches → the optional-Any arm
-    expect(out).toContain('var nn: Any? = nil')
+    // ZERO non-nullish branches → an optional that can only be nil (#5253)
+    expect(out).toContain('var nn: Never? = nil')
   })
 })
 

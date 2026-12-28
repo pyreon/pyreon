@@ -26,3 +26,17 @@ export function onHookCleanup(fn: () => void): void {
   if (scope) scope.add({ dispose: fn })
   else onCleanup(fn)
 }
+
+/**
+ * The same for a hook that begins something on demand: `start()`, `connect()`, `request()`. What it returns says whether the owner
+ * is gone. The hook asks it first: called late, after an `await` for example, it would begin what nothing can end any more.
+ */
+export function onHookEnd(fn: () => void): () => boolean {
+  let isGone = false
+  onHookCleanup(() => {
+    isGone = true
+    fn()
+  })
+
+  return () => isGone
+}

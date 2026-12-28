@@ -1,8 +1,9 @@
 import { createContext as pyreonCreateContext, h } from '@pyreon/core'
 import type { VNode, VNodeChild } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import type { RenderContext } from '../jsx-runtime'
-import { beginRender, endRender, jsx } from '../jsx-runtime'
+import { INSERTION } from '@pyreon/runtime-dom/compat'
+import { jsx } from '../jsx-runtime'
+import { createHookRunner, withHookCtx } from '@pyreon/test-utils/compat'
 import {
   act,
   Children,
@@ -57,41 +58,6 @@ function container(): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   return el
-}
-
-function createHookRunner() {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingInsertionEffects: [],
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-  }
-  return {
-    ctx,
-    run<T>(fn: () => T): T {
-      beginRender(ctx)
-      const result = fn()
-      endRender()
-      return result
-    },
-  }
-}
-
-function withHookCtx<T>(fn: () => T): T {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingInsertionEffects: [],
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-  }
-  beginRender(ctx)
-  const result = fn()
-  endRender()
-  return result
 }
 
 // ─── useSyncExternalStore ──────────────────────────────────────────────────
@@ -326,67 +292,6 @@ describe('use', () => {
     const result = use(Ctx)
     expect(result).toBe('hello')
   })
-
-  test('returns value from resolved promise synchronously', async () => {
-    const p = Promise.resolve(42)
-    // First call triggers the .then() registration in the cache
-    try {
-      use(p)
-    } catch {
-      // Expected: first call throws the promise (pending state)
-    }
-    // Let the promise .then() callback run to update the cache
-    await new Promise<void>((r) => queueMicrotask(r))
-    await new Promise<void>((r) => queueMicrotask(r))
-
-    const result = use(p)
-    expect(result).toBe(42)
-  })
-
-  test('throws promise for Suspense when pending', () => {
-    let resolveFn: (v: string) => void = () => {}
-    const p = new Promise<string>((r) => {
-      resolveFn = r
-    })
-    expect(() => use(p)).toThrow(p)
-    // Clean up
-    resolveFn('done')
-  })
-
-  test('throws error from rejected promise', async () => {
-    const err = new Error('fail')
-    const p = Promise.reject(err)
-    // Suppress unhandled rejection
-    p.catch(() => {})
-    // First call registers the .then/.catch in the cache
-    try {
-      use(p)
-    } catch {
-      // Expected: first call throws the promise (pending)
-    }
-    // Let the rejection callback run
-    await new Promise<void>((r) => queueMicrotask(r))
-    await new Promise<void>((r) => queueMicrotask(r))
-
-    expect(() => use(p)).toThrow(err)
-  })
-
-  test('caches promise result across calls', async () => {
-    const p = Promise.resolve('cached')
-    // First call registers in cache
-    try {
-      use(p)
-    } catch {
-      // Expected: pending
-    }
-    await new Promise<void>((r) => queueMicrotask(r))
-    await new Promise<void>((r) => queueMicrotask(r))
-
-    const r1 = use(p)
-    const r2 = use(p)
-    expect(r1).toBe(r2)
-    expect(r1).toBe('cached')
-  })
 })
 
 // ─── startTransition ───────────────────────────────────────────────────────
@@ -436,8 +341,11 @@ describe('isValidElement', () => {
     expect(isValidElement({ props: {} })).toBe(false)
   })
 
-  test('returns true for object with type and props', () => {
-    expect(isValidElement({ type: 'div', props: {} })).toBe(true)
+  test('returns true for an element, false for a plain object with its keys', () => {
+    const element = h('div', null)
+    expect(isValidElement(element)).toBe(true)
+    expect(isValidElement({ ...element })).toBe(true)
+    expect(isValidElement(JSON.parse(JSON.stringify(element)))).toBe(false)
   })
 })
 
@@ -474,12 +382,12 @@ describe('useInsertionEffect', () => {
     runner.run(() => {
       useInsertionEffect(() => {}, [1, 2])
     })
-    expect(runner.ctx.pendingInsertionEffects).toHaveLength(1)
+    expect(runner.effects(INSERTION)).toBe(1)
 
     runner.run(() => {
       useInsertionEffect(() => {}, [1, 2])
     })
-    expect(runner.ctx.pendingInsertionEffects).toHaveLength(0)
+    expect(runner.effects(INSERTION)).toBe(0)
   })
 
   test('re-fires when deps change', () => {
@@ -487,12 +395,12 @@ describe('useInsertionEffect', () => {
     runner.run(() => {
       useInsertionEffect(() => {}, [1])
     })
-    expect(runner.ctx.pendingInsertionEffects).toHaveLength(1)
+    expect(runner.effects(INSERTION)).toBe(1)
 
     runner.run(() => {
       useInsertionEffect(() => {}, [2])
     })
-    expect(runner.ctx.pendingInsertionEffects).toHaveLength(1)
+    expect(runner.effects(INSERTION)).toBe(1)
   })
 
   test('cleanup runs before re-fire', async () => {
@@ -654,18 +562,20 @@ describe('flushSync', () => {
     expect(result).toBe(42)
   })
 
-  test('state updates inside are scheduled', () => {
-    const runner = createHookRunner()
-    let rerenders = 0
-    runner.ctx.scheduleRerender = () => {
-      rerenders++
-    }
+  test('the change is on the page when it returns, with what a layout effect made of it', () => {
+    const el = container()
+    let open!: (value: boolean) => void
+    const App = () => {
+      const [isOpen, setOpen] = useState(false)
+      const [size, setSize] = useState(0)
+      open = setOpen
+      useLayoutEffect(() => setSize(isOpen ? 10 : 0), [isOpen])
 
-    const [, setCount] = runner.run(() => useState(0))
-    flushSync(() => {
-      setCount(1)
-    })
-    expect(rerenders).toBe(1)
+      return jsx('p', { children: `${isOpen} ${size}` })
+    }
+    mount(jsx(App, {}), el)
+    flushSync(() => open(true))
+    expect(el.textContent).toBe('true 10')
   })
 })
 
@@ -698,6 +608,19 @@ describe('version', () => {
 
 // ─── useReducer 3rd arg ───────────────────────────────────────────────────
 
+describe('useReducer with a function as its state', () => {
+  test('keeps it, as React does', () => {
+    const one = () => 1
+    const two = () => 2
+    const runner = createHookRunner()
+    const render = () => runner.run(() => useReducer((_: () => number, next: () => number) => next, one))
+    const [state, dispatch] = render()
+    expect(state).toBe(one)
+    dispatch(two)
+    expect(render()[0]).toBe(two)
+  })
+})
+
 describe('useReducer 3rd arg (init function)', () => {
   test('init function is called with initialArg', () => {
     const runner = createHookRunner()
@@ -729,7 +652,7 @@ describe('useReducer 3rd arg (init function)', () => {
 
 describe('forwardRef displayName', () => {
   test('sets displayName from render function name', () => {
-    function MyInput(_props: Record<string, unknown>, _ref: { current: unknown } | null) {
+    function MyInput(_props: object, _ref: ForwardedRef<HTMLInputElement>) {
       return h('input', {})
     }
     const Forwarded = forwardRef(MyInput)
@@ -755,71 +678,41 @@ describe('memo displayName', () => {
   })
 })
 
-// ─── onChange -> onInput mapping ───────────────────────────────────────────
-
-describe('onChange -> onInput mapping', () => {
-  test('input element onChange maps to onInput', () => {
-    const handler = () => {}
-    const vnode = jsx('input', { onChange: handler })
-    expect(vnode.props.onInput).toBe(handler)
-    expect(vnode.props.onChange).toBeUndefined()
-  })
-
-  test('textarea element onChange maps to onInput', () => {
-    const handler = () => {}
-    const vnode = jsx('textarea', { onChange: handler })
-    expect(vnode.props.onInput).toBe(handler)
-    expect(vnode.props.onChange).toBeUndefined()
-  })
-
-  test('non-form element onChange stays as onChange', () => {
-    const handler = () => {}
-    const vnode = jsx('div', { onChange: handler })
-    expect(vnode.props.onChange).toBe(handler)
-  })
-})
-
-// ─── autoFocus mapping ─────────────────────────────────────────────────────
-
-describe('autoFocus mapping', () => {
-  test('autoFocus maps to autofocus', () => {
-    const vnode = jsx('input', { autoFocus: true })
-    expect(vnode.props.autofocus).toBe(true)
-    expect(vnode.props.autoFocus).toBeUndefined()
-  })
-})
-
 // ─── defaultValue / defaultChecked ─────────────────────────────────────────
 
 describe('defaultValue / defaultChecked', () => {
-  test('defaultValue maps to value when no value prop', () => {
-    const vnode = jsx('input', { defaultValue: 'hello' })
-    expect(vnode.props.value).toBe('hello')
-    expect(vnode.props.defaultValue).toBeUndefined()
-  })
+  test('fill the field once, and leave it to the user after that', async () => {
+    const el = container()
+    let setN!: (n: number) => void
+    const Form = () => {
+      const [n, set] = useState(0)
+      setN = set
+      return jsx('form', {
+        title: String(n),
+        children: [
+          jsx('input', { defaultValue: 'hello' }),
+          jsx('input', { type: 'checkbox', defaultChecked: true }),
+          jsx('textarea', { defaultValue: 'long' }),
+        ],
+      })
+    }
+    mount(jsx(Form, {}), el)
+    const [text, box] = el.querySelectorAll('input')
+    const area = el.querySelector('textarea')!
+    expect([text!.value, box!.checked, area.value]).toEqual(['hello', true, 'long'])
 
-  test('defaultChecked maps to checked when no checked prop', () => {
-    const vnode = jsx('input', { defaultChecked: true })
-    expect(vnode.props.checked).toBe(true)
-    expect(vnode.props.defaultChecked).toBeUndefined()
+    text!.value = 'typed'
+    box!.checked = false
+    area.value = 'more'
+    await act(() => setN(1))
+    expect(el.querySelector('form')!.title).toBe('1')
+    expect(el.querySelector('input')).toBe(text)
+    expect([text!.value, box!.checked, area.value]).toEqual(['typed', false, 'more'])
   })
 
   test('defaultValue does NOT override explicit value prop', () => {
     const vnode = jsx('input', { value: 'explicit', defaultValue: 'fallback' })
     expect(vnode.props.value).toBe('explicit')
-  })
-})
-
-// ─── suppressHydrationWarning / suppressContentEditableWarning ─────────────
-
-describe('suppressHydrationWarning / suppressContentEditableWarning', () => {
-  test('props are stripped', () => {
-    const vnode = jsx('div', {
-      suppressHydrationWarning: true,
-      suppressContentEditableWarning: true,
-    })
-    expect(vnode.props.suppressHydrationWarning).toBeUndefined()
-    expect(vnode.props.suppressContentEditableWarning).toBeUndefined()
   })
 })
 
@@ -867,24 +760,12 @@ describe('Component', () => {
     expect(comp.state).toEqual({})
   })
 
-  test('setState warns', () => {
-    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const comp = new Component({})
+  test('an instance made by hand has its state at once', () => {
+    const comp = new Component<object, { x: number }>({})
     comp.setState({ x: 1 })
-    expect(spy).toHaveBeenCalledWith(
-      expect.stringContaining('Class component setState is not supported'),
-    )
-    spy.mockRestore()
-  })
-
-  test('forceUpdate warns', () => {
-    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const comp = new Component({})
+    comp.setState((state) => ({ x: state.x + 1 }))
     comp.forceUpdate()
-    expect(spy).toHaveBeenCalledWith(
-      expect.stringContaining('Class component forceUpdate is not supported'),
-    )
-    spy.mockRestore()
+    expect(comp.state).toEqual({ x: 2 })
   })
 })
 
@@ -972,18 +853,6 @@ describe('real-world integration patterns', () => {
     expect(el.textContent).toBe('1')
   })
 
-  test('controlled input form with onChange', () => {
-    const vnode = jsx('input', {
-      type: 'text',
-      value: 'hello',
-      onChange: () => {},
-    })
-    // onChange should be mapped to onInput for input elements
-    expect(vnode.props.onInput).toBeDefined()
-    expect(vnode.props.onChange).toBeUndefined()
-    expect(vnode.props.value).toBe('hello')
-  })
-
   test('context provider chain', () => {
     const ThemeCtx = pyreonCreateContext('light')
     const result = use(ThemeCtx)
@@ -1034,12 +903,6 @@ describe('real-world integration patterns', () => {
     expect(effectLog).toContain('effect:0')
   })
 
-  test('select element onChange maps to onInput', () => {
-    const handler = () => {}
-    const vnode = jsx('select', { onChange: handler })
-    expect(vnode.props.onInput).toBe(handler)
-    expect(vnode.props.onChange).toBeUndefined()
-  })
 })
 
 // ─── Children.forEach index fix ───────────────────────────────────────────
@@ -1109,36 +972,23 @@ describe('useActionState async transitions', () => {
   test('isPending transitions false → true → false during async action', async () => {
     const runner = createHookRunner()
     let resolveFn: (v: number) => void = () => {}
-    runner.ctx.scheduleRerender = () => {}
-
-    const [, dispatch] = runner.run(() =>
-      useActionState(
-        (_s: number, _p: number) => new Promise<number>((r) => { resolveFn = r }),
-        0,
-      ),
-    )
+    const action = (_s: number, _p: number) => new Promise<number>((r) => { resolveFn = r })
+    const render = () => runner.run(() => useActionState(action, 0))
+    const [, dispatch] = render()
 
     // Initially not pending
-    const [, , isPending0] = runner.run(() =>
-      useActionState((_s: number, _p: number) => Promise.resolve(0), 0),
-    )
-    expect(isPending0).toBe(false)
+    expect(render()[2]).toBe(false)
 
     // After dispatch, should be pending
     dispatch(1)
-    const [, , isPending1] = runner.run(() =>
-      useActionState((_s: number, _p: number) => Promise.resolve(0), 0),
-    )
-    expect(isPending1).toBe(true)
+    expect(render()[2]).toBe(true)
 
     // After resolve, should no longer be pending
     resolveFn(42)
     await new Promise<void>((r) => queueMicrotask(r))
-    const [state, , isPending2] = runner.run(() =>
-      useActionState((_s: number, _p: number) => Promise.resolve(0), 0),
-    )
+    const [state, , isPending] = render()
     expect(state).toBe(42)
-    expect(isPending2).toBe(false)
+    expect(isPending).toBe(false)
   })
 })
 
@@ -1169,16 +1019,16 @@ describe('PureComponent additional', () => {
 // ─── Hook count tracking ──────────────────────────────────────────────────
 
 describe('hook count tracking', () => {
-  test('_hookCount is tracked between renders', () => {
+  test('two hooks', () => {
     const runner = createHookRunner()
     runner.run(() => { useState(0); useState(0) })
-    expect(runner.ctx._hookCount).toBe(2)
+    expect(runner.ctx.hooks.length).toBe(2)
   })
 
-  test('_hookCount updates on re-render', () => {
+  test('three hooks', () => {
     const runner = createHookRunner()
     runner.run(() => { useState(0); useState(0); useState(0) })
-    expect(runner.ctx._hookCount).toBe(3)
+    expect(runner.ctx.hooks.length).toBe(3)
   })
 })
 
@@ -1401,21 +1251,6 @@ describe('jsx runtime additional', () => {
   test('jsx with null key does not set key prop', () => {
     const vnode = jsx('div', {}, null)
     expect(vnode.props.key).toBeUndefined()
-  })
-
-  test('input onChange does not override existing onInput', () => {
-    const inputHandler = () => 'input'
-    const changeHandler = () => 'change'
-    const vnode = jsx('input', { onInput: inputHandler, onChange: changeHandler })
-    // onInput already set, onChange should be deleted but onInput preserved
-    expect(vnode.props.onInput).toBe(inputHandler)
-    expect(vnode.props.onChange).toBeUndefined()
-  })
-
-  test('textarea defaultValue maps to value', () => {
-    const vnode = jsx('textarea', { defaultValue: 'default text' })
-    expect(vnode.props.value).toBe('default text')
-    expect(vnode.props.defaultValue).toBeUndefined()
   })
 
   test('textarea defaultValue does NOT override explicit value', () => {
@@ -1643,8 +1478,7 @@ describe('compat context', () => {
     }
 
     mount(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      jsx(Ctx.Provider as any, { value: 'world', children: jsx(Consumer, {}) }),
+      jsx(Ctx.Provider, { value: 'world', children: jsx(Consumer, {}) }),
       el,
     )
     expect(readValue).toBe('world')

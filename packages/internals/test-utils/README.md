@@ -8,6 +8,8 @@ Testing utilities for Pyreon UI system + framework tests. Eliminates boilerplate
 
 - `@pyreon/test-utils` — happy-dom / Node-vitest helpers (theme context, mocks, mount + reactive helpers).
 - `@pyreon/test-utils/browser` — real-Chromium helpers (`mountInBrowser`, `flush`) for `*.browser.test.ts(x)` files.
+- `@pyreon/test-utils/load-streamed` — `loadStreamed(html)`: a page from `renderToStream` in the document, after its own scripts ran.
+- `@pyreon/test-utils/cookie-names` — `cookieNameCases(name)` and `cookieValueCases(name)`: which cookie every reader of a `Cookie` header must find for a name, and which value it must return. Run it in the suite of each package that reads one.
 
 ## Main entry (`@pyreon/test-utils`)
 
@@ -130,6 +132,16 @@ The "parent runs once" pattern catches the bug fixed in PR #191 — a parent com
 `measureComplexity(run, baseN, options)` samples two input sizes and returns their growth ratio; `expectSubQuadratic` throws when the measurement is unmeasurable or exceeds the bound. Both default to `cpuClock`, this process's CPU time in milliseconds (`performance.now` where `process.cpuUsage` is missing), so time spent waiting for a core on a loaded runner is not counted. Ratios reduce sensitivity to machine speed, but JIT, GC and allocation costs can still skew measurements.
 
 `countStringOps(fn)` runs a synchronous function with `RegExp.prototype.exec` and the common `String.prototype` methods patched, and returns `{ result, regexSources, stringCalls }`. Every regex method reaches `exec`, so `regexSources` lists each pattern that ran. Use it instead of timing to prove a no-backtracking or linear-scan claim: assert the allowed patterns and an equal `stringCalls` at two input sizes. Indexed access (`s[i]`) is not counted.
+
+### Regular expression steps (`@pyreon/test-utils/regex-steps`)
+
+`countRegexSteps(fn)` runs a synchronous function and counts the backtracking steps of every regular expression it executes, on a small matcher that is checked against the engine's own verdict. `superLinearInput(run, samples)` uses it to look for an input on which `run` costs more than linear time: it repeats short units after every prefix of the accepted `samples` and compares two sizes. It returns a description of the input, or `null`:
+
+```ts
+expect(superLinearInput((value) => schema.is(value), ['2026-12-22'])).toBeNull()
+```
+
+Lookbehind, backreferences and the `v` flag throw.
 
 Tests of the helpers' sampling policy use `options.clock`, a monotonic millisecond clock advanced by counted work. This keeps calibration, resampling and verdict controls deterministic without replacing the real clock used to measure an operation. A flat, unmeasurable operation still stops growing before retained fixtures can exhaust the heap.
 

@@ -313,3 +313,63 @@ describe('lazy — a failed load is retried (#5194)', () => {
   })
 })
 
+// #5458: several boundaries hold one lazy. A failure is told to each of them
+// once, and being told is no reason to load.
+describe('lazy: each boundary has its own view of a failed load (#5458)', () => {
+  const setup = (failures = Number.POSITIVE_INFINITY) => {
+    const calls = { n: 0 }
+    const Comp = lazy((): Promise<{ default: ComponentFn }> => {
+      calls.n++
+      return calls.n <= failures ? Promise.reject(new Error(`try ${calls.n}`)) : Promise.resolve({ default: () => null })
+    })
+
+    return { calls, Comp, settled: () => Comp.__load!() }
+  }
+  /** The message a view's answer throws when it is rendered; otherwise the answer. */
+  const said = (answer: VNode | true | null) => {
+    if (answer === true || answer === null) return answer
+    try {
+      return (answer.type as ComponentFn)(answer.props)
+    } catch (e) {
+      return (e as Error).message
+    }
+  }
+
+  test('every view that waited is told the failure, and none loads again', async () => {
+    const { calls, Comp, settled } = setup()
+    const views = [Comp.__view!(), Comp.__view!(), Comp.__view!()]
+    expect(views.map((view) => said(view()))).toEqual([true, true, true])
+    await settled()
+    expect(views.map((view) => said(view()))).toEqual(['try 1', 'try 1', 'try 1'])
+    expect(calls.n).toBe(1)
+  })
+
+  test('asked again after it was told, a view loads again, and the others hear how that went', async () => {
+    const { calls, Comp, settled } = setup(2)
+    const [a, b] = [Comp.__view!(), Comp.__view!()]
+    a()
+    b()
+    await settled()
+    a()
+    b()
+    expect(said(a())).toBe(true)
+    // In flight, whoever asks waits for the same load.
+    expect(said(b())).toBe(true)
+    await settled()
+    expect([said(a()), said(b())]).toEqual(['try 2', 'try 2'])
+    expect(calls.n).toBe(2)
+    a()
+    await settled()
+    expect([said(a()), said(b())]).toEqual([null, null])
+    expect(calls.n).toBe(3)
+  })
+
+  test('a new view shows a failure nobody has shown, and loads again after one that was shown', async () => {
+    const { calls, Comp, settled } = setup()
+    await settled()
+    expect(said(Comp.__view!()())).toBe('try 1')
+    expect(calls.n).toBe(1)
+    expect(said(Comp.__view!()())).toBe(true)
+    expect(calls.n).toBe(2)
+  })
+})

@@ -14,7 +14,7 @@
  * `tests/integration/dev-proxy.test.ts`.
  */
 import { describe, expect, it } from 'vitest'
-import { matchesProxyContext } from '../vite-plugin'
+import { matchesProxyContext } from '../proxy-context'
 
 describe('matchesProxyContext — Vite doesProxyContextMatchUrl parity', () => {
   it('prefix context matches URLs under it', () => {

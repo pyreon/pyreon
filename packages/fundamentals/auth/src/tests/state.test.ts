@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { effect } from '@pyreon/reactivity'
 import { beginAuthorization, createAuth, google, keycloak, memoryFlowStore, parseCallback, withPreset } from '../index'
 import type { FetchLike } from '../index'
 import { _resetRedirectClaims } from '../redirects'
@@ -42,6 +43,24 @@ describe('createAuth', () => {
     await auth.handleCallback(cbFor(redirects[0]!))
     expect(auth.status()).toBe('signedIn')
     expect(auth.tokens()?.access_token).toBe('at')
+  })
+
+  it('pending() is true from the sign-in to its outcome, and error() is undefined when nothing went wrong', async () => {
+    const { auth, redirects } = setup()
+    const seen: boolean[] = []
+    const watch = effect(() => void seen.push(auth.pending()))
+    expect(auth.error()).toBeUndefined()
+    await auth.signIn()
+    expect(auth.pending()).toBe(true)
+    await auth.handleCallback(cbFor(redirects[0]!))
+    expect([auth.pending(), auth.error()]).toEqual([false, undefined])
+    await auth.handleCallback('https://app.example/cb?code=c&state=nope')
+    expect([auth.pending(), auth.error()?.code]).toEqual([false, 'unknown_flow'])
+    expect(await auth.signOut()).toEqual({ revoked: false, error: undefined })
+    expect(auth.error()).toBeUndefined()
+    expect(seen[0]).toBe(false)
+    expect(seen).toContain(true)
+    watch.dispose()
   })
 
   it('a flow is single-use', async () => {

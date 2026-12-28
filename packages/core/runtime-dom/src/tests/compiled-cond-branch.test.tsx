@@ -240,13 +240,12 @@ for (const [name, compile] of backends) {
     })
   })
 
-  // <Show>/<Switch> are unchanged by this PR (main's accessor implementation).
-  // These lock what they keep and what they rebuild on a same-truthiness
-  // re-run, so the docs that state it stay true: only a <Show> with one
-  // or several compiled-template children (NativeItems, the runtime's identity
-  // skip) are kept; a component, an h() child, several children holding one
-  // and a <Switch>'s picked branch (templated or a component) are rebuilt.
-  describe(`<Show> / <Switch> on a same-truthiness re-run, as on main (${name})`, () => {
+  // What <Show> and <Switch> keep and what they rebuild when the condition runs
+  // again with the same answer, so the docs that state it stay true. One or
+  // several compiled-template children are kept, as in a ternary; a component, an
+  // h() child and several children holding one are rebuilt, where a ternary keeps
+  // a single one.
+  describe(`<Show> / <Switch> on a same-truthiness re-run (${name})`, () => {
     const showSrc = (child: string) =>
       `const App = () => <div><Show when={() => S.n() > 5} fallback={<span>small</span>}>${child}</Show></div>`
     const counter = () => {
@@ -282,7 +281,7 @@ for (const [name, compile] of backends) {
       expect(root.querySelector('input.b')).toBe(b)
     })
 
-    it('<Switch> rebuilds even a templated <Match> child while the same branch stays picked', () => {
+    it('<Switch>: a templated <Match> child is kept while the same branch stays picked', () => {
       const n = signal(6)
       const { App } = load(
         compile,
@@ -290,9 +289,11 @@ for (const [name, compile] of backends) {
         { n },
       )
       const { root } = mountApp(App)
-      const input = root.querySelector('input')
+      const input = root.querySelector('input')!
+      input.value = 'typed'
       n.set(7)
-      expect(root.querySelector('input')).not.toBe(input)
+      expect(root.querySelector('input')).toBe(input)
+      expect(input.value).toBe('typed')
       expect(strip(root.innerHTML)).toBe('<div><label><input></label></div>')
     })
 

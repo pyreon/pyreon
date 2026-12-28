@@ -15,8 +15,8 @@ bun add @pyreon/upload @pyreon/reactivity
 
 | Entry | What |
 | --- | --- |
-| `@pyreon/upload/core` | validation, `sniffType`, chunk planning, progress math, error taxonomy, resume store; no dependencies |
-| `@pyreon/upload` | the core plus `createUploader`, `useUploader`, `useFilePicker`, `useFileDrop` |
+| `@pyreon/upload/core` | validation, `sniffType`, chunk planning, progress math, error taxonomy; no dependencies |
+| `@pyreon/upload` | the core plus `createUploader`, `useUploader`, `createResumeStore`, `useFilePicker`, `useFileDrop` |
 | `@pyreon/upload/transport-xhr`, `-chunked`, `-s3`, `-tus` | one transport each; none imports another |
 | `@pyreon/upload/components` | headless `<FileDrop>` and `<FilePicker>` |
 | `@pyreon/upload/form`, `@pyreon/upload/query` | adapters for `@pyreon/form` and `@pyreon/query` |
@@ -46,6 +46,7 @@ Things worth knowing:
 - Progress never goes backwards and is written to signals once per animation frame.
 - Only failures a retry can fix are retried (network, timeouts, 408, 425, 429 with `Retry-After`, 5xx); never another 4xx.
 - `dispose()` aborts requests and removes timers, listeners and object URLs; creating anything on the server is inert.
+- `resetScope('user')` (from `@pyreon/reactivity`), at sign-out, cancels every upload, empties the queues and forgets the resume entries.
 - The drop zone is a labelled `role="button"` (Enter and Space open the dialog), refusals are announced in a live region with their reasons, and focus returns to the zone.
 
 Full guide with recipes, the chunked server contract and reference handlers, the security notes and a "coming from" table: [docs/upload](https://pyreon.dev/docs/upload).

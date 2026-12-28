@@ -65,6 +65,6 @@ Options are read once. Pass a function so `queryKey` can track signals: `useQuer
 
 ### Manual `new URLSearchParams(...)` in a router app
 
-[`pyreon/prefer-typed-search-params`]: use `useTypedSearchParams({ page: 'number', q: 'string' })` from `@pyreon/router` (typed, coerced, NaN-guarded, SSR-safe).
+[`pyreon/prefer-typed-search-params`]: declare the keys on the route (`export const search = defineSearch(s.object({ … }))`), read them with `useSearch()` from `@pyreon/router` and write them with `useUrlState(search)` from `@pyreon/url-state` (validated, typed, the same on the server).
 
 ---

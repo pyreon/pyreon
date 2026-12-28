@@ -175,7 +175,7 @@ describe('compat-mode resolveId — framework-importer carve-out', () => {
   // makes these tests fail with the redirected jsx-runtime path.
 
   const repoRoot = resolve(import.meta.dirname, '../../../../..')
-  const frameworkImporter = `${repoRoot}/packages/zero/zero/src/link.tsx`
+  const frameworkImporter = `${repoRoot}/packages/zero/zero/src/image.tsx`
   const userImporter = `${repoRoot}/examples/some-user-app/src/foo.tsx`
   // The 4 existing compat-layer example apps under `examples/` have
   // package.json names like `@pyreon/example-react-compat`. The carve-out

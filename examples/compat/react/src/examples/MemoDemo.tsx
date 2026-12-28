@@ -16,8 +16,8 @@ export default function MemoDemo() {
     <Demo
       title="Component Memoization"
       apis="memo"
-      code={`// In Pyreon, components run once — memo is a no-op
-// Kept for API compatibility
+      code={`// memo compares the props before a component runs again.
+// A parent update mounts its children again, so here the child runs each time.
 const Expensive = memo(function Expensive({ value }) {
   return <p>Value: {value}</p>;
 });`}
@@ -26,7 +26,7 @@ const Expensive = memo(function Expensive({ value }) {
       <button type="button" onClick={() => setCount((c) => c + 1)}>
         Parent re-render ({count})
       </button>
-      <p class="muted">memo is a no-op — Pyreon components run once</p>
+      <p class="muted">React skips the child here. In this version it runs again, because a parent update mounts its children again.</p>
     </Demo>
   )
 }

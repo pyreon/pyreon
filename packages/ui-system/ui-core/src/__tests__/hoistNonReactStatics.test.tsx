@@ -15,10 +15,11 @@ describe('hoistNonReactStatics', () => {
     expect((Target as any).anotherStatic).toBe(42)
   })
 
-  it('does not copy component statics (displayName, defaultProps)', () => {
+  it('does not copy component statics (displayName, defaultProps, passesClass)', () => {
     const Source = () => null
     Source.displayName = 'SourceComponent'
     ;(Source as any).defaultProps = { bar: 1 }
+    ;(Source as any).passesClass = true
     ;(Source as any).customProp = 'should copy'
 
     const Target = () => null
@@ -28,6 +29,7 @@ describe('hoistNonReactStatics', () => {
 
     expect(Target.displayName).toBe('TargetComponent')
     expect((Target as any).defaultProps).toBeUndefined()
+    expect((Target as any).passesClass).toBeUndefined()
     expect((Target as any).customProp).toBe('should copy')
   })
 

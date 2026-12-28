@@ -1,4 +1,4 @@
-import { effect, signal } from '@pyreon/reactivity'
+import { effect, renderEffect, setErrorHandler, signal } from '@pyreon/reactivity'
 import { describe, expect, it } from 'vitest'
 import { defineStore } from '../index'
 import type { MutationInfo } from '../index'
@@ -107,6 +107,42 @@ describe('@pyreon/store — patch() exception safety', () => {
     api.dispose()
   })
 
+  for (const form of ['object', 'function'] as const) {
+    for (const listens of [true, false]) {
+      it(`the ${form} form throws, and so does a reader of what it wrote: neither error is lost (${listens ? 'with' : 'no'} subscriber)`, () => {
+        const reported: string[] = []
+        setErrorHandler((err) => reported.push((err as Error).message))
+        const use = defineStore(`exc-two-${form}-${listens}`, () => ({ a: signal(0), b: signal(0) }))
+        const api = use()
+        if (listens) api.subscribe(() => {})
+        const stop = renderEffect(() => {
+          if (api.store.a() === 1) throw new Error('reader')
+        })
+        const boom = (): number => {
+          throw new Error('patch')
+        }
+        const patch = () =>
+          form === 'object'
+            ? api.patch({
+                a: 1,
+                get b(): number {
+                  return boom()
+                },
+              })
+            : api.patch((state) => {
+                state.a.set(1)
+                boom()
+              })
+        expect(patch).toThrow('patch')
+        expect(reported).toEqual(['reader'])
+        expect(api.store.a()).toBe(1)
+        stop()
+        api.dispose()
+        setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+      })
+    }
+  }
+
   it('a throwing sig.set() resumes the detector via finally (wrapped-signal write failure)', () => {
     const use = defineStore('exc-set-throw', () => ({ a: signal(0), b: signal(0) }))
     const api = use()
@@ -142,13 +178,17 @@ describe('@pyreon/store — patch() exception safety', () => {
     const muts: MutationInfo[] = []
     api.subscribe((m) => muts.push(m))
     // A raw listener on `a` (NOT the store's detector) that throws when the
-    // batch drain dispatches it — reactivity lets raw subscribe listeners
-    // throw straight past the effect queue.
+    // batch drain dispatches it. Its error is not the business of `patch()`:
+    // it goes to the error handler.
     const off = api.store.a.subscribe(() => {
       throw new Error('listener boom')
     })
 
-    expect(() => api.patch({ a: 1, b: 2 })).toThrow('listener boom')
+    const told: unknown[] = []
+    setErrorHandler((err) => told.push(err))
+    api.patch({ a: 1, b: 2 })
+    setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+    expect(told.map(String)).toEqual(['Error: listener boom'])
     off()
 
     // Both fields were written; the ONE patch notification must still have

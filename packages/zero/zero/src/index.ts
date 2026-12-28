@@ -61,14 +61,14 @@ export {
 	usePreconnect,
 	usePreload,
 } from "./use-resource-hints";
-export type { LinkProps, LinkRenderProps, UseLinkReturn } from "./link";
-export { createLink, Link, prefetchRoute, useLink } from "./link";
+export type { LinkProps, UseLinkReturn } from "./link";
+export { Link, useLink } from "./link";
 export type {
   RegisteredRoutes,
   RouteHref,
   RouteParams,
   RoutePath,
-} from "./route-types";
+} from "@pyreon/router";
 export { extractRouteParams, generateRouteTypes } from "./route-types";
 export type { ScriptProps, ScriptRenderProps, ScriptStrategy, UseScriptReturn } from "./script";
 export { createScript, Script, useScript } from "./script";
@@ -89,18 +89,17 @@ export { activateServerIslands, serverIsland } from "@pyreon/server/client";
 
 // ─── Theme (browser-safe) ───────────────────────────────────────────────────
 
-export type { Theme } from "./theme";
 export {
-	initTheme,
-	resolvedTheme,
-	setSSRThemeDefault,
-	setTheme,
-	ThemeToggle,
-	theme,
-	themeScript,
-	themeScriptCspHash,
-	toggleTheme,
-} from "./theme";
+	initColorMode,
+	resolvedColorMode,
+	setSSRColorModeDefault,
+	setColorMode,
+	ColorModeToggle,
+	colorMode,
+	colorModeScript,
+	colorModeScriptCspHash,
+	toggleColorMode,
+} from "./color-mode";
 
 // ─── I18n hooks (browser-safe) ──────────────────────────────────────────────
 
@@ -108,7 +107,8 @@ export type { I18nRoutingConfig, LocaleContext } from "./i18n-routing";
 export {
 	buildLocalePath,
 	extractLocaleFromPath,
-	setLocale,
+	routeLocale,
+	switchLocale,
 	useLocale,
 } from "./i18n-routing";
 

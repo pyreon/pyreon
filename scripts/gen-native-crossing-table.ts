@@ -13,6 +13,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { escCell } from '../docs/scripts/_md-safe'
 import { type Mechanism, REGISTRY, WEBVIEW_HOST_CAVEATS } from './check-native-coverage'
 
 const DOC = join(import.meta.dirname, '../docs/src/content/docs/multiplatform-libraries.md')
@@ -47,17 +48,6 @@ const SECTIONS: ReadonlyArray<{ mechanism: Mechanism; title: string; blurb: stri
   },
 ]
 
-/** Table cells are MDX: braces and pipes would be parsed as expressions / columns. */
-function cell(text: string): string {
-  return text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\{/g, '&#123;')
-    .replace(/\}/g, '&#125;')
-    .replace(/\|/g, '&#124;')
-    .replace(/</g, '&lt;')
-}
-
 export function renderCrossingTable(): string {
   const out: string[] = [
     START,
@@ -72,8 +62,8 @@ export function renderCrossingTable(): string {
       a.name.localeCompare(b.name),
     )
     if (members.length === 0) continue
-    out.push(`### ${title} (${members.length})`, '', cell(blurb), '', '| Package | How it crosses |', '| --- | --- |')
-    for (const e of members) out.push(`| \`${e.name}\` | ${cell(e.rationale)} |`)
+    out.push(`### ${title} (${members.length})`, '', escCell(blurb), '', '| Package | How it crosses |', '| --- | --- |')
+    for (const e of members) out.push(`| \`${e.name}\` | ${escCell(e.rationale)} |`)
     out.push('')
   }
   out.push(END)

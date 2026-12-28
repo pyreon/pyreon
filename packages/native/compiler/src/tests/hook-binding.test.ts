@@ -40,9 +40,13 @@ describe.each(TARGETS)('hook binding resolution (%s)', (target) => {
   })
 
   it('does NOT lower a same-named hook imported from a non-@pyreon module, and says why', () => {
-    const r = compile(`import { useOnline } from './my-hooks'\n${prim}${body}`, target)
+    const r = compile(`import { useOnline } from '@acme/hooks'\n${prim}${body}`, target)
     expect(r.code).not.toContain(LOWERED)
-    expect(r.warnings.some((w) => w.includes('`useOnline` is imported from `./my-hooks`'))).toBe(true)
+    expect(r.warnings.some((w) => w.includes('`useOnline` is imported from `@acme/hooks`'))).toBe(true)
+  })
+
+  it('a file of the app that is not there stops the build, by the name the author wrote', () => {
+    expect(() => compile(`import { useOnline } from './my-hooks'\n${prim}${body}`, target)).toThrow("`useOnline` cannot be read: './my-hooks' was not found")
   })
 
   it('does NOT lower a different export aliased to a hook name', () => {

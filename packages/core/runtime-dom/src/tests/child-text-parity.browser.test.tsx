@@ -25,6 +25,11 @@ const VALUES: [string, () => unknown, string][] = [
   ['0', () => 0, '0'],
   ['1n', () => BigInt(1), '1'],
   ['{ toString }', () => ({ toString: () => 'T' }), 'T'],
+  [
+    'parsed JSON with the keys of a VNode',
+    () => JSON.parse('{"type":"b","props":{},"children":["x"],"key":null}'),
+    '[object Object]',
+  ],
 ]
 
 const hosts: HTMLElement[] = []

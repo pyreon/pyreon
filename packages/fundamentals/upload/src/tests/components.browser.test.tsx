@@ -1,5 +1,6 @@
 // pyreon-lint-disable-file pyreon/no-raw-addeventlistener -- the tests dispatch and observe real DOM events
 import { h, type VNodeChild } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import axe from 'axe-core'
 import { userEvent } from 'vitest/browser'
@@ -64,7 +65,7 @@ function spyOpen(): { count(): number; restore(): void } {
 
 describe('<FileDrop> markup and attributes', () => {
   it('is a labelled button in the tab order, with busy and disabled state', async () => {
-    const root = render(<FileDrop label="Upload photos" class="zone" busy>Drop photos here</FileDrop>)
+    const root = render(<FileDrop label="Upload photos" class="zone" pending>Drop photos here</FileDrop>)
     const z = zoneOf(root)
 
     expect(z.getAttribute('aria-label')).toBe('Upload photos')
@@ -86,7 +87,7 @@ describe('<FileDrop> markup and attributes', () => {
       <div>
         <FileDrop label="Drop photos here" accept={['image/*']} rules={{ maxSize: 10 }} rejected={(list) => <ul>{list.map((r) => <li>{r.file.name}: {r.rejections[0]!.message}</li>)}</ul>}>Drop photos here</FileDrop>
         <FileDrop label="Nothing" disabled>Nothing</FileDrop>
-        <FileDrop label="Uploading" busy>Uploading</FileDrop>
+        <FileDrop label="Uploading" pending>Uploading</FileDrop>
         <FilePicker>Choose files</FilePicker>
       </div>,
     )
@@ -185,6 +186,76 @@ describe('drag state', () => {
     expect(root.querySelector('p')!.textContent).toBe('drop files')
     fire(zoneOf(root), 'dragenter', transfer(png()))
     expect(root.querySelector('p')!.textContent).toBe('release to upload')
+  })
+
+  it('a render function that reads the state itself is shown again', () => {
+    const root = render(<FileDrop>{(s) => (s.isOver() ? 'release to upload' : 'drop files')}</FileDrop>)
+    const z = zoneOf(root)
+
+    expect(z.textContent).toBe('drop files')
+    fire(z, 'dragenter', transfer(png()))
+    expect(z.textContent).toBe('release to upload')
+    fire(z, 'dragleave', transfer(png()))
+    expect(z.textContent).toBe('drop files')
+  })
+
+  it('ends when the pointer leaves, also when the content under it was replaced', () => {
+    const root = render(<FileDrop>{(s) => (s.isOver() ? <b>release</b> : <i>drop</i>)}</FileDrop>)
+    const z = zoneOf(root)
+    const old = root.querySelector('i')!
+
+    fire(old, 'dragenter', transfer(png()))
+    // The browser goes on with the element that is there now. The old one is off the page: its leave does not reach the zone.
+    fire(root.querySelector('b')!, 'dragenter', transfer(png()))
+    fire(old, 'dragleave', transfer(png()))
+    expect(z.getAttribute('data-drag-over')).toBe('true')
+    fire(root.querySelector('b')!, 'dragleave', transfer(png()))
+    expect(z.hasAttribute('data-drag-over')).toBe(false)
+    expect(z.textContent).toBe('drop')
+  })
+
+  it('ends when a quick pointer is out before it enters the content that replaced the first one', () => {
+    const root = render(<FileDrop>{(s) => (s.isOver() ? <b>release</b> : <i>drop</i>)}</FileDrop>)
+    const z = zoneOf(root)
+    const old = root.querySelector('i')!
+
+    fire(old, 'dragenter', transfer(png()))
+    expect(old.isConnected).toBe(false)
+    expect(z.getAttribute('data-drag-over')).toBe('true')
+    // The browser sends this one to the removed element only.
+    fire(old, 'dragleave', transfer(png()))
+    expect(z.hasAttribute('data-drag-over')).toBe(false)
+    expect(z.textContent).toBe('drop')
+  })
+
+  it('ends when content is replaced after the pointer moved from a child to its parent', () => {
+    const busy = signal(false)
+    const root = render(<FileDrop>{() => (busy() ? <b>uploading</b> : <p><i>drop</i></p>)}</FileDrop>)
+    const z = zoneOf(root)
+    const parent = root.querySelector('p')!
+    const child = root.querySelector('i')!
+
+    fire(child, 'dragenter', transfer(png()))
+    fire(parent, 'dragenter', transfer(png()))
+    fire(child, 'dragleave', transfer(png()))
+    expect(z.getAttribute('data-drag-over')).toBe('true')
+    busy.set(true)
+    fire(parent, 'dragleave', transfer(png()))
+    expect(z.hasAttribute('data-drag-over')).toBe(false)
+  })
+})
+
+describe('content that reads a signal', () => {
+  // `{pending() ? 'uploading' : 'drop'}` as the compiler hands it over.
+  it.each([['FileDrop', FileDrop], ['FilePicker', FilePicker]] as const)('<%s> shows it again when the signal changes', (_name, Part) => {
+    const busy = signal(false)
+    const root = render(<Part>{() => (busy() ? 'uploading' : 'drop')}</Part>)
+    const control = root.querySelector('[role="button"], button')!
+
+    expect(control.textContent).toBe('drop')
+    busy.set(true)
+    expect(control.textContent).toBe('uploading')
+    expect(root.querySelector('[role="button"], button')).toBe(control)
   })
 })
 

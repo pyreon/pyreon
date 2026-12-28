@@ -313,10 +313,21 @@ function generateCase(seed: number, steps: number): Case {
 
 // ─── execution + oracle ─────────────────────────────────────────────────────
 
-class FuzzError extends Error {}
+class FuzzError extends Error {
+  constructor(
+    message: string,
+    /** The computed that threw, and whether something read it at that moment. */
+    readonly node = -1,
+    readonly hadReader = false,
+  ) {
+    super(message)
+  }
+}
 
 interface Stats {
   evaluations: number
+  /** Errors of computeds whose last reader the same flush removed. */
+  droppedErrors: number
   wasted: number
   checks: number
   /**
@@ -332,7 +343,7 @@ interface Stats {
    */
   extraEffectRuns: number
   /**
-   * Subscriptions left after `scope.stop()` in a case that had an extra run:
+   * Subscriptions left after `scope.dispose()` in a case that had an extra run:
    * a nested duplicate first run of an effect overwrites its inner-effect list
    * and the first inner effect is never disposed (B3).
    */
@@ -357,6 +368,8 @@ interface EffectRec {
   disposedInFlush: boolean
   dispose: () => void
   // kind-specific
+  /** The computed a direct updater listens to. */
+  node?: number
   fires?: number
   seen?: number | boolean
   inner?: EffectRec | null
@@ -370,7 +383,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
   const fail = (msg: string) => {
     violations.push(msg)
   }
-  const thrown: unknown[] = []
+  const thrown: FuzzError[] = []
   const reported: unknown[] = []
   setErrorHandler((err) => {
     reported.push(err)
@@ -390,6 +403,8 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
   const lastGood: Array<number | undefined> = Array.from({ length: N }, () => undefined)
   const scope = effectScope()
   const recs = new Map<number, EffectRec>()
+  /** Every inner effect ever made, the ones an untracked outer re-run left alive included. */
+  const inners: EffectRec[] = []
   const writerRecs: Array<{ node: number; runs: number; reads: Array<[number, number]> }> = []
   const sigVals: number[] = []
   const selectorFns: Array<ReturnType<typeof createSelector<number>>> = []
@@ -400,6 +415,32 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
   let extraInCase = false
 
   const get = (j: number): number => getters[j]!()
+
+  /** The tracked reads in progress: the reader is a reader from the moment it asks. */
+  const reading: number[] = []
+  /** A pull by the writer's own code, before the flush: its error is reported at once. */
+  let inBatchBody = false
+  const read = (j: number): number => {
+    reading.push(j)
+    try {
+      return get(j)
+    } finally {
+      reading.pop()
+    }
+  }
+
+  /** Does anything read node `i` now? Derived from what each observer read last, or is reading. */
+  const hasReader = (i: number): boolean => {
+    const readsIt = (rec: { reads: Array<[number, number]> }) => rec.reads.some(([j]) => j === i)
+
+    return (
+      reading.includes(i) ||
+      c.selectors.includes(i) ||
+      writerRecs.some(readsIt) ||
+      [...recs.values(), ...inners].some((rec) => rec.alive && (rec.node === i || readsIt(rec))) ||
+      lastReads.some((reads, j) => reads !== null && !frozen.has(j) && !killedComputeds.has(j) && readsIt({ reads }))
+    )
+  }
 
   // Reference: values of every node given base-signal values and, for `out`
   // nodes, either their formula (settled) or a fixed value (mid-batch).
@@ -468,7 +509,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
             rec.runs++
             const reads: Array<[number, number]> = []
             const v = evalFormula(f, (j) => {
-              const x = get(j)
+              const x = read(j)
               reads.push([j, x])
               return x
             })
@@ -480,7 +521,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
             rec.runs++
             const reads: Array<[number, number]> = []
             const raw = evalFormula(f, (j) => {
-              const x = get(j)
+              const x = read(j)
               reads.push([j, x])
               return x
             })
@@ -500,7 +541,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
         stats.evaluations++
         const reads: Array<[number, number]> = []
         const raw = evalFormula(f, (j) => {
-          const x = get(j)
+          const x = read(j)
           reads.push([j, x])
           return x
         })
@@ -518,7 +559,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
           // deps (as effects do), so it may still pull them on a later check.
           if (prev && prev.length > reads.length && reads.every(([j], k) => prev[k]![0] === j))
             lastReads[i] = [...reads, ...prev.slice(reads.length)]
-          const e = new FuzzError(`computed ${i}`)
+          const e = new FuzzError(`computed ${i}`, i, !inBatchBody && hasReader(i))
           thrown.push(e)
           throw e
         }
@@ -583,7 +624,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
     const prevReads = rec.reads
     const reads: Array<[number, number]> = []
     const v = evalFormula(spec.f, (j) => {
-      const x = get(j)
+      const x = read(j)
       reads.push([j, x])
       return x
     })
@@ -658,6 +699,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
       case 'directComputed': {
         const rec = makeEffectRec(id, 'directComputed', tainted[spec.node]!)
         rec.fires = 0
+        rec.node = spec.node
         recs.set(id, rec)
         const comp = getters[spec.node] as ReturnType<typeof computed<number>>
         rec.dispose = comp.direct(() => {
@@ -698,7 +740,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
         let first = true
         const e = effect(() => {
           rec.runs++
-          rec.reads = [[spec.a, get(spec.a)]]
+          rec.reads = [[spec.a, read(spec.a)]]
           // The previous tracked inner was disposed by this re-run (C12).
           if (rec.inner && !spec.untracked) {
             const old = rec.inner
@@ -710,6 +752,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
             }
           }
           const inner = makeEffectRec(-1, spec.untracked ? 'untrackedInner' : 'inner', false)
+          inners.push(inner)
           const innerSpec: Extract<ObserverSpec, { o: 'effect' }> = {
             o: 'effect',
             f: { k: 'hop', a: spec.b },
@@ -744,7 +787,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
         const target = spec.target
         const e = effect(() => {
           rec.runs++
-          rec.reads = [[spec.a, get(spec.a)]]
+          rec.reads = [[spec.a, read(spec.a)]]
           if (first) {
             first = false
             return
@@ -845,9 +888,15 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
       if (rec.inner) checkLog(rec.inner, `inner of ${rec.id}`)
     }
     // Errors: every throw reported exactly once, nothing else reported (C10).
-    if (reported.length !== thrown.length || reported.some((e) => !thrown.includes(e)))
+    // One exception, and it is exact: a computed that had readers when it threw in
+    // a flush and has none when the flush is over was only needed by what the
+    // flush removed, so its error is dropped (the next read evaluates again). An
+    // error of a computed that still has a reader is therefore always reported.
+    const due = thrown.filter((e) => e.node < 0 || !e.hadReader || hasReader(e.node))
+    stats.droppedErrors += thrown.length - due.length
+    if (reported.length !== due.length || due.some((e) => !reported.includes(e)))
       fail(
-        `${where()}: reported ${reported.length} errors (${reported.map((e) => (e instanceof Error ? e.message : String(e))).join('; ')}), thrown ${thrown.length}`,
+        `${where()}: reported ${reported.length} errors (${reported.map((e) => (e instanceof Error ? e.message : String(e))).join('; ')}), due ${due.length} of ${thrown.length} thrown (${due.map((e) => e.message).join('; ')})`,
       )
     reported.length = 0
     thrown.length = 0
@@ -997,7 +1046,9 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
               // Mid-batch pull: effects have not run, so `out` nodes still
               // hold their pre-op values.
               const mid = reference(sv, outsNow)
+              inBatchBody = true
               const got = untrack(() => get(node))
+              inBatchBody = false
               if (got !== mid[node])
                 fail(
                   `${where()}: mid-batch pull of node ${node} after write ${w} = ${got}, want ${mid[node]} (stale)`,
@@ -1243,7 +1294,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
     }
   }
 
-  // ─── teardown: scope.stop() disposes everything it owns (C12) ───
+  // ─── teardown: scope.dispose() disposes everything it owns (C12) ───
   try {
     for (const rec of recs.values()) {
       if (!rec.alive) continue
@@ -1261,7 +1312,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
         rec.inner.pending = []
       }
     }
-    scope.stop()
+    scope.dispose()
     for (const rec of recs.values()) {
       if (rec.log.join() !== rec.expectLog.join())
         fail(
@@ -1287,7 +1338,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
           if (!STRICT && extraInCase) stats.leakAfterExtraRun++
           else
             fail(
-              `seed ${c.seed} teardown: signal ${i} keeps ${count} subscriber(s) after scope.stop()`,
+              `seed ${c.seed} teardown: signal ${i} keeps ${count} subscriber(s) after scope.dispose()`,
             )
         }
       }
@@ -1302,7 +1353,7 @@ function runCase(c: Case, stats: Stats, stopAtFirst = false): string[] {
 
 function quietRun(c: Case): string[] {
   const s: Stats = {
-    evaluations: 0,
+    evaluations: 0, droppedErrors: 0,
     wasted: 0,
     checks: 0,
     staleAfterEffectWrite: 0,
@@ -1374,7 +1425,7 @@ const STRICT = env('REACTIVITY_FUZZ_STRICT') !== '0'
 
 describe('differential fuzz against a from-scratch reference', () => {
   const stats: Stats = {
-    evaluations: 0,
+    evaluations: 0, droppedErrors: 0,
     wasted: 0,
     checks: 0,
     staleAfterEffectWrite: 0,
@@ -1414,7 +1465,7 @@ describe('differential fuzz against a from-scratch reference', () => {
   test('regression seeds for B1 and B2 run clean', () => {
     for (const seed of [46, 53]) {
       const s: Stats = {
-        evaluations: 0,
+        evaluations: 0, droppedErrors: 0,
         wasted: 0,
         checks: 0,
         staleAfterEffectWrite: 0,

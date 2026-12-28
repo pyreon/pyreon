@@ -231,6 +231,20 @@ describe('`alias` — validated because a malformed one does not fail LOUDLY', (
   })
 })
 
+describe('`allowRequests` — a value that looks applied and is not would open or close the wrong thing', () => {
+  it('accepts origins', async () => {
+    const loaded = await withConfig('export const allowRequests = ["https://api.example.com", "self"]\n')
+    expect(loaded.error).toBeUndefined()
+    expect(loaded.config.allowRequests).toEqual(['https://api.example.com', 'self'])
+  })
+
+  it('names an entry that is not an origin, and applies none', async () => {
+    const loaded = await withConfig('export const allowRequests = ["self", "https://api.example.com/v1"]\n')
+    expect(loaded.error).toContain('"https://api.example.com/v1" is not an origin')
+    expect(loaded.config.allowRequests).toBeUndefined()
+  })
+})
+
 describe('the other optional exports, valid and named-when-not', () => {
   it('takes `ignore` as path fragments and refuses anything else', async () => {
     expect((await withConfig('export const ignore = ["fixtures"]\n')).config.ignore).toEqual(['fixtures'])

@@ -1,6 +1,8 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
 import { isTestFile } from '../../utils/file-roles'
+import { isWriteTarget, replaceExpression } from '../../utils/fix'
+import { isApplicationFile } from '../../utils/project-deps'
 
 /**
  * `pyreon/no-process-dev-gate` — flag bundler-coupled dev-gate patterns
@@ -22,7 +24,10 @@ import { isTestFile } from '../../utils/file-roles'
  *    cast variant). Vite/Rolldown literal-replace this at build time, but
  *    Webpack/esbuild/Rollup/Parcel/Bun/Node-direct don't. In a Pyreon
  *    library shipped to a Next.js (Webpack) app, dev warnings never fire
- *    — even in development. PR #200 introduced this pattern as the
+ *    — even in development. An application is built by its own bundler, so
+ *    there the pattern is fine and not reported. An application is a package
+ *    without `main`, `module`, `browser` and `exports`; a `private` workspace package
+ *    that has one is a library. PR #200 introduced this pattern as the
  *    "correct" replacement for the typeof-process compound; that
  *    direction was wrong for library code.
  *
@@ -40,7 +45,9 @@ import { isTestFile } from '../../utils/file-roles'
  * Reference implementation: `packages/fundamentals/flow/src/layout.ts:warnIgnoredOptions`.
  *
  * **Auto-fix**: replaces the broken expression with
- * `process.env.NODE_ENV !== 'production'`.
+ * `process.env.NODE_ENV !== 'production'`. No fix for an expression with a
+ * comment in it, or where a statement would then start with `(`. Code that
+ * assigns to `import.meta.env.DEV` is not a gate and is not reported.
  *
  * **Server-only exemption**: projects configure `exemptPaths` per-file
  * for server-only code (Node environments where the typeof-process
@@ -184,8 +191,19 @@ export const noProcessDevGate: Rule = {
     // Track ChainExpression-wrapped MemberExpressions so the inner visitor
     // doesn't double-flag the same access.
     const handledNodes = new WeakSet<object>()
+    let program: any
+    const fixOf = (node: any) => {
+      const fix = replaceExpression(context.getSourceText(), program, node, REPLACEMENT)
+
+      return fix ? { fix } : {}
+    }
+    const isAllowed = (node: any) =>
+      isApplicationFile(context.getFilePath()) || isWriteTarget(program, node)
 
     const callbacks: VisitorCallbacks = {
+      Program(node: any) {
+        program = node
+      },
       LogicalExpression(node: any) {
         if (!isTypeofCompound(node)) return
         const span = getSpan(node)
@@ -193,7 +211,7 @@ export const noProcessDevGate: Rule = {
           message:
             '`typeof process !== "undefined" && process.env.NODE_ENV !== "production"` is dead code in real Vite browser bundles — Vite does not polyfill `process`, so the guard is `false` and any wrapped dev warnings never fire. Use the bundler-agnostic `process.env.NODE_ENV !== "production"` (no typeof guard) — every modern bundler replaces it at consumer build time. Reference: `packages/fundamentals/flow/src/layout.ts`.',
           span,
-          fix: { span, replacement: REPLACEMENT },
+          ...fixOf(node),
         })
       },
       ChainExpression(node: any) {
@@ -204,17 +222,18 @@ export const noProcessDevGate: Rule = {
         if (!isImportMetaEnvDev(node)) return
         const inner = unwrap(node)
         if (inner) handledNodes.add(inner)
+        if (isAllowed(node)) return
         const span = getSpan(node)
         context.report({
           message:
             '`import.meta.env.DEV` is Vite/Rolldown-specific. In a Pyreon library shipped to consumers using Webpack (Next.js), esbuild, Rollup, Parcel, or Bun, `import.meta.env.DEV` is undefined and dev warnings never fire — even in development. Use bundler-agnostic `process.env.NODE_ENV !== "production"` instead. Reference: `packages/fundamentals/flow/src/layout.ts`.',
           span,
-          fix: { span, replacement: REPLACEMENT },
+          ...fixOf(node),
         })
       },
       MemberExpression(node: any) {
         if (handledNodes.has(node)) return
-        if (!isImportMetaEnvDev(node)) return
+        if (!isImportMetaEnvDev(node) || isAllowed(node)) return
         // Only flag the OUTERMOST `.DEV` access — the visitor will also
         // hit the inner `.env` MemberExpression, which we want to skip.
         if (node.property?.name !== 'DEV') return
@@ -223,7 +242,7 @@ export const noProcessDevGate: Rule = {
           message:
             '`import.meta.env.DEV` is Vite/Rolldown-specific. In a Pyreon library shipped to consumers using Webpack (Next.js), esbuild, Rollup, Parcel, or Bun, `import.meta.env.DEV` is undefined and dev warnings never fire — even in development. Use bundler-agnostic `process.env.NODE_ENV !== "production"` instead. Reference: `packages/fundamentals/flow/src/layout.ts`.',
           span,
-          fix: { span, replacement: REPLACEMENT },
+          ...fixOf(node),
         })
       },
     }

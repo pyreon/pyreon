@@ -9,7 +9,7 @@ seeAlso: [dev-warnings]
 A date is a string (`'2026-11-18'`), a moment is the number `Date.now()` returns, and a zone is a name you pass. `@pyreon/time` does the arithmetic on those values, so nothing depends on the machine's time zone, and the same code gives the same answer on the server and in the browser.
 
 ```ts
-import { add, diff, startOf, toInstant, toPlainDate, isToday, isPlainDate } from '@pyreon/time/core'
+import { add, diff, startOf, toPlainDate, isToday, isPlainDate } from '@pyreon/time/core'
 
 // Calendar math on date strings: no Date object, no time zone.
 add('2026-01-31', { months: 1 }) // '2026-02-28'

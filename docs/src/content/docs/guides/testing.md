@@ -6,10 +6,10 @@ description: "How to test Pyreon apps — @pyreon/testing (render, screen, fireE
 Pyreon ships an official test kit, **`@pyreon/testing`** — a thin adapter over **[`@testing-library/dom`](https://testing-library.com/docs/dom-testing-library/intro)** (the same foundation under the React, Vue, Solid, and Svelte testing libraries), so the entire Testing-Library API works exactly as you already know it. On top of that it adds a Pyreon-aware `render`/`renderHook` and **reactive-native matchers** that read Pyreon's fine-grained reactive graph — assertions no DOM-only testing library can express. It runs on **vitest**.
 
 ```bash
-bun add -d @pyreon/testing @testing-library/jest-dom
+bun add -d @pyreon/testing
 ```
 
-> `@pyreon/testing` is the public, app-facing kit. The `@pyreon/test-utils` package is framework-internal (used to test Pyreon's own packages) — you don't install it. `@testing-library/jest-dom` is an optional peer for the DOM matchers.
+> `@pyreon/testing` is the public, app-facing kit. The `@pyreon/test-utils` package is framework-internal (used to test Pyreon's own packages) — you don't install it. `@testing-library/jest-dom`, which has the DOM matchers, installs with the kit.
 
 ## Render + query
 
@@ -135,79 +135,102 @@ await submitForm(document.body)
 ### `/router` — routes settled before you assert
 
 ```tsx
-import { renderWithRouter, expectRouter } from '@pyreon/testing/router'
+import { render } from '@pyreon/testing'
+import { withRouter, expectRouter } from '@pyreon/testing/router'
 
-const { router, navigate, getByText } = await renderWithRouter(null, {
+const app = await withRouter({
   routes: [{ path: '/posts/:id', component: Post, loader: fetchPost }],
   route: '/posts/1',
 })
-getByText('Post 1')                     // loader data present on FIRST render
-expectRouter(router).toBeAt('/posts/:id') // pattern OR concrete path
-await navigate('/posts/2')              // resolves AFTER guards+loaders+DOM commit
+const { getByText } = render(null, { wrap: [app] })
+getByText('Post 1')                           // loader data present on FIRST render
+expectRouter(app.router).toBeAt('/posts/:id') // pattern OR concrete path
+await app.navigate('/posts/2')                // resolves AFTER guards+loaders+DOM commit
 ```
 
-`renderWithRouter` is **async**: it pre-resolves the initial route's lazy components *and* loaders (`preloadRoute` — the SSR-handler contract), so `useLoaderData()` is populated on first render with no loading fallbacks. Pass `null` for a bare `<RouterView/>`, or your app shell as `ui`. The router is in `'memory'` mode by default: it keeps its own entry stack started at `route` and never reads or writes the page URL, so one test's navigation cannot leak into the next. Pass `mode: 'hash'` or `'history'` when the code under test reads the URL itself.
+`withRouter` is **async**: it pre-resolves the initial route's lazy components *and* loaders (`preloadRoute` — the SSR-handler contract), so `useLoaderData()` is populated on first render with no loading fallbacks. Render `null` for a bare `<RouterView/>`, or your app shell. The router is in `'memory'` mode by default: it keeps its own entry stack started at `route` and never reads or writes the page URL, so one test's navigation cannot leak into the next. Pass `mode: 'hash'` or `'history'` when the code under test reads the URL itself.
 
 ### `/ui` — theme + mode without provider plumbing
 
 ```tsx
-import { renderWithTheme, expectComputedStyle } from '@pyreon/testing/ui'
+import { render } from '@pyreon/testing'
+import { withTheme, expectComputedStyle } from '@pyreon/testing/ui'
 
-const { getByRole, setMode } = renderWithTheme(<Button state="primary">Go</Button>, { theme })
-setMode('dark') // reactive — same elements re-style in place, no remount
+const ui = withTheme({ theme })
+const { getByRole } = render(<Button state="primary">Go</Button>, { wrap: [ui] })
+ui.setMode('dark') // reactive — same elements re-style in place, no remount
 expectComputedStyle(getByRole('button'), { color: 'red' }) // 'red' == '#ff0000' == 'rgb(255, 0, 0)'
 ```
 
 **Honest limit:** `expectComputedStyle` normalizes values through the engine's own computed-style serialization — in real Chromium all color forms canonicalize; happy-dom's `getComputedStyle` is partial (cascade/inheritance incomplete), so class-based computed-style assertions belong in `*.browser.test.tsx`.
 
-### `/store` — singleton isolation between tests
-
-```ts
-// @check
-import { installStoreReset, withFreshStore } from '@pyreon/testing/store'
-import { defineStore, signal } from '@pyreon/store'
-import { expect, test } from 'vitest'
-
-const useCart = defineStore('cart', () => {
-  const items = signal<string[]>([])
-  return { items, add: (item: string) => items.update((xs) => [...xs, item]) }
-})
-
-installStoreReset() // afterEach(resetAllStores) — each test gets fresh singletons
-
-test('scoped isolation without touching other stores', () => {
-  withFreshStore(useCart, (cart) => {
-    cart.store.add('boots')
-    expect(cart.store.items()).toHaveLength(1)
-  }) // disposed — the next useCart() rebuilds from setup()
-})
-```
-
-Both build on `@pyreon/store`'s `resetStore`/`resetAllStores`, which now **dispose** the store (effectScope stopped, plugin cleanups run) before dropping it — a reset can no longer leak setup-scope effects.
-
 ### `/i18n`, `/toast`, `/query`
 
 ```tsx
-import { renderWithI18n } from '@pyreon/testing/i18n'
-import { expectToast, findToast, clearToasts } from '@pyreon/testing/toast'
-import { renderWithQueryClient } from '@pyreon/testing/query'
+import { render } from '@pyreon/testing'
+import { withI18n } from '@pyreon/testing/i18n'
+import { expectToast, findToast } from '@pyreon/testing/toast'
+import { withQueryClient } from '@pyreon/testing/query'
 
-// i18n: provider + reactive locale switching + a bound t() for assertions.
-const { setLocale, t, getByText } = renderWithI18n(<Nav />, { locale: 'en', messages })
-setLocale('cs')
-getByText(t('home'))
+// i18n: the provider, reactive locale switching, and a bound t() for assertions.
+const i18n = withI18n({ locale: 'en', messages })
+const { getByText } = render(<Nav />, { wrap: [i18n] })
+i18n.setLocale('cs')
+getByText(i18n.t('home'))
 
-// toast: store-level matchers — work headless or with a mounted <Toaster>.
+// toast: matchers on the store; they work headless or with a mounted <Toaster>.
 expectToast(/saved/i, { type: 'success' })
 await findToast(/synced/) // waits for async producers
-afterEach(clearToasts)    // module-level store — always reset between tests
 
-// query: fresh isolated client per test (retry off, gcTime Infinity — the
-// TanStack testing convention) + a setQueryData passthrough for seeding.
-const { setQueryData, findByText } = renderWithQueryClient(<Todos />)
-setQueryData(['todos'], [{ id: 1, title: 'write tests' }])
-await findByText('write tests')
+// query: a fresh isolated client per test (retry off, gcTime Infinity: the
+// TanStack testing convention). Seed it before the render.
+const query = withQueryClient()
+query.client.setQueryData(['todos'], [{ id: 1, title: 'write tests' }])
+render(<Todos />, { wrap: [query] })
 ```
+
+### Several at once: `wrap`
+
+What a tree needs around it goes into one list, the first one outermost. An entry is what a `withX()` helper returns, or a function of your own.
+
+```tsx
+const app = await withRouter({ routes, route: '/cart' })
+const query = withQueryClient()
+
+render(<Shell />, {
+  wrap: [app, query, withTheme({ theme }), (children) => <CartProvider>{children}</CartProvider>],
+})
+
+await app.navigate('/checkout')
+query.client.getQueryData(['cart'])
+```
+
+`renderHook(hook, { wrap })` takes the same list.
+
+## Nothing is left for the next test
+
+Stores, query clients, toasts and permissions live outside the components, so an unmount does not empty them. The setup file does:
+
+```ts
+// vitest.config.ts
+export default defineConfig({
+  test: { setupFiles: ['@pyreon/testing/vitest'] },
+})
+```
+
+After each test it unmounts every tree and runs `resetScope('test')`: every loaded Pyreon package forgets its state, with nothing to list. That covers stores and state-tree hooks, query clients and requests in flight, toasts, permissions, what `@pyreon/storage` wrote, and the clock and locale set through `@pyreon/ambient/testing`. For module-level state of your own, say how it is emptied:
+
+```ts
+// @check
+import { registerReset, signal } from '@pyreon/reactivity'
+
+export const recentSearches = signal<string[]>([])
+registerReset(() => recentSearches.set([]))
+```
+
+The same registration empties it when a user signs out: see [Signing out](/docs/guides/signing-out).
+
+Without the setup file, call both yourself: `afterEach(() => { cleanup(); return resetScope('test') })`.
 
 ## The guiding rule: test-environment parity
 

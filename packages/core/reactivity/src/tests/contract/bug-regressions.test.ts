@@ -77,9 +77,9 @@ describe('B2 — the first read of a stale computed re-queues the reader (extra 
 describe('B3 — the nested duplicate first run (B2) leaks an inner effect', () => {
   // The duplicate run happens NESTED inside the first run; both create an
   // inner effect, and the outer keeps only the second one's list, so the
-  // first inner effect is never disposed — not on re-run, not on scope.stop().
+  // first inner effect is never disposed — not on re-run, not on scope.dispose().
   // Violates C12 (inner effects are owned and disposed).
-  test('B3: scope.stop() disposes every inner effect', () => {
+  test('B3: scope.dispose() disposes every inner effect', () => {
     const s = signal(0)
     const t = signal(0)
     const c = computed(() => s())
@@ -94,15 +94,15 @@ describe('B3 — the nested duplicate first run (B2) leaks an inner effect', () 
         })
       }),
     )
-    scope.stop()
+    scope.dispose()
     expect(t.debug().subscriberCount).toBe(0) // today: 1
   })
 })
 
-describe("B3 — a run re-entered by its own write keeps the nested run's inner effects and cleanups", () => {
-  // Independent of B2: the first run writes a signal it read, so the effect
-  // re-runs NESTED inside its first run (today's order; design D9 changes it).
-  test('B3: every inner effect and cleanup of both runs is disposed by scope.stop()', () => {
+describe('B3 — a first run that writes what it read: the inner effects and cleanups of both runs end', () => {
+  // The second run comes after the first (D9, `first-run-request.test.ts`), so
+  // it ends what the first one made, like any other run.
+  test('B3: the next run ends those of the first, scope.dispose() those of the second', () => {
     const s = signal(0)
     const t = signal(0)
     const log: string[] = []
@@ -118,10 +118,11 @@ describe("B3 — a run re-entered by its own write keeps the nested run's inner 
         return () => log.push(`ret${v}`)
       }),
     )
-    expect(t.debug().subscriberCount).toBe(2)
-    scope.stop()
+    expect(t.debug().subscriberCount).toBe(1)
+    expect(log).toEqual(['cleanup0', 'ret0'])
+    scope.dispose()
     expect(t.debug().subscriberCount).toBe(0)
-    expect(log.sort()).toEqual(['cleanup0', 'cleanup1', 'ret0', 'ret1'])
+    expect(log).toEqual(['cleanup0', 'ret0', 'cleanup1', 'ret1'])
   })
 })
 
@@ -171,8 +172,8 @@ describe('B2 boundary — a reader that already read the computed earlier in the
   })
 })
 
-describe('B3 — chained returned cleanups of a re-entered run', () => {
-  test('B3: a throwing first cleanup is reported and the second still runs', () => {
+describe('B3 — returned cleanups of a first run that writes what it read', () => {
+  test('B3: a cleanup that throws is reported, and each one runs once', () => {
     const cap = captureErrors()
     try {
       const s = signal(0)
@@ -186,7 +187,7 @@ describe('B3 — chained returned cleanups of a re-entered run', () => {
         }
       })
       e.dispose()
-      expect(log.sort()).toEqual(['ret0', 'ret1'])
+      expect(log).toEqual(['ret0', 'ret1'])
       expect(cap.errors).toHaveLength(1)
     } finally {
       cap.restore()

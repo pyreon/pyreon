@@ -28,7 +28,7 @@
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import { transformSync } from 'esbuild'
 import { transformJSX } from '@pyreon/compiler'
-import { Fragment, _fuse, _lc, h } from '@pyreon/core'
+import { Fragment, _fuse, h } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -63,7 +63,6 @@ const RUNTIME_DEPS = {
   _mountSlot,
   _textSlot,
   _mountChild,
-  _lc,
   _fuse,
   bindPolymorphicText,
   h,

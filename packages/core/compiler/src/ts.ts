@@ -10,8 +10,8 @@
  * `Cannot read properties of undefined (reading 'ESNext')` — the exact crash a
  * fresh `bunx @pyreon/mcp` hit once the uncapped `typescript: ">=5.0.0"` range
  * began resolving to 7.x. The package ranges are now capped `<7`, so a normal
- * install lands on a working 6.x; this guard is the safety net for a consumer
- * who force-pins TypeScript 7 anyway.
+ * install lands on a working 6.x, also beside a project on TypeScript 7; this
+ * guard is the safety net for an override that forces 7 on this package.
  *
  * Call `assertClassicTs()` at the entry of any code path that parses. It is a
  * plain function (not an eval-time / import-time check) so importing this
@@ -39,7 +39,9 @@ export function assertClassicTs(
       `[Pyreon] @pyreon/compiler needs TypeScript 5.x or 6.x (the classic Compiler API), ` +
         `but found TypeScript ${version}, which removed \`ScriptTarget\` / \`createSourceFile\`. ` +
         `TypeScript 7 ("tsgo") dropped the classic API, so pattern detection, migration, ` +
-        `and audits cannot parse. Pin "typescript": ">=5.0.0 <7.0.0" in your project.`,
+        `and audits cannot parse. @pyreon/compiler installs a version that works, so an override ` +
+        `(\`overrides\`, \`pnpm.overrides\` or \`resolutions\`) forces this one on it: remove it for ` +
+        `@pyreon/compiler and install again. Your project itself can stay on TypeScript 7.`,
     )
   }
 }

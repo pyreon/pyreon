@@ -6,8 +6,9 @@
 // the visible pane are ordinary signals the app owns, so a tab can host
 // anything, including its own screen stack.
 
+import type { MaybeAccessor } from '@pyreon/reactivity'
 import type { VNodeChild } from '@pyreon/core'
-import type { ChildrenProp, HtmlPassthroughProps, ValueOrSignal } from './shared'
+import type { ChildrenProp, HtmlPassthroughProps } from './shared'
 
 /**
  * `<Tabs>` — top-level tab navigation. Children are `<Tab>` elements.
@@ -34,7 +35,7 @@ interface TabsBaseProps extends HtmlPassthroughProps {
 /** `<Tabs value onChange>` — the selection is a signal the app owns. */
 export interface TabsSignalProps extends TabsBaseProps {
   /** The selected tab's `value`. A bare signal binds two-way on native. */
-  value: ValueOrSignal<string>
+  value: MaybeAccessor<string>
   /** Called with the `value` of the tab the user selected. */
   onChange: (next: string) => void
   router?: undefined
@@ -104,7 +105,7 @@ export interface SplitProps extends ChildrenProp, HtmlPassthroughProps {
   /** The list pane. */
   sidebar: VNodeChild
   /** On a narrow window: show the detail (true) or the sidebar (false). */
-  showDetail: ValueOrSignal<boolean>
+  showDetail: MaybeAccessor<boolean>
   /** Called when the user navigates back from the detail on a narrow window. */
   onBack: () => void
   /** Web only: the compact back button's text. Defaults to "Back". */

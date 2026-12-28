@@ -282,7 +282,7 @@ const kotlinEdge = (edge: string): string => `PyreonDropEdge.${edge.toUpperCase(
 
 /** A callback body as closure statements, indented under the closure's opening line. */
 function bodyLines(ctx: EmitContext, body: readonly StatementIR[], at: number, pad: string): string[] {
-  return body.length === 0 ? [''] : ctx.statements(body, at).map((line) => `${pad}${line}`)
+  return body.length === 0 ? [''] : ctx.statements(body, at, undefined, { callback: true }).map((line) => `${pad}${line}`)
 }
 
 const draggableDecl: DeclEmitter = {

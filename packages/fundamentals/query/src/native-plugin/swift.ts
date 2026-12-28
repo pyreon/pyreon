@@ -126,7 +126,7 @@ export function streamLifecycleSwift(decl: ExtDecl, ctx: EmitContext): readonly 
   if (d.onEvent !== undefined) {
     // The event parameter is typed for inference exactly as the stream's item, so `ev.data.field`
     // reads resolve like `s.latest()?.data.field`.
-    const body = ctx.statements(d.onEvent.body, 10, new Map([[d.onEvent.param, d.itemType]])).join('; ')
+    const body = ctx.statements(d.onEvent.body, 10, new Map([[d.onEvent.param, d.itemType]]), { callback: true }).join('; ')
     onEvent = `, onEvent: { ${d.onEvent.param === '_' ? '_' : ctx.ident(d.onEvent.param)} in ${body} }`
   }
   const out = [`.task(id: "${key.join('#')}") {`]

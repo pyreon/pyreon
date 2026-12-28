@@ -1,6 +1,6 @@
 /**
  * `@pyreon/testing/matchers` — registers the jest-dom matchers with vitest's
- * `expect`. We register `@testing-library/jest-dom` (an optional peer) rather
+ * `expect`. We register `@testing-library/jest-dom` (a dependency) rather
  * than ship our own: it's the complete, battle-tested matcher set every
  * Testing-Library user already knows (`toBeInTheDocument`,
  * `toHaveTextContent`, `toBeVisible` with real visibility computation,
@@ -19,9 +19,8 @@
  * side-effect `import '@testing-library/jest-dom/vitest'` — the library build
  * runs with `treeshake.moduleSideEffects: false`, which silently DROPPED the
  * bare import and shipped this module as an EMPTY file (upstream report,
- * 2026-07). Bound imports cannot be dropped. A missing `vitest` /
- * `@testing-library/jest-dom` also fails loudly at module resolution now,
- * instead of silently registering nothing.
+ * 2026-07). Bound imports cannot be dropped. A missing `vitest` also fails
+ * loudly at module resolution now, instead of silently registering nothing.
  */
 import * as jestDomMatchers from '@testing-library/jest-dom/matchers'
 import type { TestingLibraryMatchers } from '@testing-library/jest-dom/matchers'

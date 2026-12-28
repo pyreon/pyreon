@@ -40,7 +40,7 @@ let registry: Commands
 let palettes: Palette[]
 
 const make = (options?: Parameters<typeof createPalette>[0]): Palette => {
-  const p = createPalette({ commands: registry, hotkey: false, debounce: 0, ...options })
+  const p = createPalette({ commands: registry, hotkey: false, debounceMs: 0, ...options })
   palettes.push(p)
 
   return p
@@ -126,7 +126,7 @@ describe('retry a page source', () => {
     vi.useFakeTimers()
     const s = controlled()
     registry.register(cmd('users', { children: s.load }))
-    const p = make({ debounce: 200 })
+    const p = make({ debounceMs: 200 })
     p.open('users')
     p.setQuery('x')
     await vi.advanceTimersByTimeAsync(200)

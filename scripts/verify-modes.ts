@@ -38,6 +38,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { assertClientClean, checkRouteSizes, measureRoutes, recordRouteSizes, routeHtmlMap } from './zero-app-checks'
 import { findExample } from './example-dirs'
 import { sizeBudgetsDir } from './size-budget-store'
+import { NOT_STATIC, SUPPLIED } from '../examples/fixtures/ssr-showcase/not-static'
 import {
   assertRunsUnderWorkerd,
   invokeIsolated,
@@ -65,6 +66,11 @@ interface Cell {
   /** SSG-only: paths to prerender. Falls back to autodetect when omitted. */
   ssgPaths?: string[]
   /**
+   * SSG-only: the example has pages that no static build can write, and `not-static.ts` beside its config supplies
+   * them through `ssg.onPathError`. Any other page that fails still stops the build.
+   */
+  ssgSuppliesNotStatic?: boolean
+  /**
    * SSG-only: on-disk output format (`ssg.format`). `'both'` emits both
    * `dist/<route>/index.html` AND `dist/<route>.html` (byte-identical) so
    * slash-less URLs serve with no 301 on hosts that don't auto-rewrite.
@@ -74,7 +80,7 @@ interface Cell {
   /**
    * Subpath / base-path setting (PR E). Forwarded to `zero({ base })` —
    * which propagates to Vite's `base` (asset URL rewriting) AND to
-   * `createRouter({ base })` (RouterLink href prefixing). Verifies the
+   * `createRouter({ base })` (Link href prefixing). Verifies the
    * end-to-end coordination across all three layers in a real build.
    * Defaults to `'/'` (no prefix).
    */
@@ -273,7 +279,7 @@ function assertFileDoesNotContain(path: string, needle: string): void {
  * The chunk MUST be checked by minification-stable, collapse-EXCLUSIVE
  * fingerprints — NOT the pre-minification identifier names. Vite's prod
  * build renames imported bindings: the emitted
- * `__rsCollapse(html, light, dark, () => __pyrMode() === "dark")` +
+ * `__rsCollapse(html, light, dark, () => __pyrCtx(__pyrUi)().mode === "dark")` +
  * `__rsSheet.injectRules(rules, ruleKey)` minify to e.g.
  * `t(\`<button>…\`,\`pyr-…\`,\`pyr-…\`,()=>n()===\`dark\`)` +
  * `e.injectRules([…],\`<key>\`)` — so asserting `"__rsCollapse("` would
@@ -285,7 +291,7 @@ function assertFileDoesNotContain(path: string, needle: string): void {
  *       children via `mountChild`; it never serializes them to a string
  *       literal in the route chunk), and
  *   (B) the dual-emit live-mode accessor — `=== "dark"` / ``=== `dark` ``
- *       (the 4th `_rsCollapse` arg threading the configured `useMode`;
+ *       (the 4th `_rsCollapse` arg reading the mode of ui-core's context;
  *       unique to the collapse path).
  * Bisect: with collapse OFF the probe builds the real 5-layer Button →
  * neither fingerprint is present → this throws.
@@ -965,7 +971,8 @@ const MATRIX: Cell[] = [
       // dev + the scaffold's wrangler.toml). CI sets PYREON_REQUIRE_WORKERD;
       // locally a missing wrangler is a loud skip.
       invokeIsolated(dist, '_worker.js', 'cloudflare')
-      await assertRunsUnderWorkerd(dist)
+      // The page with a query leaves the package of its cache to the project, as every npm package.
+      await assertRunsUnderWorkerd(dist, ['@tanstack/query-core'])
     },
   },
   {
@@ -1345,6 +1352,13 @@ const MATRIX: Cell[] = [
       // Staged SSR artifact (see ssr-showcase × ssr — Bug A/C lock).
       assertFileContains(join(dist, 'client', 'index.html'), '<!--pyreon-app-->')
       assertFileExists(join(dist, 'index.js'))
+      // No route of this app has a `loader` or a `search`, so the browser gets
+      // neither part of the router. zero compiles the loaders out
+      // (`pendingMinMs` is read only where a loader renders), and the value of
+      // a `search` brings the code that reads one (the message is part of it).
+      assertClientClean(join(dist, 'client'), {
+        forbiddenSentinels: ['pendingMinMs', 'schema must be synchronous'],
+      })
     },
   },
   {
@@ -1424,6 +1438,7 @@ const MATRIX: Cell[] = [
   {
     example: 'ssr-showcase',
     mode: 'ssg',
+    ssgSuppliesNotStatic: true,
     // No ssgPaths → triggers autodetect (which now includes
     // getStaticPaths-driven dynamic-route enumeration from PR A).
     smoke: (dist) => {
@@ -1434,52 +1449,19 @@ const MATRIX: Cell[] = [
       assertFileExists(join(dist, 'posts', '1', 'index.html'))
       assertFileExists(join(dist, 'posts', '2', 'index.html'))
       assertFileExists(join(dist, 'posts', '3', 'index.html'))
+      for (const page of NOT_STATIC) assertFileContains(join(dist, page, 'index.html'), SUPPLIED)
       assertFileDoesNotExist(join(dist, '.zero-ssg-server'))
       // PR C — 404 emission applies in autodetect mode too. The
       // emit404 step runs after the path loop regardless of how paths
       // were resolved.
       assertFileExists(join(dist, '404.html'))
 
-      // PR I — build-time ISR revalidate manifest. posts/[id].ts
-      // exports `revalidate = 60`; the SSG plugin emits
-      // `dist/_pyreon-revalidate.json` mapping each concrete post path
-      // to 60. Adapters consume the manifest at deploy time to wire
-      // platform-specific ISR (Vercel `output/config.json`, Cloudflare
-      // cache rules, Netlify build hooks).
-      //
-      // Bisect-verifiable: remove the `export const revalidate = 60`
-      // line from posts/[id].ts → manifest is `{}` → file isn't
-      // emitted → assertion fails. Restore → manifest contains all
-      // 3 post paths.
-      const manifestPath = join(dist, '_pyreon-revalidate.json')
-      assertFileExists(manifestPath)
-      const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as {
-        revalidate: Record<string, number | false>
-      }
-      // posts/[id].ts has `revalidate = 60` and 3 enumerated IDs →
-      // manifest must include all three. Static routes (/, /about)
-      // have NO revalidate export → must NOT appear.
-      if (manifest.revalidate['/posts/1'] !== 60) {
-        throw new Error(
-          `expected manifest.revalidate['/posts/1'] === 60, got ${JSON.stringify(manifest.revalidate)}`,
-        )
-      }
-      if (manifest.revalidate['/posts/2'] !== 60) {
-        throw new Error(`expected /posts/2 in manifest`)
-      }
-      if (manifest.revalidate['/posts/3'] !== 60) {
-        throw new Error(`expected /posts/3 in manifest`)
-      }
-      if ('/about' in manifest.revalidate) {
-        throw new Error(`expected /about NOT in manifest (no revalidate export)`)
-      }
-
       // <Image priority> preload gate (closes #1351). The probe route
       // mounts `<Image priority>` with a responsive `srcset`; the
       // preload emit path runs at render time via `useHead`, so the
       // prerendered HTML's <head> must carry a `<link rel="preload"
-      // as="image" fetchpriority="high" imagesrcset="…" imagesizes="100vw"
-      // crossorigin="anonymous">`. Bisect-verifiable: stash the `useHead`
+      // as="image" fetchpriority="high" imagesrcset="…" imagesizes="100vw">`,
+      // with the `crossorigin` of the `<img>`, or none. Bisect-verifiable: stash the `useHead`
       // block in image.tsx → the assertion fails with `expected … to
       // contain 'rel="preload"'`. Restore → assertion passes.
       const probePath = join(dist, 'image-priority-probe', 'index.html')
@@ -1502,10 +1484,16 @@ const MATRIX: Cell[] = [
           `image-priority-probe: preload missing imagesrcset (the body's <img> uses srcset, so preload must match)`,
         )
       }
-      if (!head.includes('crossorigin="anonymous"')) {
-        throw new Error(
-          `image-priority-probe: preload missing crossorigin (the src is cross-origin → double-fetch without it)`,
-        )
+      // The two requests must be the same one, or the browser loads the image twice.
+      const corsOf = (tag: RegExp) => {
+        const found = probeHtml.match(tag)?.[0]
+        if (found === undefined) throw new Error(`image-priority-probe: no ${tag} in the page`)
+        return found.match(/crossorigin="([^"]*)"/i)?.[1]
+      }
+      const preloadCors = corsOf(/<link[^>]*as="image"[^>]*>/)
+      const imageCors = corsOf(/<img[^>]*hero-1920[^>]*>/)
+      if (preloadCors !== imageCors) {
+        throw new Error(`image-priority-probe: the preload has crossorigin ${preloadCors}, the <img> has ${imageCors}`)
       }
 
       // usePreloadFont SSG gate. The probe route calls usePreloadFont
@@ -1560,7 +1548,7 @@ const MATRIX: Cell[] = [
 
   // ssr-showcase × ssg-subpath — PR E. Subpath / base-path verification.
   // Sets `zero({ base: '/blog/' })` and asserts the value flows through
-  // BOTH the Vite asset-URL rewriter AND the router's RouterLink hrefs
+  // BOTH the Vite asset-URL rewriter AND the router's Link hrefs
   // — the two coordination points that pre-PR-E were silently
   // disconnected (`zero({ base })` was a typed-but-unimplemented field;
   // `__ZERO_BASE__` was defined as a Vite global with zero consumers,
@@ -1575,7 +1563,7 @@ const MATRIX: Cell[] = [
   // `base: config.base` line in vite-plugin.ts → asset assertion fails
   // (URLs lose the prefix); revert the `createApp({ base })` plumbing
   // in entry-server.ts / client.ts / ssg-plugin.ts → router-href
-  // assertion fails (RouterLinks render `/about` not `/blog/about`).
+  // assertion fails (Links render `/about` not `/blog/about`).
   {
     example: 'ssr-showcase',
     mode: 'ssg',
@@ -1592,9 +1580,9 @@ const MATRIX: Cell[] = [
       assertFileContains(join(dist, 'index.html'), 'src="/blog/assets/')
       assertFileContains(join(dist, 'index.html'), 'href="/blog/assets/')
 
-      // RouterLink hrefs must include `/blog/` prefix — proves the SSG
+      // Link hrefs must include `/blog/` prefix — proves the SSG
       // entry's createApp call forwarded base to createRouter, AND that
-      // RouterLink correctly prepends the base when emitting hrefs.
+      // Link correctly prepends the base when emitting hrefs.
       assertFileContains(join(dist, 'about', 'index.html'), 'href="/blog/about"')
       assertFileContains(join(dist, 'about', 'index.html'), 'href="/blog/posts"')
     },
@@ -1629,6 +1617,7 @@ const MATRIX: Cell[] = [
   {
     example: 'ssr-showcase',
     mode: 'ssg',
+    ssgSuppliesNotStatic: true,
     i18n: {
       locales: ['en', 'de', 'cs'],
       defaultLocale: 'en',
@@ -1760,6 +1749,7 @@ const MATRIX: Cell[] = [
   {
     example: 'ssr-showcase',
     mode: 'ssg',
+    ssgSuppliesNotStatic: true,
     i18n: {
       locales: ['en', 'de', 'cs'],
       defaultLocale: 'en',
@@ -1857,8 +1847,6 @@ const MATRIX: Cell[] = [
   //   PR C: _404.tsx emits dist/404.html
   //   PR F: seoPlugin({ useSsgPaths: true }) reads the resolved-paths
   //         manifest and includes dynamic blog post URLs in sitemap.xml
-  //   PR I (M3.B follow-up): `revalidate = 3600` on `[slug].tsx` produces
-  //         per-route ISR manifest entries for every prerendered post URL
   // Uses the example's own vite.config.ts (which wires getStaticPaths +
   // seoPlugin + fontPlugin together) — see useExampleConfig: true.
   {
@@ -1892,18 +1880,6 @@ const MATRIX: Cell[] = [
       assertFileContains(sitemapPath, '/blog/welcome')
       assertFileContains(sitemapPath, '/blog/why-signals')
       assertFileContains(sitemapPath, '/blog/static-vs-ssr')
-
-      // PR I (M3.B) — `revalidate = 3600` on [slug].tsx produces a
-      // manifest entry per prerendered post. The `vercelRevalidateHandler`
-      // at `api/_pyreon-revalidate.ts` validates incoming webhook
-      // requests against this manifest (it's the path allowlist).
-      // Pre-fix (no `revalidate` export): manifest is absent OR empty.
-      // Post-fix: every dynamic blog post URL gets a 3600s TTL entry.
-      const revalidatePath = join(dist, '_pyreon-revalidate.json')
-      assertFileExists(revalidatePath)
-      assertFileContains(revalidatePath, '"/blog/welcome": 3600')
-      assertFileContains(revalidatePath, '"/blog/why-signals": 3600')
-      assertFileContains(revalidatePath, '"/blog/static-vs-ssr": 3600')
 
       // PR F cleanup — the manifest is an internal artifact and must
       // NOT ship to the static host (no `_pyreon-ssg-paths.json` in dist).
@@ -2131,6 +2107,7 @@ function configSourceFor(cell: Cell, exampleDir: string): string {
   const ssgInner = [
     cell.ssgPaths ? `paths: ${JSON.stringify(cell.ssgPaths)}` : '',
     cell.ssgFormat ? `format: ${JSON.stringify(cell.ssgFormat)}` : '',
+    cell.ssgSuppliesNotStatic ? 'onPathError: supplyNotStatic' : '',
   ]
     .filter(Boolean)
     .join(', ')
@@ -2154,9 +2131,10 @@ function configSourceFor(cell: Cell, exampleDir: string): string {
   const hasContent = existsSync(join(exampleDir, 'content.config.ts'))
   const contentImport = hasContent ? `import content from '@pyreon/zero-content/plugin'\n` : ''
   const contentCall = hasContent ? 'content(), ' : ''
+  const notStaticImport = cell.ssgSuppliesNotStatic ? `import { supplyNotStatic } from './not-static'\n` : ''
   return `import pyreon from '@pyreon/vite-plugin'
 import zero from '@pyreon/zero/server'
-${contentImport}${seoImport}import { defineConfig } from 'vite'
+${contentImport}${seoImport}${notStaticImport}import { defineConfig } from 'vite'
 
 // Auto-generated by scripts/verify-modes.ts — do not commit.
 export default defineConfig({

@@ -1,3 +1,4 @@
+import { storedCount } from './number-option'
 import { base64url, decodeBase64url, randomToken } from './pkce'
 import { timingSafeEqual } from './oidc'
 import type { Jwk } from './jwt'
@@ -83,10 +84,12 @@ const rsaJwk = (k: Jwk): Jwk => ({ kty: 'RSA', n: k.n, e: k.e, alg: 'RS256' }) a
 
 export async function verifyAssertion(a: AssertionInput, e: AssertionExpectations): Promise<AssertionResult> {
   const no = (reason: string): AssertionResult => ({ ok: false, reason })
+  const stored = storedCount(e.signCount, 'signCount')
   try {
     const clientDataBytes = unb64(a.clientDataJSON)
     const client = JSON.parse(new TextDecoder().decode(clientDataBytes)) as { type?: string; challenge?: string; origin?: string; crossOrigin?: unknown }
     if (client.type !== 'webauthn.get') return no('wrong ceremony type')
+    if (typeof e.challenge !== 'string' || !e.challenge) return no('no expected challenge')
     if (!timingSafeEqual(client.challenge ?? '', e.challenge)) return no('challenge mismatch')
     if (client.origin !== e.origin) return no('origin mismatch')
     if (client.crossOrigin === true && !e.allowCrossOrigin) return no('cross-origin ceremony')
@@ -99,7 +102,7 @@ export async function verifyAssertion(a: AssertionInput, e: AssertionExpectation
     if (!(flags & 0x01)) return no('user presence missing')
     if ((e.requireUserVerification ?? true) && !(flags & 0x04)) return no('user verification missing')
     const signCount = new DataView(auth.buffer, auth.byteOffset + 33, 4).getUint32(0)
-    const prev = e.signCount ?? 0
+    const prev = stored ?? 0
     if ((signCount !== 0 || prev !== 0) && signCount <= prev) return no('signCount did not increase (cloned authenticator?)')
 
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', clientDataBytes))

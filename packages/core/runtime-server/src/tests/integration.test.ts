@@ -8,11 +8,11 @@ import {
   Suspense,
   useContext,
 } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { computed, createStore, signal } from '@pyreon/reactivity'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
 
-async function collectStream(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collectStream(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   const chunks: string[] = []
   while (true) {
     const { done, value } = await reader.read()
@@ -36,6 +36,23 @@ describe('SSR integration — renderToString', () => {
     const Counter = () => h('span', null, () => count())
     const html = await renderToString(h(Counter, null))
     expect(html).toBe('<span>42</span>')
+  })
+
+  test('the getter of a store and its frozen part are in the HTML, each render with its own', async () => {
+    const Cart = (props: { price: number }) => {
+      const cart = createStore({
+        config: Object.freeze({ shop: { name: 'Pyreon' } }),
+        items: [{ price: props.price }],
+        get sum(): number { return this.items.reduce((all, item) => all + item.price, 0) },
+        get text(): string { return `${this.config.shop.name}: ${this.sum}` },
+      })
+      cart.items.push({ price: 1 })
+      const twice = computed(() => cart.sum * 2)
+
+      return h('p', { title: () => cart.text }, () => cart.sum, ' ', () => twice())
+    }
+    const pages = await Promise.all([2, 4].map((price) => renderToString(h(Cart, { price }))))
+    expect(pages.map((html) => html.replace(/<!--.*?-->/g, ''))).toEqual(['<p title="Pyreon: 3">3 6</p>', '<p title="Pyreon: 5">5 10</p>'])
   })
 
   test('nested components render correct nesting in output', async () => {
@@ -183,8 +200,9 @@ describe('SSR integration — renderToStream', () => {
     // the source does.)
     const caller = new AbortController()
     const detached = vi.spyOn(caller.signal, 'removeEventListener')
-    const stream = renderToStream(vnode, { signal: caller.signal })
-    const reader = stream.getReader()
+    const reader = renderToStream(vnode, { signal: caller.signal }).getReader()
+    // Behind a pipe the cancel would arrive a few turns later.
+    const decoder = new TextDecoder()
 
     // Drain chunks until we see the fallback (the `__NS` setup script
     // is emitted first, then the per-boundary fallback HTML). Then
@@ -195,7 +213,7 @@ describe('SSR integration — renderToStream', () => {
     while (!collected.includes('fallback-shown') && Date.now() - start < 1000) {
       const chunk = await reader.read()
       if (chunk.done) break
-      collected += String(chunk.value)
+      collected += decoder.decode(chunk.value, { stream: true })
     }
     expect(collected).toContain('fallback-shown')
 
@@ -236,7 +254,7 @@ describe('SSR integration — renderToStream', () => {
       )
 
     const stream = renderToStream(h(App, null))
-    const reader = stream.getReader()
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     const chunks: string[] = []
     while (true) {
       const { done, value } = await reader.read()
@@ -303,7 +321,7 @@ describe('SSR integration — context isolation', () => {
 
     results.forEach((html, i) => {
       // Async component output is bracketed with async-hydrate sentinel markers.
-      expect(html).toBe(`<!--$pas--><span>req-${i}</span><!--$pae-->`)
+      expect(html).toBe(`<!--$pas1--><span>req-${i}</span><!--$pae-->`)
     })
   })
 

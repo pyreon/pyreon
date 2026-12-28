@@ -1,12 +1,7 @@
 import { h } from '@pyreon/core'
 import createAttrsHOC from '../hoc/attrsHoc'
 
-const Receiver = (props: any) => ({
-  type: 'div',
-  props: { ...props, 'data-testid': 'receiver' },
-  children: props.label ?? '',
-  key: null,
-})
+const Receiver = (props: any) => h('div', { ...props, 'data-testid': 'receiver' }, props.label ?? '')
 
 // --------------------------------------------------------
 // attrsHoc - props merging
@@ -17,7 +12,7 @@ describe('attrsHoc - props merging', () => {
     const Enhanced = hoc(Receiver)
 
     const result = Enhanced({ label: 'hello', 'data-custom': 'yes' }) as any
-    expect(result.children).toBe('hello')
+    expect(result.children).toEqual(['hello'])
     expect(result.props['data-custom']).toBe('yes')
   })
 
@@ -29,7 +24,7 @@ describe('attrsHoc - props merging', () => {
     const Enhanced = hoc(Receiver)
 
     const result = Enhanced({}) as any
-    expect(result.children).toBe('default')
+    expect(result.children).toEqual(['default'])
   })
 
   it('should let explicit props override attrs', () => {
@@ -40,7 +35,7 @@ describe('attrsHoc - props merging', () => {
     const Enhanced = hoc(Receiver)
 
     const result = Enhanced({ label: 'explicit' }) as any
-    expect(result.children).toBe('explicit')
+    expect(result.children).toEqual(['explicit'])
   })
 
   it('should apply priorityAttrs with lowest precedence', () => {
@@ -51,7 +46,7 @@ describe('attrsHoc - props merging', () => {
     const Enhanced = hoc(Receiver)
 
     const result = Enhanced({}) as any
-    expect(result.children).toBe('from-attrs')
+    expect(result.children).toEqual(['from-attrs'])
   })
 
   it('should merge results from multiple attrs functions', () => {
@@ -74,7 +69,7 @@ describe('attrsHoc - props merging', () => {
     const Enhanced = hoc(Receiver)
 
     const result = Enhanced({ label: undefined }) as any
-    expect(result.children).toBe('default-label')
+    expect(result.children).toEqual(['default-label'])
   })
 
   it('should allow null to override defaults', () => {
@@ -85,7 +80,7 @@ describe('attrsHoc - props merging', () => {
     const Enhanced = hoc(Receiver)
 
     const result = Enhanced({ label: null }) as any
-    expect(result.children).toBe('')
+    expect(result.children).toEqual([''])
   })
 })
 

@@ -1,6 +1,6 @@
 // Phase D2 — JSX-auto-import for canonical primitives.
 //
-// Tests the regex-based scan + import-injection pass that lets ONE
+// Tests the pass that adds the imports, which lets ONE
 // `.tsx` source compile on web (needs `import { Stack, ... } from
 // '@pyreon/primitives'`) AND native (PMTC compiler resolves bare tags
 // via its own table — imports are no-ops). Pass shape: scan JSX tag
@@ -8,9 +8,9 @@
 // → inject ONLY the missing names, either by extending an existing
 // `@pyreon/primitives` import or prepending a new line.
 //
-// These tests target the helper directly (not the full plugin) for
-// fast feedback. Plugin integration is covered by the e2e
-// `native-todomvc-web` suite, which exercises a real Vite build.
+// These tests drive the transform hook, for fast feedback; the text around a
+// tag and the scopes are held by `jsx-imports.test.ts`. A real Vite build is
+// exercised by the e2e `native-todomvc-web` suite.
 
 import { describe, expect, it } from 'vitest'
 import pyreonPlugin from '../index'
@@ -106,8 +106,8 @@ describe('Phase D2 — JSX auto-import for canonical primitives', () => {
   it('does NOT shadow a DESTRUCTURED local binding', async () => {
     // The shape that made a real app unbuildable: a form factory returning
     // named components. `const { Form, Text } = createForm(schema)` binds
-    // `Text` locally, but the shadow scan required the name immediately after
-    // the keyword, so the auto-import injected a colliding
+    // `Text` locally; a scan that wants the name right behind the keyword
+    // misses it, and the auto-import then injects a colliding
     // `import { Text } from '@pyreon/primitives'` and the build died with
     // `Identifier 'Text' has already been declared` — pointing at a line the
     // author never wrote.
@@ -319,13 +319,11 @@ describe('Phase D2 — JSX auto-import for canonical primitives', () => {
 })
 
 
-// ─── String / template masking ──────────────────────────────────────────────
+// ─── Strings and templates ──────────────────────────────────────────────────
 //
-// `_maskCommentsAndStrings` masked ONLY comments, despite its name and its
-// call-site comment both claiming strings too. So a primitive name written in
-// ANY string — a diagnostic message, a doc example, a template literal — read
-// as real JSX usage and injected an import for a package the file's own
-// package may not depend on, breaking the build.
+// A primitive name written in a string — a diagnostic message, a doc example,
+// a template literal — is no JSX. Read as one, it injects an import for a
+// package the file's own package may not depend on, and breaks the build.
 //
 // Found for real: an error message in `@pyreon/feature` reading
 // `[Pyreon] <Field name="${…}">` injected `import { Field } from
@@ -359,9 +357,6 @@ describe('auto-import ignores primitive names inside strings', () => {
   })
 
   it('handles an escaped backtick inside a nested template', async () => {
-    // The nested-template skip has its own escape handling: without it, the
-    // escaped backtick would be read as the nested literal's terminator and
-    // the scan would resynchronise on the wrong character.
     const src = 'const s = `a${`b\\`c`}d`\nexport const V = () => <Text>hi</Text>'
     const out = await runTransform(pyreonPlugin(), src)
     expect(out).toContain('@pyreon/primitives')
@@ -378,10 +373,7 @@ describe('auto-import ignores primitive names inside strings', () => {
     expect(importLine).not.toContain('Text')
   })
 
-  it('an apostrophe in a comment does not blind the scanner to later usage', async () => {
-    // Comments are masked first, so a comment apostrophe can never open a
-    // string. A stray quote in real CODE must not swallow the rest of the file
-    // either — which is why an unterminated string stops at the newline.
+  it('an apostrophe in a comment does not hide a later usage', async () => {
     const src = "// don't\nexport const V = () => <Text>hi</Text>"
     const out = await runTransform(pyreonPlugin(), src)
     expect(out).toContain('@pyreon/primitives')

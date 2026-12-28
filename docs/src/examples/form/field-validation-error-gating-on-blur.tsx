@@ -1,53 +1,37 @@
-import { signal, computed } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+import { useForm } from '@pyreon/form'
+import { signal } from '@pyreon/reactivity'
 
 /**
- * Migrated from `<Playground>` — Field validation — error gating on blur.
- *
- * The original playground ran inline JS inside an iframe via `mount(ui, app)`.
- * This is the same code as a real Pyreon component file: typechecked, lint-
- * covered, refactor-safe. See `<Example>` in docs/zero-content for the
- * inline-mount + signal-share contract.
+ * Type a few letters: no error yet. Leave the field with Tab and the error appears.
+ * Submit shows the errors too, and moves the focus to the first field that has one.
  */
 export default function FieldValidationErrorGatingOnBlur() {
-  // The real @pyreon/form supplies useForm() + field-level state.
-  // Distilled here to signals: value, touched, derived error.
-  const email = signal('')
-  const touched = signal(false)
-  const submitted = signal('')
-
-  const error = computed(() => {
-    const v = email().trim()
-    if (!v) return 'Email is required.'
-    if (!v.includes('@')) return 'Email must contain an @.'
-    return ''
+  const sentTo = signal('')
+  const form = useForm({
+    initialValues: { email: '' },
+    validators: {
+      email: (value) => {
+        if (!value) return 'Enter your email address.'
+        return value.includes('@') ? undefined : 'An email address has an @.'
+      },
+    },
+    onSubmit: (values) => sentTo.set(values.email),
   })
-  const showError = computed(() => touched() && error())
+  const email = form.fields.email
 
-  const submit = (e: any) => {
-    e?.preventDefault?.()
-    touched.set(true)
-    if (error()) return
-    submitted.set('✔ Submitted: ' + email())
-  }
-
-  return h('form', { onSubmit: submit, class: 'col' },
-    h('div', { class: 'row' },
-      h('input', {
-        type: 'email',
-        placeholder: 'you@example.com',
-        style: { flex: 1, minWidth: '0' },
-        onInput: (e: any) => email.set(e.target.value),
-        onBlur: () => touched.set(true),
-      }),
-      h('button', { type: 'submit' }, 'Submit'),
-    ),
-    h('div', {
-      class: 'muted',
-      style: () => ({ color: showError() ? '#FF1F8C' : null, minHeight: '18px' }),
-    }, () => showError() || ' '),
-    h('div', { class: 'badge', style: () => ({ display: submitted() ? 'inline-flex' : 'none' }) },
-      () => submitted(),
-    ),
+  return (
+    <form class="col" noValidate onSubmit={form.handleSubmit}>
+      <label {...form.labelProps('email')}>Email</label>
+      <div class="row">
+        <input type="email" {...form.register('email')} />
+        <button type="submit">Subscribe</button>
+      </div>
+      <div {...form.errorProps('email')} style={{ minHeight: '1.5em', color: 'var(--accent)' }}>
+        {email.touched() ? email.error() : ''}
+      </div>
+      <output class="muted">
+        {sentTo() ? `We will write to ${sentTo()}.` : 'Not subscribed yet.'}
+      </output>
+    </form>
   )
 }

@@ -105,7 +105,7 @@ describe('reactivity-lens — drift gate (positive claim = codegen record)', () 
   })
 
   it('reactive attr: class={() => cls()} → reactive-attr', () => {
-    const src = `function C(){ return <a class={() => cls()}>x</a> }`
+    const src = `function C(){ return <span class={() => cls()}>x</span> }`
     const ra = find(src, 'reactive-attr')
     expect(ra.length).toBe(1)
     expect(ra[0]!.detail).toContain('class')

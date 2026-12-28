@@ -55,7 +55,7 @@ export interface MockRoute {
     | ((call: MockCall) => string | ReadableStream<Uint8Array>)
     | undefined
   /** Simulated latency, in ms. */
-  delay?: number | undefined
+  delayMs?: number | undefined
   /** Reject with this instead of responding. */
   error?: unknown
 }
@@ -151,7 +151,7 @@ export function createMock(routes: readonly MockRoute[]): MockHandle {
     const call = record(request)
     calls.push(call)
 
-    if (route.delay) await delayOrAbort(route.delay, request)
+    if (route.delayMs) await delayOrAbort(route.delayMs, request)
     if (route.error) throw route.error
 
     const headers = new Headers(route.headers)

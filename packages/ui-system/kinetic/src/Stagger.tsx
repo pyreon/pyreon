@@ -11,10 +11,10 @@ import { decoratedProps } from './live-decoration'
 const Stagger = (props: StaggerProps): VNode | null => {
   const [own, transitionProps] = splitProps(props, [
     'show',
-    'interval',
+    'intervalMs',
     'reverseLeave',
     'appear',
-    'timeout',
+    'timeoutMs',
     'children',
     'onAfterLeave',
   ])
@@ -28,13 +28,13 @@ const Stagger = (props: StaggerProps): VNode | null => {
   // `reverseLeave` only decides WHICH index owns `onAfterLeave`, also once.
   // A live value would need a function-valued `style` on children that may be
   // COMPONENTS — changing what `props.style` is for the child.
-  const interval = own.interval ?? 50
+  const interval = own.intervalMs ?? 50
   const reverseLeave = own.reverseLeave ?? false
   // CONSTRUCTION-TIME: a first-mount question (see `<Transition>`).
   const appear = own.appear ?? false
 
   // LIVE: each child re-arms its own deadline per cycle, so forward a thunk.
-  const timeout = () => readLiveValue<number>(own, 'timeout') ?? 5000
+  const timeout = () => readLiveValue<number>(own, 'timeoutMs') ?? 5000
 
   // Unwrap the compiler's `() => x` accessor wrap — see `resolveChildren`
   // jsdoc. Parallel to the `StaggerRenderer` fix (internal kinetic-mode
@@ -71,7 +71,7 @@ const Stagger = (props: StaggerProps): VNode | null => {
             key: (child as { key?: string | number | null }).key ?? index,
             show: showAcc,
             appear,
-            timeout: () => timeout() + maxDelay,
+            timeoutMs: () => timeout() + maxDelay,
             // WHICH child owns the callback is construction-time (an index in a
             // resolved array); WHAT the callback is, is not — forward a thunk
             // that re-reads the live holder rather than the value this
@@ -87,14 +87,14 @@ const Stagger = (props: StaggerProps): VNode | null => {
                 childProps(child),
                 {
                   style: {
-                    '--stagger-index': index,
-                    '--stagger-interval': `${interval}ms`,
+                    '--pyreon-kinetic-index': index,
+                    '--pyreon-kinetic-interval': `${interval}ms`,
                     // Stable delay sources — survive the `transition` shorthand
                     // reset AND the `transition=''` reset at 'entered'; kinetic's
-                    // `setTransition` restores `transition-delay` from `--kinetic-delay`
-                    // on enter and `--kinetic-leave-delay` on leave (see utils.ts).
-                    '--kinetic-delay': `${enterDelay}ms`,
-                    '--kinetic-leave-delay': `${leaveDelay}ms`,
+                    // `setTransition` restores `transition-delay` from `--pyreon-kinetic-delay`
+                    // on enter and `--pyreon-kinetic-leave-delay` on leave (see utils.ts).
+                    '--pyreon-kinetic-delay': `${enterDelay}ms`,
+                    '--pyreon-kinetic-leave-delay': `${leaveDelay}ms`,
                     transitionDelay: `${enterDelay}ms`,
                   } as CSSProperties,
                 },

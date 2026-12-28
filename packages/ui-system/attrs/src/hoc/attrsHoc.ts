@@ -29,7 +29,7 @@ const createAttrsHOC: AttrsStyleHOC = ({ attrs, priorityAttrs }) => {
   // Most components never call .attrs() — short-circuit the merge work below
   // so the no-chain mount path skips 2 reducer invocations + 3 object spreads.
   // Mirrors vitus-labs's attrsHoc fast-path; React-side memoization
-  // (useMemo / useStableValue) is omitted because Pyreon components run once
+  // (useMemo) is omitted because Pyreon components run once
   // per mount, not on every render.
   const hasAttrs = (attrs?.length ?? 0) > 0
   const hasPriorityAttrs = (priorityAttrs?.length ?? 0) > 0

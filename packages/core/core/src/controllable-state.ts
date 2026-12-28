@@ -1,4 +1,5 @@
 import { signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 type UseControllableStateOptions<T> = {
   /** Reactive getter for controlled value. Pass `() => own.prop`. */
@@ -56,7 +57,7 @@ export const useControllableState: UseControllableState = ({ value, defaultValue
         'tracking its owner.',
     )
   }
-  const internal = signal(defaultValue)
+  const internal = _lasting(useControllableState, null, () => signal(defaultValue))
   const isControlled = value() !== undefined
 
   const getter = (): any => {

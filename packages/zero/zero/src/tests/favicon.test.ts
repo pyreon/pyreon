@@ -215,8 +215,22 @@ describe('faviconLinks', () => {
     const dark = svgs.find((l) => l['data-favicon-theme'] === 'dark')
     expect(light?.href).toBe('/favicon-light.svg')
     expect(dark?.href).toBe('/favicon-dark.svg')
-    expect(dark?.media).toBe('not all')
+    // Without a chosen theme the system decides.
+    expect(light?.media).toBe('(prefers-color-scheme: light)')
+    expect(dark?.media).toBe('(prefers-color-scheme: dark)')
     expect(svgs.some((l) => l.href === '/favicon.svg')).toBe(false)
+  })
+
+  it('a locale with an icon of its own has a dark variant only when it names one', () => {
+    // The plugin writes `/de/favicon-dark.svg` for the locale's own `darkSource` alone.
+    const de = { source: './icon-de.svg' }
+    const svgs = (locale: { source: string; darkSource?: string }) =>
+      faviconLinks('de', { source: './icon.svg', darkSource: './dark.svg', locales: { de: locale } })
+        .filter((l) => l.type === 'image/svg+xml')
+        .map((l) => l.href)
+
+    expect(svgs(de)).toEqual(['/de/favicon.svg'])
+    expect(svgs({ ...de, darkSource: './dark-de.svg' })).toEqual(['/de/favicon-light.svg', '/de/favicon-dark.svg'])
   })
 
   it('no darkSource → unchanged single static /favicon.svg (no data-favicon-theme)', () => {

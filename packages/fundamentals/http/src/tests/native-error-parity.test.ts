@@ -61,10 +61,10 @@ describe('request-error parity corpus — the web behaviour', () => {
       const el = document.createElement('div')
       document.body.appendChild(el)
       const unmount = mount(
-        h(QueryClientProvider, { client }, () => {
+        h(QueryClientProvider, { client }, h(() => {
           q = useQuery(() => (ep as unknown as { query(a: unknown): never }).query(args))
           return null
-        }),
+        }, null)),
         el,
       )
       const original = console.error

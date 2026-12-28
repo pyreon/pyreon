@@ -70,8 +70,8 @@ function compile(
   return new Function(...names, `${lowered}\nreturn Node`)(...vals)
 }
 
-async function read(stream: ReadableStream<string>): Promise<string> {
-  const r = stream.getReader()
+async function read(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const r = stream.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { value, done } = await r.read()
@@ -91,7 +91,7 @@ describe('lazy() inside Suspense — compiled SSR path', () => {
       const Page = compile(ssrTemplate, makeLazy())
       const html = await read(renderToStream(h(Page as never, { who: 'c' })))
       expect(html).toContain('<p class="fb">loading</p>')
-      expect(html).toMatch(/<template id="pyreon-t-0"><!--\$--><!--\$--><p class="q">quote:c<\/p><!--\/\$--><!--\/\$--><\/template>/)
+      expect(html).toMatch(/<template id="pyreon-t-0"><!--\$--><p class="q">quote:c<\/p><!--\/\$--><\/template>/)
     })
 
     it(`string: renders the lazy content, not the fallback (ssrTemplate=${ssrTemplate})`, async () => {

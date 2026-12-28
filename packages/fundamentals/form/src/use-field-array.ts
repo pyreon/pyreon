@@ -1,5 +1,6 @@
 import type { Computed, Signal } from '@pyreon/reactivity'
 import { computed, signal } from '@pyreon/reactivity'
+import { startsOver } from './start-over'
 
 export interface FieldArrayItem<T> {
   /** Stable key for keyed rendering. */
@@ -37,6 +38,19 @@ export interface UseFieldArrayResult<T> {
   values: () => T[]
 }
 
+/** Makes the items of one list. Its keys go on after a sign-out: a new row is never taken for an old one. */
+function itemMaker<T>(): (value: T) => FieldArrayItem<T> {
+  let nextKey = 0
+
+  return (value) => ({ key: nextKey++, value: signal(value) })
+}
+
+/** Outside the hook, so that it does not hold the list (see `startsOver`). */
+const backTo =
+  <T>(initial: T[], makeItem: (value: T) => FieldArrayItem<T>) =>
+  (items: Signal<FieldArrayItem<T>[]>): void =>
+    items.set(initial.map(makeItem))
+
 /**
  * Manage a dynamic array of form fields with stable keys.
  *
@@ -47,13 +61,10 @@ export interface UseFieldArrayResult<T> {
  * // tags.items() — array of { key, value } for keyed rendering
  */
 export function useFieldArray<T>(initial: T[] = []): UseFieldArrayResult<T> {
-  let nextKey = 0
-  const makeItem = (value: T): FieldArrayItem<T> => ({
-    key: nextKey++,
-    value: signal(value),
-  })
-
+  const makeItem = itemMaker<T>()
   const items = signal<FieldArrayItem<T>[]>(initial.map(makeItem))
+  // The rows are what the user typed: a list that stays on the page starts again at a sign-out.
+  startsOver(items, backTo(initial, makeItem))
   // Gated: `items` changes identity on every move/swap/edit while the COUNT is
   // unchanged, and a bare computed notifies on each one. The body is a property
   // read, so the laziness `equals` costs us here is worth nothing.

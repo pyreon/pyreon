@@ -1,7 +1,12 @@
+import type { NativeItem } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
-import { _rsCollapseH } from '../template'
+import { _take } from '../late'
+import { _rsCollapseH as collapse } from '../template'
+
+/** What a mount inserts: the element is built where it is mounted. */
+const _rsCollapseH: typeof collapse = (...args) => _take(collapse(...args), document.body) as NativeItem
 
 // PR 2 of the partial-collapse build (open-work #1) — happy-dom UNIT
 // layer (fast + locally bisect-verifiable). Imports ONLY `../template`
@@ -24,8 +29,8 @@ import { _rsCollapseH } from '../template'
 //     `onXxx`→lowercase normalization) + composed cleanup — the
 //     load-bearing addition vs `_rsCollapse`.
 //
-// `_rsCollapseH` returns a NativeItem (`{ __isNative, el, cleanup }`);
-// `_tpl` runs the bind synchronously at call time, so class + handlers
+// `_rsCollapseH` returns a late element, which a mount builds with `_take`.
+// That gives a NativeItem (`{ el, cleanup, $$pyreon }`) whose class + handlers
 // are live on `.el` immediately (same direct-NativeItem shape
 // `template.test.ts` uses for `_tpl`). Signal writes propagate
 // synchronously here (cf. `template.test.ts:_bindText`); a

@@ -15,7 +15,7 @@ const BACKOFF_MS = 500
 
 /**
  * Load a route chunk with the router's ONE retry policy (RouterView's lazy
- * component and the navigation's lazy `validateSearch`): up to {@link RETRIES}
+ * component and the navigation's lazy `search`): up to {@link RETRIES}
  * retries, backing off 500 ms, 1 s, 2 s. Rejects with the last error.
  */
 export async function loadWithRetry<T>(load: () => Promise<T>): Promise<T> {

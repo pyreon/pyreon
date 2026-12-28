@@ -56,7 +56,7 @@ describe('server render', () => {
     })
     expect(vi.getTimerCount()).toBe(0)
     expect(_tickerStats()).toEqual({ active: 0, timers: 0, shared: 0 })
-    scope.stop()
+    scope.dispose()
   })
 
   it('two interleaved requests with different instants never see each other\'s', async () => {

@@ -44,7 +44,7 @@ const app = (expr: string) =>
 // early return, then a read that needs the unwrapped value.
 const ISSUE = `export function App() {
   const geo = useGeolocation()
-  const label = () => { const lat = geo.latitude; if (lat === null) return ''; return \`\${half(lat)}\` }
+  const label = () => { const lat = geo.latitude(); if (lat === null) return ''; return \`\${half(lat)}\` }
   return <Stack><Text>{label()}</Text></Stack>
 }`
 

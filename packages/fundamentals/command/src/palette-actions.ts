@@ -48,6 +48,19 @@ export function closePalette(core: PaletteCore): void {
   core.options.onOpenChange?.(false)
 }
 
+/** Close, and forget the query, the pages and every answer. */
+export function clearPalette(core: PaletteCore): void {
+  closePalette(core)
+  batch(() => {
+    core.query.set('')
+    core.frames.set([])
+    core.active.set(null)
+    core.runError.set(undefined)
+    core.source.reset()
+    core.inline.reset()
+  })
+}
+
 /** Open at the root, or at a nested page by command id. Opening an open palette only navigates. */
 export function openPalette(core: PaletteCore, results: Results, page?: string): void {
   if (isServer || core.disposed) return

@@ -37,6 +37,17 @@ describe('computed() — { get, set } setter inside component', () => {
     expect(count.value).toBe(50)
   })
 
+  it('without a setter it is readonly', () => {
+    beginRender(createCtx())
+    const dbl = computed(() => 2)
+    endRender()
+
+    expect(() => {
+      ;(dbl as { value: number }).value = 3
+    }).toThrow('computed refs are readonly')
+    expect(dbl.value).toBe(2)
+  })
+
   it('hook-indexed: same ref returned across renders', () => {
     const ctx = createCtx()
     let runs = 0

@@ -13,15 +13,15 @@ export type UseAnimationEnd = (options: {
    *
    * The accessor form exists because the deadline is re-armed on every active
    * cycle, so it is a live value, not a construction-time one: a caller whose
-   * `timeout` prop arrives as a compiler `_rp` getter must be able to hand the
+   * `timeoutMs` prop arrives as a compiler `_rp` getter must be able to hand the
    * read down rather than resolving it once at setup and freezing it. The
    * resolution happens inside the watch below, UNTRACKED — see `live-prop.ts`
    * for why a tracked read there would restart the animation instead.
    */
-  timeout?: number | (() => number | undefined) | undefined
+  timeoutMs?: number | (() => number | undefined) | undefined
 }) => void
 
-const useAnimationEnd: UseAnimationEnd = ({ ref, onEnd, active, timeout }) => {
+const useAnimationEnd: UseAnimationEnd = ({ ref, onEnd, active, timeoutMs: timeout }) => {
   let called = false
 
   watch(

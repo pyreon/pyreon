@@ -1230,7 +1230,8 @@ export function ChartHost() {
 
   ```tsx
   // @check
-  import { Button, Show, Stack, Text, WebView } from '@pyreon/primitives'
+  import { Show } from '@pyreon/core'
+  import { Button, Stack, Text, WebView } from '@pyreon/primitives'
   import { signal } from '@pyreon/reactivity'
 
   export function Support() {

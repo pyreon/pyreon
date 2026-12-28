@@ -201,7 +201,7 @@ function LeaderboardTable(props: { table: Table<typeof features, UserRow> }) {
                 {r.getAllCells().map((cell) =>
                   cell.column.id === 'user' ? (
                     <td>
-                      <Link href={`/user/${r.original.user}`} class="story-user">
+                      <Link to={`/user/${r.original.user}`} class="story-user">
                         {String(cell.getValue())}
                       </Link>
                     </td>

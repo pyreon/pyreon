@@ -15,17 +15,21 @@
  *    every coding, instead of a normal end that made a truncated body look
  *    complete. A normal end still ends normally; the 500 before the head
  *    carries no internal error text.
+ * 3. A request lives until its answer is out, and no longer.
+ *
+ * 4. A redirect whose target needs encoding is a redirect, not a failed write.
+ * 5. A visitor who leaves while an ISR page renders takes it from nobody.
  *
  * The entry module wraps `http.createServer` (before the runner calls it) to
  * see when the runner's per-request callback settles and which listeners it
  * left on `res`.
  */
-import { request as httpRequest } from 'node:http'
+import { Agent, request as httpRequest } from 'node:http'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as zlib from 'node:zlib'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { nodeAdapter } from '../adapters/node'
 import { observe, raw, startRunner, which } from './runner-harness'
 
@@ -49,8 +53,9 @@ interface RunnerState {
 
 const ENTRY = (lib: string): string => `import http from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
+import { h, Suspense } from '@pyreon/core'
+import { redirect } from '@pyreon/router'
 import { createServer } from '${lib}/server.js'
-import { compressionMiddleware } from '${lib}/compression.js'
 
 const state = { open: [], settled: 0, leaked: [], sources: {} }
 const createHttp = http.createServer
@@ -85,11 +90,33 @@ function source(key, { chunk = 'x'.repeat(2000), delay = 0, firstDelay = 0, coun
     cancel() { s.cancelled++ },
   }, { highWaterMark: 0 })
 }
+// Every request the app got, to see which are still alive.
+const requests = []
+const collect = async () => {
+  for (let i = 0; i < 3; i++) {
+    await sleep(5)
+    globalThis.gc()
+  }
+}
 const text = (body, headers = {}) => new Response(body, { headers: { 'content-type': 'text/plain', ...headers } })
 
-// Through the real createServer + compressionMiddleware (what a deployed app runs).
+// Through the real createServer, which compresses by default.
 const api = (pattern, GET) => ({ pattern, module: { GET } })
-const compressed = createServer({ routes: [], middleware: [compressionMiddleware()], apiRoutes: [
+const Blank = () => null
+const redirecting = createServer({ routes: [301, 302, 303, 307, 308].map((status) => ({
+  path: '/r/' + status,
+  component: Blank,
+  serverLoader: ({ request }) => redirect(new URL(request.url).searchParams.get('to'), status),
+})) })
+const Page = () => h(Suspense, { fallback: h('i', null, 'wait') }, h(async () => {
+  await sleep(300)
+  return h('p', null, '[whole]')
+}, null))
+const isr = Object.fromEntries(['string', 'stream'].map((mode) => [mode, createServer({
+  routes: [{ path: '/isr/' + mode, component: Page }],
+  config: { mode: 'isr', ssr: { mode }, isr: { revalidate: 60 } },
+})]))
+const compressed = createServer({ routes: [], apiRoutes: [
   api('/c/render-slow', async ({ request }) => {
     request.signal.addEventListener('abort', () => { state.sources['c-render-slow'].abortSeen = true })
     const body = source('c-render-slow', { count: 3 })
@@ -104,7 +131,15 @@ const compressed = createServer({ routes: [], middleware: [compressionMiddleware
 export default async (request) => {
   const { pathname } = new URL(request.url)
   const [, kind, key] = pathname.split('/')
+  if (kind === 'collect') return text(await collect().then(() => 'collected'))
+  if (kind === 'alive') {
+    await collect()
+    return Response.json(requests.filter((r) => r.pathname.includes(key) && r.request.deref() !== undefined).map((r) => r.pathname))
+  }
+  requests.push({ pathname, request: new WeakRef(request) })
   if (kind === 'c') return compressed(request)
+  if (kind === 'r') return redirecting(request)
+  if (kind === 'isr') return isr[key](request)
   if (kind === 'state') {
     return Response.json({ ...state, timers: process.getActiveResourcesInfo().filter((t) => t === 'Timeout').length })
   }
@@ -123,6 +158,16 @@ export default async (request) => {
     return text(source(key, { count: 12, failAfter: 6, delay: 5 }), { 'content-length': String(12 * 2000) })
   }
   if (kind === 'ok') return text(source(key, { count: 12, delay: 5 }))
+  if (kind === 'stream-until-abort') {
+    const s = (state.sources[key] = { pulls: 0, cancelled: 1, abortSeen: false })
+    return text(new ReadableStream({
+      async start(c) {
+        c.enqueue(enc.encode('open'))
+        await new Promise((r) => request.signal.addEventListener('abort', r, { once: true }))
+        s.abortSeen = true
+      },
+    }))
+  }
   if (kind === 'throw') throw new Error('secret internal detail')
   if (kind === 'abort-own' || kind === 'abort-cause' || kind === 'abort-other') {
     // The handler waits on the request's signal (as an upstream fetch given
@@ -229,7 +274,7 @@ beforeAll(async () => {
     outDir,
     config: {},
   })
-  const runner = await startRunner(node, [join(outDir, 'index.js')])
+  const runner = await startRunner(node, ['--expose-gc', join(outDir, 'index.js')])
   port = runner.port
   stop = runner.stop
   runnerLog = runner.log
@@ -262,7 +307,7 @@ describe.skipIf(node === null)('node runner: client disconnect settles the reque
     expect(s.sources.a?.pulls, 'the body was never read for a client that left').toBe(0)
   })
 
-  it('during the render, with compressionMiddleware attached', async () => {
+  it('during the render, with compression on', async () => {
     await disconnectAt('/c/render-slow', 'ms', 100, 'gzip')
     const s = await settled(
       ['/c/render-slow'],
@@ -345,6 +390,47 @@ describe.skipIf(node === null)('node runner: handler errors after a disconnect',
   })
 })
 
+// A handler that waits for nothing but the signal keeps nothing alive itself.
+describe.skipIf(node === null)('node runner: a request lives until its answer is out', () => {
+  it.each(['abort-own', 'stream-until-abort'])('%s: the client leaving is heard after a collection', async (kind) => {
+    const key = `held-${kind}`
+    const req = httpRequest({ host: '127.0.0.1', port, path: `/${kind}/${key}`, agent: false }, (res) => res.resume())
+    req.on('error', () => {})
+    req.end()
+    try {
+      await vi.waitFor(async () => expect((await state()).sources[key]).toBeDefined())
+      await raw(port, '/collect')
+    } finally {
+      req.destroy()
+    }
+    await settled([`/${kind}/${key}`], (s) => s.sources[key]?.abortSeen === true, kind)
+  })
+
+  it('and no longer: none of some hundred is left, on open connections and closed ones', async () => {
+    const agent = new Agent({ keepAlive: true, maxSockets: 4 })
+    const send = (method: string, path: string, body?: string): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const req = httpRequest({ host: '127.0.0.1', port, path, method, agent }, (res) => {
+          res.resume()
+          res.on('end', () => resolve())
+        })
+        req.on('error', reject)
+        req.end(body)
+      })
+    try {
+      const all: Promise<void>[] = []
+      for (let n = 0; n < 100; n++) all.push(send('GET', '/x/many'), send('POST', '/x/many', 'body'), send('GET', '/ok/many'))
+      for (let n = 0; n < 20; n++) all.push(disconnectAt(`/render-slow/many${n}`, 'ms', 50))
+      await Promise.all(all)
+      // Only these: node 22 keeps one compressed request, however many there were.
+      const alive = async (): Promise<unknown> => JSON.parse((await raw(port, '/alive/many')).body.toString())
+      await vi.waitFor(async () => expect(await alive()).toEqual([]), { timeout: 3000 })
+    } finally {
+      agent.destroy()
+    }
+  }, 15_000)
+})
+
 const decoders: Record<string, (b: Buffer) => Buffer> = {
   br: zlib.brotliDecompressSync,
   gzip: zlib.gunzipSync,
@@ -406,3 +492,32 @@ describe.skipIf(node === null)(
     })
   },
 )
+
+describe.skipIf(node === null)('node runner: a redirect whose target needs encoding', () => {
+  it.each([301, 302, 303, 307, 308])('%i carries a Location that names the target', async (status) => {
+    for (const [to, location] of [
+      ['/next', '/next'],
+      ['/a\u0001b?q=\u007f', '/a%01b?q=%7F'],
+      ['/\u017elu\u0165 page', '/%C5%BElu%C5%A5%20page'],
+      ['https://a.test/\u20ac', 'https://a.test/%E2%82%AC'],
+    ] as const) {
+      const r = await observe(port, `/r/${status}?to=${encodeURIComponent(to)}`)
+      expect([to, r.status, r.headers.location]).toEqual([to, status, location])
+    }
+    expect((await raw(port, '/anything')).body.toString()).toBe('ok')
+  })
+})
+
+describe.skipIf(node === null)('node runner: a visitor leaves while an ISR page renders', () => {
+  it.each(['string', 'stream'])('the one who waits for it, and the next one, get the whole page (%s)', async (mode) => {
+    const path = `/isr/${mode}`
+    const leaving = disconnectAt(path, 'ms', 100)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const waiting = await raw(port, path)
+    await leaving
+
+    expect([waiting.headers['x-isr-cache'], waiting.body.toString()]).toEqual(['MISS', expect.stringContaining('[whole]')])
+    const next = await raw(port, path)
+    expect([next.headers['x-isr-cache'], next.body.toString()]).toEqual(['HIT', expect.stringContaining('[whole]')])
+  })
+})

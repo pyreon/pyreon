@@ -131,6 +131,14 @@ describe('the emitted module', () => {
     expect(code).not.toContain('undefined')
   })
 
+  it('exports the same names with and without components', () => {
+    // The app imports them by name, and a missing one stops it before it can say anything.
+    const exported = (code: string): string[] => [...code.matchAll(/^export const (\w+)/gm)].map(([, name]) => name!).sort()
+    const full = generateCatalogModule([{ component: ci(), file: '/p/src/Button.tsx' }], { root: '/p/src' })
+    expect(exported(full)).toEqual(['__atlasHot', 'catalog'])
+    expect(exported(generateCatalogModule([], { root: '/p/src' }))).toEqual(exported(full))
+  })
+
   it('imports each component from its own file', () => {
     const code = generateCatalogModule(
       [{ component: ci({ name: 'Button' }), file: '/p/src/Button.tsx' }],

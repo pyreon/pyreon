@@ -1,4 +1,4 @@
-import { h } from '@pyreon/core'
+import { h, useColorMode, useProvidedColorMode } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { describe, expect, it, vi } from 'vitest'
 import { PyreonUI, type PyreonUIProps } from '../PyreonUI'
@@ -31,9 +31,11 @@ describe('PyreonUI', () => {
     expect(result).toBeNull()
   })
 
-  it('calls provide three times (ThemeContext, core context, mode context)', () => {
+  it('provides the theme, the core context and the shared mode', () => {
     PyreonUI({ theme, children: null })
-    expect(provideSpy).toHaveBeenCalledTimes(3)
+    // The mode goes through core's provideColorMode, whose provide() the spy does not see.
+    expect(provideSpy).toHaveBeenCalledTimes(2)
+    expect(useProvidedColorMode()?.()).toBe('light')
   })
 
   it('defaults mode to light', () => {
@@ -48,7 +50,7 @@ describe('PyreonUI', () => {
     expect(coreCtx.isDark).toBe(false)
 
     // Mode context (3rd call) — getter function
-    const modeGetter = getProvideValue(2)
+    const modeGetter = useColorMode()
     expect(typeof modeGetter).toBe('function')
     expect(modeGetter()).toBe('light')
   })
@@ -62,18 +64,18 @@ describe('PyreonUI', () => {
     expect(coreCtx.isDark).toBe(true)
     expect(coreCtx.isLight).toBe(false)
 
-    const modeGetter = getProvideValue(2)
+    const modeGetter = useColorMode()
     expect(modeGetter()).toBe('dark')
   })
 
   it('inverts mode when inversed=true', () => {
     PyreonUI({ theme, mode: 'light', inversed: true, children: null })
-    expect(getProvideValue(2)()).toBe('dark')
+    expect(useColorMode()()).toBe('dark')
   })
 
   it('inverts dark to light', () => {
     PyreonUI({ theme, mode: 'dark', inversed: true, children: null })
-    expect(getProvideValue(2)()).toBe('light')
+    expect(useColorMode()()).toBe('light')
   })
 
   it('enriches theme with __PYREON__ before providing', () => {
@@ -89,12 +91,12 @@ describe('PyreonUI', () => {
 
   it('works with system mode (resolves to light in happy-dom)', () => {
     PyreonUI({ theme, mode: 'system', children: null })
-    expect(getProvideValue(2)()).toBe('light')
+    expect(useColorMode()()).toBe('light')
   })
 
   it('mode context is a getter function (reactive-ready)', () => {
     PyreonUI({ theme, mode: 'dark', children: null })
-    const modeGetter = getProvideValue(2)
+    const modeGetter = useColorMode()
     // Mode context is a function, not a static value — consumers call it
     // inside their own reactive scopes for reactive mode switching.
     expect(typeof modeGetter).toBe('function')
@@ -132,7 +134,7 @@ describe('PyreonUI', () => {
     })
 
     PyreonUI(props)
-    const modeGetter = getProvideValue(2)
+    const modeGetter = useColorMode()
 
     // Initial: inversed=false, mode=light → resolved=light
     expect(modeGetter()).toBe('light')
@@ -158,7 +160,7 @@ describe('PyreonUI', () => {
     // each time. But this test guards against future regressions.
     const mode = signal<'light' | 'dark'>('light')
     PyreonUI({ theme, mode: () => mode(), children: null })
-    const modeGetter = getProvideValue(2)
+    const modeGetter = useColorMode()
 
     expect(modeGetter()).toBe('light')
 
@@ -181,7 +183,7 @@ describe('PyreonUI', () => {
     })
 
     PyreonUI(props)
-    const modeGetter = getProvideValue(2)
+    const modeGetter = useColorMode()
 
     expect(modeGetter()).toBe('dark') // dark + not inversed → dark
 

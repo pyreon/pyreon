@@ -21,7 +21,7 @@ const useSession = defineStore('session', () => {
 const api = createHttp({
   baseUrl: 'https://api.example.com',
   use: [
-    retry({ limit: 4, statuses: [429, 503], maxDelay: 10000 }),
+    retry({ limit: 4, statuses: [429, 503], maxDelayMs: 10000 }),
     bearer(() => useSession().store.token()),
     logger({ production: true }),
   ],

@@ -260,7 +260,8 @@ describe('Bonus — UpdateExpression (`x++` post-increment)', () => {
     `,
       { target: 'swift' },
     )
-    expect(out.warnings).toEqual([])
+    // A native parameter is a constant: the write is named, because the build would fail on it.
+    expect(out.warnings).toEqual([expect.stringContaining('The parameter `n` is changed.')])
     // The IIFE captures the old value, mutates, returns. Order
     // matters: `__v` must be read BEFORE `n += 1`.
     expect(out.code).toContain('({ let __v = n; n = pyreonAdd(n, 1); return __v }())')
@@ -283,7 +284,8 @@ describe('Bonus — UpdateExpression (`x++` post-increment)', () => {
     `,
       { target: 'kotlin' },
     )
-    expect(out.warnings).toEqual([])
+    // A native parameter is a constant: the write is named, because the build would fail on it.
+    expect(out.warnings).toEqual([expect.stringContaining('The parameter `n` is changed.')])
     expect(out.code).toContain('n = pyreonAdd(n, 1L)')
     expect(out.code).not.toMatch(/\bn \+ 1\b/)
   })

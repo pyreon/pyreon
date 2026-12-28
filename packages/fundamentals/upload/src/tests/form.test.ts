@@ -20,7 +20,7 @@ function setup(rules = {}) {
     validators: { avatar: fileValidator({ required: 'Choose a photo', rules }) },
     onSubmit: () => {},
   })
-  const stop = bindFileField(uploader, form.fields.avatar as never)
+  const stop = bindFileField(uploader, form, 'avatar')
 
   return { uploader, form, stop }
 }
@@ -58,6 +58,24 @@ describe('files as a form field', () => {
     expect(form.fields.avatar.value()).toEqual([])
     expect(form.fields.avatar.error()).toBe('The file is 100 B; the limit is 10 B.')
     expect(await form.validate()).toBe(false)
+    stop()
+    uploader.dispose()
+  })
+
+  it('the reason a file was rejected stays: the adapter touches the field, and the form\'s own validators do not clear it', async () => {
+    const { uploader, form, stop } = setup({ maxSize: 10 })
+    const settle = () => vi.advanceTimersByTimeAsync(20)
+
+    uploader.add([file('ok.png', 5)])
+    uploader.add([file('big.png', 100)])
+    await settle()
+    expect(form.fields.avatar.error()).toBe('The file is 100 B; the limit is 10 B.')
+    form.fields.avatar.setTouched()
+    await settle()
+    expect(form.fields.avatar.error()).toBe('The file is 100 B; the limit is 10 B.')
+    uploader.remove(uploader.files().find((f) => f.status() === 'rejected')!.id)
+    await settle()
+    expect(form.fields.avatar.error()).toBeUndefined()
     stop()
     uploader.dispose()
   })

@@ -25,7 +25,7 @@
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import { createRequire } from 'node:module'
 import { transformJSX_JS } from '@pyreon/compiler'
-import { _fuse, _lc, _rp, _rpd, _wrapSpread, For, Fragment, h, Show } from '@pyreon/core'
+import { _child, _fuse, _rp, _rpd, _wrapSpread, For, Fragment, h, Show } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -36,7 +36,7 @@ import {
   _bindText,
   _bindProp,
   _mountChild,
-  _selectWait,
+  trackSelectOptions,
   _setValue,
   _mountSlot,
   _cond,
@@ -75,7 +75,7 @@ const RUNTIME_DEPS = {
   _setChild,
   _setChildAt,
   _mountChild,
-  _selectWait,
+  _$trackSelectOptions: trackSelectOptions,
   _setValue,
   _setHtml,
   bindPolymorphicText,
@@ -83,10 +83,10 @@ const RUNTIME_DEPS = {
   Fragment,
   For,
   Show,
-  _lc,
   _fuse,
   _rp,
   _rpd,
+  _child,
   _wrapSpread,
   signal,
 }
@@ -184,7 +184,7 @@ describe('SSR ↔ hydration parity fuzz — COMPILED path', () => {
   const SEEDS = Math.max(1, Number(ENV.PYREON_FUZZ_SEEDS) || 300)
   // Stop after this many failures (diagnosis runs raise it to see the distribution).
   const MAXFAIL = Math.max(1, Number(ENV.PYREON_FUZZ_MAXFAIL) || 5)
-  const TIMEOUT_MS = Math.max(30_000, SEEDS * 40) // a real compile per seed
+  const TIMEOUT_MS = Math.max(60_000, SEEDS * 200) // a real compile per seed
   // Retention RATCHET — the measured floor on the run that set it. Raise it
   // when adoption improves; never lower it to absorb a regression.
   // Set at 300 seeds: 74.6% (1896/2543 SSR nodes kept, 78 root swaps). The

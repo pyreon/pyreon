@@ -15,6 +15,17 @@ import { useState } from '../hooks'
 
 const tick = () => new Promise<void>((r) => queueMicrotask(r))
 
+it('untracked() reads without following', () => {
+  const followed = signal(1)
+  const read = signal(10)
+  const seen: number[] = []
+  const stop = signals.effect(() => void seen.push(followed.value + signals.untracked(() => read.value)))
+  read.value = 20
+  followed.value = 2
+  expect(seen).toEqual([11, 22])
+  stop()
+})
+
 describe('@preact/signals hooks', () => {
   it('are exported from the signals entry', () => {
     for (const name of ['useSignal', 'useComputed', 'useSignalEffect']) {

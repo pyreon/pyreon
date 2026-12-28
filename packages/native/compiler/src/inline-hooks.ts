@@ -42,8 +42,11 @@
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
-import { createModuleIndex, importedDeclarations, importedItemNames, pathKey, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
+import { collectConstStringLists, indexedConstListCases } from './const-type'
+import { applyEdits, type Edit } from './source-trace'
+import { createModuleIndex, importedDeclarations, importedItemNames, MAX_REEXPORT_DEPTH, notFoundReason, pathKey, withImportedItems, type ImportResolution, type ModuleIndex, type ReexportTrail } from './module-index'
 import { isAppImport, isRelative, mayImportAppModule, resolveModule, type ReadModule } from './module-resolve'
+import { parseModule } from './module-language'
 
 // oxc's ESTree output, read structurally.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -130,12 +133,6 @@ interface HookDef {
   readonly declEnd: number
   /** Why this hook cannot be inlined, or `undefined` when it can. */
   readonly refusal: string | undefined
-}
-
-export interface Edit {
-  readonly start: number
-  readonly end: number
-  readonly text: string
 }
 
 const HOOK_NAME = /^use[A-Z0-9]/
@@ -280,7 +277,7 @@ function remainingImportedHookCalls(
   index: ModuleIndex,
   resolution: ImportResolution | undefined,
 ): string[] {
-  const parsed = parseSync(filename, code, { sourceType: 'module', lang: 'tsx' })
+  const parsed = parseModule(filename, code)
   if (parsed.errors.length > 0) return []
   const program = parsed.program as Node
   const caller = isAbsolute(filename) ? filename : resolve(filename)
@@ -340,7 +337,7 @@ function importedFunctionVerdict(
   // Imported under another name: module-index.ts names it (a declaration has one name natively).
   if (found.name !== local) return 'declared'
   if (!index.compiles(found.path)) return `its home '${found.path}' is not compiled by this build`
-  if (resolution === undefined) return exportsFunctionAst(index.source(found.path, view), found.name) ? 'declared' : `'${found.path}' does not declare it as a function`
+  if (resolution === undefined) return exportsFunctionAst(found.path, index.source(found.path, view), found.name) ? 'declared' : `'${found.path}' does not declare it as a function`
   const home = index.program(found.path, resolution.view, (text) => resolution.parse(text, found.path))
   if (home === undefined) return `'${found.path}' does not parse`
 
@@ -348,9 +345,9 @@ function importedFunctionVerdict(
 }
 
 /** Without a parser to hand (a direct `inlineCustomHooks` call): a top-level non-async function of that name. */
-function exportsFunctionAst(source: string | undefined, name: string): boolean {
+function exportsFunctionAst(path: string, source: string | undefined, name: string): boolean {
   if (source === undefined) return false
-  const parsed = parseSync('home.tsx', source, { sourceType: 'module', lang: 'tsx' })
+  const parsed = parseModule(path, source)
   if (parsed.errors.length > 0) return false
 
   return ((parsed.program as Node).body as Node[]).some((stmt) => {
@@ -369,7 +366,7 @@ function inlineOnce(
   readTypeModule: (absolutePath: string) => string | undefined,
   compiled: CompiledSet,
 ): InlineHooksResult | null {
-  const ast = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  const ast = parseModule(filename, source)
   if (ast.errors.length > 0) return null
   const program = ast.program as Node
   const hooks = collectHooks(program, source)
@@ -437,7 +434,7 @@ function inlineOnce(
 
   let code = applyEdits(source, edits)
   // A hook nothing references any more is removed, so the helper path does not warn about a function no call needs.
-  const after = parseSync(filename, code, { sourceType: 'module', lang: 'tsx' })
+  const after = parseModule(filename, code)
   if (after.errors.length === 0) {
     const remaining = collectHooks(after.program as Node, code)
     const refs = countReferences(after.program as Node)
@@ -760,7 +757,7 @@ function collectImportedHooks(
     }
     const mod = resolveModule(callerPath, spec, readModule)
     if (!mod) {
-      for (const sp of named) unresolved.set(sp.local.name, `'${spec}' was not found next to this file`)
+      for (const sp of named) unresolved.set(sp.local.name, `'${spec}' ${notFoundReason(spec)}`)
       continue
     }
     for (const sp of named) {
@@ -769,7 +766,7 @@ function collectImportedHooks(
       if (importedItemNames().has(sp.local.name)) continue
       const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
       // Follows the module's own export, an aliased export, a named re-export and `export *` — a barrel `index.ts`.
-      const found = findExportedHook(mod.path, mod.source, exportName, readModule, new Set())
+      const found = findExportedHook(mod.path, mod.source, exportName, readModule)
       if ('reason' in found) {
         unresolved.set(sp.local.name, `'${spec}' ${found.reason}`)
         continue
@@ -791,8 +788,6 @@ function collectImportedHooks(
   return out
 }
 
-const MAX_REEXPORT_DEPTH = 8
-
 interface FoundHook {
   readonly def: HookDef
   /** The module that DEFINES the hook — what its requirements and relative imports are resolved against. */
@@ -810,10 +805,10 @@ function findExportedHook(
   source: string,
   exportName: string,
   readModule: (p: string) => string | undefined,
-  seen: Set<string>,
+  { seen, depth }: ReexportTrail = { seen: new Set(), depth: 0 },
 ): FoundHook | { readonly reason: string } {
   const key = `${path}#${exportName}`
-  if (seen.has(key) || seen.size > MAX_REEXPORT_DEPTH) return { reason: `re-exports \`${exportName}\` in a cycle` }
+  if (seen.has(key) || depth > MAX_REEXPORT_DEPTH) return { reason: `re-exports \`${exportName}\` in a cycle` }
   seen.add(key)
   const parsed = parseSync(path, source, { sourceType: 'module', lang: 'tsx' })
   if (parsed.errors.length > 0) return { reason: 'does not parse' }
@@ -851,7 +846,7 @@ function findExportedHook(
       const next = resolveModule(path, stmt.source.value, readModule)
       if (!next) return { reason: `re-exports \`${exportName}\` from '${stmt.source.value}', which was not found` }
 
-      return findExportedHook(next.path, next.source, local, readModule, seen)
+      return findExportedHook(next.path, next.source, local, readModule, { seen, depth: depth + 1 })
     }
   }
   // `export * from './x'` never re-exports a default.
@@ -860,7 +855,7 @@ function findExportedHook(
       if (stmt.type !== 'ExportAllDeclaration' || stmt.exported) continue
       const next = resolveModule(path, stmt.source.value, readModule)
       if (!next) continue
-      const result = findExportedHook(next.path, next.source, exportName, readModule, seen)
+      const result = findExportedHook(next.path, next.source, exportName, readModule, { seen, depth: depth + 1 })
       if (!('reason' in result)) return result
     }
   }
@@ -977,13 +972,66 @@ function typeClosure(
       continue
     }
     if (tb?.kind !== 'type') continue
-    texts.set(t, { text: tb.text.replace(/^export\s+/, ''), path: at.path })
-    for (const ref of collectTypeRefs(parseSync('t.ts', tb.text, { sourceType: 'module', lang: 'ts' }).program)) {
+    const written = withListedCases(tb.text.replace(/^export\s+/, ''), at, readModule, modules)
+    texts.set(t, { text: written, path: at.path })
+    for (const ref of collectTypeRefs(parseSync('t.ts', written, { sourceType: 'module', lang: 'ts' }).program)) {
       pending.push({ name: ref, home: at })
     }
   }
 
   return texts
+}
+
+/**
+ * `type Locale = (typeof LOCALES)[number]` reads a constant of the module that declares it, which a file the type is
+ * copied into does not have, so the alias travels as the union it is: `type Locale = 'en' | 'cs'` (#5017).
+ */
+function withListedCases(
+  text: string,
+  home: ModuleTypes,
+  readModule: (p: string) => string | undefined,
+  modules: Map<string, ModuleTypes | null>,
+): string {
+  if (!/\btypeof\b/.test(text)) return text
+  const lists = { get: (name: string) => constListIn(home, name, readModule, modules) } as ReadonlyMap<string, readonly string[]>
+  const edits: { start: number; end: number; cases: string[] }[] = []
+  const visit = (n: Node): void => {
+    if (!n || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    const cases = typeof n.type === 'string' ? indexedConstListCases(n, lists) : undefined
+    if (cases !== undefined) edits.push({ start: n.start, end: n.end, cases })
+    else for (const k of Object.keys(n)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(n[k])
+  }
+  visit(parseSync('t.ts', text, { sourceType: 'module', lang: 'ts' }).program)
+  let out = text
+  for (const { start, end, cases } of edits.sort((a, b) => b.start - a.start)) {
+    const union = cases.map((c) => JSON.stringify(c)).join(' | ')
+    // Bare as a whole alias or one branch of a union; anywhere else (`(typeof L)[number][]`) the union is one operand.
+    const bare = /[=|]\s*$/.test(out.slice(0, start)) && /^\s*(?:$|[;|])/.test(out.slice(end))
+    out = `${out.slice(0, start)}${bare ? union : `(${union})`}${out.slice(end)}`
+  }
+
+  return out
+}
+
+/** The constant list `name` is in the module `home`: its own, or one it imports from another module of the app. */
+function constListIn(
+  home: ModuleTypes,
+  name: string,
+  readModule: (p: string) => string | undefined,
+  modules: Map<string, ModuleTypes | null>,
+  seen: ReadonlySet<string> = new Set(),
+): readonly string[] | undefined {
+  const own = home.top.get(name)
+  if (own?.kind !== 'import') return collectConstStringLists(home.program.body as Node[]).get(name)
+  if (seen.has(home.path) || !isAppImport(home.path, own.spec, readModule)) return undefined
+  const next = resolveModule(home.path, own.spec, readModule)
+  const mod = next === undefined ? undefined : loadModule(next.path, readModule, modules)
+
+  return mod === undefined ? undefined : constListIn(mod, own.imported, readModule, modules, new Set([...seen, home.path]))
 }
 
 /**
@@ -1098,7 +1146,7 @@ function annotateImportedRenderProps(program: Node, source: string, filename: st
  * `undefined` for a generic component (its parameter types name type parameters) or one not found.
  */
 function componentRenderSlots(path: string, source: string, exportName: string): Map<string, (string | undefined)[]> | undefined {
-  const parsed = parseSync(path, source, { sourceType: 'module', lang: 'tsx' })
+  const parsed = parseModule(path, source)
   if (parsed.errors.length > 0) return undefined
   const body = ((parsed.program as Node).body as Node[]).map(unwrapExport)
   const fn = componentFunction(body, exportName)
@@ -1186,7 +1234,7 @@ function loadModule(
   const cached = modules.get(path)
   if (cached !== undefined) return cached ?? undefined
   const source = readModule(path)
-  const parsed = source === undefined ? undefined : parseSync(path, source, { sourceType: 'module', lang: 'tsx' })
+  const parsed = source === undefined ? undefined : parseModule(path, source)
   if (source === undefined || parsed === undefined || parsed.errors.length > 0) {
     modules.set(path, null)
     return undefined
@@ -1598,18 +1646,7 @@ function describeStatement(s: Node): string {
 }
 
 export function lineEnd(source: string, offset: number): number {
+  if (source.startsWith('\r\n', offset)) return offset + 2
+
   return source[offset] === '\n' ? offset + 1 : offset
-}
-
-export function applyEdits(source: string, edits: Edit[]): string {
-  const sorted = [...edits].sort((a, b) => b.start - a.start)
-  let out = source
-  let floor = Number.POSITIVE_INFINITY
-  for (const e of sorted) {
-    if (e.end > floor) continue // overlaps an edit already applied (the later-starting one): drop this one
-    out = out.slice(0, e.start) + e.text + out.slice(e.end)
-    floor = e.start
-  }
-
-  return out
 }

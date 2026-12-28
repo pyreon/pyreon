@@ -21,7 +21,7 @@
  *
  * - `@pyreon/native-router-swift` and `-kotlin` both taught
  *   `import { RouterProvider, RouterView, Link, useNavigate } from '@pyreon/router'`.
- *   The export is `RouterLink`; `Link` has never existed. Both READMEs also
+ *   The export was `RouterLink` then; `Link` did not exist before 0.60. Both READMEs also
  *   used `createRouter` without importing it.
  * - `@pyreon/server` taught `import { pyreon } from '@pyreon/vite-plugin'`,
  *   which is a DEFAULT export. Every other README in the repo had it right.

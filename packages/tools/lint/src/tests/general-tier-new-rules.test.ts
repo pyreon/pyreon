@@ -309,6 +309,17 @@ describe('the portable tier completion', () => {
     ).toHaveLength(1)
   })
 
+  it('...and says what happens without the marker, and how to add it', () => {
+    const [found] = only(
+      `export function Shell(props: any) { provide(Ctx, props.value)\n  return props.children }`,
+      'pyreon/require-native-compat-marker',
+      PT,
+    )
+
+    expect(found?.message).toContain('runs again when its parent renders again')
+    expect(found?.message).toContain('`export default nativeCompat(Shell)`')
+  })
+
   it('...and accepts a marker anywhere in the file', () => {
     expect(
       only(

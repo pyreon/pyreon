@@ -1,4 +1,4 @@
-// Regression: `_tpl()` must parse an SVG-rooted template string in the SVG
+// Regression: `_tplNs()` must parse an SVG-rooted template string in the SVG
 // namespace, not the HTML namespace.
 //
 // The compiler lowers a DOM subtree with ≥1 element to a `_tpl("<…>")` call.
@@ -10,7 +10,7 @@
 // templatized because it has reactive `<For>` children — rendered fine. That
 // asymmetry is why "nodes show, lines don't."
 //
-// The compiler marks such a template with `_tpl` flag 2 (it knows the root tag;
+// The compiler marks such a template with `_tplNs` flag 2 (it knows the root tag;
 // its table lives in `compiler/src/jsx.ts` `SVG_ROOT_TAGS`, locked by
 // `compiler/src/tests/tpl-svg-root-flag.test.ts`), so the runtime carries no
 // tag list. These calls pass the flag the compiler emits.
@@ -21,13 +21,14 @@
 // e2e (`page.locator('svg path').count()`).
 import { describe, expect, it } from 'vitest'
 import { _tpl } from '../template'
+import { _tplNs } from '../template-ns'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const HTML_NS = 'http://www.w3.org/1999/xhtml'
 
-describe('_tpl — SVG-rooted templates are SVG-namespaced', () => {
+describe('_tplNs — SVG-rooted templates are SVG-namespaced', () => {
   it('the flow edge shape <g><path> is SVG, descendants too', () => {
-    const item = _tpl('<g><path fill="none"></path><!></g>', () => null, 2) as {
+    const item = _tplNs('<g><path fill="none"></path><!></g>', () => null, 2) as {
       el: Element
     }
     expect(item.el.namespaceURI).toBe(SVG_NS)
@@ -39,14 +40,14 @@ describe('_tpl — SVG-rooted templates are SVG-namespaced', () => {
   })
 
   it('a minimap node dot <rect> is SVG', () => {
-    const item = _tpl('<rect x="1" y="2" width="3" height="4"></rect>', () => null, 2) as {
+    const item = _tplNs('<rect x="1" y="2" width="3" height="4"></rect>', () => null, 2) as {
       el: Element
     }
     expect(item.el.namespaceURI).toBe(SVG_NS)
   })
 
   it('a camelCase SVG tag <linearGradient> is SVG', () => {
-    const item = _tpl('<linearGradient><stop></stop></linearGradient>', () => null, 2) as {
+    const item = _tplNs('<linearGradient><stop></stop></linearGradient>', () => null, 2) as {
       el: Element
     }
     expect(item.el.namespaceURI).toBe(SVG_NS)
@@ -59,7 +60,7 @@ describe('_tpl — SVG-rooted templates are SVG-namespaced', () => {
   it.each(['feDropShadow', 'feFuncA', 'feDistantLight', 'mpath', 'switch', 'view', 'animateColor'])(
     'a flagged <%s> root is SVG',
     (tag) => {
-      const item = _tpl(`<${tag}></${tag}>`, () => null, 2) as { el: Element }
+      const item = _tplNs(`<${tag}></${tag}>`, () => null, 2) as { el: Element }
       expect(item.el.localName).toBe(tag)
       expect(item.el.namespaceURI).toBe(SVG_NS)
     },
@@ -90,7 +91,7 @@ describe('_tpl — SVG-rooted templates are SVG-namespaced', () => {
     // Prove the cloned SVG root is a real element the binder can write to —
     // the flow edge sets `d` reactively. `bind` receives the cloned root.
     let bound: Element | null = null
-    const item = _tpl('<path fill="none"></path>', (root) => {
+    const item = _tplNs('<path fill="none"></path>', (root) => {
       bound = root as unknown as Element
       ;(root as unknown as Element).setAttribute('d', 'M0 0 L10 10')
       return null

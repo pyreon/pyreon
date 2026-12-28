@@ -1,33 +1,42 @@
 import { CodeEditor, createEditor } from '@pyreon/code'
-import { h } from '@pyreon/core'
+import { onUnmount } from '@pyreon/core'
 
-// createEditor() builds a framework-independent instance — its
-// content/language/theme/cursor are all real Pyreon signals, not
-// component-local state.
-const editor = createEditor({
-  value: 'function greet(name: string) {\n  return `Hello, ${name}!`\n}\n',
-  language: 'typescript',
-  theme: 'dark',
-})
+const source = `function greet(name: string) {
+  return \`Hello, \${name}!\`
+}
+`
 
 /**
- * The live counterpart to the "Quick Start" + "Signal-Backed State"
- * snippets above — a REAL CodeMirror 6 instance. Edit the code; the
- * line-count and cursor readouts below are driven by the SAME signals
- * you'd read in your own app.
+ * Type in the editor and move the cursor: the line below reads the editor's own signals.
+ * The button writes one of them, `theme`, and the editor follows.
  */
 export default function ReactiveCodeEditor() {
-  return h('div', { class: 'col' },
-    h('div', { class: 'row', style: { gap: '8px', marginBottom: '6px' } },
-      h('button', { onClick: () => editor.language.set('typescript') }, 'TypeScript'),
-      h('button', { onClick: () => editor.language.set('python') }, 'Python'),
-      h('button', { onClick: () => editor.theme.set(editor.theme() === 'dark' ? 'light' : 'dark') },
-        () => (editor.theme() === 'dark' ? '☀ light' : '🌙 dark'),
-      ),
-    ),
-    h(CodeEditor, { instance: editor, style: 'height: 220px; border: 1px solid var(--border); border-radius: 6px;' }),
-    h('div', { class: 'muted', style: { marginTop: '6px', fontSize: '12px' } },
-      () => `${editor.lineCount()} lines · language: ${editor.language()} · cursor ${editor.cursor().line}:${editor.cursor().col}`,
-    ),
+  const editor = createEditor({
+    value: source,
+    language: 'typescript',
+    theme: 'dark',
+    ariaLabel: 'TypeScript code',
+  })
+  onUnmount(() => editor.dispose())
+
+  const isDark = () => editor.theme() === 'dark'
+
+  return (
+    <div class="col">
+      <div class="row">
+        <button onClick={() => editor.theme.set(isDark() ? 'light' : 'dark')}>
+          {isDark() ? 'Use the light theme' : 'Use the dark theme'}
+        </button>
+        <button onClick={() => editor.value.set(source)}>Reset the code</button>
+      </div>
+      <CodeEditor
+        instance={editor}
+        style="height: 200px; border: 1px solid var(--border); border-radius: 6px;"
+      />
+      <div class="muted">
+        {editor.lineCount()} lines, cursor in line {editor.cursor().line}, column{' '}
+        {editor.cursor().col}
+      </div>
+    </div>
   )
 }

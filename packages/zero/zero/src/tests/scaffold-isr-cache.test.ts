@@ -160,9 +160,10 @@ describe('the ISR page policy keeps per-visitor responses private', () => {
 
   it('a Cache-Control the app sets wins over the render-mode policy', async () => {
     const src = template('string').replace(
-      'middleware: [',
-      "middleware: [(ctx) => { ctx.headers.set('cache-control', 'public, max-age=0, must-revalidate') }, ",
+      'createServer({',
+      "createServer({ middleware: [(ctx) => { ctx.headers.set('cache-control', 'public, max-age=0, must-revalidate') }],",
     )
+    expect(src).toContain('must-revalidate')
     const handler = await load({ name: 'template-own-cc', source: () => src, appIsr: true }, { mode: 'isr', isr: { revalidate: 60 } })
     for (const state of ['MISS', 'HIT']) {
       const res = await handler(new Request('http://localhost/about'))

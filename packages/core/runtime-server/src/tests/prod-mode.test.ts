@@ -13,8 +13,8 @@ import { describe, expect, it, vi } from 'vitest'
 vi.stubEnv('NODE_ENV', 'production')
 const { renderToString, renderToStream } = await import('../index')
 
-async function collectStream(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collectStream(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   const dec = new TextDecoder()
   let out = ''
   for (;;) {

@@ -90,12 +90,19 @@ atlas init          # detects your packages, writes pyreon.config.ts
 atlas dev           # the workbench, against your real components
 ```
 
-`atlas scan` needs nothing else. `atlas dev` and `atlas build` run the workbench,
-which is a `@pyreon/zero` app shipped inside this package, so they need the web
-stack as dev dependencies:
+`atlas scan` reads your components without anything else installed. Its checks that
+run a component need a DOM, a compiler for `.tsx` files and a server renderer, and
+the report names each check that did not run:
 
 ```bash
-bun add -d vite @pyreon/vite-plugin @pyreon/zero
+bun add -D happy-dom vite @pyreon/vite-plugin @pyreon/runtime-server
+```
+
+`atlas dev` and `atlas build` run the workbench, which is a `@pyreon/zero` app
+shipped inside this package, so they need zero as well:
+
+```bash
+bun add -D @pyreon/zero
 ```
 
 ### How the workbench runs
@@ -166,16 +173,24 @@ rather than producing a catalog from nowhere.
 A single `wrapper` holds one provider. Extensions COMPOSE, so packages can ship
 their own and a project can stack them:
 
-```ts
-export default defineConfig({
-  atlas: {
-    extensions: [
-      { name: 'theme', wrap: ({ children }) => <PyreonUI theme={theme}>{children}</PyreonUI> },
-      { name: 'router', wrap: ({ children }) => <RouterProvider>{children}</RouterProvider> },
-      { name: 'fonts', setup: () => document.head.append(fontLink()) },
-    ],
+```tsx title="atlas.config.tsx"
+import type { VNodeChild } from '@pyreon/core'
+import { I18nProvider } from '@pyreon/i18n'
+import { PyreonUI } from '@pyreon/ui-core'
+import { i18n } from './src/i18n'
+import { theme } from './src/theme'
+
+export const extensions = [
+  {
+    name: 'theme',
+    wrap: (props: { children?: VNodeChild }) => <PyreonUI theme={theme}>{props.children}</PyreonUI>,
   },
-})
+  {
+    name: 'texts',
+    wrap: (props: { children?: VNodeChild }) => <I18nProvider value={i18n}>{props.children}</I18nProvider>,
+  },
+  { name: 'fonts', setup: () => document.head.append(fontLink()) },
+]
 ```
 
 - **`wrap`** layers around every scenario. First listed is OUTERMOST — the order
@@ -310,9 +325,9 @@ The qualifier is the component's directory **relative to its scan root**
 are identical on every machine, checkout location, invocation form and OS. If
 you committed baselines for a same-named collision from an older version they
 were keyed on a path-dependent id (`example-glyph-src-one--default…png`, or an
-absolute checkout path for browser runs) — delete those files and re-run
-`atlas verify-browser` to create baselines under the stable ids. Unique names
-are unaffected. A browser verdict whose id matches nothing in the catalog now
+absolute checkout path for browser runs) — delete those files and run
+`atlas verify-browser --update-snapshots` to record baselines under the stable
+ids. Unique names are unaffected. A browser verdict whose id matches nothing in the catalog now
 exits non-zero instead of being dropped.
 
 ## `atlas check` — the catalog as a guardrail
@@ -505,6 +520,24 @@ unmounts, so the catalog reports the class no amount of type inference reaches:
 interaction, unmounts, without throwing — and covers a throw inside an effect
 or an event handler, neither of which propagates to the caller.
 
+Nobody asked for the payment or the deletion behind those buttons, so Atlas **closes
+the requests of your components** while it verifies, in a scan and in
+`verify-browser`. Only `GET` and `HEAD` to the workbench's own origin (in the
+browser) and `data:` / `blob:` addresses go through. Everything else fails like a
+lost connection, so the component shows its failure state, and a
+`requests-suppressed` finding names the method, origin and path. Answer such a
+request with a mock, or allow its origin:
+
+```ts
+// atlas.config.ts — `'self'` is the workbench's own origin, `true` is everywhere
+export const allowRequests = ['https://sandbox.example.com']
+```
+
+`--allow-requests <origin,origin|all>` does the same for one run. Images, styles
+and fonts from a CDN are requests too. A scan does not close UDP, worker threads,
+child processes, or (under Bun) the functions of the `Bun` object, and says so when
+it runs there. `atlas dev` closes nothing.
+
 Components are loaded through the project's own Vite pipeline, so what gets
 mounted is what the project ships. Two consequences worth knowing:
 
@@ -514,7 +547,7 @@ mounted is what the project ships. Two consequences worth knowing:
   ```ts
   // atlas.config.ts — `wrapper` receives the scenario as `children`
   export function wrapper(props: AtlasWrapperProps) {
-    return h(PyreonUI, { theme, mode: props.mode }, props.children)
+    return h(PyreonUI, { theme, mode: props.mode }, props.children as VNodeChild)
   }
   ```
 

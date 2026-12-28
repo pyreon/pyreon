@@ -4,7 +4,7 @@ How a release happens:
 
 1. Merged PRs carry `.changeset/*.md` files (all packages share one version — the fixed group in `.changeset/config.json`).
 2. `.github/workflows/release.yml` runs on changeset activity on `main` and keeps a "chore: version packages" PR up to date.
-3. The user merges that PR. The same workflow then builds and publishes (`bun run release` = `scripts/build-batched.ts` + `scripts/publish.ts`), tags, and `release-native.yml` publishes the native compiler binaries. `post-publish-smoke.yml` then installs the published packages from npm in a clean directory and builds, serves and hydrates the scaffolds.
+3. The user merges that PR. The same workflow then runs `bun run release` (`scripts/release.ts`): it tags the version, `release-native.yml` publishes the native compiler binaries, and when npm has all of them the JavaScript packages follow. The GitHub Release comes last. `post-publish-smoke.yml` then installs the published packages from npm in a clean directory and builds, serves and hydrates the scaffolds.
 
 Steps for this command:
 

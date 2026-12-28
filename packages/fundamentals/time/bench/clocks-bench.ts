@@ -54,5 +54,5 @@ const load = loadavg()[0] ?? 0
 
 console.log(`1,000 useRelative readers: one tick takes median ${(samples[5]! / 1000).toFixed(1)} us (${(samples[5]! / READERS).toFixed(0)} ns per reader)`)
 console.log(`load ${load.toFixed(2)} ${load < 5 ? '(valid conditions)' : '(ABOVE the gate of 5: indicative only, do not publish)'} sink=${sink}`)
-scope.stop()
+scope.dispose()
 resetClockState()

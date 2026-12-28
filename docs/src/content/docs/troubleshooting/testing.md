@@ -226,7 +226,7 @@ Packages with DOM need `environment: "happy-dom"` in vitest config
 
 ### Stale DOM references in compat-layer tests
 
-The `*-compat` layers replace the component's DOM subtree on every state change, so a node captured before a click is detached afterwards. Re-query after each state change: `container.querySelector('#x')!.click(); await flush(); expect(container.querySelector('#x')!.textContent)…`. Reference: `packages/tools/react-compat/src/react-compat-rerender.browser.test.tsx`.
+Vue-, solid- and svelte-compat replace the component's DOM subtree on every state change, so a node captured before a click is detached afterwards. Re-query after each state change: `container.querySelector('#x')!.click(); await flush(); expect(container.querySelector('#x')!.textContent)…`. React- and preact-compat keep their nodes: there a captured node proves that they are kept (`packages/tools/react-compat/src/react-compat-rerender.browser.test.tsx`).
 
 ---
 

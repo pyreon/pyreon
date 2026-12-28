@@ -173,7 +173,7 @@ function BookmarkBody(props: { bookmark: Bookmark }) {
             {b.title}
           </a>
         ) : (
-          <Link href={`/item/${b.id}`} class="story-link">
+          <Link to={`/item/${b.id}`} class="story-link">
             {b.title}
           </Link>
         )}
@@ -182,7 +182,7 @@ function BookmarkBody(props: { bookmark: Bookmark }) {
       <div class="story-meta">
         <span>added {new Date(b.addedAt).toLocaleDateString()}</span>
         <span> | </span>
-        <Link href={`/item/${b.id}`} class="story-comments">
+        <Link to={`/item/${b.id}`} class="story-comments">
           discuss
         </Link>
         <span> | </span>

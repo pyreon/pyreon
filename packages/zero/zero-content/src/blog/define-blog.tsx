@@ -1,9 +1,10 @@
 import { h, Suspense } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { useHead } from '@pyreon/head'
 import type { UseHeadInput } from '@pyreon/head'
 import { signal } from '@pyreon/reactivity'
-import { RouterLink, useParams } from '@pyreon/router'
+import { Link, useParams } from '@pyreon/router'
 import { trimChars, trimEndChars } from '../_shared/trim-chars'
 import { getCollection, getEntry, isEntryPublished } from '../runtime'
 import {
@@ -309,6 +310,7 @@ type AsyncComponent<P> = (props: P) => Promise<VNodeChild>
 
 /** Render an async body under `<Suspense>` — SSG awaits it; the client resolves it. */
 function suspended<P extends Record<string, unknown>>(body: AsyncComponent<P>, props: P): VNodeChild {
+  // door: `body` is an async view of this file
   return h(Suspense, { fallback: null }, h(body as unknown as ComponentFn<P>, props))
 }
 
@@ -347,9 +349,9 @@ function DefaultTagView(view: BlogListView): VNodeChild {
   return (
     <div class="pyreon-blog pyreon-blog--tag">
       <header class="pyreon-blog__header">
-        <RouterLink class="pyreon-blog__back" to={view.config.basePath || '/'}>
+        <Link class="pyreon-blog__back" to={view.config.basePath || '/'}>
           ← All posts
-        </RouterLink>
+        </Link>
         <h1 class="pyreon-blog__title">{tagHeading(tag)}</h1>
         <p class="pyreon-blog__description">
           {tag.count} {tag.count === 1 ? 'post' : 'posts'}
@@ -377,6 +379,7 @@ function DefaultPostView(view: BlogPostView): VNodeChild {
       {post.cover !== undefined ? (
         <CoverImage cover={post.cover} class="pyreon-blog-post__cover" size={config.coverSize} loading="eager" />
       ) : null}
+      {/* door: compiled Markdown, a component of ours */}
       <div class={config.bodyClass}>{h(view.Content, null)}</div>
       <footer class="pyreon-blog-post__footer">
         {config.postEnd !== false ? (
@@ -389,7 +392,7 @@ function DefaultPostView(view: BlogPostView): VNodeChild {
             newsletter={config.postEnd.newsletter}
           />
         ) : null}
-        {Footer !== undefined ? h(Footer, { post }) : null}
+        {Footer !== undefined ? h(_appComponent(Footer), { post }) : null}
         <RelatedPosts posts={view.related} locale={config.locale} />
         <PostNav previous={view.previous} next={view.next} />
       </footer>
@@ -425,7 +428,7 @@ export function defineBlog(input: BlogConfig): Blog {
     const setHead = deferredHead()
     const posts = await getPosts()
     const page = paginate(posts, pageFromParam(props.page), config.pageSize)
-    if (page === undefined) return h(config.notFound, null)
+    if (page === undefined) return h(_appComponent(config.notFound), null)
     const title = page.page === 1 ? config.title : `${config.heading} — page ${page.page}`
     setHead(
       blogListHead(config, {
@@ -448,17 +451,17 @@ export function defineBlog(input: BlogConfig): Blog {
       tag: undefined,
       config,
     }
-    return h(config.views.index ?? DefaultIndexView, view)
+    return h(config.views.index ? _appComponent(config.views.index) : DefaultIndexView, view)
   }
 
   const TagBody: AsyncComponent<{ tag: string | undefined; page: string | undefined }> = async (props) => {
     const setHead = deferredHead()
     const posts = await getPosts()
     const tagged = props.tag === undefined ? [] : postsWithTag(posts, props.tag)
-    if (tagged.length === 0) return h(config.notFound, null)
+    if (tagged.length === 0) return h(_appComponent(config.notFound), null)
     // Same page size and pager as the index; `/page/1` is the tag page itself.
     const page = paginate(tagged, pageFromParam(props.page), config.pageSize)
-    if (page === undefined) return h(config.notFound, null)
+    if (page === undefined) return h(_appComponent(config.notFound), null)
     const tag = countTags(tagged).find((t) => t.slug === props.tag) as BlogTagCount
     const heading = tagHeading(tag)
     const title = page.page === 1 ? heading : `${heading} — page ${page.page}`
@@ -483,19 +486,19 @@ export function defineBlog(input: BlogConfig): Blog {
       tag,
       config,
     }
-    return h(config.views.tag ?? DefaultTagView, view)
+    return h(config.views.tag ? _appComponent(config.views.tag) : DefaultTagView, view)
   }
 
   const PostBody: AsyncComponent<{ slug: string | undefined }> = async (props) => {
     const setHead = deferredHead()
-    if (props.slug === undefined) return h(config.notFound, null)
+    if (props.slug === undefined) return h(_appComponent(config.notFound), null)
     const [entry, posts] = await Promise.all([getEntry(config.collection, props.slug), getPosts()])
-    if (entry === undefined) return h(config.notFound, null)
+    if (entry === undefined) return h(_appComponent(config.notFound), null)
     const published = isEntryPublished(config.collection, entry.data)
     // An unpublished post is reachable by slug only while developing (to
     // preview it); a production build never renders one, whatever the
     // collection's `unpublished` mode bundled.
-    if (!published && process.env.NODE_ENV === 'production') return h(config.notFound, null)
+    if (!published && process.env.NODE_ENV === 'production') return h(_appComponent(config.notFound), null)
     const post = toBlogPost(entry, config.post)
     setHead(blogPostHead(config, post))
     const { previous, next } = adjacentPosts(posts, post.slug)
@@ -510,7 +513,7 @@ export function defineBlog(input: BlogConfig): Blog {
       url: absoluteUrl(config.siteUrl, post.url),
       config,
     }
-    return h(config.views.post ?? DefaultPostView, view)
+    return h(config.views.post ? _appComponent(config.views.post) : DefaultPostView, view)
   }
 
   return {

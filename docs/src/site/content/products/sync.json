@@ -171,11 +171,11 @@
   },
   {
    "title": "Budget about 60 KB gzipped",
-   "text": "Yjs, `y-indexeddb`, `y-protocols` and the WebSocket client come with the `/yjs` entry. It stays out of apps that never import it."
+   "text": "Yjs, `y-protocols` and the WebSocket client come with the `/yjs` entry. It stays out of apps that never import it."
   },
   {
    "title": "Write your `authorize` hook",
-   "text": "Without one the relay accepts every connection and warns in the log, even in production. Whole-document CRDTs make per-field access hard: use one room per document."
+   "text": "The relay does not start without it. `authorize: 'everyone'` opens a relay to all, for local development or a public demo. Whole-document CRDTs make per-field access hard: use one room per document."
   },
   {
    "title": "Native covers scalars",
@@ -299,7 +299,7 @@
    "path": "BENCHMARKS.md §11 sync (overnight)"
   },
   {
-   "claim": "yjs, y-indexeddb, y-protocols are dependencies (no separate install)",
+   "claim": "yjs, y-protocols are dependencies (no separate install)",
    "path": "packages/fundamentals/sync/package.json dependencies"
   },
   {
@@ -307,8 +307,8 @@
    "path": "scratch run-sync.ts against createSyncServer + connectViaWebSocket"
   },
   {
-   "claim": "No authorize → accepts all + console.warn even in production; 4401 on reject",
-   "path": "packages/fundamentals/sync/src/server.ts L279-304; docs sync.md 'Authorization is not optional'"
+   "claim": "No authorize → the relay does not start; 'everyone' opens it; 4401 on reject",
+   "path": "packages/fundamentals/sync/src/server.ts createSyncServer; tests server-authorize-required"
   },
   {
    "claim": "Cross-site WebSocket upgrades closed 4403 before authorize, allowedOrigins (unreleased)",

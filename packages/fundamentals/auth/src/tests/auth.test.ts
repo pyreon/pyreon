@@ -34,41 +34,41 @@ describe('discover', () => {
   // A discovery document is OpenID Connect: it must publish jwks_uri (OIDC Discovery §3).
   const doc: OidcMetadata = { ...meta, jwks_uri: 'https://idp.example/jwks' }
   it('accepts a matching issuer', async () => {
-    expect((await discover('https://idp.example/', () => json(doc))).token_endpoint).toBe(meta.token_endpoint)
+    expect((await discover('https://idp.example/', { fetch: () => json(doc) })).token_endpoint).toBe(meta.token_endpoint)
   })
   it('rejects issuer mismatch', async () => {
-    await expect(discover('https://idp.example', () => json({ ...doc, issuer: 'https://evil.example' }))).rejects.toMatchObject({
+    await expect(discover('https://idp.example', { fetch: () => json({ ...doc, issuer: 'https://evil.example' }) })).rejects.toMatchObject({
       code: 'issuer_mismatch',
     })
   })
   it('rejects non-https issuer and non-https endpoints', async () => {
-    await expect(discover('http://idp.example', () => json(doc))).rejects.toMatchObject({ code: 'insecure_url' })
+    await expect(discover('http://idp.example', { fetch: () => json(doc) })).rejects.toMatchObject({ code: 'insecure_url' })
     await expect(
-      discover('https://idp.example', () => json({ ...doc, token_endpoint: 'http://idp.example/t' })),
+      discover('https://idp.example', { fetch: () => json({ ...doc, token_endpoint: 'http://idp.example/t' }) }),
     ).rejects.toMatchObject({ code: 'insecure_url' })
   })
   it('allows loopback http for dev, rejects bad URLs and non-200', async () => {
     await expect(
-      discover('http://localhost:8080', () => json({ ...doc, issuer: 'http://localhost:8080' })),
+      discover('http://localhost:8080', { fetch: () => json({ ...doc, issuer: 'http://localhost:8080' }) }),
     ).resolves.toBeTruthy()
-    await expect(discover('nope', () => json(doc))).rejects.toMatchObject({ code: 'invalid_url' })
-    await expect(discover('https://idp.example', () => json({}, 500))).rejects.toMatchObject({ code: 'discovery_failed' })
+    await expect(discover('nope', { fetch: () => json(doc) })).rejects.toMatchObject({ code: 'invalid_url' })
+    await expect(discover('https://idp.example', { fetch: () => json({}, 500) })).rejects.toMatchObject({ code: 'discovery_failed' })
   })
   it('rejects a non-https jwks_uri, userinfo_endpoint or end_session_endpoint', async () => {
     // jwks_uri is where the ID-token signing keys come from; a cleartext one lets a
     // network attacker substitute keys. Every advertised endpoint must be https.
     for (const k of ['jwks_uri', 'userinfo_endpoint', 'end_session_endpoint']) {
       await expect(
-        discover('https://idp.example', () => json({ ...doc, [k]: 'http://idp.example/x' })),
+        discover('https://idp.example', { fetch: () => json({ ...doc, [k]: 'http://idp.example/x' }) }),
         k,
       ).rejects.toMatchObject({ code: 'insecure_url' })
     }
   })
   it('a transport failure is network_error, the code every target reports', async () => {
     const down = () => Promise.reject(new TypeError('Failed to fetch'))
-    await expect(discover('https://idp.example', down)).rejects.toMatchObject({ code: 'network_error' })
+    await expect(discover('https://idp.example', { fetch: down })).rejects.toMatchObject({ code: 'network_error' })
     const { flow } = await beginAuthorization(meta, client, 'b1')
-    await expect(exchangeCode(meta, client, flow, 'c', down)).rejects.toMatchObject({ code: 'network_error' })
+    await expect(exchangeCode(meta, client, flow, 'c', { fetch: down })).rejects.toMatchObject({ code: 'network_error' })
   })
   it('never follows a redirect on a provider call (discovery, token, refresh, JWKS)', async () => {
     // A redirect would let whoever controls a provider URL bounce the request (with the code,
@@ -81,11 +81,11 @@ describe('discover', () => {
 
       return json({ access_token: 'at', token_type: 'Bearer' })
     }
-    const m = await discover('https://idp.example', record)
+    const m = await discover('https://idp.example', { fetch: record })
     const { flow } = await beginAuthorization(m, client, 'b1')
-    await exchangeCode(m, client, flow, 'c', record)
-    await refreshTokens(m, client, 'rt', record)
-    await fetchJwks(m, record)
+    await exchangeCode(m, client, flow, 'c', { fetch: record })
+    await refreshTokens(m, client, 'rt', { fetch: record })
+    await fetchJwks(m, { fetch: record })
     expect(seen.map((s) => s.url)).toEqual([
       'https://idp.example/.well-known/openid-configuration',
       'https://idp.example/token',
@@ -96,7 +96,7 @@ describe('discover', () => {
   })
   it('fails with an AuthError, not a TypeError, on a malformed document', async () => {
     for (const body of [null, [], 'str', 42, { issuer: 'https://idp.example' }]) {
-      await expect(discover('https://idp.example', () => json(body)), JSON.stringify(body)).rejects.toBeInstanceOf(AuthError)
+      await expect(discover('https://idp.example', { fetch: () => json(body) }), JSON.stringify(body)).rejects.toBeInstanceOf(AuthError)
     }
   })
 })
@@ -116,8 +116,8 @@ describe('explicit metadata — https enforced at use (no discovery ran)', () =>
       sent++
       return json({ access_token: 'at', token_type: 'Bearer' })
     }
-    await expect(exchangeCode(httpsAuth, client, flow, 'code', fetchImpl)).rejects.toMatchObject({ code: 'insecure_url' })
-    await expect(refreshTokens(httpsAuth, client, 'rt', fetchImpl)).rejects.toMatchObject({ code: 'insecure_url' })
+    await expect(exchangeCode(httpsAuth, client, flow, 'code', { fetch: fetchImpl })).rejects.toMatchObject({ code: 'insecure_url' })
+    await expect(refreshTokens(httpsAuth, client, 'rt', { fetch: fetchImpl })).rejects.toMatchObject({ code: 'insecure_url' })
     expect(sent).toBe(0)
   })
 
@@ -125,7 +125,7 @@ describe('explicit metadata — https enforced at use (no discovery ran)', () =>
     const local = oauth2('http://localhost:8080', 'http://localhost:8080/auth', 'http://127.0.0.1:8080/token')
     const { flow, url } = await beginAuthorization(local, client, 'b1')
     expect(new URL(url).protocol).toBe('http:')
-    const tokens = await exchangeCode(local, client, flow, 'code', () => json({ access_token: 'at', token_type: 'Bearer' }))
+    const tokens = await exchangeCode(local, client, flow, 'code', { fetch: () => json({ access_token: 'at', token_type: 'Bearer' }) })
     expect(tokens.access_token).toBe('at')
   })
 })
@@ -161,8 +161,8 @@ describe('authorization round trip', () => {
   })
 
   it('rejects state mismatch, provider error, mix-up, missing code, expiry', async () => {
-    const { flow } = await beginAuthorization(meta, client, 'b1', 1000)
-    const bad = (q: string, now = 1000) => () => parseCallback(`https://app.example/cb?${q}`, flow, meta, 'b1', now)
+    const { flow } = await beginAuthorization(meta, client, 'b1', { now: 1000 })
+    const bad = (q: string, now = 1000) => () => parseCallback(`https://app.example/cb?${q}`, flow, meta, 'b1', { now })
     expect(bad('code=a&state=wrong')).toThrow(AuthError)
     expect(bad(`error=access_denied&state=${flow.state}`)).toThrow(/provider returned/)
     expect(bad(`code=a&state=${flow.state}&iss=https://evil.example`)).toThrow(/mix-up/)
@@ -184,10 +184,10 @@ describe('authorization round trip', () => {
       client,
       flow,
       'abc',
-      (_u, init) => {
+      { fetch: (_u, init) => {
         body = String(init?.body)
         return json({ access_token: 'at', token_type: 'Bearer' })
-      },
+      } },
     )
     expect(t.access_token).toBe('at')
     const p = new URLSearchParams(body)
@@ -197,20 +197,20 @@ describe('authorization round trip', () => {
 
   it('rejects failed or malformed token responses', async () => {
     const { flow } = await beginAuthorization(meta, client, 'b1')
-    await expect(exchangeCode(meta, client, flow, 'a', () => json({}, 400))).rejects.toMatchObject({
+    await expect(exchangeCode(meta, client, flow, 'a', { fetch: () => json({}, 400) })).rejects.toMatchObject({
       code: 'token_exchange_failed',
     })
     await expect(
-      exchangeCode(meta, client, flow, 'a', () => json({ access_token: 'x', token_type: 'mac' })),
+      exchangeCode(meta, client, flow, 'a', { fetch: () => json({ access_token: 'x', token_type: 'mac' }) }),
     ).rejects.toMatchObject({ code: 'bad_token_response' })
     // a body that is valid JSON but not an object, or not JSON at all
     for (const body of [null, 'x', [1]]) {
-      await expect(exchangeCode(meta, client, flow, 'a', () => json(body)), JSON.stringify(body)).rejects.toMatchObject({
+      await expect(exchangeCode(meta, client, flow, 'a', { fetch: () => json(body) }), JSON.stringify(body)).rejects.toMatchObject({
         code: 'bad_token_response',
       })
     }
     await expect(
-      exchangeCode(meta, client, flow, 'a', () => Promise.resolve(new Response('<html>'))),
+      exchangeCode(meta, client, flow, 'a', { fetch: () => Promise.resolve(new Response('<html>')) }),
     ).rejects.toMatchObject({ code: 'bad_token_response' })
   })
 })

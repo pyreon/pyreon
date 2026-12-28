@@ -26,13 +26,13 @@
  * The parity fuzz cannot see any of this — its O1 oracle is ZERO mismatches, so
  * every cell below is outside its grammar by construction.
  *
- * Bisect (per cell, each verified): reverting `sweepUnclaimed`'s call in
- * `hydrateElement` fails the five element cells (e.g. `expected
- * '<div><b>a</b><i>a</i></div>' to be '<div><b>a</b></div>'`); reverting the
- * `hydrateRoot` call fails the two root cells; reverting the static-text
- * REPLACE fails the identity spec (`expected false to be true`).
+ * Bisect (per cell, each verified when the element and the root each removed
+ * their own leftovers): without the element's removal the five element cells
+ * fail (e.g. `expected '<div><b>a</b><i>a</i></div>' to be
+ * '<div><b>a</b></div>'`), without the root's the two root cells; without the
+ * static-text REPLACE the identity spec (`expected false to be true`).
  */
-import { _fuse, _lc, For, Fragment, h } from '@pyreon/core'
+import { _fuse, For, Fragment, h, _wrapSpread } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { vi } from 'vitest'
 import { renderToString } from '@pyreon/runtime-server'
@@ -42,7 +42,7 @@ import {
   _applyProps,
   _bindDirect,
   _bindProp,
-  _bindSpread,
+  _liveSpread,
   _bindText,
   _mountChild,
   _mountSlot,
@@ -368,7 +368,8 @@ const RUNTIME_DEPS = {
   _bindText,
   _bindProp,
   _bindDirect,
-  _bindSpread,
+  _liveSpread,
+  _wrapSpread,
   _applyProps,
   _setStyle,
   _setStyleOnce,
@@ -382,7 +383,6 @@ const RUNTIME_DEPS = {
   _setChildAt,
   _mountChild,
   _fuse,
-  _lc,
   bindPolymorphicText,
   h,
   Fragment,

@@ -69,7 +69,7 @@ export class EnumSchema<L extends readonly (string | number)[]> extends SchemaBa
  * the parse error. The chainable `s.enum([...])` alias is added on the
  * namespace export.
  */
-export function enum_<L extends readonly (string | number)[]>(values: L): EnumSchema<L> {
+export function enum_<const L extends readonly (string | number)[]>(values: L): EnumSchema<L> {
   return new EnumSchema(values)
 }
 

@@ -6,8 +6,9 @@ import { defineQueryClient, QueryClient } from '@pyreon/query'
  * `dehydrate`) runs on that request's own cache, cleared when the request ends,
  * so one visitor's data never reaches another.
  *
- * A loader can warm a query before the page renders:
- *   export const loader = () => getQueryClient().ensureQueryData(postsQuery)
+ * A loader can warm a query before the page renders. The page then carries the
+ * data to the browser by itself, so the loader returns nothing:
+ *   export const loader = async () => { await getQueryClient().query({ ...postsQuery, staleTime: 'static' }) }
  */
 export const getQueryClient = defineQueryClient(
   () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } }),

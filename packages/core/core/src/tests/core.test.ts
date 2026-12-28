@@ -18,7 +18,6 @@ import {
   onUnmount,
   onUpdate,
   Portal,
-  PortalSymbol,
   popContext,
   provide,
   pushContext,
@@ -33,6 +32,7 @@ import {
 import { nearestErrorBoundary } from '../component'
 import {
   dispatchToErrorBoundary,
+  PortalSymbol,
   propagateError,
   runWithHooks,
 } from '../internal'
@@ -560,7 +560,8 @@ describe('Portal()', () => {
     const node = Portal({ target: fakeTarget, children: child })
     const props = node.props as unknown as { target: Element; children: VNode }
     expect(props.target).toBe(fakeTarget)
-    expect(props.children).toBe(child)
+    // Inside the component that gives a Portal's content its own unique ids.
+    expect(props.children.props.children).toBe(child)
   })
 })
 
@@ -1298,12 +1299,7 @@ describe('Switch — edge cases', () => {
 
   test('Match with children in props.children (not vnode.children)', () => {
     // When using explicit props.children instead of h() rest args
-    const matchVNode = {
-      type: Match,
-      props: { when: () => true, children: 'from-props' },
-      children: [],
-      key: null,
-    } as unknown as VNodeChild
+    const matchVNode = h(Match, { when: () => true, children: 'from-props' })
     const result = Switch({ children: [matchVNode] })
     const getter = result as unknown as () => VNodeChild
     expect(getter()).toBe('from-props')

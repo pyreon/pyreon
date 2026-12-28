@@ -1,105 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { buildLpihClientScript, resolveLpihCachePath } from '../lpih-bridge'
 import {
-  _collectImportedNames,
-  _extractBalancedArgs,
   _getCompatTarget,
   _handleSsrRequest,
   _isPyreonWorkspaceFile,
   _isTruthyEnv,
-  _maskCommentsAndStrings,
-  _maskStringsAndComments,
-  _skipStringLiteral,
 } from '../internal'
-
-describe('_collectImportedNames', () => {
-  it('collects named imports', () => {
-    const names = _collectImportedNames(`import { A, B } from 'mod'\n`)
-    expect(names.has('A')).toBe(true)
-    expect(names.has('B')).toBe(true)
-  })
-
-  it('uses the LOCAL name when import has rename (A as B)', () => {
-    const names = _collectImportedNames(`import { A as Local } from 'mod'\n`)
-    expect(names.has('Local')).toBe(true)
-    // The original name is not collected — only the local binding.
-    expect(names.has('A')).toBe(false)
-  })
-
-  it('collects default imports (`import X from "mod"`) — L2064-2066', () => {
-    const names = _collectImportedNames(`import Default from 'mod'\n`)
-    expect(names.has('Default')).toBe(true)
-  })
-
-  it('collects namespace imports (`import * as N from "mod"`) — L2068-2070', () => {
-    const names = _collectImportedNames(`import * as NS from 'mod'\n`)
-    expect(names.has('NS')).toBe(true)
-  })
-
-  it('handles `import type { X }` (TS type-only imports)', () => {
-    const names = _collectImportedNames(`import type { TypeA } from 'mod'\n`)
-    expect(names.has('TypeA')).toBe(true)
-  })
-
-  it('ignores commas / whitespace correctly', () => {
-    const names = _collectImportedNames(
-      `import { A, B as C, D } from 'm'\nimport E from 'n'\nimport * as F from 'o'\n`,
-    )
-    expect([...names].sort()).toEqual(['A', 'C', 'D', 'E', 'F'])
-  })
-
-  it('returns empty Set for code without imports', () => {
-    expect(_collectImportedNames(`const x = 1\nexport function foo() {}\n`).size).toBe(0)
-  })
-
-  it('skips empty specifiers (L2055-2056) — trailing comma in named imports', () => {
-    const names = _collectImportedNames(`import { A, , B } from 'x'\n`)
-    expect(names.has('A')).toBe(true)
-    expect(names.has('B')).toBe(true)
-    expect(names.size).toBe(2)
-  })
-})
-
-describe('_maskCommentsAndStrings — block comment branch (L2025-2029)', () => {
-  it('replaces block comment content with spaces (preserves newlines)', () => {
-    const out = _maskCommentsAndStrings(`const x = /* block\ncomment */ 1`)
-    // The comment positions are space-or-newline-only
-    expect(out).toContain('const x =')
-    expect(out).toContain(' 1')
-    expect(out).not.toContain('block')
-    expect(out).not.toContain('comment')
-  })
-
-  it('replaces line comment content with spaces (L2031-2039)', () => {
-    const out = _maskCommentsAndStrings(`const x = 1 // trailing\nconst y = 2`)
-    expect(out).not.toContain('trailing')
-    expect(out).toContain('const x = 1')
-    expect(out).toContain('const y = 2')
-  })
-
-  it('handles unterminated block comment (stop = n branch)', () => {
-    const out = _maskCommentsAndStrings(`const x = 1 /* never ends`)
-    expect(out).toContain('const x = 1')
-    expect(out).not.toContain('never')
-  })
-})
-
-describe('_skipStringLiteral — handles escaped chars (L1355-1356)', () => {
-  it('skips an escaped quote character via j+=2 branch', () => {
-    // String starts at index 0 (the opening quote), escaped quote inside
-    const code = `"escape \\" here"`
-    const end = _skipStringLiteral(code, 0, '"')
-    // Should land on the FINAL closing quote, not the escaped one
-    expect(code[end]).toBe('"')
-    expect(end).toBe(code.length - 1)
-  })
-
-  it('skips an escaped backslash before quote', () => {
-    const code = `"a\\\\" rest`
-    const end = _skipStringLiteral(code, 0, '"')
-    expect(code[end]).toBe('"')
-  })
-})
 
 describe('_isPyreonWorkspaceFile (L347-384)', () => {
   it('returns false for empty path / virtual modules (L351)', () => {
@@ -133,14 +39,6 @@ describe('_isPyreonWorkspaceFile (L347-384)', () => {
   it('strips query string from id (L349-350)', () => {
     const cache = new Map<string, boolean>([['/abs/packages/foo/src', false]])
     expect(_isPyreonWorkspaceFile('/abs/packages/foo/src/x.ts?vue&type=script', cache)).toBe(false)
-  })
-})
-
-describe('_extractBalancedArgs — unbalanced inside rewriteSignals (L1412-1413)', () => {
-  it('returns null when arg list never closes', () => {
-    // The unbalanced path inside rewriteSignals just continues to the
-    // next match. _extractBalancedArgs returning null is the trigger.
-    expect(_extractBalancedArgs(`a, b, c\nconst x = 1`, 0)).toBeNull()
   })
 })
 
@@ -276,19 +174,6 @@ describe('buildLpihClientScript / resolveLpihCachePath', () => {
   })
 })
 
-describe('_maskStringsAndComments (the OTHER mask function, L1607)', () => {
-  it('masks block + line comments + strings', () => {
-    const out = _maskStringsAndComments(
-      `const x = /* block */ 1 // line\nconst y = "str"`,
-    )
-    expect(out).toContain('const x =')
-    expect(out).toContain('const y =')
-    expect(out).not.toContain('block')
-    expect(out).not.toContain('line')
-    expect(out).not.toContain('str')
-  })
-})
-
 describe('_getCompatTarget (L390-404)', () => {
   it('returns undefined when compat is undefined', () => {
     expect(_getCompatTarget(undefined, '@pyreon/core')).toBeUndefined()
@@ -310,23 +195,3 @@ describe('_getCompatTarget (L390-404)', () => {
     expect(_getCompatTarget('react', '@pyreon/core/jsx-dev-runtime')).toBe('@pyreon/react-compat/jsx-runtime')
   })
 })
-
-describe('_extractBalancedArgs — handles unbalanced parens (L1377)', () => {
-  it('returns null on unclosed parens', () => {
-    expect(_extractBalancedArgs(`a, b, c`, 0)).toBeNull()
-  })
-
-  it('returns the slice when parens close', () => {
-    // Caller passes `start` pointing past the OPENING paren; depth starts at 1.
-    expect(_extractBalancedArgs(`a, b)`, 0)).toBe('a, b')
-  })
-
-  it('handles nested parens correctly', () => {
-    expect(_extractBalancedArgs(`fn(x), y)`, 0)).toBe('fn(x), y')
-  })
-
-  it('handles strings containing closing parens (skipStringLiteral branch)', () => {
-    expect(_extractBalancedArgs(`"a)b", c)`, 0)).toBe('"a)b", c')
-  })
-})
-

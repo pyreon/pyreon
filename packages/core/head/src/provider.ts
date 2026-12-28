@@ -1,11 +1,46 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
-import { nativeCompat, provide, useContext } from '@pyreon/core'
+import { nativeCompat, onMount, provide, useContext } from '@pyreon/core'
+import { _notCounted, _placeCount, _showsChildren } from '@pyreon/core/internal'
+import { effect, isClient } from '@pyreon/reactivity'
 import type { HeadContextValue } from './context'
-import { createHeadContext, HeadContext } from './context'
+import { createHeadContext, HEAD_ATTR, HeadContext } from './context'
 
 export interface HeadProviderProps extends Props {
   context?: HeadContextValue | undefined
   children?: VNodeChild
+}
+
+/**
+ * Collect the `useHead()` calls below the calling component: the function form of `<HeadProvider>`. Without `context` the
+ * one already in scope is used, else a new one; it is returned.
+ */
+export function provideHead(context?: HeadContextValue): HeadContextValue {
+  // `useContext(HeadContext)` returns `null` when no outer provider exists
+  // (the context's defaultValue). The `??` chain therefore resolves to:
+  //   explicit context  →  inherited outer ctx  →  fresh ctx
+  // and `provide()` re-pushes the same ctx for the subtree (harmless: the
+  // descendant `useContext` walk finds it identically via either frame).
+  const given = context ?? useContext(HeadContext)
+  const ctx = given ?? createHeadContext()
+  provide(HeadContext, ctx)
+
+  // Over tags of the server nothing is written before the whole page has registered: until
+  // then a tag of a later component looks stale, is removed and written again, and an
+  // inline script runs twice.
+  // pyreon-lint-disable-next-line pyreon/no-dom-in-setup -- in the browser only, and the tags are there before the app starts
+  if (!given && isClient && document.querySelector(`[${HEAD_ATTR}]`)) {
+    ctx.waits = true
+    onMount(() => {
+      const write = ctx.waits
+      ctx.waits = undefined
+      // An effect: a `titleTemplate` may read a signal, and only the write calls it.
+      // Without a write nobody called `useHead`, and the tags of the server stay.
+      // pyreon-lint-disable-next-line pyreon/no-effect-in-mount -- it writes the head of the page, which only exists in the browser
+      if (typeof write === 'function') effect(write)
+    })
+  }
+
+  return ctx
 }
 
 /**
@@ -47,16 +82,9 @@ export interface HeadProviderProps extends Props {
  * const { html, head } = await renderWithHead(h(HeadProvider, null, h(App, null)))
  */
 const HeadProvider: ComponentFn<HeadProviderProps> = (props) => {
-  // `useContext(HeadContext)` returns `null` when no outer provider exists
-  // (the context's defaultValue). The `??` chain therefore resolves to:
-  //   explicit prop  →  inherited outer ctx  →  fresh ctx
-  // and `provide()` re-pushes the same ctx for the subtree (harmless: the
-  // descendant `useContext` walk finds it identically via either frame).
-  const ctx = props.context ?? useContext(HeadContext) ?? createHeadContext()
-  provide(HeadContext, ctx)
+  provideHead(props.context)
 
-  const ch = props.children
-  return typeof ch === 'function' ? (ch as () => VNodeChild)() : ch
+  return props.children
 }
 
 // Mark as native — compat-mode jsx() runtimes skip wrapCompatComponent so
@@ -68,5 +96,9 @@ const HeadProvider: ComponentFn<HeadProviderProps> = (props) => {
 // never imports it (see runtime-dom's native-compat-treeshake lock). The
 // PURE call is droppable exactly when the export is unused; when used it
 // returns the SAME fn with the marker applied.
-const _HeadProvider = /* @__PURE__ */ nativeCompat(HeadProvider)
+// Not counted: an entry for the browser may have it where the server has none.
+const _HeadProvider = /* @__PURE__ */ _showsChildren(
+  /* @__PURE__ */ _placeCount(/* @__PURE__ */ nativeCompat(HeadProvider), _notCounted),
+)
+
 export { _HeadProvider as HeadProvider }

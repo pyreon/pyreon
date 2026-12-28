@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { InlineConfig, Plugin, PluginOption } from 'vite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { endBuild } from './end-build'
 
 /** Configs handed to vite's `build` during the test. */
 const captured: InlineConfig[] = []
@@ -154,10 +155,9 @@ describe('the shipped SSR / SSG plugins hand the funnel the right lists (#4892)'
     vi.spyOn(console, 'log').mockImplementation(() => {})
     // Vite runs the plugin's real `config` + `configResolved` hooks here.
     const outer = await resolveOuter([plugin, probe], extra)
-    const closeBundle = plugin.closeBundle as unknown as () => Promise<void>
     // Past the stubbed sub-build there is no server bundle to stage or
     // render, so the post-step may throw; the captured config is what counts.
-    await closeBundle.call({}).catch(() => {})
+    await endBuild(plugin as unknown as Parameters<typeof endBuild>[0]).catch(() => {})
 
     return outer
   }

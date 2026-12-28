@@ -13,10 +13,19 @@
  */
 import { ErrorBoundary, h } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { _markFlowControl } from '@pyreon/reactivity/internal'
 import { _ssr, _ssrDeferred, _ssrNode, renderToStream } from '../index'
 
-async function collect(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+/** What the router's `redirect()` and `notFound()` throw, as far as this package sees it (it cannot import the router). */
+const flowControl = (message: string): Error => {
+  const err = new Error(message)
+  _markFlowControl(err)
+
+  return err
+}
+
+async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let html = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -101,7 +110,7 @@ describe('what a released boundary takes', () => {
 
   it('a redirect() that reaches the boundary itself is passed on, not swapped', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const r = Object.assign(new Error('redirect'), { [Symbol.for('pyreon.redirect')]: { url: '/x', status: 307 } })
+    const r = flowControl('redirect')
     const seen: unknown[] = []
     // A throw from the boundary's own child expression (not a component), after
     // the release: it reaches the boundary, which does not take a redirect.
@@ -139,7 +148,7 @@ describe('the late swap inside <svg>/<math>', () => {
   it('is written right after the foreign root closes, in HTML content', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const html = await collect(renderToStream(svgPage() as never))
-    expect(html).toMatch(/<!--\/\$--><!--pyreon-l:0--><\/svg><template><svg><!--\$-->.*<text>fb<\/text><!--\/\$--><\/svg><\/template><script>\(function\(i,k,s,h\)\{.*\}\)\(0,1,document\.currentScript\)<\/script><p>after/)
+    expect(html).toMatch(/<!--\/\$--><!--pyreon-l:0--><\/svg><template><svg><!--\$-->.*<text>fb<\/text><!--\/\$--><\/svg><\/template><script>\(function\(i,k,s\)\{.*\}\)\(0,1,document\.currentScript\)<\/script><p>after/)
     expect(html.endsWith('</script><p>after</p></main>')).toBe(true)
   })
 
@@ -188,16 +197,16 @@ describe('how the fallback travels', () => {
     expect(html).toMatch(/\}\)\(0,0,document\.currentScript\)<\/script><\/main>$/)
   })
 
-  // Every spelling the tokenizer takes as that end tag closes the template
-  // early, so raw HTML holding one goes as an escaped JS string.
+  // Every spelling the tokenizer takes as that end tag would end the <template>
+  // early. In content it means nothing (string mode's parser drops it), so it gets
+  // a name that means nothing in a <template> either.
   for (const end of ['</template>', '</template >', '</template/>', '</TEMPLATE\n>', '</Template\t/>']) {
-    it(`as a JS string when raw HTML holds ${JSON.stringify(end)}`, async () => {
+    it(`as markup too when raw HTML holds ${JSON.stringify(end)}`, async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const html = await collect(renderToStream(lateWith(`<b>a</b>${end}<i>x</i>`) as never))
-      expect(html).toContain('<!--pyreon-l:0--><template></template><script>')
-      const arg = JSON.stringify(`<!--$--><!--pyreon-eb:Error:boom--><div><b>a</b>${end}<i>x</i></div><!--/$-->`).replace(/</g, '\\u003c')
-      expect(html).toContain(`(0,0,document.currentScript,${arg})</script></main>`)
-      expect(html.replace('<template></template>', '')).not.toContain(end)
+      const harmless = end.replace(/template/i, 'template-')
+      expect(html).toContain(`<template><!--$--><!--pyreon-eb:Error:boom--><div><b>a</b>${harmless}<i>x</i></div><!--/$--></template><script>`)
+      expect(html).toMatch(/\}\)\(0,0,document\.currentScript\)<\/script><\/main>$/)
     })
   }
 })

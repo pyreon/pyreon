@@ -57,14 +57,21 @@ import {
 import type { CompilerPlugin, EmitPreparation } from '@pyreon/native-compiler/plugin-api'
 import { containerPlugin } from './native-plugin/containers'
 import { mapViewLowering } from './native-plugin/map-view'
+import { readNatively } from './native-plugin/web-accessors'
 import { fetchDecl, fetchReceiver, FETCH_TYPE, recognizeFetch } from './native-plugin/fetch'
 import { recognizeFileFromUri, scanFileFromUri, UPLOAD_FILE_TYPE, uploadFileExpr } from './native-plugin/upload-file'
 
 const num = { kind: 'number' as const }
 const bool = { kind: 'boolean' as const }
 const str = { kind: 'string' as const }
+/** A runtime type by name (`PyreonPaymentActions`). */
+const ref = (name: string) => ({ kind: 'typeRef' as const, name, args: [] })
+/** A closure that returns nothing. */
+const VOID = { kind: 'undefined' as const }
 /** `Error?` on Swift, `Throwable?` on Kotlin — an error OBJECT, never a string. */
 const ERROR_OBJECT = { kind: 'typeRef' as const, name: 'Error', args: [] }
+/** What `error()` returns on the web: `undefined` when there is none. */
+const OPTIONAL_ERROR = { kind: 'union' as const, branches: [ERROR_OBJECT, { kind: 'undefined' as const }] }
 /** A picker's `pick()` / the camera's `capture()`: the URI, or `null` when the user cancelled. */
 const OPTIONAL_URI = { kind: 'union' as const, branches: [str, { kind: 'null' as const }] }
 
@@ -153,8 +160,8 @@ const nativePlugin = {
   callExprs: recognizeFileFromUri,
   exprs: { [UPLOAD_FILE_TYPE]: uploadFileExpr },
   // The type `fileFromUri` resolves to natively, so a helper typed against it resolves.
-  runtimeTypes: ['PyreonUploadFile'],
-  // `const { data, isPending } = useFetch(url)` aliases onto the container.
+  runtimeTypes: ['PyreonUploadFile', 'PyreonPurchase', 'PyreonRestore'],
+  // `const { data, pending } = useFetch(url)` aliases onto the container.
   destructureCalls: [
     'useFetch',
     'useColorScheme',
@@ -191,7 +198,10 @@ const nativePlugin = {
 
     return prepared
   },
-  transformIR: refineCounters,
+  transformIR: (module, ctx) => {
+    readNatively(module)
+    refineCounters(module, ctx)
+  },
   services: {
     // M3.2 — share sheet. iOS presents a UIActivityViewController from the key
     // window itself; Android needs a Context (hoisted from LocalContext because
@@ -318,7 +328,7 @@ const nativePlugin = {
         'val {id}Ctx = LocalContext.current',
         'val {id} = remember { PyreonBluetooth(AndroidBluetoothScanner({id}Ctx)) }',
       ],
-      accessorReads: ['scanning', 'devices', 'error', 'available'],
+      accessorReads: ['scanning', 'devices', 'error'],
       kotlinState: ['scanning', 'devices', 'error'],
     },
     // Idle-timer / keep-screen-on. The controller is injected so the
@@ -430,7 +440,7 @@ const nativePlugin = {
       kotlinState: ['token', 'lastNotification', 'notifications', 'isAuthorized', 'error'],
       lifecycle: 'start-stop',
       destructure: true,
-      optionalFields: { error: ERROR_OBJECT },
+      optionalFields: { error: OPTIONAL_ERROR },
     },
     // App lifecycle phase (`active` | `inactive` | `background`); `state()` reads
     // `.phase`. `wasBackgrounded` is the sticky flag the lifecycle device test reads.
@@ -492,7 +502,7 @@ const nativePlugin = {
       lifecycle: 'stop',
       kotlinState: ['latitude', 'longitude', 'accuracy', 'isAuthorized', 'error'],
       destructure: true,
-      optionalFields: { latitude: num, longitude: num, accuracy: num, error: ERROR_OBJECT },
+      optionalFields: { latitude: num, longitude: num, accuracy: num, error: OPTIONAL_ERROR },
     },
     // Named deferred work (BG-1). Android's factory schedules through WorkManager and unregisters the screen's
     // handlers when it leaves (the work itself survives); iOS runs tasks in-process and cancels them on disappear
@@ -512,7 +522,20 @@ const nativePlugin = {
       kotlin: ['val {id} = remember { PyreonPayments() }'],
       kotlinState: ['products', 'ownedProductIds', 'purchasing', 'error'],
       destructure: true,
-      optionalFields: { purchasing: str, error: ERROR_OBJECT },
+      optionalFields: { purchasing: str, error: OPTIONAL_ERROR },
+      // `pay.connect(() => ({ purchase, restore }))`: the register closure returns the runtime's actions struct.
+      methodParams: {
+        connect: [{ type: { kind: 'function', params: [], returnType: ref('PyreonPaymentActions') }, swiftLabel: 'register' }],
+      },
+      structs: [
+        {
+          name: 'PyreonPaymentActions',
+          fields: [
+            { name: 'purchase', type: { kind: 'function', params: [{ type: ref('PyreonPurchase') }], returnType: VOID } },
+            { name: 'restore', type: { kind: 'function', params: [{ type: ref('PyreonRestore') }], returnType: VOID } },
+          ],
+        },
+      ],
     },
   },
 } satisfies CompilerPlugin

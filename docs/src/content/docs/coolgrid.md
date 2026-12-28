@@ -108,6 +108,20 @@ The grid uses Pyreon's context system to cascade configuration from parent to ch
 
 The cascading keys are `columns`, `size`, `gap`, `padding`, `gutter`, `contentAlignX`, plus the extension points `colCss` / `colComponent` and `rowCss` / `rowComponent`. Props set at a deeper level override the ancestor **for that subtree only** — configure once at Container level, override per Row where needed.
 
+### Layouts That Change with State
+
+`class`, `title`, `id` and `aria-*` follow a signal, as on every Pyreon component. The layout props are read once, when the component is created: `size`, `gap`, `padding`, `columns`, `gutter`, `contentAlignX`, `width` and `css`.
+
+To change a layout with state, build the `Col` in an accessor:
+
+```tsx
+const wide = signal(false)
+
+<Row>{() => <Col size={wide() ? 12 : 6}>Preview</Col>}</Row>
+```
+
+A change of `wide` creates the `Col` and its children again, so keep state that has to survive outside of it. A layout that depends only on the width of the screen needs no signal: `size={{ xs: 12, md: 6 }}`.
+
 ### The Spacing Model
 
 Coolgrid uses the classic negative-margin technique, driven by three cascading props:
@@ -153,7 +167,8 @@ All numeric props accept the responsive shapes (single value / array / object).
 | `padding`       | `number` (responsive)                                            | --                          | Inner padding of each Col, halved per side.                                                                            |
 | `contentAlignX` | `'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'` | -- | Default horizontal alignment of columns within every Row (maps to `justify-content`).                                  |
 | `width`         | value \| responsive \| `(widths) => value`                       | `theme.grid.container`      | Container max-width. Also accepts a function receiving the theme-resolved container-width record.                      |
-| `component`     | `ComponentFn` \| tag string                                      | --                          | Custom root element or component (e.g. `'main'`).                                                                      |
+| `as`            | tag string                                                       | `'div'`                     | The tag of the container (e.g. `'main'`).                                                                              |
+| `component`     | `ComponentFn`                                                    | --                          | A component of your own as the container. Comes before `as`.                                                           |
 | `css`           | string \| `` (css) => css`...` `` (responsive)                    | --                          | Extra CSS merged into the container styles.                                                                            |
 | `rowCss` / `rowComponent` | same as `css` / `component`                             | --                          | Defaults applied to every nested Row (each Row can override).                                                           |
 | `colCss` / `colComponent` | same as `css` / `component`                             | --                          | Defaults applied to every nested Col (each Col can override).                                                           |
@@ -188,7 +203,7 @@ Note there is no horizontal padding on the Container itself — edge spacing com
 <Container width={(widths) => ({ ...widths, xl: 1320 })}>{children}</Container>
 
 // Custom tag + extra CSS
-<Container component="main" css="padding-top: 32px; padding-bottom: 32px;">
+<Container as="main" css="padding-top: 32px; padding-bottom: 32px;">
   {children}
 </Container>
 ```
@@ -232,7 +247,8 @@ import { Row, Col } from '@pyreon/coolgrid'
 | `gutter`        | `number` (responsive)                                            | inherited                  | Vertical inter-row spacing (`spacingY = gutter - gap/2`).                                           |
 | `padding`       | `number` (responsive)                                            | inherited                  | Default inner padding for Cols inside this Row.                                                     |
 | `contentAlignX` | `'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'` | inherited | Horizontal alignment of the columns (maps to `justify-content`).                                    |
-| `component`     | `ComponentFn` \| tag string                                      | Container's `rowComponent` | Custom row element or component (e.g. `'section'`).                                                 |
+| `as`            | tag string                                                       | `'div'`                    | The tag of the row (e.g. `'section'`). Comes before the Container's `rowComponent`.                 |
+| `component`     | `ComponentFn`                                                    | Container's `rowComponent` | A component of your own as the row. Comes before `as`.                                              |
 | `css`           | string \| `` (css) => css`...` `` (responsive)                    | Container's `rowCss`       | Extra CSS for this Row.                                                                             |
 | `children`      | `VNodeChild`                                                      | --                         | Content, typically one or more Col components.                                                      |
 
@@ -314,7 +330,7 @@ import { Col } from '@pyreon/coolgrid'
 <Col size={[12, 6, 4]}>Mobile-first array</Col>
 <Col size={{ xs: 0, md: 6 }}>Hidden on xs</Col>
 <Col>Auto column — shares leftover space</Col>
-<Col component="article" css="text-align: center;">Custom element + extra CSS</Col>
+<Col as="article" css="text-align: center;">Custom tag + extra CSS</Col>
 ```
 
 ### Props
@@ -323,7 +339,8 @@ import { Col } from '@pyreon/coolgrid'
 | ----------- | --------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------ |
 | `size`      | `number` (responsive)                         | Row's `size`, else auto | Column span as a fraction of the total columns. `0` hides the column; omitted = auto column.      |
 | `padding`   | `number` (responsive)                         | inherited              | Inner padding override — halved per side (`padding={16}` renders `padding: 8px`).                 |
-| `component` | `ComponentFn` \| tag string                   | cascade's `colComponent` | Custom column element or component.                                                              |
+| `as`        | tag string                                    | `'div'`                  | The tag of the column (e.g. `'li'`). Comes before the cascade's `colComponent`.                  |
+| `component` | `ComponentFn`                                 | cascade's `colComponent` | A component of your own as the column. Comes before `as`.                                        |
 | `css`       | string \| `` (css) => css`...` `` (responsive) | cascade's `colCss`     | Extra CSS for this Col.                                                                            |
 | `children`  | `VNodeChild`                                   | --                     | Column content.                                                                                    |
 
@@ -670,8 +687,9 @@ These shapes describe what the props accept (the type aliases themselves are int
 
 | Shape            | Accepted by                                     | Description                                                                                                          |
 | ---------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| responsive number | `size`, `columns`, `gap`, `gutter`, `padding`  | `number`, mobile-first `number[]`, or a breakpoint-keyed object (e.g. `&#123; xs: 12, md: 6 &#125;`).                  |
+| responsive number | `size`, `columns`, `gap`, `gutter`, `padding`  | `number`, mobile-first `number[]`, or a breakpoint-keyed object (e.g. `{ xs: 12, md: 6 }`).                  |
 | container width   | `width` on Container                           | Value (`number` \| `string`), responsive array/object of values, or a function of the theme-resolved width record.     |
 | alignment         | `contentAlignX`                                | `'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'` (camelCase keys, not CSS keywords). |
 | extra CSS         | `css`, `rowCss`, `colCss`                      | CSS string or `` (css) => css`...` `` function — responsive-capable (array / breakpoint object of either).              |
-| component         | `component`, `rowComponent`, `colComponent`    | A tag string (`'main'`, `'section'`, `'article'`) or any Pyreon component.                                              |
+| component         | `component`, `rowComponent`, `colComponent`    | Any Pyreon component.                                                                                                   |
+| tag               | `as`                                           | A tag string: `'main'`, `'section'`, `'article'`.                                                                       |

@@ -1,13 +1,10 @@
 import { combine } from '@atlaskit/pragmatic-drag-and-drop/utils/combine'
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
 import { autoScrollForElements } from '@atlaskit/pragmatic-drag-and-drop-auto-scroll/element'
-import {
-  attachClosestEdge,
-  type Edge,
-  extractClosestEdge,
-} from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge'
+import { attachClosestEdge, extractClosestEdge } from './closest-edge'
 import { announce } from '@pyreon/a11y'
 import { batch, createSelector, effect, isServer, onCleanup, signal } from '@pyreon/reactivity'
+import type { Effect } from '@pyreon/reactivity'
 import type { DropEdge, SortableMessages, UseSortableOptions, UseSortableResult } from './types'
 
 const SORT_KEY = '__pyreon_sortable_key'
@@ -106,6 +103,12 @@ const _sortableRegistry = new Map<
 >()
 
 /**
+ * Cancels the pickup by keyboard that is going on. There is one at most on a page, as one
+ * element has the focus. A drag that starts in any list calls it, and the next pickup.
+ */
+let _cancelPickup: (() => void) | undefined
+
+/**
  * Sortable list with signal-driven state, auto-scroll, and edge detection.
  *
  * Features:
@@ -114,8 +117,9 @@ const _sortableRegistry = new Map<
  * - Closest-edge detection (drop above/below or left/right)
  * - Axis constraint (vertical/horizontal)
  * - Keyboard reordering: Space/Enter picks an item up, arrows move it,
- *   Space/Enter drops, Escape cancels (restores the original position);
- *   Alt+Arrow moves directly. Every step is announced to screen readers.
+ *   Space/Enter drops, Escape cancels (restores the original position), and
+ *   so does moving the focus away from the item; Alt+Arrow moves directly.
+ *   Every step is announced to screen readers.
  * - Optional cross-list `groupId` for Trello/Notion/Linear board layouts
  *   (W18) — share the same `groupId` between two
  *   sortable instances and items can be dragged between them. The
@@ -221,6 +225,8 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
   // toggle leaked the auto-scroll + drop-target + keydown listener on the now-
   // detached element (the container sibling of the F3 per-item leak).
   let containerCleanup: (() => void) | undefined
+  // Tells the keyboard part of the container that a row left the page.
+  let rowGone: ((row: HTMLElement) => void) | undefined
   // Per-item pdnd cleanups, keyed by sort key. Disposed individually on
   // item unmount / re-register so a churning list doesn't accumulate
   // dead registrations for the sortable's whole lifetime.
@@ -372,51 +378,109 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     // item picks it up, the axis arrows move it one slot per press, Space or
     // Enter drops it, Escape cancels and restores the original index. The
     // Alt+Arrow direct move is kept. Every step is announced.
-    let picked: { key: string; origin: number } | null = null
+    // A pickup lasts while the picked item has the focus: `endPickup` is its one end.
+    let picked: { key: string; origin: number; watch: Effect | undefined } | null = null
     let focusFrame = 0
 
     const indexOf = (key: string): number =>
       options.items().findIndex((item) => String(options.by(item)) === key)
 
-    const restoreFocus = (key: string) => {
+    /** The row of `key` that is on the page now. */
+    const rowOf = (key: string | undefined): HTMLElement | undefined => {
+      for (const [k, row] of itemEls) if (String(k) === key) return row
+
+      return undefined
+    }
+
+    /**
+     * Look where the focus is when the page is up to date, one frame later. Nowhere: a move took
+     * it from `from`, which gets it back; without `from` it was the person who left the item.
+     */
+    const settleFocus = (from?: HTMLElement) => {
       if (focusFrame) cancelAnimationFrame(focusFrame)
       focusFrame = requestAnimationFrame(() => {
         focusFrame = 0
-        const items = el.querySelectorAll('[data-pyreon-sort-key]')
-        for (const item of items) {
-          if ((item as HTMLElement).dataset.pyreonSortKey === key) {
-            ;(item as HTMLElement).focus()
-            break
-          }
+        const now = document.activeElement as HTMLElement | null
+        if (now && now !== document.body) {
+          if (picked && now !== rowOf(picked.key)) endPickup('cancelled', now)
+          return
         }
+        const back = from?.isConnected ? from : rowOf(from?.dataset.pyreonSortKey)
+        if (back) back.focus()
+        // Another window or tab has the focus: the person comes back to the item.
+        else if (document.hasFocus()) endPickup('cancelled', null)
       })
     }
 
-    /** Move the item with `key` from its index to `to`; returns false when out of range. */
-    const moveTo = (key: string, to: number): boolean => {
+    /**
+     * Move the item with `key` from its index to `to`; returns false when out of range. The focus
+     * stays with the item, or with `focus` (`null`: with nobody).
+     */
+    const moveTo = (key: string, to: number, focus: HTMLElement | null | undefined = rowOf(key)): boolean => {
       const currentItems = options.items()
       const from = indexOf(key)
-      /* v8 ignore next — defensive findIndex guard; the key comes from a live item */
       if (from === -1) return false
       if (to < 0 || to >= currentItems.length || to === from) return false
       const reordered = [...currentItems]
       const [moved] = reordered.splice(from, 1)
       reordered.splice(to, 0, moved as T)
+      if (focus) settleFocus(focus)
       options.onReorder(reordered)
-      restoreFocus(key)
       return true
     }
 
-    const endPickup = () => {
+    /**
+     * End the pickup, if there is one: `'dropped'` where the item is, `'cancelled'` with the item
+     * back where it was picked up. Without either, or when the data has no such item any more,
+     * nothing moves and nothing is announced. `focus` is that of `moveTo`.
+     */
+    const endPickup = (how?: 'dropped' | 'cancelled', focus?: HTMLElement | null) => {
+      if (!picked) return
+      const { key, origin, watch } = picked
       picked = null
+      _cancelPickup = undefined
+      watch?.dispose()
+      const at = indexOf(key)
+      const total = options.items().length
+      // The list can be shorter by now.
+      const back = Math.min(origin, total - 1)
+      if (how === 'cancelled') moveTo(key, back, focus)
       activeId.set(null)
+      if (!how || at === -1) return
+      const label = labelFor(key)
+      announce(
+        how === 'cancelled'
+          ? message('cancelled')({ label, position: back + 1, total })
+          : message('dropped')({ label, position: at + 1, total, crossList: false }),
+      )
+    }
+
+    const startPickup = (key: string, origin: number) => {
+      _cancelPickup?.()
+      picked = { key, origin, watch: undefined }
+      _cancelPickup = () => endPickup('cancelled')
+      picked.watch = effect(() => {
+        if (indexOf(key) === -1) endPickup()
+        // The rows can be moved or made anew for new data, and the focus is lost with that.
+        else settleFocus(rowOf(key))
+      })
+    }
+
+    /** The focus goes to `relatedTarget` (`focusout`), or came to `target` (`focusin`). */
+    const focusHandler = (e: FocusEvent) => {
+      if (!picked) return
+      const to = (e.type === 'focusin' ? e.target : e.relatedTarget) as HTMLElement | null
+      if (to) {
+        if (to !== rowOf(picked.key)) endPickup('cancelled', to)
+      } else if (!focusFrame) settleFocus()
     }
 
     const keyHandler = (e: KeyboardEvent) => {
       const focused = document.activeElement as HTMLElement | null
       if (!focused || !el.contains(focused)) return
       const focusedKey = focused.dataset.pyreonSortKey
-      if (!focusedKey) return
+      // An item of a list in one of these items is that list's, with an equal key too.
+      if (!focusedKey || focused !== rowOf(focusedKey)) return
 
       const isSpaceOrEnter = e.key === ' ' || e.key === 'Enter'
       const isUp = axis === 'vertical' ? e.key === 'ArrowUp' : e.key === 'ArrowLeft'
@@ -425,33 +489,17 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
       if (picked) {
         if (isUp || isDown) {
           e.preventDefault()
-          const from = indexOf(picked.key)
-          const to = isUp ? from - 1 : from + 1
-          if (moveTo(picked.key, to)) {
-            announce(message('moved')({ label: labelFor(picked.key), position: to + 1, total: options.items().length }))
+          const { key } = picked
+          const to = indexOf(key) + (isUp ? -1 : 1)
+          // `onReorder` can take the item out of the list, and the pickup ends with that.
+          if (moveTo(key, to) && activeId.peek() !== null) {
+            announce(message('moved')({ label: labelFor(key), position: to + 1, total: options.items().length }))
           }
           return
         }
-        if (isSpaceOrEnter) {
+        if (isSpaceOrEnter || e.key === 'Escape') {
           e.preventDefault()
-          const key = picked.key
-          endPickup()
-          announce(
-            message('dropped')({
-              label: labelFor(key),
-              position: indexOf(key) + 1,
-              total: options.items().length,
-              crossList: false,
-            }),
-          )
-          return
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          const { key, origin } = picked
-          moveTo(key, origin)
-          endPickup()
-          announce(message('cancelled')({ label: labelFor(key), position: origin + 1, total: options.items().length }))
+          endPickup(isSpaceOrEnter ? 'dropped' : 'cancelled')
         }
         return
       }
@@ -472,7 +520,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
         const origin = indexOf(focusedKey)
         /* v8 ignore next — defensive findIndex guard; the key comes from a live item */
         if (origin === -1) return
-        picked = { key: focusedKey, origin }
+        startPickup(focusedKey, origin)
         // Real key type (number keys stay numbers) so isActive(key) matches.
         activeId.set(options.by(options.items()[origin] as T))
         announce(
@@ -498,11 +546,21 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
 
     el.addEventListener('keydown', keyHandler)
     containerCleanups.push(() => el.removeEventListener('keydown', keyHandler))
-    // A pending focus-restore frame must not run against a torn-down list.
+    // On the way down, so that a control in an item cannot keep the events to itself.
+    for (const type of ['focusout', 'focusin'] as const) {
+      el.addEventListener(type, focusHandler, true)
+      containerCleanups.push(() => el.removeEventListener(type, focusHandler, true))
+    }
+    // Not every browser says that the focus is lost with a row.
+    rowGone = (row) => {
+      if (picked && row.dataset.pyreonSortKey === picked.key) settleFocus(row)
+    }
+    // A pending focus frame must not run against a torn-down list.
     containerCleanups.push(() => {
       if (focusFrame) cancelAnimationFrame(focusFrame)
       focusFrame = 0
-      if (picked) endPickup()
+      rowGone = undefined
+      endPickup()
     })
 
     containerCleanup = () => {
@@ -528,6 +586,8 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     return (el: HTMLElement | null) => {
       if (!el) {
         const stale = mine !== null && itemEls.get(key) !== mine
+        const row = mine ?? itemEls.get(key)
+        if (row) rowGone?.(row)
         mine = null
         if (stale) return
       }
@@ -601,7 +661,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
       el.setAttribute('aria-describedby', instructionsId)
     }
 
-    const allowedEdges: Edge[] = axis === 'vertical' ? ['top', 'bottom'] : ['left', 'right']
+    const allowedEdges: DropEdge[] = axis === 'vertical' ? ['top', 'bottom'] : ['left', 'right']
     const handle = itemHandles.get(key)
 
     const cleanup = combine(
@@ -627,6 +687,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           }
         },
         onDragStart: () => {
+          _cancelPickup?.()
           activeId.set(key)
           announce(
             message('pickedUp')({
@@ -654,7 +715,9 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
         getData: ({ input, element }) =>
           attachClosestEdge(
             { [SORT_KEY]: key, [SORT_ID]: sortableId, [SORT_GROUP]: groupId },
-            { input, element, allowedEdges },
+            element,
+            input,
+            allowedEdges,
           ),
         canDrop: ({ source }) => acceptsSource(source),
         onDragEnter: ({ self }) => {
@@ -662,11 +725,11 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           // shape as every other multi-signal write in this hook).
           batch(() => {
             overId.set(key)
-            overEdge.set(extractClosestEdge(self.data) as DropEdge | null)
+            overEdge.set(extractClosestEdge(self.data))
           })
         },
         onDrag: ({ self }) => {
-          overEdge.set(extractClosestEdge(self.data) as DropEdge | null)
+          overEdge.set(extractClosestEdge(self.data))
         },
         onDragLeave: () => {
           if (overId.peek() === key) {
@@ -686,7 +749,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
             return
           }
           const item = source.data[SORT_PAYLOAD] as T
-          const edge = extractClosestEdge(self.data) as DropEdge | null
+          const edge = extractClosestEdge(self.data)
           const currentItems = options.items()
           const targetIndex = currentItems.findIndex((i) => options.by(i) === key)
           /* v8 ignore next — defensive findIndex guard */

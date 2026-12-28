@@ -34,6 +34,7 @@
  */
 import { h, Suspense } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { useHead } from '@pyreon/head'
 import type { UseHeadInput } from '@pyreon/head'
 import { signal } from '@pyreon/reactivity'
@@ -203,7 +204,7 @@ export function defineContentRoute<TCollection extends string>(
     const headInput = headBuilder !== null ? signal<UseHeadInput>({}) : null
     if (headInput !== null) useHead(() => headInput())
     const entry = await getEntry(collection, slug)
-    if (!entry) return h(NotFound, { slug })
+    if (!entry) return h(_appComponent(NotFound), { slug })
     if (headBuilder !== null && headInput !== null) {
       const input = headBuilder(entry)
       headInput.set(input)
@@ -215,6 +216,7 @@ export function defineContentRoute<TCollection extends string>(
       useHead(input)
     }
     const Content = await entry.render()
+    // door: compiled Markdown, a component of ours
     const body = h(Content, null)
     if (options.wrap) return options.wrap(entry, body)
     if (articleClass === null) return body

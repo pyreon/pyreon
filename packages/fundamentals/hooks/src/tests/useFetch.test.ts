@@ -74,7 +74,7 @@ describe('useFetch — the initial request', () => {
         await settle()
         expect(r.data()).toEqual({ id: 1 })
         expect(r.error()).toBeUndefined()
-        expect(r.isPending()).toBe(false)
+        expect(r.pending()).toBe(false)
       },
     )
   })
@@ -85,10 +85,10 @@ describe('useFetch — the initial request', () => {
       () => d.promise,
       async () => {
         const r = useFetch('/api/x.json')
-        expect(r.isPending()).toBe(true)
+        expect(r.pending()).toBe(true)
         d.resolve(jsonResponse({ ok: true }))
         await settle()
-        expect(r.isPending()).toBe(false)
+        expect(r.pending()).toBe(false)
       },
     )
   })
@@ -159,7 +159,7 @@ describe('useFetch — failures', () => {
         await settle()
         expect(String(r.error())).toContain('[Pyreon] useFetch /api/x.json: HTTP 503')
         expect(r.data()).toBeUndefined()
-        expect(r.isPending()).toBe(false)
+        expect(r.pending()).toBe(false)
       },
     )
   })
@@ -171,7 +171,7 @@ describe('useFetch — failures', () => {
         const r = useFetch('/api/x.json')
         await settle()
         expect(String(r.error())).toContain('offline')
-        expect(r.isPending()).toBe(false)
+        expect(r.pending()).toBe(false)
       },
     )
   })
@@ -246,7 +246,7 @@ describe('useFetch — a stale response can never clobber a fresh one (leak clas
         first.reject(new Error('stale failure'))
         await settle()
         expect(r.error()).toBeUndefined()
-        expect(r.isPending()).toBe(false)
+        expect(r.pending()).toBe(false)
       },
     )
   })
@@ -270,14 +270,14 @@ describe('useFetch — a stale response can never clobber a fresh one (leak clas
 })
 
 describe('useFetch — the shared-code member contract', () => {
-  it('exposes exactly data / error / isPending / refetch', async () => {
+  it('exposes exactly data / error / pending / refetch', async () => {
     await withFetch(
       () => Promise.resolve(jsonResponse({})),
       () => {
         const r = useFetch('/api/x.json')
         // These names have to match `PyreonFetch` on both native targets, or a
         // single component body cannot read the same fields on three targets.
-        expect(Object.keys(r).sort()).toEqual(['data', 'error', 'isPending', 'refetch'])
+        expect(Object.keys(r).sort()).toEqual(['data', 'error', 'pending', 'refetch'])
         expect(typeof r.refetch).toBe('function')
       },
     )

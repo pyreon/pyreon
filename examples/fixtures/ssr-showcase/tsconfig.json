@@ -1,4 +1,4 @@
 {
   "extends": "@pyreon/tsconfig/example-bun.json",
-  "include": ["src"]
+  "include": ["src", "css-files/src"]
 }

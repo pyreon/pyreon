@@ -20,7 +20,7 @@
  * the reader after the wrong thing.
  */
 import { describe, expect, it } from 'vitest'
-import { compareVersions, filterSince, formatChangelog } from '../changelog'
+import { filterSince, formatChangelog } from '../changelog'
 import type { ChangelogEntry, PackageChangelog } from '../changelog'
 
 const entry = (version: string, change = 'real change'): ChangelogEntry => ({
@@ -33,48 +33,36 @@ const entry = (version: string, change = 'real change'): ChangelogEntry => ({
 const pkg = (entries: ChangelogEntry[], packageName = '@pyreon/x'): PackageChangelog =>
   ({ packageName, entries }) as PackageChangelog
 
-const sign = (n: number) => (n > 0 ? 1 : n < 0 ? -1 : 0)
-
 describe('version ordering decides which notes the assistant reads', () => {
-  it('orders by each segment in turn', () => {
-    // The control.
-    expect(sign(compareVersions('1.0.0', '0.9.9'))).toBe(1)
-    expect(sign(compareVersions('0.9.9', '1.0.0'))).toBe(-1)
-    expect(sign(compareVersions('1.2.0', '1.10.0')), 'numeric, not lexical').toBe(-1)
-    expect(sign(compareVersions('1.0.0', '1.0.0'))).toBe(0)
+  it.each([
+    ['1.0.0-rc.9', ['1.0.0', '1.0.0-rc.11', '1.0.0-rc.10']],
+    ['1.0.0-rc.10', ['1.0.0', '1.0.0-rc.11']],
+    ['1.0.0', []],
+  ])('since %s: a tenth prerelease is newer than the ninth', (since, newer) => {
+    const notes = ['1.0.0', '1.0.0-rc.11', '1.0.0-rc.10', '1.0.0-rc.9', '0.60.0'].map((v) => entry(v))
+    expect(filterSince(notes, since).map((e) => e.version)).toEqual(newer)
   })
 
-  it('pads a SHORT version with zeroes rather than treating it as missing', () => {
-    // `0.50` vs `0.50.1` — a version string a hand-edited changelog
-    // heading produces. Without the pad the comparison reads one side as
-    // undefined and the ordering is arbitrary.
-    expect(sign(compareVersions('1.0', '1.0.0'))).toBe(0)
-    expect(sign(compareVersions('1.0', '1.0.1'))).toBe(-1)
-    expect(sign(compareVersions('1.0.1', '1.0'))).toBe(1)
-    expect(sign(compareVersions('2', '1.9.9'))).toBe(1)
+  it.each([
+    ['1.0.0-rc.9', 2],
+    ['v1.0.0-rc.9', 2],
+    [' 1.0.0-rc.9 ', 2],
+    ['V0.60.0', 3],
+    ['0.60', 3],
+    ['v0.60', 3],
+    ['0', 4],
+    ['1', 0],
+  ])('since %j names a version: %i newer', (since, count) => {
+    const text = formatChangelog(pkg(['1.0.0', '1.0.0-rc.10', '1.0.0-rc.9', '0.60.0'].map((v) => entry(v))), { since })
+    expect(text.match(/^## /gm)?.length ?? 0).toBe(count)
+    expect(text).not.toContain('vv')
   })
 
-  it('sorts a PRE-RELEASE below its own release', () => {
-    // Otherwise `0.50.0-rc.1` outranks `0.50.0` and an assistant reads a
-    // release candidate's notes as shipped behaviour.
-    expect(sign(compareVersions('0.50.0', '0.50.0-rc.1'))).toBe(1)
-    expect(sign(compareVersions('0.50.0-rc.1', '0.50.0'))).toBe(-1)
-    expect(sign(compareVersions('0.50.0-alpha.1', '0.50.0-beta.1'))).toBe(-1)
-    expect(sign(compareVersions('0.50.0-rc.1', '0.50.0-rc.1'))).toBe(0)
-  })
-
-  it('still orders by CORE before considering the pre-release tag', () => {
-    // `1.0.0-alpha` is newer than `0.9.9-zzz`; comparing tags first
-    // would invert it.
-    expect(sign(compareVersions('1.0.0-alpha', '0.9.9-zzz'))).toBe(1)
-  })
-
-  it('treats an unparseable segment as 0 rather than NaN', () => {
-    // NaN comparisons are all false, so a single bad heading would make
-    // the sort silently non-deterministic.
-    expect(sign(compareVersions('1.x.0', '1.0.0'))).toBe(0)
-    expect(sign(compareVersions('1.x.1', '1.0.0'))).toBe(1)
-    expect(Number.isNaN(compareVersions('abc', 'def'))).toBe(false)
+  it.each(['^1.0.0', 'latest', 'rc.9', '1.x', '>=0.60.0', '1.0.0.0', ' ', 'v'])('since %j names none: it says what is expected', (since) => {
+    const text = formatChangelog(pkg([entry('1.0.0'), entry('0.60.0')]), { since })
+    expect(text).toContain('has to be one version, like "0.60.0"')
+    expect(text).toContain(JSON.stringify(since))
+    expect(text).not.toContain('## ')
   })
 
   it('filterSince is STRICTLY newer — the floor itself is excluded', () => {

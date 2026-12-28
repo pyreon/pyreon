@@ -190,17 +190,30 @@ describe('the walker picks a scan root and skips build output', () => {
     expect(packageScanRoot(join(root, 'p'))).toBe(join(root, 'p'))
   })
 
-  it('skips node_modules, build output and dotdirs while walking', () => {
+  it('skips node_modules and dotdirs while walking', () => {
     // The scan must not descend into a dependency tree: the findings are
     // someone else's, and the walk takes minutes.
     put('p/src/real.ts')
     put('p/src/node_modules/dep/index.ts')
-    put('p/src/dist/out.js')
-    put('p/src/lib/out.js')
     put('p/src/.cache/x.ts')
-    put('p/src/build/x.ts')
     const files = collectAuditableSourceFiles(ws(['p']))
     expect(files.map((f) => f.replace(root, ''))).toEqual(['/p/src/real.ts'])
+  })
+
+  it('reads src/lib/ and src/build/, and skips lib/ and build/ beside a package.json (#5368)', () => {
+    // An app keeps its own code in `src/lib/`; a flat package has its output next to its manifest.
+    put('p/src/lib/env.ts')
+    put('p/src/build/step.ts')
+    put('flat/package.json')
+    put('flat/index.ts')
+    put('flat/lib/index.js')
+    put('flat/build/index.js')
+    const files = collectAuditableSourceFiles(ws(['p', 'flat']))
+    expect(files.map((f) => f.replace(root, '')).sort()).toEqual([
+      '/flat/index.ts',
+      '/p/src/build/step.ts',
+      '/p/src/lib/env.ts',
+    ])
   })
 
   it('returns nothing for a package root that does not exist', () => {

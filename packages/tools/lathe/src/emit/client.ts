@@ -1367,13 +1367,13 @@ export function emitWebQueries(doc: IrDocument): SourceFile[] {
             // `undefined` is how a caller says "not yet" for a detail query.
             // Every read hook takes the SAME accessor (#4841), including one
             // for an operation with no parameters: it is how per-call request
-            // options (`meta` for a middleware, `headers`, `timeout`) reach the
+            // options (`meta` for a middleware, `headers`, `timeoutMs`) reach the
             // request. It used to take the query options first instead, so
             // `useListThings(() => ({ meta }))` compiled and `meta` became
             // TanStack's query meta.
             args
               ? "`args` is an accessor: signals read in it refetch when they change. Return `undefined` to hold the request until the arguments are ready."
-              : "`args` is an optional accessor for the request options (`meta`, `headers`, `timeout`): signals read in it refetch when they change. Return `undefined` to hold the request.",
+              : "`args` is an optional accessor for the request options (`meta`, `headers`, `timeoutMs`): signals read in it refetch when they change. Return `undefined` to hold the request.",
             "`options` takes `enabled`, `staleTime`, `select` (which changes the result type) and the rest of the query options, plus `key`: `(base) => [...base, discriminator]` extends the cache key when headers or the caller change the result (a tenant, a locale). Start from `base`, so invalidating the endpoint still matches.",
           ],
           hook,
@@ -1955,8 +1955,8 @@ export function emitNativeModules(
       const slots = [
         "mutate: () => void",
         ...(data !== undefined ? [`data: ${data} | undefined`] : []),
-        "isPending: boolean",
-        "error: Error | null",
+        "pending: boolean",
+        "error: Error | undefined",
       ];
       const propsType = [
         ...params.map((p) => `${p.name}: ${tsType(bigintAsNumber(p.type))}`),
@@ -2030,7 +2030,7 @@ const QUERY_OPTIONS_IN_ARGS = [
   "  lathe$warned.add(hook)",
   "  console.warn(",
   "    `[Pyreon] lathe: ${hook}(args) got ${misplaced.map((k) => `\\`${k}\\``).join(', ')}, which ${misplaced.length === 1 ? 'is a query option' : 'are query options'} and ${misplaced.length === 1 ? 'is' : 'are'} ignored there. ` +",
-  "      `The first argument is the request options (meta, headers, timeout); pass query options second: ${hook}(undefined, () => ({ ${misplaced[0]}: … })).`,",
+  "      `The first argument is the request options (meta, headers, timeoutMs); pass query options second: ${hook}(undefined, () => ({ ${misplaced[0]}: … })).`,",
   "  )",
   "}",
 ];

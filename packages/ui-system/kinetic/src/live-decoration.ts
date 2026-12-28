@@ -1,7 +1,8 @@
 import type { ClassValue } from '@pyreon/core'
-import { cx } from '@pyreon/core'
+import { cx, toKebabCase } from '@pyreon/core'
+import { _isHydrationActive } from '@pyreon/runtime-dom/internal'
 import { isDynamicProp, readLiveValue } from './live-prop'
-import { attach } from './live-track'
+import { attach, parsed } from './live-track'
 import type { CSSProperties } from './types'
 import { layers, mergeRefs, mergeStyles } from './utils'
 
@@ -81,4 +82,69 @@ export const decoratedProps = (
   })
 
   return extra
+}
+
+/**
+ * Takes the declarations `written`, which kinetic put on the element, off
+ * again: each one gets the user's own value back, as it is now and with its
+ * `!important`, or goes.
+ *
+ * One that has another value by now was written by someone else and stays. The
+ * comparison is with what the browser reads (units, shorthands, `--x`).
+ */
+export const giveBack = (el: HTMLElement, holder: object, written: CSSProperties | undefined): void => {
+  const theirs = parsed(el, written)
+  const own = parsed(el, decorationStyle(holder))
+  for (let i = 0; i < theirs.length; i++) {
+    const name = theirs[i] as string
+    if (el.style.getPropertyValue(name) !== theirs.getPropertyValue(name)) continue
+    el.style.setProperty(name, own.getPropertyValue(name), own.getPropertyPriority(name))
+  }
+  // A shorthand with a `var()` has no value for each of its names: it comes back as a whole.
+  for (const key of Object.keys(written ?? {})) {
+    const name = toKebabCase(key)
+    const value = own.getPropertyValue(name)
+    if (value && !el.style.getPropertyValue(name)) el.style.setProperty(name, value, own.getPropertyPriority(name))
+  }
+}
+
+/** Kinetic's own class and style on an element that is hidden. */
+export interface HiddenState {
+  readonly class?: string | undefined
+  readonly style: CSSProperties | undefined
+}
+
+/**
+ * The ref of an element that is open from the first render in the browser.
+ *
+ * The server may have sent the same element hidden (a stored "open", a media
+ * query): then its hidden class and style are still there, and an open element
+ * renders neither, so nothing took them off and it stayed invisible until it
+ * was closed and opened again. This takes them off while the page of the server
+ * is taken over, before `ref` can start an animation.
+ *
+ * An element the server sent open is left as it is:
+ * - The hidden class goes only when all of it is at the end, where the server
+ *   adds it: one name of it may be the element's own. A `class` the user gives
+ *   is written in full by the renderer and needs nothing.
+ * - A declaration goes only when it has the hidden value (`giveBack`).
+ */
+export const shownRef = (
+  holder: object,
+  hidden: HiddenState,
+  ref: (el: HTMLElement | null) => void,
+): ((el: HTMLElement | null) => void) => {
+  if (!_isHydrationActive()) return ref
+
+  return (el) => {
+    if (el) {
+      const { classList } = el
+      const added = 'class' in holder ? undefined : hidden.class
+      if (added && ` ${classList.value}`.endsWith(` ${added}`)) {
+        classList.value = classList.value.slice(0, -added.length - 1)
+      }
+      giveBack(el, holder, hidden.style)
+    }
+    ref(el)
+  }
 }

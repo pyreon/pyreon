@@ -6,7 +6,9 @@
 // tests reach them through `@pyreon/zero/internal-server`.
 
 import { join } from 'node:path'
+import { inTurn } from './draw-svg'
 import type { OgImageLayer, OgImageTemplate } from './og-image'
+import { escapeXml } from './xml'
 
 let sharpWarned = false
 
@@ -15,7 +17,7 @@ function warnSharpMissing() {
   sharpWarned = true
   // oxlint-disable-next-line no-console
   console.warn(
-    '\n[Pyreon] sharp not installed — OG images will not be generated. Install for full support: bun add -D sharp\n',
+    '\n[Pyreon] sharp not installed — OG images will not be generated. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
   )
 }
 
@@ -33,15 +35,6 @@ function resolveLayerText(layer: OgImageLayer, locale: string): string {
   if (typeof layer.text === 'string') return layer.text
   if (typeof layer.text === 'function') return layer.text(locale)
   return layer.text[locale] ?? layer.text[Object.keys(layer.text)[0] ?? ''] ?? ''
-}
-
-function escapeXml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
 }
 
 /**
@@ -108,7 +101,7 @@ export function buildTextOverlaySvg(
       })
       .join('')
 
-    return `<text x="${x}" y="${y}" font-size="${fontSize}" font-family="${escapeXml(fontFamily)}" font-weight="${fontWeight}" fill="${color}" text-anchor="${anchor}" dominant-baseline="middle">${tspans}</text>`
+    return `<text x="${x}" y="${y}" font-size="${fontSize}" font-family="${escapeXml(fontFamily)}" font-weight="${escapeXml(String(fontWeight))}" fill="${escapeXml(color)}" text-anchor="${anchor}" dominant-baseline="middle">${tspans}</text>`
   })
 
   return `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">${textElements.join('')}</svg>`
@@ -152,12 +145,10 @@ export async function renderOgImage(
         left: 0,
       }])
     }
+    pipeline = template.format === 'jpeg' ? pipeline.jpeg({ quality: template.quality ?? 90 }) : pipeline.png()
 
-    if (template.format === 'jpeg') {
-      return await pipeline.jpeg({ quality: template.quality ?? 90 }).toBuffer()
-    }
-
-    return await pipeline.png().toBuffer()
+    // The text is an SVG, and the background may be one.
+    return await inTurn(() => pipeline.toBuffer())
   } catch {
     warnSharpMissing()
     return null

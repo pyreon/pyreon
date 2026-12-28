@@ -4,7 +4,7 @@
 
 VNode → HTML renderer with progressive streaming and per-request `AsyncLocalStorage` isolation.
 
-Walks a VNode tree and produces an HTML string or a Web-standard `ReadableStream` of chunks. Signal accessors are called synchronously to snapshot their current value — there is no reactivity on the server. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own ALS store so concurrent requests never share `provide()` frames; the `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` registries are isolated per request automatically (`configureStoreIsolation()` is kept for existing callers and changes nothing). Most apps consume this transitively through `@pyreon/server.createHandler` or `@pyreon/zero` rather than calling directly.
+Walks a VNode tree and produces an HTML string or a Web-standard `ReadableStream` of chunks. Signals are read once, while the page renders, and the page becomes live after hydration. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own ALS store so concurrent requests never share `provide()` frames; the `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` registries are isolated per request automatically (`configureStoreIsolation()` is kept for existing callers and changes nothing). Most apps consume this transitively through `@pyreon/server.createHandler` or `@pyreon/zero` rather than calling directly.
 
 ## Install
 
@@ -15,27 +15,28 @@ bun add @pyreon/runtime-server @pyreon/core @pyreon/reactivity
 ## Quick start
 
 ```ts
+import { createRouter, preloadRoute } from '@pyreon/router'
 import { renderToString, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 
 // One-shot HTML
 const html = await renderToString(<App />)
 
 // Progressive stream
-return new Response(renderToStream(<App />), {
-  headers: { 'content-type': 'text/html' },
-})
+const response = new Response(renderToStream(<App />), { headers: { 'content-type': 'text/html; charset=utf-8' } })
 
 // Pre-fetch loader data + render, all under one isolated request context
-const html = await runWithRequestContext(async () => {
-  await prefetchLoaderData(router, url.pathname, request)
-  return renderToString(<App />)
+const page = await runWithRequestContext(async () => {
+  const path = url.pathname + url.search
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path, request)
+  return renderToString(<App router={router} />)
 })
 ```
 
 ## renderToString
 
 ```ts
-const html = await renderToString(vnode): Promise<string>
+function renderToString(root: VNode | null): Promise<string>
 ```
 
 One-shot HTML. Awaits async components. Each call gets its own context stack — no cross-request leakage even under high concurrency. Returns the complete document fragment for the rendered tree (the surrounding `<!doctype html>` shell is your responsibility).
@@ -43,16 +44,16 @@ One-shot HTML. Awaits async components. Each call gets its own context stack —
 ## renderToStream
 
 ```ts
-const stream = renderToStream(vnode): ReadableStream<string>
+function renderToStream(root: VNode | null, options?: RenderToStreamOptions): ReadableStream<Uint8Array>
 ```
 
-Progressive flush. Synchronous subtrees stream as soon as they're rendered. `<Suspense>` boundaries are streamed **out-of-order**: the fallback is emitted in-place, and when the async work resolves the resolved children arrive later as a `<template>` element followed by an inline `<script>` that swaps the template into the original slot. The browser parses both inline-and-resolved without needing a second request.
+Progressive flush. Synchronous subtrees stream as soon as they're rendered. `<Suspense>` boundaries are streamed **out-of-order**: the fallback is emitted in-place, and when the async work resolves the resolved children arrive later as a `<template>` element followed by an inline `<script>` that puts them in place of the fallback. No element is added around either, so the page ends as the one `renderToString` gives, also in a `<table>`, a `<select>` or an `<svg>`. The fallback has to be markup that is allowed there too (a `<tr>` in a `<tbody>`). A boundary in an element that holds only text (`<title>`, `<textarea>`) or in a `<template>` is waited for. The browser parses both inline-and-resolved without needing a second request.
 
 ```ts
-return new Response(renderToStream(<App />), {
-  headers: { 'content-type': 'text/html; charset=utf-8' },
-})
+return new Response(renderToStream(<App />), { headers: { 'content-type': 'text/html; charset=utf-8' } })
 ```
+
+The chunks are UTF-8 bytes, so a `Response` takes the stream in Node, Bun, Deno and edge runtimes. To read it as text: `renderToStream(<App />).pipeThrough(new TextDecoderStream())`.
 
 **30-second Suspense timeout**: if a boundary hasn't resolved within 30 seconds, the fallback stays in place forever and a dev-mode warning fires. No error is thrown — the stream completes cleanly with the fallback persisted.
 
@@ -65,8 +66,10 @@ Pyreon's `provide()` / `useContext` use a module-level context stack at runtime 
 // `{ request }` makes the context serve that request: currentRequest() and
 // useCookie() inside read it (createHandler / zero pass it for you).
 await runWithRequestContext(async () => {
-  await preloadRoute(router, pathname, request)
-  return renderToString(<App />)
+  const path = url.pathname + url.search
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path, request)
+  return renderToString(<App router={router} />)
 }, { request })
 ```
 
@@ -76,8 +79,8 @@ Nothing to wire. Each request gets its own `@pyreon/store`, `@pyreon/storage` an
 
 ## SSR-safe contracts the renderer enforces
 
-- **No reactivity.** Signal accessors are snapshotted at render time. No effects are created on the server. `useHead`, `useStore`, and similar APIs run their setup once and read the resulting value.
-- **HTML escape + URL sanitization.** All text content is escaped. URL attributes (`href`, `src`, `action`, `formaction`) reject `javascript:` and `data:` URIs by default.
+- **One render.** Signals are read once, while the page renders. An `effect()` in a component body runs too; `onMount` does not. `useHead`, `useStore`, and similar APIs run their setup once and read the resulting value.
+- **HTML escape + URL sanitization.** All text content is escaped. URL attributes (`href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, `xlink:href`) reject `javascript:`, `vbscript:` and `data:` URIs, except a safe `data:image/*` on an image element. `dangerouslySetInnerHTML` is written as it is; the `innerHTML` prop throws, because its sanitizer needs a DOM.
 - **Event handlers omitted.** `on*` props are stripped from the output — the server can't bind them. Hydration on the client wires them up.
 - **`<For>` key markers** (the key list on `<!--/pyreon-for:k0 k1 …-->` for single-element rows, `<!--k:KEY-->` per row otherwise) are URL-encoded so user-controlled keys cannot break out of the HTML comment. Companion `decodeKeyFromMarker(comment)` helper available for hydration / devtools consumers.
 - **Compiler-emitted reactive props** are resolved via `makeReactiveProps` before each component invocation — parity with the CSR mount.ts path. SSR-rendered HTML matches what the client would render.

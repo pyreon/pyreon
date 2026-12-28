@@ -20,7 +20,7 @@ function blockStyle(block: TimedBlock, slotStart: number, slot: number, from: nu
   // percentages are of the slot cell: top inside it, height in slots, left and width of the column
   const height = (block.height * span) / slot
 
-  return `top:${(offset * 100).toFixed(4)}%;height:${(height * 100).toFixed(4)}%;inset-inline-start:${(block.left * 100).toFixed(4)}%;inline-size:${(block.width * 100).toFixed(4)}%;--pcal-slots:${height.toFixed(3)}`
+  return `top:${(offset * 100).toFixed(4)}%;height:${(height * 100).toFixed(4)}%;inset-inline-start:${(block.left * 100).toFixed(4)}%;inline-size:${(block.width * 100).toFixed(4)}%;--pyreon-calendar-slots:${height.toFixed(3)}`
 }
 
 function Block<Meta>(props: { block: TimedBlock; slotStart: number; occurrences: () => Map<string, EventOccurrence<Meta>>; view: ResolvedView<Meta> }): VNodeChild {
@@ -78,7 +78,7 @@ function AllDayEvent<Meta>(props: { segment: EventSegment; occurrences: () => Ma
       data-editable={state.editable}
       data-dragging={state.dragging}
       data-pending={state.pending}
-      style={`--pcal-span:${props.segment.endColumn - props.segment.startColumn + 1};--pcal-lane:${props.segment.lane}${colorStyle(o.event.color)}`}
+      style={`--pyreon-calendar-span:${props.segment.endColumn - props.segment.startColumn + 1};--pyreon-calendar-lane:${props.segment.lane}${colorStyle(o.event.color)}`}
       data-continues-before={props.segment.continuesBefore ? '' : undefined}
       data-continues-after={props.segment.continuesAfter ? '' : undefined}
       data-key={o.key}
@@ -171,7 +171,7 @@ function AllDayRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
   const calendar = ctx.view.calendar
 
   return (
-    <div class="pcal-allday" role="row" style={() => `--pcal-lanes:${Math.max(1, ctx.grid().allDay().lanes.length)}`}>
+    <div class="pcal-allday" role="row" style={() => `--pyreon-calendar-lanes:${Math.max(1, ctx.grid().allDay().lanes.length)}`}>
       <div class="pcal-gutter-cell" role="rowheader">{() => calendar.messages().allDayRow}</div>
       <For each={() => ctx.grid().days} by={(d: TimeGridDay) => d.key}>
         {(day: TimeGridDay) => {
@@ -245,7 +245,7 @@ export function TimeGridView<Meta = unknown>(props: TimeGridViewProps<Meta>): VN
       aria-multiselectable="true"
       aria-colcount={() => grid().days.length + 1}
       data-view="timegrid"
-      style={() => `--pcal-columns:${grid().days.length}`}
+      style={() => `--pyreon-calendar-columns:${grid().days.length}`}
       ref={(el: HTMLElement | null) => {
         root = el
       }}

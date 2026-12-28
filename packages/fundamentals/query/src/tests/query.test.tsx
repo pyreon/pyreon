@@ -1,3 +1,4 @@
+import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
@@ -6,7 +7,6 @@ import {
   hydrate,
   QueryClientProvider,
   QueryErrorResetBoundary,
-  QuerySuspense,
   useInfiniteQuery,
   useIsFetching,
   useIsMutating,
@@ -15,8 +15,6 @@ import {
   useQuery,
   useQueryClient,
   useQueryErrorResetBoundary,
-  useSuspenseInfiniteQuery,
-  useSuspenseQuery,
 } from '../index'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -33,10 +31,10 @@ function _withProvider(client: QueryClient, component: () => void): () => void {
   document.body.appendChild(el)
   const unmount = mount(
     <QueryClientProvider client={client}>
-      {() => {
+      {h(() => {
         component()
         return null
-      }}
+      }, null)}
     </QueryClientProvider>,
     el,
   )
@@ -72,10 +70,10 @@ describe('QueryClientProvider / useQueryClient', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           received = useQueryClient()
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -93,10 +91,10 @@ describe('QueryClientProvider / useQueryClient', () => {
     const unmount = mount(
       <QueryClientProvider client={outer}>
         <QueryClientProvider client={inner}>
-          {() => {
+          {h(() => {
             received = useQueryClient()
             return null
-          }}
+          }, null)}
         </QueryClientProvider>
       </QueryClientProvider>,
       el,
@@ -122,7 +120,7 @@ describe('useQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({
             queryKey: ['test-pending'],
             queryFn: () =>
@@ -131,7 +129,7 @@ describe('useQuery', () => {
               }), // never resolves
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -149,13 +147,13 @@ describe('useQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({
             queryKey: ['test-success'],
             queryFn: () => promise,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -180,13 +178,13 @@ describe('useQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({
             queryKey: ['test-error'],
             queryFn: () => promise,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -211,14 +209,14 @@ describe('useQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({
             queryKey: ['test-disabled'],
             queryFn,
             enabled: false,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -240,7 +238,7 @@ describe('useQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({
             queryKey: ['user', userId()],
             queryFn: async () => {
@@ -250,7 +248,7 @@ describe('useQuery', () => {
             },
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -273,7 +271,7 @@ describe('useQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           useQuery(() => ({
             queryKey: ['invalidate-test'],
             queryFn: async () => {
@@ -282,7 +280,7 @@ describe('useQuery', () => {
             },
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -311,10 +309,10 @@ describe('useMutation', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           mut = useMutation({ mutationFn: () => Promise.resolve('ok') })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -330,12 +328,12 @@ describe('useMutation', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           mut = useMutation<string, Error, string>({
             mutationFn: async (input: string) => `result:${input}`,
           })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -355,14 +353,14 @@ describe('useMutation', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           mut = useMutation({
             mutationFn: async () => {
               throw new Error('mutation failed')
             },
           })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -382,12 +380,12 @@ describe('useMutation', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           mut = useMutation<string, Error, void>({
             mutationFn: async () => 'done',
           })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -415,10 +413,10 @@ describe('useIsFetching', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           count = useIsFetching()
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -437,14 +435,14 @@ describe('useIsFetching', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           isFetching = useIsFetching()
           useQuery(() => ({
             queryKey: ['fetch-count'],
             queryFn: () => promise,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -476,11 +474,11 @@ describe('useIsMutating', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           isMutating = useIsMutating()
           mut = useMutation<void, Error, void>({ mutationFn: () => promise })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -521,7 +519,7 @@ describe('dehydrate / hydrate', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={clientClient}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({
             queryKey: ['ssr-user'],
             queryFn: async () => {
@@ -531,7 +529,7 @@ describe('dehydrate / hydrate', () => {
             staleTime: Infinity, // treat hydrated data as fresh
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -557,13 +555,13 @@ describe('useQueries', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           results = useQueries(() => [
             { queryKey: ['a'], queryFn: async () => 'alpha' },
             { queryKey: ['b'], queryFn: async () => 'beta' },
           ])
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -587,7 +585,7 @@ describe('useQueries', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           results = useQueries(() =>
             ids().map((id) => ({
               queryKey: ['item', id],
@@ -595,7 +593,7 @@ describe('useQueries', () => {
             })),
           )
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -607,138 +605,6 @@ describe('useQueries', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(results?.()).toHaveLength(2)
     expect(results!()[1]!.data).toBe('item-2')
-    unmount()
-    el.remove()
-  })
-})
-
-// ─── useSuspenseQuery / QuerySuspense ─────────────────────────────────────────
-
-describe('useSuspenseQuery + QuerySuspense', () => {
-  let client: QueryClient
-  beforeEach(() => {
-    client = makeClient()
-  })
-
-  it('QuerySuspense shows fallback while pending, then children on success', async () => {
-    const { promise, resolve } = deferred<string>()
-    const rendered: string[] = []
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          const q = useSuspenseQuery(() => ({
-            queryKey: ['sq-pending'],
-            queryFn: () => promise,
-          }))
-          return (
-            <QuerySuspense query={q} fallback="loading">
-              {() => {
-                rendered.push(q.data())
-                return null
-              }}
-            </QuerySuspense>
-          )
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    // While pending — fallback rendered, children not called
-    await new Promise((r) => setTimeout(r, 0))
-    expect(rendered).toHaveLength(0)
-
-    resolve('done')
-    await promise
-    await new Promise((r) => setTimeout(r, 10))
-    expect(rendered.at(-1)).toBe('done')
-    unmount()
-    el.remove()
-  })
-
-  it('QuerySuspense shows error fallback on query failure', async () => {
-    const { promise, reject } = deferred<never>()
-    let errorMsg: string | undefined
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          const q = useSuspenseQuery(() => ({
-            queryKey: ['sq-error'],
-            queryFn: () => promise,
-          }))
-          return (
-            <QuerySuspense
-              query={q}
-              fallback="loading"
-              error={(err: unknown) => {
-                errorMsg = (err as Error).message
-                return null
-              }}
-            >
-              {() => null}
-            </QuerySuspense>
-          )
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    reject(new Error('sq failed'))
-    await promise.catch(() => {
-      /* expected */
-    })
-    await new Promise((r) => setTimeout(r, 10))
-    expect(errorMsg).toBe('sq failed')
-    unmount()
-    el.remove()
-  })
-
-  it('multiple queries — children only render when all succeed', async () => {
-    const d1 = deferred<string>()
-    const d2 = deferred<string>()
-    let childrenRendered = false
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          const q1 = useSuspenseQuery(() => ({
-            queryKey: ['mq1'],
-            queryFn: () => d1.promise,
-          }))
-          const q2 = useSuspenseQuery(() => ({
-            queryKey: ['mq2'],
-            queryFn: () => d2.promise,
-          }))
-          return (
-            <QuerySuspense query={[q1, q2]} fallback="loading">
-              {() => {
-                childrenRendered = true
-                return null
-              }}
-            </QuerySuspense>
-          )
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    d1.resolve('first')
-    await d1.promise
-    await new Promise((r) => setTimeout(r, 10))
-    // q2 still pending — children should not render
-    expect(childrenRendered).toBe(false)
-
-    d2.resolve('second')
-    await d2.promise
-    await new Promise((r) => setTimeout(r, 10))
-    expect(childrenRendered).toBe(true)
     unmount()
     el.remove()
   })
@@ -758,7 +624,7 @@ describe('QueryErrorResetBoundary', () => {
     const unmount = mount(
       <QueryClientProvider client={client}>
         <QueryErrorResetBoundary>
-          {() => {
+          {h(() => {
             const { reset } = useQueryErrorResetBoundary()
             resetFn = reset
             useQuery(() => ({
@@ -770,7 +636,7 @@ describe('QueryErrorResetBoundary', () => {
               },
             }))
             return null
-          }}
+          }, null)}
         </QueryErrorResetBoundary>
       </QueryClientProvider>,
       el,
@@ -795,11 +661,11 @@ describe('QueryErrorResetBoundary', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           const boundary = useQueryErrorResetBoundary()
           reset = boundary.reset
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -825,7 +691,7 @@ describe('useInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-pending'],
             queryFn: () =>
@@ -836,7 +702,7 @@ describe('useInfiniteQuery', () => {
             getNextPageParam: () => undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -846,7 +712,7 @@ describe('useInfiniteQuery', () => {
     expect(query!.status()).toBe('pending')
     expect(query!.isSuccess()).toBe(false)
     expect(query!.isError()).toBe(false)
-    expect(query!.error()).toBeNull()
+    expect(query!.error()).toBeUndefined()
     expect(query!.hasNextPage()).toBe(false)
     expect(query!.hasPreviousPage()).toBe(false)
     expect(query!.isFetchingNextPage()).toBe(false)
@@ -861,7 +727,7 @@ describe('useInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-success'],
             queryFn: ({ pageParam }: { pageParam: number }) => Promise.resolve(`page-${pageParam}`),
@@ -870,7 +736,7 @@ describe('useInfiniteQuery', () => {
               lastParam < 2 ? lastParam + 1 : undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -892,7 +758,7 @@ describe('useInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-next'],
             queryFn: ({ pageParam }: { pageParam: number }) => Promise.resolve(`page-${pageParam}`),
@@ -901,7 +767,7 @@ describe('useInfiniteQuery', () => {
               lastParam < 2 ? lastParam + 1 : undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -928,7 +794,7 @@ describe('useInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-prev'],
             queryFn: ({ pageParam }: { pageParam: number }) => Promise.resolve(`page-${pageParam}`),
@@ -938,7 +804,7 @@ describe('useInfiniteQuery', () => {
               firstParam > 3 ? firstParam - 1 : undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -959,7 +825,7 @@ describe('useInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-error'],
             queryFn: () => Promise.reject(new Error('inf failed')),
@@ -967,7 +833,7 @@ describe('useInfiniteQuery', () => {
             getNextPageParam: () => undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -987,7 +853,7 @@ describe('useInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-refetch'],
             queryFn: () => {
@@ -998,7 +864,7 @@ describe('useInfiniteQuery', () => {
             getNextPageParam: () => undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -1018,7 +884,7 @@ describe('useInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-result'],
             queryFn: () => Promise.resolve('val'),
@@ -1026,7 +892,7 @@ describe('useInfiniteQuery', () => {
             getNextPageParam: () => undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -1046,7 +912,7 @@ describe('useInfiniteQuery', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useInfiniteQuery(() => ({
             queryKey: ['inf-reactive', key()],
             queryFn: () => Promise.resolve(`data-${key()}`),
@@ -1054,7 +920,7 @@ describe('useInfiniteQuery', () => {
             getNextPageParam: () => undefined,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -1065,328 +931,6 @@ describe('useInfiniteQuery', () => {
     key.set('b')
     await new Promise((r) => setTimeout(r, 20))
     expect(query!.data()?.pages).toEqual(['data-b'])
-    unmount()
-    el.remove()
-  })
-})
-
-// ─── useSuspenseInfiniteQuery ────────────────────────────────────────────────
-
-describe('useSuspenseInfiniteQuery', () => {
-  let client: QueryClient
-  beforeEach(() => {
-    client = makeClient()
-  })
-
-  it('returns all fine-grained signals and resolves to success', async () => {
-    let query: ReturnType<typeof useSuspenseInfiniteQuery<string>> | undefined
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseInfiniteQuery(() => ({
-            queryKey: ['sinf-1'],
-            queryFn: ({ pageParam }: { pageParam: number }) => Promise.resolve(`p${pageParam}`),
-            initialPageParam: 0,
-            getNextPageParam: (_l: string, _a: string[], lp: number) =>
-              lp < 1 ? lp + 1 : undefined,
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 20))
-    expect(query!.isSuccess()).toBe(true)
-    expect(query!.status()).toBe('success')
-    expect(query!.data()?.pages).toEqual(['p0'])
-    expect(query!.error()).toBeNull()
-    expect(query!.isError()).toBe(false)
-    expect(query!.isFetching()).toBe(false)
-    expect(query!.isFetchingNextPage()).toBe(false)
-    expect(query!.isFetchingPreviousPage()).toBe(false)
-    expect(query!.hasNextPage()).toBe(true)
-    expect(query!.hasPreviousPage()).toBe(false)
-    unmount()
-    el.remove()
-  })
-
-  it('fetchNextPage and fetchPreviousPage work', async () => {
-    let query: ReturnType<typeof useSuspenseInfiniteQuery<string>> | undefined
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseInfiniteQuery(() => ({
-            queryKey: ['sinf-pages'],
-            queryFn: ({ pageParam }: { pageParam: number }) => Promise.resolve(`p${pageParam}`),
-            initialPageParam: 1,
-            getNextPageParam: (_l: string, _a: string[], lp: number) =>
-              lp < 3 ? lp + 1 : undefined,
-            getPreviousPageParam: (_f: string, _a: string[], fp: number) =>
-              fp > 0 ? fp - 1 : undefined,
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 20))
-    await query!.fetchNextPage()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(query!.data()?.pages).toContain('p2')
-
-    await query!.fetchPreviousPage()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(query!.data()?.pages).toContain('p0')
-    unmount()
-    el.remove()
-  })
-
-  it('refetch works', async () => {
-    let callCount = 0
-    let query: ReturnType<typeof useSuspenseInfiniteQuery<string>> | undefined
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseInfiniteQuery(() => ({
-            queryKey: ['sinf-refetch'],
-            queryFn: () => {
-              callCount++
-              return Promise.resolve('d')
-            },
-            initialPageParam: 0,
-            getNextPageParam: () => undefined,
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 20))
-    const before = callCount
-    await query!.refetch()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(callCount).toBeGreaterThan(before)
-    unmount()
-    el.remove()
-  })
-
-  it('result signal contains full observer result', async () => {
-    let query: ReturnType<typeof useSuspenseInfiniteQuery<string>> | undefined
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseInfiniteQuery(() => ({
-            queryKey: ['sinf-result'],
-            queryFn: () => Promise.resolve('v'),
-            initialPageParam: 0,
-            getNextPageParam: () => undefined,
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 20))
-    expect(query!.result().status).toBe('success')
-    unmount()
-    el.remove()
-  })
-
-  it('reactive options update observer', async () => {
-    const key = signal('x')
-    let query: ReturnType<typeof useSuspenseInfiniteQuery<string>> | undefined
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseInfiniteQuery(() => ({
-            queryKey: ['sinf-reactive', key()],
-            queryFn: () => Promise.resolve(`val-${key()}`),
-            initialPageParam: 0,
-            getNextPageParam: () => undefined,
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 20))
-    expect(query!.data()?.pages).toEqual(['val-x'])
-    key.set('y')
-    await new Promise((r) => setTimeout(r, 20))
-    expect(query!.data()?.pages).toEqual(['val-y'])
-    unmount()
-    el.remove()
-  })
-})
-
-// ─── useSuspenseQuery — additional coverage ──────────────────────────────────
-
-describe('useSuspenseQuery — additional', () => {
-  let client: QueryClient
-  beforeEach(() => {
-    client = makeClient()
-  })
-
-  it('data is typed as TData (never undefined) after success', async () => {
-    let query: ReturnType<typeof useSuspenseQuery<{ name: string }>> | undefined
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseQuery(() => ({
-            queryKey: ['sq-data-type'],
-            queryFn: () => Promise.resolve({ name: 'test' }),
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 20))
-    expect(query!.data().name).toBe('test')
-    expect(query!.isSuccess()).toBe(true)
-    expect(query!.isFetching()).toBe(false)
-    expect(query!.isError()).toBe(false)
-    expect(query!.error()).toBeNull()
-    expect(query!.status()).toBe('success')
-    expect(query!.result().status).toBe('success')
-    unmount()
-    el.remove()
-  })
-
-  it('refetch re-fetches the query', async () => {
-    let callCount = 0
-    let query: ReturnType<typeof useSuspenseQuery<string>> | undefined
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseQuery(() => ({
-            queryKey: ['sq-refetch'],
-            queryFn: () => {
-              callCount++
-              return Promise.resolve('ok')
-            },
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 20))
-    const before = callCount
-    await query!.refetch()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(callCount).toBeGreaterThan(before)
-    unmount()
-    el.remove()
-  })
-
-  it('reactive key changes trigger re-fetch', async () => {
-    const key = signal('k1')
-    let query: ReturnType<typeof useSuspenseQuery<string>> | undefined
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseQuery(() => ({
-            queryKey: ['sq-reactive', key()],
-            queryFn: () => Promise.resolve(`data-${key()}`),
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 20))
-    expect(query!.data()).toBe('data-k1')
-
-    key.set('k2')
-    await new Promise((r) => setTimeout(r, 20))
-    expect(query!.data()).toBe('data-k2')
-    unmount()
-    el.remove()
-  })
-
-  it('captures error state in suspense query', async () => {
-    const { promise, reject } = deferred<never>()
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-
-    let query: ReturnType<typeof useSuspenseQuery> | undefined
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseQuery(() => ({
-            queryKey: ['sq-rethrow2'],
-            queryFn: () => promise,
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    reject(new Error('rethrow test'))
-    await promise.catch(() => {
-      /* expected */
-    })
-    await new Promise((r) => setTimeout(r, 10))
-    expect(query!.isError()).toBe(true)
-    expect(query!.isPending()).toBe(false)
-    unmount()
-    el.remove()
-  })
-
-  it('QuerySuspense handles fallback as function', async () => {
-    let query: ReturnType<typeof useSuspenseQuery<string>> | undefined
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseQuery(() => ({
-            queryKey: ['sq-fn-fallback'],
-            queryFn: () =>
-              new Promise(() => {
-                /* never resolves */
-              }),
-          }))
-          return (
-            <QuerySuspense query={query!} fallback={() => 'loading fn'}>
-              {() => null}
-            </QuerySuspense>
-          )
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    await new Promise((r) => setTimeout(r, 10))
-    // The fallback function should be called
-    expect(query!.isPending()).toBe(true)
     unmount()
     el.remove()
   })
@@ -1403,10 +947,10 @@ describe('QueryClientProvider — VNode children branch', () => {
     // Pass children as a direct VNode, not wrapped in a function
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           received = useQueryClient()
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -1422,12 +966,12 @@ describe('QueryClientProvider — VNode children branch', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           return (() => {
             received = useQueryClient()
             return null
           })()
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -1449,12 +993,12 @@ describe('useMutation — mutateAsync', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           mut = useMutation<string, Error, string>({
             mutationFn: async (input: string) => `async-result:${input}`,
           })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -1473,14 +1017,14 @@ describe('useMutation — mutateAsync', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           mut = useMutation<string, Error, void>({
             mutationFn: async () => {
               throw new Error('async-fail')
             },
           })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -1507,7 +1051,7 @@ describe('useQuery — refetch', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({
             queryKey: ['refetch-test'],
             queryFn: async () => {
@@ -1516,7 +1060,7 @@ describe('useQuery — refetch', () => {
             },
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -1545,11 +1089,11 @@ describe('QueryErrorResetBoundary — VNode children branch', () => {
     const unmount = mount(
       <QueryClientProvider client={client}>
         <QueryErrorResetBoundary>
-          {() => {
+          {h(() => {
             const { reset } = useQueryErrorResetBoundary()
             resetFn = reset
             return null
-          }}
+          }, null)}
         </QueryErrorResetBoundary>
       </QueryClientProvider>,
       el,
@@ -1557,98 +1101,6 @@ describe('QueryErrorResetBoundary — VNode children branch', () => {
 
     expect(resetFn).toBeDefined()
     expect(() => resetFn?.()).not.toThrow()
-    unmount()
-    el.remove()
-  })
-})
-
-describe('useSuspenseQuery — error without handler (QuerySuspense throw branch)', () => {
-  let client: QueryClient
-  beforeEach(() => {
-    client = makeClient()
-  })
-
-  it('QuerySuspense throws error when no error handler is provided', async () => {
-    const { promise, reject } = deferred<never>()
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-
-    const _thrownError: unknown = null
-    let query: ReturnType<typeof useSuspenseQuery> | undefined
-
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseQuery(() => ({
-            queryKey: ['sq-throw-no-handler'],
-            queryFn: () => promise,
-          }))
-          // QuerySuspense with NO error handler — should throw
-          return (
-            <QuerySuspense query={query!} fallback="loading">
-              {() => null}
-            </QuerySuspense>
-          )
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    reject(new Error('unhandled suspense error'))
-    await promise.catch(() => {
-      /* expected */
-    })
-    await new Promise((r) => setTimeout(r, 10))
-
-    // The error state should be set on the query
-    expect(query!.isError()).toBe(true)
-    expect((query!.error() as Error).message).toBe('unhandled suspense error')
-
-    // Verify that calling the QuerySuspense render function directly would throw
-    // by checking the query is in error state without an error handler
-    // The throw happens inside the reactive render cycle — we verify the query errored
-    unmount()
-    el.remove()
-  })
-
-  it('QuerySuspense re-throws error to be caught externally', async () => {
-    const { promise, reject } = deferred<never>()
-
-    const el = document.createElement('div')
-    document.body.appendChild(el)
-
-    let query: ReturnType<typeof useSuspenseQuery> | undefined
-
-    const unmount = mount(
-      <QueryClientProvider client={client}>
-        {() => {
-          query = useSuspenseQuery(() => ({
-            queryKey: ['sq-rethrow-direct'],
-            queryFn: () => promise,
-          }))
-          return null
-        }}
-      </QueryClientProvider>,
-      el,
-    )
-
-    reject(new Error('direct throw'))
-    await promise.catch(() => {
-      /* expected */
-    })
-    await new Promise((r) => setTimeout(r, 10))
-
-    // Manually invoke QuerySuspense to verify it throws when no error handler
-    expect(() => {
-      const renderFn = QuerySuspense({
-        query: query!,
-        fallback: 'loading',
-        children: () => null,
-      }) as () => unknown
-      renderFn()
-    }).toThrow('direct throw')
-
     unmount()
     el.remove()
   })

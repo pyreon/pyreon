@@ -1,4 +1,4 @@
-import type { Computed, Signal } from '@pyreon/reactivity'
+import type { Computed, ReadonlySignal, Signal } from '@pyreon/reactivity'
 import { computed } from '@pyreon/reactivity'
 import { useFormContext } from './context'
 import { isRealError } from './use-form'
@@ -8,16 +8,17 @@ import type {
   FieldRegisterCheckboxProps,
   FieldRegisterFileProps,
   FieldRegisterProps,
+  RegisterOptions,
   FieldState,
   FormState,
-  ValidationError,
+  FieldError,
 } from './types'
 
 export interface UseFieldResult<T> {
   /** Current field value (reactive signal). */
   value: Signal<T>
-  /** Field error message (reactive signal). */
-  error: Signal<ValidationError>
+  /** Field error message (read-only, reactive). Write it with `form.setFieldError`. */
+  error: ReadonlySignal<FieldError>
   /** Whether the field has been touched (reactive signal). */
   touched: Signal<boolean>
   /** Whether the field value differs from initial (reactive signal). */
@@ -41,7 +42,7 @@ export interface UseFieldResult<T> {
   register: {
     (options: { type: 'checkbox' }): FieldRegisterCheckboxProps
     (options: { type: 'file' }): FieldRegisterFileProps
-    (options?: { type?: 'number' }): FieldRegisterProps<T>
+    (options?: RegisterOptions): FieldRegisterProps<T>
   }
   /** Whether the field has an error (computed). */
   hasError: Computed<boolean>
@@ -58,6 +59,10 @@ export interface UseFieldResult<T> {
 /**
  * Extract a single field's state from the nearest `<Form>` / `<FormProvider>` context.
  * No form prop needed — reads from context automatically.
+ *
+ * The context does not know the form's type, so `value()` is `unknown` unless
+ * you name it (`useField<string>('email')`) or pass the form
+ * (`useField(form, 'email')`). `register()` spreads onto an input either way.
  *
  * @example
  * ```tsx
@@ -137,7 +142,7 @@ export function useField(
     // typed wrapper pick the right overload. The narrow `unknown` cast
     // is needed because TS can't prove the union narrowing through a
     // function-typed delegation otherwise.
-    register: ((opts?: { type?: 'checkbox' | 'number' | 'file' }) =>
+    register: ((opts?: RegisterOptions | { type: 'checkbox' | 'file' }) =>
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
       (form.register as (f: string, o?: unknown) => unknown)(name, opts)) as UseFieldResult<unknown>['register'],
     hasError,

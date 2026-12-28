@@ -33,6 +33,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ComponentIntelligence } from '../core'
+import type { UnhandledError } from '../verify/requests'
 
 /** What the child hands back — the parts of a `ScanResult` the workbench reads. */
 export interface ChildScanPayload {
@@ -44,6 +45,8 @@ export interface ChildScanPayload {
   /** As the scan reports them — dirs RELATIVE to the scan's cwd. */
   projects?: { name: string; dir: string }[]
   title?: string
+  /** What the child printed on its own stderr, which nobody reads after a scan that worked. */
+  unhandledErrors?: readonly UnhandledError[]
 }
 
 export interface ChildScanOptions {
@@ -90,6 +93,7 @@ export function childScanScript(urls: { cli: string; core: string }, out: string
     `  components,`,
     `  configPath: scan.configPath, presets: scan.presets, pages: scan.pages,`,
     `  parts: scan.parts, projects: scan.projects, title: scan.title,`,
+    `  unhandledErrors: scan.unhandledErrors,`,
     `}`,
     // Written, not printed: stdout is shared with whatever the project's code
     // logs while it is imported, and a catalog interleaved with that is not

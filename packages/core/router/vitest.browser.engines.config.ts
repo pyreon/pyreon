@@ -11,6 +11,8 @@ import { defineBrowserConfig } from '@pyreon/vitest-config'
 // `scripts/browser-engines.ts` whenever the router is affected.
 export default defineBrowserConfig(playwright(), {
   test: {
+    // WebKit's limit on history calls, shared by all files of the run.
+    setupFiles: ['./src/tests/webkit-history-limit.setup.ts'],
     browser: {
       instances: [{ browser: 'webkit' }, { browser: 'firefox' }],
     },

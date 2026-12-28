@@ -1,5 +1,5 @@
 import { useDatabase as useStore, useMap, useAuth } from '@pyreon/hooks'
-import { useWebSocket } from './mine'
+import { useWebSocket } from '@acme/mine'
 import { Stack, Text } from '@pyreon/primitives'
 
 // An aliased hook import, and a same-named import from elsewhere that is not the library's.

@@ -4,6 +4,12 @@
 import { describe, expect, it } from 'vitest'
 import { diagnoseError } from '../diagnose'
 
+it('diagnose: useColorMode() called while no component is active', () => {
+  const d = diagnoseError('[Pyreon] useColorMode() was called while no component was active, for example in an event handler, in a timer or after an `await`.')
+  expect(d?.fix).toContain('in the component')
+  expect(d?.fixCode).toContain('save(mode())')
+})
+
 describe('diagnose: the chart colour mode moved to @pyreon/core', () => {
   it.each([
     ["the type checker's missing member", "Module '\"@pyreon/charts\"' has no exported member 'systemChartMode'."],

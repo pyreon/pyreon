@@ -197,7 +197,8 @@ export const recognizeEndpointCall: CallExprRecognizer = (site, ctx) => {
     // web's `HttpError` and a client with middleware lowers instead of staying web.
     middleware: true,
   })
-  if (resolved === null) return null
+  // Dropped, the call would leave a statement that sends nothing on iOS/Android while the web sends the request.
+  if (resolved === null) return ctx.fail(`\`${name}(…)\` cannot build its request on iOS/Android, and without it the call would do nothing there:`)
   const args: ExprIR[] = []
   if (resolved.urlExpr !== undefined) args.push(resolved.urlExpr)
   if (resolved.bodyExpr !== undefined) args.push(resolved.bodyExpr)

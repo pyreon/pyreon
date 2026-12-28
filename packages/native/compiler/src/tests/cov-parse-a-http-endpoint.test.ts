@@ -13,7 +13,7 @@
 // method AND a path, and every `opts` key outside `headers` / `response` is
 // named rather than ignored.
 import { describe, expect, it } from 'vitest'
-import { transform } from './first-party-plugins'
+import { transform, transformOrRefusal } from './first-party-plugins'
 
 const P = '@pyreon/primitives'
 
@@ -40,6 +40,17 @@ const bakedUrl = (decl: string, call: string, client?: string): string =>
 
 const warns = (decl: string, call: string, client?: string): string[] => run(decl, call, client).warnings
 
+/**
+ * The reasons a call that cannot lower gives. The view reads `u`, so since #5162 its declaration is refused with them (a
+ * `[Pyreon]` compile error) instead of a warning plus an emit reading a `u` nothing declares.
+ */
+const declined = (decl: string, call: string, client?: string): string[] => {
+  const r = transformOrRefusal(app(decl, call, client), { target: 'swift' })
+  expect(r.refused).toMatch(/^\[Pyreon\] `u` is read in S/)
+
+  return r.warnings
+}
+
 const EP = `const ep = api.endpoint('GET /users')`
 
 describe('endpoint DECLARATION recognition', () => {
@@ -50,17 +61,17 @@ describe('endpoint DECLARATION recognition', () => {
   it('a member call that is not `.endpoint` does not register', () => {
     // `api.request(...)` is a plausible neighbour; treating it as an endpoint
     // would bake a URL for a call that never had one.
-    const w = warns(`const ep = api.request('GET /users')`, 'ep()')
+    const w = declined(`const ep = api.request('GET /users')`, 'ep()')
     expect(w.some((m) => m.includes('useFetch needs a statically-known url'))).toBe(true)
   })
 
   it('a NON-LITERAL spec does not register', () => {
-    const w = warns(`const SPEC = 'GET /users'\nconst ep = api.endpoint(SPEC)`, 'ep()')
+    const w = declined(`const SPEC = 'GET /users'\nconst ep = api.endpoint(SPEC)`, 'ep()')
     expect(w.some((m) => m.includes('useFetch needs a statically-known url'))).toBe(true)
   })
 
   it('a spec with no space carries no path, so it does not register', () => {
-    const w = warns(`const ep = api.endpoint('GET')`, 'ep()')
+    const w = declined(`const ep = api.endpoint('GET')`, 'ep()')
     expect(w.some((m) => m.includes('useFetch needs a statically-known url'))).toBe(true)
   })
 
@@ -83,25 +94,24 @@ describe('endpoint DECLARATION recognition', () => {
       .some((m) => m.includes("declaration's `retry`"))).toBe(true)
   })
 
-  // `timeout` used to be named and IGNORED, so every native request waited for the platform's default deadline.
-  // It is decided the way the web decides it: the call, else the declaration, else the client, else the web default.
-  it('`timeout` lowers: call → declaration → client → the web default, `false` meaning none', () => {
+  // The deadline is decided the way the web decides it: the call, else the declaration, else the client, else the web default.
+  it('`timeoutMs` lowers: call → declaration → client → the web default, `false` meaning none', () => {
     const swiftDeadline = (decl: string, call: string, client?: string): string | undefined =>
       /timeoutMs: (\d+)/.exec(run(decl, call, client).code)?.[1]
     expect(swiftDeadline(`const ep = api.endpoint('GET /users')`, 'ep()')).toBe('30000')
-    expect(swiftDeadline(`const ep = api.endpoint('GET /users')`, 'ep()', `createHttp({ baseUrl: '/api', timeout: 900 })`)).toBe('900')
-    expect(swiftDeadline(`const ep = api.endpoint('GET /users', { timeout: 100 })`, 'ep()', `createHttp({ baseUrl: '/api', timeout: 900 })`)).toBe('100')
-    expect(swiftDeadline(`const ep = api.endpoint('GET /users', { timeout: 100 })`, 'ep({ timeout: 7 })')).toBe('7')
-    expect(swiftDeadline(`const ep = api.endpoint('GET /users', { timeout: 100 })`, 'ep({ timeout: false })')).toBeUndefined()
-    expect(warns(`const ep = api.endpoint('GET /users', { timeout: 100 })`, 'ep()').filter((m) => m.includes('timeout'))).toEqual([])
-    expect(run(`const ep = api.endpoint('GET /users', { timeout: 100 })`, 'ep()').code).not.toContain('timeoutMs: 30000')
-    const kotlin = transform(app(`const ep = api.endpoint('GET /users', { timeout: 250 })`, 'ep()'), { target: 'kotlin' }).code
+    expect(swiftDeadline(`const ep = api.endpoint('GET /users')`, 'ep()', `createHttp({ baseUrl: '/api', timeoutMs: 900 })`)).toBe('900')
+    expect(swiftDeadline(`const ep = api.endpoint('GET /users', { timeoutMs: 100 })`, 'ep()', `createHttp({ baseUrl: '/api', timeoutMs: 900 })`)).toBe('100')
+    expect(swiftDeadline(`const ep = api.endpoint('GET /users', { timeoutMs: 100 })`, 'ep({ timeoutMs: 7 })')).toBe('7')
+    expect(swiftDeadline(`const ep = api.endpoint('GET /users', { timeoutMs: 100 })`, 'ep({ timeoutMs: false })')).toBeUndefined()
+    expect(warns(`const ep = api.endpoint('GET /users', { timeoutMs: 100 })`, 'ep()').filter((m) => m.includes('timeout'))).toEqual([])
+    expect(run(`const ep = api.endpoint('GET /users', { timeoutMs: 100 })`, 'ep()').code).not.toContain('timeoutMs: 30000')
+    const kotlin = transform(app(`const ep = api.endpoint('GET /users', { timeoutMs: 250 })`, 'ep()'), { target: 'kotlin' }).code
     expect(kotlin).toContain('timeoutMs = 250L')
   })
 
-  it('a non-literal `timeout` is named, and the next level decides', () => {
-    const r = run(`const ms = Number('5')\nconst ep = api.endpoint('GET /users', { timeout: ms })`, 'ep()', `createHttp({ baseUrl: '/api', timeout: 900 })`)
-    expect(r.warnings.some((m) => m.includes('`timeout` is not a literal'))).toBe(true)
+  it('a non-literal `timeoutMs` is named, and the next level decides', () => {
+    const r = run(`const ms = Number('5')\nconst ep = api.endpoint('GET /users', { timeoutMs: ms })`, 'ep()', `createHttp({ baseUrl: '/api', timeoutMs: 900 })`)
+    expect(r.warnings.some((m) => m.includes('`timeoutMs` is not a literal'))).toBe(true)
     expect(r.code).toContain('timeoutMs: 900')
   })
 
@@ -130,7 +140,7 @@ describe('endpoint DECLARATION recognition', () => {
 
 describe('endpoint baseUrl resolution', () => {
   it('a computed baseUrl names the client and keeps the call on web', () => {
-    const w = warns(EP, 'ep()', 'createHttp({ baseUrl: compute() })')
+    const w = declined(EP, 'ep()', 'createHttp({ baseUrl: compute() })')
     expect(w.some((m) => m.includes('needs a LITERAL baseUrl on client api'))).toBe(true)
   })
 
@@ -139,7 +149,7 @@ describe('endpoint baseUrl resolution', () => {
   })
 
   it('an unknown callee is not an endpoint call at all — no warning about ours', () => {
-    const w = warns(EP, 'somethingElse()')
+    const w = declined(EP, 'somethingElse()')
     expect(w.some((m) => m.startsWith('endpoint '))).toBe(false)
   })
 })
@@ -207,17 +217,17 @@ describe('endpoint call-site `params`', () => {
   })
 
   it('a MISSING param bails and says the web throws for this shape too', () => {
-    const w = warns(`const ep = api.endpoint('GET /u/:id')`, `ep({})`)
+    const w = declined(`const ep = api.endpoint('GET /u/:id')`, `ep({})`)
     expect(w.some((m) => m.includes('needs the `id` path parameter'))).toBe(true)
   })
 
   it('an EXPLICITLY nullish param is treated as missing', () => {
-    expect(warns(`const ep = api.endpoint('GET /u/:id')`, `ep({ params: { id: null } })`)
+    expect(declined(`const ep = api.endpoint('GET /u/:id')`, `ep({ params: { id: null } })`)
       .some((m) => m.includes('needs the `id` path parameter'))).toBe(true)
   })
 
   it('a RUNTIME param under useFetch names useQuery as the hook to reach for', () => {
-    const w = warns(`const ep = api.endpoint('GET /u/:id')`, `ep({ params: { id: runtime } })`)
+    const w = declined(`const ep = api.endpoint('GET /u/:id')`, `ep({ params: { id: runtime } })`)
     expect(w.some((m) => m.includes('ONE-SHOT native task') && m.includes('useQuery'))).toBe(true)
   })
 })
@@ -288,7 +298,7 @@ describe('endpoint call-site `json` and `headers`', () => {
 
 describe('endpoint call-site — every other option is NAMED', () => {
   it('a call argument that is not an object literal bails loudly', () => {
-    const w = warns(EP, `ep(ARGS)`)
+    const w = declined(EP, `ep(ARGS)`)
     expect(w.some((m) => m.includes('the call argument is not an object literal'))).toBe(true)
   })
 
@@ -346,7 +356,7 @@ describe('object-literal KEY spellings on the endpoint path', () => {
   })
 
   it('a computed key that is only known at runtime is NAMED, never read as a parameter', () => {
-    const w = warns(`const ep = api.endpoint('GET /u/:id')`, 'ep({ params: { [k]: "x" } })')
+    const w = declined(`const ep = api.endpoint('GET /u/:id')`, 'ep({ params: { [k]: "x" } })')
     expect(w.some((m) => m.includes('the `params` key `[k]` is computed'))).toBe(true)
   })
 })
@@ -364,13 +374,13 @@ describe('numeric object keys on the client and the params object', () => {
   })
 
   it('a MEMBER-expression call is not an endpoint call — resolution needs a bare name', () => {
-    const w = warns(EP, `api.ep({ query: { a: 1 } })`)
+    const w = declined(EP, `api.ep({ query: { a: 1 } })`)
     expect(w.some((m) => m.startsWith('endpoint '))).toBe(false)
     expect(w.some((m) => m.includes('useFetch needs a statically-known url'))).toBe(true)
   })
 
   it('a bare call to an UNREGISTERED name is not ours either', () => {
-    const w = warns(EP, `other({ query: { a: 1 } })`)
+    const w = declined(EP, `other({ query: { a: 1 } })`)
     expect(w.some((m) => m.startsWith('endpoint '))).toBe(false)
   })
 })

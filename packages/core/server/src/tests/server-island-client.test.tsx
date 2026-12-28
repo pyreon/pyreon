@@ -27,6 +27,7 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { resetScope } from '@pyreon/reactivity'
 import { createRouter, RouterProvider, setActiveRouter } from '@pyreon/router'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -62,7 +63,9 @@ beforeEach(() => {
   document.body.appendChild(container)
 })
 
-afterEach(() => {
+afterEach(async () => {
+  // The next test has a document of its own.
+  await resetScope('test')
   _resetServerIslands()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -328,6 +331,153 @@ describe('a failed fragment degrades to the fallback, never a broken page', () =
     expect(el.isConnected).toBe(false)
     expect(el.innerHTML, 'a detached marker must not be written to').toBe('<span>ph</span>')
     expect(seen, 'and must not dispatch from outside the document').toEqual([])
+  })
+})
+
+describe('a reset while a fragment is on its way', () => {
+  /** Answers each fragment request when the test says so, with the user the request was sent for. */
+  const sentFor = (): { answer: (body?: string) => void; as: (user: string) => void; fail: () => void } => {
+    let user = 'Ada'
+    const open: { user: string; resolve: (r: Response) => void; reject: (e: Error) => void }[] = []
+    vi.stubGlobal('fetch', () => {
+      const sender = user
+
+      return new Promise<Response>((resolve, reject) => open.push({ user: sender, resolve, reject }))
+    })
+
+    return {
+      as: (next) => void (user = next),
+      answer: () => {
+        for (const request of open.splice(0)) request.resolve(ok(`<b>cart of ${request.user}</b>`))
+      },
+      fail: () => {
+        for (const request of open.splice(0)) request.reject(new Error('offline'))
+      },
+    }
+  }
+
+  it('is not written, also when the next user has signed in; a marker made after it is filled', async () => {
+    const requests = sentFor()
+    const el = serverMarkup({ 'data-name': 'Cart' })
+    activateServerIslands()
+    await resetScope('user', { tabs: false })
+    requests.as('Grace')
+    const next = serverMarkup({ 'data-name': 'Cart' })
+    activateServerIslands()
+    requests.answer()
+    await settle()
+
+    expect(el.innerHTML).toBe('<span>fallback</span>')
+    expect(el.hasAttribute('data-island-error')).toBe(false)
+    expect(next.innerHTML).toBe('<b>cart of Grace</b>')
+  })
+
+  it('that fails afterwards reports nothing', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const requests = sentFor()
+    const el = serverMarkup({ 'data-name': 'Cart' })
+    activateServerIslands()
+    await resetScope('user', { tabs: false })
+    requests.fail()
+    await settle()
+
+    expect(el.innerHTML).toBe('<span>fallback</span>')
+    expect(el.hasAttribute('data-island-error')).toBe(false)
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('is not written by the retry after a 403 either', async () => {
+    let answer = (): void => {}
+    let asked = 0
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (!url.includes('/_pyreon/fragment/')) {
+        return ok('<pyreon-server-island data-name="Cart" data-props="" data-page="/" data-sig="s"></pyreon-server-island>')
+      }
+      if (++asked === 1) return httpError(403)
+      await new Promise<void>((resolve) => (answer = resolve))
+
+      return ok('<b>cart of Ada</b>')
+    })
+    const el = serverMarkup({ 'data-name': 'Cart' })
+    activateServerIslands()
+    await vi.waitFor(() => expect(asked).toBe(2))
+    await resetScope('user', { tabs: false })
+    answer()
+    await settle()
+    expect(el.innerHTML).toBe('<span>fallback</span>')
+  })
+
+  it.each([
+    ['the 403 comes after it', 'fragment'],
+    ['the signed marker comes after it', 'page'],
+  ])('starts no retry when %s', async (_, waitsFor) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const asked: string[] = []
+    let answer = (): void => {}
+    vi.stubGlobal('fetch', async (url: string) => {
+      const kind = url.includes('/_pyreon/fragment/') ? 'fragment' : 'page'
+      asked.push(kind)
+      if (kind === waitsFor) await new Promise<void>((resolve) => (answer = resolve))
+
+      return kind === 'fragment'
+        ? httpError(403)
+        : ok('<pyreon-server-island data-name="Cart" data-props="" data-page="/" data-sig="s"></pyreon-server-island>')
+    })
+    const el = serverMarkup({ 'data-name': 'Cart' })
+    activateServerIslands()
+    await vi.waitFor(() => expect(asked).toContain(waitsFor))
+    const before = [...asked]
+    await resetScope('user', { tabs: false })
+    answer()
+    await settle()
+
+    expect(asked).toEqual(before)
+    expect(el.innerHTML).toBe('<span>fallback</span>')
+    expect(el.hasAttribute('data-island-error')).toBe(false)
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('a marker that has not asked yet asks for nothing afterwards', async () => {
+    const requests = stubFetch(() => ok('<b>cart of Grace</b>'))
+    const el = serverMarkup({ 'data-name': 'Cart', 'data-props': '{"id":"ada"}' })
+    await resetScope('user', { tabs: false })
+    activateServerIslands()
+    await settle()
+
+    expect(requests).toEqual([])
+    expect(el.innerHTML).toBe('<span>fallback</span>')
+  })
+
+  it('nor does one that arrives with the rest of the document; one an app renders meanwhile is filled', async () => {
+    const requests = stubFetch(() => ok('<b>cart of Grace</b>'))
+    Object.defineProperty(document, 'readyState', { configurable: true, get: () => 'loading' })
+    await resetScope('user', { tabs: false })
+    const Cart = serverIsland(async () => Badge, { name: 'LaterCart', fallback: h('i', null, 'sign in') })
+    const header = document.createElement('header')
+    container.appendChild(header)
+    const unmount = mount(h(Cart, {} as never), header)
+    const el = serverMarkup({ 'data-name': 'Cart', 'data-props': '{"id":"ada"}' })
+    await settle()
+    activateServerIslands()
+    await settle()
+
+    expect(requests).toEqual([expect.stringContaining('/LaterCart')])
+    expect(header.textContent).toBe('cart of Grace')
+    expect(el.innerHTML).toBe('<span>fallback</span>')
+    unmount()
+    Reflect.deleteProperty(document, 'readyState')
+    document.dispatchEvent(new Event('DOMContentLoaded'))
+  })
+
+  it('is not written into a marker of the shell, which stays', async () => {
+    const requests = sentFor()
+    const Cart = serverIsland(async () => Badge, { name: 'ShellCart', fallback: h('i', null, 'sign in') })
+    const unmount = mount(h('header', null, h(Cart, {} as never)), container)
+    await resetScope('user', { tabs: false })
+    requests.answer()
+    await settle()
+    expect(container.textContent).toBe('sign in')
+    unmount()
   })
 })
 

@@ -4,7 +4,7 @@
 // which exists on neither target, so a native build of anything List-based
 // (much of @pyreon/ui-components) failed.
 //
-// Now `<List data component itemKey>` becomes a Stack (List's own layout props)
+// Now `<List data component by>` becomes a Stack (List's own layout props)
 // holding a keyed loop that renders `component` per item. On Android that loop is
 // EAGER — rows lay out in the Stack's Row/Column — because a List is a plain flex
 // container: the default `<For>` LazyColumn would stack a horizontal List's rows
@@ -29,8 +29,8 @@ export function App() {
 }
 `
 
-const KEYED = app('<List data={rows()} component={RowView} itemKey="id" direction="inline" gap="sm" />')
-const VALUES = app('<List data={tags()} component={Tag} valueName="label" itemKey={(t) => t} />')
+const KEYED = app('<List data={rows()} component={RowView} by="id" direction="inline" gap="sm" />')
+const VALUES = app('<List data={tags()} component={Tag} valueName="label" by={(t) => t} />')
 
 const warningsOf = (r: { warnings: unknown[] }): string =>
   r.warnings.map((w) => String((w as { message?: string }).message ?? w)).join('\n')
@@ -52,7 +52,7 @@ describe('elements <List> on native', () => {
     expect(kotlin.code).not.toContain('LazyColumn')
   })
 
-  it('valueName passes a primitive item as that one prop; an itemKey function keys it', () => {
+  it('valueName passes a primitive item as that one prop; a `by` function keys it', () => {
     const swift = transform(VALUES, { target: 'swift' })
     expect(swift.warnings).toEqual([])
     expect(swift.code).toContain('Tag(label: pyreonItem)')
@@ -75,8 +75,8 @@ export function App() { const rows = [{ id: 1, name: 'a' }]; return <For each={r
       ['<List component={RowView} />', 'needs `data`'],
       ['<List data={rows()} component={(p) => <Text>x</Text>} />', 'must name a component'],
       ['<List data={rows()} component="li" />', 'must name a component'],
-      ['<List data={rows()} component={RowView} itemKey="id" itemProps={{ a: 1 }} />', '<List itemProps> has no native lowering'],
-      ['<List data={rows()} component={RowView} itemKey="id" wrapComponent={RowView} />', '<List wrapComponent> has no native lowering'],
+      ['<List data={rows()} component={RowView} by="id" itemProps={{ a: 1 }} />', '<List itemProps> has no native lowering'],
+      ['<List data={rows()} component={RowView} by="id" wrapComponent={RowView} />', '<List wrapComponent> has no native lowering'],
     ]
     for (const [list, needle] of cases) {
       for (const target of ['swift', 'kotlin'] as const) {

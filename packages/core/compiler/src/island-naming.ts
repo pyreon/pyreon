@@ -9,19 +9,17 @@
  * Three consumers must derive IDENTICALLY, so the derivation lives HERE
  * (`@pyreon/compiler` is the lowest shared layer) and everything imports it:
  *
- *  - `@pyreon/vite-plugin` `injectIslandNames` (transform hook) — rewrites the
- *    source so the RUNTIME `island()` call receives the name.
- *  - `@pyreon/vite-plugin` `scanIslandDeclarations` (auto-registry prescan +
- *    transform rescan) — reads raw source from disk and re-derives.
+ *  - `@pyreon/vite-plugin`'s transform hook — writes the name into the call, so
+ *    the RUNTIME `island()` receives it.
+ *  - `@pyreon/vite-plugin`'s islands registry — the browser finds the loader
+ *    under the name. One function reads the calls for both (`island-calls.ts`).
  *  - `@pyreon/compiler` `generateContext` (project scanner) — reports the
  *    island under the name zero's hydration registry ACTUALLY uses.
  *
  * The vite-plugin previously owned these as local functions with the scanner
  * reporting bare binding names that matched nothing in the registry — the
  * exact comment-synced-copy drift this module exists to prevent. Its
- * `island-auto-name.ts` now re-exports from here; an identity parity test
- * (`expect(deriveIslandName).toBe(compilerDeriveIslandName)`) locks against a
- * local copy ever being reintroduced.
+ * `island-calls.test.ts` compares the names in a built app with this function.
  */
 import { relative } from 'node:path'
 

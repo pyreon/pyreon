@@ -23,8 +23,9 @@ export const chainOptions: ChainOptions = (opts, defaultOpts = []) => {
 // Chain Or Options
 // --------------------------------------------------------
 /**
- * For each key, picks the new value if truthy, otherwise falls back
- * to the default. Used for config keys that replace rather than merge.
+ * For each key, picks the new value if it is set, otherwise falls back
+ * to the default. `false` is a value: `.config({ inversed: false })` turns the
+ * option of the base off. Used for config keys that replace rather than merge.
  */
 type ChainOrOptions = (
   keys: readonly string[],
@@ -34,7 +35,7 @@ type ChainOrOptions = (
 
 export const chainOrOptions: ChainOrOptions = (keys, opts, defaultOpts) =>
   keys.reduce<Record<string, unknown>>((acc, item) => {
-    acc[item] = opts[item] || defaultOpts[item]
+    acc[item] = opts[item] ?? defaultOpts[item]
     return acc
   }, {})
 

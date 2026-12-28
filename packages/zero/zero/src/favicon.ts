@@ -3,7 +3,12 @@ import { declareDevParity } from './dev-parity'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
+import { drawPicture, inTurn } from './draw-svg'
 import { createIcoFromPngs } from './favicon-ico'
+import { stripBase } from './base-path'
+import { joinBase } from './join-base'
+
+export { faviconLinks } from './favicon-links'
 
 /**
  * Stable content hash (FNV-1a, 32-bit) of the favicon source file(s),
@@ -46,7 +51,7 @@ function warnSharpMissing() {
   sharpWarned = true
   // oxlint-disable-next-line no-console
   console.warn(
-    '\n[Pyreon] sharp not installed — favicons will not be generated. Install for full support: bun add -D sharp\n',
+    '\n[Pyreon] sharp not installed — favicons will not be generated. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
   )
 }
 
@@ -99,7 +104,7 @@ export interface FaviconPluginConfig {
    * (`favicon-light.svg` / `favicon-dark.svg` for SVG sources, plus the
    * `*-light-*` / `*-dark-*` PNG/apple-touch set) tagged with
    * `data-favicon-theme`. The injected blocking theme-swap script and
-   * `initTheme()` toggle their `media` attribute so the displayed
+   * `initColorMode()` toggle their `media` attribute so the displayed
    * favicon follows the app's resolved theme — including a manual
    * in-app theme toggle, not just the OS `prefers-color-scheme`.
    *
@@ -185,6 +190,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
 
   let root = ''
   let isBuild = false
+  let base = '/'
   // Lazily computed once per build/dev session (source rarely changes
   // within a run; recomputing per index.html transform is wasteful).
   let versionQuery: string | null = null
@@ -204,6 +210,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
     configResolved(resolvedConfig) {
       root = resolvedConfig.root
       isBuild = resolvedConfig.command === 'build'
+      base = resolvedConfig.base
     },
 
     // Dev server: serve generated favicons on-the-fly
@@ -246,7 +253,9 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
         // matching — the injected links carry it; dev serves fresh
         // (`Cache-Control: no-cache`) so the version is irrelevant here,
         // but a query in the path would break every name match below.
-        const url = (req.url ?? '').split('?')[0]!
+        const path = (req.url ?? '').split('?')[0]!
+        // This runs before Vite takes the base off.
+        const url = stripBase(path, { base })
 
         // Resolve locale-specific source
         const localeSource = resolveLocaleSource(url, config, root)
@@ -344,13 +353,12 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
 
         // Serve manifest (supports /{locale}/site.webmanifest)
         if (baseName === 'site.webmanifest' && generateManifest) {
-          const prefix = localeSource ? `/${localeSource.locale}` : ''
           const manifest = {
             name: config.name ?? 'App',
             short_name: config.name ?? 'App',
             icons: [
-              { src: `${prefix}/icon-192.png`, sizes: '192x192', type: 'image/png' },
-              { src: `${prefix}/icon-512.png`, sizes: '512x512', type: 'image/png' },
+              { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+              { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
             ],
             theme_color: themeColor,
             background_color: backgroundColor,
@@ -378,7 +386,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
       // SVG favicon. Browsers prefer an SVG favicon over PNG when both
       // are present, so the SVG link MUST carry the same
       // `data-favicon-theme` contract the PNG dual-variant uses —
-      // otherwise the theme-swap script / initTheme() (which only touch
+      // otherwise the theme-swap script / initColorMode() (which only touch
       // `[data-favicon-theme]`) can never change the displayed icon and
       // the whole reactive-favicon feature is silently dead in every
       // SVG-capable browser. When a dark variant exists, emit TWO
@@ -400,7 +408,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
 
       if (hasDark) {
         // Dual-variant PNG/ICO favicons — light active, dark hidden via media="not all".
-        // The themeScript and initTheme() swap these based on the resolved theme.
+        // The colorModeScript and initColorMode() swap these based on the resolved theme.
         const lightAttrs = { 'data-favicon-theme': 'light' }
         const darkAttrs = { 'data-favicon-theme': 'dark', media: 'not all' }
 
@@ -448,15 +456,14 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
         } as any)
       }
 
+      // Every href gets Vite's base, which it does not add to injected tags.
       // Cache-bust: stamp the source content hash onto every injected
       // favicon/manifest link href so a changed icon is actually
       // re-downloaded by returning visitors (theme-swap toggles `media`,
       // not `href`, so this is orthogonal to the light/dark variants).
       const v = getVersionQuery()
-      if (v) {
-        for (const t of tags) {
-          if (t.tag === 'link' && t.attrs.href) t.attrs.href += v
-        }
+      for (const t of tags) {
+        if (t.tag === 'link' && t.attrs.href) t.attrs.href = `${joinBase(base, t.attrs.href)}${v}`
       }
 
       return tags
@@ -485,7 +492,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
           console.warn(
             '[Pyreon] faviconPlugin: `src/favicon.svg` was auto-detected but ' +
               '`sharp` is not installed — skipping favicon generation.\n' +
-              '  To generate the full favicon set: bun add -D sharp\n' +
+              '  To generate the full favicon set: bun add -D sharp (or npm/pnpm/yarn)\n' +
               '  To silence this warning: zero({ favicon: false })',
           )
           return
@@ -494,7 +501,8 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
           '[Pyreon] faviconPlugin: a favicon `source` is configured but ' +
             '`sharp` is not installed — NO favicons would be generated and ' +
             'the production build would silently ship none.\n' +
-            '  Fix:    bun add -D sharp   (or: npm i -D sharp)\n' +
+            '  Fix (with Bun here; npm, pnpm and yarn work too):\n' +
+            '    bun add -D sharp\n' +
             `  Source: ${config.source}\n` +
             'To intentionally build without favicons, remove faviconPlugin() ' +
             'from your Vite plugins.',
@@ -682,13 +690,13 @@ async function generateFaviconSet(
 
   // Generate web manifest
   if (generateManifest) {
-    const manifestPrefix = prefix ? `/${prefix.slice(0, -1)}` : ''
+    // The icons are next to the manifest, and a browser reads their paths from there: right under every base and locale.
     const manifest = {
       name: config.name ?? 'App',
       short_name: config.name ?? 'App',
       icons: [
-        { src: `${manifestPrefix}/icon-192.png`, sizes: '192x192', type: 'image/png' },
-        { src: `${manifestPrefix}/icon-512.png`, sizes: '512x512', type: 'image/png' },
+        { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+        { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
       ],
       theme_color: themeColor,
       background_color: backgroundColor,
@@ -703,72 +711,12 @@ async function generateFaviconSet(
   }
 }
 
-/**
- * Get favicon link tags for a specific locale.
- * Returns link objects suitable for `useHead()` or direct HTML injection.
- *
- * @example
- * ```ts
- * const links = faviconLinks("de", { source: "./icon.svg", locales: { de: { source: "./icon-de.svg" } } })
- * // → [{ rel: "icon", type: "image/svg+xml", href: "/de/favicon.svg" }, ...]
- * ```
- */
-export function faviconLinks(
-  locale: string | undefined,
-  config: FaviconPluginConfig,
-): Array<{
-  rel: string
-  type?: string
-  sizes?: string
-  href: string
-  'data-favicon-theme'?: string
-  media?: string
-}> {
-  const hasLocaleOverride = locale && config.locales?.[locale]
-  const prefix = hasLocaleOverride ? `/${locale}` : ''
-  const isSvg = (hasLocaleOverride ? config.locales![locale]!.source : config.source).endsWith('.svg')
-  const hasDark = !!config.darkSource
-
-  const links: Array<{
-    rel: string
-    type?: string
-    sizes?: string
-    href: string
-    'data-favicon-theme'?: string
-    media?: string
-  }> = []
-
-  // Mirror transformIndexHtml: a single static SVG link would always
-  // win over the theme-toggled PNGs (browsers prefer SVG), silently
-  // killing reactive switching for SSR'd pages too. Emit the two
-  // theme-aware SVG variants so initTheme()'s `[data-favicon-theme]`
-  // swap reaches the SVG. `/favicon.svg` stays the no-JS fallback.
-  if (isSvg && hasDark) {
-    links.push(
-      { rel: 'icon', type: 'image/svg+xml', href: `${prefix}/favicon-light.svg`, 'data-favicon-theme': 'light' },
-      { rel: 'icon', type: 'image/svg+xml', href: `${prefix}/favicon-dark.svg`, 'data-favicon-theme': 'dark', media: 'not all' },
-    )
-  } else if (isSvg) {
-    links.push({ rel: 'icon', type: 'image/svg+xml', href: `${prefix}/favicon.svg` })
-  }
-
-  links.push(
-    { rel: 'icon', type: 'image/png', sizes: '32x32', href: `${prefix}/favicon-32x32.png` },
-    { rel: 'icon', type: 'image/png', sizes: '16x16', href: `${prefix}/favicon-16x16.png` },
-    { rel: 'apple-touch-icon', sizes: '180x180', href: `${prefix}/apple-touch-icon.png` },
-  )
-
-  if (config.manifest !== false) {
-    links.push({ rel: 'manifest', href: `${prefix}/site.webmanifest` })
-  }
-
-  return links
-}
-
 async function resizeToPng(input: string, size: number): Promise<Uint8Array | null> {
   try {
     const sharp = await import('sharp').then((m) => m.default ?? m)
-    return await sharp(input).resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer()
+    return await drawPicture(sharp, input, () =>
+      sharp(input).resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer(),
+    )
   } catch {
     warnSharpMissing()
     return null
@@ -778,8 +726,12 @@ async function resizeToPng(input: string, size: number): Promise<Uint8Array | nu
 async function generateIco(input: string): Promise<Uint8Array | null> {
   try {
     const sharp = await import('sharp').then((m) => m.default ?? m)
-    const png16 = await sharp(input).resize(16, 16, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer()
-    const png32 = await sharp(input).resize(32, 32, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer()
+    const icon = (size: number): Promise<Buffer> =>
+      drawPicture(sharp, input, () =>
+        sharp(input).resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer(),
+      )
+    const png16 = await icon(16)
+    const png32 = await icon(32)
 
     // ICO format: header + directory entries + PNG data
     return createIcoFromPngs([
@@ -836,7 +788,7 @@ async function addDevBadgeToPng(pngBuffer: Uint8Array, size: number): Promise<Ui
       <text x="${r}" y="${r}" font-size="${fontSize}" font-weight="bold" fill="white" text-anchor="middle" dominant-baseline="central" font-family="sans-serif">D</text>
     </svg>`
 
-    const badgePng = await sharp(Buffer.from(badgeSvg)).png().toBuffer()
+    const badgePng = await inTurn(() => sharp(Buffer.from(badgeSvg)).png().toBuffer())
 
     return await (sharp(Buffer.from(pngBuffer)) as any)
       .composite([{

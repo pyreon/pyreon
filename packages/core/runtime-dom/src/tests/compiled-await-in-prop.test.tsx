@@ -88,8 +88,8 @@ export function App() {
 `
 
 /** Compile, resolve the emitted imports from the real packages, return App + count. */
-function load(compile: Backend, mode: Mode) {
-  const out = compile(SOURCE, mode)
+function load(compile: Backend, mode: Mode, source = SOURCE) {
+  const out = compile(source, mode)
   const bindings: Record<string, unknown> = { h: core.h, Fragment: core.Fragment }
   for (const m of out.matchAll(/^import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["'];?$/gm)) {
     const mod = MODULES[m[2]!]
@@ -108,9 +108,10 @@ function load(compile: Backend, mode: Mode) {
     jsxFragment: 'Fragment',
   }).code
   const names = Object.keys(bindings)
-  const made = new Function(...names, `${code}\nreturn { App, count }`)(...Object.values(bindings)) as {
+  const made = new Function(...names, `${code}\nreturn { App, count, log: typeof log === 'undefined' ? [] : log }`)(...Object.values(bindings)) as {
     App: () => unknown
     count: reactivity.Signal<number>
+    log: string[]
   }
 
   return { ...made, out }
@@ -125,6 +126,114 @@ const cleanups: (() => void)[] = []
 afterEach(() => {
   for (const c of cleanups.splice(0)) c()
   document.body.innerHTML = ''
+})
+
+/**
+ * A hook in a spread, in an element that an `await` holds up. `useField` reads a
+ * context and registers a mount hook, so it has to run where it stands: before
+ * the `await`, while the component is being set up.
+ */
+const inSpread = (element: string) => `
+import { createContext, ErrorBoundary, onMount, provide, Suspense, useContext } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+export const count = signal(1)
+export const log = []
+const Label = createContext('none')
+const wait = async (v, name) => {
+  log.push(name)
+  await Promise.resolve()
+  return v
+}
+const fail = async () => {
+  await Promise.resolve()
+  throw new Error('no data')
+}
+const useField = () => {
+  log.push('field')
+  onMount(() => { log.push('mounted') })
+  return { title: useContext(Label), get lang() { return 'l' + count() } }
+}
+const Child = (props) => <i>{props.text}</i>
+const Form = async () => ${element}
+const Labelled = (props) => {
+  provide(Label, 'given')
+  return props.children
+}
+
+export function App() {
+  return <Labelled><ErrorBoundary fallback={(e) => <em>{e.message}</em>}><Suspense fallback={<u>loading</u>}><Form /></Suspense></ErrorBoundary></Labelled>
+}
+`
+
+type Result = { html: string; later: string; log: string[] }
+
+const plain = (html: string) => html.replace(/<!--[^>]*-->/g, '')
+
+describe.each(backends)('a call in a spread of an element with an await (%s backend, #5405)', (_name, compile) => {
+  /** The element after a mount, after a hydration of the server's HTML, and what the server wrote. */
+  async function run(element: string) {
+    const results: Result[] = []
+    let written = ''
+    for (const ssrTemplate of [false, true]) {
+      const { App } = load(compile, { ssr: true, ssrTemplate }, inSpread(element))
+      const html = await server.renderToString(core.h(App as never, null))
+      if (written) expect(plain(html)).toBe(plain(written))
+      written = html
+    }
+    for (const start of ['mount', 'hydrate']) {
+      const { App, count, log } = load(compile, { ssr: false, ssrTemplate: false }, inSpread(element))
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const vnode = core.h(App as never, null)
+      if (start === 'hydrate') host.innerHTML = written
+      cleanups.push(start === 'hydrate' ? dom.hydrateRoot(host, vnode) : dom.mount(vnode, host))
+      await settle()
+      const html = plain(host.innerHTML)
+      count.set(2)
+      results.push({ html, later: plain(host.innerHTML), log })
+    }
+    const [mounted, hydrated] = results as [Result, Result]
+    expect([hydrated.html, hydrated.later]).toEqual([mounted.html, mounted.later])
+
+    return { ...mounted, hydrateLog: hydrated.log, server: plain(written) }
+  }
+
+  it.each([
+    ['a child', `<b {...useField()}><i>{await wait('t', 'await')}</i></b>`, '<i>t</i>'],
+    ['a prop of a component in it', `<b {...useField()}><Child text={await wait('t', 'await')} /></b>`, '<i>t</i>'],
+    ['an attribute', `<b {...useField()} id={await wait('a', 'await')}>t</b>`, 't'],
+    ['a spread behind it', `<b {...useField()} {...(await wait({ id: 'a' }, 'await'))}>t</b>`, 't'],
+    ['a name written twice', `<b {...useField()} id={await wait('gone', 'await')} id="a">t</b>`, 't'],
+  ])('the hook keeps its context and its mount: %s', async (_place, element, inside) => {
+    const result = await run(element)
+    const id = element.includes('id') ? ' id="a"' : ''
+    const attrs = (lang: string) => ['title="given"', `lang="${lang}"`, ...(id ? ['id="a"'] : [])].sort()
+    const read = (html: string) => {
+      const [, names, rest] = /^<b ([^>]*)>(.*)<\/b>$/.exec(html) ?? []
+      expect(rest, html).toBe(inside)
+
+      return names!.match(/[\w-]+="[^"]*"/g)!.sort()
+    }
+    expect(read(result.html)).toEqual(attrs('l1'))
+    expect(read(result.server)).toEqual(attrs('l1'))
+    // The getter of the object stays live.
+    expect(read(result.later)).toEqual(attrs('l2'))
+    // Once, and before the `await`. The mount hook is read after a hydration.
+    expect(result.log.slice(0, 2)).toEqual(['field', 'await'])
+    expect(result.log.filter((entry) => entry === 'field')).toHaveLength(1)
+    expect(result.hydrateLog).toEqual(['field', 'await', 'mounted'])
+  })
+
+  it.each([
+    ['first', '<b {...useField()} id={await fail()} id="a">t</b>'],
+    ['first, before the call', '<b id={await fail()} {...useField()} id="a">t</b>'],
+    ['last', '<b {...useField()} id="a" id={await fail()}>t</b>'],
+  ])('an await that fails in a name written twice is reported: %s', async (_place, element) => {
+    const result = await run(element)
+    expect(result.html).toBe('<em>no data</em>')
+    expect(result.server).toBe('<em>no data</em>')
+  })
 })
 
 describe.each(backends)('an awaited expression renders its value (%s backend, #5006)', (_name, compile) => {

@@ -143,7 +143,7 @@ describe('a held hook beside a live one', () => {
       // What a generated mutation's `invalidates` does after a write.
       await qc.invalidateQueries({ queryKey: eps.listThings.key.prefix })
       await settle()
-      expect(live?.error()).toBeNull()
+      expect(live?.error()).toBeUndefined()
       expect(live?.data()).toEqual([{ id: '2' }])
       expect(calls).toBe(2)
     } finally {

@@ -1,41 +1,42 @@
 import { onMount } from '@pyreon/core'
+import { effect } from '@pyreon/reactivity'
 
 /**
- * Observes an element and calls `onIntersect` once it enters the viewport.
- * Automatically disconnects after the first intersection.
+ * Observes an element and calls `onIntersect` once it is 200px or less from the viewport.
+ * Stops after the first intersection, on unmount and while `wanted` says no.
  *
  * @param getElement - Getter for the target element (may be undefined before mount).
  * @param onIntersect - Callback fired when the element becomes visible.
- * @param rootMargin - IntersectionObserver rootMargin. Default: "200px".
+ * @param wanted - Whether to observe; read again when a signal in it changes. Default: always.
  */
 export function useIntersectionObserver(
   getElement: () => HTMLElement | undefined,
   onIntersect: () => void,
-  rootMargin = '200px',
+  wanted: () => boolean = () => true,
 ) {
-  // `onMount(fn)` may return a CleanupFn that Pyreon runs at unmount.
-  // Use this return-style cleanup INSTEAD of nesting `onUnmount(...)`
-  // inside the onMount body — registering `onUnmount` after the
-  // synchronous setup phase has ended trips the "onUnmount() called
-  // outside component setup" dev warning (the framework warns about
-  // its own internal helpers, eroding signal-to-noise of real bugs).
   onMount(() => {
     const el = getElement()
-    if (!el) return undefined
+    if (!el) return
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            onIntersect()
-            observer.disconnect()
+    // Its cleanup runs when `wanted` changes and, owned by the component, at unmount.
+    effect(() => {
+      if (!wanted()) return undefined
+
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              onIntersect()
+              observer.disconnect()
+            }
           }
-        }
-      },
-      { rootMargin },
-    )
+        },
+        { rootMargin: '200px' },
+      )
 
-    observer.observe(el)
-    return () => observer.disconnect()
+      observer.observe(el)
+
+      return () => observer.disconnect()
+    })
   })
 }

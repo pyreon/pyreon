@@ -1,11 +1,12 @@
 /**
  * The plugin's STATIC import graph must not reach the TypeScript compiler API.
  *
- * `@pyreon/compiler`'s main entry is TypeScript-free; the `typescript`-backed
- * subpaths (`/analyze`, `/audits`, `/validate`) are only reachable from the
- * plugin through DYNAMIC imports — `optimizeValidators`, `compileValidators`,
- * the islands doctor-lite and the `.pyreon/context.json` scanner each load
- * their subpath lazily, only when the feature actually runs.
+ * `@pyreon/compiler`'s main entry and its `/build-output` subpath are
+ * TypeScript-free (`main-entry-ts-free.test.ts` there checks both); the
+ * `typescript`-backed subpaths (`/analyze`, `/audits`, `/validate`) are only
+ * reachable from the plugin through DYNAMIC imports — `optimizeValidators`,
+ * `compileValidators`, the islands doctor-lite and the `.pyreon/context.json`
+ * scanner each load their subpath lazily, only when the feature actually runs.
  *
  * Bisect-verify: turn the `await import('./optimize-validators')` in
  * `src/index.ts` back into a top-level `import { optimizeValidators } from
@@ -19,8 +20,11 @@ import { describe, expect, it } from 'vitest'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..')
 
+/** The entries of the compiler that load without `typescript`. */
+const TS_FREE_ENTRIES = ['@pyreon/compiler', '@pyreon/compiler/build-output']
+
 describe('@pyreon/vite-plugin static graph is TypeScript-free', () => {
-  it('only reaches @pyreon/compiler subpaths through dynamic imports', async () => {
+  it('reaches the TypeScript-backed @pyreon/compiler subpaths only through dynamic imports', async () => {
     const r = await build({
       entryPoints: [join(SRC, 'index.ts')],
       bundle: true,
@@ -60,8 +64,8 @@ describe('@pyreon/vite-plugin static graph is TypeScript-free', () => {
     for (const out of Object.values(outputs)) {
       for (const imp of out.imports) if (imp.external && imp.kind === 'dynamic-import') dynamicEdges.add(imp.path)
     }
-    // The only static compiler edge is the lean main entry …
-    expect([...staticEdges].filter((p) => p.startsWith('@pyreon/compiler'))).toEqual(['@pyreon/compiler'])
+    // The only static compiler edges are the lean entries …
+    expect([...staticEdges].filter((p) => p.startsWith('@pyreon/compiler')).sort()).toEqual(TS_FREE_ENTRIES)
     expect(staticEdges.has('typescript')).toBe(false)
     // … and the TS-backed subpaths ARE reached — lazily (positive control: the
     // assertion above is vacuous if the lazy edges silently disappeared).

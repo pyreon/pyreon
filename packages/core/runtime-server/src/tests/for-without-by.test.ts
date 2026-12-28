@@ -16,7 +16,7 @@ describe('<For> without `by` on the server', () => {
 
   it('renderToStream reports the same message', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const reader = renderToStream(list()).getReader()
+    const reader = renderToStream(list()).pipeThrough(new TextDecoderStream()).getReader()
     for (;;) {
       const { done } = await reader.read()
       if (done) break

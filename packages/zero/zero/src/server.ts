@@ -15,7 +15,7 @@
 
 export type { CreateAppOptions } from "./app";
 export { createApp } from "./app";
-export type { CreateServerOptions } from "./entry-server";
+export type { CreateServerOptions, ZeroServer } from "./entry-server";
 export { createServer } from "./entry-server";
 export type { ServerIslandSignatureOptions } from "./server-island-token";
 export { prerenderServerIslandLocals } from "./server-island-token";
@@ -46,14 +46,14 @@ export {
 	formatRouteModeTable,
 	resolveRenderModeForPath,
 } from "./route-modes";
-export type { ISRCacheEntry, ISRStore } from "./isr";
+export type { ISRCacheEntry, ISRHandler, ISRStore, PagePurges } from "./isr";
 export { createISRHandler, createMemoryStore } from "./isr";
 export { createFsStore } from "./isr-fs-store";
 
-// ─── Vercel revalidate handler (M3.1) ───────────────────────────────────────
+// ─── On-demand revalidation ─────────────────────────────────────────────────
 
-export type { VercelRevalidateHandlerOptions } from "./vercel-revalidate-handler";
-export { vercelRevalidateHandler } from "./vercel-revalidate-handler";
+export type { RevalidateHandlerOptions, RevalidateOutcome } from "./revalidate-handler";
+export { revalidateHandler } from "./revalidate-handler";
 
 // ─── Adapters ───────────────────────────────────────────────────────────────
 
@@ -89,11 +89,12 @@ export { render404Page } from "./not-found";
 
 // ─── Middleware ──────────────────────────────────────────────────────────────
 
-export { compose, getContext } from "./middleware";
+export { compose, getContext, oncePerRequest } from "./middleware";
 
 // ─── Vite plugins ───────────────────────────────────────────────────────────
 
-export { zeroPlugin as default, getZeroPluginConfig } from "./vite-plugin";
+export { zeroPlugin as default } from "./vite-plugin";
+export { getZeroPluginConfig } from "./zero-plugin-config";
 export type { FaviconPluginConfig, FaviconLocaleConfig } from "./favicon";
 export { faviconPlugin, faviconLinks } from "./favicon";
 export type { IconsPluginConfig, IconSetConfig, NamedSetInput } from "./icons-plugin";
@@ -107,7 +108,7 @@ export {
 } from "./icons-plugin";
 export type { SeoPluginConfig, SitemapConfig, RobotsConfig, RssConfig, RssItem } from "./seo";
 export { seoPlugin, generateSitemap, generateRobots, generateRssFeed, jsonLd, seoMiddleware } from "./seo";
-export type { OgImagePluginConfig, OgImageTemplate, OgImageLayer } from "./og-image";
+export type { OgImagePathOptions, OgImagePluginConfig, OgImageTemplate, OgImageLayer } from "./og-image";
 export { ogImagePlugin, ogImagePath } from "./og-image";
 // Route-level OG images from JSX (`export const og` in a route file).
 export type { OgContext, OgImage, RouteOgConfig } from "./og-route";
@@ -136,13 +137,8 @@ export {
 	createLocaleContext,
 	detectLocaleFromHeader,
 } from "./i18n-routing";
-// Deprecated no-op Vite plugin: locale negotiation is configured by
-// `zero({ i18n })` and runs in the shared request pipeline (#5086). Kept out of
-// the client-safe `i18n-routing.ts`. See `i18n-routing-plugin.ts`.
-export { i18nRouting } from "./i18n-routing-plugin";
 
-// `https()` — TLS for the dev server. Server-only for the same reason as the
-// plugin above: it reaches for `node:crypto`, `node:child_process` and
+// `https()` — TLS for the dev server. Server-only: it reaches for `node:crypto`, `node:child_process` and
 // `node:os`, none of which belong anywhere a client bundle can see.
 export type { Certificate, CertTier, HttpsOptions, LanAddress } from "./https";
 export {

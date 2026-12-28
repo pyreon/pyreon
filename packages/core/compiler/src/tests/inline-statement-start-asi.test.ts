@@ -75,7 +75,8 @@ describe.each(backends)('%s backend — semicolon-free inlining parses and keeps
 
   test('a call to an inlined function after a semicolon-free statement', () => {
     const out = compile(`export function C(props: { n: number }) {
-  const bump = () => { props.n }
+  const n = props.n
+  const bump = () => { console.log(n) }
   const go = () => {
     console.log('x')
     bump()

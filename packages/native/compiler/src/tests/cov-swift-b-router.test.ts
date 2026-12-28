@@ -64,8 +64,8 @@ describe('flat dispatch — literal, pattern, redirect and wildcard branches', (
     const { code } = sw(
       TABLE(`{ path: '/', component: Home }, { path: '/about', component: About }`),
     )
-    expect(code).toContain('if PyreonRouter.matchPath(path, "/") != nil {')
-    expect(code).toContain('else if PyreonRouter.matchPath(path, "/about") != nil {')
+    expect(code).toContain('if PyreonRouter.matchPath(__pyreonPath, "/") != nil {')
+    expect(code).toContain('else if PyreonRouter.matchPath(__pyreonPath, "/about") != nil {')
   })
 
   it('NO wildcard → the "no route for" placeholder; a wildcard → its component', () => {
@@ -83,28 +83,28 @@ describe('flat dispatch — literal, pattern, redirect and wildcard branches', (
     const { code } = sw(
       TABLE(`{ path: '/old', redirect: '/about' }, { path: '/about', component: About }`),
     )
-    expect(code).toContain('PyreonRouter.matchPath(path, "/old") != nil {')
+    expect(code).toContain('PyreonRouter.matchPath(__pyreonPath, "/old") != nil {')
     expect(code).toContain('About()')
   })
 
-  it('a redirect whose SOURCE carries a param is SKIPPED (no branch at all)', () => {
+  it('a redirect whose SOURCE carries a param renders its target, after the fixed paths', () => {
     const { code } = sw(
       TABLE(`{ path: '/u/:id', redirect: '/about' }, { path: '/about', component: About }`),
     )
-    expect(code).not.toContain('matchPath(path, "/u/:id")')
+    expect(code).toMatch(/matchPath\(__pyreonPath, "\/about"\)[\s\S]*matchPath\(__pyreonPath, "\/u\/:id"\) != nil \{\s*About\(\)/)
   })
 
   it('a DANGLING redirect (no such target) is skipped', () => {
     const { code } = sw(
       TABLE(`{ path: '/old', redirect: '/nowhere' }, { path: '/', component: Home }`),
     )
-    expect(code).not.toContain('matchPath(path, "/old")')
+    expect(code).not.toContain('matchPath(__pyreonPath, "/old")')
   })
 
   it('a wildcard-ONLY table emits the fallback with no `if` branch', () => {
     const { code } = sw(TABLE(`{ path: '*', component: NotFound }`))
     expect(code).toContain('NotFound()')
-    expect(code).not.toContain('matchPath(path, "*")')
+    expect(code).not.toContain('matchPath(__pyreonPath, "*")')
   })
 })
 
@@ -117,8 +117,8 @@ describe('param-bearing routes — the three invocation shapes', () => {
         return <RouterProvider router={router}><RouterView /></RouterProvider>
       }
     `)
-    expect(code).toContain('if let params = PyreonRouter.matchPath(path, "/u/:id") {')
-    expect(code).toMatch(/Member\(params: \w+\(id: params\["id"\] \?\? ""\)\)/)
+    expect(code).toContain('if let __pyreonParams = PyreonRouter.matchPath(__pyreonPath, "/u/:id") {')
+    expect(code).toMatch(/Member\(params: \w+\(id: __pyreonParams\["id"\] \?\? ""\)\)/)
   })
 
   it('a NUMBER param field coerces through Int(...) ?? 0; a BOOLEAN compares == "true"', () => {
@@ -129,8 +129,8 @@ describe('param-bearing routes — the three invocation shapes', () => {
         return <RouterProvider router={router}><RouterView /></RouterProvider>
       }
     `)
-    expect(code).toContain('Int(params["n"] ?? "") ?? 0')
-    expect(code).toContain('(params["b"] ?? "") == "true"')
+    expect(code).toContain('Int(__pyreonParams["n"] ?? "") ?? 0')
+    expect(code).toContain('(__pyreonParams["b"] ?? "") == "true"')
   })
 
   it('a component with NO params prop is invoked bare, and the branch skips the dict binding', () => {
@@ -141,7 +141,7 @@ describe('param-bearing routes — the three invocation shapes', () => {
         return <RouterProvider router={router}><RouterView /></RouterProvider>
       }
     `)
-    expect(code).toContain('PyreonRouter.matchPath(path, "/u/:id") != nil {')
+    expect(code).toContain('PyreonRouter.matchPath(__pyreonPath, "/u/:id") != nil {')
     expect(code).toContain('Member()')
     expect(code).not.toContain('Member(params:')
   })
@@ -183,10 +183,7 @@ describe('nested dispatch — layout chains, guards, wildcard deny-fallback', ()
     expect(wild).not.toContain('Pyreon Router: access denied to')
   })
 
-  it('a param-bearing NESTED leaf is NOT flattened — the tree bails and only the layout index dispatches', () => {
-    // `flattenRouteTree` deliberately bails on a nested param (the emit's own
-    // comment: "flatten bails nested params"), so the leaf never reaches the
-    // dispatch. Pinned so a later change to that rule is visible here.
+  it('a param-bearing NESTED leaf renders inside its layout, with its params', () => {
     const { code } = sw(`
       export function Layout() { return <Stack><RouterView /></Stack> }
       export function Item(props: { params: { id: string } }) { return <Text>x</Text> }
@@ -197,7 +194,7 @@ describe('nested dispatch — layout chains, guards, wildcard deny-fallback', ()
         return <RouterProvider router={router}><RouterView /></RouterProvider>
       }
     `)
-    expect(code).not.toContain('/app/item/:id')
-    expect(code).toContain('PyreonRouter.matchPath(path, "/app") != nil {')
+    expect(code).toMatch(/if let __pyreonParams = PyreonRouter\.matchPath\(__pyreonPath, "\/app\/item\/:id"\) \{\s*Layout \{ Item\(params: \w+\(id: __pyreonParams\["id"\] \?\? ""\)\) \}/)
+    expect(code).toContain('PyreonRouter.matchPath(__pyreonPath, "/app") != nil {')
   })
 })

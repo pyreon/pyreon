@@ -60,6 +60,8 @@ describe('verifyAssertion', () => {
     expect(await why({ challenge: c, flags: 0x01 }, { requireUserVerification: false })).toBe('ok')
     expect(await why({ challenge: c, count: 3 }, { signCount: 3 })).toMatch(/signCount/)
     expect(await why({ challenge: c, count: 0 }, { signCount: 0 })).toBe('ok')
+    // -1 stands for "none stored yet".
+    for (const count of [0, 1]) expect(await why({ challenge: c, count }, { signCount: -1 })).toBe('ok')
   })
   it('rejects a signature from another key, tampering, and garbage', async () => {
     const a = await authenticator()

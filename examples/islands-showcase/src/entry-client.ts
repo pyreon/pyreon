@@ -1,5 +1,4 @@
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-// @ts-expect-error virtual module — provided by @pyreon/vite-plugin
 import * as autoRegistry from 'virtual:pyreon/islands-registry'
 
 // Auto-discovers `island()` declarations in src/ via @pyreon/vite-plugin's

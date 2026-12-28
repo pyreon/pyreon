@@ -65,7 +65,7 @@ type Point = { lat: number; label: string }
 type Route = { name: string; stops: Point[]; origin: Point }
 export function Routes() {
   const r = useFetch<Route>('https://example.com/route.json')
-  return <Text>{r.isPending ? 'loading' : 'ok'}</Text>
+  return <Text>{r.pending ? 'loading' : 'ok'}</Text>
 }
 `
     const ws = integerWarnings(transform(src, { target: 'swift' }).warnings)
@@ -98,7 +98,7 @@ export function T() {
 type Row = { id: number; userId: number; owner_id: number; orgID: number; score: number }
 export function R() {
   const rows = useFetch<Row[]>('https://example.com/rows.json')
-  return <Text>{rows.isPending ? 'loading' : 'ok'}</Text>
+  return <Text>{rows.pending ? 'loading' : 'ok'}</Text>
 }
 `
     const ws = integerWarnings(transform(src, { target: 'swift' }).warnings)

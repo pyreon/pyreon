@@ -11,11 +11,13 @@ For the same record as charts you can switch between, product by product, see
 [the benchmarks page](/benchmarks). This guide carries the full tables, the
 method and every command to reproduce them.
 
-**How to read this page.** The numbers come from five runs on an Apple M3
+**How to read this page.** The numbers come from six runs on an Apple M3
 Max (darwin/arm64, bun 1.4.0, node 26.1.0), against the competitor packages
 installed at the time:
 
-- the **2026-11-26 fair-fixture re-measurement** on `main` at `28d24b6ed`, in
+
+  - the **2026-12-24 bundle re-measurement** of release 0.60.0, a size build
+with Vite 8.4.0;- the **2026-11-26 fair-fixture re-measurement** on `main` at `28d24b6ed`, in
   Chromium 159 via Playwright 1.65 (load below 4 throughout), the first run on
   fixtures where every framework builds the same DOM (#4862). It re-measured
   the row-list board and its heap, the core scenarios (deep tree and context,
@@ -25,8 +27,8 @@ installed at the time:
 - the **2026-11-25 re-measurement** on `main` at `dfbdecfc7`, same browser,
   whose verdicts stand for those held-back rows;
 - the **2026-11-24 refresh** on `fcccee261` (`main` at `a48a7cba1` plus the
-  Solid 2.0 stable arms), same browser and rival versions, kept for the bundle
-  size;
+  Solid 2.0 stable arms), same browser and rival versions, whose figures the
+  later runs replaced;
 - the **2026-11-05 final pass** on `main` at `779a82f01` (Chromium 156, load
   1.7–3.8), kept for dbmon, the library and chart scenarios, hydration,
   scaling, reactivity, router, validation, store, http, rx and table;
@@ -391,7 +393,7 @@ Reproduce: `cd examples/benchmark && bun bench-hydration.ts` / `bench-apppage.ts
 
 ## Server-side rendering (cross-framework)
 
-*Overnight run, one run.* The same page rendered server-side by each framework
+*One run under Bun, 2026-11-05.* The same page rendered server-side by each framework
 at its **compiled idiomatic best**: Pyreon through the compile-to-string fast
 path (the `@pyreon/vite-plugin` default), React through `react-dom/server`, Vue
 through its compiled SSR, Svelte through `generate: 'server'`. µs per render, 3
@@ -572,11 +574,12 @@ Reproduce: `cd packages/fundamentals/<pkg> && NODE_ENV=production bun bench/<fil
 
 ## Bundle sizes
 
-*2026-11-24 refresh.* The same keyed-table app built per framework, gzip -9:
-Vanilla 3.6KB · **Solid 7.7KB** · Preact 10.1 · Svelte 16.1 · **Pyreon 18.5**
-(2.41× Solid) · Vue 27.7 · Octane 33.9 · React 69.6. Every entry carries the
-same shared runner module. Pyreon was 16.6KB on 2026-10-20 and 17.2KB on
-2026-11-05; the growth since is not attributed to specific changes.
+*2026-12-24 bundle re-measurement, 0.60.0.* The same keyed-table app built per framework, gzip -9:
+Vanilla 3.6KB · **Solid 7.7KB** · Preact 10.1 · Svelte 18.4 · **Pyreon 21.7**
+(2.84× Solid) · Vue 27.7 · Octane 33.9 · React 69.6. Every entry carries the
+same shared runner module. Pyreon was 18.5KB on 2026-11-24 and 19.7KB with
+0.59.1. The growth is not attributed to specific changes; the size of every
+release is in [the record](https://github.com/pyreon/pyreon/blob/main/BENCHMARKS.md).
 
 Every published package's main-entry size and canonical minimal-import size are
 also gated in CI (ceilings in `scripts/size-budgets/`): a pull request that
@@ -643,8 +646,8 @@ isolation, correctness gates). Figures are from the overnight run:
 ## What we don't win (the standing list)
 
 Kept current against the 2026-11-26 fair-fixture re-measurement (items 1–3,
-with the 2026-11-25 verdicts that stand for held-back rows), the 2026-11-24
-refresh (item 8) and the 2026-11-05 runs (the rest):
+with the 2026-11-25 verdicts that stand for held-back rows), the 2026-12-24
+bundle re-measurement (item 8) and the 2026-11-05 runs (the rest):
 
 1. **Memory per component** — a mounted 2,047-component tree retains 355.7KB
    in Pyreon against Solid 1.9's 207.2 / 206.8KB (1.72×); it is below Solid
@@ -670,7 +673,7 @@ refresh (item 8) and the 2026-11-05 runs (the rest):
 7. **Signal creation** — about 5× slower than Preact on both engines; deep
    computed chains 1.15–1.21× (JSC) to 1.42–1.43× (V8); on V8 also wide fan-out
    by 3–4%.
-8. **Bundle size** — 18.5KB vs Solid 7.7KB, Preact 10.1KB and Svelte 16.1KB for
+8. **Bundle size** — 21.7KB vs Solid 7.7KB, Preact 10.1KB and Svelte 18.4KB for
    the same app.
 9. **Router at 10 routes** (Hono), and individual static/dynamic/splat matches
    against radix3 and find-my-way.

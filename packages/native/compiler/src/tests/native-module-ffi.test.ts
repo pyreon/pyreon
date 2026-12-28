@@ -23,7 +23,7 @@
 // what type-checks the method surface.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable,  } from '../validate'
 
 // The canonical shape: a method-only contract type + an async member call.
@@ -115,7 +115,8 @@ export function C() {
 
   it('a non-literal module name warns by NAME and skips the declaration', () => {
     for (const target of ['swift', 'kotlin'] as const) {
-      const r = transform(NON_LITERAL, { target })
+      const r = transformOrRefusal(NON_LITERAL, { target })
+      expect(r.refused).toMatch(/`bt` is read in C, but its declaration/)
       expect(r.warnings?.join('\n')).toMatch(/useNativeModule `bt`.*STRING LITERAL/s)
       expect(r.code).not.toContain('= Bluetooth(')
     }
@@ -123,7 +124,8 @@ export function C() {
 
   it('a module name that is not an identifier warns and never reaches the emit', () => {
     for (const target of ['swift', 'kotlin'] as const) {
-      const r = transform(BAD_IDENT, { target })
+      const r = transformOrRefusal(BAD_IDENT, { target })
+      expect(r.refused).toMatch(/`bt` is read in C, but its declaration/)
       expect(r.warnings?.join('\n')).toMatch(/not a valid identifier/)
       expect(r.code).not.toContain('evil()')
     }

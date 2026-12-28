@@ -27,18 +27,21 @@ import { createHandler } from '@pyreon/server'
 import { App } from './App'
 import { routes } from './routes'
 
+declare module '@pyreon/server' {
+  interface RequestLocals { user?: { name: string; admin: boolean } }
+}
+
 const handler = createHandler({
   App,
   routes,
   clientEntry: '/src/entry-client.ts',
   mode: 'stream',                   // 'string' (renderToString, default) or 'stream' (renderToStream)
-                                    // — zero defaults its mode:'ssr' apps to 'stream' one layer up
   collectStyles: () => sheet.getStyleTag(), // inline @pyreon/styler CSS into <head>
   middleware: [
     // Unset for anonymous visitors: a key with a value makes the page per-visitor (no shared caching).
     async (ctx) => { const user = await getUser(ctx.req.headers.get('cookie')); if (user) ctx.locals.user = user },
     async (ctx) => {
-      if (ctx.path.startsWith('/admin') && !ctx.locals.user?.admin) {
+      if (ctx.url.pathname.startsWith('/admin') && !ctx.locals.user?.admin) {
         return new Response('Forbidden', { status: 403 })
       }
     },
@@ -50,10 +53,9 @@ Bun.serve({ fetch: handler, port: 3000 })
 
 ```tsx
 // In a component, read middleware-supplied locals:
-import { useRequestLocals } from '@pyreon/server'
+import { useRequestLocals } from '@pyreon/server/client'
 function Layout() {
-  const user = useRequestLocals().user as User
-  return <span>Hi {user.name}</span>
+  return <span>Hi {useRequestLocals().user?.name ?? 'guest'}</span>
 }
 ```
 
@@ -72,13 +74,21 @@ const result = await prerender({
 console.log(`Generated ${result.pages} pages in ${result.elapsed}ms`)
 ```
 
+A static host sends the same file for every query, `/about?utm_source=mail` too. Tell the client that pages are stored, and such a page keeps its markup and then goes to its address; without the option it is rendered again in the browser:
+
+```ts
+import { startClient, storedPages } from '@pyreon/server/client'
+
+startClient({ App, routes, storedPages })
+```
+
 For a richer SSG pipeline (dynamic `getStaticPaths`, per-locale 404s, sitemap, redirects manifest, ISR), use `@pyreon/zero` — it wraps `prerender` and adds the conventions.
 
 ## Islands
 
 ```ts
 // SearchBar.island.ts
-import { island } from '@pyreon/server'
+import { island } from '@pyreon/server/client'
 
 export const SearchBar = island(() => import('./SearchBar'), {
   name: 'SearchBar',
@@ -137,6 +147,7 @@ export default { plugins: [pyreon({ islands: true })] }
 
 ```ts
 // entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
 import * as registry from 'virtual:pyreon/islands-registry'
 hydrateIslandsAuto(registry)
@@ -153,6 +164,7 @@ A route whose matched chain declares `meta: { hydrate: 'islands' }` renders as a
 Without `@pyreon/zero`, tell `startClient` what to run on such a page instead of the app. `islandsOnlyPages(start)` builds the option: on a marked page `start` runs (no router, no tree hydration), and on an app page a client-side navigation to an islands-only route becomes a full page load:
 
 ```ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto, islandsOnlyPages, startClient } from '@pyreon/server/client'
 import * as registry from 'virtual:pyreon/islands-registry'
 
@@ -204,31 +216,38 @@ const html = processTemplate(DEFAULT_TEMPLATE, {
 
 ```ts
 createHandler({
+  App,
+  routes,
   middleware: [
     // Set request-scoped data
     // Unset for anonymous visitors: a key with a value makes the page per-visitor (no shared caching).
     async (ctx) => { const user = await getUser(ctx.req.headers.get('cookie')); if (user) ctx.locals.user = user },
     // Short-circuit with a Response
     async (ctx) => {
-      if (ctx.path === '/api/health') return new Response('OK')
+      if (ctx.url.pathname === '/api/health') return new Response('OK')
     },
     // Headers / logging
-    async (ctx) => { console.log(ctx.method, ctx.path) },
+    (ctx) => { console.log(ctx.req.method, ctx.path) },
   ],
 })
 ```
 
-Each middleware receives `ctx: MiddlewareContext` (`{ request, path, method, headers, locals, ... }`) and may return a `Response` (short-circuit), `void` (continue), or `Promise` of either. The first `Response` wins; otherwise the SSR render runs.
+Each middleware receives `ctx: MiddlewareContext` (`{ req, url, path, headers, locals, … }`) and may return a `Response` (short-circuit), `void` (continue), or `Promise` of either. The first `Response` wins; otherwise the SSR render runs.
+
+`ctx.url` and `ctx.path` are the path the router routes: runs of `/` and encoded letters or digits are reduced before the first middleware runs (a `GET` or `HEAD` is redirected to that path with a `308`). A trailing slash and letter case stay as sent. Middleware that reads them runs again for a page with a second URL (a param with an escape, a request without `base`); `oncePerRequest(middleware)` runs one that uses something up once.
 
 ## The current request
 
 `currentRequest()` returns the incoming `Request` of the server request the calling code runs in (middleware, API routes, actions, loaders, the page render), or `undefined` outside one. It reads the request's async context, never a module slot, so concurrent requests each see their own. Reading it during a page render makes the response per-visitor (no shared-cache permission, never ISR-stored), and `@pyreon/storage`'s `useCookie` reads cookies through it on the server.
 
 ```ts
+// Only for the server: a middleware, an API route or an action calls it.
 import { currentRequest } from '@pyreon/server'
 
-const lang = currentRequest()?.headers.get('accept-language') ?? 'en'
+export const language = () => currentRequest()?.headers.get('accept-language') ?? 'en'
 ```
+
+A component runs in the browser too, so it does not import `@pyreon/server`: it reads a cookie with `useCookie` (`@pyreon/storage`), and what your middleware put into `ctx.locals` with `useRequestLocals()` from `@pyreon/server/client`.
 
 A custom server that renders without `createHandler` passes the request to `runWithRequestContext(fn, { request })` (`@pyreon/runtime-server`) or `renderPage(..., { request })`.
 

@@ -23,7 +23,7 @@ Reload VS Code. The extension activates on any `.ts`, `.tsx`, `.js`, `.jsx` file
 The extension requires `@pyreon/lint` to be installed in your project:
 
 ```bash
-bun add -d @pyreon/lint
+bun add -D @pyreon/lint
 ```
 
 ## Configuration
@@ -63,8 +63,8 @@ formatter keeps.
 The server reads the nearest `.pyreonlintrc.json` for each file, and picks up
 edits to it without a restart.
 
-## 145 rules
+## 146 rules
 
-145 rules across 26 categories, the same set the `pyreon-lint` CLI runs. The
+146 rules across 26 categories, the same set the `pyreon-lint` CLI runs. The
 full list, with what each rule catches, is on the
 [lint docs page](https://pyreon.dev/docs/lint).

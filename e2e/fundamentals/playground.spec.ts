@@ -5,7 +5,7 @@ import { waitForHydration } from '../hydration-barrier'
 /**
  * Fundamentals-playground e2e — boot, navigation, no-error sweep.
  *
- * After the multi-route refactor, the layout uses `<RouterLink>` (renders
+ * After the multi-route refactor, the layout uses `<Link>` (renders
  * `<a>`) inside `nav.sidebar`, not `<button>`. Realigned to the current
  * markup. The previous `.first()` workarounds (added to scope past a
  * duplicate `nav.sidebar` from the layout double-mount loop) are gone —
@@ -77,13 +77,13 @@ test.describe('Playground — route boot', () => {
   }
 })
 
-// Locks in two fixes that combined to break the layout's `<RouterLink
+// Locks in two fixes that combined to break the layout's `<Link
 // to={props.path} class={() => isActive() ? 'active' : ''}>`:
 //   1. SSR + hydrate.ts skipped `makeReactiveProps` on the way into a
 //      component, so `props.to` (a compiler-emitted `_rp(() => ...)`
 //      function) was the raw function instead of a getter — `${props.to}`
 //      stringified the function source as the `href`.
-//   2. RouterLink hard-overrode the user's `class` prop with its internal
+//   2. Link hard-overrode the user's `class` prop with its internal
 //      `activeClass` accessor instead of merging — silently dropping
 //      `class={() => isActive() ? 'active' : ''}`.
 // Pre-fix the rendered DOM was `<a class="active" href="() => props.path">`
@@ -96,7 +96,7 @@ test.describe('Playground — route boot', () => {
 // duplicate navs) doesn't gate this test. `.first()` selectors here guard
 // against an unrelated pre-existing duplicate-nav issue in the fundamentals
 // fixture; the assertion below still proves the active-class flow works.
-test.describe('Playground — RouterLink reactive `to` + active class', () => {
+test.describe('Playground — Link reactive `to` + active class', () => {
   test('useIsActive applies user-provided `active` class to current-route link', async ({ page }) => {
     await page.goto('/store', { waitUntil: 'domcontentloaded', timeout: 60_000 })
     await page.locator('nav.sidebar').first().waitFor()

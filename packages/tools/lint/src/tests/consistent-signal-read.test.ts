@@ -285,6 +285,15 @@ describe('pyreon/consistent-signal-read — form: bare', () => {
     expect(fixSame(body, 'bare')).toContain(expected)
   })
 
+  it('goes by the import: called form and bare form', () => {
+    for (const [form, read] of [['bare', 'n()'], ['called', 'n']] as const) {
+      const use = `const n = signal(0)\nexport const A = () => <p>{${read}}</p>`
+      expect(lint(HEAD + use, form)[0]?.fix, form).toBeDefined()
+      expect(lint(use, form).map((d) => d.fix), form).toEqual([undefined])
+      expect(lint(`import { signal } from 'alien-signals'\n${use}`, form), form).toEqual([])
+    }
+  })
+
   it.each([
     [
       'component prop (bare would not type-check)',

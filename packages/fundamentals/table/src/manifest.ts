@@ -12,7 +12,7 @@ export default defineManifest({
     rationale:
       'the TanStack-backed `useTable` (row model / faceting / virtual sizing) stays web; the dependency-free `createTableState` engine lowers to the native PyreonTableState port, rendered with `<For>` + primitives',
     nativeFrontend:
-      'PyreonTableState — `createTableState({ data, columns, pageSize })` (sort / filter / paginate / select over `<For each={t.rows()}>`); scalar columns with the default row[id] accessor',
+      'PyreonTableState — `createTableState({ data, columns, pageSize, rowId, filterFn })` (sort / filter / paginate / select over `<For each={t.rows()}>`); columns are `{ id }` or `{ id, accessor: (row) => value }`, callbacks are inline expression-body arrows that read their own parameters and module-scope values (one that reads the component is a compile error, never a stale value), and an option that cannot lower is refused by name instead of dropped',
   },
   longExample: `import {
   useTable, flexRender, flexRenderCell, visibleCells,
@@ -87,6 +87,7 @@ const table = useTable(() => ({
     'useTable(optionsFn) with reactive signal-driven options',
     'flexRender for column def templates (strings, functions, VNodes)',
     'flexRenderCell — fine-grained per-cell updates: an in-place data edit patches only the changed rows cells, no memo boilerplate',
+    'controlled({ sorting, pagination, columnFilters, globalFilter, rowSelection }) — signals of the page own parts of the table state: URL cells, a form, a query and the table share them',
     'Full TanStack Table core re-exported — single import source',
     'Pyreon signals ARE the table\'s reactive atoms (v9 coreReactivityFeature bindings) — no version counter, no accessor wrapper',
   ],
@@ -126,7 +127,32 @@ const table = useTable(() => ({
         'Using `.map()` on rows instead of `<For>` — loses Pyreon\'s keyed reconciliation, rebuilds the whole tbody on every change (worst-case DOM churn)',
         'Binding a value that CHANGES (a cell value, column width from `getSize()`, a sort indicator) as a STATIC prop/attr/child through a keyed `<For>` — the keyed cell is reused on a state change and its body never re-runs, so the value freezes. Read it inside a reactive closure at the point of use: cell content via `<td>{() => flexRenderCell(table, row.id, cell.column.id)}</td>`, an attribute via `style={() => ({ width: table.getColumn(id).getSize() + "px" })}`',
       ],
-      seeAlso: ['flexRender', 'flexRenderCell'],
+      seeAlso: ['flexRender', 'flexRenderCell', 'controlled'],
+    },
+    {
+      name: 'controlled',
+      kind: 'function',
+      signature:
+        'controlled({ sorting?, pagination?, columnFilters?, globalFilter?, rowSelection? }: ControlledCells): ControlledOptions',
+      summary:
+        "Let writable signals of the page own parts of the table's state, without an `on…Change` updater: a click on a column header writes the signal, and a write to the signal sorts the table. Call it once in the component and spread the result into the options of `useTable`. Each part takes a signal in the table's own shape or in the shape an address has: sorting as text (`'-date,name'` is date descending, then name), pagination as `{ page, size }` with the page counted from 1 and `size` a number or a signal, column filters as one signal per column (`{ status, customer }`), the selection as a list of row ids. `undefined`, `null`, `''` and `[]` filter nothing, and clearing a filter in the table calls `remove()` of a cell that has it (a URL cell, a storage signal). With `pagination` the page stays when new data arrives (`autoResetPageIndex: false`); let a filter reset it with `resets: 'page'` of the URL cells. With sorting as text a click on a header turns the direction and does not take the sorting away (`enableSortingRemoval: false`), because taken away it is the default of the signal again; spread `enableSortingRemoval: true` after it when the default is no sorting. Works with any `Signal<T>`. An app that does not import it does not pay for it.",
+      example: `const { q, status, sort, page } = useUrlState(search, { resets: 'page' })
+
+const state = controlled({
+  sorting: sort,
+  pagination: { page, size: 20 },
+  columnFilters: { status },
+  globalFilter: q,
+})
+const table = useTable(() => ({ ...state, features, columns, data: orders.data()?.rows ?? [] }))`,
+      mistakes: [
+        'Calling it inside the options function: that makes new state on every change of the data. Call it once, next to the signals.',
+        'Passing a value (`page: page()`) instead of the signal (`page: page`): the table has to write it, too.',
+        'Also passing `onSortingChange` or `state.sorting` for a part given to `controlled()`: one owner per part.',
+        "Sorting, filtering or paging on the server and leaving out `manualSorting`, `manualFiltering`, `manualPagination` and `rowCount`: the table would sort and cut the one page it has. `controlled()` only says where the state lives.",
+        'A column filter without a cell (`columnFilters: { status }` and a filter on `total`): it is dropped, with a warning in development. Add a cell, or set `enableColumnFilter: false` on the column.',
+      ],
+      seeAlso: ['useTable'],
     },
     {
       name: 'flexRender',
@@ -151,13 +177,14 @@ flexRender(cell.column.columnDef.cell, cell.getContext())`,
       signature:
         '<TFeatures extends TableFeatures, TData extends RowData>(table: Table<TFeatures, TData>, rowId: string, columnId: string) => unknown',
       summary:
-        'Fine-grained per-cell renderer for live cell values. Inside a keyed `<For>`, the `row`/`cell` objects are captured ONCE (the reconciler reuses the DOM node and never re-runs its body), so plain `flexRender(cell…, cell.getContext())` FREEZES when a value changes in place. `flexRenderCell` re-navigates to the live cell from the current row model each read — place it in an explicit accessor `<td>{() => flexRenderCell(table, row.id, cell.column.id)}</td>`. A table from `useTable` carries a per-row signal bridge, so the cell subscribes to ONLY its own row\'s signal and an in-place data edit patches just the changed rows\' cells — matching a hand-memoized react-table row without any React.memo boilerplate. Returns null when the row is not in the current (filtered/paginated) row model.',
+        'Fine-grained per-cell renderer for live cell values. Inside a keyed `<For>`, the `row`/`cell` objects are captured ONCE (the reconciler reuses the DOM node and never re-runs its body), so plain `flexRender(cell…, cell.getContext())` FREEZES when a value changes in place. `flexRenderCell` re-navigates to the live cell from the current row model each read — place it in an explicit accessor `<td>{() => flexRenderCell(table, row.id, cell.column.id)}</td>`. A table from `useTable` carries a per-row signal bridge, so the cell subscribes to ONLY its own row\'s signal and an in-place data edit patches just the changed rows\' cells — matching a hand-memoized react-table row without any React.memo boilerplate. Rows that come, go or move leave the cells of the other rows alone. In a table with groups it takes the template that TanStack takes: `aggregatedCell` for a total in a group row, nothing for the grouped column in the rows of a group, `cell` for all others. Returns null when the row is not in the current (filtered/paginated) row model.',
       example: `// Place inside an accessor child so a single-cell edit patches ONLY that cell:
 //   <td>{() => flexRenderCell(table, row.id, cell.column.id)}</td>
 flexRenderCell(table, row.id, columnId)`,
       mistakes: [
         'Forgetting the explicit accessor wrapper `{() => …}` — without it the cell is captured once and freezes on the next change',
         'Passing a table built directly with `constructTable` instead of one from `useTable` — it renders correctly but has no per-row bridge, so it subscribes coarsely (every cell re-runs on any change)',
+        'Formatting a value in `cell` only, in a column with an `aggregationFn` — a total in a group row is rendered by `aggregatedCell`, whose default shows the raw value. Give the column both.',
       ],
       seeAlso: ['useTable', 'flexRender'],
     },
@@ -214,11 +241,7 @@ table.toggleSort('name'); table.setFilter('li')
     },
     {
       label: 'Fine-grained cells',
-      note: 'For live/editable tables, render cells with `flexRenderCell(table, row.id, cell.column.id)` inside an accessor, and drive the inner cells loop with `visibleCells(table, row.id)` — NOT the captured `row.getVisibleCells()`, whose tracked memo-dep reads subscribe every row to the options atom (a data edit then re-runs ALL N cells-list accessors; measured ~3× a memoized react-table update at N=1000). With both, an in-place data edit re-runs ONLY the changed rows\' bindings and patches ONE cell — no memo boilerplate, matching (and on wall-clock beating) a hand-optimized react-table. A SORT re-runs no cells: the same rows move, and only rows whose data or row object changed are refreshed. Other table-STATE changes (filter/selection/column visibility) re-run all cells (coarse, correct-by-default for state-reading cells).',
-    },
-    {
-      label: 'reorder-on-data-edit limitation',
-      note: 'A DATA edit that changes the SORT ORDER (editing the column you are sorted BY) updates every cell to the correct value but does NOT re-position the keyed rows until the next structure/state change — a pre-existing base-adapter limitation of the sorted-row-model + <For> interaction (it affects plain `flexRender` cells too, not just `flexRenderCell`). Re-ordering via the sort controls (`toggleSorting`/`setSorting`) works normally. Workaround: re-apply sorting after such an edit, or sort by a column you do not edit in place.',
+      note: 'For live/editable tables, render cells with `flexRenderCell(table, row.id, cell.column.id)` inside an accessor, and drive the inner cells loop with `visibleCells(table, row.id)` — NOT the captured `row.getVisibleCells()`, whose tracked memo-dep reads subscribe every row to the options atom (a data edit then re-runs ALL N cells-list accessors; measured ~3× a memoized react-table update at N=1000). With both, an in-place data edit re-runs ONLY the changed rows\' bindings and patches ONE cell — no memo boilerplate, matching (and on wall-clock beating) a hand-optimized react-table. Rows that come, go or move (new data, a sort, a filter, another page) re-run no cell of the other rows, so an input in a cell keeps its focus. A header stays, too, while its column is the same. This needs `getRowId`: the default id is the position in `data`, so a row that comes in front gives every other row a new object. A cell that reads table state itself (`row.getIsSelected()`, `row.index`) follows exactly what it reads.',
     },
   ],
 })

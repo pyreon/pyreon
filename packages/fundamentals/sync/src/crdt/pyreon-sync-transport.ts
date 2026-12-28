@@ -1,5 +1,6 @@
 import { type PyreonCrdtDoc, type PyreonCrdtOp } from './pyreon-adapter'
 import { REMOTE_ORIGIN } from './types'
+import { linkTo } from './user-doc'
 
 /**
  * Client sync transport for the pure-TS {@link PyreonCrdtDoc} engine.
@@ -69,10 +70,10 @@ export function connectPyreonSync(
   })
 
   return {
-    disconnect() {
+    disconnect: linkTo([doc], () => {
       offOps()
       channel.close()
-    },
+    }),
   }
 }
 

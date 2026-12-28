@@ -17,7 +17,7 @@ import { rocketstyleCollapseKey, transformJSX } from '../jsx'
 
 const SITE = { templateHtml: '<button><span>Save</span></button>', lightClass: 'L', darkClass: 'D', rules: ['.L{}'], ruleKey: 'b' }
 const opt = (sites: Record<string, typeof SITE>) => ({
-  collapseRocketstyle: { candidates: new Set(['Button']), sites: new Map(Object.entries(sites)), mode: { name: 'useMode', source: '@pyreon/ui-core' } },
+  collapseRocketstyle: { candidates: new Set(['Button']), sites: new Map(Object.entries(sites)), modeContext: { name: 'context', source: '@pyreon/ui-core' } },
 })
 const reparses = (c: string): boolean => { try { return !(parseSync('o.tsx', c).errors?.length) } catch { return false } }
 

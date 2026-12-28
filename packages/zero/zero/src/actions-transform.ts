@@ -24,19 +24,13 @@
  */
 import { createHash } from 'node:crypto'
 import { parseSync } from 'oxc-parser'
+import { type AstNode, moduleLang, walk } from './module-ast'
 
 const ACTIONS_MODULE = '@pyreon/zero/actions'
 /** Where the rewritten calls' helpers come from — internal, not public API. */
 const INTERNAL_MODULE = '@pyreon/zero/internal'
 const SERVER_FN = '__zeroDefineActionWithId'
 const CLIENT_FN = '__zeroActionStub'
-
-interface AstNode {
-  type: string
-  start: number
-  end: number
-  [key: string]: unknown
-}
 
 interface Edit {
   start: number
@@ -50,32 +44,9 @@ export function actionId(relPath: string, key: string): string {
   return `action_${hash}`
 }
 
-function langOf(file: string): 'ts' | 'tsx' | 'js' | 'jsx' {
-  if (/\.[mc]?tsx$/.test(file)) return 'tsx'
-  if (/\.[mc]?ts$/.test(file)) return 'ts'
-  if (/\.[mc]?jsx$/.test(file)) return 'jsx'
-  return 'js'
-}
-
 /** Keep every line break of `text`, blank everything else. */
 function newlinesOf(text: string): string {
   return text.replace(/[^\n]/g, '')
-}
-
-/** Visit every AST node with its parent. */
-function walk(node: unknown, parent: AstNode | null, visit: (n: AstNode, p: AstNode | null) => boolean | void): void {
-  if (Array.isArray(node)) {
-    for (const child of node) walk(child, parent, visit)
-    return
-  }
-  if (!node || typeof node !== 'object' || typeof (node as AstNode).type !== 'string') return
-  const n = node as AstNode
-  if (visit(n, parent) === false) return
-  for (const key in n) {
-    if (key === 'type' || key === 'start' || key === 'end' || key === 'range' || key === 'loc') continue
-    const v = n[key]
-    if (v && typeof v === 'object') walk(v, n, visit)
-  }
 }
 
 interface ActionCall {
@@ -98,7 +69,7 @@ function locateActions(
 
   let program: AstNode
   try {
-    program = parseSync(filename, code, { sourceType: 'module', lang: langOf(filename) })
+    program = parseSync(filename, code, { sourceType: 'module', lang: moduleLang(filename) })
       .program as unknown as AstNode
   } catch {
     return null // Vite's own transform will report the syntax error.
@@ -191,16 +162,16 @@ export function transformServerActions(
 
   for (const { node, id: rawId } of calls) {
     const id = JSON.stringify(rawId)
-    const callee = node.callee as AstNode
-    const typeArgs = node.typeArguments as AstNode | null | undefined
-    const headEnd = typeArgs ? typeArgs.end : callee.end
-    const typeArgsText = typeArgs ? code.slice(typeArgs.start, typeArgs.end) : ''
 
     if (ssr) {
-      const paren = code.indexOf('(', headEnd)
-      edits.push({ start: callee.start, end: headEnd, text: `${SERVER_FN}${typeArgsText}` })
-      edits.push({ start: paren + 1, end: paren + 1, text: `${id}, ` })
+      const callee = node.callee as AstNode
+      const handler = (node.arguments as AstNode[])[0]!
+      const written = code.slice(callee.start, callee.end)
+      edits.push({ start: callee.start, end: callee.end, text: SERVER_FN + newlinesOf(written) })
+      edits.push({ start: handler.start, end: handler.start, text: `${id}, ` })
     } else {
+      const typeArgs = node.typeArguments as AstNode | null | undefined
+      const typeArgsText = typeArgs ? code.slice(typeArgs.start, typeArgs.end) : ''
       const original = code.slice(node.start, node.end)
       edits.push({
         start: node.start,

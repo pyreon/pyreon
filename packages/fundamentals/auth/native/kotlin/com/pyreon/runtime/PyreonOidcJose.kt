@@ -15,9 +15,9 @@ import java.util.Base64
 // (src/jwt.ts) and PyreonOidcJose.swift check for check and IN ORDER, so a token gets the
 // same verdict and error code on all three targets (native/tests/vectors.json):
 //
-//   compact JWS → header/payload JSON objects → no `crit` → alg ∈ {RS256, ES256}
+//   compact JWS → header/payload JSON objects → no `crit` → `typ` of an ID token → alg ∈ {RS256, ES256}
 //   → candidate keys (kid, alg, use, kty) → signature → iss → aud → azp → exp → nbf
-//   → sub → nonce
+//   → iat → sub → no `events` → nonce
 
 public object PyreonJose {
     private val ALPHABET = Regex("^[A-Za-z0-9_-]*$")
@@ -38,6 +38,16 @@ public object PyreonJose {
 
     /** UNSET = absent, JSON null or "" — the rule all three verifiers share. */
     internal fun isUnset(v: Any?): Boolean = v == null || v === PyreonJsonNull || v == ""
+
+    /**
+     * The header `typ` an ID token may carry (RFC 8725 §3.11): unset, `JWT` or `id_token+jwt`, in any
+     * case (ASCII letters only) and with or without `application/`. `at+jwt`, `logout+jwt` and others are
+     * other kinds of token.
+     */
+    internal fun isIdTokenType(typ: Any?): Boolean =
+        isUnset(typ) || (typ is String && typ.map { if (it in 'A'..'Z') it + 32 else it }.joinToString("") in ID_TOKEN_TYPES)
+
+    private val ID_TOKEN_TYPES = listOf("jwt", "application/jwt", "id_token+jwt", "application/id_token+jwt")
 
     internal fun unsetOr(v: Any?, expected: String): Boolean = isUnset(v) || v == expected
 
@@ -63,6 +73,7 @@ public object PyreonJose {
         val claims = pd?.let { PyreonAuthJson.obj(it) }
         if (header == null || claims == null) throw bad("bad_token", "token header and payload must be JSON objects")
         if (header.containsKey("crit")) throw bad("bad_token", "token declares critical header extensions")
+        if (!isIdTokenType(header["typ"])) throw bad("bad_token", "not an ID token (typ)")
         val alg = header["alg"]
         if (alg != "RS256" && alg != "ES256") throw bad("bad_alg", "unsupported alg")
         alg as String
@@ -95,6 +106,8 @@ public object PyreonJose {
         }
         val sub = claims["sub"]
         if (sub !is String || sub.isEmpty()) throw bad("bad_token", "missing sub")
+        // A security event token (RFC 8417), such as a logout token without a `typ`, is not an ID token.
+        if (claims["events"] is Map<*, *>) throw bad("bad_token", "not an ID token (it carries an events claim)")
         if (nonce != null) {
             val got = claims["nonce"]
             if (got !is String || !PyreonPKCE.constantTimeEqual(got, nonce)) throw bad("bad_nonce", "nonce mismatch")

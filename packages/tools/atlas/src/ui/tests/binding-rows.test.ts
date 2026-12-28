@@ -98,7 +98,7 @@ describe('componentNodes', () => {
     expect(componentNodes(g, buttonScope()).has(60)).toBe(true)
   })
 
-  it('never enters or walks through an ignored node (the remount watcher)', () => {
+  it('never enters or walks through an ignored node (one of Atlas’s own)', () => {
     const g = button()
     g.nodes.push(node(61, { name: 'effect#61' }), bind(62, 'child', { target: 'div' }))
     g.edges.push({ from: 13, to: 61 }, { from: 61, to: 62 })

@@ -2,14 +2,8 @@ import { signal, type Signal } from '@pyreon/reactivity'
 import { toast, Toaster } from '@pyreon/toast'
 
 /**
- * Live `@pyreon/toast` demo — the REAL imperative API, not a re-implementation.
- *
- * Mounts one `<Toaster>` (bottom-right) and fires real `toast.*` calls from the
- * buttons: presets, the promise pattern, a loading→success `update`, and
- * dismiss-all. The `shared` signal counts how many toasts this demo has fired —
- * bridge it with `<Example ... share="toasts-fired" />` and any other Example on
- * the page reading the same signal reacts. Falls back to a local signal when
- * unbridged (the "bridgeable, not require-bridged" contract).
+ * Each button shows a message in the corner. "Promise" follows a request that fails now and then,
+ * and "Loading → success" changes a message that is already there.
  */
 export default function ToastNotifications(props: { shared?: Signal<number> }) {
   const fired = props.shared ?? signal(0)

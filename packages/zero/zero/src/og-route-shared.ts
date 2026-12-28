@@ -4,6 +4,7 @@
  * bundle. Kept free of `@pyreon/*` runtime imports so loading it into the
  * Vite plugin process never registers a second framework instance.
  */
+import { inTurn, type Patience } from './draw-svg'
 
 /** Configuration for route-level OG images (`zero({ routeOg })`). */
 export interface RouteOgConfig {
@@ -64,13 +65,17 @@ interface SharpLike {
 /**
  * Rasterize SVG markup to a PNG of exactly `width` × `height`.
  * Throws a `[Pyreon]` error naming the fix when `sharp` is not installed.
+ * Cards are drawn one after the other; `patience` limits how long this one
+ * waits for the others, without it it waits until they are done.
+ * The texts of a route's card are cut at 500 characters; those of your own
+ * markup are not, so keep them short.
  *
  * @example
  * ```ts
  * const png = await rasterizeOgSvg(svg, 1200, 630)
  * ```
  */
-export async function rasterizeOgSvg(svg: string, width: number, height: number): Promise<Buffer> {
+export async function rasterizeOgSvg(svg: string, width: number, height: number, patience?: Patience): Promise<Buffer> {
   let sharp: SharpLike
   try {
     const mod = (await import('sharp')) as unknown as { default?: SharpLike }
@@ -78,10 +83,11 @@ export async function rasterizeOgSvg(svg: string, width: number, height: number)
   } catch {
     throw new Error(
       '[Pyreon] Route `og` images need the optional peer `sharp` to rasterize SVG to PNG. ' +
-        'Install it: `bun add -D sharp` (or npm/pnpm/yarn). Remove the route\'s `og` export to skip OG generation.',
+        'Install it: `bun add sharp` (or npm/pnpm/yarn), not as a dev dependency: the server draws the image of an SSR or ISR route. ' +
+        'Remove the route\'s `og` export to skip OG generation.',
     )
   }
-  return sharp(Buffer.from(svg)).resize(width, height, { fit: 'fill' }).png().toBuffer()
+  return await inTurn(() => sharp(Buffer.from(svg)).resize(width, height, { fit: 'fill' }).png().toBuffer(), patience)
 }
 
 /** Escape a value for a double-quoted HTML attribute. */

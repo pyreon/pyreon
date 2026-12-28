@@ -57,6 +57,23 @@ describe('theme-engine registration seam', () => {
     expect(te.getThemeEngine()).toBe(engine)
   })
 
+  it('breakpointsOf gives those of the theme, else those of the engine, else none', async () => {
+    vi.resetModules()
+    const te = await import('../theme-engine')
+    const own = { phone: 0, desk: 900 }
+    // Nothing registered: a theme of its own counts, and nothing else renders per breakpoint.
+    expect(te.breakpointsOf({ breakpoints: own })).toBe(own)
+    expect(te.breakpointsOf({})).toEqual({})
+    expect(te.breakpointsOf(undefined)).toEqual({})
+
+    const breakpoints = { xs: 0, sm: 576 }
+    te.setThemeEngine({ breakpoints } as unknown as Parameters<typeof te.setThemeEngine>[0])
+    expect(te.breakpointsOf({ breakpoints: own })).toBe(own)
+    expect(te.breakpointsOf({ breakpoints: {} })).toBe(breakpoints)
+    expect(te.breakpointsOf({})).toBe(breakpoints)
+    expect(te.breakpointsOf(undefined)).toBe(breakpoints)
+  })
+
   it('importing @pyreon/unistyle registers a working engine (the real seam)', async () => {
     vi.resetModules()
     await import('@pyreon/unistyle')

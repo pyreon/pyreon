@@ -165,7 +165,7 @@ export interface EndpointCallOptions {
   headers?: HeadersInit | HeaderValues | undefined
   cookies?: Readonly<Record<string, FormScalar>> | undefined
   signal?: AbortSignal | undefined
-  timeout?: number | false | undefined
+  timeoutMs?: number | false | undefined
   meta?: Record<string, unknown> | undefined
 }
 
@@ -189,7 +189,7 @@ export type EndpointKey = readonly unknown[]
  * unconstrained slot breaks the cycle.
  */
 export interface EndpointOptions {
-  timeout?: number | false | undefined
+  timeoutMs?: number | false | undefined
   /**
    * Headers every call sends. A per-call `headers` is MERGED over these (a
    * per-call value wins per key), so declaring a `content-type` here survives
@@ -466,7 +466,7 @@ interface RawArgs {
   cookies?: Readonly<Record<string, FormScalar>> | undefined
   headers?: HeadersInit | HeaderValues | undefined
   signal?: AbortSignal | undefined
-  timeout?: number | false | undefined
+  timeoutMs?: number | false | undefined
   meta?: Record<string, unknown> | undefined
 }
 
@@ -534,7 +534,7 @@ export function defineEndpoint<
       cookies: args?.cookies,
       headers: mergeHeaders(options.headers, args?.headers),
       signal: args?.signal,
-      timeout: args?.timeout ?? options.timeout,
+      timeoutMs: args?.timeoutMs ?? options.timeoutMs,
       meta: args?.meta,
       throwHttpErrors: options.throwHttpErrors,
       validate: options.validate,

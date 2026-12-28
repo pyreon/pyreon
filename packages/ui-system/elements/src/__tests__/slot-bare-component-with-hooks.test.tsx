@@ -9,7 +9,7 @@
 // Reported by a real consumer (bokisch.com migrate-to-pyreon branch,
 // `@pyreon/elements@0.25.0`):
 //   const Header = () => {
-//     const size = useWindowResize(200)
+//     const size = useWindowResize({ debounceMs: 200 })
 //     return <div>{size().width}</div>
 //   }
 //   Header.displayName = 'MyHeader'

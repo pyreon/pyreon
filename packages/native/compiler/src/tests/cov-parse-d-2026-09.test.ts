@@ -685,14 +685,15 @@ describe('parse.ts — SizedMap / signal initial edges', () => {
     expect(r.warnings.join('\n')).toContain('lowers only with a LITERAL `{ maxEntries: N }`')
   })
 
-  it('an unsupported unary initial (`~` / `typeof`) warns by operator and degrades', () => {
+  it('an unsupported unary initial (`void`) warns by operator and degrades', () => {
     const r = swift(
-      `${PRIM}import { signal } from '@pyreon/reactivity'\nexport function App(){ const a = signal(~1); const b = signal(typeof 1); return <Text>{a()}</Text> }`,
+      `${PRIM}import { signal } from '@pyreon/reactivity'\nexport function App(){ const a = signal(~1); const b = signal(typeof 1); const c = signal(void 1); return <Text>{a()}</Text> }`,
     )
     const w = r.warnings.join('\n')
-    // `~` lowers now (32-bit, `pyreonBitNot`); only `typeof` is refused.
+    // `~` lowers (32-bit, `pyreonBitNot`) and `typeof` lowers from the static type (#5253); `void` is refused.
     expect(w).not.toContain('Unary operator `~` is not supported')
-    expect(w).toContain('Unary operator `typeof` is not supported')
+    expect(w).not.toContain('Unary operator `typeof` is not supported')
+    expect(w).toContain('Unary operator `void` is not supported')
   })
 })
 

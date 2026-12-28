@@ -5,14 +5,29 @@ import type { DecorationKey } from './live-decoration'
 import type { Layers } from './utils'
 
 /**
+ * A style as the browser reads it back, shorthands split up and units added. A
+ * detached element of the same document does the parsing.
+ */
+export const parsed = (el: HTMLElement, value: unknown): CSSStyleDeclaration => {
+  const { style } = el.ownerDocument.createElement('i')
+  if (typeof value === 'string') style.cssText = value
+  else if (value && typeof value === 'object') {
+    // An object goes through the renderer's own key and value rules.
+    for (const [k, v] of Object.entries(value)) {
+      if (v != null && v !== '') style.setProperty(k.startsWith('--') ? k : toKebabCase(k), normalizeStyleValue(k, v))
+    }
+  }
+
+  return style
+}
+
+/**
  * The diff behind `decoratedProps` (#5197), attached when a kinetic element's
  * `class` or `style` is a function.
  *
  * The user's value as entries the diff compares: class tokens (`token → ''`),
  * or style declarations as the browser parses them (`property → value`, the
- * way it reads back what the renderer wrote). A detached scratch declaration
- * from the element's own document does the CSS-text parsing, `url(a;b)` and
- * shorthands included.
+ * way it reads back what the renderer wrote).
  */
 const entries = (el: HTMLElement, key: DecorationKey, value: unknown): Map<string, string> => {
   const out = new Map<string, string>()
@@ -21,14 +36,7 @@ const entries = (el: HTMLElement, key: DecorationKey, value: unknown): Map<strin
 
     return out
   }
-  const scratch = el.ownerDocument.createElement('i').style
-  if (typeof value === 'string') scratch.cssText = value
-  else if (value && typeof value === 'object') {
-    // An object goes through the renderer's own key and value rules.
-    for (const [k, v] of Object.entries(value)) {
-      if (v != null && v !== '') scratch.setProperty(k.startsWith('--') ? k : toKebabCase(k), normalizeStyleValue(k, v))
-    }
-  }
+  const scratch = parsed(el, value)
   for (let i = 0; i < scratch.length; i++) {
     const name = scratch[i] as string
     out.set(name, scratch.getPropertyValue(name))

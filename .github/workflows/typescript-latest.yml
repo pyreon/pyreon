@@ -1,0 +1,49 @@
+name: TypeScript Latest
+
+# A new app installs with npm and typechecks beside the newest TypeScript, and
+# the CLI runs a codemod there. A TypeScript major reaches users the day it is
+# published, with no commit in this repo: 7.0 made npm refuse `@pyreon/cli` and
+# `@pyreon/typescript` (#5391).
+#
+# The required `cpa-smoke-app-npm-ts7` cell runs the same steps on every pull
+# request with a pinned version, because a required check must not depend on
+# what npm serves that day. This run is advisory: when it is red, fix the cause
+# and raise the pin (`npmTypeScript` in scripts/scaffold-smoke.ts) in one PR.
+# A red run opens the "[main] TypeScript Latest is red" sticky issue through
+# main-red-status.yml, which watches this workflow by name.
+
+on:
+  schedule:
+    # Daily 06:29 UTC, offset from the other daily jobs (03:17 / 04:11 / 05:23 / 06:17).
+    - cron: '29 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: typescript-latest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: New app on the newest TypeScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The job installs and runs packages published the same day.
+      - name: Harden runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      # Builds every lib/ as well: the cell packs the packages as published.
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Scaffold, install with npm, typecheck, run a codemod
+        run: bun scripts/scaffold-smoke.ts cpa-smoke-app-npm-ts7 --typescript-latest

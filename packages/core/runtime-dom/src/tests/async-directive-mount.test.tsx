@@ -13,7 +13,7 @@
  * analysis, not at assertion time.
  */
 import { query } from '@pyreon/test-utils'
-import { Async, h, use, type AsyncLike, type Directive } from '@pyreon/core'
+import { Async, For, h, use, type AsyncLike, type Directive } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { describe, expect, test, vi } from 'vitest'
 import { mount } from '../index'
@@ -31,8 +31,7 @@ function signalSource<T>(initial: State<T> = { pending: true }): {
   const state = signal<State<T>>(initial)
   return {
     src: {
-      isPending: () => state().pending === true,
-      isError: () => state().error !== undefined,
+      pending: () => state().pending === true,
       error: () => state().error,
       data: () => state().data,
     },
@@ -40,23 +39,21 @@ function signalSource<T>(initial: State<T> = { pending: true }): {
   }
 }
 
+const items = (rows: () => string[]) =>
+  h('ul', { class: 'list' }, h(For<string>, { each: rows, by: (r: string) => r, children: (r: string) => h('li', null, r, h('input', null)) }))
+
 describe('<Async> — mounted', () => {
   test('re-renders through pending → error → empty → data → pending', () => {
     const host = document.createElement('div')
     const { src, set } = signalSource<string[]>()
 
     mount(
-      h(Async<string[]>, {
+      h(Async<AsyncLike<string[]>>, {
         of: src,
         pending: h('p', { class: 'p' }, 'loading'),
         error: (e: unknown) => h('p', { class: 'e' }, String(e)),
         empty: h('p', { class: 'm' }, 'none'),
-        children: (rows: string[]) =>
-          h(
-            'ul',
-            null,
-            rows.map((r) => h('li', null, r)),
-          ),
+        children: items,
       }),
       host,
     )
@@ -74,27 +71,60 @@ describe('<Async> — mounted', () => {
     expect(host.querySelectorAll('li')).toHaveLength(2)
     expect(host.querySelector('.m')).toBeNull()
 
-    // back to pending — the rendered rows must not survive
+    // back to pending without data — the rendered rows must not survive
     set({ pending: true })
     expect(host.querySelectorAll('li')).toHaveLength(0)
     expect(host.querySelector('.p')).not.toBeNull()
   })
 
+  test('new data updates the content in place: rows keep their element and what was typed', () => {
+    const host = document.createElement('div')
+    const { src, set } = signalSource<string[]>({ data: ['a'] })
+    mount(h(Async<AsyncLike<string[]>>, { of: src, error: () => 'E', empty: 'none', children: items }), host)
+
+    const row = query<HTMLLIElement>(host, 'li')
+    query<HTMLInputElement>(host, 'input').value = 'typed'
+
+    set({ data: ['a', 'b'] })
+    expect(host.querySelectorAll('li')).toHaveLength(2)
+    expect(host.querySelector('li')).toBe(row)
+    expect(query<HTMLInputElement>(host, 'input').value).toBe('typed')
+
+    // A reload that is on its way, and one that fails, leave the content alone.
+    set({ pending: true, data: ['a', 'b'] })
+    expect(host.querySelector('li')).toBe(row)
+    set({ error: 'boom', data: ['a', 'b'] })
+    expect(host.querySelector('li')).toBe(row)
+    expect(host.textContent).not.toContain('E')
+  })
+
+  test('content that reads the first row never sees an empty list while it is taken down', () => {
+    const host = document.createElement('div')
+    const { src, set } = signalSource<string[]>({ data: ['a'] })
+    const seen: unknown[] = []
+    const first = (rows: () => string[]) =>
+      h('p', null, () => {
+        const row = rows()[0]
+        seen.push(row)
+
+        return row!.toUpperCase()
+      })
+    mount(h(Async<AsyncLike<string[]>>, { of: src, empty: 'none', children: first }), host)
+    expect(host.textContent).toBe('A')
+
+    set({ data: [] })
+    expect(host.textContent).toBe('none')
+    set({ data: ['b'] })
+    expect(host.textContent).toBe('B')
+    set({ pending: true })
+    expect(host.textContent).toBe('')
+    expect(seen).not.toContain(undefined)
+  })
+
   test('an empty array with no `empty` prop reaches children', () => {
     const host = document.createElement('div')
     const { src, set } = signalSource<string[]>()
-    mount(
-      h(Async<string[]>, {
-        of: src,
-        children: (rows: string[]) =>
-          h(
-            'ul',
-            { class: 'list' },
-            rows.map((r) => h('li', null, r)),
-          ),
-      }),
-      host,
-    )
+    mount(h(Async<AsyncLike<string[]>>, { of: src, children: items }), host)
     set({ data: [] })
     expect(host.querySelector('.list')).not.toBeNull()
     expect(host.querySelectorAll('li')).toHaveLength(0)

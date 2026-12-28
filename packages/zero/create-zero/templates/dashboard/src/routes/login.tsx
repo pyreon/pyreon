@@ -3,6 +3,7 @@ import { signal } from '@pyreon/reactivity'
 import { useRouter } from '@pyreon/router'
 import { Link } from '@pyreon/zero/link'
 
+import { demoAccount } from '../lib/demo-account'
 import { postCredentials } from '../lib/post-credentials'
 
 export const meta = { title: 'Sign in' }
@@ -10,14 +11,10 @@ export const meta = { title: 'Sign in' }
 export default function Login() {
   useHead({ title: meta.title })
 
-  // The demo account exists only under `vite dev` (see `lib/auth.ts`), so the
-  // form is pre-filled only there. Production builds (client and server)
-  // replace `process.env.NODE_ENV` with "production", so a deployed login
-  // page starts empty. Pre-filling is only a convenience: the account itself
-  // is what `lib/auth.ts` refuses to create outside development.
-  const isDev = process.env.NODE_ENV !== 'production'
-  const email = signal(isDev ? 'demo@example.com' : '')
-  const password = signal(isDev ? 'demo1234' : '')
+  // Pre-filled where a demo account exists: in development, with the in-memory
+  // auth. A deployed login page starts empty.
+  const email = signal(demoAccount?.email ?? '')
+  const password = signal(demoAccount?.password ?? '')
   const error = signal<string | null>(null)
   const submitting = signal(false)
 
@@ -84,7 +81,7 @@ export default function Login() {
         </button>
 
         <p style="margin-top: 1rem; font-size: 0.875rem; color: var(--c-text-muted); text-align: center;">
-          No account? <Link href="/signup">Create one</Link>
+          No account? <Link to="/signup">Create one</Link>
         </p>
       </form>
     </div>

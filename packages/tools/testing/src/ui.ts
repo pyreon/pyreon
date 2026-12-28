@@ -2,10 +2,9 @@
  * `@pyreon/testing/ui` — test helpers for the Pyreon UI system
  * (`@pyreon/ui-core`'s `<PyreonUI>` provider).
  *
- *   renderWithTheme(ui, { theme, mode }) — auto-wraps `<PyreonUI>` so
- *   rocketstyle / styler / ui-components under test resolve a real theme;
- *   returns the normal render result plus `setMode('dark')` (backed by a
- *   signal, so components re-style reactively, no remount).
+ *   render(ui, { wrap: [withTheme({ theme, mode })] }) — `<PyreonUI>` around
+ *   the tree, so rocketstyle / styler / ui-components under test resolve a
+ *   real theme; its `setMode('dark')` re-styles in place, no remount.
  *
  *   expectComputedStyle(el, { color: 'red' }) — fluent computed-style
  *   assertion with VALUE NORMALIZATION (both sides round-trip through the
@@ -21,58 +20,43 @@
  *
  * Requires the optional peer `@pyreon/ui-core`.
  */
-import type { VNodeChild } from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { h, type ColorModeInput } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import type { PyreonUIProps, ThemeModeInput } from '@pyreon/ui-core'
+import type { PyreonUIProps } from '@pyreon/ui-core'
 import { PyreonUI } from '@pyreon/ui-core'
-import type { RenderOptions, RenderResult } from '@pyreon/testing'
-import { render } from '@pyreon/testing'
+import type { Wrapper } from '@pyreon/testing'
 
-// ─── renderWithTheme ────────────────────────────────────────────────────────
+// ─── withTheme ──────────────────────────────────────────────────────────────
 
-export interface RenderWithThemeOptions extends RenderOptions {
-  /** Theme object passed to `<PyreonUI theme>`. Optional — PyreonUI falls back to `{}`. */
+export interface WithThemeOptions {
+  /** Theme object passed to `<PyreonUI theme>`. Without one, PyreonUI falls back to `{}`. */
   theme?: PyreonUIProps['theme']
   /** Initial color mode. Default `'light'`. */
-  mode?: ThemeModeInput
-  /** Compose an OUTER wrapper around the provider tree (e.g. a RouterProvider). */
-  wrapper?: (children: VNodeChild) => VNodeChild
+  mode?: ColorModeInput
 }
 
-export type RenderWithThemeResult = RenderResult & {
-  /** Flip the color mode reactively — components re-style in place, no remount. */
-  setMode: (mode: ThemeModeInput) => void
-  /** Read the current mode input. */
-  mode: () => ThemeModeInput
+export interface WithTheme extends Wrapper {
+  /** Flip the color mode; components re-style in place, no remount. */
+  setMode: (mode: ColorModeInput) => void
+  /** The current mode. */
+  mode: () => ColorModeInput
 }
 
 /**
- * Render `ui` wrapped in `<PyreonUI theme mode>`.
+ * `<PyreonUI theme mode>` around the tree under test.
  *
  * @example
- *   const { getByRole, setMode } = renderWithTheme(<Button state="primary">Go</Button>, {
- *     theme: myTheme,
- *   })
- *   setMode('dark') // reactive — same elements, new classes
+ *   const ui = withTheme({ theme: myTheme })
+ *   render(<Button state="primary">Go</Button>, { wrap: [ui] })
+ *   ui.setMode('dark') // same elements, new classes
  */
-export function renderWithTheme(
-  ui: VNodeChild,
-  options: RenderWithThemeOptions = {},
-): RenderWithThemeResult {
-  const { theme, mode = 'light', wrapper, ...renderOptions } = options
-  const modeSignal = signal<ThemeModeInput>(mode)
+export function withTheme(options: WithThemeOptions = {}): WithTheme {
+  const mode = signal<ColorModeInput>(options.mode ?? 'light')
+  // `mode` as a getter: PyreonUI tracks it (its documented way to switch the
+  // mode), so setMode() re-styles in place.
+  const wrap: Wrapper = (children) => h(PyreonUI, { theme: options.theme, mode: () => mode() }, children)
 
-  // `mode` as a getter → PyreonUI tracks it reactively (its documented
-  // reactive-mode-switching contract), so setMode() re-styles in place.
-  const tree = h(PyreonUI, { theme, mode: () => modeSignal() }, ui)
-  const result = render(wrapper ? wrapper(tree) : tree, renderOptions)
-
-  return {
-    ...result,
-    setMode: (next) => modeSignal.set(next),
-    mode: () => modeSignal(),
-  }
+  return Object.assign(wrap, { mode: () => mode(), setMode: (next: ColorModeInput) => mode.set(next) })
 }
 
 // ─── expectComputedStyle ────────────────────────────────────────────────────

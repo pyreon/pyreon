@@ -4,7 +4,7 @@
 // not a function" inside its effect and never fired.
 // Callbacks are batched per tick (flush: 'pre', as in Vue), so each change
 // is awaited with `nextTick()` before asserting.
-import { nextTick, reactive, watch } from '../index'
+import { nextTick, reactive, ref, watch } from '../index'
 
 describe('watch — reactive() sources and deep', () => {
   test('watch(reactive) fires on a nested mutation, with the proxy as both values', async () => {
@@ -52,6 +52,19 @@ describe('watch — reactive() sources and deep', () => {
     await nextTick()
     expect(deepCalls).toBe(1)
     expect(shallowCalls).toBe(0)
+  })
+
+  test('deep: true tracks what a Set or a Map in a ref holds', async () => {
+    const users = ref({ list: new Set([reactive({ name: 'a' })]), byId: new Map([[1, reactive({ name: 'b' })]]) })
+    let calls = 0
+    watch(users, () => calls++, { deep: true })
+
+    for (const user of users.value.list) user.name = 'c'
+    await nextTick()
+    expect(calls).toBe(1)
+    users.value.byId.get(1)!.name = 'd'
+    await nextTick()
+    expect(calls).toBe(2)
   })
 
   test('a reactive object inside a multi-source array is watched deeply', async () => {

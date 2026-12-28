@@ -18,6 +18,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { For } from '../for'
 import type { ForProps } from '../for'
+import { h } from '../h'
 import type { VNode } from '../types'
 
 interface Item {
@@ -37,7 +38,7 @@ const mutableItems: Item[] = [{ id: 1, label: 'a' }]
 const readonlyAccessor = (): readonly Item[] => readonlyItems
 const mutableAccessor = (): Item[] => mutableItems
 
-const row = (item: Item): VNode => ({ type: 'li', props: {}, children: [item.label], key: null })
+const row = (item: Item): VNode => h('li', null, item.label)
 
 describe('<For each> accepts readonly arrays', () => {
   it('accepts a readonly array', () => {

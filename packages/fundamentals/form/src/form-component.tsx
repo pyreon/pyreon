@@ -1,8 +1,8 @@
 /** @jsxImportSource @pyreon/core */
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
-import { h, nativeCompat } from '@pyreon/core'
+import { h, nativeCompat, provide } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
-import { FormProvider, useFormContext } from './context'
+import { FormProvider, PostedFormContext, useFormContext } from './context'
 import type { FormState } from './types'
 
 // ─── <Form> ─────────────────────────────────────────────────────────────────
@@ -28,7 +28,7 @@ export interface FormProps<TValues extends Record<string, unknown>> extends Prop
 }
 
 /**
- * Renders a `<form>` element that provides form context and handles submit.
+ * Renders a `<form method="post">` element that provides form context and handles submit.
  * Children can use `useField('name')` and `useFormContext()` without prop drilling.
  *
  * @example
@@ -67,10 +67,14 @@ function Form<TValues extends Record<string, unknown>>(props: FormProps<TValues>
     syncReadOnly()
   }
 
+  // `method="post"` always: before hydration the browser submits the form itself,
+  // and a GET would put the fields into the address.
+  provide(PostedFormContext, props.of)
+
   return h(
     FormProvider,
     { form: props.of },
-    h('form', { onSubmit: props.of.handleSubmit, class: props.class }, props.children),
+    h('form', { method: 'post', onSubmit: props.of.handleSubmit, class: props.class }, props.children),
   )
 }
 
@@ -92,10 +96,10 @@ const Submit: ComponentFn<SubmitProps> = (props) => {
     'button',
     {
       type: 'submit',
-      // Disabled while VALIDATING too: `isSubmitting` only flips after async
+      // Disabled while VALIDATING too: `pending` only flips after async
       // validation settles, so a slow async validator left the button live
       // for a second click during exactly the window that double-submitted.
-      disabled: () => form.isSubmitting() || form.isValidating() || form.disabled(),
+      disabled: () => form.pending() || form.isValidating() || form.disabled(),
       class: props.class,
     },
     props.children ?? 'Submit',

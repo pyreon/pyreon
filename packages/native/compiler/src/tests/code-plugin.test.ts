@@ -80,13 +80,14 @@ describe('code-shaped plugin: calls + decls', () => {
     expect(lowered('@acme/toy')).toBe(true)
     expect(lowered('@acme/toy/sub')).toBe(true) // a module matches exactly or as a `name/` prefix
     expect(lowered('@acme/toys')).toBe(false)
-    expect(lowered('./my-toys')).toBe(false)
     expect(lowered('@other/pkg')).toBe(false)
     // A user's own function of the same name is theirs, not the plugin's.
     const local = `import { Text } from '@pyreon/primitives'
 function createToy(x: string) { return { label: x } }
 export function App() { const toy = createToy('hello'); return <Text>{toy.label}</Text> }`
     expect(testNativePlugin(toyPlugin(), local, { target: 'swift' }).code).not.toContain('ToyBox')
+    // A file of the app that is not there: what it does is not known, so nothing is claimed and the build stops.
+    expect(() => lowered('./my-toys')).toThrow("`createToy` cannot be read: './my-toys' was not found")
   })
 
   it('is instance-owned: another compiler (and the default one) does not see the plugin', () => {

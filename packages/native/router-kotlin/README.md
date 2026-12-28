@@ -6,7 +6,7 @@ Kotlin runtime implementing [`@pyreon/router`](../../core/router/)'s API surface
 
 ## Installation
 
-You don't install this directly. `@pyreon/create-multiplatform` (`pyreon new --native`) scaffolds a `package.json` dependency on it, and `pyreon-native wire --android-out` writes it into the resolved `srcDir` list `android/app/build.gradle.kts` reads. `import com.pyreon.router.*` in emitted (or hand-written) Kotlin then resolves against it. See [Native Packages](https://pyreon.dev/docs/native-packages#android--a-generated-srcdir-list) for the full wiring mechanism.
+You don't install this directly. `@pyreon/create-multiplatform` (`pyreon new --native`) scaffolds a `package.json` dependency on it, and `pyreon-native wire --android-out` writes it into the resolved `srcDir` list `android/app/build.gradle.kts` reads. `import com.pyreon.router.*` in emitted (or hand-written) Kotlin then resolves against it. See [Native Packages](https://pyreon.dev/docs/native-packages#android-a-generated-srcdir-list) for the full wiring mechanism.
 
 ## What's here
 
@@ -14,7 +14,7 @@ Seven Kotlin sources under `src/main/kotlin/com/pyreon/router/`:
 
 | File | What it is |
 |---|---|
-| `PyreonRouter.kt` | The router model — a `MutableState<List<String>>` path stack of ROUTE paths (no query or fragment — the same shape as the Swift router; each entry's query is kept beside it, `currentPath` reassembles the URL and `routePath` is the route alone), `push`/`replace`/`back`/`forward`/`reset`, `redirect`, `params`/`query`, a `routes: MutableState<List<RouteRecord>>` table, `beforeEachGuards`/`afterEachHooks`, `loaderData` (keyed by the route path with the query dropped, `PyreonRouter.loaderKey`), and `resolveCurrentChain()`. |
+| `PyreonRouter.kt` | The router model — a `MutableState<List<String>>` path stack of ROUTE paths (no query or fragment — the same shape as the Swift router; each entry's query is kept beside it, `currentPath` reassembles the URL and `routePath` is the route alone), `push`/`replace`/`back`/`forward`/`reset`, `redirect`, `params`/`query`, a `routes: MutableState<List<RouteRecord>>` table, `beforeEach`/`afterEach` guards and hooks in the constructor (the guards cover the page the app opens on: `rootRefused`, `canGoBack`) with `beforeEachGuards`/`afterEachHooks` for later additions, `loaderData` (keyed by the route path with the query dropped, `PyreonRouter.loaderKey`), and `resolveCurrentChain()`. |
 | `RouteRecord` (in `PyreonRouter.kt`) | One route definition: `path`, `children` (nested layouts — declared BEFORE `component` in the constructor specifically so Kotlin's trailing-lambda syntax keeps binding to `component`), `beforeEnter` (a per-route guard), then `component` last. |
 | `RouterProvider.kt` | `@Composable` container — exposes the router via the `LocalPyreonRouter` `CompositionLocal`. |
 | `RouterView.kt` | Renders the matched route at the current nesting depth (`LocalRouterDepth`), with a `notFoundComponent` wildcard fallback and a manual-`when`-dispatch fallback for apps that don't configure `routes`. |
@@ -98,13 +98,16 @@ PyreonLink("/users/123") { navigate ->
 The PMTC compiler's canonical-primitive emit table targets this package's symbols — the intent is that the same `.tsx` compiles to this runtime on Android and to [`@pyreon/native-router-swift`](../router-swift/) on iOS:
 
 ```tsx
-import { createRouter, RouterProvider, RouterView, RouterLink, useNavigate } from '@pyreon/router'
+import { createRouter, RouterProvider, RouterView, Link, useNavigate } from '@pyreon/router'
 
 function App() {
-  const router = createRouter()
+  const router = createRouter({
+    routes: [{ path: '/users/:id', component: UserPage }],
+  })
+
   return (
     <RouterProvider router={router}>
-      <RouterLink to="/users/123">View Profile</RouterLink>
+      <Link to="/users/123">View Profile</Link>
       <RouterView />
     </RouterProvider>
   )

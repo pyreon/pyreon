@@ -1,8 +1,7 @@
-import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { signal } from '@pyreon/reactivity'
 import type { MutationFilters, QueryFilters } from '@tanstack/query-core'
-import { _useHookClient } from './query-client'
+import { _onCacheChange, _useHookClient } from './query-client'
 
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -20,7 +19,7 @@ export function useIsFetching(filters?: QueryFilters): Signal<number> {
   const client = _useHookClient()
   const count = signal(client.isFetching(filters))
 
-  const unsub = client.getQueryCache().subscribe(() => {
+  _onCacheChange(client, client.getQueryCache(), () => {
     // Per cache-event scan. `client.isFetching(filters)` walks every query in
     // the cache, so the counter grows with cacheEvents × cacheSize. High
     // values indicate the global counter is the dominant cost on update-heavy
@@ -28,7 +27,6 @@ export function useIsFetching(filters?: QueryFilters): Signal<number> {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.isFetchingScan')
     count.set(client.isFetching(filters))
   })
-  onUnmount(() => unsub())
 
   return count
 }
@@ -44,13 +42,12 @@ export function useIsMutating(filters?: MutationFilters): Signal<number> {
   const client = _useHookClient()
   const count = signal(client.isMutating(filters))
 
-  const unsub = client.getMutationCache().subscribe(() => {
+  _onCacheChange(client, client.getMutationCache(), () => {
     // Same scan-shape as useIsFetching but on the mutation cache. Same counter
     // — the dominant cost is the cache walk, not the cache type.
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.isFetchingScan')
     count.set(client.isMutating(filters))
   })
-  onUnmount(() => unsub())
 
   return count
 }

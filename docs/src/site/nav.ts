@@ -24,10 +24,7 @@ export const NAV = navJson as unknown as SiteNav
 export const PRODUCTS = (productIndex as ProductIndex).products
 
 /** Destinations `_nav.json` names that live at another path in this app. */
-export const HREF_ALIASES: Readonly<Record<string, string>> = {
-  // The docs have no quickstart page yet; getting-started is the quickstart.
-  '/docs/quickstart': '/docs/getting-started',
-}
+export const HREF_ALIASES: Readonly<Record<string, string>> = {}
 
 export const resolveHref = (href: string): string => HREF_ALIASES[href] ?? href
 
@@ -84,7 +81,7 @@ export const THEME_LABEL = action('theme')?.ariaLabel ?? 'Switch theme'
 
 export const START: NavLink & { command: string | undefined } = {
   label: primary?.label ?? 'Start a project',
-  href: resolveHref(primary?.href ?? '/docs/getting-started'),
+  href: resolveHref(primary?.href ?? '/docs/quickstart'),
   command: primary?.command,
 }
 

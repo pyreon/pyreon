@@ -1286,6 +1286,9 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
 inline fun <reified T> pyreonSchemaInput(value: T, nils: PyreonSchemaNils): Map<String, Any?> = emptyMap()
 @Suppress("UNUSED_PARAMETER")
 inline fun <reified T> pyreonSchemaValue(value: T, nils: PyreonSchemaNils): Any? = null
+// The safe-parse emit reads a nested object value through it (PyreonSchema.kt). Mirrors the real signature.
+@Suppress("UNUSED_PARAMETER")
+fun pyreonSchemaObjectOf(value: Any?): Map<String, Any?> = emptyMap()
 fun pyreonSchemaNilValue(rule: String): Any? = if (rule == "null") null else PyreonUndefined
 fun pyreonSchemaWithUndefined(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
     return value.mapValues { (k, v) -> if (v == null && k in keys) PyreonUndefined else v }
@@ -1516,6 +1519,13 @@ object PyreonURL {
 // pyreonNumberString — JS \`String(number)\`, which every Double-typed
 // template interpoland lowers through. Mirrors the real signature.
 fun pyreonNumberString(value: Number): String = ""
+// pyreonTruthy — JS truthiness of a fractional number: 0, NaN and null are falsy (PyreonNumber.kt).
+// Mirrors the real signature.
+fun pyreonTruthy(value: Double?): Boolean = false
+// pyreonNumIndexOf / pyreonNumLastIndexOf / pyreonNumIncludes — a numeric list search by value (PyreonNumber.kt).
+@Suppress("UNUSED_PARAMETER") fun pyreonNumIndexOf(xs: List<Number>, v: Number, from: Number = 0L): Long = -1L
+@Suppress("UNUSED_PARAMETER") fun pyreonNumLastIndexOf(xs: List<Number>, v: Number, from: Number? = null): Long = -1L
+@Suppress("UNUSED_PARAMETER") fun pyreonNumIncludes(xs: List<Number>, v: Number, from: Number = 0L): Boolean = false
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.kt). Mirrors the real signature.
 fun pyreonToFixed(value: Number, digits: Number): String = ""
 // pyreonRound — JS \`Math.round\` (PyreonNumber.kt). Mirrors the real signature.
@@ -1527,6 +1537,7 @@ fun pyreonParseFloat(text: String): Double = 0.0
 fun pyreonToNumber(text: String): Double = 0.0
 // pyreonOptionalText — an optional value as the web's text (PyreonNumber.kt). Mirrors the real signature.
 fun pyreonOptionalText(value: Any?, absent: String): String = ""
+fun pyreonIsAbsent(value: Any?): Boolean = value == null
 // Integer and bitwise operators with the web's results (PyreonNumber.kt). Mirror the real signatures.
 fun pyreonAdd(a: Long, b: Long): Long = a
 fun pyreonSub(a: Long, b: Long): Long = a
@@ -1849,21 +1860,32 @@ data class PyreonRouterTab(val name: String, val root: String)
 
 // Tab-bar router (#4060): the constructor's tabs parameter and the tab
 // surface the emit reads, mirroring router-kotlin's PyreonRouter.
-class PyreonRouter(tabs: List<PyreonRouterTab> = emptyList()) {
+class PyreonRouter(
+  tabs: List<PyreonRouterTab> = emptyList(),
+  beforeEach: List<(String) -> Boolean> = emptyList(),
+  afterEach: List<(String) -> Unit> = emptyList(),
+) {
   val tabs: List<PyreonRouterTab> = tabs
   val activeTab: MutableState<String?> = mutableStateOf(tabs.firstOrNull()?.name)
   fun selectTab(name: String) {}
   fun tabTop(name: String): String = "/"
+  fun tabPath(name: String): List<String> = emptyList()
+  val path: MutableState<List<String>> = mutableStateOf(emptyList())
+  // The root page behind the global guards: what the dispatch reads.
+  fun rootRefused(tab: String? = null): Boolean = false
   var currentPath: String = "/"
   fun push(path: String) { currentPath = path }
+  fun replace(path: String) { currentPath = path }
+  fun back() {}
   // Global guards, mirroring the real PyreonRouter (see the Swift stub).
-  val beforeEachGuards: MutableList<(String) -> Boolean> = mutableListOf()
-  val afterEachHooks: MutableList<(String) -> Unit> = mutableListOf()
+  val beforeEachGuards: MutableList<(String) -> Boolean> = beforeEach.toMutableList()
+  val afterEachHooks: MutableList<(String) -> Unit> = afterEach.toMutableList()
   // Search parameters, mirroring the real PyreonRouter. useUrlState lowers to
   // a class over these two; a stub missing them would reject a correct emit.
   val query: MutableState<Map<String, String>> = mutableStateOf(emptyMap())
   fun setQueryParam(key: String, value: String?) {}
   companion object {
+    fun canonicalPath(url: String): String = "/" + url.substringBefore("#").substringBefore("?").split("/").filter { it.isNotEmpty() }.joinToString("/")
     fun matchPath(path: String, pattern: String): Map<String, String>? {
       if (path == pattern) return emptyMap()
       return null

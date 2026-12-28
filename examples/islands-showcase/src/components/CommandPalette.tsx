@@ -22,7 +22,7 @@ export default function CommandPalette() {
           type="button"
           onClick={() => { open = true }}
         >
-          Open palette (⌘K)
+          Open palette
         </button>
         <span data-testid="command-palette-state">
           {() => (open ? 'open' : 'closed')}

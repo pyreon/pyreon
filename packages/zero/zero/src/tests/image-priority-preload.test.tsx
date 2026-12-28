@@ -8,8 +8,7 @@
  *
  * Gates (deterministic, not Lighthouse-dependent):
  *   - priority + srcset → head contains preload link with imagesrcset + imagesizes
- *   - priority + cross-origin src → preload carries crossorigin="anonymous"
- *   - priority same-origin → NO crossorigin (omitted)
+ *   - the preload has the `crossorigin` of the `<img>`, or none, on every host
  *   - non-priority image → NO preload in head (the negative — catches over-emission)
  *   - two priority images with same src → ONE preload (dedup)
  *   - priority WITHOUT srcset and WITHOUT formats → NO preload (browser can preload
@@ -49,24 +48,31 @@ describe('<Image priority> — SSR head preload', () => {
     expect(out).toContain('imagesizes="100vw"')
   })
 
-  it('omits crossorigin for same-origin (rooted-path) srcs', async () => {
-    const out = await head(h(Image, { src: descriptor(), alt: 'Hero', priority: true }))
-    expect(out).not.toMatch(/crossorigin/i)
+  // A browser uses a preload only for a request with the same CORS mode, so
+  // the preload and the `<img>` need the same `crossorigin`, or both none.
+  it.each([
+    ['another host, no crossorigin', 'https://cdn.example.com/hero.jpg', undefined],
+    ['another host, anonymous', 'https://cdn.example.com/hero.jpg', 'anonymous'],
+    ['another host, use-credentials', 'https://cdn.example.com/hero.jpg', 'use-credentials'],
+    ['a path, no crossorigin', '/img/hero.jpg', undefined],
+    ['a path, anonymous', '/img/hero.jpg', 'anonymous'],
+  ] as const)('the preload has the crossorigin of the <img>: %s', async (_, src, crossorigin) => {
+    const cors = crossorigin ? { crossorigin } : {}
+    const page = await renderWithHead(
+      h(Image, { src, alt: 'Hero', width: 1200, height: 630, srcset: `${src} 1200w`, priority: true, ...cors }),
+    )
+    const valueIn = (html: string, tag: RegExp) => html.match(tag)?.[0].match(/crossorigin="([^"]*)"/i)?.[1]
+
+    expect(page.head).toContain('rel="preload"')
+    expect(valueIn(page.head, /<link[^>]*rel="preload"[^>]*>/)).toBe(crossorigin)
+    expect(valueIn(page.html, /<img[^>]*>/)).toBe(crossorigin)
   })
 
-  it('adds crossorigin="anonymous" for cross-origin string-URL srcs', async () => {
-    const out = await head(
-      h(Image, {
-        src: 'https://cdn.example.com/hero.jpg',
-        alt: 'Hero',
-        width: 1200,
-        height: 630,
-        srcset: 'https://cdn.example.com/hero-640.jpg 640w, https://cdn.example.com/hero-1200.jpg 1200w',
-        priority: true,
-      }),
-    )
-    expect(out).toContain('rel="preload"')
-    expect(out).toContain('crossorigin="anonymous"')
+  it.each([{ raw: true }, { optimize: false }])('a bare <img> has the crossorigin too: %o', async (shape) => {
+    const image = { src: '/img/hero.jpg', alt: 'Hero', width: 1200, height: 630, crossorigin: 'anonymous', ...shape } as const
+    const page = await renderWithHead(h(Image, image))
+
+    expect(page.html).toMatch(/<img[^>]*crossorigin="anonymous"/i)
   })
 
   it('emits NO preload for a non-priority image (the negative)', async () => {

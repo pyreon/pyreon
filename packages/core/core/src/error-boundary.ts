@@ -1,26 +1,10 @@
 import { type Signal, signal } from '@pyreon/reactivity'
+import { _isFlowControl } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
 import { ErrorBoundaryContext } from './component'
 import { provide, useContext } from './context'
 import { reportError } from './telemetry'
 import type { VNodeChild, VNodeChildAtom } from './types'
-
-/**
- * @internal Whether `err` is a flow-control throw rather than an error: `redirect()` or
- * `notFound()` from `@pyreon/router` (realm-shared brands, so core needs no
- * router import). A plain `<ErrorBoundary>` passes these on: a redirect keeps
- * its meaning (a server render answers it with a redirect), and a `notFound()`
- * reaches the `NotFoundBoundary` it is meant for.
- */
-export function _isFlowControl(err: unknown): boolean {
-  // A primitive has neither brand, so optional access covers every value.
-  const branded = err as Record<symbol, unknown> | null | undefined
-
-  return branded?.[REDIRECT_BRAND] !== undefined || branded?.[NOT_FOUND_BRAND] === true
-}
-
-const REDIRECT_BRAND = Symbol.for('pyreon.redirect')
-const NOT_FOUND_BRAND = Symbol.for('pyreon.notFound')
 
 /**
  * @internal How a server renderer and hydration drive an `<ErrorBoundary>`,
@@ -142,7 +126,11 @@ function ErrorBoundary(props: ErrorBoundaryProps): VNodeChild {
   return boundary(props, PLAIN)
 }
 
-/** What a plain `<ErrorBoundary>` takes: every throw except flow control. */
+/**
+ * What a plain `<ErrorBoundary>` takes: every throw except flow control. A redirect keeps
+ * its meaning (a server render answers it with a redirect), and a `notFound()` reaches the
+ * `NotFoundBoundary` it is meant for.
+ */
 function takesError(err: unknown): boolean {
   return !_isFlowControl(err)
 }
@@ -182,15 +170,21 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   // take, goes there.
   const outer = useContext(ErrorBoundaryContext)
 
-  const handler = (err: unknown): boolean => {
-    if (error.peek() !== null || !rules.accepts(err)) return outer ? outer(err) : false
+  // Whether the fallback is what the boundary renders. Between the error and that run the
+  // content is still being built, and more of it can fail: it all goes, so the boundary has
+  // taken those errors too. Only an error of the fallback itself goes outside.
+  let isShown = false
+
+  const handler = (err: unknown, isReported?: boolean): boolean => {
+    if ((isShown && error.peek() !== null) || !rules.accepts(err)) return outer ? outer(err, isReported) : false
     // Synchronous signal write. The handler fires from inside
     // mountComponent's catch, itself inside the boundary's own mountReactive
     // effect run (the run that mounted the throwing child), or later from a
     // rejected promise. The two-tier flush handles both: the write enqueues
     // the boundary's run, and that run swaps to the fallback subtree.
-    error.set(err)
-    reportError({ component: 'ErrorBoundary', phase: 'render', error: err, timestamp: Date.now() })
+    // The first error is the fallback's. A thrown `undefined` shows none, so a later error takes its place.
+    if (error.peek() == null) error.set(err)
+    if (!isReported) reportError({ component: 'ErrorBoundary', phase: 'render', error: err, timestamp: Date.now() })
 
     return true
   }
@@ -207,11 +201,13 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   // does not handle) goes to the boundary outside.
   const render = (): VNodeChildAtom => {
     const err = error()
-    if (err != null) {
+    isShown = err != null
+    if (isShown) {
       try {
         return props.fallback(err, reset) as VNodeChildAtom
       } catch (fallbackErr) {
-        if (outer?.(fallbackErr)) return null
+        // The one that it shows is reported
+        if (outer?.(fallbackErr, fallbackErr === err)) return null
         throw fallbackErr
       }
     }

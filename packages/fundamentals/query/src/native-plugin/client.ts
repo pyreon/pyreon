@@ -1,6 +1,7 @@
 // The query CLIENT on iOS and Android: `useQueryClient()` / `new QueryClient()` bind it, and
 // `client.invalidateQueries(…)` lowers onto `PyreonQueryCache`, the native query client every `PyreonQuery` already
-// registers with. The useMutation `invalidates: [key, …]` option lowers through the same emitter.
+// registers with. The useMutation `invalidates: [key, …]` option lowers through the same emitter. `client.clear()` lowers
+// onto the cache's own `clear()`.
 //
 // Keys. A web key is an array; a native key is its parts colon-joined (`['todo', 5]` → `todo:5`, the key every lowered
 // query is cached and registered under). TanStack's default match is a PREFIX of parts, which on the joined string is
@@ -39,6 +40,9 @@ type AnyNode = any
 /** The `ext-expr` type `client.invalidateQueries(…)` lowers to. */
 export const INVALIDATE_TYPE = 'invalidate-queries'
 
+/** The `ext-expr` type `client.clear()` lowers to. */
+export const CLEAR_TYPE = 'clear-queries'
+
 /** What one invalidation carries; a runtime key is `args[0]`. */
 interface InvalidatePayload {
   /** No filter: every query. */
@@ -72,7 +76,7 @@ const UNLOWERED_FILTERS: ReadonlyMap<string, string> = new Map([
   ['fetchStatus', 'native queries carry no fetch-status filter'],
 ])
 
-/** The query-client methods other than `invalidateQueries` — claimed and named, never emitted as a call nothing declares. */
+/** The query-client methods other than `invalidateQueries` and `clear` — claimed and named, never emitted as a call nothing declares. */
 export const UNLOWERED_CLIENT_METHODS: readonly string[] = [
   'setQueryData',
   'getQueryData',
@@ -83,9 +87,10 @@ export const UNLOWERED_CLIENT_METHODS: readonly string[] = [
   'prefetchQuery',
   'fetchQuery',
   'ensureQueryData',
+  'query',
+  'infiniteQuery',
   'setQueriesData',
   'getQueriesData',
-  'clear',
 ]
 
 const isCallOf = (node: AnyNode, method: string): boolean =>
@@ -242,6 +247,14 @@ export const recognizeInvalidateQueries: MethodCallRecognizer = (site, ctx) => {
   return invalidation(verdict, exact)
 }
 
+/** `<client>.clear()` on a recorded client binding. */
+export const recognizeClear: MethodCallRecognizer = (site, ctx) => {
+  const receiver = site.receiver as AnyNode
+  if (receiver?.type !== 'Identifier' || !clientFacts(ctx).bindings.has(receiver.name as string)) return undefined
+
+  return { type: CLEAR_TYPE }
+}
+
 /** The `{ queryKey, exact }` an `invalidateQueries` filter object holds, or the NAMED reason it does not lower. */
 function readInvalidateFilters(filters: AnyNode): { readonly keyNode: AnyNode | undefined; readonly exact: boolean } | { readonly refused: string } {
   let keyNode: AnyNode | undefined
@@ -301,7 +314,7 @@ export const recognizeUnloweredClientMethod: MethodCallRecognizer = (site, ctx) 
   return ctx.unsupported(
     site.node,
     `\`${receiver.name}.${site.method}(…)\``,
-    `only \`invalidateQueries\` lowers on the native query client (\`PyreonQueryCache\`) — a native query's cached value is a typed record, which \`${site.method}\` cannot address from shared code`,
+    `only \`invalidateQueries\` and \`clear\` lower on the native query client (\`PyreonQueryCache\`) — a native query's cached value is a typed record, which \`${site.method}\` cannot address from shared code`,
   )
 }
 
@@ -340,4 +353,9 @@ export const invalidateQueriesExpr: ExprEmitter = {
 
     return `PyreonQueryCache.invalidateQueries(${key}, exact = ${p.exact === true})`
   },
+}
+
+export const clearExpr: ExprEmitter = {
+  swift: () => 'PyreonQueryCache.shared.clear()',
+  kotlin: () => 'PyreonQueryCache.clear()',
 }

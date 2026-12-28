@@ -7,9 +7,12 @@
 // `@pyreon/zero/internal-server`.
 
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
+import { drawPicture } from './draw-svg'
 import type { ImageFormat, ImageQuality, PlaceholderStrategy, ProcessedImage } from './image-plugin'
+import { writeFileAtomic } from './ssr-build-shared'
 
 let sharpWarned = false
 
@@ -18,7 +21,7 @@ function warnSharpMissing() {
   sharpWarned = true
   // oxlint-disable-next-line no-console
   console.warn(
-    '\n[Pyreon] sharp not installed — images will not be optimized. Install for full support: bun add -D sharp\n',
+    '\n[Pyreon] sharp not installed — images will not be optimized. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
   )
 }
 
@@ -45,6 +48,58 @@ interface ProcessOptions {
   outSubDir: string
   /** Encoded variants persist here across builds, keyed by content. */
   cacheDir: string
+  /** A server bundle: its HTML names files that the client build emits. */
+  serverBuild: boolean
+}
+
+/**
+ * Part of every variant's key, and so of its file name. Raise it when entries that earlier versions wrote must not be used any
+ * more: they are then never read, and the files get new URLs, because browsers keep the old ones for a year. `2`: an entry from
+ * before the key had a version can hold the original image or a cut file.
+ */
+const CACHE_VERSION = 2
+
+/**
+ * The variants that the last client build in this process shipped as the original (`true`). The server build must name the same
+ * files, so it follows this and never its own encode. An id is the image's name and the variant's key: the same picture under
+ * two names is two files. It leaves when a client build has the variant, and stays as `false` only while its marker cannot be
+ * deleted.
+ */
+const shippedOriginals = new Map<string, boolean>()
+
+/** The same for a server build in another process: this file exists while the client build ships the original for `id`. */
+const originalMarker = (cacheDir: string, id: string) => join(cacheDir, `${id}.original`)
+
+async function noteShipped(cacheDir: string, id: string, original: boolean): Promise<void> {
+  try {
+    if (original) {
+      shippedOriginals.set(id, true)
+      await mkdir(cacheDir, { recursive: true })
+      await writeFile(originalMarker(cacheDir, id), '')
+    } else {
+      await rm(originalMarker(cacheDir, id), { force: true })
+      shippedOriginals.delete(id)
+    }
+  } catch {
+    // A read-only cache dir: a server build in this process still knows.
+    shippedOriginals.set(id, original)
+  }
+}
+
+/** Delete the unfinished entries of builds that were killed. A younger one can belong to a build that runs now. */
+export async function removeAbandonedWrites(cacheDir: string): Promise<void> {
+  const dayAgo = Date.now() - 24 * 60 * 60 * 1000
+  const unfinished = (await readdir(cacheDir).catch(() => [])).filter((file) => file.includes('.bin.tmp.'))
+  await Promise.all(
+    unfinished.map(async (file) => {
+      const path = join(cacheDir, file)
+      try {
+        if ((await stat(path)).mtimeMs < dayAgo) await rm(path)
+      } catch {
+        // Another build was faster, or the folder is read-only.
+      }
+    }),
+  )
 }
 
 /**
@@ -54,7 +109,12 @@ interface ProcessOptions {
  *   pool), where they used to run one after another.
  * - Each variant is keyed by the source bytes plus width, format, quality and
  *   the libvips version, and cached under `cacheDir`, so an unchanged image
- *   costs a file read on the next build instead of a re-encode.
+ *   costs a file read on the next build instead of a re-encode. A variant that
+ *   fails to encode ships as the original, with a warning, and is not cached:
+ *   the next build tries again. The original has a name of its own, because
+ *   browsers would keep it under the variant's name for a year.
+ * - Only a client build picks between the two names. A server build repeats
+ *   its choice, whatever happens to its own encode.
  * - Output stays in memory and goes straight to `emitFile`; it is no longer
  *   written into the output directory first and read back.
  * - File names carry a content hash (`hero-1a2b3c4d-640.webp`). They are
@@ -84,23 +144,37 @@ export async function processImage(
   const encoded = await Promise.all(
     jobs.map(async ({ format, width }) => {
       const quality = opts.qualityFor(format)
-      const key = createHash('sha256')
-        .update(`${inputHash}|${width}|${format}|${quality}|${encoderId}`)
-        .digest('hex')
-      const bytes = await cachedEncode(opts.cacheDir, key, sharp !== null, () =>
-        encodeVariant(sharp, input, width, format, quality).catch((err: unknown) => {
-          // Same fallback as before (ship the original bytes), but no longer
-          // silent: a variant that failed to encode is named.
-          // oxlint-disable-next-line no-console
-          console.warn(
-            `[Pyreon] image: could not encode ${basename(absPath)} as ${format} at ${width}px, shipping the original: ${String(err)}`,
-          )
+      const keyOf = (encoder: string) =>
+        createHash('sha256')
+          .update(`${CACHE_VERSION}|${inputHash}|${width}|${format}|${quality}|${encoder}`)
+          .digest('hex')
+      const variant = (hash: string, bytes: Uint8Array) => ({ file: `${name}-${hash.slice(0, 8)}-${width}.${format}`, width, format, bytes })
+      const key = keyOf(encoderId)
+      const id = `${name}-${key}`
 
-          return input
-        }),
-      )
+      if (opts.serverBuild && (shippedOriginals.get(id) ?? existsSync(originalMarker(opts.cacheDir, id)))) {
+        return variant(keyOf('copy'), input)
+      }
 
-      return { file: `${name}-${key.slice(0, 8)}-${width}.${format}`, width, format, bytes }
+      try {
+        const bytes = await cachedEncode(opts.cacheDir, key, sharp !== null, () =>
+          encodeVariant(sharp, input, width, format, quality),
+        )
+        if (!opts.serverBuild) await noteShipped(opts.cacheDir, id, false)
+
+        return variant(key, bytes)
+      } catch (err) {
+        // The client build has the variant, and its file is the one that visitors get.
+        if (opts.serverBuild) return variant(key, input)
+
+        // oxlint-disable-next-line no-console
+        console.warn(
+          `[Pyreon] image: could not encode ${basename(absPath)} as ${format} at ${width}px, shipping the original: ${String(err)}`,
+        )
+        await noteShipped(opts.cacheDir, id, true)
+
+        return variant(keyOf('copy'), input)
+      }
     }),
   )
 
@@ -135,6 +209,7 @@ export async function processImage(
   }
 }
 
+/** The cached bytes for `key`, or what `encode` gives, which is then cached. Rejects only when `encode` does. */
 async function cachedEncode(
   cacheDir: string,
   key: string,
@@ -153,7 +228,8 @@ async function cachedEncode(
   if (cacheable) {
     try {
       await mkdir(cacheDir, { recursive: true })
-      await writeFile(path, bytes)
+      // Whole or not at all: an entry is read back unchecked, so a killed build or a full disk must not leave a cut one.
+      await writeFileAtomic(path, bytes)
     } catch {
       // A read-only cache dir costs the next build a re-encode, nothing else.
     }
@@ -259,7 +335,11 @@ export function parseWebPDimensions(buffer: Buffer): {
   return { width: 0, height: 0 }
 }
 
-/** Resize + encode one variant; without sharp the original bytes pass through. */
+/**
+ * Resize + encode one variant; without sharp the original bytes pass through.
+ * Of the encode options only `quality` is in the cache key: raise
+ * `CACHE_VERSION` when another one changes.
+ */
 async function encodeVariant(
   sharp: Sharp | null,
   input: Buffer,
@@ -284,7 +364,7 @@ async function encodeVariant(
       break
   }
 
-  return pipeline.toBuffer()
+  return await drawPicture(sharp, input, () => pipeline.toBuffer())
 }
 
 /**
@@ -293,11 +373,9 @@ async function encodeVariant(
 async function generateBlurPlaceholder(input: string, size: number): Promise<string> {
   try {
     const sharp = await import('sharp').then((m) => m.default ?? m)
-    const buffer = await sharp(input)
-      .resize(size, size, { fit: 'inside' })
-      .blur(2)
-      .webp({ quality: 20 })
-      .toBuffer()
+    const buffer = await drawPicture(sharp, input, () =>
+      sharp(input).resize(size, size, { fit: 'inside' }).blur(2).webp({ quality: 20 }).toBuffer(),
+    )
 
     return `data:image/webp;base64,${buffer.toString('base64')}`
   } catch {
@@ -363,7 +441,7 @@ export async function generatePlaceholder(
 async function generateColorPlaceholder(input: string): Promise<string> {
   try {
     const sharp = await import('sharp').then((m) => m.default ?? m)
-    const { dominant } = await sharp(input).stats()
+    const { dominant } = await drawPicture(sharp, input, () => sharp(input).stats())
     const hex =
       '#' +
       [dominant.r, dominant.g, dominant.b]

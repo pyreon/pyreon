@@ -541,9 +541,8 @@ open class Context {
   open fun startActivity(intent: Intent) {}
 }
 
-// Thrown by startActivity when nothing on the device resolves the intent.
-// Mirrored because openUrl now CATCHES it — an unguarded startActivity
-// terminated the process on a URL the device could not open.
+// Thrown by startActivity when nothing on the device resolves the intent; the
+// test throws it, and openUrl reports false.
 // (No backticks in this comment: it lives inside a TS template literal.)
 class ActivityNotFoundException(message: String? = null) : RuntimeException(message)
 
@@ -620,6 +619,15 @@ public open class Context {
   public companion object {
     public const val CONNECTIVITY_SERVICE: String = "connectivity"
   }
+}
+`
+
+/** `android.util.Log` as PyreonLinking and PyreonPushNotificationsAndroid use it — the one `w` overload. */
+const ANDROID_LOG_STUBS = `package android.util
+
+object Log {
+  @Suppress("UNUSED_PARAMETER")
+  fun w(tag: String?, msg: String): Int = 0
 }
 `
 
@@ -778,8 +786,10 @@ public open class Context
 
 /**
  * `android.content` surface for PyreonPushNotificationsAndroid — exactly the
- * members that file touches (BroadcastReceiver, the two registerReceiver
- * overloads + RECEIVER_NOT_EXPORTED, Intent extras, IntentFilter). Own copy of
+ * members that file touches (BroadcastReceiver, unregisterReceiver, Intent
+ * extras, IntentFilter). Context has no registerReceiver here ON PURPOSE: the
+ * file registers through ContextCompat, which keeps the receiver private on every
+ * API level, and a direct call must not compile. Own copy of
  * Context per the per-service discipline: a shared superset would mask a
  * break. Signatures mirror the real SDK (nullable receiver/intent params,
  * `Intent?` returns) — a subset stub manufactures failures on correct code.
@@ -802,23 +812,25 @@ public class IntentFilter(@Suppress("UNUSED_PARAMETER") action: String)
 
 public open class Context {
   @Suppress("UNUSED_PARAMETER")
-  public fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter): Intent? = null
-  @Suppress("UNUSED_PARAMETER")
-  public fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter, flags: Int): Intent? = null
-  @Suppress("UNUSED_PARAMETER")
   public fun unregisterReceiver(receiver: BroadcastReceiver) {}
-  public companion object {
-    public const val RECEIVER_NOT_EXPORTED: Int = 4
-  }
 }
 `
 
-/**
- * `android.os` for the push edge — Build.VERSION.SDK_INT (the API-33
- * registerReceiver-flags gate) + the Bundle members the data-extras walk
- * reads. Separate from the connectivity Handler mirror: push does not touch
- * Handler, and per-service stubs mirror only their own file's usage.
- */
+/** `androidx.core` for the push edge: the one registration call, with the one flag that file may pass. */
+const ANDROIDX_PUSH_CORE_STUBS = `package androidx.core.content
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+
+public object ContextCompat {
+  public const val RECEIVER_NOT_EXPORTED: Int = 4
+  @Suppress("UNUSED_PARAMETER")
+  public fun registerReceiver(context: Context, receiver: BroadcastReceiver?, filter: IntentFilter, flags: Int): Intent? = null
+}
+`
+
 /**
  * androidx.lifecycle surface for PyreonAppStateAndroid — exactly the members
  * that file touches (Lifecycle.Event values it branches on, the observer
@@ -882,15 +894,12 @@ public class Settings {
 }
 `
 
+/**
+ * `android.os` for the push edge — the Bundle members the data-extras walk
+ * reads. Separate from the connectivity Handler mirror: push does not touch
+ * Handler, and per-service stubs mirror only their own file's usage.
+ */
 const ANDROID_PUSH_OS_STUBS = `package android.os
-
-public class Build {
-  public class VERSION {
-    public companion object {
-      public const val SDK_INT: Int = 33
-    }
-  }
-}
 
 public class Bundle {
   public fun keySet(): Set<String> = emptySet()
@@ -1964,9 +1973,11 @@ try {
   }
   const linkingContentPath = join(tempDir, 'AndroidContentLinking.kt')
   const linkingNetPath = join(tempDir, 'AndroidNet.kt')
+  const linkingLogPath = join(tempDir, 'AndroidLogLinking.kt')
   if (SERVICE === 'PyreonLinking') {
     writeFileSync(linkingContentPath, ANDROID_LINKING_CONTENT_STUBS, 'utf8')
     writeFileSync(linkingNetPath, ANDROID_NET_STUBS, 'utf8')
+    writeFileSync(linkingLogPath, ANDROID_LOG_STUBS, 'utf8')
   }
   const notifAppPath = join(tempDir, 'AndroidApp.kt')
   const notifContentPath = join(tempDir, 'AndroidContentNotif.kt')
@@ -2175,16 +2186,19 @@ try {
         ]
       : []
 
-  // PyreonPushNotificationsAndroid: its own android.content (BroadcastReceiver
-  // / registerReceiver overloads / RECEIVER_NOT_EXPORTED) + android.os (Build
-  // / Bundle) mirrors, the Compose platform LocalContext, and the CORE sibling
+  // PyreonPushNotificationsAndroid: its own android.content (BroadcastReceiver),
+  // androidx.core (ContextCompat.registerReceiver) + android.os (Bundle) mirrors, the Compose platform LocalContext, and the CORE sibling
   // (the composable returns PyreonPushNotifications and drives its
   // notificationReceived transition).
   const pushContentPath = join(tempDir, 'AndroidPushContent.kt')
   const pushOsPath = join(tempDir, 'AndroidPushOs.kt')
+  const pushCorePath = join(tempDir, 'AndroidxPushCore.kt')
+  const pushLogPath = join(tempDir, 'AndroidPushLog.kt')
   if (SERVICE === 'PyreonPushNotificationsAndroid') {
     writeFileSync(pushContentPath, ANDROID_PUSH_CONTENT_STUBS, 'utf8')
     writeFileSync(pushOsPath, ANDROID_PUSH_OS_STUBS, 'utf8')
+    writeFileSync(pushCorePath, ANDROIDX_PUSH_CORE_STUBS, 'utf8')
+    writeFileSync(pushLogPath, ANDROID_LOG_STUBS, 'utf8')
     writeFileSync(composePlatformPath, ANDROIDX_COMPOSE_PLATFORM_STUBS, 'utf8')
   }
   const pushAndroidExtras =
@@ -2192,6 +2206,8 @@ try {
       ? [
           pushContentPath,
           pushOsPath,
+          pushCorePath,
+          pushLogPath,
           composePlatformPath,
           resolve(PACKAGE_ROOT, 'src/main/kotlin/com/pyreon/runtime/PyreonPushNotifications.kt'),
         ]
@@ -2334,7 +2350,7 @@ try {
           resolve(PACKAGE_ROOT, 'src/main/kotlin/com/pyreon/runtime/PyreonGeolocation.kt'),
         ]
       : []
-  const linkingStubs = SERVICE === 'PyreonLinking' ? [linkingContentPath, linkingNetPath] : []
+  const linkingStubs = SERVICE === 'PyreonLinking' ? [linkingContentPath, linkingNetPath, linkingLogPath] : []
   // The rate-limit scheduler hops the debounced body to the main looper, so its
   // compile needs the Handler mirror written above.
   const rateLimitStubs =

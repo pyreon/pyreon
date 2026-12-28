@@ -34,6 +34,8 @@ function fixture(run: (root: string, manifests: string[]) => void, repository: s
       'changeset-patterns.ts',
       'release-channel.ts',
       'publish-ranges.ts',
+      'platform-packages.ts',
+      'heal-release-chain.ts',
     ]) {
       if (existsSync(join(SCRIPTS, name)))
         copyFileSync(join(SCRIPTS, name), join(root, 'scripts', name))
@@ -54,6 +56,12 @@ function fixture(run: (root: string, manifests: string[]) => void, repository: s
       )
       return path
     })
+    // publish.ts reads the names of the platform packages here.
+    mkdirSync(join(root, 'packages', 'core', 'compiler'))
+    writeFileSync(
+      join(root, 'packages', 'core', 'compiler', 'package.json'),
+      JSON.stringify({ name: '@pyreon/compiler', private: true, optionalDependencies: { '@pyreon/compiler-linux-x64-gnu': '0.51.0' } }),
+    )
     mkdirSync(join(root, '.changeset'))
     writeFileSync(
       join(root, '.changeset', 'config.json'),

@@ -21,13 +21,14 @@
 //
 // ## Listener lifecycle
 //
-// Exactly ONE listener slot, not a list. A router registers on init and
-// releases on deinit, and registering replaces whatever was there. That is
-// deliberate: an append-only listener list on a global is the classic
-// unbounded-growth shape (every screen that ever built a router leaks one
-// closure, and stale routers keep receiving links). One slot makes the
-// invariant "the newest live router owns inbound links", which is also the
-// correct semantic — the same rule the router uses for shared history.
+// The router ON SCREEN owns inbound links: `RouterProvider` claims them for its
+// router when it appears. Before any provider has, the newest live router does.
+// A router registers on init and releases on deinit, by identity, so the
+// registrations are exactly the live routers and cannot grow past them.
+//
+// Being the newest is not enough to own the links: SwiftUI may evaluate a view's
+// `@State` initialiser again and discard the result, which builds a second
+// router nobody sees, for as long as SwiftUI keeps the view's value.
 
 import Foundation
 
@@ -48,8 +49,9 @@ public enum PyreonDeepLink {
     /// would if the second had arrived a moment later.
     nonisolated(unsafe) private static var pending: String?
 
-    /// The single live listener (the newest router), or nil.
-    nonisolated(unsafe) private static var listener: ((String) -> Void)?
+    /// The live routers' listeners, oldest first. The last claimed one receives
+    /// links, else the last one.
+    nonisolated(unsafe) private static var listeners: [(token: UInt64, claimed: Bool, onLink: (String) -> Void)] = []
 
     /// Forward an inbound URL. The host calls this from `onOpenURL` /
     /// `application(_:open:options:)`.
@@ -67,7 +69,7 @@ public enum PyreonDeepLink {
     /// Path-level entry point (tests, and hosts that already resolved a path).
     public static func receive(path: String) {
         lock.lock()
-        let live = listener
+        let live = (listeners.last { $0.claimed } ?? listeners.last)?.onLink
         if live == nil { pending = path }
         lock.unlock()
         // Deliver OUTSIDE the lock: the listener navigates, which can build a
@@ -91,40 +93,49 @@ public enum PyreonDeepLink {
         return [path]
     }
 
-    /// Register the live router. Replaces any previous listener and returns a
-    /// release handle; the router calls it on deinit.
+    /// Register the live router as the one that receives links. Returns a
+    /// release handle, which the router calls on deinit; links then go to the
+    /// router registered before it, when that one is still live.
     public static func setListener(_ onLink: @escaping (String) -> Void) -> () -> Void {
-        lock.lock()
-        listenerToken &+= 1
-        let token = listenerToken
-        listener = onLink
-        lock.unlock()
-        // Release by IDENTITY, not by position. The disposer used to nil the
-        // slot unconditionally, so a router that registered EARLIER and
-        // deallocated LATER cleared the slot belonging to the router that had
-        // replaced it — warm deep links then died silently for the rest of the
-        // session, and because the slot is nil the next link is stashed to
-        // `pending` for a router that may never be constructed.
-        //
-        // This is leak class A, and the fix is the one this repo's own
-        // `_disposableBeforeEachGuards` already uses: compare a token taken at
-        // registration and clear only if it is still the live one.
-        return {
-            lock.lock()
-            if listenerToken == token { listener = nil }
-            lock.unlock()
-        }
+        let token = register(onLink)
+
+        return { release(token) }
     }
 
-    /// Identifies the CURRENT registration, so a stale disposer is a no-op.
+    static func register(_ onLink: @escaping (String) -> Void) -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        listenerToken &+= 1
+        listeners.append((listenerToken, false, onLink))
+        return listenerToken
+    }
+
+    /// By IDENTITY, not by position: routers are released in any order.
+    static func release(_ token: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        listeners.removeAll { $0.token == token }
+    }
+
+    /// The router registered as `token` is on screen: it receives links now.
+    static func claim(_ token: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let at = listeners.firstIndex(where: { $0.token == token }) else { return }
+        var entry = listeners.remove(at: at)
+        entry.claimed = true
+        listeners.append(entry)
+    }
+
+    /// Identifies each registration, so a release removes its own and no other.
     private static var listenerToken: UInt64 = 0
 
-    /// Test seam — clears both slots so one test's link cannot leak into the
+    /// Test seam — clears the pending link and the listeners so one test's link cannot leak into the
     /// next.
     public static func reset() {
         lock.lock()
         pending = nil
-        listener = nil
+        listeners = []
         lock.unlock()
     }
 

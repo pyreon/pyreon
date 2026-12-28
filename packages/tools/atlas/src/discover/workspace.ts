@@ -37,7 +37,10 @@ import { discoverComponents } from './discover'
 const MAX_GLOB_DEPTH = 6
 
 /** Directories never worth descending into while expanding a glob. */
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'lib', 'build', 'coverage', '.next'])
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'coverage'])
+
+/** Build output, but only beside a `package.json`: `packages/lib` can be a workspace package. */
+const PACKAGE_OUTPUT_DIRS = new Set(['lib', 'build'])
 
 const readJson = (file: string): Record<string, unknown> | null => {
   try {
@@ -180,10 +183,11 @@ function childDirs(dir: string, depth: number): string[] {
     return []
   }
   const out: string[] = []
+  const isPackage = entries.some((entry) => entry.name === 'package.json')
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const name = String(entry.name)
-    if (name.startsWith('.') || SKIP_DIRS.has(name)) continue
+    if (name.startsWith('.') || SKIP_DIRS.has(name) || (isPackage && PACKAGE_OUTPUT_DIRS.has(name))) continue
     const full = join(dir, name)
     out.push(full)
     if (depth > 1) out.push(...childDirs(full, depth - 1))

@@ -81,23 +81,27 @@ describe('notFound', () => {
 // ─── prefetchLoaderData — request-arg branch (line 65) ──────────────────────
 
 describe('prefetchLoaderData — request arg passes through', () => {
+  // The server shape: the router is created for the URL it loads.
   function makeRouter(routes: RouteRecord[]): RouterInstance {
-    return createRouter({ routes, url: 'http://localhost/' }) as RouterInstance
+    return createRouter({ routes, url: '/data' }) as RouterInstance
   }
 
   it('without request arg the loader receives no request field (line 65 false)', async () => {
     let sawRequest: unknown
+    let ran = false
     const router = makeRouter([
       {
         path: '/data',
         component: () => null,
         loader: async (ctx: LoaderContext) => {
+          ran = true
           sawRequest = (ctx as { request?: Request }).request
           return { ok: true }
         },
       },
     ])
     await prefetchLoaderData(router, '/data')
+    expect(ran).toBe(true)
     expect(sawRequest).toBeUndefined()
   })
 

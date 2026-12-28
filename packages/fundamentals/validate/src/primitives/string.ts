@@ -252,8 +252,9 @@ export const CUID2_RE = /^[a-z][0-9a-z]+$/
 export const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/i
 // nanoid: URL-safe alphabet (A-Za-z0-9_-), any length (matches Zod 4).
 export const NANOID_RE = /^[A-Za-z0-9_-]+$/
-// emoji: one-or-more emoji code points (Unicode property escapes).
-export const EMOJI_RE = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component})+$/u
+// emoji: one-or-more emoji code points (Unicode property escapes). One character class,
+// so a code point matches in a single way and the check takes linear time.
+export const EMOJI_RE = /^[\p{Extended_Pictographic}\p{Emoji_Component}]+$/u
 // base64: standard alphabet with optional `=` padding, length a multiple of 4.
 export const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 // jwt: three base64url segments separated by dots (header.payload.signature).

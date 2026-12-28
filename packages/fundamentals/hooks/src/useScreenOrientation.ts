@@ -1,4 +1,5 @@
 import { isClient, signal } from '@pyreon/reactivity'
+import { _browserSignal, _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /** Which way round the display currently is. */
@@ -34,12 +35,15 @@ export type OrientationState = {
  * ```
  */
 export function useScreenOrientation(): OrientationState {
+  return _lasting(useScreenOrientation, null, makeScreenOrientation)
+}
+
+function makeScreenOrientation(): OrientationState {
+  // SSR has no display. Portrait is the honest default: it is what a
+  // phone-first render should assume, and the browser corrects it.
+  const onServer: { type: ScreenOrientation; angle: number } = { type: 'portrait', angle: 0 }
   const read = (): { type: ScreenOrientation; angle: number } => {
-    if (!isClient || typeof screen === 'undefined') {
-      // SSR has no display. Portrait is the honest default: it is what a
-      // phone-first render should assume, and the value corrects on mount.
-      return { type: 'portrait', angle: 0 }
-    }
+    if (!isClient || typeof screen === 'undefined') return onServer
     const so = (screen as Screen & { orientation?: { type?: string; angle?: number } })
       .orientation
     if (so?.type !== undefined) {
@@ -57,7 +61,7 @@ export function useScreenOrientation(): OrientationState {
     }
   }
 
-  const state = signal(read())
+  const state = _browserSignal(signal(read()), onServer)
 
   if (isClient) {
     const update = () => {

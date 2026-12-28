@@ -62,6 +62,7 @@ describe('the disposition covers every option', () => {
         'ssr',
         'ssrTemplate',
         'templatizeComponentChildren',
+        'users',
       ].sort(),
     )
   })

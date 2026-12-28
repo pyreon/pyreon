@@ -134,7 +134,6 @@ const rocketstyle = (({ dimensions = defaultDimensions, useBooleans = false } = 
       dimensionValues: getDimensionsValues(dimensions),
       multiKeys: getMultipleDimensions(dimensions),
       transformKeys: getTransformDimensions(dimensions),
-      styled: true,
     })
   }
   // Type-only channel (see `RocketstyleFactory`): the theme type changes, the

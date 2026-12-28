@@ -84,10 +84,15 @@ describe('nested @layer blocks are hoisted to their own top-level layer', () => 
     ])
   })
 
-  it('an unterminated block leaves the CSS unsplit, as before', () => {
+  it('a block that is still open at the end of the text is closed there, as in CSS', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const s = makeSSRSheet()
     const cls = s.insert('color: red; @layer instance{color: blue;', 'elements')
-    expect(s.getStyleRules()).toEqual([`@layer elements{.${cls}{color: red; @layer instance{color: blue;}}`])
+    expect(s.getStyleRules()).toEqual([
+      `@layer elements{.${cls}{color: red;}}`,
+      `@layer instance{.${cls}{color: blue;}}`,
+    ])
+    expect(warn).toHaveBeenCalledOnce()
   })
 
   it('a block nested in a block is the dotted sublayer, as in CSS', () => {

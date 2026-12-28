@@ -30,7 +30,7 @@ const collapseOpt = (candidates: string[], sites: Record<string, typeof SITE>) =
   collapseRocketstyle: {
     candidates: new Set(candidates),
     sites: new Map(Object.entries(sites)),
-    mode: { name: 'useMode', source: '@pyreon/ui-core' },
+    modeContext: { name: 'context', source: '@pyreon/ui-core' },
   },
 })
 

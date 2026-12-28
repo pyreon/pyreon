@@ -1,6 +1,9 @@
+// oxlint-disable-next-line typescript/triple-slash-reference -- docs/ compiles this file from source and finds the types only this way
+/// <reference path="../optional-libraries.d.ts" />
 import { isServer, signal } from '@pyreon/reactivity'
 import { cx, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
+import { loadOptionalLibrary } from '../_shared/optional-library'
 
 // ─── <Math> — KaTeX-rendered formula (PR-M audit M6) ──────────────────────
 //
@@ -30,13 +33,6 @@ export interface MathProps {
   class?: string
 }
 
-interface KatexModule {
-  renderToString: (
-    source: string,
-    options?: { displayMode?: boolean; throwOnError?: boolean; trust?: boolean },
-  ) => string
-}
-
 export function Math(props: MathProps): VNodeChild {
   const source = typeof props.children === 'string' ? props.children : ''
   const html = signal<string | null>(null)
@@ -51,16 +47,9 @@ export function Math(props: MathProps): VNodeChild {
     // component mounts on the client. SSR (or no-KaTeX builds)
     // gracefully fall back to a `<code>` element.
     void (async () => {
+      const katex = await loadOptionalLibrary('Math', 'katex', () => import('katex'))
+      if (!katex || cancelled) return
       try {
-        // KaTeX is an OPTIONAL peer dep — when absent the import
-        // rejects at runtime and we fall through to the source code
-        // fallback. The specifier is constructed at runtime so
-        // build-time bundlers don't try to resolve it.
-        const specifier = 'katex'
-        const mod = (await import(/* @vite-ignore */ specifier)) as {
-          default?: KatexModule
-        } & KatexModule
-        const katex = mod.default ?? mod
         const rendered = katex.renderToString(source, {
           displayMode: !props.inline,
           throwOnError: false,
@@ -71,10 +60,9 @@ export function Math(props: MathProps): VNodeChild {
           // Explicit rather than relying on the library default.
           trust: false,
         })
-        if (cancelled) return
         html.set(rendered)
-      } catch {
-        // KaTeX not installed — leave the fallback intact.
+      } catch (error) {
+        if (process.env.NODE_ENV !== 'production') console.warn('[Pyreon] <Math> shows its source, because KaTeX failed:', error)
       }
     })()
     return () => {

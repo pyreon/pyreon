@@ -1,4 +1,4 @@
-// `npx create-multiplatform --help` exited 1 and printed nothing to stdout.
+// `create-multiplatform --help` exited 1 and printed nothing to stdout.
 //
 // `--help` fell through to `parseArgs`, which saw no project name and THREW.
 // The usage line went to stderr and the process exited non-zero — so any script
@@ -56,6 +56,7 @@ describe('--help', () => {
   it('shares ONE usage string between the help and error paths', () => {
     // Two copies would drift; the error path must quote the same text help does.
     expect(() => parseArgs([])).toThrow(USAGE)
-    expect(USAGE).toContain('create-multiplatform')
+    // The npm package name: the bin name works only where the package is installed.
+    expect(USAGE).toContain('bun create @pyreon/multiplatform')
   })
 })

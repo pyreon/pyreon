@@ -13,7 +13,7 @@
 //     outcome, every log line, how many times the token was read) and the vectors must be equal.
 //
 // The scenarios target the places the two could plausibly disagree: header-name case, a nil vs empty token, the
-// origin boundary, the equal-jitter formula and its 20s cap, `Retry-After` in both forms against `maxDelay`, network
+// origin boundary, the equal-jitter formula and its 20s cap, `Retry-After` in both forms against `maxDelayMs`, network
 // errors with `network` on and off, non-idempotent verbs, and ORDER — `[bearer, retry]` and `[retry, bearer]` differ
 // on the web, including the in-place-mutation case where a later token read returns null.
 
@@ -127,7 +127,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: 'retry-after-capped',
-    chain: [{ kind: 'retry', opts: '{ maxDelay: 1500 }', web: { maxDelay: 1500 } }],
+    chain: [{ kind: 'retry', opts: '{ maxDelayMs: 1500 }', web: { maxDelayMs: 1500 } }],
     script: [429, 200],
     respHeaders: { 'retry-after': '2' },
   },

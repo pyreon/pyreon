@@ -3,13 +3,8 @@ import { Button, Field, Inline, Stack, Text } from '@pyreon/primitives'
 import { signal } from '@pyreon/reactivity'
 
 /**
- * The live counterpart to the "Quick start" snippet on the
- * `@pyreon/primitives` docs page — the exact same component, mounted for
- * real. On THIS page (web) `<Stack>` / `<Inline>` / `<Text>` / `<Field>` /
- * `<Button>` resolve to their `src/web/` implementations (a `<div>`, a
- * `<span>`, an `<input>`, a `<button>`); on an iOS/Android build, PMTC
- * intercepts this same JSX at compile time and emits SwiftUI/Compose
- * instead — the import is a type-anchor there, never invoked.
+ * Add a few todos. In the browser, `<Stack>`, `<Text>`, `<Field>` and `<Button>` become
+ * ordinary HTML elements. The same file is the source of the iOS and Android view.
  */
 export default function TodoApp() {
   const draft = signal('')

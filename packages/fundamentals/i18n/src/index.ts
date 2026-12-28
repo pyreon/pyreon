@@ -8,8 +8,9 @@ import { registerSingleton } from '@pyreon/reactivity'
 registerSingleton(__pkgName, __pkgVersion, import.meta.url)
 
 export type { I18nProviderProps } from './context'
-export { I18nContext, I18nProvider, useI18n } from './context'
+export { I18nContext, I18nProvider, provideI18n, useI18n } from './context'
 export { createI18n } from './create-i18n'
+export { localeDirection } from './direction'
 export { interpolate } from './interpolation'
 export { matchLocale, preferredLocales } from './locale-match'
 export { resolvePluralCategory } from './pluralization'

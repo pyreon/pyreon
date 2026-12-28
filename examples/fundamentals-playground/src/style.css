@@ -34,7 +34,7 @@ body {
   list-style: none;
 }
 
-/* The nav items are RouterLink anchors (see routes/_layout.tsx). */
+/* The nav items are Link anchors (see routes/_layout.tsx). */
 .sidebar a {
   display: block;
   padding: 10px 20px;

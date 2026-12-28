@@ -9,13 +9,13 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { RouterLink, RouterView } from '@pyreon/router'
+import { Link, RouterView } from '@pyreon/router'
 import { query } from '@pyreon/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ISLANDS_ONLY_SELECTOR, islandsOnlyPages, startClient } from '../client'
 import { ISLANDS_ONLY_MARKER } from '../render-page'
 
-const Home: ComponentFn = () => h('main', { id: 'home' }, h(RouterLink, { to: '/static?x=1#top', id: 'to-static' }, 'static'))
+const Home: ComponentFn = () => h('main', { id: 'home' }, h(Link, { to: '/static?x=1#top', id: 'to-static' }, 'static'))
 const StaticPage: ComponentFn = () => h('main', { id: 'static' }, 'static')
 
 const routes = [

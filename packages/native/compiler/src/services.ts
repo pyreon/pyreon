@@ -123,6 +123,31 @@ export interface ServiceDescriptor {
    * runtime's optional where a value is required (swiftc: "value of optional type 'String?' must be unwrapped").
    */
   readonly methodReturns?: Readonly<Record<string, TypeIR>>
+  /**
+   * A member METHOD's parameters, by name, in order. An argument is built as its parameter's type: an object literal
+   * for a parameter typed as one of `structs` becomes that runtime type (`PyreonPaymentActions(purchase:restore:)`),
+   * and so does the object literal a closure parameter returns (`pay.connect(() => ({ purchase, restore }))`). A
+   * Swift argument label (`register:`) is written when the parameter names one. Without it the literal had no
+   * contextual type and lowered to a tuple, which built on neither target (#5105).
+   */
+  readonly methodParams?: Readonly<Record<string, readonly ServiceParam[]>>
+  /** The runtime structs `methodParams` names, with their fields in initialiser order. */
+  readonly structs?: readonly RuntimeStruct[]
+}
+
+/** One parameter of a service method (`ServiceDescriptor.methodParams`). */
+export interface ServiceParam {
+  readonly type: TypeIR
+  /** The Swift argument label, when the runtime declares one (`connect(register:)`). Kotlin passes by position. */
+  readonly swiftLabel?: string
+}
+
+/** A runtime struct a service method takes, built field by field from an object literal. */
+export interface RuntimeStruct {
+  /** The runtime type's name on both targets (`PyreonPaymentActions`). */
+  readonly name: string
+  /** The fields in initialiser order. An `optional` field may be left out; the initialiser's default applies. */
+  readonly fields: readonly { readonly name: string; readonly type: TypeIR; readonly optional?: true }[]
 }
 
 /** Render a descriptor's Kotlin lines for a Kotlin identifier. */

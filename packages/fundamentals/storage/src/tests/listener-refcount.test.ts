@@ -50,10 +50,10 @@ describe('useStorage — cross-tab listener refcount (regression)', () => {
     expect(countCalls(addSpy, 'storage')).toBe(1)
     expect(countCalls(removeSpy, 'storage')).toBe(0)
 
-    sa.stop()
+    sa.dispose()
     expect(countCalls(removeSpy, 'storage')).toBe(0) // still one retained
 
-    sb.stop()
+    sb.dispose()
     expect(countCalls(removeSpy, 'storage')).toBe(1) // now detached
   })
 
@@ -62,14 +62,14 @@ describe('useStorage — cross-tab listener refcount (regression)', () => {
     const a = scope.runInScope(() => useStorage('a', 0))
     a.remove()
     expect(countCalls(removeSpy, 'storage')).toBe(0)
-    scope.stop()
+    scope.dispose()
     expect(countCalls(removeSpy, 'storage')).toBe(1)
   })
 
   it('reattaches cleanly when a new signal is created after full disposal', () => {
     const scope = effectScope()
     scope.runInScope(() => useStorage('a', 0))
-    scope.stop()
+    scope.dispose()
     expect(countCalls(addSpy, 'storage')).toBe(1)
     expect(countCalls(removeSpy, 'storage')).toBe(1)
 

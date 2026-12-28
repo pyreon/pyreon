@@ -5,12 +5,14 @@ export {
   createYjsDoc,
   YjsAdapter,
   YjsCrdtDoc,
+  type YjsDocOptions,
   yjsAdapter,
 } from './crdt/yjs-adapter'
 export { connectViaBroadcastChannel, connectYDocs } from './crdt/yjs-transport'
 export {
   type WebSocketTransport,
   type WebSocketTransportOptions,
+  type WebSocketTransportUrl,
   connectViaWebSocket,
 } from './crdt/yjs-ws-transport'
 export { type YjsPersistence, persistViaIndexedDB } from './crdt/yjs-persistence'

@@ -22,7 +22,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createISRHandler } from '../isr'
 import { _isrFsIndexStats, createFsStore } from '../isr-fs-store'
 
@@ -210,6 +210,30 @@ describe('createFsStore — crash safety and upgrades', () => {
     expect(await b.get('/a')).toEqual(entry())
     expect(await b.get('/b')).toBeUndefined()
     expect(files()).toHaveLength(1)
+  })
+
+  it('two containers that share the folder write the same page at once', async () => {
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    // A store that cannot write says nothing, so the test asks the renames.
+    const rename = vi.fn(actual.rename)
+    vi.doMock('node:fs/promises', () => ({ ...actual, rename }))
+    try {
+      // Each has its own copy of the module, and both have the same process id.
+      const containers = []
+      for (let i = 0; i < 2; i++) {
+        vi.resetModules()
+        const { createFsStore: create } = await import('../isr-fs-store')
+        containers.push(create(dir))
+      }
+      for (const store of containers) await store.get('/a')
+      for (let round = 0; round < 20; round++) await Promise.all(containers.map((store) => store.set('/a', entry(String(round)))))
+    } finally {
+      vi.doUnmock('node:fs/promises')
+      vi.resetModules()
+    }
+    expect(rename.mock.settledResults.map(({ type }) => type)).toEqual(Array.from({ length: 40 }, () => 'fulfilled'))
+    expect(files()).toHaveLength(1)
+    expect(await createFsStore(dir).get('/a')).toEqual(entry('19'))
   })
 
   it('an unparseable entry reads as a miss', async () => {

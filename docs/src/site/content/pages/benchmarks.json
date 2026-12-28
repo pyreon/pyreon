@@ -355,11 +355,11 @@
     ],
     [
       "Svelte 5",
-      16.1
+      18.4
     ],
     [
       "Pyreon",
-      18.5
+      21.7
     ],
     [
       "Vue 3",
@@ -593,7 +593,7 @@
     ],
     [
       "Bundle size",
-      "18.5 KB for the same app. Solid ships 7.7 KB, Preact 10.1 KB, Svelte 16.1 KB."
+      "21.7 KB for the same app. Solid ships 7.7 KB, Preact 10.1 KB, Svelte 18.4 KB."
     ],
     [
       "Small route tables",
@@ -687,17 +687,17 @@
     ],
     [
       "Any figure older than 2026-11-05",
-      "This record supersedes every earlier run. Sections a later run did not re-measure keep their figures and their date: row board and core scenarios 2026-11-26 (with four row-board verdicts held at their 2026-11-25 values), bundle 2026-11-24, the rest 2026-11-05."
+      "This record supersedes every earlier run. Sections a later run did not re-measure keep their figures and their date: row board and core scenarios 2026-11-26 (with four row-board verdicts held at their 2026-11-25 values), bundle 2026-12-24, the rest 2026-11-05."
     ]
   ],
   "competitors": [
     "react 19.3.1",
     "vue 3.5.45",
     "Vue Vapor 3.6.0-rc.11",
-    "svelte 5.57.3",
+    "svelte 5.57.3 (bundle: 5.60.2)",
     "solid-js 1.9.19",
     "Solid 2.0.3",
-    "preact 11.2.0",
+    "preact 11.2.0 (bundle: 11.3.0)",
     "octane 0.19.2",
     "@xyflow/react 12.12.0",
     "echarts 6.1.0",
@@ -780,25 +780,25 @@
       "source": "BENCHMARKS.md 2026-11-26 §1, create 10,000 row"
     },
     {
-      "stat": "3.8×",
+      "stat": "3.2×",
       "label": "less JavaScript than React 19 for the same app",
-      "condition": "18.5 KB vs 69.6 KB gzip -9, the same keyed-table app per framework (sizes are deterministic)",
-      "source": "BENCHMARKS.md 2026-11-24 §7"
+      "condition": "21.7 KB vs 69.6 KB gzip -9, the same keyed-table app per framework (sizes are deterministic)",
+      "source": "BENCHMARKS.md 2026-12-24 §7"
     },
     {
       "stat": "6.5×",
       "label": "faster server rendering than React 19 at 1,000 rows",
-      "condition": "compiled SSR, 109.9 vs 714.4 µs per render, one run",
+      "condition": "compiled SSR, 109.9 vs 714.4 µs per render, one run under Bun, 2026-11-05",
       "source": "BENCHMARKS.md 2026-11-05 §5, compiled SSR table"
     },
     {
       "stat": "8.7×",
       "label": "faster than ECharts 6 mounting a 100,000-point line chart",
-      "condition": "4.36 vs 37.95 ms, real Chromium, one run",
+      "condition": "4.36 vs 37.95 ms, real Chromium, one run, 2026-11-05",
       "source": "BENCHMARKS.md 2026-11-05 §2, charts vs ECharts 6"
     }
   ],
-  "caveat": "Synthetic, author-run, one machine (Apple M3 Max), Chromium only. Row board and core scenarios re-measured 2026-11-26 (three row-board wins held back), bundle 2026-11-24; other sections 2026-11-05. Reproduce: pyreon.dev/docs/benchmarks",
+  "caveat": "Synthetic, author-run, one machine (Apple M3 Max), Chromium only. Row board and core scenarios re-measured 2026-11-26 (three row-board wins held back), bundle 2026-12-24; other sections 2026-11-05. Reproduce: pyreon.dev/docs/benchmarks",
   "lossesSection": {
     "title": "Every loss, in one list.",
     "intro": "Wins lead this page. Everything else is here too: every loss from §13 of the record, in one list. We publish where we lose, so you can trust where we win."
@@ -866,7 +866,7 @@
     "hero": {
       "eyebrow": "Benchmarks · record of {date} · {count} competitor libraries",
       "title": "Every result, on the table.",
-      "lede": "Real Chromium, production builds, medians with 95% confidence intervals and a correctness check before anything is timed. The row board and the core scenarios run twice, and a win has to win both runs. Re-measured 2026-11-26 on fixtures where every framework builds the same DOM, with Solid 2.0 stable and Vue's Vapor release candidate beside Solid 1.9 and Vue 3. That session ran the row board's small operations faster for every framework than the day before, so the wins it alone measured are held back. Published as measured, including what got worse; the bundle is from 2026-11-24 and sections not re-run keep their 2026-11-05 figures. Every number on every Pyreon page comes from here.",
+      "lede": "Real Chromium, production builds, medians with 95% confidence intervals and a correctness check before anything is timed. The row board and the core scenarios run twice, and a win has to win both runs. Re-measured 2026-11-26 on fixtures where every framework builds the same DOM, with Solid 2.0 stable and Vue's Vapor release candidate beside Solid 1.9 and Vue 3. That session ran the row board's small operations faster for every framework than the day before, so the wins it alone measured are held back. Published as measured, including what got worse; the bundle is from 2026-12-24 and sections not re-run keep their 2026-11-05 figures. Every number on every Pyreon page comes from here.",
       "statsLabel": "Headline results",
       "jumpsLabel": "On this page"
     },
@@ -951,10 +951,10 @@
     "ssr": {
       "label": "server rendering",
       "title": "The fastest server render we measured, at every size.",
-      "text": "Compiled SSR, idiomatic per framework, µs per render (overnight run).",
+      "text": "Compiled SSR, idiomatic per framework, µs per render (one run under Bun, 2026-11-05).",
       "chart": "Server rendering chart",
       "table": "As a table",
-      "caption": "Compiled SSR, µs per render (lower is better), one run",
+      "caption": "Compiled SSR, µs per render (lower is better), one run under Bun, 2026-11-05",
       "columns": {
         "rows": "Rows",
         "pyreon": "Pyreon",
@@ -1002,7 +1002,7 @@
         "framework": "Framework",
         "kb": "KB gzip"
       },
-      "run": "Sizes are deterministic · 2026-11-24"
+      "run": "Sizes are deterministic · 2026-12-24"
     },
     "reactivity": {
       "label": "reactivity core · ns/op",

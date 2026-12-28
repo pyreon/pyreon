@@ -1,4 +1,4 @@
-import { h } from '@pyreon/core'
+import { h, useColorMode } from '@pyreon/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { init } from '../config'
 
@@ -39,21 +39,6 @@ describe('PyreonUI — coreContext.theme getter', () => {
 })
 
 // --------------------------------------------------------
-// useMode — reads ModeContext from the nearest PyreonUI
-// --------------------------------------------------------
-describe('useMode', () => {
-  it('reads the resolved mode through useContext(ModeContext)', async () => {
-    const { useMode } = await import('../PyreonUI')
-    // useMode() invokes useContext(ModeContext)() — its return value is the
-    // resolved mode from the nearest provider (or the reactive-context
-    // default when none). Exercises the useMode function body; the value is a
-    // valid ThemeMode regardless of ambient provider state.
-    const mode = useMode()
-    expect(mode === 'light' || mode === 'dark').toBe(true)
-  })
-})
-
-// --------------------------------------------------------
 // getSystemMode — cached return on second resolution
 // --------------------------------------------------------
 //
@@ -66,13 +51,13 @@ describe('PyreonUI — system mode cached resolution', () => {
 
     // First system resolution populates `_systemMode`.
     PyreonUI({ theme, mode: 'system', children: null })
-    expect(getProvideValue(2)()).toBe('light')
+    expect(useColorMode()()).toBe('light')
 
     provideSpy.mockClear()
 
     // Second system resolution → getSystemMode hits the cached-return branch.
     PyreonUI({ theme, mode: 'system', children: null })
-    expect(getProvideValue(2)()).toBe('light')
+    expect(useColorMode()()).toBe('light')
   })
 })
 
@@ -132,14 +117,12 @@ describe('PyreonUI — OS prefers-dark system mode', () => {
       // mounting PyreonUI, exactly as a real app always has it loaded.
       await import('@pyreon/unistyle')
       const mod = await import('../PyreonUI')
-      const spy = vi.spyOn(await import('@pyreon/core'), 'provide')
-      spy.mockClear()
+      const core = await import('@pyreon/core')
       mod.PyreonUI({ theme, mode: 'system', children: null })
-      // ModeContext getter (3rd provide) resolves through getSystemMode →
+      // The provided mode resolves through getSystemMode →
       // prefersDark true → signal initialized to 'dark'.
-      const modeGetter = spy.mock.calls[2]![1] as () => string
+      const modeGetter = core.useColorMode()
       expect(modeGetter()).toBe('dark')
-      spy.mockRestore()
     } finally {
       vi.unstubAllGlobals()
       vi.resetModules()

@@ -25,7 +25,7 @@
     {
       "n": 3,
       "title": "Keep shipping",
-      "text": "Function components behave like React: `useState` returns the value, the body re-runs, deps arrays are honoured. Before you deploy, check the four known gaps: class components are stubs, transitions run synchronously, a child's state resets when its parent re-renders (lift that state up), and libraries that reach into React internals will not run.",
+      "text": "Components behave like React: `useState` returns the value, the body re-runs, deps arrays are honoured, and a child keeps its state when its parent re-renders. Before you deploy, check the two known gaps: there is no concurrent rendering, so a transition defers nothing, and libraries that reach into React internals will not run.",
       "file": null,
       "code": null
     },
@@ -94,8 +94,8 @@
       "path": "packages/tools/vite-plugin/package.json; packages/tools/react-compat/package.json (peerDependencies)"
     },
     {
-      "claim": "Value + re-render model, deps arrays honoured; known gaps (class stubs, sync transitions, nested state reset, React internals)",
-      "path": "packages/tools/react-compat/README.md (Key differences, Gotchas, Third-party)"
+      "claim": "Value + re-render model, deps arrays honoured; known gaps (no concurrent rendering, React internals)",
+      "path": "packages/tools/react-compat/README.md (Key differences, Gotchas, React libraries)"
     },
     {
       "claim": "nativeCompat() makes a component run in Pyreon's setup frame inside a compat app",

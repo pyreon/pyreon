@@ -12,14 +12,14 @@
 // MEMBER NAMES AND TRANSITION SEMANTICS MIRROR `PyreonPushNotifications`
 // EXACTLY:
 //
-//   token             String?                  -> string | null
-//   lastNotification  PyreonPushNotification?  -> PyreonPushNotification | null
-//   notifications     [PyreonPushNotification] -> PyreonPushNotification[]
-//   isAuthorized      Bool                     -> boolean
-//   error             Error?                   -> string | null (rendered — the
+//   token             String?                  -> () => string | null
+//   lastNotification  PyreonPushNotification?  -> () => PyreonPushNotification | null
+//   notifications     [PyreonPushNotification] -> () => PyreonPushNotification[]
+//   isAuthorized      Bool                     -> () => boolean
+//   error             Error?                   -> () => string | undefined (rendered — the
 //                       compiler's SERVICE_OPTIONAL_FIELDS types `push.error`
 //                       as `string`)
-//   isRegistered      (NOT reactive — mirrors the native @ObservationIgnored)
+//   isRegistered      () => boolean (NOT reactive — mirrors the native @ObservationIgnored)
 //   tokenReceived / notificationReceived / authorize / fail
 //   start(register) / stop()
 //
@@ -43,8 +43,12 @@
 //   - `fail` keeps the prior token + notifications (stale-while-error).
 //   - `start` is idempotent — a second call while registered does NOT invoke
 //     `register` again; `stop` is safe when not started and safe twice.
+//   - the registration ends with the component (the native emit calls `stop()`
+//     when the screen goes away).
 
 import { batch, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
+import { onHookEnd } from './lifecycle'
 
 /**
  * A received push notification — title + body + string payload. Mirrors the
@@ -71,21 +75,21 @@ export interface PyreonPushHandlers {
 /** Push-state handle. Mirrors the native `PyreonPushNotifications`. */
 export interface UsePushResult {
   /** The device/subscription token, or `null` until registered. */
-  readonly token: string | null
+  token: () => string | null
   /** Most recent inbound notification, or `null` before the first. */
-  readonly lastNotification: PyreonPushNotification | null
+  lastNotification: () => PyreonPushNotification | null
   /** Every inbound notification in arrival order. */
-  readonly notifications: PyreonPushNotification[]
+  notifications: () => PyreonPushNotification[]
   /** True once the user grants notification permission. */
-  readonly isAuthorized: boolean
-  /** Most recent failure, or `null` on success / before first start. */
-  readonly error: string | null
+  isAuthorized: () => boolean
+  /** Most recent failure, or `undefined` on success / before first start. */
+  error: () => string | undefined
   /**
    * True between a matched `start`/`stop` pair. Deliberately NOT reactive —
    * the native field is `@ObservationIgnored` for the same reason (it is
    * lifecycle bookkeeping, not render state).
    */
-  readonly isRegistered: boolean
+  isRegistered: () => boolean
   /** Record the device token (clears `error`). */
   tokenReceived(token: string): void
   /** Record an inbound notification. */
@@ -97,8 +101,8 @@ export interface UsePushResult {
   /**
    * Begin forwarding push events via the app-supplied `register`, which
    * receives the handler thunks and returns an unregister thunk stored for
-   * `stop()`. Idempotent — a second call while registered is a no-op and
-   * `register` is NOT invoked again.
+   * `stop()`, which also runs when the component is removed. Idempotent — a
+   * second call while registered is a no-op and `register` is NOT invoked again.
    */
   start(register: (handlers: PyreonPushHandlers) => () => void): void
   /** Stop forwarding and release the registration. Safe when not started. */
@@ -110,11 +114,15 @@ export interface UsePushResult {
  * `usePush` story. See the header for the exact native mirror contract.
  */
 export function usePush(): UsePushResult {
+  return _lasting(usePush, null, makePush)
+}
+
+function makePush(): UsePushResult {
   const token = signal<string | null>(null)
   const lastNotification = signal<PyreonPushNotification | null>(null)
   const notifications = signal<PyreonPushNotification[]>([])
   const isAuthorized = signal(false)
-  const error = signal<string | null>(null)
+  const error = signal<string | undefined>(undefined)
 
   let started = false
   let unregister: (() => void) | null = null
@@ -122,7 +130,7 @@ export function usePush(): UsePushResult {
   const tokenReceived = (next: string): void => {
     batch(() => {
       token.set(next)
-      error.set(null)
+      error.set(undefined)
     })
   }
   const notificationReceived = (notification: PyreonPushNotification): void => {
@@ -138,44 +146,38 @@ export function usePush(): UsePushResult {
     error.set(failure)
   }
 
+  const stop = (): void => {
+    if (!started) return
+    started = false
+    unregister?.()
+    unregister = null
+  }
+  const gone = onHookEnd(stop)
+
   return {
-    get token() {
-      return token()
-    },
-    get lastNotification() {
-      return lastNotification()
-    },
-    get notifications() {
-      return notifications()
-    },
-    get isAuthorized() {
-      return isAuthorized()
-    },
-    get error() {
-      return error()
-    },
-    get isRegistered() {
-      return started
-    },
+    token,
+    lastNotification,
+    notifications,
+    isAuthorized,
+    error,
+    isRegistered: () => started,
     tokenReceived,
     notificationReceived,
     authorize,
     fail,
     start(register) {
-      if (started) return
+      if (started || gone()) return
       started = true
-      unregister = register({
+      const end = register({
         onToken: tokenReceived,
         onNotification: notificationReceived,
         onAuthorization: authorize,
         onError: fail,
       })
+      // One of the handlers can have called `stop()` before `register` returned.
+      if (started) unregister = end
+      else end()
     },
-    stop() {
-      if (!started) return
-      started = false
-      unregister?.()
-      unregister = null
-    },
+    stop,
   }
 }

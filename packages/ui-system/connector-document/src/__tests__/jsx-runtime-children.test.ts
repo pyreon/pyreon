@@ -8,7 +8,7 @@ import { extractDocumentTree } from '../extractDocumentTree'
 // The extractor must read both, by the runtime's rule (props.children wins),
 // and hand components the props the runtime would: compiler reactive-prop
 // thunks (`_rp`) become getters. Each tree is built through the REAL `h()` and
-// the REAL `jsx()`, plus a hand-built vnode; the compiled-JSX path (the real
+// the REAL `jsx()`; the compiled-JSX path (the real
 // compiler) is covered in @pyreon/document-primitives'
 // `jsx-compiled-extraction.test.ts`.
 
@@ -69,12 +69,8 @@ describe('extractDocumentTree — children from h(), jsx() and props.children', 
     expect(extractDocumentTree(tree)).toEqual(expected)
   })
 
-  it('a hand-built vnode: props.children wins over vnode.children, like the runtime', () => {
-    const vnode = {
-      type: Doc,
-      props: { children: { type: Text, props: { children: 'from props' }, children: [] } },
-      children: [{ type: Text, props: {}, children: ['from vnode'] }],
-    }
+  it('props.children wins over vnode.children, like the runtime', () => {
+    const vnode = h(Doc, { children: jsx(Text, { children: 'from props' }) }, h(Text, {}, 'from vnode'))
     expect(extractDocumentTree(vnode).children).toEqual([
       { type: 'text', props: {}, children: ['from props'] },
     ])
@@ -84,7 +80,7 @@ describe('extractDocumentTree — children from h(), jsx() and props.children', 
     const seen: unknown[] = []
     const Heading = (props: { level?: unknown; children?: unknown }) => {
       seen.push(props.level)
-      return { type: 'div', props: { _documentProps: { level: props.level } }, children: [] }
+      return h('div', { _documentProps: { level: props.level } })
     }
     ;(Heading as unknown as { _documentType: string })._documentType = 'heading'
     let level = 2

@@ -60,7 +60,7 @@ describe('unsupported-construct diagnostics — located + actionable', () => {
   })
 
   it('unsupported unary operator is located + actionable (not a silent "")', () => {
-    const w = warningsFor('typeof name')
+    const w = warningsFor('void name')
     const hit = w.find((m) => m.includes('Unary operator'))
     expect(hit).toBeDefined()
     expect(hit!).toMatch(/^\[\d+:\d+\]/)
@@ -72,7 +72,7 @@ describe('unsupported-construct diagnostics — located + actionable', () => {
     // (Template literals AND every optional-chaining shape — member, index,
     // call — now lower, so use a still-unsupported construct — an unsupported
     // unary operator — to exercise the located-warning contract.)
-    const w = warningsFor('typeof obj')
+    const w = warningsFor('void obj')
     const hit = w.find((m) => m.includes('Unary operator'))!
     const line = Number(hit.match(/^\[(\d+):/)![1])
     expect(line).toBeGreaterThan(1)

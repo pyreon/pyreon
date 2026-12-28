@@ -52,7 +52,7 @@ describe('awareness — presence + cursors over the relay', () => {
   })
 
   it('A.setLocal → B sees A in others() (and vice-versa)', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/aw1`
     const a = createYjsDoc()
     const b = createYjsDoc()
@@ -79,7 +79,7 @@ describe('awareness — presence + cursors over the relay', () => {
   }, 30_000)
 
   it('a live cursor update (setLocalField) propagates to the other peer', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/aw-cursor`
     const a = createYjsDoc()
     const b = createYjsDoc()
@@ -104,7 +104,7 @@ describe('awareness — presence + cursors over the relay', () => {
   }, 30_000)
 
   it('a THIRD client sees existing peers INSTANTLY on join (stateful-relay join-presence)', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/aw-join`
     const a = createYjsDoc()
     const b = createYjsDoc()
@@ -152,7 +152,7 @@ describe('awareness — presence + cursors over the relay', () => {
     // socket close, or a ghost cursor/avatar lingers forever. We model the crash
     // with a RAW socket that sends presence then terminates abruptly (it never
     // sends a y-protocols removal), isolating the relay's socket-close purge.
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/aw-crash`
     const b = createYjsDoc()
     const pb = syncedAwareness<Presence>(b, { name: 'Bob' })
@@ -250,7 +250,7 @@ describe('awareness — presence + cursors over the relay', () => {
     // Lifecycle contract: the Awareness is doc-scoped (shared by transports +
     // every view). A view's dispose must detach ONLY its own listener, never
     // destroy the shared instance.
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/aw-multiview`
     const a = createYjsDoc()
     const b = createYjsDoc()
@@ -267,7 +267,7 @@ describe('awareness — presence + cursors over the relay', () => {
     )
     await waitFor(() => pb.others().some((p) => p.state.name === 'Alice'))
 
-    // Dispose the SECOND view. Pre-fix this called `aw.destroy()` on the shared
+    // Dispose the SECOND view. Pre-fix this called `aw.dispose()` on the shared
     // Awareness → killed the transport's listener + the first view. Post-fix it
     // only detaches pa2's `change` listener.
     pa2.dispose()
@@ -280,13 +280,13 @@ describe('awareness — presence + cursors over the relay', () => {
     expect(pa.others().find((p) => p.state.name === 'Bob')?.state.cursor).toEqual({ x: 7, y: 7 })
   }, 30_000)
 
-  it('doc.destroy() tears down the doc-owned awareness', () => {
+  it('doc.dispose() tears down the doc-owned awareness', () => {
     const a = createYjsDoc()
     const pa = syncedAwareness<Presence>(a, { name: 'Alice' })
     expect(peekDocAwareness(a)).toBeDefined()
     pa.dispose() // a view dispose must NOT remove the doc's awareness
     expect(peekDocAwareness(a)).toBeDefined()
-    a.destroy() // the DOC owns teardown
+    a.dispose() // the DOC owns teardown
     expect(peekDocAwareness(a)).toBeUndefined()
   })
 })

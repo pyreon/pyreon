@@ -11,7 +11,8 @@ export function _notifyChange(): void {
   // Size guard: the common case (no devtools attached) skips the for..of
   // iterator allocation on every store creation / reset.
   if (_listeners.size === 0) return
-  for (const listener of _listeners) listener()
+  // A listener that is added while it is walked waits for the next change.
+  for (const listener of [..._listeners]) if (_listeners.has(listener)) listener()
 }
 
 /** Add a registry-change listener. Returns the unsubscribe. */

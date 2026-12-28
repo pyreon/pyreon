@@ -72,6 +72,7 @@ rows.set([...rows(), { month: 'Apr', revenue: 190, target: 180 }])
 | [`Sma`](#sma-component) | component | The INDICATOR marks, from `@pyreon/charts`: `<Sma y window>` (simple moving average), `<Ema y window>` (exponential),… |
 | [`PlotChart`](#plotchart-component) | component | The array form of `<Chart>`, from `@pyreon/charts/engine`: the same engine, with marks passed as a `marks={[…]}` array… |
 | [`ChartThemeProvider`](#chartthemeprovider-component) | component | Provides ONE theme to every chart below it, in layers: the mode's built-in theme (or an outer provider's), then `theme`… |
+| [`provideChartTheme`](#providecharttheme-function) | function | The function form of `<ChartThemeProvider>`: called in the body of a component, it layers the options over the chart… |
 | [`BoxplotChart`](#boxplotchart-component) | component | A boxplot per category from RAW SAMPLES: `values={(d) => d.samples}` is reduced with `fiveNumber` (min, q1, median, q3,… |
 | [`sma`](#sma-function) | function | Indicator MARKS over a value accessor, for the finance and telemetry charts that draw a signal beside its smoothing:… |
 | [`chartToSvg`](#charttosvg-function) | function | Render a chart to a standalone `<svg>` STRING. |
@@ -390,7 +391,29 @@ const dark = signal(true) // <PyreonUI mode> sets the mode in a UI-system app
 - Reading `useChartTheme()` once at setup — it returns an ACCESSOR; call it inside the effect that draws so a mode flip repaints
 - Building a full `ChartTheme` by hand from four fields — the type has thirteen required tokens now; start from `chartThemes.light` / `.dark` and spread overrides, or pass a `Partial` to `theme`
 
-**See also:** `PlotChart` · `Arc`
+**See also:** `provideChartTheme` · `PlotChart` · `Arc`
+
+---
+
+### `provideChartTheme` `function`
+
+```ts
+(options: { theme?: Partial<ChartTheme> | (() => Partial<ChartTheme> | undefined); light?: Partial<ChartTheme>; dark?: Partial<ChartTheme> }) => void
+```
+
+The function form of `<ChartThemeProvider>`: called in the body of a component, it layers the options over the chart theme of every chart below. In source that is also compiled for iOS and Android use the component.
+
+**Example**
+
+```tsx
+function Dashboard(props: { children?: VNodeChild }) {
+  provideChartTheme({ theme: { palette: palettes.okabeIto }, dark: { background: '#0b1020' } })
+
+  return <section>{props.children}</section>
+}
+```
+
+**See also:** `ChartThemeProvider` · `useChartTheme`
 
 ---
 

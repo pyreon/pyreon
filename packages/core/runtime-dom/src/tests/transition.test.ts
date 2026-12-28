@@ -293,7 +293,7 @@ describe('TransitionGroup', () => {
         tag: 'ul',
         name: 'list',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('li', null, `item-${item.id}`),
       }),
       el,
@@ -312,7 +312,7 @@ describe('TransitionGroup', () => {
     mount(
       h(TransitionGroup, {
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, `s-${item.id}`),
       }),
       el,
@@ -332,7 +332,7 @@ describe('TransitionGroup', () => {
         tag: 'div',
         name: 'list',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, `item-${item.id}`),
       }),
       el,
@@ -355,7 +355,7 @@ describe('TransitionGroup', () => {
         tag: 'div',
         name: 'list',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, `item-${item.id}`),
       }),
       el,
@@ -388,7 +388,7 @@ describe('TransitionGroup', () => {
         tag: 'div',
         name: 'list',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, `item-${item.id}`),
         onBeforeEnter,
         onAfterEnter,
@@ -431,7 +431,7 @@ describe('TransitionGroup', () => {
         name: 'list',
         appear: true,
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, `item-${item.id}`),
         onBeforeEnter,
       }),
@@ -450,7 +450,7 @@ describe('TransitionGroup', () => {
       h(TransitionGroup, {
         tag: 'div',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number }) => h('span', null, `item-${item.id}`),
         enterFrom: 'custom-enter-from',
         enterActive: 'custom-enter-active',
@@ -469,7 +469,7 @@ describe('TransitionGroup', () => {
 
   // ─── Children (container) mode ────────────────────────────────────────────
   // The shape PMTC lowers on native — `<TransitionGroup>` wrapping a keyed
-  // `<For>` as CHILDREN, with no items/keyFn/render render-prop. Regression
+  // `<For>` as CHILDREN, with no items/by/render render-prop. Regression
   // for the native-todomvc-web mount break: the shared multi-platform TodoApp
   // uses this shape, and without children-mode the web component threw
   // `props.items is not a function` and the app never mounted.
@@ -531,7 +531,7 @@ describe('TransitionGroup', () => {
       expect(remaining).toEqual(['second'])
     })
 
-    test('items without keyFn/render warns + degrades to a plain container', async () => {
+    test('items without by/render warns + degrades to a plain container', async () => {
       const el = container()
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const items = signal([{ id: 1 }])
@@ -546,7 +546,7 @@ describe('TransitionGroup', () => {
       await new Promise<void>((r) => setTimeout(r, 20))
       expect(el.querySelector('span')?.textContent).toBe('child')
       expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('also needs `keyFn` and `render`'),
+        expect.stringContaining('also needs `by` and `render`'),
       )
       warn.mockRestore()
     })

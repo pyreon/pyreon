@@ -401,6 +401,9 @@ export function recognizeQuery(_call: CallSite, ctx: ParseContext): ExtDeclSpec 
         continue
       }
       enabled = ctx.expr(expr)
+    } else if (key === 'transfer') {
+      // Which data a server-rendered PAGE carries: there is no page here, so nothing is lost.
+      continue
     } else {
       // Every other option (`refetchInterval`, `refetchOnWindowFocus`, `retry`, `select`, `placeholderData`,
       // …) used to be dropped with no word: `enabled: false` still fetched on mount and `refetchInterval` never polled.
@@ -446,8 +449,10 @@ export function recognizeQuery(_call: CallSite, ctx: ParseContext): ExtDeclSpec 
   })
 }
 
-/** `@pyreon/http/stream`'s default `ReconnectPolicy`. */
+/** `@pyreon/http/stream`'s default `ReconnectPolicy`, with the names of the native runtime. */
 const STREAM_DEFAULT_RECONNECT = { attempts: 5, delay: 1000, maxDelay: 30_000, onEnd: false }
+/** The numbers of a `ReconnectPolicy` and their native names. The payload keeps those: it is part of the hash that names generated types. */
+const RECONNECT_NUMBERS = { attempts: 'attempts', delayMs: 'delay', maxDelayMs: 'maxDelay' } as const
 
 /** `v` is `<obj>.<prop>` — `c.signal`, `ctx.onStatus`. */
 function isMemberRead(v: AnyNode | undefined, obj: string | undefined, prop: string): boolean {
@@ -619,7 +624,7 @@ export function recognizeStream(_call: CallSite, ctx: ParseContext): ExtDeclSpec
         for (const rp of (v.properties as AnyNode[] | undefined) ?? []) {
           const rk = propName(rp)
           const rv = literalScalar(rp.value as AnyNode | undefined)
-          if ((rk === 'attempts' || rk === 'delay' || rk === 'maxDelay') && typeof rv === 'number') next[rk] = rv
+          if ((rk === 'attempts' || rk === 'delayMs' || rk === 'maxDelayMs') && typeof rv === 'number') next[RECONNECT_NUMBERS[rk]] = rv
           else if (rk === 'onEnd' && typeof rv === 'boolean') next.onEnd = rv
           else if (rk === 'shouldRetry') {
             ignored('`reconnect.shouldRetry`', 'a JS predicate — the native runtime applies the default rule: network, 408, 429 and 5xx retry')

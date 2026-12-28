@@ -1,11 +1,12 @@
-import { type Effect, effect, isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { type Effect, isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { _effectOwned, _errorHandler, _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 export interface UseInfiniteScrollOptions {
   /** Distance from bottom (px) to trigger load. Default: 100 */
   threshold?: number
   /** Whether loading is in progress (prevents duplicate calls). */
-  loading?: () => boolean
+  pending?: () => boolean
   /** Whether there's more data to load. Default: true */
   hasMore?: () => boolean
   /** Scroll direction. Default: "down" */
@@ -23,19 +24,20 @@ export interface UseInfiniteScrollResult {
  * Signal-driven infinite scroll using IntersectionObserver.
  * Calls `onLoadMore` when the user scrolls near the end of the container.
  *
+ * When it throws or its promise rejects, the error goes where the error of an
+ * effect goes (`registerErrorHandler`), once, and the next scroll near the end
+ * tries again.
+ *
  * @example
  * ```tsx
  * const items = signal<Item[]>([])
- * const loading = signal(false)
  * const hasMore = signal(true)
  *
  * const { ref } = useInfiniteScroll(async () => {
- *   loading.set(true)
  *   const next = await fetchMore()
  *   items.update(prev => [...prev, ...next])
  *   hasMore.set(next.length > 0)
- *   loading.set(false)
- * }, { loading, hasMore })
+ * }, { hasMore })
  *
  * <div ref={ref} style={{ overflowY: "auto", height: "400px" }}>
  *   <For each={items()} by={i => i.id}>
@@ -48,8 +50,23 @@ export function useInfiniteScroll(
   onLoadMore: () => void | Promise<void>,
   options?: UseInfiniteScrollOptions,
 ): UseInfiniteScrollResult {
-  const threshold = options?.threshold ?? 100
-  const direction = options?.direction ?? 'down'
+  return _lasting(useInfiniteScroll, { onLoadMore, options }, makeInfiniteScroll)
+}
+
+/** The invisible element at the end of the list that the observer watches. */
+function createSentinel(list: HTMLElement): HTMLDivElement {
+  const sentinel = list.ownerDocument.createElement('div')
+  sentinel.style.height = '1px'
+  sentinel.style.width = '100%'
+  sentinel.style.pointerEvents = 'none'
+  sentinel.setAttribute('aria-hidden', 'true')
+
+  return sentinel
+}
+
+function makeInfiniteScroll(
+  now: () => { onLoadMore: () => void | Promise<void>; options: UseInfiniteScrollOptions | undefined },
+): UseInfiniteScrollResult {
   const triggered = signal(false)
   let observer: IntersectionObserver | null = null
   let sentinel: HTMLDivElement | null = null
@@ -60,6 +77,10 @@ export function useInfiniteScroll(
   // intersection callback arriving mid-load (a resize, a re-observe) started a
   // second, concurrent load of the same page.
   let inFlight = false
+
+  // True from a load that failed until there is a reason to try again: a scroll,
+  // the end that comes back into view, or a load that the app starts itself.
+  let hasFailed = false
 
   // An IntersectionObserver only reports CHANGES. When a page lands but does
   // not fill the container, the sentinel is still visible — no change — so no
@@ -72,30 +93,43 @@ export function useInfiniteScroll(
     }
   }
 
+  const retry = () => {
+    hasFailed = false
+    recheck()
+  }
+
+  // A failed load must not retry in a tight loop, and the sentinel can stay in
+  // view, so the observer has nothing to report. The user scrolls to try again.
+  const failed = (error: unknown) => {
+    inFlight = false
+    hasFailed = true
+    containerEl?.addEventListener('scroll', retry, { once: true, passive: true })
+    _errorHandler(error)
+  }
+
   const handleIntersect = (entries: IntersectionObserverEntry[]) => {
     const entry = entries[0]
     if (!entry) return
 
     triggered.set(entry.isIntersecting)
 
-    if (entry.isIntersecting) {
-      if (inFlight) return
-      if (options?.loading?.()) return
+    if (!entry.isIntersecting) hasFailed = false
+    else {
+      if (inFlight || hasFailed) return
+      const { onLoadMore, options } = now()
+      if (options?.pending?.()) return
       if (options?.hasMore && !options.hasMore()) return
-      const result = onLoadMore()
-      if (result && typeof (result as Promise<void>).then === 'function') {
-        inFlight = true
-        void (result as Promise<void>).then(
-          () => {
+      try {
+        const result = onLoadMore()
+        if (result && typeof (result as Promise<void>).then === 'function') {
+          inFlight = true
+          void (result as Promise<void>).then(() => {
             inFlight = false
             recheck()
-          },
-          () => {
-            // A failed load must not retry in a tight loop; the next real
-            // intersection change starts the next attempt.
-            inFlight = false
-          },
-        )
+          }, failed)
+        }
+      } catch (error) {
+        failed(error)
       }
     }
   }
@@ -107,13 +141,9 @@ export function useInfiniteScroll(
     if (isServer || typeof IntersectionObserver === 'undefined') return
     cleanup()
     containerEl = el
+    const { threshold = 100, direction = 'down' } = runUntracked(now).options ?? {}
 
-    // Create an invisible sentinel element at the scroll boundary
-    sentinel = document.createElement('div')
-    sentinel.style.height = '1px'
-    sentinel.style.width = '100%'
-    sentinel.style.pointerEvents = 'none'
-    sentinel.setAttribute('aria-hidden', 'true')
+    sentinel = createSentinel(el)
 
     if (direction === 'down') {
       el.appendChild(sentinel)
@@ -129,30 +159,32 @@ export function useInfiniteScroll(
     })
     observer.observe(sentinel)
 
-    // A synchronous `onLoadMore` that drives a `loading` signal finishes when
-    // that signal returns to false — re-check then, for the same stall.
-    const loading = options?.loading
-    if (loading) {
-      let was = runUntracked(loading)
-      loadingWatch = effect(() => {
-        const now = loading()
-        if (was && !now) runUntracked(recheck)
-        was = now
-      })
-    }
+    // A synchronous `onLoadMore` that drives a `pending` signal finishes when
+    // that signal returns to false — re-check then, for the same stall. It
+    // ends with the container, not with the run of a body that attaches it.
+    let was = false
+    loadingWatch = runUntracked(() =>
+      _effectOwned(() => {
+        const is = now().options?.pending?.() ?? false
+        if (is) hasFailed = false
+        else if (was) runUntracked(recheck)
+        was = is
+      }),
+    )
   }
 
   const cleanup = () => {
+    containerEl?.removeEventListener('scroll', retry)
+    hasFailed = false
     loadingWatch?.dispose()
     loadingWatch = null
     if (observer) {
       observer.disconnect()
       observer = null
     }
-    if (sentinel && containerEl) {
-      sentinel.remove()
-      sentinel = null
-    }
+    sentinel?.remove()
+    sentinel = null
+    containerEl = null
   }
 
   const ref = (el: HTMLElement | null) => {

@@ -49,25 +49,24 @@ describe('gen-docs — zero snapshot', () => {
     expect(keys).toContain('zero/expandRoutesForLocales')
     expect(keys).toContain('zero/GetStaticPaths')
     expect(keys).toContain('zero/Adapter')
+    expect(keys).toContain('zero/createServer')
     expect(keys).toContain('zero/createISRHandler')
     expect(keys).toContain('zero/vercelAdapter')
     expect(keys).toContain('zero/cloudflareAdapter')
     expect(keys).toContain('zero/netlifyAdapter')
     expect(keys).toContain('zero/seoPlugin')
     expect(keys).toContain('zero/aiPlugin')
-    expect(keys).toContain('zero/i18nRouting')
+    expect(keys).not.toContain('zero/i18nRouting')
+    expect(keys).toContain('zero/useLocale / switchLocale / routeLocale')
     expect(keys).toContain('zero/validateEnv')
     expect(keys).toContain('zero/cspMiddleware')
     expect(keys).toContain('zero/useRequestLocals')
 
-    // Three-layer extensibility surface — Link / Image / Script each
+    // Three-layer extensibility surface — Image / Script each
     // expose a hook + HOC + default component. AI agents need every
     // entry to discover the extensibility pattern (otherwise they'll
     // only find the default component and miss the customization path).
     expect(keys).toContain('zero/Link')
-    expect(keys).toContain('zero/useLink')
-    expect(keys).toContain('zero/createLink')
-    expect(keys).toContain('zero/prefetchRoute')
     expect(keys).toContain('zero/Icon')
     expect(keys).toContain('zero/createIcon')
     expect(keys).toContain('zero/iconsPlugin')
@@ -83,7 +82,7 @@ describe('gen-docs — zero snapshot', () => {
     // up as a snapshot failure. Bump intentionally when adding a new
     // API entry. The `gen-docs --check` CI gate catches the same drift
     // from the OTHER direction (rendered file out of sync with source).
-    expect(keys.length).toBe(69)
+    expect(keys.length).toBe(67)
     expect(keys).toContain('zero/https')
     expect(keys).toContain('zero/hydrate')
     expect(keys).toContain('zero/startClientLazy')
@@ -100,8 +99,6 @@ describe('gen-docs — zero snapshot', () => {
       'zero/I18nRoutingConfig',
       'zero/expandRoutesForLocales',
       'zero/Link',
-      'zero/useLink',
-      'zero/createLink',
       'zero/Image',
       'zero/useImage',
       'zero/createImage',

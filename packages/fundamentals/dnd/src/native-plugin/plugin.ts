@@ -160,7 +160,7 @@ const sortableDecl: DeclEmitter = {
       const { itemsBody, keyParam, keyBody, reorderParam, reorderBody } = payloadOf(decl)
       const name = ctx.ident(decl.name)
       // An empty callback body is ONE blank line (the statements joined), which a caller leaves unindented.
-      const body = reorderBody.length === 0 ? [''] : ctx.statements(reorderBody, 10).map((st) => `    ${st}`)
+      const body = reorderBody.length === 0 ? [''] : ctx.statements(reorderBody, 10, undefined, { callback: true }).map((st) => `    ${st}`)
       return [
         `.onAppear {`,
         `  ${name}.bind(`,
@@ -175,7 +175,7 @@ const sortableDecl: DeclEmitter = {
     },
     kotlin(decl, ctx) {
       const { itemsBody, keyParam, keyBody, reorderParam, reorderBody } = payloadOf(decl)
-      const body = reorderBody.length === 0 ? [''] : ctx.statements(reorderBody, 4).map((st) => `  ${st}`)
+      const body = reorderBody.length === 0 ? [''] : ctx.statements(reorderBody, 4, undefined, { callback: true }).map((st) => `  ${st}`)
       return [
         `${ctx.ident(decl.name)}.bind({ ${ctx.expr(itemsBody, 2)} }, { ${ctx.ident(keyParam)} -> ${kotlinKey(ctx, keyBody, 2)} }) { ${ctx.ident(reorderParam)} ->`,
         ...body,

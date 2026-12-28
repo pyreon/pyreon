@@ -161,7 +161,7 @@ describe('useVirtualizer({ more }) with @pyreon/query useInfiniteQuery', () => {
       return { rows: [0, 1, 2], next: page + 1 }
     }
     const t = mountQueryList(queryFn)
-    await waitUntil(() => t.query().error() !== null)
+    await waitUntil(() => t.query().error() !== undefined)
     await new Promise((r) => setTimeout(r, 100))
     expect(calls).toEqual([0, 1])
     expect(t.query().error()).toBeInstanceOf(Error)

@@ -192,9 +192,16 @@ describe('jsx.ts — component spread (`_wrapSpread`) idempotency', () => {
     expect(out).not.toContain('_wrapSpread(_wrapSpread(')
   })
 
-  it('does NOT wrap a spread on a LOWERCASE (DOM) tag', () => {
-    const out = t('<div {...rest} />')
-    expect(out).not.toContain('_wrapSpread')
+  it('wraps a spread on a LOWERCASE (DOM) tag as an element\'s', () => {
+    expect(t('<div {...rest} />')).toContain('<div {..._wrapSpread(rest, 1)} />')
+  })
+
+  it('leaves an element that an earlier compile handed to `_liveSpread` alone', () => {
+    const once = t('<button {...make()} title="a">x</button>')
+    expect(once).toContain('_liveSpread(<button _spread0={() => (make())} title="a">x</button>)')
+    expect(t(once.slice(once.indexOf('_liveSpread(')))).toContain(
+      '_liveSpread(<button _spread0={() => (make())} title="a">x</button>)',
+    )
   })
 })
 

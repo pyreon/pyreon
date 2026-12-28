@@ -34,7 +34,8 @@ describe('`{cond && <JSX/>}` conditional render → `if cond { view }`', () => {
     expect(out).not.toContain('&& Text("shown")')
     // Nested paren-ternary lowers under the `if` (not stringified).
     expect(out).not.toContain('Text("\\(v &&')
-    expect(out).toContain('n > 5 ? Text("big") : Text("small")')
+    // It is a conditional view, as an unparenthesised ternary child is (#5253).
+    expect(out).toMatch(/if n > 5 \{\n\s+Text\("big"\)\n\s+\} else \{\n\s+Text\("small"\)\n\s+\}/)
   })
 
   it('Kotlin: lowers to `if (cond) { view }`, never raw `Boolean && Unit`', () => {

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { changedIslandClasses, hydrateIsland, replacedIslandRoots, trackIslandClasses, trackIslandRoots, waitForIslands, waitForNav } from './site-islands'
@@ -161,28 +161,43 @@ test.describe('no horizontal page scroll', () => {
   }
 })
 
+/** How wide the box fades out at each side, in px (`--edge-start` and `--edge-end` of `kit/site-css.ts`), and whether the mask that draws it is there. */
+const fadeOf = (art: Locator) =>
+  art.evaluate((e) => {
+    const style = getComputedStyle(e)
+    return { start: Number.parseFloat(style.getPropertyValue('--edge-start')), end: Number.parseFloat(style.getPropertyValue('--edge-end')), masked: style.maskImage !== 'none' }
+  })
+
 test.describe('the hero drawing on a phone', () => {
   for (const id of ['format', 'time', 'urlstate', 'i18n']) {
     test(`/products/${id}: keeps its size, scrolls in a labelled box, shows an edge fade, never scrolls the page`, async ({ page }) => {
       await page.setViewportSize({ width: 320, height: 800 })
       await page.goto(`/products/${id}`)
       await waitForIslands(page)
-      const art = page.locator('main figure [data-art-fade]')
+      const art = page.locator('main figure [data-art]')
       await expect(art).toHaveAttribute('tabindex', '0')
       await expect(art).toHaveAttribute('role', 'region')
       expect(((await art.getAttribute('aria-label')) ?? '').length).toBeGreaterThan(5)
-      const m = await art.evaluate((e) => ({ over: e.scrollWidth - e.clientWidth, svg: e.querySelector('svg')!.getBoundingClientRect().width, mask: getComputedStyle(e).maskImage }))
+      const m = await art.evaluate((e) => ({ over: e.scrollWidth - e.clientWidth, svg: e.querySelector('svg')!.getBoundingClientRect().width }))
       expect(m.svg, 'the drawing keeps a readable size').toBeGreaterThanOrEqual(500)
       expect(m.over, 'it overflows its box, so the box scrolls').toBeGreaterThan(0)
-      expect(m.mask, 'the edge fade').not.toBe('none')
+      const cut = await fadeOf(art)
+      expect(cut.masked, 'the edge fade').toBe(true)
+      expect(cut.end, 'it fades at the side with more to scroll').toBeGreaterThan(0)
+      expect(cut.start, 'and not where the drawing begins').toBe(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
       await art.focus()
       await page.keyboard.press('ArrowRight')
       await page.keyboard.press('ArrowRight')
       await expect.poll(() => art.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+      // A focused box has no mask at all, so the fade is read without the focus.
+      await art.blur()
+      await art.evaluate((e) => e.scrollTo({ left: e.scrollWidth }))
+      await expect.poll(async () => (await fadeOf(art)).end, 'no fade at the end once it is reached').toBe(0)
+      expect((await fadeOf(art)).start, 'but one at the start, which is hidden now').toBeGreaterThan(0)
       await page.setViewportSize({ width: 1280, height: 800 })
-      expect(await art.evaluate((e) => getComputedStyle(e).maskImage), 'no fade where the drawing fits').toBe('none')
+      await expect.poll(() => fadeOf(art), 'no fade where the drawing fits').toMatchObject({ start: 0, end: 0 })
     })
   }
 })

@@ -30,6 +30,8 @@ import SwiftUI
 ///   - chain matches + depth out-of-range → render `EmptyView()` (no
 ///     more chain levels to descend into; the common case for a leaf
 ///     at the bottom that doesn't include its own `<RouterView />`).
+///   - the stack's root page, refused by the guards → render
+///     `notFoundComponent`, or `EmptyView()` without one
 ///   - no chain match + notFound set → render `notFoundComponent` (A6)
 ///   - no chain match + notFound nil → `EmptyView()` (pre-A4 fallback;
 ///     host's `.navigationDestination(for:)` handles routing)
@@ -44,7 +46,7 @@ public struct RouterView: View {
         // Reading routes + currentPath via resolveCurrentChain triggers
         // SwiftUI's observation: navigation OR routes-table mutation
         // causes this body to re-evaluate, swapping components.
-        if let router, let chain = router.resolveCurrentChain() {
+        if let router, !(router.path.isEmpty && router.rootRefused()), let chain = router.resolveCurrentChain() {
             if depth < chain.count {
                 // Phase A4.5: invoke this depth's component and
                 // increment routerDepth in its environment so any

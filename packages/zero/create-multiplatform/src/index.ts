@@ -4,8 +4,8 @@
 // unit-tested in isolation).
 //
 // Usage:
-//   npx create-multiplatform <project-name>
-//   npx create-multiplatform my-app --dir ./apps/my-app
+//   bun create @pyreon/multiplatform <project-name>
+//   bun create @pyreon/multiplatform my-app --dir ./apps/my-app
 //
 // Phase D4 (native readiness audit 2026-06): adds name + dir validation
 // to prevent broken scaffolds. Scout-8's audit finding: "no
@@ -108,8 +108,8 @@ export function suggestKebab(input: string): string {
  * Prevents accidentally overwriting in-progress work or polluting
  * an existing project's tree.
  *
- * Empty dirs are fine (e.g. `mkdir my-app && cd my-app && npx
- * create-multiplatform .`). Nonexistent dirs are fine (will be
+ * Empty dirs are fine (e.g. `mkdir my-app && cd my-app && bunx
+ * @pyreon/create-multiplatform .`). Nonexistent dirs are fine (will be
  * created by writeScaffold's mkdir-recursive call). Only the
  * "dir exists AND has files" case is rejected.
  */
@@ -143,7 +143,7 @@ export function validateTargetDir(targetDir: string): void {
 /** Parse argv (after `node script`) into a name + target dir. */
 /** Single source for the usage line — the help path and the missing-name
  *  error path must not drift apart. */
-export const USAGE = 'Usage: create-multiplatform <project-name> [--dir <path>] [--scheme <url-scheme>]'
+export const USAGE = 'Usage: bun create @pyreon/multiplatform <project-name> [--dir <path>] [--scheme <url-scheme>]'
 
 /** True when the user explicitly asked for help. */
 export function wantsHelp(argv: string[]): boolean {
@@ -279,7 +279,7 @@ export function formatError(err: unknown, style?: OutputStyle): string {
 export async function main(argv: string[], style?: OutputStyle): Promise<void> {
   // `--help` is a SUCCESSFUL request for help: stdout, exit 0. Previously it
   // fell through to parseArgs, which saw no project name and THREW — so
-  // `npx create-multiplatform --help` printed the usage line to STDERR and
+  // asking for `--help` printed the usage line to STDERR and
   // exited 1. That breaks any script or CI step checking the exit code, and
   // hides usage from a plain `| grep`. Every other published Pyreon bin
   // (pyreon-lint, zero, create-zero) already exits 0 on stdout; this one was

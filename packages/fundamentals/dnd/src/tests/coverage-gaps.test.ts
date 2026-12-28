@@ -126,7 +126,7 @@ describe('useSortable container onDrop — skips re-insert when source already h
     vi.doMock('@atlaskit/pragmatic-drag-and-drop-auto-scroll/element', () => ({
       autoScrollForElements: () => () => {},
     }))
-    vi.doMock('@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge', () => ({
+    vi.doMock('../closest-edge', () => ({
       attachClosestEdge: (data: any) => data,
       extractClosestEdge: (data: any) => data?.__edge ?? 'top',
     }))
@@ -137,7 +137,7 @@ describe('useSortable container onDrop — skips re-insert when source already h
     vi.doUnmock('@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter')
     vi.doUnmock('@atlaskit/pragmatic-drag-and-drop/utils/combine')
     vi.doUnmock('@atlaskit/pragmatic-drag-and-drop-auto-scroll/element')
-    vi.doUnmock('@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge')
+    vi.doUnmock('../closest-edge')
   })
 
   it('does NOT call onCrossListReceive a second time when __pyreon_sortable_handled is set', async () => {

@@ -21,25 +21,18 @@
  *   change.
  */
 
-import { type Computed, type Signal, computed, watch } from '@pyreon/reactivity'
+import { type Computed, computed, type ReadonlySignal, watch } from '@pyreon/reactivity'
 import type { Output, StandardSchemaV1 } from './types'
 
 /**
- * Source the validator reads. Accepts a `Signal<T>` directly OR a
- * `() => T` accessor. Accessor form is the canonical Pyreon shape —
- * any `computed()`, `props.X`, or hand-rolled function counts.
- */
-export type ReactiveSource<T> = Signal<T> | (() => T)
-
-/**
- * Resolve a `ReactiveSource<T>` to its current value. Both shapes are
+ * Resolve a `ReadonlySignal<T>` to its current value. Both shapes are
  * already callable — `Signal<T>` is `(): T` (with `.set` / `.peek` / …
  * methods attached) and a plain accessor is `() => T`. Calling either
  * returns the value AND registers a reactive dependency. The union
  * `Signal<T> | (() => T)` is therefore call-compatible; no typeof
  * branching needed.
  */
-function read<T>(source: ReactiveSource<T>): T {
+function read<T>(source: ReadonlySignal<T>): T {
   return source()
 }
 
@@ -83,7 +76,7 @@ export type ParseResult<T> =
  */
 export function parseReactive<S extends StandardSchemaV1<unknown, unknown>>(
   schema: S,
-  source: ReactiveSource<unknown>,
+  source: ReadonlySignal<unknown>,
 ): Computed<ParseResult<Output<S>>> {
   return computed<ParseResult<Output<S>>>(() => {
     const value = read(source)
@@ -138,7 +131,7 @@ export function parseReactive<S extends StandardSchemaV1<unknown, unknown>>(
  */
 export function parseReactiveAsync<S extends StandardSchemaV1<unknown, unknown>>(
   schema: S,
-  source: ReactiveSource<unknown>,
+  source: ReadonlySignal<unknown>,
 ): Computed<Promise<ParseResult<Output<S>>>> {
   type R = ParseResult<Output<S>>
   let version = 0
@@ -188,7 +181,7 @@ export function parseReactiveAsync<S extends StandardSchemaV1<unknown, unknown>>
  */
 export function watchValid<S extends StandardSchemaV1<unknown, unknown>>(
   schema: S,
-  source: ReactiveSource<unknown>,
+  source: ReadonlySignal<unknown>,
   callback: (valid: boolean) => void,
 ): () => void {
   let lastValid: boolean | undefined

@@ -4,7 +4,7 @@
  *   C7 — frontmatter + heading-duplicate strip (in `index-builder.test.ts`)
  *   C8 — useSearch debounced.subscribe leaks
  *   H9 — MiniSearch instance refcounted, redundant computed collapsed
- *   M20 — RouterLink instead of <a href>
+ *   M20 — Link instead of <a href>
  *   M21 — focus management on open/close
  *   M22 — minQueryLength option (default 2)
  *   M23 — searchBodyMax configurable
@@ -13,7 +13,7 @@ import { h } from '@pyreon/core'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 vi.mock('@pyreon/router', () => ({
-  RouterLink: (props: { to: string; onClick?: () => void; children?: unknown }) =>
+  Link: (props: { to: string; onClick?: () => void; children?: unknown }) =>
     h('a', { href: props.to, onClick: props.onClick }, props.children as never),
 }))
 
@@ -31,8 +31,8 @@ describe('PR-D H9 — MiniSearch instance reference-counted', () => {
         return new Response(JSON.stringify({ collections: [] }))
       return new Response(docs)
     }) as unknown as typeof fetch
-    const a1 = await search.loadSearchIndex('/a.json', fetchFn)
-    const a2 = await search.loadSearchIndex('/a.json', fetchFn)
+    const a1 = await search.loadSearchIndex('/a.json', { fetch: fetchFn })
+    const a2 = await search.loadSearchIndex('/a.json', { fetch: fetchFn })
     expect(a1).toBe(a2)
   })
 
@@ -40,8 +40,8 @@ describe('PR-D H9 — MiniSearch instance reference-counted', () => {
     const fetchFn = vi.fn(async () =>
       new Response(JSON.stringify({ collections: [] })),
     ) as unknown as typeof fetch
-    const a = await search.loadSearchIndex('/a.json', fetchFn)
-    const b = await search.loadSearchIndex('/b.json', fetchFn)
+    const a = await search.loadSearchIndex('/a.json', { fetch: fetchFn })
+    const b = await search.loadSearchIndex('/b.json', { fetch: fetchFn })
     expect(b).not.toBe(a)
   })
 
@@ -49,9 +49,9 @@ describe('PR-D H9 — MiniSearch instance reference-counted', () => {
     const fetchFn = vi.fn(async () =>
       new Response(JSON.stringify({ collections: [] })),
     ) as unknown as typeof fetch
-    const a = await search.loadSearchIndex('/a.json', fetchFn)
+    const a = await search.loadSearchIndex('/a.json', { fetch: fetchFn })
     search._resetSearchForTesting()
-    const b = await search.loadSearchIndex('/a.json', fetchFn)
+    const b = await search.loadSearchIndex('/a.json', { fetch: fetchFn })
     expect(b).not.toBe(a)
   })
 })
@@ -94,13 +94,13 @@ describe('PR-D M23 — searchBodyMax configurable', () => {
   })
 })
 
-describe('PR-D M20 — RouterLink in Search', () => {
-  it('imports RouterLink from @pyreon/router (so result clicks SPA-navigate)', async () => {
+describe('PR-D M20 — Link in Search', () => {
+  it('imports Link from @pyreon/router (so result clicks SPA-navigate)', async () => {
     // The mock above exposes the router boundary; if the runtime had
-    // a stray `import { RouterLink }`-free path it would have failed
+    // a stray `import { Link }`-free path it would have failed
     // at module-eval. This spec locks the import contract.
     const router = await import('@pyreon/router')
-    expect(typeof router.RouterLink).toBe('function')
+    expect(typeof router.Link).toBe('function')
   })
 })
 

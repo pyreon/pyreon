@@ -3,11 +3,11 @@ import type {
   SchemaValidateFn,
   TypedSchemaAdapter,
   ValidateFn,
-  ValidationIssue,
+  FieldIssue,
 } from './types'
 import type { StandardTypedV1 } from './standard-schema'
 import type { InferSchema } from './schema'
-import { emptyErrors, flattenIssuePath, formLevelError, issuesToRecord } from './utils'
+import { emptyErrors, formLevelError, issuesToRecord, libraryIssues } from './utils'
 
 /**
  * Minimal Valibot-compatible interfaces so we don't require valibot as a hard dep.
@@ -35,11 +35,8 @@ interface ValibotSafeParseResult {
  */
 type GenericSafeParseFn = Function
 
-function valibotIssuesToGeneric(issues: ValibotIssue[]): ValidationIssue[] {
-  return issues.map((issue) => ({
-    path: flattenIssuePath(issue.path),
-    message: issue.message,
-  }))
+function valibotIssuesToGeneric(issues: ValibotIssue[]): FieldIssue[] {
+  return libraryIssues(issues)
 }
 
 type InternalParseFn = (

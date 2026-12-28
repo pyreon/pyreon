@@ -187,6 +187,22 @@ export interface CompiledCorpus {
   nondeterministic: string[]
 }
 
+/**
+ * One compile's result, or — when the compiler REFUSES the source (a `[Pyreon]` compile error: a construct that cannot
+ * lower and whose drop would break the app) — that error as the entry's only warning with no code, so a fixture that
+ * starts or stops failing is a diff like any other.
+ */
+function compileOrError(source: string, target: (typeof TARGETS)[number], filename: string): { code: string; warnings: string[] } {
+  try {
+    return transform(source, { target, filename })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (!message.startsWith('[Pyreon] ')) throw error
+
+    return { code: '', warnings: [`error: ${message}`] }
+  }
+}
+
 export function compileCorpus(corpus: readonly CorpusSource[]): CompiledCorpus {
   assertUniqueCorpusKeys(corpus)
   const digests: Record<string, GoldenEntry> = {}
@@ -195,8 +211,8 @@ export function compileCorpus(corpus: readonly CorpusSource[]): CompiledCorpus {
   for (const c of corpus) {
     for (const target of TARGETS) {
       const key = `${c.key}|${target}`
-      const first = transform(c.source, { target, filename: c.filename })
-      const second = transform(c.source, { target, filename: c.filename })
+      const first = compileOrError(c.source, target, c.filename)
+      const second = compileOrError(c.source, target, c.filename)
       const d1 = digestResult(first)
       if (d1.sha !== digestResult(second).sha) nondeterministic.push(key)
       digests[key] = d1

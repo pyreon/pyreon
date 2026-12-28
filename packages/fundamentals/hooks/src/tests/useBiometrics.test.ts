@@ -24,7 +24,7 @@ describe('useBiometrics (web)', () => {
     const prev = g.PublicKeyCredential
     g.PublicKeyCredential = function PublicKeyCredential() {}
     try {
-      expect(useBiometrics().isAvailable()).toBe(true)
+      expect(useBiometrics().supported()).toBe(true)
     } finally {
       if (had) g.PublicKeyCredential = prev
       else delete g.PublicKeyCredential
@@ -39,7 +39,7 @@ describe('useBiometrics (web)', () => {
     const prev = g.PublicKeyCredential
     delete g.PublicKeyCredential
     try {
-      expect(useBiometrics().isAvailable()).toBe(false)
+      expect(useBiometrics().supported()).toBe(false)
     } finally {
       if (had) g.PublicKeyCredential = prev
     }
@@ -50,6 +50,6 @@ describe('useBiometrics (web)', () => {
     // iOS/Android lowering with nothing on the web side failing.
     const b = useBiometrics()
     expect(typeof b.authenticate).toBe('function')
-    expect(typeof b.isAvailable).toBe('function')
+    expect(typeof b.supported).toBe('function')
   })
 })

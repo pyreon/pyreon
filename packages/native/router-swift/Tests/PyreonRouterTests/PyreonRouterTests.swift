@@ -599,9 +599,9 @@ final class PyreonRouterTests: XCTestCase {
     func testRedirectTargetItselfIsAllowedByGuard() throws {
         var router: PyreonRouter!
         router = PyreonRouter()
-        var guardCalls = 0
+        var guarded: [String] = []
         router.beforeEachGuards.append { path in
-            guardCalls += 1
+            guarded.append(path)
             if path == "/admin" {
                 router.redirect("/login")
                 return false
@@ -609,8 +609,9 @@ final class PyreonRouterTests: XCTestCase {
             return true
         }
         router.push("/admin")
-        // Guard fires ONCE — the nested redirect skips re-checking.
-        XCTAssertEqual(guardCalls, 1)
+        // The nested redirect skips re-checking: nobody asks about "/login". The
+        // root page it replaced is asked about, because Back would lead there.
+        XCTAssertEqual(guarded, ["/admin", "/"])
         XCTAssertEqual(router.currentPath, "/login")
     }
 
@@ -1494,8 +1495,8 @@ final class PyreonRouterQueryTests: XCTestCase {
     /// Tried the opposite and reverted it: re-validating on registration makes
     /// adding a guard NAVIGATE, so `beforeEach { false }` — the ordinary
     /// "block navigation while saving" pattern — would throw the user off the
-    /// page they are on. `testBeforeEachBlocksReplace` caught it. The cold-link
-    /// gate is therefore `beforeEnter`, which runs at construction.
+    /// page they are on. `testBeforeEachBlocksReplace` caught it. A guard that
+    /// covers the initial path is passed to `init(beforeEach:)`.
     func testGlobalGuardDoesNotEjectFromTheStandingPath() throws {
         let routes = [RouteRecord(path: "/home", component: { AnyView(Text("home")) })]
         let router = PyreonRouter(initialPath: ["/home"], routes: routes)
@@ -1513,6 +1514,402 @@ final class PyreonRouterQueryTests: XCTestCase {
         XCTAssertEqual(router.path, ["/nope"])
     }
 
+    // MARK: - The global guards and hooks cover the initial path
+
+    /// The link that launches the app ends where the same link ends in a running
+    /// app, for an allowed and a refused target, with and without tabs.
+    func testLaunchLinkBehavesLikeTheSameLinkInARunningApp() throws {
+        defer { PyreonDeepLink.reset() }
+        let tabs = [PyreonRouterTab(name: "feed", root: "/feed"), PyreonRouterTab(name: "me", root: "/me")]
+        for tabSet in [[], tabs] {
+            for target in ["/admin", "/admin/billing?tab=1", "/me", "/me/settings", "/item/42", "/item/42?q=cat"] {
+                var launchHooks: [String] = []
+                var runningHooks: [String] = []
+                let allow: (String) -> Bool = { !$0.hasPrefix("/admin") && $0 != "/me" }
+
+                PyreonDeepLink.reset()
+                PyreonDeepLink.receive(path: target)
+                let launched = PyreonRouter(tabs: tabSet, beforeEach: [allow], afterEach: [{ launchHooks.append($0) }])
+
+                PyreonDeepLink.reset()
+                let running = PyreonRouter(tabs: tabSet, beforeEach: [allow], afterEach: [{ runningHooks.append($0) }])
+                PyreonDeepLink.receive(path: target)
+
+                XCTAssertEqual(launched.currentPath, running.currentPath, target)
+                XCTAssertEqual(launched.path, running.path, target)
+                XCTAssertEqual(launched.activeTab, running.activeTab, target)
+                XCTAssertEqual(launched.query, running.query, target)
+                XCTAssertEqual(launchHooks, [], "the page the app opens on is not a navigation")
+                let path = PyreonRouter.canonicalPath(target)
+                XCTAssertEqual(runningHooks, allow(path) ? [path] : [], target)
+            }
+        }
+    }
+
+    /// Guards and hooks receive the path the page is chosen by, however the URL
+    /// is written and however it arrives.
+    func testGuardsAndHooksReceiveThePathThePageIsChosenBy() throws {
+        defer { PyreonDeepLink.reset() }
+        let rows: [(url: String, path: String, matches: Bool)] = [
+            ("/item/42", "/item/42", true),
+            ("/item/42?q=cat", "/item/42", true),
+            ("/item/42#top", "/item/42", true),
+            ("/item/42#top?q=cat", "/item/42", true),
+            ("/item/42/", "/item/42", true),
+            ("//item//42", "/item/42", true),
+            ("/%69tem/42", "/%69tem/42", false),
+        ]
+        for row in rows {
+            for arrival in ["launch", "running", "push"] {
+                var guarded: [String] = []
+                var entered: [String] = []
+                var hooked: [String] = []
+                func build() -> PyreonRouter {
+                    PyreonRouter(
+                        routes: [RouteRecord(path: "/item/:id", component: { AnyView(Text("i")) }, beforeEnter: { entered.append($0); return true })],
+                        beforeEach: [{ guarded.append($0); return true }],
+                        afterEach: [{ hooked.append($0) }],
+                    )
+                }
+                PyreonDeepLink.reset()
+                if arrival == "launch" { PyreonDeepLink.receive(path: row.url) }
+                let router = build()
+                if arrival == "running" { PyreonDeepLink.receive(path: row.url) }
+                if arrival == "push" { router.push(row.url) }
+
+                let what = "\(arrival) \(row.url)"
+                XCTAssertEqual(guarded.filter { $0 != "/" }, [row.path], what)
+                XCTAssertEqual(entered, row.matches ? [row.path] : [], what)
+                XCTAssertEqual(hooked, arrival == "launch" ? [] : [row.path], what)
+                XCTAssertEqual(PyreonRouter.canonicalPath(router.currentPath), row.path, what)
+                XCTAssertEqual(router.params["id"], row.matches ? "42" : nil, what)
+            }
+        }
+    }
+
+    /// A guard that names one path refuses every spelling of it.
+    func testAGuardForOnePathCoversEverySpellingOfIt() throws {
+        defer { PyreonDeepLink.reset() }
+        for url in ["/admin", "/admin?x=1", "/admin#a", "/admin/", "//admin", "/admin/?x=1#a"] {
+            PyreonDeepLink.reset()
+            PyreonDeepLink.receive(path: url)
+            let launched = PyreonRouter(beforeEach: [{ $0 != "/admin" }])
+            XCTAssertEqual(launched.path, [], url)
+            PyreonDeepLink.receive(path: url)
+            XCTAssertEqual(launched.path, [], url)
+            launched.push(url)
+            XCTAssertEqual(launched.path, [], url)
+        }
+    }
+
+    func testRefusedLaunchLinkOpensTheRoot() throws {
+        defer { PyreonDeepLink.reset() }
+        PyreonDeepLink.reset()
+        PyreonDeepLink.receive(path: "/admin")
+        var committed: [String] = []
+        let router = PyreonRouter(beforeEach: [{ $0 != "/admin" }], afterEach: [{ committed.append($0) }])
+        XCTAssertEqual(router.path, [])
+        XCTAssertEqual(router.currentPath, "/")
+        XCTAssertEqual(committed, [], "a path that is not committed runs no hook")
+    }
+
+    /// Global guards first, in order, then `beforeEnter`; the first refusal ends it.
+    func testInitialPathGuardOrder() throws {
+        var calls: [String] = []
+        func router(_ first: Bool, _ second: Bool) -> PyreonRouter {
+            calls = []
+            return PyreonRouter(
+                initialPath: ["/admin"],
+                routes: [RouteRecord(path: "/admin", component: { AnyView(Text("a")) }, beforeEnter: { calls.append("route \($0)"); return true })],
+                beforeEach: [{ calls.append("first \($0)"); return first }, { calls.append("second \($0)"); return second }],
+                afterEach: [{ calls.append("after \($0)") }],
+            )
+        }
+        XCTAssertEqual(router(true, true).path, ["/admin"])
+        // The root page under the link is judged after it, each guard once.
+        XCTAssertEqual(calls, ["first /admin", "second /admin", "route /admin", "first /", "second /"])
+        XCTAssertEqual(router(true, false).path, [])
+        XCTAssertEqual(calls, ["first /admin", "second /admin", "first /", "second /"])
+        XCTAssertEqual(router(false, true).path, [])
+        XCTAssertEqual(calls, ["first /admin", "first /"])
+    }
+
+    /// No link: the guards judge the root page once, and no hook runs for it.
+    func testTheRootPageIsJudgedOnceAndIsNotANavigation() throws {
+        PyreonDeepLink.reset()
+        var guarded: [String] = []
+        var committed: [String] = []
+        let router = PyreonRouter(beforeEach: [{ guarded.append($0); return true }], afterEach: [{ committed.append($0) }])
+        XCTAssertEqual(guarded, ["/"])
+        XCTAssertEqual(committed, [])
+        XCTAssertFalse(router.rootRefused())
+        router.push("/a")
+        XCTAssertEqual(guarded, ["/", "/a"], "an admitted root is not asked about again")
+        XCTAssertEqual(committed, ["/a"])
+        XCTAssertTrue(router.canGoBack)
+
+        // A link to the root page IS the root page: judged once.
+        guarded = []
+        _ = PyreonRouter(initialPath: ["/"], beforeEach: [{ guarded.append($0); return true }])
+        XCTAssertEqual(guarded, ["/"])
+    }
+
+    func testARouterWithoutGuardsAdmitsItsRoot() throws {
+        PyreonDeepLink.reset()
+        let router = PyreonRouter()
+        XCTAssertFalse(router.rootRefused())
+        XCTAssertFalse(router.canGoBack)
+        router.replace("/a")
+        XCTAssertTrue(router.canGoBack)
+        router.back()
+        XCTAssertEqual(router.path, [])
+        XCTAssertFalse(router.rootRefused())
+    }
+
+    // MARK: - The start page, behind the guards
+
+    /// The documented sign-in start: the root is refused, the login page opens
+    /// over it with nothing behind it, and signing in opens the root in place.
+    func testSignInStart() throws {
+        defer { PyreonDeepLink.reset() }
+        PyreonDeepLink.reset()
+        var signedIn = false
+        var committed: [String] = []
+        let router = PyreonRouter(beforeEach: [{ $0 == "/login" || signedIn }], afterEach: [{ committed.append($0) }])
+        XCTAssertTrue(router.rootRefused())
+        XCTAssertFalse(router.canGoBack)
+        XCTAssertEqual(committed, [], "a refused start runs no hook")
+
+        router.replace("/login")
+        XCTAssertEqual(router.path, ["/login"])
+        XCTAssertTrue(router.rootRefused())
+        XCTAssertFalse(router.canGoBack)
+        router.back()
+        XCTAssertEqual(router.path, ["/login"], "nothing to go back to")
+
+        signedIn = true
+        router.replace("/?welcome=1")
+        XCTAssertEqual(router.path, [])
+        XCTAssertEqual(router.currentPath, "/?welcome=1")
+        XCTAssertEqual(router.query, ["welcome": "1"])
+        XCTAssertFalse(router.rootRefused())
+        XCTAssertEqual(committed, ["/login", "/"])
+    }
+
+    /// Any allowed navigation asks about the refused root again, so Back opens
+    /// it once the guards admit it.
+    func testAnAllowedNavigationAsksAboutTheRootAgain() throws {
+        PyreonDeepLink.reset()
+        var signedIn = false
+        let router = PyreonRouter(beforeEach: [{ $0 == "/login" || $0 == "/help" || signedIn }])
+        router.push("/login")
+        router.push("/help")
+        XCTAssertTrue(router.canGoBack, "back to the login page")
+        router.back()
+        XCTAssertEqual(router.path, ["/login"])
+        XCTAssertFalse(router.canGoBack)
+        signedIn = true
+        router.push("/a")
+        XCTAssertFalse(router.rootRefused())
+        router.back()
+        router.back()
+        XCTAssertEqual(router.path, [])
+    }
+
+    /// The root page under a launch link is judged too: Back leads there.
+    func testTheRootUnderALaunchLinkIsJudged() throws {
+        let router = PyreonRouter(initialPath: ["/shared"], beforeEach: [{ $0 == "/shared" }])
+        XCTAssertEqual(router.path, ["/shared"])
+        XCTAssertTrue(router.rootRefused())
+        router.back()
+        XCTAssertEqual(router.path, ["/shared"])
+        // The system's own back gesture writes the stack.
+        router.path = []
+        XCTAssertTrue(router.rootRefused())
+        router.reset()
+        XCTAssertTrue(router.rootRefused())
+    }
+
+    /// Replacing the root page leaves it under the stack, so it is asked about
+    /// again: signing out must not leave the old page one step back.
+    func testReplacingTheRootAsksAboutItAgain() throws {
+        PyreonDeepLink.reset()
+        var signedIn = true
+        let router = PyreonRouter(beforeEach: [{ $0 == "/login" || signedIn }])
+        XCTAssertFalse(router.rootRefused())
+        signedIn = false
+        router.replace("/login")
+        XCTAssertTrue(router.rootRefused())
+        XCTAssertFalse(router.canGoBack)
+    }
+
+    /// So does replacing a page over the root: a sign-out from there leaves
+    /// nothing behind the login page.
+    func testReplacingAPageOverTheRootAsksAboutTheRootAgain() throws {
+        PyreonDeepLink.reset()
+        var signedIn = true
+        let router = PyreonRouter(beforeEach: [{ $0 == "/login" || signedIn }])
+        router.push("/notes")
+        router.replace("/drafts")
+        XCTAssertTrue(router.canGoBack, "a root the guards still admit stays")
+        signedIn = false
+        router.replace("/login")
+        XCTAssertEqual(router.path, ["/login"])
+        XCTAssertTrue(router.rootRefused())
+        XCTAssertFalse(router.canGoBack)
+        router.back()
+        XCTAssertEqual(router.path, ["/login"])
+    }
+
+    /// The root of a tab is asked about again each time the tab is shown.
+    func testShowingATabAsksAboutItsRootAgain() throws {
+        PyreonDeepLink.reset()
+        let tabs = [PyreonRouterTab(name: "feed", root: "/feed"), PyreonRouterTab(name: "me", root: "/me")]
+        var signedIn = true
+        let router = PyreonRouter(tabs: tabs, beforeEach: [{ $0 == "/me/login" || signedIn }])
+        router.selectTab("me")
+        router.selectTab("feed")
+        signedIn = false
+        router.replace("/me/login")
+        XCTAssertEqual(router.activeTab, "me")
+        XCTAssertEqual(router.path, ["/me/login"])
+        XCTAssertTrue(router.rootRefused())
+        XCTAssertFalse(router.canGoBack)
+    }
+
+    /// A tab whose guard redirects: the page it opens has the allowed root of
+    /// its own tab behind it.
+    func testATabThatRedirectsKeepsTheRootBehindThePage() throws {
+        PyreonDeepLink.reset()
+        let tabs = [PyreonRouterTab(name: "home", root: "/home"), PyreonRouterTab(name: "me", root: "/me")]
+        var welcomed = true
+        var router: PyreonRouter!
+        router = PyreonRouter(tabs: tabs, beforeEach: [{ to in
+            if to == "/me" || !welcomed {
+                welcomed = true
+                router?.redirect("/login")
+                return false
+            }
+            return true
+        }])
+        router.selectTab("me")
+        XCTAssertEqual(router.activeTab, "home")
+        XCTAssertEqual(router.path, ["/login"])
+        XCTAssertTrue(router.canGoBack)
+
+        // The tab on screen, whose root redirects once.
+        welcomed = false
+        router.selectTab("home")
+        XCTAssertEqual(router.path, ["/login"])
+        XCTAssertTrue(router.canGoBack)
+    }
+
+    /// Each tab's first page is a root of its own.
+    func testEachTabRootIsJudged() throws {
+        defer { PyreonDeepLink.reset() }
+        PyreonDeepLink.reset()
+        let tabs = [PyreonRouterTab(name: "feed", root: "/feed"), PyreonRouterTab(name: "me", root: "/me")]
+        var signedIn = false
+        let router = PyreonRouter(tabs: tabs, beforeEach: [{ $0 == "/me/login" || signedIn }])
+        XCTAssertTrue(router.rootRefused("feed"))
+        XCTAssertTrue(router.rootRefused("me"), "not asked about until it is shown")
+
+        // A page under another tab's refused root opens there, with nothing behind it.
+        router.push("/me/login")
+        XCTAssertEqual(router.activeTab, "me")
+        XCTAssertTrue(router.rootRefused("me"))
+        XCTAssertFalse(router.canGoBack)
+
+        router.selectTab("feed")
+        XCTAssertEqual(router.activeTab, "me", "a refused tab does not open")
+        signedIn = true
+        router.selectTab("feed")
+        XCTAssertEqual(router.activeTab, "feed")
+        XCTAssertFalse(router.rootRefused("feed"))
+        router.selectTab("me")
+        XCTAssertFalse(router.rootRefused("me"))
+        XCTAssertTrue(router.canGoBack)
+    }
+
+    /// Selecting the tab whose refused root is on screen asks about it again.
+    func testReselectingARefusedTabAsksAgain() throws {
+        PyreonDeepLink.reset()
+        var signedIn = false
+        let router = PyreonRouter(tabs: [PyreonRouterTab(name: "feed", root: "/feed")], beforeEach: [{ _ in signedIn }])
+        XCTAssertTrue(router.rootRefused())
+        signedIn = true
+        router.selectTab("feed")
+        XCTAssertFalse(router.rootRefused())
+    }
+
+    /// A redirect inside a guard: the refused root stays closed behind it.
+    func testAGuardThatRedirectsFromTheRoot() throws {
+        PyreonDeepLink.reset()
+        var signedIn = false
+        var router: PyreonRouter!
+        router = PyreonRouter(beforeEach: [{ to in
+            if to == "/login" || to == "/help" || signedIn { return true }
+            router?.redirect("/login")
+            return false
+        }])
+        router.push("/admin")
+        XCTAssertEqual(router.path, ["/login"])
+        XCTAssertTrue(router.rootRefused())
+        router.push("/help")
+        XCTAssertEqual(router.path, ["/login", "/help"], "asking about the root underneath moves nothing")
+        // On screen, the refused root redirects like any page.
+        router.reset()
+        XCTAssertEqual(router.path, ["/login"])
+        signedIn = true
+        router.replace("/")
+        XCTAssertEqual(router.path, [])
+        XCTAssertFalse(router.rootRefused())
+    }
+
+    /// SwiftUI may keep a second router it built from the same view. The router
+    /// on screen receives the links all the same.
+    func testTheRouterOnScreenReceivesLinksWhileANewerOneIsAlive() throws {
+        defer { PyreonDeepLink.reset() }
+        PyreonDeepLink.reset()
+        let shown = PyreonRouter()
+        shown.claimLinks()
+        let newer = PyreonRouter()
+        PyreonDeepLink.receive(path: "/item/42")
+        XCTAssertEqual(shown.path, ["/item/42"])
+        XCTAssertEqual(newer.path, [])
+        // A second screen's router takes them when it appears.
+        newer.claimLinks()
+        PyreonDeepLink.receive(path: "/item/43")
+        XCTAssertEqual(newer.path, ["/item/43"])
+        XCTAssertEqual(shown.path, ["/item/42"])
+    }
+
+    /// SwiftUI may build a view's `@State` value again and discard it. The router
+    /// on screen receives links after the discarded one is released.
+    func testLinksReturnToTheRouterThatStaysWhenADiscardedOneIsReleased() throws {
+        defer { PyreonDeepLink.reset() }
+        PyreonDeepLink.reset()
+        let shown = PyreonRouter()
+        var discarded: PyreonRouter? = PyreonRouter()
+        PyreonDeepLink.receive(path: "/newest")
+        XCTAssertEqual(discarded?.path, ["/newest"], "the newest live router receives links")
+        XCTAssertEqual(shown.path, [])
+        discarded = nil
+        PyreonDeepLink.receive(path: "/item/42")
+        XCTAssertEqual(shown.path, ["/item/42"])
+    }
+
+    /// Released in the other order, the newer router keeps the links.
+    func testReleasingAnOlderRouterLeavesTheLinksWithTheNewerOne() throws {
+        defer { PyreonDeepLink.reset() }
+        PyreonDeepLink.reset()
+        var older: PyreonRouter? = PyreonRouter()
+        let newer = PyreonRouter()
+        XCTAssertNotNil(older)
+        older = nil
+        PyreonDeepLink.receive(path: "/item/42")
+        XCTAssertEqual(newer.path, ["/item/42"])
+    }
 }
 
 @available(iOS 17.0, macOS 14.0, *)

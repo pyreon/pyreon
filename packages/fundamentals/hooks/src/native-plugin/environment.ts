@@ -4,6 +4,7 @@ export const recognizeSizeClass: CallRecognizer = () => ({ type: 'size-class' })
 export const colorSchemeDecl: DeclEmitter = {
   legacyKind: 'color-scheme',
   usesColorScheme: true,
+  snapshot: true,
   swift: (decl, ctx) =>
     `private var ${ctx.ident(decl.name)}: String { pyreonColorScheme == .dark ? "dark" : "light" }`,
   kotlin: (decl, ctx) =>
@@ -12,6 +13,7 @@ export const colorSchemeDecl: DeclEmitter = {
 export const sizeClassDecl: DeclEmitter = {
   legacyKind: 'size-class',
   usesSizeClass: true,
+  snapshot: true,
   swift: (decl, ctx) =>
     `private var ${ctx.ident(decl.name)}: String { pyreonSizeClass == .regular ? "regular" : "compact" }`,
   kotlin: (decl, ctx) =>
@@ -44,6 +46,7 @@ export const recognizeMediaQuery: CallRecognizer = (_call, ctx) => {
 const schemeOf = (decl: ExtDecl): 'dark' | 'light' => (decl.payload as unknown as { scheme: 'dark' | 'light' }).scheme
 export const mediaQueryDecl: DeclEmitter = {
   usesColorScheme: true,
+  snapshot: true,
   swift: (decl, ctx) =>
     `private var ${ctx.ident(decl.name)}: Bool { pyreonColorScheme == .${schemeOf(decl)} }`,
   kotlin: (decl, ctx) =>

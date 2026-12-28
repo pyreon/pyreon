@@ -5,7 +5,7 @@
  * `<ChartThemeProvider mode>` and `systemChartMode()` (charts),
  * `useColorScheme()` (hooks, OS only) and zero's `theme` signal. None read
  * another, so an app wrapped in `<PyreonUI mode="dark">` still drew light
- * charts unless it also wired `<ChartThemeProvider mode={useMode}>`, and a
+ * charts unless it also wired `<ChartThemeProvider mode>` to it, and a
  * zero theme toggle never reached a chart. It lives here, in core, because
  * every consumer already depends on core — putting it anywhere else would add
  * a dependency edge to each of them.
@@ -15,10 +15,13 @@
  * CSS `color-scheme` `<html>` declares, when it names exactly one — else the
  * OS preference; light on the server.
  */
-import { computed, isClient, signal } from '@pyreon/reactivity'
+import { computed, getContextOwner, getCurrentScope, isClient, signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
+import { _hasRequestOwnerReader, _t } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
 import { createContext, provide, useContext } from './context'
+import { _peekCurrentHooks } from './lifecycle'
+import { _showsChildren } from './shows-children'
 import type { VNodeChild } from './types'
 
 export type ColorMode = 'light' | 'dark'
@@ -77,15 +80,42 @@ export function systemColorMode(): () => ColorMode {
 const systemDefault = (): ColorMode => systemColorMode()()
 const ColorModeContext = /* @__PURE__ */ createContext<() => ColorMode>(systemDefault)
 
+let _warnedNoComponent = false
+
 /**
- * The mode in scope, as an accessor. Call it inside an effect, a computed or
- * JSX to follow a flip; calling it once at setup reads it once.
+ * The mode in scope, as an accessor. Get it in the component's setup and call it
+ * wherever the mode is needed: inside an effect, a computed or JSX it follows a
+ * flip, and in an event handler or a timer it gives the mode of that moment.
  *
  * @example
  * const mode = useColorMode()
  * return <div class={() => (mode() === 'dark' ? 'is-dark' : 'is-light')} />
  */
 export function useColorMode(): () => ColorMode {
+  // Without a component there is no provider to find. One warning in total: its
+  // stack trace names the call, and there is nothing to remember per call. A
+  // component is active in its setup (hooks) and in `onMount` (scope); an
+  // effect, a computed or a JSX accessor is running when a read is tracked. A
+  // context owner exists only below a provider, so it cannot be the only test.
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    isClient &&
+    !_warnedNoComponent &&
+    _t.e === null &&
+    _peekCurrentHooks() === null &&
+    getCurrentScope() === null &&
+    getContextOwner() === null &&
+    !_hasRequestOwnerReader() // a test that renders on the server with a DOM
+  ) {
+    _warnedNoComponent = true
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon] useColorMode() was called while no component was active, for example in an event handler, in a timer ' +
+        'or after an `await`. It cannot see the provider there and follows the page and the system. Call it in the ' +
+        "component's setup and keep the accessor: `const mode = useColorMode()`, then `mode()` in the handler.",
+    )
+  }
+
   return useContext(ColorModeContext)
 }
 
@@ -150,4 +180,4 @@ function ColorModeProviderImpl(props: ColorModeProviderProps): VNodeChild {
  *   <Chart data={rows} x="month"><Line y="revenue" /></Chart>
  * </ColorModeProvider>
  */
-export const ColorModeProvider = /* @__PURE__ */ nativeCompat(ColorModeProviderImpl)
+export const ColorModeProvider = /* @__PURE__ */ _showsChildren(/* @__PURE__ */ nativeCompat(ColorModeProviderImpl))

@@ -4,16 +4,13 @@
  * Production mounts skip devtools entirely: no component ids, no scope
  * registry, no dev console output. What must NOT change is the component
  * itself: it renders when its promise settles, a rejection is routed to the
- * error boundary or swallowed (silently, in production), and unmounting stops
- * it. Also: the module-load allocation of the dev-only structures is skipped
+ * error boundary or logged, and unmounting stops it. Also: the module-load allocation of the dev-only structures is skipped
  * when the module is evaluated in production.
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { EffectScope } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../index'
-import { _devUnregisterScope } from '../mount'
 
 let orig: string | undefined
 beforeEach(() => {
@@ -45,7 +42,7 @@ describe('async components in production', () => {
     root.remove()
   })
 
-  it('swallows a rejection silently when no boundary handles it (no dev console output)', async () => {
+  it('logs a rejection when no boundary handles it', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const Boom = (async () => {
       throw new Error('nope')
@@ -53,7 +50,7 @@ describe('async components in production', () => {
     const root = host()
     const unmount = mount(h(Boom, null), root)
     await settle()
-    expect(error).not.toHaveBeenCalled()
+    expect(error.mock.calls).toEqual([['[Pyreon] <Boom> threw during setup:', new Error('nope')]])
     expect(root.textContent).toBe('')
     unmount()
     root.remove()
@@ -72,14 +69,6 @@ describe('async components in production', () => {
     await settle()
     expect(root.textContent).toBe('')
     root.remove()
-  })
-})
-
-describe('_devUnregisterScope', () => {
-  it('is a no-op for a scope that was never registered', () => {
-    process.env.NODE_ENV = orig ?? 'test'
-    const scope = new EffectScope()
-    expect(() => _devUnregisterScope(scope)).not.toThrow()
   })
 })
 

@@ -64,16 +64,16 @@ const mountIn = (vnode: unknown): HTMLElement => {
 /**
  * The shape the compiler actually emits for `x={sig}`. It is the only wrapper
  * these specs apply, because it is the only one most of these props ACCEPT:
- * `timeout` is the one whose declared type also admits an explicit accessor
+ * `timeoutMs` is the one whose declared type also admits an explicit accessor
  * (internal forwarding needs it), and it gets its own arm below. Everywhere
  * else the honest control is the plain static value — asserted per block — so
  * a "fix" that merely broke the static path cannot pass.
  */
 const rp = <T,>(read: () => T) => _rp(read)
 
-/** `timeout` alone: both the compiled getter and the documented accessor. */
+/** `timeoutMs` alone: both the compiled getter and the documented accessor. */
 const TIMEOUT_SHAPES = [
-  ['_rp getter (the compiled `timeout={sig}` shape)', <T,>(read: () => T) => _rp(read)],
+  ['_rp getter (the compiled `timeoutMs={sig}` shape)', <T,>(read: () => T) => _rp(read)],
   ['explicit accessor (the widened type)', <T,>(read: () => T) => read],
 ] as const
 
@@ -290,7 +290,7 @@ describe('class and style config are read per animation cycle', () => {
 })
 
 // PARTIALLY COVERED, stated rather than left as a silent hole: `<TransitionGroup>`
-// forwards a live `timeout` (asserted at the bottom of this file) but its JSX
+// forwards a live `timeoutMs` (asserted at the bottom of this file) but its JSX
 // spread got the same `mergeProps` treatment as `<Stagger>`'s WITHOUT a spec
 // that discriminates the spread itself. Its children are built
 // inside a reactive accessor, so an ENTERING child's props are re-copied
@@ -325,7 +325,7 @@ describe('the animation-end deadline is armed with the CURRENT timeout', () => {
       mountIn(
         h(
           Transition,
-          { show: () => sig(), timeout: wrap(() => ms()), ...CLASSES },
+          { show: () => sig(), timeoutMs: wrap(() => ms()), ...CLASSES },
           h('div', {}, 'hi'),
         ),
       )
@@ -340,7 +340,7 @@ describe('the animation-end deadline is armed with the CURRENT timeout', () => {
       const sig = signal(false)
       const ms = signal(1000)
       const seen = armedDelays()
-      mountIn(h(K, { show: () => sig(), timeout: wrap(() => ms()) }, h('span', {}, 'hi')))
+      mountIn(h(K, { show: () => sig(), timeoutMs: wrap(() => ms()) }, h('span', {}, 'hi')))
       ms.set(4321)
       sig.set(true)
       expect(seen).toContain(4321)
@@ -354,7 +354,7 @@ describe('the animation-end deadline is armed with the CURRENT timeout', () => {
       mountIn(
         h(
           Stagger,
-          { show: () => sig(), timeout: wrap(() => ms()), interval: 100, ...CLASSES },
+          { show: () => sig(), timeoutMs: wrap(() => ms()), intervalMs: 100, ...CLASSES },
           h('div', {}, 'a'),
           h('div', {}, 'b'),
         ),
@@ -410,7 +410,7 @@ describe('the unmount policy is consulted per hide, not captured at mount', () =
     const root = mountIn(
       h(
         Transition,
-        { show: () => sig(), unmount: _rp(() => false), timeout: 5 },
+        { show: () => sig(), unmount: _rp(() => false), timeoutMs: 5 },
         h('div', { 'data-id': 'fb' }, 'hi'),
       ),
     )
@@ -627,7 +627,7 @@ describe('the live forwards are exercised end to end', () => {
     mountIn(
       h(
         Stagger,
-        { show: () => sig(), onAfterLeave: _rp(() => handler()), timeout: 5, ...CLASSES },
+        { show: () => sig(), onAfterLeave: _rp(() => handler()), timeoutMs: 5, ...CLASSES },
         h('div', {}, 'a'),
         h('div', {}, 'b'),
       ),
@@ -640,7 +640,7 @@ describe('the live forwards are exercised end to end', () => {
   })
 
   it('kinetic(tag).stagger(): the same forward, through the internal renderer', async () => {
-    const K = kinetic('ul').stagger({ interval: 1 })
+    const K = kinetic('ul').stagger({ intervalMs: 1 })
     const sig = signal(true)
     const stale = vi.fn()
     const fresh = vi.fn()
@@ -648,7 +648,7 @@ describe('the live forwards are exercised end to end', () => {
     mountIn(
       h(
         K,
-        { show: () => sig(), onAfterLeave: _rp(() => handler()), timeout: 5 },
+        { show: () => sig(), onAfterLeave: _rp(() => handler()), timeoutMs: 5 },
         h('li', {}, 'a'),
         h('li', {}, 'b'),
       ),
@@ -670,7 +670,7 @@ describe('the live forwards are exercised end to end', () => {
     }) as typeof setTimeout)
     mountIn(
       h(TransitionGroup, {
-        timeout: _rp(() => ms()),
+        timeoutMs: _rp(() => ms()),
         ...CLASSES,
         children: () => items().map((n) => h('div', { key: n, 'data-id': `t${n}` }, String(n))),
       }),
@@ -685,7 +685,7 @@ describe('the live forwards are exercised end to end', () => {
     const K = kinetic('div')
     const sig = signal(true)
     const root = mountIn(
-      h(K, { show: () => sig(), unmount: _rp(() => false), timeout: 5, 'data-id': 'ku' }, h('span', {}, 'hi')),
+      h(K, { show: () => sig(), unmount: _rp(() => false), timeoutMs: 5, 'data-id': 'ku' }, h('span', {}, 'hi')),
     )
     expect(root.querySelector('[data-id="ku"]')).not.toBeNull()
     sig.set(false)

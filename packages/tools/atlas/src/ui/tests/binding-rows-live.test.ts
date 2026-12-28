@@ -11,13 +11,15 @@
  * @vitest-environment happy-dom
  */
 import { h, type VNodeChild } from '@pyreon/core'
-import { getReactiveGraph } from '@pyreon/reactivity'
+import { computed, getReactiveGraph, type Signal, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { WorkbenchCatalog } from '../catalog'
 import { createModel } from '../model'
-import { bindingRows } from '../binding-rows'
+import { bindingRows, bindingSummary } from '../binding-rows'
 import { createCoverageSession } from '../reactive-coverage'
+
+type Model = ReturnType<typeof createModel>
 
 /** A button that reads `label` and `loading` inside its bindings — reactively. */
 function Btn(props: Record<string, unknown>): VNodeChild {
@@ -44,11 +46,13 @@ const catalog = (render?: WorkbenchCatalog['components'][number]['render']): Wor
 
 /**
  * The canvas's shape: the theme provider's accessor (it reads
- * `previewTheme()`, as `PreviewTheme` does) around the preview's own.
+ * `previewTheme()`, as `PreviewTheme` does) around the preview's own. A write
+ * to `canvas` mounts all of it anew.
  */
-const host = (m: ReturnType<typeof createModel>) =>
+const host = (m: Model, canvas?: Signal<number>) =>
   h('div', null, () => {
     m.previewTheme()
+    canvas?.()
     return h('section', null, () => m.preview())
   })
 
@@ -60,14 +64,14 @@ afterEach(() => {
   history.replaceState(null, '', '/')
 })
 
-function setup(cat: WorkbenchCatalog) {
+function setup(cat: WorkbenchCatalog, canvas?: Signal<number>) {
   const m = createModel(cat, {})
   const session = createCoverageSession()
   session.start()
   const el = document.createElement('div')
   document.body.appendChild(el)
   const dispose = mount(
-    host(m),
+    host(m, canvas),
     el,
   )
   stop = () => {
@@ -114,6 +118,26 @@ describe('a control edit updates the preview in place', () => {
     expect(rows().find((r) => r.name === 'text ← label')?.fires).toBe(2)
   })
 
+  it('follows a click in the preview: the component writes its own control, and its binding is covered', () => {
+    const { el, rows } = setup(
+      catalog((p, ctx) =>
+        h('button', {
+          'aria-pressed': () => String(p.wide),
+          onClick: () => ctx.setValue('wide', !p.wide),
+        }),
+      ),
+    )
+    const button = el.querySelector('button')!
+    const pressed = () => rows().find((r) => r.name === 'aria-pressed ← wide')
+    expect(pressed()).toMatchObject({ status: 'never', fires: 0, mounts: 1 })
+    button.click()
+    expect(el.querySelector('button')).toBe(button)
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+    expect(pressed()).toMatchObject({ status: 'covered', fires: 1, mounts: 1 })
+    button.click()
+    expect(pressed()?.fires).toBe(2)
+  })
+
   it('an edit to a value equal to the last one is not an update', () => {
     const { m, rows } = setup(catalog())
     m.setValue('btn', 'label', 'Save')
@@ -130,19 +154,75 @@ describe('a control edit updates the preview in place', () => {
 describe('a key the catalog render reads itself re-mounts the preview', () => {
   const branching = catalog((p) => h(p.wide ? 'section' : 'div', null, h(Btn, p)))
 
-  it('re-mounts on that key, and the component’s own bindings of it fire first', () => {
-    // Btn reads `wide` too (through `label`'s sibling binding below), so the
-    // order matters: the watcher that re-mounts subscribes AFTER the mount.
-    const reading = catalog((p) =>
-      h(p.wide ? 'section' : 'div', null, h('i', { 'data-wide': () => String(p.wide) }), h(Btn, p)),
-    )
-    const { m, el, rows } = setup(reading)
-    expect(el.querySelector('div > i')).not.toBeNull()
+  /** Reads `wide` in its binding, or through a computed of its own. */
+  const Direct = (props: Record<string, unknown>): VNodeChild =>
+    h('i', { 'data-wide': () => String(props.wide) })
+  const Derived = (props: Record<string, unknown>): VNodeChild => {
+    const wide = computed(() => String(props.wide))
+    return h('i', { 'data-wide': () => wide() })
+  }
+
+  it.each([
+    ['directly', Direct],
+    ['through a computed', Derived],
+  ])('lists a binding that reads that key %s as rebuilt, with what to do about it', (_how, Reader) => {
+    const { m, el, rows } = setup(catalog((p) => h(p.wide ? 'section' : 'div', null, h(Reader, p))))
+    const wide = () => rows().find((r) => r.name === 'data-wide ← wide')
+    expect(el.querySelector('div > i')?.getAttribute('data-wide')).toBe('false')
+    expect(wide()).toMatchObject({ status: 'never', fires: 0, mounts: 1 })
     m.setValue('btn', 'wide', true)
-    expect(el.querySelector('section > i')).not.toBeNull()
-    const wide = rows().find((r) => r.name === 'data-wide ← wide')
-    expect(wide).toMatchObject({ status: 'covered', fires: 1, mounts: 2 })
+    expect(el.querySelector('section > i')?.getAttribute('data-wide')).toBe('true')
+    expect(wide()).toMatchObject({ status: 'rebuilt', fires: 0, mounts: 2 })
+    expect(wide()?.hint).toContain('Changing `wide` re-mounts the preview')
+    expect(wide()?.hint).toContain('Read it inside the JSX')
     expect(m.previewScope().remount.has('wide')).toBe(true)
+  })
+
+  it.each([
+    ['before any edit', () => {}, 'never', 1],
+    ['after the re-mount', (m: Model) => m.setValue('btn', 'wide', true), 'rebuilt', 2],
+    [
+      'after the canvas mounted the preview anew',
+      (m: Model, canvas: Signal<number>) => {
+        canvas.set(1)
+        m.setValue('btn', 'wide', true)
+      },
+      'rebuilt',
+      3,
+    ],
+  ] as const)('the preview, which reads that key too, is not in the list: %s', (_when, edit, status, mounts) => {
+    const canvas = signal(0)
+    const { m, rows } = setup(
+      catalog((p) =>
+        h(p.wide ? 'section' : 'div', null, h(Direct, p), h('b', null, () => String(p.label))),
+      ),
+      canvas,
+    )
+    edit(m, canvas)
+    const list = rows()
+    expect(list.map((r) => [r.name, r.element, r.status, r.fires, r.mounts]).sort()).toEqual([
+      ['data-wide ← wide', '<i>', status, 0, mounts],
+      ['text ← label', '<b>', 'never', 0, mounts],
+    ])
+    expect(bindingSummary(list).percent).toBe(0)
+  })
+
+  it('does not run a binding of the branch that goes away', () => {
+    const seen: unknown[] = []
+    const { m, el } = setup(
+      catalog((p) =>
+        p.label
+          ? h('b', null, () => {
+              seen.push(p.label)
+              return String(p.label)
+            })
+          : h('i', null, 'nobody'),
+      ),
+    )
+    m.setValue('btn', 'label', '')
+    expect(el.querySelector('i')?.textContent).toBe('nobody')
+    expect(el.querySelector('b')).toBeNull()
+    expect(seen).toEqual(['Save'])
   })
 
   it('a binding rebuilt by such a re-mount without updating says so', () => {

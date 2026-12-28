@@ -66,11 +66,26 @@ export function generateViteConfig(config: ProjectConfig): string {
       ? `{ origin: 'https://example.com', useSsgPaths: true }`
       : `{ origin: 'https://example.com' }`
 
+  // The integrations read their keys from `process.env` on the server, which
+  // nothing fills in development (#5402); Vite reads the files for us.
+  const readsEnv = config.integrations.length > 0
+  const envImport = readsEnv ? `\nimport { loadEnv } from 'vite'` : ''
+  const envBlock = readsEnv
+    ? `
+// In development, server code gets the values in \`.env.local\` (and Vite's other
+// \`.env\` files). Restart the dev server after changing one. A deployed app gets
+// its values from the host.
+if (process.env.NODE_ENV === 'development') {
+  Object.assign(process.env, loadEnv('development', process.cwd(), ''))
+}
+`
+    : ''
+
   // oxfmt sorts imports by specifier: `@pyreon/zero-content/plugin` comes
   // before `@pyreon/zero/server` ('-' sorts before '/').
   return `import pyreon from '@pyreon/vite-plugin'${contentImport}
-import ${zeroImport} from '@pyreon/zero/server'
-
+import ${zeroImport} from '@pyreon/zero/server'${envImport}
+${envBlock}
 // One config surface: fonts, SEO, favicons, og-images, and AI discoverability
 // are all fields on zero() — no separate plugin imports needed.
 export default {
@@ -80,8 +95,8 @@ export default {
       ${MODE_MAP[config.renderMode]},${adapterArg}${typedRoutesLine}
 
       // Pre-paint theme script in every page's <head>: applies the visitor's
-      // saved light/dark choice (the ThemeToggle's) before first paint.
-      theme: true,
+      // saved light/dark choice (the ColorModeToggle's) before first paint.
+      colorMode: true,
 
       // Google Fonts — self-hosted at build time (CDN in dev), preloaded,
       // with auto size-adjusted fallbacks that eliminate font-swap CLS

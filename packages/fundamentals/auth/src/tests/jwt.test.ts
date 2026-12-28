@@ -74,14 +74,14 @@ describe('verifyIdToken', () => {
 
 describe('fetchJwks', () => {
   it('fetches keys, requires https jwks_uri', async () => {
-    const keys = await fetchJwks(meta, () => Promise.resolve(new Response(JSON.stringify({ keys: [{ kty: 'RSA' }] }))))
+    const keys = await fetchJwks(meta, { fetch: () => Promise.resolve(new Response(JSON.stringify({ keys: [{ kty: 'RSA' }] }))) })
     expect(keys).toHaveLength(1)
     expect(await code(fetchJwks({ issuer: meta.issuer, authorization_endpoint: meta.authorization_endpoint, token_endpoint: meta.token_endpoint }))).toBe('no_jwks')
     expect(await code(fetchJwks({ ...meta, jwks_uri: 'http://x/jwks' }))).toBe('insecure_url')
     // same rule as discovery: loopback http is a local dev provider, and must work
     const ok = () => Promise.resolve(new Response(JSON.stringify({ keys: [] })))
-    expect(await fetchJwks({ ...meta, jwks_uri: 'http://localhost:8080/jwks' }, ok)).toEqual([])
-    expect(await code(fetchJwks(meta, () => Promise.resolve(new Response('', { status: 500 }))))).toBe('jwks_failed')
+    expect(await fetchJwks({ ...meta, jwks_uri: 'http://localhost:8080/jwks' }, { fetch: ok })).toEqual([])
+    expect(await code(fetchJwks(meta, { fetch: () => Promise.resolve(new Response('', { status: 500 })) }))).toBe('jwks_failed')
   })
 })
 
@@ -113,6 +113,6 @@ describe('verifyIdToken — hardening', () => {
   })
   it('fetchJwks rejects a document without a keys array', async () => {
     const f = () => Promise.resolve(new Response(JSON.stringify({ nokeys: true })))
-    expect(await code(fetchJwks(meta, f))).toBe('jwks_failed')
+    expect(await code(fetchJwks(meta, { fetch: f }))).toBe('jwks_failed')
   })
 })

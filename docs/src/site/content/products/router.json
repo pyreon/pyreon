@@ -98,12 +98,12 @@
     "text": "for unsaved changes, on every in-app navigation and on Back"
    },
    {
-    "name": "Typed search params:",
-    "text": "`useTypedSearchParams` coerces, `validateSearch` + `useValidatedSearch` validate"
+    "name": "One `search` per route:",
+    "text": "a schema checks the address; the loader and `useSearch()` get the typed result"
    },
    {
     "name": "Prefetch on intent, hover or viewport,",
-    "text": "per `<RouterLink>`"
+    "text": "per `<Link>`"
    },
    {
     "name": "View Transitions and route announcements",
@@ -128,7 +128,7 @@
      "createRouter",
      "RouterProvider",
      "RouterView",
-     "RouterLink",
+     "Link",
      "lazy"
     ]
    },
@@ -140,9 +140,7 @@
      "useParams",
      "useNavigate",
      "useLoaderData",
-     "useSearchParams",
-     "useTypedSearchParams",
-     "useValidatedSearch",
+     "useSearch",
      "useIsActive",
      "useBlocker",
      "useTransition",
@@ -312,8 +310,8 @@
    "lib": "React Router",
    "title": "Page number in the URL",
    "before": "import { useSearchParams } from 'react-router'\n\nfunction Results() {\n  const [params, setParams] = useSearchParams()\n  const page = Number(params.get('page') ?? 1)\n  return (\n    <button\n      onClick={() =>\n        setParams((prev) => {\n          prev.set('page', String(page + 1))\n          return prev\n        })\n      }\n    >\n      Page {page}\n    </button>\n  )\n}",
-   "after": "import { useTypedSearchParams } from '@pyreon/router'\n\nfunction Results() {\n  const [search, setSearch] = useTypedSearchParams({ page: 'number' })\n  const page = () => search().page || 1 // a missing ?page reads as 0\n  return (\n    <button onClick={() => setSearch({ page: page() + 1 })}>\n      Page {page()}\n    </button>\n  )\n}",
-   "note": "Values arrive coerced to the declared type, and `setSearch` merges into the declared params (it replaces the history entry; query keys outside the schema are dropped). For richer rules, give the route a `validateSearch` function (or a Zod `.parse`) and read it with `useValidatedSearch()`."
+   "after": "import { useUrlState } from '@pyreon/url-state'\n\nfunction Results() {\n  const page = useUrlState('page', 1)\n  return (\n    <button onClick={() => page.set(page() + 1)}>\n      Page {page()}\n    </button>\n  )\n}",
+   "note": "`page` is a signal, typed by its default, and a write is one navigation that keeps the other params. For richer rules, give the route a `search` schema: its loader gets the checked result, `useSearch()` reads it and `useUrlState(search)` writes it."
   }
  ],
  "recipes": [
@@ -340,7 +338,7 @@
   },
   {
    "q": "How are params typed?",
-   "a": "`ExtractParams<'/user/:id'>` is `{ id: string }`, and `useRoute<'/user/:id'>()().params.id` is typed. `createRouter<'home' | 'user'>` types named navigation, and Zero's `typedRoutes` makes a mistyped `<RouterLink to>` a compile error."
+   "a": "`ExtractParams<'/user/:id'>` is `{ id: string }`, and `useRoute<'/user/:id'>()().params.id` is typed. `createRouter<'home' | 'user'>` types named navigation, and Zero's `typedRoutes` makes a mistyped `<Link to>` a compile error."
   },
   {
    "q": "Does it work with server rendering?",
@@ -398,16 +396,16 @@
    "path": "packages/core/router/src/types.ts LoaderContext; docs router.md \"Data Loaders\""
   },
   {
-   "claim": "useTypedSearchParams returns a [get, set] tuple; set merges and uses replace",
-   "path": "packages/core/router/src/router.ts useTypedSearchParams; verified run-router.ts (\"signals page 3\", url ?q=signals&page=3)"
+   "claim": "useUrlState: a signal typed by its default; a write is one navigation that keeps the other params",
+   "path": "packages/fundamentals/url-state/src/store.ts `flush`; docs/src/content/docs/url-state.md"
   },
   {
    "claim": "useBlocker predicate, beforeunload, auto-removed on unmount; may return a Promise",
    "path": "docs/src/content/docs/router.md \"useBlocker\" (BlockerFn returns boolean | Promise<boolean>)"
   },
   {
-   "claim": "RouterLink prefetch intent|hover|viewport|none",
-   "path": "docs/src/content/docs/router.md RouterLinkProps"
+   "claim": "Link prefetch intent|viewport|none",
+   "path": "docs/src/content/docs/router.md LinkProps"
   },
   {
    "claim": "tabs option is main-only",

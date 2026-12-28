@@ -4,8 +4,13 @@
 
 // Reactive getter returning a child — wraps dynamic expressions in `() =>`
 export type VNodeChildAtom = VNode | string | number | boolean | null | undefined
-/** Reactive accessor — TS checks this arm FIRST so `{() => cond && <X />}` resolves correctly */
-export type VNodeChildAccessor = () => VNodeChildAtom | VNodeChild[]
+/**
+ * Reactive accessor — TS checks this arm FIRST so `{() => cond && <X />}` resolves correctly.
+ *
+ * It returns any child, another accessor included, as the renderers mount it. `props.children` can be an
+ * accessor, so a component that ends with `return () => props.children` needs that.
+ */
+export type VNodeChildAccessor = () => VNodeChild
 /**
  * The array arm is `VNodeChild[]`, not `VNodeChildAtom[]`.
  *
@@ -18,12 +23,22 @@ export type VNodeChildAccessor = () => VNodeChildAtom | VNodeChild[]
  */
 export type VNodeChild = VNodeChildAccessor | VNodeChildAtom | VNodeChild[]
 
+/**
+ * What JSX and `h()` create. Build one with those, never by hand: a renderer
+ * mounts an object only when it carries the mark, and a plain object with the
+ * same keys is text like any other object. `{ ...vnode, props }` keeps the mark.
+ */
 export interface VNode {
   /** Tag name, component function, or special symbol (Fragment) */
   type: string | ComponentFn | symbol
   props: Props
   children: VNodeChild[]
   key: string | number | null
+  /**
+   * The mark that makes this object a VNode, written by `h()`. Typed as a plain
+   * `symbol` so that VNodes from core's separate entry points stay one type.
+   */
+  readonly $$pyreon: symbol
 }
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -112,7 +127,8 @@ export type CleanupFn = () => void
  * saving 2 allocations per row vs the VNode wrapper path.
  */
 export interface NativeItem {
-  readonly __isNative: true
+  /** The mark that makes this object a NativeItem (see `vnode-mark.ts`). */
+  readonly $$pyreon: symbol
   el: HTMLElement
   cleanup: (() => void) | null
   /**

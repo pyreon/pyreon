@@ -100,3 +100,23 @@ describe('i18n — compiled message cache bounds', () => {
     expect(i18n.t('k5', { x: 'b' })).toBe('v5 b')
   })
 })
+
+describe('i18n — the message store holds only locales that have messages', () => {
+  it('a load that fails, or finds nothing, adds no locale', async () => {
+    const i18n = createI18n({
+      locale: 'en',
+      messages: { en: { hi: 'Hi' } },
+      loader: async (locale) => {
+        if (locale === 'de') return { hi: 'Hallo' }
+        if (locale === 'xx') return undefined
+        throw new Error(`no file for ${locale}`)
+      },
+    })
+    for (const locale of LOCALES) await expect(i18n.loadNamespace('shop', locale)).rejects.toThrow('no file')
+    await i18n.loadNamespace('shop', 'xx')
+    expect(i18n.availableLocales()).toEqual(['en'])
+
+    await i18n.loadNamespace('shop', 'de')
+    expect(i18n.availableLocales()).toEqual(['en', 'de'])
+  })
+})

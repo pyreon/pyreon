@@ -134,7 +134,7 @@ describe('watch — the callback runs untracked (#5196)', () => {
       )
     })
     expect(runs).toBe(1)
-    scope.stop()
+    scope.dispose()
     inner.set(1)
     src.set(1)
     expect(runs).toBe(1)

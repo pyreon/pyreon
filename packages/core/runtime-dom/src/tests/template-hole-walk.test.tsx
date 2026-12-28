@@ -38,7 +38,21 @@ function lower(code: string): string {
   }).code
 }
 
-/** Compile `source` (which defines `App`) and evaluate it against `deps` plus `globals`. */
+/** What the compiled code imports, under the name it uses (`trackSelectOptions as _$trackSelectOptions`). */
+function importsOf(code: string, deps: Record<string, unknown>): Record<string, unknown> {
+  const found: Record<string, unknown> = {}
+  for (const [, list] of code.matchAll(/^import\s*\{([^}]*)\}/gm)) {
+    for (const entry of list!.split(',')) {
+      const [name, local = name] = entry.trim().split(/\s+as\s+/)
+      if (!(name! in deps)) throw new Error(`[harness] no package exports ${name}`)
+      found[local!] = deps[name!]
+    }
+  }
+
+  return found
+}
+
+/** Compile `source` (which defines `App`) and evaluate it against `deps`, its own imports and `globals`. */
 function build(
   source: string,
   opts: Parameters<typeof transformJSX>[2],
@@ -46,10 +60,10 @@ function build(
   globals: Record<string, unknown>,
 ): () => unknown {
   const { code } = transformJSX(source, 'hole.tsx', opts)
-  const names = [...Object.keys(deps), ...Object.keys(globals)]
-  const fn = new Function(...names, `${lower(code)}\nreturn App`)
+  const scope = { ...deps, ...importsOf(code, deps), ...globals }
+  const fn = new Function(...Object.keys(scope), `${lower(code)}\nreturn App`)
 
-  return fn(...Object.values(deps), ...Object.values(globals)) as () => unknown
+  return fn(...Object.values(scope)) as () => unknown
 }
 
 const clientApp = (source: string, globals: Record<string, unknown> = {}) =>

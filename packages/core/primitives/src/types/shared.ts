@@ -5,15 +5,6 @@
 // honors the same TypeScript surface.
 
 import type { VNodeChild } from '@pyreon/core'
-import type { Signal } from '@pyreon/reactivity'
-
-/**
- * Canonical accept-either type for value props. Either a plain
- * value OR a Signal — primitives unwrap signals internally so users
- * can pass either shape interchangeably. Same pattern Pyreon's
- * `<Show when={...}>` accepts.
- */
-export type ValueOrSignal<T> = T | Signal<T> | (() => T)
 
 /**
  * Theme-tokenized spacing scale. Use the integer index into

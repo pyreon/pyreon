@@ -1,40 +1,55 @@
-import { h } from '@pyreon/core'
 import { createI18n } from '@pyreon/i18n'
-
-// One instance, module scope. `i18n.locale` is a real Signal<string> —
-// `i18n.t(key, params)` reads it internally, so any accessor calling
-// `t()` re-runs automatically when `locale.set(...)` fires.
-const i18n = createI18n({
-  locale: 'en',
-  fallbackLocale: 'en',
-  messages: {
-    en: { hello: 'Hello, {{name}}!', items: '{{n}} items', switch: 'Deutsch' },
-    de: { hello: 'Hallo, {{name}}!', items: '{{n}} Sachen', switch: 'English' },
-    cs: { hello: 'Ahoj, {{name}}!', items: '{{n}} položek', switch: 'English' },
-  },
-})
-
-const NEXT: Record<string, string> = { en: 'de', de: 'cs', cs: 'en' }
+import { signal } from '@pyreon/reactivity'
 
 /**
- * The live counterpart to the "Basic Usage" snippet on the i18n docs page —
- * a REAL `createI18n()` instance, not a hand-rolled interpolation regex.
+ * Choose a language: every text that calls `t()` changes, and nothing is built again.
+ * Then change the number: `t()` picks the right plural form, and Czech has three of them here.
  */
 export default function I18nSwitchLocaleTranslate() {
-  const cycle = () => i18n.locale.set(NEXT[i18n.locale()] ?? 'en')
+  const count = signal(1)
+  const i18n = createI18n({
+    locale: 'en',
+    fallbackLocale: 'en',
+    messages: {
+      en: {
+        hello: 'Hello, {{name}}!',
+        letters_one: '{{count}} letter',
+        letters_other: '{{count}} letters',
+      },
+      de: {
+        hello: 'Hallo, {{name}}!',
+        letters_one: '{{count}} Brief',
+        letters_other: '{{count}} Briefe',
+      },
+      cs: {
+        hello: 'Ahoj, {{name}}!',
+        letters_one: '{{count}} dopis',
+        letters_few: '{{count}} dopisy',
+        letters_other: '{{count}} dopisů',
+      },
+    },
+  })
 
-  return h('div', { class: 'col' },
-    h('div', { class: 'card' },
-      h('div', { style: { fontSize: '20px', fontWeight: '600' } },
-        () => i18n.t('hello', { name: 'Pyreon' }),
-      ),
-      h('div', { class: 'muted', style: { marginTop: '4px' } },
-        () => i18n.t('items', { n: 42 }),
-      ),
-    ),
-    h('div', { class: 'row' },
-      h('button', { onClick: cycle }, () => i18n.t('switch')),
-      h('span', { class: 'badge' }, () => i18n.locale()),
-    ),
+  return (
+    <div class="col">
+      <div class="row">
+        <label class="row">
+          Language
+          <select value={i18n.locale()} onChange={(e) => i18n.locale.set(e.currentTarget.value)}>
+            <option value="en">English</option>
+            <option value="de">Deutsch</option>
+            <option value="cs">Čeština</option>
+          </select>
+        </label>
+        <button disabled={count() === 0} onClick={() => count.update((n) => n - 1)}>
+          One less
+        </button>
+        <button onClick={() => count.update((n) => n + 1)}>One more</button>
+      </div>
+      <div class="card" lang={i18n.locale()}>
+        <strong>{i18n.t('hello', { name: 'Ada' })}</strong>
+        <div>{i18n.t('letters', { count: count() })}</div>
+      </div>
+    </div>
   )
 }

@@ -4,14 +4,22 @@
 
 use napi_derive::napi;
 
+mod built_here;
+mod built_in_calls;
 mod plain;
+mod read_once;
+mod shown_in_html;
 mod sourcemap;
+mod taken_values;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
+use built_here::{is_known_element, Elements};
+use shown_in_html::{is_shown_in_html, ShownInHtml};
+use taken_values::{take_as, taken_values, Part, TakeAs, TakenValues};
 
 #[napi(object)]
 pub struct CompilerWarning {
@@ -36,10 +44,10 @@ pub struct CollapseSite {
     pub rule_key: String,
 }
 
-/// Live mode-accessor import to thread for the dual-emit (`() => __pyrMode()
-/// === "dark"`). Mirrors `collapseRocketstyle.mode` (`{ name, source }`).
+/// The context a collapsed site reads the mode from. Mirrors
+/// `collapseRocketstyle.modeContext` (`{ name, source }`).
 #[napi(object)]
-pub struct CollapseMode {
+pub struct CollapseModeContext {
     pub name: String,
     pub source: String,
 }
@@ -53,7 +61,7 @@ pub struct CollapseMode {
 pub struct CollapseConfig {
     pub candidates: Vec<String>,
     pub sites: std::collections::HashMap<String, CollapseSite>,
-    pub mode: CollapseMode,
+    pub mode_context: CollapseModeContext,
     pub runtime_dom_source: Option<String>,
     pub styler_source: Option<String>,
 }
@@ -140,8 +148,14 @@ fn is_raw_text_element(tag: &str) -> bool {
     )
 }
 
+/// Elements that hold text and no element, in every namespace: the parser reads
+/// a comment in the HTML ones as text. Mirrors JS `TEXT_ONLY_ELEMENTS`.
+fn is_text_only_element(tag: &str) -> bool {
+    matches!(tag, "title" | "textarea")
+}
+
 /// Every SVG element name (case-sensitive) that is NOT also an HTML element
-/// name. A template rooted at one carries `_tpl` flag 2, so the runtime parses
+/// name. A template rooted at one carries `_tplNs` flag 2, so the runtime parses
 /// it inside an `<svg>` wrapper. Mirrors JS `SVG_ROOT_TAGS` — see its doc
 /// comment for why the list must be complete and why `a`/`script`/`style`/
 /// `title`/`font` are left out.
@@ -166,7 +180,7 @@ fn is_svg_root_tag(tag: &str) -> bool {
 }
 
 /// Every MathML presentation element name plus the semantics/annotation
-/// elements. A template rooted at one carries `_tpl` flag 4, so the runtime
+/// elements. A template rooted at one carries `_tplNs` flag 4, so the runtime
 /// parses it inside a `<math>` wrapper (#5279). Mirrors JS `MATHML_ROOT_TAGS` —
 /// see its doc comment for what is in it and why content MathML is not.
 fn is_mathml_root_tag(tag: &str) -> bool {
@@ -258,21 +272,89 @@ fn any_child_tag(children: &[JSXChild], pred: &dyn Fn(&str) -> bool) -> bool {
     })
 }
 
+/// The names HTML and SVG share (#5285). Mirrors JS `SHARED_TAGS`.
+fn is_shared_tag(tag: &str) -> bool {
+    matches!(tag, "a" | "font" | "script" | "style" | "title")
+}
+
+/// Are this element's CHILDREN parsed as SVG/MathML content? Mirrors JS
+/// `childrenForeign` — see its doc comment.
+fn children_foreign(el: &JSXElement, tag: &str, foreign: bool) -> bool {
+    if tag == "foreignObject" || matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext") {
+        return false;
+    }
+    if tag == "annotation-xml" {
+        return annotation_encoding(el) != AnnotationEncoding::Html;
+    }
+    if tag == "svg" || tag == "math" || is_svg_root_tag(tag) || is_mathml_root_tag(tag) {
+        return true;
+    }
+    foreign
+}
+
 /// Would parsing this element's template string put one of its children
-/// somewhere else than `h()` does? Mirrors JS `foreignChildrenBreakOut` — see
-/// its doc comment.
-fn foreign_children_break_out(el: &JSXElement, tag: &str) -> bool {
-    let svg = tag == "svg" || (is_svg_root_tag(tag) && tag != "foreignObject");
-    let math = tag == "math"
-        || (is_mathml_root_tag(tag) && !matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext"));
-    if !svg && !math {
+/// somewhere else than `h()` does? `foreign` is `children_foreign`. Mirrors JS
+/// `foreignChildrenBreakOut` — see its doc comment.
+fn foreign_children_break_out(el: &JSXElement, tag: &str, foreign: bool) -> bool {
+    if !foreign {
         return false;
     }
-    let enc = if tag == "annotation-xml" { annotation_encoding(el) } else { AnnotationEncoding::Foreign };
-    if enc == AnnotationEncoding::Html {
-        return false;
+    let dynamic = tag == "annotation-xml" && annotation_encoding(el) == AnnotationEncoding::Dynamic;
+    any_child_tag(&el.children, &|t| is_breakout_tag(t) || (dynamic && t != "svg"))
+}
+
+/// Is something mounted into SVG or MathML content of the template of `el`?
+/// Mirrors JS `mountsInForeign`.
+fn mounts_in_foreign(el: &JSXElement, foreign: bool) -> bool {
+    children_mount_in_foreign(&el.children, children_foreign(el, jsx_tag_name(el), foreign))
+}
+
+fn children_mount_in_foreign(children: &[JSXChild], inner: bool) -> bool {
+    children.iter().any(|child| match child {
+        JSXChild::Fragment(f) => children_mount_in_foreign(&f.children, inner),
+        JSXChild::Element(el) if is_component_element(el) => inner,
+        JSXChild::Element(el) => mounts_in_foreign(el, inner),
+        JSXChild::Text(_) => false,
+        JSXChild::ExpressionContainer(c) => inner && !matches!(c.expression, JSXExpression::EmptyExpression(_)),
+        JSXChild::Spread(_) => inner,
+    })
+}
+
+/// `_tplNs` flag: something is mounted into SVG or MathML content of the
+/// template. Mirrors JS `TPL_MOUNTS_IN`.
+const TPL_MOUNTS_IN: u32 = 16;
+
+/// `_tplNs` flag for a shared-tag root (#5285): built in the namespace of the
+/// parent it is inserted into. Mirrors JS `TPL_PLACED`.
+const TPL_PLACED: u32 = 64;
+
+/// `_tpl` flag: a shared-tag root that is HTML. Mirrors JS `TPL_SHOWN_IN_HTML`.
+const TPL_SHOWN_IN_HTML: u32 = 128;
+
+/// Is the root of the baked HTML of an `__rsCollapse*` call a shared tag that
+/// its parent places? Mirrors JS `isPlacedHtml`.
+fn is_placed_html(html: &str) -> bool {
+    let mut tags = html.split('<').skip(1).filter_map(|rest| {
+        let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '-').unwrap_or(rest.len());
+        rest.starts_with(|c: char| c.is_ascii_alphabetic()).then(|| &rest[..end])
+    });
+    matches!(tags.next(), Some(root) if is_shared_tag(root)) && !tags.any(is_breakout_tag)
+}
+
+/// The namespace bits of a template rooted at `el`. A shared tag is placed by
+/// its parent, unless its content breaks out of foreign content: the count,
+/// taken as if the root were in SVG content, refuses exactly that, and the
+/// template is HTML. Mirrors JS `rootFlag`.
+fn root_flag(el: &JSXElement, ctx: &mut Ctx) -> u32 {
+    let tag = jsx_tag_name(el);
+    if !is_shared_tag(tag) {
+        return foreign_root_flag(tag);
     }
-    any_child_tag(&el.children, &|t| is_breakout_tag(t) || (enc == AnnotationEncoding::Dynamic && t != "svg"))
+    if template_element_count(el, true, ctx.templatize_component_children, true, Some(ctx)) < 0 {
+        0
+    } else {
+        TPL_PLACED
+    }
 }
 
 /// `<input>`, `<textarea>`, `<select>`: their `value` goes through the runtime
@@ -340,12 +422,32 @@ fn is_namespaced_attr_name(name: &JSXAttributeName) -> bool {
     matches!(name, JSXAttributeName::NamespacedName(_))
 }
 
-fn jsx_to_html_attr(name: &str) -> &str {
+/// The attribute a prop writes: `className` is `class`, `ariaExpanded` is
+/// `aria-expanded`. Mirrors `jsxToHtmlAttr` in `src/jsx.ts`.
+fn jsx_to_html_attr(name: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
     match name {
-        "className" => "class",
-        "htmlFor" => "for",
-        _ => name,
+        "className" => Cow::Borrowed("class"),
+        "htmlFor" => Cow::Borrowed("for"),
+        _ => match name.strip_prefix("aria") {
+            Some(rest) if rest.starts_with(|c: char| c.is_ascii_uppercase()) => {
+                Cow::Owned(format!("aria-{}", rest.to_lowercase()))
+            }
+            _ => Cow::Borrowed(name),
+        },
     }
+}
+
+/// Attributes that take the words `true` and `false`: a boolean on them is
+/// written as its word, not as the attribute's presence. Mirrors `isWordAttr`
+/// and `WORD_ATTRS` in `src/jsx.ts`.
+fn is_word_attr(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.starts_with("aria")
+        || matches!(
+            lower.as_str(),
+            "contenteditable" | "draggable" | "preservealpha" | "spellcheck" | "value" | "writingsuggestions"
+        )
 }
 
 /// A callee name following the framework-wide HOOK / FACTORY convention
@@ -428,6 +530,9 @@ fn is_lower_case(s: &str) -> bool {
 /// `HOLE_SENTINEL` (built there with `fromCharCode` for the same reason a
 /// literal NUL is avoided here: it breaks grep, formatters and diff tooling).
 const HOLE_SENTINEL: char = '\u{0}';
+/// Marks a value a late template may take early (`TemplateBuilder::take_early`),
+/// as `HOLE_SENTINEL` marks a hole. Mirrors jsx.ts `VALUE_SENTINEL`.
+const VALUE_SENTINEL: char = '\u{1}';
 
 /// A JSX attribute STRING value (`title="…"`) baked into the `<template>` HTML.
 /// Mirrors the JS backend's `escapeHtmlAttr` byte-for-byte: a well-formed
@@ -774,13 +879,14 @@ struct Ctx<'a> {
     hoist_idx: u32,
 
     needs_tpl_import: bool,
-    /// A `<select value>` anywhere in the module (see `has_select_value`).
-    has_select_value: bool,
+    needs_tpl_ns_import: bool,
+    /// The module's controls that need a handler of the runtime (see `find_controls`).
+    controls: Controls,
     needs_rp_import: bool,
     needs_rpd_import: bool,
     needs_pk_import: bool,
     needs_pp_import: bool,
-    needs_lc_import: bool,
+    needs_child_import: bool,
     needs_fuse_import: bool,
     needs_wrap_spread_import: bool,
     needs_cx_import: bool,
@@ -809,7 +915,10 @@ struct Ctx<'a> {
     needs_set_child_import: bool,
     needs_set_child_at_import: bool,
     needs_apply_props_import: bool,
-    needs_bind_spread_import: bool,
+    needs_live_spread_import: bool,
+    needs_custom_spread_import: bool,
+    needs_after_content_import: bool,
+    needs_late_node_import: bool,
     needs_mount_slot_import: bool,
     needs_cond_import: bool,
     needs_text_slot_import: bool,
@@ -834,8 +943,9 @@ struct Ctx<'a> {
     needs_esc_import: bool,
     needs_esc_sole_import: bool,
     /// The baked namespace-changing ancestors (`s` svg, `m` math, `f`
-    /// foreignObject) of the element `ssr_serialize_element` is walking; every
-    /// CHILD hole under them carries it as a trailing argument so the runtime
+    /// foreignObject; `i` an element of MathML whose content is HTML; `d` desc;
+    /// `t` a `<title>` or `<textarea>`, see `is_text_only_element`) of the
+    /// element `ssr_serialize_element` is walking; every CHILD hole under them carries it as a trailing argument so the runtime
     /// renders the hole in the parser's namespace. Mirrors the JS backend's
     /// `ssrNsPath` (see its docblock).
     ssr_ns_path: String,
@@ -854,6 +964,9 @@ struct Ctx<'a> {
     /// Inliner hygiene: every identifier name an alias's inlined text mentions,
     /// keyed by its initializer's start. Mirrors jsx.ts `aliasFreeNames`.
     alias_free_names: FxHashMap<u32, FxHashSet<String>>,
+    /// For a const made from props, by the start of its initializer: is it a
+    /// handler that can change? Mirrors jsx.ts `constHandlerSources`.
+    const_handler_sources: FxHashMap<u32, HandlerSource>,
     /// Undo log for lexical scoping of `prop_derived_vars` (issue #3815).
     prop_derived_log: Vec<ScopeLog>,
     /// Prop-derived consts whose initializer is a function expression — see the
@@ -874,6 +987,14 @@ struct Ctx<'a> {
     /// share its parent's start).
     suspension_cache: FxHashMap<(u32, u32), bool>,
     callback_depth: u32,
+    /// The functions that `ComponentsByPlace` finds in the file, by span.
+    components_by_place: FxHashSet<(u32, u32)>,
+    /// The component whose own code is walked (jsx.ts `componentFns`): not inside a function of it.
+    component: Option<Span>,
+    /// `componentRows` in jsx.ts, by the start of the component.
+    component_rows: FxHashMap<u32, std::rc::Rc<ComponentRows>>,
+    /// `onceReads` in jsx.ts: what a const that is computed once is read by, by the start of its initializer.
+    once_reads: FxHashMap<u32, String>,
 
     /// Whether the current JSX element's parent is another JSX element/fragment.
     parent_is_jsx: bool,
@@ -886,37 +1007,18 @@ struct Ctx<'a> {
     /// `handleJsxExpression(node, parentJsx)` for the rationale + bisect
     /// reference (`packages/core/compiler/src/tests/component-child-no-wrap.test.ts`).
     parent_is_component_jsx_element: bool,
-    /// The COMPONENT parent currently being descended into has exactly ONE
-    /// meaningful JSX child (JSX whitespace elision applied). Mirrors the JS
-    /// backend's `isSoleComponentChild`: a compiled template call in that
-    /// position becomes `_lc(() => …)` so it is built when the component READS
-    /// `props.children`, not when the `jsx(Comp, …)` argument is evaluated.
-    /// Only meaningful children reach `try_template_emit`, so a bool is enough —
-    /// if one fires under this flag, it IS the sole child.
-    parent_component_has_sole_child: bool,
-
-    /// Would a compiled template emitted in the CURRENT position have its
-    /// `bind` run as an EAGERLY-evaluated argument of a component call — i.e.
-    /// before that component's own body (and its `provide()`) has run?
-    ///
-    /// This is the Rust encoding of the JS backend's
-    /// `templateMountIsEagerlyOrdered`, which reads the node's immediate AST
-    /// parent. oxc's walk carries no parent pointers, so the predicate is
-    /// pushed DOWN instead: every site that already saves/restores
-    /// `parent_is_jsx` sets this alongside it, so the two can't drift.
-    ///
-    /// Only consulted when `templatize_component_children` is on: a template
-    /// that merely CONSTRUCTS DOM is harmless wherever it sits; one that MOUNTS
-    /// components is ordered against the enclosing component's setup.
-    parent_eager_mount: bool,
-
+    /// Is this child all that JSX gives that component as children? Only read
+    /// while `parent_is_component_jsx_element` holds.
+    is_only_child: bool,
     /// The CLIENT compile's `templatizeComponentChildren`, read by the SSR emit
     /// to work out which elements the client lowers to templates (see
     /// `ssr_enter_element`). `templatize_component_children` is `false` under SSR.
     client_tpl_components: bool,
     /// Child expressions (raw span start) a client template never walks: their
-    /// element is in SVG/MathML content (`collect_foreign_holes`).
+    /// element is in SVG/MathML content (`collect_foreign_content`).
     foreign_holes: FxHashSet<u32>,
+    /// Elements (span start) in SVG/MathML content, themselves included.
+    foreign_elements: FxHashSet<u32>,
     /// SSR walk: the client-template state at this point (`SSR_CLIENT_*`).
     /// Mirrors the JS backend's `ssrClient`.
     ssr_client: u8,
@@ -924,10 +1026,6 @@ struct Ctx<'a> {
     /// is IN a client template and not text-fused, `Some(sole)` where `sole` is
     /// the span start of its SSR sole child. Mirrors the JS `ssrOwner`.
     ssr_owner: Option<Option<u32>>,
-    /// The `parent_eager_mount` verdict for the next element `ssr_serialize_element`
-    /// enters as a serialization ROOT (consumed and reset there; nested children
-    /// are never eager: their parent is a DOM element).
-    ssr_next_eager: bool,
     needs_slot_import: bool,
 
     /// Whether the expression currently being walked is the DIRECT child
@@ -957,6 +1055,19 @@ struct Ctx<'a> {
     /// keeps the h() path (mounted in its parent's namespace). Mirrors JS
     /// `hPathHoles`.
     h_path_holes: FxHashSet<u32>,
+    /// Starts of the arms of a `_cond`, which the runtime builds at the mount.
+    cond_arms: FxHashSet<u32>,
+    /// What `can_change` and `is_mounted_at_once` ask about the file, computed
+    /// by the first template that asks.
+    late_facts: Option<std::rc::Rc<LateFacts>>,
+    /// The variables of the file, see `taken_values.rs`.
+    taken_values: Option<std::rc::Rc<TakenValues>>,
+    /// The variables with an element that is shown in HTML only, see `shown_in_html.rs`.
+    shown_in_html: Option<std::rc::Rc<ShownInHtml>>,
+    /// What the elements of the file call and place, see `built_here.rs`.
+    elements: Option<std::rc::Rc<Elements>>,
+    /// Spans of the calls that are plain values, see `built_in_calls.rs`.
+    built_ins: Option<built_in_calls::BuiltIns>,
 
     /// Whether the expression currently being walked is a DIRECT
     /// argument-position arrow/function of a CallExpression
@@ -974,6 +1085,8 @@ struct Ctx<'a> {
 
     /// Signal variables: `const x = signal(...)` or `const x = computed(...)`
     signal_vars: FxHashSet<String>,
+    /// The ones that the caller named. `signal_vars` gets those of the file as well.
+    known_signals: Vec<String>,
     /// Shadowed signal names in current scope (for scope-aware auto-call)
     shadowed_signals: FxHashSet<String>,
     /// Selector variables: `const x = createSelector(...)` — drives the
@@ -1032,6 +1145,8 @@ struct Ctx<'a> {
     /// needs_collapse — they import only their own helper, matching JS — so the
     /// preamble gate is `needs_collapse || needs_collapse_dyn || needs_collapse_dyn_h`.)
     needs_collapse_dyn_h: bool,
+    /// A collapsed root is a tag HTML shares with SVG. Mirrors JS `needsCollapseNs`.
+    needs_collapse_ns: std::cell::Cell<bool>,
     /// Distinct collapse rule bundles, injected once each (deduped by ruleKey).
     collapse_rule_keys: FxHashSet<String>,
     collapse_rules: Vec<(String, Vec<String>)>,
@@ -1077,6 +1192,7 @@ impl<'a> Ctx<'a> {
             needs_collapse_h: false,
             needs_collapse_dyn: false,
             needs_collapse_dyn_h: false,
+            needs_collapse_ns: std::cell::Cell::new(false),
             collapse_rule_keys: FxHashSet::default(),
             collapse_rules: Vec::new(),
             line_index: LineIndex::new(source),
@@ -1086,12 +1202,13 @@ impl<'a> Ctx<'a> {
             hoists: Vec::new(),
             hoist_idx: 0,
             needs_tpl_import: false,
-            has_select_value: false,
+            needs_tpl_ns_import: false,
+            controls: Controls::default(),
             needs_rp_import: false,
             needs_rpd_import: false,
             needs_pk_import: false,
             needs_pp_import: false,
-            needs_lc_import: false,
+            needs_child_import: false,
             needs_fuse_import: false,
             needs_wrap_spread_import: false,
             needs_cx_import: false,
@@ -1118,7 +1235,10 @@ impl<'a> Ctx<'a> {
             needs_set_child_import: false,
             needs_set_child_at_import: false,
             needs_apply_props_import: false,
-            needs_bind_spread_import: false,
+            needs_live_spread_import: false,
+            needs_custom_spread_import: false,
+            needs_after_content_import: false,
+            needs_late_node_import: false,
             needs_mount_slot_import: false,
             needs_cond_import: false,
             needs_text_slot_import: false,
@@ -1128,6 +1248,7 @@ impl<'a> Ctx<'a> {
             fold_decl_name: None,
             prop_derived_vars: FxHashMap::default(),
             alias_free_names: FxHashMap::default(),
+            const_handler_sources: FxHashMap::default(),
             prop_derived_log: Vec::new(),
             prop_derived_fn_inits: FxHashSet::default(),
             resolved_cache: FxHashMap::default(),
@@ -1137,23 +1258,33 @@ impl<'a> Ctx<'a> {
             is_dynamic_cache: FxHashMap::default(),
             suspension_cache: FxHashMap::default(),
             callback_depth: 0,
+            components_by_place: FxHashSet::default(),
+            component: None,
+            component_rows: FxHashMap::default(),
+            once_reads: FxHashMap::default(),
             parent_is_jsx: false,
             parent_is_component_jsx_element: false,
-            parent_component_has_sole_child: false,
-            parent_eager_mount: false,
+            is_only_child: false,
             client_tpl_components: false,
             foreign_holes: FxHashSet::default(),
+            foreign_elements: FxHashSet::default(),
             ssr_client: SSR_CLIENT_NONE,
             ssr_owner: None,
-            ssr_next_eager: false,
             needs_slot_import: false,
             in_jsx_child_callback: false,
             wrapped_jsx_depth: 0,
             in_handler_slice: false,
             dom_spread_obj: u32::MAX,
             h_path_holes: FxHashSet::default(),
+            cond_arms: FxHashSet::default(),
+            late_facts: None,
+            taken_values: None,
+            shown_in_html: None,
+            elements: None,
+            built_ins: None,
             in_callback_argument: false,
             signal_vars: FxHashSet::default(),
+            known_signals: Vec::new(),
             shadowed_signals: FxHashSet::default(),
             selector_vars: FxHashSet::default(),
             shadowed_selectors: FxHashSet::default(),
@@ -1212,8 +1343,14 @@ impl<'a> Ctx<'a> {
     }
 
     fn build_result(mut self) -> TransformResult {
-        let needs_select_wait = self.has_select_value && !self.ssr;
-        if self.replacements.is_empty() && self.hoists.is_empty() && !needs_select_wait {
+        let control_hooks: Vec<&str> = [
+            (self.controls.has_select_value, "trackSelectOptions"),
+            (self.controls.has_input_limits, "trackInputLimits"),
+        ]
+        .into_iter()
+        .filter_map(|(is_needed, hook)| (is_needed && !self.ssr).then_some(hook))
+        .collect();
+        if self.replacements.is_empty() && self.hoists.is_empty() && control_hooks.is_empty() {
             return TransformResult {
                 code: self.source.to_string(),
                 uses_templates: None,
@@ -1260,13 +1397,38 @@ impl<'a> Ctx<'a> {
         }
 
         // `<select value>` in the module: turn on the runtime's late-option
-        // handling (#4820). Mirrors the JS preamble (below the runtime-dom import).
-        if needs_select_wait {
-            result = format!("import {{ _selectWait }} from \"@pyreon/runtime-dom\";\n_selectWait();\n{}", result);
+        // handling (#4820), and the one of an `<input>` whose limits can change
+        // its value. Under a name of their own: an app may import the public one
+        // itself. Mirrors the JS preamble (below the runtime-dom import).
+        for hook in control_hooks {
+            result = format!("import {{ {hook} as _${hook} }} from \"@pyreon/runtime-dom\";\n_${hook}();\n{result}");
         }
 
-        if self.needs_tpl_import {
-            let mut imports = vec!["_tpl"];
+        if self.needs_tpl_import
+            || self.needs_tpl_ns_import
+            || self.needs_live_spread_import
+            || self.needs_custom_spread_import
+            || self.needs_late_node_import
+        {
+            let mut imports = Vec::new();
+            if self.needs_tpl_import {
+                imports.push("_tpl");
+            }
+            if self.needs_tpl_ns_import {
+                imports.push("_tplNs");
+            }
+            if self.needs_live_spread_import {
+                imports.push("_liveSpread");
+            }
+            if self.needs_custom_spread_import {
+                imports.push("_customSpread");
+            }
+            if self.needs_after_content_import {
+                imports.push("_afterContent");
+            }
+            if self.needs_late_node_import {
+                imports.push("_lateNode");
+            }
             if self.needs_bind_direct_import {
                 imports.push("_bindDirect");
             }
@@ -1278,9 +1440,6 @@ impl<'a> Ctx<'a> {
             }
             if self.needs_apply_props_import {
                 imports.push("_applyProps");
-            }
-            if self.needs_bind_spread_import {
-                imports.push("_bindSpread");
             }
             if self.needs_mount_slot_import {
                 imports.push("_mountSlot");
@@ -1418,7 +1577,7 @@ impl<'a> Ctx<'a> {
             || self.needs_rpd_import
             || self.needs_pk_import
             || self.needs_pp_import
-            || self.needs_lc_import
+            || self.needs_child_import
             || self.needs_fuse_import
             || self.needs_slot_import
             || self.needs_wrap_spread_import
@@ -1430,11 +1589,11 @@ impl<'a> Ctx<'a> {
             if self.needs_cx_import {
                 core_imports.push("cx as _cx");
             }
+            if self.needs_child_import {
+                core_imports.push("_child");
+            }
             if self.needs_fuse_import {
                 core_imports.push("_fuse");
-            }
-            if self.needs_lc_import {
-                core_imports.push("_lc");
             }
             if self.needs_pk_import {
                 core_imports.push("_pk");
@@ -1459,6 +1618,10 @@ impl<'a> Ctx<'a> {
                 core_imports.join(", "),
                 result
             );
+        }
+
+        if !self.once_reads.is_empty() {
+            result = format!("import {{ _propConst }} from \"@pyreon/reactivity\";\n{result}");
         }
 
         // Collapse imports + injectRules prologue — prepended LAST so they land
@@ -1488,7 +1651,7 @@ impl<'a> Ctx<'a> {
         TransformResult {
             code: result,
             map_mappings,
-            uses_templates: if self.needs_tpl_import {
+            uses_templates: if self.needs_tpl_import || self.needs_tpl_ns_import {
                 Some(true)
             } else {
                 None
@@ -1705,15 +1868,23 @@ fn bare_signal_callee(expr: &Expression, ctx: &Ctx) -> Option<String> {
     None
 }
 
+/// The value of an accessor `() => value`. A function with parameters or an
+/// `async` one is no accessor: its body means nothing without the function
+/// around it. Mirrors `accessorValue` in ast.ts.
+fn accessor_value<'a, 'b>(expr: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
+    match expr {
+        Expression::ArrowFunctionExpression(a) if !a.r#async && a.params.items.is_empty() && a.params.rest.is_none() => {
+            a.get_expression()
+        }
+        _ => None,
+    }
+}
+
 /// `props.key` (or `() => props.key`) on a component's props param with a
 /// plain identifier key — the shape `_bindProp` binds by descriptor. Mirrors
 /// jsx.ts `propMemberRead`.
 fn prop_member_read(expr: &Expression, ctx: &Ctx) -> Option<(String, String)> {
-    let mut inner = expr;
-    if let Expression::ArrowFunctionExpression(arrow) = inner {
-        inner = arrow.get_expression()?;
-    }
-    let inner = unwrap_type_layers(inner);
+    let inner = unwrap_type_layers(accessor_value(expr).unwrap_or(expr));
     if let Expression::StaticMemberExpression(m) = inner {
         if let Expression::Identifier(obj) = &m.object {
             if ctx.props_names.contains(obj.name.as_str()) {
@@ -1820,12 +1991,7 @@ fn try_direct_selector_ternary(
     // Unwrap a leading arrow function expression body (`() => sel(k) ? a : b`).
     // oxc represents `(x) => expr` with the expression hanging off `body`
     // body's single statement wrapping the expression.
-    let mut inner: &Expression = expr_node;
-    if let Expression::ArrowFunctionExpression(arrow) = expr_node {
-        if let Some(e) = arrow.get_expression() {
-            inner = e;
-        }
-    }
+    let mut inner: &Expression = accessor_value(expr_node).unwrap_or(expr_node);
     while let Expression::ParenthesizedExpression(p) = inner {
         inner = &p.expression;
     }
@@ -1885,12 +2051,7 @@ fn try_direct_signal_method_call(
     expr_node: &Expression,
     ctx: &mut Ctx,
 ) -> Option<SignalMethodCall> {
-    let mut inner: &Expression = expr_node;
-    if let Expression::ArrowFunctionExpression(arrow) = expr_node {
-        if let Some(e) = arrow.get_expression() {
-            inner = e;
-        }
-    }
+    let mut inner: &Expression = accessor_value(expr_node).unwrap_or(expr_node);
     while let Expression::ParenthesizedExpression(p) = inner {
         inner = &p.expression;
     }
@@ -2081,6 +2242,9 @@ fn collect_statement_binding<'a, 'b>(stmt: &'b Statement<'a>, out: &mut Vec<Func
                 out.push(FunctionBinding { name: id.name.to_string(), init: None });
             }
         }
+        Statement::TSEnumDeclaration(e) => {
+            out.push(FunctionBinding { name: e.id.name.to_string(), init: None });
+        }
         Statement::BlockStatement(block) => collect_statement_bindings(&block.body, out),
         Statement::IfStatement(if_stmt) => {
             collect_statement_binding(&if_stmt.consequent, out);
@@ -2134,22 +2298,12 @@ fn collect_statement_binding<'a, 'b>(stmt: &'b Statement<'a>, out: &mut Vec<Func
     }
 }
 
-/// Find declarations/params in a function that shadow signal names — a
-/// same-named re-declaration that is ITSELF `signal(...)` is not a shadow.
-/// Mirrors JS `findShadowingNames`.
-fn find_shadowing_names(node: &oxc_ast::ast::Function, ctx: &Ctx) -> Vec<String> {
-    shadowing_signal_names(collect_function_bindings(&node.params, node.body.as_deref()), ctx)
-}
-
-/// Arrow function variant of find_shadowing_names.
-fn find_shadowing_names_arrow(node: &ArrowFunctionExpression, ctx: &Ctx) -> Vec<String> {
-    shadowing_signal_names(collect_function_bindings(&node.params, node.get_function_body()), ctx)
-}
-
+/// The bindings that shadow a signal of their name. A name declared again as
+/// `signal(...)` is a signal itself. Mirrors JS `scopeBoundSignals`.
 fn shadowing_signal_names(bindings: Vec<FunctionBinding>, ctx: &Ctx) -> Vec<String> {
     let mut shadows = Vec::new();
     for b in bindings {
-        if ctx.signal_vars.contains(b.name.as_str()) && !b.init.is_some_and(is_signal_call_expr) {
+        if is_active_signal(b.name.as_str(), ctx) && !b.init.is_some_and(is_signal_call_expr) {
             shadows.push(b.name);
         }
     }
@@ -2294,13 +2448,7 @@ fn is_jsx_collection_init(init: &Expression) -> bool {
 /// transparent). Member calls and block-body arrows bail. Mirrors JS
 /// `isJsxHelperCall` 1:1.
 fn is_jsx_helper_call(expr: &Expression, ctx: &Ctx) -> bool {
-    let mut inner = expr;
-    if let Expression::ArrowFunctionExpression(arrow) = inner {
-        match arrow.get_expression() {
-            Some(body) => inner = unwrap_type_layers(body),
-            None => return false,
-        }
-    }
+    let inner = accessor_value(expr).map_or(expr, unwrap_type_layers);
     if let Expression::CallExpression(call) = inner {
         if let Expression::Identifier(id) = &call.callee {
             return is_active_jsx_fn(id.name.as_str(), ctx);
@@ -2321,9 +2469,9 @@ fn maybe_register_jsx_fn_decl(func: &oxc_ast::ast::Function, ctx: &mut Ctx) {
     }
 }
 
-/// `find_shadowing_names` applied to `jsx_fn_vars` — a same-named re-decl
-/// that is ITSELF a JSX-returning fn is not a shadow (mirrors the
-/// `is_signal_call_expr` carve-out). Mirrors JS `findShadowingJsxFnNames` (PZ-02).
+/// Find declarations/params in a function that shadow JSX-returning fn names —
+/// a same-named re-decl that is ITSELF a JSX-returning fn is not a shadow, like
+/// a signal in `shadowing_signal_names`. Mirrors JS `findShadowingJsxFnNames` (PZ-02).
 fn find_shadowing_jsx_fn_names(node: &oxc_ast::ast::Function, ctx: &Ctx) -> Vec<String> {
     shadowing_jsx_fn_names(collect_function_bindings(&node.params, node.body.as_deref()), ctx)
 }
@@ -2336,7 +2484,7 @@ fn find_shadowing_jsx_fn_names_arrow(node: &ArrowFunctionExpression, ctx: &Ctx) 
 fn shadowing_jsx_fn_names(bindings: Vec<FunctionBinding>, ctx: &Ctx) -> Vec<String> {
     let mut shadows = Vec::new();
     for b in bindings {
-        if ctx.jsx_fn_vars.contains(b.name.as_str()) && !b.init.is_some_and(is_jsx_fn_init) {
+        if is_active_jsx_fn(b.name.as_str(), ctx) && !b.init.is_some_and(is_jsx_fn_init) {
             shadows.push(b.name);
         }
     }
@@ -2427,6 +2575,43 @@ fn is_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
     result
 }
 
+/// `trail.join('/')` on an array of the file, in an attribute or a child of a DOM
+/// element: a plain value. Mirrors jsx.ts `isPlainMethodCall`.
+fn is_plain_method_call(call: &CallExpression, ctx: &mut Ctx) -> bool {
+    if !built_in_calls::names_built_in_method(call) {
+        return false;
+    }
+    prepare_plain_calls(ctx);
+    is_known_plain_call(call, ctx)
+}
+
+fn prepare_plain_calls(ctx: &mut Ctx) {
+    if ctx.built_ins.is_none() {
+        ctx.built_ins = Some(built_in_calls::built_ins(ctx.program));
+        taken_values(ctx);
+    }
+}
+
+fn is_known_plain_call(call: &CallExpression, ctx: &Ctx) -> bool {
+    if !ctx.built_ins.as_ref().is_some_and(|b| b.is_plain(call)) {
+        return false;
+    }
+    !ctx.ssr || ctx.taken_values.as_ref().is_some_and(|v| !v.is_changed_elsewhere(call))
+}
+
+/// The length of a string or an array that the file made. After `prepare_plain_calls`.
+fn is_own_length(m: &StaticMemberExpression, ctx: &Ctx) -> bool {
+    ctx.built_ins.as_ref().is_some_and(|b| b.is_own_length(m))
+}
+
+/// A call that makes no binding, whatever is around it. Mirrors jsx.ts
+/// `isPlainCall`; after `prepare_plain_calls`.
+fn is_plain_call(call: &CallExpression, ctx: &Ctx) -> bool {
+    is_global_pure_static_call(call, ctx)
+        || (is_pure_coercion_call(call) && coercion_global_intact(call, ctx))
+        || is_known_plain_call(call, ctx)
+}
+
 fn is_dynamic_impl(expr: &Expression, ctx: &mut Ctx) -> bool {
     match expr {
         Expression::CallExpression(call) => {
@@ -2438,7 +2623,7 @@ fn is_dynamic_impl(expr: &Expression, ctx: &mut Ctx) -> bool {
                 // FUNCTION is referentially transparent. Whether the CALL is
                 // dynamic depends on its arguments. Fall through to the
                 // recurse logic; mirrors JS path's isPureCoercionCall.
-            } else {
+            } else if !is_plain_method_call(call, ctx) {
                 return true;
             }
         }
@@ -2446,23 +2631,8 @@ fn is_dynamic_impl(expr: &Expression, ctx: &mut Ctx) -> bool {
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => return false,
         _ => {}
     }
-    // Props access: member expression on props name
-    if let Expression::StaticMemberExpression(m) = expr {
-        if let Expression::Identifier(obj) = &m.object {
-            if ctx.props_names.contains(obj.name.as_str()) {
-                return true;
-            }
-        }
-    }
-    // Props access via optional chaining
-    if let Expression::ChainExpression(c) = expr {
-        if let ChainElement::StaticMemberExpression(m) = &c.expression {
-            if let Expression::Identifier(obj) = &m.object {
-                if ctx.props_names.contains(obj.name.as_str()) {
-                    return true;
-                }
-            }
-        }
+    if is_props_read(expr, &ctx.props_names) {
+        return true;
     }
     // Prop-derived variable reference
     if let Expression::Identifier(id) = expr {
@@ -2560,6 +2730,11 @@ fn expr_children_any_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
                     _ => a.as_expression().map_or(false, |e| is_dynamic(e, ctx)),
                 })
         }
+        Expression::ImportExpression(e) => {
+            is_dynamic(&e.source, ctx) || e.options.as_ref().is_some_and(|o| is_dynamic(o, ctx))
+        }
+        Expression::PrivateFieldExpression(m) => is_dynamic(&m.object, ctx),
+        Expression::PrivateInExpression(e) => is_dynamic(&e.right, ctx),
         // Don't recurse into function expressions
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => false,
         // TypeScript expression wrappers — recurse through
@@ -2567,6 +2742,7 @@ fn expr_children_any_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
         Expression::TSSatisfiesExpression(e) => is_dynamic(&e.expression, ctx),
         Expression::TSNonNullExpression(e) => is_dynamic(&e.expression, ctx),
         Expression::TSTypeAssertion(e) => is_dynamic(&e.expression, ctx),
+        Expression::TSInstantiationExpression(e) => is_dynamic(&e.expression, ctx),
         // JSX elements: recurse into attributes and children to detect calls
         Expression::JSXElement(el) => {
             // Check attributes for dynamic expressions
@@ -2634,15 +2810,11 @@ fn has_fixed_deps(expr: &Expression, cond: bool, ctx: &mut Ctx) -> bool {
             false
         }
         Expression::StaticMemberExpression(m) => {
-            if let Expression::Identifier(obj) = &m.object {
-                if ctx.props_names.contains(obj.name.as_str()) {
-                    return false;
-                }
-            }
-            has_fixed_deps(&m.object, cond, ctx)
+            !is_props_object(&m.object, &ctx.props_names) && has_fixed_deps(&m.object, cond, ctx)
         }
         Expression::ComputedMemberExpression(m) => {
-            has_fixed_deps(&m.object, cond, ctx)
+            !is_props_object(&m.object, &ctx.props_names)
+                && has_fixed_deps(&m.object, cond, ctx)
                 && has_fixed_deps(&m.expression, cond || m.optional, ctx)
         }
         Expression::ConditionalExpression(c) => {
@@ -2694,15 +2866,12 @@ fn has_fixed_deps(expr: &Expression, cond: bool, ctx: &mut Ctx) -> bool {
         Expression::ChainExpression(c) => match &c.expression {
             ChainElement::CallExpression(call) => call_has_fixed_deps(call, cond, ctx),
             ChainElement::StaticMemberExpression(m) => {
-                if let Expression::Identifier(obj) = &m.object {
-                    if ctx.props_names.contains(obj.name.as_str()) {
-                        return false;
-                    }
-                }
-                has_fixed_deps(&m.object, cond, ctx)
+                !is_props_object(&m.object, &ctx.props_names)
+                    && has_fixed_deps(&m.object, cond, ctx)
             }
             ChainElement::ComputedMemberExpression(m) => {
-                has_fixed_deps(&m.object, cond, ctx)
+                !is_props_object(&m.object, &ctx.props_names)
+                    && has_fixed_deps(&m.object, cond, ctx)
                     && has_fixed_deps(&m.expression, cond || m.optional, ctx)
             }
             ChainElement::TSNonNullExpression(e) => has_fixed_deps(&e.expression, cond, ctx),
@@ -2732,12 +2901,12 @@ fn call_has_fixed_deps(call: &CallExpression, cond: bool, ctx: &mut Ctx) -> bool
 
 /// Entry point: classify the attr value the way `unwrap_accessor` slices it.
 fn attr_has_fixed_deps(expr: &Expression, ctx: &mut Ctx) -> bool {
+    if let Some(value) = accessor_value(expr) {
+        return has_fixed_deps(value, false, ctx);
+    }
     match expr {
-        Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
-            Some(body) => has_fixed_deps(body, false, ctx),
-            None => false, // block body is emitted as an IIFE — an opaque call
-        },
-        Expression::FunctionExpression(_) => false,
+        // emitted as an IIFE — an opaque call
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => false,
         _ => has_fixed_deps(expr, false, ctx),
     }
 }
@@ -2788,259 +2957,35 @@ fn is_dynamic_property_key(key: &PropertyKey, ctx: &mut Ctx) -> bool {
     }
 }
 
-/// accessesProps — checks if expression reads from props names or prop-derived vars.
-/// Used by sliceExpr to decide if resolution is needed.
+/// Does the text of this expression need `resolve_expr_with_props`? Asked of all
+/// of it, nested functions included: a const made from props is put in wherever it
+/// is read, also inside `items.filter((item) => item.tag === tag)`. Mirrors jsx.ts
+/// `accessesProps`.
 fn accesses_props(expr: &Expression, ctx: &Ctx) -> bool {
-    match expr {
-        Expression::StaticMemberExpression(m) => {
-            if let Expression::Identifier(obj) = &m.object {
-                if ctx.props_names.contains(obj.name.as_str()) {
-                    return true;
-                }
-            }
-            accesses_props(&m.object, ctx)
-        }
-        Expression::ComputedMemberExpression(m) => {
-            if let Expression::Identifier(obj) = &m.object {
-                if ctx.props_names.contains(obj.name.as_str()) {
-                    return true;
-                }
-            }
-            accesses_props(&m.object, ctx) || accesses_props(&m.expression, ctx)
-        }
+    reads_from_props(expr, &ctx.props_names) || references_prop_derived(expr, &ctx.prop_derived_vars)
+}
+
+/// `props.x`, `props['data-x']`, `props[key]`, `(props as Props).x`: a read of
+/// whatever holds live props, however the key and the object are written. Mirrors
+/// jsx.ts `isPropsRead`.
+fn is_props_read(expr: &Expression, props_names: &FxHashSet<String>) -> bool {
+    let object = match expr {
         Expression::ChainExpression(c) => match &c.expression {
-            ChainElement::StaticMemberExpression(m) => {
-                if let Expression::Identifier(obj) = &m.object {
-                    if ctx.props_names.contains(obj.name.as_str()) {
-                        return true;
-                    }
-                }
-                accesses_props(&m.object, ctx)
-            }
-            ChainElement::ComputedMemberExpression(m) => {
-                if let Expression::Identifier(obj) = &m.object {
-                    if ctx.props_names.contains(obj.name.as_str()) {
-                        return true;
-                    }
-                }
-                accesses_props(&m.object, ctx) || accesses_props(&m.expression, ctx)
-            }
-            ChainElement::CallExpression(call) => {
-                accesses_props(&call.callee, ctx)
-                    || call.arguments.iter().any(|a| {
-                        a.as_expression().map_or(false, |e| accesses_props(e, ctx))
-                    })
-            }
-            ChainElement::PrivateFieldExpression(p) => accesses_props(&p.object, ctx),
-            ChainElement::TSNonNullExpression(e) => accesses_props(&e.expression, ctx),
+            ChainElement::StaticMemberExpression(m) => &m.object,
+            ChainElement::ComputedMemberExpression(m) => &m.object,
+            ChainElement::PrivateFieldExpression(m) => &m.object,
+            _ => return false,
         },
-        Expression::Identifier(id) => ctx.prop_derived_vars.contains_key(id.name.as_str()),
-        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => false,
-        _ => expr_children_any_accesses_props(expr, ctx),
-    }
-}
-
-fn jsx_element_accesses_props(el: &JSXElement, ctx: &Ctx) -> bool {
-    el.opening_element.attributes.iter().any(|attr| match attr {
-        JSXAttributeItem::Attribute(a) => match &a.value {
-            Some(JSXAttributeValue::ExpressionContainer(c)) => {
-                jsx_expr_as_expression(&c.expression).map_or(false, |e| accesses_props(e, ctx))
-            }
-            _ => false,
-        },
-        JSXAttributeItem::SpreadAttribute(s) => accesses_props(&s.argument, ctx),
-    }) || el.children.iter().any(|c| jsx_child_accesses_props(c, ctx))
-}
-
-fn jsx_child_accesses_props(child: &JSXChild, ctx: &Ctx) -> bool {
-    match child {
-        JSXChild::ExpressionContainer(c) => {
-            jsx_expr_as_expression(&c.expression).map_or(false, |e| accesses_props(e, ctx))
-        }
-        JSXChild::Element(el) => jsx_element_accesses_props(el, ctx),
-        JSXChild::Fragment(frag) => frag.children.iter().any(|c| jsx_child_accesses_props(c, ctx)),
-        _ => false,
-    }
-}
-
-fn expr_children_any_accesses_props(expr: &Expression, ctx: &Ctx) -> bool {
-    match expr {
-        Expression::BinaryExpression(b) => accesses_props(&b.left, ctx) || accesses_props(&b.right, ctx),
-        Expression::LogicalExpression(l) => accesses_props(&l.left, ctx) || accesses_props(&l.right, ctx),
-        Expression::ConditionalExpression(c) => {
-            accesses_props(&c.test, ctx)
-                || accesses_props(&c.consequent, ctx)
-                || accesses_props(&c.alternate, ctx)
-        }
-        Expression::UnaryExpression(u) => accesses_props(&u.argument, ctx),
-        Expression::ParenthesizedExpression(p) => accesses_props(&p.expression, ctx),
-        Expression::TemplateLiteral(t) => t.expressions.iter().any(|e| accesses_props(e, ctx)),
-        // Mirror the shapes `collect_prop_derived_idents` resolves: this gate
-        // only decides WHETHER the inliner runs, so it must be a superset of
-        // the collector or a prop-derived read in that position is silently
-        // left as the stale setup-time binding (JS `accessesProps` is generic
-        // over every child kind).
-        Expression::TaggedTemplateExpression(t) => {
-            accesses_props(&t.tag, ctx) || t.quasi.expressions.iter().any(|e| accesses_props(e, ctx))
-        }
-        Expression::NewExpression(n) => {
-            accesses_props(&n.callee, ctx)
-                || n.arguments.iter().any(|a| match a {
-                    Argument::SpreadElement(s) => accesses_props(&s.argument, ctx),
-                    _ => a.as_expression().map_or(false, |e| accesses_props(e, ctx)),
-                })
-        }
-        Expression::AwaitExpression(a) => accesses_props(&a.argument, ctx),
-        Expression::YieldExpression(y) => y.argument.as_ref().map_or(false, |a| accesses_props(a, ctx)),
-        Expression::AssignmentExpression(a) => accesses_props(&a.right, ctx),
-        Expression::UpdateExpression(u) => match &u.argument {
-            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-                ctx.prop_derived_vars.contains_key(id.name.as_str())
-            }
-            SimpleAssignmentTarget::StaticMemberExpression(m) => accesses_props(&m.object, ctx),
-            SimpleAssignmentTarget::ComputedMemberExpression(m) => {
-                accesses_props(&m.object, ctx) || accesses_props(&m.expression, ctx)
-            }
-            SimpleAssignmentTarget::TSAsExpression(e) => accesses_props(&e.expression, ctx),
-            SimpleAssignmentTarget::TSSatisfiesExpression(e) => accesses_props(&e.expression, ctx),
-            SimpleAssignmentTarget::TSNonNullExpression(e) => accesses_props(&e.expression, ctx),
-            SimpleAssignmentTarget::TSTypeAssertion(e) => accesses_props(&e.expression, ctx),
-            _ => false,
-        },
-        // JSX produced inside an expression (`cond && <b>{h.c()}</b>`): the
-        // collector walks its attrs + children, so the gate must too.
-        Expression::JSXElement(el) => jsx_element_accesses_props(el, ctx),
-        Expression::JSXFragment(frag) => frag.children.iter().any(|c| jsx_child_accesses_props(c, ctx)),
-        Expression::TSAsExpression(e) => accesses_props(&e.expression, ctx),
-        Expression::TSSatisfiesExpression(e) => accesses_props(&e.expression, ctx),
-        Expression::TSNonNullExpression(e) => accesses_props(&e.expression, ctx),
-        Expression::TSTypeAssertion(e) => accesses_props(&e.expression, ctx),
-        Expression::SequenceExpression(s) => s.expressions.iter().any(|e| accesses_props(e, ctx)),
-        Expression::CallExpression(call) => {
-            accesses_props(&call.callee, ctx)
-                || call.arguments.iter().any(|a| match a {
-                    Argument::SpreadElement(s) => accesses_props(&s.argument, ctx),
-                    _ => a.as_expression().map_or(false, |e| accesses_props(e, ctx)),
-                })
-        }
-        Expression::ObjectExpression(obj) => obj.properties.iter().any(|p| match p {
-            ObjectPropertyKind::ObjectProperty(prop) => {
-                accesses_props(&prop.value, ctx)
-                    || (prop.computed
-                        && prop.key.as_expression().is_some_and(|e| accesses_props(e, ctx)))
-            }
-            ObjectPropertyKind::SpreadProperty(s) => accesses_props(&s.argument, ctx),
-        }),
-        Expression::ArrayExpression(arr) => arr.elements.iter().any(|el| match el {
-            ArrayExpressionElement::SpreadElement(s) => accesses_props(&s.argument, ctx),
-            _ => el.as_expression().map_or(false, |e| accesses_props(e, ctx)),
-        }),
-        _ => false,
-    }
-}
-
-/// Mirror JS `accessesProps` when the node IS a function passed DIRECTLY as a
-/// binding (an event handler / accessor-fn): descend ONE level into the
-/// function's own body and report whether it references a prop-derived ident.
-///
-/// `accesses_props` keeps its `Arrow|Function => false` arm so a function that
-/// appears as a CHILD (`foo(() => send(a))`) stays skipped — exactly JS's
-/// `forEachChildFast` child-skip. This helper is the other half of that
-/// asymmetry: it is called ONLY at the `slice_expr` gate, so when the function
-/// is the binding expr itself (`onClick={() => send(a)}`) its body IS
-/// descended. Nested functions inside the body stay skipped because the body
-/// walk recurses through `accesses_props` (whose arrow/fn arm is `false`), and
-/// nested function/class declarations are dropped by `stmt_accesses_props`.
-///
-/// Over-approximation is intentional and JS-faithful: this only decides WHETHER
-/// to run the inliner; `resolve_expr_with_props` → `collect_prop_derived_idents`
-/// is the precise pass that applies `pd_minus` shadow filtering (a locally
-/// shadowed name resolves to nothing → emit is unchanged → still correct). JS's
-/// `accessesProps` ignores local shadowing the same way.
-fn fn_body_accesses_props(expr: &Expression, ctx: &Ctx) -> bool {
-    let stmts = match expr {
-        Expression::ArrowFunctionExpression(a) => match a.get_expression() {
-            // Concise `(p) => p.x`. Under oxc 0.126 this arrived as a synthetic
-            // ExpressionStatement and flowed through `stmt_accesses_props`; 0.147
-            // exposes the expression directly, so check it here or every concise
-            // arrow silently stops counting as a props access.
-            Some(e) => return accesses_props(e, ctx),
-            None => a.get_function_body().map_or(&[][..], |b| &b.statements),
-        },
-        Expression::FunctionExpression(f) => match &f.body {
-            Some(b) => &b.statements[..],
-            None => return false,
-        },
+        Expression::StaticMemberExpression(m) => &m.object,
+        Expression::ComputedMemberExpression(m) => &m.object,
+        Expression::PrivateFieldExpression(m) => &m.object,
         _ => return false,
     };
-    stmts.iter().any(|s| stmt_accesses_props(s, ctx))
+    is_props_object(object, props_names)
 }
 
-/// Statement-level companion to `fn_body_accesses_props` — mirrors the shape of
-/// `collect_pd_in_stmt` (the inliner's body walker) but as a boolean check that
-/// calls `accesses_props` on contained expressions. Nested function/class
-/// declarations fall through to `_ => false` (skipped, matching JS).
-fn stmt_accesses_props(stmt: &Statement, ctx: &Ctx) -> bool {
-    match stmt {
-        Statement::ExpressionStatement(s) => accesses_props(&s.expression, ctx),
-        Statement::ReturnStatement(s) => {
-            s.argument.as_ref().map_or(false, |a| accesses_props(a, ctx))
-        }
-        Statement::ThrowStatement(s) => accesses_props(&s.argument, ctx),
-        Statement::VariableDeclaration(d) => d
-            .declarations
-            .iter()
-            .any(|decl| decl.init.as_ref().map_or(false, |i| accesses_props(i, ctx))),
-        Statement::IfStatement(s) => {
-            accesses_props(&s.test, ctx)
-                || stmt_accesses_props(&s.consequent, ctx)
-                || s.alternate.as_ref().map_or(false, |a| stmt_accesses_props(a, ctx))
-        }
-        Statement::BlockStatement(b) => b.body.iter().any(|s| stmt_accesses_props(s, ctx)),
-        Statement::ForStatement(f) => {
-            (match &f.init {
-                Some(ForStatementInit::VariableDeclaration(d)) => d
-                    .declarations
-                    .iter()
-                    .any(|decl| decl.init.as_ref().map_or(false, |i| accesses_props(i, ctx))),
-                _ => false,
-            }) || f.test.as_ref().map_or(false, |t| accesses_props(t, ctx))
-                || f.update.as_ref().map_or(false, |u| accesses_props(u, ctx))
-                || stmt_accesses_props(&f.body, ctx)
-        }
-        Statement::ForInStatement(f) => {
-            accesses_props(&f.right, ctx) || stmt_accesses_props(&f.body, ctx)
-        }
-        Statement::ForOfStatement(f) => {
-            accesses_props(&f.right, ctx) || stmt_accesses_props(&f.body, ctx)
-        }
-        Statement::WhileStatement(w) => {
-            accesses_props(&w.test, ctx) || stmt_accesses_props(&w.body, ctx)
-        }
-        Statement::DoWhileStatement(d) => {
-            stmt_accesses_props(&d.body, ctx) || accesses_props(&d.test, ctx)
-        }
-        Statement::SwitchStatement(s) => {
-            accesses_props(&s.discriminant, ctx)
-                || s.cases.iter().any(|case| {
-                    case.test.as_ref().map_or(false, |t| accesses_props(t, ctx))
-                        || case.consequent.iter().any(|st| stmt_accesses_props(st, ctx))
-                })
-        }
-        Statement::TryStatement(t) => {
-            t.block.body.iter().any(|s| stmt_accesses_props(s, ctx))
-                || t
-                    .handler
-                    .as_ref()
-                    .map_or(false, |h| h.body.body.iter().any(|s| stmt_accesses_props(s, ctx)))
-                || t
-                    .finalizer
-                    .as_ref()
-                    .map_or(false, |f| f.body.iter().any(|s| stmt_accesses_props(s, ctx)))
-        }
-        Statement::LabeledStatement(l) => stmt_accesses_props(&l.body, ctx),
-        _ => false,
-    }
+fn is_props_object(expr: &Expression, props_names: &FxHashSet<String>) -> bool {
+    matches!(unwrap_type_layers(expr), Expression::Identifier(id) if props_names.contains(id.name.as_str()))
 }
 
 fn should_wrap(expr: &Expression, ctx: &mut Ctx) -> bool {
@@ -3061,16 +3006,16 @@ fn should_wrap(expr: &Expression, ctx: &mut Ctx) -> bool {
 
 // ─── Static JSX detection (for hoisting) ─────────────────────────────────────
 
+/// Mirror of JS `isStaticJSXNode`: DOM only, at every level. A component's name
+/// is bound where the element is written, not at module scope (#5363).
 fn is_static_jsx_node(el: &JSXElement) -> bool {
-    if is_self_closing(el) {
-        return is_static_attrs(&el.opening_element.attributes);
-    }
-    is_static_attrs(&el.opening_element.attributes)
-        && el.children.iter().all(|c| is_static_jsx_child(c))
+    !is_component_element(el)
+        && is_static_attrs(&el.opening_element.attributes)
+        && el.children.iter().all(is_static_jsx_child)
 }
 
 fn is_static_jsx_fragment(frag: &JSXFragment) -> bool {
-    frag.children.iter().all(|c| is_static_jsx_child(c))
+    frag.children.iter().all(is_static_jsx_child)
 }
 
 fn is_static_attrs(attrs: &[JSXAttributeItem]) -> bool {
@@ -3123,36 +3068,114 @@ fn is_self_closing(el: &JSXElement) -> bool {
     el.closing_element.is_none()
 }
 
-/// A `<select … value=…>` or `<select {...spread}>` anywhere in the program (a
-/// plain `select` tag with a `value` attribute or a spread that may carry one).
-/// Mirrors the JS `isSelectWithValue` check in `buildMaps`.
-fn has_select_value(program: &Program) -> bool {
-    struct SelectFinder {
-        found: bool,
+/// `<select … value=…>` or `<select {...spread}>` (a plain `select` tag with a
+/// `value` attribute, or a spread that may carry one: the compiler cannot see
+/// inside it). Mirrors the JS `isSelectWithValue`.
+fn is_select_with_value(opening: &JSXOpeningElement) -> bool {
+    matches!(&opening.name, JSXElementName::Identifier(name) if name.name.as_str() == "select")
+        && opening.attributes.iter().any(|a| match a {
+            JSXAttributeItem::SpreadAttribute(_) => true,
+            JSXAttributeItem::Attribute(attr) => jsx_attr_name(&attr.name) == "value",
+        })
+}
+
+fn attr_expression<'b, 'a>(attr: &'b JSXAttribute<'a>) -> Option<&'b Expression<'a>> {
+    match &attr.value {
+        Some(JSXAttributeValue::ExpressionContainer(c)) => c.expression.as_expression().map(unwrap_value_layers),
+        _ => None,
     }
-    impl<'a> Visit<'a> for SelectFinder {
-        fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
-            if let JSXElementName::Identifier(name) = &it.name {
-                if name.name.as_str() == "select"
-                    && it.attributes.iter().any(|a| match a {
-                        // A spread may carry `value`; the compiler cannot see inside it.
-                        JSXAttributeItem::SpreadAttribute(_) => true,
-                        JSXAttributeItem::Attribute(attr) => {
-                            matches!(&attr.name, JSXAttributeName::Identifier(n) if n.name.as_str() == "value")
-                        }
-                    })
-                {
-                    self.found = true;
-                }
-            }
-            if !self.found {
-                oxc_ast_visit::walk::walk_jsx_opening_element(self, it);
-            }
+}
+
+/// The text of a string literal, `""` for a number, `None` for anything that can
+/// change. Mirrors the JS `literalInputText`.
+fn literal_input_text<'a>(attr: &JSXAttribute<'a>) -> Option<std::borrow::Cow<'a, str>> {
+    match &attr.value {
+        None => return Some("".into()),
+        Some(JSXAttributeValue::StringLiteral(s)) => return Some(js_text(s.value)),
+        _ => {}
+    }
+    match attr_expression(attr)? {
+        Expression::StringLiteral(s) => Some(js_text(s.value)),
+        Expression::NumericLiteral(_) => Some("".into()),
+        Expression::TemplateLiteral(t) if t.expressions.is_empty() => {
+            Some(t.quasis.first().and_then(|q| q.value.cooked).map_or("".into(), js_text))
+        }
+        Expression::UnaryExpression(u) if matches!(unwrap_value_layers(&u.argument), Expression::NumericLiteral(_)) => {
+            Some("".into())
+        }
+        _ => None,
+    }
+}
+
+/// `visible() ? 'text' : 'password'`: both take any text. Mirrors the JS
+/// `isPasswordToggle`.
+fn is_password_toggle(attr: &JSXAttribute) -> bool {
+    let takes_any_text = |side: &Expression| {
+        matches!(unwrap_value_layers(side), Expression::StringLiteral(s) if matches!(&*js_text(s.value), "text" | "password"))
+    };
+    matches!(attr_expression(attr), Some(Expression::ConditionalExpression(c))
+        if takes_any_text(&c.consequent) && takes_any_text(&c.alternate))
+}
+
+/// An `<input>` whose value the browser may change when another attribute is
+/// written: its `type` is an expression, or it is a range with a limit that is an
+/// expression or stands behind the value. A spread may carry the value and the
+/// limits. It does not count as a `type`: `{...form.register('email')}` is how
+/// most fields are written, so every app with a form would pay for a range.
+/// Mirrors the JS `isInputWithLimits`.
+fn is_input_with_limits(opening: &JSXOpeningElement) -> bool {
+    if !matches!(&opening.name, JSXElementName::Identifier(name) if name.name.as_str() == "input") {
+        return false;
+    }
+    let mut has_value = false;
+    let mut is_range = false;
+    let mut is_type_open = false;
+    let mut is_limit_open = false;
+    for item in &opening.attributes {
+        let JSXAttributeItem::Attribute(attr) = item else {
+            has_value = true;
+            is_limit_open = true;
+            continue;
+        };
+        let name = jsx_attr_name(&attr.name);
+        if name == "value" || name == "defaultValue" {
+            has_value = true;
+        }
+        if !matches!(&*name, "type" | "min" | "max" | "step") {
+            continue;
+        }
+        let text = literal_input_text(attr);
+        if text.is_none() || has_value {
+            is_limit_open = true;
+        }
+        if name == "type" {
+            is_type_open = text.is_none() && !is_password_toggle(attr);
+            is_range = text.is_some_and(|t| t.eq_ignore_ascii_case("range"));
         }
     }
-    let mut finder = SelectFinder { found: false };
-    finder.visit_program(program);
-    finder.found
+    has_value && (is_type_open || (is_range && is_limit_open))
+}
+
+/// The controls of a module that need a handler of the runtime.
+#[derive(Default)]
+struct Controls {
+    has_select_value: bool,
+    has_input_limits: bool,
+}
+
+impl<'a> Visit<'a> for Controls {
+    fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
+        self.has_select_value |= is_select_with_value(it);
+        self.has_input_limits |= is_input_with_limits(it);
+        oxc_ast_visit::walk::walk_jsx_opening_element(self, it);
+    }
+}
+
+/// Mirrors the JS check in `buildMaps`.
+fn find_controls(program: &Program) -> Controls {
+    let mut controls = Controls::default();
+    controls.visit_program(program);
+    controls
 }
 
 /// Does expr contain JSX (element or fragment)?
@@ -3200,37 +3223,25 @@ fn is_children_expression(expr: &Expression, expr_text: &str) -> bool {
 
 // ─── Prop-derived variable resolution ────────────────────────────────────────
 
-/// Locate the prop-derived declarator whose INITIALIZER has span `target` and
-/// return the identifier references to other prop-derived vars inside it.
+/// The free names of the INITIALIZER with span `target` (see `free_names`).
 ///
-/// A generic `oxc_ast_visit::Visit` walk, not a hand-rolled arm-by-arm match:
-/// the initializer can sit in ANY container a component can live in (object
-/// literal methods and properties, higher-order wrappers, class fields, array
-/// elements, ternary branches, `export default {…}`), and a hand-enumerated
-/// walk misses some of them. A miss used to fall through to the raw source and
-/// close over a captured const, silently losing reactivity (native emitted
-/// `_rp(() => (a + 1))` where JS emitted `_rp(() => ((props.s) + 1))`).
+/// A generic `oxc_ast_visit::Visit` walk: the initializer can sit in ANY container
+/// a component can live in (object literal methods and properties, higher-order
+/// wrappers, class fields, array elements, ternary branches, `export default {…}`).
 ///
 /// Subtrees that cannot contain the target are pruned by span. Returning the
 /// init expression itself would need a `'a` lifetime the visitor's `&mut self`
 /// methods do not carry, so the visitor computes what the caller needs.
-fn find_init_prop_derived_idents(
-    program: &Program,
-    target: Span,
-    prop_derived_vars: &FxHashMap<String, Span>,
-) -> Option<(Vec<(u32, u32, String, bool)>, FxHashSet<String>)> {
-    struct InitFinder<'b> {
+fn find_init_free_names(program: &Program, target: Span) -> Option<FreeNames> {
+    struct InitFinder {
         target: Span,
-        vars: &'b FxHashMap<String, Span>,
-        out: Option<(Vec<(u32, u32, String, bool)>, FxHashSet<String>)>,
+        out: Option<FreeNames>,
     }
-    impl<'a, 'b> Visit<'a> for InitFinder<'b> {
+    impl<'a> Visit<'a> for InitFinder {
         fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
             if let Some(init) = &it.init {
                 if init.span() == self.target {
-                    let mut idents = Vec::new();
-                    collect_prop_derived_idents(init, self.vars, &mut idents);
-                    self.out = Some((idents, span_bound_names(init)));
+                    self.out = Some(free_names(init));
                     return;
                 }
             }
@@ -3247,7 +3258,7 @@ fn find_init_prop_derived_idents(
             }
         }
     }
-    let mut finder = InitFinder { target, vars: prop_derived_vars, out: None };
+    let mut finder = InitFinder { target, out: None };
     finder.visit_program(program);
     finder.out
 }
@@ -3319,6 +3330,9 @@ fn resolve_var_to_string(var_name: &str, ctx: &mut Ctx) -> String {
     // Cache by the entry's init span start, NOT the name: two lexically distinct
     // prop-derived consts can share a name (sibling components / blocks).
     let cache_key = ctx.prop_derived_vars.get(var_name).map(|sp| sp.start).unwrap_or(u32::MAX);
+    if let Some(once) = ctx.once_reads.get(&cache_key) {
+        return once.clone();
+    }
     if let Some(cached) = ctx.resolved_cache.get(&cache_key) {
         return cached.clone();
     }
@@ -3353,105 +3367,61 @@ fn resolve_var_to_string(var_name: &str, ctx: &mut Ctx) -> String {
 
     // Copy the shared program reference before mutable operations
     let program = ctx.program;
-    let found = find_init_prop_derived_idents(program, span, &ctx.prop_derived_vars);
-    let resolved = if let Some((mut idents, bound)) = found {
-        // AST-based resolution: `idents` are the prop-derived references
-        // inside the initializer (collected by the span-matching visitor).
-        // Hygiene (jsx.ts `propDerivedEdits`): not inlined where a name the
-        // alias's text mentions is bound inside this initializer.
-        if !bound.is_empty() {
-            idents.retain(|(_, _, name, _)| {
-                let sp = ctx.prop_derived_vars.get(name.as_str()).map(|sp| sp.start).unwrap_or(u32::MAX);
-                !alias_captured_by(ctx, sp, bound.iter().map(|n| n.as_str()))
-            });
-        }
-        if idents.is_empty() {
-            ctx.source[span.start as usize..span.end as usize].to_string()
-        } else {
-            // Sort by position, deduplicate overlapping
-            idents.sort_by_key(|i| i.0);
-            let mut deduped: Vec<(u32, u32, String, bool)> = Vec::new();
-            for ident in idents {
-                if deduped.last().map_or(true, |last| ident.0 >= last.1) {
-                    deduped.push(ident);
-                }
-            }
-
-            // Build replacement string using absolute source offsets
-            let mut result = String::new();
-            let mut last = span.start;
-            for (start, end, ref ident_name, is_shorthand) in &deduped {
-                result.push_str(&ctx.source[last as usize..*start as usize]);
-                let resolved_ident = resolve_var_to_string(ident_name, ctx);
-                // A shorthand-property ident expands to `name: (value)`; a
-                // normal reference substitutes `(value)` in place.
-                if *is_shorthand {
-                    result.push_str(&format!("{}: ({})", ident_name, resolved_ident));
-                } else if needs_leading_semicolon(ctx, *start) {
-                    result.push_str(&format!(";({})", resolved_ident));
-                } else {
-                    result.push_str(&format!("({})", resolved_ident));
-                }
-                last = *end;
-            }
-            result.push_str(&ctx.source[last as usize..span.end as usize]);
-            result
-        }
-    } else {
-        // Fallback: return raw source text unchanged (shouldn't happen in practice)
-        ctx.source[span.start as usize..span.end as usize].to_string()
-    };
+    let edits = find_init_free_names(program, span).map_or_else(Vec::new, |names| alias_edits(names, ctx));
+    let resolved = splice_source(&ctx.source, span, edits);
 
     ctx.resolving.remove(var_name);
     ctx.resolved_cache.insert(cache_key, resolved.clone());
     resolved
 }
 
-/// Compose prop-derived substitutions and signal calls against original AST spans.
 /// The inlining edits for every prop-derived reference in `expr`, in ORIGINAL
 /// source positions. Mirrors the JS backend's `propDerivedEdits`.
 fn prop_derived_edits(expr: &Expression, ctx: &mut Ctx) -> Vec<(u32, u32, String)> {
-    // Collect identifier references to prop-derived vars in this expression subtree
-    let mut idents: Vec<(u32, u32, String, bool)> = Vec::new(); // (start, end, var_name)
-    collect_prop_derived_idents(expr, &ctx.prop_derived_vars, &mut idents);
-    // Hygiene (jsx.ts `propDerivedEdits`): an alias whose inlined text mentions
-    // a name bound anywhere inside this span is not inlined here.
-    if !idents.is_empty() {
-        let bound = span_bound_names(expr);
-        if !bound.is_empty() {
-            idents.retain(|(_, _, name, _)| {
-                let sp = ctx.prop_derived_vars.get(name.as_str()).map(|sp| sp.start).unwrap_or(u32::MAX);
-                !alias_captured_by(ctx, sp, bound.iter().map(|n| n.as_str()))
-            });
-        }
+    if ctx.prop_derived_vars.is_empty() {
+        return Vec::new();
     }
+    alias_edits(free_names(expr), ctx)
+}
 
-
-    // Sort by position, deduplicate overlapping
-    idents.sort_by_key(|i| i.0);
-    let mut deduped: Vec<(u32, u32, String, bool)> = Vec::new();
-    for ident in idents {
-        if deduped.last().map_or(true, |last| ident.0 >= last.1) {
-            deduped.push(ident);
-        }
-    }
-
-    // Apply prop expansion and signal auto-calls against the same source span.
+fn alias_edits(names: FreeNames, ctx: &mut Ctx) -> Vec<(u32, u32, String)> {
+    let FreeNames { free, bound } = names;
     let mut edits: Vec<(u32, u32, String)> = Vec::new();
-    for (start, end, var_name, is_shorthand) in deduped {
-        let resolved = resolve_var_to_string(&var_name, ctx);
-        let text = if is_shorthand {
-            format!("{}: ({})", var_name, resolved)
-        } else if needs_leading_semicolon(ctx, start) {
+    for id in free {
+        let Some(alias) = ctx.prop_derived_vars.get(id.name.as_str()).copied() else { continue };
+        // Hygiene (jsx.ts `propDerivedEdits`): an alias whose inlined text mentions
+        // a name bound anywhere inside this span is not inlined here.
+        if id.written || alias_captured_by(ctx, alias.start, bound.iter().map(|n| n.as_str())) {
+            continue;
+        }
+        let resolved = resolve_var_to_string(&id.name, ctx);
+        let text = if id.shorthand {
+            format!("{}: ({})", id.name, resolved)
+        } else if needs_leading_semicolon(ctx, id.start) {
             format!(";({})", resolved)
         } else {
             format!("({})", resolved)
         };
-        edits.push((start, end, text));
+        edits.push((id.start, id.end, text));
     }
     edits
 }
 
+/// The source of `span` with `edits` (original positions, none overlapping) put in.
+fn splice_source(source: &str, span: Span, mut edits: Vec<(u32, u32, String)>) -> String {
+    edits.sort_by_key(|edit| edit.0);
+    let mut result = String::new();
+    let mut last = span.start;
+    for (start, end, text) in edits {
+        result.push_str(&source[last as usize..start as usize]);
+        result.push_str(&text);
+        last = end;
+    }
+    result.push_str(&source[last as usize..span.end as usize]);
+    result
+}
+
+/// Compose prop-derived substitutions and signal calls against original AST spans.
 fn resolve_expr_with_props(expr: &Expression, ctx: &mut Ctx) -> String {
     let span = expr.span();
     let mut edits = prop_derived_edits(expr, ctx);
@@ -3459,537 +3429,555 @@ fn resolve_expr_with_props(expr: &Expression, ctx: &mut Ctx) -> String {
         let mut signals = Vec::new();
         collect_signal_idents(expr, ctx, &mut signals, span.start, span.end, &mut Vec::new());
         for (start, end) in signals {
-            let suffix = signal_edit_suffix(&ctx.source, start, end);
-            edits.push((start, end, format!("{}{}", &ctx.source[start as usize..end as usize], suffix)));
+            let (before, after) = signal_edit(&ctx.source, start, end);
+            edits.push((start, end, format!("{before}{}{after}", &ctx.source[start as usize..end as usize])));
         }
     }
-    if edits.is_empty() {
-        return ctx.source[span.start as usize..span.end as usize].to_string();
-    }
-    edits.sort_by_key(|edit| edit.0);
-    let mut result = String::new();
-    let mut last = span.start;
-    for (start, end, text) in edits {
-        result.push_str(&ctx.source[last as usize..start as usize]);
-        result.push_str(&text);
-        last = end;
-    }
-    result.push_str(&ctx.source[last as usize..span.end as usize]);
-    result
+    splice_source(&ctx.source, span, edits)
 }
 
-/// Names a binding pattern introduces (recursive). Mirrors the JS backend's
-/// `collectPatternNames` — the compile-safe subset params/declarators use here.
-fn collect_bind_pattern_names(p: &BindingPattern, out: &mut FxHashSet<String>) {
-    match p {
-        BindingPattern::BindingIdentifier(id) => {
-            out.insert(id.name.to_string());
-        }
-        BindingPattern::ObjectPattern(obj) => {
-            for prop in &obj.properties {
-                collect_bind_pattern_names(&prop.value, out);
-            }
-        }
-        BindingPattern::ArrayPattern(arr) => {
-            for el in arr.elements.iter().flatten() {
-                collect_bind_pattern_names(el, out);
-            }
-        }
-        _ => {}
-    }
+/// A variable that an expression uses.
+struct FreeName {
+    start: u32,
+    end: u32,
+    name: String,
+    /// `{ color }`: key and value in one.
+    shorthand: bool,
+    /// `x = 1`, `x++`, `[x] = list`, `for (x of list)`.
+    written: bool,
 }
 
-/// prop-derived map minus a set of scope-bound names. R2 parity: a name a
-/// nested scope binds shadows the top-level prop-derived const within that
-/// subtree, so it must not be substituted there. Byte-equivalent to the JS
-/// pass's enter/leave `shadowed` set. Map is tiny (component-body consts) so
-/// the clone is cheap; identity is irrelevant (values are Spans).
-fn pd_minus(
-    pd: &FxHashMap<String, Span>,
-    bound: &FxHashSet<String>,
-) -> FxHashMap<String, Span> {
-    if bound.is_empty() {
-        return pd.clone();
-    }
-    pd.iter()
-        .filter(|(k, _)| !bound.contains(k.as_str()))
-        .map(|(k, v)| (k.clone(), *v))
-        .collect()
+struct FreeNames {
+    free: Vec<FreeName>,
+    /// Every name that a scope inside of the expression binds.
+    bound: FxHashSet<String>,
 }
 
-/// Recurse a JSX element's attributes + children collecting prop-derived
-/// idents. JSX introduces no bindings, so `pd` passes through unchanged.
-fn collect_pd_in_jsx_element(el: &JSXElement, pd: &FxHashMap<String, Span>, out: &mut Vec<(u32, u32, String, bool)>) {
-    for attr in &el.opening_element.attributes {
-        match attr {
-            JSXAttributeItem::Attribute(a) => {
-                if let Some(JSXAttributeValue::ExpressionContainer(c)) = &a.value {
-                    if let Some(e) = jsx_expr_as_expression(&c.expression) {
-                        collect_prop_derived_idents(e, pd, out);
-                    }
-                }
-            }
-            JSXAttributeItem::SpreadAttribute(s) => {
-                collect_prop_derived_idents(&s.argument, pd, out);
-            }
+/// The variables that `expr` uses and that no scope inside of it binds, and every
+/// name those scopes bind. A name position (a property, a key, a label, a JSX tag)
+/// is no variable, and neither is a type. oxc's exhaustive walk, so a node kind
+/// that is new is walked too. Mirrors jsx.ts `freeNames`.
+fn free_names(expr: &Expression) -> FreeNames {
+    free_names_in(Code::Expression(expr))
+}
+
+/// A piece of code to look into.
+#[derive(Clone, Copy)]
+enum Code<'b, 'a> {
+    Expression(&'b Expression<'a>),
+    Function(&'b Function<'a>),
+    Arrow(&'b ArrowFunctionExpression<'a>),
+    Element(&'b JSXElement<'a>),
+    Fragment(&'b JSXFragment<'a>),
+}
+
+impl<'a> Code<'_, 'a> {
+    fn visit(self, visitor: &mut impl Visit<'a>) {
+        match self {
+            Code::Expression(it) => visitor.visit_expression(it),
+            Code::Function(it) => visitor.visit_function(it, oxc_syntax::scope::ScopeFlags::empty()),
+            Code::Arrow(it) => visitor.visit_arrow_function_expression(it),
+            Code::Element(it) => visitor.visit_jsx_element(it),
+            Code::Fragment(it) => visitor.visit_jsx_fragment(it),
         }
     }
-    for c in &el.children {
-        collect_pd_in_jsx_child(c, pd, out);
+    fn span(self) -> Span {
+        match self {
+            Code::Expression(it) => it.span(),
+            Code::Function(it) => it.span,
+            Code::Arrow(it) => it.span,
+            Code::Element(it) => it.span,
+            Code::Fragment(it) => it.span,
+        }
     }
 }
 
-fn collect_pd_in_jsx_child(child: &JSXChild, pd: &FxHashMap<String, Span>, out: &mut Vec<(u32, u32, String, bool)>) {
-    match child {
-        JSXChild::ExpressionContainer(c) => {
-            if let Some(e) = jsx_expr_as_expression(&c.expression) {
-                collect_prop_derived_idents(e, pd, out);
+fn free_names_in(code: Code) -> FreeNames {
+    struct Finder {
+        names: FreeNames,
+        shadowed: Vec<String>,
+    }
+    impl Finder {
+        fn add(&mut self, it: &IdentifierReference, shorthand: bool, written: bool) {
+            if !self.shadowed.iter().any(|n| n == it.name.as_str()) {
+                let (start, end) = (it.span.start, it.span.end);
+                self.names.free.push(FreeName { start, end, name: it.name.to_string(), shorthand, written });
             }
         }
-        JSXChild::Element(el) => collect_pd_in_jsx_element(el, pd, out),
-        JSXChild::Fragment(frag) => {
-            for c in &frag.children {
-                collect_pd_in_jsx_child(c, pd, out);
+        fn in_scope(&mut self, names: Vec<String>, walk: impl FnOnce(&mut Self)) {
+            let mark = self.shadowed.len();
+            self.names.bound.extend(names.iter().cloned());
+            self.shadowed.extend(names);
+            walk(self);
+            self.shadowed.truncate(mark);
+        }
+    }
+    impl<'a> Visit<'a> for Finder {
+        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+            self.add(it, false, false);
+        }
+        fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
+            match &it.value {
+                Expression::Identifier(id) if it.shorthand => self.add(id, true, false),
+                _ => oxc_ast_visit::walk::walk_object_property(self, it),
             }
         }
-        _ => {}
+        fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+            match plain::simple_target_identifier(it) {
+                Some(id) => self.add(id, false, true),
+                None => oxc_ast_visit::walk::walk_simple_assignment_target(self, it),
+            }
+        }
+        fn visit_assignment_target_property_identifier(&mut self, it: &AssignmentTargetPropertyIdentifier<'a>) {
+            self.add(&it.binding, false, true);
+            if let Some(init) = &it.init {
+                self.visit_expression(init);
+            }
+        }
+        fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+            // An overload, `abstract` or `declare`: nothing in it runs (`SIGNATURES` in jsx.ts).
+            if it.body.is_none() {
+                return;
+            }
+            let names = function_names(it.id.as_ref(), &it.params);
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_function(s, it, flags));
+        }
+        fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+            let names = function_names(None, &it.params);
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_arrow_function_expression(s, it));
+        }
+        fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+            self.in_scope(body_names(&it.statements), |s| oxc_ast_visit::walk::walk_function_body(s, it));
+        }
+        fn visit_class(&mut self, it: &Class<'a>) {
+            let names = it.id.iter().map(|id| id.name.to_string()).collect();
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_class(s, it));
+        }
+        fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+            self.in_scope(body_names(&it.body), |s| oxc_ast_visit::walk::walk_static_block(s, it));
+        }
+        fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+            let mut names = Vec::new();
+            block_decl_names(&it.body, &mut names);
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_block_statement(s, it));
+        }
+        fn visit_ts_module_block(&mut self, it: &TSModuleBlock<'a>) {
+            let mut names = Vec::new();
+            block_decl_names(&it.body, &mut names);
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_ts_module_block(s, it));
+        }
+        fn visit_ts_enum_body(&mut self, it: &TSEnumBody<'a>) {
+            self.in_scope(enum_member_names(it), |s| oxc_ast_visit::walk::walk_ts_enum_body(s, it));
+        }
+        fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
+            let mut names = Vec::new();
+            if let Some(param) = &it.param {
+                collect_pattern_names(&param.pattern, &mut names);
+            }
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_catch_clause(s, it));
+        }
+        // The value a `switch` compares is read outside of the scope of its cases.
+        fn visit_switch_statement(&mut self, it: &SwitchStatement<'a>) {
+            self.visit_expression(&it.discriminant);
+            let mut names = Vec::new();
+            for case in &it.cases {
+                block_decl_names(&case.consequent, &mut names);
+            }
+            self.in_scope(names, |s| {
+                for case in &it.cases {
+                    s.visit_switch_case(case);
+                }
+            });
+        }
+        fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+            let names = match &it.init {
+                Some(ForStatementInit::VariableDeclaration(d)) => declared_names(d),
+                _ => Vec::new(),
+            };
+            self.in_scope(names, |s| oxc_ast_visit::walk::walk_for_statement(s, it));
+        }
+        fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
+            self.in_scope(loop_names(&it.left), |s| oxc_ast_visit::walk::walk_for_in_statement(s, it));
+        }
+        fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
+            self.in_scope(loop_names(&it.left), |s| oxc_ast_visit::walk::walk_for_of_statement(s, it));
+        }
+        // JSX names are `JSXIdentifier`s in the JS AST, never `Identifier`s.
+        fn visit_jsx_element_name(&mut self, _: &JSXElementName<'a>) {}
+        // Types (the JS walk's `TYPE_ONLY_CHILD_KEYS` and `TYPE_ONLY_STATEMENTS`).
+        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+        fn visit_ts_type_annotation(&mut self, _: &TSTypeAnnotation<'a>) {}
+        fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
+        fn visit_ts_type_parameter_instantiation(&mut self, _: &TSTypeParameterInstantiation<'a>) {}
+        fn visit_ts_class_implements(&mut self, _: &TSClassImplements<'a>) {}
+        fn visit_ts_interface_declaration(&mut self, _: &TSInterfaceDeclaration<'a>) {}
+        fn visit_ts_type_alias_declaration(&mut self, _: &TSTypeAliasDeclaration<'a>) {}
+    }
+    let mut finder =
+        Finder { names: FreeNames { free: Vec::new(), bound: FxHashSet::default() }, shadowed: Vec::new() };
+    code.visit(&mut finder);
+    finder.names
+}
+
+// ── A const that is computed once ──────────────────────────────────────────
+// Mirrors the section of that name in jsx.ts, function by function.
+
+/// Is there more to it than reading: a call, a `new`, a tagged template?
+fn does_work(init: &Expression, ctx: &Ctx) -> bool {
+    struct Finder<'c, 'x> {
+        ctx: &'c Ctx<'x>,
+        found: bool,
+    }
+    impl<'a> Visit<'a> for Finder<'_, '_> {
+        fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+        fn visit_new_expression(&mut self, _: &NewExpression<'a>) {
+            self.found = true;
+        }
+        fn visit_tagged_template_expression(&mut self, _: &TaggedTemplateExpression<'a>) {
+            self.found = true;
+        }
+        fn visit_import_expression(&mut self, _: &ImportExpression<'a>) {
+            self.found = true;
+        }
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            let is_read = it.arguments.is_empty()
+                && (is_props_read(unwrap_type_layers(&it.callee), &self.ctx.props_names)
+                    || matches!(&it.callee, Expression::Identifier(id) if is_active_signal(id.name.as_str(), self.ctx)));
+            if !is_read && !is_pure_coercion_call(it) {
+                self.found = true;
+            }
+            oxc_ast_visit::walk::walk_call_expression(self, it);
+        }
+    }
+    let mut finder = Finder { ctx, found: false };
+    finder.visit_expression(init);
+    finder.found
+}
+
+/// What `is_read_in_rows` asks about a component.
+struct ComponentRows {
+    /// The names that its rows read.
+    names: FxHashSet<String>,
+    first_await: u32,
+    /// Where the declarations of its own body start, those in a block excepted.
+    declarations: FxHashSet<u32>,
+    is_async: bool,
+    is_generator: bool,
+}
+
+fn is_read_in_rows(declaration: &VariableDeclaration, name: &str, ctx: &mut Ctx) -> bool {
+    let Some(component) = ctx.component else { return false };
+    let rows = match ctx.component_rows.get(&component.start) {
+        Some(rows) => rows.clone(),
+        None => {
+            let Some(rows) = find_rows(ctx.program, component) else { return false };
+            let rows = std::rc::Rc::new(rows);
+            ctx.component_rows.insert(component.start, rows.clone());
+            rows
+        }
+    };
+    let start = declaration.span.start;
+    // What is computed behind an `await` has no owner that would end it.
+    if rows.is_generator || rows.is_async && (!rows.declarations.contains(&start) || start > rows.first_await) {
+        return false;
+    }
+    rows.names.contains(name)
+}
+
+/// The rows of the component at `target`.
+fn find_rows(program: &Program, target: Span) -> Option<ComponentRows> {
+    struct Finder {
+        target: Span,
+        out: Option<ComponentRows>,
+    }
+    impl<'a> Visit<'a> for Finder {
+        fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+            if it.span != self.target {
+                return oxc_ast_visit::walk::walk_function(self, it, flags);
+            }
+            let body = it.body.as_ref().map_or(&[][..], |b| &b.statements);
+            let mut rows = rows_of(body, |finder| oxc_ast_visit::walk::walk_function(finder, it, flags));
+            (rows.is_async, rows.is_generator) = (it.r#async, it.generator);
+            self.out = Some(rows);
+        }
+        fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+            if it.span != self.target {
+                return oxc_ast_visit::walk::walk_arrow_function_expression(self, it);
+            }
+            let body = it.get_function_body().map_or(&[][..], |b| &b.statements);
+            let mut rows =
+                rows_of(body, |finder| oxc_ast_visit::walk::walk_arrow_function_expression(finder, it));
+            rows.is_async = it.r#async;
+            self.out = Some(rows);
+        }
+        fn visit_statement(&mut self, it: &Statement<'a>) {
+            if self.out.is_none() && it.span().contains_inclusive(self.target) {
+                oxc_ast_visit::walk::walk_statement(self, it);
+            }
+        }
+        fn visit_expression(&mut self, it: &Expression<'a>) {
+            if self.out.is_none() && it.span().contains_inclusive(self.target) {
+                oxc_ast_visit::walk::walk_expression(self, it);
+            }
+        }
+    }
+    let mut finder = Finder { target, out: None };
+    finder.visit_program(program);
+    finder.out
+}
+
+/// The names that a component reads for JSX more than once per change: in a function that JSX calls.
+struct RowFinder {
+    names: FxHashSet<String>,
+    /// The names that JSX reads at all.
+    shown: FxHashSet<String>,
+    consts: Vec<ConstReads>,
+    first_await: u32,
+    in_jsx: bool,
+}
+
+/// A const, the names it is made from, and the functions in it.
+struct ConstReads {
+    name: String,
+    free: Vec<FreeName>,
+    functions: Vec<Span>,
+}
+
+fn rows_of(body: &[Statement], walk: impl FnOnce(&mut RowFinder)) -> ComponentRows {
+    let mut finder = RowFinder {
+        names: FxHashSet::default(),
+        shown: FxHashSet::default(),
+        consts: Vec::new(),
+        first_await: u32::MAX,
+        in_jsx: false,
+    };
+    walk(&mut finder);
+    // A const is put in where it is read, with what it is made from.
+    for ConstReads { name, free, functions } in finder.consts.into_iter().rev() {
+        let in_rows = finder.names.contains(&name);
+        if !in_rows && !finder.shown.contains(&name) {
+            continue;
+        }
+        for id in free {
+            let names = if in_rows || functions.iter().any(|f| id.is_in(f)) { &mut finder.names } else { &mut finder.shown };
+            names.insert(id.name);
+        }
+    }
+    ComponentRows {
+        names: finder.names,
+        first_await: finder.first_await,
+        declarations: body
+            .iter()
+            .filter_map(|st| match st {
+                Statement::VariableDeclaration(d) => Some(d.span.start),
+                _ => None,
+            })
+            .collect(),
+        is_async: false,
+        is_generator: false,
     }
 }
 
-/// Walk a block body's statements collecting prop-derived idents. First
-/// computes the block's own bound names (declarations) and filters `pd` for
-/// the whole block — byte-equivalent to the JS `bindingsIntroducedBy`
-/// (BlockStatement) + enter/leave discipline.
-fn collect_pd_in_body(stmts: &[Statement], pd: &FxHashMap<String, Span>, out: &mut Vec<(u32, u32, String, bool)>) {
-    let mut bound = FxHashSet::default();
-    for s in stmts {
-        match s {
-            Statement::VariableDeclaration(d) => {
-                for decl in &d.declarations {
-                    collect_bind_pattern_names(&decl.id, &mut bound);
-                }
-            }
-            Statement::FunctionDeclaration(f) => {
-                if let Some(id) = &f.id {
-                    bound.insert(id.name.to_string());
-                }
-            }
-            Statement::ClassDeclaration(c) => {
-                if let Some(id) = &c.id {
-                    bound.insert(id.name.to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-    let filtered = pd_minus(pd, &bound);
-    for s in stmts {
-        collect_pd_in_stmt(s, &filtered, out);
+impl FreeName {
+    fn is_in(&self, span: &Span) -> bool {
+        self.start >= span.start && self.end <= span.end
     }
 }
 
-fn collect_pd_in_stmt(stmt: &Statement, pd: &FxHashMap<String, Span>, out: &mut Vec<(u32, u32, String, bool)>) {
-    match stmt {
-        Statement::ExpressionStatement(s) => collect_prop_derived_idents(&s.expression, pd, out),
-        Statement::ReturnStatement(s) => {
-            if let Some(a) = &s.argument {
-                collect_prop_derived_idents(a, pd, out);
-            }
-        }
-        Statement::VariableDeclaration(d) => {
-            for decl in &d.declarations {
-                if let Some(init) = &decl.init {
-                    collect_prop_derived_idents(init, pd, out);
-                }
-            }
-        }
-        Statement::IfStatement(s) => {
-            collect_prop_derived_idents(&s.test, pd, out);
-            collect_pd_in_stmt(&s.consequent, pd, out);
-            if let Some(a) = &s.alternate {
-                collect_pd_in_stmt(a, pd, out);
-            }
-        }
-        Statement::BlockStatement(b) => collect_pd_in_body(&b.body, pd, out),
-        // R13: #687's walker skipped these — a prop-derived const used inside
-        // a callback whose body is a while/switch/try/labeled/for shape lost
-        // reactivity in the native backend (JS inlined, Rust did not). Same
-        // pd_minus/collect_bind_pattern_names shadow-filter discipline as the
-        // Block/If arms — byte-equivalent to the JS pass; loop/catch-param
-        // bindings shadow correctly (no R2 over-substitution regression).
-        Statement::ForStatement(f) => {
-            let mut bound = FxHashSet::default();
-            if let Some(ForStatementInit::VariableDeclaration(d)) = &f.init {
-                for decl in &d.declarations {
-                    collect_bind_pattern_names(&decl.id, &mut bound);
-                }
-            }
-            let inner = pd_minus(pd, &bound);
-            if let Some(ForStatementInit::VariableDeclaration(d)) = &f.init {
-                for decl in &d.declarations {
-                    if let Some(i) = &decl.init {
-                        collect_prop_derived_idents(i, &inner, out);
-                    }
-                }
-            }
-            if let Some(t) = &f.test {
-                collect_prop_derived_idents(t, &inner, out);
-            }
-            if let Some(u) = &f.update {
-                collect_prop_derived_idents(u, &inner, out);
-            }
-            collect_pd_in_stmt(&f.body, &inner, out);
-        }
-        Statement::ForInStatement(f) => {
-            collect_prop_derived_idents(&f.right, pd, out);
-            collect_pd_in_stmt(&f.body, pd, out);
-        }
-        Statement::ForOfStatement(f) => {
-            collect_prop_derived_idents(&f.right, pd, out);
-            collect_pd_in_stmt(&f.body, pd, out);
-        }
-        Statement::WhileStatement(w) => {
-            collect_prop_derived_idents(&w.test, pd, out);
-            collect_pd_in_stmt(&w.body, pd, out);
-        }
-        Statement::DoWhileStatement(d) => {
-            collect_pd_in_stmt(&d.body, pd, out);
-            collect_prop_derived_idents(&d.test, pd, out);
-        }
-        Statement::SwitchStatement(s) => {
-            collect_prop_derived_idents(&s.discriminant, pd, out);
-            for case in &s.cases {
-                if let Some(t) = &case.test {
-                    collect_prop_derived_idents(t, pd, out);
-                }
-                for st in &case.consequent {
-                    collect_pd_in_stmt(st, pd, out);
-                }
-            }
-        }
-        Statement::TryStatement(t) => {
-            collect_pd_in_body(&t.block.body, pd, out);
-            if let Some(h) = &t.handler {
-                let mut bound = FxHashSet::default();
-                if let Some(p) = &h.param {
-                    collect_bind_pattern_names(&p.pattern, &mut bound);
-                }
-                let inner = pd_minus(pd, &bound);
-                collect_pd_in_body(&h.body.body, &inner, out);
-            }
-            if let Some(f) = &t.finalizer {
-                collect_pd_in_body(&f.body, pd, out);
-            }
-        }
-        Statement::LabeledStatement(l) => collect_pd_in_stmt(&l.body, pd, out),
-        _ => {}
+/// The names that `code` reads in its elements (or all of it, `in_jsx`) and in no handler.
+fn reads_for_jsx(code: Code, in_jsx: bool) -> impl Iterator<Item = String> {
+    struct Places {
+        elements: Vec<Span>,
+        handlers: Vec<Span>,
+        in_element: bool,
     }
-}
-
-/// Walk an expression AST subtree, collecting IdentifierReference nodes whose
-/// name matches a prop-derived var. Skips property-name positions (static member
-/// `.property`) and shorthand object property keys. Recurses into nested
-/// function/JSX scopes with R2-parity shadow filtering (1:1 with the JS pass).
-fn collect_prop_derived_idents(
-    expr: &Expression,
-    prop_derived_vars: &FxHashMap<String, Span>,
-    out: &mut Vec<(u32, u32, String, bool)>,
-) {
-    match expr {
-        Expression::Identifier(id) => {
-            if prop_derived_vars.contains_key(id.name.as_str()) {
-                out.push((id.span.start, id.span.end, id.name.to_string(), false));
+    impl Places {
+        fn in_element(&mut self, span: Span, walk: impl FnOnce(&mut Self)) {
+            let outer = std::mem::replace(&mut self.in_element, true);
+            if !outer {
+                self.elements.push(span);
             }
+            walk(self);
+            self.in_element = outer;
         }
-        // Static member: only recurse into .object, NOT .property
-        Expression::StaticMemberExpression(m) => {
-            collect_prop_derived_idents(&m.object, prop_derived_vars, out);
+    }
+    impl<'a> Visit<'a> for Places {
+        fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+            self.in_element(it.span, |s| oxc_ast_visit::walk::walk_jsx_element(s, it));
         }
-        // Computed member: both object and expression
-        Expression::ComputedMemberExpression(m) => {
-            collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-            collect_prop_derived_idents(&m.expression, prop_derived_vars, out);
+        fn visit_jsx_fragment(&mut self, it: &JSXFragment<'a>) {
+            self.in_element(it.span, |s| oxc_ast_visit::walk::walk_jsx_fragment(s, it));
         }
-        // Binary / logical
-        Expression::BinaryExpression(b) => {
-            collect_prop_derived_idents(&b.left, prop_derived_vars, out);
-            collect_prop_derived_idents(&b.right, prop_derived_vars, out);
-        }
-        Expression::LogicalExpression(l) => {
-            collect_prop_derived_idents(&l.left, prop_derived_vars, out);
-            collect_prop_derived_idents(&l.right, prop_derived_vars, out);
-        }
-        // Conditional (ternary)
-        Expression::ConditionalExpression(c) => {
-            collect_prop_derived_idents(&c.test, prop_derived_vars, out);
-            collect_prop_derived_idents(&c.consequent, prop_derived_vars, out);
-            collect_prop_derived_idents(&c.alternate, prop_derived_vars, out);
-        }
-        // Unary / update
-        Expression::UnaryExpression(u) => {
-            collect_prop_derived_idents(&u.argument, prop_derived_vars, out);
-        }
-        Expression::UpdateExpression(u) => {
-            collect_prop_derived_idents_in_assignment_target(&u.argument, prop_derived_vars, out);
-        }
-        // Call expression: callee + args
-        Expression::CallExpression(call) => {
-            collect_prop_derived_idents(&call.callee, prop_derived_vars, out);
-            for arg in &call.arguments {
-                match arg {
-                    Argument::SpreadElement(s) => {
-                        collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                    }
-                    _ => {
-                        if let Some(e) = arg.as_expression() {
-                            collect_prop_derived_idents(e, prop_derived_vars, out);
-                        }
-                    }
-                }
-            }
-        }
-        // New expression: callee + args
-        Expression::NewExpression(n) => {
-            collect_prop_derived_idents(&n.callee, prop_derived_vars, out);
-            for arg in &n.arguments {
-                match arg {
-                    Argument::SpreadElement(s) => {
-                        collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                    }
-                    _ => {
-                        if let Some(e) = arg.as_expression() {
-                            collect_prop_derived_idents(e, prop_derived_vars, out);
-                        }
-                    }
-                }
-            }
-        }
-        // Array expression
-        Expression::ArrayExpression(arr) => {
-            for el in &arr.elements {
-                match el {
-                    ArrayExpressionElement::SpreadElement(s) => {
-                        collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                    }
-                    _ => {
-                        if let Some(e) = el.as_expression() {
-                            collect_prop_derived_idents(e, prop_derived_vars, out);
-                        }
-                    }
-                }
-            }
-        }
-        // Object expression: recurse into values and computed keys only
-        Expression::ObjectExpression(obj) => {
-            for prop in &obj.properties {
-                match prop {
-                    ObjectPropertyKind::ObjectProperty(p) => {
-                        // Only recurse into key if computed
-                        if p.computed {
-                            collect_prop_derived_idents_in_prop_key(&p.key, prop_derived_vars, out);
-                        }
-                        if p.shorthand {
-                            // Shorthand `{ color }`: the value IS the key ident.
-                            // A bare substitution would emit a keyless
-                            // `{ (pick(props.v)) }` (a syntax error). Record it
-                            // with the shorthand marker so substitution expands it
-                            // to `{ color: (pick(props.v)) }` — byte-identical to
-                            // the JS backend + the explicit `{ color: color }` form.
-                            if let Expression::Identifier(id) = &p.value {
-                                if prop_derived_vars.contains_key(id.name.as_str()) {
-                                    out.push((
-                                        id.span.start,
-                                        id.span.end,
-                                        id.name.to_string(),
-                                        true,
-                                    ));
-                                }
-                            }
-                        } else {
-                            collect_prop_derived_idents(&p.value, prop_derived_vars, out);
-                        }
-                    }
-                    ObjectPropertyKind::SpreadProperty(s) => {
-                        collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                    }
-                }
-            }
-        }
-        // Template literal: only expressions (quasis are static text)
-        Expression::TemplateLiteral(t) => {
-            for e in &t.expressions {
-                collect_prop_derived_idents(e, prop_derived_vars, out);
-            }
-        }
-        // Tagged template
-        Expression::TaggedTemplateExpression(t) => {
-            collect_prop_derived_idents(&t.tag, prop_derived_vars, out);
-            for e in &t.quasi.expressions {
-                collect_prop_derived_idents(e, prop_derived_vars, out);
-            }
-        }
-        // Sequence expression
-        Expression::SequenceExpression(s) => {
-            for e in &s.expressions {
-                collect_prop_derived_idents(e, prop_derived_vars, out);
-            }
-        }
-        // Parenthesized
-        Expression::ParenthesizedExpression(p) => {
-            collect_prop_derived_idents(&p.expression, prop_derived_vars, out);
-        }
-        // Assignment: only right side (left is a target, not a reference)
-        Expression::AssignmentExpression(a) => {
-            collect_prop_derived_idents(&a.right, prop_derived_vars, out);
-        }
-        // TypeScript expression wrappers
-        Expression::TSAsExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        Expression::TSSatisfiesExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        Expression::TSNonNullExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        Expression::TSTypeAssertion(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        // Optional chaining
-        Expression::ChainExpression(c) => match &c.expression {
-            ChainElement::StaticMemberExpression(m) => {
-                collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-            }
-            ChainElement::ComputedMemberExpression(m) => {
-                collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-                collect_prop_derived_idents(&m.expression, prop_derived_vars, out);
-            }
-            ChainElement::CallExpression(call) => {
-                collect_prop_derived_idents(&call.callee, prop_derived_vars, out);
-                for arg in &call.arguments {
-                    match arg {
-                        Argument::SpreadElement(s) => {
-                            collect_prop_derived_idents(&s.argument, prop_derived_vars, out);
-                        }
-                        _ => {
-                            if let Some(e) = arg.as_expression() {
-                                collect_prop_derived_idents(e, prop_derived_vars, out);
-                            }
-                        }
-                    }
-                }
-            }
-            ChainElement::PrivateFieldExpression(p) => {
-                collect_prop_derived_idents(&p.object, prop_derived_vars, out);
-            }
-            ChainElement::TSNonNullExpression(e) => {
-                collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-            }
-        },
-        // Yield (generator expression)
-        Expression::YieldExpression(y) => {
-            if let Some(arg) = &y.argument {
-                collect_prop_derived_idents(arg, prop_derived_vars, out);
-            }
-        }
-        // Await
-        Expression::AwaitExpression(a) => {
-            collect_prop_derived_idents(&a.argument, prop_derived_vars, out);
-        }
-        // Recurse into nested function scopes with R2-parity shadow filtering
-        // (1:1 with the JS pass, which walks the whole program AST). A param /
-        // body binding that reuses a prop-derived name is removed from `pd`
-        // for that subtree so it is NOT substituted there (no clobber); a
-        // non-shadowed prop-derived ident used inside a callback IS collected
-        // (closes the R7 native divergence — `items.map(i => <li class={cls}/>)`
-        // now inlines `cls` like JS).
-        Expression::ArrowFunctionExpression(arrow) => {
-            let mut bound = FxHashSet::default();
-            for p in &arrow.params.items {
-                collect_bind_pattern_names(&p.pattern, &mut bound);
-            }
-            let filtered = pd_minus(prop_derived_vars, &bound);
-            if let Some(e) = arrow.get_expression() {
-                collect_prop_derived_idents(e, &filtered, out);
+        fn visit_jsx_attribute(&mut self, it: &JSXAttribute<'a>) {
+            if is_handler_attribute(it) {
+                self.handlers.push(it.span);
             } else {
-                collect_pd_in_body(
-                    arrow.get_function_body().map_or(&[][..], |b| &b.statements),
-                    &filtered,
-                    out,
-                );
+                oxc_ast_visit::walk::walk_jsx_attribute(self, it);
             }
         }
-        Expression::FunctionExpression(func) => {
-            let mut bound = FxHashSet::default();
-            for p in &func.params.items {
-                collect_bind_pattern_names(&p.pattern, &mut bound);
-            }
-            if let Some(id) = &func.id {
-                bound.insert(id.name.to_string());
-            }
-            let filtered = pd_minus(prop_derived_vars, &bound);
-            if let Some(body) = &func.body {
-                collect_pd_in_body(&body.statements, &filtered, out);
-            }
+    }
+    let elements = if in_jsx { vec![code.span()] } else { Vec::new() };
+    let mut places = Places { elements, handlers: Vec::new(), in_element: in_jsx };
+    code.visit(&mut places);
+    let Places { elements, handlers, .. } = places;
+    free_names_in(code)
+        .free
+        .into_iter()
+        .filter(move |id| elements.iter().any(|e| id.is_in(e)) && !handlers.iter().any(|h| id.is_in(h)))
+        .map(|id| id.name)
+}
+
+/// The outermost functions in `init`; if it is `() => …` itself, those in there.
+fn functions_in(init: &Expression) -> Vec<Span> {
+    struct Finder {
+        found: Vec<Span>,
+    }
+    impl<'a> Visit<'a> for Finder {
+        fn visit_function(&mut self, it: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {
+            self.found.push(it.span);
         }
-        // JSX produced by an expression (e.g. a concise arrow body
-        // `i => <li class={cls}>`): recurse attrs + children. No bindings.
-        Expression::JSXElement(el) => collect_pd_in_jsx_element(el, prop_derived_vars, out),
-        Expression::JSXFragment(frag) => {
-            for c in &frag.children {
-                collect_pd_in_jsx_child(c, prop_derived_vars, out);
-            }
+        fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+            self.found.push(it.span);
         }
-        // Literals, ThisExpression, etc. — no identifiers to find
-        _ => {}
+    }
+    let mut finder = Finder { found: Vec::new() };
+    walk_accessor(init, &mut finder);
+    finder.found
+}
+
+/// Walks `code`; if it is a function without parameters, what is in there.
+fn walk_accessor<'a>(code: &Expression<'a>, visitor: &mut impl Visit<'a>) {
+    match unwrap_type_layers(code) {
+        Expression::ArrowFunctionExpression(f) if !has_params(&f.params) => {
+            oxc_ast_visit::walk::walk_arrow_function_expression(visitor, f)
+        }
+        Expression::FunctionExpression(f) if !has_params(&f.params) => {
+            oxc_ast_visit::walk::walk_function(visitor, f, oxc_syntax::scope::ScopeFlags::empty())
+        }
+        _ => visitor.visit_expression(code),
     }
 }
 
-/// Helper to recurse into a computed property key expression.
-fn collect_prop_derived_idents_in_prop_key(
-    key: &PropertyKey,
-    prop_derived_vars: &FxHashMap<String, Span>,
-    out: &mut Vec<(u32, u32, String, bool)>,
-) {
-    if let Some(expr) = key.as_expression() {
-        collect_prop_derived_idents(expr, prop_derived_vars, out);
+impl RowFinder {
+    fn in_element(&mut self, code: Code, walk: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.in_jsx, true);
+        if !outer {
+            self.shown.extend(reads_for_jsx(code, true));
+        }
+        walk(self);
+        self.in_jsx = outer;
     }
 }
 
-/// Helper to collect prop-derived idents from a SimpleAssignmentTarget
-/// (used by UpdateExpression.argument).
-fn collect_prop_derived_idents_in_assignment_target(
-    target: &SimpleAssignmentTarget,
-    prop_derived_vars: &FxHashMap<String, Span>,
-    out: &mut Vec<(u32, u32, String, bool)>,
-) {
-    match target {
-        SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
-            if prop_derived_vars.contains_key(id.name.as_str()) {
-                out.push((id.span.start, id.span.end, id.name.to_string(), false));
+impl<'a> Visit<'a> for RowFinder {
+    fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+        if it.body.is_none() {
+            return oxc_ast_visit::walk::walk_function(self, it, flags);
+        }
+        self.names.extend(reads_for_jsx(Code::Function(it), self.in_jsx));
+    }
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        self.names.extend(reads_for_jsx(Code::Arrow(it), self.in_jsx));
+    }
+    fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+        self.in_element(Code::Element(it), |s| oxc_ast_visit::walk::walk_jsx_element(s, it));
+    }
+    fn visit_jsx_fragment(&mut self, it: &JSXFragment<'a>) {
+        self.in_element(Code::Fragment(it), |s| oxc_ast_visit::walk::walk_jsx_fragment(s, it));
+    }
+    fn visit_jsx_attribute(&mut self, it: &JSXAttribute<'a>) {
+        if !is_handler_attribute(it) {
+            oxc_ast_visit::walk::walk_jsx_attribute(self, it);
+        }
+    }
+    // `{() => …}` itself runs once per change.
+    fn visit_jsx_expression_container(&mut self, it: &JSXExpressionContainer<'a>) {
+        if let Some(value) = it.expression.as_expression() {
+            walk_accessor(value, self);
+        }
+    }
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if it.kind == VariableDeclarationKind::AwaitUsing {
+            self.first_await = self.first_await.min(it.span.start);
+        }
+        if it.kind == VariableDeclarationKind::Const {
+            for d in &it.declarations {
+                if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&d.id, &d.init) {
+                    let (free, functions) = (free_names(init).free, functions_in(init));
+                    self.consts.push(ConstReads { name: id.name.to_string(), free, functions });
+                }
             }
         }
-        SimpleAssignmentTarget::StaticMemberExpression(m) => {
-            collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::ComputedMemberExpression(m) => {
-            collect_prop_derived_idents(&m.object, prop_derived_vars, out);
-            collect_prop_derived_idents(&m.expression, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::TSAsExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::TSSatisfiesExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::TSNonNullExpression(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        SimpleAssignmentTarget::TSTypeAssertion(e) => {
-            collect_prop_derived_idents(&e.expression, prop_derived_vars, out);
-        }
-        _ => {}
+        oxc_ast_visit::walk::walk_variable_declaration(self, it);
     }
+    fn visit_await_expression(&mut self, it: &AwaitExpression<'a>) {
+        self.first_await = self.first_await.min(it.span.start);
+        oxc_ast_visit::walk::walk_await_expression(self, it);
+    }
+    fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
+        if it.r#await {
+            self.first_await = self.first_await.min(it.span.start);
+        }
+        oxc_ast_visit::walk::walk_for_of_statement(self, it);
+    }
+}
+
+fn has_params(params: &FormalParameters) -> bool {
+    !params.items.is_empty() || params.rest.is_some()
+}
+
+fn is_handler_attribute(attr: &JSXAttribute) -> bool {
+    matches!(&attr.name, JSXAttributeName::Identifier(id) if is_event_handler(id.name.as_str()))
+}
+
+/// `ranked = rank(props.items)` becomes `__const0 = _propConst(() => (rank(props.items))), ranked = __const0()`.
+fn compute_once(declarator: &VariableDeclarator, init: &Expression, ctx: &mut Ctx) {
+    let span = init.span();
+    let edits = prop_derived_edits(init, ctx);
+    let text = splice_source(ctx.source, span, edits);
+    let name = format!("__const{}", ctx.once_reads.len());
+    let start = declarator.span.start;
+    ctx.once_reads.insert(span.start, format!("{name}()"));
+    ctx.replacements.push(Replacement { start, end: start, text: format!("{name} = _propConst(() => ({text})), ") });
+    ctx.replacements.push(Replacement { start: span.start, end: span.end, text: format!("{name}()") });
+}
+
+fn declared_names(d: &VariableDeclaration) -> Vec<String> {
+    let mut names = Vec::new();
+    for decl in &d.declarations {
+        collect_pattern_names(&decl.id, &mut names);
+    }
+    names
+}
+
+/// `enum E { a = 1, b = a }`: a member is a name for the members after it.
+fn enum_member_names(body: &TSEnumBody) -> Vec<String> {
+    body.members.iter().filter_map(|m| m.id.static_name().as_str().map(str::to_string)).collect()
+}
+
+/// The names that the head of a `for…in` or `for…of` declares.
+fn loop_names(left: &ForStatementLeft) -> Vec<String> {
+    match left {
+        ForStatementLeft::VariableDeclaration(d) => declared_names(d),
+        _ => Vec::new(),
+    }
+}
+
+/// A function's own name and its parameters.
+fn function_names(own: Option<&BindingIdentifier>, params: &FormalParameters) -> Vec<String> {
+    let mut names: Vec<String> = own.iter().map(|id| id.name.to_string()).collect();
+    fn_param_names(params, &mut names);
+    names
+}
+
+/// What the body of a function (or a static block) declares, every `var` in it
+/// included: it belongs to the whole body, however deep it stands.
+fn body_names(body: &[Statement]) -> Vec<String> {
+    let mut names = collect_hoisted_var_names(body);
+    block_decl_names(body, &mut names);
+    names
 }
 
 /// Slice source text for an expression, resolving prop-derived vars if needed.
@@ -4011,14 +3999,7 @@ fn slice_expr(expr: &Expression, ctx: &mut Ctx) -> String {
 
 fn slice_expr_text(expr: &Expression, ctx: &mut Ctx) -> String {
     let span = expr.span();
-    // A function passed DIRECTLY as a binding (an event handler / accessor-fn)
-    // has its OWN body descended one level (`fn_body_accesses_props`) so a
-    // prop-derived ref inside reads the LIVE prop, matching JS. `accesses_props`
-    // keeps `Arrow|Function => false`, so a function appearing as a CHILD stays
-    // skipped — JS's `forEachChildFast` child-skip asymmetry, faithfully.
-    let mut result = if !ctx.prop_derived_vars.is_empty()
-        && (accesses_props(expr, ctx) || fn_body_accesses_props(expr, ctx))
-    {
+    let mut result = if !ctx.prop_derived_vars.is_empty() && accesses_props(expr, ctx) {
         return resolve_expr_with_props(expr, ctx);
     } else {
         ctx.source[span.start as usize..span.end as usize].to_string()
@@ -4116,8 +4097,11 @@ fn auto_call_signals(text: &str, expr: &Expression, ctx: &Ctx) -> String {
     let mut result = String::new();
     let mut last = base;
     for &(start, end) in &idents {
-        result.push_str(&ctx.source[last as usize..end as usize]);
-        result.push_str(&signal_edit_suffix(&ctx.source, start, end));
+        let (before, after) = signal_edit(&ctx.source, start, end);
+        result.push_str(&ctx.source[last as usize..start as usize]);
+        result.push_str(before);
+        result.push_str(&ctx.source[start as usize..end as usize]);
+        result.push_str(&after);
         last = end;
     }
     result.push_str(&ctx.source[last as usize..end_offset as usize]);
@@ -4217,6 +4201,26 @@ fn collect_signal_pattern_reads(
     }
 }
 
+/// The defaults and computed keys in a function's parameters.
+fn collect_signal_param_reads(
+    params: &FormalParameters,
+    ctx: &Ctx,
+    out: &mut Vec<(u32, u32)>,
+    start: u32,
+    end: u32,
+    shadows: &mut Vec<String>,
+) {
+    for p in &params.items {
+        collect_signal_pattern_reads(&p.pattern, ctx, out, start, end, shadows);
+        if let Some(init) = &p.initializer {
+            collect_signal_idents(init, ctx, out, start, end, shadows);
+        }
+    }
+    if let Some(rest) = &params.rest {
+        collect_signal_pattern_reads(&rest.rest.argument, ctx, out, start, end, shadows);
+    }
+}
+
 fn collect_signal_body_idents(
     body: &[Statement],
     ctx: &Ctx,
@@ -4241,20 +4245,25 @@ fn collect_signal_body_idents(
     shadows.truncate(mark);
 }
 
-fn push_signal_body_shadows(body: &[Statement], ctx: &Ctx, shadows: &mut Vec<String>) {
+/// What the statements of one block declare in it, with the values.
+fn block_bindings<'b, 'a: 'b>(stmts: impl IntoIterator<Item = &'b Statement<'a>>) -> Vec<FunctionBinding<'a, 'b>> {
     let mut bindings = Vec::new();
-    for stmt in body {
+    for stmt in stmts {
         match stmt {
             Statement::VariableDeclaration(decl) => {
                 collect_variable_declaration(decl, &mut bindings)
             }
-            Statement::FunctionDeclaration(_) | Statement::ClassDeclaration(_) => {
+            Statement::FunctionDeclaration(_) | Statement::ClassDeclaration(_) | Statement::TSEnumDeclaration(_) => {
                 collect_statement_binding(stmt, &mut bindings)
             }
             _ => {}
         }
     }
-    for name in shadowing_signal_names(bindings, ctx) {
+    bindings
+}
+
+fn push_signal_body_shadows(body: &[Statement], ctx: &Ctx, shadows: &mut Vec<String>) {
+    for name in shadowing_signal_names(block_bindings(body), ctx) {
         if !shadows.contains(&name) {
             shadows.push(name);
         }
@@ -4275,12 +4284,7 @@ fn collect_signal_function_idents(
             shadows.push(name);
         }
     }
-    for p in &func.params.items {
-        collect_signal_pattern_reads(&p.pattern, ctx, out, start, end, shadows);
-        if let Some(init) = &p.initializer {
-            collect_signal_idents(init, ctx, out, start, end, shadows);
-        }
-    }
+    collect_signal_param_reads(&func.params, ctx, out, start, end, shadows);
     if let Some(body) = &func.body {
         collect_signal_body_idents(&body.statements, ctx, out, start, end, shadows, true);
     }
@@ -4414,7 +4418,8 @@ fn collect_signal_assign_target_idents(
 }
 
 /// A simple (non-pattern) assignment target: `x`, `o.p`, `o[k]`, `o.#p`, or a
-/// TS-wrapped form of one. The bare identifier is the write and is skipped.
+/// TS-wrapped form of one, in any number of layers (`((x as any)!) = 1`). The
+/// identifier is the write and is skipped; anything else is an ordinary read.
 fn collect_signal_simple_target_idents(
     target: &SimpleAssignmentTarget,
     ctx: &Ctx,
@@ -4423,6 +4428,9 @@ fn collect_signal_simple_target_idents(
     range_end: u32,
     shadows: &mut Vec<String>,
 ) {
+    if plain::simple_target_identifier(target).is_some() {
+        return;
+    }
     match target {
         SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => {}
         SimpleAssignmentTarget::StaticMemberExpression(m) => {
@@ -4436,35 +4444,18 @@ fn collect_signal_simple_target_idents(
             collect_signal_idents(&p.object, ctx, out, range_start, range_end, shadows);
         }
         SimpleAssignmentTarget::TSAsExpression(e) => {
-            collect_signal_target_wrapped_idents(&e.expression, ctx, out, range_start, range_end, shadows);
+            collect_signal_idents(&e.expression, ctx, out, range_start, range_end, shadows);
         }
         SimpleAssignmentTarget::TSSatisfiesExpression(e) => {
-            collect_signal_target_wrapped_idents(&e.expression, ctx, out, range_start, range_end, shadows);
+            collect_signal_idents(&e.expression, ctx, out, range_start, range_end, shadows);
         }
         SimpleAssignmentTarget::TSNonNullExpression(e) => {
-            collect_signal_target_wrapped_idents(&e.expression, ctx, out, range_start, range_end, shadows);
+            collect_signal_idents(&e.expression, ctx, out, range_start, range_end, shadows);
         }
         SimpleAssignmentTarget::TSTypeAssertion(e) => {
-            collect_signal_target_wrapped_idents(&e.expression, ctx, out, range_start, range_end, shadows);
+            collect_signal_idents(&e.expression, ctx, out, range_start, range_end, shadows);
         }
     }
-}
-
-/// The expression inside a TS type wrapper on an assignment target: an
-/// identifier there is still the write target (`(i as T) = 1`), anything else
-/// is an ordinary read.
-fn collect_signal_target_wrapped_idents(
-    expr: &Expression,
-    ctx: &Ctx,
-    out: &mut Vec<(u32, u32)>,
-    range_start: u32,
-    range_end: u32,
-    shadows: &mut Vec<String>,
-) {
-    if matches!(expr, Expression::Identifier(_)) {
-        return;
-    }
-    collect_signal_idents(expr, ctx, out, range_start, range_end, shadows);
 }
 
 /// An element of an array / object destructuring target: `t`, `t = default`.
@@ -4530,12 +4521,7 @@ fn collect_signal_idents(
             }
         }
         // Param default values evaluate inside the function scope.
-        for param in &arrow.params.items {
-            collect_signal_pattern_reads(&param.pattern, ctx, out, range_start, range_end, shadows);
-            if let Some(init) = &param.initializer {
-                collect_signal_idents(init, ctx, out, range_start, range_end, shadows);
-            }
-        }
+        collect_signal_param_reads(&arrow.params, ctx, out, range_start, range_end, shadows);
         if let Some(e) = arrow.get_expression() {
             // Concise body — 0.126's synthetic ExpressionStatement recursed here.
             collect_signal_idents(e, ctx, out, range_start, range_end, shadows);
@@ -4663,6 +4649,15 @@ fn collect_signal_idents_rest(
 ) {
     // Generic recursion for other expression types
     match expr {
+        Expression::ImportExpression(e) => {
+            collect_signal_idents(&e.source, ctx, out, range_start, range_end, shadows);
+            if let Some(options) = &e.options {
+                collect_signal_idents(options, ctx, out, range_start, range_end, shadows);
+            }
+        }
+        Expression::PrivateInExpression(e) => {
+            collect_signal_idents(&e.right, ctx, out, range_start, range_end, shadows);
+        }
         Expression::BinaryExpression(b) => {
             collect_signal_idents(&b.left, ctx, out, range_start, range_end, shadows);
             collect_signal_idents(&b.right, ctx, out, range_start, range_end, shadows);
@@ -4815,8 +4810,7 @@ fn collect_signal_callee_idents(
 }
 
 /// Statement walker for function bodies reached inside a sliced expression.
-/// Mirrors the JS generic child walk over statements; block-level shadow
-/// names are installed by the enclosing function via `find_shadowing_names*`.
+/// Mirrors the JS generic child walk over statements.
 fn collect_signal_idents_stmt(
     stmt: &Statement,
     ctx: &Ctx,
@@ -4836,6 +4830,14 @@ fn collect_signal_idents_stmt(
                     collect_signal_idents(init, ctx, out, range_start, range_end, shadows);
                 }
             }
+        }
+        Statement::TSEnumDeclaration(e) => {
+            let mark = shadows.len();
+            shadows.extend(enum_member_names(&e.body));
+            for init in e.body.members.iter().filter_map(|m| m.initializer.as_ref()) {
+                collect_signal_idents(init, ctx, out, range_start, range_end, shadows);
+            }
+            shadows.truncate(mark);
         }
         Statement::ReturnStatement(r) => {
             if let Some(arg) = &r.argument {
@@ -5041,7 +5043,7 @@ fn is_signal_method_ref(m: &StaticMemberExpression, ctx: &Ctx, shadows: &[String
 }
 
 /// Record a `sig.<method>` reference over the WHOLE member — from the signal
-/// identifier to the end of the property — so `signal_edit_suffix` binds it.
+/// identifier to the end of the property — so `signal_edit` binds it.
 fn push_signal_method_ref(m: &StaticMemberExpression, out: &mut Vec<(u32, u32)>, range_start: u32, range_end: u32) {
     let mut cur = &m.object;
     loop {
@@ -5061,13 +5063,14 @@ fn push_signal_method_ref(m: &StaticMemberExpression, out: &mut Vec<(u32, u32)>,
     }
 }
 
-/// The text an auto-call edit appends at the end of its range: `()` for a
-/// signal read, `.bind(sig)` for a signal-method reference (recorded over the
-/// whole member, so its range is longer than the identifier it starts with).
-/// Signal methods read `this`; a bound reference survives being called
-/// detached (`ref`, `on*`, a callback prop). Mirrors `signalEditSuffix` in
-/// src/jsx.ts (#4356).
-fn signal_edit_suffix(source: &str, start: u32, end: u32) -> String {
+/// The text an auto-call edit puts before and after its range: `()` for a
+/// signal read, in parentheses after `new`, which would take that call for its
+/// own (`new kinds.Row()` is `new (kinds()).Row()`); `.bind(sig)` for a
+/// signal-method reference (recorded over the whole member, so its range is
+/// longer than the identifier it starts with). Signal methods read `this`; a
+/// bound reference survives being called detached (`ref`, `on*`, a callback
+/// prop). Mirrors `signalEdit` in src/jsx.ts (#4356).
+fn signal_edit(source: &str, start: u32, end: u32) -> (&'static str, String) {
     let text = &source[start as usize..end as usize];
     let name_len = text
         .char_indices()
@@ -5075,11 +5078,18 @@ fn signal_edit_suffix(source: &str, start: u32, end: u32) -> String {
         // `.` / `?.` / `)` / `!` / a comment or whitespace before `as`.
         .find(|&(_, c)| matches!(c, '.' | '?' | ')' | '!' | '/') || c.is_whitespace())
         .map_or(text.len(), |(i, _)| i);
-    if name_len == text.len() {
-        "()".to_string()
-    } else {
-        format!(".bind({})", &text[..name_len])
+    if name_len != text.len() {
+        return ("", format!(".bind({})", &text[..name_len]));
     }
+    let head = &source[..start as usize];
+    let word = head.trim_end();
+    let after_new = word.len() < head.len()
+        && word.strip_suffix("new").is_some_and(|rest| {
+            // In `o.new` it is a name. The last dot of a spread is none of a member.
+            rest.ends_with("...")
+                || rest.chars().next_back().is_some_and(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.')))
+        });
+    if after_new { ("(", "())".to_string()) } else { ("", "()".to_string()) }
 }
 
 fn is_bare_active_signal(expr: &Expression, ctx: &Ctx, shadows: &[String]) -> bool {
@@ -5269,23 +5279,30 @@ pub fn transform_jsx(
         collapse,
     );
     ctx.client_tpl_components = client_tpl_components;
-    ctx.foreign_holes = collect_foreign_holes(&ret.program);
-    ctx.has_select_value = has_select_value(&ret.program);
+    (ctx.foreign_holes, ctx.foreign_elements) = collect_foreign_content(&ret.program);
+    ctx.controls = find_controls(&ret.program);
 
     // Seed signal_vars from known_signals (cross-module imports resolved by Vite plugin)
     if let Some(signals) = known_signals {
+        ctx.known_signals = signals.clone();
         for name in signals {
             ctx.signal_vars.insert(name);
         }
     }
 
     walk_program(&ret.program, &mut ctx);
+    // After the walk: it asks what is live, and before the walk no props or signals are
+    // known. `is_dynamic` would keep that wrong answer for the walk.
+    read_once::warn_read_once(&ret.program, &mut ctx);
     ctx.build_result()
 }
 
 // ─── Walk functions ──────────────────────────────────────────────────────────
 
 fn walk_program(program: &Program, ctx: &mut Ctx) {
+    let mut components = ComponentsByPlace { found: FxHashSet::default() };
+    components.visit_program(program);
+    ctx.components_by_place = components.found;
     for stmt in &program.body {
         walk_statement(stmt, ctx);
     }
@@ -5302,16 +5319,44 @@ fn walk_block_stmts(stmts: &[Statement], ctx: &mut Ctx) {
     // re-registered at its own declaration if it is itself prop-derived.
     let mut names = Vec::new();
     block_decl_names(stmts, &mut names);
-    pd_hide(ctx, &names);
+    hide_declared(ctx, &names, || block_bindings(stmts));
     for stmt in stmts {
         walk_statement(stmt, ctx);
     }
     pop_prop_derived_scope(ctx, mark);
 }
 
-/// Hide each named alias for the current lexical scope (un-done by
+/// Hide each named alias and signal for the current lexical scope (un-done by
 /// `pop_prop_derived_scope`). Mirrors JS `enterPropDerivedScope`.
 fn pd_hide(ctx: &mut Ctx, names: &[String]) {
+    hide_aliases(ctx, names);
+    let signals = names.iter().filter(|n| is_active_signal(n, ctx)).cloned().collect();
+    hide_signals(ctx, signals);
+}
+
+/// `pd_hide` for names that declarations give: one that is declared as a signal
+/// again stays a signal. `bindings` is asked only when a name is one.
+fn hide_declared<'b, 'a: 'b>(
+    ctx: &mut Ctx,
+    names: &[String],
+    bindings: impl FnOnce() -> Vec<FunctionBinding<'a, 'b>>,
+) {
+    hide_aliases(ctx, names);
+    if names.iter().any(|n| is_active_signal(n, ctx)) {
+        let signals = shadowing_signal_names(bindings(), ctx);
+        hide_signals(ctx, signals);
+    }
+}
+
+fn hide_signals(ctx: &mut Ctx, names: Vec<String>) {
+    for name in names {
+        if ctx.shadowed_signals.insert(name.clone()) {
+            ctx.prop_derived_log.push(ScopeLog::Hidden(name));
+        }
+    }
+}
+
+fn hide_aliases(ctx: &mut Ctx, names: &[String]) {
     for name in names {
         if let Some(prev) = ctx.prop_derived_vars.remove(name.as_str()) {
             ctx.prop_derived_log.push(ScopeLog::Alias(name.clone(), Some(prev)));
@@ -5344,72 +5389,18 @@ fn alias_captured_by<'n>(ctx: &Ctx, init_start: u32, mut names: impl Iterator<It
     }
 }
 
-/// Every identifier name an alias's INLINED text mentions: the initializer's
-/// identifiers (all but a non-computed member property, JSX names and types —
-/// the JS walk's `Identifier` nodes) plus, transitively, those of the aliases it
-/// references. Mirrors jsx.ts `collectAliasFreeNames`.
+/// Every variable an alias's INLINED text mentions: those of its initializer plus,
+/// transitively, those of the aliases it references. Mirrors jsx.ts
+/// `collectAliasFreeNames`.
 fn collect_alias_free_names(init: &Expression, ctx: &Ctx) -> FxHashSet<String> {
-    struct FreeNames<'c, 'p> {
-        ctx: &'c Ctx<'p>,
-        out: FxHashSet<String>,
+    let mut out = FxHashSet::default();
+    for id in free_names(init).free {
+        if let Some(names) = ctx.prop_derived_vars.get(id.name.as_str()).and_then(|sp| ctx.alias_free_names.get(&sp.start)) {
+            out.extend(names.iter().cloned());
+        }
+        out.insert(id.name);
     }
-    impl<'c, 'p> FreeNames<'c, 'p> {
-        fn add(&mut self, name: &str) {
-            self.out.insert(name.to_string());
-            if let Some(sp) = self.ctx.prop_derived_vars.get(name) {
-                if let Some(t) = self.ctx.alias_free_names.get(&sp.start) {
-                    self.out.extend(t.iter().cloned());
-                }
-            }
-        }
-    }
-    impl<'a, 'c, 'p> Visit<'a> for FreeNames<'c, 'p> {
-        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-            self.add(it.name.as_str());
-        }
-        fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-            self.add(it.name.as_str());
-        }
-        fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
-            self.add(it.name.as_str());
-        }
-        fn visit_label_identifier(&mut self, it: &LabelIdentifier<'a>) {
-            self.add(it.name.as_str());
-        }
-        fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-            self.visit_expression(&it.object);
-        }
-        fn visit_jsx_element_name(&mut self, _: &JSXElementName<'a>) {}
-        fn visit_jsx_member_expression(&mut self, _: &JSXMemberExpression<'a>) {}
-        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
-        fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
-    }
-    let mut f = FreeNames { ctx, out: FxHashSet::default() };
-    f.visit_expression(init);
-    f.out
-}
-
-/// Every name bound anywhere inside `expr` (params, declarators, catch,
-/// function and class names) — the inliner's hygiene check. Mirrors the
-/// `spanBound` set of jsx.ts `propDerivedEdits`.
-fn span_bound_names(expr: &Expression) -> FxHashSet<String> {
-    struct Bound {
-        out: FxHashSet<String>,
-    }
-    impl<'a> Visit<'a> for Bound {
-        fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-            self.out.insert(it.name.to_string());
-        }
-        // Type-level bindings are not in the JS walk.
-        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
-        fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
-        fn visit_ts_type_alias_declaration(&mut self, _: &TSTypeAliasDeclaration<'a>) {}
-        fn visit_ts_interface_declaration(&mut self, _: &TSInterfaceDeclaration<'a>) {}
-        fn visit_ts_enum_declaration(&mut self, _: &TSEnumDeclaration<'a>) {}
-    }
-    let mut b = Bound { out: FxHashSet::default() };
-    b.visit_expression(expr);
-    b.out
+    out
 }
 
 /// Undo-log entry for the lexical scoping of the prop-derived registry AND
@@ -5423,6 +5414,10 @@ enum ScopeLog {
     Fold(String),
     /// A newly-registered signal / selector variable; undo removes it.
     Signal(String),
+    /// A signal that another binding of its name hides, and one declared again
+    /// under such a name (`shadowed_signals`); undo restores it.
+    Hidden(String),
+    Shown(String),
     Selector(String),
     /// A change to `prop_derived_fn_inits` membership; carries the PREVIOUS
     /// membership so undo restores it (a nested shadow must not leak outward).
@@ -5453,6 +5448,7 @@ fn block_decl_names(stmts: &[Statement], out: &mut Vec<String>) {
                     out.push(id.name.to_string());
                 }
             }
+            Statement::TSEnumDeclaration(e) => out.push(e.id.name.to_string()),
             _ => {}
         }
     }
@@ -5467,15 +5463,16 @@ fn fn_param_names(params: &oxc_ast::ast::FormalParameters, out: &mut Vec<String>
     }
 }
 
-/// A function body: parameters shadow for the whole function (their own
-/// defaults included), the parameters are walked, then the body is its own
-/// block scope.
-fn walk_fn_body(params: &oxc_ast::ast::FormalParameters, stmts: &[Statement], ctx: &mut Ctx) {
+/// A function body: its own name and its parameters shadow for the whole function
+/// (their own defaults included), the parameters are walked, then the body is its
+/// own block scope.
+fn walk_fn_body(own: Option<&BindingIdentifier>, params: &FormalParameters, stmts: &[Statement], ctx: &mut Ctx) {
     let mark = ctx.prop_derived_log.len();
-    let mut names = Vec::new();
-    fn_param_names(params, &mut names);
-    pd_hide(ctx, &names);
+    pd_hide(ctx, &function_names(own, params));
     walk_params(params, ctx);
+    if !ctx.prop_derived_vars.is_empty() || !ctx.signal_vars.is_empty() {
+        pd_hide(ctx, &collect_hoisted_var_names(stmts));
+    }
     walk_block_stmts(stmts, ctx);
     pop_prop_derived_scope(ctx, mark);
 }
@@ -5491,6 +5488,12 @@ fn pop_prop_derived_scope(ctx: &mut Ctx, mark: usize) {
             }
             ScopeLog::Signal(name) => {
                 ctx.signal_vars.remove(name.as_str());
+            }
+            ScopeLog::Hidden(name) => {
+                ctx.shadowed_signals.remove(name.as_str());
+            }
+            ScopeLog::Shown(name) => {
+                ctx.shadowed_signals.insert(name);
             }
             ScopeLog::Selector(name) => {
                 ctx.selector_vars.remove(name.as_str());
@@ -5558,7 +5561,10 @@ impl<'a, 'c, 'p> Visit<'a> for GenericWalk<'c, 'p> {
         walk_block_stmts(&it.body, self.ctx);
     }
     fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+        let mark = self.ctx.prop_derived_log.len();
+        pd_hide(self.ctx, &collect_hoisted_var_names(&it.body));
         walk_block_stmts(&it.body, self.ctx);
+        pop_prop_derived_scope(self.ctx, mark);
     }
     // A `namespace` / `module` body is a lexical scope (JS: `TSModuleBlock`
     // in `scopeBindingNames`).
@@ -5605,7 +5611,12 @@ fn walk_binding_pattern(pattern: &BindingPattern, ctx: &mut Ctx) {
 /// element's decorators, key and value (methods, fields, `accessor` fields,
 /// static blocks). Methods reach `walk_function` through the visitor.
 fn walk_class(class: &Class, ctx: &mut Ctx) {
+    let mark = ctx.prop_derived_log.len();
+    if let Some(id) = &class.id {
+        pd_hide(ctx, &[id.name.to_string()]);
+    }
     oxc_ast_visit::walk::walk_class(&mut GenericWalk { ctx }, class);
+    pop_prop_derived_scope(ctx, mark);
 }
 
 /// A variable declaration: register what it declares (signals, prop-derived
@@ -5662,32 +5673,20 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
         // A for-head's declarations shadow for the whole loop (head included).
         Statement::ForStatement(for_stmt) => {
             if let Some(ForStatementInit::VariableDeclaration(d)) = &for_stmt.init {
-                let mut names = Vec::new();
-                for decl in &d.declarations {
-                    collect_pattern_names(&decl.id, &mut names);
-                }
-                pd_hide(ctx, &names);
+                hide_declared(ctx, &declared_names(d), || {
+                    let mut bindings = Vec::new();
+                    collect_variable_declaration(d, &mut bindings);
+                    bindings
+                });
             }
             walk_statement_children(stmt, ctx);
         }
         Statement::ForInStatement(f) => {
-            if let ForStatementLeft::VariableDeclaration(d) = &f.left {
-                let mut names = Vec::new();
-                for decl in &d.declarations {
-                    collect_pattern_names(&decl.id, &mut names);
-                }
-                pd_hide(ctx, &names);
-            }
+            pd_hide(ctx, &loop_names(&f.left));
             walk_statement_children(stmt, ctx);
         }
         Statement::ForOfStatement(f) => {
-            if let ForStatementLeft::VariableDeclaration(d) = &f.left {
-                let mut names = Vec::new();
-                for decl in &d.declarations {
-                    collect_pattern_names(&decl.id, &mut names);
-                }
-                pd_hide(ctx, &names);
-            }
+            pd_hide(ctx, &loop_names(&f.left));
             walk_statement_children(stmt, ctx);
         }
         // The case bodies' declarations shadow for the whole switch body.
@@ -5697,7 +5696,7 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
             for case in &s.cases {
                 block_decl_names(&case.consequent, &mut names);
             }
-            pd_hide(ctx, &names);
+            hide_declared(ctx, &names, || block_bindings(s.cases.iter().flat_map(|case| &case.consequent)));
             for case in &s.cases {
                 if let Some(test) = &case.test {
                     walk_expression(test, ctx);
@@ -5717,9 +5716,14 @@ fn walk_statement_inner(stmt: &Statement, ctx: &mut Ctx) {
 /// Expression walker. A function expression is a scope boundary for the
 /// `props_names` / alias registries (its component-props registration must not
 /// outlive it — see `ScopeLog`).
+///
+/// JSX in an expression is no direct child of the element around it, whatever holds
+/// the expression (`{…}`, `{...…}`, an attribute): what replaces it gets no braces.
 fn walk_expression(expr: &Expression, ctx: &mut Ctx) {
     let mark = ctx.prop_derived_log.len();
+    let parent_is_jsx = std::mem::replace(&mut ctx.parent_is_jsx, false);
     walk_expression_inner(expr, ctx);
+    ctx.parent_is_jsx = parent_is_jsx;
     pop_prop_derived_scope(ctx, mark);
 }
 
@@ -5728,7 +5732,7 @@ fn walk_expression_inner(expr: &Expression, ctx: &mut Ctx) {
         Expression::JSXElement(el) => handle_jsx_element(el, ctx),
         Expression::JSXFragment(frag) => walk_fragment_expr(frag, ctx),
         Expression::ArrowFunctionExpression(arrow) => walk_arrow(arrow, ctx),
-        Expression::FunctionExpression(func) => walk_function_expr(func, ctx),
+        Expression::FunctionExpression(func) => walk_function(func, ctx),
         Expression::ClassExpression(class) => walk_class(class, ctx),
         Expression::CallExpression(call) => walk_call(call, ctx),
         // Every other expression, through the generic visitor: its children
@@ -5741,28 +5745,19 @@ fn walk_expression_inner(expr: &Expression, ctx: &mut Ctx) {
 /// An expression-position fragment.
 fn walk_fragment_expr(frag: &JSXFragment, ctx: &mut Ctx) {
     let old = ctx.parent_is_jsx;
-    let old_eager = ctx.parent_eager_mount;
     // A fragment breaks the "direct parent is a component" relationship,
     // as the JSX-child fragment arm of `walk_jsx_child` already says. An
     // expression-position fragment (`{(r) => (<><dt/><dd/></>)}` under a
-    // `<For>` that is a component's sole child) inherited the outer
-    // component's flags, so each `<dt>` became `_lc(() => _tpl(…))`
-    // where JS `isSoleComponentChild` (parent is a fragment) says no.
+    // `<For>` that is a component's sole child) must not inherit the outer
+    // component's flags.
     let old_component = ctx.parent_is_component_jsx_element;
-    let old_sole_child = ctx.parent_component_has_sole_child;
     ctx.parent_is_jsx = true;
     ctx.parent_is_component_jsx_element = false;
-    ctx.parent_component_has_sole_child = false;
-    // A fragment parent is ALWAYS eager: its children are collected into
-    // the array a `jsx(Fragment, …)` / component call receives.
-    ctx.parent_eager_mount = true;
     for child in &frag.children {
         walk_jsx_child(child, ctx);
     }
     ctx.parent_is_jsx = old;
     ctx.parent_is_component_jsx_element = old_component;
-    ctx.parent_component_has_sole_child = old_sole_child;
-    ctx.parent_eager_mount = old_eager;
 }
 
 /// A call: its callee, then its arguments as callbacks (see
@@ -5773,6 +5768,7 @@ fn walk_call(call: &CallExpression, ctx: &mut Ctx) {
 }
 
 fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
+    let mark = ctx.prop_derived_log.len();
     // Consume the JSX-child-callback flag: a `<For>{(row) => …}</For>`
     // render callback's parameter is a runtime item, NOT reactive
     // props. Also consume the call-argument flag: a `.map`/`.filter`/
@@ -5785,24 +5781,11 @@ fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
     ctx.in_jsx_child_callback = false;
     ctx.in_callback_argument = false;
     // A capitalized `const X = () => …` (read before the props arm takes it).
-    let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
-    if !is_jsx_child_cb && !is_callback_arg {
-        maybe_register_component_props_arrow(arrow, ctx);
+    let is_component = !is_callback_arg && (ctx.fold_decl_name.is_some() || is_component_by_place(arrow.span, ctx));
+    let outer_component = ctx.component.take();
+    if !is_jsx_child_cb && !is_callback_arg && maybe_register_component_props_arrow(arrow, ctx) {
+        ctx.component = is_component.then_some(arrow.span);
     }
-    let old = ctx.parent_is_jsx;
-    let old_eager = ctx.parent_eager_mount;
-    ctx.parent_is_jsx = false;
-    // An arrow BODY is a new statement/expression context: a JSX element
-    // there has an arbitrary AST parent (return statement, declarator),
-    // never a component's argument list. Mirrors the JS predicate
-    // returning false for any non-JSX parent.
-    ctx.parent_eager_mount = false;
-    // Track signal name shadowing for scope awareness
-    let shadows = if !ctx.signal_vars.is_empty() {
-        let s = find_shadowing_names_arrow(arrow, ctx);
-        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-        s
-    } else { vec![] };
     let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
         let s = find_shadowing_jsx_fn_names_arrow(arrow, ctx);
         for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
@@ -5811,16 +5794,20 @@ fn walk_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
     let outer_depth = enter_component_body(is_component, ctx);
     walk_arrow_body(arrow, ctx);
     ctx.callback_depth = outer_depth;
-    for name in &shadows { ctx.shadowed_signals.remove(name); }
+    ctx.component = outer_component;
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-    ctx.parent_is_jsx = old;
-    ctx.parent_eager_mount = old_eager;
+    pop_prop_derived_scope(ctx, mark);
 }
 
 /// Any `Function` node the walk reaches: a declaration (statement, `export`,
 /// `export default`, `declare function`) or an expression (a function
 /// expression, an object or class method's value).
+///
+/// The props name it registers ends with it. A statement ends its scope too, but the
+/// members of a class are one statement: `m(y) { return <b/> }` left `y` a props name
+/// for every member below it.
 fn walk_function(func: &Function, ctx: &mut Ctx) {
+    let mark = ctx.prop_derived_log.len();
     match func.r#type {
         FunctionType::FunctionDeclaration | FunctionType::TSDeclareFunction => {
             walk_function_decl(func, ctx)
@@ -5829,25 +5816,30 @@ fn walk_function(func: &Function, ctx: &mut Ctx) {
             walk_function_expr(func, ctx)
         }
     }
+    pop_prop_derived_scope(ctx, mark);
+}
+
+/// Mirrors jsx.ts `isComponentByPlace`.
+fn is_component_by_place(function: Span, ctx: &Ctx) -> bool {
+    ctx.components_by_place.contains(&(function.start, function.end))
 }
 
 fn walk_function_decl(func: &Function, ctx: &mut Ctx) {
-    maybe_register_component_props_fn(func, ctx);
+    let is_component = is_capitalized_fn_decl(func) || is_component_by_place(func.span, ctx);
+    let outer_component = ctx.component.take();
+    if maybe_register_component_props_fn(func, ctx) {
+        ctx.component = is_component.then_some(func.span);
+    }
     maybe_register_jsx_fn_decl(func, ctx);
-    let shadows = if !ctx.signal_vars.is_empty() {
-        let s = find_shadowing_names(func, ctx);
-        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-        s
-    } else { vec![] };
     let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
         let s = find_shadowing_jsx_fn_names(func, ctx);
         for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
         s
     } else { vec![] };
-    let outer_depth = enter_component_body(is_capitalized_fn_decl(func), ctx);
-    walk_fn_body(&func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
+    let outer_depth = enter_component_body(is_component, ctx);
+    walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
-    for name in &shadows { ctx.shadowed_signals.remove(name); }
+    ctx.component = outer_component;
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
 }
 
@@ -5864,32 +5856,95 @@ fn walk_function_expr(func: &Function, ctx: &mut Ctx) {
     ctx.in_jsx_child_callback = false;
     ctx.in_callback_argument = false;
     // A capitalized `const X = function (…) {…}` (read before the props arm takes it).
-    let is_component = !is_callback_arg && ctx.fold_decl_name.is_some();
-    if !is_jsx_child_cb && !is_callback_arg {
-        maybe_register_component_props_fn(func, ctx);
+    let is_component = !is_callback_arg && (ctx.fold_decl_name.is_some() || is_component_by_place(func.span, ctx));
+    let outer_component = ctx.component.take();
+    if !is_jsx_child_cb && !is_callback_arg && maybe_register_component_props_fn(func, ctx) {
+        ctx.component = is_component.then_some(func.span);
     }
-    let old = ctx.parent_is_jsx;
-    let old_eager = ctx.parent_eager_mount;
-    ctx.parent_is_jsx = false;
-    // See the arrow arm — a function BODY is a fresh statement context.
-    ctx.parent_eager_mount = false;
-    let shadows = if !ctx.signal_vars.is_empty() {
-        let s = find_shadowing_names(func, ctx);
-        for name in &s { ctx.shadowed_signals.insert(name.clone()); }
-        s
-    } else { vec![] };
     let jsx_fn_shadows = if !ctx.jsx_fn_vars.is_empty() {
         let s = find_shadowing_jsx_fn_names(func, ctx);
         for name in &s { ctx.shadowed_jsx_fns.insert(name.clone()); }
         s
     } else { vec![] };
     let outer_depth = enter_component_body(is_component, ctx);
-    walk_fn_body(&func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
+    walk_fn_body(func.id.as_ref(), &func.params, func.body.as_ref().map_or(&[][..], |b| &b.statements), ctx);
     ctx.callback_depth = outer_depth;
-    for name in &shadows { ctx.shadowed_signals.remove(name); }
+    ctx.component = outer_component;
     for name in &jsx_fn_shadows { ctx.shadowed_jsx_fns.remove(name); }
-    ctx.parent_is_jsx = old;
-    ctx.parent_eager_mount = old_eager;
+}
+
+/// A component by what stands around it: `export default (props) => …`,
+/// `const Card = ((props) => …) as ComponentFn`, and inside a call `defineComponent((props) => …)`,
+/// `const Row = memo((props) => …)`, `export default wrap(function (props) {…})`. In a call
+/// it is the first argument, and what the calls around it give is a component. A
+/// function that `map()` and the like call with an item is none. Mirrors jsx.ts
+/// `isComponentByPlace`, which looks from the function outwards.
+struct ComponentsByPlace {
+    found: FxHashSet<(u32, u32)>,
+}
+
+impl ComponentsByPlace {
+    /// `expr` gives a component: it is the function, or a call that gets the function.
+    fn look(&mut self, expr: &Expression) {
+        match unwrap_type_layers(expr) {
+            Expression::CallExpression(call) => self.look_into(call),
+            function @ (Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)) => {
+                self.add(function.span());
+            }
+            _ => {}
+        }
+    }
+
+    fn look_into(&mut self, call: &CallExpression) {
+        if let Expression::StaticMemberExpression(m) = unwrap_type_layers(&call.callee) {
+            if calls_with_item(m.property.name.as_str()) {
+                return;
+            }
+        }
+        if let Some(first) = call.arguments.first().and_then(|a| a.as_expression()) {
+            self.look(first);
+        }
+    }
+
+    fn add(&mut self, function: Span) {
+        self.found.insert((function.start, function.end));
+    }
+}
+
+impl<'a> Visit<'a> for ComponentsByPlace {
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
+            if is_capitalized(id.name.as_str()) {
+                self.look(init);
+            }
+        }
+        oxc_ast_visit::walk::walk_variable_declarator(self, it);
+    }
+    fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'a>) {
+        if let ExportDefaultDeclarationKind::FunctionDeclaration(function) = &it.declaration {
+            self.add(function.span);
+        } else if let Some(e) = it.declaration.as_expression() {
+            self.look(e);
+        }
+        oxc_ast_visit::walk::walk_export_default_declaration(self, it);
+    }
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if matches!(unwrap_type_layers(&it.callee), Expression::Identifier(id) if id.name.as_str() == "defineComponent") {
+            self.look_into(it);
+        }
+        oxc_ast_visit::walk::walk_call_expression(self, it);
+    }
+}
+
+/// They call their argument with an item, a value or an error, whatever name the
+/// result gets. Mirrors jsx.ts `ITEM_METHODS`.
+fn calls_with_item(method: &str) -> bool {
+    matches!(
+        method,
+        "map" | "flatMap" | "forEach" | "filter" | "find" | "findIndex" | "findLast" | "findLastIndex"
+            | "some" | "every" | "reduce" | "reduceRight" | "sort" | "toSorted" | "from" | "then"
+            | "catch" | "finally"
+    )
 }
 
 /// Walk a call's arguments, flagging each DIRECT function argument as a
@@ -5908,14 +5963,16 @@ fn walk_call_arguments(arguments: &[Argument], ctx: &mut Ctx) {
                         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
                     );
                     let old_cb_arg = ctx.in_callback_argument;
+                    let is_component = is_fn && is_component_by_place(e.span(), ctx);
+                    let outer_depth = enter_component_body(is_component, ctx);
                     if is_fn {
+                        ctx.in_callback_argument = !is_component;
+                    }
+                    if is_fn && !is_component {
                         ctx.callback_depth += 1;
-                        ctx.in_callback_argument = true;
                     }
                     walk_expression(e, ctx);
-                    if is_fn {
-                        ctx.callback_depth -= 1;
-                    }
+                    ctx.callback_depth = outer_depth;
                     ctx.in_callback_argument = old_cb_arg;
                 }
             }
@@ -5934,18 +5991,14 @@ fn in_callback_scope<T>(
     f: impl FnOnce(&mut Ctx) -> T,
 ) -> T {
     let mark = ctx.prop_derived_log.len();
-    let mut names = Vec::new();
-    fn_param_names(&cb.params, &mut names);
-    pd_hide(ctx, &names);
-    let shadows =
-        if !ctx.signal_vars.is_empty() { find_shadowing_names_arrow(cb, ctx) } else { vec![] };
-    for name in &shadows {
-        ctx.shadowed_signals.insert(name.clone());
+    pd_hide(ctx, &function_names(None, &cb.params));
+    if let Some(body) = cb.get_function_body() {
+        pd_hide(ctx, &collect_hoisted_var_names(&body.statements));
+        let mut names = Vec::new();
+        block_decl_names(&body.statements, &mut names);
+        hide_declared(ctx, &names, || block_bindings(&body.statements));
     }
     let r = f(ctx);
-    for name in &shadows {
-        ctx.shadowed_signals.remove(name);
-    }
     pop_prop_derived_scope(ctx, mark);
     r
 }
@@ -5965,6 +6018,7 @@ fn walk_arrow_body(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
         return;
     }
     walk_fn_body(
+        None,
         &arrow.params,
         arrow.get_function_body().map_or(&[][..], |b| &b.statements),
         ctx,
@@ -5985,21 +6039,13 @@ fn walk_jsx_child(child: &JSXChild, ctx: &mut Ctx) {
             // a `{x}` inside `<Comp><>{x}</></Comp>` still goes through
             // the wrap path (matches JS-backend equivalence).
             let old_component = ctx.parent_is_component_jsx_element;
-            let old_sole_child = ctx.parent_component_has_sole_child;
-            let old_eager = ctx.parent_eager_mount;
             ctx.parent_is_jsx = true;
             ctx.parent_is_component_jsx_element = false;
-            ctx.parent_component_has_sole_child = false;
-            // A fragment parent is ALWAYS eager — `_lc` deferral is sole-child
-            // only, and a fragment's children are collected into an array.
-            ctx.parent_eager_mount = true;
             for child in &frag.children {
                 walk_jsx_child(child, ctx);
             }
             ctx.parent_is_jsx = old;
             ctx.parent_is_component_jsx_element = old_component;
-            ctx.parent_component_has_sole_child = old_sole_child;
-            ctx.parent_eager_mount = old_eager;
         }
         JSXChild::ExpressionContainer(container) => {
             handle_jsx_expression_child(container, ctx);
@@ -6020,8 +6066,7 @@ fn handle_jsx_element(el: &JSXElement, ctx: &mut Ctx) {
     }
     let prev_client = ctx.ssr_client;
     let prev_owner = ctx.ssr_owner;
-    let eager = ctx.parent_eager_mount;
-    ssr_enter_element(el, eager, ctx);
+    ssr_enter_element(el, ctx);
     handle_jsx_element_body(el, ctx);
     ctx.ssr_client = prev_client;
     ctx.ssr_owner = prev_owner;
@@ -6053,9 +6098,44 @@ fn handle_jsx_element_body(el: &JSXElement, ctx: &mut Ctx) {
     // Check warnings (<For> without by)
     check_for_warnings(el, ctx);
 
-    let tag = jsx_tag_name(el);
     let is_component = is_component_element(el);
-
+    // An element with a live spread is handed to `_liveSpread`; its spreads keep
+    // their places as `_spreadN` and of a name written twice only the last is
+    // kept. Not one that holds an `await` or `yield`: the spreads are read when
+    // the element is made, which is after it. Mirrors JS `walkJsxElement`.
+    let live = !ctx.ssr && !is_component && has_live_spread(el, ctx) && !element_contains_suspension(el, false);
+    let takes = late_node_takes(el, ctx);
+    if live || takes.is_some() {
+        let mut open = String::from(if ctx.parent_is_jsx { "{" } else { "" });
+        let mut close = String::new();
+        if let Some(names) = &takes {
+            ctx.needs_late_node_import = true;
+            let names = names.join(", ");
+            if names.is_empty() {
+                open.push_str("_lateNode(() => ");
+                close = String::from(")");
+            } else {
+                open.push_str(&format!("(({names}) => _lateNode(() => "));
+                close = format!("))({names})");
+            }
+        }
+        if live {
+            if jsx_tag_name(el).contains('-') {
+                ctx.needs_custom_spread_import = true;
+                open.push_str("_customSpread(");
+            } else {
+                ctx.needs_live_spread_import = true;
+                open.push_str("_liveSpread(");
+            }
+            close.insert(0, ')');
+        }
+        if ctx.parent_is_jsx {
+            close.push('}');
+        }
+        ctx.add_replacement(el.span.start, el.span.start, open);
+        ctx.add_replacement(el.span.end, el.span.end, close);
+    }
+    let tag = jsx_tag_name(el);
     // A templated element's attributes are sliced into the client bind as raw
     // source: nothing inside them is a client template. Mirrors JS.
     let attr_client = ctx.ssr_client;
@@ -6063,45 +6143,23 @@ fn handle_jsx_element_body(el: &JSXElement, ctx: &mut Ctx) {
         ctx.ssr_client = SSR_CLIENT_RAW;
     }
     // Process attributes
-    for attr in &el.opening_element.attributes {
+    let attrs = &el.opening_element.attributes;
+    for (i, attr) in attrs.iter().enumerate() {
         match attr {
             JSXAttributeItem::Attribute(a) => {
-                handle_jsx_attribute(a, el, is_component, ctx);
+                let name = jsx_attr_name(&a.name);
+                let repeated = live
+                    && attrs[i + 1..].iter().any(|later| {
+                        matches!(later, JSXAttributeItem::Attribute(l) if jsx_attr_name(&l.name) == name)
+                    });
+                if repeated {
+                    ctx.add_replacement(a.span.start, a.span.end, String::new());
+                } else {
+                    handle_jsx_attribute(a, el, is_component, ctx);
+                }
             }
             JSXAttributeItem::SpreadAttribute(spread) => {
-                let arg = &spread.argument;
-                if contains_jsx_in_expr(arg) {
-                    // A spread argument that BUILDS JSX gets the attribute
-                    // rules per property (`walk_spread_arg`), on a component
-                    // and a DOM element alike (#4797). The walk replaces no
-                    // range around the JSX, so nested edits cannot overlap.
-                    let already = matches!(arg, Expression::CallExpression(c)
-                        if matches!(&c.callee, Expression::Identifier(id) if id.name.as_str() == "_wrapSpread"));
-                    let wrapped = is_component && !already;
-                    let sp = arg.span();
-                    if wrapped {
-                        ctx.add_replacement(sp.start, sp.start, "_wrapSpread(".to_string());
-                        ctx.needs_wrap_spread_import = true;
-                    }
-                    walk_spread_arg(arg, ctx);
-                    if wrapped {
-                        ctx.add_replacement(sp.end, sp.end, ")".to_string());
-                    }
-                } else if !is_component {
-                    // A DOM element's spread on the h() path is sliced exactly
-                    // as the template path slices it. Mirrors JS
-                    // `handleJsxSpreadAttribute`.
-                    let sp = arg.span();
-                    let sliced = slice_dom_spread_arg(arg, ctx);
-                    if sliced != ctx.source[sp.start as usize..sp.end as usize] {
-                        ctx.add_replacement(sp.start, sp.end, sliced);
-                    }
-                } else {
-                    // Walk the spread argument FIRST so any nested JSX / signal
-                    // accesses get their own transformations applied.
-                    walk_expression(arg, ctx);
-                    handle_jsx_spread_attribute(spread, ctx);
-                }
+                handle_jsx_spread_attribute(spread, is_component, live.then_some(i), ctx);
             }
         }
     }
@@ -6110,10 +6168,29 @@ fn handle_jsx_element_body(el: &JSXElement, ctx: &mut Ctx) {
     // Text fusion on the h() path (see `fuse_text_children`): the whole child
     // span becomes ONE accessor child. DOM elements only. Mirrors JS.
     if !is_component && !tag.is_empty() && !is_self_closing(el) {
-        if let Some(fused) = fuse_text_children(el, ctx, false) {
+        // In the browser, plain parts can be taken where the JSX stands. The server reads
+        // all of them when it renders the element.
+        let mut args: Vec<String> = Vec::new();
+        let root = el.span.start;
+        let is_keyed = template_root_key_text(el, ctx).is_some();
+        let fused = fuse_text_children(el, ctx, false, &mut |text, expr, ctx| {
+            if ctx.ssr || is_mounted_at_once(root, ctx) {
+                return text;
+            }
+            let how = take_late(Part::Expr(expr), root, is_keyed, ctx);
+            if how.is_none() {
+                return text;
+            }
+            let (arg, used) = handed(&text, &how, args.len());
+            args.push(arg);
+            used
+        });
+        if let Some(fused) = fused {
             let start = el.opening_element.span.end;
             let end = el.closing_element.as_ref().map(|c| c.span.start).unwrap_or(start);
-            ctx.add_replacement(start, end, format!("{{() => {}}}", fused));
+            let inner = format!("() => {}", fused);
+            let text = format!("{{{}}}", if args.is_empty() { inner } else { hand_over(&inner, &args) });
+            ctx.add_replacement(start, end, text);
             return;
         }
     }
@@ -6121,30 +6198,16 @@ fn handle_jsx_element_body(el: &JSXElement, ctx: &mut Ctx) {
     // Process children
     let old_parent_is_jsx = ctx.parent_is_jsx;
     let old_parent_is_component = ctx.parent_is_component_jsx_element;
-    let old_sole_child = ctx.parent_component_has_sole_child;
-    let old_eager = ctx.parent_eager_mount;
     ctx.parent_is_jsx = true;
     ctx.parent_is_component_jsx_element = is_component;
-    ctx.parent_component_has_sole_child = is_component && meaningful_child_count(el) == 1;
-    // Ordering for a template emitted as a DIRECT child of THIS element —
-    // the Rust encoding of the JS `templateMountIsEagerlyOrdered`:
-    //   • component (identifier or member tag, `is_component_element`) —
-    //     eager UNLESS this child is the SOLE meaningful one, which #2916 wraps
-    //     in `_lc(() => …)` (forced after `provide()`);
-    //   • namespaced tag (`<svg:a>`, `jsx_tag_name` == "") — eager;
-    //   • DOM tag — never eager, the enclosing element is built inline.
-    ctx.parent_eager_mount = if is_component {
-        !ctx.parent_component_has_sole_child
-    } else {
-        tag.is_empty()
-    };
+    let old_is_only_child = ctx.is_only_child;
+    ctx.is_only_child = is_component && el.children.iter().filter(|c| is_meaningful_child(c)).count() == 1;
     for child in &el.children {
         walk_jsx_child(child, ctx);
     }
+    ctx.is_only_child = old_is_only_child;
     ctx.parent_is_jsx = old_parent_is_jsx;
     ctx.parent_is_component_jsx_element = old_parent_is_component;
-    ctx.parent_component_has_sole_child = old_sole_child;
-    ctx.parent_eager_mount = old_eager;
 }
 
 fn check_for_warnings(el: &JSXElement, ctx: &mut Ctx) {
@@ -6159,12 +6222,8 @@ fn check_for_warnings(el: &JSXElement, ctx: &mut Ctx) {
         false
     });
     if !has_by {
-        let span = match &el.opening_element.name {
-            JSXElementName::Identifier(id) => id.span,
-            _ => el.span(),
-        };
         ctx.warn(
-            span,
+            el.opening_element.name.span(),
             "<For> without a \"by\" prop throws when it mounts: \"by\" is required to key the rows. Add by={(item) => item.id} (or by={(item) => item} for unique strings or numbers).".to_string(),
             "missing-key-on-for",
         );
@@ -6199,9 +6258,10 @@ fn handle_jsx_attribute(
     };
     // `ref` / `on*`: sliced like the template path's `emit_ref` /
     // `emit_event_listener` (see `slice_unwrapped_attr_value`).
-    if name == "ref" || is_event_handler(name) {
+    let is_handler = is_event_handler(name);
+    if name == "ref" || (is_handler && !(is_component && is_read_handler(expr, ctx))) {
         let sp = expr.span();
-        let sliced = slice_handler_value(expr, ctx);
+        let sliced = if is_handler { slice_listener(expr, ctx) } else { slice_handler_value(expr, ctx) };
         if sliced != ctx.source[sp.start as usize..sp.end as usize] {
             ctx.add_replacement(sp.start, sp.end, sliced);
         }
@@ -6212,19 +6272,7 @@ fn handle_jsx_attribute(
         // For component props: single JSX children are just recursed into
         let is_single_jsx = matches!(expr, Expression::JSXElement(_) | Expression::JSXFragment(_));
         if is_single_jsx {
-            // Reset parent_is_jsx — we're inside an attribute value `prop={<Elem/>}`,
-            // not a JSX child, so templates shouldn't get brace-wrapped.
-            let old = ctx.parent_is_jsx;
-            let old_eager = ctx.parent_eager_mount;
-            ctx.parent_is_jsx = false;
-            // The element's IMMEDIATE AST parent here is the attribute's
-            // JSXExpressionContainer, which the JS predicate reports as eager —
-            // an attribute value is evaluated when the `jsx(Comp, …)` props
-            // object is built, i.e. before the component body runs.
-            ctx.parent_eager_mount = true;
             walk_expression(expr, ctx);
-            ctx.parent_is_jsx = old;
-            ctx.parent_eager_mount = old_eager;
             return;
         }
 
@@ -6235,7 +6283,7 @@ fn handle_jsx_attribute(
         }
 
         // A prop value that builds JSX: walked, not sliced (see `wrap_walked`).
-        if should_wrap(expr, ctx) && contains_jsx_in_expr(expr) {
+        if !is_handler && should_wrap(expr, ctx) && contains_jsx_in_expr(expr) {
             ctx.needs_rp_import = true;
             wrap_walked(expr, "_rp(() => (", "))", ctx);
             let sp = expr.span();
@@ -6249,7 +6297,7 @@ fn handle_jsx_attribute(
         }
         // Wrap with _rp() if dynamic
         if should_wrap(expr, ctx) {
-            let sliced = slice_expr(expr, ctx);
+            let sliced = if is_handler { slice_handler_value(expr, ctx) } else { slice_expr(expr, ctx) };
             // Parenthesize an expression that STARTS with `{` (see jsx.ts wrap).
             let inner = if sliced.starts_with('{') {
                 format!("({})", sliced)
@@ -6281,7 +6329,7 @@ fn handle_jsx_attribute(
         if let Some(hoist_name) = maybe_hoist_expr(expr, ctx) {
             ctx.add_replacement(expr.span().start, expr.span().end, hoist_name);
         } else if should_wrap(expr, ctx) {
-            wrap_expr(expr, ctx);
+            wrap_expr(expr, ("", ""), ctx);
         } else {
             slice_unwrapped_attr_value(expr, ctx);
         }
@@ -6327,8 +6375,7 @@ fn slice_unsliced(expr: &Expression, ctx: &mut Ctx) {
     }
     let call_signals =
         !ctx.signal_vars.is_empty() && ctx.signal_vars.len() > ctx.shadowed_signals.len();
-    let inline = !ctx.prop_derived_vars.is_empty()
-        && (accesses_props(expr, ctx) || fn_body_accesses_props(expr, ctx));
+    let inline = !ctx.prop_derived_vars.is_empty() && accesses_props(expr, ctx);
     if !call_signals && !inline {
         return;
     }
@@ -6360,8 +6407,11 @@ fn slice_unsliced(expr: &Expression, ctx: &mut Ctx) {
         if in_jsx(start, end) {
             continue;
         }
-        let suffix = signal_edit_suffix(&ctx.source, start, end);
-        ctx.add_replacement(end, end, suffix);
+        let (before, after) = signal_edit(&ctx.source, start, end);
+        if !before.is_empty() {
+            ctx.add_replacement(start, start, before.to_string());
+        }
+        ctx.add_replacement(end, end, after);
     }
     for (start, end, text) in pd_edits {
         if in_jsx(start, end) {
@@ -6406,7 +6456,7 @@ fn unwrap_value_layers<'b, 'a>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
 }
 
 /// `slice_expr` of a DOM element's spread argument, on both element paths (the
-/// template's `_applyProps` / `_bindSpread`, the h() path's `{...arg}`): an
+/// template's `_applyProps`, the h() path's `{...arg}`): an
 /// exactly-bare signal property of an object-literal argument stays bare.
 /// Mirrors the JS `sliceExpr` + `isBareDomSpreadValue` pair.
 fn slice_dom_spread_arg(arg: &Expression, ctx: &mut Ctx) -> String {
@@ -6419,23 +6469,70 @@ fn slice_dom_spread_arg(arg: &Expression, ctx: &mut Ctx) -> String {
     out
 }
 
-fn handle_jsx_spread_attribute(spread: &JSXSpreadAttribute, ctx: &mut Ctx) {
+/// A spread whose ARGUMENT reads something live (`{...getInputProps()}`): the
+/// object it yields can change its names, not only its values. Such a root never
+/// becomes a template. Mirrors JS `isLiveSpread` (asked in `hasBailAttr`, which
+/// has no context here, so the callers of `template_element_count` ask).
+fn has_live_spread(el: &JSXElement, ctx: &mut Ctx) -> bool {
+    el.opening_element.attributes.iter().any(|attr| {
+        matches!(attr, JSXAttributeItem::SpreadAttribute(sp)
+            if !is_wrapped_spread(&sp.argument) && is_dynamic(&sp.argument, ctx))
+    })
+}
+
+/// Is a spread argument the output of an earlier compile already? Mirrors JS `isWrapped`.
+fn is_wrapped_spread(arg: &Expression) -> bool {
+    matches!(arg, Expression::CallExpression(c)
+        if matches!(&c.callee, Expression::Identifier(id) if id.name.as_str() == "_wrapSpread"))
+}
+
+/// Wrap a spread argument with `_wrapSpread(...)`, on a component and on an
+/// element that keeps the h() path alike; an element passes `1`. Mirrors JS
+/// `handleJsxSpreadAttribute`.
+fn handle_jsx_spread_attribute(
+    spread: &JSXSpreadAttribute,
+    is_component: bool,
+    live: Option<usize>,
+    ctx: &mut Ctx,
+) {
     let arg = &spread.argument;
+    let sp = if live.is_some() { spread.span } else { arg.span() };
+    let (open, close) = match live {
+        Some(i) => (format!("_spread{i}={{() => ("), ")}"),
+        None => ("_wrapSpread(".to_string(), if is_component { ")" } else { ", 1)" }),
+    };
     // Idempotent guard: don't double-wrap on re-compilation.
-    if let Expression::CallExpression(call) = arg {
-        if let Expression::Identifier(id) = &call.callee {
-            if id.name.as_str() == "_wrapSpread" {
-                return;
-            }
-        }
+    let wrap = !is_wrapped_spread(arg);
+    if wrap && live.is_none() {
+        ctx.needs_wrap_spread_import = true;
     }
-    let sliced = slice_expr(arg, ctx);
-    ctx.add_replacement(
-        arg.span().start,
-        arg.span().end,
-        format!("_wrapSpread({})", sliced),
-    );
-    ctx.needs_wrap_spread_import = true;
+    if contains_jsx_in_expr(arg) {
+        // A spread argument that BUILDS JSX gets the attribute rules per
+        // property (`walk_spread_arg`), on a component and a DOM element alike
+        // (#4797). The walk replaces no range around the JSX, so nested edits
+        // cannot overlap.
+        if wrap {
+            ctx.add_replacement(sp.start, arg.span().start, open);
+        }
+        walk_spread_arg(arg, ctx);
+        if wrap {
+            ctx.add_replacement(arg.span().end, sp.end, close.to_string());
+        }
+        return;
+    }
+    if is_component {
+        // Walk the spread argument FIRST so any nested signal accesses get
+        // their own transformations applied.
+        walk_expression(arg, ctx);
+    }
+    if wrap {
+        let sliced = if is_component {
+            slice_expr(arg, ctx)
+        } else {
+            slice_dom_spread_arg(arg, ctx)
+        };
+        ctx.add_replacement(sp.start, sp.end, format!("{open}{sliced}{close}"));
+    }
 }
 
 fn handle_jsx_expression_child(container: &JSXExpressionContainer, ctx: &mut Ctx) {
@@ -6465,11 +6562,14 @@ fn handle_jsx_expression_child(container: &JSXExpressionContainer, ctx: &mut Ctx
 /// (`client_walks_hole`), because each element it builds would be a template
 /// root namespaced by its own tag alone; it is walked with its JSX kept on the
 /// h() path instead (`h_path_holes`). A pre-pass because the walk has no
-/// parent pointers. Mirrors jsx.ts `inForeignContent`.
-fn collect_foreign_holes(program: &Program) -> FxHashSet<u32> {
+/// parent pointers. The second set holds the span starts of the elements in
+/// such content, for `template_element_count`. Mirrors jsx.ts
+/// `inForeignContent`.
+fn collect_foreign_content(program: &Program) -> (FxHashSet<u32>, FxHashSet<u32>) {
     struct F {
         inherited: bool,
-        out: FxHashSet<u32>,
+        holes: FxHashSet<u32>,
+        elements: FxHashSet<u32>,
     }
     fn children<'a>(f: &mut F, kids: &[JSXChild<'a>], state: bool) {
         for child in kids {
@@ -6482,7 +6582,7 @@ fn collect_foreign_holes(program: &Program) -> FxHashSet<u32> {
                 JSXChild::ExpressionContainer(c) => {
                     if state {
                         if let Some(e) = jsx_expr_as_expression(&c.expression) {
-                            f.out.insert(e.span().start);
+                            f.holes.insert(e.span().start);
                         }
                     }
                     f.inherited = false;
@@ -6506,6 +6606,9 @@ fn collect_foreign_holes(program: &Program) -> FxHashSet<u32> {
             } else {
                 inherited
             };
+            if state {
+                self.elements.insert(el.span().start);
+            }
             self.visit_jsx_opening_element(&el.opening_element);
             self.inherited = false;
             children(self, &el.children, state);
@@ -6515,9 +6618,9 @@ fn collect_foreign_holes(program: &Program) -> FxHashSet<u32> {
             children(self, &frag.children, inherited);
         }
     }
-    let mut f = F { inherited: false, out: FxHashSet::default() };
+    let mut f = F { inherited: false, holes: FxHashSet::default(), elements: FxHashSet::default() };
     f.visit_program(program);
-    f.out
+    (f.holes, f.elements)
 }
 
 /// Does the client PRESERVE this expression child of a templated element as a
@@ -6597,7 +6700,8 @@ fn handle_jsx_expression_child_inner(
                 let sp = expr.span();
                 let unwrapped = unwrap_type_layers(expr);
                 let sliced = slice_expr(unwrapped, ctx);
-                ctx.add_replacement(sp.start, sp.end, format!("() => {}", sliced));
+                let (before, after) = child_accessor(expr, ctx);
+                ctx.add_replacement(sp.start, sp.end, format!("{before}() => {sliced}{after}"));
                 ctx.lens(
                     sp.start,
                     sp.end,
@@ -6640,7 +6744,8 @@ fn handle_jsx_expression_child_inner(
             );
             return;
         }
-        wrap_expr(expr, ctx);
+        let around = child_accessor(expr, ctx);
+        wrap_expr(expr, around, ctx);
         return;
     }
 
@@ -6661,23 +6766,12 @@ fn handle_jsx_expression_child_inner(
 /// Walk an expression child the emit does NOT slice, with the flags its
 /// container position implies. Mirrors jsx.ts `walkUnslicedExpr`.
 fn walk_expr_child_unsliced(expr: &Expression, ctx: &mut Ctx) {
-    // Reset parent_is_jsx since we're already inside a JSX expression
-    // container `{...}`.
-    let old = ctx.parent_is_jsx;
-    let old_eager = ctx.parent_eager_mount;
-    ctx.parent_is_jsx = false;
-    // The container is the IMMEDIATE AST parent only when its expression IS the
-    // element (`{<div/>}`) — the JS predicate reports that position eager. For
-    // anything deeper (`{cond ? <div/> : null}`, `{f(<div/>)}`, `{xs.map(…)}`)
-    // the element's parent is that inner expression node, which the JS
-    // predicate reports as NOT eager.
-    ctx.parent_eager_mount =
-        matches!(expr, Expression::JSXElement(_) | Expression::JSXFragment(_));
     // Flag a DIRECT arrow/function child as a render callback so its first
     // parameter is not registered as reactive component props — see the
-    // `in_jsx_child_callback` field doc.
+    // `in_jsx_child_callback` field doc. Parentheses and type layers around it
+    // change nothing.
     let is_render_cb = matches!(
-        expr,
+        unwrap_type_layers(expr),
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
     );
     let old_cb = ctx.in_jsx_child_callback;
@@ -6685,8 +6779,6 @@ fn walk_expr_child_unsliced(expr: &Expression, ctx: &mut Ctx) {
     slice_unsliced(expr, ctx);
     walk_expression(expr, ctx);
     ctx.in_jsx_child_callback = old_cb;
-    ctx.parent_is_jsx = old;
-    ctx.parent_eager_mount = old_eager;
 }
 
 // ── SSR range markers for client placeholders (#4385 case D) ────────────────
@@ -6706,20 +6798,16 @@ const SSR_CLIENT_IN: u8 = 1;
 const SSR_CLIENT_RAW: u8 = 2;
 
 /// Would the client's `try_template_emit` lower this element to a template root?
-/// `eager` is the client's `parent_eager_mount` verdict for it.
-fn client_templates_root(el: &JSXElement, eager: bool, ctx: &Ctx) -> bool {
-    if is_self_closing(el) || ctx.wrapped_jsx_depth > 0 {
+fn client_templates_root(el: &JSXElement, ctx: &mut Ctx) -> bool {
+    if is_self_closing(el) || ctx.wrapped_jsx_depth > 0 || has_live_spread(el, ctx) || holds_seen_component(el, ctx) {
         return false;
     }
-    if ctx.client_tpl_components && eager && template_absorbs_component(&el.children) {
-        return false;
-    }
-    template_element_count(el, true, ctx.client_tpl_components) >= 1
+    template_element_count(el, true, ctx.client_tpl_components, in_foreign_content(el, ctx), Some(ctx)) >= 1
 }
 
 /// Enter a JSX element on the SSR walk (the caller saves and restores
 /// `ssr_client` / `ssr_owner`).
-fn ssr_enter_element(el: &JSXElement, eager: bool, ctx: &mut Ctx) {
+fn ssr_enter_element(el: &JSXElement, ctx: &mut Ctx) {
     if ctx.ssr_client == SSR_CLIENT_RAW {
         ctx.ssr_owner = None;
         return;
@@ -6730,7 +6818,7 @@ fn ssr_enter_element(el: &JSXElement, eager: bool, ctx: &mut Ctx) {
         ctx.ssr_owner = None;
         return;
     }
-    if ctx.ssr_client != SSR_CLIENT_IN && client_templates_root(el, eager, ctx) {
+    if ctx.ssr_client != SSR_CLIENT_IN && client_templates_root(el, ctx) {
         ctx.ssr_client = SSR_CLIENT_IN;
     }
     ctx.ssr_owner = if ctx.ssr_client == SSR_CLIENT_IN
@@ -6917,7 +7005,7 @@ fn is_plain_child_expr(expr: &Expression) -> bool {
     }
 }
 
-fn unwrap_type_layers<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
+fn unwrap_type_layers<'b, 'a>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
     let mut cur = expr;
     loop {
         cur = match cur {
@@ -6931,9 +7019,9 @@ fn unwrap_type_layers<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
     }
 }
 
-fn wrap_expr(expr: &Expression, ctx: &mut Ctx) {
+fn wrap_expr(expr: &Expression, (before, after): (&str, &str), ctx: &mut Ctx) {
     if contains_jsx_in_expr(expr) {
-        wrap_walked(expr, "() => (", ")", ctx);
+        wrap_walked(expr, &format!("{before}() => ("), &format!("){after}"), ctx);
         let sp = expr.span();
         ctx.lens(
             sp.start,
@@ -6946,9 +7034,9 @@ fn wrap_expr(expr: &Expression, ctx: &mut Ctx) {
     let sliced = slice_expr(expr, ctx);
     // Parenthesize an expression that STARTS with `{` (see jsx.ts wrap).
     let text = if sliced.starts_with('{') {
-        format!("() => ({})", sliced)
+        format!("{before}() => ({sliced}){after}")
     } else {
-        format!("() => {}", sliced)
+        format!("{before}() => {sliced}{after}")
     };
     let sp = expr.span();
     ctx.add_replacement(sp.start, sp.end, text);
@@ -6958,6 +7046,55 @@ fn wrap_expr(expr: &Expression, ctx: &mut Ctx) {
         "reactive",
         "live — re-evaluates whenever its signals change".to_string(),
     );
+}
+
+/// What goes around the accessor of a component's child: nothing, or `_child(…)`
+/// when it is the only child and can be a function. Mirrors `childAccessor` in
+/// jsx.ts, see its comment.
+fn child_accessor(expr: &Expression, ctx: &mut Ctx) -> (&'static str, &'static str) {
+    if !ctx.parent_is_component_jsx_element || !ctx.is_only_child || !can_be_function(expr, ctx) {
+        return ("", "");
+    }
+    ctx.needs_child_import = true;
+    ("_child(", ")")
+}
+
+/// Can the value be a function without a call that made it? A CALL is not one,
+/// on purpose. Mirrors `canBeFunction` in jsx.ts, see its comment.
+fn can_be_function(expr: &Expression, ctx: &Ctx) -> bool {
+    match unwrap_type_layers(expr) {
+        // A signal's name is written as its call.
+        Expression::Identifier(id) => id.name != "undefined" && !is_signal_read(id, ctx),
+        Expression::StaticMemberExpression(_)
+        | Expression::ComputedMemberExpression(_)
+        | Expression::PrivateFieldExpression(_)
+        | Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_) => true,
+        Expression::ChainExpression(c) => match &c.expression {
+            ChainElement::CallExpression(_) => false,
+            ChainElement::TSNonNullExpression(e) => can_be_function(&e.expression, ctx),
+            _ => true,
+        },
+        Expression::ConditionalExpression(c) => {
+            can_be_function(&c.consequent, ctx) || can_be_function(&c.alternate, ctx)
+        }
+        // What `&&` gives from its left side is falsy, so it is no function.
+        Expression::LogicalExpression(l) => {
+            can_be_function(&l.right, ctx)
+                || (l.operator != LogicalOperator::And && can_be_function(&l.left, ctx))
+        }
+        _ => false,
+    }
+}
+
+/// Is it a child that JSX keeps? Text that `clean_jsx_text` reduces to nothing
+/// is not one, and neither is a comment. Mirrors `isOnlyChild` in jsx.ts.
+fn is_meaningful_child(child: &JSXChild) -> bool {
+    match child {
+        JSXChild::Text(t) => !clean_jsx_text(&t.value).is_empty(),
+        JSXChild::ExpressionContainer(c) => !matches!(c.expression, JSXExpression::EmptyExpression(_)),
+        _ => true,
+    }
 }
 
 /// Wrap an accessor around an expression that BUILDS JSX, walking it in place
@@ -6983,6 +7120,139 @@ fn slice_handler_value(expr: &Expression, ctx: &mut Ctx) -> String {
     let out = slice_expr(expr, ctx);
     ctx.in_handler_slice = prev;
     out
+}
+
+/// Where a handler comes from: `Made` by the expression (`debounce(save)`, or
+/// anything this does not know), a `Fixed` function (written here, or a plain
+/// name), or `Read` from something that can change (`props.onSave`, `on() ? save :
+/// undefined`). Mirrors `HandlerSource` in jsx.ts.
+#[derive(Clone, Copy, PartialEq)]
+enum HandlerSource {
+    Made,
+    Fixed,
+    Read,
+}
+
+/// Mirrors `handlerSource` in jsx.ts.
+fn handler_source(expr: &Expression, ctx: &mut Ctx) -> HandlerSource {
+    let source = source_of(expr, ctx);
+    if source == HandlerSource::Read && reads_variable(expr, ctx) {
+        HandlerSource::Made
+    } else {
+        source
+    }
+}
+
+/// Mirrors `readsVariable` in jsx.ts.
+fn reads_variable(expr: &Expression, ctx: &mut Ctx) -> bool {
+    struct Finder {
+        facts: std::rc::Rc<LateFacts>,
+        found: bool,
+    }
+    impl<'a> Visit<'a> for Finder {
+        fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+            self.found |= self.facts.written.contains(it.name.as_str());
+        }
+    }
+    let mut finder = Finder { facts: late_facts(ctx), found: false };
+    finder.visit_expression(expr);
+    finder.found
+}
+
+/// Mirrors `sourceOf` in jsx.ts.
+fn source_of(expr: &Expression, ctx: &mut Ctx) -> HandlerSource {
+    let node = unwrap_type_layers(expr);
+    if is_props_read(node, &ctx.props_names) {
+        return HandlerSource::Read;
+    }
+    match node {
+        Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_)
+        | Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::RegExpLiteral(_) => HandlerSource::Fixed,
+        Expression::Identifier(id) => {
+            if let Some(init) = ctx.prop_derived_vars.get(id.name.as_str()) {
+                return ctx.const_handler_sources.get(&init.start).copied().unwrap_or(HandlerSource::Made);
+            }
+            if is_signal_read(id, ctx) {
+                HandlerSource::Read
+            } else {
+                HandlerSource::Fixed
+            }
+        }
+        Expression::CallExpression(call) => called_handler_source(call, ctx),
+        Expression::StaticMemberExpression(m) => handler_source(&m.object, ctx),
+        Expression::ComputedMemberExpression(m) => handler_source(&m.object, ctx),
+        Expression::PrivateFieldExpression(m) => handler_source(&m.object, ctx),
+        Expression::ChainExpression(c) => match &c.expression {
+            ChainElement::CallExpression(call) => called_handler_source(call, ctx),
+            ChainElement::TSNonNullExpression(e) => handler_source(&e.expression, ctx),
+            ChainElement::StaticMemberExpression(m) => handler_source(&m.object, ctx),
+            ChainElement::ComputedMemberExpression(m) => handler_source(&m.object, ctx),
+            ChainElement::PrivateFieldExpression(m) => handler_source(&m.object, ctx),
+        },
+        Expression::ConditionalExpression(c) => {
+            let (a, b) = (handler_source(&c.consequent, ctx), handler_source(&c.alternate, ctx));
+            chosen_source(Some(&c.test), a, b, ctx)
+        }
+        // Of `on() && save` the left side is only the condition.
+        Expression::LogicalExpression(l) if l.operator == LogicalOperator::And => {
+            let right = handler_source(&l.right, ctx);
+            chosen_source(Some(&l.left), HandlerSource::Fixed, right, ctx)
+        }
+        Expression::LogicalExpression(l) => {
+            let (a, b) = (handler_source(&l.left, ctx), handler_source(&l.right, ctx));
+            chosen_source(None, a, b, ctx)
+        }
+        _ => HandlerSource::Made,
+    }
+}
+
+/// `handler()` of a signal or a computed is a read; any other call makes its result.
+fn called_handler_source(call: &CallExpression, ctx: &Ctx) -> HandlerSource {
+    match &call.callee {
+        Expression::Identifier(id) if call.arguments.is_empty() && is_active_signal(id.name.as_str(), ctx) => {
+            HandlerSource::Read
+        }
+        _ => HandlerSource::Made,
+    }
+}
+
+fn chosen_source(test: Option<&Expression>, a: HandlerSource, b: HandlerSource, ctx: &mut Ctx) -> HandlerSource {
+    if a == HandlerSource::Made || b == HandlerSource::Made {
+        return HandlerSource::Made;
+    }
+    if a == HandlerSource::Read || b == HandlerSource::Read || test.is_some_and(|t| is_dynamic(t, ctx)) {
+        HandlerSource::Read
+    } else {
+        HandlerSource::Fixed
+    }
+}
+
+/// A handler that is read from something that can change is read when the event
+/// fires, so the next event runs the one of then. One that the expression makes
+/// keeps its one function: `onClick={debounce(save)}`. Mirrors `isReadHandler` in
+/// jsx.ts.
+fn is_read_handler(expr: &Expression, ctx: &mut Ctx) -> bool {
+    handler_source(expr, ctx) == HandlerSource::Read && is_dynamic(expr, ctx)
+}
+
+/// A handler of an ELEMENT as the listener that is attached. A component gets a
+/// live prop. Mirrors `sliceListener` in jsx.ts.
+fn slice_listener(expr: &Expression, ctx: &mut Ctx) -> String {
+    let handler = slice_handler_value(expr, ctx);
+    if is_read_handler(expr, ctx) {
+        format!("(__ev) => (({}) || undefined)?.(__ev)", handler)
+    } else {
+        handler
+    }
 }
 
 /// A spread argument that builds JSX, property by property: an `on*` / `ref`
@@ -7044,23 +7314,18 @@ fn walk_h_path(expr: &Expression, ctx: &mut Ctx) {
 /// attribute spelling compiles like the child spelling (#4797). Mirrors the
 /// JSXAttribute / spread-property skip in JS `maybeRegisterComponentProps`.
 fn walk_h_path_value(expr: &Expression, ctx: &mut Ctx) {
-    let is_fn = matches!(expr, Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_));
+    let is_fn =
+        matches!(unwrap_type_layers(expr), Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_));
     walk_h_path_as(expr, ctx, is_fn);
 }
 
 fn walk_h_path_as(expr: &Expression, ctx: &mut Ctx, render_cb: bool) {
     ctx.wrapped_jsx_depth += 1;
-    let old = ctx.parent_is_jsx;
-    let old_eager = ctx.parent_eager_mount;
     let old_cb = ctx.in_jsx_child_callback;
-    ctx.parent_is_jsx = false;
-    ctx.parent_eager_mount = false;
     ctx.in_jsx_child_callback = render_cb;
     slice_unsliced(expr, ctx);
     walk_expression(expr, ctx);
     ctx.in_jsx_child_callback = old_cb;
-    ctx.parent_is_jsx = old;
-    ctx.parent_eager_mount = old_eager;
     ctx.wrapped_jsx_depth -= 1;
 }
 
@@ -7126,11 +7391,17 @@ struct SrcHole {
     open: &'static str,
     close: &'static str,
     is_expr: bool,
+    /// A comma expression. The range is an argument, so it gets its brackets back (see
+    /// `slice_expr`).
+    is_sequence: bool,
     /// `ssr_client` for the later walk of the preserved range (JS `client`).
     client: u8,
-    /// An expression hole whose container expression IS the JSX (not type- or
-    /// paren-wrapped): the client's `parent_eager_mount` for it.
-    eager: bool,
+}
+
+impl SrcHole {
+    fn bracket(self, text: &'static str) -> &'static str {
+        if self.is_sequence { text } else { "" }
+    }
 }
 
 impl SsrBuf {
@@ -7163,8 +7434,10 @@ impl SsrBuf {
     }
     /// A hole whose text is the child's OWN source range, left in place.
     /// Mirrors the JS `ssrEmitSourceHole`.
-    fn emit_source_hole(&mut self, start: u32, end: u32, ns: String, client: u8) {
-        self.emit_source_hole_wrapped(start, end, "_ssrNode(", ")", false, ns, client, false);
+    fn emit_source_hole(&mut self, el: &JSXElement, client: u8, ctx: &mut Ctx) {
+        let sp = el.span();
+        let ns = ctx.ssr_ns_path.clone();
+        self.emit_source_hole_wrapped(sp.start, sp.end, "_ssrNode(", ")", false, ns, client, false);
     }
     #[allow(clippy::too_many_arguments)]
     fn emit_source_hole_wrapped(
@@ -7176,11 +7449,11 @@ impl SsrBuf {
         is_expr: bool,
         ns: String,
         client: u8,
-        eager: bool,
+        is_sequence: bool,
     ) {
         self.holes.push(String::new());
         self.hole_str.push(false);
-        self.hole_src.push(Some(SrcHole { start, end, open, close, is_expr, client, eager }));
+        self.hole_src.push(Some(SrcHole { start, end, open, close, is_expr, is_sequence, client }));
         self.hole_ns.push(ns);
         self.statics.push(String::new());
     }
@@ -7360,182 +7633,37 @@ fn first_at_or_after(positions: &[usize], i: usize) -> Option<usize> {
     positions.get(positions.partition_point(|&p| p < i)).copied()
 }
 
-/// The LOWERCASE handler names `renderPropSkipped` drops — mirrors JS
-/// `SSR_EVENT_HANDLER_ATTRS` (core's `EVENT_HANDLER_ATTRS`).
-fn ssr_is_lowercase_event_handler(name: &str) -> bool {
-    SSR_EVENT_HANDLER_ATTRS.binary_search(&name).is_ok()
+/// An attribute name `renderPropSkipped` drops: `on` + letters in any case,
+/// except the ordinary words. Mirrors JS `SSR_HANDLER_NAME_RE` (core's
+/// `HANDLER_NAME_RE`).
+fn is_handler_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() > 2
+        && bytes[..2].eq_ignore_ascii_case(b"on")
+        && bytes[2..].iter().all(u8::is_ascii_alphabetic)
+        && !ORDINARY_ON_WORDS.iter().any(|word| bytes[2..].eq_ignore_ascii_case(word.as_bytes()))
 }
 
-const SSR_EVENT_HANDLER_ATTRS: &[&str] = &[
-    "onabort",
-    "onactivate",
-    "onafterprint",
-    "onanimationcancel",
-    "onanimationend",
-    "onanimationiteration",
-    "onanimationstart",
-    "onappinstalled",
-    "onauxclick",
-    "onbeforecopy",
-    "onbeforecut",
-    "onbeforeinput",
-    "onbeforeinstallprompt",
-    "onbeforeload",
-    "onbeforematch",
-    "onbeforepaste",
-    "onbeforeprint",
-    "onbeforetoggle",
-    "onbeforeunload",
-    "onbeforexrselect",
-    "onbegin",
-    "onblur",
-    "oncancel",
-    "oncanplay",
-    "oncanplaythrough",
-    "onchange",
-    "onclick",
-    "onclose",
-    "oncommand",
-    "oncontentvisibilityautostatechange",
-    "oncontextlost",
-    "oncontextmenu",
-    "oncontextrestored",
-    "oncopy",
-    "oncuechange",
-    "oncut",
-    "ondblclick",
-    "ondevicemotion",
-    "ondeviceorientation",
-    "ondeviceorientationabsolute",
-    "ondrag",
-    "ondragend",
-    "ondragenter",
-    "ondragexit",
-    "ondragleave",
-    "ondragover",
-    "ondragstart",
-    "ondrop",
-    "ondurationchange",
-    "onemptied",
-    "onencrypted",
-    "onend",
-    "onended",
-    "onenterpictureinpicture",
-    "onerror",
-    "onfocus",
-    "onfocusin",
-    "onfocusout",
-    "onformdata",
-    "onfullscreenchange",
-    "onfullscreenerror",
-    "ongamepadconnected",
-    "ongamepaddisconnected",
-    "ongotpointercapture",
-    "onhashchange",
-    "oninput",
-    "oninstallresult",
-    "oninvalid",
-    "onkeydown",
-    "onkeypress",
-    "onkeyup",
-    "onlanguagechange",
-    "onleavepictureinpicture",
-    "onload",
-    "onloadeddata",
-    "onloadedmetadata",
-    "onloadstart",
-    "onlostpointercapture",
-    "onmessage",
-    "onmessageerror",
-    "onmousedown",
-    "onmouseenter",
-    "onmouseleave",
-    "onmousemove",
-    "onmouseout",
-    "onmouseover",
-    "onmouseup",
-    "onmousewheel",
-    "onmozfullscreenchange",
-    "onmozfullscreenerror",
-    "onoffline",
-    "ononline",
-    "onorientationchange",
-    "onoverflow",
-    "onpagehide",
-    "onpagereveal",
-    "onpageshow",
-    "onpageswap",
-    "onpaste",
-    "onpause",
-    "onplay",
-    "onplaying",
-    "onpointercancel",
-    "onpointerdown",
-    "onpointerenter",
-    "onpointerleave",
-    "onpointermove",
-    "onpointerout",
-    "onpointerover",
-    "onpointerrawupdate",
-    "onpointerup",
-    "onpopstate",
-    "onprogress",
-    "onratechange",
-    "onrejectionhandled",
-    "onrepeat",
-    "onreset",
-    "onresize",
-    "onscroll",
-    "onscrollend",
-    "onscrollsnapchange",
-    "onscrollsnapchanging",
-    "onsearch",
-    "onsecuritypolicyviolation",
-    "onseeked",
-    "onseeking",
-    "onselect",
-    "onselectionchange",
-    "onselectstart",
-    "onslotchange",
-    "onstalled",
-    "onstorage",
-    "onsubmit",
-    "onsuspend",
-    "ontimeupdate",
-    "ontoggle",
-    "ontouchcancel",
-    "ontouchend",
-    "ontouchmove",
-    "ontouchstart",
-    "ontransitioncancel",
-    "ontransitionend",
-    "ontransitionrun",
-    "ontransitionstart",
-    "onunderflow",
-    "onunhandledrejection",
-    "onunload",
-    "onvolumechange",
-    "onwaiting",
-    "onwaitingforkey",
-    "onwebkitanimationend",
-    "onwebkitanimationiteration",
-    "onwebkitanimationstart",
-    "onwebkitcurrentplaybacktargetiswirelesschanged",
-    "onwebkitfullscreenchange",
-    "onwebkitfullscreenerror",
-    "onwebkitmouseforcechanged",
-    "onwebkitmouseforcedown",
-    "onwebkitmouseforceup",
-    "onwebkitmouseforcewillbegin",
-    "onwebkitneedkey",
-    "onwebkitplaybacktargetavailabilitychanged",
-    "onwebkitpresentationmodechanged",
-    "onwebkittransitionend",
-    "onwheel",
-    "onzoom",
+/// What follows `on` in the ordinary words of that form (`once`, `online`).
+const ORDINARY_ON_WORDS: &[&str] = &[
+    "boarding",
+    "ce",
+    "demand",
+    "going",
+    "line",
+    "ly",
+    "screen",
+    "set",
+    "site",
+    "stage",
+    "to",
+    "tology",
+    "top",
+    "ward",
+    "yx",
 ];
 
-/// JS regex `\s` char set (for `SSR_UNSAFE_URL_RE = /^\s*(?:javascript|data):/i`).
+/// JS regex `\s` char set (for `SSR_URL_SCHEME_NOISE_RE`).
 /// Faithful to ECMAScript's `\s`: ASCII ws + NBSP + the Unicode-space set +
 /// U+FEFF; NOT `char::is_whitespace` (which excludes U+FEFF and includes U+0085).
 fn is_js_regex_space(c: char) -> bool {
@@ -7563,18 +7691,44 @@ fn starts_with_ci(s: &str, prefix: &str) -> bool {
     s.len() >= prefix.len() && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
-/// `/^\s*(?:javascript|data):/i` — case-insensitive, leading-JS-`\s`-tolerant.
+/// Does the value start with `javascript:`, `vbscript:` or `data:` once
+/// whitespace and ASCII controls are taken out (the browser strips those from
+/// ANYWHERE in a URL before it resolves the scheme)? Covers at least what core's
+/// `isUnsafeUrl` refuses. Mirrors JS `SSR_UNSAFE_URL_RE` over
+/// `SSR_URL_SCHEME_NOISE_RE`.
 fn ssr_unsafe_url(value: &str) -> bool {
-    let rest = value.trim_start_matches(is_js_regex_space);
-    if starts_with_ci(rest, "javascript:") || starts_with_ci(rest, "data:") {
-        return true;
+    let stripped: String =
+        value.chars().filter(|c| *c > '\u{0020}' && !is_js_regex_space(*c)).collect();
+    ["javascript:", "vbscript:", "data:"].iter().any(|scheme| starts_with_ci(&stripped, scheme))
+}
+
+/// A URL attribute, in any (ASCII) case. Mirrors JS `isUrlAttr`.
+fn is_url_attr(name: &str) -> bool {
+    ssr_is_url_attr(&name.to_ascii_lowercase())
+}
+
+/// Must the runtime's guard decide about this literal attribute value? Then
+/// neither emit may bake it. Mirrors JS `literalNeedsGuard`.
+fn literal_needs_guard(name: &str, value: &str) -> bool {
+    is_url_attr(name) && ssr_unsafe_url(value)
+}
+
+/// An attribute that keeps its element on the h() path: an event-handler name
+/// that is not the `onClick` spelling, or a JSX string URL with an HTML entity
+/// the guard has to read (`/^(?:[^/?#:]*|\s*data:[^]*)&/i`). oxc keeps entities
+/// literal, while the JSX transform decodes them before h() sees the value.
+/// Mirrors JS `runtimeOnlyAttr`.
+fn runtime_only_attr(attr: &JSXAttribute, name: &str) -> bool {
+    if is_handler_name(name) {
+        return !is_event_handler(name);
     }
-    // The browser strips ASCII controls and spaces from ANYWHERE in a URL
-    // before resolving its scheme, so `java\tscript:alert(1)` is a live script
-    // URL that the leading-only trim above reads as safe. Mirrors core's
-    // `isUnsafeUrl` and the JS twin's `stripUrlSchemeNoise`.
-    let stripped: String = value.chars().filter(|c| *c > '\u{0020}').collect();
-    starts_with_ci(&stripped, "javascript:") || starts_with_ci(&stripped, "data:")
+    let Some(JSXAttributeValue::StringLiteral(s)) = &attr.value else { return false };
+    if !is_url_attr(name) {
+        return false;
+    }
+    let value = js_text(s.value);
+    value.find(['/', '?', '#', ':', '&']).is_some_and(|i| value.as_bytes()[i] == b'&')
+        || (starts_with_ci(value.trim_start_matches(is_js_regex_space), "data:") && value.contains('&'))
 }
 
 /// A generic attribute (`_ssrAttrGen` fast path is byte-identical): lowercase
@@ -7597,10 +7751,10 @@ fn ssr_attr_is_generic(name: &str) -> bool {
 }
 
 /// A URL char-code that `isUnsafeUrl`'s fast path proves SAFE (no leading ws,
-/// not the start of `javascript:`/`data:`): printable ASCII 33–126, ≠ j/J/d/D.
-/// Mirrors JS `ssrUrlCharSafe`.
+/// not the start of `javascript:`/`vbscript:`/`data:`): printable ASCII
+/// 33–126, ≠ j/J/v/V/d/D. Mirrors JS `SSR_SAFE_URL_START_RE`.
 fn ssr_url_char_safe(c: u32) -> bool {
-    c > 32 && c < 127 && (c | 32) != 106 && (c | 32) != 100
+    c > 32 && c < 127 && (c | 32) != 106 && (c | 32) != 118 && (c | 32) != 100
 }
 
 /// The expression provably evaluates to a STRING (never null/bool). Mirrors JS
@@ -7723,6 +7877,12 @@ fn ssr_ns_code(tag: &str) -> &'static str {
         "m"
     } else if tag.eq_ignore_ascii_case("foreignobject") {
         "f"
+    } else if ["mi", "mn", "mo", "ms", "mtext"].iter().any(|t| tag.eq_ignore_ascii_case(t)) {
+        "i"
+    } else if tag.eq_ignore_ascii_case("desc") {
+        "d"
+    } else if tag.eq_ignore_ascii_case("title") || tag.eq_ignore_ascii_case("textarea") {
+        "t"
     } else {
         ""
     }
@@ -7856,7 +8016,7 @@ fn ssr_bake_string_attr_text(name: &str, value: &str) -> Option<String> {
         }
         return Some(format!(" style=\"{}\"", escape_html_ssr(value)));
     }
-    if ssr_is_url_attr(name) && ssr_unsafe_url(value) {
+    if literal_needs_guard(name, value) {
         return None;
     }
     Some(format!(" {}=\"{}\"", name, escape_html_ssr(value)))
@@ -7895,14 +8055,15 @@ fn ssr_serialize_attr(
     if is_event_handler(name) {
         return true;
     }
-    // Lowercase handler names — the same name set the runtime skips. Mirrors
-    // JS `SSR_EVENT_HANDLER_ATTRS`.
-    if ssr_is_lowercase_event_handler(name) {
+    // Lowercase handler names — the same rule the runtime has. Mirrors JS
+    // `SSR_HANDLER_NAME_RE`.
+    if is_handler_name(name) {
         return true;
     }
-    // innerHTML / dangerouslySetInnerHTML / textContent / innerText are INNER
-    // CONTENT, not attrs → bail (the h() path renders the content).
-    if name == "innerHTML"
+    // children / innerHTML / dangerouslySetInnerHTML / textContent / innerText are
+    // INNER CONTENT, not attrs → bail (the h() path renders the content).
+    if name == "children"
+        || name == "innerHTML"
         || name == "dangerouslySetInnerHTML"
         || name == "textContent"
         || name == "innerText"
@@ -7931,7 +8092,7 @@ fn ssr_serialize_attr(
     if name == "indeterminate" || name == "volume" {
         return true;
     }
-    let is_aria = name.as_bytes().first() == Some(&97) && name.starts_with("aria-");
+    let is_word = is_word_attr(name);
     let has_upper = name.bytes().any(|b| b.is_ascii_uppercase());
 
     match &attr.value {
@@ -7939,7 +8100,7 @@ fn ssr_serialize_attr(
         None => {
             if has_upper {
                 emit_ssr_attr(buf, tag, name, "true".to_string(), ctx);
-            } else if is_aria {
+            } else if is_word {
                 buf.emit_static(&format!(" {}=\"true\"", name));
             } else {
                 buf.emit_static(&format!(" {}", name));
@@ -7966,10 +8127,14 @@ fn ssr_serialize_attr(
                 None => return false, // empty / non-expression → bail
             };
             let expr = unwrap_type_layers(raw);
-            // A boolean ARIA attribute is a string enum — a literal `false`
-            // renders `aria-x="false"` (mirrors JS + `renderPropValue`).
-            if is_aria && !has_upper && matches!(expr, Expression::BooleanLiteral(b) if !b.value) {
-                buf.emit_static(&format!(" {}=\"false\"", name));
+            // `false` is a word on `aria-*`, `draggable`, … (`booleanAttr` in
+            // core), not the absence of the attribute. Mirrors JS.
+            if is_word && matches!(expr, Expression::BooleanLiteral(b) if !b.value) {
+                if has_upper {
+                    emit_ssr_attr(buf, tag, name, "false".to_string(), ctx);
+                } else {
+                    buf.emit_static(&format!(" {}=\"false\"", name));
+                }
                 return true;
             }
             // false / null / undefined → omit.
@@ -7991,7 +8156,7 @@ fn ssr_serialize_attr(
                         }
                     }
                     Expression::BooleanLiteral(b) if b.value => {
-                        if is_aria {
+                        if is_word {
                             buf.emit_static(&format!(" {}=\"true\"", name));
                         } else {
                             buf.emit_static(&format!(" {}", name));
@@ -8052,7 +8217,8 @@ fn ssr_try_map(buf: &mut SsrBuf, expr: &Expression, sole: bool, walked: bool, ct
         return false;
     }
     let cb = match call.arguments.first().and_then(|a| a.as_expression()) {
-        Some(Expression::ArrowFunctionExpression(a)) => a,
+        // The row is written again without its head: an `async` callback keeps its source.
+        Some(Expression::ArrowFunctionExpression(a)) if !a.r#async => a,
         _ => return false,
     };
     // Only concise arrows (block body → bail): `get_expression()` is Some.
@@ -8077,7 +8243,6 @@ fn ssr_try_map(buf: &mut SsrBuf, expr: &Expression, sole: bool, walked: bool, ct
         ctx.ssr_client = SSR_CLIENT_NONE;
         ctx.ssr_owner = None;
     }
-    ctx.ssr_next_eager = false;
     let built = in_callback_scope(cb, ctx, |ctx| build_ssr_buf(body_el, item_mode, ctx));
     ctx.ssr_client = outer_client;
     ctx.ssr_owner = outer_owner;
@@ -8231,14 +8396,20 @@ fn is_ident_text(s: &str) -> bool {
 /// at least one reactive one. DOM elements only.
 /// `allow_static` (template path only) also fuses an all-static mix — see the
 /// JS twin's `allowStatic` for the measured reason. Mirrors JS.
-fn fuse_text_children(el: &JSXElement, ctx: &mut Ctx, allow_static: bool) -> Option<String> {
-    fuse_text_children_impl(el, ctx, allow_static, false)
+/// `take` gets each PLAIN part, which is handed to the accessor (JS `take`).
+fn fuse_text_children(
+    el: &JSXElement,
+    ctx: &mut Ctx,
+    allow_static: bool,
+    take: &mut dyn FnMut(String, &Expression, &mut Ctx) -> String,
+) -> Option<String> {
+    fuse_text_children_impl(el, ctx, allow_static, false, take)
 }
 
 /// Whether the client fuses this element's children (static mixes included):
 /// no lens span and no import. Mirrors JS `fuseTextChildren(el, true, true)`.
 fn fuse_text_children_probe(el: &JSXElement, ctx: &mut Ctx) -> bool {
-    fuse_text_children_impl(el, ctx, true, true).is_some()
+    fuse_text_children_impl(el, ctx, true, true, &mut |text, _, _| text).is_some()
 }
 
 fn fuse_text_children_impl(
@@ -8246,13 +8417,15 @@ fn fuse_text_children_impl(
     ctx: &mut Ctx,
     allow_static: bool,
     probe: bool,
+    take: &mut dyn FnMut(String, &Expression, &mut Ctx) -> String,
 ) -> Option<String> {
     if el.children.len() < 2 {
         return None;
     }
-    enum Part {
+    enum Part<'e, 'a> {
         Lit(String),
-        Expr(String),
+        Live(String),
+        Plain(String, &'e Expression<'a>),
     }
     let mut parts: Vec<Part> = Vec::new();
     let mut spans: Vec<(u32, u32, bool)> = Vec::new();
@@ -8295,18 +8468,7 @@ fn fuse_text_children_impl(
                 if contains_suspension(u, ctx) {
                     return None;
                 }
-                let (text, reactive) = match u {
-                    Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
-                        Some(body) => (slice_expr(body, ctx), true),
-                        None => (format!("({})()", slice_expr(u, ctx)), true),
-                    },
-                    Expression::FunctionExpression(_) => (format!("({})()", slice_expr(u, ctx)), true),
-                    _ => {
-                        let t = slice_expr(u, ctx);
-                        let r = is_dynamic(u, ctx);
-                        (t, r)
-                    }
-                };
+                let (text, reactive) = unwrap_accessor(u, ctx);
                 // The `_mountSlot` shapes of `process_one_child`, verbatim.
                 if is_children_expression(u, &text) {
                     return None;
@@ -8324,7 +8486,7 @@ fn fuse_text_children_impl(
                     return None;
                 }
                 let sp = u.span();
-                parts.push(Part::Expr(text));
+                parts.push(if reactive { Part::Live(text) } else { Part::Plain(text, u) });
                 spans.push((sp.start, sp.end, reactive));
                 if reactive {
                     any_reactive = true;
@@ -8358,13 +8520,28 @@ fn fuse_text_children_impl(
     }
     ctx.needs_fuse_import = true;
     let rendered: Vec<String> = parts
-        .iter()
+        .into_iter()
         .map(|p| match p {
-            Part::Lit(t) => ssr_static_lit(t),
-            Part::Expr(e) => e.clone(),
+            Part::Lit(t) => ssr_static_lit(&t),
+            Part::Live(t) => t,
+            Part::Plain(t, expr) => take(t, expr, ctx),
         })
         .collect();
     Some(format!("_fuse({})", rendered.join(", ")))
+}
+
+/// `text` with every marked value replaced by `value(n)`.
+fn replace_values(text: &str, value: impl Fn(usize) -> String) -> String {
+    text.split(VALUE_SENTINEL)
+        .enumerate()
+        .map(|(i, part)| {
+            if i % 2 == 0 {
+                part.to_string()
+            } else {
+                part.parse::<usize>().map(&value).unwrap_or_default()
+            }
+        })
+        .collect()
 }
 
 /// A PRESERVED expression hole (see `ssr_serialize_expr_child`), bracketed like
@@ -8375,10 +8552,11 @@ fn ssr_emit_preserved_expr_hole(
     sole: bool,
     marks: bool,
     inner: u8,
-    raw_is_jsx: bool,
     ctx: &mut Ctx,
 ) {
     let sp = expr.span();
+    let is_sequence = matches!(expr, Expression::SequenceExpression(_));
+    let ns = ctx.ssr_ns_path.clone();
     if sole {
         ctx.needs_esc_sole_import = true;
         buf.emit_source_hole_wrapped(
@@ -8387,9 +8565,9 @@ fn ssr_emit_preserved_expr_hole(
             "_escSole(",
             ")",
             true,
-            ctx.ssr_ns_path.clone(),
+            ns,
             inner,
-            raw_is_jsx,
+            is_sequence,
         );
     } else if marks {
         ctx.needs_esc_sole_import = true;
@@ -8400,9 +8578,9 @@ fn ssr_emit_preserved_expr_hole(
             "_escSole(",
             ")",
             true,
-            ctx.ssr_ns_path.clone(),
+            ns,
             inner,
-            raw_is_jsx,
+            is_sequence,
         );
         buf.emit_static("<!--/$-->");
     } else {
@@ -8417,9 +8595,9 @@ fn ssr_emit_preserved_expr_hole(
             "_esc(",
             ")",
             true,
-            ctx.ssr_ns_path.clone(),
+            ns,
             inner,
-            raw_is_jsx,
+            is_sequence,
         );
         if wrapped {
             buf.emit_static("<!--/$-->");
@@ -8469,9 +8647,6 @@ fn ssr_serialize_expr_child(
     } else {
         SSR_CLIENT_RAW
     };
-    // The client's `parent_eager_mount` for JSX that IS the container's
-    // expression (`{<div/>}`), and so for a preserved or lowered one.
-    let raw_is_jsx = matches!(raw, Expression::JSXElement(_) | Expression::JSXFragment(_));
     // A client-templated element PRESERVES an expression child that builds JSX
     // and walks it (`client_walks_hole`), so its JSX compiles like the h()
     // path's: a `.map` item takes a `<For>` row's semantics, and anything else
@@ -8487,9 +8662,7 @@ fn ssr_serialize_expr_child(
         let outer_owner = ctx.ssr_owner;
         ctx.ssr_client = SSR_CLIENT_NONE;
         ctx.ssr_owner = None;
-        ctx.ssr_next_eager = false;
         let lowered = ssr_lower_nested_elements(expr, ctx);
-        ctx.ssr_next_eager = false;
         ctx.ssr_client = outer_client;
         ctx.ssr_owner = outer_owner;
         if let Some(text) = lowered {
@@ -8507,7 +8680,7 @@ fn ssr_serialize_expr_child(
         if mode != SsrMode::Recursed || !ctx.ssr_ns_path.is_empty() {
             return false;
         }
-        ssr_emit_preserved_expr_hole(buf, expr, sole, marks, SSR_CLIENT_NONE, false, ctx);
+        ssr_emit_preserved_expr_hole(buf, expr, sole, marks, SSR_CLIENT_NONE, ctx);
         return true;
     }
     // recursed mode: matches handleJsxExpression's wrap decision.
@@ -8522,9 +8695,7 @@ fn ssr_serialize_expr_child(
     let outer_owner = ctx.ssr_owner;
     ctx.ssr_client = inner;
     ctx.ssr_owner = None;
-    ctx.ssr_next_eager = raw_is_jsx;
     let lowered = ssr_lower_nested_elements(expr, ctx);
-    ctx.ssr_next_eager = false;
     ctx.ssr_client = outer_client;
     ctx.ssr_owner = outer_owner;
     if lowered.is_none() && contains_jsx_in_expr(expr) {
@@ -8538,7 +8709,7 @@ fn ssr_serialize_expr_child(
         if mode == SsrMode::Recursed
             && slice_expr(expr, ctx) == ctx.source[sp.start as usize..sp.end as usize]
         {
-            ssr_emit_preserved_expr_hole(buf, expr, sole, marks, inner, raw_is_jsx, ctx);
+            ssr_emit_preserved_expr_hole(buf, expr, sole, marks, inner, ctx);
             return true;
         }
         // Kept as generated text: the hole renders the VNodes it builds as soon
@@ -8598,8 +8769,8 @@ fn ssr_try_for_keyed(buf: &mut SsrBuf, el: &JSXElement, ctx: &mut Ctx) -> bool {
     if jsx_tag_name(el) != "For" {
         return false;
     }
-    let mut each_text: Option<String> = None;
-    let mut by_text: Option<String> = None;
+    let mut each_expr: Option<&Expression> = None;
+    let mut by_expr: Option<&Expression> = None;
     for attr in &el.opening_element.attributes {
         let a = match attr {
             JSXAttributeItem::Attribute(a) => a,
@@ -8616,12 +8787,12 @@ fn ssr_try_for_keyed(buf: &mut SsrBuf, el: &JSXElement, ctx: &mut Ctx) -> bool {
             None => return false,
         };
         match name {
-            "each" => each_text = Some(slice_expr(expr, ctx)),
-            "by" => by_text = Some(slice_expr(expr, ctx)),
+            "each" => each_expr = Some(expr),
+            "by" => by_expr = Some(expr),
             _ => return false,
         }
     }
-    let (each_text, by_text) = match (each_text, by_text) {
+    let (each_expr, by_expr) = match (each_expr, by_expr) {
         (Some(e), Some(b)) => (e, b),
         _ => return false,
     };
@@ -8648,7 +8819,7 @@ fn ssr_try_for_keyed(buf: &mut SsrBuf, el: &JSXElement, ctx: &mut Ctx) -> bool {
         None => return false,
     };
     let cb = match jsx_expr_as_expression(&holder.expression).map(unwrap_type_layers) {
-        Some(Expression::ArrowFunctionExpression(a)) => a,
+        Some(Expression::ArrowFunctionExpression(a)) if !a.r#async => a, // as in a `.map`
         _ => return false,
     };
     let Some(body_expr) = cb.get_expression() else {
@@ -8667,7 +8838,6 @@ fn ssr_try_for_keyed(buf: &mut SsrBuf, el: &JSXElement, ctx: &mut Ctx) -> bool {
         ctx.ssr_client = SSR_CLIENT_NONE;
     }
     ctx.ssr_owner = None;
-    ctx.ssr_next_eager = false;
     let built = in_callback_scope(cb, ctx, |ctx| build_ssr_buf(body_el, SsrMode::ForItem, ctx));
     ctx.ssr_client = outer_client;
     ctx.ssr_owner = outer_owner;
@@ -8698,6 +8868,8 @@ fn ssr_try_for_keyed(buf: &mut SsrBuf, el: &JSXElement, ctx: &mut Ctx) -> bool {
     // the plain `_ssrItem` call when it declines. Mirrors the JS backend.
     let item_body = build_ssr_for_item_body(&item_buf, &param_text, ctx)
         .unwrap_or_else(|| ssr_call_text(&item_buf, SsrMode::ForItem, ctx));
+    let each_text = slice_expr(each_expr, ctx);
+    let by_text = slice_expr(by_expr, ctx);
     buf.emit_hole(format!(
         "_ssrForKeyed({}, {}, ({}) => {})",
         each_text, by_text, param_text, item_body
@@ -8764,7 +8936,7 @@ fn ssr_serialize_child(
                 } else {
                     SSR_CLIENT_NONE
                 };
-                buf.emit_source_hole(el.span().start, el.span().end, ctx.ssr_ns_path.clone(), client);
+                buf.emit_source_hole(el, client, ctx);
                 ctx.needs_ssr_node_import = true;
                 return true;
             }
@@ -8783,11 +8955,10 @@ fn ssr_serialize_element(buf: &mut SsrBuf, el: &JSXElement, mode: SsrMode, ctx: 
     // A `.map` item is sliced on the client, so it is never a template.
     let prev_client = ctx.ssr_client;
     let prev_owner = ctx.ssr_owner;
-    let eager = std::mem::replace(&mut ctx.ssr_next_eager, false);
     if mode == SsrMode::MapItem {
         ctx.ssr_client = SSR_CLIENT_RAW;
     }
-    ssr_enter_element(el, eager, ctx);
+    ssr_enter_element(el, ctx);
     let ok = ssr_serialize_element_body(buf, el, mode, ctx);
     ctx.ssr_client = prev_client;
     ctx.ssr_owner = prev_owner;
@@ -8821,6 +8992,9 @@ fn ssr_serialize_element_body(
     // Raw-text content is serialized by the runtime with a raw-text-safe
     // escape, not `escape_html` — bail so the bake can't drift (mirrors JS).
     if is_raw_text_element(tag) && !self_closing {
+        return false;
+    }
+    if is_text_only_element(tag) && !self_closing && !holds_one_text(el, Some(ctx)) {
         return false;
     }
     // Duplicate plain attrs (JSX last-wins) — baking both is parser-first-wins.
@@ -8865,7 +9039,8 @@ fn ssr_serialize_element_body(
         ctx.ssr_ns_path.push_str(ssr_ns_code(tag));
         // Text fusion (see `fuse_text_children`): ONE sole accessor child →
         // the `_escSole` shape, no markers on either side. Mirrors JS.
-        let ok = if let Some(fused) = fuse_text_children(el, ctx, false) {
+        let fused = fuse_text_children(el, ctx, false, &mut |text, _, _| text);
+        let ok = if let Some(fused) = fused {
             emit_esc_sole_hole(buf, fused, ctx);
             true
         } else {
@@ -8906,11 +9081,7 @@ fn ssr_call_text(buf: &SsrBuf, mode: SsrMode, ctx: &mut Ctx) -> String {
         .map(|s| ssr_static_lit(s))
         .collect::<Vec<_>>()
         .join(", ");
-    let holes_arr = if buf.holes.is_empty() {
-        String::new()
-    } else {
-        format!(", {}", buf.holes.join(", "))
-    };
+    let holes_arr: String = buf.holes.iter().map(|h| format!(", {}", h)).collect();
     let fn_name = match mode {
         SsrMode::MapItem | SsrMode::ForItem => {
             ctx.needs_ssr_item_import = true;
@@ -9062,30 +9233,6 @@ fn find_jsx_child_expr_by_span<'a>(
     None
 }
 
-/// Re-walk a preserved expression child with the flags its container position
-/// implies — the same set `handle_jsx_expression_child`'s plain-recurse tail
-/// uses — so nested roots transform exactly as the JS `walkNode(expr)` does.
-/// `eager`: the container's expression IS this JSX (not type- or paren-wrapped),
-/// which is the client's `parent_eager_mount` for it (`handle_jsx_expression_child`
-/// reads the RAW expression; `expr` here is the unwrapped one).
-fn walk_preserved_child_expr(expr: &Expression, eager: bool, ctx: &mut Ctx) {
-    let old = ctx.parent_is_jsx;
-    let old_eager = ctx.parent_eager_mount;
-    ctx.parent_is_jsx = false;
-    ctx.parent_eager_mount = eager;
-    let is_render_cb = matches!(
-        expr,
-        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
-    );
-    let old_cb = ctx.in_jsx_child_callback;
-    ctx.in_jsx_child_callback = is_render_cb;
-    slice_unsliced(expr, ctx);
-    walk_expression(expr, ctx);
-    ctx.in_jsx_child_callback = old_cb;
-    ctx.parent_is_jsx = old;
-    ctx.parent_eager_mount = old_eager;
-}
-
 fn find_jsx_element_by_span<'a>(
     el: &'a JSXElement<'a>,
     start: u32,
@@ -9161,9 +9308,7 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     // A top-level template has no baked ancestors: its holes inherit the
     // runtime namespace it renders in. Mirrors JS `trySsrTemplateEmit`.
     let outer_ns = std::mem::take(&mut ctx.ssr_ns_path);
-    ctx.ssr_next_eager = ctx.parent_eager_mount;
     let built = build_ssr_buf(el, SsrMode::Recursed, ctx);
-    ctx.ssr_next_eager = false;
     ctx.ssr_ns_path = outer_ns;
     let buf = match built {
         Some(b) => b,
@@ -9182,14 +9327,19 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
         .enumerate()
         .filter_map(|(i, o)| o.map(|sp| (i, sp)))
         .collect();
-
+    let is_whole = !buf.defer_jsx && preserved.is_empty();
+    // As in 0.59: an element that holds a component is rendered where it is placed, and the
+    // only child of a component when that component shows it. Everything else is read where
+    // the JSX stands. Mirrors the JS backend.
+    let is_only = needs_braces && !buf.holes.is_empty() && late_facts(ctx).only_content.contains(&el.span.start);
+    let deferred = !is_whole || is_only;
+    if deferred {
+        ctx.needs_ssr_deferred_import = true;
+    }
     if preserved.is_empty() {
-        let mut call = ssr_call_text(&buf, SsrMode::Recursed, ctx);
-        if buf.defer_jsx {
-            call = format!("_ssrDeferred(() => {})", call);
-            ctx.needs_ssr_deferred_import = true;
-        }
-        let text = brace_template_child(call, ctx);
+        let call = ssr_call_text(&buf, SsrMode::Recursed, ctx);
+        let call = if deferred { format!("_ssrDeferred(() => {})", call) } else { call };
+        let text = if needs_braces { format!("{{{}}}", call) } else { call };
         ctx.add_replacement(start, end, text);
         ctx.needs_ssr_import = true;
         return true;
@@ -9220,30 +9370,20 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     };
 
     let (first_idx, first_span) = preserved[0];
-    ctx.needs_ssr_deferred_import = true;
     // The whole call is wrapped in `_ssrDeferred(() => …)` — a hole is an
     // ordinary argument evaluated at the CALL SITE, which is wrong for a hole
     // that RENDERS a component (rendering pushes context; h() defers it).
     // Wrapping the CALL rather than the hole also makes it composable: a nested
     // `_ssr` collapses into this same call. Mirrors the JS backend exactly.
     let mut prefix = format!(
-        "_ssrDeferred(() => _ssr([{}]{}, {}",
+        "_ssrDeferred(() => _ssr([{}]{}, {}{}",
         statics_arr,
         generated_up_to(first_idx, &mut hole, &buf),
-        first_span.open
+        first_span.open,
+        first_span.bracket("(")
     );
-    // Bracketed emission: the closing edit adds the matching `)}`/`}` — so the
-    // lazy wrap is spelled out here rather than routed through
-    // `brace_template_child`, which owns a whole self-contained call.
-    let lazy_child =
-        needs_braces && ctx.parent_is_component_jsx_element && ctx.parent_component_has_sole_child;
     if needs_braces {
-        if lazy_child {
-            ctx.needs_lc_import = true;
-            prefix = format!("{{_lc(() => {}", prefix);
-        } else {
-            prefix = format!("{{{}", prefix);
-        }
+        prefix = format!("{{{}", prefix);
     }
     ctx.add_replacement(start, first_span.start, prefix);
     hole = first_idx + 1;
@@ -9251,11 +9391,13 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     for k in 1..preserved.len() {
         let (idx, span) = preserved[k];
         let between = format!(
-            "{}{}{}, {}",
+            "{}{}{}{}, {}{}",
+            preserved[k - 1].1.bracket(")"),
             ssr_ns_arg(&buf.hole_ns[preserved[k - 1].0]),
             preserved[k - 1].1.close,
             generated_up_to(idx, &mut hole, &buf),
-            span.open
+            span.open,
+            span.bracket("(")
         );
         ctx.add_replacement(preserved[k - 1].1.end, span.start, between);
         hole = idx + 1;
@@ -9265,31 +9407,199 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     let last = preserved[preserved.len() - 1].1;
     let last_ns = ssr_ns_arg(&buf.hole_ns[preserved[preserved.len() - 1].0]);
     let mut suffix = format!(
-        "{}{}{}))",
+        "{}{}{}{}))",
+        last.bracket(")"),
         last_ns,
         last.close,
         generated_up_to(buf.holes.len(), &mut hole, &buf)
     );
     if needs_braces {
-        suffix = if lazy_child {
-            format!("{})}}", suffix)
-        } else {
-            format!("{}}}", suffix)
-        };
+        suffix.push('}');
     }
     ctx.add_replacement(last.end, end, suffix);
 
-    // The preserved subtrees are NOT covered by any replacement above, so they
-    // still need their normal visit — reactive props, nested templates, signal
-    // auto-call. This is the whole point of preserving rather than re-emitting.
-    for (_, h) in &preserved {
+    walk_preserved_holes(el, &preserved, ctx);
+    ctx.needs_ssr_import = true;
+    true
+}
+
+/// Does a template with this root read its plain values when it is built? Mirrors
+/// jsx.ts `isReadWhenBuilt`.
+fn is_read_when_built(el: &JSXElement, facts: &LateFacts, ctx: &mut Ctx) -> bool {
+    if is_late_node(el, facts, ctx) {
+        return true;
+    }
+    client_templates_root(el, ctx)
+        && (facts.is_given(el.span.start) || template_root_key_text(el, ctx).is_some())
+        && !facts.at_once.contains(&el.span.start)
+}
+
+/// Mirrors jsx.ts `isLateNode`.
+fn is_late_node(el: &JSXElement, facts: &LateFacts, ctx: &Ctx) -> bool {
+    el.opening_element.attributes.iter().any(|attr| matches!(attr, JSXAttributeItem::SpreadAttribute(_)))
+        && facts.of_component.contains(&el.span.start)
+        && was_late_in_059(el, facts, ctx)
+}
+
+/// Did the compiler of 0.59 make this element, which has a spread, at its mount? Its own
+/// conditions, which must not follow those of today's templates. Mirrors jsx.ts
+/// `wasLateIn059`, which says why.
+fn was_late_in_059(el: &JSXElement, facts: &LateFacts, ctx: &Ctx) -> bool {
+    if is_self_closing(el) || element_contains_suspension(el, true) {
+        return false;
+    }
+    let attrs = &el.opening_element.attributes;
+    let first = attrs.iter().position(|attr| matches!(attr, JSXAttributeItem::SpreadAttribute(_))).unwrap_or(attrs.len());
+
+    attrs[first..].iter().all(|attr| matches!(attr, JSXAttributeItem::SpreadAttribute(sp) if !contains_jsx_in_expr(&sp.argument)))
+        && !attrs.iter().any(|attr| matches!(attr, JSXAttributeItem::Attribute(a) if jsx_attr_name(&a.name) == "key"))
+        && was_template_in_059(
+            el,
+            &attrs[..first],
+            ctx.templatize_component_children && facts.could_hold_component.contains(&el.span.start),
+        )
+}
+
+/// Mirrors jsx.ts `holdsSeenComponent`.
+fn holds_seen_component(el: &JSXElement, ctx: &mut Ctx) -> bool {
+    if !holds_component(&el.children) {
+        return false;
+    }
+    let facts = late_facts(ctx);
+    facts.of_component.contains(&el.span.start) && !facts.could_hold_component.contains(&el.span.start)
+}
+
+fn holds_component(children: &[JSXChild]) -> bool {
+    children.iter().any(|child| match child {
+        JSXChild::Element(el) => is_absorbable_component_child(el) || holds_component(&el.children),
+        JSXChild::Fragment(f) => holds_component(&f.children),
+        _ => false,
+    })
+}
+
+/// Without a spread: the element and what is in it. Mirrors jsx.ts `wasTemplateIn059`.
+fn was_template_in_059(el: &JSXElement, attrs: &[JSXAttributeItem], can_hold: bool) -> bool {
+    let tag = jsx_tag_name(el);
+    if tag.is_empty() || !is_lower_case(tag) || !attrs.iter().all(was_attr_in_059) {
+        return false;
+    }
+    if is_self_closing(el) {
+        return true;
+    }
+    // 0.59 looked at the tag alone (`false`: not in SVG as far as it knew).
+    let breaks_out = foreign_children_break_out(el, tag, children_foreign(el, tag, false));
+    if ((is_raw_text_element(tag) || is_void_element(tag)) && !el.children.is_empty()) || breaks_out {
+        return false;
+    }
+
+    were_children_in_059(&el.children, can_hold && absorbs_component_children(&el.children), can_hold)
+}
+
+fn was_attr_in_059(attr: &JSXAttributeItem) -> bool {
+    let JSXAttributeItem::Attribute(a) = attr else { return false };
+    let name = jsx_attr_name(&a.name);
+    let builds_jsx = || match &a.value {
+        Some(JSXAttributeValue::ExpressionContainer(c)) if name != "ref" && !is_event_handler(&name) => {
+            jsx_expr_as_expression(&c.expression).is_some_and(contains_jsx_in_expr)
+        }
+        _ => false,
+    };
+
+    name == "key" || !(is_tpl_property_only_attr(&name) || runtime_only_attr(a, &name) || builds_jsx())
+}
+
+fn were_children_in_059(children: &[JSXChild], absorb: bool, can_hold: bool) -> bool {
+    children.iter().all(|child| match child {
+        JSXChild::Text(_) => true,
+        JSXChild::Element(el) => {
+            (absorb && is_absorbable_component_child(el))
+                || was_template_in_059(el, &el.opening_element.attributes, can_hold)
+        }
+        JSXChild::ExpressionContainer(c) => {
+            !matches!(jsx_expr_as_expression(&c.expression), Some(Expression::JSXElement(_) | Expression::JSXFragment(_)))
+        }
+        JSXChild::Fragment(f) => were_children_in_059(&f.children, absorb, can_hold),
+        _ => false,
+    })
+}
+
+/// What a late element without a template takes where the JSX stands, `None` for one that is
+/// made there. Mirrors jsx.ts `lateNodeTakes`.
+fn late_node_takes(el: &JSXElement, ctx: &mut Ctx) -> TakeAs {
+    if ctx.ssr || !is_late_node(el, &late_facts(ctx), ctx) {
+        return None;
+    }
+    // As with a key: a counter that cannot be handed over alone keeps the element where it stands.
+    match take_as(Part::Element(el), el.span.start, true, ctx) {
+        None => Some(Vec::new()),
+        Some(names) if names.is_empty() => None,
+        names => names,
+    }
+}
+
+/// The argument of a value that is handed over, and what the element has in its place.
+/// Mirrors jsx.ts `handed`.
+fn handed(text: &str, how: &TakeAs, i: usize) -> (String, String) {
+    // Read when the element is built, by a function: only the names, if there are any, are taken.
+    let read = format!("() => ({})", text);
+    match how {
+        Some(names) if names.is_empty() => (text.to_string(), format!("__v{}", i)),
+        Some(names) => {
+            let names = names.join(", ");
+            (format!("(({}) => {})({})", names, read, names), format!("__v{}()", i))
+        }
+        None => (read, format!("__v{}()", i)),
+    }
+}
+
+/// `inner`, a function that is called later, gets values from the place where the JSX
+/// stands: `((__v0, __v1) => () => …)(n, sum.hours)`. Mirrors jsx.ts `handOver`.
+fn hand_over(inner: &str, args: &[String]) -> String {
+    format!("(({}) => {})({})", value_names(args.len()), inner, args.join(", "))
+}
+
+fn value_names(count: usize) -> String {
+    (0..count).map(|i| format!("__v{}", i)).collect::<Vec<_>>().join(", ")
+}
+
+/// How `part`, a plain value of the late element at `element`, gets to it. Mirrors
+/// jsx.ts `takeAs`.
+fn take_late(part: Part, element: u32, is_keyed: bool, ctx: &mut Ctx) -> TakeAs {
+    if !part_can_change(part, ctx) {
+        return None;
+    }
+    let facts = late_facts(ctx);
+    if !is_keyed && !facts.is_given(element) {
+        let end = match part {
+            Part::Expr(e) => e.span().end,
+            Part::Element(el) => el.span.end,
+        };
+        let waits = facts.in_jsx.contains(&element)
+            || file_elements(ctx).first_call(element).is_some_and(|call| end > call);
+        return if waits { None } else { Some(Vec::new()) };
+    }
+    take_as(part, element, is_keyed, ctx)
+}
+
+fn part_can_change(part: Part, ctx: &mut Ctx) -> bool {
+    match part {
+        Part::Expr(e) => can_change(e, ctx),
+        Part::Element(el) => can_change_jsx(el, ctx),
+    }
+}
+
+/// The preserved subtrees are not covered by any replacement of the call, so they
+/// still need their normal visit: reactive props, nested templates, signal
+/// auto-call. This is the whole point of preserving rather than re-emitting.
+fn walk_preserved_holes(el: &JSXElement, preserved: &[(usize, SrcHole)], ctx: &mut Ctx) {
+    for (_, h) in preserved {
         let prev_client = ctx.ssr_client;
         let prev_owner = ctx.ssr_owner;
         ctx.ssr_client = h.client;
         ctx.ssr_owner = None;
         if h.is_expr {
             if let Some(e) = find_jsx_child_expr_by_span(&el.children, h.start, h.end) {
-                walk_preserved_child_expr(e, h.eager, ctx);
+                walk_expr_child_unsliced(e, ctx);
             }
         } else if let Some(child) = find_jsx_element_by_span(el, h.start, h.end) {
             handle_jsx_element(child, ctx);
@@ -9297,78 +9607,516 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
         ctx.ssr_client = prev_client;
         ctx.ssr_owner = prev_owner;
     }
-
-    ctx.needs_ssr_import = true;
-    true
 }
 
 // ─── Template emit ───────────────────────────────────────────────────────────
 
-/// Count of children that survive JSX whitespace elision — the same rule the
-/// `<For>` holder check uses (`clean_jsx_text` reducing a JSXText to nothing
-/// means it is not a child).
-fn meaningful_child_count(el: &JSXElement) -> usize {
-    el.children
-        .iter()
-        .filter(|c| match c {
-            JSXChild::Text(t) => !clean_jsx_text(t.value.as_str()).is_empty(),
-            _ => true,
-        })
-        .count()
+// ── Late templates (jsx.ts "Late templates") ─────────────────────────────────
+
+/// What the file says about its bindings and about the elements that are
+/// mounted as soon as they are made. Mirrors jsx.ts `allBindingNames` and
+/// `isMountedAtOnce`; jsx.ts climbs the parents, this walk marks from above.
+#[derive(Default)]
+struct LateFacts {
+    declared: FxHashSet<String>,
+    /// Written somewhere, or a `var`, which can be declared again.
+    written: FxHashSet<String>,
+    at_once: FxHashSet<u32>,
+    /// Something stands in front of it in the fragment that is the root.
+    /// Mirrors the `isBehind` of jsx.ts `buildTemplateCall`.
+    behind: FxHashSet<u32>,
+    /// Children of a fragment.
+    in_fragment: FxHashSet<u32>,
+    /// The content of a component: its children, and those of a fragment or an element in its
+    /// children or props. Mirrors jsx.ts `isContentOfComponent`.
+    of_component: FxHashSet<u32>,
+    /// The only child of a component. Mirrors jsx.ts `isOnlyContent`.
+    only_content: FxHashSet<u32>,
+    /// Children of an element, not those in braces: `{open && <p />}`.
+    in_jsx: FxHashSet<u32>,
+    /// Where each element ends, by where it starts.
+    ends: FxHashMap<u32, u32>,
+    /// Children of an element, and an only child of a component. Mirrors jsx.ts
+    /// `couldHoldComponentIn059`.
+    could_hold_component: FxHashSet<u32>,
+    /// `{<p />}`: all that is in the braces.
+    in_braces: FxHashSet<u32>,
 }
 
-/// Brace a compiled-template call for its JSX-child position, making it LAZY
-/// when it is a component's SOLE child. Mirrors the JS backend's
-/// `braceTemplateChild` — see its doc comment for why the laziness is needed and
-/// why it stops at the sole-child case.
-fn brace_template_child(call: String, ctx: &mut Ctx) -> String {
-    if !ctx.parent_is_jsx {
-        return call;
+/// The elements among `children`, by where they start, and none in braces.
+fn child_elements<'c>(children: &'c [JSXChild]) -> impl Iterator<Item = u32> + 'c {
+    children.iter().filter_map(|c| match c {
+        JSXChild::Element(el) => Some(el.span.start),
+        _ => None,
+    })
+}
+
+impl LateFacts {
+    fn span_of(&self, element: u32) -> Span {
+        Span::new(element, self.ends.get(&element).copied().unwrap_or(element))
     }
-    // The re-mountable `_tpl` flag a CHILD position needs is written by
-    // `build_template_call` (its `remountable` argument), as the JS backend's
-    // `buildTemplateCall` writes it.
-    if !(ctx.parent_is_component_jsx_element && ctx.parent_component_has_sole_child) {
-        return format!("{{{}}}", call);
+
+    /// Mirrors jsx.ts `isGivenAsChild`.
+    fn is_given(&self, element: u32) -> bool {
+        self.in_fragment.contains(&element) || self.of_component.contains(&element)
     }
-    ctx.needs_lc_import = true;
-    format!("{{_lc(() => {})}}", call)
+}
+
+#[derive(Default)]
+struct LateFactsFinder {
+    facts: LateFacts,
+    in_var: bool,
+    /// In the JSX of a component, and in no function there.
+    in_component: bool,
+    /// `ctx.client_tpl_components`.
+    has_tpl_components: bool,
+}
+
+/// What stands in front of a part of a fragment. Mirrors jsx.ts `partsInFront`.
+#[derive(Clone, Copy, Default)]
+struct InFront {
+    /// Mirrors `showsSomething`.
+    shows: bool,
+    /// Mirrors `runsAtItsMount`.
+    runs: bool,
+}
+
+impl LateFactsFinder {
+    fn mark_content(&mut self, children: &[JSXChild]) {
+        self.facts.of_component.extend(child_elements(children));
+    }
+
+    /// `expr` is what a component returns, or a `<For>` row.
+    fn mark_root(&mut self, expr: &Expression, front: InFront) {
+        match unwrap_type_layers(expr) {
+            Expression::JSXElement(el) => self.mark_root_part(el, front),
+            Expression::JSXFragment(f) => self.mark_fragment(f, front),
+            Expression::ConditionalExpression(c) => {
+                self.mark_root(&c.consequent, front);
+                self.mark_root(&c.alternate, front);
+            }
+            Expression::LogicalExpression(l) => {
+                self.mark_root(&l.left, front);
+                self.mark_root(&l.right, front);
+            }
+            _ => {}
+        }
+    }
+
+    /// Mirrors jsx.ts `isRootPart`, and in `at_once` `isMountedAtOnce`.
+    fn mark_root_part(&mut self, el: &JSXElement, front: InFront) {
+        if !front.runs {
+            self.facts.at_once.insert(el.span.start);
+        }
+        if front.shows {
+            self.facts.behind.insert(el.span.start);
+        }
+    }
+
+    fn mark_fragment(&mut self, fragment: &JSXFragment, mut front: InFront) {
+        for child in &fragment.children {
+            match child {
+                JSXChild::Element(el) => self.mark_root_part(el, front),
+                JSXChild::Fragment(f) => self.mark_fragment(f, front),
+                JSXChild::ExpressionContainer(c) => match jsx_expr_as_expression(&c.expression) {
+                    Some(e) => self.mark_root(e, front),
+                    None => continue,
+                },
+                JSXChild::Text(t) if t.value.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n')) => continue,
+                _ => {}
+            }
+            front = InFront { shows: true, runs: front.runs || self.runs_at_its_mount(child) };
+        }
+    }
+
+    /// Mirrors jsx.ts `runsAtItsMount`. An element with a spread counts without asking
+    /// `has_live_spread`, and a mix in a `<title>` without asking whether it fuses: both
+    /// need the scope of the element.
+    fn runs_at_its_mount(&self, child: &JSXChild) -> bool {
+        match child {
+            JSXChild::Text(_) => false,
+            JSXChild::Fragment(f) => f.children.iter().any(|c| self.runs_at_its_mount(c)),
+            JSXChild::ExpressionContainer(c) => jsx_expr_as_expression(&c.expression).is_some_and(|e| !e.is_literal()),
+            JSXChild::Element(el) if el.opening_element.attributes.iter().any(|a| matches!(a, JSXAttributeItem::SpreadAttribute(_))) => true,
+            // `false`: above a part of a root fragment there are only fragments, so no `<svg>`.
+            JSXChild::Element(el) if !is_self_closing(el) => template_element_count(el, true, self.has_tpl_components, false, None) < 1,
+            JSXChild::Element(el) => {
+                let is_fixed = |a: &JSXAttributeItem| matches!(a, JSXAttributeItem::Attribute(a) if matches!(&a.value, None | Some(JSXAttributeValue::StringLiteral(_))));
+
+                is_component_element(el) || !el.opening_element.attributes.iter().all(is_fixed)
+            }
+            JSXChild::Spread(_) => true,
+        }
+    }
+
+    fn mark_body<'a>(&mut self, body: &FunctionBody<'a>) {
+        struct Returns<'f>(&'f mut LateFactsFinder);
+        impl<'a, 'f> Visit<'a> for Returns<'f> {
+            fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+            fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+            fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
+                if let Some(e) = &it.argument {
+                    self.0.mark_root(e, InFront::default());
+                }
+                oxc_ast_visit::walk::walk_return_statement(self, it);
+            }
+        }
+        Returns(self).visit_function_body(body);
+    }
+
+    fn mark_function(&mut self, expr: &Expression) {
+        match expr {
+            Expression::ArrowFunctionExpression(a) if !a.r#async => match a.get_expression() {
+                Some(e) => self.mark_root(e, InFront::default()),
+                None => {
+                    if let ArrowFunctionBody::FunctionBody(body) = &a.body {
+                        self.mark_body(body);
+                    }
+                }
+            },
+            Expression::FunctionExpression(f) if !f.r#async && !f.generator => {
+                if let Some(body) = &f.body {
+                    self.mark_body(body);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl<'a> Visit<'a> for LateFactsFinder {
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        let name = it.name.to_string();
+        let names = if self.in_var { &mut self.facts.written } else { &mut self.facts.declared };
+        names.insert(name);
+    }
+    // Not bindings of a value, or not declared by this file.
+    fn visit_import_declaration(&mut self, _: &ImportDeclaration<'a>) {}
+    fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+    fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
+    fn visit_ts_type_alias_declaration(&mut self, _: &TSTypeAliasDeclaration<'a>) {}
+    fn visit_ts_interface_declaration(&mut self, _: &TSInterfaceDeclaration<'a>) {}
+    fn visit_ts_enum_declaration(&mut self, _: &TSEnumDeclaration<'a>) {}
+    fn visit_ts_namespace_declaration(&mut self, it: &TSNamespaceDeclaration<'a>) {
+        self.visit_ts_namespace_declaration_body(&it.body);
+    }
+
+    fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+        if let Some(id) = plain::simple_target_identifier(it) {
+            self.facts.written.insert(id.name.to_string());
+        }
+        oxc_ast_visit::walk::walk_simple_assignment_target(self, it);
+    }
+    fn visit_assignment_target_property_identifier(&mut self, it: &AssignmentTargetPropertyIdentifier<'a>) {
+        self.facts.written.insert(it.binding.name.to_string());
+        oxc_ast_visit::walk::walk_assignment_target_property_identifier(self, it);
+    }
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        let outer = std::mem::replace(&mut self.in_var, false);
+        oxc_ast_visit::walk::walk_expression(self, it);
+        self.in_var = outer;
+    }
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        for d in &it.declarations {
+            let outer = std::mem::replace(&mut self.in_var, it.kind == VariableDeclarationKind::Var);
+            self.visit_binding_pattern(&d.id);
+            self.in_var = outer;
+            if let Some(init) = &d.init {
+                if let BindingPattern::BindingIdentifier(id) = &d.id {
+                    if is_capitalized(id.name.as_str()) {
+                        self.mark_function(init);
+                    }
+                }
+                self.visit_expression(init);
+            }
+        }
+    }
+    fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+        if it.is_function_declaration() && is_capitalized_fn_decl(it) && !it.r#async && !it.generator {
+            if let Some(body) = &it.body {
+                self.mark_body(body);
+            }
+        }
+        let outer = std::mem::replace(&mut self.in_component, false);
+        oxc_ast_visit::walk::walk_function(self, it, flags);
+        self.in_component = outer;
+    }
+    fn visit_jsx_fragment(&mut self, it: &JSXFragment<'a>) {
+        self.facts.in_fragment.extend(child_elements(&it.children));
+        if self.in_component {
+            self.mark_content(&it.children);
+        }
+        oxc_ast_visit::walk::walk_jsx_fragment(self, it);
+    }
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        let outer = std::mem::replace(&mut self.in_component, false);
+        oxc_ast_visit::walk::walk_arrow_function_expression(self, it);
+        self.in_component = outer;
+    }
+    fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+        self.facts.ends.insert(it.span.start, it.span.end);
+        let outer = self.in_component;
+        self.in_component |= is_component_element(it);
+        self.facts.in_jsx.extend(child_elements(&it.children));
+        if is_component_element(it) {
+            let mut shown = it.children.iter().filter(|c| !matches!(c, JSXChild::Text(t) if clean_jsx_text(&t.value).is_empty()));
+            if let (Some(JSXChild::Element(only)), None) = (shown.next(), shown.next()) {
+                self.facts.only_content.insert(only.span.start);
+            }
+        }
+        if self.in_component {
+            self.mark_content(&it.children);
+        }
+        let mut kids = it.children.iter().filter(|c| !matches!(c, JSXChild::Text(t) if clean_jsx_text(t.value.as_str()).is_empty()));
+        if !is_component_element(it) && !jsx_tag_name(it).is_empty() {
+            self.facts.could_hold_component.extend(kids.filter_map(|c| match c {
+                JSXChild::Element(el) => Some(el.span.start),
+                _ => None,
+            }));
+        } else if let (true, Some(JSXChild::Element(el)), None) = (is_component_element(it), kids.next(), kids.next()) {
+            self.facts.could_hold_component.insert(el.span.start);
+        }
+        if jsx_tag_name(it) == "For" {
+            for child in &it.children {
+                if let JSXChild::ExpressionContainer(c) = child {
+                    if let Some(e) = jsx_expr_as_expression(&c.expression) {
+                        self.mark_function(e);
+                    }
+                }
+            }
+        }
+        oxc_ast_visit::walk::walk_jsx_element(self, it);
+        self.in_component = outer;
+    }
+    fn visit_jsx_expression_container(&mut self, it: &JSXExpressionContainer<'a>) {
+        if let JSXExpression::JSXElement(el) = &it.expression {
+            self.facts.in_braces.insert(el.span.start);
+        }
+        oxc_ast_visit::walk::walk_jsx_expression_container(self, it);
+    }
+}
+
+fn is_written(name: &str, ctx: &mut Ctx) -> bool {
+    late_facts(ctx).written.contains(name)
+}
+
+fn late_facts(ctx: &mut Ctx) -> std::rc::Rc<LateFacts> {
+    if let Some(f) = &ctx.late_facts {
+        return f.clone();
+    }
+    let mut finder = LateFactsFinder { has_tpl_components: ctx.client_tpl_components, ..Default::default() };
+    finder.visit_program(ctx.program);
+    let facts = std::rc::Rc::new(finder.facts);
+    ctx.late_facts = Some(facts.clone());
+    facts
+}
+
+/// `element`: where it starts.
+fn is_mounted_at_once(element: u32, ctx: &mut Ctx) -> bool {
+    ctx.cond_arms.contains(&element) || late_facts(ctx).at_once.contains(&element)
+}
+
+/// What the elements of the file call and place, found once.
+fn file_elements(ctx: &mut Ctx) -> std::rc::Rc<Elements> {
+    if let Some(elements) = &ctx.elements {
+        return elements.clone();
+    }
+    let variables = taken_values(ctx);
+    prepare_plain_calls(ctx);
+    let elements = std::rc::Rc::new(Elements::new(ctx.program, variables, ctx));
+    ctx.elements = Some(elements.clone());
+    elements
+}
+
+/// Is a template with this root built where the JSX stands, though it is a value? Mirrors
+/// jsx.ts `isBuiltHere`; the rule is in `built-here.ts`.
+fn is_built_here(el: &JSXElement, ctx: &mut Ctx) -> bool {
+    if waits_for_mount(el, &late_facts(ctx), ctx) {
+        return false;
+    }
+    prepare_plain_calls(ctx);
+    !is_known_element(el, &taken_values(ctx), ctx)
+}
+
+/// The same for the warning in `read_once.rs`, which asks about an element that reads a
+/// variable. `None`: it is no template. Mirrors jsx.ts `templateBuiltAt`.
+fn template_built_at(el: &JSXElement, facts: &LateFacts, ctx: &mut Ctx) -> Option<BuiltAt> {
+    client_templates_root(el, ctx).then(|| if waits_for_mount(el, facts, ctx) { BuiltAt::Mount } else { BuiltAt::Jsx })
+}
+
+#[derive(PartialEq)]
+enum BuiltAt {
+    Jsx,
+    Mount,
+}
+
+/// Mirrors jsx.ts `waitsForMount`.
+fn waits_for_mount(el: &JSXElement, facts: &LateFacts, ctx: &Ctx) -> bool {
+    struct Components(bool);
+    impl<'a> Visit<'a> for Components {
+        fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+            self.0 |= is_component_element(it);
+            if !self.0 {
+                oxc_ast_visit::walk::walk_jsx_element(self, it);
+            }
+        }
+    }
+    let start = el.span.start;
+    if template_root_key_text(el, ctx).is_some() || facts.in_jsx.contains(&start) || facts.in_fragment.contains(&start) {
+        return true;
+    }
+    if !facts.in_braces.contains(&start) {
+        return false;
+    }
+    let mut components = Components(false);
+    components.visit_jsx_element(el);
+    components.0
+}
+
+/// Can this expression have another value at the mount than where the JSX
+/// stands? Mirrors jsx.ts `canChange`, arm by arm.
+fn can_change(expr: &Expression, ctx: &mut Ctx) -> bool {
+    let mut finder = ChangeFinder { ctx, found: false };
+    finder.visit_expression(expr);
+    finder.found
+}
+
+fn can_change_jsx(el: &JSXElement, ctx: &mut Ctx) -> bool {
+    let mut finder = ChangeFinder { ctx, found: false };
+    finder.visit_jsx_element(el);
+    finder.found
+}
+
+fn can_change_container(c: &JSXExpressionContainer, ctx: &mut Ctx) -> bool {
+    let mut finder = ChangeFinder { ctx, found: false };
+    finder.visit_jsx_expression_container(c);
+    finder.found
+}
+
+struct ChangeFinder<'c, 's> {
+    ctx: &'c mut Ctx<'s>,
+    found: bool,
+}
+
+impl<'a, 'c, 's> Visit<'a> for ChangeFinder<'c, 's> {
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        if self.found {
+            return;
+        }
+        let e = unwrap_type_layers(it);
+        match e {
+            Expression::StaticMemberExpression(_)
+            | Expression::ComputedMemberExpression(_)
+            | Expression::PrivateFieldExpression(_)
+            | Expression::ThisExpression(_)
+            | Expression::NewExpression(_)
+            | Expression::TaggedTemplateExpression(_)
+            | Expression::AssignmentExpression(_)
+            | Expression::UpdateExpression(_)
+            | Expression::AwaitExpression(_)
+            | Expression::YieldExpression(_)
+            | Expression::ImportExpression(_) => self.found = true,
+            Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ClassExpression(_) => {}
+            Expression::CallExpression(c) => self.visit_call_expression(c),
+            _ => oxc_ast_visit::walk::walk_expression(self, e),
+        }
+    }
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if is_global_pure_static_call(it, self.ctx) {
+            return;
+        }
+        if !is_pure_coercion_call(it) {
+            self.found = true;
+            return;
+        }
+        for arg in &it.arguments {
+            self.visit_argument(arg);
+        }
+    }
+    fn visit_member_expression(&mut self, _: &MemberExpression<'a>) {
+        self.found = true;
+    }
+    fn visit_spread_element(&mut self, _: &SpreadElement<'a>) {
+        self.found = true;
+    }
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        let name = it.name.as_str();
+        if name == "undefined" {
+            return;
+        }
+        let facts = late_facts(self.ctx);
+        self.found |= facts.written.contains(name) || !facts.declared.contains(name);
+    }
+    fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+    fn visit_ts_type_parameter_instantiation(&mut self, _: &TSTypeParameterInstantiation<'a>) {}
+    fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+        match &it.opening_element.name {
+            JSXElementName::MemberExpression(_) => {
+                self.found = true;
+                return;
+            }
+            JSXElementName::IdentifierReference(id) => {
+                if late_facts(self.ctx).written.contains(id.name.as_str()) {
+                    self.found = true;
+                    return;
+                }
+            }
+            _ => {}
+        }
+        for attr in &it.opening_element.attributes {
+            match attr {
+                JSXAttributeItem::Attribute(a) => {
+                    if let Some(v) = &a.value {
+                        self.visit_jsx_attribute_value(v);
+                    }
+                }
+                JSXAttributeItem::SpreadAttribute(s) => {
+                    if !is_dynamic(&s.argument, self.ctx) {
+                        self.visit_expression(&s.argument);
+                    }
+                }
+            }
+        }
+        for child in &it.children {
+            self.visit_jsx_child(child);
+        }
+    }
+    fn visit_jsx_expression_container(&mut self, it: &JSXExpressionContainer<'a>) {
+        if let Some(e) = jsx_expr_as_expression(&it.expression) {
+            if !is_dynamic(e, self.ctx) {
+                self.visit_expression(e);
+            }
+        }
+    }
 }
 
 fn try_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     if ctx.ssr || ctx.wrapped_jsx_depth > 0 {
         return false;
     }
-    if is_self_closing(el) {
+    if is_self_closing(el) || holds_seen_component(el, ctx) {
         return false;
     }
-    // Ordering gate — see `Ctx::parent_eager_mount`. Only templates that MOUNT
-    // something are ordered against a component's setup, so a purely static
-    // template is unaffected and keeps emitting everywhere it did. Mirrors the
-    // JS backend's `tplComponentChildren && templateAbsorbsComponent(node) &&
-    // templateMountIsEagerlyOrdered(node)`.
-    if ctx.templatize_component_children
-        && ctx.parent_eager_mount
-        && template_absorbs_component(&el.children)
-    {
-        return false;
-    }
-    let elem_count = template_element_count(el, true, ctx.templatize_component_children);
-    if elem_count < 1 {
+    let elem_count = template_element_count(el, true, ctx.templatize_component_children, in_foreign_content(el, ctx), Some(ctx));
+    if elem_count < 1 || has_live_spread(el, ctx) {
         return false;
     }
     let mut holes: Vec<Span> = Vec::new();
-    // A template in a CHILD position is built once and may be torn down then
-    // mounted again as the same object (`<Show>` re-showing): re-mountable.
-    let remountable = ctx.parent_is_jsx;
-    let tpl_call = match build_template_call(el, ctx, &mut holes, remountable) {
-        Some(s) => s,
+    let late = !is_mounted_at_once(el.span.start, ctx);
+    let tpl_call = match build_template_call(el, ctx, &mut holes, late) {
+        Some(c) => c,
         None => return false,
     };
     let start = el.span().start;
     let end = el.span().end;
-    let braced = brace_template_child(tpl_call, ctx);
-    ctx.needs_tpl_import = true;
+    if tpl_call.is_ns {
+        ctx.needs_tpl_ns_import = true;
+    } else {
+        ctx.needs_tpl_import = true;
+    }
+    let braced = if ctx.parent_is_jsx { format!("{{{}}}", tpl_call.text) } else { tpl_call.text };
 
     if holes.is_empty() {
         ctx.add_replacement(start, end, braced);
@@ -9380,8 +10128,7 @@ fn try_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     // The same preserved-hole shape `try_ssr_template_emit` uses. An absorbed
     // COMPONENT child keeps its OWN source range, so the recursive
     // `handle_jsx_element` calls below still transform it in place: `_rp` on its
-    // props, `_lc` on its own sole child, nested `_tpl`. Emitting SLICED text
-    // instead silently froze every signal-driven prop under a templatized
+    // props, nested `_tpl`. Emitting SLICED text instead silently froze every signal-driven prop under a templatized
     // skeleton (6/26 on `ui-showcase-regression` on the JS side), because a
     // slice is taken before those transformations exist and the walk never
     // revisits the subtree.
@@ -9437,18 +10184,17 @@ fn try_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
             // A `_cond` arm (`emit_cond_child`): the branch JSX of a conditional
             // child, walked like the rest of that child would have been.
             // Mirrors jsx.ts `walkUnslicedExpr(hole)` on the arm.
-            walk_preserved_child_expr(e, false, ctx);
+            walk_expr_child_unsliced(e, ctx);
         } else if let Some(e) = find_jsx_child_expr_by_span(&el.children, hole.start, hole.end) {
             // An expression child that builds JSX (`process_one_child`): walked
             // like the h() path's unsliced expression child. Its JSX is never
-            // the container's direct expression (that bails the template), so
-            // no root inside it is eagerly ordered. Mirrors jsx.ts
-            // `walkUnslicedExpr(hole)`.
+            // the container's direct expression (that bails the template).
+            // Mirrors jsx.ts `walkUnslicedExpr(hole)`.
             let h_path = ctx.h_path_holes.contains(&hole.start);
             if h_path {
                 ctx.wrapped_jsx_depth += 1;
             }
-            walk_preserved_child_expr(e, false, ctx);
+            walk_expr_child_unsliced(e, ctx);
             if h_path {
                 ctx.wrapped_jsx_depth -= 1;
             }
@@ -9460,28 +10206,25 @@ fn try_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
 
 fn has_bail_attr(el: &JSXElement, is_root: bool) -> bool {
     let mut saw_spread = false;
-    let mut saw_key = false;
+    // Something before the spread that the spread cannot simply overwrite.
+    let mut saw_binding = false;
     for attr in &el.opening_element.attributes {
+        // JSX object semantics: the LAST write of a name is the only one, so
+        // only plain values may precede a template's spread and nothing may
+        // follow it. Bail to h(), which is correct by construction. Mirrors
+        // `hasBailAttr` in `src/jsx.ts`.
+        if saw_spread {
+            return true;
+        }
         match attr {
             JSXAttributeItem::SpreadAttribute(sp) => {
                 // A spread that builds JSX is walked on the h() path (#4797).
-                if contains_jsx_in_expr(&sp.argument) {
+                if !is_root || saw_binding || contains_jsx_in_expr(&sp.argument) {
                     return true;
                 }
-                if is_root {
-                    saw_spread = true;
-                    continue;
-                }
-                return true;
+                saw_spread = true;
             }
             JSXAttributeItem::Attribute(a) => {
-                // A plain attribute AFTER a spread must win over the spread's
-                // key (JSX object semantics); the template path applied the
-                // spread LAST. Bail to h(), which is correct by construction.
-                // Mirrors `hasBailAttr` in `src/jsx.ts`.
-                if saw_spread {
-                    return true;
-                }
                 // A NAMESPACED name (`xlink:href`) is NOT a bail any more: every
                 // reader in this backend goes through `jsx_attr_name`, so the
                 // qualified name reaches the static bake, the dynamic `_setAttr`
@@ -9493,6 +10236,19 @@ fn has_bail_attr(el: &JSXElement, is_root: bool) -> bool {
                 // in Chromium). The namespace is now resolved in the runtime, so
                 // both paths agree. Mirrors `hasBailAttr` in `src/jsx.ts`.
                 let name = jsx_attr_name(&a.name);
+                // An element that an earlier compile handed to `_liveSpread`.
+                if name.starts_with("_spread") {
+                    return true;
+                }
+                // A `key` too: a spread may carry its own, and the JSX
+                // runtime's precedence between the two is not something a
+                // template reproduces.
+                if matches!(&a.value, Some(JSXAttributeValue::ExpressionContainer(_)))
+                    || name == "style"
+                    || name == "key"
+                {
+                    saw_binding = true;
+                }
                 if name == "key" {
                     // KEYED ELEMENTS (see `template_key_text`). A nested
                     // element's key has no reader — its parent is a DOM
@@ -9504,10 +10260,12 @@ fn has_bail_attr(el: &JSXElement, is_root: bool) -> bool {
                     if is_root && !key_attr_templatable(a) {
                         return true;
                     }
-                    saw_key = is_root;
                     continue;
                 }
                 if is_tpl_property_only_attr(&name) {
+                    return true;
+                }
+                if runtime_only_attr(a, &name) {
                     return true;
                 }
                 // A non-handler, non-ref attribute value that BUILDS JSX: the
@@ -9527,10 +10285,19 @@ fn has_bail_attr(el: &JSXElement, is_root: bool) -> bool {
             }
         }
     }
-    // A spread may carry its own `key`, and the JSX runtime's precedence
-    // between it and the written one is not something a template reproduces:
-    // a keyed root with any spread keeps the h() path.
-    saw_key && saw_spread
+    // A spread's own `children` fill an element written without any.
+    saw_spread && meaningful_child_count(el) == 0
+}
+
+/// Count of children that survive JSX whitespace elision.
+fn meaningful_child_count(el: &JSXElement) -> usize {
+    el.children
+        .iter()
+        .filter(|c| match c {
+            JSXChild::Text(t) => !clean_jsx_text(t.value.as_str()).is_empty(),
+            _ => true,
+        })
+        .count()
 }
 
 /// Can a template ROOT's `key` be emitted exactly as `_tpl`'s fourth argument?
@@ -9572,19 +10339,59 @@ fn template_root_key_text(el: &JSXElement, ctx: &Ctx) -> Option<String> {
     text
 }
 
+/// `template_root_key_text` for a late element. The content of a component can be hidden until
+/// there is something to read, `<Show when={user}><p key={user().id}>`, so its key is a function
+/// that the item calls when somebody asks for the key. A counter is taken where the JSX stands.
+/// Mirrors jsx.ts `lateKeyArg`.
+fn late_key_text(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
+    let text = template_root_key_text(el, ctx)?;
+    let value = el.opening_element.attributes.iter().rev().find_map(|attr| match attr {
+        JSXAttributeItem::Attribute(a) if jsx_attr_name(&a.name) == "key" => Some(&a.value),
+        _ => None,
+    });
+    let Some(Some(JSXAttributeValue::ExpressionContainer(c))) = value else { return Some(text) };
+    let Some(expr) = jsx_expr_as_expression(&c.expression) else { return Some(text) };
+    let is_plain = matches!(expr, Expression::Identifier(_)) || expr.is_literal();
+    if is_plain || !late_facts(ctx).of_component.contains(&el.span.start) {
+        return Some(text);
+    }
+    let mut changes = ChangesVariable(false);
+    changes.visit_expression(expr);
+    let names = if changes.0 { Some(Vec::new()) } else { take_as(Part::Expr(expr), el.span.start, true, ctx) };
+
+    Some(if names.as_ref().is_some_and(|names| names.is_empty()) { text } else { handed(&text, &names, 0).0 })
+}
+
+/// `key={n++}`. Mirrors jsx.ts `changesVariable`.
+struct ChangesVariable(bool);
+
+impl<'a> Visit<'a> for ChangesVariable {
+    fn visit_update_expression(&mut self, _: &UpdateExpression<'a>) {
+        self.0 = true;
+    }
+    fn visit_assignment_expression(&mut self, _: &AssignmentExpression<'a>) {
+        self.0 = true;
+    }
+}
+
 /// Props the h() path writes as a DOM PROPERTY with no content attribute under
 /// the prop's own (lowercased) name — inner content (`innerHTML`, sanitized on
-/// the h() path), the `default*` reset values, attribute-less media state, and
-/// the two dashed attributes. The template can only produce an attribute under
+/// the h() path), the two that replace the element itself (refused there), the
+/// `default*` reset values, attribute-less media state, and the two dashed
+/// attributes. The template can only produce an attribute under
 /// the JSX spelling (`innerHTML={x()}` wrote an `innerhtml` attribute, #4473),
 /// so an element carrying one bails to h(). Mirrors `TPL_PROPERTY_ONLY_ATTRS`
 /// in `src/jsx.ts`.
 fn is_tpl_property_only_attr(name: &str) -> bool {
     matches!(
         name,
-        "innerHTML"
+        // Content written as a prop: the JSX runtime puts it into the element.
+        "children"
+            | "innerHTML"
             | "textContent"
             | "innerText"
+            | "outerHTML"
+            | "outerText"
             | "defaultValue"
             | "defaultChecked"
             | "defaultSelected"
@@ -9637,33 +10444,6 @@ fn is_absorbable_component_child(el: &JSXElement) -> bool {
     }
 }
 
-/// Does this element tree absorb any COMPONENT child into its template?
-/// Mirrors `flatten_children`'s recursion EXACTLY, fragments included and at any
-/// depth: a one-level fragment scan would report "absorbs nothing" for
-/// `<div><><><Comp/></></></div>` while the emit happily absorbed it — the
-/// ordering gate would then be skipped for a shape that needs it.
-fn template_absorbs_component(children: &[JSXChild]) -> bool {
-    for child in children {
-        match child {
-            JSXChild::Element(el) => {
-                if is_absorbable_component_child(el) {
-                    return true;
-                }
-                if !is_self_closing(el) && template_absorbs_component(&el.children) {
-                    return true;
-                }
-            }
-            JSXChild::Fragment(frag) => {
-                if template_absorbs_component(&frag.children) {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
 /// Does this child list absorb its COMPONENT children into the enclosing
 /// template? Mirrors `absorbsComponentChildren` in the JS backend.
 ///
@@ -9703,7 +10483,42 @@ fn absorbs_component_children(children: &[JSXChild]) -> bool {
     kinds[..first].iter().all(|k| *k == 0) && kinds[first..].iter().all(|k| *k == 1)
 }
 
-fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) -> i32 {
+/// Is `el` in SVG/MathML content by its JSX ancestry (`collect_foreign_content`)?
+/// Mirrors jsx.ts `inForeignContent`.
+fn in_foreign_content(el: &JSXElement, ctx: &Ctx) -> bool {
+    ctx.foreign_elements.contains(&el.span().start)
+}
+
+/// Whether the children of a `<title>` or a `<textarea>` need no comment to mark
+/// a place between them: text, one expression, or a mix that fuses. Mirrors JS
+/// `holdsOneText`. Without `ctx` a mix counts as one that does not fuse.
+fn holds_one_text(el: &JSXElement, ctx: Option<&mut Ctx>) -> bool {
+    let mut expressions = 0;
+    let mut texts = 0;
+    for child in &el.children {
+        match child {
+            JSXChild::Text(text) => {
+                if !clean_jsx_text(text.value.as_str()).is_empty() {
+                    texts += 1;
+                }
+            }
+            JSXChild::ExpressionContainer(container) => {
+                if let Some(expr) = jsx_expr_as_expression(&container.expression) {
+                    if contains_jsx_in_expr(expr) {
+                        return false;
+                    }
+                    expressions += 1;
+                }
+            }
+            _ => return false,
+        }
+    }
+    expressions == 0 || expressions + texts == 1 || ctx.is_some_and(|ctx| fuse_text_children_probe(el, ctx))
+}
+
+/// `foreign`: `el` sits in SVG/MathML content, so an HTML breakout tag in it
+/// (below an h() SVG host too) keeps the h() path.
+fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool, foreign: bool, mut ctx: Option<&mut Ctx>) -> i32 {
     let tag = jsx_tag_name(el);
     if tag.is_empty() || !is_lower_case(tag) {
         return -1;
@@ -9724,9 +10539,13 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) 
     if (is_raw_text_element(tag) || is_void_element(tag)) && !el.children.is_empty() {
         return -1;
     }
+    if is_text_only_element(tag) && !holds_one_text(el, ctx.as_deref_mut()) {
+        return -1;
+    }
     // A child the parser would move out of SVG/MathML content keeps the h()
     // path, which builds it in place (mirrors JS `foreignChildrenBreakOut`).
-    if foreign_children_break_out(el, tag) {
+    let inner = children_foreign(el, tag, foreign);
+    if foreign_children_break_out(el, tag, inner) {
         return -1;
     }
     let mut count = 1;
@@ -9734,7 +10553,7 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) 
     // children — a fragment flattens into its enclosing element's child list.
     let absorb = tpl_components && absorbs_component_children(&el.children);
     for child in &el.children {
-        let c = count_child_for_template(child, absorb, tpl_components);
+        let c = count_child_for_template(child, absorb, tpl_components, inner, ctx.as_deref_mut());
         if c == -1 {
             return -1;
         }
@@ -9751,6 +10570,8 @@ fn count_child_for_template(
     child: &JSXChild,
     absorb_components: bool,
     tpl_components: bool,
+    foreign: bool,
+    ctx: Option<&mut Ctx>,
 ) -> i32 {
     match child {
         JSXChild::Text(_) => 0,
@@ -9761,7 +10582,7 @@ fn count_child_for_template(
             if absorb_components && is_absorbable_component_child(el) {
                 return 0;
             }
-            template_element_count(el, false, tpl_components)
+            template_element_count(el, false, tpl_components, foreign, ctx)
         }
         JSXChild::ExpressionContainer(c) => match &c.expression {
             JSXExpression::EmptyExpression(_) => 0,
@@ -9783,7 +10604,7 @@ fn count_child_for_template(
             }
         },
         JSXChild::Fragment(frag) => {
-            template_fragment_count(frag, absorb_components, tpl_components)
+            template_fragment_count(frag, absorb_components, tpl_components, foreign, ctx)
         }
         _ => -1,
     }
@@ -9793,10 +10614,12 @@ fn template_fragment_count(
     frag: &JSXFragment,
     absorb_components: bool,
     tpl_components: bool,
+    foreign: bool,
+    mut ctx: Option<&mut Ctx>,
 ) -> i32 {
     let mut count = 0;
     for child in &frag.children {
-        let c = count_child_for_template(child, absorb_components, tpl_components);
+        let c = count_child_for_template(child, absorb_components, tpl_components, foreign, ctx.as_deref_mut());
         if c == -1 {
             return -1;
         }
@@ -9824,9 +10647,11 @@ struct TemplateBuilder {
     bind_lines: Vec<String>,
     disposer_names: Vec<String>,
     reactive_bind_exprs: Vec<String>,
-    reactive_effect_exprs: Vec<String>,
-    /// The template's REF TAIL (#4764), post-order, emitted after the attribute
-    /// effects. Mirrors `jsx.ts:refTail`.
+    /// Lines in `bind_lines` that 0.59 had below the content (see `places_calls_above`).
+    attribute_lines: Vec<String>,
+    needs_render_effect: bool,
+    /// The template's REF TAIL (#4764), post-order, emitted after every
+    /// binding. Mirrors `jsx.ts:refTail`.
     ref_tail: Vec<String>,
     /// The disposer the last spread attribute captured. Mirrors `jsx.ts:spreadDisp`.
     spread_disp: Option<String>,
@@ -9844,7 +10669,6 @@ struct TemplateBuilder {
     needs_bind_prop: bool,
     needs_bind_direct: bool,
     needs_apply_props: bool,
-    needs_bind_spread: bool,
     needs_mount_slot: bool,
     needs_cond: bool,
     needs_mount_child: bool,
@@ -9852,6 +10676,10 @@ struct TemplateBuilder {
     needs_bind_poly: bool,
     needs_set_child: bool,
     needs_set_child_at: bool,
+    needs_after_content: bool,
+    /// Where a custom element's live attributes leave what is to run after its content.
+    /// Mirrors jsx.ts `later`.
+    later: Option<Vec<String>>,
     needs_cx: bool,
     needs_set_style: bool,
     needs_set_style_once: bool,
@@ -9872,6 +10700,21 @@ struct TemplateBuilder {
     /// that `try_template_emit` splits on; NUL can't occur in the source text
     /// the body is built from. Mirrors `jsx.ts:holeNodes` / `registerHole`.
     hole_spans: Vec<Span>,
+    /// Built by its mount, not where it stands (jsx.ts `isMountedAtOnce`).
+    late: bool,
+    /// Its root: where it starts, and whether it has a key.
+    root: (u32, bool),
+    /// What a late template could take where the JSX stands: its plain values,
+    /// and every hole. `early` says that one of them has to be.
+    values: Vec<HandedValue>,
+    early: bool,
+}
+
+/// A value of a template: its text in place, or its argument and what stands for it.
+struct HandedValue {
+    text: String,
+    arg: String,
+    used: String,
 }
 
 impl TemplateBuilder {
@@ -9881,7 +10724,8 @@ impl TemplateBuilder {
             bind_lines: Vec::new(),
             disposer_names: Vec::new(),
             reactive_bind_exprs: Vec::new(),
-            reactive_effect_exprs: Vec::new(),
+            attribute_lines: Vec::new(),
+            needs_render_effect: false,
             ref_tail: Vec::new(),
             spread_disp: None,
             var_idx: 0,
@@ -9893,7 +10737,6 @@ impl TemplateBuilder {
             needs_bind_prop: false,
             needs_bind_direct: false,
             needs_apply_props: false,
-            needs_bind_spread: false,
             needs_mount_slot: false,
             needs_cond: false,
             needs_mount_child: false,
@@ -9901,6 +10744,8 @@ impl TemplateBuilder {
             needs_bind_poly: false,
             needs_set_child: false,
             needs_set_child_at: false,
+            needs_after_content: false,
+            later: None,
             needs_cx: false,
             needs_set_style: false,
             needs_set_style_once: false,
@@ -9916,7 +10761,29 @@ impl TemplateBuilder {
             needs_set_text: false,
             needs_ref: false,
             hole_spans: Vec::new(),
+            late: false,
+            root: (0, false),
+            values: Vec::new(),
+            early: false,
         }
+    }
+
+    /// `is_function`: the text is a function already, so it runs later. Mirrors
+    /// jsx.ts `takeEarly`.
+    fn take_early(&mut self, text: String, part: Part, is_function: bool, ctx: &mut Ctx) -> String {
+        if !self.late {
+            return text;
+        }
+        let how = if is_function { None } else { take_late(part, self.root.0, self.root.1, ctx) };
+        if how.is_none() && !text.contains(HOLE_SENTINEL) {
+            return text;
+        }
+        self.early |= how.is_some();
+        let is_taken = is_function || (how.is_none() && !part_can_change(part, ctx));
+        let how = if is_taken { Some(Vec::new()) } else { how };
+        let (arg, used) = handed(&text, &how, self.values.len());
+        self.values.push(HandedValue { text, arg, used });
+        format!("{}{}{}", VALUE_SENTINEL, self.values.len() - 1, VALUE_SENTINEL)
     }
 
     /// Register an absorbed COMPONENT child's source range as a preserved hole
@@ -9952,6 +10819,11 @@ impl TemplateBuilder {
         }
     }
 
+    fn next_writer_var(&mut self) -> String {
+        let name = format!("__w{}", self.var_idx);
+        self.var_idx += 1;
+        name
+    }
     fn next_text_var(&mut self) -> String {
         let name = format!("__t{}", self.var_idx);
         self.var_idx += 1;
@@ -10055,13 +10927,29 @@ enum FlatChild<'a> {
     Component(&'a JSXElement<'a>),
 }
 
+/// What makes a template: the call, and whether `_tplNs` makes it. Mirrors JS `TemplateCall`.
+struct TemplateCall {
+    is_ns: bool,
+    text: String,
+}
+
+/// Does `html` hold an `<svg>` or a `<math>`? Mirrors `/<(svg|math)\b/`.
+fn holds_foreign_tag(html: &str) -> bool {
+    ["<svg", "<math"].iter().any(|tag| {
+        html.match_indices(tag)
+            .any(|(at, _)| !html[at + tag.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    })
+}
+
 fn build_template_call(
     el: &JSXElement,
     ctx: &mut Ctx,
     holes_out: &mut Vec<Span>,
-    remountable: bool,
-) -> Option<String> {
+    late: bool,
+) -> Option<TemplateCall> {
     let mut tb = TemplateBuilder::new();
+    tb.late = late;
+    tb.root = (el.span.start, template_root_key_text(el, ctx).is_some());
     let html = process_element(el, "__root", &mut tb, ctx)?;
 
     if tb.needs_bind_text {
@@ -10118,9 +11006,6 @@ fn build_template_call(
     if tb.needs_apply_props {
         ctx.needs_apply_props_import = true;
     }
-    if tb.needs_bind_spread {
-        ctx.needs_bind_spread_import = true;
-    }
     if tb.needs_mount_slot {
         ctx.needs_mount_slot_import = true;
     }
@@ -10136,6 +11021,9 @@ fn build_template_call(
     if tb.needs_set_child {
         ctx.needs_set_child_import = true;
     }
+    if tb.needs_after_content {
+        ctx.needs_after_content_import = true;
+    }
     if tb.needs_set_child_at {
         ctx.needs_set_child_at_import = true;
     }
@@ -10149,12 +11037,14 @@ fn build_template_call(
         tb.bind_lines
             .push(format!("const {} = _bind(() => {{ {} }})", combined_name, combined_body));
     }
-    let effect_exprs = std::mem::take(&mut tb.reactive_effect_exprs);
-    for body in effect_exprs {
+    if tb.needs_render_effect {
         ctx.needs_render_effect_import = true;
-        let name = tb.next_disp();
-        tb.bind_lines
-            .push(format!("const {} = renderEffect(() => {{ {} }})", name, body));
+    }
+    // An attribute may show what a call in the content changes, when that stands above.
+    if !tb.attribute_lines.is_empty() && file_elements(ctx).places_calls_above(el.span.start) {
+        let lines = std::mem::take(&mut tb.attribute_lines);
+        tb.bind_lines.retain(|line| !lines.contains(line));
+        tb.bind_lines.extend(lines);
     }
     let mut ref_tail = std::mem::take(&mut tb.ref_tail);
     tb.bind_lines.append(&mut ref_tail);
@@ -10165,9 +11055,13 @@ fn build_template_call(
 
     holes_out.extend(tb.hole_spans.iter().copied());
 
-    // Third `_tpl` argument, a bit set: 1 = a component child that may be
-    // re-mounted, 2 = rooted at a bare SVG element (see `is_svg_root_tag`), 4 =
-    // rooted at a bare MathML element (see `is_mathml_root_tag`).
+    // Third argument of `_tpl`, a bit set: 1 = a component child that may be
+    // re-mounted, 8 = behind something in the root fragment, 128 = rooted at a tag
+    // HTML shares with SVG, built here for a place in HTML. `_tplNs`, which only an
+    // app with such an element carries, takes these too: 2 = rooted at a bare SVG
+    // element (see `is_svg_root_tag`), 4 = rooted at a bare MathML element (see
+    // `is_mathml_root_tag`), 16 = something is mounted into an `<svg>` or `<math>`
+    // in it (`mounts_in_foreign`), 64 = rooted at a tag HTML shares with SVG.
     //
     // A KEYED root passes its key as the fourth argument and is always
     // re-mountable: the item is a value handed to a reconciler (a keyed
@@ -10175,17 +11069,24 @@ fn build_template_call(
     // mounts. A keyed `.map()` re-runs its callback for every row on each
     // change and mounts only the new keys, so the item must not clone until
     // its mount — the re-mountable item builds on first use. Mirrors jsx.ts.
-    let key_text = template_root_key_text(el, ctx);
-    let tpl_flags = (if remountable || key_text.is_some() { 1 } else { 0 })
-        | foreign_root_flag(jsx_tag_name(el));
+    let key_text = late_key_text(el, ctx);
+    let is_late = key_text.is_some() || (late && !is_built_here(el, ctx));
+    let is_behind = !is_late && late_facts(ctx).behind.contains(&el.span.start);
+    let ns_flag = root_flag(el, ctx);
+    let is_html = !is_late && ns_flag == TPL_PLACED && is_shown_in_html(el, ctx);
+    let is_static = tb.ref_lines.is_empty() && tb.bind_lines.is_empty() && tb.disposer_names.is_empty();
+    let mounts_flag = if !is_static && holds_foreign_tag(&html) && mounts_in_foreign(el, false) { TPL_MOUNTS_IN } else { 0 };
+    let is_ns = (ns_flag != 0 && !is_html) || mounts_flag != 0;
+    let helper = if is_ns { "_tplNs" } else { "_tpl" };
+    let tpl_flags = (if is_late { 1 } else if is_behind { 8 } else { 0 }) | (if is_html { TPL_SHOWN_IN_HTML } else { ns_flag }) | mounts_flag;
     let mut flags_arg = if tpl_flags != 0 { format!(", {}", tpl_flags) } else { String::new() };
-    if let Some(k) = key_text {
+    if let Some(k) = &key_text {
         flags_arg.push_str(", ");
-        flags_arg.push_str(&k);
+        flags_arg.push_str(k);
     }
 
-    if tb.ref_lines.is_empty() && tb.bind_lines.is_empty() && tb.disposer_names.is_empty() {
-        return Some(format!("_tpl(\"{}\", () => null{})", escaped, flags_arg));
+    if is_static {
+        return Some(TemplateCall { is_ns, text: format!("{}(\"{}\", () => null{})", helper, escaped, flags_arg) });
     }
 
     // Phase 1 (pristine-clone ref captures) BEFORE phase 2 (mutations/
@@ -10236,7 +11137,15 @@ fn build_template_call(
         body.push_str("\n  return null");
     }
 
-    Some(format!("_tpl(\"{}\", (__root) => {{\n{}\n}}{})", escaped, body, flags_arg))
+    // All holes go with the values that are taken, so they stay in source order for the walk.
+    let body = replace_values(&body, |n| match tb.values.get(n) {
+        Some(v) if tb.early => v.used.clone(),
+        Some(v) => v.text.clone(),
+        None => String::new(),
+    });
+    let call = format!("{}(\"{}\", (__root) => {{\n{}\n}}{})", helper, escaped, body, flags_arg);
+    let text = if tb.early { hand_over(&call, &tb.values.iter().map(|v| v.arg.clone()).collect::<Vec<_>>()) } else { call };
+    Some(TemplateCall { is_ns, text })
 }
 
 fn resolve_element_var(
@@ -10280,11 +11189,13 @@ fn attr_is_dynamic(attr: &JSXAttributeItem, tag: &str) -> bool {
             // as a deferred property bind line (never baked) — the element
             // needs a phase-1 ref. Mirrors jsx.ts:attrIsDynamic.
             // `<textarea value="…">` is the same class (dead content attribute).
-            if (tag == "select" || tag == "textarea")
-                && attr_name == "value"
-                && matches!(&a.value, Some(JSXAttributeValue::StringLiteral(_)))
-            {
-                return true;
+            // A string the runtime guard decides on is a bind line too.
+            if let Some(JSXAttributeValue::StringLiteral(s)) = &a.value {
+                if ((tag == "select" || tag == "textarea") && attr_name == "value")
+                    || literal_needs_guard(attr_name, &js_text(s.value))
+                {
+                    return true;
+                }
             }
             match &a.value {
                 Some(JSXAttributeValue::ExpressionContainer(c)) => {
@@ -10299,17 +11210,11 @@ fn attr_is_dynamic(attr: &JSXAttributeItem, tag: &str) -> bool {
                                 // ref. Only `<select value>` affects the
                                 // Some/None classification by name, so the
                                 // real attr name + tag are threaded through.
-                                if static_attr_to_html(e, attr_name, tag).is_some() {
-                                    return false;
-                                }
-                                // `<select value={…}>` (PZ-09): every
-                                // non-omitted shape emits a (deferred)
-                                // property bind line — the element needs a
-                                // ref even when the expression is static.
-                                if (tag == "select" || tag == "textarea") && attr_name == "value" {
-                                    return true;
-                                }
-                                !is_static(e)
+                                // Every other shape is a bind line, a static
+                                // one too (`<select value={…}>` (PZ-09), a
+                                // literal left to the runtime guard), so the
+                                // element needs one.
+                                static_attr_to_html(e, attr_name, tag).is_none()
                             })
                         }
                     }
@@ -10475,6 +11380,8 @@ fn process_attrs(
     let mut html_attrs = String::new();
     // `ref` lines (a literal `ref` and a spread's `.r()`) go to `ref_out`, the
     // template's ref tail (#4764). Mirrors jsx.ts:processAttrs.
+    // Not with a spread, whose place among the attributes counts.
+    let sets_late = tag.contains('-') && attrs.iter().all(|a| matches!(a, JSXAttributeItem::Attribute(_)));
     for (i, attr) in attrs.iter().enumerate() {
         if let JSXAttributeItem::Attribute(a) = attr {
             {
@@ -10504,10 +11411,25 @@ fn process_attrs(
                 // template HTML) the move is a no-op. The general-reactive
                 // form (`reactive_bind_exprs` → the end-of-template combined
                 // `_bind`) is structurally last already and needs no deferral.
-                if tag == "select" && attr_name.as_ref() == "value" {
+                //
+                // The attributes of a custom element go there too, except
+                // listeners. Mirrors jsx.ts:processAttrs.
+                let name: &str = attr_name.as_ref();
+                let is_late_here = sets_late
+                    && !is_event_handler(name)
+                    && name != "ref"
+                    && !name.ends_with("nnerHTML");
+                if is_late_here || (tag == "select" && name == "value") {
                     let before = tb.bind_lines.len();
+                    // A live value is worked out where it stands, as on the server, and only
+                    // written later. Any other line can move as a whole, but not with JSX in it:
+                    // that is a hole, and holes keep their source order.
+                    tb.later = is_late_here.then(Vec::new);
                     html_attrs.push_str(&process_one_attr(attr, var_name, tag, tb, ctx));
-                    if tb.bind_lines.len() > before {
+                    let released = tb.later.take().unwrap_or_default();
+                    if !released.is_empty() {
+                        deferred_lines.extend(released);
+                    } else if !tb.bind_lines[before..].iter().any(|line| line.contains(HOLE_SENTINEL)) {
                         deferred_lines.extend(tb.bind_lines.drain(before..));
                     }
                     continue;
@@ -10541,25 +11463,17 @@ fn process_one_attr(
     match attr {
         JSXAttributeItem::SpreadAttribute(spread) => {
             let expr_text = slice_dom_spread_arg(&spread.argument, ctx);
-            // `_applyProps` / `_bindSpread` RETURN a cleanup (dispose the
+            // `_applyProps` RETURNS a cleanup (dispose the
             // spread's reactive bindings + null a spread `ref`) — thread it
             // into the mount lifecycle or it leaks on unmount. Mirror of the JS
             // backend (jsx.ts). See anti-patterns "ref inside a spread on a
             // bare DOM element" + "spread reactive-prop cleanups".
             let d = tb.next_disp();
-            if is_dynamic(&spread.argument, ctx) {
-                // Dynamic spread source can change shape → re-apply via
-                // `_bindSpread`, which disposes each pass's cleanup before the
-                // next AND on unmount.
-                tb.needs_bind_spread = true;
-                tb.bind_lines
-                    .push(format!("const {} = _bindSpread({}, () => ({}), 1)", d, var_name, expr_text));
-            } else {
-                // Static spread runs once at mount — capture its disposer.
-                tb.needs_apply_props = true;
-                tb.bind_lines
-                    .push(format!("const {} = _applyProps({}, {}, 1)", d, var_name, expr_text));
-            }
+            // Never a live one (`{...make()}`), see `has_live_spread`.
+            tb.needs_apply_props = true;
+            let expr_text = tb.take_early(expr_text, Part::Expr(&spread.argument), false, ctx);
+            tb.bind_lines
+                .push(format!("const {} = _applyProps({}, {}, 1)", d, var_name, expr_text));
             // The spread's `ref` is applied from the ref tail (`.r()`), #4764.
             tb.spread_disp = Some(d);
             String::new()
@@ -10580,7 +11494,7 @@ fn process_one_attr(
                 return String::new();
             }
             let html_attr_name = jsx_to_html_attr(attr_name);
-            attr_initializer_to_html(a, html_attr_name, var_name, tag, tb, ctx)
+            attr_initializer_to_html(a, &html_attr_name, var_name, tag, tb, ctx)
         }
     }
 }
@@ -10601,6 +11515,7 @@ fn emit_ref(
         _ => return,
     };
     let expr_text = slice_handler_value(expr, ctx);
+    let expr_text = tb.take_early(expr_text, Part::Expr(expr), false, ctx);
     // `_ref` applies the ref as the h() path does and returns the disposer that
     // hands it `null` on unmount (#4390). Mirrors the JS `emitRef`.
     tb.needs_ref = true;
@@ -10650,7 +11565,8 @@ fn emit_event_listener(
         }
         _ => return,
     };
-    let handler = slice_handler_value(expr, ctx);
+    let handler = slice_listener(expr, ctx);
+    let handler = tb.take_early(handler, Part::Expr(expr), false, ctx);
     if is_delegated_event(&event_name) {
         tb.bind_lines
             .push(format!("{}.__ev_{} = {}", var_name, event_name, handler));
@@ -10680,7 +11596,7 @@ fn static_attr_to_html(expr: &Expression, html_attr_name: &str, tag: &str) -> Op
     // attribute. Value-PRODUCING static shapes return None so the dynamic
     // path emits a one-time `el.value = …` PROPERTY set (deferred past the
     // children lines by process_attrs). Omit-semantic arms
-    // (false/null/undefined → "") are unchanged. NOT a silent catch-all:
+    // (null/undefined → "") are unchanged. NOT a silent catch-all:
     // None falls through to the dynamic path; nothing is dropped.
     // `<textarea value>` is the same dead-attribute class — see jsx.ts.
     let is_select_value = (tag == "select" || tag == "textarea") && html_attr_name == "value";
@@ -10697,10 +11613,11 @@ fn static_attr_to_html(expr: &Expression, html_attr_name: &str, tag: &str) -> Op
     }
     match e {
         Expression::StringLiteral(s) => {
-            if is_select_value {
+            let value = js_text(s.value);
+            if is_select_value || literal_needs_guard(html_attr_name, &value) {
                 return None;
             }
-            Some(format!(" {}=\"{}\"", html_attr_name, escape_literal_attr(&js_text(s.value))))
+            Some(format!(" {}=\"{}\"", html_attr_name, escape_literal_attr(&value)))
         }
         Expression::NumericLiteral(n) => {
             if is_select_value {
@@ -10713,7 +11630,14 @@ fn static_attr_to_html(expr: &Expression, html_attr_name: &str, tag: &str) -> Op
                 if is_select_value {
                     return None;
                 }
+                if is_word_attr(html_attr_name) {
+                    return Some(format!(" {}=\"true\"", html_attr_name));
+                }
                 Some(format!(" {}", html_attr_name))
+            } else if is_select_value {
+                None
+            } else if is_word_attr(html_attr_name) {
+                Some(format!(" {}=\"false\"", html_attr_name))
             } else {
                 Some(String::new()) // false → omit (semantic)
             }
@@ -10728,12 +11652,14 @@ fn static_attr_to_html(expr: &Expression, html_attr_name: &str, tag: &str) -> Op
             // the runtime sees); an absent cooked value is an invalid escape →
             // the runtime path. Mirrors the JS backend.
             match t.quasis.first().and_then(|q| q.value.cooked.as_ref()) {
-                Some(cooked) => Some(format!(
-                    " {}=\"{}\"",
-                    html_attr_name,
-                    escape_literal_attr(&js_text(*cooked))
-                )),
-                None => None,
+                Some(cooked) if !literal_needs_guard(html_attr_name, &js_text(*cooked)) => {
+                    Some(format!(
+                        " {}=\"{}\"",
+                        html_attr_name,
+                        escape_literal_attr(&js_text(*cooked))
+                    ))
+                }
+                _ => None,
             }
         }
         // Signed numeric literal: `tabIndex={-1}` — trivially foldable, bake.
@@ -10772,15 +11698,8 @@ fn try_direct_signal_ref(
     allow_bare_signal: bool,
     ctx: &mut Ctx,
 ) -> Option<(String, bool, Option<String>)> {
-    let mut inner = expr;
-    // Unwrap concise arrow: () => signal()
-    if let Expression::ArrowFunctionExpression(arrow) = inner {
-        if let Some(body_expr) = arrow.get_expression() {
-            inner = body_expr;
-        } else {
-            return None;
-        }
-    }
+    // `() => signal()`
+    let inner = accessor_value(expr).unwrap_or(expr);
     // Bare signal/computed identifier — the un-called form (e.g. class={active},
     // style={styleSig}). Semantically identical to the accessor form
     // `class={() => active()}` (the compiler auto-calls bare signals), so bind
@@ -10887,26 +11806,13 @@ fn try_direct_signal_ref(
 }
 
 fn unwrap_accessor(expr: &Expression, ctx: &mut Ctx) -> (String, bool) {
+    if let Some(value) = accessor_value(expr) {
+        return (slice_expr(value, ctx), true);
+    }
+    let text = slice_expr(expr, ctx);
     match expr {
-        Expression::ArrowFunctionExpression(arrow) => {
-            if let Some(body_expr) = arrow.get_expression() {
-                // Concise arrow: () => expr
-                let text = slice_expr(body_expr, ctx);
-                return (text, true);
-            }
-            // Block arrow
-            let text = slice_expr(expr, ctx);
-            return (format!("({})()", text), true);
-        }
-        Expression::FunctionExpression(_) => {
-            let text = slice_expr(expr, ctx);
-            return (format!("({})()", text), true);
-        }
-        _ => {
-            let text = slice_expr(expr, ctx);
-            let reactive = is_dynamic(expr, ctx);
-            (text, reactive)
-        }
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => (format!("({text})()"), true),
+        _ => (text, is_dynamic(expr, ctx)),
     }
 }
 
@@ -10929,6 +11835,23 @@ fn is_dom_prop(name: &str) -> bool {
             | "readOnly"
             | "indeterminate"
     )
+}
+
+/// Mirrors jsx.ts `nextWriter`. Only while `tb.later` is set.
+fn next_writer(html_attr_name: &str, var_name: &str, tag: &str, tb: &mut TemplateBuilder) -> String {
+    let name = tb.next_writer_var();
+    tb.needs_after_content = true;
+    match html_attr_name {
+        "class" => tb.needs_set_class = true,
+        "style" => tb.needs_set_style = true,
+        _ => {}
+    }
+    let setter = attr_setter(html_attr_name, var_name, "v", tag, tb, true);
+    tb.bind_lines.push(format!("const {name} = _afterContent((v) => {setter})"));
+    if let Some(later) = &mut tb.later {
+        later.push(format!("{name}.r()"));
+    }
+    name
 }
 
 fn attr_setter(
@@ -11002,7 +11925,10 @@ fn emit_dynamic_attr(
     tb: &mut TemplateBuilder,
     ctx: &mut Ctx,
 ) {
-    let (expr_text, is_reactive) = unwrap_accessor(expr_node, ctx);
+    let (mut expr_text, is_reactive) = unwrap_accessor(expr_node, ctx);
+    if !is_reactive {
+        expr_text = tb.take_early(expr_text, Part::Expr(expr_node), false, ctx);
+    }
     // Class, `dangerouslySetInnerHTML` and a generic attribute in static
     // position: a value that may be a FUNCTION goes through the sink's static
     // twin, which binds it live (a renderEffect, as the h() path does) since no
@@ -11088,7 +12014,9 @@ fn emit_dynamic_attr(
     if let Some((signal_name, is_member, receiver)) = direct_ref {
         tb.needs_bind_direct = true;
         let d = tb.next_disp();
-        let updater = if html_attr_name == "class" {
+        let updater = if tb.later.is_some() {
+            next_writer(html_attr_name, var_name, tag, tb)
+        } else if html_attr_name == "class" {
             tb.needs_set_class = true;
             format!("(v) => _setClass({}, v)", var_name)
         } else if html_attr_name == "style" {
@@ -11134,18 +12062,33 @@ fn emit_dynamic_attr(
     if let Some(sel) = try_direct_selector_ternary(expr_node, ctx) {
         let d = tb.next_disp();
         let setter_expr = format!("(m ? {} : {})", sel.consequent, sel.alternate);
-        let setter_body = attr_setter(html_attr_name, var_name, &setter_expr, tag, tb, true);
+        let setter_body = if tb.later.is_some() {
+            format!("{}{}", next_writer(html_attr_name, var_name, tag, tb), setter_expr)
+        } else {
+            attr_setter(html_attr_name, var_name, &setter_expr, tag, tb, true)
+        };
         tb.bind_lines.push(format!(
             "const {} = {}.subscribe({}, (m) => {{ {} }})",
             d, sel.selector_ref, sel.key_expr, setter_body
         ));
         return;
     }
-    let line = attr_setter(html_attr_name, var_name, &expr_text, tag, tb, true);
     if attr_has_fixed_deps(expr_node, ctx) {
+        let line = attr_setter(html_attr_name, var_name, &expr_text, tag, tb, true);
         tb.reactive_bind_exprs.push(line);
     } else {
-        tb.reactive_effect_exprs.push(line);
+        let line = if tb.later.is_some() {
+            format!("{}({})", next_writer(html_attr_name, var_name, tag, tb), expr_text)
+        } else {
+            attr_setter(html_attr_name, var_name, &expr_text, tag, tb, true)
+        };
+        // Its dependencies are not provably stable (#3782): an effect of its own,
+        // in document order. Mirrors jsx.ts.
+        tb.needs_render_effect = true;
+        let name = tb.next_disp();
+        let effect = format!("const {} = renderEffect(() => {{ {} }})", name, line);
+        tb.attribute_lines.push(effect.clone());
+        tb.bind_lines.push(effect);
     }
 }
 
@@ -11175,6 +12118,7 @@ fn emit_attr_expression(
         if let Expression::ObjectExpression(_) = expr_node {
             if !is_dynamic(expr_node, ctx) {
                 let text = slice_expr(expr_node, ctx);
+                let text = tb.take_early(text, Part::Expr(expr_node), false, ctx);
                 tb.needs_set_style = true;
                 tb.bind_lines
                     .push(format!("_setStyle({}, {})", var_name, text));
@@ -11182,8 +12126,30 @@ fn emit_attr_expression(
             }
         }
     }
+    let from = tb.bind_lines.len();
     emit_dynamic_attr(expr_node, html_attr_name, var_name, tag, tb, ctx);
+    if !is_dynamic(expr_node, ctx) && calls_plain_method(expr_node, ctx) {
+        tb.attribute_lines.extend_from_slice(&tb.bind_lines[from..]);
+    }
     String::new()
+}
+
+/// Is there a call in `e` that was a live one in 0.59, `title={names.join()}`? Mirrors jsx.ts
+/// `callsPlainMethod`.
+fn calls_plain_method(e: &Expression, ctx: &Ctx) -> bool {
+    struct Finder<'c, 's> {
+        ctx: &'c Ctx<'s>,
+        found: bool,
+    }
+    impl<'a> Visit<'a> for Finder<'_, '_> {
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            self.found |= is_known_plain_call(it, self.ctx);
+            oxc_ast_visit::walk::walk_call_expression(self, it);
+        }
+    }
+    let mut finder = Finder { ctx, found: false };
+    finder.visit_expression(e);
+    finder.found
 }
 
 fn attr_initializer_to_html(
@@ -11196,10 +12162,15 @@ fn attr_initializer_to_html(
 ) -> String {
     match &attr.value {
         None => {
-            if tag == "input" && html_attr_name == "indeterminate" {
+            if (tag == "input" && html_attr_name == "indeterminate")
+                || ((tag == "select" || tag == "textarea") && html_attr_name == "value")
+            {
                 let line = attr_setter(html_attr_name, var_name, "true", tag, tb, false);
                 tb.bind_lines.push(line);
                 return String::new();
+            }
+            if is_word_attr(html_attr_name) {
+                return format!(" {}=\"true\"", html_attr_name);
             }
             format!(" {}", html_attr_name)
         }
@@ -11212,8 +12183,10 @@ fn attr_initializer_to_html(
             // double-quoted JS literal (quote/backslash/control-safe,
             // independent of the JSX quote style). Mirrors jsx.ts.
             // `<textarea value="…">`: same dead-attribute class — see jsx.ts.
+            // What the runtime guard may refuse is set through it, not baked.
             if ((tag == "select" || tag == "textarea") && html_attr_name == "value")
                 || (tag == "input" && html_attr_name == "indeterminate")
+                || literal_needs_guard(html_attr_name, &js_text(s.value))
             {
                 let line = attr_setter(html_attr_name, var_name, &escape_js_string(&js_text(s.value)), tag, tb, false);
                 tb.bind_lines.push(line);
@@ -11697,7 +12670,8 @@ fn cond_el_pure(el: &JSXElement, ctx: &mut Ctx) -> bool {
             Some(JSXAttributeValue::ExpressionContainer(c)) => {
                 if let Some(e) = jsx_expr_as_expression(&c.expression) {
                     let name = jsx_attr_name(&a.name);
-                    let always_eager = name == "key" || name == "ref" || is_event_handler(&name);
+                    let always_eager =
+                        name == "key" || name == "ref" || (is_event_handler(&name) && !is_read_handler(e, ctx));
                     if !cond_value_pure(e, always_eager, ctx) {
                         return false;
                     }
@@ -11829,7 +12803,7 @@ fn is_static_dom_jsx(el: &JSXElement) -> bool {
 
 /// Mirrors jsx.ts `staticBranchHtml`.
 fn static_branch_html(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
-    if ctx.wrapped_jsx_depth > 0 || is_self_closing(el) || foreign_root_flag(jsx_tag_name(el)) != 0 {
+    if ctx.wrapped_jsx_depth > 0 || is_self_closing(el) || root_flag(el, ctx) != 0 {
         return None;
     }
     if !is_static_dom_jsx(el) {
@@ -11838,11 +12812,11 @@ fn static_branch_html(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
     // The template emitter's own eligibility (`try_template_emit`): raw-text
     // elements, void elements with children and property-only attributes are
     // refused there, so they are not baked here either. Mirrors jsx.ts.
-    if template_element_count(el, true, ctx.templatize_component_children) < 1 {
+    if template_element_count(el, true, ctx.templatize_component_children, in_foreign_content(el, ctx), Some(ctx)) < 1 {
         return None;
     }
     let mut holes: Vec<Span> = Vec::new();
-    let call = build_template_call(el, ctx, &mut holes, false)?;
+    let call = build_template_call(el, ctx, &mut holes, false)?.text;
     let inner = call.strip_prefix("_tpl(")?.strip_suffix(", () => null)")?;
     if !inner.starts_with('"') || !inner.ends_with('"') {
         return None;
@@ -11858,14 +12832,8 @@ fn find_cond_arm_by_span<'a>(children: &'a [JSXChild<'a>], start: u32, end: u32)
         match child {
             JSXChild::ExpressionContainer(c) => {
                 if let Some(e) = jsx_expr_as_expression(&c.expression) {
-                    let mut body = unwrap_type_layers(e);
-                    if let Expression::ArrowFunctionExpression(arrow) = body {
-                        if arrow.params.items.is_empty() && arrow.params.rest.is_none() {
-                            if let Some(b) = arrow.get_expression() {
-                                body = unwrap_type_layers(b);
-                            }
-                        }
-                    }
+                    let e = unwrap_type_layers(e);
+                    let body = accessor_value(e).map_or(e, unwrap_type_layers);
                     let arms: [Option<&Expression>; 2] = match body {
                         Expression::ConditionalExpression(ce) => [Some(&ce.consequent), Some(&ce.alternate)],
                         Expression::LogicalExpression(le) if le.operator == LogicalOperator::And => {
@@ -11937,14 +12905,18 @@ fn emit_cond_child(
         }
         _ => format!("() => ({})", slice_expr(t, ctx)),
     };
-    let arm_arg = |arm: CondArm, tb: &mut TemplateBuilder| -> String {
+    let mut arm_arg = |arm: CondArm, expr: &Expression, tb: &mut TemplateBuilder| -> String {
         match arm {
             CondArm::Text(t) => t,
-            CondArm::Hole(sp) => format!("() => ({})", tb.register_hole(sp)),
+            CondArm::Hole(sp) => {
+                ctx.cond_arms.insert(sp.start);
+                let hole = format!("() => ({})", tb.register_hole(sp));
+                tb.take_early(hole, Part::Expr(expr), true, ctx)
+            }
         }
     };
-    let a_arg = arm_arg(a, tb);
-    let b_arg = arm_arg(b, tb);
+    let a_arg = arm_arg(a, cons, tb);
+    let b_arg = arm_arg(b, alt.unwrap_or(cons), tb);
     tb.needs_cond = true;
     let placeholder = tb.hoist_placeholder_ref(parent_ref, child_node_idx);
     let d = tb.next_disp();
@@ -11982,13 +12954,14 @@ fn process_one_child(
             // The component's own source range is PRESERVED as a hole rather
             // than sliced. Slicing would emit the raw text and silently drop
             // every transformation the walk applies inside it — `_rp` wrapping
-            // on its props (so a signal-driven prop freezes), `_lc` on its own
-            // sole child, and any nested `_tpl`. That cost 6 of 26
+            // on its props (so a signal-driven prop freezes) and any nested
+            // `_tpl`. That cost 6 of 26
             // `ui-showcase-regression` specs when the JS emit sliced. The hole
             // is walked by `try_template_emit` and spliced back in by the
             // bracketed replacement.
             let d = tb.next_disp();
             let vnode = tb.register_hole(comp.span());
+            let vnode = tb.take_early(vnode, Part::Element(comp), false, ctx);
             // Always the APPEND path. A component only reaches here in the
             // `[element*][component+]` shape (`process_children` bails every
             // other one), where nothing baked follows it — so appending in
@@ -12042,6 +13015,9 @@ fn process_one_child(
                 let h = tb.register_hole(expr.span());
                 if accessor && !is_fn_child {
                     format!("() => ({})", h)
+                } else if matches!(expr, Expression::SequenceExpression(_)) {
+                    // The hole is an argument, so a comma expression keeps its brackets (see `slice_expr`).
+                    format!("({})", h)
                 } else {
                     h
                 }
@@ -12061,7 +13037,7 @@ fn process_one_child(
                 let slot_arg = if is_children_expression(expr, &expr_text) && should_wrap(expr, ctx) {
                     format!("() => ({})", expr_text)
                 } else {
-                    expr_text.clone()
+                    tb.take_early(expr_text.clone(), Part::Expr(expr), false, ctx)
                 };
                 tb.bind_lines.push(format!(
                     "const {} = _mountSlot({}, {}, {}{})",
@@ -12081,7 +13057,8 @@ fn process_one_child(
                 let placeholder = tb.hoist_placeholder_ref(parent_ref, child_node_idx);
                 let d = tb.next_disp();
                 let slot_arg = if walk {
-                    hole_arg(tb, true)
+                    let hole = hole_arg(tb, true);
+                    tb.take_early(hole, Part::Expr(expr), true, ctx)
                 } else {
                     format!("() => ({})", expr_text)
                 };
@@ -12108,17 +13085,7 @@ fn process_one_child(
                 // `{() => (T ? A : B)}`, the documented reactive idiom, is the
                 // same conditional: its body is lowered when it is exactly one.
                 // Mirrors jsx.ts `condExpr`.
-                let cond_expr: &Expression = match expr {
-                    Expression::ArrowFunctionExpression(arrow)
-                        if !arrow.r#async && arrow.params.items.is_empty() && arrow.params.rest.is_none() =>
-                    {
-                        match arrow.get_expression() {
-                            Some(body) => unwrap_type_layers(body),
-                            None => expr,
-                        }
-                    }
-                    _ => expr,
-                };
+                let cond_expr: &Expression = accessor_value(expr).map_or(expr, unwrap_type_layers);
                 if is_reactive
                     && !ctx.foreign_holes.contains(&raw_expr.span().start)
                     && emit_cond_child(cond_expr, parent_ref, child_node_idx, sole, tb, ctx)
@@ -12135,6 +13102,7 @@ fn process_one_child(
                 } else {
                     expr_text.clone()
                 };
+                let slot_arg = tb.take_early(slot_arg, Part::Expr(expr), is_reactive, ctx);
                 tb.bind_lines.push(format!(
                     "const {} = _mountSlot({}, {}, {}{})",
                     d, slot_arg, parent_ref, placeholder, sole_arg
@@ -12166,6 +13134,7 @@ fn process_one_child(
                     "static-text",
                     "baked once into the DOM — never re-renders (no signal read here)".to_string(),
                 );
+                let expr_text = tb.take_early(expr_text, Part::Expr(expr), false, ctx);
                 Some(emit_static_text_child(
                     &expr_text,
                     expr,
@@ -12189,14 +13158,20 @@ fn process_children(
 ) -> Option<(String, bool)> {
     // Text fusion (see `fuse_text_children`): ONE accessor child in the
     // sole-dynamic-text form — `' '` baked, `.firstChild` bound. Mirrors JS.
-    if let Some(fused) = fuse_text_children(el, ctx, false) {
+    let fused = fuse_text_children(el, ctx, false, &mut |text, expr, ctx| {
+        tb.take_early(text, Part::Expr(expr), false, ctx)
+    });
+    if let Some(fused) = fused {
         let parent_ref = if accessor == "__root" { "__root" } else { var_name };
         let html = emit_fused_text_child(&fused, var_name, parent_ref, tb);
         return Some((html, false));
     }
     // All-static mix: the sole static child shape — empty element, one
     // `_setChild`. Mirrors JS.
-    if let Some(fused) = fuse_text_children(el, ctx, true) {
+    let fused_static = fuse_text_children(el, ctx, true, &mut |text, expr, ctx| {
+        tb.take_early(text, Part::Expr(expr), false, ctx)
+    });
+    if let Some(fused) = fused_static {
         tb.needs_set_child = true;
         // `_fuse` returns an accessor when a part may be a function. Mirrors JS.
         let may_bind = el.children.iter().any(|c| match c {
@@ -12263,11 +13238,12 @@ fn process_children(
 
 // ─── Component props detection ──────────────────────────────────────────────
 
-fn maybe_register_component_props_fn(func: &oxc_ast::ast::Function, ctx: &mut Ctx) {
+/// Gives whether the function takes props.
+fn maybe_register_component_props_fn(func: &oxc_ast::ast::Function, ctx: &mut Ctx) -> bool {
     // Taken unconditionally so a pending declarator name never leaks.
     let decl_name = ctx.fold_decl_name.take();
     if func.params.items.is_empty() {
-        return;
+        return false;
     }
     let first = &func.params.items[0];
     if let BindingPattern::BindingIdentifier(id) = &first.pattern {
@@ -12286,15 +13262,17 @@ fn maybe_register_component_props_fn(func: &oxc_ast::ast::Function, ctx: &mut Ct
                         register_fold_props_name(ctx, id.name.as_str());
                     }
                 }
+                return true;
             }
         }
     }
+    false
 }
 
-fn maybe_register_component_props_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) {
+fn maybe_register_component_props_arrow(arrow: &ArrowFunctionExpression, ctx: &mut Ctx) -> bool {
     let decl_name = ctx.fold_decl_name.take();
     if arrow.params.items.is_empty() {
-        return;
+        return false;
     }
     let first = &arrow.params.items[0];
     if let BindingPattern::BindingIdentifier(id) = &first.pattern {
@@ -12307,8 +13285,10 @@ fn maybe_register_component_props_arrow(arrow: &ArrowFunctionExpression, ctx: &m
                     register_fold_props_name(ctx, id.name.as_str());
                 }
             }
+            return true;
         }
     }
+    false
 }
 
 /// A capitalized `const X = (…) => …` / `const X = function (…) {…}`
@@ -12364,10 +13344,8 @@ impl<'a, 'n> Visit<'a> for BindingWriteCounter<'n> {
         }
     }
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
-        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = it {
-            if id.name.as_str() == self.name {
-                self.count += 1;
-            }
+        if plain::simple_target_identifier(it).is_some_and(|id| id.name.as_str() == self.name) {
+            self.count += 1;
         }
         oxc_ast_visit::walk::walk_simple_assignment_target(self, it);
     }
@@ -12593,6 +13571,17 @@ fn init_mints_state(init: &Expression) -> bool {
     finder.found
 }
 
+/// Is this the props themselves, under another name? Mirrors jsx.ts `holdsProps`.
+fn holds_props(init: &Expression, ctx: &Ctx) -> bool {
+    if is_props_object(init, &ctx.props_names) {
+        return true;
+    }
+    let Expression::CallExpression(call) = unwrap_type_layers(init) else { return false };
+    let Expression::Identifier(callee) = &call.callee else { return false };
+    matches!(callee.name.as_str(), "mergeProps" | "splitProps")
+        && (ctx.callback_depth > 0 || !accesses_props(unwrap_type_layers(init), ctx))
+}
+
 fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
     // Handle splitProps regardless of kind
     for declarator in &decl.declarations {
@@ -12611,7 +13600,7 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
         }
     }
 
-    // Element-valued bindings (const OR let, any scope): initializer is
+    // Element-valued bindings (every kind, any scope): initializer is
     // DIRECTLY a JSX element/fragment, optionally parenthesized. Captured
     // before the const-only / callback-depth gates below — a stored element
     // used as a bare child must mount in every scope. Mirrors the JS
@@ -12653,16 +13642,23 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
     if decl.kind != VariableDeclarationKind::Const {
         return;
     }
-    if ctx.callback_depth > 0 {
-        return;
-    }
     for declarator in &decl.declarations {
         if let BindingPattern::BindingIdentifier(id) = &declarator.id {
             if let Some(init) = &declarator.init {
+                if holds_props(init, ctx) {
+                    register_props_name(ctx, id.name.as_str());
+                    continue;
+                }
+                if ctx.callback_depth > 0 {
+                    continue;
+                }
                 if is_stateful_call_expr(init) {
                     // Track signal() and computed() declarations for auto-call
-                    if is_signal_call_expr(init) && ctx.signal_vars.insert(id.name.to_string()) {
-                        ctx.prop_derived_log.push(ScopeLog::Signal(id.name.to_string()));
+                    if is_signal_call_expr(init) && !is_active_signal(id.name.as_str(), ctx) {
+                        let name = id.name.to_string();
+                        let hidden = ctx.shadowed_signals.remove(name.as_str());
+                        ctx.signal_vars.insert(name.clone());
+                        ctx.prop_derived_log.push(if hidden { ScopeLog::Shown(name) } else { ScopeLog::Signal(name) });
                     }
                     // Track createSelector() for .subscribe auto-promotion
                     // in className/attr bindings (see try_direct_selector_ternary).
@@ -12687,17 +13683,23 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
                 if init_mints_state(init) {
                     continue;
                 }
-                // A factory call or `new` ANYWHERE in the initializer (not only
-                // at its root, checked above): inlining would mint fresh state
-                // per use site. Mirrors the JS backend's `initMintsState`.
-                if init_mints_state(init) {
-                    continue;
-                }
-                if reads_from_props(init, &ctx.props_names)
-                    || references_prop_derived(init, &ctx.prop_derived_vars)
+                // A function that reads the props itself reads them when it is called:
+                // it stays one function, and no copy of it is put in where it is used.
+                let is_function = matches!(
+                    unwrap_type_layers(init),
+                    Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                );
+                if references_prop_derived(init, &ctx.prop_derived_vars)
+                    || (!is_function && reads_from_props(init, &ctx.props_names))
                 {
-                    let free = collect_alias_free_names(init, ctx);
+                    let is_once = does_work(init, ctx) && is_read_in_rows(decl, id.name.as_str(), ctx);
+                    let free = if is_once { FxHashSet::default() } else { collect_alias_free_names(init, ctx) };
                     ctx.alias_free_names.insert(init.span().start, free);
+                    if is_once {
+                        compute_once(declarator, init, ctx);
+                    }
+                    let source = handler_source(init, ctx);
+                    ctx.const_handler_sources.insert(init.span().start, source);
                     let prev = ctx
                         .prop_derived_vars
                         .insert(id.name.to_string(), init.span());
@@ -12737,8 +13739,7 @@ fn collect_prop_derived(decl: &VariableDeclaration, ctx: &mut Ctx) {
 fn fn_body_any_expr<F: Fn(&Expression) -> bool>(expr: &Expression, check: &F) -> bool {
     let stmts = match expr {
         Expression::ArrowFunctionExpression(a) => match a.get_expression() {
-            // Concise arrow — see `fn_body_accesses_props` for why this arm is
-            // load-bearing rather than a convenience.
+            // A concise arrow has an expression in place of statements.
             Some(e) => return check(e),
             None => a.get_function_body().map_or(&[][..], |b| &b.statements),
         },
@@ -12817,7 +13818,7 @@ fn reads_from_props(expr: &Expression, props_names: &FxHashSet<String>) -> bool 
     }
     impl<'n> PropsReadFinder<'n> {
         fn is_props(&self, obj: &Expression) -> bool {
-            matches!(obj, Expression::Identifier(id) if self.names.contains(id.name.as_str()))
+            is_props_object(obj, self.names)
         }
     }
     impl<'a, 'n> Visit<'a> for PropsReadFinder<'n> {
@@ -12856,58 +13857,10 @@ fn reads_from_props(expr: &Expression, props_names: &FxHashSet<String>) -> bool 
     finder.found
 }
 
-/// Does the initializer mention a prop-derived name anywhere? Mirrors the JS
-/// backend's `referencesPropDerived`: membership-only (NO shadow filtering — a
-/// function-valued const whose body rebinds the name still registers; the
-/// precise lexical substitution happens at the use site), every identifier
-/// except a non-computed member property, at any depth. A generic `Visit`
-/// walk for the same reason as `reads_from_props`.
+/// Does an expression use a variable made from the props? Mirrors jsx.ts
+/// `referencesPropDerived`.
 fn references_prop_derived(expr: &Expression, prop_derived: &FxHashMap<String, Span>) -> bool {
-    struct RefFinder<'n> {
-        vars: &'n FxHashMap<String, Span>,
-        found: bool,
-    }
-    impl<'n> RefFinder<'n> {
-        fn hit(&mut self, name: &str) {
-            if self.vars.contains_key(name) {
-                self.found = true;
-            }
-        }
-    }
-    impl<'a, 'n> Visit<'a> for RefFinder<'n> {
-        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-            self.hit(it.name.as_str());
-        }
-        fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-            self.hit(it.name.as_str());
-        }
-        fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
-            self.hit(it.name.as_str());
-        }
-        fn visit_label_identifier(&mut self, it: &LabelIdentifier<'a>) {
-            self.hit(it.name.as_str());
-        }
-        fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-            // The property name is not a reference.
-            self.visit_expression(&it.object);
-        }
-        fn visit_expression(&mut self, it: &Expression<'a>) {
-            if !self.found {
-                oxc_ast_visit::walk::walk_expression(self, it);
-            }
-        }
-        // JSX names are `JSXIdentifier`s in the JS AST, never `Identifier`s.
-        fn visit_jsx_element_name(&mut self, _: &JSXElementName<'a>) {}
-        fn visit_jsx_member_expression(&mut self, _: &JSXMemberExpression<'a>) {}
-        // Type-only subtrees are not children in the JS walk (TYPE_ONLY_CHILD_KEYS).
-        fn visit_ts_type(&mut self, _: &TSType<'a>) {}
-    }
-    if prop_derived.is_empty() {
-        return false;
-    }
-    let mut finder = RefFinder { vars: prop_derived, found: false };
-    finder.visit_expression(expr);
-    finder.found
+    !prop_derived.is_empty() && free_names(expr).free.iter().any(|id| prop_derived.contains_key(id.name.as_str()))
 }
 
 #[cfg(test)]
@@ -13019,7 +13972,7 @@ fn detect_collapsible_shape(
 /// FULL rocketstyle-collapse — mirror of the JS `tryRocketstyleCollapse`. A
 /// candidate component with an all-string-literal-prop, text-only-child shape
 /// whose resolver key is present emits `__rsCollapse(html, light, dark,
-/// () => __pyrMode() === "dark")` (brace-wrapped when rendered as a JSX child).
+/// () => __pyrCtx(__pyrUi)().mode === "dark")` (brace-wrapped when rendered as a JSX child).
 /// PR-1 scope: full collapse only — a non-full shape keeps the normal mount
 /// (the partial / dynamic / element-child fallthrough is a follow-on PR).
 fn try_rocketstyle_collapse(el: &JSXElement, ctx: &mut Ctx) -> bool {
@@ -13047,10 +14000,11 @@ fn try_rocketstyle_collapse(el: &JSXElement, ctx: &mut Ctx) -> bool {
                 match cfg.sites.get(&key) {
                     Some(site) => {
                         let call = format!(
-                            "__rsCollapse({}, {}, {}, () => __pyrMode() === \"dark\")",
+                            "__rsCollapse({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\"{})",
                             json_string(&site.template_html),
                             json_string(&site.light_class),
                             json_string(&site.dark_class),
+                            ctx.collapse_make(&site.template_html),
                         );
                         let text = if parent_is_jsx {
                             format!("{{{}}}", call)
@@ -13169,7 +14123,7 @@ fn detect_partial_collapsible_shape(
 }
 
 /// on*-handler partial collapse — mirror of the JS `tryPartialCollapse`. Emits
-/// `__rsCollapseH(html, light, dark, () => __pyrMode() === "dark", { "onClick":
+/// `__rsCollapseH(html, light, dark, () => __pyrCtx(__pyrUi)().mode === "dark", { "onClick":
 /// (<sliced expr>), … })`, brace-wrapped when rendered as a JSX child. Each
 /// handler expression is re-emitted verbatim from its source span (paren-wrapped
 /// so an arrow / sequence expr stays a single argument). Sets BOTH
@@ -13203,11 +14157,12 @@ fn try_partial_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &m
         let cfg = ctx.collapse.as_ref().unwrap();
         let site = cfg.sites.get(&key).unwrap();
         let call = format!(
-            "__rsCollapseH({}, {}, {}, () => __pyrMode() === \"dark\", {})",
+            "__rsCollapseH({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\", {}{})",
             json_string(&site.template_html),
             json_string(&site.light_class),
             json_string(&site.dark_class),
             handler_obj,
+            ctx.collapse_make(&site.template_html),
         );
         let text = if parent_is_jsx {
             format!("{{{}}}", call)
@@ -13244,7 +14199,7 @@ fn collapse_attr_expr_text(el: &JSXElement, start: u32, end: u32, ctx: &mut Ctx)
         let sp = e.span();
         // The whole value is a peeled `on*` handler.
         if sp.start == start && sp.end == end {
-            return slice_handler_value(e, ctx);
+            return slice_listener(e, ctx);
         }
         if let Expression::ConditionalExpression(ce) = e {
             let tsp = ce.test.span();
@@ -13254,6 +14209,26 @@ fn collapse_attr_expr_text(el: &JSXElement, start: u32, end: u32, ctx: &mut Ctx)
         }
     }
     ctx.source[start as usize..end as usize].to_string()
+}
+
+/// `valueIndex` of a `__rsCollapseDyn` call. The element is built where it is
+/// mounted, so a plain condition is taken where the JSX stands, like the plain
+/// values of every other late element. Mirrors jsx.ts `collapseIndex`.
+fn collapse_index(el: &JSXElement, start: u32, end: u32, ctx: &mut Ctx) -> String {
+    let text = collapse_attr_expr_text(el, start, end, ctx);
+    let test = el.opening_element.attributes.iter().find_map(|attr| {
+        let JSXAttributeItem::Attribute(a) = attr else { return None };
+        let Some(JSXAttributeValue::ExpressionContainer(c)) = &a.value else { return None };
+        let Some(Expression::ConditionalExpression(ce)) = jsx_expr_as_expression(&c.expression) else { return None };
+        let sp = ce.test.span();
+        (sp.start == start && sp.end == end).then_some(&ce.test)
+    });
+    if let Some(test) = test {
+        if !is_dynamic(test, ctx) && can_change(test, ctx) && !is_mounted_at_once(el.span.start, ctx) {
+            return hand_over("() => __v0 ? 0 : 1", &[text]);
+        }
+    }
+    format!("() => ({}) ? 0 : 1", text)
 }
 
 /// A dynamic dimension prop — a ConditionalExpression (ternary) whose both
@@ -13371,7 +14346,7 @@ fn detect_dynamic_collapsible_shape(
 /// matching templateHtml (one `_tpl` reused across values), builds the stride-2
 /// value-major class array `[v0_light, v0_dark, v1_light, v1_dark]` (v0 = truthy
 /// / cond→0, v1 = falsy / cond→1), and emits `__rsCollapseDyn(html, classes,
-/// () => (cond) ? 0 : 1, () => __pyrMode() === "dark")` — or the handler-combined
+/// () => (cond) ? 0 : 1, () => __pyrCtx(__pyrUi)().mode === "dark")` — or the handler-combined
 /// `__rsCollapseDynH(…, handlerObj)`. Unions BOTH values' rule bundles (dedup by
 /// ruleKey). Sets ONLY needs_collapse_dyn / needs_collapse_dyn_h (matching JS).
 fn try_dynamic_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &mut Ctx) -> bool {
@@ -13400,7 +14375,7 @@ fn try_dynamic_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &m
     }
     // Sliced after the site checks (mirrors the JS order), before the `cfg`
     // borrow below — `slice_expr` needs `&mut ctx`.
-    let cond_src = collapse_attr_expr_text(el, dyn_prop.cond_start, dyn_prop.cond_end, ctx);
+    let index = collapse_index(el, dyn_prop.cond_start, dyn_prop.cond_end, ctx);
     let handler_obj = if has_handlers {
         format!(
             "{{ {} }}",
@@ -13433,18 +14408,20 @@ fn try_dynamic_collapse(el: &JSXElement, tag: &str, parent_is_jsx: bool, ctx: &m
         );
         let call = if has_handlers {
             format!(
-                "__rsCollapseDynH({}, {}, () => ({}) ? 0 : 1, () => __pyrMode() === \"dark\", {})",
+                "__rsCollapseDynH({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\", {}{})",
                 json_string(&truthy.template_html),
                 classes,
-                cond_src,
+                index,
                 handler_obj,
+                ctx.collapse_make(&truthy.template_html),
             )
         } else {
             format!(
-                "__rsCollapseDyn({}, {}, () => ({}) ? 0 : 1, () => __pyrMode() === \"dark\")",
+                "__rsCollapseDyn({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\"{})",
                 json_string(&truthy.template_html),
                 classes,
-                cond_src,
+                index,
+                ctx.collapse_make(&truthy.template_html),
             )
         };
         let text = if parent_is_jsx {
@@ -13674,10 +14651,11 @@ fn try_element_child_collapse(
             None => return false, // not resolved → keep normal mount
         };
         let call = format!(
-            "__rsCollapse({}, {}, {}, () => __pyrMode() === \"dark\")",
+            "__rsCollapse({}, {}, {}, () => __pyrCtx(__pyrUi)().mode === \"dark\"{})",
             json_string(&site.template_html),
             json_string(&site.light_class),
             json_string(&site.dark_class),
+            ctx.collapse_make(&site.template_html),
         );
         let text = if parent_is_jsx {
             format!("{{{}}}", call)
@@ -13700,12 +14678,22 @@ fn try_element_child_collapse(
 }
 
 impl<'a> Ctx<'a> {
+    /// The last arguments of an `__rsCollapse*` call whose root goes into HTML
+    /// or SVG: no binder, then what makes it. Mirrors JS `collapseMake`.
+    fn collapse_make(&self, html: &str) -> &'static str {
+        if !is_placed_html(html) {
+            return "";
+        }
+        self.needs_collapse_ns.set(true);
+        ", null, __tplNs"
+    }
+
     /// Build the collapse preamble (imports + idempotent injectRules) prepended
     /// when a full `__rsCollapse` was emitted — byte-identical to the JS
     /// `build_result` collapse block (jsx.ts). One `injectRules(rules, ruleKey)`
     /// per distinct rule bundle (deduped upstream by ruleKey). The module
-    /// specifiers default to `@pyreon/runtime-dom` / `@pyreon/styler`; the mode
-    /// accessor name is imported unquoted as `__pyrMode`.
+    /// specifiers default to `@pyreon/runtime-dom` / `@pyreon/styler`; the
+    /// caller names the context the mode is read from.
     fn collapse_preamble(&self) -> String {
         let cfg = self
             .collapse
@@ -13735,6 +14723,9 @@ impl<'a> Ctx<'a> {
         // and tree-shakable. needs_collapse (full) gates `_rsCollapse`;
         // needs_collapse_h gates `_rsCollapseH`. Matches the JS rdImports list.
         let mut rd_imports: Vec<&str> = Vec::new();
+        if self.needs_collapse_ns.get() {
+            rd_imports.push("_tplNs as __tplNs");
+        }
         if self.needs_collapse {
             rd_imports.push("_rsCollapse as __rsCollapse");
         }
@@ -13748,12 +14739,12 @@ impl<'a> Ctx<'a> {
             rd_imports.push("_rsCollapseDynH as __rsCollapseDynH");
         }
         format!(
-            "import {{ {} }} from \"{}\";\nimport {{ sheet as __rsSheet }} from \"{}\";\nimport {{ {} as __pyrMode }} from \"{}\";\n{}\n",
+            "import {{ {} }} from \"{}\";\nimport {{ sheet as __rsSheet }} from \"{}\";\nimport {{ useContext as __pyrCtx }} from \"@pyreon/core\";\nimport {{ {} as __pyrUi }} from \"{}\";\n{}\n",
             rd_imports.join(", "),
             rd,
             st,
-            cfg.mode.name,
-            cfg.mode.source,
+            cfg.mode_context.name,
+            cfg.mode_context.source,
             inj
         )
     }

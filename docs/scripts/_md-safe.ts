@@ -45,6 +45,13 @@ export const escFlow = (s: string): string => {
   return out + escText(str.slice(last))
 }
 
+/**
+ * One table cell: {@link escFlow} on a single line, with `|` escaped. A bare
+ * `|` ends the cell, also inside a code span, where only `\|` works.
+ */
+export const escCell = (s: string): string =>
+  escFlow(String(s ?? '').replace(/\s+/g, ' ').trim()).replace(/\|/g, '\\|')
+
 /** YAML-safe double-quoted scalar (values may contain `:`, `@`, `"`). */
 export const yaml = (s: string): string =>
   '"' + String(s ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ') + '"'
@@ -65,4 +72,18 @@ export const clip = (s: string, max: number): string => {
   }
   const space = str.lastIndexOf(' ', cut)
   return `${str.slice(0, space > 0 ? space : cut).trimEnd()}…`
+}
+
+/**
+ * The first sentence of `s`. A full stop inside an inline code span does not
+ * end it: `` `{ hours, minutes, ... }` `` is one span, and a cut in the middle
+ * would leave one backtick, which turns the rest of the text into code.
+ */
+export const firstSentence = (s: string): string => {
+  const str = String(s ?? '')
+  const spans = [...str.matchAll(CODE_SPAN)].map((m) => [m.index, m.index + m[0].length] as const)
+  for (const m of str.matchAll(/\.(?=\s)/g)) {
+    if (!spans.some(([start, end]) => m.index > start && m.index < end)) return str.slice(0, m.index + 1)
+  }
+  return str
 }

@@ -4,7 +4,7 @@
 
 Vite plugin for Pyreon — JSX transform, signal-preserving HMR, SSR middleware, islands auto-registry, compat aliasing.
 
-`@pyreon/vite-plugin` is the single Vite integration Pyreon needs. It wires `@pyreon/compiler` into Vite's transform pipeline, sets `resolve.conditions: ["bun"]` so workspace source files resolve via the `bun` condition, configures the JSX runtime to `@pyreon/core`, and provides signal-preserving HMR (top-level `signal()` values survive hot reload). Optional features: SSR dev middleware (`ssr.entry`), an auto-discovered islands registry (`islands: true`, the `virtual:pyreon/islands-registry` module fed to `hydrateIslandsAuto()`), drop-in compat-mode aliasing (`compat: 'react' | 'preact' | 'vue' | 'solid' | 'svelte'`), and the opt-in compile-time rocketstyle wrapper collapse (`collapse: true`, build-only).
+`@pyreon/vite-plugin` is the single Vite integration Pyreon needs. It wires `@pyreon/compiler` into Vite's transform pipeline, reads packages that are linked from your workspace from their source, configures the JSX runtime to `@pyreon/core`, and provides signal-preserving HMR (top-level `signal()` values survive hot reload). Optional features: SSR dev middleware (`ssr.entry`), an auto-discovered islands registry (`islands: true`, the `virtual:pyreon/islands-registry` module fed to `hydrateIslandsAuto()`), drop-in compat-mode aliasing (`compat: 'react' | 'preact' | 'vue' | 'solid' | 'svelte'`), and the opt-in compile-time rocketstyle wrapper collapse (`collapse: true`, build-only).
 
 ## Install
 
@@ -43,14 +43,15 @@ export default defineConfig({
 import pyreon from '@pyreon/vite-plugin'
 
 export default {
-  plugins: [pyreon({ ssr: { entry: './src/entry-server.ts' } })],
+  appType: 'custom', // your server renders the pages, not Vite's index.html fallback
+  plugins: [pyreon({ ssr: { entry: './src/entry-server.tsx' } })],
 }
 ```
 
 The entry must export a `handler` (or default export) of shape `(req: Request) => Promise<Response>`:
 
 ```tsx
-// src/entry-server.ts
+// src/entry-server.tsx
 import { renderToString } from '@pyreon/runtime-server'
 import App from './App'
 
@@ -63,9 +64,11 @@ export async function handler(req: Request): Promise<Response> {
 Production builds:
 
 ```bash
-vite build                                                  # client bundle
-vite build --ssr src/entry-server.ts --outDir dist/server   # server bundle
+vite build --outDir dist/client                              # client bundle
+vite build --ssr src/entry-server.tsx --outDir dist/server   # server bundle
 ```
+
+Serve files from `dist/client` only. Ready-made servers for Hono, Node and Express are in the [docs](https://pyreon.dev/docs/vite-plugin#production-server).
 
 ## Drop-in compat mode
 
@@ -91,8 +94,9 @@ Pre-scans `island(() => import('PATH'), { name, hydrate })` calls at `buildStart
 
 ```ts
 // src/entry-client.ts
+/// <reference types="@pyreon/server/islands-registry" />
 import { hydrateIslandsAuto } from '@pyreon/server/client'
-import islands from 'virtual:pyreon/islands-registry'
+import * as islands from 'virtual:pyreon/islands-registry'
 
 hydrateIslandsAuto(islands)
 ```
@@ -122,17 +126,19 @@ A literal-prop rocketstyle call site (`<Button state="primary" size="medium">Sav
 | `collapse`    | `boolean \| PyreonCollapseOptions`                  | Opt-in compile-time rocketstyle wrapper collapse. OFF by default. Build-only.                              |
 | `include`     | `FilterPattern`                                     | Restrict the JSX transform to these modules (`createFilter` globs/regexes). A user `include` is the whole allowlist. |
 | `exclude`     | `FilterPattern`                                     | Modules the transform never touches. Default: `node_modules` except `@pyreon/*` — a third-party untranspiled `.jsx` is not reinterpreted as Pyreon JSX. |
+| `users`       | `true`                                              | Always keep what [signing a user out](https://pyreon.dev/docs/guides/signing-out#an-app-without-users) needs. Unset, a browser build of an app that signs nobody out leaves it out. With `@pyreon/zero`, set it in `zero()`. |
 
-`PyreonCollapseOptions`: `sources?: string[]` (default `['@pyreon/ui-components']`), `components?: string[]` (optional local-name allowlist), `provider?: { name, source }` (default `PyreonUI@@pyreon/ui-core`), `theme?: { name, source }` (default `theme@@pyreon/ui-theme`), `mode?: { name, source }` (default `useMode@@pyreon/ui-core`).
+`PyreonCollapseOptions`: `sources?: string[]` (default `['@pyreon/ui-components']`), `components?: string[]` (optional local-name allowlist), `provider?: { name, source }` (default `PyreonUI@@pyreon/ui-core`), `theme?: { name, source }` (default `theme@@pyreon/ui-theme`).
 
 ## What it does
 
 - Wires `@pyreon/compiler`'s JSX reactive transform into `.tsx` / `.jsx` / `.pyreon` files (auto-call signals, hoist static subtrees, `_tpl` + `_bind`).
-- Sets `resolve.conditions: ["bun"]` so Pyreon workspace source files resolve through the `bun` condition (no separate build step in dev).
+- Reads a package that is linked from your workspace from the file it exports under `bun` (`"exports": { "bun": "./src/index.ts", "import": "./dist/index.js" }`), so an edit needs no build of that package. The browser, the server and web workers read the same file, and `new URL('@acme/ui/work', import.meta.url)` in browser code leads to it too. An installed package (its real path is in `node_modules`) never gives its `bun` file, which may need the Bun runtime. A linked package with a `node` entry beside `bun` gives the file for the runtime too: there `bun` is a build for Bun and not the source. For another file of a linked package, name it in `resolve.alias`.
 - Configures the JSX runtime to `@pyreon/core` via `esbuild.jsx = 'automatic'` + `jsxImportSource`.
 - In dev: auto-injects debug names into `signal()` calls so devtools show meaningful labels.
 - In dev SSR: catch-all middleware loads the server entry via `ssrLoadModule` and renders every non-asset request.
-- In a production node SSR build: bundles every `@pyreon/*` package (`ssr.noExternal`) and leaves their optional peers (`exceljs`, `pdfmake`, `ws`, `@codemirror/lang-*`, `sharp`, …) to Vite's usual rules (installed in the app: external; not installed: a stub that throws on use; named in your `ssr.noExternal`: bundled), except that a peer resolving only from inside the linked `@pyreon/*` package (a workspace devDependency) stays external instead of being inlined into the server. Lazily imported peers are needed when their feature runs, statically imported ones (`ws` in `@pyreon/sync/server`) when the server starts. Edge builds (`noExternal: true`, webworker) and dev are unchanged.
+- In dev, in the browser: names the CommonJS libraries behind installed `@pyreon/*` packages in `optimizeDeps.include`, because Vite does not convert what a package in `node_modules` imports: the event library behind `@pyreon/dnd`, Testing Library behind `@pyreon/testing` (for Vitest's browser mode), and, when you installed them, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document` and `mermaid` for `@pyreon/zero-content`.
+- In a production node SSR build: bundles every `@pyreon/*` package and the drag library of `@pyreon/dnd`, whose folder imports Node cannot load (`ssr.noExternal`), and leaves their optional peers (`exceljs`, `pdfmake`, `ws`, `@codemirror/lang-*`, `sharp`, …) to Vite's usual rules (installed in the app: external; not installed: a stub that throws on use; named in your `ssr.noExternal`: bundled), except that a peer resolving only from inside the linked `@pyreon/*` package (a workspace devDependency) stays external instead of being inlined into the server. Lazily imported peers are needed when their feature runs, statically imported ones (`ws` in `@pyreon/sync/server`) when the server starts. Edge builds (`noExternal: true`, webworker) and dev are unchanged.
 - Provides signal-preserving HMR via `virtual:pyreon/hmr-runtime` — top-level signal values survive hot reload.
 - Component-level fast-refresh: edits to a route component re-render in place via the router's `_hmrSwap` coordinator (registered on `globalThis.__pyreon_hmr_swap__`).
 - Pre-scans signal exports across files so cross-module signal references auto-call correctly.

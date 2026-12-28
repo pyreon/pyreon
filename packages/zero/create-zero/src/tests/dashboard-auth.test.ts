@@ -5,16 +5,18 @@
  * what a deployed app runs until someone replaces it. It used to seed a known
  * login (`demo@example.com` / `demo1234`) in every build, store passwords in
  * plain text, mint session ids from `Math.random`, and write a non-HttpOnly
- * `sid` cookie from page JavaScript. These tests scaffold the template (no
- * integrations -- the in-memory stub) and drive the GENERATED endpoints with
- * real `Request`s.
+ * `sid` cookie from page JavaScript. These tests scaffold the template with
+ * its DEFAULT answers, so they run on what a new user gets, and drive the
+ * GENERATED endpoints with real `Request`s.
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { parseArgs } from '../args'
+import { runPrompts } from '../prompts'
 import { scaffold } from '../scaffold'
-import type { ProjectConfig } from '../templates'
+import { importableTsx } from './generated-tsx'
 
 type Handler = (ctx: { request: Request }) => Promise<Response>
 interface Endpoints {
@@ -28,21 +30,13 @@ let dir = ''
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'cz-dash-auth-'))
-  const config: ProjectConfig = {
-    name: 'dash-auth',
-    targetDir: dir,
-    template: 'dashboard',
-    renderMode: 'ssr-stream',
-    adapter: 'node',
-    features: [],
-    integrations: [],
-    packageStrategy: 'individual',
-    compat: 'none',
-    aiTools: [],
-    lint: false,
-    typedRoutes: false,
-  }
-  await scaffold(config)
+  const defaults = await runPrompts(parseArgs(['dash-auth', '--template', 'dashboard', '--yes']))
+  await scaffold({ ...defaults, targetDir: dir })
+  importableTsx(dir)
+  // What the layout imports to draw itself; the tests below only call its middleware.
+  vi.doMock('@pyreon/router', () => ({ redirect: vi.fn(), RouterView: 'RouterView', useLoaderData: vi.fn() }))
+  vi.doMock('@pyreon/zero/link', () => ({ Link: 'Link' }))
+  vi.doMock('@pyreon/zero/color-mode', () => ({ ColorModeToggle: 'ColorModeToggle' }))
 })
 
 afterAll(() => {
@@ -126,6 +120,28 @@ describe('dashboard template: generated auth', () => {
     }
   })
 
+  it('signs in with the account that the sign-in page fills in', async () => {
+    const { demoAccount } = (await import(/* @vite-ignore */ join(dir, 'src/lib/demo-account.ts'))) as {
+      demoAccount: { email: string; password: string }
+    }
+    const api = await endpoints()
+    const res = await api.signin(post('http://localhost:5173/api/signin', demoAccount))
+    expect(await res.json()).toEqual({ ok: true })
+    const cookie = `sid=${sidOf(res.headers.get('set-cookie'))}`
+    const session = await api.session({ request: new Request('http://localhost:5173/api/session', { headers: { cookie } }) })
+    expect(await session.json()).toEqual({ session: expect.objectContaining({ email: demoAccount.email }) })
+  })
+
+  it('has no demo account in a production build', async () => {
+    vi.resetModules()
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      expect(await import(/* @vite-ignore */ join(dir, 'src/lib/demo-account.ts'))).toMatchObject({ demoAccount: undefined })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('seeds the demo account only in development', async () => {
     const demo = { email: 'demo@example.com', password: 'demo1234' }
     vi.stubEnv('DEV', false)
@@ -165,7 +181,31 @@ describe('dashboard template: generated auth', () => {
     expect((await api.signin({ request: form })).status).toBe(415)
   })
 
-  it('never imports the server-side auth module into a page, nor touches document.cookie', () => {
+  it('gates every /app page and its data on the server, in the layout middleware', async () => {
+    vi.resetModules()
+    const { middleware } = (await import(/* @vite-ignore */ join(dir, 'src/routes/app/_layout.tsx'))) as {
+      middleware: (ctx: { req: Request; headers: Headers }) => Promise<Response | undefined>
+    }
+    const { POST: signup } = (await import(/* @vite-ignore */ join(dir, 'src/routes/api/signup.ts'))) as { POST: Handler }
+    const sid = sidOf(
+      (await signup(post('https://app.example.com/api/signup', { email: 'e@x.test', password: 'correct horse' }))).headers.get('set-cookie'),
+    )
+    const visit = async (cookie?: string) => {
+      const headers = new Headers()
+      const answer = await middleware({ req: new Request('https://app.example.com/app/users', cookie ? { headers: { cookie } } : {}), headers })
+      // Back must ask the server again, so no copy of the page is kept.
+      expect(headers.get('cache-control')).toBe('private, no-store')
+
+      return answer
+    }
+    const refused = await visit()
+    expect(refused?.status).toBe(302)
+    expect(refused?.headers.get('location')).toBe('/login')
+    expect((await visit('sid=unknown'))?.status).toBe(302)
+    expect(await visit(`sid=${sid}`)).toBeUndefined()
+  })
+
+  it('never imports the server-side auth or data module into a page, nor touches document.cookie', () => {
     const offenders: string[] = []
     const walk = (d: string): void => {
       for (const name of readdirSync(d)) {
@@ -180,10 +220,10 @@ describe('dashboard template: generated auth', () => {
             .join('\n')
           if (code.includes('document.cookie')) offenders.push(`${rel}: document.cookie`)
           // A page may import TYPES from lib/auth; a value import bundles the
-          // user table into the browser.
-          const isPage = rel.startsWith('src/routes/') && !rel.startsWith('src/routes/api/')
-          if (isPage && /^import\s+(?!type\b)[^\n]*from\s+["'][./]*lib\/auth["']/m.test(code)) {
-            offenders.push(`${rel}: value import of lib/auth`)
+          // user table into the browser. Its rows come from a `.server.ts` loader.
+          const isPage = rel.startsWith('src/routes/') && !rel.startsWith('src/routes/api/') && !rel.endsWith('.server.ts')
+          if (isPage && /^import\s+(?!type\b)[^\n]*from\s+["'][./]*lib\/(auth|db)["']/m.test(code)) {
+            offenders.push(`${rel}: value import of lib/auth or lib/db`)
           }
         }
       }

@@ -9,7 +9,7 @@ import { createRef, Fragment, h, Show } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
 import { _tpl, mount } from '@pyreon/runtime-dom'
-import { flattenChildren, isNativeItem, isVNodeLike } from '../child-shape'
+import { flattenChildren } from '../child-shape'
 import { cloneVNode } from '../utils'
 
 const tpl = (html: string) => _tpl(html, () => null)
@@ -30,15 +30,13 @@ describe('flattenChildren', () => {
 
   it('reads a fragment that keeps its children on props', () => {
     const a = h('li', null, 'a')
-    const frag = { type: Fragment, props: { children: [a] }, children: [], key: null }
+    const frag = h(Fragment, { children: [a] })
     expect(flattenChildren(frag)).toEqual([a])
   })
 
-  it('classifies shapes', () => {
-    expect(isNativeItem(tpl('<i></i>'))).toBe(true)
-    expect(isNativeItem(h('i', null))).toBe(false)
-    expect(isVNodeLike(h('i', null))).toBe(true)
-    expect(isVNodeLike({ value: '<i></i>' })).toBe(false)
+  it('does not look inside a plain object with the keys of a fragment', () => {
+    const parsed = { ...JSON.parse('{"props":{},"children":["b"],"key":null}'), type: Fragment }
+    expect(flattenChildren([parsed])).toEqual([parsed])
   })
 })
 
@@ -50,6 +48,17 @@ describe('wrapNativeItem declares a root decoration only for class/style (#4382)
       expect(root.querySelector('li')).not.toBeNull()
       dispose()
     }
+  })
+})
+
+describe('cloneVNode over a plain object', () => {
+  it('returns it untouched, so it renders as text, whatever its keys are', () => {
+    const parsed = JSON.parse('{"type":"li","props":{"id":"i"},"children":["b"],"key":null}')
+    expect(cloneVNode(parsed, { class: 'a' })).toBe(parsed)
+    const root = document.createElement('div')
+    const dispose = mount(h('ul', null, cloneVNode(parsed, { class: 'a' })), root)
+    expect(root.innerHTML).toBe('<ul>[object Object]</ul>')
+    dispose()
   })
 })
 
@@ -69,7 +78,7 @@ describe('cloneVNode over compiled static markup', () => {
           cloneVNode(tpl('<li class="own" style="color: red">x</li>') as never, {
             ref: callbackRef,
             class: 'hidden  extra',
-            style: { opacity: 0, '--kinetic-delay': '80ms', transform: undefined },
+            style: { opacity: 0, '--pyreon-kinetic-delay': '80ms', transform: undefined },
           }),
           { ref: objectRef },
         ),
@@ -83,7 +92,7 @@ describe('cloneVNode over compiled static markup', () => {
     expect(li.className).toBe('own hidden extra')
     expect(li.style.color).toBe('red')
     expect(li.style.opacity).toBe('0')
-    expect(li.style.getPropertyValue('--kinetic-delay')).toBe('80ms')
+    expect(li.style.getPropertyValue('--pyreon-kinetic-delay')).toBe('80ms')
     dispose()
     expect(objectRef.current).toBeNull()
   })

@@ -12,15 +12,15 @@ import type { Nodes, Parent } from 'mdast'
 //     children are walked.
 //   - A visitor may SPLICE its parent's `children` and return a NUMBER:
 //     that is the index in the parent at which the walk resumes. Every
-//     plugin here replaces a directive with `[open, ...body, close]` and
-//     returns the index past the insertion so the new nodes are not
-//     revisited.
+//     plugin here puts its own nodes in place of a directive and
+//     returns the index past them, so they are not revisited.
 //   - After the visitor returns (number or nothing), the walker STILL
 //     descends into the node it was called with — reading `children` at
 //     that point, not before. A replaced directive's own children are
-//     therefore walked with the directive as their parent. The plugins
-//     rely on nothing beyond this, but it is the upstream behaviour and a
-//     silent change to it would alter which nested directives transform.
+//     therefore walked with the directive as their parent. Callout and
+//     details rely on it: the element they put in place holds the
+//     directive's own `children` array, so a directive inside is replaced
+//     in the element as well.
 //   - `index` is `parent.children.indexOf(node)` — computed at visit time,
 //     not the loop offset.
 //   - `parent` is `undefined` for the root, and so is `index`.

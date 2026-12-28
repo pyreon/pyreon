@@ -12,7 +12,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { css } from '../css'
 import { resolve } from '../resolve'
-import { StyleSheet } from '../sheet'
+import { StyleSheet, unwrapLayers } from '../sheet'
 import { styled } from '../styled'
 
 describe('styler — production-mode dev-gate false branches', () => {
@@ -160,5 +160,24 @@ describe('styler — production-mode dev-gate false branches', () => {
     } finally {
       Proto.insertRule = orig
     }
+  })
+
+  it('a rule that is held is the same as in development, and nothing is said about its CSS', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const css = 'width: NaNpx;'
+    const { className } = new StyleSheet().hold(css)
+    expect(warn).toHaveBeenCalledTimes(1)
+
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(new StyleSheet().hold(css).className).toBe(className)
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('an order of layers that is dropped is dropped without a word', () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    expect(unwrapLayers('@layer a, b;', (css) => [css])).toEqual([])
+    expect(warn).not.toHaveBeenCalled()
   })
 })

@@ -1,5 +1,25 @@
 # @pyreon/compiler-darwin-x64
 
+## 0.61.1
+
+No changes in this release.
+
+## 0.61.0
+
+No changes in this release.
+
+## 0.60.1
+
+No changes in this release.
+
+## 0.60.0
+
+No changes in this release.
+
+## 0.59.1
+
+No changes in this release.
+
 ## 0.59.0
 
 No changes in this release.

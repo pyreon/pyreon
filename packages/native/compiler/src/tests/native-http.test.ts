@@ -15,7 +15,7 @@
 // fetcher form) warn rather than mis-lower in silence.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 const P = '@pyreon/primitives'
 
@@ -188,7 +188,7 @@ export function S() {
 })
 
 describe('endpoint DSL — shapes that cannot lower WARN (stay web)', () => {
-  it('warns on a reactive param under useFetch, and pushes ONLY that one warning', () => {
+  it('names a reactive param under useFetch, and ONLY that reason', () => {
     const REACTIVE = `
 import { createHttp } from '@pyreon/http'
 import { useFetch } from '@pyreon/query'
@@ -203,7 +203,10 @@ export function S() {
   return <Stack><Text>{user.data()?.id ?? ''}</Text></Stack>
 }
 `
-    const w = swift(REACTIVE).warnings
+    const r = transformOrRefusal(REACTIVE, { target: 'swift' })
+    // `user` is read by the view: refused with the reason (#5162), not emitted dangling.
+    expect(r.refused).toMatch(/^\[Pyreon\] `user` is read in S/)
+    const w = r.warnings
     // A runtime `:param` DOES lower now — but only through `useQuery`, whose
     // native harness is keyed on the value and therefore re-fetches when it
     // changes. `useFetch` lowers to a one-shot task, so it still bails; the
@@ -215,7 +218,7 @@ export function S() {
     expect(w.some((m) => m.includes('url argument must be a string literal'))).toBe(false)
   })
 
-  it('warns on an UNRESOLVABLE baseUrl — no compile-time URL to bake', () => {
+  it('names an UNRESOLVABLE baseUrl — no compile-time URL to bake', () => {
     // The fixture used to be `const base = '/api'`, which now RESOLVES — a
     // module-scope const holding a string is as known at build time as an
     // inline one, and sharing an API base that way is how this is normally
@@ -234,7 +237,9 @@ export function S() {
   return <Stack><Text>{user.data()?.id ?? ''}</Text></Stack>
 }
 `
-    expect(swift(DYNAMIC).warnings.some((m) => m.includes('LITERAL baseUrl'))).toBe(true)
+    const r = transformOrRefusal(DYNAMIC, { target: 'swift' })
+    expect(r.refused).toMatch(/^\[Pyreon\] `user` is read in S/)
+    expect(r.warnings.some((m) => m.includes('LITERAL baseUrl'))).toBe(true)
   })
 
   it('a module-scope const baseUrl resolves and bakes the full URL', () => {

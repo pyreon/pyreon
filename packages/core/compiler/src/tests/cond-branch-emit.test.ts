@@ -122,7 +122,18 @@ describe('_cond emit — encodings', () => {
 
   it('an SVG-root branch is a thunk (its HTML parses only inside an <svg> wrapper)', () => {
     const out = emit(`const on = signal(true)\nconst App = () => <div>{on() ? <circle r="1"></circle> : null}</div>`, ['on'])
-    expect(condLine(out)).toContain('_cond(on, () => (_tpl("<circle r=\\"1\\"></circle>", () => null, 2)), null,')
+    expect(condLine(out)).toContain('_cond(on, () => (_tplNs("<circle r=\\"1\\"></circle>", () => null, 2)), null,')
+  })
+})
+
+describe('_cond emit — a handler that is read when the event fires', () => {
+  it.each([
+    ['<button onClick={props.save}>b</button>', 'props.save'],
+    ['<button onClick={x() ? save : undefined}>b</button>', 'x() ? save : undefined'],
+  ])('%s is no eager read', (arm, handler) => {
+    const out = emit(`const App = (props) => <div>{on() ? ${arm} : null}</div>`, ['on', 'x'])
+    expect(condLine(out)).toContain('_cond(on, () => (_tpl("<button>b</button>"')
+    expect(out).toContain(`__ev_click = (__ev) => ((${handler}) || undefined)?.(__ev);`)
   })
 })
 
@@ -190,6 +201,25 @@ describe('_cond emit — fallbacks keep _mountSlot', () => {
     keeps(`const App = () => <div>{on() ? <Label text={'k' in store}/> : null}</div>`)
     keeps(`const App = () => <div>{on() ? <ui.Panel/> : null}</div>`)
     keeps(`const App = (props) => <For each={props.rows} by={(r) => r.id}>{(row) => <p>{row.done() ? <Todo id={row.id}/> : null}</p>}</For>`)
+  })
+
+  // The one difference between `<Ns.Comp/>` and `<NsComp/>`: reading `Ns.Comp` can
+  // read a signal, wherever in the branch the tag stands. The last two are elements
+  // that `fuzz-equivalence.test.ts` came up with.
+  it.each([
+    ['<ui.Panel/>', '<Panel/>'],
+    ['<ul><ui.Panel/></ul>', '<ul><Panel/></ul>'],
+    ['<ul title="t1" class="c1">text24<><Ns.Comp0 /></></ul>', '<ul title="t1" class="c1">text24<><NsComp0 /></></ul>'],
+    [
+      '<a title="t9"><><Ns.Comp0 class="c9">{`v${"t7"}`}</Ns.Comp0><Comp9>{() => <b onClick={() => on.set(false)}>x</b>}</Comp9></>text80</a>',
+      '<a title="t9"><><NsComp0 class="c9">{`v${"t7"}`}</NsComp0><Comp9>{() => <b onClick={() => on.set(false)}>x</b>}</Comp9></>text80</a>',
+    ],
+  ])('a member tag keeps _mountSlot, a plain one gets _cond: %s', (member, plain) => {
+    const app = (branch: string) => emit(`const on = signal(true)\nconst App = () => <div>{on() ? ${branch} : null}</div>`, ['on'])
+    expect(app(member)).toContain('_mountSlot(() => (on() ? ')
+    expect(app(member)).not.toContain('_cond(')
+    expect(app(plain)).toContain('_cond(on, () => (')
+    expect(app(plain)).not.toContain('_mountSlot(')
   })
 
   it('literals, operators, locals, function and object literals in an eager position still lower', () => {

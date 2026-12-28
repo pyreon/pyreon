@@ -103,6 +103,17 @@ describe('packColumns', () => {
   })
 })
 
+/**
+ * Under coverage (`PYREON_COVERAGE_RUN`, set by `scripts/check-coverage.ts`)
+ * the month-lanes property runs its first 300 cases, same seed. V8 coverage
+ * slows it several times over, and on `Coverage (Full)`'s four packages at
+ * once it took 9.5 s of its 20 s timeout. The PACKAGE's covered statements,
+ * branches, functions and lines are the same with the sample as with the full
+ * run (measured: identical package-level counts). The full 1500 cases gate in
+ * the Test job on every pull request.
+ */
+const LANE_CASES = process.env.PYREON_COVERAGE_RUN === '1' ? 300 : 1500
+
 describe('month lanes', () => {
   const dates = eachDay('2026-11-16', '2026-11-22') as PlainDate[]
 
@@ -140,9 +151,9 @@ describe('month lanes', () => {
     expect(row.lanes[0]![0]).toMatchObject({ startColumn: 1, endColumn: 2 })
   })
 
-  it('property: segments cover exactly the span of each event inside the row, lanes do not overlap, and shuffling the input changes nothing (1500 cases)', () => {
+  it(`property: segments cover exactly the span of each event inside the row, lanes do not overlap, and shuffling the input changes nothing (${LANE_CASES} cases)`, () => {
     const r = rng(21)
-    for (let n = 0; n < 1500; n++) {
+    for (let n = 0; n < LANE_CASES; n++) {
       const events = Array.from({ length: int(r, 0, 12) }, (_, i) => {
         const start = add('2026-11-10', { days: int(r, 0, 20) })
         const timed = r() < 0.4

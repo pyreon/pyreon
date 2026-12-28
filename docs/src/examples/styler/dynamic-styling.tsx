@@ -1,22 +1,45 @@
 import { signal } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+import { styled } from '@pyreon/styler'
+
+type Tone = 'info' | 'success' | 'danger'
+const colors: Record<Tone, string> = { info: '#2563eb', success: '#15803d', danger: '#b91c1c' }
+
+const Message = styled('p')<{ $tone: Tone }>`
+  margin: 0;
+  padding: 0.8em 1em;
+  font-size: var(--message-size);
+  color: white;
+  background: ${(props) => colors[props.$tone]};
+  border-radius: 8px;
+`
 
 /**
- * Migrated from `<Playground>` — Dynamic Styling.
- *
- * The original playground ran inline JS inside an iframe via `mount(ui, app)`.
- * This is the same code as a real Pyreon component file: typechecked, lint-
- * covered, refactor-safe. See `<Example>` in docs/zero-content for the
- * inline-mount + signal-share contract.
+ * Each `$tone` gives `Message` its own CSS class, which is made once, when the message is built.
+ * For a value that changes later, set a CSS variable: the slider moves `--message-size`.
  */
 export default function DynamicStyling() {
-  const color = signal('#0d6efd')
   const size = signal(16)
 
-  return h('div', {},
-    h('div', { style: () => ({ color: color(), fontSize: size() + 'px', fontWeight: 'bold', marginBottom: '8px' }) }, 'Styled Text'),
-    h('input', { type: 'color', value: color, onInput: (e: any) => color.set(e.target.value) }),
-    h('input', { type: 'range', min: '12', max: '36', value: size, onInput: (e: any) => size.set(Number(e.target.value)), style: { marginLeft: '8px' } }),
-    h('span', { style: { marginLeft: '8px', fontSize: '12px' } }, () => size() + 'px'),
+  return (
+    <div class="col">
+      <div class="row">
+        <label class="row">
+          Text size
+          <input
+            type="range"
+            min="12"
+            max="28"
+            value={size()}
+            onInput={(e) => size.set(e.currentTarget.valueAsNumber)}
+          />
+        </label>
+        <span class="badge">{size()}px</span>
+      </div>
+      <div class="col" style={`--message-size: ${size()}px`}>
+        <Message $tone="info">A new version is ready.</Message>
+        <Message $tone="success">Your changes are saved.</Message>
+        <Message $tone="danger">The file could not be read.</Message>
+      </div>
+    </div>
   )
 }

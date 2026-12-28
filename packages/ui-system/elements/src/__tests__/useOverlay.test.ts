@@ -603,8 +603,8 @@ describe('useOverlay', () => {
       cleanup()
     })
 
-    it('closeOn=hover: mouseleave from trigger schedules hide with hoverDelay', () => {
-      const o = useOverlay({ openOn: 'hover', closeOn: 'hover', hoverDelay: 100 })
+    it('closeOn=hover: mouseleave from trigger schedules hide with hoverDelayMs', () => {
+      const o = useOverlay({ openOn: 'hover', closeOn: 'hover', hoverDelayMs: 100 })
       const triggerEl = mockElement()
       o.triggerRef(triggerEl)
       const cleanup = o.setupListeners()
@@ -624,7 +624,7 @@ describe('useOverlay', () => {
       cleanup()
     })
 
-    it('closeOn=hover: falls back to the 100ms default when hoverDelay is not set', () => {
+    it('closeOn=hover: falls back to the 100ms default when hoverDelayMs is not set', () => {
       const o = useOverlay({ openOn: 'hover', closeOn: 'hover' })
       const triggerEl = mockElement()
       o.triggerRef(triggerEl)
@@ -642,7 +642,7 @@ describe('useOverlay', () => {
     })
 
     it('mouseenter on content cancels hide timeout', () => {
-      const o = useOverlay({ openOn: 'hover', closeOn: 'hover', hoverDelay: 100 })
+      const o = useOverlay({ openOn: 'hover', closeOn: 'hover', hoverDelayMs: 100 })
       const triggerEl = mockElement()
       const contentEl = mockElement()
       o.triggerRef(triggerEl)
@@ -666,7 +666,7 @@ describe('useOverlay', () => {
     })
 
     it('mouseleave from content schedules hide', () => {
-      const o = useOverlay({ openOn: 'hover', closeOn: 'hover', hoverDelay: 50 })
+      const o = useOverlay({ openOn: 'hover', closeOn: 'hover', hoverDelayMs: 50 })
       const triggerEl = mockElement()
       const contentEl = mockElement()
       o.triggerRef(triggerEl)

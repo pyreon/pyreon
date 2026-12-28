@@ -9,6 +9,8 @@
 // (a value that holds nodes of the module is mapped to their copies). A node a pass rebuilds has no entry: the
 // location warning then names the function alone, and a parse fact reads as not settled.
 
+import { writtenLocation } from './source-trace'
+
 type SideTable = WeakMap<object, unknown> | WeakSet<object>
 
 // The registered tables: each is a module-level constant registered once when its module loads, so the list is
@@ -36,6 +38,41 @@ export function recordSourceLocation(node: object, loc: string): void {
 /** The `line:col` `node` was parsed from, when it is the parsed node or a clone `carryIrSideTables` mapped. */
 export function sourceLocationOf(node: object): string | undefined {
   return locations.get(node)
+}
+
+/** Where `node` starts in the source. The line is counted only for an error that names it: every expression has one. */
+const offsets = irSideTable(new WeakMap<object, number>())
+
+/** Record that `node` was parsed at `offset` of the source. */
+export function recordSourceOffset(node: object, offset: number | undefined): void {
+  if (offset !== undefined) offsets.set(node, offset)
+}
+
+/** By error, the offset of the innermost node whose emit threw it. */
+const thrownAt = new WeakMap<Error, number>()
+
+/** `cause`, thrown while the expression `node` was emitted. The first one that it passes on its way out is what it is about. */
+export function thrownIn<T>(node: object, cause: T): T {
+  const offset = offsets.get(node)
+  if (cause instanceof Error && offset !== undefined && !thrownAt.has(cause)) thrownAt.set(cause, offset)
+
+  return cause
+}
+
+/** By parsed module, the text it was parsed from: the offsets count in it. */
+const parsedTexts = new WeakMap<object, string>()
+
+/** Record that `module` was parsed from `text`. */
+export function recordParsedText(module: object, text: string): void {
+  parsedTexts.set(module, text)
+}
+
+/** The `line:col` in the file as written that `cause` is about, when a located node of `module` threw it. */
+export function errorLocation(cause: unknown, module: object): string | undefined {
+  const offset = cause instanceof Error ? thrownAt.get(cause) : undefined
+  const text = parsedTexts.get(module)
+
+  return offset === undefined || text === undefined ? undefined : writtenLocation(text, offset)
 }
 
 /** Give each node of `to`, a structural clone of `from` (`structuredClone`), every side-table entry of its original. */

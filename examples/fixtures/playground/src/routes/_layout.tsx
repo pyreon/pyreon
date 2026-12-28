@@ -1,6 +1,6 @@
 import type { Props } from '@pyreon/core'
 import { HeadProvider } from '@pyreon/head/provider'
-import { RouterLink, RouterView } from '@pyreon/router'
+import { Link, RouterView } from '@pyreon/router'
 import '../style.css'
 
 export function layout(_props: Props) {
@@ -10,11 +10,11 @@ export function layout(_props: Props) {
         <header>
           <h1>Pyreon Playground</h1>
           <nav>
-            <RouterLink to="/">Home</RouterLink>
-            <RouterLink to="/showcase">Showcase</RouterLink>
-            <RouterLink to="/advanced">Advanced</RouterLink>
-            <RouterLink to="/primitives">Primitives</RouterLink>
-            <RouterLink to="/about">About</RouterLink>
+            <Link to="/">Home</Link>
+            <Link to="/showcase">Showcase</Link>
+            <Link to="/advanced">Advanced</Link>
+            <Link to="/primitives">Primitives</Link>
+            <Link to="/about">About</Link>
           </nav>
         </header>
         <main>

@@ -16,15 +16,15 @@ import { _currentRequest } from '@pyreon/runtime-server/internal'
  * page built from what the visitor sent (cookies, headers) is that visitor's.
  * `useCookie` reads cookies through it on the server.
  *
- * Server-only: import it from `@pyreon/server`, never from client code.
+ * Server-only: import it from `@pyreon/server` in a file the browser does not
+ * load. A component reads a cookie with `useCookie`, and what middleware put
+ * into `ctx.locals` with `useRequestLocals()` from `@pyreon/server/client`.
  *
  * @example
  * import { currentRequest } from '@pyreon/server'
  *
- * function Greeting() {
- *   const lang = currentRequest()?.headers.get('accept-language') ?? 'en'
- *   return <p>{lang}</p>
- * }
+ * // For middleware, API routes and actions.
+ * export const language = () => currentRequest()?.headers.get('accept-language') ?? 'en'
  */
 export function currentRequest(): Request | undefined {
   return _currentRequest()

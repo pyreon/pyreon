@@ -25,9 +25,10 @@
  * filesystem / server concerns.
  */
 
-import type { PyreonDiagnostic } from '@pyreon/compiler/analyze'
+import type { PyreonDiagnostic, SourceOptions } from '@pyreon/compiler/analyze'
+import { formatDiagnosis } from '@pyreon/compiler/diagnose'
 import type { AntiPatternEntry } from './anti-patterns'
-import { describeUnreadable, prepareSnippet } from './snippet-input'
+import { AS_SNIPPET, describeUnreadable, prepareSnippet } from './snippet-input'
 
 /**
  * Structural mirror of `@pyreon/core`'s `ReactiveTraceEntry` (also
@@ -105,7 +106,7 @@ export interface EnrichDeps {
   /** `diagnoseError` from `@pyreon/compiler` — the v1 regex table. */
   diagnoseError: (error: string) => PatternDiagnosis | null
   /** `detectPyreonPatterns` from `@pyreon/compiler`. */
-  detectPyreonPatterns: (code: string, filename?: string) => PyreonDiagnostic[]
+  detectPyreonPatterns: (code: string, filename?: string, options?: SourceOptions) => PyreonDiagnostic[]
   /** Parsed anti-pattern catalog (from `parseAntiPatterns(loadAntiPatternsDoc())`), or `[]` when unreachable. */
   antiPatterns: AntiPatternEntry[]
 }
@@ -152,7 +153,7 @@ export function enrichDiagnosis(input: DiagnoseInput, deps: EnrichDeps): Enriche
       sourceProblem = describeUnreadable(prepared, fname, 'checked by the static detectors')
     }
     const source = prepared.kind === 'ok' || prepared.kind === 'syntax-error' ? prepared.code : ''
-    detectorHits = source === '' ? [] : deps.detectPyreonPatterns(source, fname)
+    detectorHits = source === '' ? [] : deps.detectPyreonPatterns(source, fname, AS_SNIPPET)
     if (detectorHits.length > 0) {
       const hitCodes = new Set(detectorHits.map((d) => d.code as string))
       // `AntiPatternEntry.detectorCodes` lists the detector codes a
@@ -203,13 +204,7 @@ export function formatEnrichedDiagnosis(input: DiagnoseInput, r: EnrichedDiagnos
   if (!r.patternDiagnosis) {
     base = `Could not identify a Pyreon-specific pattern in this error.\n\nError: ${input.error}\n\nSuggestions:\n- Check for typos in variable/function names\n- Verify all imports are correct\n- Run \`bun run typecheck\` for full TypeScript diagnostics\n- Run \`pyreon doctor\` for project-wide health check`
   } else {
-    base = `**Cause:** ${r.patternDiagnosis.cause}\n\n**Fix:** ${r.patternDiagnosis.fix}`
-    if (r.patternDiagnosis.fixCode) {
-      base += `\n\n**Code:**\n\`\`\`typescript\n${r.patternDiagnosis.fixCode}\n\`\`\``
-    }
-    if (r.patternDiagnosis.related) {
-      base += `\n\n**Related:** ${r.patternDiagnosis.related}`
-    }
+    base = formatDiagnosis(r.patternDiagnosis)
   }
 
   if (r.contextLevel === 'string-only') return base

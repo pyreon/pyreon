@@ -23,9 +23,10 @@
  * (`type Int = number`, a documented way to pick a native number type) are exempt.
  */
 
-import { parseSync } from 'oxc-parser'
+import { applyEdits } from './source-trace'
 import { SWIFT_RESERVED_NAMES } from './swift-reserved-names'
 import { swiftCode } from './swift-source'
+import { parseModule } from './module-language'
 
 // The oxc AST is walked loosely, as everywhere else in this package.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -332,18 +333,6 @@ class Renamer {
   }
 }
 
-/** `source` with each edit applied. */
-function applyEdits(source: string, edits: ReadonlyMap<number, { end: number; text: string }>): string {
-  let code = ''
-  let at = 0
-  for (const [start, e] of [...edits].sort((a, b) => a[0] - b[0])) {
-    code += source.slice(at, start) + e.text
-    at = e.end
-  }
-
-  return code + source.slice(at)
-}
-
 /**
  * Rename every reserved name `source` binds at top level (a declaration, or an import from one of the app's own
  * modules). `undefined` when there is nothing to rename or the source does not parse (the parser reports that).
@@ -364,7 +353,7 @@ export function renameSwiftReservedNames(
 }
 
 function renameReserved(source: string, filename: string): SwiftReservedRename | undefined {
-  const ast = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  const ast = parseModule(filename, source)
   if (ast.errors.some((e: Node) => e.severity !== 'Warning')) return undefined
   const body = (ast.program as Node).body as Node[]
   const b = collectBindings(body)
@@ -375,7 +364,7 @@ function renameReserved(source: string, filename: string): SwiftReservedRename |
   renamer.visit(body)
   if (renamer.edits.size === 0) return undefined
 
-  return { code: applyEdits(source, renamer.edits), renamed: [...renamer.renamed].sort() }
+  return { code: applyEdits(source, [...renamer.edits].map(([start, e]) => ({ start, ...e }))), renamed: [...renamer.renamed].sort() }
 }
 
 /** The comment an emit carries when it renamed something, so a hand-written Swift caller can find the new spelling. */

@@ -1,11 +1,22 @@
 import { createMachine } from '@pyreon/machine'
-import { h } from '@pyreon/core'
+
+function Lamp(props: { color: string; lit: boolean }) {
+  return (
+    <div
+      style={{
+        width: '38px',
+        height: '38px',
+        borderRadius: '50%',
+        background: props.lit ? props.color : 'var(--border)',
+        transition: 'background 0.2s',
+      }}
+    />
+  )
+}
 
 /**
- * A traffic light that cycles red → green → yellow → red. Click the light to
- * advance. `machine.matches()` lights exactly one lamp; each state defines a
- * single `NEXT` transition, so the cycle can only advance in order — you can
- * never skip a light.
+ * Each state has one `NEXT` event, so the light can only go red, green, yellow, red.
+ * `matches()` decides which lamp is lit.
  */
 export default function TrafficLightCycle() {
   const light = createMachine({
@@ -17,41 +28,17 @@ export default function TrafficLightCycle() {
     },
   })
 
-  const lamp = (on: () => boolean, color: string) =>
-    h('div', {
-      style: () => ({
-        width: '38px',
-        height: '38px',
-        borderRadius: '50%',
-        background: on() ? color : '#cbd5e1',
-        opacity: on() ? 1 : 0.55,
-        boxShadow: on() ? '0 0 16px ' + color : 'none',
-        transition: 'background 0.2s, opacity 0.2s, box-shadow 0.2s',
-      }),
-    })
-
-  return h(
-    'div',
-    { class: 'row', style: { justifyContent: 'center', padding: '20px' } },
-    h(
-      'button',
-      {
-        onClick: () => light.send('NEXT'),
-        'aria-label': 'advance the light',
-        style: {
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '8px',
-          padding: '14px',
-          border: 'none',
-          borderRadius: '14px',
-          cursor: 'pointer',
-          background: '#f1f5f9',
-        },
-      },
-      lamp(() => light.matches('red'), '#f87171'),
-      lamp(() => light.matches('yellow'), '#fbbf24'),
-      lamp(() => light.matches('green'), '#4ade80'),
-    ),
+  return (
+    <div class="row" style={{ gap: '20px' }}>
+      <div class="card col" style={{ gap: '8px' }}>
+        <Lamp color="#ef4444" lit={light.matches('red')} />
+        <Lamp color="#eab308" lit={light.matches('yellow')} />
+        <Lamp color="#22c55e" lit={light.matches('green')} />
+      </div>
+      <div class="col">
+        <output>The light is {light()}.</output>
+        <button onClick={() => light.send('NEXT')}>Next light</button>
+      </div>
+    </div>
   )
 }

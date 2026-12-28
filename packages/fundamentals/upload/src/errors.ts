@@ -39,13 +39,13 @@ export function parseRetryAfter(value: string | null | undefined, now: number = 
 
 /** The error for a failed HTTP response. Never retries a 4xx other than 408, 425 and 429; honours `Retry-After`. */
 export function errorFromStatus(status: number, options?: { retryAfter?: string | null; body?: unknown; now?: number }): UploadError {
-  const retryAfter = parseRetryAfter(options?.retryAfter, options?.now)
+  const retryAfterMs = parseRetryAfter(options?.retryAfter, options?.now)
   const retryable = isRetryableStatus(status)
 
   return uploadError('server', `The server answered ${status}.`, {
     status,
     retryable,
-    ...(retryable && retryAfter !== undefined ? { retryAfter } : {}),
+    ...(retryable && retryAfterMs !== undefined ? { retryAfterMs } : {}),
     ...(options?.body === undefined ? {} : { body: options.body }),
   })
 }

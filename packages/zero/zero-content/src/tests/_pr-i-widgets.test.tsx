@@ -134,6 +134,39 @@ describe('PR-I — H13 — Toc smooth-scroll on click', () => {
     }
   })
 
+  it('scrolls when the browser refuses the hash; the next click writes it', () => {
+    const heading = document.createElement('h2')
+    heading.id = 'refused-section'
+    document.body.appendChild(heading)
+    const scrollSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { replaceState } = history
+    history.replaceState = () => {
+      throw new DOMException('Attempt to use history.replaceState() more than 100 times per 10 seconds', 'SecurityError')
+    }
+    try {
+      const { container, cleanup } = mountReactive(<Toc headings={[{ level: 2, text: 'Refused', slug: 'refused-section' }]} />)
+      const link = query<HTMLAnchorElement>(container, '.pyreon-toc__link')
+      const click = () => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      const failed: unknown[] = []
+      const note = (event: ErrorEvent) => void failed.push(event.message)
+      window.addEventListener('error', note)
+      click()
+      window.removeEventListener('error', note)
+      expect(failed).toEqual([])
+      expect(scrollSpy).toHaveBeenCalledTimes(1)
+      expect(location.hash).not.toBe('#refused-section')
+      history.replaceState = replaceState
+      click()
+      expect(location.hash).toBe('#refused-section')
+      cleanup()
+    } finally {
+      history.replaceState = replaceState
+      heading.remove()
+      vi.restoreAllMocks()
+    }
+  })
+
   it("keeps the history entry's state when it writes the hash (#4388)", () => {
     // The hash write replaces the CURRENT entry, whose state belongs to whoever
     // created it — @pyreon/router stamps `{ __pyreonIdx }` on every entry it

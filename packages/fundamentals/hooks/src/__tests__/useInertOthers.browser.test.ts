@@ -134,6 +134,28 @@ describe('useInertOthers (real Chromium)', () => {
     expect(background.hasAttribute('inert')).toBe(false)
   })
 
+  it('the popup of another library can be clicked with `keep`', async () => {
+    const modal = addNode('<input>')
+    modal.querySelector('input')!.focus()
+    const { unmount } = mountInBrowser(h(() => (useInertOthers(() => modal, { keep: '.picker' }), null), {}))
+    disposers.push(unmount)
+    await flush()
+    const popup = (name: string, left: number) => {
+      const el = addNode('<button style="width: 50px; height: 50px">24</button>')
+      el.className = name
+      el.style.cssText = `position: fixed; top: 0; left: ${left}px`
+
+      return el.querySelector('button')!
+    }
+    const day = popup('picker', 0)
+    const other = popup('other', 100)
+    await flush()
+
+    // An inert element is not found under the pointer.
+    expect(document.elementFromPoint(25, 25)).toBe(day)
+    expect(document.elementFromPoint(125, 25)).not.toBe(other)
+  })
+
   it('leaves live regions alone so announcements keep working', async () => {
     const live = addNode('')
     live.setAttribute('aria-live', 'polite')

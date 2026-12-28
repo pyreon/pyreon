@@ -52,19 +52,35 @@ describe('cpseStyled input-shape edges', () => {
     expect(v.props.class).toMatch(/ extra$/)
   })
 
+  it('takes a list or an object as class, and keeps live props live', () => {
+    const Box = cpseStyled('div')
+    const generated = (Box({ styles: { padding: 8 } }) as unknown as CpseVNode).props.class
+    const list = Box({ styles: { padding: 8 }, class: ['a', false, { b: true }] }) as unknown as CpseVNode
+    expect(list.props.class).toBe(`${generated} a b`)
+
+    let on = false
+    const props = { styles: { padding: 8 } }
+    Object.defineProperty(props, 'class', { enumerable: true, get: () => ({ on }) })
+    Object.defineProperty(props, 'id', { enumerable: true, get: () => (on ? 'on' : 'off') })
+    const live = Box(props) as unknown as CpseVNode
+    expect([live.props.class, live.props.id]).toEqual([generated, 'off'])
+    on = true
+    expect([live.props.class, live.props.id]).toEqual([`${generated} on`, 'on'])
+  })
+
   it('missing / empty styles produce NO class and NO vars (nothing to extract)', () => {
     const Box = cpseStyled('div')
     const none = Box({}) as unknown as CpseVNode
-    expect(none.props.class).toBe('')
+    expect(none.props.class).toBeUndefined()
     const empty = Box({ styles: {} }) as unknown as CpseVNode
-    expect(empty.props.class).toBe('')
+    expect(empty.props.class).toBeUndefined()
     expect(Object.keys(empty.props.style ?? {})).toHaveLength(0)
   })
 
   it('an empty responsive array resolves to no class (responsive path, zero fragments)', () => {
     const Box = cpseStyled('div')
     const v = Box({ styles: { padding: [] } } as never) as unknown as CpseVNode
-    expect(v.props.class).toBe('')
+    expect(v.props.class).toBeUndefined()
   })
 
   it('forwards children into the rendered element', () => {

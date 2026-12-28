@@ -13,6 +13,7 @@
 // literal-'?' spec below. The split-first `staticMap[cleanPath]` fast path
 // is already O(1) and correct, so a raw-path variant buys ~two skipped
 // `indexOf` calls at the cost of that divergence — not worth it.)
+import { defineSearch } from '../search'
 import { describe, expect, it } from 'vitest'
 import { resolveRoute } from '../match'
 import type { RouteRecord } from '../types'
@@ -33,7 +34,7 @@ function table(): RouteRecord[] {
     {
       path: '/search',
       component: Noop,
-      validateSearch: (raw) => ({ q: raw.q ?? '', page: Number(raw.page ?? 1) }),
+      search: defineSearch((raw) => ({ q: raw.q ?? '', page: Number(raw.page ?? 1) })),
     },
     { path: '/user/:id', component: Noop },
     { path: '(.*)', component: Noop },
@@ -74,7 +75,7 @@ describe('raw static short-circuit — equivalence seams', () => {
     expect(r.hash).toBe('bio')
   })
 
-  it('validateSearch runs against the (empty) query on a clean static hit', () => {
+  it('search runs against the (empty) query on a clean static hit', () => {
     const routes = table()
     const r = resolveRoute('/search', routes)
     expect(r.search).toEqual({ q: '', page: 1 })

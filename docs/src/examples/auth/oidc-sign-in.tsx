@@ -72,7 +72,7 @@ export default function OidcSignIn() {
 
       <div data-testid="auth-status">
         status: <strong style={() => ({ color: statusColor() })}>{() => auth.status()}</strong>
-        <Show when={() => auth.error() !== null}>
+        <Show when={() => auth.error() !== undefined}>
           {' '}— error code <code>{() => auth.error()}</code>
         </Show>
       </div>

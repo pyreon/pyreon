@@ -154,12 +154,12 @@ export const LATE_CASES: LateCase[] = [
       host.appendChild(failed)
       // A child whose `type` read throws fails the mount mid-way through the
       // <svg> subtree, after the namespace slots were set for its children.
-      const bad = {
-        get type(): string {
+      const bad = Object.defineProperty(h('rect', null), 'type', {
+        get(): string {
           throw new Error('boom')
         },
-      }
-      expect(() => mount(h('svg', null, h('g', null, h('rect', null), bad as never)), failed)).toThrow('boom')
+      })
+      expect(() => mount(h('svg', null, h('g', null, h('rect', null), bad)), failed)).toThrow('boom')
       const html = document.createElement('div')
       const svgHost = document.createElement('div')
       host.append(html, svgHost)

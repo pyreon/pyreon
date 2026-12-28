@@ -1,4 +1,3 @@
-import type { Plugin } from 'vite'
 import { describe, expect, it } from 'vitest'
 import { parseFileRoutes } from '../fs-router'
 import {
@@ -183,9 +182,11 @@ describe('useLocale', () => {
     expect(typeof mod.useLocale).toBe('function')
   })
 
-  it('exports setLocale function', async () => {
-    const mod = await import('../i18n-routing')
-    expect(typeof mod.setLocale).toBe('function')
+  it('exports switchLocale and routeLocale, and no longer setLocale', async () => {
+    const mod = (await import('../i18n-routing')) as Record<string, unknown>
+    expect(typeof mod.switchLocale).toBe('function')
+    expect([typeof mod.routeLocale, typeof mod.routeLocale.set]).toEqual(['function', 'function'])
+    expect(mod.setLocale).toBeUndefined()
   })
 
   it('exports localeSignal', async () => {
@@ -195,20 +196,10 @@ describe('useLocale', () => {
   })
 })
 
-describe('i18nRouting plugin (deprecated, #5086)', () => {
-  it('installs no request hook and says to move its options to zero({ i18n })', async () => {
-    const { i18nRouting: routing } = await import('../i18n-routing-plugin')
-    const plugin = routing({ locales: ['en', 'de'], defaultLocale: 'en' }) as Plugin
-    expect(plugin.name).toBe('pyreon-zero-i18n-routing')
-    // The locale step lives in the shared request pipeline now: a dev-only
-    // middleware here is how production lost it.
-    expect(plugin.configureServer).toBeUndefined()
-    const warnings: string[] = []
-    const resolved = { logger: { warn: (m: string) => warnings.push(m) } }
-    ;(plugin.configResolved as (c: unknown) => void)(resolved)
-    ;(plugin.configResolved as (c: unknown) => void)(resolved)
-    expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toContain('zero({ i18n })')
+describe('the i18nRouting plugin is gone (0.60)', () => {
+  it('@pyreon/zero/server no longer exports it: zero({ i18n }) does its work', async () => {
+    const server = (await import('../server')) as Record<string, unknown>
+    expect(server.i18nRouting).toBeUndefined()
   })
 })
 

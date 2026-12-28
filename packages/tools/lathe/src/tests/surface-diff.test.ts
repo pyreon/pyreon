@@ -249,12 +249,13 @@ describe('the surface renders types as stable, readable strings', () => {
     expect(o1).toBe(o2)
   })
 
-  it('elides past a depth bound rather than recursing forever', () => {
-    let type: IrType = { kind: 'string' }
-    for (let i = 0; i < 12; i++) {
-      type = { kind: 'object', fields: [param('f', true, type)] } as IrType
+  it('renders a deep inline type whole, so a change at the bottom is a change', () => {
+    const deep = (leaf: IrType): IrType => {
+      let type = leaf
+      for (let i = 0; i < 12; i++) type = { kind: 'object', fields: [param('f', true, type)] } as IrType
+      return type
     }
-    expect(renderType(type)).toContain('…')
+    expect(renderType(deep({ kind: 'string' }))).not.toBe(renderType(deep({ kind: 'boolean' })))
   })
 
   it('bounds a deeply nested inline object rather than recursing forever', () => {

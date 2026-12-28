@@ -87,7 +87,7 @@ Both were found by building this app, and both are noted at their call sites.
   verdict is unchanged) would tear down and re-mount this accessor's binding,
   pinning the title to the first book picked. That's fixed now (`mountReactive`
   skips the rebuild when the boundary's child value is unchanged — see
-  `.claude/rules/anti-patterns.md`, "A reactive boundary that tears down and
+  `.agents/rules/anti-patterns.md`, "A reactive boundary that tears down and
   re-mounts on EVERY re-run destroys a MEMOIZED child"), so `src/main.tsx`
   puts the title back inside `<Show>` on purpose: selecting a different book
   re-runs `when` while its `true` verdict stays the same, and the title still

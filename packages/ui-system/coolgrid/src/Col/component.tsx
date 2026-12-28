@@ -1,4 +1,4 @@
-import { splitProps, useContext } from '@pyreon/core'
+import { h, mergeProps, splitProps, useContext } from '@pyreon/core'
 import { PKG_NAME } from '../constants'
 import { RowContext } from '../context'
 import type { ElementFn } from '../types'
@@ -46,10 +46,11 @@ const Component: ElementFn<
     },
   }
 
-  return (
-    <Styled {...omitCtxKeys(rest)} as={own.component ?? colComponent} {...finalProps} {...DEV_PROPS}>
-      {own.children}
-    </Styled>
+  // `h` with `mergeProps`, not a JSX spread: the spread in the built package
+  // copies values, which would freeze every live prop (`class`, `id`, `aria-*`).
+  return h(
+    Styled,
+    mergeProps(omitCtxKeys(rest), { as: own.component ?? rest.as ?? colComponent, ...finalProps, ...DEV_PROPS, children: own.children }),
   )
 }
 

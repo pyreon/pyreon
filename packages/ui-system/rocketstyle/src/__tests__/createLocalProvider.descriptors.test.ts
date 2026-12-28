@@ -185,7 +185,7 @@ describe('createLocalProvider — HOC-owned keys not leaked to wrapped component
     const Wrapped = createLocalProvider(Receiver as any)
     Wrapped({ $rocketstate: { existing: 'thing' } } as any)
 
-    const state = ctx.captured!.$rocketstate as Record<string, unknown>
+    const state = (ctx.captured!.$rocketstate as () => Record<string, unknown>)()
     expect(state.existing).toBe('thing')
     expect(state.pseudo).toBeDefined()
     expect(typeof (state.pseudo as Record<string, unknown>).hover).toBe('boolean')
@@ -202,7 +202,7 @@ describe('createLocalProvider — HOC-owned keys not leaked to wrapped component
     const Wrapped = createLocalProvider(Receiver as any)
     Wrapped({ $rocketstate: () => ({ resolved: 'via-accessor' }) } as any)
 
-    const state = ctx.captured!.$rocketstate as Record<string, unknown>
+    const state = (ctx.captured!.$rocketstate as () => Record<string, unknown>)()
     expect(state.resolved).toBe('via-accessor')
     expect(state.pseudo).toBeDefined()
   })
@@ -219,7 +219,7 @@ describe('createLocalProvider — pseudo-state signals stay lazy', () => {
     }
     const Wrapped = createLocalProvider(Receiver as any)
     Wrapped({} as any)
-    const state = ctx.captured!.$rocketstate as Record<string, unknown>
+    const state = (ctx.captured!.$rocketstate as () => Record<string, unknown>)()
     const pseudo = state.pseudo as Record<string, boolean>
 
     expect(pseudo.hover).toBe(false)

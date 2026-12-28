@@ -244,7 +244,7 @@ isBusinessDay('2027-01-04', calendar) // => true
 
 ```ts
 // @check
-import { addBusinessTime, businessTimeBetween, isOpen, nextClosing, nextOpening } from '@pyreon/schedule'
+import { businessTimeBetween, isOpen, nextClosing, nextOpening } from '@pyreon/schedule'
 
 const day = [{ from: '09:00', to: '12:00' }, { from: '13:00', to: '17:00' }] as const
 const shop = { hours: { 1: day, 2: day, 3: day, 4: day, 5: day } } as const

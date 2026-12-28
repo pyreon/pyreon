@@ -104,9 +104,9 @@ describe('useWebSocket — web half', () => {
       const ws = useWebSocket('wss://x.dev')
       // A component body runs once. If these were plain values captured at
       // return time, every read below would keep the mount-time result.
-      expect(ws.isConnected).toBe(false)
+      expect(ws.isConnected()).toBe(false)
       last().open()
-      expect(ws.isConnected).toBe(true)
+      expect(ws.isConnected()).toBe(true)
     })
   })
 
@@ -114,12 +114,12 @@ describe('useWebSocket — web half', () => {
     withFakeSocket(() => {
       const ws = useWebSocket('wss://x.dev')
       last().open()
-      expect(ws.lastMessage).toBeNull()
-      expect(ws.messages).toEqual([])
+      expect(ws.lastMessage()).toBeNull()
+      expect(ws.messages()).toEqual([])
       last().deliver('a')
       last().deliver('b')
-      expect(ws.lastMessage).toBe('b')
-      expect(ws.messages).toEqual(['a', 'b'])
+      expect(ws.lastMessage()).toBe('b')
+      expect(ws.messages()).toEqual(['a', 'b'])
     })
   })
 
@@ -130,8 +130,8 @@ describe('useWebSocket — web half', () => {
       last().deliver(new ArrayBuffer(4))
       // Coercing would yield "[object ArrayBuffer]" — data the native side
       // could never produce, i.e. a target difference disguised as a message.
-      expect(ws.messages).toEqual([])
-      expect(ws.lastMessage).toBeNull()
+      expect(ws.messages()).toEqual([])
+      expect(ws.lastMessage()).toBeNull()
     })
   })
 
@@ -152,11 +152,11 @@ describe('useWebSocket — web half', () => {
       last().fail()
       // A string, not an Error: the compiler types websocket.error as string,
       // and an interpolated Swift Optional would render Optional("…").
-      expect(typeof ws.error).toBe('string')
-      expect(ws.error).toContain('[Pyreon]')
-      expect(ws.isConnected).toBe(false)
+      expect(typeof ws.error()).toBe('string')
+      expect(ws.error()).toContain('[Pyreon]')
+      expect(ws.isConnected()).toBe(false)
       last().open()
-      expect(ws.error).toBeNull()
+      expect(ws.error()).toBeUndefined()
     })
   })
 
@@ -167,7 +167,7 @@ describe('useWebSocket — web half', () => {
     }
     try {
       const ws = useWebSocket('not a url')
-      expect(ws.error).toContain('[Pyreon]')
+      expect(ws.error()).toContain('[Pyreon]')
       // The real bug this guards: leaving `open` true would make every later
       // connect() a silent no-op, so the socket could never be retried.
       ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeSocket
@@ -190,8 +190,8 @@ describe('useWebSocket — web half', () => {
       // A queued frame arriving after close must not reach a disposed
       // component's signals.
       sock.deliver('after')
-      expect(ws.messages).toEqual(['before'])
-      expect(ws.isConnected).toBe(false)
+      expect(ws.messages()).toEqual(['before'])
+      expect(ws.isConnected()).toBe(false)
     })
   })
 
@@ -211,7 +211,7 @@ describe('useWebSocket — web half', () => {
     delete (globalThis as { WebSocket?: unknown }).WebSocket
     try {
       const ws = useWebSocket('wss://x.dev')
-      expect(ws.isConnected).toBe(false)
+      expect(ws.isConnected()).toBe(false)
       expect(() => ws.send('x')).not.toThrow()
       expect(() => ws.close()).not.toThrow()
     } finally {
@@ -225,9 +225,9 @@ describe('a close the server initiated', () => {
     withFakeSocket(() => {
       const ws = useWebSocket('wss://x.dev')
       last().open()
-      expect(ws.isConnected).toBe(true)
+      expect(ws.isConnected()).toBe(true)
       last().drop()
-      expect(ws.isConnected).toBe(false)
+      expect(ws.isConnected()).toBe(false)
     })
   })
 
@@ -254,7 +254,7 @@ describe('a close the server initiated', () => {
       ws.connect()
       expect(FakeSocket.instances).toHaveLength(2)
       last().open()
-      expect(ws.isConnected).toBe(true)
+      expect(ws.isConnected()).toBe(true)
     })
   })
 

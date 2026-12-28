@@ -19,7 +19,7 @@
 import { transformSync } from 'esbuild'
 import { transformJSX_JS } from '@pyreon/compiler'
 import type { VNode } from '@pyreon/core'
-import { For, Fragment, _fuse, _lc, createContext, h, provide, useContext } from '@pyreon/core'
+import { For, Fragment, _fuse, createContext, h, provide, useContext } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { _esc, _escSole, _ssr, _ssrAttr, _ssrAttrGen, _ssrAttrUrl, _ssrChildren, _ssrForKeyed, _ssrDeferred, _ssrItem, _ssrNode, renderToString } from '@pyreon/runtime-server'
 import { query } from '@pyreon/test-utils'
@@ -51,8 +51,8 @@ function evalSsr(src: string, deps: Record<string, unknown> = {}): unknown {
     jsxFragment: 'Fragment',
   }).code
   // Every differential source names its renderable binding `Node`.
-  const depNames = ['_ssr', '_ssrChildren', '_ssrItem', '_ssrForKeyed', '_esc', '_escSole', '_lc', '_fuse', '_ssrAttr', '_ssrAttrGen', '_ssrAttrUrl', '_ssrNode', '_ssrDeferred', 'signal', 'For', 'h', 'Fragment', ...Object.keys(deps)]
-  const depValues = [_ssr, _ssrChildren, _ssrItem, _ssrForKeyed, _esc, _escSole, _lc, _fuse, _ssrAttr, _ssrAttrGen, _ssrAttrUrl, _ssrNode, _ssrDeferred, signal, For, h, Fragment, ...Object.values(deps)]
+  const depNames = ['_ssr', '_ssrChildren', '_ssrItem', '_ssrForKeyed', '_esc', '_escSole', '_fuse', '_ssrAttr', '_ssrAttrGen', '_ssrAttrUrl', '_ssrNode', '_ssrDeferred', 'signal', 'For', 'h', 'Fragment', ...Object.keys(deps)]
+  const depValues = [_ssr, _ssrChildren, _ssrItem, _ssrForKeyed, _esc, _escSole, _fuse, _ssrAttr, _ssrAttrGen, _ssrAttrUrl, _ssrNode, _ssrDeferred, signal, For, h, Fragment, ...Object.values(deps)]
   // eslint-disable-next-line no-new-func
   const fn = new Function(...depNames, `${lowered}\nreturn Node`)
 
@@ -744,6 +744,14 @@ describe('SSR — props with a different content attribute, or none', () => {
     ['media defaultMuted is the muted attribute', `const Node = <video defaultMuted />`, {}, () => h('video', { defaultMuted: true }), [' muted'], ['default-muted']],
     ['property-only props serialize nothing', `const Node = <video currentTime={3} volume={0.5} playbackRate={2} />`, {}, () => h('video', { currentTime: 3, volume: 0.5, playbackRate: 2 }), ['<video></video>'], ['current', 'volume', 'playback']],
     ['indeterminate serializes nothing', `const Node = <input type="checkbox" indeterminate />`, {}, () => h('input', { type: 'checkbox', indeterminate: true }), ['<input type="checkbox"'], ['indeterminate']],
+    // The text of the element, so losing one leaves an empty element on the page.
+    ['textContent is the text', `const Node = <p textContent={v} />`, { v: 'a < b' }, () => h('p', { textContent: 'a < b' }), ['<p>a &lt; b</p>'], []],
+    ['a constant textContent is the text', `const Node = <p textContent="kept" />`, {}, () => h('p', { textContent: 'kept' }), ['<p>kept</p>'], []],
+    ['a textContent function is the text', `const Node = <p textContent={v} />`, { v: () => 'kept' }, () => h('p', { textContent: () => 'kept' }), ['<p>kept</p>'], []],
+    ['textContent below an element that compiles to a string', `const Node = <div class="w"><p title="t" textContent={v} /><b>x</b></div>`, { v: 'kept' }, () => h('div', { class: 'w' }, h('p', { title: 't', textContent: 'kept' }), h('b', null, 'x')), ['<p title="t">kept</p>'], []],
+    ['innerText is the text', `const Node = <div><p innerText={v} /></div>`, { v: 'a < b' }, () => h('div', null, h('p', { innerText: 'a < b' })), ['<p>a &lt; b</p>'], []],
+    ['a constant innerText is the text', `const Node = <div><p innerText="kept" /></div>`, {}, () => h('div', null, h('p', { innerText: 'kept' })), ['<p>kept</p>'], []],
+    ['dangerouslySetInnerHTML is the content', `const Node = <div><p dangerouslySetInnerHTML={v} /></div>`, { v: { __html: '<i>kept</i>' } }, () => h('div', null, h('p', { dangerouslySetInnerHTML: { __html: '<i>kept</i>' } })), ['<p><i>kept</i></p>'], []],
     // A live prop and its default share ONE content attribute. Emitting both
     // (`value="cur" value="def"`) is parser-FIRST-wins, so the
     // defaultValue-then-value order showed the default. The live prop wins
@@ -921,6 +929,8 @@ describe('SSR fast path — conservative bail catalogue (stays on h())', () => {
     ['textarea value (dynamic)', `const N = <textarea value={v} />`],
     ['textarea value (static)', `const N = <textarea value="draft" />`],
     ['innerHTML content prop', `const N = <div innerHTML={'<x>'}></div>`],
+    ['textContent content prop', `const N = <div textContent={v} />`],
+    ['innerText content prop', `const N = <div innerText="x" />`],
     ['dangerouslySetInnerHTML content prop', `const N = <div dangerouslySetInnerHTML={{ __html: '<x>' }}></div>`],
     ['& in baked JSXText (entity divergence)', `const N = <p>Tom &amp; Jerry</p>`],
     ['& in raw JSX string attr', `const N = <a title="Tom &amp; Jerry">x</a>`],

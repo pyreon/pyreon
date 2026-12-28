@@ -22,14 +22,16 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   createModuleIndex,
   transform,
-  validateSwiftTypecheck,
-  isSwiftUIAvailable,
   type TargetLanguage,
   type NativeCompiler,
+} from '@pyreon/native-compiler'
+import {
+  isSwiftUIAvailable,
   swiftSourcesIn,
   typecheckSwiftAppModule,
-} from '@pyreon/native-compiler'
-import { findTsxFiles, isWebOnlyEntry } from './build'
+  validateSwiftTypecheck,
+} from '@pyreon/native-compiler/validators'
+import { findTsxFiles, findOtherScripts, isWebOnlyEntry } from './build'
 import { duplicateTypeWarnings } from './duplicate-types'
 import { nearestPackageDir, resolveNativeSources } from './native-sources'
 import { usedOptInNames } from './wire'
@@ -344,8 +346,10 @@ export function check(options: CheckOptions): CheckResult {
   // What the index knows is the APP's compiled source tree, as `build` compiles it — `--source` narrows what is
   // REPORTED, never what the index knows (a single file or a subdirectory would otherwise see its siblings as files
   // the build does not compile, and lose their typing).
-  const appFiles = perFile ? inputs : findTsxFiles(appSourceRoot(options.source, options.appSource)).filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
+  const appRoot = appSourceRoot(options.source, options.appSource)
+  const appFiles = perFile ? inputs : findTsxFiles(appRoot).filter((f) => !isWebOnlyEntry(readFileSync(f, 'utf8')))
   const compiledModules = perFile ? undefined : appFiles
+  const known = compiledModules === undefined ? {} : { compiledModules, otherModules: findOtherScripts(appRoot, compiledModules) }
   const reported = new Set(inputs.map((f) => resolve(f)))
   // The module typecheck compiles the whole app module, so every app file is emitted for it; only `inputs` report.
   const emittedFiles = runtime === undefined ? inputs : [...new Set([...inputs, ...appFiles])]
@@ -357,7 +361,7 @@ export function check(options: CheckOptions): CheckResult {
   const compiler: Pick<NativeCompiler, 'transform'> = {
     transform(code, opts) {
       let moduleIndex = indexes.get(opts.target)
-      if (moduleIndex === undefined) indexes.set(opts.target, (moduleIndex = createModuleIndex(compiledModules === undefined ? {} : { compiledModules })))
+      if (moduleIndex === undefined) indexes.set(opts.target, (moduleIndex = createModuleIndex(known)))
       const result = base.transform(code, { ...opts, moduleIndex })
       const list = outputs.get(opts.target) ?? []
       list.push({ file: opts.filename ?? '', code: result.code })

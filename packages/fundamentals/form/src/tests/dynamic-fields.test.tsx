@@ -40,6 +40,17 @@ describe('useForm — registerField (P4)', () => {
     expect(await form.validate()).toBe(false) // validator now active
   })
 
+  it('warns in development when the field is a part of one that is there, and takes it all the same', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const form = useForm<Record<string, unknown>>({ initialValues: { address: { city: 'Brno' } }, onSubmit: () => {} })
+    warn.mockClear()
+    form.registerField('address.city', 'Praha')
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]![0])).toMatch(/registerField\("address\.city"\).*"address" AND a dot-path leaf field "address\.city"/)
+    expect(form.getValues('address.city')).toBe('Praha')
+    warn.mockRestore()
+  })
+
   it('register() DOM binding works on a dynamically-registered field', () => {
     const form = useForm<Record<string, unknown>>({ initialValues: {}, onSubmit: () => {} })
     form.registerField('city', '')
@@ -97,5 +108,25 @@ describe('useForm — unregisterField (P4)', () => {
     form.unregisterField('x')
     form.registerField('x', 'val') // no validator this time
     expect(await form.validate()).toBe(true)
+  })
+})
+
+describe('useForm — an input that outlives its field', () => {
+  it.each(['blur', 'change'] as const)('its blur and its typing do nothing with validateOn: %s', async (validateOn) => {
+    const unhandled: unknown[] = []
+    const note = (reason: unknown) => void unhandled.push(reason)
+    process.on('unhandledRejection', note)
+    const form = useForm<Record<string, unknown>>({ initialValues: { a: '' }, validateOn, onSubmit: () => {} })
+    form.registerField('row', '')
+    const input = form.register('row')
+    form.unregisterField('row')
+    input.onInput({ target: { value: 'typed' } } as never)
+    input.onBlur()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    process.off('unhandledRejection', note)
+    expect(unhandled).toEqual([])
+    expect(form.values()).toEqual({ a: '' })
+    expect(form.errors()).toEqual({})
+    expect(form.isValid()).toBe(true)
   })
 })

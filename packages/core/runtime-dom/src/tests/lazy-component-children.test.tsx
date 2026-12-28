@@ -1,21 +1,16 @@
 /**
- * Lazy component children — a component's SOLE JSX child is built when the
- * component READS `props.children`, not when the `jsx(Comp, …)` argument is
- * evaluated.
- *
- * The bug this fixes, verbatim from a pre-fix run of the first spec below:
+ * A compiled child of a component is built when the component MOUNTS it, not
+ * when the `jsx(Comp, …)` argument is evaluated.
  *
  *   <Provider><div class="k">{readCtx()}</div></Provider>
- *     client       → <div class="k">DEFAULT</div>     ← wrong
- *     SSR          → <div class="k">PROVIDED</div>    ← right
- *     SSR+ssrTemplate → <div class="k">DEFAULT</div>  ← wrong
  *
- * `_tpl(html, bind)` / `_ssr([…], …)` are ARGUMENTS of the call that receives
- * them, so they run before `Provider`'s body — before its `provide()`. Every
- * binding the template creates snapshots the active context owner at
- * construction (`renderEffect` captures it there), so the whole element child
- * resolved context against the WRONG owner. `ssrTemplate` is default-on via the
- * vite-plugin, so the two SSR columns above also disagreed with each other.
+ * showed the DEFAULT context value on the client and in string templates, and
+ * the provided one in the plain server render: the argument runs before
+ * `Provider`'s body, so before its `provide()`. On the client this holds for every
+ * child and prop since #5433, in string templates for the only child of a component
+ * and for an element with a component in it; `late-elements.test.tsx` has the matrix. This file has the
+ * contract of `props.children` itself: a value, read as often as you like, that
+ * costs nothing when it is dropped.
  *
  * Every spec compiles REAL source through `transformJSX` — vitest's own JSX
  * transform never produces `_tpl`/`_ssr`, so it cannot see this class at all
@@ -30,7 +25,6 @@ import { transformJSX } from '@pyreon/compiler'
 import { transformSync } from 'esbuild'
 import {
   _fuse,
-  _lc,
   Fragment,
   Show,
   createContext,
@@ -52,7 +46,6 @@ const stripImports = (code: string) => code.replace(/^import\s+.*$/gm, '')
 const CLIENT_DEPS: Record<string, unknown> = {
   h,
   Fragment,
-  _lc,
   _fuse,
   _tpl: Template._tpl,
   _bindText: Template._bindText, _bindProp,
@@ -65,7 +58,6 @@ const CLIENT_DEPS: Record<string, unknown> = {
 const SSR_DEPS: Record<string, unknown> = {
   h,
   Fragment,
-  _lc,
   _fuse,
   _ssr: (RuntimeServer as Record<string, unknown>)._ssr,
   _esc: (RuntimeServer as Record<string, unknown>)._esc,
@@ -206,8 +198,6 @@ describe('lazy component children — context ordering (the shipped bug)', () =>
       'case.tsx',
       { ssr: true },
     ).code
-    // No template is emitted at all on this path, so nothing to defer.
-    expect(out).not.toContain('_lc(')
     const { js } = lower(stripImports(out), 'classic')
     // oxlint-disable-next-line no-new-func
     const App = new Function('h', 'Fragment', 'Provider', 'readCtx', `${js}\nreturn App`)(
@@ -221,11 +211,8 @@ describe('lazy component children — context ordering (the shipped bug)', () =>
 })
 
 describe('lazy component children — the children CONTRACT is unchanged', () => {
-  // The laziness rides `_lc`'s REACTIVE_PROP brand, so the existing
-  // `makeReactiveProps` step turns it into a property GETTER. That is what keeps
-  // every structural consumer working: they read `props.children` and get the
-  // VALUE, exactly as before. A bare accessor would have handed all of them a
-  // function — the documented breakage class.
+  // Structural consumers read `props.children` and get a VALUE. A bare accessor
+  // would hand all of them a function.
   for (const runtime of runtimes) {
     it(`[${runtime}] props.children is a VALUE, never a function`, () => {
       let seenType = ''
@@ -247,10 +234,8 @@ describe('lazy component children — the children CONTRACT is unchanged', () =>
   }
 
   it('reading props.children TWICE builds the subtree ONCE', () => {
-    // Memoization is a contract, not an optimisation: `Show` reads children
-    // inside an accessor, `Element` reads them through a slot resolver, and a
-    // second build would produce a second detached DOM tree with its own
-    // bindings.
+    // `Show` reads children inside an accessor, `Element` through a slot
+    // resolver. Reading must not build: one mount is one element.
     let builds = 0
     const count = (): number => ++builds
     let first: unknown
@@ -274,7 +259,7 @@ describe('lazy component children — the children CONTRACT is unchanged', () =>
     // The eager form built the subtree and wired its `renderEffect` regardless,
     // so a component that dropped its children left an orphaned subscription
     // alive for the page's lifetime with nothing able to dispose it (leak class
-    // H). An unread thunk runs no code at all.
+    // H). An element that is never mounted runs no code at all.
     let builds = 0
     const sig = signal(0)
     const read = (): number => {
@@ -293,10 +278,8 @@ describe('lazy component children — the children CONTRACT is unchanged', () =>
   })
 
   it('resolving children inside a tracking scope does not leak a subscription outward', () => {
-    // The eager call site ran outside any tracking frame; a getter can be read
-    // from inside one (`@pyreon/elements`' Wrapper reads `own.children` in a
-    // reactive accessor), so `_lc` runs its thunk under `untrack` to keep the
-    // pre-existing subscription shape.
+    // `@pyreon/elements`' Wrapper reads `own.children` in a reactive accessor:
+    // the read must not subscribe that accessor to what the element reads.
     const sig = signal(0)
     let outerRuns = 0
     const readIt = (): number => sig()
@@ -304,8 +287,6 @@ describe('lazy component children — the children CONTRACT is unchanged', () =>
       const container = document.createElement('div')
       effect(() => {
         outerRuns++
-        // Reading the getter here would subscribe the OUTER effect to every
-        // signal the template touches if the thunk ran tracked.
         void props.children
       })
       mountChild(props.children as VNodeChild, container, null)
@@ -324,11 +305,8 @@ describe('lazy component children — the children CONTRACT is unchanged', () =>
 })
 
 describe('lazy component children — control flow keeps working', () => {
-  // `<Show>` is a component with a sole element child, so it is one of the most
-  // common shapes the trigger fires on — and it reads `props.children` from
-  // inside a reactive accessor, which is the read position `_lc`'s `untrack`
-  // exists for. Toggling it exercises build-on-first-read, the memoized second
-  // read, and re-mount of the same instance.
+  // `<Show>` reads `props.children` from inside a reactive accessor. Toggling it
+  // exercises the first build, a second read, and a second mount.
   it('<Show> builds its child on first TRUE and reuses it across toggles', () => {
     let builds = 0
     const label = (): string => `v${++builds}`
@@ -404,53 +382,5 @@ describe('lazy component children — SSR ⇄ hydration parity', () => {
     // gate (`hydrate-tpl-adoption.test.tsx`) is the ratchet for that, and it
     // stays green — which is the check that matters, because widening
     // adopt→swap is the second, independent blocker recorded in PR #2914.
-  })
-})
-
-describe('lazy component children — shapes that deliberately stay EAGER', () => {
-  it('a render-prop child is untouched (arity would be ambiguous under a thunk)', () => {
-    // `<For>{(item) => …}</For>` and every headless `*Base` primitive give a
-    // FUNCTION child a meaning of their own. The trigger is a compiled template
-    // call in child position, and an arrow function is not one — so these never
-    // enter the lazy path and a thunk can never be mistaken for a render prop.
-    const out = transformJSX(
-      `const App = () => <For each={xs} by={r => r.id}>{(row) => <li><b>{row.n}</b></li>}</For>`,
-      'case.tsx',
-    ).code
-    expect(out).not.toContain('_lc(')
-  })
-
-  it('MULTIPLE children stay eager — the documented residual', () => {
-    // With >1 child `props.children` is an ARRAY. Making it lazy means either an
-    // array of thunks (which every structural consumer would have to unwrap) or
-    // a new runtime branch that resolves such arrays — a contract change, not a
-    // shape. Pinned here so a future PR closing it has a target, and so the
-    // boundary cannot drift silently.
-    const out = transformJSX(
-      `const App = () => <Provider><div><b>a</b></div><div><i>b</i></div></Provider>`,
-      'case.tsx',
-    ).code
-    expect(out).toContain('{_tpl(')
-    expect(out).not.toContain('_lc(')
-  })
-
-  it('a meaningful TEXT sibling makes the template non-sole, so it stays eager', () => {
-    const out = transformJSX(
-      `const App = () => <Provider>hello <div><b>a</b></div></Provider>`,
-      'case.tsx',
-    ).code
-    expect(out).not.toContain('_lc(')
-  })
-
-  it('newline-only whitespace is elided, so an indented sole child IS lazy', () => {
-    const out = transformJSX(
-      `const App = () => (
-  <Provider>
-    <div><b>a</b></div>
-  </Provider>
-)`,
-      'case.tsx',
-    ).code
-    expect(out).toContain('_lc(() => _tpl(')
   })
 })

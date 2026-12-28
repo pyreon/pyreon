@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { unwrapExpression } from '../../utils/padding'
 
 /** The parts of the oxc nodes this rule reads. */
 interface Spanned {
@@ -41,10 +42,11 @@ interface DeclaratorNode extends Spanned {
   readonly init?: CallNode | null
 }
 
-/** A candidate: an element spreading a `register(…)` call and setting `id`. */
+/** A candidate: an element spreading a `register(…)` call and setting `id`, or `name` before the spread. */
 interface Candidate {
   readonly call: CallNode
-  readonly idAttr: JsxAttributeNode
+  readonly idAttr: JsxAttributeNode | undefined
+  readonly nameAttr: JsxAttributeNode | undefined
 }
 
 /** `name` bound to a call of `fn`: kept as `fn\0name` until the imports are known. */
@@ -89,7 +91,10 @@ function pyreonFormOf(call: CallNode, objects: Set<string>, registers: Set<strin
  * typed elements. Only a `register` of a binding returned by a function
  * imported from a Pyreon package (`useForm`, `useFormContext`, `useField`) is
  * checked: another library's (react-hook-form's, in a compat project) returns
- * no id. The MCP `validate` detector reports the same shape as
+ * no id. Names are matched in the whole file: where one component's `form` is
+ * Pyreon's and another's is react-hook-form's, the second is reported too.
+ * A `name` BEFORE the spread is reported too: `register()` returns a
+ * `name`, so the author's is lost; after the spread it wins. The MCP `validate` detector reports the same shape as
  * `register-spread-with-id`, with the same scope.
  */
 export const noIdWithRegisterSpread: Rule = {
@@ -97,7 +102,7 @@ export const noIdWithRegisterSpread: Rule = {
     id: 'pyreon/no-id-with-register-spread',
     category: 'form',
     description:
-      'An element that spreads a `@pyreon/form` `register(…)` must not also set `id`: the ids collide and the label or focus-on-error misses the field. Label it with `labelProps()`.',
+      'An element that spreads a `@pyreon/form` `register(…)` must not also set `id`: the ids collide and the label or focus-on-error misses the field. Label it with `labelProps()`. A `name` before the spread is lost: write it after.',
     severity: 'warn',
     fixable: false,
   },
@@ -108,7 +113,14 @@ export const noIdWithRegisterSpread: Rule = {
     const registers = new Set<string>()
     const candidates: Candidate[] = []
 
-    const report = ({ call, idAttr }: Candidate, form: Named | 'form'): void => {
+    const reportName = (call: CallNode, nameAttr: JsxAttributeNode): void => {
+      context.report({
+        message: `\`name\` before \`{...${text(call)}}\`: \`register()\` returns its own \`name\`, and the spread comes later, so yours is lost. Write \`name\` after the spread.`,
+        span: getSpan(nameAttr),
+      })
+    }
+
+    const reportId = (call: CallNode, idAttr: JsxAttributeNode, form: Named | 'form'): void => {
       const first = call.arguments?.[0]
       const label = `${form === 'form' ? 'form' : text(form)}.labelProps(${first ? text(first) : ''})`
       const consequence =
@@ -141,11 +153,20 @@ export const noIdWithRegisterSpread: Rule = {
       JSXOpeningElement(node: JsxOpeningNode) {
         let call: CallNode | undefined
         let idAttr: JsxAttributeNode | undefined
+        let nameAttr: JsxAttributeNode | undefined
         for (const a of node.attributes ?? []) {
-          if (a.type === 'JSXSpreadAttribute' && a.argument?.type === 'CallExpression') call ??= a.argument as CallNode
-          else if (a.type === 'JSXAttribute' && a.name?.type === 'JSXIdentifier' && a.name.name === 'id') idAttr = a
+          if (a.type === 'JSXSpreadAttribute') {
+            const spread: Spanned = unwrapExpression(a.argument)
+            if (spread.type === 'CallExpression') call ??= spread as CallNode
+          } else if (a.type === 'JSXAttribute' && a.name?.type === 'JSXIdentifier') {
+            if (a.name.name === 'id') idAttr = a
+            else if (a.name.name === 'name') nameAttr = a
+          }
         }
-        if (call && idAttr) candidates.push({ call, idAttr })
+        if (!call) return
+        // The last `name` counts: one after the spread is the documented way.
+        if (nameAttr && nameAttr.start > call.start) nameAttr = undefined
+        if (idAttr || nameAttr) candidates.push({ call, idAttr, nameAttr })
       },
       'Program:exit'() {
         if (imported.size === 0) return
@@ -153,7 +174,9 @@ export const noIdWithRegisterSpread: Rule = {
         const formRegisters = boundToPyreon(registers, imported)
         for (const c of candidates) {
           const form = pyreonFormOf(c.call, formObjects, formRegisters)
-          if (form !== null) report(c, form)
+          if (form === null) continue
+          if (c.nameAttr) reportName(c.call, c.nameAttr)
+          if (c.idAttr) reportId(c.call, c.idAttr, form)
         }
       },
     }

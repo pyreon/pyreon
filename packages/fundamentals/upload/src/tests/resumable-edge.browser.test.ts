@@ -75,11 +75,11 @@ describe('chunked: edge inputs', () => {
 
 describe('s3: edge inputs', () => {
   const noEtag: Transport = s3Transport({
-    presign: async () => ({ url: '/__u/s3/obj?key=x&sig=ok' }),
+    presign: async () => ({ url: '/__u/s3/obj?key=x&sig=ok', key: 'x' }),
     multipart: {
       create: async () => ({ uploadId: 'noetag' }),
       signPart: async () => ({ url: '/__u/noetag' }),
-      complete: async () => 'never',
+      complete: async () => ({ key: 'never', size: 0 }),
     },
     partSize: 5 * 1024 * 1024,
   })
@@ -93,19 +93,20 @@ describe('s3: edge inputs', () => {
   })
 
   it('a zero-byte file is a single presigned PUT', async () => {
-    const u = await run(s3Transport({ presign: async () => ({ url: '/__u/s3/obj?key=zero&sig=ok' }) }), file(0))
+    const u = await run(s3Transport({ presign: async () => ({ url: '/__u/s3/obj?key=zero&sig=ok', key: 'zero' }) }), file(0))
 
     expect(u.status()).toBe('done')
+    expect(u.result()).toEqual({ key: 'zero', size: 0 })
   })
 
   it('a partSize below the S3 minimum is raised, and a presign that throws fails the file without a retry', async () => {
     const sizes: number[] = []
     const t = s3Transport({
-      presign: async () => ({ url: '/__u/s3/obj?key=x&sig=ok' }),
+      presign: async () => ({ url: '/__u/s3/obj?key=x&sig=ok', key: 'x' }),
       multipart: {
         create: async () => ({ uploadId: 'small' }),
         signPart: async (_f, p) => { sizes.push(p.partNumber); return { url: '/__u/s3/obj?uploadId=none&partNumber=1&sig=ok' } },
-        complete: async () => 'x',
+        complete: async () => ({ key: 'x', size: 0 }),
       },
       partSize: 1024,
     })
@@ -121,8 +122,8 @@ describe('s3: edge inputs', () => {
 
   it('bad options are [Pyreon] errors', () => {
     expect(() => s3Transport({} as never)).toThrow(/\[Pyreon\] s3Transport: expected \{ presign/)
-    expect(() => s3Transport({ presign: async () => ({ url: '' }), parallel: 0 })).toThrow(/parallel/)
-    expect(() => s3Transport({ presign: async () => ({ url: '' }), partSize: -1 })).toThrow(/partSize/)
+    expect(() => s3Transport({ presign: async () => ({ url: '', key: 'x' }), parallel: 0 })).toThrow(/parallel/)
+    expect(() => s3Transport({ presign: async () => ({ url: '', key: 'x' }), partSize: -1 })).toThrow(/partSize/)
   })
 })
 

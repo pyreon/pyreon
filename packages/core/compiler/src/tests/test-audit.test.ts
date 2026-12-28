@@ -447,6 +447,8 @@ describe('auditTestEnvironment — synthetic fixtures', () => {
       'foo/node_modules/some-dep/src/tests/nested.test.ts',
       `const x = { type: 'ignored', props: {}, children: [] }`,
     )
+    // `lib/` is build output because a package.json sits beside it.
+    f.writeTest('foo/package.json', '{}')
     f.writeTest(
       'foo/lib/tests/nested.test.ts',
       `const x = { type: 'ignored', props: {}, children: [] }`,

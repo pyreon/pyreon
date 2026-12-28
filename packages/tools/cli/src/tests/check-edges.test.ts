@@ -19,9 +19,7 @@ beforeEach(() => {
     logs.push(a.map(String).join(' '))
   })
   stdoutToConsoleLog()
-  vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => {
-    errs.push(a.map(String).join(' '))
-  })
+  vi.spyOn(process.stderr, 'write').mockImplementation((text) => errs.push(String(text)) > 0)
 })
 
 afterEach(() => {
@@ -54,10 +52,35 @@ export function C() {
 `
 
 describe('pyreon check — paths', () => {
-  it('names a path that does not exist and checks nothing', async () => {
-    expect(await check(opts({ paths: ['nope/missing.ts'] }))).toBe(0)
-    expect(stripAnsi(errs.join('\n'))).toContain('path not found: nope/missing.ts')
+  it('fails on a path that does not exist, names it, and checks the others', async () => {
+    write('src/a.ts', 'export const a = 1\n')
+    write('src/bad.tsx', BAD)
+    const missing = 'nope/missing.ts'
+    const annotation = `::error title=pyreon check::path not found: ${missing} — pass an existing file or directory`
+
+    expect(await check(opts({ paths: [missing] }))).toBe(1)
+    expect(stripAnsi(errs.join('\n'))).toContain(`path not found: ${missing}`)
     expect(stripAnsi(logs.join('\n'))).toContain('No source files matched')
+
+    logs = []
+    expect(await check(opts({ paths: ['src/a.ts', missing] }))).toBe(1)
+    expect(stripAnsi(logs.join('\n'))).toContain('no Pyreon anti-patterns in 1 file')
+
+    logs = []
+    errs = []
+    expect(await check(opts({ paths: ['src', missing], json: true }))).toBe(1)
+    expect(JSON.parse(logs.join('\n'))).toMatchObject({ fileCount: 2, findings: [{ file: join('src', 'bad.tsx') }, {}] })
+    expect(stripAnsi(errs.join('\n'))).toContain(`path not found: ${missing}`)
+
+    logs = []
+    expect(await check(opts({ paths: [missing], gha: true }))).toBe(1)
+    expect(logs).toEqual([annotation])
+
+    logs = []
+    expect(await check(opts({ paths: ['src', missing], gha: true }))).toBe(1)
+    const lines = logs.join('\n').split('\n')
+    expect(lines).toContain(annotation)
+    expect(lines.some((line) => line.includes('bad.tsx'))).toBe(true)
   })
 
   it('expands a directory recursively, skipping node_modules, build output, declarations and non-source files', async () => {
@@ -87,17 +110,20 @@ describe('pyreon check — paths', () => {
 
 describe('pyreon check — empty runs in machine modes', () => {
   it('--json with nothing to check is an empty, parseable result', async () => {
-    expect(await check(opts({ paths: ['none.ts'], json: true }))).toBe(0)
+    write('notes.md', '# x\n')
+    expect(await check(opts({ paths: ['notes.md'], json: true }))).toBe(0)
     expect(JSON.parse(logs.join('\n'))).toEqual({
       findings: [],
       fileCount: 0,
       findingCount: 0,
       fixedCount: 0,
+      skipped: [],
     })
   })
 
   it('--gha with nothing to check prints nothing', async () => {
-    expect(await check(opts({ paths: ['none.ts'], gha: true }))).toBe(0)
+    write('notes.md', '# x\n')
+    expect(await check(opts({ paths: ['notes.md'], gha: true }))).toBe(0)
     expect(logs).toEqual([])
   })
 

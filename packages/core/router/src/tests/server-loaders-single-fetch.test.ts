@@ -264,7 +264,7 @@ describe('fetchServerLoaderData — the client half', () => {
     try {
       await expect(router.push('/x')).rejects.toThrow(/HTTP 503/)
       // ...without leaving the loading count stuck (#5106 review).
-      expect(router.loading()).toBe(false)
+      expect(router.pending()).toBe(false)
     } finally {
       f.restore()
     }
@@ -518,6 +518,7 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     { path: '/', component: Page },
     { path: '/dash', component: Page, hasServerLoader: true, serverData: SD },
     { path: '/docs', component: Page, hasServerLoader: true, serverData: SD },
+    { path: '/guarded', component: Page, hasServerLoader: true, serverData: SD, beforeEnter: () => true },
     { path: '/:a/:b', component: Page, hasServerLoader: true, serverData: SD },
   ]
 
@@ -561,6 +562,13 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     const res = await at('/dash?tab=1', undefined, (r) => r.replace('/dash?tab=1'), html)
     expect(res.assigned).toEqual([])
     expect(res.outcome).toMatch(/already on screen/)
+  })
+
+  test('nor where a guard has not let the page show yet: this document is the answer already', async () => {
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    const res = await at('/guarded', undefined, (r) => r.replace('/guarded'), html)
+    expect([res.assigned.length, reload.mock.calls.length]).toEqual([0, 0])
+    reload.mockRestore()
   })
 
   test('a revalidate of the page on screen answered { document: true } loads no other URL (the refusal reloads it, #5143)', async () => {
@@ -895,7 +903,7 @@ describe('fetchServerLoaderData — a guard refusal cancels', () => {
       try {
         expect(await router.push('/x')).toBe('cancelled')
         expect(router.currentRoute().path).toBe('/')
-        expect(router.loading()).toBe(false)
+        expect(router.pending()).toBe(false)
       } finally {
         f.restore()
       }

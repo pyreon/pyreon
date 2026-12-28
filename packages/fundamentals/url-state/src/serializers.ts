@@ -1,4 +1,5 @@
-import type { ArrayFormat, Serializer } from './types'
+import { _isUnsafeKey } from '@pyreon/reactivity/internal'
+import type { Serializer } from './types'
 
 /**
  * Returned by an element codec's `deserialize` for a value that does not parse
@@ -37,7 +38,6 @@ export function inferElementCodec(defaultValue: unknown): ElementCodec {
   }
 }
 
-/** `true`/`1` → true, `false`/`0` → false, anything else → undefined. */
 /**
  * Parse a URL value as a number, or return `fallback` for an empty,
  * whitespace-only or non-numeric value.
@@ -70,6 +70,7 @@ function parseNumber<F>(raw: string, fallback: F): number | F {
   return n === n ? n : fallback
 }
 
+/** `true`/`1` → true, `false`/`0` → false, anything else → undefined. */
 function parseBoolean(raw: string): boolean | undefined {
   if (raw === 'true' || raw === '1') return true
   if (raw === 'false' || raw === '0') return false
@@ -86,35 +87,71 @@ function unescapeElement(s: string): string {
   return s.includes('%') ? s.replace(/%2C/gi, ',').replace(/%25/g, '%') : s
 }
 
-/** Infer a serializer pair from the type of the default value. */
-export function inferSerializer<T>(
-  defaultValue: T,
-  arrayFormat: ArrayFormat = 'comma',
-): Serializer<T> {
+/** The JSON type of a value: the kinds `typeof` calls "object" told apart. */
+function jsonType(value: unknown): string {
+  return Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value
+}
+
+/** The deepest nesting an object from the URL may have. */
+const MAX_DEPTH = 32
+
+/**
+ * Throw when `value` (parsed from the URL) is nested too deep, or has a key
+ * that would reach a prototype once the app merges it into another object.
+ */
+function refuseUnsafe(value: unknown, depth = 0): void {
+  if (typeof value !== 'object' || value === null) return
+  if (depth === MAX_DEPTH) throw new RangeError(`it is nested deeper than ${MAX_DEPTH} levels`)
+  for (const key of Object.keys(value)) {
+    if (_isUnsafeKey(key)) throw new TypeError(`the key ${key} is not allowed`)
+    refuseUnsafe((value as Record<string, unknown>)[key], depth + 1)
+  }
+}
+
+/**
+ * Throw unless `value` (parsed from the URL) has the shape of `sample` (the
+ * default as JSON writes it), so that a caller reads what the default promises.
+ * The object counterpart of {@link inferElementCodec}, with the same rules:
+ *
+ * - every key of the default is there, with the same JSON type, at any depth;
+ * - an array's elements have the type of the default's FIRST element;
+ * - what carries no type accepts anything: an empty array, `null`, and a key
+ *   the default does not have (an optional field), which is kept.
+ */
+function checkShape(value: unknown, sample: unknown, path: string): void {
+  const want = jsonType(sample)
+  const got = jsonType(value)
+  if (want === 'null' ? value === undefined : got !== want) {
+    // Only the dev warning of the caller shows it.
+    throw process.env.NODE_ENV !== 'production'
+      ? new TypeError(`${path} is ${value === undefined ? 'missing' : got}, the default has ${want}`)
+      : path
+  }
+  const list = want === 'array'
+  if (!list && want !== 'object') return
+  // An array is checked by its own elements, an object by the default's keys.
+  for (const key of Object.keys((list ? value : sample) as object)) {
+    const part = (sample as Record<string, unknown>)[list ? '0' : key]
+    if (part !== undefined) checkShape((value as Record<string, unknown>)[key], part, `${path}.${key}`)
+  }
+}
+
+/**
+ * Infer a serializer pair from the type of the default value. An array is in the
+ * comma format here; the repeat format works per element ({@link inferElementCodec}).
+ */
+export function inferSerializer<T>(defaultValue: T): Serializer<T> {
   if (Array.isArray(defaultValue)) {
     const el = inferElementCodec(defaultValue)
-    const parseAll = (parts: string[]): T => {
-      const out: unknown[] = []
-      for (const part of parts) {
-        const v = el.deserialize(part)
-        if (v === INVALID) return defaultValue
-        out.push(v)
-      }
-      return out as T
-    }
-    if (arrayFormat === 'repeat') {
-      // Only used as a whole-value codec for equality snapshots; the URL write
-      // itself is per element (`?t=a&t=b`), see use-url-state.
-      return {
-        serialize: (v: T) => (v as unknown[]).map(el.serialize).join('\0REPEAT\0'),
-        deserialize: (raw: string) => (raw === '' ? ([] as T) : parseAll(raw.split('\0REPEAT\0'))),
-      }
-    }
-    // comma (default)
+
     return {
       serialize: (v: T) => (v as unknown[]).map((e) => escapeElement(el.serialize(e))).join(','),
-      deserialize: (raw: string) =>
-        raw === '' ? ([] as T) : parseAll(raw.split(',').map(unescapeElement)),
+      deserialize: (raw: string) => {
+        if (raw === '') return [] as T
+        const out = raw.split(',').map((part) => el.deserialize(unescapeElement(part)))
+
+        return out.includes(INVALID) ? defaultValue : (out as T)
+      },
     }
   }
 
@@ -136,11 +173,25 @@ export function inferSerializer<T>(
         serialize: (v: T) => v as string,
         deserialize: (raw: string) => raw as T,
       }
-    case 'object':
+    case 'object': {
+      // Compared with the default's JSON, not the default: a `Date` in it is a
+      // string in the URL, and an `undefined` field is absent. Taken once, at
+      // the first value read: a default that JSON cannot express is fine for
+      // as long as nothing is read with this codec.
+      let sample: unknown
+
       return {
         serialize: (v: T) => JSON.stringify(v),
-        deserialize: (raw: string) => JSON.parse(raw) as T,
+        // A mismatch throws like malformed JSON does: the caller uses the default.
+        deserialize: (raw: string) => {
+          const value: unknown = JSON.parse(raw)
+          refuseUnsafe(value)
+          checkShape(value, (sample ??= JSON.parse(JSON.stringify(defaultValue))), 'value')
+
+          return value as T
+        },
       }
+    }
     default:
       return {
         serialize: (v: T) => String(v),

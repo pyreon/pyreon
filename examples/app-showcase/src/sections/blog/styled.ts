@@ -1,4 +1,4 @@
-import { RouterLink, type RouterLinkProps } from '@pyreon/router'
+import { Link, type LinkProps } from '@pyreon/router'
 import { styled } from '@pyreon/styler'
 import { Card, Paragraph, Title } from '@pyreon/ui-components'
 import { PHONE_MAX, t } from '../../styles'
@@ -51,9 +51,9 @@ export const SidebarLabel = Title.attrs({ tag: 'h3' }).theme((theme) => ({
 
 /**
  * Tag filter button. We deliberately use `styled('button')` rather
- * than `styled(RouterLink)` here even though the URL is updated:
+ * than `styled(Link)` here even though the URL is updated:
  * `useUrlState` only listens for `popstate`, so navigating via
- * `RouterLink` (which uses `pushState`) wouldn't update the signal.
+ * `Link` (which uses `pushState`) wouldn't update the signal.
  * Calling `tag.set(name)` from an onClick writes the URL via
  * `setParams` AND updates the signal in one step, so the filter
  * stays in sync and the URL stays shareable.
@@ -106,8 +106,8 @@ export const PostList = styled('div')`
   gap: 16px;
 `
 
-/** Card linking to a post — wraps RouterLink so the click is router-handled. */
-export const PostCard = styled(RouterLink)<RouterLinkProps>`
+/** Card linking to a post — wraps Link so the click is router-handled. */
+export const PostCard = styled(Link)<LinkProps>`
   display: block;
   padding: 24px;
   background: ${(p) => t(p).color.system.light.base};
@@ -178,7 +178,7 @@ export const PostArticle = styled('article')`
   padding: 32px 40px;
 `
 
-export const BackLink = styled(RouterLink)<RouterLinkProps>`
+export const BackLink = styled(Link)<LinkProps>`
   display: inline-block;
   margin-bottom: 16px;
   font-size: 13px;

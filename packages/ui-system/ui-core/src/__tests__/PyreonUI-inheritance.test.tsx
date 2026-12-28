@@ -10,6 +10,7 @@
 // must NOT leak its flipped mode back to the outer subtree. This holds
 // trivially via Pyreon's provide() scoping (each `provide()` push lives
 // only inside the providing component's subtree), but worth locking in.
+import { useColorMode } from '@pyreon/core'
 import { describe, expect, it, vi } from 'vitest'
 import { PyreonUI } from '../PyreonUI'
 
@@ -74,18 +75,18 @@ describe('PyreonUI — theme/mode inheritance + scope invariants', () => {
     PyreonUI({ theme, mode: 'light', children: null }) // outer
     provideSpy.mockClear()
     PyreonUI({ inversed: true, children: null }) // inner — no theme
-    const innerModeGetter = provideSpy.mock.calls[2]![1] as () => unknown
+    const innerModeGetter = useColorMode()
     expect(innerModeGetter()).toBe('dark')
   })
 
   it('SCOPE INVARIANT: inner inversed does NOT leak to outer', () => {
-    // The outer PyreonUI provided ModeContext BEFORE the inner one ran.
+    // The outer PyreonUI provided its mode BEFORE the inner one ran.
     // Inner's provide() pushed a new frame onto the context stack — that
     // frame is identity-removed on inner unmount, leaving the outer's
     // frame intact. We assert on the outer's mode getter staying 'light'
     // after the inner has also been provided.
     PyreonUI({ theme, mode: 'light', children: null }) // outer
-    const outerModeGetter = provideSpy.mock.calls[2]![1] as () => unknown
+    const outerModeGetter = useColorMode()
     provideSpy.mockClear()
     PyreonUI({ inversed: true, children: null }) // inner
 

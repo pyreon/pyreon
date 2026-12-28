@@ -6,19 +6,19 @@
 // colour mode follows a declared scheme live is locked in real Chromium by
 // @pyreon/charts' page-scheme spec; happy-dom does not compute it.)
 import { describe, expect, it } from 'vitest'
-import { setTheme, themeScript } from '../theme'
+import { setColorMode, colorModeScript } from '../color-mode'
 
 describe('zero theme declares the page color-scheme', () => {
-  it('setTheme writes color-scheme alongside data-theme', () => {
-    setTheme('dark')
+  it('setColorMode writes color-scheme alongside data-theme', () => {
+    setColorMode('dark')
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(document.documentElement.style.colorScheme).toBe('dark')
-    setTheme('light')
+    setColorMode('light')
     expect(document.documentElement.style.colorScheme).toBe('light')
   })
 
   it('the pre-paint script sets it too, so the first frame agrees', () => {
-    expect(themeScript).toContain('document.documentElement.style.colorScheme=r')
+    expect(colorModeScript).toContain('document.documentElement.style.colorScheme=r')
   })
 
 })

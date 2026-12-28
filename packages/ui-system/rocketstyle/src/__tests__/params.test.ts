@@ -56,6 +56,10 @@ describe('.params()', () => {
     expect(resolve(Grid, { tint: { md: 'red' } }).hover).toEqual({ color: { md: 'light-hover' } })
   })
 
+  it('takes a function for the value it returns', () => {
+    expect(resolve(Grid, { columns: () => 3 }).gridTemplateColumns).toBe(cols(3))
+  })
+
   it('order: theme < state < variant < param < multiple', () => {
     expect(resolve(Grid, { state: 'primary', variant: 'loud' }).color).toBe('variant')
     expect(resolve(Grid, { state: 'primary', variant: 'loud', tint: 'param' }).color).toBe('param')

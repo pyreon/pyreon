@@ -9,7 +9,7 @@ seeAlso: [signal-writes, form-fields]
 Pass query options as a **function** (not an object) so signal reads inside track automatically:
 
 ```tsx
-import { defineQueryClient, useQuery, useMutation, QueryClientProvider, QueryClient } from '@pyreon/query'
+import { defineQueryClient, useQuery, QueryClientProvider, QueryClient } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 
 // One client for the app; request-scoped on the server (see /docs/query).
@@ -34,8 +34,8 @@ function UserCard() {
 
   return (
     <div>
-      {() => user.isLoading() && <Spinner />}
-      {() => user.data() && <h1>{user.data()!.name}</h1>}
+      {user.isLoading() && <Spinner />}
+      {user.isSuccess() && <h1>{user.data()?.name}</h1>}
       <button onClick={() => userId.set('bob')}>Load Bob</button>
     </div>
   )
@@ -64,7 +64,7 @@ function DeleteButton(props: { id: string }) {
 
 ## Key differences from TanStack Query
 
-- `useQuery` / `useInfiniteQuery` / `useQueries` / `useSuspenseQuery` take options as a **function** — changing a tracked signal re-runs the observer options and refetches.
+- `useQuery` / `useInfiniteQuery` / `useQueries` take options as a **function** — changing a tracked signal re-runs the observer options and refetches.
 - `useMutation` options are a plain **object** — mutations fire imperatively via `.mutate(...)`, so there's nothing to track.
 - Every query field is a fine-grained `Signal<T>` — reading `user.data()` does not subscribe to `user.error()` or `user.isFetching()`.
 - `useMutation({ invalidates: [...] })` auto-invalidates keys on success, preserving user `onSuccess`.
@@ -77,10 +77,10 @@ Pyreon components run once, so a plain options object would bake the initial val
 ## Anti-pattern
 
 ```tsx
-// BROKEN — options object evaluated ONCE at component setup,
-// user.data() never updates even though userId changes.
+// Does not compile: the options have to be a function,
+// because the query runs it again when `userId` changes.
 const user = useQuery({
-  queryKey: ['user', userId()],  // read at setup, captures 'alice' forever
+  queryKey: ['user', userId()],
   queryFn: () => api.fetchUser(userId()),
 })
 ```
@@ -97,5 +97,7 @@ const Correct = () => <button onClick={() => deleteUser.mutate(id)}>Delete</butt
 
 ## Related
 
-- Reference API: `useQuery`, `useMutation`, `useSubscription`, `useSSE` — `get_api({ package: "query", symbol: "..." })`
-- Related: WebSocket subscription via `useSubscription({ url, enabled })` uses the same options-as-function pattern
+- [Query](/docs/query): the full guide, with lists, pages, optimistic updates and server rendering
+- [Keyed list rendering](/docs/patterns/keyed-lists): rows that follow data that is loaded again
+- `useSubscription({ url, enabled })` takes a plain object. Pass a function for `url` to follow a signal.
+- Reference API: `useQuery`, `useMutation`, `useSubscription`, `useSSE`, see `get_api({ package: "query", symbol: "..." })`

@@ -187,28 +187,102 @@ export const read = () => inner()
   })
 
   // A closure (or hoisted function) written ABOVE `const n = signal(0)` reads and
-  // writes that `n` when it runs. The walk used to register `n` at its
-  // declaration, so the closure kept `n.set(n.peek() + 1)` on what became
-  // `let n = state(0)` (a crash); the plain transform resolves names the same
-  // way, so the binding declines instead (atlas `previewMounts`).
-  it('a signal referenced ABOVE its declaration declines — byte-untouched', () => {
-    const src = `import { signal } from '@pyreon/reactivity'
+  // writes that `n` when it runs, as one below it does.
+  it('a signal used ABOVE its declaration converts with every use', () => {
+    const r = M(`import { computed, effect, signal } from '@pyreon/reactivity'
 export function f() {
   const done = () => { queueMicrotask(() => n.set(n.peek() + 1)) }
-  function g() { return n() }
+  function g() { return n() + twice() }
+  const keep = () => use(n)
   const n = signal(0)
-  const after = signal(1)
-  return { done, g, a: after() }
+  const twice = computed(() => n() * 2)
+  effect(() => { g() })
+  return { done, g, keep }
 }
-`
+`)
+    expect(r.declined).toEqual([])
+    expect(r.converted).toEqual(['n', 'twice'])
+    expect(r.code).toContain('queueMicrotask(() => { n = untrack(() => n) + 1 })')
+    expect(r.code).toContain('function g() { return n + twice }')
+    expect(r.code).toContain('const keep = () => use(signalOf<typeof n>(n))')
+    const back = transformPlain(r.code!, 'mig.tsx')!
+    expect(back.warnings).toEqual([])
+    expect(back.code).toContain('n.set(untrack(() => n()) + 1)')
+    expect(back.code).toContain('function g() { return n() + twice() }')
+  })
+
+  // A `var` belongs to the whole function, whatever block it stands in.
+  it('a `var` signal of an inner block converts with the uses outside of the block', () => {
+    const r = M(`import { signal } from '@pyreon/reactivity'
+export function f(on) {
+  const read = () => n()
+  if (on) { var n = signal(1) }
+  for (var i = signal(0); i() < 2; i.update((v) => v + 1)) n.set(i())
+  return [n(), i(), read()]
+}
+`)
+    expect(r.declined).toEqual([])
+    expect(r.converted).toEqual(['n', 'i'])
+    expect(r.code).toContain('if (on) { var n = state(1) }')
+    expect(r.code).toContain('for (var i = state(0); i < 2; i = i + 1) n = i')
+    expect(r.code).toContain('return [n, i, read()]')
+    const back = transformPlain(r.code!, 'mig.tsx')!
+    expect(back.warnings).toEqual([])
+    expect(back.code).toContain('return [n(), i(), read()]')
+  })
+
+  it.each([
+    ['twice', 'export function f() { var n = signal(0)\nvar n = signal(1)\nreturn n() }'],
+    ['in two blocks', 'export function f(on) { if (on) { var n = signal(0) } else { var n = signal(1) }\nreturn n() }'],
+    ['beside a plain one', 'export function f(on) { var n\nif (on) { var n = signal(0) }\nreturn n }'],
+    ['beside a parameter', 'export function f(n) { if (!n) { var n = signal(0) }\nreturn n }'],
+    ['beside a function', 'export function f(on) { if (on) { var n = signal(0) }\nreturn n()\nfunction n() { return 5 } }'],
+    ['beside a loop target', 'export function f() { for (var { n } of []) {}\nvar n = signal(0)\nreturn n() }'],
+  ])('a `var` signal declared %s declines — byte-untouched', (_name, body) => {
+    const src = `import { signal } from '@pyreon/reactivity'\n${body}\n`
     const r = M(src)
-    expect(r.declined.map((d) => `${d.name}:${d.code}:${d.line}`)).toEqual(['n:forward-reference:3'])
-    expect(r.converted).toEqual(['after'])
-    expect(r.code).toContain('queueMicrotask(() => n.set(n.peek() + 1))')
-    expect(r.code).toContain('return n() }')
-    expect(r.code).toContain('const n = signal(0)')
-    // the converted remainder still round-trips
-    expect(transformPlain(r.code!, 'mig.tsx')?.warnings ?? []).toEqual([])
+    expect(r.code).toBeNull()
+    expect(new Set(r.declined.map((d) => `${d.name}:${d.code}`))).toEqual(new Set(['n:reassigned']))
+    expect(r.declined[0]!.reason).toContain('declared more than once')
+  })
+
+  it('a `var` of an inner block hides an outer signal in the whole function', () => {
+    const r = M(`import { signal } from '@pyreon/reactivity'
+const x = signal(0)
+export const top = () => x()
+export function f(on) { const read = () => x + 1
+  if (on) { var x = 5 }
+  for (var { x: y } of []) {}
+  return read }
+export function g(signal, on) { if (on) { var a = signal(1) }
+  return a() }
+export function h(on, make) { if (on) { const signal = make
+    var b = signal(1) }
+  return b() }
+`)
+    expect(r.converted).toEqual(['x'])
+    expect(r.declined).toEqual([])
+    expect(r.code).toContain('const read = () => x + 1')
+    expect(r.code).toContain('var a = signal(1)')
+    expect(r.code).toContain('return a()')
+    expect(r.code).toContain('var b = signal(1)')
+    expect(r.code).toContain('return b()')
+  })
+
+  it('the uses in a class static block convert, its own names are its own', () => {
+    const r = M(`import { signal } from '@pyreon/reactivity'
+const n = signal(0)
+export class K { static { n.set(1)
+    if (n()) { var own = signal(2) }
+    K.v = own() }
+  static { const n = 5
+    K.w = n } }
+`)
+    expect(r.converted).toEqual(['n', 'own'])
+    expect(r.code).toContain('static { n = 1')
+    expect(r.code).toContain('if (n) { var own = state(2) }')
+    expect(r.code).toContain('K.v = own }')
+    expect(r.code).toContain('K.w = n }')
   })
 
   it('a later inner declaration shadows an outer signal for the WHOLE block', () => {

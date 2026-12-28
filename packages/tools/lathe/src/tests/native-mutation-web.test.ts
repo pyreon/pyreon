@@ -40,7 +40,7 @@ type Note = { id: string; title: string }
 type MutationComponent = (props: {
   id: string
   json: { title: string }
-  children: (mutate: () => void, data: Note | undefined, isPending: boolean, error: Error | null) => VNodeChild
+  children: (mutate: () => void, data: Note | undefined, pending: boolean, error: Error | undefined) => VNodeChild
 }) => VNodeChild
 
 const realFetch = globalThis.fetch
@@ -85,9 +85,9 @@ describe('generated <Op>Mutation components on the web', () => {
           get json() {
             return { title: title() }
           },
-          children: (mutate, data, isPending) => {
+          children: (mutate, data, pending) => {
             trigger = mutate
-            return h('p', null, isPending ? 'saving' : (data?.title ?? 'idle'))
+            return h('p', null, pending ? 'saving' : (data?.title ?? 'idle'))
           },
         }),
       ),

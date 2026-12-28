@@ -30,9 +30,12 @@ describe('diagnoseError — a page answered the data request (#5084)', () => {
     expect(diagnoseError('TypeError: x is not a function')?.cause ?? '').not.toContain('/_pyreon/data?path')
   })
 
-  it('explains a hasServerLoader route on a router without the serverData() client', () => {
+  it.each([
+    'a server loader (hasServerLoader)',
+    'middleware on the server (hasServerMiddleware)',
+  ])('explains a route with %s on a router without the serverData() client', (what) => {
     const d = diagnoseError(
-      '[Pyreon Router] Route "/dash" has a server loader (hasServerLoader), but this router has no server-data client to fetch it. Pass createRouter({ serverData: serverData() }) (from @pyreon/router); zero\'s generated routes do this for you.',
+      `[Pyreon Router] Route "/dash" has ${what}, but this router has no server-data client to fetch it. Pass createRouter({ serverData: serverData() }) (from @pyreon/router); zero's generated routes do this for you.`,
     )
     expect(d?.fixCode).toContain('serverData: serverData()')
   })

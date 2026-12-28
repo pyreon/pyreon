@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { batch, signal } from '@pyreon/reactivity'
 import { addStorePlugin, defineStore, resetAllStores, defineSchemaStore } from '../index'
-import type { SchemaIssue } from '../index'
+import type { FieldIssue } from '../index'
 
 afterEach(() => resetAllStores())
 
@@ -139,7 +139,7 @@ describe('schema-mode edge paths', () => {
   })
 
   test('onValidationError suppresses the throw and skips the write for patch/deepPatch/update', () => {
-    const errors: { issues: SchemaIssue[]; op: string }[] = []
+    const errors: { issues: FieldIssue[]; op: string }[] = []
     const useStore = defineSchemaStore('cov-validation-cb', {
       schema: stdSchema((v) => {
         const val = v as { count: number; prefs: { theme: string } }

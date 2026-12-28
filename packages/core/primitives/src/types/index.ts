@@ -18,7 +18,6 @@ export type {
   StyleObject,
   StyleValue,
   TransformProps,
-  ValueOrSignal,
 } from './shared'
 export type { GesturePhase, GestureProps, PanEvent, PinchEvent, RotateEvent } from './gesture'
 

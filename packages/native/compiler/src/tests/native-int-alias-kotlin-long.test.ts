@@ -30,7 +30,7 @@ const DECODE = `type Int = number
 type Place = { name: string; visits: Int }
 export function Places() {
   const places = useFetch<Place[]>('https://example.com/places.json')
-  return <Text>{places.isPending ? 'loading' : 'ok'}</Text>
+  return <Text>{places.pending ? 'loading' : 'ok'}</Text>
 }`
 
 describe('the cross-target `Int` alias is a 64-bit integer on both targets', () => {

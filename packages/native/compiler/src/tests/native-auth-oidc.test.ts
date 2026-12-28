@@ -6,7 +6,7 @@
 // compiles only because native `status` is a String, and `signOut({ endProviderSession })` only
 // because the receiver rewrites the object literal into a labelled argument.
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const SCREEN = `import { useOidc } from '@pyreon/auth'
@@ -36,7 +36,7 @@ export function Account() {
       <Show when={auth.status() !== 'signedIn'}>
         <Button onPress={() => auth.signIn()}>Sign in</Button>
       </Show>
-      <Show when={auth.error() !== null}>
+      <Show when={auth.error() !== undefined}>
         <Text>{auth.error() ?? ''}</Text>
       </Show>
     </Stack>
@@ -114,7 +114,9 @@ export function A(props: { issuer: string }) {
   for (const [what, opts, msg] of cases) {
     it(`${what} is reported and nothing half-configured is emitted`, () => {
       for (const target of ['swift', 'kotlin'] as const) {
-        const r = transform(screen(opts), { target })
+        const r = transformOrRefusal(screen(opts), { target })
+        // `auth` is read by the view: the compile is refused with the reason (#5162), not emitted reading nothing.
+        expect(r.refused, target).toMatch(/^\[Pyreon\] `auth` is read in A/)
         expect(r.warnings.join('\n'), target).toMatch(msg)
         expect(r.code, target).not.toMatch(/PyreonOidcAuth\(|rememberPyreonOidcAuth\(/)
       }
@@ -182,6 +184,24 @@ export function A() {
 `
     for (const target of ['swift', 'kotlin'] as const) {
       expect(transform(src, { target }).warnings.join('\n')).toMatch(/native sign-out always revokes the tokens/)
+    }
+  })
+
+  it('pending() is named, with the read that works on every target', () => {
+    const src = (read: string) => `import { useOidc } from '@pyreon/auth'
+import { Button } from '@pyreon/primitives'
+export function A() {
+  const auth = useOidc({ issuer: 'https://idp.example', clientId: 'a', redirectUri: 'x:/cb' })
+  return <Button disabled={${read}} onPress={() => auth.signIn()}>in</Button>
+}
+`
+    for (const target of ['swift', 'kotlin'] as const) {
+      for (const read of ['auth.pending()', '() => auth.pending()', 'auth.pending']) {
+        expect(transform(src(read), { target }).warnings, `${target} ${read}`).toEqual([
+          "useOidc: auth.pending() is not available on iOS and Android yet. Write `auth.status() === 'signingIn'`, which reads the same on every target.",
+        ])
+      }
+      expect(transform(src("auth.status() === 'signingIn'"), { target }).warnings).toEqual([])
     }
   })
 })

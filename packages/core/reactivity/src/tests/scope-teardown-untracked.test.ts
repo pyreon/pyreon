@@ -1,9 +1,9 @@
 /**
  * A scope's teardown is not the code of the run that stops it. Before, every
- * user cleanup `scope.stop()` ran (a `scope.add` disposer, an
+ * user cleanup `scope.dispose()` ran (a `scope.add` disposer, an
  * `onScopeDispose` callback, an `onCleanup` collected by `runInScope`, an
  * owned effect's cleanup) ran with the frame of the effect that called
- * `stop()`, so its reads subscribed that effect: an unrelated write re-ran it.
+ * `dispose()`, so its reads subscribed that effect: an unrelated write re-ran it.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { effect, onCleanup, setErrorHandler } from '../effect'
@@ -38,7 +38,7 @@ describe('a scope stopped inside an effect tears down untracked', () => {
       let runs = 0
       effect(() => {
         runs++
-        if (go() === 1) sc.stop()
+        if (go() === 1) sc.dispose()
       })
       go.set(1)
       expect(runs).toBe(2)

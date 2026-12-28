@@ -157,7 +157,7 @@ describe('_ssr — byte-identical to h() path', () => {
     // stream/string marker divergence would hide (it would surface as a
     // hydration mismatch only for users on renderToStream).
     const collect = async (v: unknown): Promise<string> => {
-      const reader = (renderToStream(v as VNode) as ReadableStream<string>).getReader()
+      const reader = renderToStream(v as VNode).pipeThrough(new TextDecoderStream()).getReader()
       let out = ''
       for (;;) {
         const { done, value } = await reader.read()
@@ -188,7 +188,7 @@ describe('_ssr — byte-identical to h() path', () => {
     // distinct branch from both the non-sole frame arm and the frameless sole
     // arm. Streaming it is the only way to reach it.
     const collect = async (v: unknown): Promise<string> => {
-      const reader = (renderToStream(v as VNode) as ReadableStream<string>).getReader()
+      const reader = renderToStream(v as VNode).pipeThrough(new TextDecoderStream()).getReader()
       let out = ''
       for (;;) {
         const { done, value } = await reader.read()
@@ -399,7 +399,7 @@ describe('_ssrDeferred — deferred component holes render on both paths', () =>
   it('renderToStream resolves it identically — no [object Object]', async () => {
     const stream = renderToStream(h(Provider, null, deferred() as never))
     // The stream enqueues STRINGS (not bytes) — see `streamNode`'s `enqueue`.
-    const reader = (stream as ReadableStream<string>).getReader()
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     let out = ''
     for (;;) {
       const { done, value } = await reader.read()

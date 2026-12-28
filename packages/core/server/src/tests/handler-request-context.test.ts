@@ -45,7 +45,7 @@ describe('createHandler — a throwing middleware', () => {
       const res = await handler(new Request('http://localhost/api/x'))
       expect(res.status).toBe(500)
       expect(await res.text()).toBe('Internal Server Error')
-      expect(err).toHaveBeenCalledWith('[Pyreon] Middleware failed for /api/x:', expect.any(Error))
+      expect(err).toHaveBeenCalledWith('[Pyreon] Middleware failed for %s:', '/api/x', expect.any(Error))
     } finally {
       err.mockRestore()
     }

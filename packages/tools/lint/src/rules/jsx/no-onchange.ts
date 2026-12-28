@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { renameAttributeFix } from '../../utils/fix'
 
 // `onInput` (keypress-by-keypress) is only the right idiom for TEXT-like
 // controls. On `<select>` and toggle/commit inputs (checkbox/radio/file/range/
@@ -75,11 +76,10 @@ export const noOnChange: Rule = {
             attr.name?.type === 'JSXIdentifier' &&
             attr.name.name === 'onChange'
           ) {
-            const nameSpan = getSpan(attr.name)
             context.report({
               message: `Use \`onInput\` instead of \`onChange\` on \`<${currentTag}>\` for keypress-by-keypress updates.`,
               span: getSpan(attr),
-              fix: { span: nameSpan, replacement: 'onInput' },
+              ...renameAttributeFix(node, attr, 'onInput'),
             })
           }
         }

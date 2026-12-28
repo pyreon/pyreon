@@ -29,9 +29,20 @@ export interface NativeAuditModule {
   auditNative: (cwd: string) => NativeAuditResult
 }
 
-export const NATIVE_COMPILER_NOT_INSTALLED =
-  '@pyreon/native-compiler is not installed — install it to audit multiplatform sources ' +
-  '(`bun add -d @pyreon/native-compiler`, or the equivalent for your package manager)'
+/**
+ * Why the gate is skipped, with the install line for this project: its package manager, and the version it is on.
+ * What `pyreon add` needs for that is loaded here: every command loads the gates.
+ */
+export const nativeCompilerNotInstalled = async (cwd: string): Promise<string> => {
+  const [{ devInstallCommand, inVersion }, { detectPackageManager }, { projectVersion }] = await Promise.all([
+    import('../../add'),
+    import('../../package-manager'),
+    import('../../project-version'),
+  ])
+  const install = devInstallCommand(detectPackageManager(cwd).name, [inVersion(PEER, projectVersion(cwd))])
+
+  return `@pyreon/native-compiler is not installed — install it to audit multiplatform sources (\`${install}\`)`
+}
 
 // Only a miss of the PEER ITSELF is "not installed". The message names the
 // missing specifier (node: "Cannot find package '<spec>' imported from ...",
@@ -93,7 +104,7 @@ export const runNativeAuditGate = async (
       meta: {
         elapsedMs: Date.now() - start,
         skipped: true,
-        skipReason: NATIVE_COMPILER_NOT_INSTALLED,
+        skipReason: await nativeCompilerNotInstalled(opts.cwd),
       },
     }
   }

@@ -5,7 +5,7 @@
 // loader, which runs BEFORE its lazy component, i.e. by the first request
 // that reaches it. On Node a module first imported during a request
 // evaluates inside that request's async context, so the page's top-level
-// `registerErrorHandler` / `setSSRThemeDefault` was request 1's only. The
+// `registerErrorHandler` / `setSSRColorModeDefault` was request 1's only. The
 // generated server routes load route modules outside the request
 // (`__pyreonLoadOutside`), while the guard / loader CALL stays in it.
 import { writeFileSync, rmSync } from 'node:fs'
@@ -14,18 +14,18 @@ import { reportError } from '@pyreon/core'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { generateRouteModuleFromRoutes, scanRouteFilesWithExports } from '../fs-router'
 import { createServer } from '../server'
-import { setSSRThemeDefault } from '../theme'
+import { setSSRColorModeDefault } from '../color-mode'
 
 const dir = join(__dirname, 'fixture-lazy-guard', 'routes')
 const generated = join(__dirname, 'fixture-lazy-guard', 'generated-routes.ts')
 
 afterAll(() => {
   rmSync(generated, { force: true })
-  setSSRThemeDefault('light')
+  setSSRColorModeDefault('light')
 })
 
 describe('generated server routes load route modules outside the request', () => {
-  it('a guarded page with a loader, a server-loader page, a validateSearch page and a data-endpoint-only page: three requests each', async () => {
+  it('a guarded page with a loader, a server-loader page, a search page and a data-endpoint-only page: three requests each', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const scanned = await scanRouteFilesWithExports(dir)
     const code = generateRouteModuleFromRoutes(scanned, dir, { serverLoaders: true })
@@ -44,7 +44,7 @@ describe('generated server routes load route modules outside the request', () =>
       bodies.push((html.match(/<p>[^<]*<\/p>/) ?? [''])[0]!)
     }
     for (let i = 0; i < 3; i++) await (await handler(new Request('http://x/srv'))).text()
-    // validateSearch (loaded by the router's prepare step, before the guard)
+    // search (loaded by the router's prepare step, before the guard)
     for (let i = 0; i < 3; i++) await (await handler(new Request('http://x/vs?q=1'))).text()
     // The data endpoint is the first (and only) thing that loads this page.
     const data: (string | null)[] = []

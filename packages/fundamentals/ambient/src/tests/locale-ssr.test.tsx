@@ -4,7 +4,7 @@
  * context stack (never to module state), and `setLocale` is a warned no-op there, so two interleaved renders can never see
  * each other's locale, zone or clock. NODE environment deliberately: under happy-dom `isServer` is false.
  */
-import { h } from '@pyreon/core'
+import { h, provideLocaleSource } from '@pyreon/core'
 import { effectScope } from '@pyreon/reactivity'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { resetClockState } from '../clock'
@@ -61,6 +61,49 @@ describe('request isolation (server)', () => {
     await runWithRequestContext(async () => {
       expect(locale()).not.toBe('de')
     })
+  })
+
+  it("a locale source another package provides (core's provideLocaleSource) is per request too", async () => {
+    const request = (tag: string, zone: string, delay: number) =>
+      runWithRequestContext(async () => {
+        provideLocaleSource({ locale: () => tag, timeZone: () => zone })
+        await tick(delay)
+        const mid = `${locale()}|${timeZone()}`
+        await tick(delay)
+
+        return [mid, `${locale()}|${timeZone()}`]
+      })
+    const [a, b] = await Promise.all([request('de', 'Europe/Berlin', 5), request('ar', 'Asia/Dubai', 1)])
+
+    expect(a).toEqual(['de|Europe/Berlin', 'de|Europe/Berlin'])
+    expect(b).toEqual(['ar|Asia/Dubai', 'ar|Asia/Dubai'])
+    await runWithRequestContext(async () => {
+      expect(locale(), 'a later request that provides nothing must not see the last one').not.toBe('ar')
+    })
+  })
+
+  it('a bad string from a cookie does not break the render: canonical, or the constant fallback, with one warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const page = (tag: string, zone: string) =>
+      runWithRequestContext(() => {
+        const App = () => {
+          provideLocale(tag)
+          provideTimeZone(zone)
+          return h('p', null, () => `${locale()}|${timeZone()}|${locale()}`)
+        }
+
+        return renderToString(h(App, null))
+      })
+
+    expect(await page('de_DE', 'Europe/Prague')).toBe('<p>de-DE|Europe/Prague|de-DE</p>')
+    expect(warn).not.toHaveBeenCalled()
+    for (const bad of ['x', '', '../x']) expect(await page(bad, 'UTC')).toBe('<p>en|UTC|en</p>')
+    expect(warn).toHaveBeenCalledTimes(3)
+    expect(await page('de', '')).toBe('<p>de|UTC|de</p>')
+    expect(warn).toHaveBeenCalledTimes(4)
+    expect(String(warn.mock.calls[0]?.[0])).toContain('"x"')
+    expect(String(warn.mock.calls[0]?.[0])).toContain('"en" is used')
+    warn.mockRestore()
   })
 
   it('time zones are isolated too', async () => {
@@ -146,7 +189,7 @@ describe('request isolation (server)', () => {
       useNow({ every: 'day' })
     })
     expect(vi.getTimerCount()).toBe(0)
-    scope.stop()
+    scope.dispose()
     vi.useRealTimers()
   })
 })

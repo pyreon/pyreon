@@ -25,7 +25,7 @@ export default defineNodeConfig({
   // unreachable by construction (see router-ssr-environment.test.ts).
   //
   // The residual is genuinely two-tier: ~20 branches are env-gate arms a node
-  // run cannot reach, and ~10 more are RouterLink external/target/rel logic
+  // run cannot reach, and ~10 more are Link external/target/rel logic
   // covered by routerlink-external.browser.test.tsx. Duplicating those in
   // node would move the number without reducing risk.
   //

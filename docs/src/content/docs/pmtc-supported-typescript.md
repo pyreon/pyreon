@@ -19,7 +19,7 @@ type Filter = 'all' | 'active' | 'completed'
 |---|---|---|
 | Inline object type alias (`type X = { a: T; b: U }`) | ✅ Full | Emitted as `struct` (Swift) / `data class` (Kotlin) |
 | Union of string literals (`type X = 'a' \| 'b'`) | ✅ Full | Emitted as `enum` on both targets |
-| Aliased primitive (`type Id = number`) | 🟡 Skipped | Falls through silently when the alias is a primitive; consumer code uses the underlying type directly |
+| Alias of a plain type (`type Id = number`, `type Ids = string[]`) | ✅ Full | Read as its body wherever it is named |
 | Union with non-string-literal members | 🟡 Skipped | Falls through silently when the alias contains a non-literal union member |
 | Generic type aliases (`type Box<T> = …`) | ❌ Phase 3 | Generic type parameters are explicitly skipped |
 | Empty object type (`type X = {}`) | ❌ Skipped + warning | "Struct X: skipped — empty object type." |
@@ -82,14 +82,13 @@ The compiler recognises these hook identifiers and emits per-target equivalents:
 #### Hooks: silent-drop shapes
 
 - `useStorage<unknown>('k', '')` (no inferred type) — silently emits unbound `T`. Always pass the generic.
-- `useFetch('/url')` without a generic — silently drops the decode type; emit may compile but `result.data` is `Unknown`.
 - `useForm({ initialValues: x })` where `x` is not a literal object — silently dropped. Use `useForm({ initialValues: { foo: 0 } })`.
 - `usePermissions([myString])` where `myString` is an identifier — silently dropped. Pass string literals or migrate to runtime `permissions.set()`.
 
 #### Hooks: warning shapes (PR #1136, A3)
 
 - `const { title } = useLoaderData<T>()` — destructure form unsupported: `useLoaderData<T>()` returns an accessor, so it warns to bind it (`const data = useLoaderData<T>()`) and read `data().title`, which lowers to a non-optional native read populated by the route's `loader`.
-- `const { copy, copied } = useClipboard()` — destructure form unsupported; warns to use `const cb = useClipboard()` instead.
+- `useFetch('/url')` without a type warns on both targets: `Any` cannot be decoded, so the iOS build fails. Write the type of the answer, `useFetch<User>('/url')`.
 
 ### ✅ Custom hooks (same file)
 
@@ -182,9 +181,9 @@ const index = new Map(todos().map((t) => [t.id, t]))
 
 | Shape | Status | Notes |
 |---|---|---|
-| `new Map<K, V>()` — scalar `K`, `V` a scalar, a struct/enum declared in this file, or an array of those | ✅ Full | Swift `[K: V]()` / Kotlin `mutableMapOf<K, V>()` |
-| `new Map([[k, v], …])` with literal scalar pairs | ✅ Full | Native dictionary literal |
-| `new Map(src.map((x) => [key, value]))` | ✅ Full | Swift `Dictionary(…, uniquingKeysWith: { _, last in last })` / Kotlin `associate { … }.toMutableMap()` — last value wins for a repeated key, as in JS |
+| `new Map<K, V>()` — scalar `K`, `V` a scalar, a struct/enum declared in this file, or an array of those | ✅ Full | Swift `PyreonMap<K, V>()` / Kotlin `mutableMapOf<K, V>()` |
+| `new Map([[k, v], …])` with literal scalar pairs | ✅ Full | Swift `PyreonMap([(k, v), …])` / Kotlin `mutableMapOf(k to v, …)` |
+| `new Map(src.map((x) => [key, value]))` | ✅ Full | Swift `PyreonMap(src.map { … })` / Kotlin `src.associate { … }.toMutableMap()` — last value wins for a repeated key, as in JS |
 | `.get` / `.set` / `.has` / `.delete` / `.clear` / `.size` | ✅ Full | |
 | `new Set<T>()` / `new Set(arr)` with scalar elements | ✅ Full | |
 | Non-scalar `Map` key or `Set` element | ⚠️ Warns | A native key/element must be Hashable — key by a scalar id |
@@ -213,15 +212,17 @@ The `props.X` member access is rewritten per target. **The annotation type is th
 ### ✅ Routing
 
 ```tsx
-const router = createRouter({
-  routes: [
-    { path: '/', component: HomePage },
-    { path: '/users/:id', component: UserPage, beforeEnter: () => isAuthed() },
-  ],
-  beforeEach: [authGuard, logGuard],
-  afterEach: [analytics],
-})
-return <RouterProvider router={router}><RouterView /></RouterProvider>
+export function App() {
+  const router = createRouter({
+    routes: [
+      { path: '/', component: HomePage },
+      { path: '/users/:id', component: UserPage, beforeEnter: () => isAuthed() },
+    ],
+    beforeEach: [authGuard, logGuard],
+    afterEach: [analytics],
+  })
+  return <RouterProvider router={router}><RouterView /></RouterProvider>
+}
 ```
 
 | Shape | Status | Notes |
@@ -229,13 +230,22 @@ return <RouterProvider router={router}><RouterView /></RouterProvider>
 | `createRouter({ routes: [...] })` | ✅ Full | Routes extracted. A route the compiler cannot read costs the router its whole table (it never emits a partial one), and is warned by name |
 | `{ path: '/x', component: Identifier }` | ✅ Full | `path` (and `redirect`) may be a string literal or a module-level `const X = '/x'`; anything else is warned by name |
 | A route component's `params` prop (`props: { params: { id: string } }` or a named `params: UserParams`) | ✅ Full | Constructed from the matched path (`UserParams(id: params["id"] ?? "")`). Flat `string` / `number` / `boolean` fields only; a nested field passes the raw map, which the native build rejects by name |
-| `beforeEnter: () => expr` (expression-body) | ✅ Full | A5 PR #1242 wired into runtime |
-| `beforeEnter: () => { … }` (block-body) | ❌ Warning | PR #1136 — "Per-route beforeEnter is a block-body arrow — only expression-body arrows are extracted; this route emits UNGUARDED." |
-| `beforeEach: [guard, (to) => to.path !== '/admin']` | ✅ Full | Named and inline guards both lower; `to.path` reads the target path and an unused `from` is dropped. A guard that reads `to.params`/`to.query`/`from`, returns a redirect, is async, or captures a component local is warned by name and dropped. The web router honours the same option |
-| `afterEach: [hook, (to) => track(to.path)]` | ✅ Full | Same shape as `beforeEach` |
+| `beforeEnter: () => expr`, `(to) => { … }`, `function (to) { … }`, `beforeEnter(to) { … }`, `guard`, `[guard, () => expr]` | ✅ Full | An inline guard, a guard declared in this file by its name, or an array that must allow in order. `to.path` reads the target path. A guard from another file is called: `() => isAllowed()` |
+| `beforeEnter` on a route with `children` | ✅ Full | Covers every descendant, parents first |
+| A guard that cannot be lowered, or that runs something that cannot | ❌ Compile error | Names the route, the reason and the form that works. An async guard, a returned path, `throw redirect(…)`, a read of `to.params` / `to.query` / `from`, a component local beside `to`, a `switch` case that runs on into the next, `!` / `!!` / `Boolean(…)` on a string union with an empty member (`'' \| 'admin'`; compare it: `role() !== null && role() !== ''`), and a function, computed, store method or import it runs that does not lower completely |
+| `router.beforeEach(…)` on a router that exists, also through another name or in a function that is given the router | ❌ Compile error | List the guard in `createRouter({ beforeEach: […] })` |
+| A `loader`, `serverLoader` or `search` that can end with `redirect(…)`, `notFound()` or a `throw` | ❌ Compile error | Guard the route with `beforeEnter` instead |
+| `middleware: […]`, `redirect: () => …` | ❌ Compile error | Write a `beforeEnter` |
+| A route, a route list, the router options or `beforeEach` from a variable, a spread or a computed key | ❌ Compile error | Write the literal inside `createRouter({ … })` |
+| `createRouter(…)` outside a component | ❌ Compile error | A native router belongs to the component that renders it |
+| `beforeLeave` | ⚠️ Warning | Does not run on native |
+| `beforeEach: [guard, (to) => to.path !== '/admin']` | ✅ Full | Named and inline guards both lower; `to.path` reads the target path and an unused `from` is dropped. A guard that cannot be lowered is a compile error, as for `beforeEnter`. The web router honours the same option |
+| `afterEach: [hook, (to) => track(to.path)]` | ✅ Full | Same shape as `beforeEach`; a hook that cannot be lowered is left out with a warning |
 | `children: [...]` | ✅ Full | A4.5 PR #1243 — nested routes with depth-tracked `<RouterView />` |
 | `notFoundComponent: Identifier` | ✅ Full | A6 PR #1239 — wildcard-404 fallback |
-| `redirect: '/login'` | 🟡 Phase B6 | Not yet extracted; use `router.redirect('/login')` at runtime |
+| `redirect: '/login'` | ✅ Full | The route shows the page it leads to, behind that page's guards. One that leads to no route with a fixed path is left out with a warning |
+| The order of the routes | ✅ Full | A path is answered by the same route as on the web: fixed paths, then `/docs/:slug`, then `/:page`, then the wildcard; children before their parent |
+| `serverLoader`, `search`, `alias` | ⚠️ Warning | Left out on native. A component that reads a `defineSearch(…)` constant is a compile error |
 | `meta: {...}` / `name: 'x'` | ❌ Silently ignored | Documented as Phase B+ — extra fields drop without diagnostic |
 | `loader: async ({ params }) => …` | 🟡 Partial | A synchronous expression-body loader is auto-emitted (`() => …`, and `(ctx) => ctx.params.id` reads); a block-body loader, or one that uses `ctx` for anything but `params`, warns and the route emits unloaded. |
 
@@ -254,6 +264,7 @@ return <RouterProvider router={router}><RouterView /></RouterProvider>
 | Component element (`<UserPage>`) | ✅ Full | Resolved via local function declarations |
 | Static text child | ✅ Full | Literal strings, numbers |
 | Expression child `{expr}` | ✅ Full | Member access, function calls, signal reads |
+| Event handler (`onPress={…}`, `onChangeText={…}`, a component's `on…` prop) | ✅ Full | An arrow function, or any expression that gives a function: a name, a method (`auth.signOut`), a prop, `a ?? b`, `on ? a : b`. ⚠️ Warning when a signal chooses it, because the web chooses once |
 | `<For each={…} by={…}>` | ✅ Full | Keyed iteration emit; `by` required (else `each` doesn't typecheck on either target) |
 | `<Show when={…}>` | ✅ Full | Gate emit |
 | `{...props}` spread | ❌ Silently ignored | The spread is dropped; explicit attrs win |
@@ -270,31 +281,26 @@ These are shapes the parser walks but doesn't (yet) emit anything for. The compi
 |---|---|---|---|
 | Module-level destructured `const { a, b } = obj` | line ~98 | Phase 3 — not enumerated | Use `const a = obj.a; const b = obj.b;` |
 | Type alias with non-literal union member | line ~49 | Falls through to "complex" path | Inline the literal members |
-| Aliased primitive type | line ~190 | No struct to emit | Use the primitive directly |
 | Class declarations | (not handled) | Not in Phase 0 scope | Use function components |
 | Module-level non-hook `const x = call()` | line ~501 | Not a recognised pattern | Hoist into a hook the compiler knows |
-| Imports beyond known runtime/JSX modules | n/a | Phase 0 doesn't follow imports | Inline used identifiers |
+| A value from a package, or from a `.ts` file or a file outside the build | n/a | The compiler follows the imports between the app's `.tsx` files, and inlines a hook from a `.ts` file. A read of another value stops the build | Declare the value in a `.tsx` file of the app |
 | `function`-declaration inside another function | line ~573 | Not recognised at body scope | Use `const fn = () => …` |
 | `useStorage` without explicit generic | line ~520 | No type info to emit | Always pass `useStorage<MyType>(…)` |
 | `useForm` without literal `initialValues` | line ~700 | Cannot inspect computed values | Inline the literal `initialValues` |
 | `usePermissions` with non-string-literal arg | line ~676 | Identifier value invisible to parser | Pass string literals |
 | Route's `loader: async (ctx) => …` field | line ~872 | Loader auto-emit deferred to Phase B6 | Use runtime `router.setLoaderData()` + the A3 diagnostic for `useLoaderData<T>()` |
 | Route's `meta`, `name` | line ~862 | Not in v1 scope | Track app-side; use route path as key |
-| Inline-arrow guards in `beforeEach`/`afterEach` | line ~597 | Identifier-array parser only | Hoist to named function, then pass identifier |
-| Block-body `beforeEnter` arrow | line ~862 | A5 wires expression-body only; block-body warns (PR #1136) | Use expression body: `beforeEnter: () => isAuthed()` |
-| `useClipboard` destructure | line ~459 | Warns (PR #1136) | Use single-binding shape |
 
 ## Diagnostic warnings (already fire today)
 
 These warnings ship in `parse.ts` and surface via `result.warnings` from `@pyreon/native-compiler`'s `transform()`. The CLI builder (`pyreon-native build`) also prints them to stderr.
 
 1. **Untyped props parameter** (PR #1136) — `function X(props) { ... props.title ... }` with no annotation.
-2. **`useClipboard` destructure form** (PR #1136) — `const { copy } = useClipboard()`.
-3. **Block-body per-route `beforeEnter`** (PR #1136) — `beforeEnter: () => { ... }` (only expression-body arrows are extracted).
-4. **Hook inside render callback** (PR #1136) — `<For>{(item) => { const x = signal(0); ... }}`.
-5. **Round-1: missing required props** (PR #1094) — `Icon`/`Image`/`Link` without `name`/`src`/`to`.
-6. **Round-2: silent-drop shapes** (PR #1099) — `Press` without `onPress`, `Link prefetch=…` on native, `Stack/Inline/Layer align="<typo>"`.
-7. **A3: `useLoaderData<T>()`** (PR #1235) — silent-drop diagnostic naming the binding; runtime emit is Phase B6.
+2. **`useFetch` without a type**: `useFetch('/url')`.
+3. **Hook inside render callback** (PR #1136) — `<For>{(item) => { const x = signal(0); ... }}`.
+4. **Round-1: missing required props** (PR #1094) — `Icon`/`Image`/`Link` without `name`/`src`/`to`.
+5. **Round-2: silent-drop shapes** (PR #1099) — `Press` without `onPress`, `Link prefetch=…` on native, `Stack/Inline/Layer align="<typo>"`.
+6. **A3: `useLoaderData<T>()`** (PR #1235) — silent-drop diagnostic naming the binding; runtime emit is Phase B6.
 
 ## Consuming compiler diagnostics
 
@@ -306,7 +312,7 @@ console.log(result.code)        // emitted Swift
 console.log(result.warnings)    // ['Component X has an untyped …', …]
 ```
 
-The CLI (`pyreon-native build`, and `pyreon-native check` without writing files) prints each warning to stderr automatically:
+The CLI (`pyreon-native build`, and `pyreon-native check` without writing files) prints each warning and each compile error to stderr automatically, and exits non-zero for an error:
 
 ```text
 $ pyreon-native build --target=ios --source=src --out=generated

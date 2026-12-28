@@ -17,6 +17,19 @@ keep(deletePost)
 `
 
 describe('transformServerActions', () => {
+  it('declared secrets stay on the server: the client stub carries only the id', () => {
+    const src = `import { defineAction } from '@pyreon/zero/actions'
+export const signUp = defineAction(async () => 1, { secrets: ['password'] })
+`
+    const id = actionId('src/a.ts', 'signUp')
+    expect(transformServerActions(src, 'a.ts', 'src/a.ts', true)).toContain(
+      `__zeroDefineActionWithId("${id}", async () => 1, { secrets: ['password'] })`,
+    )
+    const client = transformServerActions(src, 'a.ts', 'src/a.ts', false)
+    expect(client).toContain(`__zeroActionStub("${id}")`)
+    expect(client).not.toContain('password')
+  })
+
   it('returns null for modules without actions', () => {
     expect(transformServerActions('export const x = 1', 'a.ts', 'a.ts', false)).toBeNull()
   })
@@ -61,6 +74,39 @@ describe('transformServerActions', () => {
     const lines = SRC.split('\n').length
     expect(transformServerActions(SRC, 'a.ts', 'src/a.ts', false)!.split('\n').length).toBe(lines)
     expect(transformServerActions(SRC, 'a.ts', 'src/a.ts', true)!.split('\n').length).toBe(lines)
+  })
+
+  // What the server calls is the first argument, wherever it stands: a bracket
+  // in a comment is not the one of the call.
+  it.each([
+    ['a comment with a bracket before the arguments', 'defineAction /* (old) */ (async () => 1)'],
+    ['a line comment with a bracket', 'defineAction // (old)\n(async () => 1)'],
+    ['a comment behind the bracket', 'defineAction(/* saves, then */ async () => 1)'],
+    ['a line comment behind the bracket', 'defineAction(\n  // saves (all)\n  async () => 1,\n)'],
+    ['a handler in parentheses', 'defineAction((async () => 1))'],
+    ['a call through the namespace', 'A\n  .defineAction /* (old) */ (async () => 1)'],
+  ])('SERVER: the call receives the id and its handler, with %s', async (_, call) => {
+    const code = `import { defineAction } from '@pyreon/zero/actions'
+import * as A from '@pyreon/zero/actions'
+const save = ${call}
+`
+    const out = transformServerActions(code, 'a.js', 'src/a.js', true)!
+    expect(out.split('\n')).toHaveLength(code.split('\n').length)
+    const body = out.replace(/^import .*?;/, '').replaceAll(/^import .*$/gm, '')
+    const run = new Function('__zeroDefineActionWithId', `${body}\nreturn save`)
+    const [id, handler, ...rest] = run((...args: unknown[]) => args)
+    expect(id).toBe(actionId('src/a.js', 'save'))
+    expect(await handler()).toBe(1)
+    expect(rest).toEqual([])
+  })
+
+  it('SERVER: type arguments stay where they are', () => {
+    const code = `import { defineAction } from '@pyreon/zero/actions'
+export const save = defineAction /* (old) */ <(id: number) => void>(async () => 1)
+`
+    expect(transformServerActions(code, 'a.ts', 'src/a.ts', true)!).toContain(
+      `__zeroDefineActionWithId /* (old) */ <(id: number) => void>("${actionId('src/a.ts', 'save')}", async () => 1)`,
+    )
   })
 
   it('ids differ by module path and by binding', () => {

@@ -1,16 +1,8 @@
 import { signal, type Signal } from '@pyreon/reactivity'
 
 /**
- * Half of the cross-Example signal-bridge demo. When mounted with
- * `<Example file="./examples/bridge-counter-button" share="bridge" />`,
- * the increment button writes to a SHARED signal. Any other
- * `<Example>` on the same page with `share="bridge"` (e.g. the
- * matching readout below) reads the same signal and reacts.
- *
- * No iframe boundary. No postMessage. Pure Pyreon signal graph.
- * This is the docs DX feature that's STRUCTURALLY IMPOSSIBLE in
- * MDX/Markdoc — they only have static imports, not a shared
- * reactive runtime.
+ * Press "bump": the number changes here and in the example below.
+ * Both examples have the same `share` key, so the page gives them the same signal as `shared`.
  */
 export default function BridgeCounterButton(props: {
   shared?: Signal<number>

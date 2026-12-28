@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createModuleIndex } from '../module-index'
 import { isSwiftUIAvailable } from '../validate'
-import { transform, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
+import { transformOrRefusal, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
 import { runtimeSwiftSources, swiftErrorLines, typecheckAgainstRealRuntime } from './real-runtime-swift'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-cross-file-decls-'))
@@ -44,7 +44,8 @@ function build(files: Record<string, string>): Built {
   for (const target of ['swift', 'kotlin'] as const) {
     const moduleIndex = createModuleIndex({ compiledModules: compiled })
     for (const name of Object.keys(files).filter((n) => n.endsWith('.tsx'))) {
-      const r = transform(files[name]!, { target, filename: join(dir, name), moduleIndex })
+      // A file can be refused (a read of an import nothing declares natively): its reasons are its warnings.
+      const r = transformOrRefusal(files[name]!, { target, filename: join(dir, name), moduleIndex })
       code[name] ??= { swift: '', kotlin: '' }
       warnings[name] ??= { swift: [], kotlin: [] }
       code[name]![target] = r.code
@@ -163,7 +164,9 @@ export function App() {
 `,
     })
     for (const target of ['swift', 'kotlin'] as const) {
-      expect(built.warnings['App.tsx']![target].some((w) => w.startsWith("`Box` is imported from './Panel' under another name than the component `Panel`"))).toBe(true)
+      // `<Box>` is read and natively has no declaration under that name: the file is refused with this reason.
+      expect(built.code['App.tsx']![target]).toBe('')
+      expect(built.warnings['App.tsx']![target].some((w) => w.startsWith("`Box` is imported from './Panel' under another name than the component `Panel`")), built.warnings['App.tsx']![target].join('\n')).toBe(true)
     }
   })
 })
@@ -338,6 +341,8 @@ export function Screen() {
 `,
     })
     for (const target of ['swift', 'kotlin'] as const) {
+      // `{API}` is read, and nothing declares it natively: the file is refused with that reason.
+      expect(built.code['Screen.tsx']![target]).toBe('')
       expect(built.warnings['Screen.tsx']![target].some((w) => w.startsWith("`API` is imported from './config', which the native build does not compile"))).toBe(true)
     }
   })

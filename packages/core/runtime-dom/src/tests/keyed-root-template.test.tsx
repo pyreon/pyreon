@@ -17,14 +17,14 @@
  *  - compiler keyed-root bail restored (`hasBailAttr` returning true on `key`):
  *    4 fail — the three emit assertions and the clone spec
  *    (`expected 50 to be +0`: one `createElement('tr')` per row).
- *  - runtime key dropped (`RemountableItem.key = null`): 4 fail — the reorder
+ *  - runtime key dropped (`LateItem.key = null`): 4 fail — the reorder
  *    spec (the list falls to the unkeyed path and re-creates rows), the SVG
  *    item's key (`expected null to be 7`), the component's keys
  *    (`'null,null,null'`) and the hydrated list's reorder.
  * Restored (and with the native binary) → 9/9.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { For, Fragment, h, _lc } from '@pyreon/core'
+import { For, Fragment, h } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { _bind, signal } from '@pyreon/reactivity'
 import * as server from '@pyreon/runtime-server'
@@ -43,6 +43,7 @@ import {
   _setChildAt,
   _textSlot,
   _tpl,
+  _tplNs,
   hydrateRoot,
   mount,
   onHydrationMismatch,
@@ -58,6 +59,7 @@ const CLIENT = {
   _dispose4,
   _disposeN,
   _tpl,
+  _tplNs,
   _bind,
   _bindText,
   _mountSlot,
@@ -73,7 +75,6 @@ const CLIENT = {
   h,
   Fragment,
   For,
-  _lc,
   signal,
 }
 
@@ -92,7 +93,7 @@ function compile<T>(
 ): { code: string; App: T } {
   const { code } = transformJSX(source, 'keyed.tsx', ssr ? { ssr: true, ssrTemplate: true } : {})
   const deps = {
-    ...(ssr ? { h, Fragment, For, _lc, signal, ...SERVER_HELPERS } : CLIENT),
+    ...(ssr ? { h, Fragment, For, signal, ...SERVER_HELPERS } : CLIENT),
     ...scope,
   }
   const App = new Function(...Object.keys(deps), `${lower(code)}\nreturn App`)(

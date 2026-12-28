@@ -418,7 +418,7 @@ function readMultipart(
  * Endpoint CALL-SITE options that lower to native. Every other key on the call
  * object is reported — see {@link ENDPOINT_UNLOWERABLE_ARGS}.
  */
-const ENDPOINT_LOWERED_ARGS: ReadonlySet<string> = new Set(['params', 'query', 'json', 'headers', 'form', 'multipart', 'body', 'timeout'])
+const ENDPOINT_LOWERED_ARGS: ReadonlySet<string> = new Set(['params', 'query', 'json', 'headers', 'form', 'multipart', 'body', 'timeoutMs'])
 
 /**
  * Endpoint call-site options with NO native lowering, and why.
@@ -484,7 +484,7 @@ function collectHttpClients(body: AnyNode[], scan: ModuleScan, facts: HttpFacts)
   }
 }
 
-/** A client's `keyScope` and `timeout`, as written. */
+/** A client's `keyScope` and `timeoutMs`, as written. */
 function recordClientKeyScopeAndTimeout(name: string, cfg: AnyNode | undefined, facts: HttpFacts): void {
   // The query keys' namespace — only the hash a 204's error names reads it (native keys are not the web's).
   const scope = readObjectProp(cfg, 'keyScope') as AnyNode | undefined
@@ -492,7 +492,7 @@ function recordClientKeyScopeAndTimeout(name: string, cfg: AnyNode | undefined, 
     const literal = literalScalar(scope)
     facts.keyScopes.set(name, typeof literal === 'string' ? literal : null)
   }
-  const timeout = readObjectProp(cfg, 'timeout') as AnyNode | undefined
+  const timeout = readObjectProp(cfg, 'timeoutMs') as AnyNode | undefined
   if (timeout !== undefined) facts.timeouts.set(name, readTimeout(timeout))
 }
 
@@ -577,7 +577,7 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
           keyScope = typeof literal === 'string' ? literal : null
           continue
         }
-        if (key === 'timeout') {
+        if (key === 'timeoutMs') {
           endpointTimeout = readTimeout(prop.value as AnyNode | undefined)
           continue
         }
@@ -1041,10 +1041,10 @@ function resolveEndpointParts(
   if (Object.keys(headerExprs).length > 0) extras.headerExprs = headerExprs
   if (body !== undefined) extras.body = body
   if (bodyExpr !== undefined) extras.bodyExpr = bodyExpr
-  // The deadline, decided the way the web decides it: the call's `timeout`, else the declaration's, else the client's,
+  // The deadline, decided the way the web decides it: the call's `timeoutMs`, else the declaration's, else the client's,
   // else the web client's default. `false` at the deciding level means no deadline. A non-literal value is named and
   // skipped, so the next level decides.
-  const callTimeout = readObjectProp(arg, 'timeout') as AnyNode | undefined
+  const callTimeout = readObjectProp(arg, 'timeoutMs') as AnyNode | undefined
   const levels: [string, TimeoutSetting | undefined][] = [
     ['the call', callTimeout !== undefined ? readTimeout(callTimeout) : undefined],
     [`endpoint ${endpointName}`, def.timeout],

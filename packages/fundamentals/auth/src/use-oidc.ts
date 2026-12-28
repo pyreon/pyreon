@@ -1,4 +1,5 @@
 import { computed, getCurrentScope, onScopeDispose } from '@pyreon/reactivity'
+import { _isRefused, _location, _writeHistory } from '@pyreon/reactivity/internal'
 import { createAuth, memoryFlowStore } from './auth'
 import type { AuthStatus, FlowStore, SignOutOptions, SignOutResult } from './auth'
 import { FLOW_TTL_MS } from './oidc'
@@ -74,6 +75,8 @@ export interface UseOidcOptions {
 export interface UseOidcResult {
   /** `signedOut` | `signingIn` | `signedIn` | `error`. */
   status(): AuthStatus
+  /** A sign-in is on its way: `status()` is `signingIn`. On the web only; shared source compares `status()`. */
+  pending(): boolean
   isAuthenticated(): boolean
   /** The verified `sub` claim, or null. */
   subject(): string | null
@@ -83,8 +86,8 @@ export interface UseOidcResult {
   accessToken(): string | null
   /** When the access token expires (epoch milliseconds), or null. */
   expiresAt(): number | null
-  /** The last failure's code (`bad_nonce`, `provider_error`, `cancelled`, …), or null. */
-  error(): string | null
+  /** The last failure's code (`bad_nonce`, `provider_error`, `cancelled`, …), or `undefined`. */
+  error(): string | undefined
   /** Start sign-in: the web navigates to the provider; native opens the system browser. */
   signIn(): Promise<void>
   /** Exchange the refresh token for fresh tokens. */
@@ -150,7 +153,8 @@ function storageFlowStore(storage: Storage): FlowStore {
     tabScoped: true,
     save(key, flow) {
       let entries = pending()
-      for (const e of entries) if (flow.createdAt - e.createdAt > FLOW_TTL_MS) storage.removeItem(e.key)
+      const now = Date.now() // Not the time of the flow, which is later than the clock when that went back.
+      for (const e of entries) if (now - e.createdAt > FLOW_TTL_MS) storage.removeItem(e.key)
       entries = pending()
       while (entries.length >= MAX_SESSION_FLOWS) storage.removeItem(entries.shift()!.key)
       storage.setItem(FLOW_PREFIX + key, JSON.stringify(flow))
@@ -209,6 +213,41 @@ export function isRedirectFor(href: string, redirectUri: string): boolean {
 
 const CALLBACK_PARAMS = ['code', 'state', 'iss', 'error', 'error_description', 'error_uri', 'session_state']
 
+/** How often, and how many times, a refused removal of the sign-in code is tried again: past Safari's 10 seconds. */
+const SCRUB_RETRY_MS = 1000
+const SCRUB_RETRIES = 10
+
+/**
+ * Take the sign-in code out of the address. A browser may refuse the write
+ * (Safari: 100 history writes in 10 seconds). The code must not stay, so this
+ * tries again until the address is clean, the user left it, or
+ * {@link SCRUB_RETRIES} ran out. Also when the component has gone: a callback
+ * page opens another page once the user is signed in.
+ */
+function scrubCallback(redirectUri: string): void {
+  let retries = SCRUB_RETRIES
+
+  const attempt = (): void => {
+    if (!isBrowser() || !isRedirectFor(location.href, redirectUri)) return
+    // The app may be on another page already, whose address was refused as well.
+    const { pathname, search, hash } = _location()
+    const clean = new URL(location.origin + pathname + search + hash)
+    if (isRedirectFor(clean.href, redirectUri)) for (const p of CALLBACK_PARAMS) clean.searchParams.delete(p)
+    _writeHistory('replaceState', history.state, clean.pathname + clean.search + clean.hash)
+    if (!_isRefused()) return
+    if (retries-- > 0) {
+      setTimeout(attempt, SCRUB_RETRY_MS)
+    } else if (process.env.NODE_ENV !== 'production') {
+      // oxlint-disable-next-line no-console
+      console.warn(
+        `[Pyreon] auth: the browser refused to take the sign-in code out of the address ${SCRUB_RETRIES + 1} times, so it stays there until the next navigation. Find what writes the history that often (Safari allows 100 writes in 10 seconds).`,
+      )
+    }
+  }
+
+  attempt()
+}
+
 /**
  * A reactive OIDC sign-in, shared across web, iOS and Android.
  *
@@ -253,20 +292,19 @@ export function useOidc(opts: UseOidcOptions): UseOidcResult {
   })
   // Release the redirect-URI claim with the component (a remount, a realm switch, HMR).
   if (getCurrentScope()) onScopeDispose(() => auth.dispose())
-  const errorCode = computed(() => auth.error()?.code ?? null)
+  const errorCode = computed(() => auth.error()?.code)
 
   if (isBrowser() && isRedirectFor(location.href, opts.redirectUri)) {
     const href = location.href
     // Scrub the code from the address bar and history FIRST: a code left in the URL leaks
     // through referrers and history, and a reload must not try to redeem it twice.
-    const clean = new URL(href)
-    for (const p of CALLBACK_PARAMS) clean.searchParams.delete(p)
-    history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash)
+    scrubCallback(opts.redirectUri)
     void auth.handleCallback(href)
   }
 
   return {
     status: () => auth.status(),
+    pending: () => auth.pending(),
     isAuthenticated: () => auth.status() === 'signedIn',
     subject: () => auth.claims()?.sub ?? null,
     claim: (name) => {

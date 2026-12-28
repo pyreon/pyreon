@@ -11,10 +11,9 @@
  *    ANYWHERE in it (the JS `checkJSX` walk visits every child). Native matched
  *    a few statement/expression shapes, so `return p.items.map((i) => <li
  *    title={p.x}/>)` never registered `p`, and `title={p.x}` was a one-time read.
- * 3. A template becomes `_lc(() => …)` only as the SOLE child of a component
- *    (its direct parent). Native let an expression-position fragment inherit
- *    the outer component's flags, so `<For>{(r) => (<><dt/><dd/></>)}</For>` as
- *    a component's sole child wrapped each cell in `_lc`.
+ * 3. A fragment in an expression is no child of the component around it. Native
+ *    let it inherit the outer component's flags, so the cells of
+ *    `<For>{(r) => (<><dt/><dd/></>)}</For>` compiled as children of the component.
  */
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -58,10 +57,9 @@ const SHAPES: Record<string, { src: string; has: string[]; not?: string[] }> = {
     src: 'function f(meta) { return { r: () => <b>{`x ${meta.t}`}</b> } }',
     has: ['bindPolymorphicText(() => (`x ${meta.t}`)'],
   },
-  'a fragment row under a sole-child `<For>` gets no `_lc`': {
+  'a fragment row under an only-child `<For>` holds bare templates': {
     src: 'function A(props) { return <DefList><For each={props.rows} by={(r) => r.t}>{(r) => (<><dt>{r.t}</dt><dd>{r.x}</dd></>)}</For></DefList> }',
     has: ['(<>{_tpl("<dt></dt>"'],
-    not: ['_lc('],
   },
 }
 

@@ -14,7 +14,7 @@
 // must not, and asserts the emitted code, the parsed IR, or the named warning.
 
 import { describe, expect, it } from 'vitest'
-import { firstPartyCompiler, transform, parsePyreon } from './first-party-plugins'
+import { firstPartyCompiler, transform, transformOrRefusal, parsePyreon } from './first-party-plugins'
 import type {
   FlowStatePayload,
   FlowStateDecl,
@@ -24,6 +24,7 @@ import type { DeclIR } from '../types'
 const swift = (src: string) => transform(src, { target: 'swift' })
 const kotlin = (src: string) => transform(src, { target: 'kotlin' })
 const warn = (r: { warnings: string[] }) => r.warnings.join('\n')
+const swiftOrRefusal = (src: string) => transformOrRefusal(src, { target: 'swift' })
 
 // ---------------------------------------------------------------------------
 // useQuery helpers
@@ -200,12 +201,15 @@ describe('parse.ts — tryRxNamespaceLowering', () => {
   })
 
   it('a missing source argument, and a non-v1 method, warn by name', () => {
-    expect(
-      warn(swift(rxApp(`import { rx } from '@pyreon/rx'`, '  const r = rx.filter()'))),
-    ).toContain('rx.filter requires a signal source as its first argument.')
-    expect(
-      warn(swift(rxApp(`import { rx } from '@pyreon/rx'`, '  const r = rx.combine(nums, nums)'))),
-    ).toContain('rx.combine is not yet lowered to native')
+    // `r` is read, so each declined declaration refuses the compile, with the reason.
+    for (const [decl, reason] of [
+      ['  const r = rx.filter()', 'rx.filter requires a signal source as its first argument.'],
+      ['  const r = rx.combine(nums, nums)', 'rx.combine is not yet lowered to native'],
+    ] as const) {
+      const r = swiftOrRefusal(rxApp(`import { rx } from '@pyreon/rx'`, decl))
+      expect(r.refused).toMatch(/`r` is read in App, but its declaration/)
+      expect(warn(r)).toContain(reason)
+    }
   })
 
   it('a member call on a non-`rx` object, a computed member, or an unimported bare name is not rx', () => {
@@ -214,8 +218,8 @@ describe('parse.ts — tryRxNamespaceLowering', () => {
       "  const r = rx['filter'](nums, (x) => x > 1)",
       '  const r = filter(nums, (x) => x > 1)',
     ]) {
-      const w = warn(swift(rxApp(`import { rx } from '@pyreon/rx'`, b)))
-      expect(w).not.toContain('rx.filter')
+      const r = swiftOrRefusal(rxApp(`import { rx } from '@pyreon/rx'`, b))
+      expect(`${warn(r)}\n${r.refused ?? ''}`).not.toContain('rx.filter')
     }
   })
 
@@ -793,17 +797,20 @@ export function App(){
 }`
 
 describe('parse.ts — tryDeclFromCreateTableState', () => {
-  it('lowers data getter + string-id columns + numeric pageSize, skipping odd entries', () => {
+  it('lowers data getter + string-id columns + numeric pageSize', () => {
     const r = swift(
-      tableApp(
-        `{ 'data': () => rows(), pageSize: 10, ...rest, columns: [{ id: 'name', 'header': 'N', [k]: 1, ...c }, 5, { id: 1 }] }`,
-      ),
+      tableApp(`{ 'data': () => rows(), pageSize: 10, columns: [{ 'id': 'name' }] }`),
     )
-    // Only the computed column key is named.
-    expect(r.warnings).toEqual([
-      expect.stringContaining('createTableState declaration `t`: column: the computed key `[k]`'),
-    ])
+    expect(r.warnings).toEqual([])
     expect(r.code).toContain('"name"')
+  })
+
+  // An entry the plugin cannot read is refused by name; it used to be skipped, which gave a table
+  // with fewer columns than the web one.
+  it('refuses a spread in the options instead of skipping it', () => {
+    expect(
+      warn(swift(tableApp(`{ data: () => rows(), ...rest, columns: [{ id: 'name' }] }`))),
+    ).toContain('createTableState declaration `t`: a spread in the options cannot be read')
   })
 
   it('warns for a non-object config, a block-body data, and no string-id column', () => {
@@ -814,8 +821,11 @@ describe('parse.ts — tryDeclFromCreateTableState', () => {
       warn(swift(tableApp(`{ data: () => { return rows() }, columns: [{ id: 'a' }] }`))),
     ).toContain('`data` must be an expression-body getter')
     expect(
-      warn(swift(tableApp(`{ data: () => rows(), pageSize: p, columns: [{ id: x }] }`))),
-    ).toContain('needs at least one `columns: [{ id }]` entry')
+      warn(swift(tableApp(`{ data: () => rows(), pageSize: p, columns: [{ id: 'a' }] }`))),
+    ).toContain('`pageSize` must be a whole-number literal')
+    expect(warn(swift(tableApp(`{ data: () => rows(), columns: [] }`)))).toContain(
+      'needs at least one `columns: [{ id }]` entry',
+    )
   })
 })
 
@@ -935,26 +945,18 @@ function App(){
 }`
 
 describe('parse.ts — router global guards + route loaders', () => {
-  // An inline guard now LOWERS (a synthesized helper — see native-router-guard-shapes.test.ts); the shapes that still
-  // cannot are named, never dropped silently.
-  it('lowers an inline global guard and names a member / other-shape one instead of dropping it silently', () => {
-    const r = swift(
-      routerSrc(
-        `{ routes: [{ path: '/', component: Home }], beforeEach: [authGuard, (to) => true, guards.auth, 'x'] }`,
-      ),
-    )
-    const w = warn(r)
-    expect(w).not.toContain('an inline function guard is not lowered')
-    expect(r.code).toMatch(/beforeEachGuards\.append\(__pyreonGuard\d+\)/)
-    expect(w).toContain('router `beforeEach`: a member expression guard')
-    expect(w).toContain('router `beforeEach`: a Literal guard')
+  it('lowers an inline global guard, and refuses a member / other-shape one by its source', () => {
+    const router = (guards: string) => () => swift(routerSrc(`{ routes: [{ path: '/', component: Home }], beforeEach: [${guards}] }`))
+    expect(router('authGuard, (to) => true')().code).toMatch(/PyreonRouter\(beforeEach: \[authGuard, __pyreonGuard\d+\]\)/)
+    expect(router('authGuard, guards.auth')).toThrow('router `beforeEach` cannot be lowered to iOS/Android: `guards.auth` is not a function')
+    expect(router("authGuard, 'x'")).toThrow("router `beforeEach` cannot be lowered to iOS/Android: `'x'` is not a function")
+    expect(router('authGuard, , authGuard')).toThrow('an empty array slot')
   })
 
-  it('a block-body beforeEnter guard and block-body / bad-param loaders warn with the route path', () => {
+  it('block-body / bad-param loaders warn with the route path', () => {
     const w = warn(
       swift(
         routerSrc(`{ routes: [
-          { path: '/a', component: Home, beforeEnter: () => { return true } },
           { path: '/b', component: Home, loader: () => { return 1 } },
           { path: '/c', component: Home, loader: (a, b) => 1 },
           { path: '/d', component: Home, loader: ({ params }) => 1 },
@@ -962,7 +964,6 @@ describe('parse.ts — router global guards + route loaders', () => {
         ] }`),
       ),
     )
-    expect(w).toContain('Per-route `beforeEnter` guard for route "/a" is a block-body arrow')
     expect(w).toContain('Route `loader` for route "/b" is a block-body arrow')
     expect(w).toContain('Route `loader` for route "/c" has an unsupported parameter shape')
     expect(w).toContain('Route `loader` for route "/d" has an unsupported parameter shape')
@@ -971,16 +972,11 @@ describe('parse.ts — router global guards + route loaders', () => {
     )
   })
 
-  it('names "a route" when the offending key precedes `path`', () => {
-    const w = warn(
-      swift(
-        routerSrc(
-          `{ routes: [{ loader: () => { return 1 }, beforeEnter: () => { return 1 }, path: '/z', component: Home }] }`,
-        ),
-      ),
-    )
-    expect(w).toContain('Route `loader` for a route is a block-body arrow')
-    expect(w).toContain('Per-route `beforeEnter` guard for a route')
+  it('names the route also when the offending key precedes `path`', () => {
+    const route = (guard: string) => () =>
+      swift(routerSrc(`{ routes: [{ loader: () => { return 1 }, beforeEnter: () => { return ${guard} }, path: '/z', component: Home }] }`))
+    expect(warn(route('true')())).toContain('Route `loader` for route "/z" is a block-body arrow')
+    expect(route('1')).toThrow('route "/z" `beforeEnter` cannot be lowered to iOS/Android')
   })
 })
 
@@ -1094,14 +1090,18 @@ describe('parse.ts — computed-expression keys are named by every literal-confi
     expect(warnings).toContain('`[a + b] (computed key)`')
   })
 
-  it('createTableState: config + column keys', () => {
-    const d = extDecl(
-      declsOf(
-        tableApp(`{ [a + b]: 1, data: () => rows(), columns: [{ [a + b]: 'x', id: 'name' }] }`),
-      ),
+  it('createTableState: a computed config or column key declines the table', () => {
+    for (const cfg of [
+      `{ [a + b]: 1, data: () => rows(), columns: [{ id: 'name' }] }`,
+      `{ data: () => rows(), columns: [{ [a + b]: 'x', id: 'name' }] }`,
+    ]) {
+      expect(extDecl(declsOf(tableApp(cfg)), 'table-state')).toBeUndefined()
+    }
+    const ok = extDecl(
+      declsOf(tableApp(`{ data: () => rows(), columns: [{ id: 'name' }] }`)),
       'table-state',
     )
-    expect(payloadOf(d).columns).toEqual([{ id: 'name' }])
+    expect(payloadOf(ok).columns).toEqual([{ id: 'name' }])
   })
 
   it('useSortable: a computed key is skipped', () => {
@@ -1182,9 +1182,9 @@ describe('parse.ts — createTableState / useSortable residual arms', () => {
     ).toContain('`items` must be an expression-body getter')
   })
 
-  it('a non-array `columns` contributes no columns', () => {
+  it('a non-array `columns` is refused by name', () => {
     expect(warn(swift(tableApp('{ data: () => rows(), columns: cols }')))).toContain(
-      'needs at least one `columns: [{ id }]` entry',
+      '`columns` must be an array literal of `{ id }` objects',
     )
   })
 })
@@ -1235,47 +1235,46 @@ describe('parse.ts — parseRouteArray residual arms', () => {
     expect(swift(routerSrc('{ mode: "history" }')).code).toContain('PyreonRouter')
   })
 
-  it('a non-object route element bails the whole table', () => {
-    expect(routes('[Home]').code).not.toContain('matchPath')
+  it('a route that is not an object literal is a compile error: it may carry a guard', () => {
+    expect(() => routes('[Home]')).toThrow('the route `Home` cannot be lowered to iOS/Android')
   })
 
-  it('a literal redirect is captured; spreads, non-literal paths/redirects are skipped', () => {
-    const r = routes(
-      `[{ ...base, path: '/', component: Home }, { path: '/old', redirect: '/' }, { path: '/x', redirect: r, component: Home }]`,
-    )
-    expect(r.code).toContain('matchPath(path, "/old")')
-    expect(r.code).toContain('matchPath(path, "/x")')
+  it('a literal redirect is captured; a spread or a redirect the compiler cannot read is a compile error', () => {
+    const r = routes(`[{ path: '/', component: Home }, { path: '/old', redirect: '/' }, { path: '/x', component: Home }]`)
+    expect(r.code).toContain('matchPath(__pyreonPath, "/old")')
+    expect(r.code).toContain('matchPath(__pyreonPath, "/x")')
+    expect(() => routes(`[{ ...base, path: '/', component: Home }]`)).toThrow('a spread may carry `beforeEnter`')
+    expect(() => routes(`[{ path: '/x', redirect: r, component: Home }]`)).toThrow('route "/x" `redirect` cannot be lowered')
     // A route whose path is not a string literal has no dispatch key — the table bails to the bare instance.
     expect(routes(`[{ path: p, component: Home }]`).code).not.toContain('matchPath')
   })
 
-  it('a non-arrow beforeEnter / loader is ignored without a block-body warning', () => {
-    const w = warn(routes(`[{ path: '/', component: Home, beforeEnter: guard, loader: load }]`))
-    expect(w).not.toContain('beforeEnter')
-    expect(w).not.toContain('Route `loader`')
+  it('a named loader is left out with a warning that says what to write; a guard nothing declares is a compile error', () => {
+    const w = warn(routes(`[{ path: '/', component: Home, loader: load }]`))
+    expect(w).toContain('Route `loader` for route "/" is not an inline arrow, so this route emits with NO loader. Call the function from one: `loader: () => load()`.')
+    expect(() => routes(`[{ path: '/', component: Home, beforeEnter: guard }]`)).toThrow('`guard` is not a function this file declares')
   })
 
-  it('an empty or malformed `children` array leaves the route childless', () => {
-    for (const c of ['[]', '[1]', 'kids']) {
-      expect(routes(`[{ path: '/', component: Home, children: ${c} }]`).code).toContain(
-        'PyreonRouter',
-      )
-    }
+  it('an empty `children` array leaves the route childless; one the compiler cannot read is a compile error', () => {
+    expect(routes(`[{ path: '/', component: Home, children: [] }]`).code).toContain('PyreonRouter')
+    expect(() => routes(`[{ path: '/', component: Home, children: [1] }]`)).toThrow('the route `1` cannot be lowered')
+    expect(() => routes(`[{ path: '/', component: Home, children: kids }]`)).toThrow('the route list `kids` cannot be lowered')
   })
 
-  it('a bad-param / residual-ctx loader BEFORE `path` names "a route"', () => {
+  it('a bad-param / residual-ctx loader names its route, wherever `path` is written', () => {
     const w = warn(
       routes(
         `[{ loader: (a, b) => 1, path: '/a', component: Home }, { loader: (ctx) => ctx.request, path: '/b', component: Home }]`,
       ),
     )
-    expect(w).toContain('Route `loader` for a route has an unsupported parameter shape')
-    expect(w).toContain('Route `loader` for a route reads `ctx` for something other than')
+    expect(w).toContain('Route `loader` for route "/a" has an unsupported parameter shape')
+    expect(w).toContain('Route `loader` for route "/b" reads `ctx` for something other than')
   })
 
-  it('an array HOLE in a global guard list is skipped without a warning', () => {
-    const w = warn(routes(`[{ path: '/', component: Home }]`, ', beforeEach: [, authGuard]'))
-    expect(w).not.toContain('router `beforeEach`')
+  it('an array hole in a global guard list is a compile error', () => {
+    expect(() => routes(`[{ path: '/', component: Home }]`, ', beforeEach: [, authGuard]')).toThrow(
+      'router `beforeEach` cannot be lowered to iOS/Android: `an empty array slot`',
+    )
   })
 })
 

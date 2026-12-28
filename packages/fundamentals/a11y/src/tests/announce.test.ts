@@ -45,8 +45,8 @@ describe('announce', () => {
     expect(region('polite')!.textContent).toBe('')
   })
 
-  it('clears the message after clearAfter ms', async () => {
-    announce('temp', { clearAfter: 60 })
+  it('clears the message after clearAfterMs ms', async () => {
+    announce('temp', { clearAfterMs: 60 })
     await nextFrame()
     const el = region('polite')!
     expect(el.textContent).toBe('temp')
@@ -54,8 +54,8 @@ describe('announce', () => {
     expect(el.textContent).toBe('')
   })
 
-  it('a stale clearAfter timer does not clear a newer message', async () => {
-    announce('old', { clearAfter: 200 })
+  it('a stale clearAfterMs timer does not clear a newer message', async () => {
+    announce('old', { clearAfterMs: 200 })
     await nextFrame()
     expect(region('polite')!.textContent).toBe('old')
     // A newer announcement replaces the text BEFORE the old timer fires —

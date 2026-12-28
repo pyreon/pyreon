@@ -9,7 +9,7 @@ seeAlso: [signal-writes, reactive-context]
 Define routes at module scope, wrap the app in a provider, mount `<RouterView />`:
 
 ```tsx
-import { createRouter, RouterProvider, RouterView, RouterLink } from '@pyreon/router'
+import { createRouter, RouterProvider, RouterView, Link } from '@pyreon/router'
 
 const router = createRouter({
   routes: [
@@ -29,8 +29,8 @@ function App() {
   return (
     <RouterProvider router={router}>
       <nav>
-        <RouterLink to="/">Home</RouterLink>
-        <RouterLink to="/user/42">User 42</RouterLink>
+        <Link to="/">Home</Link>
+        <Link to="/user/42">User 42</Link>
       </nav>
       <RouterView />
     </RouterProvider>
@@ -52,15 +52,15 @@ router.push({ name: 'typo' })        // TS error at compile time
 - `router.push(path)` or `router.push({ name, params?, query? })` — navigate forward (history entry added)
 - `router.replace(...)` — navigate without adding a history entry
 - `useRoute()` — signal that reads the current resolved route
-- `useIsActive(path, exact?)` — a `() => boolean` getter for active-link styling
-- `useTypedSearchParams({ page: 'number' })` — coerced + typed query params
+- `useIsActive(path, { exact })` — a `() => boolean` getter for active-link styling
+- `useSearch<typeof search>()` — the query, validated by the route's `search`
 - `router.invalidateLoader(key?)` — clear loader cache entries
 
 `await router.push(...)` resolves AFTER the route's DOM commit (with View Transitions on, after the transition callback commits), so the next line can read the new route immediately.
 
 ## Why
 
-Pyreon's router is context-based + signal-driven. Routes are resolved into `Signal<ResolvedRoute>` so `RouterView` re-renders only when the route changes, not when unrelated state changes. Typed routes catch dead navigation calls at compile time — a rename in the routes array surfaces as a TypeScript error across every named `router.push({ name })` call. (`<RouterLink>` takes a path string in `to`; with a registered route map, a mistyped path is a type error too.)
+Pyreon's router is context-based + signal-driven. Routes are resolved into `Signal<ResolvedRoute>` so `RouterView` re-renders only when the route changes, not when unrelated state changes. Typed routes catch dead navigation calls at compile time — a rename in the routes array surfaces as a TypeScript error across every named `router.push({ name })` call. (`<Link>` takes a path string in `to`; with a registered route map, a mistyped path is a type error too.)
 
 ## Anti-pattern
 
@@ -100,6 +100,6 @@ function Redirect() {
 
 ## Related
 
-- Reference API: `createRouter`, `useRoute`, `RouterView`, `RouterLink` — `get_api({ package: "router", symbol: "..." })`
+- Reference API: `createRouter`, `useRoute`, `RouterView`, `Link` — `get_api({ package: "router", symbol: "..." })`
 - Lint rule: `pyreon/no-imperative-navigate-in-render`
 - Anti-pattern: "`const handleClick = () => router.push(…); handleClick()` in render body"

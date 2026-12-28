@@ -122,9 +122,9 @@ export function parseRichText(text: string): (string | RichPart)[] {
   return parts
 }
 
-export interface TransProps extends Props {
-  /** Translation key (supports namespace:key syntax). */
-  i18nKey: string
+export interface TransProps<TKey extends string = string> extends Props {
+  /** Translation key (supports namespace:key syntax). With the `t` of a typed instance, one of its keys. */
+  i18nKey: NoInfer<TKey>
   /** Interpolation values for {{placeholder}} syntax. */
   values?: InterpolationValues
   /**
@@ -143,9 +143,10 @@ export interface TransProps extends Props {
   /**
    * The i18n instance's `t` function. Optional — when omitted, `<Trans>` reads
    * it from the nearest `<I18nProvider>` via `useI18n()`. Pass it explicitly
-   * only to override the context instance (or in a provider-less render).
+   * only to override the context instance (or in a provider-less render). The
+   * keys that a typed `t` takes are the keys that `i18nKey` takes.
    */
-  t?: (key: string, values?: InterpolationValues) => string
+  t?: (key: TKey, values?: InterpolationValues) => string
 }
 
 /**
@@ -180,7 +181,7 @@ export interface TransProps extends Props {
  *   }}
  * />
  */
-export function Trans(props: TransProps): VNodeChild {
+export function Trans<TKey extends string = string>(props: TransProps<TKey>): VNodeChild {
   // Read the instance ONCE at setup — a `useI18n()` context read must run in the
   // component's owner frame, not lazily inside the accessor. `??` short-circuits,
   // so passing `t` works without an <I18nProvider>.

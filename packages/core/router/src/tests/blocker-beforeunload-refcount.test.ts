@@ -53,10 +53,10 @@ function trackBeforeUnload(): {
 }
 
 /** Mount a component that registers `n` blockers; returns unmount + handles. */
-function mountBlockers(n: number): { unmount: () => void; handles: { remove: () => void }[] } {
+function mountBlockers(n: number): { unmount: () => void; handles: { dispose: () => void }[] } {
   const router = createRouter({ routes, url: '/' })
   setActiveRouter(router as never)
-  const handles: { remove: () => void }[] = []
+  const handles: { dispose: () => void }[] = []
   const Comp = () => {
     for (let i = 0; i < n; i++) handles.push(useBlocker(() => true))
     return null
@@ -92,11 +92,11 @@ describe('useBlocker — the shared beforeunload listener is refcounted', () => 
     const t = trackBeforeUnload()
     try {
       const { unmount, handles } = mountBlockers(3)
-      handles[0]!.remove()
+      handles[0]!.dispose()
       expect(t.removes, 'two blockers still need the listener').toBe(0)
-      handles[1]!.remove()
+      handles[1]!.dispose()
       expect(t.removes).toBe(0)
-      handles[2]!.remove()
+      handles[2]!.dispose()
       expect(t.removes, 'the last one out turns off the light').toBe(1)
       unmount()
     } finally {
@@ -129,11 +129,11 @@ describe('useBlocker — the shared beforeunload listener is refcounted', () => 
     const t = trackBeforeUnload()
     try {
       const { unmount, handles } = mountBlockers(1)
-      handles[0]!.remove()
+      handles[0]!.dispose()
       expect(t.removes).toBe(1)
       // Double-remove: idempotent by contract, and must not go below zero.
-      handles[0]!.remove()
-      handles[0]!.remove()
+      handles[0]!.dispose()
+      handles[0]!.dispose()
       unmount()
 
       const after = mountBlockers(1)

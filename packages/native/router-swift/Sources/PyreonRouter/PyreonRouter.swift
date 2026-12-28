@@ -254,6 +254,56 @@ public final class PyreonRouter {
         path.last ?? activeTabRoot ?? "/"
     }
 
+    // ─── The root page of a stack, behind the guards ────────────────────
+
+    /// The stacks whose ROOT page (the app's start page, a tab's first page)
+    /// the guards have admitted, by tab name ("" without tabs). A root is not
+    /// pushed, so no navigation judges it: the router does, at launch, and
+    /// again after every navigation for as long as it is refused.
+    private var admittedRoots: Set<String> = []
+
+    private var rootKey: String { activeTab ?? "" }
+
+    /// The URL of the active stack's root page.
+    private var rootURL: String {
+        Self.joinEntry(activeTabRoot ?? "/", entrySuffixes.first ?? "")
+    }
+
+    /// Whether the guards refuse the root page of a stack (the active one by
+    /// default). The page is not rendered then; what shows is what every
+    /// refused route shows.
+    public func rootRefused(_ tab: String? = nil) -> Bool {
+        !admittedRoots.contains(tab ?? rootKey)
+    }
+
+    /// Whether `back()` has a page to go to. A refused root page is not one, so
+    /// a sign-in page opened over it is where the app starts.
+    public var canGoBack: Bool {
+        path.count > 1 || (path.count == 1 && !rootRefused())
+    }
+
+    /// Judge the active stack's root page, unless it is admitted already. Under
+    /// another page it is only a question: a guard that redirects from the root
+    /// must not move the user off the page they are on.
+    private func settleRoot() {
+        guard !_inGuard, rootRefused() else { return }
+        judgingHiddenRoot = !path.isEmpty
+        defer { judgingHiddenRoot = false }
+        if allowNavigation(to: rootURL) { admittedRoots.insert(rootKey) }
+    }
+
+    @ObservationIgnored private var judgingHiddenRoot = false
+
+    /// A navigation the guards allowed to the root page they refused before:
+    /// the page opens in its own place, at the bottom of the stack.
+    private func commitRefusedRoot(_ url: String) -> Bool {
+        guard rootRefused(), Self.canonicalPath(url) == Self.canonicalPath(rootURL) else { return false }
+        path = []
+        topSuffix = Self.splitEntry(url).suffix
+        updateParamsFromPath(currentPath)
+        return true
+    }
+
     // ─── Tabs (per-tab back stacks) ─────────────────────────────────────
 
     /// The tabs from `createRouter({ tabs })`, in bar order. Empty for a
@@ -339,6 +389,7 @@ public final class PyreonRouter {
         }
         path = next
         updateParamsFromPath(currentPath)
+        if path.isEmpty { settleRoot() }
     }
 
     /// Select a tab. Switching keeps every tab's stack and shows the selected
@@ -348,10 +399,17 @@ public final class PyreonRouter {
     public func selectTab(_ name: String) {
         guard let tab = tabs.first(where: { $0.name == name }) else { return }
         if name == activeTab {
-            guard !path.isEmpty else { return }
-            let rootURL = Self.joinEntry(tab.root, entrySuffixes.first ?? "")
-            if !allowNavigation(to: rootURL) { return }
+            guard !path.isEmpty else {
+                // Its root page is on screen, or refused: ask again.
+                settleRoot()
+                return
+            }
+            guard allowNavigation(to: rootURL) else {
+                settleRoot()
+                return
+            }
             path = []
+            admittedRoots.insert(name)
             _forwardStack.removeAll()
             updateParamsFromPath(currentPath)
             runAfterEach(currentPath)
@@ -362,15 +420,22 @@ public final class PyreonRouter {
         let destination = Self.joinEntry(
             saved.last ?? tab.root,
             saved.count < savedSuffixes.count ? savedSuffixes[saved.count] : "")
-        if !allowNavigation(to: destination) { return }
+        guard allowNavigation(to: destination) else {
+            // A guard that redirected has replaced the page itself.
+            settleRoot()
+            return
+        }
         activateTab(name)
+        if path.isEmpty { admittedRoots.insert(name) }
         _forwardStack.removeAll()
         updateParamsFromPath(currentPath)
+        settleRoot()
         runAfterEach(currentPath)
     }
 
     /// Make `name` the active tab, parking the current tab's entries and
-    /// loading `name`'s. Ungated — callers run the guards first.
+    /// loading `name`'s. Ungated — callers run the guards first, and ask about
+    /// its root page again (`settleRoot`): it was judged when it was last shown.
     private func activateTab(_ name: String) {
         guard name != activeTab else { return }
         let incomingStack = tabPaths[name] ?? []
@@ -387,15 +452,16 @@ public final class PyreonRouter {
         path = incomingStack
         entrySuffixes = incomingSuffixes
         activeTab = name
+        admittedRoots.remove(name)
     }
 
     /// The tab whose root is the longest segment-prefix of `candidate`.
     public static func tabFor(_ candidate: String, in tabs: [PyreonRouterTab]) -> PyreonRouterTab? {
-        let segs = splitPathAndQuery(candidate).path.split(separator: "/")
+        let segs = segments(candidate)
         var best: PyreonRouterTab?
         var bestLen = -1
         for tab in tabs {
-            let rootSegs = tab.root.split(separator: "/")
+            let rootSegs = segments(tab.root)
             if rootSegs.count > segs.count || rootSegs.count <= bestLen { continue }
             if Array(segs.prefix(rootSegs.count)) == rootSegs {
                 best = tab
@@ -407,7 +473,7 @@ public final class PyreonRouter {
 
     /// Whether `candidate` (query ignored) IS the tab's root.
     public static func isTabRoot(_ tab: PyreonRouterTab, _ candidate: String) -> Bool {
-        splitPathAndQuery(candidate).path.split(separator: "/") == tab.root.split(separator: "/")
+        segments(candidate) == segments(tab.root)
     }
 
     /// A navigation that changes tabs: a path under ANOTHER tab's root selects
@@ -422,6 +488,7 @@ public final class PyreonRouter {
         let entry = Self.splitEntry(candidate)
         if isRoot {
             path = []
+            admittedRoots.insert(target.name)
         } else {
             path.append(entry.route)
         }
@@ -498,7 +565,8 @@ public final class PyreonRouter {
     /// Global router-level guards (`beforeEach: [fn]` on createRouter).
     /// Each is `(path: String) -> Bool` — return `false` to BLOCK the
     /// navigation. Chains: if ANY guard returns false, the navigation
-    /// is dropped. Runs BEFORE the `push`/`replace` mutates the path.
+    /// is dropped. Runs BEFORE the `push`/`replace` mutates the path, and
+    /// receives the path the page is chosen by (`canonicalPath`).
     /// PMTC-emitted apps configure these from `createRouter({
     /// beforeEach: [authGuard, logGuard] })` config.
     ///
@@ -508,9 +576,10 @@ public final class PyreonRouter {
     /// controllers) silently leak guards across the router's lifetime.
     /// Use `addBeforeEach(_:)` instead (Phase A7) — it returns a
     /// disposer that cleanly removes the guard at owner-teardown time.
-    /// This direct-append API is kept for back-compat + the compiler-
-    /// emitted `createRouter` config shape.
-    public var beforeEachGuards: [(String) -> Bool] = []
+    /// Guards from the `createRouter` config come in through `init(beforeEach:)`,
+    /// so they cover the initial path too; one appended here covers the
+    /// navigations after it.
+    public var beforeEachGuards: [(String) -> Bool]
 
     /// Global router-level afterEach hooks (`afterEach: [fn]` on
     /// createRouter). Each is `(path: String) -> Void` — runs AFTER
@@ -518,8 +587,9 @@ public final class PyreonRouter {
     /// only. Typical use: analytics, page-view logging.
     ///
     /// **Same lifecycle hazard as `beforeEachGuards`** — prefer
-    /// `addAfterEach(_:)` (Phase A7) for lifecycle-bound hooks.
-    public var afterEachHooks: [(String) -> Void] = []
+    /// `addAfterEach(_:)` (Phase A7) for lifecycle-bound hooks. Hooks from
+    /// the `createRouter` config come in through `init(afterEach:)`.
+    public var afterEachHooks: [(String) -> Void]
 
     /// Phase A7 — disposable-guard storage. Separate from the legacy
     /// `beforeEachGuards` array so existing `router.beforeEachGuards.append(...)`
@@ -560,52 +630,43 @@ public final class PyreonRouter {
     /// launched by a URL opens at that route with no host or emit change —
     /// the emitted `PyreonRouter()` picks it up through this default. An
     /// explicit `initialPath` still wins.
+    ///
+    /// `beforeEach` / `afterEach` are the global guards and hooks of
+    /// `createRouter({ beforeEach, afterEach })`. The guards apply to the
+    /// initial path as they do to a `push`: every guard, then the matched
+    /// routes' `beforeEnter`, decides whether it is committed. A refused path
+    /// opens the app at its root, and the root page passes the same guards
+    /// before it shows (`rootRefused`). The hooks run after a navigation; the
+    /// page the app opens on is not one, as on the web.
     public init(
         initialPath: [String] = PyreonDeepLink.takePendingPath(),
         routes: [RouteRecord] = [],
         notFoundComponent: (() -> AnyView)? = nil,
         tabs: [PyreonRouterTab] = [],
+        beforeEach: [(String) -> Bool] = [],
+        afterEach: [(String) -> Void] = [],
     ) {
         self.routes = routes
         self.notFoundComponent = notFoundComponent
         self.tabs = tabs
-        // GATE the initial path. It used to be assigned straight to `path`,
-        // and `allowNavigation` runs only from `push`/`replace` — so an app
-        // COLD-LAUNCHED by a deep link arrived at that route with every guard
-        // skipped, while a warm link to the same route was gated. A web page
-        // doing `location.href = "myapp://admin/billing"` opened the app at
-        // /admin/billing with the auth guard never executed.
+        self.beforeEachGuards = beforeEach
+        self.afterEachHooks = afterEach
+        // The initial path passes the same gate as a `push`, before it is
+        // stored: the global `beforeEach` guards, then the `beforeEnter` of
+        // every matched route. A guard appended to the router LATER applies to
+        // the next transition only. Re-validating the standing path at that
+        // moment would make registering a guard navigate, and `beforeEach {
+        // false }` ("block while saving") would move the user off their page.
         //
-        // A route's own `beforeEnter` is available here — it arrives on the
-        // `routes` passed to this very call — so it runs, and that is the shape
-        // an auth gate on a specific route actually takes.
-        //
-        // GLOBAL guards deliberately do NOT run, and cannot: they are registered
-        // on the router this call is building, so the list is necessarily empty.
-        // Re-validating the standing path when one is later added was tried and
-        // REVERTED — it makes registering a guard NAVIGATE, so the ordinary
-        // "block all navigation while saving" pattern (`beforeEach { false }`)
-        // would eject the user from the page they are on. A guard is about
-        // TRANSITIONS; applying it retroactively to the current location is a
-        // different, worse semantic, and this package's own
-        // `testBeforeEachBlocksReplace` caught it.
-        //
-        // So: a guard that must cover a COLD deep link belongs on the route's
-        // `beforeEnter`, which is the one that runs here. Stated in the public
-        // doc above rather than left for a reader to discover.
-        // Gate the inbound path BEFORE it is stored, using the LOCAL
-        // parameters only. This must not touch `self`: reading an observable
-        // property inside `init` registers the half-built router with
-        // whatever observation context SwiftUI is evaluating in, which made
-        // the demo app rebuild its ContentView, construct a second router,
-        // and discard it — and the discarded one's teardown took the
-        // deep-link listener slot with it, so every WARM link after launch
-        // was dropped. Device-verified: the same gate expressed against
-        // `self` fails `test_deepLinkOpensTheRouteColdAndWarm`, and this one
-        // passes. A refused path falls back to root, the same degradation the
-        // web router uses for a cancelled navigation: the user lands
-        // somewhere they are allowed to be.
-        let allowed = Self.initialPathAllowed(routes, initialPath.last)
+        // PARAMETERS only, never `self`: reading an observable property inside
+        // `init` registers the half-built router with whatever observation
+        // context SwiftUI is evaluating in (device-verified: it rebuilt the
+        // demo app's ContentView and constructed a second router). A guard may
+        // read observable APP state here, so a second, discarded router is a
+        // normal event: the router on screen keeps the inbound links
+        // (`claimLinks`), and a discarded one never shows anything.
+        let allowed = initialPath.last.map { Self.admits($0, routes, beforeEach) } ?? true
+        var root = PyreonRouterTab(name: "", root: "/")
         if let firstTab = tabs.first {
             // A tab-bar router opens on the tab whose root prefixes the inbound
             // path (a deep link) and PUSHES it there, so Back returns to the
@@ -616,6 +677,7 @@ public final class PyreonRouter {
             // would still render its root, and when the refused path IS that
             // root (`myapp://me` with a guarded `/me`) the guarded page shows.
             let tab = (allowed ? target.flatMap { Self.tabFor($0, in: tabs) } : nil) ?? firstTab
+            root = tab
             self.activeTab = tab.name
             if let target, allowed, !Self.isTabRoot(tab, target) {
                 let entry = Self.splitEntry(target)
@@ -637,6 +699,12 @@ public final class PyreonRouter {
             self.path = []
             self.entrySuffixes = [""]
         }
+        // The root page is judged too, also under a link, where Back leads to it.
+        // A link that IS the root page has just been judged.
+        let judged = initialPath.last.map { Self.isTabRoot(root, $0) } ?? false
+        if judged ? allowed : Self.admits(root.root, routes, beforeEach) {
+            self.admittedRoots = [root.name]
+        }
         // Resolve any params that the initial top-of-stack path produces,
         // so apps that start on `/users/42` have `params["id"] == "42"`
         // immediately — no need to call push/replace just to populate.
@@ -648,21 +716,27 @@ public final class PyreonRouter {
             self.query = Self.parseQuery(Self.splitPathAndQuery(last).query)
         }
         // WARM links — a URL handed to an app that is already running. The
-        // newest router owns them (single listener slot, see PyreonDeepLink),
-        // and the handle is released on deinit so a torn-down router never
+        // router on screen owns them (see PyreonDeepLink), and the
+        // registration is released on deinit so a torn-down router never
         // keeps navigating.
-        releaseDeepLinkListener = PyreonDeepLink.setListener { [weak self] path in
+        linkToken = PyreonDeepLink.register { [weak self] path in
             self?.push(path)
         }
     }
 
-    /// Release handle for the deep-link listener. Held so `deinit` can drop it
-    /// — without this the global would retain a closure over a dead router,
-    /// which is the leak shape the single-slot design exists to avoid.
-    @ObservationIgnored private var releaseDeepLinkListener: (() -> Void)?
+    /// The deep-link registration. Held so `deinit` can drop it — without this
+    /// the global would retain a closure over a dead router, and the
+    /// registrations would outlive the routers.
+    @ObservationIgnored private var linkToken: UInt64 = 0
 
     deinit {
-        releaseDeepLinkListener?()
+        PyreonDeepLink.release(linkToken)
+    }
+
+    /// This router is on screen: links to the running app go to it.
+    /// `RouterProvider` calls it when it appears.
+    func claimLinks() {
+        PyreonDeepLink.claim(linkToken)
     }
 
     /// Phase A4.5 — element of a resolved chain. The router walks the
@@ -788,63 +862,51 @@ public final class PyreonRouter {
     /// Phase 2 native-readiness gap fix (2026-06-05): after global
     /// guards pass, ALSO run the matched route's `beforeEnter` (if any).
     /// Per-route gate runs LAST so global short-circuits still apply
-    /// first (parity with web: global beforeEach precedes per-route
-    /// beforeEnter). The matched-route lookup is non-recursive over
-    /// the route table — same shape as `resolveCurrentChain`.
-    /// Whether the route-level `beforeEnter` chain admits the initial path.
-    ///
-    /// Only the per-route guards can run at construction — the global list is
-    /// necessarily empty, because guards are registered on the router this call
-    /// is building — see the note in `init` for why re-validating the standing
-    /// path when one is later added was tried and reverted.
-    ///
-    /// STATIC, and takes `records` rather than reading `self.routes`, because
-    /// its only caller is `init` — see the note there.
-    private static func initialPathAllowed(
-        _ records: [RouteRecord],
-        _ candidate: String?
-    ) -> Bool {
-        guard let candidate else { return true }
-        guard let chain = resolveChainInStatic(records, candidate) else { return true }
-        for (record, _) in chain {
-            if let guardFn = record.beforeEnter, !guardFn(candidate) { return false }
-        }
-        return true
-    }
-
+    /// first (the web runs `beforeEnter` first until #5372). The
+    /// matched-route lookup is non-recursive over the route table — same
+    /// shape as `resolveCurrentChain`.
     private func allowNavigation(to candidate: String) -> Bool {
         _inGuard = true
         defer { _inGuard = false }
-        for guardFn in beforeEachGuards {
-            if !guardFn(candidate) { return false }
-        }
-        for entry in _disposableBeforeEachGuards {
-            if !entry.fn(candidate) { return false }
-        }
+        return Self.admits(candidate, routes, beforeEachGuards + _disposableBeforeEachGuards.map(\.fn))
+    }
+
+    /// The ONE place guards are called, for a launch link, a link to the
+    /// running app, `push` / `replace`, a tab and a root page. Every guard
+    /// receives `canonicalPath`, the path the page is chosen by: a guard that
+    /// compares `path != "/admin"` answers for `/admin?x=1` and `/admin/` too.
+    ///
+    /// STATIC, and takes its inputs rather than reading `self`, because `init`
+    /// calls it — see the note there.
+    private static func admits(
+        _ url: String,
+        _ records: [RouteRecord],
+        _ beforeEach: [(String) -> Bool]
+    ) -> Bool {
+        let path = canonicalPath(url)
+        for guardFn in beforeEach where !guardFn(path) { return false }
         // Per-route beforeEnter — find matched chain (leaf or nested
         // child). If a parent layout AND its child both have
         // beforeEnter, both are checked, parent first (chain order).
         // No chain match → no per-route gate (route table doesn't
         // recognize the path; existing wildcard-404 / EmptyView
         // fallback handles render).
-        if let chain = resolveChainIn(routes, candidate) {
-            for (record, _) in chain {
-                if let guardFn = record.beforeEnter, !guardFn(candidate) {
-                    return false
-                }
-            }
+        for (record, _) in resolveChainInStatic(records, path) ?? [] {
+            if let guardFn = record.beforeEnter, !guardFn(path) { return false }
         }
         return true
     }
 
     /// Run the afterEach fan-out for `committed`. Side effects only;
-    /// no short-circuit. Internal helper called by push/replace.
+    /// no short-circuit. Internal helper called by push/replace. A hook
+    /// receives the path a guard does (`canonicalPath`).
     ///
     /// Phase A7: fans out across BOTH the legacy `afterEachHooks` array
     /// AND the disposable `_disposableAfterEachHooks` list.
     private func runAfterEach(_ committed: String) {
-        for hook in afterEachHooks { hook(committed) }
-        for entry in _disposableAfterEachHooks { entry.fn(committed) }
+        let path = Self.canonicalPath(committed)
+        for hook in afterEachHooks { hook(path) }
+        for entry in _disposableAfterEachHooks { entry.fn(path) }
     }
 
     /// Phase A7 — register a beforeEach guard with lifecycle-bound
@@ -916,29 +978,34 @@ public final class PyreonRouter {
     /// guard (the redirect pattern) skip the guard chain via
     /// `_inGuard`.
     public func push(_ path: String) {
+        navigate(to: path, commit: commitPush)
+    }
+
+    /// The one pipeline of `push` and `replace`: guards, commit, hooks.
+    private func navigate(to url: String, commit: (String) -> Void) {
         if _inGuard {
             // Re-entry from a guard's redirect — bypass the guard
             // chain (the guard is the active gate; the nested
             // mutation IS the chain's outcome) and the afterEach
             // fan-out (the outer level fires it).
-            commitPush(path)
+            if !judgingHiddenRoot { commit(url) }
             return
         }
-        if !allowNavigation(to: path) { return }
-        if commitAcrossTabs(path) {
-            _forwardStack.removeAll()
-            runAfterEach(path)
+        guard allowNavigation(to: url) else {
+            // A guard that redirected has replaced the page itself.
+            settleRoot()
             return
         }
-        commitPush(path)
-        // Phase A4: resolve the matched route + extract params atomically
-        // with the path mutation, so observers see a consistent snapshot
-        // (params + path always describe the same route) — `commitPush` did it.
+        // Phase A4: each commit resolves the matched route + extracts params
+        // atomically with the path mutation, so observers see a consistent
+        // snapshot (params + path always describe the same route).
+        if !commitAcrossTabs(url), !commitRefusedRoot(url) { commit(url) }
         // Phase B8: a NEW navigation invalidates any forward history.
         // Same convention as a browser — once the user navigates
         // somewhere new, you can't "redo" back through the old branch.
         _forwardStack.removeAll()
-        runAfterEach(path)
+        settleRoot()
+        runAfterEach(url)
     }
 
     /// Replace the top-of-stack path. Matches `router.replace(path)`
@@ -949,22 +1016,7 @@ public final class PyreonRouter {
     /// for the redirect pattern (`router.replace("/login")` from
     /// inside a beforeEach guard).
     public func replace(_ path: String) {
-        if _inGuard {
-            // Re-entry from a guard's redirect — skip the chain.
-            commitReplace(path)
-            return
-        }
-        if !allowNavigation(to: path) { return }
-        if commitAcrossTabs(path) {
-            _forwardStack.removeAll()
-            runAfterEach(path)
-            return
-        }
-        // Phase A4: same params-after-path contract as `push` (in `commitReplace`).
-        commitReplace(path)
-        // Phase B8: replace is a NEW navigation; clear forward history.
-        _forwardStack.removeAll()
-        runAfterEach(path)
+        navigate(to: path, commit: commitReplace)
     }
 
     /// Append `url`'s route as a new stack entry carrying its query.
@@ -988,6 +1040,9 @@ public final class PyreonRouter {
         } else if path[path.count - 1] != entry.route {
             path[path.count - 1] = entry.route
         }
+        // The root page under the new page is asked about again (`settleRoot`):
+        // the page a sign-out opens has no signed-in root one step back.
+        if !path.isEmpty { admittedRoots.remove(rootKey) }
         topSuffix = entry.suffix
         updateParamsFromPath(currentPath)
     }
@@ -1019,8 +1074,8 @@ public final class PyreonRouter {
     }
 
     /// Pop the top-of-stack path. Matches `router.back()` on the web
-    /// side. No-op if the stack is empty (NavigationStack's root view
-    /// has nothing to pop to).
+    /// side. No-op when there is no page to go to (`canGoBack`): the stack is
+    /// empty, or only a root page the guards refuse is left under it.
     ///
     /// Phase A4: also recomputes `params` from the newly-exposed
     /// top-of-stack path, so views observing `params` after a `back()`
@@ -1032,7 +1087,7 @@ public final class PyreonRouter {
     /// later `forward()` can re-navigate to it. Browser-equivalent
     /// undo/redo semantic.
     public func back() {
-        guard !self.path.isEmpty else { return }
+        guard canGoBack else { return }
         let poppedSuffix = topSuffix
         let popped = self.path.removeLast()
         _forwardStack.append(Self.joinEntry(popped, poppedSuffix))
@@ -1125,6 +1180,8 @@ public final class PyreonRouter {
         topSuffix = ""
         _forwardStack.removeAll()
         updateParamsFromPath(currentPath)
+        admittedRoots.remove(rootKey)
+        settleRoot()
     }
 
     /// Phase C5.2 — match an incoming path against a pattern, extracting
@@ -1153,13 +1210,7 @@ public final class PyreonRouter {
     ///     by the path (`/users/:id?` matches both `/users` and `/users/7`)
     ///   - non-splat / non-optional patterns require an exact segment count
     public static func matchPath(_ path: String, _ pattern: String) -> [String: String]? {
-        // Strip `?query` / `#fragment` before matching — they are not path
-        // segments. Without this, `/users/42?tab=a` matched `:id` against
-        // "42?tab=a" and a static route did not match at all.
-        let pathOnly = Self.splitPathAndQuery(path).path
-        // Filter empty subsequences → leading/trailing slashes ignored,
-        // matching the web router's `.split('/').filter(Boolean)`.
-        let pathParts = pathOnly.split(separator: "/").map(String.init)
+        let pathParts = Self.segments(path)
         let patternParts = pattern.split(separator: "/").map(String.init)
         var params: [String: String] = [:]
         for (i, patternSeg) in patternParts.enumerated() {
@@ -1197,6 +1248,21 @@ public final class PyreonRouter {
     }
 
     // ─── Search parameters ──────────────────────────────────────────────
+
+    /// The path a page is chosen by and a guard judges: the URL without its
+    /// `?query` and `#fragment`, and without empty segments, so `/admin`,
+    /// `/admin/`, `//admin` and `/admin?x=1` are the one path `/admin`.
+    /// Percent escapes stay as they are, as in `matchPath`.
+    public static func canonicalPath(_ url: String) -> String {
+        "/" + segments(url).joined(separator: "/")
+    }
+
+    /// The path segments of a URL, which `matchPath`, `canonicalPath` and the
+    /// tab lookup share: query and fragment dropped, empty segments skipped
+    /// (the web router's `.split('/').filter(Boolean)`).
+    static func segments(_ url: String) -> [String] {
+        splitEntry(url).route.split(separator: "/").map(String.init)
+    }
 
     /// Split a committed path into its path and raw query, dropping any
     /// `#fragment`. Pure and static so `matchPath` (also static) can use it.

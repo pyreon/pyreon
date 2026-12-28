@@ -274,7 +274,7 @@ describe('bindRichTextToSignal (json format)', () => {
 
   it('routes write errors to onError instead of throwing', () => {
     const errors: Error[] = []
-    // A SignalLike whose set throws — the editor → external direction hits it.
+    // A source whose set throws — the editor → external direction hits it.
     const bad = Object.assign(() => EMPTY, {
       set: () => {
         throw new Error('boom')

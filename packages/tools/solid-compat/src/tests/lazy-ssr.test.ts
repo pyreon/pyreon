@@ -12,14 +12,15 @@ import type { ComponentFn } from '@pyreon/core'
 import { h, lazy as coreLazy, nativeCompat } from '@pyreon/core'
 import { disableHydrationWarnings, hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { renderToStream, renderToString } from '@pyreon/runtime-server'
+import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { createSignal, lazy, Suspense } from '../index'
 import { jsx } from '../jsx-runtime'
 
 /** `jsx()` takes an untyped-props `ComponentFn`; the typed test components are narrower. */
 const asType = (c: unknown): ComponentFn => c as ComponentFn
 
-async function read(s: ReadableStream<string>): Promise<string> {
-  const r = s.getReader()
+async function read(s: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const r = s.pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { value, done } = await r.read()
@@ -180,5 +181,24 @@ describe('solid-compat — a NESTED async descendant suspends the nearest <Suspe
     expect(c.querySelector('section.wrap p.q')?.textContent).toBe('n:st')
     expect(c.querySelectorAll('section.wrap').length).toBe(1)
     c.remove()
+  })
+})
+
+// #5458: the second <Suspense> used to load again because the first had shown
+// the failure, without end.
+describe('solid-compat jsx(): a core lazy() that fails to load', () => {
+  it.each([2, 3])('%i <Suspense> on one page load it once', async (places) => {
+    let calls = 0
+    const Broken = coreLazy<{ who: string }>(() => (++calls > 50 ? new Promise(() => {}) : Promise.reject(new Error('offline'))))
+    const err = spyOnErrors()
+    const c = document.createElement('div')
+    document.body.appendChild(c)
+    const dispose = mount(jsx('div', { children: Array.from({ length: places }, () => suspended(Broken, 'k')) }), c)
+    await tick(20)
+    expect(calls).toBe(1)
+    expect(c.querySelector('.fb')).toBeNull()
+    dispose()
+    c.remove()
+    err.mockRestore()
   })
 })

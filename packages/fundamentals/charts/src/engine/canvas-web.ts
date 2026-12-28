@@ -6,6 +6,7 @@
 // command list rather than drawing directly.
 
 import { signal } from '@pyreon/reactivity'
+import { _held } from '@pyreon/reactivity/internal'
 import { cornerRadii, hasCorners } from './corners'
 import { patternImageCells, patternMarks } from './pattern'
 import type { ChartGradient, ChartPattern, DrawCmd, MeasureText, Pt, Rect } from './types'
@@ -134,9 +135,12 @@ function tracePolyline(ctx: CanvasRenderingContext2D, points: Pt[]): void {
   for (let i = 1; i < points.length; i++) ctx.lineTo(points[i]!.x, points[i]!.y)
 }
 
-/** Bounded: a chart names a handful of textures; an unbounded map would grow with every URL ever drawn. */
+/**
+ * Bounded: a chart names a handful of textures; an unbounded map would grow
+ * with every URL ever drawn. Emptied by `resetScope()`: one may be the user's.
+ */
 const IMAGE_CACHE_LIMIT = 64
-const imageCache = new Map<string, HTMLImageElement>()
+const imageCache = /* @__PURE__ */ _held(new Map<string, HTMLImageElement>())
 /**
  * Bumped when a pattern image finishes loading. `chartImage` reads it, so the
  * canvas host's draw effect — the only tracked caller — repaints once the

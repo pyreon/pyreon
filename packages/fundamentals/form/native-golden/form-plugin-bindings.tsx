@@ -12,7 +12,7 @@ export function App() {
     <Field value={form.values().email} />
     <Field value={form.values.city} />
     <Text>{form.errors().email}</Text><Text>{form.touched().city}</Text>
-    <Text>{form.isValid()}</Text><Text>{form.isSubmitting()}</Text>
+    <Text>{form.isValid()}</Text><Text>{form.pending()}</Text>
     <Button onPress={() => form.submit()}>Go</Button><Text>{last()}</Text>
   </Stack>
 }

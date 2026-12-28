@@ -27,11 +27,11 @@ const LATENCY = 450
 
 const User = s.object({ id: s.string(), name: s.string() })
 
-const route = { path: '/users/1', delay: LATENCY }
+const route = { path: '/users/1', delayMs: LATENCY }
 const ok = createMock([{ ...route, json: { id: '1', name: 'Ada' } }]).middleware
 const down = createMock([{ ...route, status: 503, json: { error: 'Service Unavailable' } }]).middleware
 // Abort-aware latency far past the timeout: the client's timeout ends it.
-const hang = createMock([{ ...route, delay: 60_000, json: { id: '1', name: 'Ada' } }]).middleware
+const hang = createMock([{ ...route, delayMs: 60_000, json: { id: '1', name: 'Ada' } }]).middleware
 const wrong = createMock([{ ...route, json: { id: 7 } }]).middleware
 
 export default function DemoHttp() {
@@ -57,7 +57,7 @@ export default function DemoHttp() {
   const api = createHttp({
     baseUrl: '/api',
     schema: standardSchema,
-    timeout: TIMEOUT_MS,
+    timeoutMs: TIMEOUT_MS,
     use: [
       retry({
         limit: 2,
@@ -103,7 +103,7 @@ export default function DemoHttp() {
           </div>
           <CodeBlock
             label="The client"
-            code={`const api = createHttp({\n  schema: standardSchema,\n  timeout: ${TIMEOUT_MS},  // default 30 s, shortened here\n  use: [retry({ limit: 2 }), mock],\n})\nconst getUser = api.endpoint(\n  'GET /users/:id', { response: User })`}
+            code={`const api = createHttp({\n  schema: standardSchema,\n  timeoutMs: ${TIMEOUT_MS},  // default 30 s, shortened here\n  use: [retry({ limit: 2 }), mock],\n})\nconst getUser = api.endpoint(\n  'GET /users/:id', { response: User })`}
           />
           <SimulatedNote>The server is @pyreon/http/mock, in this page: no network. The timeout is lowered to 3 s so a hang ends quickly.</SimulatedNote>
         </DemoStack>

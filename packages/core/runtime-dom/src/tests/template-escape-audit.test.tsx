@@ -6,12 +6,12 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import { transformSync } from 'esbuild'
-import { Fragment, h, _rp, _rpd, cx } from '@pyreon/core'
+import { Fragment, h, _rp, _rpd, cx, _wrapSpread } from '@pyreon/core'
 import { _bind, signal } from '@pyreon/reactivity'
 import { _tpl, _bindText, _bindDirect, _setChild, _setChildAt } from '../template'
 import {
   _applyProps,
-  _bindSpread,
+  _liveSpread,
   _setAttr,
   _setClass,
   _setStyle,
@@ -26,7 +26,7 @@ import {
 
 const DEPS = {
   _tpl, _bind, _bindText, _bindProp, _bindDirect, _setChild, _setChildAt, bindPolymorphicText,
-  _applyProps, _bindSpread, _setStyle, _setStyleOnce, _setClass, _setAttr, _setValue, _setHtml, _rp, _rpd,
+  _applyProps, _liveSpread, _wrapSpread, _setStyle, _setStyleOnce, _setClass, _setAttr, _setValue, _setHtml, _rp, _rpd,
   _dispose2, _cx: cx, h, Fragment, signal, document,
 } as const
 
@@ -97,7 +97,7 @@ describe('a plain attribute after a spread wins over the spread key', () => {
 
   it('a spread AFTER a plain attribute still wins (unchanged template path)', () => {
     const p = { rel: 'fromSpread' }
-    const { container, cleanup, code } = mountSource('<a rel="static" {...p}>x</a>', { p })
+    const { container, cleanup, code } = mountSource('<span rel="static" {...p}>x</span>', { p })
     expect(code).toContain('_tpl(')
     expect(container.firstElementChild!.getAttribute('rel')).toBe('fromSpread')
     cleanup()

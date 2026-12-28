@@ -27,7 +27,7 @@ describe('Iterator', () => {
       expect(Iterator.RESERVED_PROPS).toContain('children')
       expect(Iterator.RESERVED_PROPS).toContain('component')
       expect(Iterator.RESERVED_PROPS).toContain('data')
-      expect(Iterator.RESERVED_PROPS).toContain('itemKey')
+      expect(Iterator.RESERVED_PROPS).toContain('by')
       expect(Iterator.RESERVED_PROPS).toContain('valueName')
       expect(Iterator.RESERVED_PROPS).toContain('itemProps')
       expect(Iterator.RESERVED_PROPS).toContain('wrapComponent')
@@ -203,24 +203,24 @@ describe('Iterator', () => {
       expect(second.type).toBe(Custom)
     })
 
-    it('uses itemKey string to pick key from item', () => {
+    it('uses by string to pick key from item', () => {
       const Item: ComponentFn = (props: any) => h('span', { 'data-testid': 'item' }, props.slug)
       const result = Iterator({
         component: Item,
         data: [{ slug: 'a' }, { slug: 'b' }],
-        itemKey: 'slug',
+        by: 'slug',
       }) as VNodeChild[]
       expect(Array.isArray(result)).toBe(true)
       expect(result).toHaveLength(2)
     })
 
-    it('uses itemKey function for custom keys', () => {
+    it('uses by function for custom keys', () => {
       const keyFn = vi.fn((_item: unknown, index: number) => `custom-${index}`)
       const Item: ComponentFn = (props: any) => h('span', { 'data-testid': 'item' }, props.name)
       Iterator({
         component: Item,
         data: [{ name: 'a' }, { name: 'b' }],
-        itemKey: keyFn,
+        by: keyFn,
       })
       expect(keyFn).toHaveBeenCalledTimes(2)
     })
@@ -479,12 +479,12 @@ describe('Iterator', () => {
       expect(result).toBeNull()
     })
 
-    it('handles itemKey as number (fallback to index)', () => {
+    it('handles by as number (fallback to index)', () => {
       const Item: ComponentFn = (props: any) => h('span', { 'data-testid': 'item' }, props.name)
       const result = Iterator({
         component: Item,
         data: [{ name: 'Alice' }, { name: 'Bob' }],
-        itemKey: 42 as any,
+        by: 42 as any,
       }) as VNodeChild[]
       expect(result).toHaveLength(2)
     })

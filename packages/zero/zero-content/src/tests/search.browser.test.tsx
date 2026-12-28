@@ -245,6 +245,36 @@ describe('<Search> browser — empty state', () => {
     expect(empty.textContent).toBe('Nothing matched zzzznomatchqxy!')
     unmount()
   })
+
+  it('says that search could not load, and shows results once a search can', async () => {
+    let up = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => (up ? mockedFetch(url) : Promise.reject(new TypeError('Failed to fetch')))),
+    )
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { container, unmount } = mountInBrowser(
+      <Search debounceMs={10} errorText={(q) => `No search for ${q} right now`} />,
+    )
+    await openAndType(container, 'react')
+    await vi.waitFor(() =>
+      expect(container.querySelector('output.pyreon-search__empty')?.textContent).toBe(
+        'No search for react right now',
+      ),
+    )
+
+    up = true
+    const input = queryOptional<HTMLInputElement>(container, '.pyreon-search__input')!
+    input.value = 'reactivity'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() =>
+      expect(container.querySelectorAll('.pyreon-search__result').length).toBeGreaterThan(0),
+    )
+    expect(container.querySelector('.pyreon-search__empty')).toBeNull()
+    expect(logged).toHaveBeenCalledTimes(1)
+    logged.mockRestore()
+    unmount()
+  })
 })
 
 describe('<Search> browser — loadSearchIndex (data layer)', () => {

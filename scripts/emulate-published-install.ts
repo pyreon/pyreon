@@ -28,7 +28,6 @@ import {
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { publishedRange } from './publish-ranges'
-import { readPreState, type PreState } from './release-channel'
 import { packageBuildsToLib, stripBunCondition, stripSrcFromFiles } from './strip-bun-condition'
 
 const DEP_FIELDS = [
@@ -38,38 +37,15 @@ const DEP_FIELDS = [
   'optionalDependencies',
 ] as const
 
-/** What decides how an internal edge is published: the changesets `fixed` group and the pre-mode state. */
-export interface ReleaseContext {
-  fixedGroup: ReadonlySet<string>
-  pre: PreState | null
-}
-
-let releaseContext: ReleaseContext | undefined
-
-/** This checkout's release context, read once (the same two files publish.ts reads). */
-function readReleaseContext(): ReleaseContext {
-  if (releaseContext) return releaseContext
-  const root = join(import.meta.dirname, '..')
-  const config = JSON.parse(readFileSync(join(root, '.changeset', 'config.json'), 'utf8')) as {
-    fixed?: string[][]
-  }
-  releaseContext = { fixedGroup: new Set(config.fixed?.[0] ?? []), pre: readPreState(root) }
-
-  return releaseContext
-}
-
 /**
  * The manifest `scripts/publish.ts` publishes: `bun` condition stripped, `src`
  * dropped from `files` for a package that builds to `lib/`, and, when
- * `versions` is given, every `workspace:` range resolved by the function
- * publish.ts resolves it with (`publishedRange`: `workspace:^` → `^X.Y.Z`,
- * `workspace:*` → `X.Y.Z`, and an exact pin between two fixed-group members
- * in a release candidate). `release` defaults to this checkout's state.
+ * `versions` is given, every `workspace:` range written as the exact version by
+ * the function publish.ts uses (`publishedRange`).
  */
 export function publishedManifest(
   manifest: Record<string, unknown> & Parameters<typeof packageBuildsToLib>[0],
   versions?: ReadonlyMap<string, string>,
-  release: ReleaseContext = readReleaseContext(),
 ): Record<string, unknown> {
   const published: Record<string, unknown> = {
     ...manifest,
@@ -94,11 +70,7 @@ export function publishedManifest(
           `[Pyreon] ${String(manifest['name'])}: no workspace version for ${name} (${range})`,
         )
       }
-      resolved[name] = publishedRange(range, version, {
-        field,
-        lockstep: release.fixedGroup.has(String(manifest['name'])) && release.fixedGroup.has(name),
-        pre: release.pre,
-      })
+      resolved[name] = publishedRange(range, version)
     }
     published[field] = resolved
   }

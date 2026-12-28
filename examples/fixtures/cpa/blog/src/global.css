@@ -17,9 +17,11 @@
   --c-border: #27272a;
   --c-text: #fafafa;
   --c-text-secondary: #a1a1aa;
-  --c-text-muted: #71717a;
+  --c-text-muted: #8a8a94;
   --c-accent: #6d5cff;
-  --c-accent-hover: #7d6fff;
+  --c-accent-hover: #5d4cf0;
+  /* Links. The button colour is too dark to read on a dark page. */
+  --c-accent-text: #8d80ff;
 
   --measure: 68ch;
   --space-xs: 0.25rem;
@@ -40,9 +42,10 @@
   --c-border: #d4d4d8;
   --c-text: #18181b;
   --c-text-secondary: #3f3f46;
-  --c-text-muted: #71717a;
+  --c-text-muted: #62626b;
   --c-accent: #5b4fd6;
   --c-accent-hover: #4a3fb8;
+  --c-accent-text: var(--c-accent);
 }
 
 html {
@@ -160,11 +163,11 @@ p {
 }
 
 a {
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 
 a:hover {
-  color: var(--c-accent-hover);
+  color: var(--c-text);
 }
 
 code {
@@ -204,6 +207,25 @@ li {
   margin-bottom: var(--space-xs);
 }
 
+/* A checklist (`- [x]`): the box stands where the bullet would. */
+.task-list-item {
+  position: relative;
+  list-style: none;
+}
+
+.task-list-item label > input {
+  position: absolute;
+  top: 0.35em;
+  right: 100%;
+  margin-right: var(--space-sm);
+}
+
+/* A wide table scrolls in its own box, never the page. */
+.table-scroll {
+  overflow-x: auto;
+  margin-bottom: var(--space-md);
+}
+
 blockquote {
   border-left: 3px solid var(--c-accent);
   padding-left: var(--space-md);
@@ -234,7 +256,7 @@ hr {
   --pyreon-blog-muted: var(--c-text-muted);
   --pyreon-blog-border: var(--c-border);
   --pyreon-blog-surface: var(--c-surface);
-  --pyreon-blog-accent: var(--c-accent);
+  --pyreon-blog-accent: var(--c-accent-text);
   --pyreon-blog-radius: var(--radius-md);
   --pyreon-blog-meta-font: var(--font-mono);
 }

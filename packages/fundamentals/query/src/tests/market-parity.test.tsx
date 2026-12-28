@@ -6,6 +6,7 @@
  * updates with rollback. All flow through query-core via `QueryObserverOptions`
  * pass-through — these lock that the adapter doesn't drop them.
  */
+import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { keepPreviousData, QueryClient } from '@tanstack/query-core'
@@ -27,7 +28,7 @@ describe('select — query-core transform passes through the adapter', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery<string, Error>(() => ({
             queryKey: ['sel'],
             // raw payload is an object; `select` narrows to the name string
@@ -35,7 +36,7 @@ describe('select — query-core transform passes through the adapter', () => {
             select: (raw: unknown) => (raw as { name: string }).name,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -56,7 +57,7 @@ describe('placeholderData: keepPreviousData — reactive key change keeps prior 
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery<string, Error>(() => ({
             queryKey: ['page', page()],
             queryFn: () =>
@@ -66,7 +67,7 @@ describe('placeholderData: keepPreviousData — reactive key change keeps prior 
             placeholderData: keepPreviousData,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -104,7 +105,7 @@ describe('optimistic update — onMutate writes the cache, error rolls back', ()
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           const q = useQuery<string[], Error>(() => ({
             queryKey: KEY,
             queryFn: async () => (client.getQueryData(KEY) as string[]) ?? [],
@@ -126,7 +127,7 @@ describe('optimistic update — onMutate writes the cache, error rolls back', ()
             },
           })
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -155,14 +156,14 @@ describe('select — typed end to end (TQueryFnData → TData)', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={client}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({
             queryKey: ['sel-typed'],
             queryFn: async () => ({ id: 7, name: 'Ada' }),
             select: (raw: { id: number; name: string }) => raw.id * 2,
           }))
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )

@@ -38,7 +38,7 @@ export function App() {
   const local: Double = 0
   const a = half(0)
   const geo = useGeolocation()
-  const b = half(geo.latitude ?? 0)
+  const b = half(geo.latitude() ?? 0)
   const s = signal<Double>(0)
   return (
     <Stack>

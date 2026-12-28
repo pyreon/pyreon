@@ -4,15 +4,20 @@
  * property when the element has one or the value is an object; otherwise an
  * attribute the element's `observedAttributes` sees; a hyphenated name or
  * `tabindex` is always an attribute; an element defined after mount gets its
- * properties from the next update.
+ * properties from the next update. A name that every HTML element has (`title`,
+ * `hidden`) is the element's property only when its class defines it.
  */
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import type { Signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
+import { expectCleanUpdate } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   AttrOnly,
+  Globals,
   Late,
+  LateGlobals,
   LockAfter,
   Locked,
   NonExtensible,
@@ -409,7 +414,7 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     Object.defineProperty(Fielded.prototype, 'count', shadowed)
     customElements.define('ce-to-field', Fielded)
 
-    expect(() => v.set(5)).not.toThrow()
+    expectCleanUpdate(() => v.set(5))
     for (const root of roots) {
       for (const t of tags) {
         const el = root.querySelector<Rec>(t)!
@@ -439,7 +444,7 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
         configurable: false,
       })
     }
-    expect(() => v.set(5)).not.toThrow()
+    expectCleanUpdate(() => v.set(5))
     for (const root of roots) {
       const frozen = root.querySelector<Rec>('ce-lock-frozen')!
       expect(frozen.count).toBe(first)
@@ -465,7 +470,7 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
       Object.seal(root.querySelector('ce-nx-sealed'))
       Object.preventExtensions(root.querySelector('ce-nx-prevented'))
     }
-    expect(() => v.set({ o: 1 })).not.toThrow()
+    expectCleanUpdate(() => v.set({ o: 1 }))
     for (const root of roots) {
       for (const t of tags) {
         const el = root.querySelector<Rec>(t)!
@@ -512,7 +517,7 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
       expect(root.querySelector('ce-throwing')!.getAttribute('count')).toBe('a')
     }
     const second = { o: 2 }
-    expect(() => v.set(second)).not.toThrow()
+    expectCleanUpdate(() => v.set(second))
     for (const root of roots) {
       for (const t of ['ce-la-prevented', 'ce-la-sealed']) {
         const el = root.querySelector<Rec>(t)!
@@ -520,7 +525,7 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
         expect(el.hasAttribute('count')).toBe(false)
       }
     }
-    expect(() => v.set(5)).not.toThrow()
+    expectCleanUpdate(() => v.set(5))
     for (const root of roots) {
       const prevented = root.querySelector<Rec>('ce-la-prevented')!
       expect(Object.hasOwn(prevented, 'count')).toBe(false)
@@ -534,5 +539,101 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     for (const root of roots) {
       expect(root.querySelector('ce-throwing')!.getAttribute('count')).toBe('b')
     }
+  })
+})
+
+const GLOBALS = ['title', 'hidden', 'draggable', 'lang', 'translate'] as const
+
+type Writes = Record<(typeof GLOBALS)[number], unknown[]>
+
+const noWrites = (): Writes => ({ title: [], hidden: [], draggable: [], lang: [], translate: [] })
+
+/** Accessors for all of `GLOBALS` that report each value as they got it. */
+function defineGlobals(on: object, writes: () => Writes): void {
+  for (const name of GLOBALS) {
+    Object.defineProperty(on, name, {
+      get: () => writes()[name].at(-1),
+      set: (value: unknown) => {
+        writes()[name].push(value)
+      },
+      configurable: true,
+    })
+  }
+}
+
+const globalProps = (v: () => unknown) => Object.fromEntries(GLOBALS.map((name) => [name, () => v()]))
+
+const attributesOf = (el: Element) => Object.fromEntries([...el.attributes].map((a) => [a.name, a.value]))
+
+/** What `'no'`, `false`, `undefined` and `''` leave on an element whose class defines none of `GLOBALS`. */
+const AS_ATTRIBUTES: [unknown, Record<string, string>][] = [
+  ['no', { title: 'no', hidden: 'no', draggable: 'no', lang: 'no', translate: 'no' }],
+  [false, { draggable: 'false' }],
+  [undefined, {}],
+  ['', { title: '', hidden: '', draggable: '', lang: '', translate: '' }],
+]
+
+describe('a global attribute (`title`, `hidden`, …) on a custom element', () => {
+  let writes = { class: noWrites(), own: noWrites() }
+  const onClass = class extends HTMLElement {}
+  defineGlobals(onClass.prototype, () => writes.class)
+  customElements.define('ce-globals-class', onClass)
+  customElements.define(
+    'ce-globals-own',
+    class extends HTMLElement {
+      constructor() {
+        super()
+        defineGlobals(this, () => writes.own)
+      }
+    },
+  )
+  customElements.define('ce-globals-none', class extends HTMLElement {})
+
+  const tags = ['ce-globals-class', 'ce-globals-own', 'ce-globals-none']
+
+  it.each<[string, (v: Signal<unknown>) => HTMLElement]>([
+    ['compiled', (v) => render(h(Globals, { v: v as Signal<never> }))],
+    ['h()', (v) => render(h('div', null, ...tags.map((tag) => h(tag, globalProps(v)))))],
+  ])('is a property when the class defines it, with every value as it is, and else an attribute: %s', (_, make) => {
+    writes = { class: noWrites(), own: noWrites() }
+    const object = { o: 1 }
+    const v = signal<unknown>('no')
+    const container = make(v)
+    const none = container.querySelector('ce-globals-none')!
+    for (const [value, attributes] of AS_ATTRIBUTES) {
+      v.set(value)
+      expect(attributesOf(none), String(value)).toEqual(attributes)
+    }
+    v.set(object)
+
+    const all = ['no', false, undefined, '', object]
+    const every = { title: all, hidden: all, draggable: all, lang: all, translate: all }
+    expect(writes).toStrictEqual({ class: every, own: every })
+    expect(writes.class.title.at(-1)).toBe(object)
+    for (const tag of tags.slice(0, 2)) expect(attributesOf(container.querySelector(tag)!), tag).toEqual({})
+  })
+
+  it('an element defined after mount: attributes until then, and from the next update what its class says', () => {
+    const v = signal<unknown>('no')
+    const lateTags = ['ce-late-globals-class', 'ce-late-globals-none']
+    const containers = [render(h(LateGlobals, { v: v as Signal<never> })), render(h('div', null, ...lateTags.map((tag) => h(tag, globalProps(v)))))]
+    const late = (tag: string) => containers.map((c) => attributesOf(c.querySelector(tag)!))
+    const first = AS_ATTRIBUTES[0]![1]
+    for (const tag of lateTags) expect(late(tag), tag).toEqual([first, first])
+
+    const seen = noWrites()
+    const lateClass = class extends HTMLElement {}
+    defineGlobals(lateClass.prototype, () => seen)
+    customElements.define('ce-late-globals-class', lateClass)
+    customElements.define('ce-late-globals-none', class extends HTMLElement {})
+
+    const object = { o: 1 }
+    v.set(false)
+    expect(late('ce-late-globals-none')).toEqual([{ draggable: 'false' }, { draggable: 'false' }])
+    v.set(object)
+    // Twice: the compiled element and the one from h().
+    const all = [false, false, object, object]
+    expect(seen).toStrictEqual({ title: all, hidden: all, draggable: all, lang: all, translate: all })
+    expect(seen.title.at(-1)).toBe(object)
   })
 })

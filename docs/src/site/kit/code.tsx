@@ -73,10 +73,10 @@ export const CodeBody = el
 export function CodeBlock(props: { code: string; html?: string | undefined; label?: string | undefined }) {
   if (props.html) {
     // Build-time Shiki output of repo-owned content (vite-plugins/product-content.ts).
-    return <CodeBody tag="section" tabIndex={0} aria-label={props.label ?? 'Code'} dangerouslySetInnerHTML={{ __html: props.html }} />
+    return <CodeBody tag="section" data-scroll-x="" tabIndex={0} aria-label={props.label ?? 'Code'} dangerouslySetInnerHTML={{ __html: props.html }} />
   }
   return (
-    <CodeBody tag="pre" tabIndex={0} aria-label={props.label ?? 'Code'}>
+    <CodeBody tag="pre" data-scroll-x="" tabIndex={0} aria-label={props.label ?? 'Code'}>
       <code>{props.code}</code>
     </CodeBody>
   )
@@ -244,7 +244,7 @@ export function CodeDiff(props: { rows: readonly DiffRow[]; caption?: string | u
     // min-width 0: the rows are max-content wide, and in a flex or grid parent
     // this box would otherwise grow to them instead of letting the pane scroll.
     <div style="min-width:0;max-width:100%">
-      <DiffPane tabIndex={0} aria-label={props.label ?? 'Code diff: removed and added lines'}>
+      <DiffPane data-scroll-x="" tabIndex={0} aria-label={props.label ?? 'Code diff: removed and added lines'}>
         <For each={rows} by={(x) => x.i}>
           {({ r }) => (
             <DiffLine state={r[0] === '-' ? 'del' : r[0] === '+' ? 'ins' : 'same'}>

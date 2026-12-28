@@ -389,6 +389,22 @@ export function lowerPluginReceiver(
     : lowering.kotlin?.expr?.(site, ctx() as KotlinEmitContext)
 }
 
+/** Lower a read rooted at `item`, whether or not the component names the item itself. */
+export function lowerItemRead(item: ExtModuleItem, expr: Extract<ExprIR, { kind: 'call' }>, target: 'swift', ctx: () => SwiftEmitContext): string | undefined
+export function lowerItemRead(item: ExtModuleItem, expr: Extract<ExprIR, { kind: 'call' }>, target: 'kotlin', ctx: () => KotlinEmitContext): string | undefined
+export function lowerItemRead(
+  item: ExtModuleItem,
+  expr: Extract<ExprIR, { kind: 'call' }>,
+  target: Target,
+  ctx: () => SwiftEmitContext | KotlinEmitContext,
+): string | undefined {
+  const receiver = activeRegistries().items.emitter(item.plugin, item.type)?.receivers
+
+  return target === 'swift'
+    ? receiver?.swift?.({ expr, receiver: item }, ctx() as SwiftEmitContext)
+    : receiver?.kotlin?.({ expr, receiver: item }, ctx() as KotlinEmitContext)
+}
+
 /**
  * The value operand of `<receiver>.<path> <op> <value>` as a plugin that owns
  * the receiver spells it (`Double(x)`), or `undefined` to keep the emitter's own.
@@ -750,6 +766,11 @@ export function persistenceFor(key: string): SignalPersistence {
 /** True when `d` is an `ext` declaration whose binding is callable (a zero-argument call of it keeps its parentheses). */
 export function pluginDeclIsCallable(d: DeclIR): boolean {
   return d.kind === 'ext' && activeRegistries().calls.emitter(d.plugin, d.type)?.callable === true
+}
+
+/** True when `d` is an `ext` declaration Compose reads as a plain value (`DeclEmitter.snapshot`). */
+export function pluginDeclIsSnapshot(d: DeclIR): boolean {
+  return pluginDeclFeatures(d)?.snapshot === true
 }
 
 /** True when `d` is an `ext` declaration that reads the active router (the SwiftUI View needs it in its environment). */

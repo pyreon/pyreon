@@ -44,6 +44,6 @@ This project was scaffolded with a deployment adapter — see the platform-speci
 - **Zero meta-framework** — https://pyreon.dev/docs/zero
 - **Signal reactivity** — https://pyreon.dev/docs/reactivity
 - **File-system routing** — https://pyreon.dev/docs/router
-- **The 67+ UI components** — https://pyreon.dev/docs/ui-components
+- **All Pyreon packages** — https://pyreon.dev/docs/package-catalog
 
 Found a bug or have a question? https://github.com/pyreon/pyreon/issues

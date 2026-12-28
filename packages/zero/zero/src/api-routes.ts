@@ -1,7 +1,9 @@
 import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _readMiddlewareAnswer } from '@pyreon/server/internal'
 import { compareApiRoutePatterns } from './api-route-order'
 import { jsStringLiteral } from './codegen-literal'
+import { _withOnDemandLookup, type OnDemandLookup } from './on-demand-lookup'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -99,8 +101,10 @@ const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HE
 /**
  * Create a middleware that dispatches API route requests.
  * API routes are matched by URL pattern and HTTP method.
+ *
+ * `onDemand` is internal: the page lookup that `revalidateHandler` asks.
  */
-export function createApiMiddleware(routes: ApiRouteEntry[]): Middleware {
+export function createApiMiddleware(routes: ApiRouteEntry[], onDemand?: OnDemandLookup): Middleware {
   return async (ctx: MiddlewareContext) => {
     for (const route of routes) {
       // PATHNAME, not `ctx.path`: that carries the query string, so
@@ -128,13 +132,16 @@ export function createApiMiddleware(routes: ApiRouteEntry[]): Middleware {
         })
       }
 
-      return handler({
+      const apiContext: ApiContext = {
         request: ctx.req,
         url: ctx.url,
         path: ctx.path,
         params,
         headers: ctx.req.headers,
-      })
+      }
+      const answer = await handler(_withOnDemandLookup(apiContext, onDemand))
+
+      return _readMiddlewareAnswer(answer, handler, () => `The ${method} handler of API route "${route.pattern}"`)
     }
   }
 }

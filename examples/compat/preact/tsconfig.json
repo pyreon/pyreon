@@ -5,6 +5,9 @@
       "preact": [
         "../../../packages/tools/preact-compat/src/index.ts"
       ],
+      "preact/compat": [
+        "../../../packages/tools/preact-compat/src/compat.ts"
+      ],
       "preact/hooks": [
         "../../../packages/tools/preact-compat/src/hooks.ts"
       ],

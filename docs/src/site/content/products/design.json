@@ -164,7 +164,7 @@
     "name": "theme and mode",
     "items": [
      "PyreonUI",
-     "useMode",
+     "useColorMode",
      "init",
      "enrichTheme",
      "themeToCssVars",

@@ -142,3 +142,24 @@ export const SVG_ROWS_DATA: SvgRow[] = [
 
 export const SVG_ROWS_SSR =
   '<ul><!--pyreon-for--><li><svg viewBox="0 0 4 4"><linearGradient id="g1" gradientUnits="userSpaceOnUse"><stop offset="0"></stop></linearGradient><clipPath id="c1" data-label="userSpaceOnUse"><rect width="4" height="4"></rect></clipPath></svg></li><li><svg viewBox="0 0 4 4"><linearGradient id="g2" gradientUnits="objectBoundingBox"><stop offset="0"></stop></linearGradient><clipPath id="c2" data-label="objectBoundingBox"><rect width="4" height="4"></rect></clipPath></svg></li><li><svg viewBox="0 0 4 4"><linearGradient id="g3" gradientUnits="userSpaceOnUse"><stop offset="0"></stop></linearGradient><clipPath id="c3" data-label="userSpaceOnUse"><rect width="4" height="4"></rect></clipPath></svg></li><!--/pyreon-for:1 2 3--></ul>'
+
+/**
+ * camelCase attributes on SVG elements, as constants and as functions: the ones
+ * that SVG reads, or (`unknown`) HTML names that mean nothing there.
+ */
+export function svgAttrTree(kind: 'real' | 'unknown', live: () => string): VNode {
+  if (kind === 'unknown') return h('svg', { viewBox: live }, h('g', { id: 'g', colSpan: '2', rowSpan: live, tabIndex: '0' }))
+
+  return h(
+    'svg',
+    { viewBox: live, preserveAspectRatio: 'none' },
+    h('linearGradient', { id: 'g', gradientUnits: 'userSpaceOnUse', spreadMethod: live, tabIndex: '0' }),
+  )
+}
+
+export const SVG_ATTR_SSR = {
+  real:
+    '<svg viewBox="0 0 1 1" preserveAspectRatio="none">' +
+    '<linearGradient id="g" gradientUnits="userSpaceOnUse" spreadMethod="0 0 1 1" tabindex="0"></linearGradient></svg>',
+  unknown: '<svg viewBox="0 0 1 1"><g id="g" colspan="2" rowspan="0 0 1 1" tabindex="0"></g></svg>',
+}

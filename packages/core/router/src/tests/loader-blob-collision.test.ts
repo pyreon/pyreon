@@ -3,8 +3,8 @@
  * Same-path collision in the SSR hydration blob (review follow-up to the
  * data-endpoint collision fix): a layout and its index page share a path,
  * and plain path-keying last-wins-overwrote one record's data. The blob
- * now keys the first record at a path bare (back-compat) and subsequent
- * same-path records as `path#<occurrence>`.
+ * keys the first record at a path bare and subsequent same-path records as
+ * `path#<occurrence>` (more cases: `loader-data-per-loader.test.ts`).
  */
 import { h } from '@pyreon/core'
 import { describe, expect, it } from 'vitest'
@@ -36,18 +36,10 @@ describe('hydration blob — same-path layout+page collision', () => {
     expect(client._loaderData.get(page)).toEqual({ who: 'PAGE' })
   })
 
-  it('non-colliding chains keep the EXACT legacy bare-path format', () => {
+  it('non-colliding chains keep the plain path', () => {
     const page = { path: '/about', component: C } as RouteRecord
     const router = createRouter({ routes: [{ path: '/', component: C, children: [page] } as RouteRecord], mode: 'history', url: '/about' }) as RouterInstance
     router._loaderData.set(page, { a: 1 })
     expect(serializeLoaderData(router)).toEqual({ '/about': { a: 1 } })
-  })
-
-  it('hydrate falls back to the bare key for blobs from OLDER servers', () => {
-    const { layout, page, routes } = chainRoutes()
-    const client = createRouter({ routes, mode: 'history', url: '/dash' }) as RouterInstance
-    hydrateLoaderData(client, { '/dash': { who: 'SHARED' } }) // legacy blob
-    expect(client._loaderData.get(layout)).toEqual({ who: 'SHARED' })
-    expect(client._loaderData.get(page)).toEqual({ who: 'SHARED' }) // pre-fix parity
   })
 })

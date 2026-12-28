@@ -306,7 +306,7 @@ export default function SiteNav(props: { path: string }) {
   // Opening the sheet moves focus to its first link. The sheet renders in the
   // same update that activates the trap; `initialFocus` runs after it (#4355).
   useFocusTrap(() => headerEl, {
-    active: () => sheetOpen(),
+    enabled: () => sheetOpen(),
     initialFocus: () => headerEl?.querySelector<HTMLElement>(`#${SHEET_ID} a`) ?? null,
   })
 

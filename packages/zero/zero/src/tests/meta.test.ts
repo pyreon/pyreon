@@ -161,6 +161,32 @@ describe('buildMetaTags', () => {
     expect(twitterImage?.content).toBe('/og/default-de.png')
   })
 
+  it('the OG image and the favicon links are under the base path of the app', () => {
+    vi.stubGlobal('__ZERO_BASE__', '/app/')
+    try {
+      const favicon = { source: './icon.svg', locales: { de: { source: './icon-de.svg' } } }
+      const tags = buildMetaTags({ title: 'Page', ogTemplate: 'default', favicon })
+      const german = buildMetaTags({ title: 'Page', image: '/own.jpg', locale: 'de', favicon })
+
+      expect(tags.meta.find((m) => m.property === 'og:image')?.content).toBe('/app/og/default.png')
+      expect(tags.link.find((l) => l.rel === 'manifest')?.href).toBe('/app/site.webmanifest')
+      expect(german.link.find((l) => l.rel === 'manifest')?.href).toBe('/app/de/site.webmanifest')
+      // A URL that the app writes itself stays as it is.
+      expect(german.meta.find((m) => m.property === 'og:image')?.content).toBe('/own.jpg')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('a dark favicon gives a link for each theme, as the plugin does in index.html', () => {
+    const { link } = buildMetaTags({ title: 'Page', favicon: { source: './icon.svg', darkSource: './dark.svg' } })
+
+    expect(link.filter((l) => l.type === 'image/svg+xml').map((l) => `${l['data-favicon-theme']} ${l.href}`)).toEqual([
+      'light /favicon-light.svg',
+      'dark /favicon-dark.svg',
+    ])
+  })
+
   it('explicit image overrides ogTemplate', () => {
     const tags = buildMetaTags({
       title: 'Page',

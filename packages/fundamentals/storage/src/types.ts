@@ -43,10 +43,10 @@ export interface IndexedDBSignal<T> extends StorageSignal<T> {
  * Base options shared by all storage hooks.
  */
 export interface StorageOptions<T> {
-  /** Custom serializer — default: JSON.stringify */
-  serializer?: (value: T) => string
-  /** Custom deserializer — default: JSON.parse */
-  deserializer?: (raw: string) => T
+  /** Custom serialize — default: JSON.stringify */
+  serialize?: (value: T) => string
+  /** Custom deserialize — default: JSON.parse */
+  deserialize?: (raw: string) => T
   /**
    * Called on a storage FAILURE. Two failure modes reach it:
    *
@@ -82,10 +82,18 @@ export interface StorageOptions<T> {
    * current shape. Called with the old persisted value and the version it was
    * stored under (a value with no envelope — written before versioning was
    * added — is treated as version `0`). Returns the migrated value; it is used
-   * as-is (NOT re-run through `deserializer`). Only consulted when a `version`
+   * as-is (NOT re-run through `deserialize`). Only consulted when a `version`
    * mismatch is detected on read.
    */
   migrate?: (persisted: unknown, fromVersion: number) => T
+  /**
+   * Whether the value belongs to the signed-in user. Default `true`:
+   * `resetScope('user')` (from `@pyreon/reactivity`) deletes it at sign-out,
+   * also when this page does not use it, and the signal goes back to its
+   * default. Set `false` for what every user of the browser shares, such as a
+   * theme or a language.
+   */
+  perUser?: boolean | undefined
   /**
    * Debounce the persistence WRITE by this many ms (localStorage /
    * sessionStorage only). The signal still updates SYNCHRONOUSLY on every

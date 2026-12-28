@@ -105,8 +105,8 @@ describe('the month view', () => {
     const conf = root.querySelector<HTMLElement>('[data-key^="Conference"]')!
     expect(conf.getAttribute('aria-label')).toBe('Conference, Monday 16 November – Wednesday 18 November, all day')
     expect(conf.hasAttribute('data-all-day')).toBe(true)
-    expect(css(conf, '--pcal-span')).toBe('3')
-    expect(css(conf, '--pcal-lane')).toBe('1')
+    expect(css(conf, '--pyreon-calendar-span')).toBe('3')
+    expect(css(conf, '--pyreon-calendar-lane')).toBe('1')
     // a long event: one button per week row, each continuing from and into its neighbours except the first and the last
     const long = [...root.querySelectorAll<HTMLElement>('[data-key^="long"]')]
     expect(long).toHaveLength(6)
@@ -128,8 +128,8 @@ describe('the month view', () => {
 
   it("passes an event's colour through as a CSS variable only when it is a plain colour", () => {
     const { root } = make({ events: () => [ev('red', '2026-11-18T09:00', '2026-11-18T10:00', { color: 'rgb(200, 0, 0)' }), ev('evil', '2026-11-19T09:00', '2026-11-19T10:00', { color: 'red;background:url(x)' })] })
-    expect(css(root.querySelector('[data-key^="red"]')!, '--pcal-event')).toBe('rgb(200, 0, 0)')
-    expect(css(root.querySelector('[data-key^="evil"]')!, '--pcal-event')).toBe('')
+    expect(css(root.querySelector('[data-key^="red"]')!, '--pyreon-calendar-event')).toBe('rgb(200, 0, 0)')
+    expect(css(root.querySelector('[data-key^="evil"]')!, '--pyreon-calendar-event')).toBe('')
     expect(root.querySelector('[data-key^="evil"]')!.getAttribute('style')).not.toContain('url')
   })
 
@@ -245,8 +245,8 @@ describe('the month view', () => {
     const { root, calendar } = make({ hiddenDays: [6, 7] })
     calendar.setCursor('2026-11-20')
     expect(root.querySelectorAll('[role=columnheader]')).toHaveLength(5)
-    expect(css(root.querySelector('[role=grid]')!, '--pcal-days')).toBe('5')
-    expect(css(root.querySelector('[role=grid]')!, '--pcal-capacity')).toBe('3')
+    expect(css(root.querySelector('[role=grid]')!, '--pyreon-calendar-days')).toBe('5')
+    expect(css(root.querySelector('[role=grid]')!, '--pyreon-calendar-capacity')).toBe('3')
     cell(root, '2026-11-20').focus()
     press('ArrowRight')
     expect(calendar.cursor().date).toBe('2026-11-23')
@@ -276,13 +276,13 @@ describe('the month view', () => {
     const { root } = make({ events: () => many, monthCapacity: 2, onSelect }, { onMore })
     const more = root.querySelector<HTMLElement>('.pcal-more')!
     expect(more.textContent).toBe('3 more')
-    expect(css(more, '--pcal-lane')).toBe('2')
+    expect(css(more, '--pyreon-calendar-lane')).toBe('2')
     expect(more.closest('.pcal-day')!.getAttribute('data-date')).toBe('2026-11-18')
     expect(root.querySelectorAll('.pcal-more')).toHaveLength(1)
     expect(cell(root, '2026-11-18').querySelectorAll('.pcal-event')).toHaveLength(2)
     // the week with the "+N more" row has one more lane
-    expect(css(more.closest('.pcal-week')!, '--pcal-lanes')).toBe('3')
-    expect(css(cell(root, '2026-11-02').closest('.pcal-week')!, '--pcal-lanes')).toBe('0')
+    expect(css(more.closest('.pcal-week')!, '--pyreon-calendar-lanes')).toBe('3')
+    expect(css(cell(root, '2026-11-02').closest('.pcal-week')!, '--pyreon-calendar-lanes')).toBe('0')
     more.click()
     expect(onMore).toHaveBeenCalledWith('2026-11-18', more)
     expect(onSelect).not.toHaveBeenCalled()
@@ -364,7 +364,7 @@ describe('the month view', () => {
 
 describe('the time grid', () => {
   /** top, height, inline start, inline size, slots and colour of a block. */
-  const box = (el: Element): string[] => ['top', 'height', 'inset-inline-start', 'inline-size', '--pcal-slots', '--pcal-event'].map((p) => css(el, p))
+  const box = (el: Element): string[] => ['top', 'height', 'inset-inline-start', 'inline-size', '--pyreon-calendar-slots', '--pyreon-calendar-event'].map((p) => css(el, p))
   const week = (extra: Partial<CalendarOptions> = {}, props: Record<string, unknown> = {}, dir?: string) => make({ view: 'week', ...extra }, props, dir)
 
   it('has a header row, an all-day row, a gutter of times and 48 slot rows of 7 days', () => {
@@ -373,7 +373,7 @@ describe('the time grid', () => {
     expect(calendar.title()).toMatch(/^16\s?–\s?22 Nov 2026$/)
     expect(grid.getAttribute('aria-label')).toBe(`Calendar, time grid, ${calendar.title()}`)
     expect(grid.getAttribute('aria-colcount')).toBe('8')
-    expect(css(grid, '--pcal-columns')).toBe('7')
+    expect(css(grid, '--pyreon-calendar-columns')).toBe('7')
     expect(root.querySelectorAll('.pcal-colhead')).toHaveLength(7)
     expect([...root.querySelectorAll('.pcal-colhead-weekday')].map((e) => e.textContent)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
     expect([...root.querySelectorAll('.pcal-colhead-date')].map((e) => e.textContent)).toEqual(['16', '17', '18', '19', '20', '21', '22'])
@@ -388,7 +388,7 @@ describe('the time grid', () => {
     expect([...root.querySelectorAll('.pcal-row .pcal-gutter-cell span')].slice(0, 3).map((e) => e.textContent)).toEqual(['00:00', '00:30', '01:00'])
     expect(root.querySelector('.pcal-allday .pcal-gutter-cell')!.textContent).toBe('All day')
     expect([...root.querySelectorAll('.pcal-allday-event')].map((e) => e.getAttribute('data-key')!.split(':')[0])).toEqual(['Conference', 'Public holiday'])
-    expect(css(root.querySelector('.pcal-allday')!, '--pcal-lanes')).toBe('2')
+    expect(css(root.querySelector('.pcal-allday')!, '--pyreon-calendar-lanes')).toBe('2')
     expect(root.querySelector('.pcal-allday-cell[data-date="2026-11-16"] .pcal-sr')!.textContent).toBe('Monday 16 November, All day')
     expect(slot(root, '2026-11-18', 540).querySelector('.pcal-sr')!.textContent).toBe('Wednesday 18 November, 09:00')
   })

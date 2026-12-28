@@ -205,7 +205,7 @@ function PostsTable(props: { posts: PostsFeature }) {
 
   return (
     <Stack>
-      <form onSubmit={add} aria-label="New post" noValidate>
+      <form method="post" onSubmit={add} aria-label="New post" noValidate>
       <AddRow>
         <PaperField>
           <input

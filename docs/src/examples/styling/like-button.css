@@ -1,0 +1,15 @@
+.like {
+  padding: 0.6rem 1.25rem;
+  font: inherit;
+  font-weight: 600;
+  color: #0c857b;
+  background: transparent;
+  border: 1px solid #0c857b;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.like-on {
+  color: white;
+  background: #0c857b;
+}

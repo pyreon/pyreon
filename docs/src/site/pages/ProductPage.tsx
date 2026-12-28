@@ -16,7 +16,6 @@ import { comingFromTitle, RecipeCard } from '../kit/recipe'
 import { BeforeAfter, ComingFrom } from '../kit/code'
 import { InstallCommand, Pill } from '../kit/controls'
 import { ctaStackOnPhone } from '../kit/cta'
-import { useLinkClick } from '../kit/link'
 import { Section, SectionHead } from '../kit/layout'
 import { AutoGrid, Cluster, Stack, Wrap } from '../kit/primitives'
 import { Reveal } from '../kit/motion'
@@ -139,7 +138,6 @@ function Extra(props: { section: ExtraSection; svgs?: Record<string, { alt: stri
 
 export function ProductPage(props: { data: ProductData }) {
   const d = props.data
-  const click = useLinkClick()
   const Demo = DEMOS[d.demo.component]
   const extra = d.extraSections ?? EXTRA_SECTIONS[d.id] ?? EXTRA_SECTIONS_MORE[d.id] ?? []
   // The product's docs overview (`_docs.json#overviews`); a product's docs page is not always `/docs/<id>`.
@@ -382,7 +380,7 @@ export function ProductPage(props: { data: ProductData }) {
             <For each={PRODUCTS} by={(p) => p.id}>
               {(p) => (
                 <li>
-                  <SwitchLink href={productHref(p.id)} aria-current={p.id === d.id ? 'page' : undefined} onClick={click(productHref(p.id))}>
+                  <SwitchLink href={productHref(p.id)} aria-current={p.id === d.id ? 'page' : undefined}>
                     {p.name}
                   </SwitchLink>
                 </li>

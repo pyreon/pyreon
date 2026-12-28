@@ -1,27 +1,16 @@
 // Round-2 follow-up — global `beforeEach` / `afterEach` guards on
 // `createRouter({ ... })`.
 //
-// Runtime additions in PyreonRouter (Swift + Kotlin) carry the guard
-// chain — beforeEach runs before push/replace (any false → block);
-// afterEach runs after the path commit (fan-out, side effects only).
+// Both go into the router's CONSTRUCTOR, so they cover the initial path (the link that opened the app) as well as every
+// push / replace. beforeEach decides whether a path is committed (any false → not), afterEach runs once it is.
 //
-// Compiler emit:
-//   Swift  → `@State private var router: PyreonRouter = {
-//              let r = PyreonRouter()
-//              r.beforeEachGuards.append(authGuard)
-//              r.afterEachHooks.append(logHook)
-//              return r
-//            }()`
-//   Kotlin → `val router = remember { PyreonRouter().apply {
-//              beforeEachGuards.add(::authGuard)
-//              afterEachHooks.add(::logHook)
-//            } }`
+//   Swift  → `@State private var router = PyreonRouter(beforeEach: [authGuard], afterEach: [logHook])`
+//   Kotlin → `val router = remember { PyreonRouter(beforeEach = listOf<(String) -> Boolean>(::authGuard),
+//              afterEach = listOf<(String) -> Unit>(::logHook)) }`
 //
-// Conservative parse: only IDENTIFIER REFS captured. Inline arrow
-// bodies (`beforeEach: [(p) => isAuthed()]`) now lower too (native-router-guard-shapes.test.ts) — (formerly closure-
-// emit + capture machinery is a follow-up) but now WARN by name rather
-// than dropping silently — a vanished guard would leave the route
-// ungated on native, a security foot-gun.
+// Inline guards (`beforeEach: [(to) => …]`) lower to a file-level helper
+// (native-router-guard-shapes.test.ts). A guard that cannot be lowered is a
+// compile error; it is never left out.
 
 import { describe, expect, it } from 'vitest'
 import { transform } from '../index'
@@ -40,24 +29,21 @@ function App() {
 
 describe('Round-2 follow-up — global beforeEach / afterEach guards on createRouter', () => {
   describe('Swift', () => {
-    it('emits closure-init that appends each beforeEach guard', () => {
+    it('passes the beforeEach guards to the constructor', () => {
       const out = transform(
         src(`createRouter({ routes: [{ path: '/', component: HomePage }], beforeEach: [authGuard] })`),
         { target: 'swift' },
       ).code
-      expect(out).toContain('@State private var router: PyreonRouter = {')
-      expect(out).toContain('let r = PyreonRouter()')
-      expect(out).toContain('r.beforeEachGuards.append(authGuard)')
-      expect(out).toContain('return r')
-      expect(out).toContain('}()')
+      expect(out).toContain('@State private var router = PyreonRouter(beforeEach: [authGuard])')
+      expect(out).not.toContain('.beforeEach')
     })
 
-    it('emits closure-init that appends each afterEach hook', () => {
+    it('passes the afterEach hooks to the constructor', () => {
       const out = transform(
         src(`createRouter({ routes: [{ path: '/', component: HomePage }], afterEach: [logHook] })`),
         { target: 'swift' },
       ).code
-      expect(out).toContain('r.afterEachHooks.append(logHook)')
+      expect(out).toContain('= PyreonRouter(afterEach: [logHook])')
     })
 
     it('handles BOTH beforeEach AND afterEach in one config', () => {
@@ -65,11 +51,10 @@ describe('Round-2 follow-up — global beforeEach / afterEach guards on createRo
         src(`createRouter({ routes: [{ path: '/', component: HomePage }], beforeEach: [authGuard], afterEach: [logHook] })`),
         { target: 'swift' },
       ).code
-      expect(out).toContain('r.beforeEachGuards.append(authGuard)')
-      expect(out).toContain('r.afterEachHooks.append(logHook)')
+      expect(out).toContain('= PyreonRouter(beforeEach: [authGuard], afterEach: [logHook])')
     })
 
-    it('multiple guards in the same array each get their own append', () => {
+    it('multiple guards in the same array keep their order', () => {
       const out = transform(
         `
         function g1(p) { return true }
@@ -82,8 +67,7 @@ describe('Round-2 follow-up — global beforeEach / afterEach guards on createRo
         `,
         { target: 'swift' },
       ).code
-      expect(out).toContain('r.beforeEachGuards.append(g1)')
-      expect(out).toContain('r.beforeEachGuards.append(g2)')
+      expect(out).toContain('= PyreonRouter(beforeEach: [g1, g2])')
     })
 
     it('falls back to bare init when NO guards configured (back-compat)', () => {
@@ -92,28 +76,24 @@ describe('Round-2 follow-up — global beforeEach / afterEach guards on createRo
         { target: 'swift' },
       ).code
       expect(out).toContain('@State private var router = PyreonRouter()')
-      // NO closure-init shape.
-      expect(out).not.toContain('beforeEachGuards.append')
-      expect(out).not.toContain('afterEachHooks.append')
     })
   })
 
   describe('Kotlin', () => {
-    it('emits apply{} block adding each beforeEach guard via :: member ref', () => {
+    it('passes the beforeEach guards to the constructor as :: references', () => {
       const out = transform(
         src(`createRouter({ routes: [{ path: '/', component: HomePage }], beforeEach: [authGuard] })`),
         { target: 'kotlin' },
       ).code
-      expect(out).toContain('val router = remember { PyreonRouter().apply {')
-      expect(out).toContain('beforeEachGuards.add(::authGuard)')
+      expect(out).toContain('val router = remember { PyreonRouter(beforeEach = listOf<(String) -> Boolean>(::authGuard)) }')
     })
 
-    it('emits apply{} block adding each afterEach hook', () => {
+    it('passes the afterEach hooks to the constructor', () => {
       const out = transform(
         src(`createRouter({ routes: [{ path: '/', component: HomePage }], afterEach: [logHook] })`),
         { target: 'kotlin' },
       ).code
-      expect(out).toContain('afterEachHooks.add(::logHook)')
+      expect(out).toContain('PyreonRouter(afterEach = listOf<(String) -> Unit>(::logHook))')
     })
 
     it('falls back to bare remember{} when NO guards configured', () => {
@@ -122,8 +102,6 @@ describe('Round-2 follow-up — global beforeEach / afterEach guards on createRo
         { target: 'kotlin' },
       ).code
       expect(out).toContain('val router = remember { PyreonRouter() }')
-      expect(out).not.toContain('beforeEachGuards.add')
-      expect(out).not.toContain('afterEachHooks.add')
     })
   })
 
@@ -141,7 +119,7 @@ describe('Round-2 follow-up — global beforeEach / afterEach guards on createRo
       )
       // A dropped inline guard left the route ungated on native — a security foot-gun. It is now a file-level helper
       // wired like a named guard (the shapes that still cannot lower warn: native-router-guard-shapes.test.ts).
-      expect(res.code).toMatch(/r\.beforeEachGuards\.append\(__pyreonGuard\d+\)/)
+      expect(res.code).toMatch(/PyreonRouter\(beforeEach: \[__pyreonGuard\d+\]\)/)
       expect(res.warnings.filter((w) => w.includes('router `beforeEach`'))).toEqual([])
     })
 
@@ -157,12 +135,12 @@ describe('Round-2 follow-up — global beforeEach / afterEach guards on createRo
         `,
         { target: 'swift' },
       )
-      expect(res.code).toContain('beforeEachGuards.append(authGuard)')
+      expect(res.code).toContain('PyreonRouter(beforeEach: [authGuard])')
       expect(res.warnings.some((w) => w.includes('router `beforeEach`'))).toBe(false)
     })
 
-    it('non-array beforeEach value is silently dropped', () => {
-      const out = transform(
+    it('a beforeEach that is not an array literal is a compile error naming the form that works', () => {
+      const compile = (): unknown => transform(
         `
         function authGuard(p) { return true }
         function HomePage() { return <Text>x</Text> }
@@ -172,10 +150,9 @@ describe('Round-2 follow-up — global beforeEach / afterEach guards on createRo
         }
         `,
         { target: 'swift' },
-      ).code
-      // Singular form not supported — array required.
-      expect(out).toContain('@State private var router = PyreonRouter()')
-      expect(out).not.toContain('beforeEachGuards.append')
+      )
+      expect(compile).toThrow('router `beforeEach` cannot be lowered to iOS/Android: `authGuard` is not an array literal')
+      expect(compile).toThrow('Write `beforeEach: [guard]`')
     })
   })
 })

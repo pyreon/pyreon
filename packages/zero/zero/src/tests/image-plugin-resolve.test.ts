@@ -44,7 +44,7 @@ const ctx = {
 
 function makePlugin(svg = false) {
   const p: any = imagePlugin(svg ? { svg: true } : {})
-  p.configResolved({ root: tmp, build: { outDir: 'dist' }, command: 'serve' })
+  p.configResolved({ root: tmp, base: '/', build: { outDir: 'dist' }, command: 'serve' })
   return p
 }
 
@@ -123,7 +123,7 @@ describe('imagePlugin loadDevImage — dev serves /@fs/ for absolute paths (regr
   // would pull sharp into loadDevImage's generatePlaceholder).
   const devPlugin = () => {
     const p: any = imagePlugin({ placeholder: 'none' })
-    p.configResolved({ root: tmp, build: { outDir: 'dist' }, command: 'serve' })
+    p.configResolved({ root: tmp, base: '/', build: { outDir: 'dist' }, command: 'serve' })
     return p
   }
   // The imagePlugin's emitDescriptor() wraps the descriptor JSON with

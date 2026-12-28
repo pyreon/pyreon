@@ -16,24 +16,24 @@ It ships:
 
 ## Installation
 
-`@pyreon/storybook` requires `storybook` itself as a peer dependency (`>=8.0.0`). Install both as dev dependencies:
+`@pyreon/storybook` has two peer dependencies: `storybook` and its Vite builder, `@storybook/builder-vite` (`>=8.0.0`). Install all three as dev dependencies, and keep the two from Storybook on one version:
 
 :::code-group
 
 ```bash [npm]
-npm install -D @pyreon/storybook storybook
+npm install -D @pyreon/storybook storybook @storybook/builder-vite
 ```
 
 ```bash [bun]
-bun add -D @pyreon/storybook storybook
+bun add -D @pyreon/storybook storybook @storybook/builder-vite
 ```
 
 ```bash [pnpm]
-pnpm add -D @pyreon/storybook storybook
+pnpm add -D @pyreon/storybook storybook @storybook/builder-vite
 ```
 
 ```bash [yarn]
-yarn add -D @pyreon/storybook storybook
+yarn add -D @pyreon/storybook storybook @storybook/builder-vite
 ```
 
 :::

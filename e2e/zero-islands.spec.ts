@@ -95,11 +95,9 @@ test.describe('islands in @pyreon/zero (self-hydrating)', () => {
         }
       })
     })
-    // Trailing slash: `vite preview` serves the PRERENDERED
-    // `dist/island-demo/index.html` only for `/island-demo/`; `/island-demo`
-    // falls back to the root shell, where the route is client-MOUNTED and no
-    // server island exists to adopt.
-    await page.goto('/island-demo/')
+    // The PRERENDERED page: the home page here would mount the route in the
+    // browser, and no server island would exist to adopt.
+    await page.goto('/island-demo')
     await waitForHydration(page)
 
     const state = await page.evaluate(() => {

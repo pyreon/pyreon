@@ -8,7 +8,8 @@ export type ObjectValue = Partial<{
   id: SimpleValue
   key: SimpleValue
   itemId: SimpleValue
-  component: ElementType
+  /** A component for this item alone. A tag name is written in the list's `component`; a text here is data. */
+  component: ComponentFn<any>
 }> &
   Record<string, unknown>
 
@@ -34,7 +35,7 @@ export type ExtendedProps = {
  */
 export type SimpleProps<T extends SimpleValue> = {
   data: Array<T | MaybeNull>
-  /** A component to be rendered per item. */
+  /** What is rendered per item: a component, or a tag name such as `'li'`. */
   component: ElementType
   /**
    * Key under which each primitive value is exposed to `component` and
@@ -45,7 +46,7 @@ export type SimpleProps<T extends SimpleValue> = {
   /** Optional wrapper around each item. */
   wrapComponent?: ElementType
   /** Stable key per item (defaults to index). */
-  itemKey?: (item: T, index: number) => SimpleValue
+  by?: (item: T, index: number) => SimpleValue
   /** Extra props merged onto the rendered component, optionally per-item. */
   itemProps?: TObj | ((item: { [k: string]: T }, ext: ExtendedProps) => TObj)
   /** Extra props merged onto the wrapper, optionally per-item. */
@@ -60,14 +61,14 @@ export type SimpleProps<T extends SimpleValue> = {
  */
 export type ObjectProps<T extends ObjectValue> = {
   data: Array<T | MaybeNull>
-  /** Default component to be rendered per item (item-level `component` overrides). */
+  /** What is rendered per item: a component, or a tag name that gets the fields as attributes. An item can bring a component of its own. */
   component: ElementType
   /** `valueName` is meaningless when iterating objects — TS forbids it. */
   valueName?: never
   /** Optional wrapper around each item. */
   wrapComponent?: ElementType
   /** Stable key per item — pick a key from the item, or compute it. */
-  itemKey?: keyof T | ((item: T, index: number) => SimpleValue)
+  by?: keyof T | ((item: T, index: number) => SimpleValue)
   /** Extra props merged onto the rendered component, optionally per-item. */
   itemProps?: TObj | ((item: T, ext: ExtendedProps) => TObj)
   /** Extra props merged onto the wrapper, optionally per-item. */
@@ -84,7 +85,7 @@ export type ChildrenProps = {
   data?: never
   component?: never
   valueName?: never
-  itemKey?: never
+  by?: never
   wrapComponent?: ElementType
   itemProps?: TObj | ((_: Record<string, never>, ext: ExtendedProps) => TObj)
   wrapProps?: TObj | ((_: Record<string, never>, ext: ExtendedProps) => TObj)
@@ -112,7 +113,7 @@ export type LooseProps = Partial<{
   wrapComponent: ElementType
   itemProps: PropsCallback
   wrapProps: PropsCallback
-  itemKey:
+  by:
     | keyof ObjectValue
     | ((item: SimpleValue | Omit<ObjectValue, 'component'>, index: number) => SimpleValue)
 }>

@@ -21,7 +21,7 @@
  * the same class tokens and the same style declarations.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _lc, Fragment, h } from '@pyreon/core'
+import { Fragment, h } from '@pyreon/core'
 import * as server from '@pyreon/runtime-server'
 import { renderToStream, renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -43,14 +43,14 @@ const lower = (code: string) =>
 
 function compileServer(src: string, scope: Record<string, unknown>, ssrTemplate: boolean): () => unknown {
   const { code } = transformJSX(src, 'case.tsx', { ssr: true, ssrTemplate })
-  const deps = { h, Fragment, _lc, ...SERVER_HELPERS, ...scope }
+  const deps = { h, Fragment, ...SERVER_HELPERS, ...scope }
   const fn = new Function(...Object.keys(deps), `${lower(code)}\nreturn App`)
 
   return fn(...Object.values(deps)) as () => unknown
 }
 
 async function streamToString(vnode: unknown): Promise<string> {
-  const reader = renderToStream(vnode as never).getReader()
+  const reader = renderToStream(vnode as never).pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -142,8 +142,8 @@ describe('compiled literal children of kinetic items keep their hidden state on 
       const App = compileServer(src, { List }, ssrTemplate)
       const [a, b] = shape(await renderToString(h(App as never, null) as never), 'li')
       expect(a!.style.color).toBe('red')
-      expect(a!.style['--stagger-index']).toBe('0')
-      expect(b!.style['--stagger-index']).toBe('1')
+      expect(a!.style['--pyreon-kinetic-index']).toBe('0')
+      expect(b!.style['--pyreon-kinetic-index']).toBe('1')
     }
   })
 
@@ -152,7 +152,7 @@ describe('compiled literal children of kinetic items keep their hidden state on 
     const src = `const App = () => <List show={() => false}><li class="own">a</li><li>b</li></List>`
     const html = await renderToString(h(compileServer(src, { List }, true) as never, null) as never)
     const { code } = transformJSX(src, 'case.tsx')
-    const deps = { h, Fragment, _lc, _tpl, List }
+    const deps = { h, Fragment, _tpl, List }
     const App = new Function(...Object.keys(deps), `${lower(code)}\nreturn App`)(...Object.values(deps))
     const host = document.createElement('div')
     document.body.appendChild(host)

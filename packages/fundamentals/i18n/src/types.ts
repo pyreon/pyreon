@@ -37,7 +37,9 @@ export type InterpolationValue =
 /**
  * Interpolation values for translation strings. May also carry the reserved
  * option keys read by `t()`:
- * - `count` — drives pluralization (`key_one` / `key_other` / `key_zero`).
+ * - `count` — drives pluralization: the form of its plural category in the
+ *   current locale (`key_one`, `key_few`, …), then `key_other`. For 0,
+ *   `key_zero` is tried first in every language.
  * - `context` — gender/variant selector (`key_male`, combined with plural).
  * - `defaultValue` — returned (interpolated) when the key is missing.
  */
@@ -63,8 +65,15 @@ export type PluralRules = Record<string, (count: number) => string>
 
 /** Options for creating an i18n instance. */
 export interface I18nOptions {
-  /** The initial locale (e.g. "en"). */
-  locale: string
+  /**
+   * The locale: a tag (`'en'`), which the instance owns, or a signal the
+   * instance follows (zero's `routeLocale`, or your own): `i18n.locale` IS
+   * that signal, so a write to it switches the owner.
+   *
+   * A tag is per request on a server, so a module-level instance is safe
+   * there: `i18n.locale.set()` during a request changes that request only.
+   */
+  locale: string | Signal<string>
   /** Fallback locale used when a key is missing in the active locale. */
   fallbackLocale?: string
   /** Static messages keyed by locale. */
@@ -129,7 +138,7 @@ export interface I18nInstance<TKey extends string = string> {
    *
    * Interpolation: "Hello {{name}}" + { name: "Alice" } → "Hello Alice"
    * Inline formats: "Total {{amount, currency}}" / "{{when, date}}" / "{{n, relativetime, day}}"
-   * Pluralization: key with "_one", "_other", "_zero" suffixes + { count: N }
+   * Pluralization: { count: N } → tries "key_<category>" ("_zero", "_one", "_two", "_few", "_many"), then "key_other"
    * Context/gender: { context: 'male' } → tries "key_male" (combined with plural)
    * Default value: { defaultValue: 'Fallback' } returned (interpolated) if missing
    * Nesting: "Hello $t(common:appName)" resolves the referenced key inline
@@ -205,17 +214,30 @@ export interface I18nInstance<TKey extends string = string> {
   /**
    * Whether any namespace is currently being loaded.
    */
-  isLoading: Computed<boolean>
+  pending: Computed<boolean>
+
+  /**
+   * Why a namespace of the current locale (or of one it falls back to) could not be loaded, the newest failure
+   * first; `undefined` when nothing is missing. Loading that namespace again, or adding its messages, clears it.
+   */
+  error: () => unknown
 
   /**
    * Set of namespaces that have been loaded for the current locale.
    */
-  loadedNamespaces: Computed<Set<string>>
+  loadedNamespaces: () => Set<string>
 
   /**
-   * Check if a translation key exists in the current locale.
+   * Whether `t(key, values)` finds a text, in the current locale or a fallback.
+   * Takes the values of `t` because `context` and `count` choose the text.
+   * Without a `count`, a text that has only plural forms (`items_one`,
+   * `items_other`) exists too.
+   *
+   * Reactive like `t`: a read in JSX or an effect follows the locale and
+   * messages that load later. For one answer that does not follow, use
+   * `untrack(() => i18n.exists(key))`.
    */
-  exists: (key: string) => boolean
+  exists: (key: string, values?: InterpolationValues) => boolean
 
   /**
    * Add translations for a locale (merged with existing).

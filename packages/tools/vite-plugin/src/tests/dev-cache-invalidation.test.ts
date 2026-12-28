@@ -30,14 +30,8 @@ beforeEach(() => {
 })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
-// NOTE the extension: the transform hook returns early for a bare
-// `.ts` file, so an island declared in one is never scanned. Every spec
-// here uses `.tsx`, which is what a component file is.
-//
-// The scanner matches `island(() => import('…'), { … })` — an options
-// block is REQUIRED. A nameless call is auto-named by `injectIslandNames`
-// first; using the already-named shape here keeps this file about
-// invalidation rather than about naming, which has its own suite.
+// The island has a name of its own, which keeps this file about invalidation:
+// `island-calls.test.ts` holds how a call without one gets its name.
 const ISLAND_SRC = `import { island } from '@pyreon/server/client'
 export const Widget = island(() => import('./Widget'), { name: 'Widget', hydrate: 'load' })
 `
@@ -85,11 +79,11 @@ function boot(command = 'serve') {
 }
 
 describe('an island declaration invalidates the registry module', () => {
-  it('invalidates when a transform CHANGES the registry', async () => {
+  it.each(['tsx', 'ts'])('invalidates when a transform CHANGES the registry (.%s)', async (ext) => {
     // Without it the virtual registry module keeps its previous content,
     // so a newly-added island is never hydrated until a server restart.
     const p = boot()
-    const file = join(root, 'src', 'Widget.island.tsx')
+    const file = join(root, 'src', `Widget.island.${ext}`)
     writeFileSync(file, ISLAND_SRC)
     await p.transform(ISLAND_SRC, file)
     expect(p.invalidated.join(' '), 'the islands registry must be invalidated')

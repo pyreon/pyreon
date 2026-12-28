@@ -1,7 +1,7 @@
 import { useQuery } from '@pyreon/query'
 import { useHead } from '@pyreon/head'
 import { Link } from '@pyreon/zero/link'
-import { useTypedSearchParams } from '@pyreon/router'
+import { useUrlState } from '@pyreon/url-state'
 import StoryRow from './StoryRow'
 import type { FeedKind } from '../lib/api'
 import { fetchFeed } from '../lib/api'
@@ -18,8 +18,8 @@ export default function FeedPage(props: FeedPageProps) {
     title: `${props.title} — Hacker News (Pyreon)`,
   })
 
-  const [search] = useTypedSearchParams({ page: 'number' })
-  const page = () => Math.max(1, search().page || 1)
+  const pageParam = useUrlState('page', 1)
+  const page = () => Math.max(1, pageParam())
   const prefs = usePrefs()
 
   const query = useQuery(() => ({
@@ -51,14 +51,14 @@ export default function FeedPage(props: FeedPageProps) {
           return (
             <>
               {p > 1 ? (
-                <Link href={`${props.pathBase}${p > 2 ? `?page=${p - 1}` : ''}`} prefetch="hover">
+                <Link to={`${props.pathBase}${p > 2 ? `?page=${p - 1}` : ''}`} prefetch="intent">
                   ‹ prev
                 </Link>
               ) : (
                 <span class="disabled">‹ prev</span>
               )}
               <span class="page-indicator"> · page {p} · </span>
-              <Link href={`${props.pathBase}?page=${p + 1}`} prefetch="hover">
+              <Link to={`${props.pathBase}?page=${p + 1}`} prefetch="intent">
                 more ›
               </Link>
             </>

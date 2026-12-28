@@ -1,5 +1,5 @@
 import { escapeXml, sanitizeColor, sanitizeHref, sanitizeImageSrc } from '../sanitize'
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getTextContent, warnUnknownNodeType } from '../nodes'
 import { sanitizeNumber } from './css'
 
@@ -9,7 +9,7 @@ import { sanitizeNumber } from './css'
  * No external dependencies — pure SVG string generation.
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -106,7 +106,7 @@ function renderNode(node: DocNode, ctx: RenderContext): string {
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
       const hs = p.headerStyle as { background?: string; color?: string } | undefined
       const striped = p.striped as boolean | undefined

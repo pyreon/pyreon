@@ -7,12 +7,14 @@
  * component+data prop pattern.
  */
 
-import type { VNode, VNodeChild } from '@pyreon/core'
-import { Fragment } from '@pyreon/core'
-import { isEmpty, render } from '@pyreon/ui-core'
+import type { VNodeChild } from '@pyreon/core'
+import { Fragment, h } from '@pyreon/core'
+import { _appComponent, _isVNode } from '@pyreon/core/internal'
+import { isEmpty, omit, render } from '@pyreon/ui-core'
 import { hasGetterProps } from '../../utils'
 import type {
   ChildrenProps,
+  ElementType,
   ExtendedProps,
   LooseProps,
   ObjectProps,
@@ -50,6 +52,7 @@ const classifyData = (data: unknown[]): ClassifiedData => {
 
   if (isSimple) return { type: 'simple', data: items as SimpleValue[] }
   if (isComplex) return { type: 'complex', data: items as ObjectValue[] }
+
   return null
 }
 
@@ -58,7 +61,7 @@ const RESERVED_PROPS = [
   'component',
   'wrapComponent',
   'data',
-  'itemKey',
+  'by',
   'valueName',
   'itemProps',
   'wrapProps',
@@ -77,6 +80,39 @@ const attachItemProps: AttachItemProps = ({ i, length }: { i: number; length: nu
     even: position % 2 === 0,
     position,
   }
+}
+
+/** One item: `component`, or the element of that name. To `render` a string is text, as it is among the children. */
+const renderItemAs = (component: ElementType | undefined, props: Record<string, unknown>): VNodeChild => {
+  if (typeof component !== 'string') return render(component, props)
+  // No `key` on the element, see renderChild.
+  const { key: _key, children, ...attributes } = props
+
+  // door: `component` is a tag name
+  return children === undefined ? h(component, attributes) : h(component, attributes, children as VNodeChild)
+}
+
+/** The fields that an element takes as HTML, in any spelling. */
+const HTML_FIELD = /^(?:innerhtml|dangerouslysetinnerhtml|srcdoc)$/i
+
+/** Development only: the warnings already printed, so that a long list prints one. */
+let told: Set<string> | undefined
+
+/** What an item gives to `component`: to a component all its fields, to an element only text and attributes. */
+const fieldsFor = (component: ElementType | undefined, item: ObjectValue): ObjectValue => {
+  const html = typeof component === 'string' ? Object.keys(item).filter((name) => HTML_FIELD.test(name)) : []
+  if (html.length === 0) return item
+  if (process.env.NODE_ENV !== 'production') {
+    const message =
+      `[Pyreon] <List component="${component as string}"> left out \`${html.join('`, `')}\` of an item: with a tag name, the ` +
+      'fields of an item are text and attributes, not HTML. Pass it in `itemProps`, or use a component.'
+    told ??= new Set()
+    // oxlint-disable-next-line no-console
+    if (!told.has(message)) console.warn(message)
+    told.add(message)
+  }
+
+  return omit(item, html) as ObjectValue
 }
 
 const Component = (props: LooseProps) => {
@@ -102,15 +138,16 @@ const Component = (props: LooseProps) => {
 
   const renderBody = (): VNodeChild => {
     const {
-      itemKey,
+      by: itemKey,
       valueName,
       children: rawChildren,
       component,
       data,
-      wrapComponent: Wrapper,
+      wrapComponent,
       wrapProps,
       itemProps,
     } = props
+    const Wrapper = _appComponent(wrapComponent)
 
     // Unwrap the Pyreon compiler's `() => x` accessor wrap. When the parent
     // emits `<Iterator>{items}</Iterator>` and the compiler-emitted form is
@@ -181,12 +218,8 @@ const Component = (props: LooseProps) => {
       }
 
       // if children is Fragment — check VNode type
-      if (
-        typeof children === 'object' &&
-        'type' in (children as VNode) &&
-        (children as VNode).type === Fragment
-      ) {
-        const fragmentChildren = (children as VNode).children as VNodeChild[]
+      if (_isVNode(children) && children.type === Fragment) {
+        const fragmentChildren = children.children
         const childrenLength = fragmentChildren.length
 
         return fragmentChildren.map((item, i) => renderChild(item, childrenLength, i))
@@ -229,10 +262,10 @@ const Component = (props: LooseProps) => {
 
           // No vnode `key` — see renderChild's note (keyed reuse = frozen rows
           // under the reactive path; whole-list replacement is correct).
-          return <Wrapper {...finalWrapProps}>{render(component, finalItemProps)}</Wrapper>
+          return <Wrapper {...finalWrapProps}>{renderItemAs(component, finalItemProps)}</Wrapper>
         }
 
-        return render(component, { key, ...finalItemProps })
+        return renderItemAs(component, { key, ...finalItemProps })
       })
     }
 
@@ -257,9 +290,12 @@ const Component = (props: LooseProps) => {
       if (length === 0) return null
 
       return complexData.map((item, i) => {
-        const { component: itemComponent, ...restItem } = item
+        const { component: own, ...rest } = item
+        // Only a component. A text there is data, and a field like the others.
+        const itemComponent = typeof own === 'function' ? own : undefined
         const renderItem = itemComponent ?? component
-        const key = getObjectKey(restItem, i)
+        const fields = fieldsFor(renderItem, itemComponent ? rest : item)
+        const key = getObjectKey(fields, i)
         const extendedProps = attachItemProps({
           i,
           length,
@@ -267,7 +303,7 @@ const Component = (props: LooseProps) => {
 
         const finalItemProps = {
           ...(itemProps ? injectItemProps(item, extendedProps) : {}),
-          ...restItem,
+          ...fields,
         }
 
         if (Wrapper && !itemComponent) {
@@ -275,10 +311,10 @@ const Component = (props: LooseProps) => {
 
           // No vnode `key` — see renderChild's note (keyed reuse = frozen rows
           // under the reactive path; whole-list replacement is correct).
-          return <Wrapper {...finalWrapProps}>{render(renderItem, finalItemProps)}</Wrapper>
+          return <Wrapper {...finalWrapProps}>{renderItemAs(renderItem, finalItemProps)}</Wrapper>
         }
 
-        return render(renderItem, { key, ...finalItemProps })
+        return renderItemAs(renderItem, { key, ...finalItemProps })
       })
     }
 
@@ -294,6 +330,7 @@ const Component = (props: LooseProps) => {
         const classified = classifyData(data)
         if (!classified) return null
         if (classified.type === 'simple') return renderSimpleArray(classified.data) as VNodeChild
+
         return renderComplexArray(classified.data) as VNodeChild
       }
 
@@ -347,7 +384,8 @@ export interface IteratorComponent {
   displayName?: string
 }
 
-const Iterator = Object.assign(Component, {
+// PURE, as in List: without it every import from this package carries the list code.
+const Iterator = /* @__PURE__ */ Object.assign(Component, {
   isIterator: true as const,
   RESERVED_PROPS,
 }) as unknown as IteratorComponent

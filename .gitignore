@@ -2,6 +2,7 @@ node_modules
 dist
 dist-cdn
 dist-ssr-base
+dist-isr
 lib
 # Template + example src/lib/ directories are real source content
 # (scaffolded into user projects, or committed as runtime test fixtures),

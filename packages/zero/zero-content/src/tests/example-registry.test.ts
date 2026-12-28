@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   _exampleCount,
   _exampleKeys,
@@ -122,15 +122,11 @@ describe('example-registry — registration + resolution', () => {
       expect(result).toBeNull()
     })
 
-    it('returns null + logs on loader error', async () => {
-      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    it('rejects with the cause when the module does not load', async () => {
       const loader = async () => {
         throw new Error('boom')
       }
-      const result = await loadExampleComponent(loader)
-      expect(result).toBeNull()
-      expect(errSpy).toHaveBeenCalled()
-      errSpy.mockRestore()
+      await expect(loadExampleComponent(loader)).rejects.toThrow('boom')
     })
   })
 })

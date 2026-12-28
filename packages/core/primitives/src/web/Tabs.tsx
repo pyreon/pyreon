@@ -1,7 +1,8 @@
 // Web implementation of `<Tabs>` / `<Tab>` — top-level tab navigation.
 
-import { createUniqueId, Fragment, h } from '@pyreon/core'
+import { createUniqueId, For, Fragment, h } from '@pyreon/core'
 import type { VNode, VNodeChild } from '@pyreon/core'
+import { _isVNode } from '@pyreon/core/internal'
 import { computed } from '@pyreon/reactivity'
 import type { TabProps, TabsProps } from '../types/navigation'
 import { Icon } from './Icon'
@@ -41,9 +42,6 @@ interface TabEntry {
   content: VNodeChild[]
 }
 
-const isVNode = (v: unknown): v is VNode =>
-  typeof v === 'object' && v !== null && 'type' in v && 'props' in v
-
 /** A label/icon prop the compiler may have emitted as a reactive thunk. */
 const readProp = (v: unknown): unknown => (typeof v === 'function' ? (v as () => unknown)() : v)
 
@@ -59,7 +57,7 @@ function collectTabs(children: unknown, out: TabEntry[]): TabEntry[] {
     for (const c of children) collectTabs(c, out)
     return out
   }
-  if (isVNode(children)) {
+  if (_isVNode(children)) {
     if (children.type === Fragment) {
       return collectTabs(
         children.children.length > 0 ? children.children : children.props.children,
@@ -76,12 +74,14 @@ function collectTabs(children: unknown, out: TabEntry[]): TabEntry[] {
         testId: typeof p['data-testid'] === 'string' ? (p['data-testid'] as string) : undefined,
         content: Array.isArray(content) ? (content as VNodeChild[]) : [content as VNodeChild],
       })
+
       return out
     }
   }
   if (process.env.NODE_ENV !== 'production') {
     console.warn('[Pyreon] <Tabs> children must be <Tab> elements; a non-<Tab> child was ignored.')
   }
+
   return out
 }
 
@@ -101,12 +101,22 @@ function collectTabs(children: unknown, out: TabEntry[]): TabEntry[] {
  * hidden, not destroyed — so switching tabs keeps each tab's state. That is
  * what SwiftUI's `TabView` and the Android runtime do, and the reason this is
  * a primitive rather than a conditional render.
+ *
+ * A tab can come and go (`{admin() ? <Tab … /> : null}`). It is known by its
+ * `value`: the others keep their button, their focus and their panel.
  */
 export const Tabs = (props: TabsProps): VNode => {
-  const tabs = collectTabs(props.children, [])
+  const tabs = computed(() => collectTabs(props.children, []))
   const uid = createUniqueId()
-  const tabId = (i: number): string => `${uid}-tab-${i}`
-  const panelId = (i: number): string => `${uid}-panel-${i}`
+  // By value, not by position: a tab in front of it may come or go. A value
+  // itself cannot be part of an id, because a space ends it in `aria-controls`.
+  const numbers = new Map<string, number>()
+  const idOf = (part: 'tab' | 'panel', value: string): string => {
+    const n = numbers.get(value) ?? numbers.size
+    numbers.set(value, n)
+
+    return `${uid}-${part}-${n}`
+  }
 
   // Router-bound tabs (`<Tabs router>`): the selection IS the router's active
   // tab, and selecting goes through the router — including re-selecting the
@@ -126,47 +136,47 @@ export const Tabs = (props: TabsProps): VNode => {
     return String(typeof v === 'function' ? (v as () => string)() : v)
   }
 
-  const select = (i: number, reselect = false): void => {
-    // Callers pass only in-range indices (a rendered button, or a keyboard
-    // step taken modulo the tab count).
-    const entry = tabs[i]!
+  const select = (value: string, reselect = false): void => {
     if (router !== undefined) {
-      if (entry.value !== selected() || reselect) router.selectTab(entry.value)
+      if (value !== selected() || reselect) router.selectTab(value)
       return
     }
-    if (entry.value === selected()) return
-    props.onChange!(entry.value)
+    if (value === selected()) return
+    props.onChange!(value)
   }
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (tabs.length === 0) return
+    const now = tabs()
+    if (now.length === 0) return
     const current = Math.max(
       0,
-      tabs.findIndex((t) => t.value === selected()),
+      now.findIndex((t) => t.value === selected()),
     )
     let next: number
     switch (e.key) {
       case 'ArrowRight':
       case 'ArrowDown':
-        next = (current + 1) % tabs.length
+        next = (current + 1) % now.length
         break
       case 'ArrowLeft':
       case 'ArrowUp':
-        next = (current - 1 + tabs.length) % tabs.length
+        next = (current - 1 + now.length) % now.length
         break
       case 'Home':
         next = 0
         break
       case 'End':
-        next = tabs.length - 1
+        next = now.length - 1
         break
       default:
         return
     }
     e.preventDefault()
-    select(next)
+    // In range: a step taken modulo the tab count.
+    const { value } = now[next]!
     const root = (e.currentTarget as HTMLElement).ownerDocument
-    root.getElementById(tabId(next))?.focus()
+    select(value)
+    root.getElementById(idOf('tab', value))?.focus()
   }
 
   // The roving tabindex needs exactly ONE tabbable tab. When `value` names no
@@ -174,9 +184,10 @@ export const Tabs = (props: TabsProps): VNode => {
   // selected, and a tabindex keyed only on selection would make every tab
   // `-1` — the whole tab bar unreachable by keyboard. WAI-ARIA's fallback is
   // the first tab.
-  const noneSelected = (): boolean => !tabs.some((t) => t.value === selected())
+  const isFallback = (t: TabEntry): boolean =>
+    tabs()[0]?.value === t.value && !tabs().some((other) => other.value === selected())
 
-  const buttons = tabs.map((t, i) => {
+  const button = (t: TabEntry): VNode => {
     const isSelected = (): boolean => selected() === t.value
     const label = t.label
     return h(
@@ -184,22 +195,22 @@ export const Tabs = (props: TabsProps): VNode => {
       {
         type: 'button',
         role: 'tab',
-        id: tabId(i),
+        id: idOf('tab', t.value),
         class: 'pyreon-tabs__tab',
-        'aria-controls': panelId(i),
+        'aria-controls': idOf('panel', t.value),
         'aria-selected': () => (isSelected() ? 'true' : 'false'),
-        tabindex: () => (isSelected() || (i === 0 && noneSelected()) ? 0 : -1),
+        tabindex: () => (isSelected() || isFallback(t) ? 0 : -1),
         'data-testid': t.testId,
         // A click on the active tab re-selects it (router tabs pop to root);
         // arrow-key activation never does.
-        onClick: () => select(i, true),
+        onClick: () => select(t.value, true),
       },
       t.icon !== undefined ? h(Icon, { name: t.icon }) : null,
       h('span', null, typeof label === 'function' ? () => String(readProp(label)) : String(label)),
     )
-  })
+  }
 
-  const panels = tabs.map((t, i) => {
+  const panel = (t: TabEntry): VNode => {
     // Lazy, then sticky: the content mounts on the first selection and is
     // never unmounted again. The latch is a computed with `equals`, so the
     // mount accessor below re-runs exactly ONCE (false → true) — a reactive
@@ -213,18 +224,20 @@ export const Tabs = (props: TabsProps): VNode => {
       },
       { equals: Object.is },
     )
+
     return h(
       'div',
       {
         role: 'tabpanel',
-        id: panelId(i),
-        'aria-labelledby': tabId(i),
+        id: idOf('panel', t.value),
+        'aria-labelledby': idOf('tab', t.value),
         hidden: () => selected() !== t.value,
       },
       () =>
         mounted() ? (router !== undefined ? [router.withTab(t.value, () => t.content)] : t.content) : null,
     )
-  })
+  }
+  const each = (render: (t: TabEntry) => VNode): VNode => h(For<TabEntry>, { each: tabs, by: (t) => t.value, children: render })
 
   return h(
     'div',
@@ -234,7 +247,7 @@ export const Tabs = (props: TabsProps): VNode => {
       style: mergePassthroughStyle({}, props),
     },
     h('style', null, TABS_CSS),
-    h('div', { role: 'tablist', class: 'pyreon-tabs__list', onKeyDown }, ...buttons),
-    h('div', { class: 'pyreon-tabs__panels' }, ...panels),
+    h('div', { role: 'tablist', class: 'pyreon-tabs__list', onKeyDown }, each(button)),
+    h('div', { class: 'pyreon-tabs__panels' }, each(panel)),
   )
 }

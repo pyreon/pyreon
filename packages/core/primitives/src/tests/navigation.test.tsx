@@ -11,6 +11,7 @@ import { signal } from '@pyreon/reactivity'
 import { Split, Tab, Tabs } from '../index'
 
 let cleanup: (() => void) | undefined
+
 afterEach(() => {
   cleanup?.()
   cleanup = undefined
@@ -24,6 +25,7 @@ function render(vnode: ReturnType<typeof h>): HTMLDivElement {
     unmount()
     container.remove()
   }
+
   return container
 }
 
@@ -183,6 +185,109 @@ describe('<Tabs>', () => {
     expect(tabsOf(c).map((t) => t.textContent)).toEqual(['One', 'Two'])
     expect(c.querySelector('#b-body')?.textContent).toBe('B')
     expect(c.querySelector('.pyreon-tabs')?.className).toBe('pyreon-tabs extra')
+  })
+
+  describe('a tab that comes and goes', () => {
+    /** `{admin() ? <Tab … /> : null}` between two others, as the compiler hands it over. */
+    const withAdmin = (tab: ReturnType<typeof signal<string>>, admin: () => boolean) =>
+      h(
+        Tabs,
+        { value: tab, onChange: (v: string) => tab.set(v) },
+        h(Tab, { value: 'feed', label: 'Feed' }, h('input', { id: 'feed-input' })),
+        () => (admin() ? h(Tab, { value: 'the admin', label: 'Admin' }, h('p', { id: 'admin-body' }, 'admin')) : null),
+        h(Tab, { value: 'me', label: 'Me' }, h('p', { id: 'me-body' }, 'me')),
+      )
+    const key = (c: HTMLElement, k: string) =>
+      c.querySelector('[role="tablist"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+    /** Each tab names its panel and the other way round, and no id is there twice. */
+    const expectLinked = (c: HTMLElement) => {
+      const tabs = tabsOf(c)
+      const panels = panelsOf(c)
+      expect(panels.map((p) => p.id)).toEqual(tabs.map((t) => t.getAttribute('aria-controls')))
+      expect(panels.map((p) => p.getAttribute('aria-labelledby'))).toEqual(tabs.map((t) => t.id))
+      const ids = [...tabs, ...panels].map((el) => el.id)
+      expect(new Set(ids).size).toBe(ids.length)
+      // A space in an id reference makes two of it.
+      expect(ids.filter((id) => /\s/.test(id))).toEqual([])
+    }
+
+    it('takes its place, and the others keep button, focus, panel and typed text', () => {
+      const tab = signal('me')
+      const admin = signal(false)
+      const c = render(withAdmin(tab, admin))
+      tab.set('feed')
+      const [feed, me] = tabsOf(c)
+      const input = c.querySelector<HTMLInputElement>('#feed-input')!
+      const meBody = c.querySelector('#me-body')
+      input.value = 'typed'
+      feed!.focus()
+
+      admin.set(true)
+      expect(tabsOf(c).map((t) => t.textContent)).toEqual(['Feed', 'Admin', 'Me'])
+      expectLinked(c)
+      expect([tabsOf(c)[0], tabsOf(c)[2]]).toEqual([feed, me])
+      expect(document.activeElement).toBe(feed)
+      expect(c.querySelector<HTMLInputElement>('#feed-input')).toBe(input)
+      expect(input.value).toBe('typed')
+      expect(c.querySelector('#me-body')).toBe(meBody)
+      expect(tabsOf(c).map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false'])
+      expect(c.querySelector('#admin-body')).toBeNull()
+
+      admin.set(false)
+      expect(tabsOf(c)).toEqual([feed, me])
+      expectLinked(c)
+      expect(input.isConnected).toBe(true)
+    })
+
+    it('the keyboard goes through the tabs that are there', () => {
+      const tab = signal('feed')
+      const admin = signal(true)
+      const c = render(withAdmin(tab, admin))
+      key(c, 'ArrowRight')
+      expect(tab()).toBe('the admin')
+      expect(document.activeElement).toBe(tabsOf(c)[1])
+      expect(c.querySelector('#admin-body')).not.toBeNull()
+      key(c, 'ArrowRight')
+      admin.set(false)
+      key(c, 'ArrowLeft')
+      expect(tab()).toBe('feed')
+      expect(document.activeElement).toBe(tabsOf(c)[0])
+      admin.set(true)
+      key(c, 'ArrowRight')
+      expect(tab()).toBe('the admin')
+    })
+
+    it('when the selected one goes, a tab stays reachable, and it is selected again when it returns', () => {
+      const tab = signal('the admin')
+      const admin = signal(true)
+      const c = render(withAdmin(tab, admin))
+      admin.set(false)
+      expect(tabsOf(c).map((t) => [t.getAttribute('aria-selected'), t.getAttribute('tabindex')])).toEqual([
+        ['false', '0'],
+        ['false', '-1'],
+      ])
+      expect(panelsOf(c).every((p) => p.hasAttribute('hidden'))).toBe(true)
+      expect(c.querySelector('#admin-body')).toBeNull()
+      admin.set(true)
+      expect(tabsOf(c).map((t) => t.getAttribute('tabindex'))).toEqual(['-1', '0', '-1'])
+      expect(c.querySelector('#admin-body')?.textContent).toBe('admin')
+      expectLinked(c)
+    })
+
+    it('a first tab that comes takes over as the reachable one while none is selected', () => {
+      const first = signal(false)
+      const c = render(
+        h(
+          Tabs,
+          { value: '', onChange: () => {} },
+          () => first() && h(Tab, { value: 'a', label: 'A' }, 'a'),
+          h(Tab, { value: 'b', label: 'B' }, 'b'),
+        ),
+      )
+      expect(tabsOf(c).map((t) => t.getAttribute('tabindex'))).toEqual(['0'])
+      first.set(true)
+      expect(tabsOf(c).map((t) => t.getAttribute('tabindex'))).toEqual(['0', '-1'])
+    })
   })
 
   it('a bare <Tab> outside <Tabs> renders its children', () => {

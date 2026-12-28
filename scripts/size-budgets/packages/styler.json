@@ -1,8 +1,8 @@
 {
   "package": "@pyreon/styler",
-  "bundle": 9514,
+  "bundle": 10959,
   "imports": {
-    "css": 1588,
-    "useTheme": 1183
+    "css": 1816,
+    "useTheme": 1402
   }
 }

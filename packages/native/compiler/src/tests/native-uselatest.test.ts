@@ -5,7 +5,7 @@
 // A non-literal initial value is a NAMED warning that drops the hook: a SwiftUI `@State` default cannot read props.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const SRC = `
@@ -48,7 +48,9 @@ describe('useLatest() emit', () => {
   })
 
   it('a non-literal initial value is a named warning that drops the hook', () => {
-    for (const r of [swiftOf(NON_LITERAL), kotlinOf(NON_LITERAL)]) {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transformOrRefusal(NON_LITERAL, { target })
+      expect(r.refused).toMatch(/`last` is read in Taps, but its declaration/)
       expect(r.warnings.join('\n')).toContain('useLatest()')
       expect(r.warnings.join('\n')).toContain('literal')
       expect(r.code).not.toContain('PyreonLatest')

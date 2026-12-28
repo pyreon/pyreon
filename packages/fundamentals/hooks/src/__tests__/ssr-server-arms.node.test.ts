@@ -53,7 +53,7 @@ describe('useFetch — SSR early return (!isClient)', () => {
       // render shows (it fires the request during setup). Reporting `false`
       // here rendered the "loaded, empty" branch into the SSR HTML and the
       // "loading" branch on the client — a guaranteed hydration mismatch.
-      expect(r.isPending()).toBe(true)
+      expect(r.pending()).toBe(true)
       expect(r.data()).toBeUndefined()
       // refetch is also a no-op on the server
       r.refetch()
@@ -85,8 +85,8 @@ describe('useDocumentVisibility — SSR fallback (isClient false arm)', () => {
 
 describe('useIdle — SSR (listeners register in onMount, never on server)', () => {
   it('holds its initial state without touching document', () => {
-    expect(useIdle(1000)()).toBe(false)
-    expect(useIdle(1000, { initialState: true })()).toBe(true)
+    expect(useIdle({ timeoutMs: 1000 })()).toBe(false)
+    expect(useIdle({ timeoutMs: 1000, initialState: true })()).toBe(true)
   })
 })
 

@@ -99,44 +99,26 @@ describe('jsx.ts — arrangements that BAIL (byte-identical to the option off)',
   })
 })
 
-describe('jsx.ts — the eager-ordering gate (a bind that MOUNTS must not run before `provide()`)', () => {
-  it('a component`s SOLE child is `_lc`-deferred, so it may absorb', () => {
-    const out = t('<Prov><div><Node/></div></Prov>')
-    expect(out).toContain('_lc(() =>')
-    expect(out).toContain('_mountChild(<Node/>')
-  })
-
-  it('a MULTI-child component parent bails (the argument would run before setup)', () => {
-    expect(bails('<Prov><div><Node/></div><p/></Prov>')).not.toContain('_mountChild')
-  })
-
-  it('a FRAGMENT parent bails', () => {
-    expect(bails('<><div><Node/></div></>')).not.toContain('_mountChild')
-  })
-
-  it('a MEMBER-expression tag parent is a component like any other (#4368): its sole child is `_lc`-deferred', () => {
-    const out = t('<Ctx.Provider><div><Node/></div></Ctx.Provider>')
-    expect(out).toContain('_lc(() =>')
-    expect(out).toContain('_mountChild(<Node/>')
-  })
-
-  it('a MULTI-child MEMBER-expression tag parent bails, like `<Prov>`', () => {
-    expect(bails('<Ctx.Provider><div><Node/></div><p/></Ctx.Provider>')).not.toContain('_mountChild')
-  })
-
-  it('a NAMESPACED tag parent bails for the same reason', () => {
-    expect(bails('<svg:g><div><Node/></div></svg:g>')).not.toContain('_mountChild')
-  })
-
-  it('a DOM-element parent does NOT trigger the gate', () => {
-    const out = t('<section><div><Node/></div></section>')
-    expect(out).toContain('_mountChild')
-  })
-
-  it('a purely STATIC template under a component parent is unaffected by the gate', () => {
-    const out = t('<Prov><div><span/></div><p/></Prov>')
+describe('jsx.ts — an element that mounts components', () => {
+  it.each([
+    '<Prov><div><Node/></div></Prov>',
+    '<><div><Node/></div></>',
+    '<Ctx.Provider><div><Node/></div></Ctx.Provider>',
+    '<svg:g><div><Node/></div></svg:g>',
+    '<section><div><Node/></div></section>',
+  ])('%s: is a template', (src) => {
+    const out = t(src)
     expect(out).toContain('_tpl(')
+    expect(out).toContain('_mountChild(<Node/>')
   })
+
+  // As in 0.59: a component that reads its children finds the component in the element.
+  it.each(['<Prov><div><Node/></div><p/></Prov>', '<Ctx.Provider><div><Node/></div><p/></Ctx.Provider>'])(
+    '%s: stays JSX beside other children of a component',
+    (src) => {
+      expect(t(src)).toBe(off(src))
+    },
+  )
 })
 
 describe('jsx.ts — the option is OFF by default', () => {

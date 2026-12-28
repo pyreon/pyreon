@@ -23,7 +23,7 @@ export default defineManifest({
     'Keyed deduplication — innermost component wins per key',
     'JSON-LD shorthand: `jsonLd: {...}` auto-wraps as `<script type="application/ld+json">`',
     'Speculation Rules shorthand: `speculationRules: {...}` auto-wraps as `<script type="speculationrules">` — native browser prefetch/prerender, opt-in',
-    'useHead({ script }) — external scripts default to defer for non-blocking load; ScriptTag carries the full attribute surface (integrity / nomodule / fetchpriority / …)',
+    'useHead({ script }) — external scripts default to defer for non-blocking load; ScriptTag carries the full attribute surface (integrity / nomodule / fetchpriority / nonce / data-* / …)',
   ],
   longExample: `import { useHead, HeadProvider } from '@pyreon/head'
 import { renderWithHead } from '@pyreon/head/ssr'
@@ -68,7 +68,7 @@ const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
       kind: 'hook',
       signature: 'useHead(input: UseHeadInput | (() => UseHeadInput)): void',
       summary:
-        'Register head tags from any component in the tree. Pass a static `UseHeadInput` object for one-shot registration, or a `() => UseHeadInput` thunk for reactive re-registration when signal reads inside the thunk change. Calling `useHead()` outside a `HeadProvider` ancestor (CSR) or `renderWithHead()` invocation (SSR) is a silent no-op — it does not throw.',
+        'Register head tags from any component in the tree. Pass a static `UseHeadInput` object for one-shot registration, or a `() => UseHeadInput` thunk for reactive re-registration when signal reads inside the thunk change. In the browser it needs a `RouterProvider` or a `HeadProvider` above it; on the server `createHandler()` and `renderWithHead()` collect the tags. Anywhere else the call does nothing and does not throw. The entries go with the component; the tab keeps the last title until another one is set, except that `resetScope(\'user\')` empties a title whose page is gone.',
       example: `// Static:
 useHead({ title: "My Page", meta: [{ name: "description", content: "..." }] })
 
@@ -79,10 +79,10 @@ useHead(() => ({
 }))`,
       mistakes: [
         'Using `${...}` in a `titleTemplate` string — the placeholder is `%s` (or pass a function form `(title) => …`)',
-        'Calling `useHead()` outside any `HeadProvider` / `renderWithHead()` boundary — silent no-op, the entries simply go nowhere',
+        'Calling `useHead()` with neither a `RouterProvider` nor a `HeadProvider` above it, e.g. in an island on a static page — silent no-op, the entries go nowhere',
         'Wrapping the input in `computed()` instead of a thunk — pass a plain `() => ({...})` arrow; `useHead` registers its own effect',
         'Expecting `</script>` inside an inline script body to render verbatim — the SSR escaper rewrites it as `<\\/script>` to prevent breaking out of the inline tag',
-        'Treating `speculationRules` as a guaranteed perf win — it is a declarative HINT (like `<link rel=prefetch>`); supported browsers prefetch/prerender at their own discretion, unsupported ones ignore it. It is opt-in and zero-runtime-JS; it does not replace `RouterLink prefetch` (which warms loader data for client-side nav)',
+        'Treating `speculationRules` as a guaranteed perf win — it is a declarative HINT (like `<link rel=prefetch>`); supported browsers prefetch/prerender at their own discretion, unsupported ones ignore it. It is opt-in and zero-runtime-JS; it does not replace `Link prefetch`, which loads a route\'s code for client-side navigation',
       ],
       seeAlso: ['HeadProvider', 'renderWithHead'],
     },
@@ -111,10 +111,23 @@ const { html, head } = await renderWithHead(
 <HeadProvider context={createHeadContext()}><App /></HeadProvider>`,
       mistakes: [
         'Mounting two `HeadProvider` instances at SIBLING roots — each owns an independent context, so a `useHead()` deeper in tree A is invisible to tree B (use a shared `context` prop or merge under a common parent provider)',
-        'Forgetting to mount `HeadProvider` (or `renderWithHead`) and expecting `useHead()` to still update `document.head` — silent no-op outside any provider',
+        'Forgetting `HeadProvider` in an app without a router and expecting `useHead()` to update `document.head` — silent no-op there. Below a `RouterProvider` it is not needed',
         'Assuming a NESTED `HeadProvider` isolates its subtree by default — it does the opposite, inheriting the outer context. Pass `context={createHeadContext()}` explicitly when you genuinely want isolation',
       ],
-      seeAlso: ['useHead', 'renderWithHead', 'createHeadContext'],
+      seeAlso: ['provideHead', 'useHead', 'renderWithHead', 'createHeadContext'],
+    },
+    {
+      name: 'provideHead',
+      kind: 'function',
+      signature: '(context?: HeadContextValue) => HeadContextValue',
+      summary:
+        'The function form of `<HeadProvider>`: called in the body of a component, it collects every `useHead()` below and returns the context it uses, which is the given one, else the one already in scope, else a new one.',
+      example: `function App() {
+  provideHead()
+
+  return <Page />
+}`,
+      seeAlso: ['HeadProvider', 'useHead', 'createHeadContext'],
     },
     {
       name: 'renderWithHead',
@@ -197,8 +210,8 @@ const bodyAttrs = ctx.resolveBodyAttrs()   // Record<string, string>`,
     {
       name: 'ScriptTag',
       kind: 'type',
-      signature: 'interface ScriptTag { src?: string; type?: string; async?: string; defer?: string; crossorigin?: string; integrity?: string; nomodule?: string; referrerpolicy?: string; fetchpriority?: string; children?: string; key?: string }',
-      summary: 'Standard `<script>` tag attributes passed to `useHead({ script: [...] })`. External scripts (with `src`) default to `defer=\'\'` unless the author explicitly sets `type` (e.g. `module`), `async`, or `defer`. This prevents render-blocking—aligns with Lighthouse / Core Web Vitals best practice. Inline scripts (no `src`) are never touched; `type="module"` and `type="importmap"` skip the defer default per HTML spec (modules defer by spec; importmap executes synchronously).',
+      signature: 'interface ScriptTag { src?: string; type?: string; async?: string; defer?: string; crossorigin?: string; integrity?: string; nomodule?: string; referrerpolicy?: string; fetchpriority?: string; nonce?: string; blocking?: string; id?: string; children?: string; key?: string }',
+      summary: 'Standard `<script>` tag attributes passed to `useHead({ script: [...] })`. External scripts (with `src`) default to `defer=\'\'` unless the author explicitly sets `type` (e.g. `module`), `async`, or `defer`. This prevents render-blocking—aligns with Lighthouse / Core Web Vitals best practice. Inline scripts (no `src`) are never touched; `type="module"` and `type="importmap"` skip the defer default per HTML spec (modules defer by spec; importmap executes synchronously). An entry in `useHead()` also takes `data-*` attributes; a constant of its own takes them as `WithDataAttributes<ScriptTag>`.',
       example: `// External script auto-gets defer unless author overrides
 useHead({
   script: [

@@ -167,7 +167,7 @@
       "text": "Code outside the native subset gets a named warning, per construct and per target, with the fix. The docs say this is what you get \"almost always\", and `check --typecheck` runs a real `swiftc -typecheck` for the rest.",
       "blocks": [
         {
-          "label": "npx pyreon-native check (abridged)",
+          "label": "npx @pyreon/native-cli check (abridged)",
           "lang": "text",
           "code": "! Totals.tsx [swift] Component Totals: a top-level `for` statement has no native\n  lowering and was DROPPED — … Move loops/switch into a helper function that takes\n  parameters (they DO lower there) …\n! Totals.tsx [swift] <div> is a DOM/SVG element with no native lowering … Use the\n  shared vocabulary from `@pyreon/primitives` (Stack, Text, Image, …), keep web-only\n  markup inside a `<Web>` branch.\nchecked 1 file(s) [swift, kotlin] — 0 error(s), 4 warning(s)"
         }
@@ -208,7 +208,7 @@
         {
           "title": "Ask the compiler, then the device",
           "text": "`check` answers \"will this run on the device?\" in milliseconds; `dev` rebuilds, reinstalls and relaunches.",
-          "code": "npx pyreon-native check --watch --source=src\nnpx pyreon-native dev --target=ios"
+          "code": "npx @pyreon/native-cli check --watch --source=src\nnpx @pyreon/native-cli dev --target=ios"
         }
       ]
     },

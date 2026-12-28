@@ -22,7 +22,7 @@
  */
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import { transformJSX } from '@pyreon/compiler'
-import { _fuse, _lc, For, Fragment, h } from '@pyreon/core'
+import { _fuse, For, Fragment, h, _wrapSpread } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -30,7 +30,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   _applyProps,
   _bindDirect,
-  _bindSpread,
+  _liveSpread,
   _bindText,
   _bindProp,
   _mountSlot,
@@ -88,9 +88,9 @@ const RUNTIME_DEPS = {
   _mountChild,
   _setHtml,
   _setValue,
-  _bindSpread,
+  _liveSpread,
+  _wrapSpread,
   _fuse,
-  _lc,
   bindPolymorphicText,
   h,
   Fragment,

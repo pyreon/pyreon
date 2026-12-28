@@ -88,12 +88,12 @@ describe('pyreon/query-options-as-function — autofix (query, dep-gated)', () =
     expect(diagIds(result)).toContain('pyreon/query-options-as-function')
   })
 
-  it('FIRES on useInfiniteQuery({ ... }) and useSuspenseQuery({ ... })', () => {
+  it('FIRES on useInfiniteQuery({ ... }) and useQueries({ ... })', () => {
     const result = lint(
-      `import { useInfiniteQuery, useSuspenseQuery } from '@pyreon/query'
+      `import { useInfiniteQuery, useQueries } from '@pyreon/query'
        function C() {
          useInfiniteQuery({ queryKey: ['a'] })
-         useSuspenseQuery({ queryKey: ['b'] })
+         useQueries({ queryKey: ['b'] })
        }`,
       join(queryDir, 'src', 'B.tsx'),
     )
@@ -297,10 +297,10 @@ describe('pyreon/prefer-typed-search-params (router, dep-gated)', () => {
     expect(hits.length).toBe(2)
   })
 
-  it('does NOT fire on useTypedSearchParams (the correct form)', () => {
+  it('does NOT fire on useSearch (the correct form)', () => {
     const result = lint(
-      `import { useTypedSearchParams } from '@pyreon/router'
-       function C() { return useTypedSearchParams({ page: 'number' }) }`,
+      `import { useSearch } from '@pyreon/router'
+       function C() { return useSearch<{ page: number }>() }`,
       join(routerDir, 'src', 'C.tsx'),
     )
     expect(diagIds(result)).not.toContain(

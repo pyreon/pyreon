@@ -54,25 +54,30 @@ const resetField = (site: ReceiverSite, ctx: EmitContext): string | undefined =>
   return `${ctx.ident(site.receiver.name)}.resetField(${[ctx.expr(e.args[0]!), ...opts].join(', ')})`
 }
 
+/** The form's flags by their web name, with the property both runtimes keep them in. */
+export const FORM_FLAGS: ReadonlyMap<string, string> = new Map([['isValid', 'isValid'], ['pending', 'isSubmitting'], ['isDirty', 'isDirty']])
+
+const flagRead = (site: ReceiverSite, ctx: EmitContext): string | undefined => {
+  const e = site.expr
+  const read = e.kind === 'call' && e.args.length === 0 ? e.callee : e
+  const flag = read.kind === 'member' && read.object.kind === 'identifier' ? FORM_FLAGS.get(read.property) : undefined
+
+  return flag && `${ctx.ident(site.receiver.name)}.${ctx.ident(flag)}${ctx.target === 'kotlin' && flag === 'isSubmitting' ? '.value' : ''}`
+}
+
 const formRead = (site: ReceiverSite, ctx: EmitContext): string | undefined => {
   const mapped = mapRead(site, ctx)
   if (mapped !== undefined) return mapped
+  const flag = flagRead(site, ctx)
+  if (flag !== undefined) return flag
   const e = site.expr
-  if (
-    e.kind === 'call' &&
-    e.args.length === 0 &&
-    e.callee.kind === 'member' &&
-    e.callee.object.kind === 'identifier' &&
-    ['isValid', 'isSubmitting', 'isDirty'].includes(e.callee.property)
-  )
-    return `${ctx.ident(site.receiver.name)}.${ctx.ident(e.callee.property)}${ctx.target === 'kotlin' && e.callee.property === 'isSubmitting' ? '.value' : ''}`
   const reset = resetField(site, ctx)
   if (reset !== undefined) return reset
   if (
     ctx.target === 'kotlin' &&
     e.kind === 'member' &&
     e.object.kind === 'identifier' &&
-    ['values', 'errors', 'touched', 'isSubmitting'].includes(e.property)
+    ['values', 'errors', 'touched'].includes(e.property)
   )
     return `${ctx.ident(site.receiver.name)}.${e.property}.value`
   return undefined

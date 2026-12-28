@@ -700,7 +700,7 @@ console.log('── Section 3 — materialization: Pyreon lazy slot-bag (Pareto 
       const container = document.createElement('div')
       let sink: unknown
       const dispose = mount(
-        h(QueryClientProvider, { client }, () => {
+        h(QueryClientProvider, { client }, h(() => {
           const q = useQuery(() => ({
             queryKey: KEY,
             queryFn: () => Promise.resolve(seed(0)),
@@ -708,7 +708,7 @@ console.log('── Section 3 — materialization: Pyreon lazy slot-bag (Pareto 
           }))
           sink = q.data() // FIRST access → materializes the data slot
           return null
-        }),
+        }, null)),
         container,
       )
       void sink

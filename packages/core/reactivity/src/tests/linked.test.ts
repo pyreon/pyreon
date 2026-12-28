@@ -162,7 +162,7 @@ describe('linked()', () => {
       inScope = linked(() => src())
     })
     expect(inScope()).toBe(2)
-    scope.stop()
+    scope.dispose()
     src.set(3)
     expect(inScope()).toBe(2)
   })

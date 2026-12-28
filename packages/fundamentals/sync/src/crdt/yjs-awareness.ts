@@ -78,7 +78,7 @@ export function peekDocAwareness(doc: YjsCrdtDoc): Awareness | undefined {
 
 /**
  * Tear down the doc's {@link Awareness} (if any) — the DOC owns this lifecycle,
- * NOT an individual `syncedAwareness` view. Called by `YjsCrdtDoc.destroy()`.
+ * NOT an individual `syncedAwareness` view. Called by `YjsCrdtDoc.dispose()`.
  * Announces our departure (so a still-attached transport broadcasts the removal),
  * destroys the awareness, and drops the cache entry. Idempotent.
  */
@@ -117,12 +117,12 @@ export interface SyncedAwareness<T> {
   others: Signal<PeerState<T>[]>
   /** Every peer's presence INCLUDING us. */
   states: Signal<PeerState<T>[]>
-  /** The raw `y-protocols` Awareness — escape hatch for advanced use. */
-  awareness: Awareness
+  /** The raw `y-protocols` Awareness — escape hatch for advanced use. Another one after `resetScope('user')`. */
+  readonly awareness: Awareness
   /**
    * Detach THIS view's change observer (stops it tracking). Idempotent. Does NOT
    * destroy the doc-shared {@link Awareness} — that is owned by the doc
-   * (`YjsCrdtDoc.destroy()`), and departure is announced by the transport on
+   * (`YjsCrdtDoc.dispose()`), and departure is announced by the transport on
    * disconnect. Auto-called on the owning component's unmount via `onCleanup`.
    */
   dispose(): void
@@ -149,7 +149,7 @@ export function syncedAwareness<T extends object>(
   doc: YjsCrdtDoc,
   initial?: T,
 ): SyncedAwareness<T> {
-  const aw = getDocAwareness(doc)
+  let aw = getDocAwareness(doc)
   // y-protocols types the state as an index-signature object; `T extends object`
   // (so plain `interface` shapes work, which lack an implicit index signature).
   if (initial !== undefined) aw.setLocalState(initial as Record<string, unknown>)
@@ -186,7 +186,17 @@ export function syncedAwareness<T extends object>(
       local.set(readLocal())
     })
   }
-  aw.on('change', onChange)
+  const unbind = doc._bind(() => {
+    const own = getDocAwareness(doc)
+    own.on('change', onChange)
+    // For the next user: nobody is here, and `initial` was about the last one.
+    if (own !== aw) {
+      aw = own
+      onChange()
+    }
+
+    return () => own.off('change', onChange)
+  })
 
   let disposed = false
   const api: SyncedAwareness<T> = {
@@ -195,19 +205,21 @@ export function syncedAwareness<T extends object>(
     local,
     others,
     states,
-    awareness: aw,
+    get awareness() {
+      return aw
+    },
     // Dispose THIS reactive view only — detach its `change` listener so it stops
     // tracking. It must NOT destroy the shared, doc-level Awareness: transports
     // (peekDocAwareness) and any OTHER syncedAwareness view hold the same
     // instance, so destroying it here would strand them (and via onCleanup, a
     // component unmount would silently kill the doc's presence). The Awareness is
-    // owned by the doc — torn down by `YjsCrdtDoc.destroy()` → destroyDocAwareness.
+    // owned by the doc — torn down by `YjsCrdtDoc.dispose()` → destroyDocAwareness.
     // Departure announcements live in the TRANSPORT disconnect + the relay's
     // socket-close cleanup, not here.
     dispose: () => {
       if (disposed) return
       disposed = true
-      aw.off('change', onChange)
+      unbind()
     },
   }
   onCleanup(api.dispose)

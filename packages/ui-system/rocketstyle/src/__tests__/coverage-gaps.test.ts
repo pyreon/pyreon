@@ -40,7 +40,6 @@ const buildComponent = (component: any, name?: string) =>
     dimensionValues: getDimensionsValues(defaultDimensions),
     multiKeys: getMultipleDimensions(defaultDimensions),
     transformKeys: getTransformDimensions(defaultDimensions),
-    styled: true,
   })
 
 let cleanup: () => void

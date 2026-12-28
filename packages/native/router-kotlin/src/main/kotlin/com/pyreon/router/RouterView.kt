@@ -33,6 +33,8 @@ import androidx.compose.runtime.CompositionLocalProvider
  *     pick up the next chain entry.
  *   - chain matches + depth out-of-range → no-op (leaf at bottom of
  *     chain that doesn't include its own `RouterView()`)
+ *   - the stack's root page, refused by the guards → render
+ *     notFoundComponent, or nothing without one
  *   - no chain match + notFoundComponent set → render notFoundComponent
  *     (A6 wildcard-404; always at depth 0)
  *   - no chain match + null → no-op (pre-A4 fallback; manual when-dispatch)
@@ -75,7 +77,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 public fun RouterView() {
     val router = LocalPyreonRouter.current ?: return
     val depth = LocalRouterDepth.current
-    val chain = router.resolveCurrentChain()
+    // The stack's root page, refused by the guards, shows what a refused route does.
+    val refused = router.path.value.isEmpty() && router.rootRefused()
+    val chain = if (refused) null else router.resolveCurrentChain()
     if (chain != null) {
         if (depth < chain.size) {
             // Phase A4.5: invoke this depth's component and increment

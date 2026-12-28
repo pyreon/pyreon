@@ -3,7 +3,7 @@ import { font, text, weight, touch } from '../theme'
 import { el, focusRing, tone, txt, type LinkAttrs, tapArea } from '../kit/bases'
 import { Glyph } from '../kit/cards'
 import { InstallCommand } from '../kit/controls'
-import { isFileHref, useLinkClick } from '../kit/link'
+import { isFileHref } from '../kit/href'
 import { Wrap } from '../kit/primitives'
 import { FOOTER } from '../nav'
 import { MarkLink, Wordmark } from './parts'
@@ -96,13 +96,12 @@ const Bottom = el
 
 /** Site footer (`_nav.json` → `footer`): mark, tagline, install, five link columns, licence line. */
 export function SiteFooter() {
-  const click = useLinkClick()
   return (
     <FooterRoot id="site-footer">
       <Wrap>
         <Grid>
           <Intro>
-            <MarkLink href="/" aria-label="Pyreon home" onClick={click('/')}>
+            <MarkLink href="/" aria-label="Pyreon home">
               <Glyph id="pyreon" size={24} />
               <Wordmark>pyreon</Wordmark>
             </MarkLink>
@@ -122,7 +121,6 @@ export function SiteFooter() {
                           <FooterLink
                             href={l.href}
                             data-allow-reload={isFileHref(l.href) ? '' : undefined}
-                            onClick={click(l.href)}
                           >
                             {l.label}
                           </FooterLink>

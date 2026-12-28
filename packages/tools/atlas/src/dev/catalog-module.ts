@@ -328,6 +328,7 @@ export function generateCatalogModule(
     return [
       "import { h } from '@pyreon/core'",
       'void h',
+      'export const __atlasHot = new Map()',
       'export const catalog = { components: [] }',
       '',
     ].join('\n')

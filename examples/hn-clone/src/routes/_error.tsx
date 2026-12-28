@@ -63,7 +63,7 @@ export default function ErrorPage(props: ErrorPageProps = {}) {
         </details>
       )}
 
-      <Link href="/" class="btn btn-primary" style="margin-top: var(--space-md);">
+      <Link to="/" class="btn btn-primary" style="margin-top: var(--space-md);">
         Back to Home
       </Link>
     </div>

@@ -1,6 +1,7 @@
-import { onUnmount } from '@pyreon/core'
-import type { SchemaValidateFn } from '@pyreon/form'
+import { onMount, onUnmount } from '@pyreon/core'
+import type { FormState, SchemaValidateFn } from '@pyreon/form'
 import { useForm as _useForm } from '@pyreon/form'
+import { _isOnPage } from '@pyreon/form/internal'
 import { createFieldComponent } from './field'
 import type { QueryKey } from '@pyreon/query'
 import { useMutation as _useMutation, useQuery as _useQuery, useQueryClient } from '@pyreon/query'
@@ -10,7 +11,7 @@ import {
   pathPartEnd,
   type RequestOptions,
 } from '@pyreon/http'
-import { batch, signal } from '@pyreon/reactivity'
+import { batch, registerReset, signal, type Signal } from '@pyreon/reactivity'
 import type { ColumnDef, SortingState } from '@pyreon/table'
 import { useTable as _useTable } from '@pyreon/table'
 import { createTableComponent } from './table-render'
@@ -26,6 +27,25 @@ import type {
   FeatureTableOptions,
   ListOptions,
 } from './types'
+
+/**
+ * A sign-out empties an edit form that stays on the page, so it does not hold
+ * the record any more: refused like one that could not be loaded.
+ */
+function forgetRecord<T>(
+  name: string,
+  form: { disabled: Signal<boolean> },
+  record: { pending: Signal<boolean>; error: Signal<unknown>; data: Signal<T | undefined> },
+): void {
+  batch(() => {
+    record.pending.set(false)
+    record.data.set(undefined)
+    record.error.set(
+      new Error(`[Pyreon] ${name}.useForm: signed out, so the record is gone from the form. Render it inside <UserScope>: it loads again.`),
+    )
+    form.disabled.set(true)
+  })
+}
 
 // ─── Fetch wrapper ────────────────────────────────────────────────────────────
 
@@ -186,6 +206,68 @@ function createValidator<TValues extends Record<string, unknown>>(
   return undefined
 }
 
+/** The key that identifies an item: the address of an item ends with it. */
+const ID = 'id'
+
+/**
+ * The schema of a feature for an item whose id nobody can give. The other rules stay, those over several fields too: a schema
+ * asks them only when each key is fine, so an error for the id must not come up in the first place.
+ * For an object of Zod only. The others have no method for it: they are asked with a stand-in.
+ */
+function schemaWithoutId(schema: unknown): unknown {
+  type Extend = (shape: object) => unknown
+  const zod = (schema ?? {}) as {
+    shape?: Record<string, { optional?: () => unknown } | undefined>
+    /** Zod 4: `extend` refuses a schema that has rules over several fields. */
+    safeExtend?: Extend
+    extend?: Extend
+  }
+  const id = zod.shape?.[ID]
+  const extend = zod.safeExtend ?? zod.extend
+  if (typeof id?.optional !== 'function' || typeof extend !== 'function') return schema
+
+  return extend.call(schema, { [ID]: id.optional() })
+}
+
+/** Errors or values without the key of the item, and without what lies below it. */
+function withoutId<TKeyed extends object>(keyed: TKeyed): TKeyed {
+  return Object.fromEntries(Object.entries(keyed).filter(([key]) => key !== ID && !key.startsWith(`${ID}.`))) as TKeyed
+}
+
+/** Ids that the usual rules accept: a text, a UUID, a number. The schema is asked with them, the server never sees one. */
+const STAND_INS = ['', '00000000-0000-4000-8000-000000000000', 1]
+
+/**
+ * The validator for an item without an id. A schema asks its rules over several fields only when each field is fine, so an
+ * answer that is about the id alone does not count: the schema is asked again, with an id that it may accept.
+ */
+function createValidatorWithoutId<TValues extends Record<string, unknown>>(
+  schema: unknown,
+  customValidate?: SchemaValidateFn<TValues>,
+): SchemaValidateFn<TValues> {
+  // Made for the first form that has no id: not every feature needs a second schema.
+  let validate: SchemaValidateFn<TValues> | undefined
+
+  return async (values) => {
+    // The app's own function says everything at once.
+    if (customValidate) return withoutId(await customValidate(values))
+    validate ??= createValidator<TValues>(schemaWithoutId(schema))
+    const given = withoutId(values)
+    for (const asked of [given, ...STAND_INS.map((id) => ({ ...given, [ID]: id }))]) {
+      const errors = (await validate?.(asked)) ?? {}
+      const others = withoutId(errors)
+      if (!Object.values(errors).some(Boolean) || Object.values(others).some(Boolean)) return others
+    }
+
+    return {}
+  }
+}
+
+/** No user can give an id that has no field on the page, so a missing one is not asked for and not sent. */
+function isIdMissing(form: object, values: Record<string, unknown>): boolean {
+  return (values[ID] === undefined || values[ID] === '') && !_isOnPage(form, ID)
+}
+
 // ─── Resolve page value ───────────────────────────────────────────────────────
 
 function resolvePageValue(page: number | (() => number) | undefined): number | undefined {
@@ -223,12 +305,15 @@ export function defineFeature<TValues extends Record<string, unknown>>(
 
   // Introspect schema fields
   const fields = extractFields(schema)
-  const autoInitialValues = defaultInitialValues(fields) as TValues
-  const initialValues = config.initialValues
-    ? { ...autoInitialValues, ...config.initialValues }
-    : autoInitialValues
+  const initialValues = {
+    ...defaultInitialValues(fields),
+    // The server makes the id of an item, so a form starts without one, unless the schema or the app names it.
+    ...(fields.some((f) => f.name === ID && !('defaultValue' in f)) && { [ID]: undefined }),
+    ...config.initialValues,
+  }
 
   const validate = createValidator<TValues>(schema, config.validate)
+  const validateWithoutId = createValidatorWithoutId<TValues>(schema, config.validate)
   const dateFields = new Set(fields.filter((f) => f.type === 'date').map((f) => f.name))
 
   // Field introspection (`extractFields`) only understands Zod's shape. A real
@@ -423,37 +508,38 @@ export function defineFeature<TValues extends Record<string, unknown>>(
 
     useForm(options?: FeatureFormOptions<TValues>) {
       const mode = options?.mode ?? 'create'
-      const mergedInitial = {
-        ...initialValues,
-        ...options?.initialValues,
-      } as TValues
       const client = useQueryClient()
       const isEdit = mode === 'edit' && options?.id !== undefined
-      const isLoading = signal(isEdit)
-      const loadError = signal<unknown>(undefined)
+      const mergedInitial = { ...initialValues, ...options?.initialValues } as TValues
+      const record = {
+        pending: signal(isEdit),
+        error: signal<unknown>(undefined),
+        data: signal<TValues | undefined>(undefined),
+      }
 
-      const form = _useForm<TValues>({
+      const form: FormState<TValues> = _useForm<TValues>({
         initialValues: mergedInitial,
-        ...(validate != null ? { schema: validate } : {}),
+        ...(validate && { schema: (values: TValues) => (isIdMissing(form, values) ? validateWithoutId : validate)(values) }),
         validateOn: options?.validateOn ?? 'blur',
-        onSubmit: async (values) => {
+        onSubmit: async (submitted) => {
           // Never write a form that does not hold the record. Pre-fix a failed
           // edit-mode load left the form enabled with its BLANK defaults, and
           // submitting PUT those blanks over the real record (data loss). The
           // same holds while the load is still in flight.
-          if (isLoading.peek()) {
+          if (record.pending.peek()) {
             throw new Error(
               `[Pyreon] ${name}.useForm: the record is still loading — submit refused so the ` +
                 `defaults are not written over it.`,
             )
           }
-          if (loadError.peek() !== undefined) {
+          if (record.error.peek() !== undefined) {
             throw new Error(
               `[Pyreon] ${name}.useForm: the record could not be loaded — submit refused so ` +
-                `blank values are not written over it. See form.loadError().`,
+                `blank values are not written over it. See form.record.error().`,
             )
           }
           const keys = writeKeys()
+          const values = isIdMissing(form, submitted) ? withoutId(submitted) : submitted
           try {
             let result: unknown
             if (mode === 'edit' && options?.id !== undefined) {
@@ -483,7 +569,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
       // Auto-fetch in edit mode. The getById promise resolves
       // asynchronously, so the component can unmount before it settles
       // (route nav away, list re-render). Without a guard, the late
-      // .then would call setFieldValue / isSubmitting.set on a form
+      // .then would call setFieldValue / pending.set on a form
       // whose scope is gone — the stale-promise class (see
       // .agents/rules/anti-patterns.md "Memory Leak Classes" → F, and
       // the storage/charts/createResource precedents). onUnmount fires
@@ -495,9 +581,15 @@ export function defineFeature<TValues extends Record<string, unknown>>(
         onUnmount(() => {
           cancelled = true
         })
-        // `isSubmitting` keeps `<Submit>` disabled during the load (the
-        // pre-existing contract); `isLoading` names what is actually happening.
-        form.isSubmitting.set(true)
+        onMount(() =>
+          registerReset(() => {
+            cancelled = true
+            forgetRecord(name, form, record)
+          }),
+        )
+        // `pending` keeps `<Submit>` disabled during the load (the
+        // pre-existing contract); `record.pending` names what is actually happening.
+        form.pending.set(true)
         // Through the query cache under the SAME key `useById(id)` uses, so a
         // detail view and its edit form share one fetch (in-flight dedup) and
         // one cache entry. `fetchQuery` does not retry by default, so a failed
@@ -531,28 +623,29 @@ export function defineFeature<TValues extends Record<string, unknown>>(
                 // changes" fired on an untouched form) and, in change mode,
                 // validated every field before the user did anything.
                 form.setInitialValues(loaded as Partial<TValues>)
-                isLoading.set(false)
-                form.isSubmitting.set(false)
+                record.data.set(data)
+                record.pending.set(false)
+                form.pending.set(false)
               })
             },
             (err: unknown) => {
               if (cancelled) return
               batch(() => {
-                isLoading.set(false)
-                loadError.set(err)
-                form.submitError.set(err)
+                record.pending.set(false)
+                record.error.set(err)
+                form.error.set(err)
                 // Keep the form disabled: it holds blank defaults, not the
                 // record. The submit guard above is the hard stop; this is the
                 // visible one (a `<Form disabled>` prop still takes over).
                 form.disabled.set(true)
-                form.isSubmitting.set(false)
+                form.pending.set(false)
               })
               options?.onError?.(err)
             },
           )
       }
 
-      return Object.assign(form, { isLoading, loadError }) as FeatureFormState<TValues>
+      return Object.assign(form, { record }) as FeatureFormState<TValues>
     },
 
     // ─── Table ──────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 /**
  * #5097 — hot reload keeps top-level signals in app `.ts` / `.mts` / `.js` /
  * `.mjs` modules (stores), not only in the files the plugin compiles. Before,
- * the transform returned before `hmrEdits` for every non-JSX module, so
+ * the transform returned before the hot-reload pass for every non-JSX module, so
  * `export const count = signal(0)` in `src/stores/app.ts` reset on every edit.
  *
  * The real-browser proof (value kept, importers see one signal) is

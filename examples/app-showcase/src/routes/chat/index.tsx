@@ -1,5 +1,5 @@
 import { onMount, onUnmount } from '@pyreon/core'
-import { RouterLink } from '@pyreon/router'
+import { Link } from '@pyreon/router'
 import { Toaster } from '@pyreon/toast'
 import { ChannelList } from '../../sections/chat/ChannelList'
 import { MessageComposer } from '../../sections/chat/MessageComposer'
@@ -85,9 +85,9 @@ export default function ChatRoute() {
               )
             }}
           </ChatHeaderText>
-          <RouterLink to="/chat/live/general" data-testid="chat-live-link">
+          <Link to="/chat/live/general" data-testid="chat-live-link">
             Live server →
-          </RouterLink>
+          </Link>
           {() => {
             const state = connectionMachine() as ConnectionState
             return (

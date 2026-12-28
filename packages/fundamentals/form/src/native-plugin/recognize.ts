@@ -5,6 +5,7 @@ import type {
   ExtPayload,
   ExprIR,
 } from '@pyreon/native-compiler/plugin-api'
+import { FORM_FLAGS } from './receivers'
 import { FORM_TYPE, ARRAY_TYPE, STATE_EXPR, WATCH_EXPR, type FormPayload } from './types'
 type AnyNode = AstNode & Record<string, any>
 
@@ -160,9 +161,6 @@ export const recognizeFieldArray: CallRecognizer = (_call, ctx) => {
   return { type: ARRAY_TYPE, payload: { initial } }
 }
 
-/** The form-level flags a `useFormState` selector can read, all present on both runtimes. */
-const FORM_STATE_FLAGS = new Set(['isValid', 'isSubmitting', 'isDirty'])
-
 const formArg = (arg: AnyNode | undefined): string | undefined =>
   arg?.type === 'Identifier' ? (arg.name as string) : undefined
 
@@ -196,9 +194,9 @@ export const recognizeWatch: CallRecognizer = (_call, ctx) => {
 }
 
 /**
- * `useFormState(form, (s) => s.isValid && !s.isSubmitting && s.isDirty)` — a computed over the form-level flags. The
+ * `useFormState(form, (s) => s.isValid && !s.pending && s.isDirty)` — a computed over the form-level flags. The
  * selector's `s.<flag>` reads become the form's own `form.<flag>()` reads, which the form receiver lowers on each
- * target. Only `isValid`, `isSubmitting` and `isDirty` exist natively; any other summary field, a block body or a
+ * target. Only `isValid`, `pending` and `isDirty` exist natively; any other summary field, a block body or a
  * missing selector is refused by name.
  */
 export const recognizeFormState: CallRecognizer = (_call, ctx) => {
@@ -229,7 +227,7 @@ export const recognizeFormState: CallRecognizer = (_call, ctx) => {
     const object = node.object as Record<string, unknown> | undefined
     if (node.kind === 'member' && object?.kind === 'identifier' && object.name === param) {
       const flag = node.property as string
-      if (!FORM_STATE_FLAGS.has(flag)) unsupported ??= flag
+      if (!FORM_FLAGS.has(flag)) unsupported ??= flag
 
       return {
         kind: 'call',
@@ -244,7 +242,7 @@ export const recognizeFormState: CallRecognizer = (_call, ctx) => {
   const body = rewrite(ctx.expr(fn.body)) as ExprIR
   if (unsupported !== undefined) {
     return refuse(
-      `the selector reads \`${unsupported}\`; native forms carry ${[...FORM_STATE_FLAGS].map((f) => `\`${f}\``).join(', ')} only.`,
+      `the selector reads \`${unsupported}\`; native forms carry ${[...FORM_FLAGS.keys()].map((f) => `\`${f}\``).join(', ')} only.`,
     )
   }
 

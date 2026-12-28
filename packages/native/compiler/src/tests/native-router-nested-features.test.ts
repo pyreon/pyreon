@@ -1,6 +1,6 @@
 // A router with one nested route switches to the NESTED dispatch, which lowered less than the flat one: every
 // redirect was dropped (the path fell through to the 404 page), a route `loader` was dropped (its page never got its
-// data), and the wildcard became a `matchPath(path, "*")` branch. A parameterless global hook
+// data), and the wildcard became a `matchPath(__pyreonPath, "*")` branch. A parameterless global hook
 // (`afterEach: [countVisit]`) and `useRouter()` did not compile on either target. Each is held here on both
 // targets, and compiled where the toolchains exist; the router demo's RouterFeatures device tests hold them on devices.
 
@@ -57,13 +57,13 @@ describe('nested router dispatch lowers what the flat one does', () => {
   })
 
   it('aliases the redirect to its nested target, inside the layout', () => {
-    expect(swift.code).toMatch(/matchPath\(path, "\/old"\) != nil \{\s*Shell \{ Inbox\(\) \}/)
-    expect(kotlin.code).toContain('PyreonRouter.matchPath(currentPath, "/old") != null -> Shell { Inbox() }')
+    expect(swift.code).toMatch(/matchPath\(__pyreonPath, "\/old"\) != nil \{\s*Shell \{ Inbox\(\) \}/)
+    expect(kotlin.code).toContain('PyreonRouter.matchPath(__pyreonPath, "/old") != null -> Shell { Inbox() }')
   })
 
   it('wraps the loader route in its loader host', () => {
-    expect(swift.code).toMatch(/PyreonRouteLoader\(path: path, load: \{[^\n]*\}\) \{ LoadedPage\(\) \}/)
-    expect(kotlin.code).toMatch(/PyreonRouteLoader\(path = currentPath, load = \{[^\n]*\}\) \{ LoadedPage\(\) \}/)
+    expect(swift.code).toMatch(/PyreonRouteLoader\(path: __pyreonPath, load: \{[^\n]*\}\) \{ LoadedPage\(\) \}/)
+    expect(kotlin.code).toMatch(/PyreonRouteLoader\(path = __pyreonPath, load = \{[^\n]*\}\) \{ LoadedPage\(\) \}/)
   })
 
   it('renders the wildcard as the else branch only', () => {
@@ -72,13 +72,12 @@ describe('nested router dispatch lowers what the flat one does', () => {
     expect(kotlin.code).toContain('else -> NotFound()')
   })
 
-  it('adapts a parameterless hook to the path the routers pass, and keeps a one-parameter guard bare', () => {
-    expect(swift.code).toContain('r.beforeEachGuards.append(allowAll)')
-    expect(swift.code).toContain('r.afterEachHooks.append({ _ in countVisit() })')
-    expect(swift.code).toContain('r.afterEachHooks.append({ _ in trace() })')
-    expect(kotlin.code).toContain('beforeEachGuards.add(::allowAll)')
-    expect(kotlin.code).toContain('afterEachHooks.add({ _ -> countVisit() })')
-    expect(kotlin.code).toContain('afterEachHooks.add({ _ -> trace() })')
+  it('adapts a parameterless hook to the path the routers pass, and has a guard judge where a redirect leads', () => {
+    expect(swift.code).toContain('let __pyreonRedirects: [(String, String?)] = [("/old", "/mail/inbox")]')
+    expect(swift.code).toContain('PyreonRouter(beforeEach: [{ to in allowAll(__pyreonLanding(to)) }], afterEach: [{ _ in countVisit() }, { _ in trace() }])')
+    expect(kotlin.code).toContain('val __pyreonRedirects = listOf<Pair<String, String?>>("/old" to "/mail/inbox")')
+    expect(kotlin.code).toContain('beforeEach = listOf<(String) -> Boolean>({ to -> allowAll(__pyreonLanding(to)) })')
+    expect(kotlin.code).toContain('afterEach = listOf<(String) -> Unit>({ _ -> countVisit() }, { _ -> trace() })')
   })
 
   it('lowers useRouter() to the router handle', () => {
@@ -110,9 +109,10 @@ describe('nested router dispatch lowers what the flat one does', () => {
     const kt = transform(src, { target: 'kotlin' })
     for (const r of [sw, kt]) expect(r.warnings.filter((w) => w.includes('allowNone'))).toEqual([])
     expect(sw.code).toContain('func allowNone() -> Bool { false }')
-    expect(sw.code).toContain('r.beforeEachGuards.append({ _ in allowNone() })')
+    // A guard that reads the target is given the page a redirect leads to; one that does not is called without it.
+    expect(sw.code).toContain('beforeEach: [{ to in allowAll(__pyreonLanding(to)) }, { _ in allowNone() }]')
     expect(kt.code).toContain('fun allowNone(): Boolean = false')
-    expect(kt.code).toContain('beforeEachGuards.add({ _ -> allowNone() })')
+    expect(kt.code).toMatch(/beforeEach = listOf<\(String\) -> Boolean>\(\{ to -> allowAll\(__pyreonLanding\(to\)\) \}, \{ _ -> allowNone\(\) \}\)/)
     if (isSwiftcAvailable()) {
       const v = validateSwiftWithStubs(sw.code)
       expect(v.ok, v.error).toBe(true)

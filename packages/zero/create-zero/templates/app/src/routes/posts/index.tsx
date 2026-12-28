@@ -66,14 +66,7 @@ export default function PostsIndex() {
         <p>
           Each post is loaded via a <code>loader</code> function — server-side data fetching that
           runs before the route renders.
-        </p>
-        <Link
-          href="/posts/new"
-          class="btn"
-          style="margin-top: var(--space-md);"
-        >
-          + New Post
-        </Link>
+        </p>{{newPostLink}}
       </div>
 
       <div class="posts-grid">
@@ -83,9 +76,9 @@ export default function PostsIndex() {
         >
           {(post) => (
             <Link
-              href={`/posts/${post.id}`}
+              to={`/posts/${post.id}`}
               class="card post-card"
-              prefetch="hover"
+              prefetch="intent"
             >
               <span class="post-id">#{post.id}</span>
               <div>

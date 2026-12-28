@@ -2,6 +2,7 @@ import pyreon from '@pyreon/vite-plugin'
 import zero from '@pyreon/zero/server'
 import { seoPlugin } from '@pyreon/zero/seo'
 import { defineConfig } from 'vite'
+import { supplyNotStatic } from './not-static'
 
 // PR L3 — i18n SSG build config for the `prefix`-strategy e2e gate
 // (`e2e/ssg-i18n-prefix.spec.ts`). Companion to `vite.config.i18n.ts`
@@ -31,6 +32,7 @@ export default defineConfig({
     pyreon(),
     zero({
       mode: 'ssg',
+      ssg: { onPathError: supplyNotStatic },
       i18n: {
         locales: ['en', 'de', 'cs'],
         defaultLocale: 'en',

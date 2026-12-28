@@ -271,7 +271,7 @@ function App() {
 | Prop       | Type            | Default       | Description                                                                 |
 | ---------- | --------------- | ------------- | --------------------------------------------------------------------------- |
 | `position` | `ToastPosition` | `'top-right'` | Corner the stack renders in (see [Positions](#positions)).                  |
-| `max`      | `number`        | `5`           | Maximum number of toasts shown at once — the most recent `max` are visible. |
+| `max`      | `number`        | `5`           | Maximum number of toasts shown at once — the most recent `max` are visible, none with `0`. |
 | `gap`      | `number`        | `8`           | Gap between stacked toasts, in pixels.                                       |
 | `offset`   | `number`        | `16`          | Distance from the viewport edge, in pixels.                                 |
 | `duration` | `number`        | `4000`        | Default auto-dismiss duration (ms) for toasts that don't set their own. `0` makes toasts persistent by default. |
@@ -280,7 +280,9 @@ function App() {
 | `nonce`    | `string`        | —             | CSP nonce set on the injected `<style data-pyreon-toast>`.                   |
 | `injectStyles` | `boolean`   | `true`        | Inject the stylesheet as a `<style>` element. `false` = import `@pyreon/toast/styles.css` instead. |
 
-The `duration` prop sets the app-wide default that any toast without an explicit `duration` uses. Because the store is module-level, the Toaster writes this default on setup and `toast()` reads it for new toasts.
+On the web, every prop may change while the Toaster is on the page, for example `position={isNarrow() ? 'top-center' : 'bottom-right'}`: the toasts on the page move and stay the same elements. `nonce` is read when the style element is added. The style element stays when `injectStyles` is turned off later. On iOS and Android only literal values of `position`, `max`, `gap`, `offset` and `duration` count; for any other value the compiler warns and the default stays.
+
+The `duration` prop sets the app-wide default that any toast without an explicit `duration` uses. Because the store is module-level, the Toaster writes this default and `toast()` reads it for new toasts; a new value does not change the timers that run.
 
 :::warning[Mount exactly one Toaster]
 Mounting multiple `<Toaster />` instances causes toasts to render in all of them — visible duplicates. Render a single Toaster at the root.
@@ -368,6 +370,19 @@ An `info → error` update also upgrades the live-region urgency, because `role`
 ```
 
 The accessors are read reactively, so switching the locale relabels the region and every open toast in place.
+
+## Theming
+
+A toast reads `--pyreon-toast-bg`, `--pyreon-toast-fg`, `--pyreon-toast-muted`, `--pyreon-toast-border`, `--pyreon-toast-accent` and `--pyreon-toast-radius`, and follows [the shared ones](/docs/patterns/styler-theming#the-packages-that-bring-their-own-look) (`--pyreon-bg`, …) for each one that is not set:
+
+```css
+:root {
+  --pyreon-toast-bg: #1e293b;
+  --pyreon-toast-fg: #e2e8f0;
+}
+```
+
+The edge that shows the type (`.pyreon-toast--success`, `--error`, …) keeps its own colour.
 
 ## Content Security Policy
 

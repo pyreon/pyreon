@@ -247,15 +247,15 @@ export const B = island(() => import('./b-comp'), { name: 'Same', hydrate: 'load
     writeFile(
       'src/islands.ts',
       `import { island } from '@pyreon/server'
-// Anomaly: island() without a name option. Auto-registry can't include this.
-export const Bad = island(() => import('./X'), { hydrate: 'load' } as any)
+// No name and no variable to derive one from.
+export default island(() => import('./X'), { hydrate: 'load' })
 export const Good = island(() => import('./Y'), { name: 'Good', hydrate: 'load' })`,
     )
     const plugin = bootstrap()
     await runBuildStart(plugin)
     const source = runLoad(plugin, ISLANDS_REGISTRY_ID)
     expect(source).toContain('"Good":')
-    expect(source).not.toContain('"Bad":')
+    expect(source).not.toContain('/X"')
   })
 
   // ─── PR-S12: registry hardening — Windows path normalization + HMR ────────
@@ -273,7 +273,7 @@ export const Good = island(() => import('./Y'), { name: 'Good', hydrate: 'load' 
   // 2. HMR cache invalidation: when a user adds / renames / removes an
   //    `island()` call, the virtual `islands-registry` module isn't
   //    invalidated, so dev shows the stale registry. The fix tracks
-  //    registry changes from `scanIslandDeclarations` and calls
+  //    registry changes from `recordIslands` and calls
   //    `_devServer.moduleGraph.invalidateModule(...)` on change.
 
   describe('PR-S12: hardening', () => {
@@ -304,8 +304,8 @@ export const Counter = island(() => import('./components/Counter'), {
     })
 
     it('Windows: simulated backslash file path is normalized in the emitted import', () => {
-      // The Windows path normalization is in `scanIslandDeclarations` —
-      // it now routes the resolved loaderAbsPath through `normalizeModuleId`
+      // The Windows path normalization is in `recordIslands` —
+      // it routes the resolved loaderAbsPath through `normalizeModuleId`
       // before storage. Drive the helper directly with a backslash-like
       // path to confirm the contract — bisect-verifiable.
       //
@@ -334,7 +334,7 @@ export const X = island(() => import('./sub/Y'), { name: 'X', hydrate: 'load' })
     })
 
     it('HMR: registry change after a scan invalidates the virtual module (stub server)', () => {
-      // Drive the internal `scanIslandDeclarations` directly with a
+      // Drive the internal `recordIslands` with a
       // pre-populated registry to verify it returns `true` (changed)
       // when declarations differ from the cached entry, `false` when
       // identical. This is the contract the transform-hook

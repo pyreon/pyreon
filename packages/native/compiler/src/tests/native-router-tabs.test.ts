@@ -52,8 +52,8 @@ describe('router tabs — Kotlin emit', () => {
   })
   it('dispatches each tab on ITS OWN top entry', () => {
     expect(out.code).toContain('PyreonTabStack(router, "feed") {')
-    expect(out.code).toContain('val currentPath = router.tabTop("feed")')
-    expect(out.code).toContain('val currentPath = router.tabTop("me")')
+    expect(out.code).toContain('val __pyreonPath = router.tabTop("feed")')
+    expect(out.code).toContain('val __pyreonPath = router.tabTop("me")')
   })
   it('emits no warnings', () => {
     expect(out.warnings).toEqual([])

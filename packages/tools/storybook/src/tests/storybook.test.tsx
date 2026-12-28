@@ -1,4 +1,5 @@
-import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import type { ComponentFn, VNode, VNodeChild } from '@pyreon/core'
+import { _setAppComponent } from '@pyreon/core/compat'
 import { effect, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { render as previewRender } from '../preview'
@@ -183,6 +184,18 @@ describe('renderToCanvas', () => {
 // ─── defaultRender ───────────────────────────────────────────────────────────
 
 describe('defaultRender', () => {
+  it('shows a component of a compat app inside its layer', () => {
+    const Own = (() => null) as ComponentFn
+    const Wrapped = (() => null) as ComponentFn
+    _setAppComponent('test', (c: unknown) => (c === Own ? Wrapped : c))
+    try {
+      expect((defaultRender(Own, {}) as VNode).type).toBe(Wrapped)
+      expect((previewRender({}, { component: Own }) as VNode).type).toBe(Wrapped)
+    } finally {
+      _setAppComponent('test', null)
+    }
+  })
+
   it('creates a VNode from component + args', () => {
     function Greeting(props: { name: string }) {
       return <p>Hello, {props.name}!</p>

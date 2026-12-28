@@ -4,6 +4,7 @@ import { mount } from '@pyreon/runtime-dom'
 import { describe, expect, it } from 'vitest'
 import {
   createRouter,
+  defineSearch,
   lazy,
   notFound,
   NotFoundBoundary,
@@ -12,8 +13,8 @@ import {
   useMiddlewareData,
   useNavigate,
   useParams,
+  useSearch,
   useTransition,
-  useValidatedSearch,
 } from '../index'
 import { DefaultChromeLayout } from '../components'
 import { setActiveRouter } from '../router'
@@ -52,9 +53,9 @@ describe('router hooks — no-router throws', () => {
     expect(() => useMiddlewareData()).toThrow(errMsg)
   })
 
-  it('useValidatedSearch throws without an active router', () => {
+  it('useSearch throws without an active router', () => {
     setActiveRouter(null)
-    expect(() => useValidatedSearch()).toThrow(errMsg)
+    expect(() => useSearch()).toThrow(errMsg)
   })
 })
 
@@ -122,19 +123,19 @@ describe('router hooks — happy paths under active router', () => {
     expect(data()).toEqual({})
   })
 
-  it('useValidatedSearch returns the validated search via shallowEqual cache', async () => {
+  it('useSearch returns the validated search via shallowEqual cache', async () => {
     const router = createRouter({
       routes: [
         {
           path: '/page',
           component: () => null,
-          validateSearch: (raw) => ({ q: String(raw.q ?? ''), page: Number(raw.page ?? 1) }),
+          search: defineSearch((raw) => ({ q: String(raw.q ?? ''), page: Number(raw.page ?? 1) })),
         },
       ],
     })
     setActiveRouter(router as unknown as RouterInstance)
     await router.push('/page?q=hi&page=2')
-    const reader = useValidatedSearch<{ q: string; page: number }>()
+    const reader = useSearch<{ q: string; page: number }>()
     const first = reader()
     expect(first).toEqual({ q: 'hi', page: 2 })
     // Repeat read should hit shallowEqual cache and return the SAME object reference.

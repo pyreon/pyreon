@@ -309,7 +309,7 @@ describe('useFormState — additional scenarios', () => {
     unmount()
   })
 
-  it('submitCount and submitError are tracked', async () => {
+  it('submitCount and error are tracked', async () => {
     const { result, unmount } = mountWith(() => {
       const form = useForm({
         initialValues: { name: 'valid' },
@@ -322,14 +322,14 @@ describe('useFormState — additional scenarios', () => {
     })
 
     expect(result.state().submitCount).toBe(0)
-    expect(result.state().submitError).toBeUndefined()
+    expect(result.state().error).toBeUndefined()
 
     await result.form.handleSubmit().catch(() => {
       /* expected */
     })
 
     expect(result.state().submitCount).toBe(1)
-    expect(result.state().submitError).toBeInstanceOf(Error)
+    expect(result.state().error).toBeInstanceOf(Error)
     unmount()
   })
 
@@ -365,8 +365,8 @@ describe('useFormState — additional scenarios', () => {
 // ─── useFormState — selector narrowing (PR 2 regression gate) ────────────────
 //
 // Locks in the contract from the forms-stress benchmark: a selector that
-// reads ONLY scalar fields (isValid / isDirty / isSubmitting / submitCount /
-// submitError / isValidating) MUST NOT trigger the atomic touched/dirty/
+// reads ONLY scalar fields (isValid / isDirty / pending / submitCount /
+// error / isValidating) MUST NOT trigger the atomic touched/dirty/
 // errors computeds. Pre-PR2 the eager-scan summary always built all 3 maps;
 // post-PR2 the getter-backed summary only materializes the maps the
 // selector actually reads.
@@ -650,7 +650,7 @@ describe('validation integration — schema-based', () => {
 // ─── form.reset() clears all field state ─────────────────────────────────────
 
 describe('form.reset() comprehensive', () => {
-  it('clears all field state including errors, touched, dirty, submitCount, submitError', async () => {
+  it('clears all field state including errors, touched, dirty, submitCount, error', async () => {
     const { result: form, unmount } = mountWith(() =>
       useForm({
         initialValues: { email: '', password: '' },
@@ -691,7 +691,7 @@ describe('form.reset() comprehensive', () => {
     expect(form.fields.email.dirty()).toBe(false)
     expect(form.fields.password.dirty()).toBe(false)
     expect(form.submitCount()).toBe(0)
-    expect(form.submitError()).toBeUndefined()
+    expect(form.error()).toBeUndefined()
     expect(form.isDirty()).toBe(false)
     expect(form.isValid()).toBe(true)
     unmount()

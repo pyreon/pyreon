@@ -75,8 +75,7 @@ describe('P3 features', () => {
       `
 
       const vnode = Extended({}) as VNode
-      // Extended wraps Base, so Base applies its own className
-      // and Extended passes its className to Base as a prop
+      // One class for the CSS of both (`styled-chain.test.ts`).
       expect(vnode.props.class).toContain('pyr-')
     })
 
@@ -105,9 +104,8 @@ describe('P3 features', () => {
 
       const vnode = L3({}) as VNode
       expect(vnode.props.class).toContain('pyr-')
-      // L3 wraps L2 which wraps L1 which wraps 'div'.
-      // The outermost VNode's type is the next component in the chain.
-      expect(typeof vnode.type).toBe('function')
+      // It renders the innermost element, not the next component.
+      expect(vnode.type).toBe('div')
     })
   })
 

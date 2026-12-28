@@ -16,22 +16,18 @@ Framework packages (styler, unistyle, router, …) are **published to npm** and 
 
 ```ts
 // Inside a framework package — NO import from @pyreon/perf-harness.
-interface ViteMeta { readonly env?: { readonly DEV?: boolean } }
-declare const globalThis: {
-  __pyreon_count__?: (name: string, n?: number) => void
-}
+const countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
-export function resolve(...) {
-  if ((import.meta as ViteMeta).env?.DEV === true)
-    globalThis.__pyreon_count__?.('styler.resolve')
-  // ...
+export function resolve(css: string) {
+  if (process.env.NODE_ENV !== 'production') countSink.__pyreon_count__?.('styler.resolve')
+  // …
+  return css
 }
 ```
 
-### Gate shape differs by package category
+### One gate for all packages
 
-- **Browser packages** (runtime-dom, router, styler, reactivity, …) — `import.meta.env?.DEV === true`. Vite/Rolldown fold this to `false` at build time and tree-shake the call.
-- **Server packages** (runtime-server) — `typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'`. They don't run through a Vite bundle in production; the gate evaluates at runtime under Node and short-circuits when `NODE_ENV=production`.
+Use the bare `process.env.NODE_ENV !== 'production'`, in browser and server packages alike. A bundler folds it to `false` in a production build and drops the call. On a server it is checked when the code runs. `pyreon/no-process-dev-gate` reports other forms.
 
 ### Rules
 

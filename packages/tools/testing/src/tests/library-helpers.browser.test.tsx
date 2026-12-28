@@ -8,19 +8,20 @@
  *    host in document.body + its scoped delegation), incl. DOM-level queries.
  *  - expectComputedStyle against a CLASS-based stylesheet rule (real cascade
  *    + real color canonicalization — the happy-dom blind spot).
- *  - renderWithRouter navigation settle in a real browser history env.
- *  - renderWithTheme setMode reactivity on real elements.
+ *  - withRouter navigation settle in a real browser history env.
+ *  - withTheme setMode reactivity on real elements.
  */
+import { useColorMode } from '@pyreon/core'
 import type { FormState } from '@pyreon/form'
 import { Form, useForm } from '@pyreon/form'
-import { useMode } from '@pyreon/ui-core'
+import { resetScope } from '@pyreon/reactivity'
 import { toast, Toaster } from '@pyreon/toast'
 import { describe, expect, it } from 'vitest'
 import { expectForm, fillForm, submitForm } from '../form'
 import { render, screen, waitFor } from '../index'
-import { expectRouter, renderWithRouter } from '../router'
-import { clearToasts, expectToast, findToast } from '../toast'
-import { expectComputedStyle, renderWithTheme } from '../ui'
+import { expectRouter, withRouter } from '../router'
+import { expectToast, findToast } from '../toast'
+import { expectComputedStyle, withTheme } from '../ui'
 
 describe('@pyreon/testing/form — fillForm/submitForm (real browser)', () => {
   type Login = {
@@ -90,7 +91,7 @@ describe('@pyreon/testing/toast — matchers against a real <Toaster> (real brow
     const failed = await findToast(/failed/i)
     expect(failed.type).toBe('error')
 
-    clearToasts()
+    await resetScope('test')
     await waitFor(() => {
       expect(screen.queryByText('Profile saved')).toBeNull()
     })
@@ -114,14 +115,17 @@ describe('@pyreon/testing/ui — computed styles + mode (real browser)', () => {
     style.remove()
   })
 
-  it('renderWithTheme setMode flips useMode() consumers reactively', async () => {
+  it('withTheme setMode flips useColorMode() consumers reactively', async () => {
     function ModeProbe() {
-      return <span data-testid="mode">{() => useMode()}</span>
+      const mode = useColorMode()
+
+      return <span data-testid="mode">{() => mode()}</span>
     }
-    const { getByTestId, setMode } = renderWithTheme(<ModeProbe />, { theme: { rootSize: 16 } })
+    const ui = withTheme({ theme: { rootSize: 16 } })
+    const { getByTestId } = render(<ModeProbe />, { wrap: [ui] })
     const el = getByTestId('mode')
     expect(el.textContent).toBe('light')
-    setMode('dark')
+    ui.setMode('dark')
     await waitFor(() => {
       expect(el.textContent).toBe('dark')
     })
@@ -130,7 +134,7 @@ describe('@pyreon/testing/ui — computed styles + mode (real browser)', () => {
 })
 
 describe('@pyreon/testing/router — navigation settle (real browser)', () => {
-  it('renderWithRouter settles the initial route + navigate() commits in real history', async () => {
+  it('withRouter settles the initial route + navigate() commits in real history', async () => {
     const routes = [
       { path: '/', component: () => <div>Home Page</div> },
       {
@@ -143,11 +147,9 @@ describe('@pyreon/testing/router — navigation settle (real browser)', () => {
     function PostView() {
       return <div>Post loaded</div>
     }
-    const { container, navigate, router, unmount } = await renderWithRouter(null, {
-      routes,
-      route: '/',
-      mode: 'hash',
-    })
+    const app = await withRouter({ routes, route: '/', mode: 'hash' })
+    const { router, navigate } = app
+    const { container, unmount } = render(null, { wrap: [app] })
     expect(container.textContent).toContain('Home Page')
     expectRouter(router).toBeAt('/')
 

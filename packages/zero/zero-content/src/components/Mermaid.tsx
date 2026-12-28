@@ -1,6 +1,9 @@
+// oxlint-disable-next-line typescript/triple-slash-reference -- docs/ compiles this file from source and finds the types only this way
+/// <reference path="../optional-libraries.d.ts" />
 import { isServer, signal } from '@pyreon/reactivity'
 import { createUniqueId, cx, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
+import { loadOptionalLibrary } from '../_shared/optional-library'
 
 // ─── <Mermaid> — mermaid-rendered diagram (PR-M audit M7) ─────────────────
 //
@@ -29,11 +32,6 @@ export interface MermaidProps {
   id?: string
 }
 
-interface MermaidModule {
-  initialize?: (config: Record<string, unknown>) => void
-  render: (id: string, src: string) => Promise<{ svg: string }>
-}
-
 export function Mermaid(props: MermaidProps): VNodeChild {
   const source = typeof props.children === 'string' ? props.children : ''
   const svg = signal<string | null>(null)
@@ -48,14 +46,9 @@ export function Mermaid(props: MermaidProps): VNodeChild {
     // asks for.
     let cancelled = false
     void (async () => {
+      const mermaid = await loadOptionalLibrary('Mermaid', 'mermaid', () => import('mermaid'))
+      if (!mermaid || cancelled) return
       try {
-        // mermaid is an OPTIONAL peer dep — runtime-constructed
-        // specifier so build-time bundlers don't try to resolve it.
-        const specifier = 'mermaid'
-        const mod = (await import(/* @vite-ignore */ specifier)) as {
-          default?: MermaidModule
-        } & MermaidModule
-        const mermaid = mod.default ?? mod
         // `securityLevel: 'strict'` is mermaid's OWN sanitizer: it escapes
         // label text and refuses the `foreignObject` HTML injection path.
         // Pyreon's sanitized `innerHTML` prop is not an option here — it
@@ -64,13 +57,13 @@ export function Mermaid(props: MermaidProps): VNodeChild {
         // through it would strip working diagrams. Set explicitly rather than
         // relying on the library default, which is a version-dependent
         // promise.
-        mermaid.initialize?.({ startOnLoad: false, securityLevel: 'strict' })
+        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' })
         const id = props.id ?? `pyreon-mermaid-${createUniqueId()}`
         const result = await mermaid.render(id, source)
         if (cancelled) return
         svg.set(result.svg)
-      } catch {
-        // mermaid not installed — leave the fallback intact.
+      } catch (error) {
+        if (process.env.NODE_ENV !== 'production') console.warn('[Pyreon] <Mermaid> shows its source, because Mermaid could not draw it:', error)
       }
     })()
     return () => {

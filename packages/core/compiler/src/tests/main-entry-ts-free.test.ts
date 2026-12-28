@@ -81,7 +81,7 @@ describe('@pyreon/compiler main entry is TypeScript-free', () => {
   })
 
   it('the lean pre-pass subpaths stay TypeScript-free too', async () => {
-    for (const entry of ['plain.ts', 'diagnose.ts', 'fs-route-convention.ts']) {
+    for (const entry of ['plain.ts', 'diagnose.ts', 'fs-route-convention.ts', 'build-output.ts']) {
       const g = await graphOf(entry)
       expect(g.externals.has(TS_SPECIFIER), `${entry} imports typescript`).toBe(false)
     }

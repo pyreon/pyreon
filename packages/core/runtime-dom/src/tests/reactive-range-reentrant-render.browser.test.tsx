@@ -72,7 +72,7 @@ describe('reactive range re-rendered by a sibling setup write (real Chromium)', 
         h(TransitionGroup as never, {
           tag: 'ul',
           items: () => items(),
-          keyFn: (t: string) => t,
+          by: (t: string) => t,
           render: (t: string) => h('li', null, t),
         }),
         h(Writer, null),
@@ -88,7 +88,7 @@ describe('reactive range re-rendered by a sibling setup write (real Chromium)', 
   it('TransitionGroup control: an item added after mount is removed when it leaves', async () => {
     const items = signal<string[]>(['a'])
     const { container, unmount } = mountInBrowser(
-      h('div', null, h(TransitionGroup as never, { tag: 'ul', items: () => items(), keyFn: (t: string) => t, render: (t: string) => h('li', null, t) })),
+      h('div', null, h(TransitionGroup as never, { tag: 'ul', items: () => items(), by: (t: string) => t, render: (t: string) => h('li', null, t) })),
     )
     await settle()
     items.set(['a', 'b'])

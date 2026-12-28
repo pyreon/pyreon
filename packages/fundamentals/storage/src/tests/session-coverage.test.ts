@@ -57,10 +57,10 @@ describe('useSessionStorage — full coverage', () => {
     expect(val()).toBe('fallback')
   })
 
-  it('custom serializer/deserializer', () => {
+  it('custom serialize/deserialize', () => {
     const val = useSessionStorage('date', new Date('2025-01-01'), {
-      serializer: (d) => d.toISOString(),
-      deserializer: (s) => new Date(s),
+      serialize: (d) => d.toISOString(),
+      deserialize: (s) => new Date(s),
     })
     expect(val()).toEqual(new Date('2025-01-01'))
   })

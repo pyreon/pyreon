@@ -1,7 +1,7 @@
 // @vitest-environment node
 //
-// #5069: the theme (`theme`, `setTheme`, `setSSRThemeDefault`) and the
-// fallback locale (`localeSignal`, `setLocale`) were module signals, so a
+// #5069: the theme (`colorMode`, `setColorMode`, `setSSRColorModeDefault`) and the
+// fallback locale (`localeSignal`) were module signals, so a
 // server-side write during one request was rendered for whichever request
 // read them next. They are per request on the server now: a write inside a
 // request is that request's only, and a default set outside any request (at
@@ -11,12 +11,13 @@ import { type ComponentFn, h, reportError } from '@pyreon/core'
 import { lazy, RouterView } from '@pyreon/router'
 import { createHandler, currentRequest } from '@pyreon/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { localeSignal, setLocale, useLocale } from '../i18n-routing'
+import { localeSignal, switchLocale, useLocale } from '../i18n-routing'
+import { _registerI18nConfig } from '../internal'
+import { Meta } from '../meta'
 import { createServer } from '../server'
-import { resolvedTheme, setSSRThemeDefault, setTheme, theme } from '../theme'
+import { resolvedColorMode, setSSRColorModeDefault, setColorMode, colorMode } from '../color-mode'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const i18n = { locales: ['en', 'de', 'fr', 'cs'], defaultLocale: 'en' }
 
 /**
  * Sets this request's theme / SSR default / locale from its headers, then
@@ -25,14 +26,14 @@ const i18n = { locales: ['en', 'de', 'fr', 'cs'], defaultLocale: 'en' }
 const Page: ComponentFn = (async () => {
   const req = currentRequest()
   const t = req?.headers.get('x-theme')
-  if (t === 'light' || t === 'dark' || t === 'system') setTheme(t)
+  if (t === 'light' || t === 'dark' || t === 'system') setColorMode(t)
   const d = req?.headers.get('x-ssr-default')
-  if (d === 'light' || d === 'dark') setSSRThemeDefault(d)
+  if (d === 'light' || d === 'dark') setSSRColorModeDefault(d)
   const l = req?.headers.get('x-locale')
-  if (l) setLocale(l, i18n)
+  if (l) localeSignal.set(l)
   await sleep(Number(req?.headers.get('x-delay') ?? 0))
 
-  return h('p', null, `theme=${theme()};resolved=${resolvedTheme()};locale=${useLocale()}`)
+  return h('p', null, `theme=${colorMode()};resolved=${resolvedColorMode()};locale=${useLocale()}`)
 }) as unknown as ComponentFn
 
 const routes = [{ path: '/', component: Page }]
@@ -56,9 +57,34 @@ const bodyOf = (html: string) => html.match(/<p>[^<]*<\/p>/)?.[0] ?? html.slice(
 afterEach(() => {
   vi.restoreAllMocks()
   // Outside any request: the process defaults.
-  setTheme('system')
-  setSSRThemeDefault('light')
+  setColorMode('system')
+  setSSRColorModeDefault('light')
   localeSignal.set('en')
+})
+
+it('overlapping requests: <Meta favicon> names the icon of the request’s own theme', async () => {
+  const IconPage: ComponentFn = (async () => {
+    const own = currentRequest()?.headers.get('x-theme')
+    if (own === 'light' || own === 'dark') setColorMode(own)
+    await sleep(Number(currentRequest()?.headers.get('x-delay')))
+
+    return h(Meta, { favicon: { source: './icon.svg', darkSource: './dark.svg' } })
+  }) as unknown as ComponentFn
+  const handler = createHandler({ App, routes: [{ path: '/', component: IconPage }] })
+  const requests = [
+    visit({ 'x-theme': 'dark', 'x-delay': '30' }),
+    visit({ 'x-theme': 'light', 'x-delay': '0' }),
+    visit({ 'x-delay': '15' }),
+  ]
+  const pages = await Promise.all(requests.map(async (request) => (await handler(request)).text()))
+  const mediaOf = (html: string) =>
+    ['light', 'dark'].map((mode) => html.match(new RegExp(`<link[^>]*favicon-${mode}\\.svg[^>]*>`))?.[0].match(/media="([^"]*)"/)?.[1])
+
+  expect(pages.map(mediaOf)).toEqual([
+    ['not all', 'all'],
+    ['all', 'not all'],
+    ['(prefers-color-scheme: light)', '(prefers-color-scheme: dark)'],
+  ])
 })
 
 describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
@@ -81,13 +107,13 @@ describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
       '<p>theme=system;resolved=light;locale=en</p>',
     ])
     // No request wrote the process defaults.
-    expect([theme(), resolvedTheme(), localeSignal()]).toEqual(['system', 'light', 'en'])
+    expect([colorMode(), resolvedColorMode(), localeSignal()]).toEqual(['system', 'light', 'en'])
   })
 
   it('a default set at startup is every request’s, and no request overwrites it', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    setSSRThemeDefault('dark')
-    setLocale('de', i18n)
+    setSSRColorModeDefault('dark')
+    localeSignal.set('de')
     const handler = ENTRIES[entry]()
     const bodies = await Promise.all(
       [
@@ -101,7 +127,7 @@ describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
       '<p>theme=system;resolved=dark;locale=de</p>',
       '<p>theme=light;resolved=light;locale=de</p>',
     ])
-    expect([theme(), resolvedTheme(), localeSignal()]).toEqual(['system', 'dark', 'de'])
+    expect([colorMode(), resolvedColorMode(), localeSignal()]).toEqual(['system', 'dark', 'de'])
   })
 })
 
@@ -111,9 +137,9 @@ describe('page markup in the registry slot', () => {
     const saved = host.__PYREON_REQUEST_REGISTRY__
     host.__PYREON_REQUEST_REGISTRY__ = { id: '__PYREON_REQUEST_REGISTRY__' }
     try {
-      expect(() => setTheme('dark')).not.toThrow()
-      expect(theme()).toBe('dark')
-      expect(() => setLocale('de', i18n)).not.toThrow()
+      expect(() => setColorMode('dark')).not.toThrow()
+      expect(colorMode()).toBe('dark')
+      expect(() => localeSignal.set('de')).not.toThrow()
       expect(localeSignal()).toBe('de')
     } finally {
       host.__PYREON_REQUEST_REGISTRY__ = saved
@@ -124,7 +150,7 @@ describe('page markup in the registry slot', () => {
 // A route module's top-level code is startup code, also when the first request
 // that reaches the route is what loads it: on Node a module first imported
 // during a request evaluates inside that request's async context, so its
-// `setSSRThemeDefault('dark')` was request 1's only, and its
+// `setSSRColorModeDefault('dark')` was request 1's only, and its
 // `registerErrorHandler` was removed when request 1 ended. Route modules are
 // loaded outside the request (`__PYREON_LOAD_OUTSIDE_REQUEST__`).
 describe('a lazily loaded route module runs its top-level code for the process', () => {
@@ -156,6 +182,23 @@ describe('a lazily loaded route module runs its top-level code for the process',
       expect(hits).toEqual([`${tag}:after`])
     } finally {
       ;(await mod()).off()
+    }
+  })
+})
+
+describe('switchLocale on the server', () => {
+  it('changes nothing (the URL decides a request’s locale) and warns in development', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    try {
+      await expect(switchLocale('de')).resolves.toBeUndefined()
+      expect(localeSignal()).toBe('en')
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[Pyreon\] switchLocale\(\) does nothing on the server/))
+      // Nor does a bad tag reject: `i18n.locale.set(params.locale)` in a render has nobody to await it, and an
+      // unhandled rejection ends a Node process.
+      await expect(switchLocale('fr')).resolves.toBeUndefined()
+    } finally {
+      _registerI18nConfig(undefined)
     }
   })
 })

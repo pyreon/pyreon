@@ -8,7 +8,7 @@
 
 ```tsx
 import { PyreonUI } from '@pyreon/ui-core'
-import theme from '@pyreon/ui-theme'
+import { theme } from '@pyreon/ui-theme'
 import {
   Button, Card, Badge, Alert,
   Input, Modal, Tabs, Tab, TabPanel,

@@ -16,6 +16,7 @@
  *   reach only the preview surface and the Theme Lab tiles, each inside its own
  *   `<PyreonUI>`, never the chrome.
  */
+import type { ColorMode } from '@pyreon/core'
 import { isServer } from '@pyreon/reactivity'
 
 /**
@@ -504,13 +505,11 @@ export function chromeThemeCss(): string {
 /** The key every Pyreon UI (site, docs, Atlas, Loom) reads and writes. */
 export const THEME_STORAGE_KEY = 'pyreon-theme'
 
-export type ThemeMode = 'light' | 'dark'
-
 /**
  * The preference rule, pure: an explicit stored choice wins, otherwise the
  * OS preference, otherwise dark.
  */
-export function resolveThemeMode(stored: string | null | undefined, prefersLight: boolean): ThemeMode {
+export function resolveThemeMode(stored: string | null | undefined, prefersLight: boolean): ColorMode {
   if (stored === 'light' || stored === 'dark') return stored
   return prefersLight ? 'light' : 'dark'
 }
@@ -529,7 +528,7 @@ export function themeBootScript(): string {
 }
 
 /** Read the shared preference in the browser (dark on the server). */
-export function readThemeMode(): ThemeMode {
+export function readThemeMode(): ColorMode {
   if (isServer) return 'dark'
   let stored: string | null = null
   try {
@@ -543,7 +542,7 @@ export function readThemeMode(): ThemeMode {
 }
 
 /** Persist an explicit choice. A failed write only means it does not survive a reload. */
-export function writeThemeMode(mode: ThemeMode): void {
+export function writeThemeMode(mode: ColorMode): void {
   if (isServer) return
   try {
     localStorage.setItem(THEME_STORAGE_KEY, mode)

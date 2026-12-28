@@ -45,7 +45,7 @@ export interface XhrTransportOptions {
   /** Build the body yourself: a `FormData`, or a `Blob` for a raw upload (then no multipart field is added). */
   body?: (file: TransportFile) => FormData | Blob
   /** Milliseconds of total time before the request fails with a `timeout` error. Default none. */
-  timeout?: number
+  timeoutMs?: number
   /** Meta entries are appended to the multipart body as text fields. Default true. */
   sendMeta?: boolean
   /** An `@pyreon/http` client: base URL, headers and middleware (auth, logging) then apply to the upload. */
@@ -93,7 +93,7 @@ function sendXhr(file: TransportFile, ctx: TransportContext, options: XhrTranspo
 
     xhr.open(options.method ?? 'POST', url)
     xhr.withCredentials = options.withCredentials === true
-    if (options.timeout !== undefined) xhr.timeout = options.timeout
+    if (options.timeoutMs !== undefined) xhr.timeout = options.timeoutMs
     for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
     xhr.upload.onprogress = (e) => ctx.onProgress(toBytes(file, e))
     xhr.onload = () => {
@@ -166,7 +166,7 @@ export function xhrHttpTransport(): (request: HttpLikeRequest) => Promise<HttpLi
 }
 
 interface HttpRequester {
-  request(method: string, path: string, options: { body?: BodyInit | null; signal?: AbortSignal; meta?: Record<string, unknown>; timeout?: number | false }): PromiseLike<HttpLikeResponse>
+  request(method: string, path: string, options: { body?: BodyInit | null; signal?: AbortSignal; meta?: Record<string, unknown>; timeoutMs?: number | false }): PromiseLike<HttpLikeResponse>
 }
 
 async function viaClient(file: TransportFile, ctx: TransportContext, options: XhrTransportOptions): Promise<unknown> {
@@ -175,7 +175,7 @@ async function viaClient(file: TransportFile, ctx: TransportContext, options: Xh
   const response = client.request(options.method ?? 'POST', path, {
     body: bodyOf(file, options),
     signal: ctx.signal,
-    timeout: options.timeout ?? false,
+    timeoutMs: options.timeoutMs ?? false,
     meta: { onUploadProgress: (loaded: number, total: number) => ctx.onProgress(total > 0 ? (loaded / total) * file.size : loaded) },
   })
 

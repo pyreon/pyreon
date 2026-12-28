@@ -31,6 +31,65 @@ describe('webVitalsEndpoint', () => {
   })
 })
 
+describe('webVitalsEndpoint — body size', () => {
+  const KIB = new Uint8Array(1024).fill(32)
+
+  /** A POST whose body arrives in 1 KiB chunks; `sent()` counts the chunks taken from it. */
+  const streamed = (chunks: number, headers: Record<string, string> = {}) => {
+    let sent = 0
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (sent === chunks) return controller.close()
+          sent++
+          controller.enqueue(KIB)
+        },
+        cancel() {
+          cancelled = true
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const req = new Request('https://x.test/api/vitals', { method: 'POST', body, headers, duplex: 'half' } as RequestInit)
+
+    return { ctx: { req, url: new URL(req.url) }, sent: () => sent, cancelled: () => cancelled }
+  }
+
+  it.each([
+    ['without a Content-Length', {}],
+    ['with a Content-Length smaller than the body', { 'content-length': '10' }],
+  ])('stops reading once the body passes the limit, %s', async (_name, headers) => {
+    const { ctx, sent, cancelled } = streamed(64, headers as Record<string, string>)
+    const res = await webVitalsEndpoint('/api/vitals', () => {})(ctx)
+    expect(res!.status).toBe(413)
+    // 4 KiB fit, the fifth chunk passes the limit, and the other 59 are never taken.
+    expect(sent()).toBe(5)
+    expect(cancelled()).toBe(true)
+  })
+
+  it('answers a declared oversize without reading', async () => {
+    const { ctx, sent } = streamed(64, { 'content-length': '65536' })
+    const res = await webVitalsEndpoint('/api/vitals', () => {})(ctx)
+    expect(res!.status).toBe(413)
+    expect(sent()).toBe(0)
+  })
+
+  it('counts bytes, and takes a body of exactly the limit', async () => {
+    const mw = webVitalsEndpoint('/api/vitals', () => {})
+    const bodyOf = (bytes: number, fill: string) => {
+      const empty = new TextEncoder().encode(JSON.stringify({ ...metric, pad: '' })).length
+      const width = new TextEncoder().encode(fill).length
+
+      return JSON.stringify({ ...metric, pad: fill.repeat(Math.floor((bytes - empty) / width)) })
+    }
+    expect((await mw(post(bodyOf(4096, 'x'))))!.status).toBe(204)
+    expect((await mw(post(bodyOf(4097, 'x'))))!.status).toBe(413)
+    // About 2050 characters, 6 KiB on the wire.
+    expect((await mw(post(bodyOf(6144, '\u20ac'))))!.status).toBe(413)
+  })
+})
+
 describe('webVitalsEndpoint — payload shape validation', () => {
   it('400s for non-object JSON, a non-finite value, and a missing id or path', async () => {
     const mw = webVitalsEndpoint('/api/vitals', () => {

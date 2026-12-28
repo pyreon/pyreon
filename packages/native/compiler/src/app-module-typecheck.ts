@@ -45,6 +45,7 @@ const MODULE_IMPORTS = /^import (?:PyreonRuntime|PyreonRouter)\s*$/gm
 /**
  * Every shipped `.swift` file under `dirs` (recursively): no SwiftPM manifest, no test sources (a test fixture may
  * declare an ordinary name an app also declares), no build output.
+ * `pyreon-native check` runs it.
  */
 export function swiftSourcesIn(dirs: readonly string[]): string[] {
   const out = new Set<string>()
@@ -101,6 +102,7 @@ const runSwiftc = (command: 'swiftc' | 'xcrun', args: readonly string[], timeout
  * Typecheck `files` with `runtimeSources` as one module. Inside one module the runtime's `import PyreonRuntime` /
  * `import PyreonRouter` name nothing, so they are dropped (an app compiles those as separate modules; the public
  * surface is the same).
+ * `pyreon-native check` runs it.
  */
 export function typecheckSwiftAppModule(
   files: readonly AppModuleFile[],

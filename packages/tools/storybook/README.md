@@ -9,8 +9,10 @@ Storybook renderer for Pyreon components — mount, render, interact via Storybo
 ## Install
 
 ```bash
-bun add -D @pyreon/storybook storybook
+bun add -D @pyreon/storybook storybook @storybook/builder-vite
 ```
+
+Keep `storybook` and `@storybook/builder-vite` on one version.
 
 ## Configure
 

@@ -46,11 +46,11 @@ vi.mock('@atlaskit/pragmatic-drag-and-drop-auto-scroll/element', () => ({
 
 // Hitbox mock: attachClosestEdge tags the wrapped data so getData output is
 // distinguishable from unwrapped data; extractClosestEdge reads a test edge.
-vi.mock('@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge', () => ({
-  attachClosestEdge: (data: any, args: any) => ({
+vi.mock('../closest-edge', () => ({
+  attachClosestEdge: (data: object, _el: Element, _pointer: unknown, allowedEdges: unknown) => ({
     ...data,
     __attached: true,
-    __allowed: args.allowedEdges,
+    __allowed: allowedEdges,
   }),
   extractClosestEdge: (data: any) => data?.__edge ?? null,
 }))
@@ -205,7 +205,7 @@ describe('useDroppable — closest-edge detection + stickiness', () => {
     await flushMicrotasks()
     const config = allDropTargetOpts[0]!.config
 
-    // getData wraps the resolved data with hitbox metadata + allowed edges.
+    // getData wraps the resolved data with closest-edge metadata + allowed edges.
     expect(config.getData({ input: {}, element: el })).toEqual({
       zone: 'a',
       __attached: true,

@@ -9,7 +9,8 @@
  *   - `svelte/store`  → `writable` `readable` `derived` `get` `readonly`
  *   - `svelte`        → `onMount` `onDestroy` `beforeUpdate` `afterUpdate`
  *                       `tick` `setContext` `getContext` `hasContext`
- *                       `getAllContexts` `createEventDispatcher`
+ *                       `getAllContexts` `createContext`
+ *                       `createEventDispatcher` `untrack`
  *                       `mount` `unmount` `flushSync`
  *
  * It does NOT implement the `.svelte` single-file-component compiler or
@@ -31,11 +32,12 @@
 
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import {
+  createContext as pyreonCreateContext,
   ErrorBoundary,
   For,
+  h,
   Match,
   nativeCompat,
-  createContext as pyreonCreateContext,
   onMount as pyreonOnMount,
   onUnmount as pyreonOnUnmount,
   provide as pyreonProvide,
@@ -44,8 +46,18 @@ import {
   Suspense,
   Switch,
 } from '@pyreon/core'
+import { _instanceScope } from '@pyreon/core/compat'
+import { runUntracked } from '@pyreon/reactivity'
+import { _requestOwner } from '@pyreon/reactivity/internal'
 import { mount as pyreonMount } from '@pyreon/runtime-dom'
-import { getCurrentCtx, getHookIndex, jsx, registerRenderCleanup } from './jsx-runtime'
+import {
+  flushWaiting,
+  getCurrentCtx,
+  getHookIndex,
+  jsx,
+  registerRenderCleanup,
+  type RenderContext,
+} from './jsx-runtime'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -362,44 +374,35 @@ export function derived<S extends Stores, T>(
 
 type CleanupFn = () => void
 
+/** Runs what the callback of an `onMount` has returned, when the component goes. */
+interface MountEnd {
+  (): void
+  cleanup?: CleanupFn | undefined
+}
+
 /** Svelte-compatible `onMount` — runs after the component's first render. */
 export function onMount(fn: () => CleanupFn | void): void {
   const ctx = getCurrentCtx()
   if (ctx) {
     const idx = getHookIndex()
-    if (idx >= ctx.hooks.length) {
-      // Svelte's onMount may return a cleanup that runs on destroy. The
-      // shared jsx-runtime schedules pendingEffects post-render but never
-      // invokes their stored cleanup on unmount, so wire it explicitly
-      // into unmountCallbacks (runs in the wrapper's onUnmount).
-      let cleanup: CleanupFn | undefined
-      const unmountCb = () => {
-        if (cleanup) cleanup()
-      }
-      // Store the cleanup callback in the hook slot (was `true`) so it can be
-      // re-pushed after a parent re-render resets `ctx.unmountCallbacks`.
-      ctx.hooks[idx] = unmountCb
-      ctx.pendingEffects.push({
-        fn: () => {
-          const c = fn()
-          cleanup = typeof c === 'function' ? c : undefined
-          return cleanup
-        },
-        deps: undefined,
-        cleanup: undefined,
-      })
-      ctx.unmountCallbacks.push(unmountCb)
-    } else {
-      // An instance mounted again after a removal: the wrapper emptied
-      // `ctx.unmountCallbacks` when it ran them. Re-push this hook's cleanup so
-      // it runs on the next removal, the lifecycle sibling of the #739
-      // `writable.subscribe` re-push. `includes()` makes it a no-op otherwise.
-      const stored = ctx.hooks[idx]
-      if (typeof stored === 'function') {
-        const cb = stored as () => void
-        if (!ctx.unmountCallbacks.includes(cb)) ctx.unmountCallbacks.push(cb)
-      }
-    }
+    const isNew = idx >= ctx.hooks.length
+    const end: MountEnd = isNew ? () => end.cleanup?.() : (ctx.hooks[idx] as MountEnd)
+    ctx.hooks[idx] = end
+    // Also when the instance is mounted again after a removal, which has emptied `ctx.unmountCallbacks`.
+    if (!ctx.unmountCallbacks.includes(end)) ctx.unmountCallbacks.push(end)
+    // A body that threw before the page showed anything asks for it again.
+    if (!isNew && ctx.isMounted) return
+    ctx.pendingEffects.push({
+      fn: () => {
+        // An effect made here ends with the component.
+        const cleanup = _instanceScope(ctx).runInScope(fn)
+        end.cleanup = typeof cleanup === 'function' ? cleanup : undefined
+
+        return end.cleanup
+      },
+      deps: undefined,
+      cleanup: undefined,
+    })
     return
   }
   pyreonOnMount(fn)
@@ -425,6 +428,8 @@ export function onDestroy(fn: () => void): void {
  * the documented boundary (most Svelte interop uses onMount/onDestroy).
  */
 export function beforeUpdate(fn: () => void): void {
+  // Never on a server, as in Svelte (`onMount` and `afterUpdate` neither).
+  if (_requestOwner()) return
   const ctx = getCurrentCtx()
   if (ctx) {
     const idx = getHookIndex()
@@ -447,42 +452,82 @@ export function tick(): Promise<void> {
   return new Promise<void>((resolve) => queueMicrotask(resolve))
 }
 
+/** Svelte-compatible `untrack`: what `fn` reads does not make the effect around it run again. */
+export function untrack<T>(fn: () => T): T {
+  return runUntracked(fn)
+}
+
 // ─── context (svelte) ────────────────────────────────────────────────────────
 
-const CTX_REGISTRY = Symbol.for('pyreon:svelte-ctx-registry')
-type CtxMap = Map<unknown, ReturnType<typeof pyreonCreateContext<unknown>>>
-
-function ctxFor(key: unknown): ReturnType<typeof pyreonCreateContext<unknown>> {
-  const g = globalThis as Record<symbol, unknown>
-  let reg = g[CTX_REGISTRY] as CtxMap | undefined
-  if (!reg) {
-    reg = new Map()
-    g[CTX_REGISTRY] = reg
-  }
-  let c = reg.get(key)
-  if (!c) {
-    c = pyreonCreateContext<unknown>(undefined)
-    reg.set(key, c)
-  }
-  return c
+/** What a component sees: `map` with what it sets itself, begun as a copy of `above`, the map of the component over it. */
+interface Contexts {
+  of: RenderContext | null
+  above: Map<unknown, unknown> | undefined
+  map: Map<unknown, unknown>
 }
 
-/** Svelte-compatible `setContext` — provides a value for descendants. */
+const CONTEXTS = pyreonCreateContext<Contexts | null>(null)
+
+/** The contexts visible here. A body that runs again starts from those above it, as it did the first time. */
+function visibleContexts(): Map<unknown, unknown> | undefined {
+  const seen = pyreonUseContext(CONTEXTS)
+  const ctx = getCurrentCtx()
+
+  return seen && ctx && seen.of === ctx && !ctx.contexts ? seen.above : seen?.map
+}
+
+/** The map of the component whose body runs, made on the first call of a render. */
+function ownContexts(): Map<unknown, unknown> {
+  const ctx = getCurrentCtx()
+  if (ctx?.contexts) return ctx.contexts
+  const above = visibleContexts()
+  const map = new Map(above)
+  if (ctx) ctx.contexts = map
+  pyreonProvide(CONTEXTS, { of: ctx, above, map })
+
+  return map
+}
+
+/** Svelte-compatible `setContext`: a value for this component and everything below it. */
 export function setContext<T>(key: unknown, context: T): T {
-  pyreonProvide(ctxFor(key), context)
+  ownContexts().set(key, context)
+
   return context
 }
-/** Svelte-compatible `getContext` — reads the nearest provided value. */
+/** Svelte-compatible `getContext`: the nearest value set for `key`. */
 export function getContext<T>(key: unknown): T {
-  return pyreonUseContext(ctxFor(key)) as T
+  return visibleContexts()?.get(key) as T
 }
-/** Svelte-compatible `hasContext` — whether a value was provided up-tree. */
+/** Svelte-compatible `hasContext`: whether `key` was set here or above, also to `undefined`. */
 export function hasContext(key: unknown): boolean {
-  return pyreonUseContext(ctxFor(key)) !== undefined
+  return visibleContexts()?.has(key) === true
 }
-/** Svelte-compatible `getAllContexts` — best-effort (not tracked per-key). */
+/** Svelte-compatible `getAllContexts`: the map of this component, with what it inherits. */
 export function getAllContexts<T extends Map<unknown, unknown> = Map<unknown, unknown>>(): T {
-  return new Map() as T
+  // Outside a body there is no component to keep a map for
+  return (getCurrentCtx() ? ownContexts() : new Map(visibleContexts())) as T
+}
+
+/**
+ * Svelte-compatible `createContext`: `[get, set, has]` for one context, typed
+ * and without a key. `get` throws when nothing set the context here or above.
+ */
+export function createContext<T>(): [() => T, (context: T) => T, () => boolean] {
+  const key = {}
+
+  return [
+    () => {
+      if (!hasContext(key)) {
+        throw new Error(
+          '[Pyreon] This context was not set in the component or any component above it. Call the `set` function of the same createContext() in a parent first, or ask with `has`.',
+        )
+      }
+
+      return getContext<T>(key)
+    },
+    (context) => setContext(key, context),
+    () => hasContext(key),
+  ]
 }
 
 // ─── createEventDispatcher (svelte) ──────────────────────────────────────────
@@ -533,7 +578,16 @@ export function mount<P extends Record<string, unknown>>(
   // shared wrapper (lifecycle + store-driven re-render), exactly as a
   // JSX-rendered child would.
   const vnode = jsx(Component as unknown as ComponentFn, props as unknown as Props)
-  const dispose = pyreonMount(vnode, options.target as HTMLElement)
+  const { context } = options
+  // `h`, not `jsx`: the root that carries the given contexts is no compat component
+  const root = context
+    ? h(() => {
+        pyreonProvide(CONTEXTS, { of: null, above: undefined, map: context })
+
+        return vnode
+      }, null)
+    : vnode
+  const dispose = pyreonMount(root, options.target as HTMLElement)
   ;(props as Record<symbol, unknown>)[UNMOUNT] = dispose
   return props
 }
@@ -547,11 +601,15 @@ export function unmount(mounted: Record<symbol, unknown>): void {
 }
 
 /**
- * Svelte-5-compatible `flushSync` — runs `fn` then flushes. Pyreon
- * batches synchronously, so this just invokes `fn`.
+ * Svelte-5-compatible `flushSync`: runs `fn`, then the re-renders and
+ * `onMount` callbacks that wait, so the page is up to date when it returns.
+ * In a component body it runs `fn` only, because the page is being built there.
  */
 export function flushSync<T>(fn?: () => T): T | undefined {
-  return fn ? fn() : undefined
+  const result = fn?.()
+  flushWaiting()
+
+  return result
 }
 
 // ─── createEventDispatcher needs props on ctx ────────────────────────────────

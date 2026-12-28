@@ -5,7 +5,7 @@ import { definePlaywrightConfig } from '@pyreon/playwright-config'
  * verify-modes asserts BUILD ARTIFACT (per-locale dist files at right
  * prefixes); this gate asserts RUNTIME — router matches the duplicated
  * record at request time, hydration works under prefixed URLs,
- * RouterLink navigates between locale subtrees.
+ * Link navigates between locale subtrees.
  *
  * Uses `scripts/serve-ssg.ts` (directory-rewriting static server) —
  * `vite preview`'s SPA fallback would serve `dist/index.html` for

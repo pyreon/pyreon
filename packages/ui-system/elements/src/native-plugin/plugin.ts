@@ -20,7 +20,7 @@
 //
 // `List` (data iteration) lowers to the same Stack holding a keyed `<For>`:
 //
-//   <List data={rows} component={Row} itemKey="id" direction="inline" />
+//   <List data={rows} component={Row} by="id" direction="inline" />
 //     ──▶  <Stack direction="row"><For each={rows} by={(pyreonItem) => pyreonItem.id}>
 //              {(pyreonItem) => <Row {...pyreonItem} />}</For></Stack>
 //
@@ -95,10 +95,10 @@ export function elementToStack(e: JsxElementIR): JsxElementIR {
 }
 
 const LIST_ITEM = 'pyreonItem'
-const LIST_ONLY = new Set(['data', 'component', 'itemKey', 'valueName', 'itemProps', 'wrapProps', 'wrapComponent'])
+const LIST_ONLY = new Set(['data', 'component', 'by', 'valueName', 'itemProps', 'wrapProps', 'wrapComponent'])
 
 /**
- * Translate `<List data component itemKey? valueName?>` to a Stack (List's own
+ * Translate `<List data component by? valueName?>` to a Stack (List's own
  * layout props, through {@link elementToStack}) holding a keyed `<For>` that
  * renders `component` per item. Returns `undefined` — with a named warning —
  * for a shape that cannot lower, so the core reports the element as before.
@@ -130,7 +130,7 @@ export function listToStack(e: JsxElementIR, warn: (message: string) => void): J
       ? [{ kind: 'attr', name: valueName, value: item }]
       : [{ kind: 'spread', argument: item } as unknown as AttrIR]
   const row: JsxElementIR = { kind: 'jsx-element', tag: component.name, attrs: rowAttrs, children: [] }
-  const keyAttr = attr('itemKey')
+  const keyAttr = attr('by')
   let by: AttrIR | undefined
   if (keyAttr !== undefined) {
     if (keyAttr.kind === 'literal' && typeof keyAttr.value === 'string') {
@@ -142,7 +142,7 @@ export function listToStack(e: JsxElementIR, warn: (message: string) => void): J
     } else if (keyAttr.kind === 'arrow') {
       by = { kind: 'attr', name: 'by', value: keyAttr }
     } else {
-      warn('<List itemKey> must be a property name or an inline function to lower natively — the rows are keyed by position instead.')
+      warn('<List by> must be a property name or an inline function to lower natively — the rows are keyed by position instead.')
     }
   }
   const forEl: JsxElementIR = {

@@ -122,11 +122,11 @@ describe('useCookie — options', () => {
     })
   })
 
-  describe('custom serializer/deserializer', () => {
-    it('uses custom serializer for cookie writes', () => {
+  describe('custom serialize/deserialize', () => {
+    it('uses custom serialize for cookie writes', () => {
       const sig = useCookie('date-cookie', new Date('2025-01-01'), {
-        serializer: (d) => d.toISOString(),
-        deserializer: (s) => new Date(s),
+        serialize: (d) => d.toISOString(),
+        deserialize: (s) => new Date(s),
       })
       const newDate = new Date('2025-06-15')
       sig.set(newDate)

@@ -13,8 +13,8 @@ import {
   matchPattern,
   pageMethodResponse,
   runRequestPipeline,
-  trimTrailingSlashes,
 } from '../pipeline'
+import { trimTrailingSlashes } from '../base-path'
 
 const ctx = (url: string) =>
   ({ req: new Request(url), url: new URL(url), locals: {}, headers: new Headers() }) as unknown as MiddlewareContext

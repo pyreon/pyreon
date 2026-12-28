@@ -37,7 +37,7 @@ export interface RetryOptions {
   /** Honour a `Retry-After` response header. Default `true`. */
   respectRetryAfter?: boolean | undefined
   /** Upper bound for any single wait, in ms. Default 30_000. */
-  maxDelay?: number | undefined
+  maxDelayMs?: number | undefined
 }
 
 /**
@@ -105,7 +105,7 @@ export function retry(options: RetryOptions = {}): HttpMiddleware {
   const network = options.network ?? true
   const backoff = options.backoff ?? defaultBackoff
   const respectRetryAfter = options.respectRetryAfter ?? true
-  const maxDelay = options.maxDelay ?? 30_000
+  const maxDelay = options.maxDelayMs ?? 30_000
 
   return async function retryMiddleware(request, next) {
     // A one-shot (stream) body cannot be sent twice — see `isReplayable`.

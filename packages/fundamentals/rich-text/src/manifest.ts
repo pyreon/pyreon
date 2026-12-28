@@ -28,7 +28,7 @@ const editor = createRichTextEditor({
 
 // editor.json is a writable Signal<JSONContent>
 editor.json()              // read reactively — tracks in effects/JSX
-editor.json.set(draft)     // replace content (loop-safe)
+editor.json.set({ type: 'doc', content: [] }) // replace content (loop-safe)
 editor.text()              // computed plain text
 editor.characterCount()    // computed number
 editor.canUndo()           // computed boolean
@@ -69,7 +69,7 @@ const binding = bindRichTextToSignal({ editor, signal: draft })
 })
 
 editor.json()                       // reactive read
-editor.json.set(draft)              // replace content
+editor.json.set({ type: 'doc', content: [] }) // replace content
 editor.text()                       // computed plain text
 editor.chain()?.toggleBold().run()  // run a command
 

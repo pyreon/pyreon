@@ -12,7 +12,7 @@ type GroupRendererProps = {
   /** Construction-time — a first-mount question, spent once the ref wires up. */
   appear?: boolean | undefined
   /** Live: the animation-end deadline is re-armed per cycle. */
-  timeout?: number | (() => number | undefined) | undefined
+  timeoutMs?: number | (() => number | undefined) | undefined
   /** A LIVE HOLDER — read each entry through `readLive` at the point of call. */
   callbacks: Partial<TransitionCallbacks>
   /**
@@ -40,7 +40,7 @@ const GroupRenderer = (props: GroupRendererProps): VNode | null => {
   // Construction-time (a first-mount question), read once.
   const effectiveAppear = props.appear ?? config.appear ?? false
   // Accessor: the deadline is re-armed per cycle, so it is resolved at use.
-  const effectiveTimeout = () => resolveLive(props.timeout) ?? config.timeout ?? 5000
+  const effectiveTimeout = () => resolveLive(props.timeoutMs) ?? config.timeoutMs ?? 5000
 
   // `props.children` is read through the getter on every change, so whatever
   // wrapping the compiler added (an accessor returning the user's accessor) is
@@ -64,7 +64,7 @@ const GroupRenderer = (props: GroupRendererProps): VNode | null => {
         <TransitionItem
           show={() => entry.show()}
           appear={entry.initial ? effectiveAppear : true}
-          timeout={effectiveTimeout}
+          timeoutMs={effectiveTimeout}
           enterStyle={config.enterStyle}
           enterToStyle={config.enterToStyle}
           enterTransition={config.enterTransition}

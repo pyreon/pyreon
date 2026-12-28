@@ -139,6 +139,19 @@ describe.runIf(isBrowser)('SpoilerBase — measurement (needs real layout)', () 
     expect(clip().style.maxHeight).toBe('400px')
   })
 
+  it('counts the padding and the border of the content, which the clip shows too', async () => {
+    const { clip, content, state } = mountSpoiler({ height: 90, maxHeight: 100 })
+    await settle()
+    expect(state().needsToggle()).toBe(false)
+    content().style.padding = '10px 0'
+    content().style.borderTop = '5px solid'
+    await settle()
+    expect(state().contentHeight()).toBe(115)
+    expect(state().needsToggle()).toBe(true)
+    state().expand()
+    expect(clip().style.maxHeight).toBe('115px')
+  })
+
   it('re-measures when the content grows (ResizeObserver, not a one-shot read)', async () => {
     const { state, filler } = mountSpoiler({ height: 40, maxHeight: 100 })
     await settle()

@@ -15,6 +15,7 @@
 // that runner fires at all. See `createComputed` in computed.ts and
 // `propagateLazyDirty`'s `owner` parameter in batch.ts.
 
+import { expectCleanUpdate } from '@pyreon/test-utils'
 import { describe, expect, test } from 'vitest'
 import { batch } from '../batch'
 import { computed } from '../computed'
@@ -396,7 +397,7 @@ describe('computed — the gate holds the documented propagation invariants', ()
 
     // Same bucket → the whole 600-level cascade must still resolve to "no change"
     // and leave the effect alone, without overflowing the JS stack.
-    expect(() => src.set(1)).not.toThrow()
+    expectCleanUpdate(() => src.set(1))
     expect(runs).toBe(1)
 
     // A real change still propagates the full depth.

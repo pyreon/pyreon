@@ -1,9 +1,5 @@
 import { dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
-import {
-  attachClosestEdge,
-  type Edge,
-  extractClosestEdge,
-} from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge'
+import { attachClosestEdge, extractClosestEdge } from './closest-edge'
 import { batch, isServer, signal } from '@pyreon/reactivity'
 import { bindElement } from './element-binding'
 import type {
@@ -54,10 +50,10 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
       getData: ({ input, element }) => {
         const data = resolveData()
         // Opt-in closest-edge detection — wraps the target data with
-        // pdnd hitbox metadata so extractClosestEdge can read the live
+        // the closest edge (./closest-edge) so extractClosestEdge can read the live
         // edge on enter/drag.
         if (hasEdges) {
-          return attachClosestEdge(data, { input, element, allowedEdges: edges as Edge[] })
+          return attachClosestEdge(data, element, input, edges)
         }
         return data
       },
@@ -73,7 +69,7 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
         // subscribers reading both (matches useSortable's batching).
         batch(() => {
           isOver.set(true)
-          if (hasEdges) overEdge.set(extractClosestEdge(self.data) as DropEdge | null)
+          if (hasEdges) overEdge.set(extractClosestEdge(self.data))
         })
         options.onDragEnter?.(source.data as TSource)
       },
@@ -82,7 +78,7 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
       ...(hasEdges
         ? {
             onDrag: ({ self }: { self: { data: Record<string | symbol, unknown> } }) => {
-              overEdge.set(extractClosestEdge(self.data) as DropEdge | null)
+              overEdge.set(extractClosestEdge(self.data))
             },
           }
         : {}),
@@ -99,7 +95,7 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
         // consumer needs to insert above/below was already gone.
         const location: DropLocation = {
           edge: hasEdges
-            ? ((extractClosestEdge(self.data) as DropEdge | null) ?? overEdge.peek())
+            ? (extractClosestEdge(self.data) ?? overEdge.peek())
             : null,
           data: resolveData(),
         }

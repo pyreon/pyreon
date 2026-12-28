@@ -56,7 +56,12 @@ interface SentinelState {
    * mapped to that location once it registers (`null` until then).
    */
   secondCopy?: Map<string, string | null>
+  /** What a later copy of a package gave for a name that `_keepServerGlobal` holds. */
+  offers?: Map<string, unknown>
 }
+
+/** The location of a module that has none. */
+const UNKNOWN = '<unknown>'
 
 const SENTINEL_KEY = Symbol.for('pyreon/singleton-sentinel-state')
 
@@ -111,7 +116,7 @@ function normalizeLocation(url: string): string {
   // Worker at startup. Without a real location the sentinel just can't
   // distinguish a dual-instance from an HMR re-eval (same placeholder → treated
   // as a re-eval → allowed), which is the safe failure mode.
-  if (typeof url !== 'string' || url.length === 0) return '<unknown>'
+  if (typeof url !== 'string' || url.length === 0) return UNKNOWN
   const queryIdx = url.indexOf('?')
   return queryIdx === -1 ? url : url.slice(0, queryIdx)
 }
@@ -204,6 +209,104 @@ export function registerSingleton(pkg: string, version: string, location: string
     return
   }
   throw new Error(message)
+}
+
+/** Why the server renderer `pkg` does not load. `second`: `undefined` for an older version that did not say where it is. */
+function secondServer(pkg: string, second?: SingletonMarker): Error {
+  getSentinelState().offers?.clear()
+  const lines = [getSentinelState().markers.get(pkg), second]
+    .filter((copy) => copy !== undefined)
+    .map((copy) => `  ${copy.location} (v${copy.version})\n`)
+
+  return new Error(
+    `[Pyreon] A second copy of ${pkg} was loaded in this process.\n${lines.join('')}` +
+      `One process runs one Pyreon server, whatever PYREON_SINGLE_INSTANCE says. Start each server in a process of its own, ` +
+      `or give them one copy of ${pkg}, in the bundle or in node_modules ('pyreon doctor --only check-dedup' lists the copies).`,
+  )
+}
+
+/** Development and tests load the same module again on purpose. Without NODE_ENV it is a server. */
+const reloadsModules = (): boolean => process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test'
+
+/**
+ * `registerSingleton` for the server renderer, of which a process holds one
+ * copy: the request functions of all copies have the same names on
+ * `globalThis`. So `PYREON_SINGLE_INSTANCE` does not apply to it on a server.
+ *
+ * - Another location is a second copy, and so is one without a location (Workers).
+ * - The same location (two servers in one file) is one in production. Without
+ *   NODE_ENV it is allowed: `bun --hot` loads the same file again.
+ * - A build tool may load the copy it expects: `allowSecondCopyOfRegistered`, `withSilent`.
+ *
+ * A function of its own, because `registerSingleton` is in every browser bundle.
+ *
+ * @internal
+ */
+export function _registerServerCopy(pkg: string, version: string, location: string): void {
+  const state = getSentinelState()
+  const first = state.markers.get(pkg)
+  const marker: SingletonMarker = { pkg, version, location: normalizeLocation(location) }
+  const allowed = state.secondCopy?.get(pkg)
+  const isExpected = first === undefined || allowed === null || allowed === marker.location || state.silentDepth > 0
+  const isReload =
+    first?.location === marker.location && marker.location !== UNKNOWN && process.env.NODE_ENV !== 'production'
+  if (!isExpected && !isReload && !reloadsModules()) throw secondServer(pkg, marker)
+  registerSingleton(pkg, version, location)
+}
+
+/**
+ * Set `globalThis[key]` for the one server renderer `pkg` of this process. A
+ * version that does not know `_registerServerCopy` would take the name over;
+ * on a server it fails to load instead, at its first assignment. A copy that
+ * was allowed replaces the value, because it comes through here.
+ *
+ * `isHot`: read for every rule or store access. A getter costs some 30 ns there,
+ * so it is a read-only value, and the error is the one of the runtime.
+ *
+ * @internal
+ */
+export function _setServerGlobal(pkg: string, key: string | symbol, value: unknown, isHot = false): void {
+  Object.defineProperty(globalThis, key, {
+    configurable: true,
+    enumerable: true,
+    ...(isHot || reloadsModules()
+      ? { value, writable: reloadsModules() }
+      : {
+          get: () => value,
+          set() {
+            throw secondServer(pkg)
+          },
+        }),
+  })
+}
+
+/**
+ * Hold `globalThis[key]`, a name that another package sets for the server
+ * renderer (the styler, the store), for the copy of that package which belongs
+ * to this renderer: the first one that sets it, now or later. The packages of
+ * another server load before its renderer does, so what they give is only put
+ * aside. It counts once that renderer is allowed and comes through here itself;
+ * a refused one leaves nothing behind.
+ *
+ * @internal
+ */
+export function _keepServerGlobal(key: string): void {
+  if (reloadsModules()) return
+  const offers = (getSentinelState().offers ??= new Map())
+  const current = Object.getOwnPropertyDescriptor(globalThis, key)
+  let isOwn = offers.has(key) || (current !== undefined && current.get === undefined)
+  let value: unknown = offers.has(key) ? offers.get(key) : (globalThis as Record<string, unknown>)[key]
+  offers.delete(key)
+  Object.defineProperty(globalThis, key, {
+    configurable: true,
+    enumerable: true,
+    get: () => value,
+    set(next: unknown) {
+      if (isOwn) offers.set(key, next)
+      else value = next
+      isOwn = true
+    },
+  })
 }
 
 /**

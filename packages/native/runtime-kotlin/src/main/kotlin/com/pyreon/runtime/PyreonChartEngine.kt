@@ -2329,9 +2329,9 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
     val provisionalLabels = if (cfg.horizontal == true) if (cfg.showYAxis) sideLabels else listOf() else if (cfg.showYAxis) valueTicksY(cfg.height, 0.0).map({ t -> t.label }) else listOf()
     val yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
     val widest = yProvisional.widest
-    val yTitleH = if (when (val yTitle = cfg.yTitle) { null -> false else -> yTitle != "" && cfg.showYAxis }) titleH else 0.0
+    val yTitleH = when (val yTitle = cfg.yTitle) { null -> 0.0 else -> if (yTitle != "" && cfg.showYAxis) titleH else 0.0 }
     val yBand = (if (cfg.showYAxis) widest + labelGap + tickLen else 0.0) + yTitleH
-    val xTitleH = if (when (val xTitle = cfg.xTitle) { null -> false else -> xTitle != "" && cfg.showXAxis }) titleH else 0.0
+    val xTitleH = when (val xTitle = cfg.xTitle) { null -> 0.0 else -> if (xTitle != "" && cfg.showXAxis) titleH else 0.0 }
     val y2dom = (cfg.y2Domain ?: Domain(min = 0.0, max = 1.0))
     val hasY2 = cfg.y2Domain != null && cfg.horizontal != true && cfg.showYAxis
     var widest2 = 0.0
@@ -3757,8 +3757,12 @@ fun waterfallLaid(spec: ChartSpec, values: List<Double>, plot: PyreonChartRect, 
     return layoutWaterfall(values, bf.frame, dom, (spec.barCategoryGap ?: 0.25), spec.barWidth).map({ st -> (st.copy(rect = shiftRect(st.rect, bf.shifts, st.datumIndex, false))) })
   }
 
+fun stackGrowLine(dom: Domain): Double = if (dom.min <= 0.0 && dom.max >= 0.0) 0.0 else if (dom.min > 0.0) dom.min else dom.max
+
+fun barGrowLine(dom: Domain): Double = if (dom.min < 0.0 && dom.max > 0.0) 0.0 else dom.min
+
 fun growEdgeRect(r: PyreonChartRect, dom: Domain, plot: PyreonChartRect, horizontal: Boolean): PyreonChartRect {
-    val zero = if (dom.min <= 0.0 && dom.max >= 0.0) 0.0 else if (dom.min > 0.0) dom.min else dom.max
+    val zero = stackGrowLine(dom)
     if (horizontal) {
       val zx = xPx(dom, plot, zero)
       val ex = if (r.x >= zx - 0.5) r.x else r.x + r.w
@@ -3792,24 +3796,21 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
     val rowKeys = (spec.rowKeys ?: listOf())
     val rawProgress = (spec.progress ?: 1.0)
     val progress = if (rawProgress < 0.0) 0.0 else if (rawProgress > 1.0) 1.0 else rawProgress
-    val growRect = fun(r: PyreonChartRect, dom: Domain): PyreonChartRect {
+    val growRect = fun(r: PyreonChartRect, dom: Domain, line: Double): PyreonChartRect {
       if (progress >= 1.0) {
         return r
       }
-      val zeroY = yPx(dom, plot, if (dom.min < 0.0 && dom.max > 0.0) 0.0 else dom.min)
-      val h = r.h * progress
-      val top = if (r.y + r.h <= zeroY + 0.5) zeroY - h else zeroY
-      return PyreonChartRect(x = r.x, y = top, w = r.w, h = h)
+      val y0 = yPx(dom, plot, line)
+      return PyreonChartRect(x = r.x, y = y0 - (y0 - r.y) * progress, w = r.w, h = r.h * progress)
     }
-    val growRectH = fun(r: PyreonChartRect): PyreonChartRect {
+    val growRectH = fun(r: PyreonChartRect, line: Double): PyreonChartRect {
       if (progress >= 1.0) {
         return r
       }
-      val zeroX = xPx(yDomain, plot, if (yDomain.min < 0.0 && yDomain.max > 0.0) 0.0 else yDomain.min)
-      val w = r.w * progress
-      val left = if (r.x >= zeroX - 0.5) zeroX else zeroX - w
-      return PyreonChartRect(x = left, y = r.y, w = w, h = r.h)
+      val x0 = xPx(yDomain, plot, line)
+      return PyreonChartRect(x = x0 - (x0 - r.x) * progress, y = r.y, w = r.w * progress, h = r.h)
     }
+    val growSegment = { r: PyreonChartRect, line: Double -> if (spec.horizontal == true) growRectH(r, line) else growRect(r, yDomain, line) }
     val reveal = fun(pts: List<PyreonChartPt>): List<PyreonChartPt> {
       if (progress >= 1.0 || pts.length < 2L) {
         return pts
@@ -3935,7 +3936,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
       val stackSegs = if (spec.horizontal == true) setLaidH(spec, "stacked", plot, yDomain) else setLaid(spec, "stacked", plot, yDomain)
       val fmtS = (spec.yFormat ?: ::plain)
       for (seg in stackSegs) {
-        val rS = growRect(seg.rect, yDomain)
+        val rS = growSegment(seg.rect, stackGrowLine(yDomain))
         val gS = seriesGradient(stackedSeries[(seg.seriesIndex).toInt()].gradient, plot)
         val cmdS = rectCmd(rS, stateFill(stackedSeries[(seg.seriesIndex).toInt()], seg.datumIndex, stackedSeries[(seg.seriesIndex).toInt()].color), stackedSeries[(seg.seriesIndex).toInt()].corners, if (gS.stops.length == 0L) null else gS, stackedSeries[(seg.seriesIndex).toInt()].pattern)
         out.add(if (seg.datumIndex < rowKeys.length) keyedBar(rowKeys[(seg.datumIndex).toInt()], growEdgeRect(seg.rect, yDomain, plot, spec.horizontal == true), cmdS) else cmdS)
@@ -3954,7 +3955,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
       val groupSegs = if (spec.horizontal == true) setLaidH(spec, "grouped", plot, yDomain) else setLaid(spec, "grouped", plot, yDomain)
       val fmtG = (spec.yFormat ?: ::plain)
       for (seg in groupSegs) {
-        val rG = growRect(seg.rect, yDomain)
+        val rG = growSegment(seg.rect, barGrowLine(yDomain))
         val gG = seriesGradient(groupedSeries[(seg.seriesIndex).toInt()].gradient, plot)
         val cmdG = rectCmd(rG, stateFill(groupedSeries[(seg.seriesIndex).toInt()], seg.datumIndex, groupedSeries[(seg.seriesIndex).toInt()].color), groupedSeries[(seg.seriesIndex).toInt()].corners, if (gG.stops.length == 0L) null else gG, groupedSeries[(seg.seriesIndex).toInt()].pattern)
         out.add(if (seg.datumIndex < rowKeys.length) keyedBar(rowKeys[(seg.datumIndex).toInt()], growEdgeRect(seg.rect, yDomain, plot, spec.horizontal == true), cmdG) else cmdG)
@@ -4030,7 +4031,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         val rects = barsLaidH(spec, sIdx, plot, yDomain)
         for (ri in 0L until rects.length) {
           val r = rects[(ri).toInt()]
-          val grown = growRectH(r)
+          val grown = growRectH(r, barGrowLine(yDomain))
           val fillH = stateFill(s, ri, s.color)
           if (s.symbol == null) {
             val cmdH = rectCmd(grown, fillH, (s.corners ?: themeCorners(spec.theme.radius, growsToward(spec, s, (s.values.getOrNull((ri).toInt()) ?: 0.0)), true)), sGrad, s.pattern)
@@ -4044,7 +4045,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         for (i in 0L until rects.length) {
           val lvl = seriesEmphasisLevel(spec, s, i)
           if (lvl > 0L) {
-            out.add(emphasisOutline(growRectH(rects[(i).toInt()]), lvl, t.label))
+            out.add(emphasisOutline(growRectH(rects[(i).toInt()], barGrowLine(yDomain)), lvl, t.label))
           }
         }
         if (s.showValues == true && progress >= 1.0) {
@@ -4065,7 +4066,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         val rects = barsLaid(spec, sIdx, plot, sDomain)
         for (ri in 0L until rects.length) {
           val r = rects[(ri).toInt()]
-          val grown = growRect(r, sDomain)
+          val grown = growRect(r, sDomain, barGrowLine(sDomain))
           val fillV = stateFill(s, ri, s.color)
           if (s.symbol == null) {
             val cmdV = rectCmd(grown, fillV, (s.corners ?: themeCorners(spec.theme.radius, growsToward(spec, s, (s.values.getOrNull((ri).toInt()) ?: 0.0)), false)), sGrad, s.pattern)
@@ -4079,7 +4080,7 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
         for (i in 0L until rects.length) {
           val lvl = seriesEmphasisLevel(spec, s, i)
           if (lvl > 0L) {
-            out.add(emphasisOutline(growRect(rects[(i).toInt()], sDomain), lvl, t.label))
+            out.add(emphasisOutline(growRect(rects[(i).toInt()], sDomain, barGrowLine(sDomain)), lvl, t.label))
           }
         }
         if (s.showValues == true && progress >= 1.0) {
@@ -5179,10 +5180,10 @@ fun valuePoint(s: VisualStrip, at: PyreonChartPt, v: Double): PyreonChartPt {
   }
 
 fun pieceContains(p: VisualPiece, v: Double): Boolean {
-    if (when (val min = p.min) { null -> false else -> v < (min) }) {
+    if (when (val min = p.min) { null -> false else -> v < ((p.min ?: v)) }) {
       return false
     }
-    if (when (val max = p.max) { null -> false else -> v > (max) }) {
+    if (when (val max = p.max) { null -> false else -> v > ((p.max ?: v)) }) {
       return false
     }
     return true
@@ -5472,11 +5473,8 @@ fun hitFunnel(stages: List<FunnelStage>, plot: PyreonChartRect, px: Double, py: 
   }
 
 fun nodeValue(node: TreeNode): Double {
-    when (val value = node.value) {
-      null -> {}
-      else -> {
-        return value
-      }
+    if (node.value != null) {
+      return (node.value ?: 0.0)
     }
     var sum = 0.0
     val stack: MutableList<TreeNode> = mutableListOf()
@@ -9690,27 +9688,24 @@ fun layoutSingleAxis(axis: SingleAxisSpec, points: List<SingleAxisPoint>, box: P
       lo = 0.0
       hi = Math.max(0.0, ((axis.categories ?: listOf())).length * 1.0 - 1.0)
     } else {
-      when (val domainValue = axis.domain) {
-        null -> {
-          lo = 999999999999999.0
-          hi = -999999999999999.0
-          for (p in points) {
-            if (p.x < lo) {
-              lo = p.x
-            }
-            if (p.x > hi) {
-              hi = p.x
-            }
+      if (axis.domain != null) {
+        val domain = (axis.domain ?: Domain(min = 0.0, max = 1.0))
+        lo = domain.min
+        hi = domain.max
+      } else {
+        lo = 999999999999999.0
+        hi = -999999999999999.0
+        for (p in points) {
+          if (p.x < lo) {
+            lo = p.x
           }
-          if (lo == 999999999999999.0) {
-            lo = 0.0
-            hi = 1.0
+          if (p.x > hi) {
+            hi = p.x
           }
         }
-        else -> {
-          val domain = domainValue
-          lo = domain.min
-          hi = domain.max
+        if (lo == 999999999999999.0) {
+          lo = 0.0
+          hi = 1.0
         }
       }
     }
@@ -10600,10 +10595,10 @@ fun treeTip(layout: TreeLayout, px: Double, py: Double, symbolSize: Double? = nu
       return listOf()
     }
     val n = layout.nodes[(i).toInt()]
-    val value = n.value ?: run {
+    if (n.value == null) {
       return listOf(n.name)
     }
-    return listOf(n.name, formatNumber(value, fmt))
+    return listOf(n.name, formatNumber((n.value ?: 0.0), fmt))
   }
 
 fun riverTip(layout: RiverLayout, px: Double, py: Double, curve: String? = null): List<String> {
@@ -10643,10 +10638,10 @@ fun graphTip(layout: GraphLayout, px: Double, py: Double, fmt: ((Double) -> Stri
       return listOf()
     }
     val n = layout.nodes[(i).toInt()]
-    val value = n.value ?: run {
+    if (n.value == null) {
       return listOf(n.name)
     }
-    return listOf(n.name, formatNumber(value, fmt))
+    return listOf(n.name, formatNumber((n.value ?: 0.0), fmt))
   }
 
 fun ganttTip(layout: GanttLayout, px: Double, py: Double, fmt: ((Double) -> String)? = null): List<String> {

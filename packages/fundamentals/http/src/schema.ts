@@ -32,28 +32,43 @@
  * array or scalar.
  */
 
-import { isPyreonAdapter, isStandardSchema } from '@pyreon/validation'
+import { flattenIssuePath, isPyreonAdapter, isStandardSchema } from '@pyreon/validation'
+import { ClientError } from './errors'
 import type { ParseFn, SchemaResolver } from './types'
 
 /**
- * The issue fields the formatter reads. Loose on purpose: it covers both a
- * Standard Schema issue (`StandardSchemaV1.Issue`) and a `@pyreon/validation`
- * adapter's `SchemaIssue` (whose `path` is a dot-string array).
+ * Make `ClientError` a field-issue carrier: from this call on, a 400 or 422
+ * whose body is `{ issues: [...] }` carries those issues, and
+ * `fieldIssuesOf(err)` (`@pyreon/validation/issues`) checks and bounds them.
+ * Any other status (401 / 403 / 404 / 409 / 5xx) or any other body carries
+ * none. Call it once at startup, next to `createHttp`; calling it again
+ * changes nothing.
+ *
+ * Opt-in on purpose: an app that never routes server issues onto form fields
+ * does not ship the protocol in `@pyreon/http`'s main entry.
+ */
+export function carryFieldIssues(): void {
+  Object.defineProperty(ClientError.prototype, Symbol.for('pyreon.fieldIssues'), {
+    configurable: true,
+    value(this: ClientError): unknown {
+      return this.status === 400 || this.status === 422 ? (this.body as { issues?: unknown } | null | undefined)?.issues : undefined
+    },
+  })
+}
+
+/**
+ * The issue fields the formatter reads: a Standard Schema issue (`path` an
+ * array of keys or `{ key }` segments) or a `@pyreon/validation` adapter's
+ * `FieldIssue` (`path` already a dot-string).
  */
 interface FormattableIssue {
   readonly message?: string | undefined
-  readonly path?: readonly unknown[] | undefined
+  readonly path?: string | ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined
 }
 
 function issuePath(issue: FormattableIssue): string {
-  if (!issue.path || issue.path.length === 0) return '(root)'
-  return issue.path
-    .map((seg) =>
-      typeof seg === 'object' && seg !== null && 'key' in seg
-        ? String((seg as { key: unknown }).key)
-        : String(seg),
-    )
-    .join('.')
+  const path = typeof issue.path === 'string' ? issue.path : flattenIssuePath(issue.path)
+  return path === '' ? '(root)' : path
 }
 
 /** Render up to 5 issues into one message, matching validation's style. */

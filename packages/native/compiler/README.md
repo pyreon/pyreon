@@ -111,6 +111,28 @@ These optional fields extend the plugin protocol:
   `context.services`, and it is the one the parser and both emitters read, so a
   plugin's hook is lowered end to end (on both targets) when it is imported from
   `@pyreon/*` or from one of the plugin's `modules`.
+  A method that takes a runtime struct declares its parameters in
+  `methodParams` (`{ connect: [{ type, swiftLabel?: 'register' }] }`) and the
+  struct in `structs` (`{ name, fields: [{ name, type, optional? }] }`, fields
+  in initialiser order). An object literal argument is then built as that struct
+  (`AcmeOptions(name: "main")`), on its own or as the result of a closure
+  argument (`pay.connect(() => ({ purchase, restore }))` →
+  `connect(register: { PyreonPaymentActions(purchase: …, restore: …) })`). The
+  Swift label is written where the runtime declares one. A `const` holding such
+  a literal (annotated with the struct's type or not), and a component function
+  returning one, are built the same way. A function value may be a module
+  function or a store action, and may take fewer parameters than declared: it is
+  passed as a closure with every parameter (`{ _ in … }`). An optional field the literal leaves
+  out takes the initialiser's default. The literal's values run in the order
+  written: Kotlin passes named arguments in that order, and Swift binds the
+  effectful values first when the initialiser order would move them. A whole
+  number for a `Double` parameter is a `Double` on both targets; a fractional
+  number for an integer parameter is refused. An argument the parameter cannot
+  be built from (a wrong argument count, a spread, a value of another type, a
+  closure that does more than return the struct, a literal with an unknown or
+  missing field, the method read as a value or called on a fresh hook result)
+  stops the compile with an error that names the call and says how to write it
+  (#5306).
 - `elements` — JSX element lowerings (`{ module, tags, retag?, emit?: { swift?,
 kotlin? }, styleBase? }`; `emit.kotlin` receives the `EmitContext` facade and
   `emit.swift` a `SwiftEmitContext`, which adds only the members with no Compose
@@ -154,7 +176,7 @@ transparent? }]`. `<PyreonUI mode>` / `<ColorModeProvider mode>` (and a plugin's
   owns the plumbing; the value is the plugin's. One owner per `(module, tag)`.
 - `stubs` — `{ swift?(source), kotlin?(source) }`: extra type-gate stub text this plugin's
   emit needs, passed by the caller of the compile gates as `ValidateOptions.augment`
-  (`validateSwiftWithStubs(src, { augment: [plugin.stubs] })`). The compiler never reads it.
+  (`validateSwiftWithStubs(src, { augment: [plugin.stubs] })`, from `@pyreon/native-compiler/validators`). The compiler never reads it.
 - `runtimeTypes` — type names the plugin's runtime declares (`['TooltipContent']`), so a
   helper typed against one resolves instead of warning "can't be resolved". Merged into
   `compiler.registries.runtimeTypes`; one name declared by two plugins is a load-time
@@ -184,7 +206,8 @@ transparent? }]`. `<PyreonUI mode>` / `<ColorModeProvider mode>` (and a plugin's
   `prepareEmit`, `propsTypes`, `runtimeTypes`, `refineParse`, `scanModule`,
   `requestSources`, `topLevel` + `items` (slots `bindings` / `models` / `declarations` / `data`),
   `methodCalls` + `exprs`, `callExprs`, `refineStructs`, `finishModule`,
-  `rewriteElement`, `destructureCalls`, `componentOnlyCalls`, `persistence` and
+  `rewriteElement`, `destructureCalls`, `componentOnlyCalls`, `exportRoles` (what the
+  package's exports do for an app: create the router, leave a page, keep what they are given), `persistence` and
   `stubs`. `DeclEmitter.typing` types the call read (`callRead`), the
   property read (`member`) and, for a `callable` declaration, the BARE call of the binding itself (`value` — `tags()`
   on a `useUrlState('tags', ['a'])`), so a receiver-typed method chained onto it (`tags().slice()`) lowers.
@@ -211,16 +234,15 @@ a signature matches — keep the real-toolchain compile for that.
 
 ## Compile-validation
 
-Snapshot tests prove "the emit equals what it equalled last time," not "the emit is valid Swift/Kotlin." [`src/validate.ts`](src/validate.ts) closes that gap by piping emitted source through the real language toolchains, at increasing cost/fidelity:
+Snapshot tests prove "the emit equals what it equalled last time," not "the emit is valid Swift/Kotlin." [`src/validate.ts`](src/validate.ts) closes that gap by piping emitted source through the real language toolchains, at increasing cost/fidelity. The functions have their own entry, `@pyreon/native-compiler/validators`, because they carry the Swift and Kotlin stubs; the main entry never loads those (`validators-entry.test.ts` walks its module graph):
 
 | Function                         | What it checks                                                                                                                                                                                                                                               | Requires            |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
-| `validateSwift(source)`          | `swiftc -parse` — syntax only. Accepts unresolved type references (no SwiftUI stdlib at parse time).                                                                                                                                                         | `swiftc` on `PATH`  |
 | `validateSwiftWithStubs(source)` | Real typecheck against hand-written stubs mirroring the SwiftUI/PyreonRuntime surface — the Linux-viable path, since a consumer that generates Pyreon source (the scaffolder, most of all) needs proof the output COMPILES without needing a real Apple SDK. | `swiftc` on `PATH`  |
 | `validateSwiftTypecheck(source)` | Full typecheck against the real Apple SDK.                                                                                                                                                                                                                   | macOS + Xcode       |
 | `validateKotlin(source)`         | `kotlinc` against a small hand-written Compose/kotlinx-serialization stub set (no real Jetpack Compose, no Gradle, no Android SDK).                                                                                                                          | `kotlinc` on `PATH` |
 
-Also exported: `isSwiftcAvailable()`, `isSwiftUIAvailable()`, `isKotlincAvailable()` — toolchain-presence checks the CLI's `check --typecheck` and the test suite use to skip gracefully rather than fail when a toolchain isn't installed.
+Also exported there: `isSwiftcAvailable()`, `isSwiftUIAvailable()`, `isKotlincAvailable()` — toolchain-presence checks the CLI's `check --typecheck` and the test suite use to skip gracefully rather than fail when a toolchain isn't installed.
 
 ## Project audit — `@pyreon/native-compiler/audit`
 

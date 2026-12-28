@@ -3,21 +3,8 @@ import { signal, type Signal } from '@pyreon/reactivity'
 import { createYjsDoc, syncedList } from '@pyreon/sync/yjs'
 
 /**
- * Live `@pyreon/sync` example for the Sync docs page — a `syncedList` (Y.Array
- * CRDT) rendered as a signal-native list.
- *
- * The point: a synced value IS a signal. `items()` reads reactively and
- * `items.push(...)` / `items.delete(...)` are CRDT ops, so the `<For>` below
- * is fine-grained — adding one item patches one `<li>`, never a re-render.
- *
- * It's a LOCAL CRDT here (no transport), which is honest: the value of sync is
- * collaboration, and the SAME rendering code becomes cross-device with a
- * WebSocket transport, offline-durable with IndexedDB persistence, or cross-tab
- * with a BroadcastChannel — the JSX never changes because the list is a signal.
- * See "Transports & persistence" below.
- *
- * The `shared` prop is part of the `<Example>` contract; this example has no
- * cross-mount signal to bridge, so it's accepted and ignored.
+ * Add and remove items. `syncedList` is a signal over a shared Yjs document, so `<For>` renders it
+ * like any other list. This document stays in the page: no transport is connected.
  */
 export default function SyncedListCrdt(_props: {
   shared?: Signal<unknown>
@@ -36,14 +23,15 @@ export default function SyncedListCrdt(_props: {
 
   return (
     <div class="example-col" data-testid="synced-list">
-      <div style="display: flex; gap: 8px;">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px;">
         <input
           data-testid="sl-input"
+          aria-label="New item"
           value={() => draft()}
           placeholder="Add an item…"
-          onInput={(e) => draft.set((e.currentTarget as HTMLInputElement).value)}
+          onInput={(e) => draft.set(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if ((e as KeyboardEvent).key === 'Enter') add()
+            if (e.key === 'Enter') add()
           }}
         />
         <button type="button" data-testid="sl-add" onClick={add}>
@@ -65,13 +53,13 @@ export default function SyncedListCrdt(_props: {
               <button
                 type="button"
                 class="sl-remove"
-                title="Remove"
+                aria-label={`Remove ${it.text}`}
                 onClick={() => {
                   const idx = items().findIndex((x) => x.id === it.id)
                   if (idx >= 0) items.delete(idx, 1)
                 }}
               >
-                ✕
+                Remove
               </button>
             </li>
           )}

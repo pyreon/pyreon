@@ -10,7 +10,7 @@ import { createRouter, RouterProvider, RouterView } from '@pyreon/router'
 import { describe, expect, it } from 'vitest'
 import { Meta } from '../meta'
 
-async function renderHeadAt(path: string, metaProps: Record<string, unknown>): Promise<string> {
+async function renderHeadAt(path: string, metaProps: Record<string, unknown>, base = '/'): Promise<string> {
   const routes = [
     { path: '/', component: () => h(Meta, metaProps) },
     { path: '/blog/:slug', component: () => h(Meta, metaProps) },
@@ -18,7 +18,7 @@ async function renderHeadAt(path: string, metaProps: Record<string, unknown>): P
   ]
   // Non-lazy components — the initial resolution for `url` is synchronous,
   // so no readiness await is needed before SSR.
-  const router = createRouter({ routes, mode: 'history', url: path })
+  const router = createRouter({ routes, mode: 'history', url: path, base })
   const r = await renderWithHead(h(RouterProvider, { router }, h(RouterView, {})))
   return r.head
 }
@@ -35,6 +35,24 @@ describe('<Meta> auto-canonical', () => {
     expect(head).toContain('href="https://example.com/about"')
     expect(head).not.toContain('example.com//about')
   })
+
+  it.each(['https://example.com', 'https://example.com/', 'https://example.com/app', 'https://example.com/app/'])(
+    'has the base of the app once, with the origin %s',
+    async (origin) => {
+      const head = await renderHeadAt('/app/about', { origin }, '/app/')
+      expect(head).toContain('<link rel="canonical" href="https://example.com/app/about"')
+      expect(head).toContain('property="og:url" content="https://example.com/app/about"')
+    },
+  )
+
+  it.each(['https://example.com', 'https://example.com/app/'])(
+    'gives the hreflang links the base of the running app, with the origin %s',
+    async (origin) => {
+      const head = await renderHeadAt('/app/about', { origin, i18n: { locales: ['en', 'de'], defaultLocale: 'en' } }, '/app/')
+      const links = [...head.matchAll(/<link[^>]*rel="alternate"[^>]*>/g)].map(([link]) => link.match(/href="([^"]*)"/)?.[1])
+      expect(links).toEqual(['https://example.com/app/about', 'https://example.com/app/de/about', 'https://example.com/app/about'])
+    },
+  )
 
   it('works for dynamic route paths', async () => {
     const head = await renderHeadAt('/blog/my-post', { origin: 'https://example.com' })

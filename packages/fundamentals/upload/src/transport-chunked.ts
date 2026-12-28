@@ -1,6 +1,7 @@
 import { chunkCount, chunkRange } from './chunks'
-import { uploadError } from './errors'
-import { pool, sendPart, stopReason } from './xhr-part'
+import { errorFromStatus, uploadError } from './errors'
+import { isPart, partsOf, resumable } from './resumable'
+import { isOk, pool, sendPart, type PartResponse } from './xhr-part'
 import type { Transport, TransportFile } from './types'
 
 type HeaderMap = Record<string, string>
@@ -17,7 +18,7 @@ export interface ChunkedTransportOptions {
   headers?: HeaderMap | ((file: TransportFile) => HeaderMap | Promise<HeaderMap>)
   withCredentials?: boolean
   /** Milliseconds a single request may take. Default none. */
-  timeout?: number
+  timeoutMs?: number
 }
 
 /** What the transport keeps between attempts (and may persist): which upload this is and which parts the server has. */
@@ -44,16 +45,19 @@ const asState = (v: unknown): State | null => {
  *
  * - `POST BASE` with JSON `{ name, size, type, chunkSize, meta }` answers `{ uploadId }` (200 or 201) and may add `chunkSize`
  *   when the server wants a different size.
- * - `GET BASE/:uploadId` answers `{ received: number[] }`, the indexes of the parts it already has (used to resume).
+ * - `GET BASE/:uploadId` answers `{ received: number[] }`, the indexes of the parts it already has (used to resume). When one of
+ *   them is no part of this file, the list is not used and every part is sent again.
  * - `PUT BASE/:uploadId/parts/:index` with the raw bytes of part `index` (counted from 0) answers 2xx. With `checksum` the
  *   header `x-part-sha256` carries the part's hex SHA-256. Putting a part twice is harmless.
  * - `POST BASE/:uploadId/complete` joins the parts and answers the result (JSON), which becomes `file.result()`. Answer 409 with
- *   a JSON `{ missing: number[] }` when parts are missing and the transport sends them.
+ *   a JSON `{ missing: number[] }` when parts are missing: the transport sends exactly those and asks once more; a second 409 in
+ *   the same attempt fails the file. When the answer is lost on the way it is asked again: answer the finished result again, not
+ *   an error, or the whole file is sent a second time. For an upload the server does not know, answer 404 (or another 4xx).
  * - `DELETE BASE/:uploadId` throws the upload away (sent when the file is cancelled or removed).
  *
  * The file is sliced with `Blob.slice`, one part at a time per worker; it is never read whole. After every part the state is
  * saved (`saveResumeState`), so a retry, a pause or a page reload (with the state persisted) continues from the parts the server
- * has. The queue's own retry rules apply: 408, 429 and 5xx are retried, other 4xx are not.
+ * has; when a saved upload is gone (404 or 410), a new one starts. The queue's own retry rules apply: 408, 429 and 5xx are retried, other 4xx are not.
  *
  * @example typeof chunkedTransport({ url: '/api/uploads' }).upload // => 'function'
  */
@@ -69,63 +73,79 @@ export function chunkedTransport(options: ChunkedTransportOptions): Transport {
     async upload(file, ctx) {
       const base = (typeof options.url === 'function' ? options.url(file) : options.url).replace(/\/$/, '')
       const headers = typeof options.headers === 'function' ? await options.headers(file) : (options.headers ?? {})
-      const common = { withCredentials: options.withCredentials === true, ...(options.timeout === undefined ? {} : { timeout: options.timeout }), signal: ctx.signal }
+      const common = { withCredentials: options.withCredentials === true, ...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs }), signal: ctx.signal }
       const json = { ...headers, 'content-type': 'application/json' }
-      let state = asState(ctx.resumeState)
-      const sent = new Map<number, number>()
-      const report = (): void => {
-        let total = 0
+      let resent = false
 
-        for (const index of state!.done) total += chunkRange(file.size, state!.chunkSize, index).end - chunkRange(file.size, state!.chunkSize, index).start
-        for (const v of sent.values()) total += v
-        ctx.onProgress(total)
-      }
-
-      try {
-        if (state !== null) {
-          const known = await sendPart({ url: `${base}/${state.uploadId}`, method: 'GET', headers, ...common }, (s) => (s >= 200 && s < 300) || s === 404 || s === 410)
-
-          if (known.status === 404 || known.status === 410) state = null
-          else state.done = [...new Set(((known.body as { received?: number[] } | undefined)?.received ?? []).filter((n) => Number.isInteger(n) && n >= 0))]
-        }
-        if (state === null) {
+      return resumable<State>(ctx, asState(ctx.resumeState), {
+        async create() {
           const created = await sendPart({ url: base, method: 'POST', headers: json, body: JSON.stringify({ name: file.name, size: file.size, type: file.type, chunkSize: wanted, meta: file.meta }), ...common })
           const answer = created.body as { uploadId?: unknown; chunkSize?: unknown } | undefined
 
           if (typeof answer?.uploadId !== 'string') throw uploadError('server', '[Pyreon] chunkedTransport: the server did not answer { uploadId } to the first request.', { retryable: false, body: created.body })
-          state = { uploadId: answer.uploadId, chunkSize: typeof answer.chunkSize === 'number' && answer.chunkSize >= 1 ? Math.floor(answer.chunkSize) : wanted, done: [] }
-        }
-        ctx.saveResumeState({ ...state, done: [...state.done] })
-        report()
-        const total = chunkCount(file.size, state.chunkSize)
-        const todo = Array.from({ length: total }, (_, i) => i).filter((i) => !state!.done.includes(i))
 
-        await pool(todo, parallel, async (index) => {
-          const range = chunkRange(file.size, state!.chunkSize, index)
-          const part = file.file.slice(range.start, range.end)
-          const extra = options.checksum === 'sha-256' ? { 'x-part-sha256': await sha256(part) } : {}
+          return { uploadId: answer.uploadId, chunkSize: typeof answer.chunkSize === 'number' && answer.chunkSize >= 1 ? Math.floor(answer.chunkSize) : wanted, done: [] }
+        },
+        async send(state, saved) {
+          const own = `${base}/${state.uploadId}`
+          const total = chunkCount(file.size, state.chunkSize)
+          const received = async (): Promise<number[]> => {
+            const known = (await sendPart({ url: own, method: 'GET', headers, ...common })).body as { received?: unknown } | undefined
 
-          await sendPart({ url: `${base}/${state!.uploadId}/parts/${index}`, method: 'PUT', headers: { ...headers, ...extra, 'content-type': 'application/octet-stream' }, body: part, size: range.end - range.start, onProgress: (n) => {
-            sent.set(index, n)
+            return Array.isArray(known?.received) ? known.received : []
+          }
+
+          if (saved) state.done = await partsOf(saved, { ask: received, sent: state.done, total, first: 0, numberOf: (n) => n })
+          const sent = new Map<number, number>()
+          const report = (): void => {
+            let bytes = 0
+
+            for (const index of state.done) bytes += chunkRange(file.size, state.chunkSize, index).end - chunkRange(file.size, state.chunkSize, index).start
+            for (const v of sent.values()) bytes += v
+            ctx.onProgress(bytes)
+          }
+          const save = (): void => {
+            ctx.saveResumeState({ ...state, done: [...state.done] })
             report()
-          }, ...common })
-          sent.delete(index)
-          state!.done.push(index)
-          ctx.saveResumeState({ ...state!, done: [...state!.done] })
-          report()
-        })
-        const finished = await sendPart({ url: `${base}/${state.uploadId}/complete`, method: 'POST', headers: json, body: JSON.stringify({ parts: total }), ...common })
+          }
 
-        return finished.body
-      } catch (error) {
-        const reason = stopReason(ctx)
+          const sendParts = (indexes: number[]): Promise<void> => pool(indexes, parallel, async (index) => {
+            const range = chunkRange(file.size, state.chunkSize, index)
+            const part = file.file.slice(range.start, range.end)
+            const extra = options.checksum === 'sha-256' ? { 'x-part-sha256': await sha256(part) } : {}
 
-        if ((reason === 'cancel' || reason === 'remove') && state !== null) {
-          // Best effort: tell the server to forget the upload. It is not awaited and its failure is ignored.
-          void fetch(`${base}/${state.uploadId}`, { method: 'DELETE', headers, keepalive: true, signal: AbortSignal.timeout(30_000) }).catch(() => {})
-        }
-        throw error
-      }
+            await sendPart({ url: `${own}/parts/${index}`, method: 'PUT', headers: { ...headers, ...extra, 'content-type': 'application/octet-stream' }, body: part, size: range.end - range.start, onProgress: (n) => {
+              sent.set(index, n)
+              report()
+            }, ...common })
+            sent.delete(index)
+            state.done.push(index)
+            save()
+          })
+          const complete = (): Promise<PartResponse> => sendPart({ url: `${own}/complete`, method: 'POST', headers: json, body: JSON.stringify({ parts: total }), ...common }, (s) => isOk(s) || (s === 409 && !resent))
+
+          save()
+          await sendParts(Array.from({ length: total }, (_, i) => i).filter((i) => !state.done.includes(i)))
+          let finished = await complete()
+
+          if (finished.status === 409) {
+            const missing = (finished.body as { missing?: unknown } | undefined)?.missing
+
+            // Without a list to go by there is nothing to send: the file fails, and a retry asks the server what it has.
+            if (!Array.isArray(missing) || missing.length === 0 || !missing.every((n) => isPart(n, total))) throw errorFromStatus(409, { body: finished.body })
+            const again = new Set<number>(missing)
+
+            resent = true
+            state.done = state.done.filter((i) => !again.has(i))
+            save()
+            await sendParts([...again])
+            finished = await complete()
+          }
+
+          return finished.body
+        },
+        forget: ({ uploadId }) => fetch(`${base}/${uploadId}`, { method: 'DELETE', headers, keepalive: true, signal: AbortSignal.timeout(30_000) }),
+      })
     },
   }
 }

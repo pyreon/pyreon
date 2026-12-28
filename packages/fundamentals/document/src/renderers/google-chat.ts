@@ -1,5 +1,5 @@
 import { escapeXml as esc, sanitizeHref, sanitizeImageSrc } from '../sanitize'
-import type { DocNode, DocumentRenderer, RenderOptions, TableColumn } from '../types'
+import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getTextContent, imagePlaceholderText, warnUnknownNodeType } from '../nodes'
 
 /**
@@ -7,7 +7,7 @@ import { getTextContent, imagePlaceholderText, warnUnknownNodeType } from '../no
  * Cards can be sent via webhooks, Chat API, or Apps Script.
  */
 
-function resolveColumn(col: string | TableColumn): TableColumn {
+function resolveColumn(col: string | DocTableColumn): DocTableColumn {
   return typeof col === 'string' ? { header: col } : col
 }
 
@@ -87,7 +87,7 @@ function nodeToWidgets(node: DocNode): CardWidget[] {
     }
 
     case 'table': {
-      const columns = ((p.columns ?? []) as (string | TableColumn)[]).map(resolveColumn)
+      const columns = ((p.columns ?? []) as (string | DocTableColumn)[]).map(resolveColumn)
       const rows = (p.rows ?? []) as (string | number)[][]
 
       // Google Chat Cards don't have native tables — use grid or formatted text

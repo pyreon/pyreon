@@ -1,3 +1,4 @@
+import { _isNativeItem, _isVNode, REACTIVE_PROP } from '@pyreon/core/internal'
 import { resolveStyles, type VarResolver } from './resolveStyles'
 import type { DocChild, DocNode, NodeType } from './types'
 
@@ -33,8 +34,8 @@ export interface ExtractOptions {
 
 type VNodeLike = {
   // `symbol` covers the Fragment vnode (`<>…</>` → `h(Fragment, …)`), whose
-  // `type` is `Symbol.for('Pyreon.Fragment')`. Kept structural — the connector
-  // never imports @pyreon/core at runtime; it walks the vnode shape directly.
+  // `type` is `Symbol.for('Pyreon.Fragment')`. A looser view of core's `VNode`:
+  // a component type is called with whatever props it takes.
   type: string | symbol | ((...args: any[]) => any)
   props: Record<string, any>
   children: unknown[]
@@ -43,15 +44,10 @@ type VNodeLike = {
 // `@pyreon/core`'s `Fragment` is `Symbol.for('Pyreon.Fragment')` (see
 // `packages/core/core/src/h.ts`). Resolving it from the GLOBAL symbol
 // registry returns the identical symbol even across a dual-`@pyreon/core`
-// instance split — so this comparison is instance-safe WITHOUT importing
-// (and coupling the connector to) the core runtime. `<>…</>` compiles to
+// instance split — so this comparison is instance-safe without importing
+// core's main entry. `<>…</>` compiles to
 // `h(Fragment, null, …)`; a fragment vnode groups children with no wrapper.
 const FRAGMENT_TYPE: symbol = Symbol.for('Pyreon.Fragment')
-
-// `@pyreon/core`'s compiler brand for a reactive-prop thunk (`_rp` / `_pp` /
-// `_rpd`), `Symbol.for('pyreon.reactiveProp')` in `core/src/props.ts`. Same
-// global-registry trick as FRAGMENT_TYPE: instance-safe, no runtime import.
-const REACTIVE_PROP: symbol = Symbol.for('pyreon.reactiveProp')
 
 /**
  * A vnode's children, by the same rule the runtime mounts with
@@ -105,10 +101,6 @@ function componentProps(vnode: VNodeLike): Record<string, unknown> {
   return out
 }
 
-function isVNode(value: unknown): value is VNodeLike {
-  return value != null && typeof value === 'object' && 'type' in value && 'props' in value
-}
-
 function getDocumentType(fn: unknown): NodeType | undefined {
   if (typeof fn !== 'function') return undefined
   const meta = (fn as any).meta
@@ -155,8 +147,12 @@ function extractChildren(children: unknown[], options: ExtractOptions): DocChild
       continue
     }
 
-    if (isVNode(child)) {
-      const extracted = extractNode(child, options)
+    // An element with a spread in a component, `<Doc><div {...attrs()}>…</div></Doc>`, comes as an item that a
+    // mount makes the element of (`_lateNode`). Nothing is mounted here: `node()` gives it.
+    const late = _isNativeItem(child) ? (child as { node?: () => unknown }) : null
+    const vnode = late?.node ? late.node() : child
+    if (_isVNode(vnode)) {
+      const extracted = extractNode(vnode, options)
       if (Array.isArray(extracted)) {
         result.push(...extracted)
       } else if (extracted != null) {
@@ -257,7 +253,7 @@ function extractNode(vnode: VNodeLike, options: ExtractOptions): DocNode | DocCh
         // invoke the component to get the post-attrs vnode. Used by
         // hand-rolled test fixtures that don't go through rocketstyle.
         const result = (type as (p: Record<string, unknown>) => unknown)(componentProps(vnode))
-        if (isVNode(result)) {
+        if (_isVNode(result)) {
           extractedFromCall = result
           const innerProps = (result as { props?: Record<string, unknown> }).props
           if (innerProps?._documentProps && typeof innerProps._documentProps === 'object') {
@@ -326,7 +322,7 @@ function extractNode(vnode: VNodeLike, options: ExtractOptions): DocNode | DocCh
   if (typeof type === 'function') {
     const result = type(componentProps(vnode))
 
-    if (isVNode(result)) {
+    if (_isVNode(result)) {
       return extractNode(result, options)
     }
 
@@ -370,7 +366,7 @@ function extractNode(vnode: VNodeLike, options: ExtractOptions): DocNode | DocCh
  * are flattened into the parent's children list.
  */
 export function extractDocumentTree(vnode: unknown, options: ExtractOptions = {}): DocNode {
-  if (isVNode(vnode)) {
+  if (_isVNode(vnode)) {
     const result = extractNode(vnode, options)
     if (result && !Array.isArray(result)) return result
 

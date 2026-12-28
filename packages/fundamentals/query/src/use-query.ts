@@ -1,4 +1,3 @@
-import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { batch } from '@pyreon/reactivity'
 import type {
@@ -8,10 +7,11 @@ import type {
   QueryObserverResult,
 } from '@tanstack/query-core'
 import { QueryObserver } from '@tanstack/query-core'
-import { subscribeWhenRestored, useIsRestoring } from './is-restoring'
+import { subscribeWhenRestored } from './is-restoring'
 import { _useHookClient } from './query-client'
 import { observeOptions } from './observe-options'
-import { makeResultProto } from './result-proto'
+import { errorOf, makeResultProto } from './result-proto'
+import type { TransferOption } from './transfer-option'
 
 // Shared result prototype — getters live here (one allocation, module init)
 // instead of as 9 per-call accessor closures in an object literal (which also
@@ -24,7 +24,7 @@ const QueryResultProto = makeResultProto<
 >({
   result: (c) => c,
   data: (c) => c.data,
-  error: (c) => c.error ?? null,
+  error: errorOf,
   status: (c) => c.status,
   isPending: (c) => c.isPending,
   isLoading: (c) => c.isLoading,
@@ -39,7 +39,7 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 
 /**
  * The options `useQuery`'s accessor returns — TanStack's `QueryObserverOptions`
- * with the generic order of `useQuery` itself: `TQueryFnData` is what the
+ * plus {@link TransferOption}, with the generic order of `useQuery` itself: `TQueryFnData` is what the
  * `queryFn` resolves to, `TData` what the result carries after `select`.
  *
  * @example
@@ -54,14 +54,16 @@ export type UseQueryOptions<
   TError = DefaultError,
   TData = TQueryFnData,
   TKey extends QueryKey = QueryKey,
-> = QueryObserverOptions<TQueryFnData, TError, TData, TQueryFnData, TKey>
+> = QueryObserverOptions<TQueryFnData, TError, TData, TQueryFnData, TKey> & TransferOption
 
 export interface UseQueryResult<TData, TError = DefaultError> {
   /** Raw signal — the full observer result. Fine-grained accessors below are preferred. */
   result: Signal<QueryObserverResult<TData, TError>>
   data: Signal<TData | undefined>
-  error: Signal<TError | null>
+  error: Signal<TError | undefined>
   status: Signal<'pending' | 'error' | 'success'>
+  /** The same signal as `isPending`, under the name every Pyreon source has. */
+  pending: Signal<boolean>
   isPending: Signal<boolean>
   isLoading: Signal<boolean>
   isFetching: Signal<boolean>
@@ -103,7 +105,6 @@ export function useQuery<
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
   const client = _useHookClient()
-  const isRestoring = useIsRestoring()
   const observer = observeOptions(
     options,
     (o) => new QueryObserver<TQueryFnData, TError, TData, TQueryFnData, TKey>(client, o),
@@ -123,7 +124,7 @@ export function useQuery<
   const slots: {
     result?: Signal<QueryObserverResult<TData, TError>>
     data?: Signal<TData | undefined>
-    error?: Signal<TError | null>
+    error?: Signal<TError | undefined>
     status?: Signal<'pending' | 'error' | 'success'>
     isPending?: Signal<boolean>
     isLoading?: Signal<boolean>
@@ -135,7 +136,7 @@ export function useQuery<
   // Subscribe synchronously when not restoring (data flows before mount —
   // correct for SSR pre-population); deferred until restore completes when a
   // <PersistQueryClientProvider> is active. See subscribeWhenRestored.
-  const unsub = subscribeWhenRestored(observer, isRestoring, (r) => {
+  subscribeWhenRestored(client, observer, (r) => {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.observerNotify')
     // Only write to materialized slots. Apps that don't read a field never
     // materialize its signal, so its branch here is a `null`-check no-op.
@@ -143,7 +144,7 @@ export function useQuery<
     batch(() => {
       if (slots.result) slots.result.set(r)
       if (slots.data) slots.data.set(r.data)
-      if (slots.error) slots.error.set(r.error ?? null)
+      if (slots.error) slots.error.set(errorOf(r))
       if (slots.status) slots.status.set(r.status)
       if (slots.isPending) slots.isPending.set(r.isPending)
       if (slots.isLoading) slots.isLoading.set(r.isLoading)
@@ -152,9 +153,6 @@ export function useQuery<
       if (slots.isSuccess) slots.isSuccess.set(r.isSuccess)
     })
   })
-
-  // Unsubscribe the observer on unmount (effect disposal is handled by EffectScope).
-  onUnmount(() => unsub())
 
   // Build the result on the shared getters-only prototype: 2 plain fields + a
   // detachment-safe `refetch` arrow closure + setPrototypeOf, instead of 9

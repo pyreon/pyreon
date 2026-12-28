@@ -3,14 +3,13 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createCompiler, type CompilerPlugin } from '@pyreon/native-compiler'
 import {
-  createCompiler,
-  type CompilerPlugin,
-  validateKotlin,
-  validateSwiftWithStubs,
   isKotlincAvailable,
   isSwiftcAvailable,
-} from '@pyreon/native-compiler'
+  validateKotlin,
+  validateSwiftWithStubs,
+} from '@pyreon/native-compiler/validators'
 import { build } from '../build'
 import { check, checkSource, watchCheck } from '../check'
 import { _handleMessage, _resetOpenDocuments, _setNotify, diagnosticsForDocument } from '../lsp'

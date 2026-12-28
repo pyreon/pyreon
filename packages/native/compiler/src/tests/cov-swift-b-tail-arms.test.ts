@@ -105,7 +105,9 @@ describe('<WebView onMessage> — the handler-shape arms', () => {
 
   it('an arrow WITH a param binds it; a bare function reference is CALLED with the message', () => {
     expect(el(`<WebView html="<p>x</p>" onMessage={(m) => fn()} />`).code).toContain('{ m in')
-    expect(el(`<WebView html="<p>x</p>" onMessage={fn} />`).code).toContain('{ pyreonMsg in')
+    expect(el(`<WebView html="<p>x</p>" onMessage={fn} />`).code).toContain('onMessage: { _ in fn() }')
+    const take = 'const take = (text: string) => { console.log(text) }'
+    expect(el(`<WebView html="<p>x</p>" onMessage={take} />`, take).code).toContain('onMessage: { pyreonMsg in take(pyreonMsg) }')
   })
 })
 

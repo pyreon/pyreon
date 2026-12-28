@@ -55,7 +55,7 @@ const toy = (withReduce = true): CompilerPlugin => ({
 const SRC = `import { signal } from '@pyreon/reactivity'
 import { take as grab, fold } from '@acme/seq'
 import { Stack, Text } from '@pyreon/primitives'
-import { take } from './mine'
+import { take } from '@acme/mine'
 export function App() {
   const nums = signal([1, 2, 3])
   const prices = signal<{ price: number }[]>([{ price: 1.5 }])
@@ -72,7 +72,7 @@ describe('declCalls', () => {
   it('declares a computed around the plugin expression, resolving the callee through the import', () => {
     const swift = run('swift', toy()).code
     expect(swift).toContain('nums.take(2)')
-    // `take` from `./mine` is not the plugin's: it declines and falls to the parser's own chain.
+    // `take` from `@acme/mine` is not the plugin's: it declines and falls to the parser's own chain.
     expect(swift).not.toContain('var own: [Int]')
     expect(run('kotlin', toy()).code).toContain('nums.take(2L)')
   })

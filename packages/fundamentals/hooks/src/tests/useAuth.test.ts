@@ -34,11 +34,11 @@ const ada: User = { id: '1', name: 'Ada' }
 describe('useAuth — the web half of PyreonAuth', () => {
   it('starts signed out with no user and no error', () => {
     const auth = useAuth<User>()
-    expect(auth.status).toBe('signedOut')
-    expect(auth.user).toBeNull()
-    expect(auth.error).toBeNull()
-    expect(auth.isAuthenticated).toBe(false)
-    expect(auth.isSigningIn).toBe(false)
+    expect(auth.status()).toBe('signedOut')
+    expect(auth.user()).toBeNull()
+    expect(auth.error()).toBeUndefined()
+    expect(auth.isAuthenticated()).toBe(false)
+    expect(auth.pending()).toBe(false)
   })
 
   it('renders the exact cross-target status spellings', () => {
@@ -48,25 +48,25 @@ describe('useAuth — the web half of PyreonAuth', () => {
     // would be the exact Kotlin parity break #2523's arc fixed, reintroduced
     // on a third target.
     const auth = useAuth<User>()
-    expect(auth.status).toBe('signedOut')
+    expect(auth.status()).toBe('signedOut')
     auth.beginSignIn()
-    expect(auth.status).toBe('signingIn')
+    expect(auth.status()).toBe('signingIn')
     auth.signInSucceeded(ada)
-    expect(auth.status).toBe('signedIn')
+    expect(auth.status()).toBe('signedIn')
     auth.signInFailed('boom')
-    expect(auth.status).toBe('error')
+    expect(auth.status()).toBe('error')
     auth.signOut()
-    expect(auth.status).toBe('signedOut')
+    expect(auth.status()).toBe('signedOut')
   })
 
   it('signInSucceeded sets the user, clears error, flips isAuthenticated', () => {
     const auth = useAuth<User>()
     auth.signInFailed('previous failure')
     auth.signInSucceeded(ada)
-    expect(auth.status).toBe('signedIn')
-    expect(auth.user).toEqual(ada)
-    expect(auth.error).toBeNull()
-    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.status()).toBe('signedIn')
+    expect(auth.user()).toEqual(ada)
+    expect(auth.error()).toBeUndefined()
+    expect(auth.isAuthenticated()).toBe(true)
   })
 
   it('beginSignIn keeps the existing user — a token refresh must not blank the UI', () => {
@@ -75,10 +75,10 @@ describe('useAuth — the web half of PyreonAuth', () => {
     const auth = useAuth<User>()
     auth.signInSucceeded(ada)
     auth.beginSignIn()
-    expect(auth.status).toBe('signingIn')
-    expect(auth.isSigningIn).toBe(true)
-    expect(auth.user).toEqual(ada)
-    expect(auth.error).toBeNull()
+    expect(auth.status()).toBe('signingIn')
+    expect(auth.pending()).toBe(true)
+    expect(auth.user()).toEqual(ada)
+    expect(auth.error()).toBeUndefined()
   })
 
   it('signInFailed keeps the prior session visible — a failed refresh is not a sign-out', () => {
@@ -86,10 +86,10 @@ describe('useAuth — the web half of PyreonAuth', () => {
     auth.signInSucceeded(ada)
     auth.beginSignIn()
     auth.signInFailed('token refresh failed')
-    expect(auth.status).toBe('error')
-    expect(auth.error).toBe('token refresh failed')
-    expect(auth.user).toEqual(ada) // NOT cleared
-    expect(auth.isAuthenticated).toBe(false)
+    expect(auth.status()).toBe('error')
+    expect(auth.error()).toBe('token refresh failed')
+    expect(auth.user()).toEqual(ada) // NOT cleared
+    expect(auth.isAuthenticated()).toBe(false)
   })
 
   it('signOut clears user AND error', () => {
@@ -97,9 +97,9 @@ describe('useAuth — the web half of PyreonAuth', () => {
     auth.signInSucceeded(ada)
     auth.signInFailed('stale')
     auth.signOut()
-    expect(auth.status).toBe('signedOut')
-    expect(auth.user).toBeNull()
-    expect(auth.error).toBeNull()
+    expect(auth.status()).toBe('signedOut')
+    expect(auth.user()).toBeNull()
+    expect(auth.error()).toBeUndefined()
   })
 
   it('the members are LIVE reactive reads, not mount-time snapshots', () => {
@@ -111,7 +111,7 @@ describe('useAuth — the web half of PyreonAuth', () => {
     const auth = useAuth<User>()
     const seen: string[] = []
     const fx = effect(() => {
-      seen.push(`${auth.status}:${auth.isAuthenticated}`)
+      seen.push(`${auth.status()}:${auth.isAuthenticated()}`)
     })
     auth.beginSignIn()
     auth.signInSucceeded(ada)
@@ -133,7 +133,7 @@ describe('useAuth — the web half of PyreonAuth', () => {
     const auth = useAuth<User>()
     const seen: string[] = []
     const fx = effect(() => {
-      seen.push(`${auth.status}:${auth.user?.name ?? '-'}:${auth.error ?? '-'}`)
+      seen.push(`${auth.status()}:${auth.user()?.name ?? '-'}:${auth.error() ?? '-'}`)
     })
     auth.signInSucceeded(ada)
     fx.dispose()
@@ -156,7 +156,7 @@ describe('useAuth — the web half of PyreonAuth', () => {
     const auth2 = useAuth<User>()
     const token = secrets.read('session')
     if (token) auth2.signInSucceeded({ id: token, name: token })
-    expect(auth2.isAuthenticated).toBe(true)
+    expect(auth2.isAuthenticated()).toBe(true)
 
     // Sign out clears the persisted token — the inverse assertion.
     auth2.signOut()
@@ -164,6 +164,6 @@ describe('useAuth — the web half of PyreonAuth', () => {
     const auth3 = useAuth<User>()
     const stale = secrets.read('session')
     if (stale) auth3.signInSucceeded({ id: stale, name: stale })
-    expect(auth3.isAuthenticated).toBe(false)
+    expect(auth3.isAuthenticated()).toBe(false)
   })
 })

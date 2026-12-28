@@ -37,9 +37,11 @@ describe('a GFM table emits thead, tbody and per-column alignment', () => {
       type: 'table',
       children: [row(cell(text('H1')), cell(text('H2'))), row(cell(text('a')), cell(text('b')))],
     }]).then((out) => {
-      expect(out).toContain('<table>')
-      expect(out).toContain('<thead><tr><th>H1</th><th>H2</th></tr></thead>')
-      expect(out).toContain('<tbody><tr><td>a</td><td>b</td></tr></tbody>')
+      // The box around it is what scrolls when the table is wide.
+      expect(out).toBe(
+        '<div class="table-scroll"><table><thead><tr><th>H1</th><th>H2</th></tr></thead>'
+        + '<tbody><tr><td>a</td><td>b</td></tr></tbody></table></div>',
+      )
     })
   })
 

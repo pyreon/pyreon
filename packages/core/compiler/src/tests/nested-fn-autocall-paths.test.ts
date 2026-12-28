@@ -224,18 +224,17 @@ describe('rocketstyle collapse re-emits peeled expressions with the same auto-ca
     rules: ['.l{}', '.d{}'],
     ruleKey: 'rk',
   }
-  const MODE = { name: 'useMode', source: '@pyreon/ui-core' }
   function compileCollapse(src: string, sites: Record<string, typeof SITE>): string {
     const js = transformJSX_JS(src, 'collapse.tsx', {
       collapseRocketstyle: {
         candidates: new Set(['Button']),
         sites: new Map(Object.entries(sites)),
-        mode: MODE,
+        modeContext: { name: 'context', source: '@pyreon/ui-core' },
       } as never,
     }).code
     expect(parseSync('collapse.tsx', js).errors, js).toEqual([])
     if (nativeTransform) {
-      const napiCfg = { candidates: ['Button'], sites, mode: MODE }
+      const napiCfg = { candidates: ['Button'], sites, modeContext: { name: 'context', source: '@pyreon/ui-core' } }
       expect(
         (nativeTransform as unknown as (...a: unknown[]) => { code: string })(
           src,

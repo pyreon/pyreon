@@ -21,17 +21,24 @@ import {
 } from '@pyreon/document-primitives'
 import { render, download } from '@pyreon/document'
 
-function ReportTemplate({ data }: { data: () => Report }) {
+interface QuarterReport {
+  org: string
+  author: string
+  revenueDelta: number
+  bullets: string[]
+}
+
+function ReportTemplate(props: { data: () => QuarterReport }) {
   return (
     <DocDocument
-      title={() => `${data().org} — Q4 report`}
-      author={() => data().author}
+      title={() => `${props.data().org} — Q4 report`}
+      author={() => props.data().author}
     >
       <DocPage>
         <DocHeading level="h1">Q4 Highlights</DocHeading>
-        <DocText>Revenue grew {() => data().revenueDelta}% year-over-year.</DocText>
+        <DocText>Revenue grew {() => props.data().revenueDelta}% year-over-year.</DocText>
         <DocList>
-          {() => data().bullets.map((b) => <DocListItem>{b}</DocListItem>)}
+          {() => props.data().bullets.map((b) => <DocListItem>{b}</DocListItem>)}
         </DocList>
       </DocPage>
     </DocDocument>
@@ -98,7 +105,7 @@ The same accessor pattern works for reactive children — pass a thunk inside th
 Wrap your template render in a thunk and get a serializable `DocNode`.
 
 ```ts
-const tree = extractDocNode(() => <ReportTemplate data={store.report} />)
+const tree = extractDocNode(() => <ReportTemplate data={() => store.report} />)
 await render(tree, 'pdf')
 ```
 
@@ -120,7 +127,7 @@ Convenience component that renders a tree-shaped template into a styled preview 
 import { DocumentPreview } from '@pyreon/document-primitives'
 
 <DocumentPreview>
-  <ReportTemplate data={store.report} />
+  <ReportTemplate data={() => store.report} />
 </DocumentPreview>
 ```
 

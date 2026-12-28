@@ -271,8 +271,8 @@ $ echo $?
         {
           cols: 3,
           items: [
-            { pkg: '@pyreon/react-compat', role: 'React', text: '41 exports: hooks including use, useActionState and useOptimistic, plus Suspense, lazy, memo, portals; createRoot from /dom. Class components are stubs.' },
-            { pkg: '@pyreon/preact-compat', role: 'Preact', text: 'The root, /hooks and /signals entry points. Class components get componentDidMount, componentDidUpdate and componentWillUnmount.' },
+            { pkg: '@pyreon/react-compat', role: 'React', text: 'Every React 19 hook, use, useActionState and useOptimistic included, plus class components, Suspense, lazy, memo, portals; createRoot from /dom.' },
+            { pkg: '@pyreon/preact-compat', role: 'Preact', text: 'The root, /hooks, /compat and /signals entry points. Class components work with their whole lifecycle.' },
             { pkg: '@pyreon/vue-compat', role: 'Vue', text: 'The Composition API: ref, reactive, computed, watch, lifecycle, provide/inject, Teleport, KeepAlive, Transition. No .vue compiler.' },
             { pkg: '@pyreon/solid-compat', role: 'Solid', text: 'Signals, stores, resources and For, Show, Switch, Index, Dynamic. Updates are per component, not per node.' },
             { pkg: '@pyreon/svelte-compat', role: 'Svelte', text: 'svelte/store, onMount, onDestroy, tick, context and createEventDispatcher. Not a .svelte compiler.' },

@@ -52,14 +52,14 @@ describe('useStorage().remove() keeps the binding alive (#4381)', () => {
     // A later call for the same key gets the SAME live signal.
     expect(owner.runInScope(() => useStorage('theme', 'light'))).toBe(theme)
 
-    owner.stop()
+    owner.dispose()
   })
 
   it('the owner scope disposal releases the binding: no cross-tab routing, entry gone', () => {
     const owner = effectScope()
     const theme = owner.runInScope(() => useStorage('theme', 'light'))
     theme.remove()
-    owner.stop()
+    owner.dispose()
 
     expect(getEntry('local', 'theme')).toBeUndefined()
     otherTabWrites('theme', JSON.stringify('dark'))

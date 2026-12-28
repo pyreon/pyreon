@@ -1,4 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { renderToCanvas } from './render-impl'
 
 /**
@@ -18,7 +19,7 @@ export function render<TArgs extends Record<string, unknown>>(
   args: TArgs,
   context: { component?: ComponentFn<any> },
 ): VNodeChild {
-  const Component = context.component
+  const Component = context.component && _appComponent(context.component)
   if (!Component) {
     throw new Error(
       '[@pyreon/storybook] No component provided. Either set `component` in your meta or provide a `render` function.',

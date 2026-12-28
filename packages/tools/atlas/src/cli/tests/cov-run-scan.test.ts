@@ -271,4 +271,38 @@ describe('files the rocketstyle pass could not LOAD', () => {
       'a `theme` in your config cannot help',
     )
   })
+
+  it('says under Bun, and only there, whose requests it cannot close', async () => {
+    counter()
+    await run('scan', dir)
+    expect(errText()).not.toContain('Bun')
+
+    vi.stubGlobal('Bun', {})
+    stderr = []
+    await run('scan', dir)
+    vi.unstubAllGlobals()
+    expect(errText().replaceAll(/\s+/g, ' ')).toContain('requests made with its own object (`Bun.fetch`,')
+  })
+
+  it('names a module that waits for a closed request as such, not as a broken import', async () => {
+    counter()
+    write(
+      'src/Styled.tsx',
+      "const theme = await fetch('https://api.example.invalid/theme?token=secret').then((r) => r.json())\nexport const Styled = el.attrs({}).theme(() => theme)\n",
+    )
+    const result = await runScan({ cwd: dir, write: false })
+    expect(result.loadErrors).toBeUndefined()
+    expect(result.waitingModules).toEqual([
+      { file: expect.stringContaining('Styled.tsx'), request: 'GET https://api.example.invalid/theme' },
+    ])
+
+    stderr = []
+    expect(await run('scan', dir), 'no check failed').toBe(0)
+    // Where a line wraps depends on the length of the path in it.
+    const text = errText().replaceAll(/\s+/g, ' ')
+    expect(text).toContain('it waits for GET https://api.example.invalid/theme while it loads')
+    expect(text).toContain('--allow-requests https://api.example.invalid')
+    expect(text).not.toContain('could not be LOADED')
+    expect(text).not.toContain('secret')
+  })
 })

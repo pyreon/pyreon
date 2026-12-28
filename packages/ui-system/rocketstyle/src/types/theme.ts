@@ -25,7 +25,7 @@ export type ThemeModeKeys = keyof typeof THEME_MODES
 export type ThemeModeCallback = <A = any, B = any>(
   light: A,
   dark: B,
-) => (mode: 'light' | 'dark') => A | B
+) => (mode: unknown) => A | B
 
 export type ThemeMode = <A = any, B = any>(light: A, dark: B) => A | B
 

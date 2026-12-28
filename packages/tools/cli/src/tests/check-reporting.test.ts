@@ -34,7 +34,7 @@ beforeEach(() => {
   logs = []
   vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => logs.push(a.map(String).join(' ')))
   stdoutToConsoleLog()
-  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 })
 
 afterEach(() => {
@@ -233,15 +233,15 @@ describe('colour is off unless the terminal asked for it', () => {
   })
 })
 
-describe('inputs that should not be fatal', () => {
-  it('a path that does not exist yields no findings, not a crash', async () => {
+describe('inputs that should not crash', () => {
+  it('a path that does not exist fails the run, without a crash', async () => {
     let code = -1
     await expect(
       (async () => {
         code = await check(opts({ paths: [join(tmp, 'nope.tsx')] }))
       })(),
     ).resolves.toBeUndefined()
-    expect(code).toBe(0)
+    expect(code).toBe(1)
   })
 
   it('a non-source path is ignored', async () => {

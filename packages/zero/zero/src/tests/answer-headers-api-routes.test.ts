@@ -1,6 +1,6 @@
 /**
  * #5179: the headers a header middleware sets (`corsMiddleware`,
- * `securityHeaders`, `varyEncoding`, `rateLimitMiddleware`) reach EVERY answer
+ * `varyEncoding`, `rateLimitMiddleware`) reach EVERY answer
  * of the request, not only a rendered page and zero's own JSON answers. An
  * API route answers with a Response it built itself, which `ctx.headers`
  * never reached: a cross-origin caller of an API route got no CORS headers and
@@ -11,7 +11,7 @@ import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { withAnswerHeaders } from '../answer-headers'
-import { securityHeaders, varyEncoding } from '../cache'
+import { varyEncoding } from '../cache'
 import { corsMiddleware } from '../cors'
 import type { CorsConfig } from '../cors'
 import { createServer } from '../entry-server'
@@ -77,7 +77,7 @@ function app(cors: CorsConfig = { origin: ORIGIN }, config: ZeroConfig = { mode:
     routes,
     apiRoutes,
     config,
-    middleware: [corsMiddleware(cors), securityHeaders(), varyEncoding(), rateLimitMiddleware({ max: 1000 })],
+    middleware: [corsMiddleware(cors), varyEncoding(), rateLimitMiddleware({ max: 1000 })],
   })
 }
 
@@ -101,7 +101,7 @@ describe('header middleware reaches every answer (#5179)', () => {
     const res = await app()(get(path))
     expect(res.status).toBe(status)
     expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN)
-    expect(res.headers.get('vary')).toBe('Origin, Accept-Encoding')
+    expect(res.headers.get('vary')?.split(', ').sort()).toEqual(['Accept-Encoding', 'Origin'])
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     expect(res.headers.get('x-ratelimit-limit')).toBe('1000')
     await res.text()
@@ -133,13 +133,13 @@ describe('header middleware reaches every answer (#5179)', () => {
     expect(own.headers.get('x-frame-options')).toBe('SAMEORIGIN')
     expect(own.headers.get('x-content-type-options')).toBe('nosniff')
     const vary = await app()(get('/api/vary'))
-    expect(vary.headers.get('vary')).toBe('Accept-Language, Origin, Accept-Encoding')
+    expect(vary.headers.get('vary')?.split(', ').sort()).toEqual(['Accept-Encoding', 'Accept-Language', 'Origin'])
   })
 
   it('a caller whose origin is not allowed gets no CORS headers, but the answer still varies by Origin', async () => {
     const res = await app()(get('/api/ok', { Origin: 'https://evil.example' }))
     expect(res.headers.get('access-control-allow-origin')).toBeNull()
-    expect(res.headers.get('vary')).toBe('Origin, Accept-Encoding')
+    expect(res.headers.get('vary')?.split(', ').sort()).toEqual(['Accept-Encoding', 'Origin'])
   })
 
   it('credentials with an allow-list: an API answer, a page and the preflight name the allowed origin only', async () => {

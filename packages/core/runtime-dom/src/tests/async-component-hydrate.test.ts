@@ -16,9 +16,8 @@
  *     synchronously, then asynchronously awaits the Promise and hydrates
  *     the resolved VNode against the snapshotted range.
  *
- * Bisect-verified: stripping the `<!--$pas-->`/`<!--$pae-->` markers from
- * the SSR fixture leaves the click handler unattached — the post-resolve
- * click assertion fails.
+ * Where the server rendered something else, or its HTML has no markers, the
+ * component gets a range of its own (`hydrate-async-other-content.test.tsx`).
  */
 import { signal } from '@pyreon/reactivity'
 import { h, onMount } from '@pyreon/core'
@@ -167,21 +166,21 @@ describe('hydration of async function components', () => {
     expect(clicks()).toBe(1)
   })
 
-  test('missing SSR markers emit a dev warning but do not crash', async () => {
+  test('HTML without the markers is taken over', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    // SSR fixture deliberately lacks the markers (simulating an older
-    // runtime-server). Hydration should warn + skip reactivity attachment.
-    const ssr = '<main><button class="no-markers">x</button></main>'
-    const el = makeContainer(ssr)
+    const el = makeContainer('<main><button class="no-markers">x</button></main>')
+    const sent = el.querySelector('button')
+    const clicks = signal(0)
     async function AsyncBody() {
-      return h('button', { class: 'no-markers' }, 'x')
+      return h('button', { class: 'no-markers', onClick: () => clicks.update((n) => n + 1) }, 'x')
     }
     hydrateRoot(el, h('main', null, h(AsyncBody as any, null)))
     await new Promise((r) => setTimeout(r, 0))
 
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('SSR markers'),
-    )
+    expect(el.querySelector('button')).toBe(sent)
+    sent?.click()
+    expect(clicks()).toBe(1)
+    expect(warnSpy).not.toHaveBeenCalled()
     warnSpy.mockRestore()
   })
 })

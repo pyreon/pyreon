@@ -8,7 +8,7 @@
  *     ○ 5 prerendered pages (2.20 MB html)
  *
  * and exited 0, with the failure visible only in a console.error above the
- * summary and in `dist/_pyreon-ssg-errors.json`. That combination is worse
+ * summary and in `node_modules/.cache/pyreon-zero/ssg-errors.json`. That combination is worse
  * than a plain crash: the last thing on screen said success.
  *
  * Continuing past a failed path stays deliberate — these specs assert the
@@ -52,27 +52,34 @@ describe('collectBuildStats — the recorded outcome wins over the filesystem', 
   it('reports RENDERED pages, not HTML files, when a path failed', () => {
     // The exact shape of the bug: five files on disk, four actually rendered.
     const d = distAt(5)
-    recordSsgOutcome({ rendered: 4, failed: 1, errorArtifact: 'see dist/_pyreon-ssg-errors.json' })
+    recordSsgOutcome({
+      rendered: 4,
+      bytes: 4000,
+      failed: 1,
+      failedRoutes: [],
+      errorArtifact: 'see node_modules/.cache/pyreon-zero/ssg-errors.json',
+    })
     const stats = collectBuildStats(d, 'assets')
     expect(stats.prerendered.count).toBe(4)
     expect(stats.prerendered.failed).toBe(1)
   })
 
-  it('still measures BYTES from disk — those files really are there', () => {
+  it('takes the size from the pages, not from the files on disk', () => {
     const d = distAt(5)
-    recordSsgOutcome({ rendered: 4, failed: 1 })
-    expect(collectBuildStats(d, 'assets').prerendered.bytes).toBeGreaterThan(0)
+    recordSsgOutcome({ rendered: 4, bytes: 4000, failed: 1, failedRoutes: [] })
+    expect(collectBuildStats(d, 'assets').prerendered.bytes).toBe(4000)
   })
 
-  it('falls back to the filesystem when no outcome was recorded', () => {
-    // A pure-SPA build never runs the prerender pass; it must not report 0.
-    const d = distAt(3)
-    expect(collectBuildStats(d, 'assets').prerendered.count).toBe(3)
+  it('reports no page when no prerender pass ran: the client shell is not one (#5427)', () => {
+    const d = distAt(1)
+    const stats = collectBuildStats(d, 'assets')
+    expect(stats.prerendered).toEqual({ count: 0, bytes: 0 })
+    expect(plain(stats)).not.toContain('prerendered')
   })
 
   it('carries no failure marker on a clean build', () => {
     const d = distAt(3)
-    recordSsgOutcome({ rendered: 3, failed: 0 })
+    recordSsgOutcome({ rendered: 3, bytes: 3000, failed: 0, failedRoutes: [] })
     const stats = collectBuildStats(d, 'assets')
     expect(stats.prerendered.count).toBe(3)
     expect(stats.prerendered.failed).toBeUndefined()
@@ -80,27 +87,42 @@ describe('collectBuildStats — the recorded outcome wins over the filesystem', 
 })
 
 describe('formatBuildSummary — a failure is the last thing you read', () => {
-  it('says how many FAILED, and that those URLs serve an empty page', () => {
+  it('says how many FAILED, and that the server renders them', () => {
     const d = distAt(5)
-    recordSsgOutcome({ rendered: 4, failed: 1, errorArtifact: 'see dist/_pyreon-ssg-errors.json' })
+    recordSsgOutcome({
+      rendered: 4,
+      bytes: 4000,
+      failed: 1,
+      failedRoutes: [],
+      errorArtifact: 'see node_modules/.cache/pyreon-zero/ssg-errors.json',
+    })
     const out = plain(collectBuildStats(d, 'assets'))
     expect(out).toContain('4 prerendered pages')
     expect(out).toContain('1 page FAILED to prerender')
-    expect(out).toContain('dist/_pyreon-ssg-errors.json')
-    // The consequence, not just the count — an empty page is the thing the
-    // reader has to act on.
-    expect(out).toMatch(/empty page/)
+    expect(out).toContain('node_modules/.cache/pyreon-zero/ssg-errors.json')
+    // The consequence, not just the count.
+    expect(out).toContain('the server renders it on request instead')
+  })
+
+  it('names a route whose getStaticPaths failed, instead of counting it as one page', () => {
+    const d = distAt(5)
+    recordSsgOutcome({ rendered: 5, bytes: 5000, failed: 0, failedRoutes: ['/posts/:id'] })
+    const out = plain(collectBuildStats(d, 'assets'))
+    expect(out).toContain('no page of /posts/:id was prerendered, because its getStaticPaths FAILED')
+    expect(out).toContain('the server renders them on request instead')
+    expect(out).toContain('built with 1 failed route')
+    expect(out).not.toContain('failed page')
   })
 
   it('never claims the failed count as rendered', () => {
     const d = distAt(5)
-    recordSsgOutcome({ rendered: 4, failed: 1 })
+    recordSsgOutcome({ rendered: 4, bytes: 4000, failed: 1, failedRoutes: [] })
     expect(plain(collectBuildStats(d, 'assets'))).not.toContain('5 prerendered')
   })
 
   it('stays quiet on a clean build', () => {
     const d = distAt(3)
-    recordSsgOutcome({ rendered: 3, failed: 0 })
+    recordSsgOutcome({ rendered: 3, bytes: 3000, failed: 0, failedRoutes: [] })
     const out = plain(collectBuildStats(d, 'assets'))
     expect(out).toContain('3 prerendered pages')
     expect(out).not.toContain('FAILED')
@@ -110,7 +132,12 @@ describe('formatBuildSummary — a failure is the last thing you read', () => {
     // count === 0 used to skip the block entirely, so a build where EVERY
     // page failed said nothing at all about prerendering.
     const d = distAt(1)
-    recordSsgOutcome({ rendered: 0, failed: 2, errorArtifact: 'see dist/_pyreon-ssg-errors.json' })
+    recordSsgOutcome({
+      rendered: 0,
+      failed: 2,
+      failedRoutes: [],
+      errorArtifact: 'see node_modules/.cache/pyreon-zero/ssg-errors.json',
+    })
     const out = plain(collectBuildStats(d, 'assets'))
     expect(out).toContain('0 prerendered pages')
     expect(out).toContain('2 pages FAILED to prerender')
@@ -119,7 +146,7 @@ describe('formatBuildSummary — a failure is the last thing you read', () => {
 
 describe('the outcome is per-build state', () => {
   it('resets, so a second build in the same process cannot inherit the first', () => {
-    recordSsgOutcome({ rendered: 4, failed: 1 })
+    recordSsgOutcome({ rendered: 4, bytes: 4000, failed: 1, failedRoutes: [] })
     expect(readSsgOutcome()?.failed).toBe(1)
     resetSsgOutcome()
     expect(readSsgOutcome()).toBeUndefined()

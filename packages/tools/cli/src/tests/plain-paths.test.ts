@@ -15,6 +15,7 @@ beforeEach(() => {
     logs.push(a.map(String).join(' '))
   })
   stdoutToConsoleLog()
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 })
 
 afterEach(() => {
@@ -42,7 +43,7 @@ describe('pyreon plain — which files it reads', () => {
   it('a path that does not exist, and a file that is not source, match nothing (--json stays JSON)', async () => {
     write('readme.md', '# x\n')
     expect(await plain(opts({ paths: ['missing.tsx', 'readme.md'], json: true }))).toBe(0)
-    expect(JSON.parse(logs.join('\n'))).toEqual({ files: [], declined: {}, matched: 0 })
+    expect(JSON.parse(logs.join('\n'))).toEqual({ files: [], declined: {}, matched: 0, skipped: [] })
   })
 
   it('a directory walk leaves test files out and says how many, unless --include-tests', async () => {

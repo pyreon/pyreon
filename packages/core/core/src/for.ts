@@ -1,3 +1,4 @@
+import { _createVNode } from './h'
 import type { NativeItem, Props, VNode } from './types'
 
 /**
@@ -94,10 +95,6 @@ export function For<T>(props: ForProps<T>): VNode {
         : '[Pyreon] <For> requires a `by` prop',
     )
   }
-  return {
-    type: ForSymbol as unknown as string,
-    props: props as unknown as Props,
-    children: [],
-    key: null,
-  }
+
+  return _createVNode(ForSymbol, props as unknown as Props, [], null)
 }

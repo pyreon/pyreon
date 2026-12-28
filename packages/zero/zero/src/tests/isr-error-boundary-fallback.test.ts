@@ -7,9 +7,11 @@
 import type { ComponentFn } from '@pyreon/core'
 import { ErrorBoundary, h, Suspense } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { NotFoundBoundary, notFound } from '@pyreon/router'
+import { NotFoundBoundary, notFound, RouterView } from '@pyreon/router'
+import { createHandler } from '@pyreon/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from '../entry-server'
+import { createISRHandler } from '../isr'
 import type { ZeroConfig } from '../types'
 
 let broken = false
@@ -159,5 +161,26 @@ describe('ISR (stream) does not store a page whose fallback showed after its hea
     const second = await handler(get())
     expect(second.headers.get('x-isr-cache')).not.toBe('HIT')
     expect(await second.text()).toContain('late ok')
+  })
+
+  it('a <Suspense> boundary that timed out on its fallback: answered, not stored', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let ms = 60
+    const Slow = (async () => {
+      await tick(ms)
+      return h('p', { id: 'late' }, 'late ok')
+    }) as unknown as ComponentFn
+    const SlowPage: ComponentFn = () => h('main', null, h(Suspense, { fallback: h('i', null, 'loading') }, h(Slow, null)))
+    const handler = createISRHandler(
+      // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the page under test exists
+      createHandler({ App: () => h(RouterView, null), routes: [{ path: '/', component: SlowPage }], mode: 'stream', suspenseTimeoutMs: 20 }),
+      { revalidate: 60 },
+    )
+    expect(await (await handler(get())).text()).not.toContain('late ok')
+    ms = 0
+    const second = await handler(get())
+    expect(second.headers.get('x-isr-cache')).toBe('MISS')
+    expect(await second.text()).toContain('late ok')
+    expect((await handler(get())).headers.get('x-isr-cache')).toBe('HIT')
   })
 })

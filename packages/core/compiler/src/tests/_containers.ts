@@ -11,6 +11,8 @@ export type Container = {
   src: string
   /** Only valid at module level (exports, namespaces, `export =`, `declare`). */
   moduleOnly?: true
+  /** What a component returns: mounted at once, so its template is not a late one. */
+  root?: true
 }
 
 export const CONTAINERS: Container[] = [
@@ -147,11 +149,11 @@ export const CONTAINERS: Container[] = [
   { name: 'non-null', src: 'const v = (g(@J@))!' },
   { name: 'instantiation expression', src: 'const v = mk(@J@)<string>' },
   { name: 'enum member initializer', src: 'enum E { A = g(@J@) }' },
-  { name: 'TS namespace body', src: 'namespace N { export const C = () => @J@ }', moduleOnly: true },
-  { name: 'TS nested namespace', src: 'namespace A.B { export const C = () => @J@ }', moduleOnly: true },
-  { name: 'TS module body', src: 'module M { export const C = () => @J@ }', moduleOnly: true },
-  { name: 'TS namespace function', src: 'export namespace N { export function C() { return @J@ } }', moduleOnly: true },
-  { name: 'declare global body', src: 'declare global { var w: number }\nexport const C = () => @J@', moduleOnly: true },
+  { name: 'TS namespace body', src: 'namespace N { export const C = () => @J@ }', moduleOnly: true, root: true },
+  { name: 'TS nested namespace', src: 'namespace A.B { export const C = () => @J@ }', moduleOnly: true, root: true },
+  { name: 'TS module body', src: 'module M { export const C = () => @J@ }', moduleOnly: true, root: true },
+  { name: 'TS namespace function', src: 'export namespace N { export function C() { return @J@ } }', moduleOnly: true, root: true },
+  { name: 'declare global body', src: 'declare global { var w: number }\nexport const C = () => @J@', moduleOnly: true, root: true },
   { name: 'export =', src: 'export = @J@', moduleOnly: true },
   // ── module ──
   { name: 'export const', src: 'export const C = @J@', moduleOnly: true },

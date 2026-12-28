@@ -89,7 +89,7 @@ const tagOf = (n: N): string => {
 }
 
 const isTplCall = (n: N): boolean =>
-  n.type === 'CallExpression' && n.callee?.type === 'Identifier' && n.callee.name === '_tpl'
+  n.type === 'CallExpression' && n.callee?.type === 'Identifier' && ['_tpl', '_tplNs'].includes(n.callee.name)
 
 function rootReason(n: N): string {
   const opening = n.openingElement

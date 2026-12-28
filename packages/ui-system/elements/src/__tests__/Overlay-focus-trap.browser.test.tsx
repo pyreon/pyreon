@@ -8,12 +8,12 @@
  *   - initial focus-in on open (showContent → first focusable),
  *   - Tab / Shift+Tab cycling within the content (setupListeners trap).
  *
- * The trap is a window keydown listener registered by setupListeners, so the
- * harness calls it in onMount. Synthetic Tab dispatch reaches the listener,
+ * The overlay joins the open layers of the page (`openLayer` in core) in
+ * setupListeners, so the harness calls it in onMount. Synthetic Tab dispatch reaches the listener,
  * which calls .focus() to wrap — that IS the focus move under test (native Tab
  * doesn't fire on a synthetic event).
  *
- * Bisect: revert the setupListeners trap block → the forward/back wrap specs
+ * Bisect: take `syncLayer` out of setupListeners → the forward/back wrap specs
  * fail (activeElement stays put). Revert the showContent focus-in → the
  * initial-focus spec fails. The non-modal control spec proves the trap is
  * gated on type === 'modal'.
@@ -59,7 +59,7 @@ function mountHarness(type: OverlayType): {
 }
 
 function pressTab(shift = false): void {
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: shift, bubbles: true }))
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: shift, bubbles: true }))
 }
 
 describe('Overlay (useOverlay) — modal focus trap', () => {

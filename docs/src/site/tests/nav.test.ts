@@ -1,7 +1,11 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SITE_LINKS } from '../../site-links'
 import { layout } from '../theme'
-import { BAR_LINKS, FOOTER, HREF_ALIASES, ICON_LINKS, isCurrent, isShown, MEGA_COLUMNS, MOBILE, productIdOf, PRODUCTS, resolveHref, WHY_MENU } from '../nav'
+import { BAR_LINKS, FOOTER, HREF_ALIASES, ICON_LINKS, isCurrent, isShown, MEGA_COLUMNS, MOBILE, productIdOf, PRODUCTS, START, WHY_MENU } from '../nav'
+
+const docsPage = (href: string) => join(import.meta.dirname, '../../content', `${href}.md`)
 
 describe('navigation data (_nav.json + _index.json)', () => {
   const menuIds = MEGA_COLUMNS.flatMap((c) => c.items.map((i) => i.id))
@@ -24,9 +28,15 @@ describe('navigation data (_nav.json + _index.json)', () => {
     expect(BAR_LINKS.map((l) => l.label)).toContain('Showcase')
   })
 
-  it('routes names the docs do not have yet to the page that serves them', () => {
-    expect(resolveHref('/docs/quickstart')).toBe(HREF_ALIASES['/docs/quickstart'])
-    expect(JSON.stringify([BAR_LINKS, MOBILE, FOOTER, WHY_MENU])).not.toContain('/docs/quickstart')
+  it('redirects a docs link only while the docs have no such page', () => {
+    for (const href of Object.keys(HREF_ALIASES).filter((h) => h.startsWith('/docs/'))) {
+      expect(existsSync(docsPage(href)), `${href} is a page now: remove its alias`).toBe(false)
+    }
+  })
+
+  it('starts a project on the quickstart page', () => {
+    expect(START.href).toBe('/docs/quickstart')
+    expect(existsSync(docsPage(START.href))).toBe(true)
   })
 
   it('has the footer links the site needs', () => {

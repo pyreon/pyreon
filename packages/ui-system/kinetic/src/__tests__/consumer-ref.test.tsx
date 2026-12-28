@@ -154,7 +154,7 @@ describe('kinetic(tag) forwards the consumer ref to the rendered element', () =>
   })
 
   it('the hidden fallback (`unmount: false`) element reaches the consumer ref too', async () => {
-    const K = kinetic('div').config({ unmount: false, timeout: 1 })
+    const K = kinetic('div').config({ unmount: false, timeoutMs: 1 })
     const show = signal(true)
     const r = createRef<HTMLElement>()
     const { root } = mountIn(h(K, { ref: r, show: () => show(), 'data-id': 'f' }, 'x'))

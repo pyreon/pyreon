@@ -1,4 +1,4 @@
-import { RouterLink, useLoaderData } from '@pyreon/router'
+import { Link, useLoaderData } from '@pyreon/router'
 import { signal } from '@pyreon/reactivity'
 
 export async function loader() {
@@ -16,12 +16,12 @@ export default function Home() {
       <button type="button" data-testid="app-button" onClick={() => clicks.set(clicks() + 1)}>
         app:{clicks()}
       </button>
-      <RouterLink to="/static" data-testid="to-static">
+      <Link to="/static" data-testid="to-static">
         static
-      </RouterLink>
-      <RouterLink to="/about" data-testid="to-about">
+      </Link>
+      <Link to="/about" data-testid="to-about">
         about
-      </RouterLink>
+      </Link>
     </main>
   )
 }

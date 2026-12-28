@@ -42,7 +42,7 @@ import type { RocketstyleComponentIR } from './types'
 
 export type { RocketstyleComponentIR }
 
-// oxc's AST is walked loosely, matching parse.ts / parse-rocketstyle.ts.
+// oxc's AST is walked loosely, matching the compiler's parse.ts.
 // oxlint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyNode = any
 

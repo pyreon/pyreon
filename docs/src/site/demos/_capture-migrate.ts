@@ -33,7 +33,7 @@ export const MIGRATIONS: Record<Framework, Migration> = {
     "to": "plugins: [pyreon({ compat: 'react' })]",
     "before": "import { useState, useEffect } from 'react'\n\nexport function Counter() {\n  const [count, setCount] = useState(0)\n  useEffect(() => {\n    document.title = `Count: ${count}`\n  }, [count])\n  return <button onClick={() => setCount((n) => n + 1)}>Count: {count}</button>\n}",
     "after": "import { useHead } from '@pyreon/head'\nimport { signal } from '@pyreon/reactivity'\n\nexport function Counter() {\n  const count = signal(0)\n  useHead(() => ({ title: `Count: ${count()}` }))\n  return <button onClick={() => count.update((n) => n + 1)}>Count: {count()}</button>\n}",
-    "note": "react, react-dom and the JSX runtime resolve to @pyreon/react-compat. Function components and hooks, React 19 ones included. Class components are stubs."
+    "note": "react, react-dom and the JSX runtime resolve to @pyreon/react-compat. Function components, class components and hooks, React 19 ones included."
   },
   "Preact": {
     "pkg": "@pyreon/preact-compat",
@@ -41,7 +41,7 @@ export const MIGRATIONS: Record<Framework, Migration> = {
     "to": "plugins: [pyreon({ compat: 'preact' })]",
     "before": "import { computed, effect, signal } from '@preact/signals'\n\nconst count = signal(0)\nconst double = computed(() => count.value * 2)\neffect(() => console.log(double.value))\ncount.value++",
     "after": "import { computed, effect, signal } from '@pyreon/reactivity'\n\nconst count = signal(0)\nconst double = computed(() => count() * 2)\neffect(() => console.log(double()))\ncount.update((n) => n + 1)",
-    "note": "preact, preact/hooks and @preact/signals resolve to @pyreon/preact-compat, with the same three entry points."
+    "note": "preact, preact/hooks, preact/compat and @preact/signals resolve to @pyreon/preact-compat, with the same entry points."
   },
   "Vue": {
     "pkg": "@pyreon/vue-compat",

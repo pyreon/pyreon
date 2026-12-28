@@ -13,6 +13,7 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h, Suspense } from '@pyreon/core'
+import { _provideTransfer, type TransferPart } from '@pyreon/reactivity/internal'
 import { RouterView } from '@pyreon/router'
 import { describe, expect, it, vi } from 'vitest'
 import { createHandler } from '../handler'
@@ -26,15 +27,24 @@ const tick = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 const SSR = Symbol.for('pyreon.ssr')
 
+/** The active request's store registry. */
+function storeRegistry(): Map<string, unknown> {
+  const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
+    .__PYREON_REQUEST_REGISTRY__
+
+  return resolve!('store')!
+}
+
+// What `@pyreon/store` registers when it loads.
+_provideTransfer('store', () => storeRegistry() as Map<string, TransferPart>)
+
 /**
  * Put an entry that follows the writer's contract (what `@pyreon/store` puts
  * there: a `state` snapshot and its `ssr` option under `Symbol.for('pyreon.ssr')`)
  * into the active request's store registry.
  */
 function storeEntry(id: string, state: Record<string, unknown>, ssr = true): void {
-  const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
-    .__PYREON_REQUEST_REGISTRY__
-  resolve!('store')!.set(id, {
+  storeRegistry().set(id, {
     get state() {
       return { ...state }
     },

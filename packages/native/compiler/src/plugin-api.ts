@@ -25,6 +25,7 @@ export type {
   WebHostContext,
   WebHostFile,
 } from './plugin'
+export type { ExportRole } from './export-roles'
 export { retagHostedWebView } from './hosted-webview'
 export type { HostedWebViewSpec } from './hosted-webview'
 export type { BundleWebHostOptions } from './web-host-bundle'
@@ -134,7 +135,7 @@ export type {
 } from './signal-persistence'
 export type { StubAugmentation, ValidateOptions } from './stub-augmentation'
 export type { UnloweredSpec } from './unlowered-modules'
-export type { ServiceDescriptor } from './services'
+export type { RuntimeStruct, ServiceDescriptor, ServiceParam } from './services'
 export type { PluginScope } from './plugin-scope'
 
 export {
@@ -157,6 +158,7 @@ export { accessorBody } from './block-accessor-lift'
 export { PRESSED_STATE_IDENT, styleUsesPressedState } from './style-to-native'
 export { unconsumedSlotWarning } from './jsx-slot-attrs'
 export { isNumericLiteralOrNegation, substituteIdentifier } from './expr-utils'
+export { updatedValue, updateWarning } from './signal-update'
 export {
   classifyHeaderValue,
   headerValueProblem,

@@ -282,6 +282,17 @@ describe('cookie read-back after a write (#4812)', () => {
     }
   })
 
+  it('a cookie under a longer name does not count as the one written', () => {
+    Object.defineProperty(document, 'cookie', { configurable: true, get: () => '\u00a0dropped=%22b%22', set: () => {} })
+    try {
+      const onError = vi.fn()
+      useCookie('dropped', 'a', { onError }).set('b')
+      expect(onError).toHaveBeenCalledTimes(1)
+    } finally {
+      Reflect.deleteProperty(document, 'cookie')
+    }
+  })
+
   it('names the cookie in a short message in production', () => {
     vi.stubEnv('NODE_ENV', 'production')
     const restore = droppingCookies()

@@ -51,7 +51,8 @@ export function C() { return <Stack><Text>{String(M["a"] ?? 0)}</Text></Stack> }
   it('`Record<K, V>` lowers to the native DICTIONARY — type AND literal', () => {
     const src = RECORD
     const sw = transform(src, { target: 'swift' })
-    expect(sw.code).toContain('private let M: PyreonMap<String, Int> = PyreonMap<String, Int>([("a", 1)])')
+    // A file-scope Map is a Swift `var`: PyreonMap is a value type, and its writes are mutating (#5169).
+    expect(sw.code).toContain('private var M: PyreonMap<String, Int> = PyreonMap<String, Int>([("a", 1)])')
     const kt = transform(src, { target: 'kotlin' })
     expect(kt.code).toContain('private val M: MutableMap<String, Long> = mutableMapOf("a" to 1L)')
     expect(sw.warnings).toEqual([])

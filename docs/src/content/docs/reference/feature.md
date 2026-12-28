@@ -86,10 +86,10 @@ const CreateForm = () => {
 const EditForm = (props: { id: string }) => {
   const form = Posts.useForm({ mode: 'edit', id: props.id })
   return (
-    <form onSubmit={form.handleSubmit}>
+    <form method="post" onSubmit={form.handleSubmit}>
       <input {...form.register('title')} />
       <textarea {...form.register('body')} />
-      <button disabled={form.isSubmitting()}>Save</button>
+      <button disabled={form.pending()}>Save</button>
     </form>
   )
 }
@@ -176,7 +176,7 @@ Posts.useTable(() => items() ?? [], { columns: ['title'] })
 reference(target: { name: string }) => ReferenceSchema
 ```
 
-Mark a schema field as a foreign-key reference to another feature. Pass a Feature object (it has a `name`) or a plain `{ name: "…" }` — NOT a string. Returns a `ReferenceSchema`: a Zod-string-compatible marker (`safeParse` / `safeParseAsync` accept string or number ids, reject everything else) carrying a `Symbol.for(...)` tag invisible to `JSON.stringify` but detected by `isReference()` and `extractFields()`. Use it for the id-bearing field of a relationship; the generated form / table hooks can then render reference-aware UI.
+Mark a schema field as a foreign-key reference to another feature. Pass a Feature object (it has a `name`) or a plain `{ name: "…" }` — NOT a string. Returns a `ReferenceSchema` that accepts a string or a number and goes into an object schema of Zod (3 and 4), Valibot or ArkType; the field has the type `string | number`. It carries a `Symbol.for(...)` tag that `isReference()` and `extractFields()` detect, so with Zod `feature.fields` lists the field as `type: "reference"` with `referenceTo`. Wrap it with the library to make it optional: `z.optional(reference(Users))`.
 
 **Example**
 
@@ -187,13 +187,21 @@ const Users = defineFeature({
   api: '/api/users',
 })
 
-const authorRef = reference(Users)            // FK to the users feature
-authorRef.safeParse('user-42').success         // true (string id)
-reference({ name: 'categories' })             // or pass a plain { name }
+const Posts = defineFeature({
+  name: 'posts',
+  schema: z.object({
+    title: z.string(),
+    authorId: reference(Users),                     // string | number
+    categoryId: z.optional(reference({ name: 'categories' })), // or a plain { name }
+  }),
+  api: '/api/posts',
+})
+Posts.fields[1] // { name: 'authorId', type: 'reference', referenceTo: 'users', … }
 ```
 
 **Common mistakes**
 
+- Relying on it to make a choice required: it accepts an empty text too. For a required choice write `z.string().min(1, "Please choose")`.
 - Passing a plain string instead of a Feature ref — `reference("users")` will not typecheck; pass the Feature object or `{ name: "users" }`.
 - Forgetting that the referenced Feature must ALSO be defined via defineFeature — the FK only works end-to-end when both sides are real Features sharing the same QueryClient.
 - Expecting reference() to enforce schema validation at the foreign side — it only marks the field. Cascade behaviour (deleting a user → orphaning posts) is the consumer's concern.
@@ -273,7 +281,7 @@ Render ONE schema field — label, typed control and error — from the feature'
 ```tsx
 const form = Posts.useForm()
 
-<form onSubmit={(e) => form.handleSubmit(e)}>
+<form method="post" onSubmit={(e) => form.handleSubmit(e)}>
   <Posts.Field form={form} name="title" />
   <Posts.Field form={form} name="status" />
   <Posts.Field form={form} name="views" label="View count" />
@@ -362,7 +370,7 @@ const fields = extractFields(schema)
 defaultInitialValues(fields: FieldInfo[]) => Record<string, unknown>
 ```
 
-Generate sensible default initial values from extracted field info. Returns `{ stringField: "", numberField: 0, booleanField: false, enumField: <first enumValue>, dateField: "", arrayField: [], objectField: {}, referenceField: null }`. Used by `Posts.useForm()` to seed an empty form in create mode (no `id`). Exposed for consumers building their own form initial-value seeding logic.
+Generate sensible default initial values from extracted field info. Returns `{ stringField: "", numberField: 0, booleanField: false, enumField: <first enumValue>, dateField: undefined, arrayField: [], referenceField: "" }`; a `.default(…)` of the schema wins. `Posts.useForm()` starts a create form with them, but without an `id`: the server makes that one. Exposed for consumers building their own form initial-value seeding logic.
 
 **Example**
 
@@ -378,7 +386,7 @@ const form = useForm({ initialValues: initial, ... })
 
 **Common mistakes**
 
-- Expecting defaults to come from Zod's `.default()` modifier — defaultInitialValues uses the FIELD TYPE only. Zod-level defaults flow through Zod's own parse, not this helper.
+- Expecting every blank value to pass the schema: a required e-mail address starts as `""`, which the schema refuses until the user fills it in.
 - Using these defaults for create-or-update forms — these are CREATE-mode seeds. For edit mode, fetch the existing record and use those values.
 
 **See also:** `extractFields` · `defineFeature`
@@ -391,6 +399,8 @@ const form = useForm({ initialValues: initial, ... })
 
 > **Schema is a validator — two jobs, different coverage:** The schema is a real validator, not a string map. It drives (1) VALIDATION — works for Zod OR any Standard Schema (Valibot / ArkType / modern Zod / `s`), errors routed to the right field; and (2) FIELD INTROSPECTION (auto form fields, table columns, create-form defaults) — Zod-ONLY. With a non-Zod schema, supply `initialValues` explicitly (useForm) and build tables via @pyreon/table directly; a one-time dev warning flags the empty-fields case. TValues is inferred from Zod’s `_output` / ArkType’s `infer`. Add a `reference({ name })` field for a foreign key.
 
+> **A create form leaves out `id`:** The server makes the id, so a form in create mode neither asks for it nor sends it, whatever rule the schema has. To send your own, set it with `initialValues` or `setFieldValue`, or put an input for it on the page; then the rule applies. Any other field without an input is sent with its start value, and when the schema refuses it, `form.error()` is set. Only an `id` with a pattern of its own, in a schema of Valibot, ArkType or Zod 3, keeps a rule over several fields waiting: give such a feature a schema with an optional `id`.
+
 > **API base path:** The `api` field is a plain string base path (e.g. `/api/posts`). REST endpoints are derived from it — `GET /` (list), `GET /:id` (item), `POST /` (create), `PUT /:id` (update), `DELETE /:id` (delete). There are no per-endpoint override fields; supply a custom `fetcher` for non-conventional transport.
 
-> **Hook return shapes:** `useList` / `useById` / `useSearch` return @pyreon/query results (`data` is a Signal — `useList`’s is `T[]`). `useCreate` / `useUpdate` / `useDelete` return mutations (`mutate(vars)` + `isPending()`). `useForm(options?)` returns a @pyreon/form `FormState` (`register` / `handleSubmit` / `isSubmitting`). `useTable(data, options?)` returns `{ table, sorting, globalFilter, columns }`.
+> **Hook return shapes:** `useList` / `useById` / `useSearch` return @pyreon/query results (`data` is a Signal — `useList`’s is `T[]`). `useCreate` / `useUpdate` / `useDelete` return mutations (`mutate(vars)` + `isPending()`). `useForm(options?)` returns a @pyreon/form `FormState` (`register` / `handleSubmit` / `pending`). `useTable(data, options?)` returns `{ table, sorting, globalFilter, columns }`.

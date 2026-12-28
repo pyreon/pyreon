@@ -5,7 +5,7 @@
   "hook": {
     "eyebrow": "Pyreon Zero",
     "title": "SSG, SSR, ISR or SPA. Per route, in one line.",
-    "lede": "`@pyreon/zero` lets every route pick how it renders, prints what it chose at build time, and hydrates by adopting the server's DOM, so what your users typed before the JavaScript landed is still there. Compiled server rendering runs 6.5× faster than React 19 at 1,000 rows (one run).",
+    "lede": "`@pyreon/zero` lets every route pick how it renders, prints what it chose at build time, and hydrates by adopting the server's DOM, so what your users typed before the JavaScript landed is still there. Compiled server rendering runs 6.5× faster than React 19 at 1,000 rows (one run under Bun, 2026-11-05).",
     "cta": {
       "label": "Start building",
       "command": "npm create @pyreon/zero@latest"
@@ -19,13 +19,13 @@
         {
           "stat": "5.7–6.6×",
           "label": "faster compiled SSR than React 19 at 10 / 100 / 1,000 rows",
-          "condition": "overnight run, one run · Apple M3 Max · synthetic, author-run",
+          "condition": "one run under Bun, 2026-11-05 · Apple M3 Max · synthetic, author-run",
           "source": "BENCHMARKS.md §5"
         },
         {
           "stat": "1.64–4.68×",
           "label": "`renderToString` throughput vs Solid across four scenarios, byte-identical output enforced",
-          "condition": "overnight run, one run · Apple M3 Max · synthetic, author-run",
+          "condition": "one run under Bun, 2026-11-05 · Apple M3 Max · synthetic, author-run",
           "source": "BENCHMARKS.md §5"
         },
         {
@@ -35,7 +35,7 @@
           "source": "BENCHMARKS.md §4"
         }
       ],
-      "note": "Compiled SSR also leads Vue 3 (1.14–1.68×) and Svelte 5 (1.21–1.55×) at every size measured, one run. Synthetic, author-run, Apple M3 Max."
+      "note": "Compiled SSR also leads Vue 3 (1.14–1.68×) and Svelte 5 (1.21–1.55×) at every size measured (one run under Bun, 2026-11-05). Synthetic, author-run, Apple M3 Max."
     },
     {
       "kind": "code",
@@ -215,7 +215,7 @@
   },
   "share": {
     "ogTitle": "SSG, SSR, ISR or SPA. Per route, in one line.",
-    "ogSub": "Pyreon Zero: per-route render modes, hydration that keeps what users typed, and SSR 6.5× faster than React 19 (one run)."
+    "ogSub": "Pyreon Zero: per-route render modes, hydration that keeps what users typed, and SSR 6.5× faster than React 19 (one run under Bun, 2026-11-05)."
   },
   "sources": [
     {

@@ -20,6 +20,9 @@ import { describe, expect, it } from 'vitest'
 
 const emit = (src: string): string =>
   transformJSX(src, 'test.tsx').code.replace(/^import\s+.*$/gm, '').trim()
+/** The template of an element that a component returns. */
+
+const emitRoot = (src: string): string => emit(`const App = () => ${src}`).replace('const App = () => ', '')
 
 describe('compiler emit — namespaced attributes reach the template path', () => {
   it('TEMPLATIZES rather than bailing to h()', () => {
@@ -77,12 +80,12 @@ describe('the browser twin’s hand-written shapes are what the compiler emits',
   ]
   for (const [name, src, expected] of CASES) {
     it(`${name} emits the hand-written template verbatim`, () => {
-      expect(emit(src)).toBe(expected)
+      expect(emitRoot(src)).toBe(expected)
     })
   }
 
   it('the DYNAMIC shape emits the hand-written bind body', () => {
-    expect(emit('<svg width="100" height="100"><use xlink:href={id()}/></svg>')).toBe(
+    expect(emitRoot('<svg width="100" height="100"><use xlink:href={id()}/></svg>')).toBe(
       '_tpl("<svg width=\\"100\\" height=\\"100\\"><use></use></svg>", (__root) => {\n' +
         '  const __e0 = __root.firstElementChild;\n' +
         '  const __d0 = _bindDirect(id, (v) => _setAttr(__e0, "xlink:href", v));\n' +
@@ -93,7 +96,7 @@ describe('the browser twin’s hand-written shapes are what the compiler emits',
 
   it('the SIBLINGS shape emits the hand-written ref walk', () => {
     expect(
-      emit(
+      emitRoot(
         '<svg width="100" height="100"><title>t</title>' +
           '<use xlink:href={id()} class="i"/><desc>d</desc></svg>',
       ),

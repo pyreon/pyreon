@@ -15,8 +15,8 @@ import { definePlaywrightConfig } from '@pyreon/playwright-config'
  * the dual @pyreon/core instance; with the client-safe import + self-hydration
  * the hydrated island's reactivity works).
  *
- * `vite preview` is fine — the island lives on `/` (dist/index.html), no
- * per-route directory rewrite needed.
+ * Served by `vite preview`, which answers a static build like a static host:
+ * `/island-demo` is the prerendered page, so its islands hydrate.
  *
  * CI: `bun run test:e2e:zero-islands` (own step).
  */

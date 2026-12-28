@@ -1,7 +1,6 @@
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  compareVersions,
   filterSince,
   findChangelog,
   formatChangelog,
@@ -242,40 +241,6 @@ describe('formatChangelog', () => {
     const out = formatChangelog(synthetic)
     expect(out).toContain('no substantive changes')
     expect(out).toContain('ceremonial version bump')
-  })
-})
-
-describe('compareVersions', () => {
-  it('orders by numeric segments', () => {
-    expect(compareVersions('1.0.0', '2.0.0')).toBeLessThan(0)
-    expect(compareVersions('0.13.0', '0.12.15')).toBeGreaterThan(0) // 13 > 12
-    expect(compareVersions('0.12.15', '0.13.0')).toBeLessThan(0)
-    expect(compareVersions('0.0.9', '0.0.10')).toBeLessThan(0)
-    expect(compareVersions('1.0.0', '1.0.0')).toBe(0)
-  })
-
-  it('handles missing segments as 0', () => {
-    expect(compareVersions('1.0', '1.0.0')).toBe(0)
-    expect(compareVersions('1', '1.0.1')).toBeLessThan(0)
-  })
-
-  it('orders stable above pre-release', () => {
-    expect(compareVersions('1.0.0', '1.0.0-alpha.1')).toBeGreaterThan(0)
-    expect(compareVersions('1.0.0-alpha.1', '1.0.0')).toBeLessThan(0)
-  })
-
-  it('orders pre-releases lexicographically within the same core', () => {
-    expect(compareVersions('1.0.0-alpha.1', '1.0.0-beta.1')).toBeLessThan(0)
-    expect(compareVersions('1.0.0-alpha.3', '1.0.0-alpha.2')).toBeGreaterThan(0)
-  })
-
-  it('tolerates non-numeric segments as 0', () => {
-    // Not expected from changesets but shouldn't crash.
-    // "abc" parses to 0, so "abc.1" == "0.1" == [0, 1] and they tie.
-    expect(compareVersions('abc.1', '0.1')).toBe(0)
-    expect(compareVersions('', '0.0.0')).toBe(0)
-    // Numeric still wins over non-numeric.
-    expect(compareVersions('1.0.0', 'abc.0.0')).toBeGreaterThan(0)
   })
 })
 

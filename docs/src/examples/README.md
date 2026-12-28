@@ -5,6 +5,14 @@ the docs markdown. The Pyreon-native replacement for string-blob
 `<Playground code={`...`} />` — every example here is a typechecked,
 refactorable, real Pyreon component.
 
+Readers see the code: the "Show code" button under each example opens the whole
+file (`vite-plugins/example-code.ts`). Write it as you would want a newcomer to
+copy it.
+
+The [Examples](https://pyreon.dev/docs/examples) page lists every file here. It
+takes an example's title and its link from the docs page that uses it, so give
+`<Example>` a `title` there, then run `bun docs/scripts/gen-examples-gallery.ts`.
+
 ## Authoring contract
 
 Each example is a `.tsx` file that:

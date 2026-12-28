@@ -106,9 +106,9 @@ Notes on the choices:
 
 The component must sit under a `<QueryClientProvider client={…}>`, usually in the root layout (next section).
 
-## Prefetch on the server, hydrate in the browser
+## Prefetch on the server, start from it in the browser
 
-Goal: the server HTML already has the list, and the browser does not fetch it again on load. Four pieces. They use `defineQueryClient` and the per-request client on the server, both **from 0.56**; why the per-request part matters is in [One visitor's data must never reach another](https://pyreon.dev/blog/one-visitors-data-must-never-reach-another). On 0.55, a `QueryClient` at module scope is one cache for every visitor the server renders: create the client in the root component's body instead, and do not call a module-level client from a loader or dehydrate it on the server.
+Goal: the server HTML already has the list, and the browser does not fetch it again on load. **From 0.60 two pieces do it**: the client and the loader. The page then carries the data by itself; 0.56 to 0.59 need two more pieces, at the end of this section. All of it uses `defineQueryClient` and the per-request client on the server, both **from 0.56**; why the per-request part matters is in [One visitor's data must never reach another](https://pyreon.dev/blog/one-visitors-data-must-never-reach-another). On 0.55, a `QueryClient` at module scope is one cache for every visitor the server renders: create the client in the root component's body instead, and do not call a module-level client from a loader or dehydrate it on the server.
 
 **1. Declare the client once** and provide it in the root layout.
 
@@ -142,12 +142,17 @@ export function layout() {
 import { getQueryClient } from '../lib/query-client'
 
 export const loader = async () => {
-  await getQueryClient().ensureQueryData(todosQuery('all'))
-  return null
+  await getQueryClient().query({ ...todosQuery('all'), staleTime: 'static' })
 }
 ```
 
-**3. Write the cache into the page.** Render `<QueryState />` inside the `Todos` page.
+`staleTime: 'static'` fetches the list only if the cache does not have it.
+
+Await the query and return nothing: what a loader returns is written into the page as loader data, so returning the list would send it twice. If the fetch fails, `client.query` throws: the server answers 500, and a navigation in the browser shows the route's `errorComponent`. `prefetchQuery` would hide the failure and render the loading state.
+
+From 0.60 this is all. `Todos` reads the query while the server renders it, so its data goes into the page, and the browser's client starts with it. `staleTime` counts from when the server fetched it. [Which queries are sent, and which never are](https://pyreon.dev/docs/query#server-rendered-data) is in the docs. In short: only what a component read, on a page that rendered without an error, and `transfer: false` keeps a query on the server.
+
+**On 0.56 to 0.59, write the cache into the page yourself.** Render `<QueryState />` inside the `Todos` page.
 
 ```tsx
 // src/components/QueryState.tsx
@@ -166,7 +171,7 @@ export function QueryState() {
 
 `stringifyLoaderDataForScript` escapes the output, which is what makes the raw `dangerouslySetInnerHTML` safe here. A bare `JSON.stringify` is an injection hole: cached data is user data, and a title containing `</script>` closes the element. Do not use the `innerHTML` prop instead: Pyreon sanitizes it in the browser, and a server render refuses it with a `[Pyreon]` error because it cannot sanitize there.
 
-**4. Hydrate before the app starts.**
+Then hydrate before the app starts:
 
 ```ts
 // src/entry-client.ts
@@ -181,7 +186,7 @@ if (state) hydrate(getQueryClient(), state)
 startClient({ routes })
 ```
 
-`<HydrationBoundary state={…}>` is the in-tree alternative to step 4.
+`<HydrationBoundary state={…}>` is the in-tree alternative to that entry. Delete both when you upgrade to 0.60, or the page carries the data twice.
 
 ## Mistakes and their symptoms
 
@@ -195,6 +200,8 @@ startClient({ routes })
 
 **The server HTML shows "Loading…" and the browser requests the same data again.** The loader's key differs from the component's (`['todos']` against `['todos', 'all']`), or the loader is missing. Share one options factory, as `todosQuery` does.
 
+**The page has the data and the browser fetches it anyway (0.60).** The query is stale on arrival, because `staleTime` is `0`, or its value would change in JSON, such as a `Date`; dev mode names the field. Return plain JSON and convert in `select`.
+
 **The serialised state is empty, and dev mode warns.** From 0.56, `dehydrate` on a server returns an empty state outside a request, for example when a custom server calls it after `renderToString` returned. Call it during the render, as `QueryState` does, or inside the same `runWithRequestContext` as the render.
 
 ## Checklist
@@ -206,6 +213,6 @@ startClient({ routes })
 - [ ] `staleTime` is set on purpose.
 - [ ] One client, declared in a module; on a server, one cache per request.
 - [ ] Loader and component share one options factory.
-- [ ] Dehydrated state goes through an escaping serialiser.
+- [ ] Before 0.60: dehydrated state goes through an escaping serialiser.
 
 Every hook and option, including public data shared across requests and custom servers, is on the [query docs page](https://pyreon.dev/docs/query).

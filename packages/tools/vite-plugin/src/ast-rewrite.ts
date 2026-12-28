@@ -12,7 +12,7 @@ import { parseOxc } from './oxc-parse'
 
 type Lang = 'js' | 'jsx' | 'ts' | 'tsx'
 
-function langOf(id: string): Lang {
+export function langOf(id: string): Lang {
   const path = id.split('?')[0]!
   if (/\.[cm]?tsx$/.test(path)) return 'tsx'
   if (/\.[cm]?ts$/.test(path)) return 'ts'
@@ -234,18 +234,4 @@ export function compatAttributeEdits(
     return true
   })
   return edits
-}
-
-/** Real bare island() call positions; examples in literals/comments are inert. */
-export function islandCallOffsets(code: string, id: string): ReadonlySet<number> {
-  const offsets = new Set<number>()
-  if (!code.includes('island')) return offsets
-  const program = parse(code, id, langOf(id))
-  if (!program) return offsets
-  walk(program, (node) => {
-    if (node.type !== 'CallExpression') return
-    const callee = node.callee as Node
-    if (callee.type === 'Identifier' && callee.name === 'island') offsets.add(callee.start)
-  })
-  return offsets
 }

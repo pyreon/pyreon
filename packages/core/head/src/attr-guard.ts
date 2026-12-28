@@ -1,5 +1,6 @@
-import { UNSAFE_ATTR_NAME_RE, isUnsafeUrl, isUrlAttr } from '@pyreon/core'
-import { isSafeImageDataUri } from '@pyreon/core/internal'
+import { isEventHandlerAttr, UNSAFE_ATTR_NAME_RE } from '@pyreon/core'
+import { safeAttrText } from '@pyreon/core/internal'
+import { documentAttrValue } from './context'
 
 /**
  * The attribute guard for BOTH of `@pyreon/head`'s renderers — the SSR
@@ -15,19 +16,12 @@ import { isSafeImageDataUri } from '@pyreon/core/internal'
  * verdict as the element renderer on the same markup rather than a second
  * opinion about it.
  *
- * `isHandler` is injected rather than imported: the SSR serializer passes
- * `isEventHandlerAttr` (the name list — it has no element to ask), the client
- * syncer passes `isElementEventHandlerAttr` bound to the real element (the
- * engine's own answer). Importing the list here would put it in every client
- * bundle that uses `useHead`, ~0.8 KB gzipped for a question the browser
- * already answers exactly.
+ * Returns the text to write, or `null` for "no attribute". The value is
+ * converted once, here, and the URL verdict is about that string: head values
+ * are typed `string`, but a value read from JSON can be anything, and a caller
+ * that wrote its own copy could write something else than was judged.
  */
-export function isHeadAttrSafe(
-  name: string,
-  value: string,
-  tagName: string,
-  isHandler: (name: string) => boolean,
-): boolean {
+export function headAttrText(name: string, value: unknown, tagName: string): string | null {
   // STRUCTURE. A name carrying whitespace / quotes / `=` / `<` / `>` breaks out
   // of the attribute list, so a spread of a user-keyed object injects siblings:
   // `useHead({ meta: [{ 'name x="y" onload': 'z' }] })` serialized as
@@ -36,24 +30,36 @@ export function isHeadAttrSafe(
   // `InvalidCharacterError`, taking the head sync down with it.
   if (name.length === 0 || UNSAFE_ATTR_NAME_RE.test(name)) {
     warnDroppedHeadAttr(name, tagName, 'could break HTML structure')
-    return false
+    return null
   }
   // HANDLERS. `onload` on a `<link>` or `<script>` is executable markup, and a
   // preload / stylesheet is exactly where one fires.
-  if (isHandler(name)) {
+  if (isEventHandlerAttr(name)) {
     warnDroppedHeadAttr(name, tagName, 'is an event-handler attribute')
-    return false
+    return null
   }
   // URLs. `<link href="javascript:…">` and `<script src="javascript:…">` were
-  // both emitted verbatim. Same three checks in the same order as `renderProp`,
-  // including refusing `data:` on a non-image-context tag — which every head tag
-  // is, so a `data:` URI in `<head>` is refused exactly as it already was when
-  // the same tag was rendered as an element.
-  if (isUrlAttr(name) && isUnsafeUrl(value) && !isSafeImageDataUri(tagName, name, value)) {
-    warnDroppedHeadAttr(name, tagName, 'is an unsafe URL')
-    return false
+  // both emitted verbatim. The same `safeAttrText` as `renderProp`, including
+  // refusing `data:` on a non-image-context tag — which every head tag is, so a
+  // `data:` URI in `<head>` is refused exactly as it already was when the same
+  // tag was rendered as an element.
+  const text = documentAttrValue(value)
+  if (text === null) return null
+  const safe = safeAttrText(tagName, name, text)
+  if (safe === null) warnDroppedHeadAttr(name, tagName, 'is an unsafe URL')
+
+  return safe
+}
+
+/** The attributes of one tag that may be written, name to text ({@link headAttrText}). */
+export function headAttrs(attrs: Record<string, unknown>, tagName: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const name in attrs) {
+    const text = headAttrText(name, attrs[name], tagName)
+    if (text !== null) out[name] = text
   }
-  return true
+
+  return out
 }
 
 function warnDroppedHeadAttr(name: string, tagName: string, why: string): void {

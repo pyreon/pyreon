@@ -100,7 +100,7 @@ describe('the published shape', () => {
 
   it('the matcher files import nothing from @pyreon, and no file imports node:', () => {
     const allowed: Record<string, string[]> = {
-      'commands.ts': ['@pyreon/reactivity'],
+      'commands.ts': ['@pyreon/reactivity', '@pyreon/reactivity/internal'],
       'entry.ts': ['@pyreon/reactivity'],
       'recents.ts': ['@pyreon/reactivity'],
       'run.ts': ['@pyreon/reactivity'],
@@ -111,7 +111,7 @@ describe('the published shape', () => {
       'source.ts': ['@pyreon/reactivity'],
       'inline-sources.ts': ['@pyreon/reactivity'],
       'router.ts': [],
-      'palette.ts': ['@pyreon/hotkeys', '@pyreon/reactivity'],
+      'palette.ts': ['@pyreon/hotkeys', '@pyreon/reactivity', '@pyreon/reactivity/internal'],
       'palette-actions.ts': ['@pyreon/reactivity'],
       'palette-core.ts': ['@pyreon/reactivity'],
       'palette-results.ts': ['@pyreon/reactivity'],
@@ -169,8 +169,8 @@ describe('the published shape', () => {
     }
 
     expect(all('core.js')).toEqual([])
-    expect(all('index.js')).toEqual(['@pyreon/core', '@pyreon/hotkeys', '@pyreon/reactivity'])
+    expect(all('index.js')).toEqual(['@pyreon/core', '@pyreon/hotkeys', '@pyreon/reactivity', '@pyreon/reactivity/internal'])
     expect(all('router.js')).toEqual([])
-    expect(all('components.js')).toEqual(['@pyreon/core', '@pyreon/core/jsx-runtime', '@pyreon/hotkeys', '@pyreon/reactivity'])
+    expect(all('components.js')).toEqual(['@pyreon/core', '@pyreon/core/jsx-runtime', '@pyreon/hotkeys', '@pyreon/reactivity', '@pyreon/reactivity/internal'])
   })
 })

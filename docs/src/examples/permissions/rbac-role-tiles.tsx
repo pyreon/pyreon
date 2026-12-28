@@ -1,75 +1,57 @@
 import { createPermissions } from '@pyreon/permissions'
 import { signal } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+
+const roles = {
+  viewer: { 'posts.read': true },
+  editor: { 'posts.read': true, 'posts.write': true },
+  admin: { 'posts.read': true, 'posts.write': true, 'posts.delete': true, 'users.manage': true },
+}
+type Role = keyof typeof roles
+
+const roleNames: Role[] = ['viewer', 'editor', 'admin']
+const keys = ['posts.read', 'posts.write', 'posts.delete', 'users.manage']
 
 /**
- * Role-based access as reactive tiles. Flipping the switch (viewer ↔ admin)
- * calls `can.set()` with a different permission map; each tile reads
- * `can(key)` inside a reactive style thunk, so the grid lights up in place —
- * no re-mount, no manual wiring.
+ * Choose a role. `can.set()` replaces all permissions with those of the role,
+ * and every tile that reads `can(key)` follows.
  */
 export default function RbacRoleTiles() {
-  const can = createPermissions({ 'posts.read': true })
-  const admin = signal(false)
+  const role = signal<Role>('viewer')
+  const can = createPermissions(roles.viewer)
 
-  const setAdmin = (next: boolean) => {
-    admin.set(next)
-    can.set(
-      next
-        ? { 'posts.read': true, 'posts.write': true, 'posts.delete': true, admin: true }
-        : { 'posts.read': true },
-    )
+  const choose = (next: Role) => {
+    role.set(next)
+    can.set(roles[next])
   }
 
-  const tiles: [string, string][] = [
-    ['posts.read', '#60a5fa'],
-    ['posts.write', '#4ade80'],
-    ['posts.delete', '#f87171'],
-    ['admin', '#a78bfa'],
-  ]
-  const tile = (key: string, color: string) =>
-    h('div', {
-      style: () => ({
-        width: '46px',
-        height: '46px',
-        borderRadius: '10px',
-        background: can(key) ? color : '#e2e8f0',
-        transition: 'background 0.25s',
-      }),
-    })
-
-  return h(
-    'div',
-    { class: 'col', style: { alignItems: 'center', gap: '18px', padding: '22px' } },
-    h(
-      'button',
-      {
-        onClick: () => setAdmin(!admin.peek()),
-        'aria-label': 'toggle admin role',
-        style: () => ({
-          width: '68px',
-          height: '36px',
-          padding: '4px',
-          border: 'none',
-          borderRadius: '18px',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: admin() ? 'flex-end' : 'flex-start',
-          background: admin() ? '#a78bfa' : '#e2e8f0',
-          transition: 'background 0.2s',
-        }),
-      },
-      h('div', {
-        style: {
-          width: '28px',
-          height: '28px',
-          borderRadius: '50%',
-          background: '#fff',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.18)',
-        },
-      }),
-    ),
-    h('div', { class: 'row', style: { gap: '12px' } }, ...tiles.map(([k, c]) => tile(k, c))),
+  return (
+    <div class="col">
+      <div class="row">
+        {roleNames.map((name) => (
+          <button
+            aria-pressed={role() === name}
+            onClick={() => choose(name)}
+            style={{ borderColor: role() === name ? 'var(--accent)' : 'var(--border)' }}
+          >
+            {name}
+          </button>
+        ))}
+        <span class="muted">Role: {role()}</span>
+      </div>
+      <div class="row">
+        {keys.map((key) => (
+          <div
+            class="card"
+            style={{
+              borderColor: can(key) ? 'var(--accent)' : 'var(--border)',
+              opacity: can(key) ? '1' : '0.6',
+              transition: 'opacity 0.2s',
+            }}
+          >
+            {key}: {can(key) ? 'yes' : 'no'}
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }

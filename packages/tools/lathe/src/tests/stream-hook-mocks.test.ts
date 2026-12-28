@@ -47,11 +47,11 @@ describe('use<Op>Stream receives the generated mock stream', () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const dispose = mount(
-      h(QueryClientProvider, { client: new QueryClient() }, () => {
+      h(QueryClientProvider, { client: new QueryClient() }, h(() => {
         room = rooms.useRoomEventsStream(() => ({ params: { room: 'lobby' } }))
         completion = chat.useCreateChatStream(() => ({ json: { prompt: 'hi' } }))
         return h('p', null, () => completion.events().map((ev) => ev.data.delta).join('|'))
-      }),
+      }, null)),
       host,
     )
     await settle()

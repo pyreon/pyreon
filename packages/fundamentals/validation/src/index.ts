@@ -10,19 +10,19 @@ export {
 export type {
   InferSchema,
   PyreonAdapterShape,
-  SchemaIssue,
   SchemaParseResult,
 } from './schema'
 export type {
   FieldAdapter,
+  FieldError,
+  FieldIssue,
+  FieldIssueParams,
   ParseResult,
   SchemaAdapter,
   SchemaValidateFn,
   StandardSchemaV1,
   TypedSchemaAdapter,
   ValidateFn,
-  ValidationError,
-  ValidationIssue,
 } from './types'
 export type { StandardTypedV1 } from './standard-schema'
 export { flattenIssuePath, issuesToRecord } from './utils'

@@ -11,6 +11,8 @@
 
 import { detectPackageManagerAgent, installCommand, runScript } from '@pyreon/ai-guidance'
 
+import type { ProjectConfig } from './templates'
+
 export type PackageManager = 'bun' | 'npm' | 'pnpm' | 'yarn'
 
 /** Shared with `create-multiplatform` through `@pyreon/ai-guidance`. */
@@ -26,11 +28,23 @@ export function detectAgent(userAgent: string | undefined): { name: PackageManag
 /**
  * The commands that take a freshly scaffolded project to a running dev server.
  * The monorepo template's root scripts call `bun run --filter`, so it needs bun
- * whichever tool created it.
+ * whichever tool created it. An integration does nothing without its keys, so
+ * a project with one gets the step that fills them in.
  */
-export function nextSteps(dir: string, pm: PackageManager, template: string): string[] {
-  const tool: PackageManager = template === 'monorepo' ? 'bun' : pm
+export function nextSteps(
+  config: Pick<ProjectConfig, 'name' | 'template' | 'integrations'>,
+  pm: PackageManager,
+): string[] {
+  const isMonorepo = config.template === 'monorepo'
+  const tool: PackageManager = isMonorepo ? 'bun' : pm
+  const app = isMonorepo ? 'apps/web/' : ''
+  const keys = `cp ${app}.env.example ${app}.env.local  (then fill in the keys)`
 
   // The same helpers create-multiplatform and the AI instruction files use.
-  return [`cd ${dir}`, installCommand(tool), runScript(tool, 'dev')]
+  return [
+    `cd ${config.name}`,
+    installCommand(tool),
+    ...(config.integrations.length > 0 ? [keys] : []),
+    runScript(tool, 'dev'),
+  ]
 }

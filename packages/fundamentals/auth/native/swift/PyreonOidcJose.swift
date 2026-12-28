@@ -7,9 +7,9 @@ import Security
 // verdict and the same error code on web, iOS and Android; `native/tests/vectors.json`
 // holds all three to one answer sheet.
 //
-//   compact JWS → header/payload JSON objects → no `crit` → alg ∈ {RS256, ES256}
+//   compact JWS → header/payload JSON objects → no `crit` → `typ` of an ID token → alg ∈ {RS256, ES256}
 //   → candidate keys (kid, alg, use, kty) → signature → iss → aud → azp → exp → nbf
-//   → sub → nonce
+//   → iat → sub → no `events` → nonce
 
 /// An auth failure. `code` is the stable, cross-target string — the same codes the web
 /// `AuthError` carries — and is what the reactive container exposes as `error`.
@@ -91,6 +91,7 @@ public enum PyreonJose {
               let header = object(hd), let claims = object(pd)
         else { throw bad("bad_token", "token header and payload must be JSON objects") }
         if header["crit"] != nil { throw bad("bad_token", "token declares critical header extensions") }
+        if !isIdTokenType(header["typ"]) || hasByteOrderMark(hd) { throw bad("bad_token", "not an ID token (typ)") }
         guard let alg = header["alg"] as? String, alg == "RS256" || alg == "ES256" else {
             throw bad("bad_alg", "unsupported alg")
         }
@@ -125,6 +126,8 @@ public enum PyreonJose {
             guard let iat = number(claims["iat"]), iat - skew <= nowS else { throw bad("not_yet_valid", "token is issued in the future (iat)") }
         }
         guard let sub = claims["sub"] as? String, !sub.isEmpty else { throw bad("bad_token", "missing sub") }
+        // A security event token (RFC 8417), such as a logout token without a `typ`, is not an ID token.
+        if claims["events"] is [String: Any] { throw bad("bad_token", "not an ID token (it carries an events claim)") }
         if let nonce, !PyreonPKCE.constantTimeEqual(claims["nonce"] as? String ?? "\u{0}", nonce) {
             throw bad("bad_nonce", "nonce mismatch")
         }
@@ -135,6 +138,24 @@ public enum PyreonJose {
     /// (the web states it explicitly too, instead of leaning on JS truthiness).
     static func isUnset(_ v: Any?) -> Bool {
         v == nil || v is NSNull || (v as? String) == ""
+    }
+
+    /// The header `typ` an ID token may carry (RFC 8725 §3.11): unset, `JWT` or `id_token+jwt`, in any
+    /// case (ASCII letters only) and with or without `application/`. `at+jwt`, `logout+jwt` and others are
+    /// other kinds of token.
+    static func isIdTokenType(_ typ: Any?) -> Bool {
+        if isUnset(typ) { return true }
+        guard let typ = typ as? String else { return false }
+        // Compared byte by byte: Unicode case folding and equality also match other characters.
+        let lower = typ.utf8.map { (0x41...0x5a).contains($0) ? $0 + 0x20 : $0 }
+        return ["jwt", "application/jwt", "id_token+jwt", "application/id_token+jwt"].contains { lower.elementsEqual($0.utf8) }
+    }
+
+    /// Foundation's JSON parser drops a byte-order mark at the start of a string, so the parsed `typ`
+    /// does not show one. A token header has no use for the character, so one anywhere in it counts.
+    static func hasByteOrderMark(_ json: Data) -> Bool {
+        json.range(of: Data([0xef, 0xbb, 0xbf])) != nil
+            || String(decoding: json, as: UTF8.self).range(of: "\\ufeff", options: .caseInsensitive) != nil
     }
 
     /// A key field (`alg`, `use`) matches when unset or equal to the expected string.

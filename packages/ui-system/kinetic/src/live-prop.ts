@@ -5,7 +5,7 @@ import type { TransitionCallbacks } from './types'
  * Read a prop from its HOLDER at the moment of USE — never once at setup.
  *
  * This is the general form of the rule `showAccessorFrom` applies to one prop.
- * The compiler emits `timeout={ms}` / `onEnter={handler}` / `enter={cls}` in
+ * The compiler emits `timeoutMs={ms}` / `onEnter={handler}` / `enter={cls}` in
  * member position as an `_rp` thunk that `makeReactiveProps` installs as a
  * GETTER on `props`; a component that destructures it, or copies it into a
  * config object at setup, fires that getter once and keeps the first value
@@ -63,9 +63,9 @@ export const readCallbacks = (holder: object): Partial<TransitionCallbacks> =>
  * Resolve a value that may arrive as a plain value or as an accessor.
  *
  * The internal renderers receive config from `createKineticComponent`, which
- * forwards an ACCESSOR for the props that must stay live (`timeout`,
+ * forwards an ACCESSOR for the props that must stay live (`timeoutMs`,
  * `transition`, `unmount`) so the renderer can re-read them at its own point of
- * use. A plain value still works — the chain config (`.config({ timeout })`)
+ * use. A plain value still works — the chain config (`.config({ timeoutMs })`)
  * supplies those, and it is genuinely static.
  */
 export const resolveLive = <T>(value: T | (() => T) | undefined): T | undefined =>
@@ -73,7 +73,7 @@ export const resolveLive = <T>(value: T | (() => T) | undefined): T | undefined 
 
 /**
  * `readLive` + `resolveLive` in one untrack frame — for a prop whose declared
- * type admits BOTH a value and an accessor (`timeout`, and `show` via
+ * type admits BOTH a value and an accessor (`timeoutMs`, and `show` via
  * `showAccessorFrom`).
  *
  * Kept separate from `readLive` rather than folded into it, because the

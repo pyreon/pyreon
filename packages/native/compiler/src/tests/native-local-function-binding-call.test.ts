@@ -118,3 +118,16 @@ describe('a binding that holds a function is called, not read', () => {
     }
   }
 })
+
+describe('a binding whose type is not known', () => {
+  // `any` cannot be read natively, so the build stops there. Written as a read, the handler would build and do nothing.
+  const src = `import { Button } from '@pyreon/primitives'
+export function App(props: { bag: any }) {
+  const go = props.bag.go
+  return <Button onPress={go}>x</Button>
+}`
+
+  it.each(['swift', 'kotlin'] as const)('is called by a handler (%s)', (target) => {
+    expect(transform(src, { target }).code).toContain('{ go() }')
+  })
+})

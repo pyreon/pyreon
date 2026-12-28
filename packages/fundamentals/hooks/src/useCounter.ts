@@ -1,4 +1,5 @@
-import { type Signal, signal } from '@pyreon/reactivity'
+import { runUntracked, type Signal, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export interface UseCounterOptions {
   /** Lower bound — `count` never goes below this (inclusive). */
@@ -38,24 +39,26 @@ export interface UseCounterResult {
  * ```
  */
 export function useCounter(initial = 0, options?: UseCounterOptions): UseCounterResult {
-  const min = options?.min
-  const max = options?.max
+  return _lasting(useCounter, { initial, options }, makeCounter)
+}
 
+function makeCounter(now: () => { initial: number; options: UseCounterOptions | undefined }): UseCounterResult {
   const clamp = (v: number): number => {
+    const { min, max } = runUntracked(now).options ?? {}
     let r = v
     if (min !== undefined && r < min) r = min
     if (max !== undefined && r > max) r = max
     return r
   }
 
-  const count = signal(clamp(initial))
+  const count = signal(clamp(runUntracked(now).initial))
 
   return {
     count,
     inc: (delta = 1) => count.set(clamp(count.peek() + delta)),
     dec: (delta = 1) => count.set(clamp(count.peek() - delta)),
     set: (value: number) => count.set(clamp(value)),
-    reset: () => count.set(clamp(initial)),
+    reset: () => count.set(clamp(runUntracked(now).initial)),
   }
 }
 

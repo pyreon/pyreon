@@ -1,4 +1,5 @@
 import { signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export interface UseHoverResult {
   /** Reactive boolean — true when element is hovered */
@@ -18,6 +19,10 @@ export interface UseHoverResult {
  * h('div', { ...props, class: () => hovered() ? 'active' : '' })
  */
 export function useHover(): UseHoverResult {
+  return _lasting(useHover, null, makeHover)
+}
+
+function makeHover(): UseHoverResult {
   const hovered = signal(false)
 
   return {

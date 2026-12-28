@@ -31,7 +31,7 @@ function broadcast(data: string, except?: ServerWebSocket<unknown>): void {
 
 function reset(): void {
   offOps()
-  doc.destroy()
+  doc.dispose()
   for (const ws of clients) ws.close()
   clients.clear()
   doc = new PyreonCrdtDoc('relay')

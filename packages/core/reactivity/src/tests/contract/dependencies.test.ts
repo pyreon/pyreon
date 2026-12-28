@@ -4,7 +4,17 @@
  * Public API only. `signal.debug().subscriberCount` is the public count of a
  * signal's tracking subscribers.
  */
-import { batch, computed, effect, signal } from '../../index'
+import {
+  batch,
+  computed,
+  effect,
+  effectScope,
+  type EffectScope,
+  getContextOwner,
+  runWithContextOwner,
+  setSnapshotCapture,
+  signal,
+} from '../../index'
 
 describe('C13 — dynamic deps are exact after every run', () => {
   test('C13: a branch flip unsubscribes the branch no longer read', () => {
@@ -203,6 +213,22 @@ describe('C18 — 10,000-deep chains neither overflow nor lose updates', () => {
     s.set(1)
     s.set(2)
     expect(seen).toEqual([DEPTH + 1, DEPTH + 2])
+  })
+
+  test('C18: the same when every computed of the chain was made in a component', () => {
+    setSnapshotCapture({ capture: () => getContextOwner(), restore: (owner, fn) => runWithContextOwner(owner as EffectScope, fn) })
+    try {
+      const s = signal(0)
+      const { nodes } = runWithContextOwner(effectScope(), () => chain(s))
+      const tail = nodes.at(-1) as ReturnType<typeof computed<number>>
+      const seen: number[] = []
+      tail.direct(() => seen.push(tail._v))
+      s.set(1)
+      s.set(2)
+      expect(seen).toEqual([DEPTH + 1, DEPTH + 2])
+    } finally {
+      setSnapshotCapture(null)
+    }
   })
 
   test('C18: an effect at the tail of a warm 10k chain sees every write', () => {

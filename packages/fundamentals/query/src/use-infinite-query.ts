@@ -1,4 +1,3 @@
-import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { batch } from '@pyreon/reactivity'
 import type {
@@ -10,10 +9,11 @@ import type {
   QueryObserverResult,
 } from '@tanstack/query-core'
 import { InfiniteQueryObserver } from '@tanstack/query-core'
-import { subscribeWhenRestored, useIsRestoring } from './is-restoring'
+import { subscribeWhenRestored } from './is-restoring'
 import { _useHookClient } from './query-client'
 import { observeOptions } from './observe-options'
-import { makeResultProto } from './result-proto'
+import { errorOf, makeResultProto } from './result-proto'
+import type { TransferOption } from './transfer-option'
 
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -28,7 +28,7 @@ const InfiniteQueryResultProto = makeResultProto<
 >({
   result: (c) => c,
   data: (c) => c.data,
-  error: (c) => c.error ?? null,
+  error: errorOf,
   status: (c) => c.status,
   isPending: (c) => c.isPending,
   isLoading: (c) => c.isLoading,
@@ -63,14 +63,16 @@ export type UseInfiniteQueryOptions<
   TError = DefaultError,
   TQueryKey extends QueryKey = QueryKey,
   TPageParam = unknown,
-> = InfiniteQueryObserverOptions<TQueryFnData, TError, InfiniteData<TQueryFnData>, TQueryKey, TPageParam>
+> = InfiniteQueryObserverOptions<TQueryFnData, TError, InfiniteData<TQueryFnData>, TQueryKey, TPageParam> & TransferOption
 
 export interface UseInfiniteQueryResult<TQueryFnData, TError = DefaultError> {
   /** Raw signal — full observer result. */
   result: Signal<InfiniteQueryObserverResult<InfiniteData<TQueryFnData>, TError>>
   data: Signal<InfiniteData<TQueryFnData> | undefined>
-  error: Signal<TError | null>
+  error: Signal<TError | undefined>
   status: Signal<'pending' | 'error' | 'success'>
+  /** The same signal as `isPending`, under the name every Pyreon source has. */
+  pending: Signal<boolean>
   isPending: Signal<boolean>
   isLoading: Signal<boolean>
   isFetching: Signal<boolean>
@@ -114,11 +116,10 @@ export function useInfiniteQuery<
     TPageParam
   >,
 ): UseInfiniteQueryResult<TQueryFnData, TError> {
-  // Mount-N baseline — pairs with useQuery / useSuspenseQuery on the same name.
+  // Mount-N baseline — pairs with useQuery on the same name.
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useQuery')
 
   const client = _useHookClient()
-  const isRestoring = useIsRestoring()
   const observer = observeOptions(
     options,
     (o) =>
@@ -139,7 +140,7 @@ export function useInfiniteQuery<
   const slots: {
     result?: Signal<Result>
     data?: Signal<InfiniteData<TQueryFnData> | undefined>
-    error?: Signal<TError | null>
+    error?: Signal<TError | undefined>
     status?: Signal<'pending' | 'error' | 'success'>
     isPending?: Signal<boolean>
     isLoading?: Signal<boolean>
@@ -152,12 +153,12 @@ export function useInfiniteQuery<
     hasPreviousPage?: Signal<boolean>
   } = {}
 
-  const unsub = subscribeWhenRestored(observer, isRestoring, (r) => {
+  subscribeWhenRestored(client, observer, (r) => {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.observerNotify')
     batch(() => {
       if (slots.result) slots.result.set(r)
       if (slots.data) slots.data.set(r.data)
-      if (slots.error) slots.error.set(r.error ?? null)
+      if (slots.error) slots.error.set(errorOf(r))
       if (slots.status) slots.status.set(r.status)
       if (slots.isPending) slots.isPending.set(r.isPending)
       if (slots.isLoading) slots.isLoading.set(r.isLoading)
@@ -170,9 +171,6 @@ export function useInfiniteQuery<
       if (slots.hasPreviousPage) slots.hasPreviousPage.set(r.hasPreviousPage)
     })
   })
-
-
-  onUnmount(() => unsub())
 
   // Shared getters-only prototype + own detachment-safe page-fetch arrows.
   // `slots`/`observer` are the same objects the subscribe callback writes to.

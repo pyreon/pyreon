@@ -65,8 +65,8 @@ Options are the platform's `Intl` option names plus `locale`, `timeZone` (dates)
 import { convert, formatUnit, measurementSystem } from '@pyreon/format/units'
 
 convert(5, 'mile', 'kilometer')                                          // 8.04672
-formatUnit(5, 'mile', { convertTo: 'kilometer', locale: 'en-US' })       // "8.05 km"
-formatUnit(100, 'kilometer', { system: 'auto', locale: 'en-US' })        // "62.1 mi"
+formatUnit(5, 'mile', { convertTo: 'kilometer', locale: 'en-US' })       // "8.047 km"
+formatUnit(100, 'kilometer', { system: 'auto', locale: 'en-US' })        // "62.137 mi"
 measurementSystem('en-GB')                                               // "uk"
 ```
 

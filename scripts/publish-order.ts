@@ -6,7 +6,7 @@
  * published them in that order. That is NOT dependency-safe — a dependent can
  * sort before its dependency (e.g. `@pyreon/feature` < `@pyreon/form` in
  * `fundamentals/`, yet feature depends on form). With the fixed-group version
- * trajectory every package carries `^X.Y.Z` ranges on its siblings, so a
+ * trajectory every package names its siblings in the exact version, so a
  * dependent published before its dependency leaves a DANGLING constraint:
  * `bun install`/`npm install` of the dependent fails to resolve the sibling
  * until it publishes moments (or, on a partial/interrupted run, a DAY) later.
@@ -61,7 +61,7 @@ export function topoSortByWorkspaceDeps<T extends OrderNode>(nodes: readonly T[]
  * Given the leaf-first publish `order`, each package's intra-plan workspace
  * deps (`depsOf`), and a seed set of packages that did NOT publish this run
  * (`seedNotLive` = failed ∪ needs-bootstrap), return the FULL set of packages
- * that must be SKIPPED to avoid shipping an unresolvable `^X.Y.Z` range on a
+ * that must be SKIPPED to avoid shipping a manifest that asks for the exact version of a
  * dep that isn't on npm. A package is blocked if any of its deps is not-live,
  * and blocking PROPAGATES transitively (a blocked dep blocks its dependents).
  *

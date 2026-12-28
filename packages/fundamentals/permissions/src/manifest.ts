@@ -75,12 +75,13 @@ const AdminPanel = () => {
     'can.assert(key, context?) — throw-on-deny for loaders / guards / server actions',
     'can.set / can.patch / can.clear — replace, merge, or wipe permissions reactively',
     'PermissionsProvider / usePermissions — context pattern for SSR and testing',
+    'resetScope(\'user\') takes every grant away at sign-out; `{ perUser: false }` keeps a set every user shares',
   ],
   api: [
     {
       name: 'createPermissions',
       kind: 'function',
-      signature: '<T extends PermissionMap>(initial?: T) => Permissions',
+      signature: '<T extends PermissionMap>(initial?: T, options?: { perUser?: boolean }) => Permissions',
       summary:
         'Create a reactive permissions instance. Returns a callable object — `can(key, context?)` checks a permission reactively (reads as a signal in effects and JSX). Permissions can be booleans or predicate functions `(context?) => boolean`. Supports wildcard keys: `admin.*` (exactly one segment), `admin.**` (any depth below `admin`), `*` (everything); resolution is most-specific-first, so an exact or `**` deny overrides a broader subtree grant. The instance exposes `.not()`, `.all()`, `.any()` for multi-checks, `.assert()` to throw-on-deny, and `.set()` / `.patch()` / `.clear()` for runtime updates.',
       example: `const can = createPermissions({
@@ -128,7 +129,20 @@ await deletePost(post)`,
       example: `<PermissionsProvider value={can}>
   <App />
 </PermissionsProvider>`,
-      seeAlso: ['usePermissions', 'createPermissions'],
+      seeAlso: ['providePermissions', 'usePermissions', 'createPermissions'],
+    },
+    {
+      name: 'providePermissions',
+      kind: 'function',
+      signature: '(can: Permissions) => void',
+      summary:
+        'The function form of `<PermissionsProvider>`: called in the body of a component, it makes `can` the instance `usePermissions()` returns below. In source that is also compiled for iOS and Android use the component.',
+      example: `function Layout(props: { children?: VNodeChild }) {
+  providePermissions(can)
+
+  return <main>{props.children}</main>
+}`,
+      seeAlso: ['PermissionsProvider', 'usePermissions', 'createPermissions'],
     },
     {
       name: 'usePermissions',
@@ -153,6 +167,10 @@ return (() => can('admin.dashboard') ? <Dashboard /> : <AccessDenied />)`,
     {
       label: 'set vs patch',
       note: '`can.set(map)` replaces ALL permissions. `can.patch(map)` merges — existing keys not in the map are preserved.',
+    },
+    {
+      label: 'Sign-out',
+      note: 'Grants belong to the signed-in user: `resetScope(\'user\')` (from `@pyreon/reactivity`) takes them ALL away, the initial ones too, so nothing is granted until you `set()` the next user\'s. Pass `createPermissions(flags, { perUser: false })` for a set every user of the browser shares, such as feature flags.',
     },
   ],
 })

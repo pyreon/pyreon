@@ -85,7 +85,7 @@ export function App(){
   return (<Stack><Text>{String(out())}</Text></Stack>)
 }`
     const code = sw(s)
-    expect(code).toContain('var outS: Bool { !(s).isEmpty }')
+    expect(code).toContain('var outS: Bool { (!(s).isEmpty) }')
     expect(code).toContain('var out: Bool { b }')
   })
 

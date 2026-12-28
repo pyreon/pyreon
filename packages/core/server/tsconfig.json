@@ -6,5 +6,6 @@
       "bun",
       "node"
     ]
-  }
+  },
+  "include": ["src", "types"]
 }

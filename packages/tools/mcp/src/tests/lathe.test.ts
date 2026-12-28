@@ -8,7 +8,7 @@
  * written by hand here would test the renderer against the shape the test
  * author expected, not the one Lathe writes.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generate, resolveConfig } from '@pyreon/lathe/core'
@@ -93,6 +93,16 @@ describe('finding and loading the generated client', () => {
     mkdirSync(lone)
     writeFileSync(join(lone, 'api-surface.json'), '{}')
     expect(findSurfaces(root)).toEqual([join(root, 'src', 'gen', 'api-surface.json')])
+  })
+
+  it('finds a client in src/lib/api, not its copy in a built lib/ (#5368)', () => {
+    const { root, gen } = project()
+    writeFileSync(join(root, 'package.json'), '{}')
+    for (const dir of ['src/lib/api', 'lib/api']) cpSync(gen, join(root, dir), { recursive: true })
+    expect(findSurfaces(root)).toEqual([
+      join(root, 'src', 'gen', 'api-surface.json'),
+      join(root, 'src', 'lib', 'api', 'api-surface.json'),
+    ])
   })
 
   it('loads from a search, an explicit directory, or an explicit file — with the import base relative to cwd', () => {

@@ -26,7 +26,7 @@ export function Account() {
       <Show when={auth.status() !== 'signedIn'}>
         <Button onPress={() => auth.signIn()}>Sign in</Button>
       </Show>
-      <Show when={auth.error() !== null}>
+      <Show when={auth.error() !== undefined}>
         <Text>{auth.error() ?? ''}</Text>
       </Show>
     </Stack>

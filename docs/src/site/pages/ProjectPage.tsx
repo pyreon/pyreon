@@ -95,7 +95,7 @@ function Releases(props: { data: ReleaseData }) {
             <Badge tone="experimental" size="sm" placement="after">next release</Badge>
           </Eyebrow>
           <Heading tag="h3" size="card">
-            {`${d.unreleased?.count ?? 0} changesets waiting for the next release`}
+            {`${d.unreleased?.count ?? 0} ${d.unreleased?.count === 1 ? 'changeset' : 'changesets'} waiting for the next release`}
           </Heading>
           <Lede size="small">{`${d.unreleased?.minor ?? 0} with a minor bump, ${d.unreleased?.patch ?? 0} patch only. Most touched:`}</Lede>
           <Cluster tag="ul" gap={75}>
@@ -115,6 +115,9 @@ function Releases(props: { data: ReleaseData }) {
             <GlowCard>
               <Version>{r.version}</Version>
               <Text variant="mono" tone="fog" leading="relaxed">{`${r.date ? `${r.date} · ` : ''}${r.minor} minor · ${r.patch} patch changes`}</Text>
+              <Show when={() => r.includes.length > 0}>
+                <Text variant="mono" tone="fog" leading="relaxed">{`includes ${r.includes.join(' and ')}, never published to npm`}</Text>
+              </Show>
               <EntryList>
                 <For each={r.entries} by={(e) => `${e.pr ?? ''}${e.summary}`}>
                   {(e) => (

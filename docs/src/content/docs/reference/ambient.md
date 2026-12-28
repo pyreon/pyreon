@@ -51,10 +51,10 @@ now()                                         // => 1795003200000
 
 | Symbol | Kind | Summary |
 | --- | --- | --- |
-| [`locale`](#locale-function-experimental) | function | The active locale as a reactive read: the nearest `provideLocale`, then the app default from `setLocale`, then… |
+| [`locale`](#locale-function-experimental) | function | The active locale as a reactive read: the nearest locale source (`provideLocaleSource` in `@pyreon/core`, which… |
 | [`setLocale`](#setlocale-function-experimental) | function | Set the app-level default locale (client). |
-| [`provideLocale`](#providelocale-function-experimental) | function | Scope a subtree to a locale: a tag, or an accessor (`() => i18n.locale()`) that is tracked. |
-| [`timeZone`](#timezone-function-experimental) | function | The active IANA time zone as a reactive read: the nearest `provideTimeZone`, then the app default from `setTimeZone`,… |
+| [`provideLocale`](#providelocale-function-experimental) | function | Scope a subtree to a locale: a tag, or an accessor that is tracked. |
+| [`timeZone`](#timezone-function-experimental) | function | The active IANA time zone as a reactive read: the nearest locale source's `timeZone` (`provideTimeZone` provides one),… |
 | [`setTimeZone`](#settimezone-function-experimental) | function | Set the app-level default time zone (client). |
 | [`provideTimeZone`](#providetimezone-function-experimental) | function | Scope a subtree to a time zone: a name, or a tracked accessor. |
 | [`activeZone`](#activezone-function-experimental) | function | The active zone as a formatter argument: `''` means "the runtime zone", so a hot path never builds a name. |
@@ -78,7 +78,7 @@ now()                                         // => 1795003200000
 () => string
 ```
 
-The active locale as a reactive read: the nearest `provideLocale`, then the app default from `setLocale`, then `navigator.language` on the client or the runtime default on the server. Read it inside an effect, a computed or a JSX accessor and it re-runs when the locale changes.
+The active locale as a reactive read: the nearest locale source (`provideLocaleSource` in `@pyreon/core`, which `provideLocale` here, an `<I18nProvider>` and zero's i18n routing call), then the app default from `setLocale`, then `navigator.language` on the client or the runtime default on the server. Read it inside an effect, a computed or a JSX accessor and it re-runs when the locale changes. With no provider the server and the browser each use their own default, so provide the locale on both sides.
 
 **Example**
 
@@ -86,6 +86,10 @@ The active locale as a reactive read: the nearest `provideLocale`, then the app 
 setLocale('cs-cz')
 locale()                                      // => 'cs-CZ'
 ```
+
+**Common mistakes**
+
+- Calling it inside a `computed` that can be read outside a component (an event handler, a test): a computed does not restore the component context, so the provided source is missed. Capture `useLocaleSource()` from `@pyreon/core` in setup and read its `locale` accessor in the computed
 
 **See also:** `setLocale` · `provideLocale`
 
@@ -97,7 +101,7 @@ locale()                                      // => 'cs-CZ'
 (tag: string) => void
 ```
 
-Set the app-level default locale (client). A malformed tag throws a `[Pyreon]` error. On a server it is a no-op with a development warning, because one process serves many requests: use `provideLocale` there.
+Set the app-level default locale (client). A malformed tag throws a `[Pyreon]` error. On a server it is a no-op with a development warning, because one process serves many requests: use `provideLocale` there. A provided locale source wins over it: under one, change the locale at its owner (the signal you provided, `i18n.locale.set(tag)`).
 
 **Example**
 
@@ -114,7 +118,7 @@ locale()                                      // => 'de'
 (tag: string | (() => string)) => void
 ```
 
-Scope a subtree to a locale: a tag, or an accessor (`() => i18n.locale()`) that is tracked. Call it in a component's setup. Owner-based on the client and request-scoped on a server, so two requests never see each other's locale.
+Scope a subtree to a locale: a tag, or an accessor that is tracked. Call it in a component's setup. It provides a locale source (`provideLocaleSource` in `@pyreon/core`) holding the locale only: the outer time zone is kept. A cookie value is safe to pass: `de_DE` reads as `de-DE` and a malformed tag as `en`, with a development warning. Owner-based on the client and request-scoped on a server, so two requests never see each other's locale.
 
 **Example**
 
@@ -135,7 +139,7 @@ provideLocale(() => 'cs')
 () => string
 ```
 
-The active IANA time zone as a reactive read: the nearest `provideTimeZone`, then the app default from `setTimeZone`, then the runtime's zone.
+The active IANA time zone as a reactive read: the nearest locale source's `timeZone` (`provideTimeZone` provides one), then the app default from `setTimeZone`, then the runtime's zone.
 
 **Example**
 
@@ -171,7 +175,7 @@ timeZone()                                    // => 'Europe/Prague'
 (zone: string | (() => string)) => void
 ```
 
-Scope a subtree to a time zone: a name, or a tracked accessor. Request-scoped on a server.
+Scope a subtree to a time zone: a name, or a tracked accessor. Request-scoped on a server. An unknown or empty zone reads as `UTC`, with a development warning.
 
 **Example**
 
@@ -399,6 +403,6 @@ const o: ClockScriptOptions = { nonce: 'abc' }
 
 > **Tickers are bounded:** `second` and `minute` tickers are always shared. Up to 16 other tickers (custom intervals and per-zone `hour`/`day` tickers) are shared; a reader beyond that gets a private ticker that is stopped with it.
 
-> **Testing:** Pin the clock with `setClock` and reset between tests with `resetClockState()` and `resetLocaleState()` from `@pyreon/ambient/testing` (in `afterEach`). They drop every ticker, the pin and the hand-over, and forget the memoized runtime locale and zone, the provide flags and the printed warnings.
+> **Testing:** Pin the clock with `setClock` and reset between tests with `resetClockState()` and `resetLocaleState()` from `@pyreon/ambient/testing` (in `afterEach`); once that module is imported, `resetScope('test')` runs both, and so does the `@pyreon/testing/vitest` setup file. They drop every ticker, the pin and the hand-over, and forget the memoized runtime locale and zone, the app defaults and the printed warnings.
 
 > **Peer dependencies:** `@pyreon/core` and `@pyreon/reactivity` are both required peers: the entry imports them when it loads, and every Pyreon app has them. The non-reactive story is to pass a locale, zone or instant explicitly to the core entries of `@pyreon/format` and `@pyreon/time`.

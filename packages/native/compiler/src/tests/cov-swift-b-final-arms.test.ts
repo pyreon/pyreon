@@ -171,8 +171,8 @@ describe('nested dispatch — a PATTERN layout index', () => {
         return <RouterProvider router={router}><RouterView /></RouterProvider>
       }
     `)
-    expect(code).toContain('PyreonRouter.matchPath(path, "/u/:id")')
-    expect(code).toContain('PyreonRouter.matchPath(path, "/u/:id/tab")')
+    expect(code).toContain('PyreonRouter.matchPath(__pyreonPath, "/u/:id")')
+    expect(code).toContain('PyreonRouter.matchPath(__pyreonPath, "/u/:id/tab")')
   })
 
   it('a pattern layout with NO params prop dispatches without binding the dict', () => {
@@ -186,7 +186,7 @@ describe('nested dispatch — a PATTERN layout index', () => {
         return <RouterProvider router={router}><RouterView /></RouterProvider>
       }
     `)
-    expect(code).toContain('PyreonRouter.matchPath(path, "/u/:id") != nil {')
+    expect(code).toContain('PyreonRouter.matchPath(__pyreonPath, "/u/:id") != nil {')
   })
 })
 
@@ -333,14 +333,14 @@ export function App() {
   })
 
   it('a nested route table that flattens to NO entries emits only the fallback', () => {
-    // The layout carries no component of its own and its only child is a
-    // nested PARAM route, which `flattenRouteTree` skips — so the dispatch
-    // never emits an `if`, and the `firstBranch` arm produces a bare fallback.
+    // The layout has no component of its own and its only child redirects to a
+    // path no route has, so no path has a page — the dispatch never emits an
+    // `if`, and the `firstBranch` arm produces a bare fallback.
     const { code } = sw(`
       export function Item() { return <Text>i</Text> }
       export function App() {
         const router = createRouter({ routes: [
-          { path: '/app', children: [{ path: ':id', component: Item }] },
+          { path: '/app', children: [{ path: 'old', redirect: '/nowhere' }] },
         ] })
         return <RouterProvider router={router}><RouterView /></RouterProvider>
       }

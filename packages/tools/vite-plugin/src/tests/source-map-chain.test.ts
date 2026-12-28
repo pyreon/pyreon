@@ -248,7 +248,8 @@ export function Boom(props: { n: number }) {
       configFile: false,
       logLevel: 'silent',
       appType: 'custom',
-      server: { middlewareMode: true, hmr: false },
+      // No watcher: macOS tells of the file just written a moment later, and Vite then forgets the module's source map.
+      server: { middlewareMode: true, hmr: false, watch: null },
       plugins: [pyreonPlugin()],
     })
     try {

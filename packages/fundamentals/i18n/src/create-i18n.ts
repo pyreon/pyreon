@@ -1,4 +1,6 @@
-import { computed, signal } from '@pyreon/reactivity'
+import type { Signal } from '@pyreon/reactivity'
+import { batch, computed, signal } from '@pyreon/reactivity'
+import { requestScopedSignal } from '@pyreon/reactivity/request-scope'
 import { localeDirection } from './direction'
 import { createFormatters, type ParsedSpec, parseSpec } from './formatters'
 import {
@@ -8,9 +10,14 @@ import {
   type Placeholder,
   renderTemplate,
 } from './interpolation'
-import { resolvePluralCategory } from './pluralization'
+import { PLURAL_CATEGORIES, resolvePluralCategory } from './pluralization'
 import type { TypedTranslationKey } from './type-helpers'
-import type { I18nInstance, I18nOptions, InterpolationValues, TranslationDictionary } from './types'
+import type {
+  I18nInstance,
+  I18nOptions,
+  InterpolationValues,
+  TranslationDictionary,
+} from './types'
 
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
@@ -33,6 +40,11 @@ function resolveKey(dict: TranslationDictionary, keyPath: string): string | unde
   return typeof current === 'string' ? current : undefined
 }
 
+/** The `context` option of a `t()` call, when it names one. */
+function contextOf(values: InterpolationValues | undefined): string | undefined {
+  return values && typeof values.context === 'string' && values.context ? values.context : undefined
+}
+
 /** Segments that would walk into / write onto a shared prototype. */
 function isUnsafeI18nKey(key: string): boolean {
   return key === '__proto__' || key === 'constructor' || key === 'prototype'
@@ -44,6 +56,8 @@ function isUnsafeI18nKey(key: string): boolean {
  *
  * - count === 0 tries an explicit `_zero` form before the CLDR category, so
  *   English can say "No items" even though CLDR has no `zero` category for `en`.
+ * - where a language has the category `zero`, `_zero` is its form like any
+ *   other category's, whatever the count (Latvian: 0, 10 to 20, 30, …).
  * - the BARE key is the singular form (i18next convention), so
  *   `{ item, item_other }` is a complete English pair.
  * - category `one`: every singular form (`key_one`, bare `key`) is tried
@@ -53,7 +67,7 @@ function isUnsafeI18nKey(key: string): boolean {
  *   BEFORE the bare singular (an untranslated Czech `few` shows the plural).
  * - context is the major axis: `key_ctx_*` forms, then plain `key_*` forms.
  *
- * Concretely (`?` = only when count === 0):
+ * Concretely (C = the category, `zero` included; `?` = only when count === 0):
  *   one:   [ctx_zero?, ctx_one, ctx, zero?, one, key, ctx_other, other]
  *   other: [ctx_zero?, ctx_C, ctx_other, ctx, zero?, C, other, key]
  *
@@ -77,7 +91,7 @@ function buildKeyCandidates(
   const lastResort: string[] = []
   if (hasCount) {
     if (count === 0) tails.push('_zero')
-    if (category !== 'zero') tails.push(`_${category}`)
+    tails.push(`_${category}`)
     if (category === 'one') {
       // Singular: the bare key IS the `one` form; `_other` only as a last resort.
       tails.push('')
@@ -132,6 +146,7 @@ const COMPILED_VARIANT_CAP = 32
 const STATIC = 0
 const PARTS = 1
 const NESTED = 2
+
 interface Compiled {
   kind: typeof STATIC | typeof PARTS | typeof NESTED
   template: string
@@ -152,6 +167,7 @@ function compileMessage(template: string): Compiled {
       ;(p as CompiledPlaceholder).fmt = parseSpec(p.spec)
     }
   }
+
   return { kind: PARTS, template, parts }
 }
 
@@ -184,17 +200,21 @@ interface KeyEntry {
  * can hit an inherited member, so a read is an own-entry read.
  */
 type Generation = Record<string, KeyEntry | undefined>
+
 class GenerationCache {
   young: Generation = Object.create(null) as Generation
   old: Generation = Object.create(null) as Generation
   youngSize = 0
+
   get(key: string): KeyEntry | undefined {
     const hit = this.young[key]
     if (hit !== undefined) return hit
     const aged = this.old[key]
     if (aged !== undefined) this.set(key, aged)
+
     return aged
   }
+
   set(key: string, entry: KeyEntry): void {
     if (this.youngSize >= COMPILED_GENERATION_CAP) {
       this.old = this.young
@@ -298,8 +318,16 @@ function stepDown(tag: string): string[] {
     cur = cur.slice(0, i)
     out.push(cur)
   }
+
   return out
 }
+
+/**
+ * A locale tag a `loader` gets (it usually becomes part of a module path or a
+ * URL): letters, digits, `-` and `_` only. A BCP 47 tag (`en`, `zh-Hant-TW`)
+ * and a message-file style name (`en_US`) pass.
+ */
+const LOADER_SAFE_LOCALE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 
 /**
  * Create a reactive i18n instance.
@@ -374,7 +402,12 @@ export function createI18n(options: I18nOptions): I18nInstance {
 
   // ── Reactive state ──────────────────────────────────────────────────
 
-  const locale = signal(options.locale)
+  // A tag: the instance's own signal, per request on a server (a module-level
+  // instance switching locale in one request never changes another's; a
+  // browser build gets the plain signal). A signal: the instance follows it
+  // (zero's `routeLocale`, an app's own), reading and writing it directly.
+  const initial = options.locale
+  const locale: Signal<string> = typeof initial === 'string' ? requestScopedSignal(signal(initial)) : initial
 
   // Hoisted once, not rebuilt per `t()`. `interpolate`'s `format` callback is
   // invoked ONLY synchronously inside a `t()` resolution, where the active
@@ -424,6 +457,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
     }
     lastLocale = loc
     lastCompiled = c
+
     return c
   }
   /** Messages changed → every resolution may differ. */
@@ -441,13 +475,26 @@ export function createI18n(options: I18nOptions): I18nInstance {
   // In-flight load promises — deduplicates concurrent loads for the same locale:namespace
   const pendingPromises = new Map<string, Promise<void>>()
 
-  const isLoading = computed(() => pendingLoads() > 0)
-  const loadedNamespaces = computed(() => {
+  const pending = computed(() => pendingLoads() > 0)
+  // The loads that failed, newest first. An entry goes when that namespace is loaded again or its messages are added.
+  const failed = signal<readonly { load: string; loc: string; reason: unknown }[]>([])
+  const forgetFailure = (load: string): void => {
+    if (failed.peek().some((f) => f.load === load)) failed.update((all) => all.filter((f) => f.load !== load))
+  }
+  // Only what the active locale shows: its own messages and those it falls back to. An accessor for the reason below.
+  const error = (): unknown => {
+    const shown = localeChain(locale())
+
+    return failed().find((f) => shown.includes(f.loc))?.reason
+  }
+  // A plain accessor, not a computed: a computed caches the value of the
+  // locale it last read, and on a server one shared instance serves requests
+  // in different locales.
+  const loadedNamespaces = (): Set<string> => {
     loadedNsVersion()
-    const currentLocale = locale()
-    const nsMap = store.get(currentLocale)
+    const nsMap = store.get(locale())
     return new Set(nsMap ? nsMap.keys() : [])
-  })
+  }
   const availableLocales = computed(() => {
     storeVersion() // subscribe to store changes
     return [...store.keys()]
@@ -465,6 +512,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
       if (chainCache.size >= 64) chainCache.clear()
       chainCache.set(loc, chain)
     }
+
     return chain
   }
 
@@ -497,6 +545,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
       nsMap = new Map()
       store.set(loc, nsMap)
     }
+
     return nsMap
   }
 
@@ -529,6 +578,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
       resolutionCache.delete(resolutionCache.keys().next().value as string)
     }
     resolutionCache.set(cacheKey, result ?? null)
+
     return result
   }
 
@@ -553,8 +603,10 @@ export function createI18n(options: I18nOptions): I18nInstance {
         out += resolveNested(m[1] as string, values, depth)
         last = (m.index as number) + m[0].length
       }
+
       return out + interpolate(template.slice(last), values, interpolateOptions)
     }
+
     return interpolate(template, values, interpolateOptions)
   }
 
@@ -575,12 +627,13 @@ export function createI18n(options: I18nOptions): I18nInstance {
         // Malformed inline options — fall back to the parent's values.
       }
     }
+
     return resolveTranslation(innerKey, innerValues, depth + 1)
   }
 
   /**
    * Resolve a key against the active locale's chain for one candidate list —
-   * the uncached path, run once per (active locale, key, variant).
+   * the uncached path: `t()` runs it once per (active locale, key, variant).
    */
   function resolveCandidates(
     currentLocale: string,
@@ -612,6 +665,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
         if (result !== undefined) return compileMessage(result)
       }
     }
+
     return null
   }
 
@@ -621,30 +675,13 @@ export function createI18n(options: I18nOptions): I18nInstance {
     // PARTS — same contract as `interpolate`: no values → the raw template.
     if (!values) return compiled.template
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('i18n.interpolate')
+
     return renderTemplate(compiled.parts as CompiledTemplate, values, formatCompiled)
   }
 
-  function resolveTranslation(key: string, values?: InterpolationValues, depth = 0): string {
-    // Subscribe to reactive dependencies
-    const currentLocale = locale()
-    storeVersion()
-
-    const cache = currentLocale === lastLocale ? (lastCompiled as GenerationCache) : compiledFor(currentLocale)
-    let entry = cache.young[key]
-    // Hot path — a compiled message with neither a `count` nor a `context`
-    // (the same conditions the general path below checks).
-    if (entry !== undefined) {
-      const base = entry.base
-      if (base != null && base.kind !== NESTED) {
-        if (values === undefined) return base.template
-        if (!('count' in values) && !(typeof values.context === 'string' && values.context)) {
-          if (base.kind === STATIC) return base.template
-          if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('i18n.interpolate')
-          return renderTemplate(base.parts as CompiledTemplate, values, formatCompiled)
-        }
-      }
-    }
-    if (entry === undefined) entry = cache.get(key)
+  /** The compiled cache's entry of a key, created on its first use. */
+  function entryFor(cache: GenerationCache, key: string): KeyEntry {
+    let entry = cache.get(key)
     if (entry === undefined) {
       // Parse key: "namespace:key.path" or just "key.path"
       const colonIndex = key.indexOf(':')
@@ -658,10 +695,18 @@ export function createI18n(options: I18nOptions): I18nInstance {
       cache.set(key, entry)
     }
 
+    return entry
+  }
+
+  /** The message `t(key, values)` shows, or `null` when it has none. The one lookup of `t()` and `exists()`. */
+  function findMessage(
+    currentLocale: string,
+    entry: KeyEntry,
+    values: InterpolationValues | undefined,
+  ): Compiled | null {
     // Reserved option keys (i18next-style): context (gender/variant) + count.
     let compiled: Compiled | null | undefined
-    const context =
-      values && typeof values.context === 'string' && values.context ? values.context : undefined
+    const context = contextOf(values)
     const hasCount = !!values && 'count' in values
     if (!context && !hasCount) {
       compiled = entry.base
@@ -699,6 +744,32 @@ export function createI18n(options: I18nOptions): I18nInstance {
         variants.set(variant, compiled)
       }
     }
+
+    return compiled
+  }
+
+  function resolveTranslation(key: string, values?: InterpolationValues, depth = 0): string {
+    // Subscribe to reactive dependencies
+    const currentLocale = locale()
+    storeVersion()
+
+    const cache = currentLocale === lastLocale ? (lastCompiled as GenerationCache) : compiledFor(currentLocale)
+    let entry = cache.young[key]
+    // Hot path — a compiled message with neither a `count` nor a `context`
+    // (the same conditions the general path below checks).
+    if (entry !== undefined) {
+      const base = entry.base
+      if (base != null && base.kind !== NESTED) {
+        if (values === undefined) return base.template
+        if (!('count' in values) && !(typeof values.context === 'string' && values.context)) {
+          if (base.kind === STATIC) return base.template
+          if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('i18n.interpolate')
+          return renderTemplate(base.parts as CompiledTemplate, values, formatCompiled)
+        }
+      }
+    }
+    if (entry === undefined) entry = entryFor(cache, key)
+    const compiled = findMessage(currentLocale, entry, values)
     if (compiled !== null) return render(compiled, values, depth)
 
     // Explicit default value (interpolated) before the key-as-fallback.
@@ -785,60 +856,89 @@ export function createI18n(options: I18nOptions): I18nInstance {
     if (!loader) return
 
     const targetLocale = loc ?? locale.peek()
+    if (!LOADER_SAFE_LOCALE.test(targetLocale)) {
+      throw new Error(
+        `[Pyreon] i18n: refusing to load namespace "${namespace}" for locale ${JSON.stringify(targetLocale)}: use letters, digits, - and _ (see matchLocale()).`,
+      )
+    }
     const cacheKey = `${targetLocale}:${namespace}`
-    const nsMap = getNamespaceMap(targetLocale)
 
     // Skip if already loaded
-    if (nsMap.has(namespace)) return
+    if (store.get(targetLocale)?.has(namespace)) return
 
     // Deduplicate concurrent loads for the same locale:namespace
     const existing = pendingPromises.get(cacheKey)
     if (existing) return existing
 
     // Post-dedup: this counts ACTUAL fetches triggered. Re-loading an already
-    // -loaded namespace short-circuits at `nsMap.has(namespace)` above, and
+    // -loaded namespace short-circuits above, and
     // a concurrent load short-circuits via `pendingPromises`. Growing across
     // route navigations to the SAME namespace = leak (something is clearing
     // the loaded set between navigations).
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('i18n.namespaceLoad')
 
-    pendingLoads.update((c) => c + 1)
+    batch(() => {
+      pendingLoads.update((c) => c + 1)
+      forgetFailure(cacheKey)
+    })
+    /** The end of a load and what came of it are one change for a reader. */
+    const settle = (outcome: () => void): void =>
+      batch(() => {
+        pendingPromises.delete(cacheKey)
+        pendingLoads.update((c) => c - 1)
+        outcome()
+      })
 
-    const promise = loader(targetLocale, namespace)
-      .then((dict) => {
-        if (dict) {
-          // Same normalization as `messages` / `addMessages`: flat dotted keys
-          // expanded, unsafe keys dropped, a store-owned copy. Loader output
-          // (often fetched from a CDN) skipped all three.
-          nsMap.set(namespace, normalizeDict(dict))
+    // An async function, so a loader that throws before it returns a promise is a failed load too.
+    const messages = async (): Promise<TranslationDictionary | undefined> => {
+      const dict = await loader(targetLocale, namespace)
+
+      // Same normalization as `messages` / `addMessages`: flat dotted keys expanded, unsafe keys dropped, a store-owned copy.
+      return dict && normalizeDict(dict)
+    }
+    const promise = messages().then(
+      (dict) =>
+        settle(() => {
+          if (!dict) return
+          // The locale gets its map only now: a tag no file exists for (the
+          // loader rejects) must not grow the store or `availableLocales`.
+          getNamespaceMap(targetLocale).set(namespace, dict)
           invalidateResolutions()
           storeVersion.update((c) => c + 1)
           loadedNsVersion.update((c) => c + 1)
-        }
-      })
-      .finally(() => {
-        pendingPromises.delete(cacheKey)
-        pendingLoads.update((c) => c - 1)
-      })
+        }),
+      (cause: unknown) => {
+        const reason = cause ?? new Error(`[Pyreon] i18n: the loader rejected "${namespace}" for "${targetLocale}" without a reason.`)
+        settle(() => {
+          // Messages that were added meanwhile are there: nothing is missing.
+          if (!store.get(targetLocale)?.has(namespace)) failed.update((all) => [{ load: cacheKey, loc: targetLocale, reason }, ...all])
+        })
+        throw reason
+      },
+    )
 
     pendingPromises.set(cacheKey, promise)
+
     return promise
   }
 
-  const exists = (key: string): boolean => {
-    const currentLocale = locale.peek()
+  const exists = (key: string, values?: InterpolationValues): boolean => {
+    // The same two dependencies as `t()`: the locale, and the messages.
+    const currentLocale = locale()
+    storeVersion()
 
-    let namespace = defaultNamespace
-    let keyPath = key
-    const colonIndex = key.indexOf(':')
-    if (colonIndex > 0) {
-      namespace = key.slice(0, colonIndex)
-      keyPath = key.slice(colonIndex + 1)
-    }
+    const entry = entryFor(compiledFor(currentLocale), key)
+    if (findMessage(currentLocale, entry, values) !== null) return true
+    if (values && 'count' in values) return false
 
-    return localeChain(currentLocale).some(
-      (loc) => lookupKey(loc, namespace, keyPath) !== undefined,
+    // No count given: any plural form will do, since the categories are a
+    // closed set. A context is not (`friend_male` could be any other key), so
+    // one is looked for only when it is given.
+    const forms = PLURAL_CATEGORIES.flatMap((category) =>
+      buildKeyCandidates(entry.keyPath, contextOf(values), true, undefined, category),
     )
+
+    return resolveCandidates(currentLocale, entry.namespace, [...new Set(forms)]) !== null
   }
 
   const addMessages = (loc: string, messages: TranslationDictionary, namespace?: string): void => {
@@ -854,8 +954,11 @@ export function createI18n(options: I18nOptions): I18nInstance {
     }
 
     invalidateResolutions()
-    storeVersion.update((c) => c + 1)
-    loadedNsVersion.update((c) => c + 1)
+    batch(() => {
+      storeVersion.update((c) => c + 1)
+      loadedNsVersion.update((c) => c + 1)
+      forgetFailure(`${loc}:${ns}`)
+    })
   }
 
   return {
@@ -867,7 +970,8 @@ export function createI18n(options: I18nOptions): I18nInstance {
     dir,
     locale,
     loadNamespace,
-    isLoading,
+    pending,
+    error,
     loadedNamespaces,
     exists,
     addMessages,

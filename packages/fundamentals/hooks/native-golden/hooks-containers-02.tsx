@@ -12,5 +12,5 @@ export function Feeds(props: { url: string }) {
   const d = useWebSocket(URL)
   const { lastMessage, isConnected } = useWebSocket('wss://c.example')
   onMount(() => { a.connect() })
-  return <Stack><Text>{String(a.lastMessage()) + String(b.messages()) + String(c) + String(d) + String(lastMessage) + String(isConnected)}</Text></Stack>
+  return <Stack><Text>{String(a.lastMessage()) + String(b.messages()) + String(c) + String(d) + String(lastMessage()) + String(isConnected())}</Text></Stack>
 }

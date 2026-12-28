@@ -16,18 +16,19 @@ Pyreon is fast by default: a signal change updates exactly the DOM that depends 
 A 10k-row `<For>` allocates ~10k signals + cleanup closures. The signal struct is already near its memory floor, so the lever is to **render only what's visible** with `@pyreon/virtual`:
 
 ```tsx
+import { elementRef, For } from '@pyreon/core'
 import { useVirtualizer } from '@pyreon/virtual'
 
 function BigList(props: { rows: Row[] }) {
-  let scrollEl: HTMLDivElement | null = null
+  const box = elementRef<HTMLDivElement>()
   // Options are a function, so signal/prop reads inside them stay reactive.
   const v = useVirtualizer(() => ({
     count: props.rows.length,
     estimateSize: () => 32,
-    getScrollElement: () => scrollEl,
+    getScrollElement: () => box(),
   }))
   return (
-    <div ref={(el) => (scrollEl = el)} style={{ height: '400px', overflow: 'auto' }}>
+    <div ref={box} style={{ height: '400px', overflow: 'auto' }}>
       <div style={() => `height: ${v.totalSize()}px; position: relative`}>
         <For each={() => v.virtualItems()} by={(item) => item.index}>
           {(item) => (

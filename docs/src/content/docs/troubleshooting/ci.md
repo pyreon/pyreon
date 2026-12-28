@@ -26,6 +26,17 @@ Native workers can outlive the cancelled test step and keep renaming verdicts. G
 ### A published `.d.ts` that is invalid or imports an undeclared package degrades to `any` SILENTLY — the default `skipLibCheck: true` hides it from every consumer
 
 (2026-09, `check-declarations`). Three shipped instances, all green in-repo because the workspace resolves everything and nothing compiled the OUTPUT strictly: `s.string().iso.date()` returned `any` (an inferred `{ date: (…) => this }` put polymorphic `this` in an object type literal — TS2526 in a declaration, fine in source); `@pyreon/feature` emitted `import("@tanstack/table-core")`, a package only its dependency declares; and every `@pyreon/elements` props type violated `ComponentFn<P extends Record<string, unknown>>` once instantiated, because an `interface` has no implicit index signature (source passed only because the generic hid it). **Rules: (1) a props/theme bound should be `object`, not `Record<string, unknown>` — the latter rejects every `interface`; (2) give an inferred PUBLIC export a named type when the inference mentions `this` or a transitive package; (3) a declaration-emitting package must declare every package its `.d.ts` imports.** Gate: `bun run check-declarations` (imports declared + every `types` entry compiles with `skipLibCheck: false`). Probe gotcha: on macOS `/tmp` is a symlink — list the files by REAL path or core's global JSX types load twice and report `Duplicate identifier 'Element'`.
+  - **A name in a `namespace` that is also a type outside of it points at itself once built.** `namespace JSX { export type HTMLAttributes<T> = Props.HTMLAttributes<T> }` is right in the source. The build puts `Props` into the same file and drops the prefix, so the declaration reads `type HTMLAttributes<T> = HTMLAttributes<T>` (TS2456), which is `any` in an app. Write a `declare namespace` and export the name there again: `export declare namespace JSX { export type { HTMLAttributes } }`. The gate names this shape (`strictFix`).
+  - **`ElementType` or `LibraryManagedAttributes` that the namespace `JSX` only exports.** TypeScript looks at both without following an export. With `export type * as JSX from './names'` the build writes `declare namespace names { export { ElementType, … } }`: TypeScript 6 crashes on the first element of the app (`Cannot read properties of undefined (reading 'get')`), and every version ignores the `defaultProps` of a class. The declaration is valid and the source is right, so only an app sees it. Declare both names in the namespace itself. `bun run check-declarations` compiles a small app in the JSX of every layer (`jsxProblems`).
+
+---
+
+### An entry that only holds `declare module` blocks, written by the build
+
+The build ends every declaration it writes with `export {}`, which makes the file a module. Each `declare module '*.jpg?optimize'` in it then extends a module that does not exist, and TypeScript ignores it without a word. The app that references the entry gets TS2307 for its imports, and a strict compile of the entry itself is green.
+  - Write such a file by hand as `types/<name>.d.ts`, without an import or export of its own (use `import('…').Type` inside the blocks), let `exports` name it directly as a string (`"./image-types": "./types/image-types.d.ts"`; with a conditions object the build would write over it), and list `types` in `files`. Not in `src`: publishing drops that folder.
+  - A test that reads the source of the entry cannot see this. Use the entry the way an app does: `bun run check-declarations` references every such entry by its package name and imports each module it declares.
+  - Reference: `scripts/check-declarations.ts` (`ambientProblems`), `packages/zero/zero/types/`.
 
 ---
 
@@ -86,7 +97,7 @@ The batched `bun run --filter=… build` exit code is one boolean for N packages
 ### Release-script branches that only run under Actions must still be exercised
 
 - A variable referenced outside its loop in a `GITHUB_STEP_SUMMARY` block typechecks as DOM `window.name` and throws only in CI.
-  - `scripts/heal-release-chain.ts` must read `failed`/`blocked` from `publish-result.json`; an incomplete publish refuses the GitHub Release (with a `::error::` naming packages) but still tags and dispatches native builds. Its registry retry must catch thrown fetches (DNS, ECONNRESET), not only bad statuses.
+  - `scripts/heal-release-chain.ts` must read `failed`/`blocked` from `publish-result.json`; an incomplete publish refuses the GitHub Release (with a `::error::` naming packages). Its registry retry must catch thrown fetches (DNS, ECONNRESET), not only bad statuses.
   - A successful npm publish can still be processing: npm recorded native-cli@0.52.0 about 156s after acceptance, but the gate checked after 11s. `check-published-state --wait-for-publish` gives only the current receipt's successfully submitted packages up to 15m to become visible, then runs the full gate. Bound requests and the outer wait; keep daily/resume-detection checks immediate and preserve real missing/lagging failures.
   - `scripts/cap-changeset-bumps.ts` caps `major` in the frontmatter only (`capChangesetText`); matching the whole file rewrites prose like `Impact: major` in the published changelog.
   - `git diff --name-only` quotes non-ASCII paths. Use the NUL-delimited reader `scripts/changed-files.ts` (`-z`).
@@ -102,6 +113,12 @@ A job killed by `timeout-minutes` reports `cancelled`. Use `result !== 'success'
 ### A `fail-fast: false` publish matrix needs a per-item check
 
 `check-published-state --native` reads the sentinel set from `@pyreon/compiler`'s `optionalDependencies` (all platform binaries), because one lagging target silently falls back to the slow JS transform. `release-native.yml` uses `cancel-in-progress: false`, and its publish job checks out the same ref as the build.
+
+---
+
+### A package published before the exact-version `optionalDependencies` it names
+
+An install in between resolves without them and writes that into the lockfile. npm records entries without a version, and every later `npm ci`, `npm install` and `npm update <pkg>` stops with `Invalid Version`; Bun and pnpm install, but never add the missing packages. A later version of the parent repairs it, waiting does not. Publish the platform packages first and check that npm can INSTALL them (version listed, file there), not that it accepted them: `scripts/platform-packages.ts`, `scripts/release.ts`, `release-order.test.ts`.
 
 ---
 

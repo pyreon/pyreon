@@ -36,7 +36,6 @@ export const CONFIG_KEYS = [
   'component',
   'inversed',
   'passProps',
-  'styled',
 ] as const
 
 /** Keys for theme and styles chaining methods. */

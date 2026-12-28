@@ -176,7 +176,7 @@ export function keyBindingDecl(options: KeyBindingDeclOptions): DeclEmitter {
         return [
           '.background(',
           '  Button("") {',
-          ...ctx.statements(d.body, 10).map((line) => `    ${line}`),
+          ...ctx.statements(d.body, 10, undefined, { callback: true }).map((line) => `    ${line}`),
           '  }',
           `  .keyboardShortcut(${keyEq}, modifiers: ${d.swiftModifiers})`,
           '  .frame(width: 0, height: 0)',
@@ -197,7 +197,7 @@ export function keyBindingDecl(options: KeyBindingDeclOptions): DeclEmitter {
           .map((d) =>
             [
               `      if (e.key == ${kotlinKeyConstant(d.key)} && ${d.kotlinModifierPredicate}) {`,
-              ...ctx.statements(d.body, 8).map((line) => `        ${line}`),
+              ...ctx.statements(d.body, 8, undefined, { callback: true }).map((line) => `        ${line}`),
               '        return@onPreviewKeyEvent true',
               '      }',
             ].join('\n'),

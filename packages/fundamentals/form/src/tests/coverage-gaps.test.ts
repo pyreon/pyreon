@@ -457,7 +457,7 @@ describe('deep nested value comparison bails at the recursion guard', () => {
 })
 
 // ─── trigger() on a validator-less field clears a stale error ────────────────
-// Covers use-form.ts trigger(): the `else fields[name].error.set(undefined)`
+// Covers use-form.ts trigger(): the `else fields[name][ERR].set(undefined)`
 // arm — a field with NO per-field validator must have any manually-set
 // (server) error CLEARED by trigger, mirroring the auto-validation path.
 

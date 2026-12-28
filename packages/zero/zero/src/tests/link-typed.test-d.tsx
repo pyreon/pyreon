@@ -11,7 +11,7 @@
  *     packages/zero/zero/src/tests/link-typed.test-d.tsx
  *
  * Contract: once zero's `RegisteredRoutes` is augmented (the typed-routes
- * codegen writes `src/pyreon-routes.d.ts`), `<Link href>`
+ * codegen writes `src/pyreon-routes.d.ts`), `<Link to>`
  *   - accepts every registered route,
  *   - accepts any dynamic `string` (no cast),
  *   - accepts external URLs / mailto / protocol-relative / `#hash`,
@@ -19,7 +19,7 @@
  */
 import { Link } from '../link'
 
-declare module '../route-types' {
+declare module '@pyreon/router' {
   interface RegisteredRoutes {
     '/': Record<string, never>
     '/resume': Record<string, never>
@@ -30,20 +30,20 @@ declare module '../route-types' {
 declare const dynamic: string
 
 export const _accepted = [
-  <Link href="/">home</Link>,
-  <Link href="/resume">résumé</Link>,
+  <Link to="/">home</Link>,
+  <Link to="/resume">résumé</Link>,
   // concrete path matching a `:param` pattern — OK (InterpolateRoute)
-  <Link href="/posts/42">post</Link>,
-  <Link href={dynamic}>dyn</Link>,
-  <Link href="https://example.com/docs">ext</Link>,
-  <Link href="mailto:hi@example.com">mail</Link>,
-  <Link href="//cdn.example.com/x">rel</Link>,
-  <Link href="#section-2">hash</Link>,
+  <Link to="/posts/42">post</Link>,
+  <Link to={dynamic}>dyn</Link>,
+  <Link to="https://example.com/docs">ext</Link>,
+  <Link to="mailto:hi@example.com">mail</Link>,
+  <Link to="//cdn.example.com/x">rel</Link>,
+  <Link to="#section-2">hash</Link>,
 ]
 
 export const _rejected = [
   // @ts-expect-error — '/rezume' is not a registered route (did you mean '/resume'?)
-  <Link href="/rezume">typo</Link>,
+  <Link to="/rezume">typo</Link>,
   // @ts-expect-error — '/postz/42' is not a registered route (did you mean '/posts/:id'?)
-  <Link href="/postz/42">bad</Link>,
+  <Link to="/postz/42">bad</Link>,
 ]

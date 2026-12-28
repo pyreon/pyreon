@@ -72,7 +72,7 @@ export type TransitionProps = ClassTransitionProps &
      * The accessor form exists because the deadline is re-armed on every
      * animation cycle — it is a live value, not a construction-time one.
      */
-    timeout?: number | (() => number | undefined) | undefined
+    timeoutMs?: number | (() => number | undefined) | undefined
     /** Single child element. Must accept ref. */
     children: VNode
   } & TimingTransitionProps
@@ -123,7 +123,7 @@ export type TransitionGroupProps = ClassTransitionProps &
     /** If true, animates initial children on mount. Default: false. */
     appear?: boolean | undefined
     /** Safety timeout in ms, or an accessor for one. Default: 5000. */
-    timeout?: number | (() => number | undefined) | undefined
+    timeoutMs?: number | (() => number | undefined) | undefined
     /** Children with unique keys. */
     children: VNode[]
   }
@@ -134,13 +134,13 @@ export type StaggerProps = ClassTransitionProps &
     /** Visibility of all children. Accessor or plain boolean; absent = always shown. */
     show?: boolean | (() => boolean) | undefined
     /** Delay between each child's animation start in ms. Default: 50. */
-    interval?: number | undefined
+    intervalMs?: number | undefined
     /** If true, reverses stagger order on leave. Default: false. */
     reverseLeave?: boolean | undefined
     /** If true, animates on initial mount. Default: false. */
     appear?: boolean | undefined
     /** Safety timeout in ms, or an accessor for one. Default: 5000. */
-    timeout?: number | (() => number | undefined) | undefined
+    timeoutMs?: number | (() => number | undefined) | undefined
     /** Children to stagger. */
     children: VNode[]
   }
@@ -158,7 +158,7 @@ export type CollapseProps = TransitionCallbacks & {
   /** If true, animates on initial mount. Default: false. */
   appear?: boolean | undefined
   /** Safety timeout in ms, or an accessor for one. Default: 5000. */
-  timeout?: number | (() => number | undefined) | undefined
+  timeoutMs?: number | (() => number | undefined) | undefined
   /** The content to collapse. */
   children: VNode
 }

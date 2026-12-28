@@ -181,6 +181,54 @@ export function C(props: { id: string; flag: boolean }) {
     { target: 'swift' },
   ).warnings
 
+// The client of a component and one constructed at module level, in a handler, after an `await`, and in a callback.
+const CLEAR_SRC = `
+import { Button } from '@pyreon/primitives'
+import { QueryClient, useMutation, useQuery, useQueryClient } from '@pyreon/query'
+import { createHttp } from '@pyreon/http'
+const api = createHttp({ baseUrl: 'https://api.example.com' })
+const save = api.endpoint('POST /users')
+type User = { id: string }
+export function Users(props: { id: string }) {
+  const list = useQuery<User[]>(() => ({ queryKey: ['users'], queryFn: () => fetch('https://api.example.com/users').then((r) => r.json()) }))
+  const qc = useQueryClient()
+  const own = new QueryClient()
+  const add = useMutation<User>({ mutationFn: (v: User) => save({ json: v }), onSuccess: () => qc.clear() })
+  const leave = async () => {
+    await save({ json: { id: props.id } })
+    own.clear()
+  }
+  return <Button onPress={() => { qc.clear(); list.refetch(); add.mutate({ id: props.id }) }}>Clear</Button>
+}
+`
+
+describe('client.clear()', () => {
+  const swiftOut = transform(CLEAR_SRC, { target: 'swift' })
+  const kotlinOut = transform(CLEAR_SRC, { target: 'kotlin' })
+
+  it('lowers onto the native cache, without a warning', () => {
+    expect(swiftOut.warnings).toEqual([])
+    expect(kotlinOut.warnings).toEqual([])
+    expect(swiftOut.code.match(/PyreonQueryCache\.shared\.clear\(\)/g)).toHaveLength(3)
+    expect(kotlinOut.code.match(/PyreonQueryCache\.clear\(\)/g)).toHaveLength(3)
+  })
+
+  it('`clear()` of something that is not the client is left to whoever owns it', () => {
+    const src = `import { signal } from '@pyreon/reactivity'\nimport { Button } from '@pyreon/primitives'\nexport function A() {\n  const seen = new Map<string, number>()\n  return <Button onPress={() => seen.clear()}>x</Button>\n}`
+    expect(transform(src, { target: 'swift' }).code).not.toContain('PyreonQueryCache')
+  })
+
+  it.runIf(isSwiftcAvailable())('the Swift output type-checks against the stubs', () => {
+    const v = validateSwiftWithStubs(swiftOut.code)
+    expect(v.ok, v.error).toBe(true)
+  }, 180_000)
+
+  it.runIf(isKotlincAvailable())('the Kotlin output compiles against the stubs', () => {
+    const v = validateKotlin(kotlinOut.code)
+    expect(v.ok, v.error).toBe(true)
+  }, 180_000)
+})
+
 describe('invalidateQueries — what the native key cannot hold is refused BY NAME', () => {
   it('a part holding `:` (the native key joins parts with `:`)', () => {
     expect(invalidationWarnings("qc.invalidateQueries({ queryKey: ['a:b'] })").join('\n')).toMatch(/holds `:`.*\['a', 'b'\]/)
@@ -208,7 +256,9 @@ describe('invalidateQueries — what the native key cannot hold is refused BY NA
   })
 
   it('every other client method is named, never emitted as a call nothing declares', () => {
-    expect(invalidationWarnings("qc.setQueryData(['t'], 1)").join('\n')).toMatch(/`qc\.setQueryData\(…\)`.*only `invalidateQueries` lowers/)
+    expect(invalidationWarnings("qc.setQueryData(['t'], 1)").join('\n')).toMatch(/`qc\.setQueryData\(…\)`.*only `invalidateQueries` and `clear` lower /)
+    // The form the docs recommend for a loader.
+    expect(invalidationWarnings("qc.query({ queryKey: ['t'], queryFn: load, staleTime: 'static' })").join('\n')).toMatch(/`qc\.query\(…\)`.*only `invalidateQueries` and `clear` lower /)
   })
 
   it('an `invalidates` key that cannot be held is named on the option', () => {

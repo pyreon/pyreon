@@ -66,6 +66,9 @@ const settle = async (auth: { status(): string }) => {
   }
 }
 
+/** What the tab stores, without the note that says whether a sign-in or a sign-out came last. */
+const stored = () => Object.keys(sessionStorage).filter((key) => !key.startsWith('pyreon.auth.order.'))
+
 describe('PKCE in real WebCrypto', () => {
   it('matches the RFC 7636 appendix B S256 test vector', async () => {
     expect(await codeChallengeS256('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk')).toBe(
@@ -101,7 +104,7 @@ describe('useOidc on a real page', () => {
     // The challenge on the wire is a real SHA-256 digest of a verifier the page kept.
     expect(authorize.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/)
     p.setNonce(authorize.searchParams.get('nonce')!)
-    expect(sessionStorage.length).toBe(1) // only the pending flow survives a page load
+    expect(stored()).toHaveLength(1) // only the pending flow survives a page load
 
     const state = authorize.searchParams.get('state')!
     history.replaceState(null, '', `${location.pathname}?code=c&state=${state}&iss=${encodeURIComponent(issuer)}&keep=1#top`)
@@ -110,12 +113,12 @@ describe('useOidc on a real page', () => {
     expect(location.search).toBe('?keep=1')
     expect(location.hash).toBe('#top')
     await settle(auth)
-    expect(auth.error()).toBeNull()
+    expect(auth.error()).toBeUndefined()
     expect(auth.status()).toBe('signedIn')
     expect(auth.subject()).toBe('u1')
     expect(auth.claim('email')).toBe('a@example.com')
     expect(auth.accessToken()).toBe('at')
-    expect(sessionStorage.length).toBe(0) // the flow was consumed
+    expect(stored()).toEqual([]) // the flow was consumed
     // Tokens live in memory only: nothing reaches web storage, so a reload starts signed out.
     expect(localStorage.length).toBe(0)
     expect(useOidc(opts).status()).toBe('signedOut')

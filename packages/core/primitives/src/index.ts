@@ -32,7 +32,6 @@ export type {
   StyleObject,
   StyleValue,
   TransformProps,
-  ValueOrSignal,
 } from './types/shared'
 export type {
   GesturePhase,

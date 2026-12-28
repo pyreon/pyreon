@@ -121,6 +121,14 @@ describe('expandGlob', () => {
     expect(expandGlob(root, 'packages/core')).toEqual([join(root, 'packages/core')])
   })
 
+  it('finds a package named lib, and skips the lib/ a package builds (#5368)', () => {
+    write('packages/lib/package.json', pkg('lib'))
+    write('packages/core/lib/index.js', '')
+    const dirs = expandGlob(root, 'packages/**').map((d) => d.slice(root.length + 1))
+    expect(dirs).toContain('packages/lib')
+    expect(dirs).not.toContain('packages/core/lib')
+  })
+
   it('is empty for a path that does not exist', () => {
     expect(expandGlob(root, 'nope/*')).toEqual([])
   })

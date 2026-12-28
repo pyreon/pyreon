@@ -1,4 +1,5 @@
-import { getCurrentScope, onScopeDispose } from '@pyreon/reactivity'
+import { getCurrentScope, onScopeDispose, type Signal, wrapSignal } from '@pyreon/reactivity'
+import { _browserSignal, _forUser, _holds, _ownRequestSource } from '@pyreon/reactivity/internal'
 import type { StorageOptions, StorageSignal } from './types'
 
 // ─── Signal Registry ─────────────────────────────────────────────────────────
@@ -10,7 +11,7 @@ export interface RegistryEntry<T = unknown> {
   /**
    * The options the signal was created with. Held so the cross-tab `storage`
    * event handler can deserialize an inbound raw value through the SAME
-   * serializer/deserializer + version/migrate pipeline the writer used —
+   * serialize/deserialize + version/migrate pipeline the writer used —
    * without it, a versioned or custom-serialized value synced from another tab
    * would land as the raw envelope / raw string.
    */
@@ -33,7 +34,20 @@ export interface RegistryEntry<T = unknown> {
    * another tab is undone here and two tabs on different `version`s
    * re-serialize each other's value forever.
    */
-  applyExternal?: (value: T) => void
+  applyExternal: (value: T) => void
+  /**
+   * Set when somebody asked for the key outside every owner scope (module
+   * level). Nobody calls the hook again for that signal, so it goes on for the
+   * next user after a `resetScope()`.
+   */
+  forPage?: boolean
+  /**
+   * Whether the user it was made for has left: then it stores nothing. Asked
+   * at `.set()`, and by a backend that stores later (a debounced write) when
+   * it does: a page that leaves takes its entry out of the registry, so a
+   * reset cannot drop what still waits. `quiet`: no hint in development.
+   */
+  isClosed: (quiet?: true) => boolean
 }
 
 // Default: module-level singleton — correct for a browser, where one process
@@ -68,6 +82,10 @@ let _registryProvider: () => Map<string, unknown> | undefined = () => {
  * registry). Not needed with @pyreon/runtime-server, which isolates the
  * registry per request by itself.
  *
+ * Outside a render of @pyreon/runtime-server, a module-level `computed` over
+ * such a registry is evaluated on every read; inside one it has one value per
+ * request.
+ *
  * A provider returns `undefined` to mean "no request scope here — use the
  * process default". That is load-bearing: the obvious spelling
  * (`() => als.getStore() ?? new Map()`) fabricates a THROWAWAY map outside a
@@ -77,12 +95,15 @@ let _registryProvider: () => Map<string, unknown> | undefined = () => {
 export function setRegistryProvider(
   fn: () => Map<string, unknown> | undefined,
 ): void {
-  _registryProvider = fn
+  _registryProvider = _ownRequestSource(fn)
 }
 
 function getRegistry(): Map<string, unknown> {
   return _registryProvider() ?? _defaultRegistry
 }
+
+/** Whether `resetScope('user')` ran in this server request: the cookies it came with are of the user who left. */
+export const hasEnded = (): boolean => getRegistry().has(`${SCOPE_PREFIX}ended`)
 
 // The per-request map holds TWO kinds of value, under disjoint key prefixes:
 // registry entries (`entry:<backend>:<key>`) and the scoped sub-maps a backend
@@ -92,6 +113,9 @@ function getRegistry(): Map<string, unknown> {
 // bleed one layer down (see `useMemoryStorage`).
 const ENTRY_PREFIX = 'entry:'
 const SCOPE_PREFIX = 'scope:'
+/** The values of `useMemoryStorage`, and which of their keys are `perUser: false`. */
+export const MEMORY = 'memory'
+export const SHARED = 'shared'
 
 /**
  * Build a composite key from backend type + storage key to avoid
@@ -129,32 +153,74 @@ export function getEntry<T>(backend: string, key: string): RegistryEntry<T> | un
   return getRegistry().get(registryKey(backend, key)) as RegistryEntry<T> | undefined
 }
 
+/** How a backend stores: what `.set()` and `.remove()` do besides moving the signal, and {@link RegistryEntry.applyExternal}. */
+interface Backing<T> {
+  write: (value: T) => void
+  remove: () => void
+  applyExternal: (value: T) => void
+}
+
 /**
- * Register a new signal in the registry. New entries start at refCount = 1
- * (the first consumer). `retainEntry` is the API for additional consumers
- * (cached returns from `useStorage`).
+ * How a value is written is decided once, when its signal is created. An app
+ * whose `serialize` hides or shortens the value must not fall back to plain
+ * JSON, so the names these two options had before stop the call.
  */
-export function setEntry<T>(
+function refuseFormerNames(options: object): void {
+  if (!('serializer' in options || 'deserializer' in options)) return
+
+  throw new Error(
+    process.env.NODE_ENV !== 'production'
+      ? '[Pyreon] @pyreon/storage: `serializer` is `serialize` and `deserializer` is `deserialize`: rename the option.'
+      : '[Pyreon] serializer',
+  )
+}
+
+/**
+ * Make the storage signal of `backend:key` over `sig`, and register it with
+ * refCount = 1 (the first consumer); `retainEntry` is for the others.
+ *
+ * `wrapSignal` delegates reads (incl. `.direct` + `_v` for the compiler's
+ * `_bindText` fast path) to the shared base `sig` and routes writes through
+ * the backend; `.update` defaults to `set(fn(peek()))`. `_browserSignal` keeps a
+ * page of the server free of a hydration mismatch.
+ *
+ * After its user signed out a signal of a component or a store writes nowhere:
+ * the answer it stores came too late. The next `useX(key)` makes a new one.
+ */
+export function addSignal<T>(
   backend: string,
   key: string,
-  signal: StorageSignal<T>,
+  sig: Signal<T>,
   defaultValue: T,
-  options?: StorageOptions<T>,
-  applyExternal?: (value: T) => void,
-): void {
+  options: StorageOptions<T> | undefined,
+  { write, remove, applyExternal }: Backing<T>,
+): RegistryEntry<T> {
+  if (options) refuseFormerNames(options)
+  const userLeft = _forUser()
+  const isClosed = (quiet?: true): boolean => !entry.forPage && options?.perUser !== false && userLeft(quiet)
+  // Only this browser has these two. A page of the server shows the default, and that is no mistake of the app.
+  const shared = backend === 'local' || backend === 'session' ? _browserSignal(sig, defaultValue) : sig
+  const signal = wrapSignal(shared, {
+    set: (value: T) => {
+      if (isClosed()) return
+      sig.set(value)
+      write(value)
+    },
+  }) as unknown as StorageSignal<T>
+  // Deletes the stored value and goes back to the default. The binding stays
+  // (#4381): a later `.set()` stores again, and it ends with its owner scope
+  // (`releaseWithOwner`). Releasing it here used to leave every consumer that
+  // kept using the key with a dead signal.
+  signal.remove = () => (isClosed() ? undefined : remove())
   // Cast through `RegistryEntry` (T → unknown): `options` carries contravariant
-  // callbacks (`serializer`/`migrate`) so `StorageOptions<T>` isn't structurally
+  // callbacks (`serialize`/`migrate`) so `StorageOptions<T>` isn't structurally
   // assignable to the map's `StorageOptions<unknown>` slot under
   // `exactOptionalPropertyTypes` — the registry is internally untyped by design
   // (`getEntry<T>` casts back on read).
-  getRegistry().set(registryKey(backend, key), {
-    signal,
-    defaultValue,
-    backend,
-    refCount: 1,
-    options,
-    applyExternal,
-  } as RegistryEntry)
+  const entry = { signal, defaultValue, backend, refCount: 1, options, applyExternal, isClosed } as RegistryEntry
+  getRegistry().set(registryKey(backend, key), entry)
+
+  return entry as RegistryEntry<T>
 }
 
 /**
@@ -177,8 +243,9 @@ export function retainEntry(backend: string, key: string): void {
  *
  * This is the ONLY release path. `.remove()` deletes the stored value and keeps
  * the binding (#4381), so without this every entry and the cross-tab listener
- * would live forever. Outside any scope (module level) nothing is registered:
- * that consumer lives for the page, which is what a module-level signal means.
+ * would live forever. A call outside any scope (module level) lives for the
+ * page, which is what a module-level signal means: nothing is released, and
+ * the entry says so ({@link RegistryEntry.forPage}).
  *
  * Captures the registry map and the entry object at call time, so a dispose
  * that runs later (another SSR request's provider active, or after a test's
@@ -186,12 +253,16 @@ export function retainEntry(backend: string, key: string): void {
  * call retained and never deletes someone else's entry.
  */
 export function releaseWithOwner(backend: string, key: string, onRelease?: () => void): void {
-  if (getCurrentScope() === null) return
   const registry = getRegistry()
   const composite = registryKey(backend, key)
   const entry = registry.get(composite) as RegistryEntry | undefined
   /* v8 ignore next — defensive: every caller creates or retains the entry first */
   if (!entry) return
+  if (getCurrentScope() === null) {
+    entry.forPage = true
+
+    return
+  }
   onScopeDispose(() => {
     onRelease?.()
     entry.refCount--
@@ -228,7 +299,7 @@ export function getEntriesByBackend(backend: string): RegistryEntry[] {
 //
 // Same-key calls share ONE signal (that is the registry's whole contract), so a
 // second `useX(key, otherDefault, otherOptions)` silently gets the FIRST call's
-// default, serializer, version, cookie attributes, … Warn once per key in dev.
+// default, serialize, version, cookie attributes, … Warn once per key in dev.
 // Bounded by the number of distinct keys an app uses; dev-only.
 const warnedMismatch = new Set<string>()
 
@@ -292,6 +363,11 @@ export function warnIfOptionsDiffer<T>(
       'Pass the same default and options everywhere, or use a different key.',
   )
 }
+
+// `resetScope()`: back to the default, with no write pending, and the signals
+// of components and stores end. What lies on disk is deleted by its notes (see
+// ./user-data).
+_holds((kit) => kit.stored(getRegistry()))
 
 /**
  * Clear all entries from the registry. Used for testing.

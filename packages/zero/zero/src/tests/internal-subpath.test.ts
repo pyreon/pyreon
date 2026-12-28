@@ -115,17 +115,21 @@ describe('@pyreon/zero internal subpaths', () => {
 
   it('every helper an emitter imports from @pyreon/zero/internal exists there', async () => {
     const emitted = new Set<string>()
-    const importRe = /import \{ (_\w+)(?: as \w+)? \} from ["\\]*@pyreon\/zero\/internal/g
+    // One or more `_name` / `_name as alias` specifiers per import.
+    const importRe = /import \{ (_\w+(?: as \w+)?(?:, _\w+(?: as \w+)?)*) \} from ["\\]*@pyreon\/zero\/internal/g
     for (const file of readdirSync(SRC_DIR)) {
       if (!/\.tsx?$/.test(file)) continue
       const text = readFileSync(join(SRC_DIR, file), 'utf8')
-      for (const m of text.matchAll(importRe)) emitted.add(m[1]!)
+      for (const m of text.matchAll(importRe)) {
+        for (const spec of m[1]!.split(', ')) emitted.add(spec.split(' as ')[0]!)
+      }
     }
     // actions-transform builds its import from a ternary, not one literal.
     const transform = readFileSync(join(SRC_DIR, 'actions-transform.ts'), 'utf8')
     for (const m of transform.matchAll(/`(_\w+) as \$\{\w+\}`/g)) emitted.add(m[1]!)
 
     expect([...emitted].sort()).toEqual([
+      '_LocaleRoot',
       '_actionStub',
       '_defineActionWithId',
       '_errorPage',

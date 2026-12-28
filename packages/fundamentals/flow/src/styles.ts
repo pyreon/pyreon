@@ -31,8 +31,28 @@ const FLOW_DARK_PALETTE: Readonly<Record<string, string>> = {
   'resizer-bg': '#60a5fa',
 }
 
+/** The variables that follow one every package shares: `--pyreon-accent` colours the accent of a flow that sets no own one. */
+const SHARED: Readonly<Record<string, string>> = {
+  'accent': 'accent',
+  'node-selected': 'accent',
+  'node-bg': 'bg',
+  'panel-bg': 'bg',
+  'toolbar-bg': 'bg',
+  'node-color': 'fg',
+  'node-border': 'border',
+  'panel-border': 'border',
+  'toolbar-border': 'border',
+}
+
+/** The dark value of a variable, behind the shared one if it follows one. */
+function darkValue(name: string): string {
+  const shared = SHARED[name]
+
+  return shared === undefined ? FLOW_DARK_PALETTE[name]! : `var(--pyreon-${shared}, ${FLOW_DARK_PALETTE[name]})`
+}
+
 /** The canvas background in dark mode. */
-const DARK_CANVAS = '#0b1220'
+const DARK_CANVAS = 'var(--pyreon-bg, #0b1220)'
 
 /**
  * The dark-mode rules for one selector.
@@ -52,7 +72,7 @@ function darkMode(selector: string, indent = ''): string {
   const names = Object.keys(FLOW_DARK_PALETTE)
   const lines = [
     `${selector} {`,
-    ...names.map((n) => `  --_pyreon-flow-${n}: var(--pyreon-flow-${n}, ${FLOW_DARK_PALETTE[n]});`),
+    ...names.map((n) => `  --_pyreon-flow-${n}: var(--pyreon-flow-${n}, ${darkValue(n)});`),
     `  background: ${DARK_CANVAS};`,
     '}',
     `:where(${selector}) > * {`,
@@ -114,7 +134,7 @@ const SHEET_BEFORE_DARK = `
 
 .pyreon-flow-handle:hover {
   transform: scale(1.4);
-  background: var(--pyreon-flow-accent, #3b82f6) !important;
+  background: var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)) !important;
 }
 
 .pyreon-flow-handle-target:hover {
@@ -129,7 +149,7 @@ const SHEET_BEFORE_DARK = `
 }
 
 .pyreon-flow-resizer:hover {
-  background: var(--pyreon-flow-accent, #3b82f6) !important;
+  background: var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)) !important;
   transform: scale(1.2);
 }
 
@@ -198,17 +218,17 @@ const SHEET_AFTER_DARK = `
 /* Keyboard focus is shown, pointer focus is not — the UA stylesheets already
    draw their default ring under :focus-visible only; these rules theme it. */
 .pyreon-flow:focus-visible {
-  outline: 2px solid var(--_pyreon-flow-accent, var(--pyreon-flow-accent, #3b82f6));
+  outline: 2px solid var(--_pyreon-flow-accent, var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)));
   outline-offset: -2px;
 }
 
 .pyreon-flow-node:focus-visible {
-  outline: 2px solid var(--pyreon-flow-accent, #3b82f6);
+  outline: 2px solid var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6));
   outline-offset: 2px;
 }
 
 .pyreon-flow-edge-path:focus-visible {
-  outline: 2px solid var(--pyreon-flow-accent, #3b82f6);
+  outline: 2px solid var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6));
   outline-offset: 4px;
 }
 

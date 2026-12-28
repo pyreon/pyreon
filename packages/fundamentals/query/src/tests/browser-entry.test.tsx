@@ -6,6 +6,7 @@ import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryCache as CoreQueryCache, QueryClient as CoreQueryClient } from '@tanstack/query-core'
 import { describe, expect, it } from 'vitest'
+import * as hooks from '../browser'
 import {
   defineQueryClient,
   dehydrate,
@@ -16,6 +17,7 @@ import {
   useQuery,
   useQueryClient,
 } from '../browser'
+import { attached, everyHook, LATER, NOTHING } from './fixtures/every-hook'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
@@ -52,6 +54,16 @@ describe('browser entry', () => {
       unmount()
       el.remove()
     }
+  })
+
+  it('every hook lets go of the client when its component unmounts', async () => {
+    const client = new QueryClient()
+    const el = document.createElement('div')
+    const unmount = mount(h(QueryClientProvider, { client }, h(everyHook(hooks), null)), el)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(el.textContent).toBe(LATER)
+    unmount()
+    expect(attached(client)).toEqual(NOTHING)
   })
 
   it('useQueryClient returns the provided client, dehydrate and defineQueryClient are TanStack-shaped', async () => {

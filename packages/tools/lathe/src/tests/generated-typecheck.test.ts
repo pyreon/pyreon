@@ -191,7 +191,7 @@ import type { EndpointError } from './client'
 import { createNode, getNode } from './endpoints/n'
 import { useCreateNode, useGetNode } from './queries/n'
 
-export function describe(err: EndpointError<typeof getNode> | null): string {
+export function describe(err: EndpointError<typeof getNode> | undefined): string {
   if (err?.matched === '404') return err.body.message
   if (err?.matched === 'default') return String(err.body.code)
   return err?.message ?? ''

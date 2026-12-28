@@ -33,7 +33,7 @@ yarn add @pyreon/code
 `@pyreon/code` declares `@pyreon/core`, `@pyreon/reactivity`, **and `@pyreon/runtime-dom`** as peer dependencies. `<CodeEditor>` (and the other components) emit compiled `_tpl()` / `_bind()` calls, which need the DOM runtime — declare all three in your app's dependencies or the editor won't mount.
 :::
 
-The core editor (CodeMirror state, view, search, history, lint underlines, diff) ships as regular dependencies. The **language grammars** are `optionalDependencies` — pulled in on demand by [`loadLanguage`](#languages) — so a JSON-only editor never downloads the Rust or C++ grammar.
+The editor (CodeMirror's state, view, search, history, lint underlines and diff) installs with the package, and so do the **grammars** of JavaScript, TypeScript, JSX, TSX and JSON. Every other language has a package of its own that you install when you show it: the table under [Languages](#languages) names them.
 
 ## Quick Start
 
@@ -80,7 +80,7 @@ Writing a writable signal pushes the change into CodeMirror through a compartmen
 
 ```tsx
 editor.value.set('new content') // replaces the document
-editor.language.set('python') // lazy-loads + swaps the grammar
+editor.language.set('json') // loads the grammar, then swaps it
 editor.theme.set('dark') // reconfigures the theme extension
 editor.readOnly.set(true) // toggles read-only
 editor.editable.set(false) // pure display: no cursor, no focus
@@ -96,7 +96,7 @@ Because everything is a signal, the editor drives the rest of your UI for free:
 
 ```tsx
 function EditorWithStatus() {
-  const editor = createEditor({ value: 'hello', language: 'markdown' })
+  const editor = createEditor({ value: 'const x = 1', language: 'typescript' })
 
   return (
     <>
@@ -154,42 +154,58 @@ A few options that behave non-obviously:
 
 ## Languages
 
-20 language identifiers are supported. **19 ship a real grammar** (lazy-loaded as an optional dependency); only `plain` resolves to an empty extension (plain-text editing, no syntax highlighting). 17 come from the modern `@codemirror/lang-*` packages; `ruby` and `shell` come from `@codemirror/legacy-modes` (CodeMirror-5-era StreamLanguage grammars).
+The editor knows 20 languages. Six are registered from the start, and a grammar loads when an editor first uses it:
 
-```text
-javascript  typescript  jsx   tsx    html   css    json   markdown
-python      rust        sql   xml    yaml   cpp    java   go      php
-ruby        shell       plain*                       (* plain-text — no grammar)
+| `language` | Package to install | Registered |
+| --- | --- | --- |
+| `javascript`, `typescript`, `jsx`, `tsx` | nothing | from the start |
+| `json` | nothing | from the start |
+| `plain` (text without colours) | nothing | from the start |
+| `html`, `css`, `markdown`, `python`, `rust`, `sql`, `xml`, `yaml`, `cpp`, `java`, `go`, `php` | `@codemirror/lang-html`, `@codemirror/lang-css`, … | by you |
+| `ruby`, `shell` | `@codemirror/legacy-modes` | by you |
+
+A language that is not registered, or whose package is not installed, shows as plain text. The console says so in development.
+
+### Registering one more language
+
+Install its package, and register a loader once:
+
+```ts
+import { registerLanguage } from '@pyreon/code'
+
+registerLanguage('python', () => import('@codemirror/lang-python').then((m) => m.python()))
 ```
 
-Grammars are imported on demand — zero cost until used. Switching language at runtime lazy-loads the new grammar and hot-swaps it into the live view:
+From then on every editor can use it. A change of the language loads the new grammar and swaps it into the live view:
 
 ```tsx
 editor.language.set('python') // loads @codemirror/lang-python, then swaps
 ```
+
+The same call adds a grammar that this package does not know, for example `registerLanguage('svelte', () => import('@replit/codemirror-lang-svelte').then((m) => m.svelte()))`.
+
+### Registering all of them: `@pyreon/code/languages-all`
+
+When the language comes from data that you do not control, as in a paste box or a file browser, one import registers the other 14:
+
+```ts
+import '@pyreon/code/languages-all'
+```
+
+Install the packages of the table with it. The entry is separate on purpose: a bundler follows every import in it, in the dev server and in the build, and an editor that only shows TypeScript never pays for that.
+
+### Loading a grammar yourself
 
 You rarely call the language API directly (`createEditor({ language })` and `editor.language.set()` handle loading), but the lower-level helpers are exported:
 
 ```tsx
 import { getAvailableLanguages, loadLanguage } from '@pyreon/code'
 
-getAvailableLanguages() // EditorLanguage[] — all 20 identifiers
+getAvailableLanguages() // ['plain', 'javascript', 'typescript', 'jsx', 'tsx', 'json']
 
 // Preload a grammar before mounting (e.g. to avoid a flash):
 const ext = await loadLanguage('typescript') // returns the CodeMirror Extension
 ```
-
-### Registering every grammar at once — `@pyreon/code/languages-all`
-
-`loadLanguage` and `editor.language.set()` pull one grammar on demand, which is the right default. When you need **every** built-in grammar registered up front, import the side-effect entry once:
-
-```ts
-import '@pyreon/code/languages-all'
-```
-
-It lives behind its own entry precisely so that importing it is a **decision**. A bundler's dependency scanner follows every specifier in that module at build (and dev-server-start) time, so this file is what the ~18 `@codemirror/lang-*` packages cost. An editor that only shows TS/TSX/JSON never reaches it and never pays for them.
-
-Reach for it when the language is chosen at runtime from data you do not control — a paste-a-snippet box, a file browser over an arbitrary repo — where lazy-loading per grammar buys nothing because you will hit most of them anyway.
 
 :::note[`loadLanguage` returns the extension]
 `loadLanguage(lang)` resolves to the loaded CodeMirror `Extension` (cached after the first load), not `void`. If the optional grammar package isn't installed, it resolves to an empty extension `[]` rather than throwing — the editor degrades to plain-text editing.
@@ -200,8 +216,6 @@ Reach for it when the language is chosen at runtime from data you do not control
 Two built-in themes ship as exported extensions, plus a resolver:
 
 ```tsx
-import { lightTheme, darkTheme, resolveTheme } from '@pyreon/code'
-
 // Switch dynamically
 editor.theme.set('dark') // 'light' | 'dark' string shorthands
 editor.theme.set('light')
@@ -359,7 +373,7 @@ const binding = bindEditorToSignal({
 binding.dispose()
 ```
 
-`bindEditorToSignal<T>(options)` returns an `EditorBinding` with a single `dispose()` method. The `signal` may be a real Pyreon `Signal<T>` **or** any `SignalLike<T>` — anything that exposes a `() => T` reader plus a `set(value)` writer (e.g. a `@pyreon/flow` accessor or a custom store), with an optional `peek()`.
+`bindEditorToSignal<T>(options)` returns an `EditorBinding` with a single `dispose()` method. The `signal` is a `Signal<T>` **or** any object that is read with `()` and written with `set(value)` (e.g. a wrapper around a flow or a custom store).
 
 **What it guarantees:**
 
@@ -470,33 +484,25 @@ instance.dispose() // tear down
 
 A `Tab` is `{ id?, name, language?, value, modified?, closable? }` — `id` defaults to `name`, `closable` defaults to `true`. The tab bar shows a dot on `modified` tabs and a `×` on `closable` ones; switching tabs caches the current content and restores the target's.
 
-## Vim / Emacs Mode
+## Vim Mode
 
-Vim and Emacs key modes are supported but their packages are **not bundled** — install the one you need and flip the config flag:
+Vim keys come from a package of their own, which only editors with `vim: true` load. Install it and set the flag:
 
-:::code-group
-
-```bash [vim]
+```bash
 bun add @replit/codemirror-vim
 ```
-
-```bash [emacs]
-bun add @replit/codemirror-emacs
-```
-
-:::
 
 ```tsx
 const editor = createEditor({
   value: 'hello world',
-  vim: true, // or emacs: true
+  vim: true,
 })
 ```
 
-If the corresponding package isn't installed, the flag is silently ignored (the editor still works with default keys).
+Without the package the editor keeps its default keys, and the console says so in development.
 
-:::warning[Don't enable both `vim` and `emacs`]
-Setting `vim: true` and `emacs: true` together is undefined — emacs wins. Pick one.
+:::warning[`emacs: true` has no effect for now]
+The Emacs package loses its key bindings in a production bundle.
 :::
 
 ## Accessing CodeMirror Directly
@@ -607,8 +613,8 @@ Returns an `EditorInstance`. See [Configuration](#configuration) for the full `c
 | `theme`      | `Signal<EditorTheme>`                             | `'light' \| 'dark' \| Extension`                           |
 | `readOnly`   | `Signal<boolean>`                                 | Read-only state                                            |
 | `focused`    | `Signal<boolean>`                                 | Focus state (the editor writes it on focus/blur)           |
-| `cursor`     | `Computed<&#123; line, col &#125;>`               | Cursor position, 1-based (read-only)                       |
-| `selection`  | `Computed<&#123; from, to, text &#125;>`          | Current selection (read-only)                              |
+| `cursor`     | `Computed<{ line, col }>`               | Cursor position, 1-based (read-only)                       |
+| `selection`  | `Computed<{ from, to, text }>`          | Current selection (read-only)                              |
 | `lineCount`  | `Computed<number>`                                | Number of lines (read-only)                                |
 | `view`       | `Signal<EditorView \| null>`                      | Underlying CodeMirror view; `null` until mounted           |
 | `config`     | `EditorConfig`                                    | The config object the instance was created with            |
@@ -653,8 +659,8 @@ Returns an `EditorInstance`. See [Configuration](#configuration) for the full `c
 | `search`                | `boolean`             | `true`      | Find & replace keymap                        |
 | `lint`                  | `boolean`             | `false`     | Lint gutter + lint-navigation keymap         |
 | `highlightIndentGuides` | `boolean`             | `true`      | Indent guide lines                           |
-| `vim`                   | `boolean`             | `false`     | Vim mode (needs `@replit/codemirror-vim`)    |
-| `emacs`                 | `boolean`             | `false`     | Emacs mode (needs `@replit/codemirror-emacs`)|
+| `vim`                   | `boolean`             | `false`     | Vim keys (needs `@replit/codemirror-vim`)    |
+| `emacs`                 | `boolean`             | `false`     | No effect for now                            |
 | `tabSize`               | `number`              | `2`         | Indent width in spaces                       |
 | `lineWrapping`          | `boolean`             | `false`     | Soft-wrap long lines                         |
 | `ariaLabel`             | `string`              | `'Code editor'` | Accessible name of the editing textbox   |
@@ -667,12 +673,12 @@ Returns an `EditorInstance`. See [Configuration](#configuration) for the full `c
 
 ### `bindEditorToSignal(options)`
 
-Two-way binding between an `EditorInstance` and a `SignalLike<T>`. Returns an `EditorBinding`.
+Two-way binding between an `EditorInstance` and a `Signal<T>`. Returns an `EditorBinding`.
 
 | Option         | Type                            | Description                                                       |
 | -------------- | ------------------------------- | ----------------------------------------------------------------- |
 | `editor`       | `EditorInstance`                | The editor to bind                                                |
-| `signal`       | `SignalLike<T>`                 | External state — a `Signal<T>` or any `() => T` + `set(v)` pair   |
+| `signal`       | `Signal<T>`                 | External state — a `Signal<T>` or any `() => T` + `set(v)` pair   |
 | `serialize`    | `(value: T) => string`          | Project external value into editor text (must be deterministic)   |
 | `parse`        | `(text: string) => T \| null`   | Parse editor text back; return `null` (or throw) on failure       |
 | `onParseError?`| `(error: Error) => void`        | Optional handler for parse failures                               |
@@ -688,7 +694,7 @@ Same `BindEditorToSignalOptions<T>` as above; returns `void`. Call inside a comp
 | Function                     | Returns               | Description                                                       |
 | ---------------------------- | --------------------- | ----------------------------------------------------------------- |
 | `loadLanguage(lang)`         | `Promise<Extension>`  | Lazy-load (+ cache) a grammar; `[]` if the optional pkg is absent |
-| `getAvailableLanguages()`    | `EditorLanguage[]`    | All 20 supported language identifiers                             |
+| `getAvailableLanguages()`    | `EditorLanguage[]`    | The registered languages: six, or 20 with `languages-all`         |
 | `registerLanguage(id, loader)` | `void`              | Register (or replace) a grammar: `registerLanguage('svelte', () => import('@replit/codemirror-lang-svelte').then((m) => m.svelte()))`. `loader` is a `LanguageLoader` (`() => Promise<Extension>`) |
 
 ### `openSearchPanel(editor)`
@@ -717,7 +723,7 @@ Returns a CodeMirror `Extension` — the canvas code-overview minimap. Equivalen
 
 ### Exported types
 
-`EditorConfig`, `EditorInstance`, `EditorLanguage`, `EditorTheme`, `GutterMarker`, `LanguageLoader`, `CodeEditorProps`, `DiffEditorProps`, `Tab`, `TabbedEditorConfig`, `TabbedEditorInstance`, `TabbedEditorProps`, plus `BindEditorToSignalOptions`, `EditorBinding`, and `SignalLike` from the binding module.
+`EditorConfig`, `EditorInstance`, `EditorLanguage`, `EditorTheme`, `GutterMarker`, `LanguageLoader`, `CodeEditorProps`, `DiffEditorProps`, `Tab`, `TabbedEditorConfig`, `TabbedEditorInstance`, `TabbedEditorProps`, plus `BindEditorToSignalOptions`, `EditorBinding`, and `Signal` from the binding module.
 
 ## Content Security Policy
 
@@ -751,7 +757,7 @@ It compiles to `WKWebView` on iOS, an Android `WebView`, and an `<iframe srcdoc>
 
 ## Bundle Size
 
-`@pyreon/code` is built on CodeMirror 6 instead of Monaco. Language grammars are `optionalDependencies` loaded on demand by `loadLanguage`, so a JSON-only editor never downloads the Rust, C++, or Markdown grammar; Vim and Emacs key modes are optional and not bundled at all.
+`@pyreon/code` is built on CodeMirror 6 instead of Monaco. Each grammar is a chunk of its own that loads on demand, so a JSON-only editor never downloads the Rust, C++, or Markdown grammar; Vim and Emacs key modes are optional and not bundled at all.
 
 Measured with esbuild (ESM, minify, tree-shake, code-split) + gzip -9 — reproduce with `bun run --filter=@pyreon/code bench`.
 

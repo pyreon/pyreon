@@ -64,11 +64,11 @@ describe('gen-docs — rx snapshot', () => {
       const query = signal('')
       const matches = search(users, query, ['name', 'department'])
 
-      // Timing — debounce/throttle a SIGNAL value (returns ReadableSignal + dispose;
+      // Timing — debounce/throttle a SIGNAL value (returns ReadonlySignal + dispose;
       // value-level, not collection operators). Auto-torn-down inside a component /
       // effectScope; call dispose() for standalone usage:
-      const debounced = debounce(query, 300)     // ReadableSignal<string> & { dispose }
-      const throttled = rx.throttle(query, 100)  // ReadableSignal<string> & { dispose }
+      const debounced = debounce(query, 300)     // ReadonlySignal<string> & { dispose }
+      const throttled = rx.throttle(query, 100)  // ReadonlySignal<string> & { dispose }
       effect(() => {
         matches()
       })

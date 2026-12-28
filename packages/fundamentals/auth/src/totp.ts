@@ -1,3 +1,4 @@
+import { numberOption, storedCount } from './number-option'
 import { timingSafeEqual } from './oidc'
 
 /** RFC 6238 TOTP (HMAC-SHA1, 6 digits, 30 s) on Web Crypto — compatible with Google Authenticator and friends. */
@@ -52,6 +53,9 @@ const MIN_SECRET_BYTES = 16
 /** The 80-bit secrets some older enrolments issued (`allowShortSecret`). */
 const LEGACY_MIN_SECRET_BYTES = 10
 
+/** Most steps to each side `verifyTotp` accepts: ±5 minutes at 30 s. */
+const MAX_WINDOW = 10
+
 function hotpKey(secret: string, allowShort: boolean | undefined): Promise<CryptoKey> {
   const raw = base32Decode(secret)
   // A short secret makes codes guessable offline: a setup error, not a wrong code.
@@ -102,11 +106,11 @@ async function hotp(key: CryptoKey, counter: number, digits: number): Promise<st
 /** The current code for `secret` (base32). Throws on an empty secret or invalid parameters. */
 export async function totp(secret: string, opts: TotpOptions & { now?: number | undefined } = {}): Promise<string> {
   const { period, digits } = params(opts)
-  return hotp(await hotpKey(secret, opts.allowShortSecret), Math.floor((opts.now ?? Date.now()) / 1000 / period), digits)
+  return hotp(await hotpKey(secret, opts.allowShortSecret), Math.floor(numberOption(opts.now ?? Date.now(), 'now') / 1000 / period), digits)
 }
 
 /**
- * Verify a code within ±`window` steps (default 1). Returns the matched step counter so the caller
+ * Verify a code within ±`window` steps (0 to 10, default 1). Returns the matched step counter so the caller
  * can store it and reject replay of the same code (a code must be single-use).
  */
 export async function verifyTotp(
@@ -115,18 +119,18 @@ export async function verifyTotp(
   opts: TotpOptions & { now?: number | undefined; window?: number | undefined; lastUsedStep?: number | undefined } = {},
 ): Promise<{ ok: true; step: number } | { ok: false }> {
   const { period, digits } = params(opts)
+  const w = numberOption(opts.window ?? 1, 'window', { max: MAX_WINDOW, whole: true })
+  const last = storedCount(opts.lastUsedStep, 'lastUsedStep')
   // The key first: an empty secret throws instead of reading as a wrong code.
   const key = await hotpKey(secret, opts.allowShortSecret)
   if (code.length !== digits || !/^\d+$/.test(code)) return { ok: false }
-  const now = opts.now ?? Date.now()
-  const base = Math.floor(now / 1000 / period)
-  const w = opts.window ?? 1
+  const base = Math.floor(numberOption(opts.now ?? Date.now(), 'now') / 1000 / period)
   let hit = -1
   for (let d = -w; d <= w; d++) {
     const step = base + d
     if (timingSafeEqual(await hotp(key, step, digits), code)) hit = step
   }
-  if (hit < 0 || (opts.lastUsedStep !== undefined && hit <= opts.lastUsedStep)) return { ok: false }
+  if (hit < 0 || (last !== undefined && hit <= last)) return { ok: false }
 
   return { ok: true, step: hit }
 }

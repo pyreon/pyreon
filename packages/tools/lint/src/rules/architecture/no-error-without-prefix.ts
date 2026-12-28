@@ -1,4 +1,4 @@
-import type { Rule, VisitorCallbacks } from '../../types'
+import type { Fix, Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
 import { getNearestPackageName } from '../../utils/project-deps'
 import { isTestFile } from '../../utils/file-roles'
@@ -18,6 +18,11 @@ function hasFrameworkPrefix(message: string): boolean {
   // literal `[Pyreon]` would force `[Pyreon] [Pyreon Router] …`, which is worse
   // for the reader than what it replaces.
   return /^\[(Pyreon[\]\s]|@pyreon\/)/.test(message)
+}
+
+/** Insert the prefix behind the opening quote, so that escapes in the text stay as written. */
+function prefixFix(text: any): Fix {
+  return { span: { start: text.start + 1, end: text.start + 1 }, replacement: '[Pyreon] ' }
 }
 
 export const noErrorWithoutPrefix: Rule = {
@@ -62,15 +67,11 @@ export const noErrorWithoutPrefix: Rule = {
         if (firstArg.type === 'Literal' || firstArg.type === 'StringLiteral') {
           const value = firstArg.value as string
           if (typeof value === 'string' && !hasFrameworkPrefix(value)) {
-            const argSpan = getSpan(firstArg)
-            // Fix: add [Pyreon] prefix
-            const quote = context.getSourceText()[argSpan.start]
-            const fixedValue = `${quote}[Pyreon] ${value}${quote}`
             context.report({
               message:
                 'Error message missing `[Pyreon]` prefix — all framework errors should be prefixed for identification.',
               span: getSpan(node),
-              fix: { span: argSpan, replacement: fixedValue },
+              fix: prefixFix(firstArg),
             })
           }
         }
@@ -81,14 +82,11 @@ export const noErrorWithoutPrefix: Rule = {
             const first = quasis[0]
             const raw = first.value?.raw ?? first.value?.cooked ?? ''
             if (!hasFrameworkPrefix(raw)) {
-              const argSpan = getSpan(firstArg)
-              const source = context.getSourceText().slice(argSpan.start, argSpan.end)
-              const fixed = source.replace(/^`/, '`[Pyreon] ')
               context.report({
                 message:
                   'Error message missing `[Pyreon]` prefix — all framework errors should be prefixed for identification.',
                 span: getSpan(node),
-                fix: { span: argSpan, replacement: fixed },
+                fix: prefixFix(firstArg),
               })
             }
           }

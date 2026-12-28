@@ -109,19 +109,26 @@ export const Book = /* @__PURE__ */ s.object({
 ## Using it
 
 ```tsx
-import { For, Show } from '@pyreon/core'
+import { Async, For } from '@pyreon/core'
 import { useCreateBook, useListBooks } from './gen'
 
 function Books() {
   const books = useListBooks()
   return (
-    <Show when={() => !books.isPending()} fallback={<p>Loading…</p>}>
-      <ul>
-        <For each={() => books.data() ?? []} by={(b) => b.id}>
-          {(b) => <li>{b.title}</li>}
-        </For>
-      </ul>
-    </Show>
+    <Async
+      of={books}
+      pending={<p>Loading…</p>}
+      error={() => <p role="alert">The books did not load.</p>}
+      empty={<p>No books yet.</p>}
+    >
+      {(rows) => (
+        <ul>
+          <For each={rows} by={(b) => b.id}>
+            {(b) => <li>{b.title}</li>}
+          </For>
+        </ul>
+      )}
+    </Async>
   )
 }
 
@@ -135,7 +142,7 @@ function AddBook() {
 }
 ```
 
-Every field on a query result is a signal, so you call it: `books.data()`, not `books.data`. And look at what `AddBook` does not do: invalidate anything. A generated mutation refetches every query at or below the collection it changes, so `POST /books` refreshes `listBooks` and `getBook` on success. Pass `invalidates` to change that list, or `[]` to turn it off.
+`<Async>` takes the query as it is and shows one of four things: the waiting text, the error, the empty text or the rows. Every field on a query result is a signal, so where you read one yourself you call it: `books.data()`, not `books.data`. And look at what `AddBook` does not do: invalidate anything. A generated mutation refetches every query at or below the collection it changes, so `POST /books` refreshes `listBooks` and `getBook` on success. Pass `invalidates` to change that list, or `[]` to turn it off.
 
 When you do need a key, it comes from the endpoint, so it survives a path change: `keys.books.listBooks.all` matches every call of that endpoint and `keys.books.listBooks.of(args)` matches one. A hook with a path parameter takes an accessor, `useGetBook(() => ({ params: { bookId: id() } }))`, and returning `undefined` from it holds the request until the arguments are ready instead of firing it with a placeholder.
 
@@ -157,7 +164,7 @@ it('shows the empty state', async () => {
 })
 
 it('shows the error state', async () => {
-  mockOperation('getBook', { status: 500, json: { message: 'down' }, delay: 50 })
+  mockOperation('getBook', { status: 500, json: { message: 'down' }, delayMs: 50 })
 })
 ```
 

@@ -9,15 +9,13 @@
  *
  *     ○ 5 prerendered pages (2.20 MB html)
  *
- * and exited 0, while one of those "pages" was a 356-byte empty shell. The
- * failure existed only in a `console.error` above the summary and in
- * `dist/_pyreon-ssg-errors.json`, which nothing reads.
+ * while one of those "pages" was a 356-byte empty shell.
  *
- * Continuing past a failed path is deliberate — one bad route should not kill
- * a thousand-page build, which is what `ssg.onPathError` and the errors
- * artifact are for. Reporting it as a success is not. This module carries the
- * real numbers the short distance between the two plugins so the summary can
- * say what happened.
+ * Continuing past a failed path is deliberate: every page is tried and every
+ * error is printed before a build without a server ends with an error, and a
+ * build with one goes on because its server renders the page. This module carries the real
+ * numbers the short distance between the two plugins so the summary can say
+ * what happened.
  *
  * Module state rather than a `globalThis` seam: both plugins live in THIS
  * package and run in the same process within one build, so there is no
@@ -29,8 +27,12 @@
 export interface SsgOutcome {
   /** Paths that produced real HTML. */
   rendered: number
-  /** Paths whose render threw; their shells may still be on disk. */
+  /** Size of that HTML. */
+  bytes: number
+  /** Paths without a page because their render threw. */
   failed: number
+  /** Patterns of the routes without any page, because their `getStaticPaths` failed. */
+  failedRoutes: string[]
   /** Where the failures are recorded, when the artifact was written. */
   errorArtifact?: string
 }

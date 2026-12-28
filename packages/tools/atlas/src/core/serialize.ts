@@ -1,6 +1,8 @@
 /**
  * Serialisation helpers for the catalog file.
  */
+import { _isVNodeLike } from '@pyreon/core/internal'
+
 /**
  * `JSON.stringify` replacer for the catalog file.
  *
@@ -19,16 +21,9 @@ export function catalogReplacer(_key: string, value: unknown): unknown {
 }
 
 /**
- * A vnode as `h()` builds it: `{ type, props, children[] }`. The type may be a
- * tag STRING, so the shape is what identifies it — an object that merely has
- * a `type` field is data.
+ * A vnode (or a compiled template) as JSX and `h()` create it. A plain object
+ * is data, whatever its keys are.
  */
 export function looksLikeVNode(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const v = value as { type?: unknown; props?: unknown; children?: unknown }
-  return (
-    (typeof v.type === 'string' || typeof v.type === 'function' || typeof v.type === 'symbol') &&
-    typeof v.props === 'object' &&
-    Array.isArray(v.children)
-  )
+  return _isVNodeLike(value)
 }

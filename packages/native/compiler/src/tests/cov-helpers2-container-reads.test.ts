@@ -40,8 +40,8 @@ describe('useFetch container — the CALL form (what shared source actually writ
     expect(annot(`  const a = computed(() => q.data())`, 'a')).toContain('var a: Q?')
   })
 
-  it('`q.isPending()` is a boolean', () => {
-    expect(annot(`  const b = computed(() => q.isPending())`, 'b')).toContain('var b: Bool')
+  it('`q.pending()` is a boolean', () => {
+    expect(annot(`  const b = computed(() => q.pending())`, 'b')).toContain('var b: Bool')
   })
 
   it('`q.error()` is an OPTIONAL — a bare error is not a Bool condition on either target', () => {
@@ -64,13 +64,13 @@ describe('useFetch container — the CALL form (what shared source actually writ
 })
 
 describe('useFetch container — the MEMBER form', () => {
-  it('`q.data` / `q.isPending` mirror the call-form branch', () => {
-    expect(annot(`  const b = computed(() => q.isPending)`, 'b')).toContain('var b: Bool')
+  it('`q.data` / `q.pending` mirror the call-form branch', () => {
+    expect(annot(`  const b = computed(() => q.pending)`, 'b')).toContain('var b: Bool')
     expect(annot(`  const a = computed(() => q.data)`, 'a', 'Q[]')).toContain('var a: [Q]')
   })
 
   it('Kotlin reads the same container fields', () => {
-    const out = kotlin(fetchApp(`  const b = computed(() => q.isPending())`))
+    const out = kotlin(fetchApp(`  const b = computed(() => q.pending())`))
     expect(out).toContain('q.isPending')
   })
 })

@@ -23,14 +23,14 @@
  * for unit-test access, never re-exported from `@pyreon/zero/server`.
  */
 
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { applyDocumentAttrs } from '@pyreon/head/ssr'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
-import { innerPyreonOptions } from './inner-pyreon-options'
+import { innerPyreonOptions, outerTold } from './inner-pyreon-options'
 import { isRoutePath } from './route-path'
 
 /**
@@ -49,11 +49,12 @@ import { isRoutePath } from './route-path'
  * `import('sharp')`, exactly what an npm consumer of zero gets: present →
  * loaded on first use, absent → only that feature fails.
  *
- * Edge builds (`noExternal: true`, webworker) are left as they are: a worker
+ * A self-contained build bundles every other package and keeps these external
+ * too. Edge builds (`noExternal: true`, webworker) are left as they are: a worker
  * cannot load a native addon either way.
  */
 export const OPTIONAL_NATIVE_PEERS: readonly string[] = ['sharp']
-import type { ZeroConfig } from './types'
+import type { AdapterCapabilities, ZeroConfig } from './types'
 
 /**
  * The kind of synthetic entry to render. SSG needs a full per-path
@@ -259,6 +260,16 @@ export interface BuildSsrBundleOptions {
    */
   edge?: boolean
   /**
+   * Bundle the npm packages of a Node server too, for a host that gets the
+   * output folder and no `node_modules` (`AdapterCapabilities.selfContained`).
+   * `OPTIONAL_NATIVE_PEERS`, Vite and Node's builtins stay imports.
+   */
+  selfContained?: boolean
+  /** The export conditions of the runtime, see `runtimeConditions`. Node's when left out. */
+  conditions?: readonly string[] | undefined
+  /** Where a self-contained build says what is not in the bundle: this build's own logger shows errors only. */
+  warn?: (message: string) => void
+  /**
    * Extra compile-time constants for the server bundle, merged into its
    * `define`. The SSR post-step passes `__ZERO_CLIENT_PRELOAD__` (the
    * client-start modulepreload sets read from the client manifest, #4371).
@@ -331,6 +342,7 @@ export async function collectUserPluginObjects(plugins: PluginOption | undefined
     out.add(value)
   }
   await visit(plugins)
+
   return out
 }
 
@@ -554,6 +566,95 @@ export default { AsyncLocalStorage }
   }
 }
 
+/** The npm package that a file belongs to: the last one in its path. None for `@pyreon/*`, a part of every server bundle. */
+function npmPackageOf(file: string): string | undefined {
+  const name = /^.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/.exec(file)?.[1]
+
+  return name && /^@pyreon[\\/]/.test(name) ? undefined : name
+}
+
+/**
+ * For a Node server bundle that holds its npm packages. An import that a
+ * PACKAGE makes and that cannot be bundled stays an import, so it fails when it
+ * runs, with the error of the runtime, as if Node loaded the package from
+ * `node_modules`. Packages do this on purpose: they try an optional package or a
+ * native addon and go on without it. Vite would stop the build. An import of
+ * the app itself, or of `@pyreon/*`, that does not resolve still does.
+ *
+ * Nothing can go on without a STATIC import, so `warn` names it, if its file is
+ * in the bundle. That holds for the app's own import of a native package too.
+ */
+export function bundledPackagesPlugin(warn: (message: string) => void): Plugin {
+  // What to say about a file, if the bundle has it.
+  const missing = new Map<string, string>()
+
+  return {
+    name: 'pyreon-zero-bundled-packages',
+    enforce: 'pre',
+    async resolveId(id, importer, options) {
+      if (!importer || id.startsWith('\0')) return null
+      const name = npmPackageOf(importer)
+      // The package to install. None for a file, and for a module that a runtime brings, such as `cloudflare:workers`.
+      const wanted = /^(?:@[^/]+\/)?[^@./#][^/:]*(?![^/])/.exec(id)?.[0]
+      const isStatic = options.kind === 'import-statement'
+      if (isStatic && wanted && OPTIONAL_NATIVE_PEERS.includes(wanted)) {
+        missing.set(
+          `[Pyreon] ${name ? `"${name}"` : 'Your app'} imports "${id}", a native package, which the server bundle cannot have. ` +
+            `The server fails where it loads ${importer}. Use a package without native code there.`,
+          importer,
+        )
+      }
+      if (!name) return null
+      // Vite throws for a path that a package does not export.
+      const found = await this.resolve(id, importer, { ...options, skipSelf: true }).catch(() => null)
+      if (found && !/\.node$|__vite-optional-peer-dep/.test(found.id)) return found
+      if (isStatic) {
+        missing.set(
+          `[Pyreon] "${name}" imports "${id}", which was not found or is a native addon, so the server bundle does not have it. ` +
+            `The server fails where it loads ${importer}.${wanted ? ` Install "${wanted}" if your app uses that part of "${name}".` : ''}`,
+          importer,
+        )
+      }
+
+      return { id, external: true }
+    },
+    generateBundle(_options, bundle) {
+      const files = new Set(Object.values(bundle).flatMap((chunk) => (chunk.type === 'chunk' ? Object.keys(chunk.modules) : [])))
+      for (const [message, file] of missing) if (files.has(file)) warn(message)
+    },
+  }
+}
+
+/** How the npm packages get into a server bundle that holds all of them. */
+function packagePlugins({ edge, selfContained, warn = console.warn }: BuildSsrBundleOptions): Plugin[] {
+  if (edge) return [edgeNodeBuiltinsPlugin()]
+
+  return selfContained ? [bundledPackagesPlugin(warn)] : []
+}
+
+/**
+ * The export conditions of the runtime that an adapter's server runs in. Not
+ * `browser` for a worker: the bundle reaches build code, whose browser builds
+ * want WebAssembly packages.
+ */
+export function runtimeConditions({ conditions, edgeRoutes }: AdapterCapabilities = {}): readonly string[] {
+  return conditions ?? (edgeRoutes === 'native' ? ['workerd', 'worker'] : ['node'])
+}
+
+/**
+ * Which npm packages the server bundle holds, beside `@pyreon/*`, and which
+ * build of them: the one for the place the server runs in. (A package linked
+ * from a workspace gives its source, see `linked-source.ts` of the Vite plugin.)
+ */
+function packagesOf({ edge, selfContained, conditions = runtimeConditions() }: BuildSsrBundleOptions): NonNullable<UserConfig['ssr']> {
+  const resolve = { conditions: ['module', ...(edge ? ['worker', 'browser'] : conditions), 'development|production'] }
+  if (edge) return { target: 'webworker', noExternal: true, resolve }
+  // `@pyreon/zero/server` names Vite in build code, which a server never runs.
+  if (selfContained) return { external: [...OPTIONAL_NATIVE_PEERS, 'vite'], noExternal: true, resolve }
+
+  return { external: [...OPTIONAL_NATIVE_PEERS], resolve }
+}
+
 /**
  * Run a programmatic Vite `build()` against the synthetic entry.
  *
@@ -691,29 +792,26 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // `inner-pyreon-options.ts` for the per-option split and why it is typed
       // as a total Record.
       plugins: [
-        ...(options.edge ? [edgeNodeBuiltinsPlugin()] : []),
+        ...packagePlugins(options),
         syntheticEntryResolvePlugin(options.entryPath, options.root),
         pyreon(innerPyreonOptions(forwardable)),
         zeroPlugin(innerZeroConfig),
         ...userPlugins,
       ] as Plugin[],
-      ...(options.edge
-        ? { ssr: { target: 'webworker' as const, noExternal: true as const } }
-        : { ssr: { external: [...OPTIONAL_NATIVE_PEERS] } }),
-      // NOTE this REPLACES the user's whole `resolve` block, so a
+      ssr: packagesOf(options),
+      // NOTE the user's `resolve` block is not carried over, so a
       // `resolve.alias` from their vite.config does not reach this build. That
       // is an un-threaded surface, NOT a known failure — if an alias ever turns
       // out to be load-bearing for a prerendered route, thread it the way
       // `base` / `assetsInlineLimit` / `assetsDir` are threaded above, each
       // with the bug that motivated it.
-      resolve: { conditions: ['bun'] },
       ...(options.css !== undefined ? { css: options.css } : {}),
       // Vite leaves `process.env.NODE_ENV` as a RUNTIME read in SSR builds,
       // and the scaffolded Dockerfiles / wrangler config never set it — so
       // the deployed server ran in development mode: dev-only diagnostics
       // on, server-action errors returning raw `err.message`. This bundle is
       // a production artifact by definition.
-      define: { 'process.env.NODE_ENV': JSON.stringify('production'), ...options.define },
+      define: { 'process.env.NODE_ENV': JSON.stringify('production'), ...outerTold(forwardable), ...options.define },
       build: buildInnerBuildOptions(options),
     })
   } finally {
@@ -786,7 +884,7 @@ export async function materializeEntry(entryPath: string, source: string): Promi
  * content or the FULL new content, never a half-written file.
  *
  * Used for manifests that adapters consume (`_redirects`,
- * `_pyreon-ssg-paths.json`, `_pyreon-revalidate.json`, etc.). A SIGINT
+ * `_pyreon-ssg-paths.json`, etc.). A SIGINT
  * during a sequential plain-`writeFile` chain in `closeBundle` would
  * leave partial state: half the manifests pointing at the new render,
  * half the old. Atomic writes mean each manifest is independently
@@ -797,12 +895,13 @@ export async function materializeEntry(entryPath: string, source: string): Promi
  * invariants), and the rename-per-page cost on 10k-path sites would
  * be significant.
  *
+ * The temp name is random: containers that share a folder can have the same
+ * process id, and would write and rename one temp file.
+ *
  * @internal
  */
-let _atomicSeq = 0
-
 export async function writeFileAtomic(target: string, content: string | Uint8Array): Promise<void> {
-  const tmp = `${target}.tmp.${process.pid}.${++_atomicSeq}`
+  const tmp = `${target}.tmp.${randomUUID()}`
   try {
     await writeFile(tmp, content)
     await rename(tmp, target)

@@ -6,6 +6,7 @@ export const reactivityPlugin: CompilerPlugin = {
   apiVersion: 2,
   modules: ['@pyreon/reactivity'],
   intrinsicCalls: { signal: 'signal', computed: 'computed' },
+  exportRoles: { signal: 'definition', computed: 'definition', effect: 'later', renderEffect: 'later', watch: 'later', onCleanup: 'later' },
   unlowered: {
     '@pyreon/reactivity': {
       advice:

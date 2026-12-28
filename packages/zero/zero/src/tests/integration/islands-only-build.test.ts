@@ -118,6 +118,11 @@ describe('islands-only pages — built SSG output', () => {
     expect(holding('pyreon-server-island')).toEqual([])
   })
 
+  it('an app without `zero({ i18n })` ships no locale code for islands', () => {
+    // The message of `configuredLocale` (i18n-locale-path.ts), which `island-locale.ts` brings with it.
+    expect(holding('not one of the configured locales')).toEqual([])
+  })
+
   it('an app page declares no island hydration code (an app with app pages keeps it in the islands runtime)', () => {
     // `data-island-hydrated` is what the island hydrator stamps
     // (`@pyreon/server/client`); only an islands-only page loads it.

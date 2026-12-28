@@ -4,7 +4,6 @@ import { PyreonUI } from '@pyreon/ui-core'
 import { font, gradient, inset, paper, radius, text, touch } from '../theme'
 import { el, focusRing, tone, txt, type LinkAttrs } from './bases'
 import { Glyph } from './glyph'
-import { useLinkClick } from './link'
 import { Eyebrow, Lede, renderInline } from './type'
 
 const CardFrame = el
@@ -69,7 +68,6 @@ export function GlowCard(props: {
   'aria-label'?: string | undefined
   children?: VNodeChild
 }) {
-  const click = useLinkClick()
   const href = props.href
   const inner = (
     <CardInner state={props.state ?? 'default'} size={props.padding ?? 'card'}>
@@ -85,7 +83,7 @@ export function GlowCard(props: {
     )
   }
   return (
-    <CardFrame tag="a" href={href} variant="link" aria-label={props['aria-label']} onClick={click(href)} data-card="">
+    <CardFrame tag="a" href={href} variant="link" aria-label={props['aria-label']} data-card="">
       {inner}
     </CardFrame>
   )

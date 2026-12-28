@@ -88,8 +88,8 @@ describe('chainable .actions() — accumulating composition', () => {
     expect(m.report()).toBe(10)
   })
 
-  it('within ONE .actions() block, actions can call each other via self proxy', () => {
-    // The live self proxy returns the FINAL instance, so forward references
+  it('within ONE .actions() block, actions can call each other via self', () => {
+    // `self` is the FINAL instance, so forward references
     // within a single .actions() block work as long as the call happens at
     // invocation time (not at factory-evaluation time).
     const M = model({ state: { count: 0 } })

@@ -22,7 +22,7 @@ function mockCtx(path: string, ip = '1.2.3.4') {
 
 describe('rateLimitMiddleware', () => {
   it('allows requests under the limit', () => {
-    const mw = rateLimitMiddleware({ max: 5, window: 60 })
+    const mw = rateLimitMiddleware({ max: 5, windowMs: 60_000 })
     const ctx = mockCtx('/api/posts')
     const result = mw(ctx)
     expect(result).toBeUndefined()
@@ -31,7 +31,7 @@ describe('rateLimitMiddleware', () => {
   })
 
   it('blocks requests over the limit', () => {
-    const mw = rateLimitMiddleware({ max: 3, window: 60 })
+    const mw = rateLimitMiddleware({ max: 3, windowMs: 60_000 })
     for (let i = 0; i < 3; i++) {
       mw(mockCtx('/api', '10.0.0.1'))
     }
@@ -46,7 +46,7 @@ describe('rateLimitMiddleware', () => {
     // only) X-Forwarded-For entry is the proxy-written client address. Without
     // that declaration the header is deliberately NOT read — see the
     // "forwarded headers" describe below.
-    const mw = rateLimitMiddleware({ max: 2, window: 60, trustProxy: true })
+    const mw = rateLimitMiddleware({ max: 2, windowMs: 60_000, trustProxy: true })
     mw(mockCtx('/api', '1.1.1.1'))
     mw(mockCtx('/api', '1.1.1.1'))
 
@@ -57,7 +57,7 @@ describe('rateLimitMiddleware', () => {
   })
 
   it('respects include patterns', () => {
-    const mw = rateLimitMiddleware({ max: 1, window: 60, include: ['/api/*'] })
+    const mw = rateLimitMiddleware({ max: 1, windowMs: 60_000, include: ['/api/*'] })
 
     // Non-API path should not be rate limited
     const ctx1 = mockCtx('/about', '3.3.3.3')
@@ -73,7 +73,7 @@ describe('rateLimitMiddleware', () => {
   it('respects exclude patterns', () => {
     const mw = rateLimitMiddleware({
       max: 1,
-      window: 60,
+      windowMs: 60_000,
       exclude: ['/api/health'],
     })
 
@@ -84,14 +84,14 @@ describe('rateLimitMiddleware', () => {
   })
 
   it('sets Retry-After header on 429', async () => {
-    const mw = rateLimitMiddleware({ max: 1, window: 30 })
+    const mw = rateLimitMiddleware({ max: 1, windowMs: 30_000 })
     mw(mockCtx('/api', '5.5.5.5'))
     const result = mw(mockCtx('/api', '5.5.5.5'))
     expect(result?.headers.get('Retry-After')).toBeTruthy()
   })
 
   it('decrements remaining count', () => {
-    const mw = rateLimitMiddleware({ max: 5, window: 60 })
+    const mw = rateLimitMiddleware({ max: 5, windowMs: 60_000 })
     for (let i = 0; i < 3; i++) {
       mw(mockCtx('/api', '6.6.6.6'))
     }
@@ -103,8 +103,8 @@ describe('rateLimitMiddleware', () => {
   it('supports custom key function', () => {
     const mw = rateLimitMiddleware({
       max: 1,
-      window: 60,
-      keyFn: (ctx) => ctx.req.headers.get('Authorization') ?? 'anon',
+      windowMs: 60_000,
+      key: (ctx) => ctx.req.headers.get('Authorization') ?? 'anon',
     })
 
     // Same auth token should share limit
@@ -130,7 +130,7 @@ describe('rateLimitMiddleware', () => {
     // was declared but never enforced. Observable proxy: once the cap
     // is hit the OLDEST tracker is evicted, so a victim seen before a
     // >cap flood is treated as fresh again (counter reset).
-    const mw = rateLimitMiddleware({ max: 5, window: 60, trustProxy: true })
+    const mw = rateLimitMiddleware({ max: 5, windowMs: 60_000, trustProxy: true })
 
     const victim = mockCtx('/api', 'victim-ip')
     mw(victim)
@@ -173,7 +173,7 @@ function ctxWith(headers: Record<string, string>, path = '/api') {
 describe('forwarded headers are only read when a proxy is declared', () => {
   it('a ROTATING X-Forwarded-For is still limited by default', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const mw = rateLimitMiddleware({ max: 3, window: 60 })
+    const mw = rateLimitMiddleware({ max: 3, windowMs: 60_000 })
 
     // Each request claims a brand-new client address.
     expect(mw(ctxWith({ 'X-Forwarded-For': '9.0.0.1' }))).toBeUndefined()
@@ -186,10 +186,10 @@ describe('forwarded headers are only read when a proxy is declared', () => {
 
   it('warns ONCE per process that every caller shares one bucket', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const mw = rateLimitMiddleware({ max: 50, window: 60 })
+    const mw = rateLimitMiddleware({ max: 50, windowMs: 60_000 })
     mw(ctxWith({ 'X-Forwarded-For': '9.0.0.1' }))
     mw(ctxWith({ 'X-Forwarded-For': '9.0.0.2' }))
-    rateLimitMiddleware({ max: 50, window: 60 })(ctxWith({}))
+    rateLimitMiddleware({ max: 50, windowMs: 60_000 })(ctxWith({}))
     expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0]?.[0])).toContain('trustProxy')
     warn.mockRestore()
@@ -199,7 +199,7 @@ describe('forwarded headers are only read when a proxy is declared', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     // One declared proxy: the trustworthy entry is the LAST one, which that
     // proxy wrote. The attacker controls only what precedes it.
-    const mw = rateLimitMiddleware({ max: 2, window: 60, trustProxy: true })
+    const mw = rateLimitMiddleware({ max: 2, windowMs: 60_000, trustProxy: true })
 
     // Attacker connects through the proxy, forging a victim address in front.
     mw(ctxWith({ 'X-Forwarded-For': 'victim.ip, attacker.ip' }))
@@ -215,7 +215,7 @@ describe('forwarded headers are only read when a proxy is declared', () => {
   })
 
   it('trustProxy: true keys on the LAST entry', () => {
-    const mw = rateLimitMiddleware({ max: 1, window: 60, trustProxy: true })
+    const mw = rateLimitMiddleware({ max: 1, windowMs: 60_000, trustProxy: true })
     mw(ctxWith({ 'X-Forwarded-For': 'aaa, shared.proxy.client' }))
     // Different head, same tail → same bucket.
     const second = mw(ctxWith({ 'X-Forwarded-For': 'bbb, shared.proxy.client' }))
@@ -223,7 +223,7 @@ describe('forwarded headers are only read when a proxy is declared', () => {
   })
 
   it('trustProxy: n keys on the n-th entry from the right', () => {
-    const mw = rateLimitMiddleware({ max: 1, window: 60, trustProxy: 2 })
+    const mw = rateLimitMiddleware({ max: 1, windowMs: 60_000, trustProxy: 2 })
     mw(ctxWith({ 'X-Forwarded-For': 'junk, real.client, edge.proxy' }))
     const second = mw(ctxWith({ 'X-Forwarded-For': 'other, real.client, edge.proxy' }))
     expect(second?.status).toBe(429)
@@ -234,7 +234,7 @@ describe('forwarded headers are only read when a proxy is declared', () => {
 
   it('a chain SHORTER than the declared hop count is discarded, not walked leftward', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const mw = rateLimitMiddleware({ max: 1, window: 60, trustProxy: 3 })
+    const mw = rateLimitMiddleware({ max: 1, windowMs: 60_000, trustProxy: 3 })
     // Only one entry — the config does not describe reality, so this falls
     // through to the shared bucket rather than trusting the client's claim.
     mw(ctxWith({ 'X-Forwarded-For': 'client.claim' }))
@@ -246,19 +246,19 @@ describe('forwarded headers are only read when a proxy is declared', () => {
 
   it('reads X-Real-IP only when a proxy is declared', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const untrusting = rateLimitMiddleware({ max: 1, window: 60 })
+    const untrusting = rateLimitMiddleware({ max: 1, windowMs: 60_000 })
     untrusting(ctxWith({ 'X-Real-IP': 'a' }))
     expect(untrusting(ctxWith({ 'X-Real-IP': 'b' }))?.status).toBe(429)
     warn.mockRestore()
 
-    const trusting = rateLimitMiddleware({ max: 1, window: 60, trustProxy: true })
+    const trusting = rateLimitMiddleware({ max: 1, windowMs: 60_000, trustProxy: true })
     trusting(ctxWith({ 'X-Real-IP': 'a' }))
     expect(trusting(ctxWith({ 'X-Real-IP': 'b' }))).toBeUndefined()
   })
 
   it('prefers a host-supplied transport peer over the shared bucket', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const mw = rateLimitMiddleware({ max: 1, window: 60 })
+    const mw = rateLimitMiddleware({ max: 1, windowMs: 60_000 })
 
     const a = ctxWith({ 'X-Forwarded-For': 'spoofed' })
     ;((a.req as unknown) as Record<symbol, unknown>)[Symbol.for('pyreon.remoteAddress')] = '203.0.113.9'
@@ -276,12 +276,12 @@ describe('forwarded headers are only read when a proxy is declared', () => {
     warn.mockRestore()
   })
 
-  it('an explicit keyFn wins over every header rule', () => {
+  it('an explicit key wins over every header rule', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const mw = rateLimitMiddleware({
       max: 1,
-      window: 60,
-      keyFn: (ctx) => ctx.req.headers.get('Authorization') ?? 'anon',
+      windowMs: 60_000,
+      key: (ctx) => ctx.req.headers.get('Authorization') ?? 'anon',
     })
     mw(ctxWith({ Authorization: 'Bearer t', 'X-Forwarded-For': 'one' }))
     expect(mw(ctxWith({ Authorization: 'Bearer t', 'X-Forwarded-For': 'two' }))?.status).toBe(429)
@@ -291,12 +291,12 @@ describe('forwarded headers are only read when a proxy is declared', () => {
 })
 
 describe('the removed ctx.locals.remoteAddress (#5067)', () => {
-  it('a custom keyFn that still reads it gets a [Pyreon] warning once in dev; the key is not page data; production has no such property', async () => {
+  it('a custom key that still reads it gets a [Pyreon] warning once in dev; the key is not page data; production has no such property', async () => {
     const { createTestContext } = await import('../testing')
     const { _localsCarryVisitorData, _newLocals } = await import('@pyreon/server/internal')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const mw = rateLimitMiddleware({ max: 1, window: 60, keyFn: (ctx) => String(ctx.locals.remoteAddress) })
+      const mw = rateLimitMiddleware({ max: 1, windowMs: 60_000, key: (ctx) => String(ctx.locals.remoteAddress) })
       const first = createTestContext('/api')
       expect(mw(first)).toBeUndefined()
       expect(mw(createTestContext('/api'))?.status).toBe(429) // the one-bucket symptom the warning names
@@ -313,6 +313,56 @@ describe('the removed ctx.locals.remoteAddress (#5067)', () => {
         process.env.NODE_ENV = env
       }
     } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
+describe('a configuration that would not limit as asked stops the start', () => {
+  const create = (config: object) => () => rateLimitMiddleware(config)
+
+  it('names `windowMs` and the factor for a `window` in seconds', () => {
+    expect(create({ max: 5, window: 900 })).toThrow('`window` (seconds) is `windowMs` (milliseconds): rename it and multiply by 1000')
+    expect(create({ max: 5, window: 900, windowMs: 900_000 })).toThrow('[Pyreon] rateLimitMiddleware')
+  })
+
+  it('names `key` for a `keyFn`', () => {
+    expect(create({ keyFn: () => 'user-1' })).toThrow('`keyFn` is `key`: rename it')
+  })
+
+  it.each([
+    ['windowMs', Number.NaN, 'got NaN'],
+    ['windowMs', 0, 'got 0'],
+    ['windowMs', -1, 'got -1'],
+    ['windowMs', Number.POSITIVE_INFINITY, 'got Infinity'],
+    ['windowMs', '60000', 'got string'],
+    ['max', Number.NaN, 'got NaN'],
+    ['max', -1, 'got -1'],
+    ['max', '100', 'got string'],
+  ])('%s: %s is refused', (name, value, got) => {
+    expect(create({ [name]: value })).toThrow(new RegExp(`\\[Pyreon\\] rateLimitMiddleware: \`${name}\` must be a number .*${got}`))
+  })
+
+  it('accepts `max: Infinity`, `max: 0` and an undefined value (the default)', () => {
+    expect(create({ max: Number.POSITIVE_INFINITY })).not.toThrow()
+    expect(create({ max: 0 })).not.toThrow()
+    expect(create({ max: undefined, windowMs: undefined })).not.toThrow()
+  })
+
+  it('warns in development about a window below a second, which is how a value in seconds looks', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    try {
+      rateLimitMiddleware({ windowMs: 1000 })
+      expect(warn).not.toHaveBeenCalled()
+      rateLimitMiddleware({ windowMs: 60 })
+      expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('`windowMs: 60` is a window of less than a second'))
+
+      vi.stubEnv('NODE_ENV', 'production')
+      rateLimitMiddleware({ windowMs: 60 })
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllEnvs()
       warn.mockRestore()
     }
   })

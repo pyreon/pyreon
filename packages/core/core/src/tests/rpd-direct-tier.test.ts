@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { computed, effect, signal } from '@pyreon/reactivity'
-import { _lc, _rpd, makeReactiveProps, REACTIVE_PROP } from '../props'
+import { _rpd, makeReactiveProps, REACTIVE_PROP } from '../props'
 
 /**
  * `_rpd(sig)` is the compiler's wrapper for a prop whose expression is EXACTLY
@@ -86,35 +86,5 @@ describe('_rpd — reactive prop carrying the direct tier', () => {
     const g = Object.getOwnPropertyDescriptor(props, 'value')!.get as (() => string) & { direct?: unknown; _v?: string }
     expect(typeof g.direct).toBe('function')
     expect(g._v).toBe('y')
-  })
-})
-
-describe('_lc — lazy, memoized, untracked component children', () => {
-  it('is branded, builds on first read only, and memoizes the value', () => {
-    let builds = 0
-    const t = _lc(() => { builds++; return { built: builds } }) as (() => { built: number }) & Record<symbol, unknown>
-    expect(t[REACTIVE_PROP]).toBe(true)
-    expect(builds).toBe(0)
-    const first = t()
-    expect(builds).toBe(1)
-    expect(t()).toBe(first)
-    expect(builds).toBe(1)
-  })
-
-  it('runs the builder UNTRACKED — a signal read inside it does not subscribe the reader', () => {
-    const sig = signal(1)
-    const t = _lc(() => sig())
-    let runs = 0
-    effect(() => { t(); runs++ })
-    expect(runs).toBe(1)
-    sig.set(2)
-    expect(runs).toBe(1)
-    // and the memoized value is the one built at first read
-    expect(t()).toBe(1)
-  })
-
-  it('installs as a value getter through makeReactiveProps', () => {
-    const props = makeReactiveProps({ children: _lc(() => 'child') }) as { children: string }
-    expect(props.children).toBe('child')
   })
 })

@@ -16,9 +16,10 @@ export interface WelcomeEmailProps {
  * Welcome email template. Renders in the browser AND exports to email
  * HTML via `@pyreon/document-primitives` — the SAME component tree.
  *
- * Try it: in dev, visit `/api/email/welcome?to=you@example.com`. In
- * production, call `sendEmail({ to, subject, template: WelcomeEmail,
- * data: { name, appUrl } })` from any server route.
+ * Try it: in dev, visit `/api/email/welcome?to=you@example.com` (the route
+ * exists only in development). In production, call `sendEmail({ to, subject,
+ * template: WelcomeEmail, data: { name, appUrl: appUrl() } })` from the server
+ * code that needs it, with the address of the account it belongs to.
  */
 export default function WelcomeEmail(props: WelcomeEmailProps) {
   return (

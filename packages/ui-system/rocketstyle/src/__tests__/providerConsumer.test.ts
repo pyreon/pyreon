@@ -3,6 +3,7 @@ import {
   BaseComponent,
   buildThemeContextMap,
   initTestConfig,
+  ThemeCapture,
   withThemeContext,
 } from '@pyreon/test-utils'
 import rocketstyle from '../init'
@@ -99,6 +100,21 @@ describe('Provider/Consumer integration', () => {
       const result = withThemeContext(() => Child({}))
       const props = result?.props ?? result
       expect(props['data-parent-hover']).toBe('no')
+    })
+
+    it('takes a dimension value of the parent, unless it has one of its own', () => {
+      const states = { primary: { color: 'red' }, danger: { color: 'darkred' } }
+      const Parent: any = rocketstyle()({ name: 'StateParent', component: BaseComponent }).states(states).config({ provider: true })
+      const Child: any = rocketstyle()({ name: 'StateChild', component: ThemeCapture })
+        .states(states)
+        .config({ consumer: (ctx: any) => ctx(({ state }: any) => ({ state })) })
+
+      withThemeContext(() => {
+        Parent({ state: 'primary', children: null })
+        const [taken, own] = [Child({}), Child({ state: 'danger' })]
+        expect([taken.$rocketstate.state, taken.$rocketstyle.color]).toEqual(['primary', 'red'])
+        expect([own.$rocketstate.state, own.$rocketstyle.color]).toEqual(['danger', 'darkred'])
+      })
     })
 
     it('component without consumer ignores provider context', () => {

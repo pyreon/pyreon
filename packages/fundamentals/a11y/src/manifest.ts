@@ -16,7 +16,7 @@ export default defineManifest({
   },
   features: [
     'announce(message) — speak status/errors to screen readers via a lazily-created aria-live region; zero setup, no provider, SSR-safe no-op',
-    'polite (default, queued) and assertive (interrupts) politeness; clearAfter to auto-empty stale text; identical repeats re-announced via clear-then-set',
+    'polite (default, queued) and assertive (interrupts) politeness; clearAfterMs to auto-empty stale text; identical repeats re-announced via clear-then-set',
     '<VisuallyHidden> — content invisible on screen but kept in the accessibility tree (unlike display:none)',
     '<LiveRegion> — declarative aria-live region; drive its children with a signal and screen readers announce every change (the persistent, reactive complement to imperative announce())',
     '<SkipLink> — keyboard "skip to content" link, hidden until focused; moves scroll AND focus to the main landmark past repeated nav (WCAG 2.4.1 Bypass Blocks)',
@@ -28,7 +28,7 @@ export default defineManifest({
 // Speak a message to screen-reader users — no provider, no setup:
 announce('Settings saved')
 announce('Connection lost', { politeness: 'assertive' }) // interrupts
-announce('Copied', { clearAfter: 1000 })
+announce('Copied', { clearAfterMs: 1000 })
 
 // Visually-hidden but screen-reader-accessible content:
 function IconButton() {
@@ -54,7 +54,7 @@ function Field() {
     {
       name: 'announce',
       kind: 'function',
-      signature: 'announce(message: string, options?: { politeness?: "polite" | "assertive"; clearAfter?: number }): void',
+      signature: 'announce(message: string, options?: { politeness?: "polite" | "assertive"; clearAfterMs?: number }): void',
       summary:
         'Speak a message to screen readers via an aria-live region. Lazily creates a visually-hidden region on document.body on first call and reuses it — zero setup, no provider. Clears the region then writes on the next frame so two identical consecutive messages still re-announce. No-op on the server.',
       example: `announce('Item added to cart')\nannounce('Error: name is required', { politeness: 'assertive' })`,
@@ -134,7 +134,7 @@ function Field() {
       name: 'RouteAnnouncer',
       kind: 'component',
       signature:
-        "import { RouteAnnouncer } from '@pyreon/a11y/router'\nfunction RouteAnnouncer(props?: { format?: (to, from) => string | null; politeness?: 'polite' | 'assertive'; clearAfter?: number; announceInitial?: boolean }): null",
+        "import { RouteAnnouncer } from '@pyreon/a11y/router'\nfunction RouteAnnouncer(props?: { format?: (to, from) => string | null; politeness?: 'polite' | 'assertive'; clearAfterMs?: number; announceInitial?: boolean }): null",
       summary:
         "Announce client-side route changes to screen-reader users — the canonical SPA accessibility gap (single-page navigations change the URL + DOM but fire no page-load event, so assistive tech never says \"you are now on <page>\"). Renders nothing; registers ONE router afterEach hook that pushes the destination route's meta.title (or \"Navigated to <path>\") to a polite aria-live region via announce(). Drop one near the router root. Imported from the @pyreon/a11y/router subpath so the base @pyreon/a11y entry stays router-free.",
       example: `<RouterProvider router={router}>\n  <RouteAnnouncer />\n  <RouterView />\n</RouterProvider>`,

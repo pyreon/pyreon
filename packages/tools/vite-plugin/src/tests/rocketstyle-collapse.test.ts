@@ -269,7 +269,7 @@ export const Save = () => <Button state="primary" size="medium">Save</Button>`
             },
           ],
         ]),
-        mode: { name: 'useMode', source: '@pyreon/ui-core' },
+        modeContext: { name: 'context', source: '@pyreon/ui-core' },
       },
     })
 
@@ -279,7 +279,7 @@ export const Save = () => <Button state="primary" size="medium">Save</Button>`
     expect(code).toContain(`${JSON.stringify(resolved.lightClass)}`)
     expect(code).toContain(`${JSON.stringify(resolved.darkClass)}`)
     expect(code).toContain('__rsCollapse(')
-    expect(code).toContain('() => __pyrMode() === "dark"')
+    expect(code).toContain('() => __pyrCtx(__pyrUi)().mode === "dark"')
     // once-per-module idempotent rule injection with the resolver's rules
     expect(code).toContain('__rsSheet.injectRules(')
     expect(code).toContain(JSON.stringify(resolved.rules))
@@ -635,6 +635,20 @@ export const Save = () => <Button state="primary" size="medium">Save</Button>`
     await (plugin.closeBundle as unknown as () => Promise<void>).call({})
     // Idempotent — second close is a no-op (resolver already null).
     await (plugin.closeBundle as unknown as () => Promise<void>).call({})
+  }, 90_000)
+
+  it('a build that starts while the one before it still closes gets a resolver of its own', async () => {
+    const plugin = pyreon({ collapse: true })
+    callConfig(plugin, UI_SHOWCASE)
+    const close = () => (plugin.closeBundle as unknown as () => Promise<void>).call({})
+    expect((await callTransform(plugin, COLLAPSIBLE, ID, false))?.code).toContain('__rsCollapse(')
+
+    // `vite build --watch`: before Vite 8.4.5 nobody waits for `closeBundle`.
+    const closing = close()
+    const next = await callTransform(plugin, COLLAPSIBLE, ID, false)
+    await closing
+    expect(next?.code).toContain('__rsCollapse(')
+    await close()
   }, 90_000)
 
   it('collapse.components filter — a non-matching component name bails before the resolver ever boots', async () => {

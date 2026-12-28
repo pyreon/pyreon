@@ -142,6 +142,7 @@ export default function SearchDialog(props: { open: () => boolean; onClose: () =
   const status = () => {
     const q = state.query().trim()
     if (q.length < 2) return 'Type at least two letters.'
+    if (state.status() === 'error') return 'The search did not load. Check your connection and type again.'
     if (state.status() !== 'ready') return 'Searching…'
     const n = flat().length
     return n === 0 ? `Nothing in the docs reads "${q}" yet. Try a shorter word, or browse the sidebar.` : `${n} result${n === 1 ? '' : 's'}`

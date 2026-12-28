@@ -1,3 +1,4 @@
+import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
@@ -95,10 +96,10 @@ function withProvider(client: QueryClient, component: () => void): () => void {
   document.body.appendChild(el)
   const unmount = mount(
     <QueryClientProvider client={client}>
-      {() => {
+      {h(() => {
         component()
         return null
-      }}
+      }, null)}
     </QueryClientProvider>,
     el,
   )
@@ -331,7 +332,7 @@ describe('useSubscription', () => {
 
   it('auto-reconnects on unexpected close', async () => {
     // Fake timers eliminate wall-clock dependence on CI — the previous real
-    // setTimeout(100ms) could resolve before the scheduled reconnectDelay(50)
+    // setTimeout(100ms) could resolve before the scheduled reconnectDelayMs(50)
     // timer actually fired under shared-runner load. Mirrors the fix applied
     // to sse.test.tsx in the same PR — MockWebSocket and MockEventSource
     // share the identical scheduler-race + cross-test timer-leak pattern.
@@ -344,7 +345,7 @@ describe('useSubscription', () => {
           url: 'wss://example.com/ws',
           onMessage: noop,
           reconnect: true,
-          reconnectDelay: 50,
+          reconnectDelayMs: 50,
         })
       })
 
@@ -398,7 +399,7 @@ describe('useSubscription', () => {
         url: 'wss://example.com/ws',
         onMessage: noop,
         reconnect: true,
-        reconnectDelay: 50,
+        reconnectDelayMs: 50,
       })
     })
 
@@ -418,7 +419,7 @@ describe('useSubscription', () => {
         url: 'wss://example.com/ws',
         onMessage: noop,
         reconnect: true,
-        reconnectDelay: 10,
+        reconnectDelayMs: 10,
         maxReconnectAttempts: 2,
       })
     })
@@ -571,7 +572,7 @@ describe('useSubscription', () => {
         url: 'wss://example.com/ws',
         onMessage: noop,
         reconnect: true,
-        reconnectDelay: 20,
+        reconnectDelayMs: 20,
       })
     })
 
@@ -645,14 +646,14 @@ describe('useSubscription', () => {
         url: 'wss://example.com/ws',
         onMessage: noop,
         reconnect: true,
-        reconnectDelay: 20,
+        reconnectDelayMs: 20,
       })
     })
 
     lastMockWS()._simulateOpen()
     unmount()
 
-    // Wait longer than reconnectDelay — should not create new connections
+    // Wait longer than reconnectDelayMs — should not create new connections
     await new Promise((r) => setTimeout(r, 80))
     expect(mockInstances).toHaveLength(1)
   })
@@ -690,7 +691,7 @@ describe('useSubscription', () => {
         url: 'wss://example.com/ws',
         onMessage: noop,
         reconnect: true,
-        reconnectDelay: 10,
+        reconnectDelayMs: 10,
         maxReconnectAttempts: 2,
       })
     })
@@ -727,7 +728,7 @@ describe('useSubscription — pending reconnect timer is not orphaned (Class I)'
       sub = useSubscription({
         url: 'wss://example.com/ws',
         onMessage: noop,
-        reconnectDelay: 10,
+        reconnectDelayMs: 10,
       })
     })
     expect(mockInstances).toHaveLength(1)

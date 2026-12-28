@@ -58,7 +58,7 @@ describe('useAnimationEnd', () => {
     const ref = createMockRef()
     const active = signal(true)
 
-    useAnimationEnd({ ref, onEnd, active, timeout: 1000 })
+    useAnimationEnd({ ref, onEnd, active, timeoutMs: 1000 })
 
     expect(onEnd).not.toHaveBeenCalled()
 
@@ -104,7 +104,7 @@ describe('useAnimationEnd', () => {
     const ref = createMockRef()
     const active = signal(false)
 
-    useAnimationEnd({ ref, onEnd, active, timeout: 100 })
+    useAnimationEnd({ ref, onEnd, active, timeoutMs: 100 })
 
     vi.advanceTimersByTime(200)
 
@@ -116,7 +116,7 @@ describe('useAnimationEnd', () => {
     const ref = { current: null } as { current: HTMLElement | null }
     const active = signal(true)
 
-    useAnimationEnd({ ref, onEnd, active, timeout: 100 })
+    useAnimationEnd({ ref, onEnd, active, timeoutMs: 100 })
 
     // No timer should be set when ref is null
     vi.advanceTimersByTime(200)
@@ -129,7 +129,7 @@ describe('useAnimationEnd', () => {
     const ref = createMockRef()
     const active = signal(true)
 
-    useAnimationEnd({ ref, onEnd, active, timeout: 1000 })
+    useAnimationEnd({ ref, onEnd, active, timeoutMs: 1000 })
 
     // First: transitionend fires — calls done()
     const event = new Event('transitionend', { bubbles: true })
@@ -149,7 +149,7 @@ describe('useAnimationEnd', () => {
     const ref = createMockRef()
     const active = signal(true)
 
-    useAnimationEnd({ ref, onEnd, active, timeout: 500 })
+    useAnimationEnd({ ref, onEnd, active, timeoutMs: 500 })
 
     // First: timeout fires — calls done()
     vi.advanceTimersByTime(500)
@@ -169,7 +169,7 @@ describe('useAnimationEnd', () => {
     const ref = createMockRef()
     const active = signal(true)
 
-    useAnimationEnd({ ref, onEnd, active, timeout: 1000 })
+    useAnimationEnd({ ref, onEnd, active, timeoutMs: 1000 })
 
     // Fire to set called = true
     const event = new Event('transitionend', { bubbles: true })

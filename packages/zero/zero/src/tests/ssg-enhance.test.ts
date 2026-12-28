@@ -10,28 +10,97 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createISRHandler } from '../isr'
 import { createFsStore } from '../isr-fs-store'
 import {
-  extractStylerStyleTag,
   hashCss,
   injectSpeculationRules,
   injectViewTransitions,
+  linkStylerCss,
 } from '../ssg-enhance'
 
 const PAGE = '<!doctype html><html><head><title>x</title></head><body>hi</body></html>'
 
+const LINKS_PAGE =
+  '<!doctype html><html><head><title>x</title></head><body>' +
+  '<a href="/docs/about">About</a>' + // prerendered
+  '<a href="/docs/blog/post/?ref=nav#top">Post</a>' + // prerendered (trailing slash, query, hash)
+  '<a href="/docs/account">Account</a>' + // server-rendered: never speculated
+  '<a href="/docs/logout">Sign out</a>' + // a server route with a side effect: never speculated
+  '<a href="https://other.example/x">Out</a>' +
+  '<a href="//evil.example/docs/about">Proto-relative</a>' +
+  '<a href="/\\evil.example/docs/about">Backslash</a>' +
+  '<a class="x" href="/docs/about">Again</a>' +
+  '</body></html>'
+
+const PRERENDERED = new Set(['/docs/about', '/docs/blog/post', '/docs/'])
+
 describe('injectSpeculationRules', () => {
-  it('injects a prefetch document-rules block before </head>', () => {
-    const out = injectSpeculationRules(PAGE, 'prefetch')
-    expect(out).toContain('<script type="speculationrules">')
-    expect(out).toContain('"prefetch":[{"where":{"href_matches":"/*"},"eagerness":"moderate"}]')
-    expect(out.indexOf('speculationrules')).toBeLessThan(out.indexOf('</head>'))
+  it('lists only the links to prerendered pages: never a server-rendered route or another origin', () => {
+    const out = injectSpeculationRules(LINKS_PAGE, 'prefetch', PRERENDERED)
+    expect(out).toContain(
+      '<script type="speculationrules">{"prefetch":[{"source":"list","urls":["/docs/about","/docs/blog/post/"],"eagerness":"moderate"}]}</script></head>',
+    )
+    // The pre-fix blanket rule matched every same-origin URL, server routes included.
+    const rules = out.slice(out.indexOf('<script type="speculationrules">'), out.indexOf('</head>'))
+    expect(rules).not.toContain('href_matches')
+    expect(rules).not.toContain('logout')
+    expect(rules).not.toContain('account')
+    expect(rules).not.toContain('evil')
   })
 
   it('prerender mode uses the prerender key', () => {
-    expect(injectSpeculationRules(PAGE, 'prerender')).toContain('"prerender":[')
+    expect(injectSpeculationRules(LINKS_PAGE, 'prerender', PRERENDERED)).toContain('{"prerender":[{"source":"list"')
+  })
+
+  it('no link to a prerendered page → nothing injected', () => {
+    expect(injectSpeculationRules(PAGE, 'prefetch', PRERENDERED)).toBe(PAGE)
+  })
+
+  it('a URL cannot break out of the script or the replacement', () => {
+    const page = '<html><head></head><body><a href="/a$&amp;</script>">x</a></body></html>'
+    const out = injectSpeculationRules(page, 'prefetch', new Set(['/a$&</script>']))
+    // `$&` stays literal (no replacement pattern), and `<` is escaped inside the script.
+    expect(out).toContain('"urls":["/a$&\\u003c/script>"],"eagerness":"moderate"}]}</script></head>')
+  })
+
+  it('reads only real <a> tags: not <abbr>/<area>, not data-href, upper-case tags too', () => {
+    const page =
+      '<html><head></head><body><abbr href="/docs/about">a</abbr><area href="/docs/about">' +
+      '<a data-href="/docs/about">x</a><A\nclass="y" HREF = "/docs/">y</A></body></html>'
+    const out = injectSpeculationRules(page, 'prefetch', PRERENDERED)
+    expect(out).toContain('"urls":["/docs/"]')
+  })
+
+  it.each([
+    ['double-quoted', '<a href="/docs/about">x</a>'],
+    ['single-quoted', "<a href='/docs/about'>x</a>"],
+    ['unquoted', '<a href=/docs/about>x</a>'],
+    ['unquoted, then another attribute', '<a href=/docs/about class=b>x</a>'],
+    ['no space after the previous attribute', '<a class="b"href="/docs/about">x</a>'],
+    ['a slash as the separator', '<a/href=/docs/about>x</a>'],
+    ['after a valueless attribute', '<a download href="/docs/about">x</a>'],
+    ['after a quoted `>` and a quoted `href=`', `<a title='> href="/docs/"' href="/docs/about">x</a>`],
+    ['the first of two hrefs', '<a href="/docs/about" href="/docs/">x</a>'],
+    // `İ` lower-cases to two code units: positions taken from a lower-cased copy drift.
+    ['after text that changes length when lower-cased', `<p>${'İ'.repeat(40)}</p><a href="/docs/about">x</a>`],
+  ])('finds the link as a browser does: %s', (_name, body) => {
+    const page = `<html><head></head><body>${body}</body></html>`
+    expect(injectSpeculationRules(page, 'prefetch', PRERENDERED)).toContain('"urls":["/docs/about"]')
+  })
+
+  it('runs in linear time on adversarial markup (no polynomial backtracking)', () => {
+    const hostile = `<html><head></head><body>${'<a '.repeat(50_000)}</body></html>`
+    const started = performance.now()
+    expect(injectSpeculationRules(hostile, 'prefetch', PRERENDERED)).toBe(hostile)
+    const unclosed = `<html><head></head><body>${'<a x'.repeat(50_000)}`
+    expect(injectSpeculationRules(`${unclosed}</head>`, 'prefetch', PRERENDERED)).toBe(`${unclosed}</head>`)
+    for (const part of ['<a href="', "<a href='", '<a/', '<a href= ', '<a b=\'<a b="', '<a' + ' '.repeat(50)]) {
+      const page = `<html><head></head>${part.repeat(20_000)}`
+      expect(injectSpeculationRules(page, 'prefetch', PRERENDERED)).toBe(page)
+    }
+    expect(performance.now() - started).toBeLessThan(1000)
   })
 
   it('no </head> → unchanged (body-only fragments)', () => {
-    expect(injectSpeculationRules('<div>x</div>', 'prefetch')).toBe('<div>x</div>')
+    expect(injectSpeculationRules('<div>x</div>', 'prefetch', PRERENDERED)).toBe('<div>x</div>')
   })
 })
 
@@ -41,20 +110,44 @@ describe('injectViewTransitions', () => {
   })
 })
 
-describe('extractStylerStyleTag', () => {
-  it('pulls the styler tag out and returns the bare CSS', () => {
-    const head = '<style data-pyreon-styler="x">.a{color:red}</style>\n<title>t</title>'
-    const out = extractStylerStyleTag(head)
-    expect(out).toEqual({ css: '.a{color:red}', head: '<title>t</title>' })
+describe('linkStylerCss', () => {
+  const vars = '<style data-pyreon-vars="">:root{--a: 1px}</style>'
+  const rules = '<style data-pyreon-styler="x">.a{color:red}</style>'
+  const rest = '\n<title>t</title>'
+
+  const link = async (head: string) => {
+    const files: string[] = []
+
+    return { head: await linkStylerCss(head, async (css) => `/${files.push(css)}.css`), files }
+  }
+
+  it('writes the bare CSS, and puts a link in the place of the tag', async () => {
+    expect(await link(rules + rest)).toEqual({
+      head: `<link rel="stylesheet" href="/1.css">${rest}`,
+      files: ['.a{color:red}'],
+    })
   })
 
-  it('returns null when no styler tag exists', () => {
-    expect(extractStylerStyleTag('<title>t</title>')).toBeNull()
+  it('the variables of the theme have a file of their own, in front of the rules', async () => {
+    expect(await link(`<meta>${vars}${rules}${rest}`)).toEqual({
+      head: `<meta><link rel="stylesheet" data-pyreon-vars href="/1.css"><link rel="stylesheet" href="/2.css">${rest}`,
+      files: [':root{--a: 1px}', '.a{color:red}'],
+    })
   })
 
-  it('does not confuse OTHER style tags with the styler tag', () => {
-    const head = '<style>.user{}</style><title>t</title>'
-    expect(extractStylerStyleTag(head)).toBeNull()
+  it('a page can have variables and no rule', async () => {
+    expect(await link(vars + rest)).toEqual({
+      head: `<link rel="stylesheet" data-pyreon-vars href="/1.css">${rest}`,
+      files: [':root{--a: 1px}'],
+    })
+  })
+
+  it.each([
+    ['no styler tag', '<title>t</title>'],
+    ['another style tag', '<style>.user{}</style><title>t</title>'],
+    ['a tag that is not closed', '<style data-pyreon-styler="">.a{color:red}'],
+  ])('leaves a head as it is with %s', async (_, head) => {
+    expect(await link(head)).toEqual({ head, files: [] })
   })
 
   it('hashCss is stable + content-sensitive', () => {
@@ -77,6 +170,7 @@ describe('ISR — revalidateTag', () => {
       },
       { revalidate: 3600, tagsForRequest: tags },
     )
+
     return { handler, renders: () => renders }
   }
 

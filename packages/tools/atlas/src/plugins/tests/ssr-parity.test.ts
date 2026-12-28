@@ -318,6 +318,26 @@ describe('checkSsrParity', () => {
   })
 })
 
+describe('a component that loads its data on the server', () => {
+  const Loads = async (): Promise<unknown> => {
+    const response = await fetch('https://api.example.com/user?token=secret')
+    return h('p', {}, await response.text())
+  }
+
+  it('fails naming the closed request, not its own code', async () => {
+    const { ssrParity } = await ssrParityPlugin({ runtime }).verify!({
+      scenario: { id: 'loads--default', component: 'Loads', name: 'Default', args: {}, source: 'authored' },
+      component: { name: 'Loads', controls: [], axes: [], scenarios: [], tags: [], component: Loads as never },
+    })
+    expect(ssrParity?.status).toBe('fail')
+    expect(ssrParity?.findings?.map(({ code }) => code)).toEqual(['ssr-render-threw', 'requests-suppressed'])
+    expect(ssrParity?.findings?.[0]?.message).toBe(
+      'renderToString waits for GET https://api.example.com/user, and Atlas closed that request',
+    )
+    expect(ssrParity?.findings?.[0]?.fix).toContain('allowRequests')
+  })
+})
+
 describe('framework warnings on the parity path (audit 2026-09)', () => {
   it('reports a `[Pyreon]` warning the render/hydrate emitted as a finding on ssrParity', async () => {
     const plugin = ssrParityPlugin({ runtime })

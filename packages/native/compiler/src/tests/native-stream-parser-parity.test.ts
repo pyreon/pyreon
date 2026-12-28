@@ -648,7 +648,7 @@ describe('native stream loop — reconnect + Last-Event-ID parity over a real se
           async (ctx) => (await fetch(url, { headers: ctx.headers, signal: ctx.signal })).body,
           {
             events: ['message'],
-            reconnect: { attempts: 3, delay: 20, maxDelay: 100 },
+            reconnect: { attempts: 3, delayMs: 20, maxDelayMs: 100 },
             onStatus: (s) => {
               status = s
             },
@@ -771,7 +771,7 @@ describe('native stream loop — reconnect + Last-Event-ID parity over a real se
         },
         {
           events: ['message'],
-          reconnect: { attempts: 1, delay: 20, onEnd: true },
+          reconnect: { attempts: 1, delayMs: 20, onEnd: true },
           onStatus: (s) => {
             status = s
           },

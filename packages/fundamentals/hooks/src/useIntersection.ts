@@ -1,5 +1,6 @@
-import { onMount, onUnmount } from '@pyreon/core'
-import { effect, signal } from '@pyreon/reactivity'
+import { isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
+import { watchElement } from './watch-element'
 
 /**
  * Observe element intersection reactively.
@@ -14,27 +15,23 @@ export function useIntersection(
   getEl: () => HTMLElement | null,
   options?: IntersectionObserverInit,
 ): () => IntersectionObserverEntry | null {
-  const entry = signal<IntersectionObserverEntry | null>(null)
-  // Nothing is read before mount (a ref is still null during setup); the
-  // effect below waits on this, then tracks `getEl()` for the component's life.
-  const mounted = signal(false)
+  return _lasting(useIntersection, { getEl, options }, makeIntersection)
+}
 
-  const watch = effect(() => {
-    if (!mounted()) return
-    const el = getEl()
-    if (!el) return
+function makeIntersection(
+  now: () => { getEl: () => HTMLElement | null; options: IntersectionObserverInit | undefined },
+): () => IntersectionObserverEntry | null {
+  const entry = signal<IntersectionObserverEntry | null>(null)
+  if (isServer) return entry
+
+  watchElement(() => now().getEl(), (el) => {
     const observer = new IntersectionObserver(([e]) => {
       if (e) entry.set(e)
-    }, options)
+    }, runUntracked(now).options)
     observer.observe(el)
+
     return () => observer.disconnect()
   })
-
-  onMount(() => {
-    mounted.set(true)
-    return undefined
-  })
-  onUnmount(() => watch.dispose())
 
   return entry
 }

@@ -31,8 +31,10 @@ export const action = defineAction(signupSchema, async (input) => ({
 
 export default function ValidatedActionPage() {
   const sub = useSubmission(action)
-  const field = (name: string) => () =>
-    (sub.result() as { fields?: Record<string, string[]> } | undefined)?.fields?.[name]?.join(', ') ?? ''
+  const field = (name: string) => () => {
+    const r = sub.result()
+    return r && 'issues' in r ? r.issues.filter((i) => i.path === name).map((i) => i.message).join(', ') : ''
+  }
   return (
     <div data-testid="validated-page">
       <h1>Validated action</h1>

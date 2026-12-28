@@ -14,7 +14,7 @@ packages:
     path: PyreonPackages/native-runtime-swift
 ```
 
-`import PyreonRuntime` in emitted (or hand-written) Swift then resolves against it. See [Native Packages](https://pyreon.dev/docs/native-packages#ios--resolved-symlinks-staged-sources) for the full wiring mechanism.
+`import PyreonRuntime` in emitted (or hand-written) Swift then resolves against it. See [Native Packages](https://pyreon.dev/docs/native-packages#ios-resolved-symlinks-staged-sources) for the full wiring mechanism.
 
 ## What's here
 

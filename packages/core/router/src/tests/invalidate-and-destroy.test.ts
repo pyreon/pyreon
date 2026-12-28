@@ -41,6 +41,8 @@ describe('invalidateLoader — the three forms', () => {
     const inflight = (data: string) => ({
       promise: Promise.resolve(data),
       signal: new AbortController().signal,
+      record: routes[0]!,
+      route: { path: '/', params: {}, query: {} },
     })
     r._loaderCache.set('/users|', entry('USERS'))
     r._loaderCache.set('/users/1|', entry('USER-1'))
@@ -146,12 +148,39 @@ describe('destroy — what must not outlive the router', () => {
     expect(r._abortController).toBeNull()
   })
 
+  test('ends the navigation under way: no commit, no address, nothing busy', async () => {
+    const before = location.href
+    const guard = Promise.withResolvers<void>()
+    const loader = Promise.withResolvers<void>()
+    for (const [step, record] of [
+      [guard, { beforeEnter: () => guard.promise.then(() => true) }],
+      [loader, { loader: () => loader.promise }],
+    ] as const) {
+      const r = createRouter({
+        mode: 'history',
+        routes: [{ path: '/', component: Page }, { path: '/slow', component: Page, ...record }],
+      }) as unknown as RouterInstance
+      await r.isReady()
+      const slow = r.push('/slow')
+      await new Promise((done) => setTimeout(done, 1))
+      r.destroy()
+      expect(r._busy(), 'the URL cells do not wait for it').toBe(0)
+      step.resolve()
+      expect(await slow).toBe('superseded')
+      expect(r.currentRoute().path).toBe('/')
+      expect(location.href).toBe(before)
+      expect(r.pending()).toBe(false)
+    }
+  })
+
   test('empties every cache it owns', () => {
     const r = make()
     r._loaderCache.set('k', { data: 1, timestamp: Date.now() })
     r._loaderInflight.set('k', {
       promise: Promise.resolve(1),
       signal: new AbortController().signal,
+      record: routes[0]!,
+      route: { path: '/', params: {}, query: {} },
     })
     r._loaderData.set(routes[0]!, 'data')
     r.destroy()
@@ -160,19 +189,14 @@ describe('destroy — what must not outlive the router', () => {
     expect(r._loaderData.size, 'retained loader data pins every matched record').toBe(0)
   })
 
-  test('clears guards, so a destroyed router cannot still veto navigation', () => {
-    // Guards are held in module-adjacent arrays; leaving them populated means
-    // a torn-down router's guard still runs on the NEXT router's navigation.
-    let guardRuns = 0
+  test('keeps its guards: a provider may show it again, and nothing of it is shown unguarded', async () => {
     const r = make()
-    r.beforeEach(() => {
-      guardRuns++
-      return true
-    })
+    const other = make()
+    r.beforeEach(() => false)
     r.destroy()
-    return r.push('/users').then(() => {
-      expect(guardRuns, 'a destroyed router runs no guards').toBe(0)
-    })
+    await expect(r.push('/users')).resolves.toBe('cancelled')
+    // They are its own: another router does not ask them.
+    await expect(other.push('/users')).resolves.toBe('committed')
   })
 
   test('destroy is idempotent — a second call does not throw', () => {

@@ -14,6 +14,7 @@
  */
 
 import { analyzeReactivity, formatReactivityLens } from '@pyreon/compiler/analyze'
+import { AS_SNIPPET } from './snippet-input'
 
 export interface ReactivityExplanation {
   /** The rendered, agent-facing text block. */
@@ -38,7 +39,7 @@ export function explainReactivity(
   filename = 'snippet.tsx',
   knownSignals?: string[],
 ): ReactivityExplanation {
-  const result = analyzeReactivity(code, filename, knownSignals ? { knownSignals } : {})
+  const result = analyzeReactivity(code, filename, { ...AS_SNIPPET, ...(knownSignals && { knownSignals }) })
   const { findings } = result
 
   let live = 0

@@ -453,6 +453,11 @@ const FIXTURES: Record<string, Fixture> = {
     bad: `export function C() { return localStorage.getItem('k') }`,
     good: `import { useStorage } from '@pyreon/storage'\nexport function C() { return useStorage('k') }`,
   },
+  'pyreon/no-uncalled-hook-accessor': {
+    file: 'src/a.ts',
+    bad: `import { useAuth } from '@pyreon/hooks'\nexport function useGuest() { const { user } = useAuth(); return () => !user }`,
+    good: `import { useAuth } from '@pyreon/hooks'\nexport function useGuest() { const { user } = useAuth(); return () => !user() }`,
+  },
 
   // ── accessibility ────────────────────────────────────────────────────────
   'pyreon/toast-a11y': {
@@ -475,7 +480,7 @@ const FIXTURES: Record<string, Fixture> = {
   'pyreon/no-href-navigation': {
     file: 'src/a.tsx',
     bad: `import { useRouter } from '@pyreon/router'\nexport const A = () => <a href="/about">About</a>`,
-    good: `import { RouterLink } from '@pyreon/router'\nexport const A = () => <RouterLink to="/about">About</RouterLink>`,
+    good: `import { Link } from '@pyreon/router'\nexport const A = () => <Link to="/about">About</Link>`,
   },
   'pyreon/no-imperative-navigate-in-render': {
     file: 'src/a.tsx',
@@ -495,7 +500,7 @@ const FIXTURES: Record<string, Fixture> = {
   'pyreon/prefer-typed-search-params': {
     file: 'src/a.ts',
     bad: `import { useRouter } from '@pyreon/router'\nexport function C() { return new URLSearchParams(location.search).get('page') }`,
-    good: `import { useTypedSearchParams } from '@pyreon/router'\nexport function C() { return useTypedSearchParams({ page: 'number' }) }`,
+    good: `import { useSearch } from '@pyreon/router'\nexport function C() { return useSearch<{ page: number }>() }`,
   },
 
   // ── security ─────────────────────────────────────────────────────────────

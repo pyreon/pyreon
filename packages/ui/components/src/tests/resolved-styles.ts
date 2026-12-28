@@ -10,7 +10,7 @@ import { afterAll, beforeAll } from 'vitest'
  *
  * happy-dom has no cascade worth trusting, and its CSS parser drops a whole
  * rule that contains nesting (`&:hover { … }`), so the live `cssRules` of a
- * rocketstyle class read back EMPTY. What the styler hands `sheet.insert` is
+ * rocketstyle class read back EMPTY. What `styled` hands `sheet.insertLevels` is
  * the exact text a browser receives, so this records that text per class name
  * and parses it: the declarations on the element itself, and each nested
  * block (`&:hover`, `&:focus-visible`, …) by its selector.
@@ -32,35 +32,37 @@ export interface EmittedStyles {
   nested: Record<string, Declarations>
 }
 
-interface Recorded {
-  cssText: string
-  layer: string | undefined
-}
+/** The CSS of a class, and its layer. A component has a class for each `styled()` level. */
+type Level = Parameters<typeof sheet.insertLevels>[0][number]
 
-const recorded = new Map<string, Recorded>()
+const recorded = new Map<string, Level>()
 
 /**
- * Wraps `sheet.insert` for the current test file so every class the styler
+ * Wraps `sheet.insertLevels` for the current test file so every class the styler
  * creates (or answers from its cache) can be mapped back to its CSS text.
  * A plain wrapper rather than `vi.spyOn`: the shared config sets
  * `mockReset`, which would drop a spy between tests while the styler's
  * class cache keeps answering repeat renders without a second insert.
  */
 export const recordEmittedStyles = (): void => {
-  let original: typeof sheet.insert | undefined
+  let original: typeof sheet.insertLevels | undefined
 
   beforeAll(() => {
-    const insert = sheet.insert.bind(sheet)
-    original = sheet.insert
-    sheet.insert = (cssText, insertLayer, use) => {
-      const className = insert(cssText, insertLayer, use)
-      recorded.set(className, { cssText, layer: insertLayer })
-      return className
+    const insertLevels = sheet.insertLevels.bind(sheet)
+    original = sheet.insertLevels
+    sheet.insertLevels = (levels, use) => {
+      const names = insertLevels(levels, use)
+      for (const [i, name] of names.split(' ').entries()) {
+        const level = levels[i]
+        if (level) recorded.set(name, level)
+      }
+
+      return names
     }
   })
 
   afterAll(() => {
-    if (original) sheet.insert = original
+    if (original) sheet.insertLevels = original
     recorded.clear()
   })
 }
@@ -132,14 +134,14 @@ export const emittedStylesOf = (el: Element): EmittedStyles => {
   const out: EmittedStyles = { base: {}, nested: {} }
   const found = [...el.classList]
     .map((c) => recorded.get(c))
-    .filter((r): r is Recorded => r !== undefined)
-    .sort((a, b) => LAYER_ORDER.indexOf(a.layer ?? '') - LAYER_ORDER.indexOf(b.layer ?? ''))
+    .filter((level): level is Level => level !== undefined)
+    .sort(([, a = ''], [, b = '']) => LAYER_ORDER.indexOf(a) - LAYER_ORDER.indexOf(b))
   if (found.length === 0) {
     throw new Error(
       `[Pyreon] no recorded styler class on <${el.tagName.toLowerCase()} class="${el.className}">. Call recordEmittedStyles() at the top of the test file.`,
     )
   }
-  for (const r of found) parse(r.cssText, out)
+  for (const [cssText] of found) parse(cssText, out)
 
   return out
 }

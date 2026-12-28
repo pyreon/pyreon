@@ -164,7 +164,7 @@ export function NodeResizer(props: NodeResizerProps): VNodeChild {
   }
 
   const size = `${handleSize}px`
-  const baseStyle = `position: absolute; width: ${size}; height: ${size}; background: var(--pyreon-flow-resizer-bg, white); border: 1.5px solid var(--pyreon-flow-accent, #3b82f6); border-radius: 2px; z-index: 2;`
+  const baseStyle = `position: absolute; width: ${size}; height: ${size}; background: var(--pyreon-flow-resizer-bg, white); border: 1.5px solid var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)); border-radius: 2px; z-index: 2;`
 
   return (
     <>

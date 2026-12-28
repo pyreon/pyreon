@@ -29,6 +29,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Node/Bun relay server (createSyncServer) with a per-room/per-doc authorize gate + attach-to-existing-HTTP-server mode
 - Loop-free by construction: the observer applies every change; the transport never re-broadcasts a REMOTE-origin update (the same shared tag guards awareness across BOTH transports)
 - Clobber-free seed: syncedSignal's create-if-missing seed DEFERS until first sync when a transport is attached (WebSocketTransport.synced / whenSynced) — a fresh peer's default never races a peer's real value on a random-clientId tie-break (#2380)
+- resetScope('user') ends a document's connections, deletes what is stored of it and leaves it empty; `perUser: false` keeps it
 
 ## Exports
 
@@ -59,7 +60,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 | [`connectYDocs`](#connectydocs-function) | function | Link two Yjs docs in memory — the real-Yjs analog of `connectFakeDocs`, for tests and single-page demos. |
 | [`connectViaBroadcastChannel`](#connectviabroadcastchannel-function) | function | Same-origin CROSS-TAB sync over BroadcastChannel — edits in one tab appear in another tab of the same origin, no server. |
 | [`connectViaWebSocket`](#connectviawebsocket-function) | function | Sync a YjsCrdtDoc to a relay over WebSocket — the CROSS-DEVICE transport. |
-| [`persistViaIndexedDB`](#persistviaindexeddb-function) | function | Persist a YjsCrdtDoc to IndexedDB so edits survive a reload and the app works offline (thin wrapper over y-indexeddb). |
+| [`persistViaIndexedDB`](#persistviaindexeddb-function) | function | Persist a YjsCrdtDoc to IndexedDB so edits survive a reload and the app works offline. |
 | [`createSyncServer`](#createsyncserver-function) | function | Start a Node/Bun WebSocket relay that brokers Yjs sync between clients sharing a room. |
 | [`AuthorizeContext`](#authorizecontext-type) | type | Context passed to the relay's `authorize` hook: the `room` parsed from the URL path, the `token` query-string param… |
 
@@ -321,7 +322,7 @@ const doc = adapter.createDoc()
 ### `PyreonCrdtDoc` `class`
 
 ```ts
-class PyreonCrdtDoc implements CrdtDoc { constructor(actor: string); readonly actor: string; getMap(name): CrdtMap; transact(fn, origin?): void; applyOps(ops, origin?): void; encodeState(): PyreonCrdtOp[]; destroy(): void }
+class PyreonCrdtDoc implements CrdtDoc { constructor(actor: string); readonly actor: string; getMap(name): CrdtMap; transact(fn, origin?): void; applyOps(ops, origin?): void; encodeState(): PyreonCrdtOp[]; dispose(): void }
 ```
 
 A state-based (CvRDT) LWW register-map document. Each register carries a Lamport-clock timestamp plus the writing `actor` id; a local write bumps the doc's monotonic clock, and a receive advances it to `max(local, incoming)` so a later local write always out-ranks anything already seen. Merge is deterministic — a higher clock wins, an equal clock is broken by the higher actor id — so `applyOps` (or a full `encodeState()` dump) converges regardless of order, duplicates, or partial delivery, which is what makes offline-then-reconnect 'just another merge' rather than a special case. `applyOps` fires observers but never re-emits ops, which is the structural half of loop-prevention (the transport's REMOTE-origin skip is the other half).
@@ -393,7 +394,7 @@ disconnect()
 **Common mistakes**
 
 - Writing a custom `SyncChannel` that re-delivers its OWN sent messages back through `onMessage` — that reintroduces an echo the doc-level guard can't see, because from the doc's perspective it looks like a genuine (if redundant) remote update
-- Expecting `disconnect()` to tear down the doc — it only stops relaying ops and closes the channel; call `doc.destroy()` separately for a full local teardown
+- Expecting `disconnect()` to tear down the doc — it only stops relaying ops and closes the channel; call `doc.dispose()` separately for a full local teardown
 
 **See also:** `webSocketChannel` · `PyreonCrdtDoc` · `createNativeSyncHost`
 
@@ -438,7 +439,7 @@ import { createNativeSyncHost } from "@pyreon/sync"
 const host = createNativeSyncHost({ actor: "device-1", url: "wss://sync.example.com/room" })
 const unobserve = host.observe("doc", "title", (value) => { /* set native @State */ })
 host.set("doc", "title", "Hello") // a native UI edit
-host.destroy() // tears down the transport + document
+host.dispose() // tears down the transport + document
 ```
 
 **Common mistakes**
@@ -465,7 +466,7 @@ Create a CrdtDoc backed by a real Yjs Y.Doc (or wrap an existing one). Exported 
 import { createYjsDoc, connectViaWebSocket } from "@pyreon/sync/yjs"
 const doc = createYjsDoc()
 const title = syncedSignal({ doc, key: "title", initial: "Untitled" })
-connectViaWebSocket(doc, "wss://sync.example.com/my-room?token=abc")
+connectViaWebSocket(doc, "wss://sync.example.com/my-room")
 ```
 
 **See also:** `persistViaIndexedDB` · `connectViaWebSocket` · `syncedText`
@@ -541,7 +542,7 @@ const doc = createYjsDoc()
 const presence = syncedAwareness<{ name: string; cursor?: { x: number; y: number } }>(
   doc, { name: "Vít" },
 )
-connectViaWebSocket(doc, "wss://sync.example.com/room?token=abc")
+connectViaWebSocket(doc, "wss://sync.example.com/room")
 // live cursors: window.addEventListener("mousemove", e =>
 //   presence.setLocalField("cursor", { x: e.clientX, y: e.clientY }))
 // <For each={() => presence.others()} by={p => p.clientId}>
@@ -554,7 +555,7 @@ connectViaWebSocket(doc, "wss://sync.example.com/room?token=abc")
 - Creating it AFTER connecting a transport — the transport peeks for the doc awareness at connect, so presence created later is not wired. Create syncedAwareness BEFORE connectViaWebSocket / connectViaBroadcastChannel
 - Reading `others()` / `local()` outside a reactive scope and expecting it to update — they are signals; read them inside JSX / an effect / a computed so the UI tracks presence changes
 - Treating cursor coordinates as exact across clients — they are raw viewport points with no scroll / window-size normalization (good enough for v1; map to content coordinates if you need pixel parity)
-- Expecting `dispose()` to announce your departure / tear down the shared awareness — it only detaches THIS view's observer. The TRANSPORT announces departure on disconnect, and the DOC owns teardown (doc.destroy()). So dispose the view freely (a second view + the transports keep working); call doc.destroy() for a full local teardown
+- Expecting `dispose()` to announce your departure / tear down the shared awareness — it only detaches THIS view's observer. The TRANSPORT announces departure on disconnect, and the DOC owns teardown (doc.dispose()). So dispose the view freely (a second view + the transports keep working); call doc.dispose() for a full local teardown
 - Assuming presence scales to hundreds of peers cheaply — every awareness change rebuilds the full peers snapshot (O(N) in peer count) and re-runs each `others()` consumer; fine for the typical handful-to-dozens of collaborators, but a large cursor swarm will re-render on every mouse move (throttle cursor publishes; this is a v1 limit, not free)
 
 **See also:** `SyncedAwareness` · `PeerState` · `connectViaWebSocket` · `createSyncServer`
@@ -567,7 +568,7 @@ connectViaWebSocket(doc, "wss://sync.example.com/room?token=abc")
 interface SyncedAwareness<T> { setLocal(s: T): void; setLocalField<K extends keyof T>(k: K, v: T[K]): void; local: Signal<T | null>; others: Signal<PeerState<T>[]>; states: Signal<PeerState<T>[]>; awareness: Awareness; dispose(): void }
 ```
 
-The reactive presence handle from syncedAwareness. `others` is every peer EXCEPT you (the avatars / cursors to render); `states` includes you; `local` is your own published state. `setLocal` / `setLocalField` publish; `awareness` is the raw y-protocols escape hatch; `dispose()` detaches ONLY this view's observer (idempotent; auto-called via onCleanup in a reactive scope) — it does NOT destroy the doc-shared awareness (the doc owns that via doc.destroy()) and does NOT announce departure (the transport does, on disconnect).
+The reactive presence handle from syncedAwareness. `others` is every peer EXCEPT you (the avatars / cursors to render); `states` includes you; `local` is your own published state. `setLocal` / `setLocalField` publish; `awareness` is the raw y-protocols escape hatch; `dispose()` detaches ONLY this view's observer (idempotent; auto-called via onCleanup in a reactive scope) — it does NOT destroy the doc-shared awareness (the doc owns that via doc.dispose()) and does NOT announce departure (the transport does, on disconnect).
 
 **Example**
 
@@ -660,17 +661,22 @@ link.disconnect()
 ### `connectViaWebSocket` `function`
 
 ```ts
-(doc: YjsCrdtDoc, url: string, options?: WebSocketTransportOptions) => WebSocketTransport
+(doc: YjsCrdtDoc, url: string | (() => string | Promise<string>), options?: WebSocketTransportOptions) => WebSocketTransport
 ```
 
-Sync a YjsCrdtDoc to a relay over WebSocket — the CROSS-DEVICE transport. Sends our state vector on open (relay replies with the diff), then live updates; a REMOTE-origin update is never re-sent (no loop). Reconnects with exponential backoff by default. Uses the global WebSocket (browsers / Node 22+ / Bun / Deno); pass `WebSocketImpl` on older Node. Auth: put a token in the `url` query string — browser WebSockets can't set headers — which the relay's `authorize` hook reads. Exposes a REACTIVE `synced` signal + `whenSynced()` promise (the y-websocket convention) — `synced` becomes true once the initial sync round-trip completes; `syncedSignal` defers its create-if-missing seed on this internally so a fresh peer's default can't clobber a peer's real value (issue #2380). Attach the transport BEFORE creating synced signals.
+Sync a YjsCrdtDoc to a relay over WebSocket — the CROSS-DEVICE transport. Sends our state vector on open (relay replies with the diff), then live updates; a REMOTE-origin update is never re-sent (no loop). Reconnects with exponential backoff by default. Uses the global WebSocket (browsers / Node 22+ / Bun / Deno); pass `WebSocketImpl` on older Node. Auth: put a token in the `url` query string — browser WebSockets can't set headers — which the relay's `authorize` hook reads. `url` may be a function: it is called for the first attempt and every reconnect, so each one can carry a fresh short-lived token; one that throws or rejects is a failed attempt, retried with the same backoff. Exposes a REACTIVE `synced` signal + `whenSynced()` promise (the y-websocket convention) — `synced` becomes true once the initial sync round-trip completes; `syncedSignal` defers its create-if-missing seed on this internally so a fresh peer's default can't clobber a peer's real value (issue #2380). Attach the transport BEFORE creating synced signals.
 
 **Example**
 
 ```tsx
 import { connectViaWebSocket, createYjsDoc } from "@pyreon/sync/yjs"
 const doc = createYjsDoc()
-const t = connectViaWebSocket(doc, "wss://sync.example.com/my-room?token=abc")
+// called for every attempt, so the token can be short-lived
+const t = connectViaWebSocket(doc, async () => {
+  const res = await fetch("/api/sync-token?room=my-room", { method: "POST" })
+  if (!res.ok) throw new Error(`no sync token: ${res.status}`)
+  return `wss://sync.example.com/my-room?token=${encodeURIComponent(await res.text())}`
+})
 // t.synced() // reactive: false until the first sync round-trip completes
 await t.whenSynced()      // gate your OWN default writes on this
 t.disconnect()            // close + stop reconnecting
@@ -680,6 +686,7 @@ t.disconnect()            // close + stop reconnecting
 
 - Trying to set an Authorization header — browser WebSockets can't; pass the token in the URL query string and read it in the relay's `authorize`
 - Using it on old Node without a global WebSocket and not passing `WebSocketImpl` — it throws; pass the `ws` package's WebSocket
+- Sending the user's session token in the URL — URLs are commonly written to server and proxy access logs. Pass a function that fetches a separate token for one room, valid for about a minute. With a plain string every attempt uses the same URL, and an expired token is refused with 4401, which is terminal
 - Treating a 4401 close as retryable — that is the relay's authz rejection and is terminal; reconnect won't help
 - Writing an app-level DEFAULT for a key before `synced` — it can race a peer's real value on a random-clientId tie-break and clobber it. Gate default writes on `await transport.whenSynced()` / `transport.synced()`. (`syncedSignal`'s OWN seed already defers internally; this is for your explicit writes.)
 - Creating synced signals BEFORE attaching the transport — the seed-deferral guarantee needs the transport registered on the doc first, else the seed fires immediately (as if alone)
@@ -694,7 +701,7 @@ t.disconnect()            // close + stop reconnecting
 (doc: YjsCrdtDoc, dbName: string) => YjsPersistence
 ```
 
-Persist a YjsCrdtDoc to IndexedDB so edits survive a reload and the app works offline (thin wrapper over y-indexeddb). Browser-only — it opens the IndexedDB connection eagerly. AWAIT `.whenSynced` BEFORE creating syncedSignals so create-if-missing adopts the persisted value instead of racing the async load against a fresh seed.
+Persist a YjsCrdtDoc to IndexedDB so edits survive a reload and the app works offline. The database layout is the one y-indexeddb uses, so data stored by either is read by the other. Browser-only — it opens the IndexedDB connection eagerly. AWAIT `.whenSynced` BEFORE creating syncedSignals so create-if-missing adopts the persisted value instead of racing the async load against a fresh seed. `whenSynced` rejects when IndexedDB cannot be opened or when `dispose()` or a sign-out comes before the load finished; the doc then keeps working in memory.
 
 **Example**
 
@@ -720,7 +727,7 @@ const title = syncedSignal({ doc, key: "title", initial: "Untitled" })
 (options: SyncServerOptions) => Promise<SyncServer>
 ```
 
-Start a Node/Bun WebSocket relay that brokers Yjs sync between clients sharing a room. Keeps one authoritative Y.Doc per room (so a late-joiner catches up), applies each inbound update, and broadcasts to the room's OTHER clients. Server-only (`@pyreon/sync/server` — imports `ws` + `node:http`, never enters a client bundle). The `authorize(ctx)` hook is the per-room/per-doc access gate: return false (or throw) to reject with close code 4401 before any data flows. Omitting it accepts EVERY connection (an open relay) and warns once at startup, in production too. Rooms are GC'd when the last client leaves — the relay is ephemeral (no persistence); clients keep their own copy. Pass `server` to attach to an existing http.Server instead of opening a port. A browser upgrade whose `Origin` is neither same-origin with the upgrade's `Host` nor listed in `allowedOrigins` (array of origins, or a predicate) is closed with 4403 before `authorize` runs — the cross-site WebSocket hijacking guard; an upgrade without `Origin` (Node, Bun, native) is unaffected.
+Start a Node/Bun WebSocket relay that brokers Yjs sync between clients sharing a room. Keeps one authoritative Y.Doc per room (so a late-joiner catches up), applies each inbound update, and broadcasts to the room's OTHER clients. Server-only (`@pyreon/sync/server` — imports `ws` + `node:http`, never enters a client bundle). `authorize` is required, and the relay does not start without it: pass the per-room/per-doc access gate `(ctx) => …`, or `'everyone'` for a relay anybody may use. The function returns false to reject with close code 4401 before any data flows; one that throws or does not answer within `authorizeTimeoutMs` (10 s) is logged and closed with 1013, and the client tries again. `maxPayload` (16 MiB) limits one inbound frame and `maxBufferedBytes` (16 MiB) what the relay keeps for a client that reads slowly. Rooms are GC'd when the last client leaves — the relay is ephemeral (no persistence); clients keep their own copy. Pass `server` to attach to an existing http.Server instead of opening a port. A browser upgrade whose `Origin` is neither same-origin with the upgrade's `Host` nor listed in `allowedOrigins` (array of origins, or a function that returns exactly `true`) is closed with 4403 before `authorize` runs — the cross-site WebSocket hijacking guard; an upgrade without `Origin` (Node, Bun, native) is unaffected. Each connection is handled on its own: a request target that is no URL closes that socket with 1008, an unexpected error with 1011, and every other client stays connected.
 
 **Example**
 
@@ -728,15 +735,17 @@ Start a Node/Bun WebSocket relay that brokers Yjs sync between clients sharing a
 import { createSyncServer } from "@pyreon/sync/server"
 const relay = await createSyncServer({
   port: 1234,
-  authorize: ({ room, token }) => token === secretFor(room), // REQUIRED in prod
+  authorize: ({ room, token }) => opensRoom(token, room), // required: who may join
 })
 // later: await relay.close()
 ```
 
 **Common mistakes**
 
-- Deploying without an `authorize` hook — the default allows EVERY connection (dev-only); a real deployment MUST supply it or anyone with the room id can read/write. `createSyncServer` warns once at startup when the hook is absent, in production as well as development, because an open relay is a live misconfiguration rather than a developer-time nicety.
+- Deploying with `authorize: 'everyone'` — every client that can reach the relay may join every room and read and change its document. Use it for local development or a relay that is meant to be public; otherwise pass a function that checks the token for the room. Leaving `authorize` out rejects with an error.
 - Importing `@pyreon/sync/server` into client code — it pulls `ws` + `node:http`; it is the server-only subpath by design
+- Passing an async function as `allowedOrigins` — a promise is no answer and every origin is refused. Decide in `authorize`, which is awaited and gets `origin` too
+- Documents larger than `maxPayload` (16 MiB) — a client that joins a room which lacks its document sends all of it in one frame, and a larger frame closes the connection with 1009, so raise the limit above your largest document (the client warns in development)
 - Expecting the relay to persist data — it is ephemeral; durability lives on the clients (persistViaIndexedDB) or an external store
 - Serving the app from a different origin than the relay (or behind a proxy that rewrites `Host`) without `allowedOrigins: ['https://app.example.com']` — browser upgrades from that origin are closed with 4403. Keep the list tight when `authorize` reads cookies.
 
@@ -768,10 +777,12 @@ authorize: ({ room, token, req }) => verify(room, token)
 
 > **CRDTs prevent lost UPDATES, not semantic conflicts:** Never market this as 'never lose data'. Scalar `syncedSignal` is last-writer-wins — the loser's value is silently dropped. `syncedText`/`syncedList` keep both peers' ops but the merged result may be semantically nonsensical (interleaved sentences). Real apps still need conflict UX (presence, indicators, optional locking).
 
-> **Bundle weight:** A synced app ships `yjs` (~40KB min+gz) + `y-indexeddb` + the WebSocket client on TOP of the core runtime — realistically ~60KB+ gz. It is off the core hot path (opt-in `/yjs` import) and justified by the capability, but a synced Pyreon app is NOT a 'smaller than Solid' app.
+> **Bundle weight:** A synced app ships `yjs` (~40KB min+gz) + `y-protocols` + the WebSocket client on TOP of the core runtime — realistically ~60KB+ gz. It is off the core hot path (opt-in `/yjs` import) and justified by the capability, but a synced Pyreon app is NOT a 'smaller than Solid' app.
 
 > **Awareness is ephemeral + the relay is stateful for it:** Presence (syncedAwareness — who's here + cursors) rides a SEPARATE channel from doc updates, is NEVER persisted, and is purged the moment a peer disconnects. The relay tracks per-room awareness (a deliberate departure from its otherwise-stateless doc relay) so a new client sees existing peers instantly and a crashed client is cleaned up on socket close. Don't store anything durable in awareness, and create syncedAwareness BEFORE connecting a transport.
 
-> **Authorization is table-stakes:** The relay's `authorize` default ALLOWS everything (dev only). Production MUST gate reads + writes per room/doc. Whole-doc CRDTs make partial (per-field) access genuinely hard — use per-doc rooms or permission-scoped sub-docs.
+> **Authorization is table-stakes:** `createSyncServer` does not start without `authorize`: pass a function that gates reads + writes per room/doc, or `'everyone'` for an open relay. Whole-doc CRDTs make partial (per-field) access genuinely hard — use per-doc rooms or permission-scoped sub-docs.
 
 > **Native / PMTC sync is out of near-term scope:** The `CrdtAdapter` seam keeps a future Loro-via-FFI native engine door open, but compiler WS-emit + a native WS runtime + a CRDT-via-FFI engine are not in scope yet.
+
+> **Sign-out:** A document belongs to the signed-in user: `resetScope('user')` (from `@pyreon/reactivity`) ends its connections and its awareness, deletes its database, and leaves an EMPTY document, without sending a deletion to any peer. Connect it again for the next user, with a room, a channel and a database name of their own. `createYjsDoc({ perUser: false })` leaves a document alone.

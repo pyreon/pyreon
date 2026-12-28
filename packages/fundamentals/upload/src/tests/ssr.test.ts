@@ -6,7 +6,7 @@ import { FileDrop, FilePicker } from '../components'
 describe('the server renders static markup', () => {
   it('<FileDrop>: the labelled button, the hidden input, an empty live region; nothing that needs a browser', async () => {
     expect(typeof document).toBe('undefined')
-    const html = await renderToString(h(FileDrop as never, { label: 'Upload photos', accept: ['image/*'], class: 'zone', busy: true }, 'Drop here'))
+    const html = await renderToString(h(FileDrop as never, { label: 'Upload photos', accept: ['image/*'], class: 'zone', pending: true }, 'Drop here'))
 
     expect(html).toContain('role="button"')
     expect(html).toContain('tabindex="0"')

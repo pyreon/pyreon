@@ -57,7 +57,7 @@ function countingDoc(inner: CrdtDoc): { doc: CrdtDoc; active: (mapName: string) 
       return m
     },
     transact: (fn, origin) => inner.transact(fn, origin),
-    destroy: () => inner.destroy(),
+    dispose: () => inner.dispose(),
   }
   return { doc, active: (mapName) => counts.get(mapName) ?? 0 }
 }
@@ -225,7 +225,7 @@ describe('syncedStore dispatcher observer', () => {
     store.dispose()
     expect(handlerCount('pyreon')).toBe(0)
     expect(handlerCount('pyreon:defaults')).toBe(0)
-    doc.destroy()
+    doc.dispose()
   })
 
   it('disposing ONE field keeps the shared observer for the rest', () => {

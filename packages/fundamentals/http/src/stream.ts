@@ -36,6 +36,7 @@
  */
 
 import { abortErrorFor, isTimeoutReason } from './errors'
+import { endWithReset } from './in-flight'
 
 // ─── Wire decoding ───────────────────────────────────────────────────────────
 
@@ -339,9 +340,9 @@ export interface ReconnectPolicy {
   /** Reconnection attempts before giving up; resets once an event arrives. Default 5. */
   attempts?: number | undefined
   /** First delay in ms; doubles per attempt. A server `retry:` replaces it. Default 1000. */
-  delay?: number | undefined
+  delayMs?: number | undefined
   /** Ceiling for the doubled delay, in ms. Default 30000. */
-  maxDelay?: number | undefined
+  maxDelayMs?: number | undefined
   /**
    * Also reconnect when the server ENDS the stream cleanly — what
    * `EventSource` does. Off by default: for a request/response stream (an LLM
@@ -589,6 +590,8 @@ function createStream<E>(
   async function* connectLoop(): AsyncGenerator<E> {
     let attempt = 0
     let failures = 0
+    // Also between two connections: a reset closes the stream for good.
+    const settled = endWithReset(stopWith)
     try {
       for (;;) {
         if (controller.signal.aborted) return
@@ -654,6 +657,7 @@ function createStream<E>(
         await sleep(wait, controller.signal)
       }
     } finally {
+      settled()
       external?.removeEventListener('abort', onExternalAbort)
       if (!controller.signal.aborted) controller.abort(streamClosed())
       emit('closed')
@@ -683,8 +687,8 @@ function resolvePolicy(
   const p: ReconnectPolicy = reconnect === true || reconnect === undefined ? {} : reconnect
   return {
     attempts: p.attempts ?? 5,
-    delay: p.delay ?? 1000,
-    maxDelay: p.maxDelay ?? 30_000,
+    delay: p.delayMs ?? 1000,
+    maxDelay: p.maxDelayMs ?? 30_000,
     onEnd: p.onEnd ?? false,
     shouldRetry: p.shouldRetry ?? isRetryableStreamError,
   }

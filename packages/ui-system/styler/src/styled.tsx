@@ -16,14 +16,15 @@
  * as-is in browsers supporting CSS Nesting (all modern browsers).
  */
 import type { ComponentFn, Ref, VNode } from '@pyreon/core'
-import { h } from '@pyreon/core'
-import { computed, isServer, renderEffect, runUntracked } from '@pyreon/reactivity'
+import { cx, h } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
+import { computed, isServer, renderEffect, runUntracked, signal } from '@pyreon/reactivity'
 import { _rdLabelSubscribers, _rdNoteTarget } from '@pyreon/reactivity/internal'
 import { cpseEnabled, cpseRewrite } from './cpse-state'
-import { buildProps } from './forward'
+import { buildProps, forwards, isTransient } from './forward'
 import { type Interpolation, normalizeCSS, resolve } from './resolve'
-import { isDynamic } from './shared'
-import { onSheetClear, sheet } from './sheet'
+import { isDynamic, nextDefinition } from './shared'
+import { onSheetClear, sheet, type StyledLevel } from './sheet'
 import { useThemeAccessor } from './theme-context'
 
 // Dev-time counter sink — see packages/internals/perf-harness/COUNTERS.md.
@@ -123,6 +124,57 @@ const variantsFor = (cache: ClassCache, a: object, b: object): ClassEntry[] => {
   return variants
 }
 
+/** What a component of `styled()` renders. */
+interface Chain {
+  /** The innermost tag: an element, or a component that `styled()` did not make. */
+  readonly tag: Tag
+  /** The CSS of every level that has some for these props, innermost first. */
+  readonly css: (props: Record<string, any>) => StyledLevel[]
+  readonly isDynamic: boolean
+  /** Which props reach the element, for its tag. */
+  readonly filter: ((prop: string, tag: string) => boolean) | undefined
+}
+
+/**
+ * The chain of each component that `styled()` made. `styled(Base)` does not wrap
+ * `Base`: it renders the tag of `Base` itself, with the class of `Base` and one of
+ * its own. So the sheet knows both levels and writes the rule of the outer one
+ * later (`sheet.insertLevels`), also when the CSS of `Base` depends on props and
+ * is written when it is first rendered.
+ */
+const chains = new WeakMap<object, Chain>()
+
+/** The chain of a new component: that of `tag`, if `styled()` made it, and one more level. */
+const chainOf = (
+  tag: Tag,
+  strings: TemplateStringsArray,
+  values: Interpolation[],
+  { layer, shouldForwardProp: own }: StyledOptions = {},
+): Chain => {
+  const base = chains.get(tag as ComponentFn)
+  const isAnyDynamic = values.some(isDynamic) || !!base?.isDynamic
+  const order = isAnyDynamic ? undefined : nextDefinition()
+
+  return {
+    tag: base ? base.tag : tag,
+    css(props) {
+      const levels = base ? base.css(props) : []
+      // Inline resolve for the common no-values case
+      const text = normalizeCSS(values.length === 0 ? (strings[0] as string) : resolve(strings, values, props))
+      if (text) levels.push([text, layer, order])
+
+      return levels
+    },
+    isDynamic: isAnyDynamic,
+    // The filter of `Base` was written for its element, so a prop has to pass both.
+    // It need not know the `$` props of the outer one, and those never pass.
+    filter:
+      base && (own || base.filter)
+        ? (prop, element) => !isTransient(prop) && (base.filter ?? forwards)(prop, element) && (!own || own(prop))
+        : own && ((prop) => own(prop)),
+  }
+}
+
 /**
  * Resolve through a Proxy that records the props the styles read or test
  * (`get`, `in`, `getOwnPropertyDescriptor`). `reads` is null when the styles
@@ -130,18 +182,15 @@ const variantsFor = (cache: ClassCache, a: object, b: object): ClassEntry[] => {
  * of them; such a class is not cached.
  */
 const resolveRecordingReads = (
-  strings: TemplateStringsArray,
-  values: Interpolation[],
+  css: Chain['css'],
   props: Record<string, any>,
-): { css: string; reads: PropertyKey[] | null } => {
+): { levels: StyledLevel[]; reads: PropertyKey[] | null } => {
   const read = new Set<PropertyKey>()
   let enumerated = false
   const note = (key: PropertyKey): void => {
     read.add(key)
   }
-  const css = resolve(
-    strings,
-    values,
+  const levels = css(
     new Proxy(props, {
       get(target, key) {
         note(key)
@@ -166,7 +215,7 @@ const resolveRecordingReads = (
     }),
   )
 
-  return { css, reads: enumerated ? null : [...read] }
+  return { levels, reads: enumerated ? null : [...read] }
 }
 
 /** Merge CPSE custom-property vars into a finalProps `style` (object | string | absent). */
@@ -184,7 +233,51 @@ const mergeCpseStyle = (finalProps: Record<string, any>, vars: Record<string, st
   }
 }
 
+/** The class of the outermost level (`sheet.insertLevels`). It is made from those below it, so it stands for all of them. */
+const outermost = (classes: string): string => classes.slice(classes.lastIndexOf(' ') + 1)
+
+/**
+ * Put the new generated classes, one for each level, where the old ones were. The
+ * first render and the server write them behind the class of the component inside
+ * and in front of the user's class; that order stays, and so do the classes other
+ * code has added to the element. A class binding that was faster has written the
+ * new ones already.
+ *
+ * `owned`: the element is known to be the one with the class. Returns whether
+ * the element had the old classes or has the new ones. If not, there is no element
+ * yet, or the component gave its `ref` to another element than its class.
+ */
+const swapClass = (el: Element | null, prev: string, next: string, owned: boolean): boolean => {
+  if (!el) return false
+  const { classList } = el
+  const had = classList.contains(outermost(prev))
+  const has = classList.contains(outermost(next))
+  if (had || (owned && !has)) {
+    const generated = `${prev} ${next}`.split(' ')
+    const names = [...classList]
+    const kept = names.filter((name) => !generated.includes(name))
+    // Every name before the first old one is kept, so it has the same place in both lists.
+    kept.splice(Math.max(names.findIndex((name) => generated.includes(name)), 0), 0, next)
+    el.setAttribute('class', cx(kept))
+  }
+
+  return had || has
+}
+
 type Tag = string | ComponentFn<any>
+
+/**
+ * Do `class` and `ref` reach the same tag, with nothing added to the class? A
+ * tag, a component that says so with a `passesClass` static (Element, Text, List),
+ * and a styled one of those. Any other component may add a live class of its own,
+ * or use the `ref` for something else, also when it is the `tag` prop (`inner`)
+ * of an Element.
+ */
+const passesClass = (tag: Tag, inner?: unknown): boolean =>
+  typeof tag === 'string' || (!!(tag as { passesClass?: boolean }).passesClass && typeof inner !== 'function')
+
+/** The tag of a DOM element, `false` for a component. */
+const domTag = (tag: Tag): string | false => typeof tag === 'string' && tag
 
 export interface StyledOptions {
   /** Custom prop filter. Return true to forward the prop to the DOM element. */
@@ -283,32 +376,30 @@ const createStyledComponent = (
     }
   }
 
-  // Fast check: no values means no dynamic interpolations — avoids .some() scan
-  const hasDynamicValues = values.some(isDynamic)
-  const customFilter = options ? options.shouldForwardProp : undefined
-  const insertLayer = options?.layer
+  const chain = chainOf(tag, strings, values, options)
+  const { tag: rootTag, css, filter } = chain
+
+  const register = (component: ComponentFn): ComponentFn => {
+    // A prop filter may keep the `ref` back.
+    Object.assign(component, { displayName: `styled(${getDisplayName(tag)})`, passesClass: !filter && passesClass(rootTag) })
+    chains.set(component, chain)
+
+    return component
+  }
 
   // STATIC FAST PATH: no function interpolations → compute class once at creation time
-  if (!hasDynamicValues) {
-    // Inline resolve for the common no-values case
-    const raw = values.length === 0 ? (strings[0] as string) : resolve(strings, values, {})
-    const cssText = normalizeCSS(raw)
-    const hasCss = cssText.length > 0
+  if (!chain.isDynamic) {
+    const levels = css({})
 
     // `use = false`: creation is not a render. On the server the class reaches
     // a request's `<style>` only when a render marks it used (StaticStyled
     // below) — otherwise whichever request first evaluated this module would
     // carry the rules of every component the module DEFINES.
-    const staticClassName = hasCss ? sheet.insert(cssText, insertLayer, false) : ''
-
-    // Hoisted out of the render fn: `tag` is known at component-creation time,
-    // and `tag` matches `rawProps.as ?? tag` whenever rawProps is empty (the
-    // common case for `<MyStyled />` without any props). The DOM-ness check
-    // doesn't change between renders for the same `tag`.
-    const tagIsDOM = typeof tag === 'string'
+    const staticClassName = sheet.insertLevels(levels, false)
+    const serverClasses = IS_SERVER && staticClassName ? staticClassName.split(' ') : []
 
     // Pre-built VNode for the no-extra-props hot path (`<MyStyled />`). Same
-    // shape `h(tag, { class })` would produce per render, but allocated once
+    // shape `h(rootTag, { class })` would produce per render, but allocated once
     // at component-creation time. Mount.ts spreads `vnode.props` into a new
     // object before invoking the component (mount.ts:404-418 doesn't mutate
     // the source vnode), so sharing the same VNode across mount sites is
@@ -325,7 +416,7 @@ const createStyledComponent = (
     // the new (sheet-inserted) className. Cache lifetime is correctly
     // tied to the sheet's lifetime — no separate VNode-cache
     // invalidation needed.
-    const cachedEmptyVNode = h(tag as string, staticClassName ? { class: staticClassName } : {})
+    const cachedEmptyVNode = h(_appComponent(rootTag) as string, staticClassName ? { class: staticClassName } : {})
 
     const StaticStyled: ComponentFn = (rawPropsIn: Record<string, any>): VNode | null => {
       // The class was inserted once, at creation. If the sheet has since
@@ -333,11 +424,10 @@ const createStyledComponent = (
       // content hash is deterministic, so the className — and the pre-built
       // VNode carrying it — stay valid. A constant-true check until the
       // sheet's first removal.
-      if (staticClassName && !sheet.isLive(staticClassName))
-        sheet.insert(cssText, insertLayer, false)
+      if (!sheet.isLive(staticClassName)) sheet.insertLevels(levels)
       // SSR: a render never calls `insert()` — tell the sheet this request
-      // used the class (see `markUsed`).
-      if (IS_SERVER && staticClassName) sheet.markUsed(staticClassName)
+      // used the classes, each at the place of its definition (see `markUsed`).
+      for (let i = 0; i < serverClasses.length; i++) sheet.markUsed(serverClasses[i]!, levels[i]![2])
       // Normalize `innerRef` → `ref` before the ref-aware fast path below
       // (otherwise an innerRef-only call would hit the cached ref-less VNode).
       const rawProps = aliasInnerRef(rawPropsIn)
@@ -358,14 +448,11 @@ const createStyledComponent = (
         return cachedEmptyVNode
       }
 
-      const finalTag = rawProps.as || tag
-      // Fast `isDOM` when the user didn't pass `as` — reuses the closure-time
-      // check. Only `typeof` is needed when `as` overrides the tag.
-      const isDOM = finalTag === tag ? tagIsDOM : typeof finalTag === 'string'
-      const finalProps = buildProps(rawProps, staticClassName, isDOM, customFilter)
+      const finalTag = rawProps.as || rootTag
+      const finalProps = buildProps(rawProps, staticClassName, domTag(finalTag), filter)
 
       return h(
-        finalTag as string,
+        _appComponent(finalTag) as string,
         finalProps,
         ...(Array.isArray(rawProps.children)
           ? rawProps.children
@@ -374,9 +461,6 @@ const createStyledComponent = (
             : []),
       )
     }
-
-    ;(StaticStyled as ComponentFn & { displayName?: string }).displayName =
-      `styled(${getDisplayName(tag)})`
 
     // Store in component cache + hot cache for future reuse
     if (!options && values.length === 0) {
@@ -391,7 +475,7 @@ const createStyledComponent = (
       _hotCache.component = StaticStyled
     }
 
-    return StaticStyled
+    return register(StaticStyled)
   }
 
   // ─── Tier 2: Per-definition class caches ──────────────────────────────────
@@ -518,29 +602,25 @@ const createStyledComponent = (
       }
       // On a cached path, record which props the styles read so the class is
       // cached under their values (the key props included: they always match).
-      let reads: PropertyKey[] | null = null
-      let cssText: string
-      if (variants) {
-        const tracked = resolveRecordingReads(strings, values, resolveProps)
-        reads = tracked.reads
-        cssText = normalizeCSS(tracked.css)
-      } else {
-        cssText = normalizeCSS(resolve(strings, values, resolveProps))
-      }
+      const { levels, reads } = variants
+        ? resolveRecordingReads(css, resolveProps)
+        : { levels: css(resolveProps), reads: null }
       // CPSE (non-reactive path only — excludes the rocketstyle classCache
       // path): rewrite the resolved declarations to a value-agnostic rule
       // (`prop: var(--u-…)`) and collect the per-instance values. The agnostic
       // text dedups across distinct values → ONE shared CSS rule (O(1) rules);
-      // the value rides as an inline custom property. Flag-off → skipped.
-      if (cpseEnabled && cpseRewrite && !bypassElCacheAndCpse && !rsCacheable) {
+      // the value rides as an inline custom property. Flag-off → skipped. Several
+      // levels keep their values: a property has one variable on an element, and
+      // two levels may set it to two values.
+      if (cpseEnabled && cpseRewrite && !bypassElCacheAndCpse && !rsCacheable && levels.length === 1) {
         const vars: Record<string, string> = {}
-        const agnostic = cpseRewrite(cssText, vars)
+        const agnostic = cpseRewrite(levels[0]![0], vars)
         if (Object.keys(vars).length > 0) {
-          cssText = agnostic
+          levels[0] = [agnostic, levels[0]![1]]
           pendingCpseVars = vars
         }
       }
-      const className = cssText.length > 0 ? sheet.insert(cssText, insertLayer) : ''
+      const className = sheet.insertLevels(levels)
 
       if (variants && reads) {
         if (variants.length >= MAX_CLASS_VARIANTS) variants.shift()
@@ -555,6 +635,9 @@ const createStyledComponent = (
       return className
     }
 
+    const finalTag = rawProps.as || rootTag
+    const target = domTag(finalTag)
+
     // SSR fast path — a single render with no client reactivity. Resolve the
     // class once and emit, skipping the `computed` subscription, the `ref`
     // closure, and the `renderEffect` that the client path sets up below. All
@@ -565,7 +648,6 @@ const createStyledComponent = (
     // initial value (`cssClass()` resolves the same inputs). Mirrors the
     // IS_SERVER variant split in vitus-labs/styler.
     if (IS_SERVER) {
-      const finalTag = rawProps.as || tag
       const className = runUntracked(() =>
         doResolve(
           isReactiveRS ? $rs() : $rs,
@@ -578,12 +660,12 @@ const createStyledComponent = (
       // `doResolve` may answer from `classCache` / `elClassCache` without
       // touching the sheet — mark the class used by THIS request either way.
       sheet.markUsed(className)
-      const finalProps = buildProps(rawProps, className, typeof finalTag === 'string', customFilter)
+      const finalProps = buildProps(rawProps, className, target, filter)
       // CPSE: surface the per-instance custom properties into the SSR style attr.
       if (pendingCpseVars) mergeCpseStyle(finalProps, pendingCpseVars)
 
       return h(
-        finalTag as string,
+        _appComponent(finalTag) as string,
         finalProps,
         ...(Array.isArray(rawProps.children)
           ? rawProps.children
@@ -617,21 +699,32 @@ const createStyledComponent = (
         )
       : null
 
-    const finalTag = rawProps.as || tag
-    const isDOM = typeof finalTag === 'string'
-
     // Initial class: computed (reactive) or direct resolve (static)
     const className = cssClass ? cssClass() : doResolve($rs, $rsState, theme)
-    const finalProps = buildProps(rawProps, className, isDOM, customFilter)
+    // The element gets a changed class from `swapClass` below, through the ref.
+    // `passes`: that is certain, so the class can stay text. Otherwise it is a
+    // getter, and when the swap did not reach the class, `missed` runs the
+    // bindings that read it again. They read the class itself untracked: a binding
+    // writes the whole attribute, and what other code added to it would be lost.
+    const passes = passesClass(finalTag, rawProps.tag)
+    const missed = cssClass && !passes ? signal({}) : null
+    const generated = cssClass
+      ? () => {
+          missed?.()
+
+          return runUntracked(cssClass)
+        }
+      : className
+    const finalProps = buildProps(rawProps, generated, target, filter, passes)
     // CPSE: surface the per-instance custom properties into the client style
     // attr (static / Element path only — `!cssClass` excludes the reactive
     // rocketstyle path, which stays classic).
     if (!cssClass && pendingCpseVars) mergeCpseStyle(finalProps, pendingCpseVars)
 
     // Reactive path: lightweight renderEffect that reads the pre-computed
-    // class string and toggles classList. The expensive resolve() already
+    // class string and swaps it on the element. The expensive resolve() already
     // happened inside the computed — this renderEffect only does: read
-    // string → compare → toggle.
+    // string → compare → swap.
     if (cssClass) {
       let el: Element | null = null
       let currentClassName = className
@@ -639,6 +732,8 @@ const createStyledComponent = (
       const originalRef = finalProps.ref
       const refWrapper = (node: Element | null) => {
         el = node
+        // The class may have changed before the element was there.
+        if (className !== currentClassName) swapClass(node, className, currentClassName, passes)
         // Dev: the class binding's first run could not see its element (it runs
         // before the ref attaches, and the tag may be a component, as for every
         // rocketstyle component). Name it now, through the computed it reads,
@@ -678,18 +773,16 @@ const createStyledComponent = (
         // records; later runs pay one compare. Noted in the body rather than
         // labelled through the returned disposer so production keeps no extra
         // variable per instance.
-        if (process.env.NODE_ENV !== 'production') _rdNoteTarget(isDOM ? (finalTag as string) : el, 'class')
+        if (process.env.NODE_ENV !== 'production') _rdNoteTarget(target || el, 'class')
         const newClass = cssClass() // reads computed — O(1), just string
-        if (el && newClass !== currentClassName) {
-          if (currentClassName) el.classList.remove(currentClassName)
-          if (newClass) el.classList.add(newClass)
-          currentClassName = newClass
-        }
+        if (newClass === currentClassName) return
+        if (!swapClass(el, currentClassName, newClass, passes)) missed?.set({})
+        currentClassName = newClass
       })
     }
 
     return h(
-      finalTag as string,
+      _appComponent(finalTag) as string,
       finalProps,
       ...(Array.isArray(rawProps.children)
         ? rawProps.children
@@ -699,10 +792,7 @@ const createStyledComponent = (
     )
   }
 
-  ;(DynamicStyled as ComponentFn & { displayName?: string }).displayName =
-    `styled(${getDisplayName(tag)})`
-
-  return DynamicStyled
+  return register(DynamicStyled)
 }
 
 /** Factory function: styled(tag) returns a tagged template function. */

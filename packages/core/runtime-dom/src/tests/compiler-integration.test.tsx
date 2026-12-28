@@ -12,6 +12,7 @@ import { query } from '@pyreon/test-utils'
 import { Fragment, h, _fuse, _rp, _rpd, cx } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { _tpl, _bindText, _bindDirect, _setChild, _setChildAt } from '../template'
+import { _tplNs } from '../template-ns'
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import {
   _applyProps,
@@ -40,6 +41,7 @@ function stripImports(code: string): string {
 /** Runtime deps that the compiler output references. */
 const RUNTIME_DEPS = {
   _tpl,
+  _tplNs,
   _dispose2,
   _dispose3,
   _dispose4,
@@ -397,7 +399,8 @@ describe('compiler integration — _setAttr null/boolean-aria normalization', ()
 
   it('emitted code routes the generic attr through _setAttr, not raw setAttribute', () => {
     const { code } = compileExpression('<button aria-disabled={cond ? "true" : undefined}>x</button>')
-    expect(code).toContain('_setAttr(__root, "aria-disabled", cond ? "true" : undefined)')
+    expect(code).toContain('_setAttr(__root, "aria-disabled", __v0)')
+    expect(code).toContain('cond ? "true" : undefined)')
     expect(code).not.toContain('__root.setAttribute("aria-disabled"')
   })
 })
@@ -441,7 +444,7 @@ describe('compiler integration — SVG', () => {
   // A template rooted at a BARE SVG child (`<g>`, `<path>`, …) — the shape the
   // compiler emits for an `@pyreon/flow` edge, whose `<svg>` container has
   // reactive `<For>` children so it is NOT fully templatized and each inner
-  // edge `<g>` becomes its own `_tpl("<g>…")`. Pre-fix this parsed as HTML and
+  // edge `<g>` becomes its own `_tplNs("<g>…")`. Pre-fix this parsed as HTML and
   // rendered nothing (nodes visible, connecting lines gone). We assert the
   // NAMESPACE, not `querySelector('path')` — a CSS type selector matches by
   // localName even on a broken HTML-namespaced <path>, which is exactly what
@@ -454,7 +457,7 @@ describe('compiler integration — SVG', () => {
     )
     // Lock that this shape really IS templatized as a bare <g> root — else the
     // namespace assertion below proves nothing.
-    expect(code).toContain('_tpl("<g>')
+    expect(code).toContain('_tplNs("<g>')
     const g = container.querySelector('g')!
     expect(g).not.toBeNull()
     expect(g.namespaceURI).toBe(SVG_NS)

@@ -4,7 +4,7 @@
   "src": "/media/og/products/charts.png",
   "width": 1200,
   "height": 630,
-  "alt": "Charts: A quarter of ECharts' weight. Up to 8.7× faster. 8.7× faster than ECharts 6 to mount a 100,000-point line (4.36 vs 37.95 ms)."
+  "alt": "Charts: A quarter of ECharts' weight. Up to 8.7× faster. 8.7× faster than ECharts 6 to mount a 100,000-point line (4.36 vs 37.95 ms, one run, 2026-11-05)."
  },
  "hero": {
   "kind": "picture",

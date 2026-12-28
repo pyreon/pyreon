@@ -6,7 +6,7 @@ export interface UploadError {
   status?: number
   retryable: boolean
   /** Milliseconds the server asked to wait (`Retry-After`), when it did. */
-  retryAfter?: number
+  retryAfterMs?: number
   /** The parsed response body of a failed request, when there was one. */
   body?: unknown
   cause?: unknown
@@ -51,6 +51,7 @@ export interface TransportContext {
   onProgress(loaded: number): void
   /** The state a previous attempt saved with `saveResumeState`, when there is one. */
   resumeState?: unknown
+  /** Keep `state` for the next attempt. `undefined` drops what was saved: the next attempt starts from nothing. */
   saveResumeState(state: unknown): void
 }
 

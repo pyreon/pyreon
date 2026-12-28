@@ -16,11 +16,11 @@
  */
 import { createRequire } from 'node:module'
 import { transformJSX_JS } from '@pyreon/compiler'
-import { For, Fragment, h, Show, _rp, _rpd } from '@pyreon/core'
+import { For, Fragment, h, Show, _rp, _rpd, _wrapSpread } from '@pyreon/core'
 import { type Signal, signal } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
-import { _applyProps, _bindSpread, bindPolymorphicText, mount } from '../index'
+import { _applyProps, _liveSpread, bindPolymorphicText, mount } from '../index'
 import { _bindText, _mountSlot, _setChild, _tpl } from '../template'
 
 type Backend = (source: string) => string
@@ -38,7 +38,7 @@ try {
   // The JavaScript backend runs without the optional addon; Rust runs when built.
 }
 
-const RUNTIME = { h, Fragment, For, Show, _rp, _rpd, bindPolymorphicText, _tpl, _bindText, _mountSlot, _setChild, _applyProps, _bindSpread }
+const RUNTIME = { h, Fragment, For, Show, _rp, _rpd, bindPolymorphicText, _tpl, _bindText, _mountSlot, _setChild, _applyProps, _liveSpread, _wrapSpread }
 
 /**
  * Compile `App` with `items` / `open` as known signals (declared in the source

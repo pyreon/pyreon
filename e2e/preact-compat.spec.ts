@@ -48,6 +48,7 @@ test.describe('preact-compat — real-app smoke', () => {
 
   test('multiple demos co-exist without console errors (lifecycle smoke)', async ({ page }) => {
     const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const text = msg.text()
@@ -64,5 +65,15 @@ test.describe('preact-compat — real-app smoke', () => {
     await expect(demos.first().locator('strong').first()).toHaveText('1')
 
     expect(errors).toEqual([])
+  })
+
+  test('import React from "preact/compat", and zustand through the react alias', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: 'Add to React.useState' }).click()
+    await expect(page.locator('#default-import')).toHaveText('1')
+
+    await page.getByRole('button', { name: 'Add to zustand' }).click()
+    await expect(page.locator('#zustand-count')).toHaveText('1')
   })
 })

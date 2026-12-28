@@ -47,7 +47,7 @@ const INSTRUMENTED_PACKAGE_ROOTS = [
   // M2.3 — SSG perf counters live on the zero plugin (build-time, not
   // runtime); the package emits under the `ssg.*` namespace. The zero
   // package also emits `isr.*` (ISR revalidate timer clear) and `theme.*`
-  // (ThemeToggle refcount) leak-class diagnostics.
+  // (ColorModeToggle refcount) leak-class diagnostics.
   'packages/zero/zero/src',
   // Post-#741 leak-class diagnostic counters across the compat layers
   // and vite plugin. Each emits under its own namespace (`solid-compat`,

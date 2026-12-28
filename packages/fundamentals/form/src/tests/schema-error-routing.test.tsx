@@ -87,7 +87,7 @@ describe('useForm — nested schema error is no longer dropped (B1)', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
-  it('a schema error for a key matching NO field invalidates + sets submitError (no silent pass)', async () => {
+  it('a schema error for a key matching NO field invalidates + sets error (no silent pass)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const form = useForm<{ email: string }>({
       initialValues: { email: 'a@b.com' },
@@ -97,7 +97,7 @@ describe('useForm — nested schema error is no longer dropped (B1)', () => {
     })
     const valid = await form.validate()
     expect(valid).toBe(false)
-    expect(String((form.submitError as () => unknown)())).toContain('phone')
+    expect(String((form.error as () => unknown)())).toContain('phone')
     warn.mockRestore()
   })
 

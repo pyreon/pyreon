@@ -12,7 +12,7 @@
  * (a bare `next` function and an observer object), because the adapter has to
  * normalise them and the wrong branch is silently inert, never an error.
  */
-import { signal } from '@pyreon/reactivity'
+import { setErrorHandler, signal } from '@pyreon/reactivity'
 import { describe, expect, it, vi } from 'vitest'
 import { pyreonReactivity } from '../reactivity'
 
@@ -75,8 +75,12 @@ describe('pyreonReactivity — writable atom', () => {
 
   it('tolerates an observer with NO next — inert, never a throw', () => {
     const atom = pyreonReactivity().createWritableAtom(0)
+    const told: unknown[] = []
+    setErrorHandler((err) => told.push(err))
     atom.subscribe({} as never)
-    expect(() => atom.set(1)).not.toThrow()
+    atom.set(1)
+    setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+    expect(told).toEqual([])
   })
 
   it('unsubscribe stops delivery', () => {

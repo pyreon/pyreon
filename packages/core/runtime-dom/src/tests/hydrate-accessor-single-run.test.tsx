@@ -8,7 +8,7 @@
  * hydrated binding is still live (and its effects / cleanups owned by it).
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _fuse, _lc, For, Fragment, h } from '@pyreon/core'
+import { _fuse, For, Fragment, h } from '@pyreon/core'
 import { _bind, effect, onCleanup, renderEffect, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -22,7 +22,7 @@ import { bindPolymorphicText } from '../mount'
 
 const DEPS: Record<string, unknown> = {
   _tpl, _bind, renderEffect, _bindText, _bindProp, _bindDirect, _applyProps, _setStyle, _setAttr, _setClass,
-  _mountSlot, _textSlot, _setChild, _setChildAt, _mountChild, _fuse, _lc, bindPolymorphicText, h, Fragment, For,
+  _mountSlot, _textSlot, _setChild, _setChildAt, _mountChild, _fuse, bindPolymorphicText, h, Fragment, For,
 }
 function build(source: string, globals: Record<string, unknown>, ssr: boolean): () => unknown {
   const { code } = transformJSX(source, 'test.tsx', ssr ? { ssr: true } : {})

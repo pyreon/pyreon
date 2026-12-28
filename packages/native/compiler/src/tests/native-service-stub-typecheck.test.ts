@@ -27,8 +27,8 @@ export function Room() {
   const ws = useWebSocket('wss://example.com/room')
   return (
     <Stack>
-      <Text>Open: {ws.isConnected}</Text>
-      <Text>Last: {ws.lastMessage}</Text>
+      <Text>Open: {ws.isConnected()}</Text>
+      <Text>Last: {ws.lastMessage()}</Text>
       <Button onPress={() => ws.send('ping')}>Send</Button>
     </Stack>
   )
@@ -40,7 +40,7 @@ export function Where() {
   const geo = useGeolocation()
   return (
     <Stack>
-      <Text>Lat: {geo.latitude}</Text>
+      <Text>Lat: {geo.latitude()}</Text>
       <Button onPress={() => geo.start()}>Start</Button>
     </Stack>
   )
@@ -95,21 +95,21 @@ const MAP = `import { useMap } from '@pyreon/hooks'
 import { Stack, Text } from '@pyreon/primitives'
 export function Places() {
   const m = useMap()
-  return (<Stack><Text>Zoom: {m.camera.zoom}</Text></Stack>)
+  return (<Stack><Text>Zoom: {m.camera().zoom}</Text></Stack>)
 }`
 
 const PAYMENTS = `import { usePayments } from '@pyreon/hooks'
 import { Stack, Text, Button } from '@pyreon/primitives'
 export function Shop() {
   const p = usePayments()
-  return (<Stack><Text>Buying: {p.purchasing}</Text><Button onPress={() => p.purchase('sku')}>Buy</Button></Stack>)
+  return (<Stack><Text>Buying: {p.purchasing()}</Text><Button onPress={() => p.purchase('sku')}>Buy</Button></Stack>)
 }`
 
 const PUSH = `import { usePush } from '@pyreon/hooks'
 import { Stack, Text } from '@pyreon/primitives'
 export function Inbox() {
   const n = usePush()
-  return (<Stack><Text>Token: {n.token}</Text></Stack>)
+  return (<Stack><Text>Token: {n.token()}</Text></Stack>)
 }`
 
 describe('the last three ratchet entries type-check on Swift', () => {

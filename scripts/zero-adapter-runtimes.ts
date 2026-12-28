@@ -21,7 +21,7 @@
  *      runtime is not past end of life (`scripts/runtime-eol.json`).
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -175,6 +175,9 @@ function vercelFunctionProblems(funcDir: string, eol: RuntimeEol, today: Date): 
   if (typeof cfg.runtime === 'string' && cfg.runtime.startsWith('nodejs') && cfg.launcherType !== 'Nodejs') {
     problems.push(`${p}: a Node.js runtime needs launcherType "Nodejs"`)
   }
+  if (cfg.supportsResponseStreaming !== undefined && typeof cfg.supportsResponseStreaming !== 'boolean') {
+    problems.push(`${p}: supportsResponseStreaming must be a boolean`)
+  }
   return problems
 }
 
@@ -258,10 +261,14 @@ export function findWrangler(): string | null {
  * from a copy OUTSIDE the repo. Asserts `/posts` renders and an unknown path
  * is a real 404.
  *
+ * `npmPackages` are the ones the app's pages import. wrangler bundles in the
+ * project, so there they lie in its `node_modules`; here they are linked into
+ * the copy, and any other import that is left in the output still fails.
+ *
  * No wrangler → SKIPPED with a loud warning, unless
  * `PYREON_REQUIRE_WORKERD=1` (CI), which turns the skip into a failure.
  */
-export async function assertRunsUnderWorkerd(distDir: string): Promise<void> {
+export async function assertRunsUnderWorkerd(distDir: string, npmPackages: readonly string[] = []): Promise<void> {
   const wrangler = findWrangler()
   if (!wrangler) {
     if (process.env['PYREON_REQUIRE_WORKERD'] === '1') {
@@ -280,6 +287,11 @@ export async function assertRunsUnderWorkerd(distDir: string): Promise<void> {
   )
   writeFileSync(join(proj, 'wrangler.toml'), readFileSync(template, 'utf-8').replace('{{slug}}', 'pyreon-verify'))
   cpSync(distDir, join(proj, 'dist'), { recursive: true })
+  for (const name of npmPackages) {
+    const link = join(proj, 'node_modules', name)
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(realpathSync(join(REPO_ROOT, 'node_modules', name)), link, 'dir')
+  }
   const port = await freePort()
   const child = spawn(wrangler, ['pages', 'dev', '--port', String(port), '--ip', '127.0.0.1'], {
     cwd: proj,

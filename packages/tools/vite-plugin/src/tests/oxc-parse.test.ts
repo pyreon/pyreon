@@ -1,9 +1,10 @@
 import { rawTransferSupported } from 'oxc-parser'
 import { _parseOxcWith, _rawTransferActive, parseOxc } from '../oxc-parse'
-import { _reactiveCalleeStarts } from '../internal'
+import { ModuleSyntax } from '../module-syntax'
+import { readReactiveCalls } from '../reactive-calls'
 
-// Shapes the plugin's two parse consumers care about: reactive callees (the
-// signal-name confirmation), `process.env.NODE_ENV` member chains (the
+// Shapes the plugin's two parse consumers care about: reactive calls
+// (`reactive-calls.ts`), `process.env.NODE_ENV` member chains (the
 // ast-rewrite define pass), parens (`preserveParens: false`), JSX, TS types,
 // and look-alikes inside strings / comments / templates / regex literals.
 const SOURCES: Array<[string, string]> = [
@@ -36,11 +37,11 @@ describe('parseOxc', () => {
     }
   }
 
-  it('reactive-callee confirmation sees exactly the real calls', () => {
+  it('the reactive-call reader sees exactly the real calls', () => {
     const [id, code] = SOURCES[1]!
-    const starts = _reactiveCalleeStarts(code, id)!
+    const starts = readReactiveCalls(new ModuleSyntax(code, id)).calls.map((c) => c.start)
     // Only the `signal(1)` inside the template interpolation is a real call.
-    expect([...starts]).toEqual([code.indexOf('signal(1)')])
-    expect(_reactiveCalleeStarts('const broken = (', 'x.ts')).toBeNull()
+    expect(starts).toEqual([code.indexOf('signal(1)')])
+    expect(readReactiveCalls(new ModuleSyntax('const a = signal(0)\nconst broken = (', 'x.ts')).calls).toEqual([])
   })
 })

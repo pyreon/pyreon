@@ -5,7 +5,7 @@
 // questions are answered in window size classes, not CSS pixels, and an approximation would change what the app shows.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const src = (query: string) => `
@@ -46,8 +46,10 @@ describe('useMediaQuery() prefers-color-scheme emit', () => {
     ['a width query', '(min-width: 768px)'],
     ['an orientation query', '(orientation: portrait)'],
     ['reduced motion', '(prefers-reduced-motion: reduce)'],
-  ])('%s is a named warning that drops the hook', (_label, query) => {
-    for (const r of [swiftOf(src(query)), kotlinOf(src(query))]) {
+  ])('%s cannot lower: the component that reads it is refused, naming the hook (#5162)', (_label, query) => {
+    for (const r of [transformOrRefusal(src(query), { target: 'swift' }), transformOrRefusal(src(query), { target: 'kotlin' })]) {
+      // `dark` is read by the view: dropped, every read of it named nothing natively.
+      expect(r.refused).toMatch(/^\[Pyreon\] `dark` is read in Themed/)
       expect(r.warnings.join('\n')).toContain('useMediaQuery()')
       expect(r.code).not.toContain('isSystemInDarkTheme')
       expect(r.code).not.toContain('pyreonColorScheme ==')

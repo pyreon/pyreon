@@ -6,8 +6,8 @@
  * compiler used to decide "component" from `jsxTagName(…)`, which reports ''
  * for a member tag, so its props compiled as if it were a DOM element: an
  * unbranded `() => props.b` the component received as a FUNCTION, a bare
- * `{...rest}` spread that read every getter once, and no `_lc` deferral for a
- * sole template child. Both backends agreed, so the equivalence oracles were
+ * `{...rest}` spread that read every getter once, and a sole template child
+ * built before the component ran. Both backends agreed, so the equivalence oracles were
  * blind to it.
  *
  * The oracle here is METAMORPHIC and independent of backend agreement: a
@@ -163,12 +163,12 @@ describe('the emitted props are branded, not bare arrows', () => {
       expect(out).toContain('<UI.Button {..._wrapSpread(rest)} />')
     })
 
-    it(`${b.name}: a template as the sole child of <Ctx.Provider> is deferred with _lc`, () => {
+    it(`${b.name}: a template may be the child of <Ctx.Provider>`, () => {
       const out = b.run(
         wrap('<Ctx.Provider value={1}><div class={props.c}>{count()}</div></Ctx.Provider>'),
         MODES[0]!,
       )
-      expect(out).toMatch(/<Ctx\.Provider value=\{1\}>\{_lc\(\(\) => _tpl\(/)
+      expect(out).toContain('<Ctx.Provider value={1}>{_tpl(')
     })
 
     it(`${b.name}: a namespaced tag (<svg:a>) is not a component`, () => {
@@ -187,13 +187,14 @@ describe('the identifier rule: ASCII lowercase first letter = DOM element, else 
       it(`${b.name}: <${t}> is a component — props branded, never templated`, () => {
         const out = b.run(wrap(`<${t} a={props.b}>{props.x}</${t}>`), MODES[0]!)
         expect(out).toContain(`<${t} a={_pp(props, "b")}>`)
-        expect(out).not.toContain('_tpl(')
+        expect(out).not.toMatch(/_tpl(Ns)?\(/)
       })
     }
     for (const t of DOM_IDENTS) {
       it(`${b.name}: <${t}> is a DOM element — templated`, () => {
         const out = b.run(wrap(`<${t} title={props.b}>{props.x}</${t}>`), MODES[0]!)
-        expect(out).toContain('_tpl(')
+        // Something is mounted into the `<svg>`.
+        expect(out).toContain(t === 'svg' ? '_tplNs(' : '_tpl(')
         expect(out).not.toContain('_pp(')
       })
     }

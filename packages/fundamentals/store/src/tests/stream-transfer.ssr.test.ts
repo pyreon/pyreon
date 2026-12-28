@@ -160,6 +160,13 @@ describe('store state reaches the browser in string AND stream mode (#5137)', ()
     expect(storeStateOf(html)).toEqual({ cart: { count: 1, owner: 'nobody' } })
   })
 
+  it('nor is one that untyped code gave `ssr: null`', async () => {
+    const useOdd = defineStore('odd', () => ({ token: signal('secret-token') }), { ssr: null as unknown as boolean })
+    const Page: ComponentFn = () => h('p', null, String(useOdd().store.token().length))
+    const html = await (await handlerFor([{ path: '/', component: Page }], 'string')(new Request('http://x/'))).text()
+    expect(html).not.toContain('secret-token')
+  })
+
   it.each(MODES)('%s: every transfer script carries the CSP nonce', async (mode) => {
     const Page: ComponentFn = () => {
       useCart().store.count.set(1)

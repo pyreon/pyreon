@@ -166,7 +166,7 @@ describe('createHttp — headers', () => {
 describe('createHttp — response promise surface (thenable contract)', () => {
   it('supports .catch for rejection routing and .finally on both paths', async () => {
     const failing: Transport = () => Promise.reject(new Error('boom'))
-    const api = createHttp({ transport: failing, timeout: false })
+    const api = createHttp({ transport: failing, timeoutMs: false })
 
     let caught: unknown
     let finallyRan = 0
@@ -297,19 +297,19 @@ describe('createHttp — errors', () => {
 
 describe('createHttp — cancellation vs timeout', () => {
   it('reports a timeout as TimeoutError, distinct from an abort', async () => {
-    const api = createHttp({ use: [mock([{ path: '/slow', delay: 200, json: {} }])] })
+    const api = createHttp({ use: [mock([{ path: '/slow', delayMs: 200, json: {} }])] })
 
-    const error = await api.get('/slow', { timeout: 10 }).catch((e: unknown) => e)
+    const error = await api.get('/slow', { timeoutMs: 10 }).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(TimeoutError)
-    expect((error as TimeoutError).timeout).toBe(10)
+    expect((error as TimeoutError).timeoutMs).toBe(10)
     expect((error as TimeoutError).message).toContain('timed out after 10ms')
   })
 
   it('reports caller cancellation as AbortError — never as a timeout', async () => {
-    const api = createHttp({ use: [mock([{ path: '/slow', delay: 200, json: {} }])] })
+    const api = createHttp({ use: [mock([{ path: '/slow', delayMs: 200, json: {} }])] })
     const controller = new AbortController()
 
-    const promise = api.get('/slow', { signal: controller.signal, timeout: 5000 })
+    const promise = api.get('/slow', { signal: controller.signal, timeoutMs: 5000 })
     controller.abort()
 
     const error = await promise.catch((e: unknown) => e)
@@ -324,15 +324,15 @@ describe('createHttp — cancellation vs timeout', () => {
     ).rejects.toBeInstanceOf(AbortError)
   })
 
-  it('timeout: false disables the deadline', async () => {
-    const api = createHttp({ use: [mock([{ path: '/slow', delay: 20, json: { ok: 1 } }])] })
-    expect(await api.get('/slow', { timeout: false }).json()).toEqual({ ok: 1 })
+  it('timeoutMs: false disables the deadline', async () => {
+    const api = createHttp({ use: [mock([{ path: '/slow', delayMs: 20, json: { ok: 1 } }])] })
+    expect(await api.get('/slow', { timeoutMs: false }).json()).toEqual({ ok: 1 })
   })
 
   it('releases the timeout timer on the SUCCESS path (leak class I)', async () => {
     const clear = vi.spyOn(globalThis, 'clearTimeout')
     const api = createHttp({ use: [mock([{ path: '/x', json: {} }])] })
-    await api.get('/x', { timeout: 5000 })
+    await api.get('/x', { timeoutMs: 5000 })
     expect(clear).toHaveBeenCalled()
     clear.mockRestore()
   })

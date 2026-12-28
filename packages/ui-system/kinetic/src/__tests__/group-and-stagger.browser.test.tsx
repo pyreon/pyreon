@@ -61,7 +61,7 @@ afterEach(() => {
 
 describe('kinetic stagger (real compiler, real Chromium)', () => {
   it("renders the docs' StepList example and animates it out and back in", async () => {
-    const StepList = kinetic('ol').preset(fadeUp).stagger({ interval: 80, reverseLeave: true })
+    const StepList = kinetic('ol').preset(fadeUp).stagger({ intervalMs: 80, reverseLeave: true })
     const open = signal(true)
     const { container, unmount } = mountInBrowser(
       <StepList show={() => open()}>
@@ -73,12 +73,12 @@ describe('kinetic stagger (real compiler, real Chromium)', () => {
     expect(texts(container, 'ol li')).toEqual(['Install', 'Write a component', 'Ship it'])
     const items = Array.from(container.querySelectorAll<HTMLElement>('ol li'))
     // Per-item stagger delays, enter forward and leave reversed.
-    expect(items.map((li) => li.style.getPropertyValue('--kinetic-delay'))).toEqual([
+    expect(items.map((li) => li.style.getPropertyValue('--pyreon-kinetic-delay'))).toEqual([
       '0ms',
       '80ms',
       '160ms',
     ])
-    expect(items.map((li) => li.style.getPropertyValue('--kinetic-leave-delay'))).toEqual([
+    expect(items.map((li) => li.style.getPropertyValue('--pyreon-kinetic-leave-delay'))).toEqual([
       '160ms',
       '80ms',
       '0ms',
@@ -117,7 +117,7 @@ describe('kinetic stagger (real compiler, real Chromium)', () => {
   })
 
   it('keeps a static item’s own class and style alongside the stagger style', async () => {
-    const List = kinetic('ul').preset(fadeUp).stagger({ interval: 30 })
+    const List = kinetic('ul').preset(fadeUp).stagger({ intervalMs: 30 })
     const { container, unmount } = mountInBrowser(
       <List>
         <li class="own" style="color: red">
@@ -129,12 +129,12 @@ describe('kinetic stagger (real compiler, real Chromium)', () => {
     const first = container.querySelector<HTMLElement>('ul li')!
     expect(first.classList.contains('own')).toBe(true)
     expect(first.style.color).toBe('red')
-    expect(first.style.getPropertyValue('--stagger-index')).toBe('0')
+    expect(first.style.getPropertyValue('--pyreon-kinetic-index')).toBe('0')
     unmount()
   })
 
   it('initially hidden: items render in their hidden state and enter on show', async () => {
-    const List = kinetic('ul').preset(fadeUp).stagger({ interval: 20 })
+    const List = kinetic('ul').preset(fadeUp).stagger({ intervalMs: 20 })
     const open = signal(false)
     const { container, unmount } = mountInBrowser(
       <List show={() => open()}>
@@ -179,7 +179,7 @@ describe('kinetic stagger (real compiler, real Chromium)', () => {
     const show = signal(true)
     const { container, unmount } = mountInBrowser(
       <ul>
-        <Stagger show={() => show()} interval={40} {...fadeUp}>
+        <Stagger show={() => show()} intervalMs={40} {...fadeUp}>
           <li>one</li>
           <li>two</li>
         </Stagger>
@@ -189,7 +189,7 @@ describe('kinetic stagger (real compiler, real Chromium)', () => {
     expect(
       container
         .querySelectorAll<HTMLElement>('ul li')[1]!
-        .style.getPropertyValue('--kinetic-delay'),
+        .style.getPropertyValue('--pyreon-kinetic-delay'),
     ).toBe('40ms')
     unmount()
   })

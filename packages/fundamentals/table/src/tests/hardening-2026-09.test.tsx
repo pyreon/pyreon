@@ -176,7 +176,7 @@ describe('useTable outside a component', () => {
       }),
     )!
     const before = options
-    scope.stop()
+    scope.dispose()
     data.set(rows(3))
     expect(options).toBe(before)
     expect(table).toBeDefined()

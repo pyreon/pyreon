@@ -1,13 +1,13 @@
 import { h } from '@pyreon/core'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createRouter, RouterLink, RouterProvider, RouterView } from '../index'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createRouter, Link, RouterProvider, RouterView } from '../index'
 import { setActiveRouter } from '../router'
 import type { Router } from '../types'
 
 // Real-Chromium coverage for `mode: 'memory'` (#4372): a memory router embedded
 // in a page that already runs a browser router. Real browsers fire popstate /
-// hashchange on traversal, count `history.length`, and run View Transitions —
+// hashchange on traversal, keep a real session history, and run View Transitions —
 // the parts happy-dom stubs.
 
 const page = (name: string) => () => h('p', { 'data-page': name }, name)
@@ -29,7 +29,7 @@ const waitUntil = async (pred: () => boolean, label: string, budgetMs = 4000): P
   throw new Error(`waitUntil timed out after ${budgetMs}ms: ${label}`)
 }
 
-const settle = (r: Router, label: string) => waitUntil(() => !r.loading(), label)
+const settle = (r: Router, label: string) => waitUntil(() => !r.pending(), label)
 const path = (r: Router) => r.currentRoute().path
 
 describe('memory router beside a browser router (real Chromium)', () => {
@@ -44,18 +44,21 @@ describe('memory router beside a browser router (real Chromium)', () => {
     window.history.replaceState(null, '', original)
   })
 
-  it('the page URL and history.length do not change while the memory router navigates', async () => {
+  it('the page URL and session history do not change while the memory router navigates', async () => {
     const demo = createRouter({ routes, mode: 'memory' })
     const { container, unmount } = mountInBrowser(
       h(
         RouterProvider,
         { router: demo },
-        h(RouterLink, { to: '/user/3', id: 'demo-link' }, 'user'),
+        h(Link, { to: '/user/3', id: 'demo-link' }, 'user'),
         h(RouterView, {}),
       ),
     )
     const href = window.location.href
-    const length = window.history.length
+    // The page's history writes, not `history.length` (Chromium caps it at 50,
+    // so in a shared tab an unchanged length proves nothing).
+    const push = vi.spyOn(window.history, 'pushState')
+    const replace = vi.spyOn(window.history, 'replaceState')
 
     await demo.push('/a')
     await demo.push('/b')
@@ -68,7 +71,10 @@ describe('memory router beside a browser router (real Chromium)', () => {
     expect(container.querySelector('[data-page]')?.textContent).toBe('b')
 
     expect(window.location.href).toBe(href)
-    expect(window.history.length).toBe(length)
+    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+    push.mockRestore()
+    replace.mockRestore()
     expect(container.querySelector('#demo-link')?.getAttribute('href')).toBe('/user/3')
     unmount()
     demo.destroy()
@@ -110,7 +116,7 @@ describe('memory router beside a browser router (real Chromium)', () => {
     // puts the page URL back.
     const remove = site.beforeEach(() => false)
     window.history.back()
-    await waitUntil(() => window.location.pathname === `${base}/a` && !site.loading(), 'restored')
+    await waitUntil(() => window.location.pathname === `${base}/a` && !site.pending(), 'restored')
     expect(path(site)).toBe('/a')
     remove()
 

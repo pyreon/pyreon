@@ -25,6 +25,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Recents with a bounded recency boost, persisted through any &#123; get, set &#125; storage
 - createPalette: the state of a palette (pages, grouped ranked rows, async sources with latest-wins and retry of a failed one, the ARIA wiring) with no markup; &lt;CommandPalette&gt; renders it as a modal dialog with focus trap and return, inert background, announcements and windowed long lists
 - Inert on the server; unregister, dispose and unmount leave no hotkey, listener, computed or effect behind
+- resetScope('user') clears the recents, in their storage too; `recents: { perUser: false }` keeps them
 
 ## Complete example
 
@@ -46,7 +47,7 @@ commands.search('np')[0]!.ranges   // => [[0, 1], [4, 5]]
 | --- | --- | --- |
 | [`fuzzyMatch`](#fuzzymatch-function-experimental) | function | Match `query` against `text`: a subsequence of the text, case- and diacritic-insensitive, scored for word starts, humps,… |
 | [`rank`](#rank-function-experimental) | function | Rank `items` against `query`, best first. |
-| [`createRanker`](#createranker-function-experimental) | function | A ranker that remembers: the prepared (split and folded) texts, bounded by `cacheSize`, and the previous candidates, so… |
+| [`createRanker`](#createranker-function-experimental) | function | A ranker that remembers: the prepared (split and folded) texts, bounded by `maxCacheSize`, and the previous candidates,… |
 | [`MAX_QUERY_UNITS`](#max_query_units-constant-experimental) | constant | A query is cut at this many characters (128). |
 | [`MAX_QUERY_WORDS`](#max_query_words-constant-experimental) | constant | Words of a query beyond this many (8) are ignored. |
 | [`MAX_TEXT_UNITS`](#max_text_units-constant-experimental) | constant | Only the first this many (512) units of a text are matched. |
@@ -123,10 +124,10 @@ rank('np', ['Open Panel', 'New Project'], (t) => t)[0]!.item   // => 'New Projec
 ### `createRanker` `function` — **experimental**
 
 ```ts
-(getText, options?: { cacheSize? }) => { rank, reset, lastScanned }
+(getText, options?: { maxCacheSize? }) => { rank, reset, lastScanned }
 ```
 
-A ranker that remembers: the prepared (split and folded) texts, bounded by `cacheSize`, and the previous candidates, so a query that extends the previous one on the same list only looks at what matched before. The answer is exactly the one a fresh `rank` gives. Call `reset()` when the texts of the items changed.
+A ranker that remembers: the prepared (split and folded) texts, bounded by `maxCacheSize`, and the previous candidates, so a query that extends the previous one on the same list only looks at what matched before. The answer is exactly the one a fresh `rank` gives. Call `reset()` when the texts of the items changed.
 
 **Example**
 
@@ -293,7 +294,7 @@ const commands = createCommands()
 let up = false
 const offline = () => { throw new Error('offline') }
 commands.register({ id: 'users', title: 'Users', children: () => (up ? [{ id: 'ada', title: 'Ada' }] : offline()) })
-const palette = createPalette({ commands, hotkey: false, debounce: 0 })
+const palette = createPalette({ commands, hotkey: false, debounceMs: 0 })
 palette.open('users')
 palette.status()   // => 'error'
 palette.canRetry()   // => true
@@ -309,7 +310,7 @@ palette.canRetry()   // => true
 (props: CommandPaletteProps) => VNode
 ```
 
-A complete palette in a native modal `<dialog>` (import `@pyreon/command/components`): opens on `mod+k`, focus moves to the input, Tab stays inside, the page behind is inert, scroll is locked without a layout shift, Escape goes back a page and then closes, focus returns to what had it, and the close and back buttons work on touch. Pass `palette` (from `createPalette`) or the palette options (`commands`, `hotkey`, `placeholder`, `messages`, `emptyQuery`, `showDisabled`, `filter`, `debounce`). Closed, it renders nothing, so the server and the first client render agree. Give it children to lay it out yourself with the parts.
+A complete palette in a native modal `<dialog>` (import `@pyreon/command/components`): opens on `mod+k`, focus moves to the input, Tab stays inside, the page behind is inert, scroll is locked without a layout shift, Escape goes back a page and then closes, focus returns to what had it, and the close and back buttons work on touch. Pass `palette` (from `createPalette`) or the palette options (`commands`, `hotkey`, `placeholder`, `messages`, `emptyQuery`, `showDisabled`, `filter`, `debounceMs`). Closed, it renders nothing, so the server and the first client render agree. Give it children to lay it out yourself with the parts.
 
 **Example**
 
@@ -763,3 +764,5 @@ const run = (ctx: RunContext) => ctx.source
 > **Long input is cut:** A query is cut at 128 characters and 8 words, a text is matched on its first 512 units. Both are far beyond a command title.
 
 > **A failed source stays failed until asked again:** Typing the same query does not ask again (the query did not change). Call `palette.retry()`, or render `<CommandError retry />` (the default dialog does), to ask the failed sources again for the current query.
+
+> **Sign-out:** `resetScope('user')` (from `@pyreon/reactivity`) clears the recents, in the `storage` you passed too. Commands registered in a component go with it; those registered at module level stay. `recents: { perUser: false }` keeps the recents.

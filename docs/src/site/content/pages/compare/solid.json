@@ -2,7 +2,7 @@
   "id": "solid",
   "route": "/compare/solid",
   "rival": "Solid",
-  "rivalMeasured": "solid-js 1.9.19 and Solid 2.0.3 on the browser rows (2026-11-26; bundle 2026-11-24); solid-js 1.9.17 for server rendering and forms (2026-11-05)",
+  "rivalMeasured": "solid-js 1.9.19 and Solid 2.0.3 on the browser rows (2026-11-26; bundle 2026-12-24); solid-js 1.9.17 for server rendering and forms (2026-11-05)",
   "hook": {
     "eyebrow": "Pyreon vs Solid",
     "title": "Same signals as Solid. `renderToString` up to 4.7× faster.",
@@ -76,10 +76,10 @@
       },
       {
         "topic": "Bundle, same keyed-table app (gzip)",
-        "pyreon": "18.5 KB",
+        "pyreon": "21.7 KB",
         "rival": "7.7 KB: the smallest framework in the record",
         "verdict": "rival",
-        "source": "BENCHMARKS.md 2026-11-24 §7"
+        "source": "BENCHMARKS.md 2026-12-24 §7"
       },
       {
         "topic": "Memory of that mounted tree",
@@ -151,7 +151,7 @@
   "pickTheOther": {
     "title": "When to pick Solid",
     "items": [
-      "Bundle size is the deciding number: the same app is 7.7 KB in Solid and 18.5 KB in Pyreon.",
+      "Bundle size is the deciding number: the same app is 7.7 KB in Solid and 21.7 KB in Pyreon.",
       "Memory per component is your tightest constraint: a mounted 2,047-component tree retains 1.72× less heap in Solid 1.9 than in Pyreon.",
       "You want a stable 1.x API with a long production record."
     ]
@@ -184,8 +184,8 @@
       "path": "BENCHMARKS.md 2026-11-26 §2a, §2b"
     },
     {
-      "claim": "Bundle Solid 7.7 KB vs Pyreon 18.5 KB",
-      "path": "BENCHMARKS.md 2026-11-24 §7"
+      "claim": "Bundle Solid 7.7 KB vs Pyreon 21.7 KB",
+      "path": "BENCHMARKS.md 2026-12-24 §7"
     },
     {
       "claim": "form-bench: Pyreon fastest on all four ops; modular-forms heap 2.33 vs 2.42 MB",

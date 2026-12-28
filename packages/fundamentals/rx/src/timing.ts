@@ -1,5 +1,4 @@
-import { effect, signal } from '@pyreon/reactivity'
-import type { ReadableSignal } from './types'
+import { effect, signal, type ReadonlySignal } from '@pyreon/reactivity'
 
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -17,9 +16,9 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * yourself. The `.dispose()` method is always available and idempotent.
  */
 export function debounce<T>(
-  source: ReadableSignal<T>,
+  source: ReadonlySignal<T>,
   ms: number,
-): ReadableSignal<T> & { dispose: () => void } {
+): ReadonlySignal<T> & { dispose: () => void } {
   // Per debounce instance — scales with how many debounced signals the
   // app holds. Growing across navigations without matching dispose()
   // calls = leak (each instance keeps an effect + setTimeout state).
@@ -55,7 +54,7 @@ export function debounce<T>(
   // no-op because the effect guards its own `disposed` flag.
   const dispose = () => fx.dispose()
 
-  return Object.assign(debounced as ReadableSignal<T>, { dispose })
+  return Object.assign(debounced as ReadonlySignal<T>, { dispose })
 }
 
 /**
@@ -68,9 +67,9 @@ export function debounce<T>(
  * and idempotent.
  */
 export function throttle<T>(
-  source: ReadableSignal<T>,
+  source: ReadonlySignal<T>,
   ms: number,
-): ReadableSignal<T> & { dispose: () => void } {
+): ReadonlySignal<T> & { dispose: () => void } {
   // Per throttle instance — same leak-detection rationale as
   // `rx.debounce.create`. Each instance owns an effect + a setTimeout.
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('rx.throttle.create')
@@ -107,5 +106,5 @@ export function throttle<T>(
 
   const dispose = () => fx.dispose()
 
-  return Object.assign(throttled as ReadableSignal<T>, { dispose })
+  return Object.assign(throttled as ReadonlySignal<T>, { dispose })
 }

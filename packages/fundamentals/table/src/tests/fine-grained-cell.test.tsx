@@ -1,11 +1,11 @@
 /**
  * Correctness + fine-grained-invalidation contract for `flexRenderCell`.
  *
- * The adapter keeps ONE coarse table signal (drives the keyed <For> structure)
- * PLUS per-row signals that `flexRenderCell` subscribes to. An in-place DATA
- * edit must re-run ONLY the changed rows' cells; a table-STATE change
- * (selection/sort/filter/visibility), a reorder, or an add/remove must re-run
- * every affected cell (correct-by-over-invalidation). Uses `h()` (not JSX) so
+ * The table's own signals drive the keyed <For> structure, and `flexRenderCell`
+ * subscribes to a signal per row. An in-place DATA edit must re-run ONLY the
+ * changed rows' cells. Rows that come, go or move leave the others alone
+ * (`stays-in-place.test.tsx`); a cell that reads table STATE follows it by its
+ * own tracked read. Uses `h()` (not JSX) so
  * the keyed reconciliation is faithful (the vitest transform is not the real
  * compiler).
  */
@@ -187,13 +187,7 @@ describe('flexRenderCell — fine-grained invalidation', () => {
     el.remove()
   })
 
-  it('editing a value in a SORTED table keeps every rendered cell showing its own row value', async () => {
-    // The fine-grained guarantee is VALUE correctness: each rendered <tr> shows
-    // its own row's live data. (DOM re-ORDER on a data edit that changes the
-    // sort key is a separate, pre-existing base-adapter limitation — see
-    // "reorder-on-data-edit" note in the README/docs; a data change that alters
-    // the sort order does not re-position the keyed rows until the next
-    // structure/state change. Sorting via the sort controls DOES re-order.)
+  it('editing the sorted column moves the row, and every rendered cell shows its own row value', async () => {
     const data = signal([
       { id: 0, a: 'c', b: 'b0' },
       { id: 1, a: 'b', b: 'b1' },
@@ -205,7 +199,7 @@ describe('flexRenderCell — fine-grained invalidation', () => {
     // Edit id 2's `a` value.
     data.set(editCell(data(), 2, 'a', 'zz'))
     await flush()
-    // Each row still shows the correct value FOR ITS id, regardless of position.
+    expect([...t.el.querySelectorAll('tbody [data-rowid]')].map((tr) => tr.getAttribute('data-rowid'))).toEqual(['1', '0', '2'])
     expect(t.cellText(2, 'a')).toBe('zz')
     expect(t.cellText(1, 'a')).toBe('b')
     expect(t.cellText(0, 'a')).toBe('c')
@@ -390,7 +384,7 @@ describe('flexRenderCell — fine-grained invalidation', () => {
     el.remove()
   })
 
-  it('a primitive-state slice change (globalFilter string) coarse-invalidates', async () => {
+  it('a global filter takes rows away and brings them back, and renders only the ones that come', async () => {
     const data = signal(makeData(3))
     const el = document.createElement('div')
     document.body.appendChild(el)
@@ -419,23 +413,18 @@ describe('flexRenderCell — fine-grained invalidation', () => {
     expect(el.querySelectorAll('tbody tr')).toHaveLength(3)
     cellRuns = 0
 
-    // v9 note: the v8 version filtered by 'a', which matches EVERY row — under
-    // v8's whole-state structural diff that still coarse-invalidated all cells.
-    // v9 state slices are atoms, so a filter that changes neither membership nor
-    // any rendered value now correctly does NO work. The invariant worth keeping
-    // is the real one: a global filter that DOES change membership must reach
-    // the DOM and re-run the surviving cells.
     tableAccessor.setGlobalFilter('a1')
     await flush()
 
     expect(el.querySelectorAll('tbody tr')).toHaveLength(1)
     expect(el.querySelector('[data-rowid="1"] td')?.textContent).toBe('a1')
-    expect(cellRuns).toBeGreaterThan(0)
+    expect(cellRuns).toBe(0)
 
     // …and clearing it restores every row.
     tableAccessor.setGlobalFilter('')
     await flush()
     expect(el.querySelectorAll('tbody tr')).toHaveLength(3)
+    expect(cellRuns).toBe(2)
     if (typeof dispose === 'function') dispose()
     el.remove()
   })

@@ -226,7 +226,7 @@ function QuotesPage() {
   return (
     <Stack gap={3} padding={4} data-testid="quotes-page">
       <Text>Quotes</Text>
-      <Show when={quotes.isPending}>
+      <Show when={quotes.pending}>
         <Text data-testid="quotes-loading">Loading…</Text>
       </Show>
       <Show when={() => quotes.error() !== undefined}>
@@ -303,7 +303,7 @@ function VocabScreen() {
 function LifecycleScreen() {
   const navigate = useNavigate()
   // Phase 2 device proof: real lifecycle semantics. Suspense reads the
-  // GOOD fetch's isPending (fallback → content on resolve); the
+  // GOOD fetch's pending (fallback → content on resolve); the
   // ErrorBoundary reads the BAD fetch's error (missing path → rejects →
   // fallback shows). The error path is the DETERMINISTIC discriminator
   // vs the old inert wrappers, which never showed the fallback. One

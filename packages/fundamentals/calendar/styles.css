@@ -3,52 +3,52 @@
  * (`import '@pyreon/calendar/styles.css'`) or write your own: every part has a `pcal-*` class and state is on data attributes
  * (`data-today`, `data-selected`, `data-outside`, `data-weekend`, `data-business`, `data-continues-before`, `data-continues-after`,
  * `data-recurring`, `data-short`). Everything you may want to change is a custom property on `.pcal` (listed below); an event's
- * `color` sets its `--pcal-event`. Logical properties throughout, so it mirrors in right-to-left text. Light and dark follow the
+ * `color` sets its `--pyreon-calendar-event`. Logical properties throughout, so it mirrors in right-to-left text. Light and dark follow the
  * page's `color-scheme` (the system colours Canvas and CanvasText); it animates only when the user has not asked for less
  * motion, and in forced-colors (high contrast) events keep a border and the focus ring stays visible.
  */
 .pcal {
   /* type */
-  --pcal-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
-  --pcal-font-size: 14px;
+  --pyreon-calendar-font: var(--pyreon-font, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif);
+  --pyreon-calendar-font-size: 14px;
   /* colours */
-  --pcal-bg: Canvas;
-  --pcal-fg: CanvasText;
-  --pcal-accent: #2563eb;
-  --pcal-accent-fg: #fff;
-  --pcal-border: color-mix(in srgb, var(--pcal-fg) 14%, var(--pcal-bg));
-  --pcal-border-soft: color-mix(in srgb, var(--pcal-fg) 8%, var(--pcal-bg));
-  --pcal-muted: color-mix(in srgb, var(--pcal-fg) 62%, var(--pcal-bg));
-  --pcal-today: color-mix(in srgb, var(--pcal-accent) 7%, var(--pcal-bg));
-  --pcal-selected: color-mix(in srgb, var(--pcal-accent) 16%, var(--pcal-bg));
-  --pcal-outside: color-mix(in srgb, var(--pcal-fg) 3%, var(--pcal-bg));
-  --pcal-weekend: color-mix(in srgb, var(--pcal-fg) 2.5%, var(--pcal-bg));
-  --pcal-closed: color-mix(in srgb, var(--pcal-fg) 5%, var(--pcal-bg));
-  --pcal-now: #e11d48;
-  --pcal-focus: #1d4ed8;
-  /* events: --pcal-event is the colour of one event (its edge); the chip tint and the text derive from it */
-  --pcal-event: #2563eb;
-  --pcal-event-tint: 16%;
-  --pcal-event-bg: color-mix(in srgb, var(--pcal-event) var(--pcal-event-tint), var(--pcal-bg));
-  --pcal-event-fg: color-mix(in srgb, var(--pcal-event) 42%, var(--pcal-fg));
-  --pcal-event-edge: 3px;
+  --pyreon-calendar-bg: var(--pyreon-bg, Canvas);
+  --pyreon-calendar-fg: var(--pyreon-fg, CanvasText);
+  --pyreon-calendar-accent: var(--pyreon-accent, #2563eb);
+  --pyreon-calendar-accent-fg: var(--pyreon-accent-fg, #fff);
+  --pyreon-calendar-border: var(--pyreon-border, color-mix(in srgb, var(--pyreon-calendar-fg) 14%, var(--pyreon-calendar-bg)));
+  --pyreon-calendar-border-soft: color-mix(in srgb, var(--pyreon-calendar-fg) 8%, var(--pyreon-calendar-bg));
+  --pyreon-calendar-muted: var(--pyreon-muted, color-mix(in srgb, var(--pyreon-calendar-fg) 62%, var(--pyreon-calendar-bg)));
+  --pyreon-calendar-today: color-mix(in srgb, var(--pyreon-calendar-accent) 7%, var(--pyreon-calendar-bg));
+  --pyreon-calendar-selected: color-mix(in srgb, var(--pyreon-calendar-accent) 16%, var(--pyreon-calendar-bg));
+  --pyreon-calendar-outside: color-mix(in srgb, var(--pyreon-calendar-fg) 3%, var(--pyreon-calendar-bg));
+  --pyreon-calendar-weekend: color-mix(in srgb, var(--pyreon-calendar-fg) 2.5%, var(--pyreon-calendar-bg));
+  --pyreon-calendar-closed: color-mix(in srgb, var(--pyreon-calendar-fg) 5%, var(--pyreon-calendar-bg));
+  --pyreon-calendar-now: #e11d48;
+  --pyreon-calendar-focus: #1d4ed8;
+  /* events: --pyreon-calendar-event is the colour of one event (its edge); the chip tint and the text derive from it */
+  --pyreon-calendar-event: var(--pyreon-accent, #2563eb);
+  --pyreon-calendar-event-tint: 16%;
+  --pyreon-calendar-event-bg: color-mix(in srgb, var(--pyreon-calendar-event) var(--pyreon-calendar-event-tint), var(--pyreon-calendar-bg));
+  --pyreon-calendar-event-fg: color-mix(in srgb, var(--pyreon-calendar-event) 42%, var(--pyreon-calendar-fg));
+  --pyreon-calendar-event-edge: 3px;
   /* shape and size */
-  --pcal-radius: 8px;
-  --pcal-event-radius: 5px;
-  --pcal-lane-size: 22px;
-  --pcal-day-head: 28px;
-  --pcal-slot-n: 28;
-  --pcal-slot: calc(var(--pcal-slot-n) * 1px);
-  --pcal-gutter: 64px;
-  --pcal-col-min: 96px;
+  --pyreon-calendar-radius: var(--pyreon-radius, 8px);
+  --pyreon-calendar-event-radius: 5px;
+  --pyreon-calendar-lane-size: 22px;
+  --pyreon-calendar-day-head: 28px;
+  --pyreon-calendar-slot-n: 28;
+  --pyreon-calendar-slot: calc(var(--pyreon-calendar-slot-n) * 1px);
+  --pyreon-calendar-gutter: 64px;
+  --pyreon-calendar-col-min: 96px;
   container-type: inline-size;
 
   box-sizing: border-box;
-  color: var(--pcal-fg);
-  background: var(--pcal-bg);
+  color: var(--pyreon-calendar-fg);
+  background: var(--pyreon-calendar-bg);
   color-scheme: light dark;
-  font-family: var(--pcal-font);
-  font-size: var(--pcal-font-size);
+  font-family: var(--pyreon-calendar-font);
+  font-size: var(--pyreon-calendar-font-size);
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
   -webkit-text-size-adjust: 100%;
@@ -62,16 +62,16 @@
 
 @media (prefers-color-scheme: dark) {
   .pcal {
-    --pcal-accent: #60a5fa;
-    --pcal-accent-fg: #0b1220;
-    --pcal-border: color-mix(in srgb, var(--pcal-fg) 11%, var(--pcal-bg));
-    --pcal-border-soft: color-mix(in srgb, var(--pcal-fg) 6%, var(--pcal-bg));
-    --pcal-today: color-mix(in srgb, var(--pcal-accent) 10%, var(--pcal-bg));
-    --pcal-selected: color-mix(in srgb, var(--pcal-accent) 24%, var(--pcal-bg));
-    --pcal-event-tint: 26%;
-    --pcal-event-fg: color-mix(in srgb, var(--pcal-event) 40%, var(--pcal-fg));
-    --pcal-now: #fb7185;
-    --pcal-focus: #93c5fd;
+    --pyreon-calendar-accent: var(--pyreon-accent, #60a5fa);
+    --pyreon-calendar-accent-fg: var(--pyreon-accent-fg, #0b1220);
+    --pyreon-calendar-border: var(--pyreon-border, color-mix(in srgb, var(--pyreon-calendar-fg) 11%, var(--pyreon-calendar-bg)));
+    --pyreon-calendar-border-soft: color-mix(in srgb, var(--pyreon-calendar-fg) 6%, var(--pyreon-calendar-bg));
+    --pyreon-calendar-today: color-mix(in srgb, var(--pyreon-calendar-accent) 10%, var(--pyreon-calendar-bg));
+    --pyreon-calendar-selected: color-mix(in srgb, var(--pyreon-calendar-accent) 24%, var(--pyreon-calendar-bg));
+    --pyreon-calendar-event-tint: 26%;
+    --pyreon-calendar-event-fg: color-mix(in srgb, var(--pyreon-calendar-event) 40%, var(--pyreon-calendar-fg));
+    --pyreon-calendar-now: #fb7185;
+    --pyreon-calendar-focus: #93c5fd;
   }
 }
 
@@ -105,9 +105,9 @@
   min-inline-size: 36px;
   min-block-size: 36px;
   padding-inline: 12px;
-  border: 1px solid var(--pcal-border);
-  border-radius: var(--pcal-radius);
-  background: var(--pcal-bg);
+  border: 1px solid var(--pyreon-calendar-border);
+  border-radius: var(--pyreon-calendar-radius);
+  background: var(--pyreon-calendar-bg);
   color: inherit;
   font: inherit;
   font-weight: 500;
@@ -115,7 +115,7 @@
 }
 
 .pcal-btn:hover {
-  background: var(--pcal-outside);
+  background: var(--pyreon-calendar-outside);
 }
 
 .pcal-prev,
@@ -150,20 +150,20 @@
 }
 
 .pcal-views .pcal-btn:first-child {
-  border-start-start-radius: var(--pcal-radius);
-  border-end-start-radius: var(--pcal-radius);
+  border-start-start-radius: var(--pyreon-calendar-radius);
+  border-end-start-radius: var(--pyreon-calendar-radius);
 }
 
 .pcal-views .pcal-btn:last-child {
-  border-start-end-radius: var(--pcal-radius);
-  border-end-end-radius: var(--pcal-radius);
+  border-start-end-radius: var(--pyreon-calendar-radius);
+  border-end-end-radius: var(--pyreon-calendar-radius);
 }
 
 .pcal-btn[aria-pressed='true'] {
   position: relative;
-  background: var(--pcal-selected);
-  border-color: color-mix(in srgb, var(--pcal-accent) 55%, var(--pcal-border));
-  color: color-mix(in srgb, var(--pcal-accent) 70%, var(--pcal-fg));
+  background: var(--pyreon-calendar-selected);
+  border-color: color-mix(in srgb, var(--pyreon-calendar-accent) 55%, var(--pyreon-calendar-border));
+  color: color-mix(in srgb, var(--pyreon-calendar-accent) 70%, var(--pyreon-calendar-fg));
   font-weight: 650;
 }
 
@@ -171,7 +171,7 @@
 .pcal-event:focus-visible,
 .pcal-more:focus-visible,
 [role='gridcell']:focus-visible {
-  outline: 3px solid var(--pcal-focus);
+  outline: 3px solid var(--pyreon-calendar-focus);
   outline-offset: -3px;
 }
 
@@ -182,37 +182,37 @@
 
 /* ---- month ---- */
 .pcal-month {
-  border: 1px solid var(--pcal-border);
-  border-radius: var(--pcal-radius);
+  border: 1px solid var(--pyreon-calendar-border);
+  border-radius: var(--pyreon-calendar-radius);
   overflow: hidden;
 }
 
 .pcal-weekdays,
 .pcal-week {
   display: grid;
-  grid-template-columns: repeat(var(--pcal-days, 7), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--pyreon-calendar-days, 7), minmax(0, 1fr));
 }
 
 /* every row is as tall as the lanes the month shows (the capacity) and a "+N more" line: rows do not jump */
 .pcal-week {
-  block-size: calc(var(--pcal-day-head) + (var(--pcal-capacity, 3) + 1) * var(--pcal-lane-size) + 6px);
+  block-size: calc(var(--pyreon-calendar-day-head) + (var(--pyreon-calendar-capacity, 3) + 1) * var(--pyreon-calendar-lane-size) + 6px);
 }
 
 .pcal-weekday {
   padding: 8px;
-  color: var(--pcal-muted);
+  color: var(--pyreon-calendar-muted);
   font-size: 0.8em;
   font-weight: 600;
   text-align: start;
   text-transform: uppercase;
-  border-block-end: 1px solid var(--pcal-border);
+  border-block-end: 1px solid var(--pyreon-calendar-border);
 }
 
 .pcal-day {
   position: relative;
   min-inline-size: 0;
-  border-inline-end: 1px solid var(--pcal-border-soft);
-  border-block-end: 1px solid var(--pcal-border-soft);
+  border-inline-end: 1px solid var(--pyreon-calendar-border-soft);
+  border-block-end: 1px solid var(--pyreon-calendar-border-soft);
 }
 
 .pcal-week:last-child .pcal-day {
@@ -226,22 +226,22 @@
 .pcal-day[data-weekend],
 .pcal-slot[data-weekend],
 .pcal-colhead[data-weekend] {
-  background: var(--pcal-weekend);
+  background: var(--pyreon-calendar-weekend);
 }
 
 .pcal-day[data-outside] {
-  background: var(--pcal-outside);
-  color: var(--pcal-muted);
+  background: var(--pyreon-calendar-outside);
+  color: var(--pyreon-calendar-muted);
 }
 
 .pcal-day[data-today],
 .pcal-colhead[data-today] {
-  background: var(--pcal-today);
+  background: var(--pyreon-calendar-today);
 }
 
 .pcal-day[data-selected],
 .pcal-slot[data-selected] {
-  background: var(--pcal-selected);
+  background: var(--pyreon-calendar-selected);
 }
 
 /* the day number; today's is a filled circle (the same in the month and in the column heads of the time grid) */
@@ -261,8 +261,8 @@
 
 .pcal-day[data-today] .pcal-day-head,
 .pcal-colhead[data-today] .pcal-colhead-date {
-  background: var(--pcal-accent);
-  color: var(--pcal-accent-fg);
+  background: var(--pyreon-calendar-accent);
+  color: var(--pyreon-calendar-accent-fg);
   font-weight: 700;
 }
 
@@ -274,10 +274,10 @@
   min-inline-size: 0;
   padding: 0 6px;
   border: 0;
-  border-inline-start: var(--pcal-event-edge) solid var(--pcal-event);
-  border-radius: var(--pcal-event-radius);
-  background: var(--pcal-event-bg);
-  color: var(--pcal-event-fg);
+  border-inline-start: var(--pyreon-calendar-event-edge) solid var(--pyreon-calendar-event);
+  border-radius: var(--pyreon-calendar-event-radius);
+  background: var(--pyreon-calendar-event-bg);
+  color: var(--pyreon-calendar-event-fg);
   font: inherit;
   font-size: 0.9em;
   font-weight: 550;
@@ -313,17 +313,17 @@
   position: absolute;
   z-index: 1;
   inset-inline-start: 2px;
-  inline-size: calc(var(--pcal-span, 1) * 100% + (var(--pcal-span, 1) - 1) * 1px - 4px);
-  block-size: calc(var(--pcal-lane-size) - 2px);
-  inset-block-start: calc(var(--pcal-day-head) + var(--pcal-lane, 0) * var(--pcal-lane-size));
+  inline-size: calc(var(--pyreon-calendar-span, 1) * 100% + (var(--pyreon-calendar-span, 1) - 1) * 1px - 4px);
+  block-size: calc(var(--pyreon-calendar-lane-size) - 2px);
+  inset-block-start: calc(var(--pyreon-calendar-day-head) + var(--pyreon-calendar-lane, 0) * var(--pyreon-calendar-lane-size));
 }
 
 .pcal-more {
   padding-inline: 6px;
   border: 0;
-  border-radius: var(--pcal-event-radius);
+  border-radius: var(--pyreon-calendar-event-radius);
   background: transparent;
-  color: var(--pcal-muted);
+  color: var(--pyreon-calendar-muted);
   font: inherit;
   font-size: 0.85em;
   font-weight: 600;
@@ -333,14 +333,14 @@
 }
 
 .pcal-more:hover {
-  background: var(--pcal-border-soft);
-  color: var(--pcal-fg);
+  background: var(--pyreon-calendar-border-soft);
+  color: var(--pyreon-calendar-fg);
 }
 
 /* ---- time grid ---- */
 .pcal-timegrid {
-  border: 1px solid var(--pcal-border);
-  border-radius: var(--pcal-radius);
+  border: 1px solid var(--pyreon-calendar-border);
+  border-radius: var(--pyreon-calendar-radius);
   overflow: auto;
   max-block-size: 70vh;
 }
@@ -349,15 +349,15 @@
 .pcal-allday,
 .pcal-row {
   display: grid;
-  grid-template-columns: var(--pcal-gutter) repeat(var(--pcal-columns, 7), minmax(var(--pcal-col-min), 1fr));
+  grid-template-columns: var(--pyreon-calendar-gutter) repeat(var(--pyreon-calendar-columns, 7), minmax(var(--pyreon-calendar-col-min), 1fr));
 }
 
 .pcal-head {
   position: sticky;
   inset-block-start: 0;
   z-index: 4;
-  background: var(--pcal-bg);
-  border-block-end: 1px solid var(--pcal-border);
+  background: var(--pyreon-calendar-bg);
+  border-block-end: 1px solid var(--pyreon-calendar-border);
 }
 
 .pcal-colhead {
@@ -366,7 +366,7 @@
   justify-content: center;
   gap: 4px;
   padding: 6px 4px;
-  border-inline-start: 1px solid var(--pcal-border-soft);
+  border-inline-start: 1px solid var(--pyreon-calendar-border-soft);
 }
 
 .pcal-colhead-date {
@@ -374,33 +374,33 @@
 }
 
 .pcal-colhead-weekday {
-  color: var(--pcal-muted);
+  color: var(--pyreon-calendar-muted);
   font-size: 0.8em;
   font-weight: 600;
   text-transform: uppercase;
 }
 
 .pcal-colhead[data-today] .pcal-colhead-weekday {
-  color: var(--pcal-accent);
+  color: var(--pyreon-calendar-accent);
 }
 
 .pcal-allday {
-  border-block-end: 1px solid var(--pcal-border);
+  border-block-end: 1px solid var(--pyreon-calendar-border);
 }
 
 .pcal-allday-cell {
   position: relative;
-  min-block-size: calc(var(--pcal-lanes, 1) * var(--pcal-lane-size) + 6px);
-  border-inline-start: 1px solid var(--pcal-border-soft);
+  min-block-size: calc(var(--pyreon-calendar-lanes, 1) * var(--pyreon-calendar-lane-size) + 6px);
+  border-inline-start: 1px solid var(--pyreon-calendar-border-soft);
 }
 
 .pcal-allday-event {
   position: absolute;
   z-index: 1;
   inset-inline-start: 2px;
-  inline-size: calc(var(--pcal-span, 1) * 100% + (var(--pcal-span, 1) - 1) * 1px - 4px);
-  block-size: calc(var(--pcal-lane-size) - 2px);
-  inset-block-start: calc(3px + var(--pcal-lane, 0) * var(--pcal-lane-size));
+  inline-size: calc(var(--pyreon-calendar-span, 1) * 100% + (var(--pyreon-calendar-span, 1) - 1) * 1px - 4px);
+  block-size: calc(var(--pyreon-calendar-lane-size) - 2px);
+  inset-block-start: calc(3px + var(--pyreon-calendar-lane, 0) * var(--pyreon-calendar-lane-size));
 }
 
 .pcal-gutter-cell,
@@ -408,12 +408,12 @@
   position: sticky;
   inset-inline-start: 0;
   z-index: 3;
-  background: var(--pcal-bg);
+  background: var(--pyreon-calendar-bg);
 }
 
 .pcal-gutter-cell {
   padding-inline: 8px;
-  color: var(--pcal-muted);
+  color: var(--pyreon-calendar-muted);
   font-size: 0.75em;
   text-align: end;
   white-space: nowrap;
@@ -436,21 +436,21 @@
 
 .pcal-slot {
   position: relative;
-  block-size: var(--pcal-slot);
-  border-inline-start: 1px solid var(--pcal-border-soft);
-  border-block-start: 1px dotted var(--pcal-border-soft);
+  block-size: var(--pyreon-calendar-slot);
+  border-inline-start: 1px solid var(--pyreon-calendar-border-soft);
+  border-block-start: 1px dotted var(--pyreon-calendar-border-soft);
 }
 
 .pcal-row[data-hour] .pcal-slot {
-  border-block-start: 1px solid var(--pcal-border);
+  border-block-start: 1px solid var(--pyreon-calendar-border);
 }
 
 .pcal-slot[data-business='closed'] {
-  background: var(--pcal-closed);
+  background: var(--pyreon-calendar-closed);
 }
 
 .pcal-slot[data-business='closed'][data-selected] {
-  background: var(--pcal-selected);
+  background: var(--pyreon-calendar-selected);
 }
 
 /* a block: tinted, with a stronger edge in the event's colour; the title truncates with an ellipsis and the time goes first */
@@ -462,7 +462,7 @@
   padding: 2px 5px;
   font-size: 0.85em;
   line-height: 1.25;
-  box-shadow: 0 0 0 1px var(--pcal-bg);
+  box-shadow: 0 0 0 1px var(--pyreon-calendar-bg);
 }
 
 .pcal-block-in {
@@ -476,8 +476,8 @@
 .pcal-block .pcal-event-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: var(--pcal-lines, 1);
-  line-clamp: var(--pcal-lines, 1);
+  -webkit-line-clamp: var(--pyreon-calendar-lines, 1);
+  line-clamp: var(--pyreon-calendar-lines, 1);
   white-space: normal;
   overflow-wrap: break-word;
   overflow: hidden;
@@ -485,12 +485,12 @@
 
 .pcal-block {
   /* the whole lines the block's height holds: the title takes them all, minus one for the time when that shows */
-  --pcal-lines: max(1, round(down, calc((var(--pcal-slots, 1) * var(--pcal-slot-n) - 8) / 15), 1));
+  --pyreon-calendar-lines: max(1, round(down, calc((var(--pyreon-calendar-slots, 1) * var(--pyreon-calendar-slot-n) - 8) / 15), 1));
 }
 
 .pcal-block:not([data-short]) .pcal-event-title {
-  -webkit-line-clamp: max(1, calc(var(--pcal-lines) - 1));
-  line-clamp: max(1, calc(var(--pcal-lines) - 1));
+  -webkit-line-clamp: max(1, calc(var(--pyreon-calendar-lines) - 1));
+  line-clamp: max(1, calc(var(--pyreon-calendar-lines) - 1));
 }
 
 .pcal-block-time {
@@ -530,7 +530,7 @@
 .pcal-block:focus-visible {
   z-index: 5;
   min-inline-size: min(160px, 100%);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--pcal-fg) 25%, transparent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--pyreon-calendar-fg) 25%, transparent);
 }
 
 /* the now line: under the text of the events, with a dot at the start of today's column */
@@ -539,7 +539,7 @@
   z-index: 0;
   inset-inline: 0;
   block-size: 0;
-  border-block-start: 2px solid var(--pcal-now);
+  border-block-start: 2px solid var(--pyreon-calendar-now);
   pointer-events: none;
 }
 
@@ -551,7 +551,7 @@
   inline-size: 10px;
   block-size: 10px;
   border-radius: 50%;
-  background: var(--pcal-now);
+  background: var(--pyreon-calendar-now);
 }
 
 /* text for assistive technology only: the full date of a cell */
@@ -581,8 +581,8 @@
    time grid keeps readable columns and scrolls sideways with its time gutter and header fixed */
 @container (max-width: 560px) {
   .pcal-month {
-    --pcal-lane-size: 10px;
-    --pcal-day-head: 26px;
+    --pyreon-calendar-lane-size: 10px;
+    --pyreon-calendar-day-head: 26px;
   }
 
   .pcal-month .pcal-event {
@@ -606,7 +606,7 @@
 @media (forced-colors: active) {
   .pcal-event {
     border: 1px solid ButtonText;
-    border-inline-start-width: var(--pcal-event-edge);
+    border-inline-start-width: var(--pyreon-calendar-event-edge);
     background: ButtonFace;
     color: ButtonText;
     forced-color-adjust: none;
@@ -667,7 +667,7 @@
 .pcal-event[data-dragging] {
   z-index: 20;
   cursor: grabbing;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--pcal-fg) 30%, transparent);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--pyreon-calendar-fg) 30%, transparent);
   transition: none;
 }
 
@@ -721,8 +721,8 @@
 /* ---- agenda ---- */
 .pcal-agenda {
   position: relative;
-  border: 1px solid var(--pcal-border);
-  border-radius: var(--pcal-radius);
+  border: 1px solid var(--pyreon-calendar-border);
+  border-radius: var(--pyreon-calendar-radius);
   overflow: auto;
   max-block-size: 70vh;
   min-block-size: 160px;
@@ -754,7 +754,7 @@
 }
 
 .pcal-agenda-day[data-today] .pcal-agenda-head {
-  color: var(--pcal-accent);
+  color: var(--pyreon-calendar-accent);
 }
 
 .pcal-agenda-list {
@@ -778,7 +778,7 @@
   content: attr(data-time);
   flex: none;
   min-inline-size: 7.5em;
-  color: var(--pcal-muted);
+  color: var(--pyreon-calendar-muted);
   font-weight: 450;
   white-space: nowrap;
 }
@@ -786,7 +786,7 @@
 .pcal-agenda-empty {
   margin: 0;
   padding: 24px;
-  color: var(--pcal-muted);
+  color: var(--pyreon-calendar-muted);
   text-align: center;
 }
 
@@ -810,7 +810,7 @@
 }
 
 .pcal-year-weekdays span {
-  color: var(--pcal-muted);
+  color: var(--pyreon-calendar-muted);
   font-size: 0.7em;
   font-weight: 600;
   text-align: center;
@@ -831,45 +831,45 @@
 }
 
 .pcal-year-day:hover:not([data-empty]) {
-  background: var(--pcal-border-soft);
+  background: var(--pyreon-calendar-border-soft);
 }
 
 .pcal-year-day[data-busy='1'] {
-  background: color-mix(in srgb, var(--pcal-accent) 14%, var(--pcal-bg));
+  background: color-mix(in srgb, var(--pyreon-calendar-accent) 14%, var(--pyreon-calendar-bg));
 }
 
 .pcal-year-day[data-busy='2'] {
-  background: color-mix(in srgb, var(--pcal-accent) 28%, var(--pcal-bg));
+  background: color-mix(in srgb, var(--pyreon-calendar-accent) 28%, var(--pyreon-calendar-bg));
 }
 
 .pcal-year-day[data-busy='3'] {
-  background: color-mix(in srgb, var(--pcal-accent) 44%, var(--pcal-bg));
+  background: color-mix(in srgb, var(--pyreon-calendar-accent) 44%, var(--pyreon-calendar-bg));
 }
 
 .pcal-year-day[data-busy='4'] {
-  background: color-mix(in srgb, var(--pcal-accent) 62%, var(--pcal-bg));
-  color: var(--pcal-accent-fg);
+  background: color-mix(in srgb, var(--pyreon-calendar-accent) 62%, var(--pyreon-calendar-bg));
+  color: var(--pyreon-calendar-accent-fg);
 }
 
 .pcal-year-day[data-today] {
-  outline: 2px solid var(--pcal-accent);
+  outline: 2px solid var(--pyreon-calendar-accent);
   outline-offset: -2px;
   font-weight: 700;
 }
 
 .pcal-year-day:focus-visible {
-  outline: 3px solid var(--pcal-focus);
+  outline: 3px solid var(--pyreon-calendar-focus);
   outline-offset: -3px;
 }
 
 /* ---- timeline ---- */
 .pcal-timeline {
-  --pcal-resource-w: 160px;
-  --pcal-tl-day-w: 280px;
+  --pyreon-calendar-resource-w: 160px;
+  --pyreon-calendar-tl-day-w: 280px;
 
   position: relative;
-  border: 1px solid var(--pcal-border);
-  border-radius: var(--pcal-radius);
+  border: 1px solid var(--pyreon-calendar-border);
+  border-radius: var(--pyreon-calendar-radius);
   overflow: auto;
   max-block-size: 70vh;
   min-block-size: 200px;
@@ -878,16 +878,16 @@
 .pcal-tl-head,
 .pcal-tl-row {
   display: grid;
-  grid-template-columns: var(--pcal-resource-w) calc(var(--pcal-tl-days, 7) * var(--pcal-tl-day-w));
-  min-inline-size: calc(var(--pcal-resource-w) + var(--pcal-tl-days, 7) * var(--pcal-tl-day-w));
+  grid-template-columns: var(--pyreon-calendar-resource-w) calc(var(--pyreon-calendar-tl-days, 7) * var(--pyreon-calendar-tl-day-w));
+  min-inline-size: calc(var(--pyreon-calendar-resource-w) + var(--pyreon-calendar-tl-days, 7) * var(--pyreon-calendar-tl-day-w));
 }
 
 .pcal-tl-head {
   position: sticky;
   inset-block-start: 0;
   z-index: 4;
-  background: var(--pcal-bg);
-  border-block-end: 1px solid var(--pcal-border);
+  background: var(--pyreon-calendar-bg);
+  border-block-end: 1px solid var(--pyreon-calendar-border);
 }
 
 .pcal-tl-corner,
@@ -897,8 +897,8 @@
   z-index: 3;
   box-sizing: border-box;
   padding: 6px 10px;
-  background: var(--pcal-bg);
-  border-inline-end: 1px solid var(--pcal-border);
+  background: var(--pyreon-calendar-bg);
+  border-inline-end: 1px solid var(--pyreon-calendar-border);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -906,14 +906,14 @@
 }
 
 .pcal-tl-corner {
-  color: var(--pcal-muted);
+  color: var(--pyreon-calendar-muted);
   font-size: 0.8em;
   text-transform: uppercase;
 }
 
 .pcal-tl-days {
   display: grid;
-  grid-template-columns: repeat(var(--pcal-tl-days, 7), 1fr);
+  grid-template-columns: repeat(var(--pyreon-calendar-tl-days, 7), 1fr);
 }
 
 .pcal-tl-day {
@@ -922,11 +922,11 @@
   justify-content: center;
   gap: 6px;
   padding: 6px 4px;
-  border-inline-start: 1px solid var(--pcal-border-soft);
+  border-inline-start: 1px solid var(--pyreon-calendar-border-soft);
 }
 
 .pcal-tl-day[data-today] {
-  background: var(--pcal-today);
+  background: var(--pyreon-calendar-today);
   font-weight: 700;
 }
 
@@ -937,7 +937,7 @@
 .pcal-tl-hours {
   position: relative;
   block-size: 16px;
-  color: var(--pcal-muted);
+  color: var(--pyreon-calendar-muted);
   font-size: 0.7em;
 }
 
@@ -956,20 +956,20 @@
 }
 
 .pcal-tl-row {
-  border-block-end: 1px solid var(--pcal-border-soft);
+  border-block-end: 1px solid var(--pyreon-calendar-border-soft);
 }
 
 .pcal-tl-lane {
   position: relative;
-  background-image: linear-gradient(to right, var(--pcal-border-soft) 1px, transparent 1px);
-  background-size: calc(100% / var(--pcal-tl-days, 7)) 100%;
+  background-image: linear-gradient(to right, var(--pyreon-calendar-border-soft) 1px, transparent 1px);
+  background-size: calc(100% / var(--pyreon-calendar-tl-days, 7)) 100%;
 }
 
 /* a row's days are its cells, side by side under the day headers. The cells are not positioned: a bar inside one (it is in
    the cell of the day it starts on) is placed along the whole lane, so a bar that runs on crosses the next days' cells. */
 .pcal-tl-lane {
   display: grid;
-  grid-template-columns: repeat(var(--pcal-tl-days, 7), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--pyreon-calendar-tl-days, 7), minmax(0, 1fr));
 }
 
 .pcal-tl-cell {
@@ -987,13 +987,13 @@
 
 /* opening hours, as the time grid shades them: a day with hours is tinted, and its open stretches are drawn light over the tint */
 .pcal-tl-cell[data-business] {
-  background-color: var(--pcal-closed);
+  background-color: var(--pyreon-calendar-closed);
 }
 
 .pcal-tl-open {
   position: absolute;
   inset-block: 0;
-  background: var(--pcal-bg);
+  background: var(--pyreon-calendar-bg);
   pointer-events: none;
 }
 
@@ -1002,7 +1002,7 @@
 }
 
 .pcal-timeline:dir(rtl) .pcal-tl-lane {
-  background-image: linear-gradient(to left, var(--pcal-border-soft) 1px, transparent 1px);
+  background-image: linear-gradient(to left, var(--pyreon-calendar-border-soft) 1px, transparent 1px);
 }
 
 .pcal-tl-block {
@@ -1039,14 +1039,14 @@
   max-block-size: 60vh;
   overflow: auto;
   padding: 10px;
-  border: 1px solid var(--pcal-border);
-  border-radius: var(--pcal-radius);
-  background: var(--pcal-bg);
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--pcal-fg) 22%, transparent);
+  border: 1px solid var(--pyreon-calendar-border);
+  border-radius: var(--pyreon-calendar-radius);
+  background: var(--pyreon-calendar-bg);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--pyreon-calendar-fg) 22%, transparent);
 }
 
 .pcal-popover:focus-visible {
-  outline: 3px solid var(--pcal-focus);
+  outline: 3px solid var(--pyreon-calendar-focus);
 }
 
 .pcal-popover-head {
@@ -1084,8 +1084,8 @@
 
 @container (max-width: 560px) {
   .pcal-timeline {
-    --pcal-resource-w: 110px;
-    --pcal-tl-day-w: 160px;
+    --pyreon-calendar-resource-w: 110px;
+    --pyreon-calendar-tl-day-w: 160px;
   }
 
   .pcal-year {
@@ -1107,17 +1107,17 @@
 /* ---- printing: a week or a month on paper ---- */
 @media print {
   .pcal {
-    --pcal-bg: #fff;
-    --pcal-fg: #000;
-    --pcal-border: #999;
-    --pcal-border-soft: #ccc;
-    --pcal-muted: #444;
-    --pcal-today: transparent;
-    --pcal-selected: transparent;
-    --pcal-outside: transparent;
-    --pcal-weekend: #f2f2f2;
-    --pcal-closed: #f2f2f2;
-    --pcal-event-tint: 22%;
+    --pyreon-calendar-bg: #fff;
+    --pyreon-calendar-fg: #000;
+    --pyreon-calendar-border: #999;
+    --pyreon-calendar-border-soft: #ccc;
+    --pyreon-calendar-muted: #444;
+    --pyreon-calendar-today: transparent;
+    --pyreon-calendar-selected: transparent;
+    --pyreon-calendar-outside: transparent;
+    --pyreon-calendar-weekend: #f2f2f2;
+    --pyreon-calendar-closed: #f2f2f2;
+    --pyreon-calendar-event-tint: 22%;
 
     color-scheme: light;
     print-color-adjust: exact;
@@ -1170,8 +1170,8 @@
 .pcal-tl-nowarea {
   position: absolute;
   inset-block: 0;
-  inset-inline-start: var(--pcal-resource-w);
-  inline-size: calc(var(--pcal-tl-days, 7) * var(--pcal-tl-day-w));
+  inset-inline-start: var(--pyreon-calendar-resource-w);
+  inline-size: calc(var(--pyreon-calendar-tl-days, 7) * var(--pyreon-calendar-tl-day-w));
   pointer-events: none;
 }
 
@@ -1179,7 +1179,7 @@
   position: absolute;
   inset-block: 0;
   inline-size: 0;
-  border-inline-start: 2px solid var(--pcal-now);
+  border-inline-start: 2px solid var(--pyreon-calendar-now);
 }
 
 .pcal-tl-now::before {
@@ -1190,13 +1190,13 @@
   inline-size: 10px;
   block-size: 10px;
   border-radius: 50%;
-  background: var(--pcal-now);
+  background: var(--pyreon-calendar-now);
 }
 
 .pcal-tl-selection {
   position: absolute;
   inset-block: 0;
-  background: var(--pcal-selected);
+  background: var(--pyreon-calendar-selected);
   pointer-events: none;
 }
 

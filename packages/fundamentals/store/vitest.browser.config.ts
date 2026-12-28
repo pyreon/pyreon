@@ -6,6 +6,7 @@ import { defineBrowserConfig } from '@pyreon/vitest-config'
 
 const fixture = fileURLToPath(new URL('./src/tests/fixtures/stream-store-server.ts', import.meta.url))
 const slowFixture = fileURLToPath(new URL('./src/tests/fixtures/slow-stream-server.ts', import.meta.url))
+const guardPageFixture = fileURLToPath(new URL('./src/tests/fixtures/guard-page-store-server.ts', import.meta.url))
 
 /** What the slow-stream page reports (see `slow-stream-client.ts`). */
 interface SlowStreamResult {
@@ -25,6 +26,15 @@ export default defineBrowserConfig(playwright(), {
             execFile('bun', [fixture, mode], { maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
               if (err) reject(new Error(`${err.message}\n${stderr}`))
               else resolve(JSON.parse(stdout) as string[])
+            })
+          }),
+        // What `createHandler` answers for a guard's not-found page of
+        // `guard-page-store-app.ts` (#5114), rendered by bun.
+        renderGuardStorePage: (_ctx, mode: 'stream' | 'string', path: string, app: 'store' | 'one-run' = 'store') =>
+          new Promise<{ status: number; body: string; steps: string[] }>((resolve, reject) => {
+            execFile('bun', [guardPageFixture, mode, path, app], { maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
+              if (err) reject(new Error(`${err.message}\n${stderr}`))
+              else resolve(JSON.parse(stdout) as { status: number; body: string; steps: string[] })
             })
           }),
         // A real page load over a slow real HTTP stream, under a strict CSP: a

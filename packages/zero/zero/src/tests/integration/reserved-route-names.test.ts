@@ -46,7 +46,7 @@ async function buildFixture(zeroConfig: ZeroUserConfig): Promise<void> {
 
 /** Every prerendered page a deploy would serve, by URL, from the node layout. */
 function manifestAndPages(): { paths: string[]; missing: string[] } {
-  const manifest = join(DIST, 'client', '_pyreon-ssg-paths.json')
+  const manifest = join(DIST, '_pyreon-ssg-paths.json')
   const paths = existsSync(manifest)
     ? (JSON.parse(readFileSync(manifest, 'utf-8')) as { paths: string[] }).paths
     : []

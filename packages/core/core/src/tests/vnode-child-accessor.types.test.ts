@@ -20,10 +20,11 @@
 // These are TYPE assertions: the file failing to compile IS the failure.
 
 import { describe, expect, it } from 'vitest'
+import { h } from '../h'
 import type { VNodeChild, VNodeChildAccessor } from '../types'
 
 const accessor: () => number = () => 1
-const node = { type: 'div', props: {}, children: [] } as unknown as VNodeChild
+const node: VNodeChild = h('div', null)
 
 describe('VNodeChild accepts accessors among multiple children', () => {
   it('accepts an accessor as a SOLE child (unchanged)', () => {
@@ -57,6 +58,23 @@ describe('VNodeChild accepts accessors among multiple children', () => {
     // in suspense.ts could not express its own children.
     const nested: VNodeChildAccessor = () => ['a', accessor]
     expect(nested()).toHaveLength(2)
+  })
+
+  it('lets an accessor return another accessor, as `() => props.children` can', () => {
+    // The forms a component uses in JSX are in `provider-children.types-fixture.tsx`.
+    const props: { children?: VNodeChild } = { children: accessor }
+    const nested: VNodeChildAccessor = () => props.children
+    expect(nested()).toBe(accessor)
+  })
+
+  it('still refuses what no renderer mounts, two functions deep too', () => {
+    // @ts-expect-error an object is no child
+    const object: VNodeChildAccessor = () => ({ a: 1 })
+    // @ts-expect-error neither is a Date
+    const date: VNodeChild = () => new Date()
+    // @ts-expect-error nor a symbol
+    const symbol: VNodeChild = () => () => Symbol('x')
+    expect([object, date, symbol]).toHaveLength(3)
   })
 
   it('an accessor returning a bare atom still works', () => {

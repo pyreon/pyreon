@@ -1,31 +1,14 @@
 /**
- * A keyed `.map()` row (`<li key={id}>`) compiles to `_tpl(html, bind, 1, key)`,
- * a `RemountableItem`. Its cleanup disposes the bindings and marks it dead. When
- * the SAME item objects are mounted again through the keyed reconciler — a
- * memoised keyed mapping behind `{() => open() ? rows() : null}`, closed and
- * reopened, or a kept item that leaves the list and comes back — the row must
- * be rebuilt, not re-inserted with its disposed bindings.
- *
- * The item revives itself: its first `el` read after the cleanup ran builds a
- * fresh clone and binds it, so every consumer (`mountChild`, the keyed
- * reconciler's `renderInto`, hydration's swap arm, kinetic / Transition's
- * mount-time `el` reads) mounts a live row without a check of its own. Teardown
- * paths therefore read `el` BEFORE calling the cleanup.
- *
- * Bisect-verified (2026-12-01), each half reverted alone:
- *  - `RemountableItem.built()` without the dead check: 8 fail on stale text
- *    (`expected 'a' to be 'b'`, `expected 'b1,a2,b3' to be 'b1,b2,b3'`,
- *    compiled `expected 'row 1,row 2,row 3' to be 'one,row 2,three'`).
- *  - `mountChild`'s teardown reading `native.el` after the cleanup: 4 fail (the
- *    read rebuilds: `{ built: 2, disposed: 1 }`, and the live row is left in
- *    the DOM: `expected 'ab' to be 'b'`).
- *  - hydration's NativeItem teardown reading `native.el` after the cleanup:
- *    both hydration specs fail with `{ built: 2, disposed: 1 }`.
- * Before the fix, the keyed specs failed with the same stale-text assertions
- * (the unkeyed ones passed: `mountChild` revived, `renderInto` did not).
+ * A keyed `.map()` row (`<li key={id}>`) compiles to `_tpl(html, bind, 1, key)`:
+ * a recipe that is built once per mount. When the SAME item objects are mounted
+ * again through the keyed reconciler (a memoised keyed mapping behind
+ * `{() => open() ? rows() : null}`, closed and reopened, or an item that leaves
+ * the list and comes back), each mount gets its own live row, and its cleanup
+ * ends exactly that one. An item that brought back its first build showed stale
+ * text here.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { Fragment, h, _lc } from '@pyreon/core'
+import { Fragment, h } from '@pyreon/core'
 import type { NativeItem, VNodeChild } from '@pyreon/core'
 import { _bind, signal } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
@@ -204,7 +187,6 @@ const CLIENT = {
   bindPolymorphicText,
   h,
   Fragment,
-  _lc,
   signal,
 }
 

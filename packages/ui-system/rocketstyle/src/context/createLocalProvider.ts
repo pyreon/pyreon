@@ -109,31 +109,32 @@ const createLocalProvider = (WrappedComponent: ComponentFn<any>) => {
     // Without getters, hover()/focus()/pressed() reads here would register
     // as dependencies of any parent effect, causing cascading re-renders
     // on every mouse event.
-    // Resolve $rocketstate if it's a function accessor (from EnhancedComponent).
-    // This single property access fires the descriptor's getter (if any) —
-    // intentional, since $rocketstate's getter returns a stable accessor
-    // function and we need it now to construct updatedState.
-    const incomingState = props.$rocketstate
-    const resolvedState =
-      typeof incomingState === 'function' ? incomingState() : incomingState
-    const updatedState = {
-      ...resolvedState,
-      pseudo: {
-        ...resolvedState?.pseudo,
-        get hover() {
-          return hover()
+    // The rest of the state (this component's dimension values, `disabled`, …)
+    // is read the same way: $rocketstate is an accessor when it comes from
+    // EnhancedComponent, and a signal-driven `state` prop changes its result.
+    const readState = (): Record<string, any> => {
+      const state = props.$rocketstate
+      const own = typeof state === 'function' ? state() : state
+
+      return {
+        ...own,
+        pseudo: {
+          ...own?.pseudo,
+          get hover() {
+            return hover()
+          },
+          get focus() {
+            return focus()
+          },
+          get pressed() {
+            return pressed()
+          },
         },
-        get focus() {
-          return focus()
-        },
-        get pressed() {
-          return pressed()
-        },
-      },
+      }
     }
 
     // Provide local context for child rocketstyle components
-    provide(localContext, updatedState)
+    provide(localContext, readState)
 
     // Build the rest-props object via descriptor-copy (omit() from
     // @pyreon/ui-core preserves getter descriptors). Then merge with our
@@ -145,7 +146,7 @@ const createLocalProvider = (WrappedComponent: ComponentFn<any>) => {
     // freshly-constructed literals).
     const restProps = omit(props, HOC_OWN_KEYS)
     const finalProps = mergeProps(restProps as Record<string, unknown>, events, {
-      $rocketstate: updatedState,
+      $rocketstate: readState,
     })
 
     return WrappedComponent(finalProps)

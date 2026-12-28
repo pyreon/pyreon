@@ -14,7 +14,14 @@
  */
 import { signal } from '@pyreon/reactivity'
 import { afterEach, describe, expect, it } from 'vitest'
-import { _rsCollapse, _rsCollapseDyn, _rsCollapseDynH } from '../template'
+import { _take } from '../late'
+import type { NativeItem } from '@pyreon/core'
+import * as template from '../template'
+
+/** What a mount inserts: the element is built where it is mounted. */
+const _rsCollapse: typeof template._rsCollapse = (...args) => _take(template._rsCollapse(...args), document.body) as NativeItem
+const _rsCollapseDyn: typeof template._rsCollapseDyn = (...args) => _take(template._rsCollapseDyn(...args), document.body) as NativeItem
+const _rsCollapseDynH: typeof template._rsCollapseDynH = (...args) => _take(template._rsCollapseDynH(...args), document.body) as NativeItem
 
 const tick = (): Promise<void> => Promise.resolve()
 

@@ -488,6 +488,7 @@ export type IrNoteCode =
   | 'duplicate-key'
   | 'unsupported-method'
   | 'cyclic-ref'
+  | 'no-finite-value'
   | 'unsupported-const'
   | 'int64-precision'
   | 'int64-native'
@@ -542,6 +543,9 @@ export const NOTE_SEVERITY: Readonly<Record<IrNoteCode, IrNoteSeverity>> = {
   // An operation on a method `fetch` refuses to send (`trace`).
   'unsupported-method': 'loss',
   'cyclic-ref': 'loss',
+  // A model no JSON satisfies (it requires itself), or none small enough to
+  // write down: it has no fixture, and usually the spec forgot an optional.
+  'no-finite-value': 'loss',
   'unsupported-const': 'loss',
   'int64-precision': 'loss',
   // `int64: 'bigint'` is web-only: PMTC has no bigint, so the native modules

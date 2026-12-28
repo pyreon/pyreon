@@ -93,7 +93,7 @@ describe('a loader forwards the navigation signal', () => {
   })
 
   it('reaches the client through the endpoint query adapter too', async () => {
-    const handle = createMock([{ path: '/users/1', delay: 200, json: {} }])
+    const handle = createMock([{ path: '/users/1', delayMs: 200, json: {} }])
     const api = createHttp({ baseUrl: '/api', use: [handle.middleware] })
     const getUser = api.endpoint('GET /users/:id')
 

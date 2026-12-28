@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import type { LintWorkerInput, LintWorkerOutput } from './lint-slice'
-import { _resolveRun, lint } from './lint'
+import { _lintRun, _resolveRun } from './lint'
 import type { ConfigDiagnostic, LintFileResult, LintOptions, LintResult } from './types'
 
 /**
@@ -119,7 +119,7 @@ export function _workerEntry(): string {
  * Lint with a worker pool, falling back to the sequential path when the input
  * is too small to be worth it or when workers are unavailable.
  *
- * Produces byte-identical results to {@link lint} — locked by a test that
+ * Produces byte-identical results to `lint()` — locked by a test that
  * diffs both over this repository.
  */
 /**
@@ -165,7 +165,7 @@ export function planRun(fileCount: number, entry = _workerEntry()): RunPlan {
 export async function lintAsync(options: LintOptions): Promise<LintResult> {
   const run = _resolveRun(options)
   const plan = planRun(run.files.length)
-  if (plan.kind === 'sequential') return lint(options)
+  if (plan.kind === 'sequential') return _lintRun(run, options)
 
   const chunks = partition(run.files, plan.workers)
 
@@ -218,7 +218,8 @@ export async function lintAsync(options: LintOptions): Promise<LintResult> {
     // Read-only run: the sequential path yields the same answer, so recover —
     // but say so. A silent recovery is what let this driver ship dead.
     console.error(`[Pyreon] lint worker failed (${message}); falling back to a sequential run.`)
-    return lint(options)
+
+    return _lintRun(run, options)
   }
 
   const files: LintFileResult[] = outputs.flatMap((o) => o.files)
@@ -239,6 +240,7 @@ export async function lintAsync(options: LintOptions): Promise<LintResult> {
     totalWarnings: 0,
     totalInfos: 0,
     configDiagnostics,
+    skipped: run.skipped,
   }
   for (const f of files) {
     for (const d of f.diagnostics) {

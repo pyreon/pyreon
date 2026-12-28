@@ -7,6 +7,7 @@ import {
   type CrdtOrigin,
   LOCAL_ORIGIN,
 } from './types'
+import { belongsToUser, type UserDoc } from './user-doc'
 
 /**
  * Yjs implementation of the {@link CrdtAdapter} seam. The reactive bridge
@@ -24,8 +25,28 @@ import {
  * collections (`Y.Array` / `Y.Text`) are a later phase.
  */
 
+/**
+ * A `Y.Doc` keeps its document, which a reset holds weakly: a map, a text or a
+ * provider an app has kept reaches the `Y.Doc` only.
+ */
+const documents = new WeakMap<Y.Doc, YjsCrdtDoc>()
+
+type Handler = (event: Y.YMapEvent<unknown>, txn: Y.Transaction) => void
+
 class YjsCrdtMap implements CrdtMap {
-  constructor(private readonly ymap: Y.Map<unknown>) {}
+  private readonly handlers = new Map<Handler, (changedKeys: ReadonlySet<string>, origin: CrdtOrigin) => void>()
+
+  constructor(private ymap: Y.Map<unknown>) {}
+
+  /** The same map of the document that replaced the last user's. */
+  moveTo(ymap: Y.Map<unknown>): void {
+    const gone = new Set(this.keys())
+    this.ymap = ymap
+    for (const [handler, cb] of this.handlers) {
+      ymap.observe(handler)
+      cb(gone, LOCAL_ORIGIN)
+    }
+  }
 
   get(key: string): unknown {
     return this.ymap.get(key)
@@ -46,12 +67,27 @@ class YjsCrdtMap implements CrdtMap {
   observe(
     cb: (changedKeys: ReadonlySet<string>, origin: CrdtOrigin) => void,
   ): () => void {
-    const handler = (event: Y.YMapEvent<unknown>, txn: Y.Transaction) => {
+    const handler: Handler = (event, txn) => {
       cb(event.keysChanged, txn.origin)
     }
+    this.handlers.set(handler, cb)
     this.ymap.observe(handler)
-    return () => this.ymap.unobserve(handler)
+
+    return () => {
+      this.handlers.delete(handler)
+      this.ymap.unobserve(handler)
+    }
   }
+}
+
+export interface YjsDocOptions {
+  /**
+   * `false`: the document does not belong to the signed-in user, so
+   * `resetScope('user')` leaves it, its connections and what is stored of it
+   * alone. Default: a sign-out ends the connections, deletes what is stored
+   * and leaves an empty document.
+   */
+  perUser?: boolean | undefined
 }
 
 /**
@@ -59,13 +95,49 @@ class YjsCrdtMap implements CrdtMap {
  * the transport / persistence layers can wire the update stream — the bridge
  * itself only ever uses the {@link CrdtDoc} interface.
  */
-export class YjsCrdtDoc implements CrdtDoc {
-  /** The underlying Yjs document — for transport (`yDoc.on('update', …)`) / persistence. */
-  readonly yDoc: Y.Doc
+export class YjsCrdtDoc implements CrdtDoc, UserDoc {
+  /**
+   * The underlying Yjs document — for transport (`yDoc.on('update', …)`) /
+   * persistence. Read it where you need it: `resetScope('user')` replaces it
+   * with an empty one.
+   */
+  yDoc: Y.Doc
+  readonly perUser: boolean | undefined
+  /** @internal */
+  readonly _links = new Set<() => void>()
+  /** Texts, lists and presence bound to `yDoc`: bound again when it is replaced. */
+  private readonly bindings = new Map<object, () => () => void>()
+  private readonly unbind = new Map<object, () => void>()
   private readonly maps = new Map<string, YjsCrdtMap>()
 
-  constructor(yDoc?: Y.Doc) {
+  constructor(yDoc?: Y.Doc, options: YjsDocOptions = {}) {
     this.yDoc = yDoc ?? new Y.Doc()
+    this.perUser = options.perUser
+    documents.set(this.yDoc, this)
+    belongsToUser(this)
+  }
+
+  /** @internal Run `attach` now, and again for each document that replaces `yDoc`. Returns the function that ends it. */
+  _bind(attach: () => () => void): () => void {
+    const binding = {}
+    this.bindings.set(binding, attach)
+    this.unbind.set(binding, attach())
+
+    return () => {
+      this.unbind.get(binding)?.()
+      this.unbind.delete(binding)
+      this.bindings.delete(binding)
+    }
+  }
+
+  /** @internal */
+  _startOver(): void {
+    for (const detach of this.unbind.values()) detach()
+    this.dispose()
+    this.yDoc = new Y.Doc()
+    documents.set(this.yDoc, this)
+    for (const [name, map] of this.maps) map.moveTo(this.yDoc.getMap(name))
+    for (const [binding, attach] of this.bindings) this.unbind.set(binding, attach())
   }
 
   getMap(name: string): CrdtMap {
@@ -74,6 +146,7 @@ export class YjsCrdtDoc implements CrdtDoc {
       m = new YjsCrdtMap(this.yDoc.getMap(name))
       this.maps.set(name, m)
     }
+
     return m
   }
 
@@ -81,7 +154,7 @@ export class YjsCrdtDoc implements CrdtDoc {
     this.yDoc.transact(fn, origin)
   }
 
-  destroy(): void {
+  dispose(): void {
     // The doc OWNS its awareness lifecycle (a `syncedAwareness` view's dispose
     // only detaches its own listener) — tear it down here before the Y.Doc.
     destroyDocAwareness(this)
@@ -100,6 +173,6 @@ export class YjsAdapter implements CrdtAdapter {
 export const yjsAdapter: CrdtAdapter = new YjsAdapter()
 
 /** Wrap an existing `Y.Doc` (or create a fresh one) as a {@link YjsCrdtDoc}. */
-export function createYjsDoc(yDoc?: Y.Doc): YjsCrdtDoc {
-  return new YjsCrdtDoc(yDoc)
+export function createYjsDoc(yDoc?: Y.Doc, options?: YjsDocOptions): YjsCrdtDoc {
+  return new YjsCrdtDoc(yDoc, options)
 }

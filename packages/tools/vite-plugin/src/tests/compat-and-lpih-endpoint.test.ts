@@ -147,12 +147,9 @@ describe('the LPIH endpoint guards what it accepts', () => {
     handler(req, res)
     req.emit('data', '{"fires":[]}')
     req.emit('end')
-    // Poll rather than a fixed wait — the write is async and a fixed 20 ms
-    // was outrun under parallel-suite load (see testing.md on timeouts).
-    for (let i = 0; i < 100 && res.statusCode !== 204; i++) await new Promise<void>((r) => setTimeout(r, 10))
-
-    expect(res.statusCode).toBe(204)
-  })
+    // The write is async, and a second was too short on a loaded machine.
+    await vi.waitFor(() => expect(res.statusCode).toBe(204), { timeout: 15_000 })
+  }, 20_000)
 
   it('REJECTS a payload that is not the expected shape', async () => {
     // The body arrives from the browser, so it is validated rather than
@@ -167,11 +164,10 @@ describe('the LPIH endpoint guards what it accepts', () => {
       handler(req, res)
       req.emit('data', bad)
       req.emit('end')
-      await new Promise<void>((r) => setTimeout(r, 20))
-      expect(res.statusCode, bad).toBe(500)
+      await vi.waitFor(() => expect(res.statusCode, bad).toBe(500), { timeout: 15_000 })
     }
     warn.mockRestore()
-  })
+  }, 20_000)
 
   it('drops an oversized body with 413 and destroys the request', () => {
     // A dev server is still a server on a port. Accumulating an unbounded

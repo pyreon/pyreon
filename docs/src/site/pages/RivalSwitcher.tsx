@@ -1,7 +1,6 @@
 import { For } from '@pyreon/core'
 import { el, focusRing, tone, type LinkAttrs, tapArea } from '../kit/bases'
 import { Wrap } from '../kit/primitives'
-import { useLinkClick } from '../kit/link'
 import { Eyebrow } from '../kit/type'
 import { font, radius } from '../theme'
 
@@ -41,7 +40,6 @@ const Item = el
   }))
 
 export function RivalSwitcher(props: { label: string; current: string; items: readonly { id: string; href: string; label: string }[] }) {
-  const click = useLinkClick()
   return (
     <Strip aria-label={props.label}>
       <Wrap>
@@ -52,7 +50,7 @@ export function RivalSwitcher(props: { label: string; current: string; items: re
           <For each={props.items} by={(i) => i.id}>
             {(i) => (
               <li>
-                <Item href={i.href} aria-current={i.id === props.current ? 'page' : undefined} onClick={click(i.href)}>
+                <Item href={i.href} aria-current={i.id === props.current ? 'page' : undefined}>
                   {i.label}
                 </Item>
               </li>

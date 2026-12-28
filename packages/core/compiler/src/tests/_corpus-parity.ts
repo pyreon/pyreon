@@ -69,10 +69,15 @@ function pipelineNative(b: NativeModule, src: string, f: string, ssr: boolean): 
 
 /**
  * Every backend compiles every file through its OWN pipeline (pre-pass + JSX),
- * so a Plain Mode file's output reflects each backend's pre-pass too.
+ * so a Plain Mode file's output reflects each backend's pre-pass too. `files`
+ * defaults to the whole corpus; the test passes one part of it at a time.
  */
-export function corpusParity(head: NativeModule, base: NativeModule | null, baseJs: JsBackend | null): CorpusResult {
-  const files = corpusFiles()
+export function corpusParity(
+  head: NativeModule,
+  base: NativeModule | null,
+  baseJs: JsBackend | null,
+  files: readonly string[] = corpusFiles(),
+): CorpusResult {
   const r: CorpusResult = {
     files: files.length,
     plainFiles: 0,

@@ -45,7 +45,7 @@ export default function Item() {
   })
 
   // Hooks integration ──────────────────────────────────────────────────────
-  const clipboard = useClipboard({ timeout: 2000 })
+  const clipboard = useClipboard({ timeoutMs: 2000 })
   const jsonOpen = useToggle(false)
   const breakpoint = useBreakpoint()
   const bookmarks = useBookmarksModel()
@@ -154,7 +154,7 @@ export default function Item() {
                     </span>
                     <span> by </span>
                     {item.user && (
-                      <Link href={`/user/${item.user}`} class="story-user">
+                      <Link to={`/user/${item.user}`} class="story-user">
                         {item.user}
                       </Link>
                     )}

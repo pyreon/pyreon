@@ -64,9 +64,9 @@ export interface EditorConfig {
   lint?: boolean
   /** Enable indent guides — default: true */
   highlightIndentGuides?: boolean
-  /** Vim keybinding mode — default: false */
+  /** Vim key bindings. Needs `@replit/codemirror-vim` in the app. Default: false */
   vim?: boolean
-  /** Emacs keybinding mode — default: false */
+  /** Has no effect for now: the Emacs package loses its key bindings in a production bundle. Default: false */
   emacs?: boolean
   /** Tab size — default: 2 */
   tabSize?: number

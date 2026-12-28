@@ -15,7 +15,7 @@
  */
 import { transformJSX } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
-import { For, Fragment, _fuse, h } from '@pyreon/core'
+import { For, Fragment, _fuse, _wrapSpread, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -62,6 +62,7 @@ const DEPS = {
   _setClass,
   _textSlot,
   _tpl,
+  _wrapSpread,
   bindPolymorphicText,
   For,
   Fragment,

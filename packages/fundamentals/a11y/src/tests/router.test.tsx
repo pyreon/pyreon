@@ -125,14 +125,14 @@ describe('RouteAnnouncer / useRouteAnnouncer', () => {
     expect(region('polite')!.textContent).toBe('')
   })
 
-  it('forwards clearAfter to announce (announcement is cleared after the delay)', async () => {
-    const { router, dispose } = mountAnnouncer('/', { clearAfter: 200 })
+  it('forwards clearAfterMs to announce (announcement is cleared after the delay)', async () => {
+    const { router, dispose } = mountAnnouncer('/', { clearAfterMs: 200 })
     active = dispose
     await router.push('/about')
     await nextFrame()
     expect(region()!.textContent).toBe('About')
     await new Promise((r) => setTimeout(r, 250))
-    expect(region()!.textContent).toBe('') // clearAfter reached announce()
+    expect(region()!.textContent).toBe('') // clearAfterMs reached announce()
   })
 
   it('removes the afterEach hook on unmount (nothing announced after dispose)', async () => {

@@ -23,7 +23,7 @@ export function M() {
   return (
     <Stack>
       <MapView map={map} height={300} data-testid="map-view" />
-      <Text>Selected: {map.selectedMarkerId ?? 'none'}</Text>
+      <Text>Selected: {map.selectedMarkerId() ?? 'none'}</Text>
       <Button onPress={() => map.moveTo(48.8584, 2.2945, 14)}>Paris</Button>
     </Stack>
   )

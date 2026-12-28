@@ -1,25 +1,7 @@
-// `const { store } = useApp()` failed both targets with zero warnings.
+// The parts of a store by name: `const { store } = useApp()`, `const { inc } = app.store`, `const inc = app.store.inc`.
 //
-// `defineStore` returns `() => StoreApi<T>` and `store` is a real property on
-// that api, so destructuring it is ordinary, valid web code. On native it
-// lowered to nothing: the destructured name emitted unbound and both builds
-// failed with `cannot find 'store' in scope`.
-//
-// The identifier-alias lowering (`const app = useApp()` → alias `app` →
-// `useApp`) only fires for an Identifier binding; an ObjectPattern falls
-// straight through.
-//
-// Warned rather than lowered. The alias map is identifier → hook name, and a
-// destructured `store` aliases `useApp().store` — a member PATH, not a call —
-// so supporting it means threading a second alias kind through parseExpr. The
-// three other shapes all work, so naming them costs the author one line.
-//
-// Worth recording how this was found: the FIRST two probes of this surface
-// were my own errors, not defects. `const s = useApp(); s.n()` and
-// `useApp().n()` both fail on web too (they skip `.store`), and an earlier
-// probe used a non-shorthand `return { n, inc: () => … }`, which the compiler
-// correctly warns about. Only after checking `defineStore`'s actual return type
-// did a real gap show up. A probe that fails is a hypothesis, not a finding.
+// A store is one native object. Each name is read from it where it is used, so a signal stays live and an action keeps
+// its call; a pattern no part can be read by (a default, a `...rest`) is named.
 
 import { describe, expect, it } from 'vitest'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
@@ -32,79 +14,70 @@ import { Stack, Text, Button } from '@pyreon/primitives'
 const useCounter = defineStore('counter', () => {
   const n = signal(0)
   const inc = () => n.set(n() + 1)
-  return { n, inc }
+  const by = (step: number) => n.set(n() + step)
+  return { n, inc, by }
 })
 export function C(){ ${body} }`
 
-const DESTRUCTURED = app(
-  'const { store } = useCounter(); return (<Stack><Text>{store.n}</Text></Stack>)',
-)
+const view = (n: string, inc: string) => `return (<Stack><Text>{${n}}</Text><Button onPress={${inc}}>+</Button></Stack>)`
 
-/** Every shape that IS valid web code AND lowers. */
-const WORKING: ReadonlyArray<readonly [string, string]> = [
-  ['inline', 'return (<Stack><Text>{useCounter().store.n}</Text></Stack>)'],
-  ['bound api', 'const api = useCounter(); return (<Stack><Text>{api.store.n}</Text></Stack>)'],
-  [
-    'bound api + action',
-    'const api = useCounter(); return (<Stack><Text>{api.store.n}</Text><Button onPress={() => api.store.inc()}>+</Button></Stack>)',
-  ],
+/** The same component, its store read in every form a name can be given. */
+const FORMS: ReadonlyArray<readonly [label: string, body: string]> = [
+  ['inline', view('useCounter().store.n()', 'useCounter().store.inc')],
+  ['the api', `const api = useCounter(); ${view('api.store.n()', 'api.store.inc')}`],
+  ['`{ store }`', `const { store } = useCounter(); ${view('store.n()', 'store.inc')}`],
+  ['`{ store: s }`', `const { store: s } = useCounter(); ${view('s.n()', 's.inc')}`],
+  ['`{ store: { n, inc } }`', `const { store: { n, inc } } = useCounter(); ${view('n()', 'inc')}`],
+  ['`{ n, inc }` of the store', `const api = useCounter(); const { n, inc } = api.store; ${view('n()', 'inc')}`],
+  ['a const for the store', `const s = useCounter().store; ${view('s.n()', 's.inc')}`],
+  ['a const for each member', `const api = useCounter(); const n = api.store.n; const inc = api.store.inc; ${view('n()', 'inc')}`],
+  ['a const of a const', `const api = useCounter(); const s = api.store; const { inc } = s; ${view('s.n()', 'inc')}`],
 ]
 
-const warns = (src: string, target: 'swift' | 'kotlin' = 'swift') =>
-  transform(src, { target }).warnings ?? []
+const IN_A_HANDLER = app(
+  `const api = useCounter(); const inc = () => { api.store.by(5) }
+  return (<Stack><Button onPress={() => { const { inc, n } = api.store; inc(); n.set(n() + 2) }}>a</Button><Button onPress={() => inc()}>b</Button></Stack>)`,
+)
 
-describe('destructuring a store api', () => {
-  it('warns, naming the hook', () => {
-    const hit = warns(DESTRUCTURED).find((w) => w.includes('Destructuring a store api'))
-    expect(hit, `no warning; got ${JSON.stringify(warns(DESTRUCTURED))}`).toBeTruthy()
-    expect(hit).toContain('useCounter()')
+const TARGETS = ['swift', 'kotlin'] as const
+
+describe.each(TARGETS)('the parts of a store by name, %s', (target) => {
+  const inline = transform(app(FORMS[0]![1]), { target }).code
+
+  it.each(FORMS)('%s reads and calls the native store', (_, body) => {
+    const { code, warnings } = transform(app(body), { target })
+
+    expect(warnings).toEqual([])
+    expect(code).toBe(inline)
   })
 
-  it('quotes the error the author would otherwise hit', () => {
-    expect(warns(DESTRUCTURED).some((w) => w.includes(`cannot find 'store' in scope`))).toBe(true)
+  it('a name taken inside a handler is that name there and nowhere else', () => {
+    const { code, warnings } = transform(IN_A_HANDLER, { target })
+    const store = target === 'swift' ? 'PyreonStore_counter.shared' : 'PyreonStore_counter'
+
+    expect(warnings).toEqual([])
+    expect(code).toMatch(new RegExp(`\\{\\s*${store.replace('.', '\\.')}\\.inc\\(\\)\\s+${store.replace('.', '\\.')}\\.n = `))
+    expect(code).toContain('{ inc() }')
   })
 
-  it('names the WORKING shapes, not just the broken one', () => {
-    const w = warns(DESTRUCTURED)
-    expect(w.some((x) => x.includes('const api = useCounter(); api.store.x'))).toBe(true)
-    expect(w.some((x) => x.includes('useCounter().store.x'))).toBe(true)
+  it.each([
+    ['a default', 'const { store = undefined } = useCounter()'],
+    ['a rest', 'const { store, ...others } = useCounter()'],
+  ])('%s is named, with the form that works', (_, pattern) => {
+    const { warnings } = transform(app(`${pattern}; return (<Text>{store.n()}</Text>)`), { target })
+
+    expect(warnings).toEqual([expect.stringContaining('Name each part instead: `const { store } = useCounter()`')])
+  })
+})
+
+describe('the output compiles', () => {
+  const sources = [app(FORMS[0]![1]), IN_A_HANDLER]
+
+  it.skipIf(!isSwiftcAvailable())('with swiftc', () => {
+    for (const src of sources) expect(validateSwiftWithStubs(transform(src, { target: 'swift' }).code).error ?? '').toBe('')
   })
 
-  it('warns on both targets', () => {
-    for (const target of ['swift', 'kotlin'] as const) {
-      expect(
-        warns(DESTRUCTURED, target).some((w) => w.includes('Destructuring a store api')),
-        target,
-      ).toBe(true)
-    }
-  })
-
-  for (const [label, body] of WORKING) {
-    it(`does NOT warn for the ${label} shape`, () => {
-      for (const target of ['swift', 'kotlin'] as const) {
-        expect(warns(app(body), target), `${label}/${target}`).toEqual([])
-      }
-    })
-  }
-
-  // The measurements the warning is derived from. If the destructured form ever
-  // starts lowering, these fail and the warning should go rather than outlive
-  // the defect.
-  for (const [label, body] of WORKING) {
-    it.skipIf(!isSwiftcAvailable())(`${label}: really does type-check on Swift`, () => {
-      const res = validateSwiftWithStubs(transform(app(body), { target: 'swift' }).code)
-      expect(res.ok, res.error ?? '').toBe(true)
-    })
-
-    it.skipIf(!isKotlincAvailable())(`${label}: really does type-check on Kotlin`, () => {
-      const res = validateKotlin(transform(app(body), { target: 'kotlin' }).code)
-      expect(res.ok, res.error ?? '').toBe(true)
-    })
-  }
-
-  it.skipIf(!isSwiftcAvailable())('the destructured form really does NOT — the warning is earned', () => {
-    const res = validateSwiftWithStubs(transform(DESTRUCTURED, { target: 'swift' }).code)
-    expect(res.ok).toBe(false)
-    expect(res.error ?? '').toContain('store')
+  it.skipIf(!isKotlincAvailable())('with kotlinc', () => {
+    for (const src of sources) expect(validateKotlin(transform(src, { target: 'kotlin' }).code).error ?? '').toBe('')
   })
 })

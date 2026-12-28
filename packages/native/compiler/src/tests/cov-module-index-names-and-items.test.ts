@@ -8,7 +8,7 @@
 //   - a store that is not named like a hook (`authStore`) is a shared module item of its sibling, lowered here.
 import { describe, expect, it } from 'vitest'
 import { createModuleIndex } from '../module-index'
-import { transform } from './first-party-plugins'
+import { transform, transformOrRefusal } from './first-party-plugins'
 
 const FILES: Record<string, string> = {
   '/app/src/Panel.tsx': `import { Text } from '@pyreon/primitives'\nfunction Panel(props: { label: string }) { return <Text>{props.label}</Text> }\nexport { Panel as "Panel" }\n`,
@@ -27,19 +27,27 @@ export function App() {
 `,
 }
 
-function compileApp(target: 'swift' | 'kotlin') {
-  const readModule = (p: string): string | undefined => FILES[p]
-  const compiledModules = Object.keys(FILES)
+function compileApp(target: 'swift' | 'kotlin', app = FILES['/app/src/App.tsx']!) {
+  const files: Record<string, string> = { ...FILES, '/app/src/App.tsx': app }
+  const readModule = (p: string): string | undefined => files[p]
+  const compiledModules = Object.keys(files)
   const moduleIndex = createModuleIndex({ readModule, compiledModules })
-  for (const p of compiledModules) if (p !== '/app/src/App.tsx') transform(FILES[p]!, { target, filename: p, moduleIndex })
+  for (const p of compiledModules) if (p !== '/app/src/App.tsx') transform(files[p]!, { target, filename: p, moduleIndex })
 
-  return transform(FILES['/app/src/App.tsx']!, { target, filename: '/app/src/App.tsx', moduleIndex })
+  return transformOrRefusal(app, { target, filename: '/app/src/App.tsx', moduleIndex })
 }
+
+/** The App without its two reads that name nothing natively (`<Card />`, `h2()`): what lowers, lowers. */
+const LOWERABLE = FILES['/app/src/App.tsx']!.replace('<Card />', '').replace('<Text>{String(h2())}</Text>', '')
 
 describe('cross-file names and items', () => {
   for (const target of ['swift', 'kotlin'] as const) {
     it(target, () => {
-      const { code, warnings } = compileApp(target)
+      // `<Card />` and `h2()` read imports nothing declares natively: the file is refused, naming both.
+      const refused = compileApp(target)
+      expect(refused.refused).toMatch(/^\[Pyreon\] `(Card|h2)` is read here, and nothing declares it natively/)
+      const { code } = compileApp(target, LOWERABLE)
+      const { warnings } = refused
       // The string-named export resolves: the component is called with its declared props.
       expect(code).toContain(target === 'swift' ? 'Panel(label: "x")' : 'Panel(label = "x")')
       // The store a sibling declares lowers here through its singleton.

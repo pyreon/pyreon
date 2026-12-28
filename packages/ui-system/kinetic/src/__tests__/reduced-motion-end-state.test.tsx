@@ -232,7 +232,7 @@ describe('reduced motion — TransitionItem (stagger / group)', () => {
       .enter(REVEAL_STYLES.enterStyle)
       .enterTo(REVEAL_STYLES.enterToStyle)
       .leaveTo(REVEAL_STYLES.leaveToStyle)
-      .stagger({ interval: 50 })
+      .stagger({ intervalMs: 50 })
     const visible = signal(false)
     const root = mountIn(
       h(

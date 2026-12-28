@@ -1,9 +1,9 @@
 /**
- * How a cache wrapped AROUND a server entry runs the entry's middleware in
- * front of it (#5067, #5072). Server only.
+ * How a page cache runs a server entry's middleware in front of itself (#5067,
+ * #5072). Server only.
  *
  * zero's `createISRHandler(handler)` caches what `handler` answers. When the
- * handler runs middleware itself (`createHandler`, zero's `createServer`), a
+ * handler runs middleware itself (`createHandler`), a
  * cache in front of it would decide before any middleware ran: a visitor
  * whose middleware puts data in `ctx.locals` could be served the shared
  * entry, and a HIT would carry the headers another visitor's middleware set.
@@ -14,9 +14,11 @@
  * restores it instead of running the chain again (middleware runs once per
  * request).
  */
-import { _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
+import type { RouteRecord } from '@pyreon/router'
+import { _contextOfRequest, _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
 import { _localsCarryVisitorData, _newLocals } from './locals'
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
+import { _isRefusedAnswer, _logRefusedAnswer, _noteRefusedAnswer } from './middleware-answer'
 import { _withRequestCookies } from './request-cookies'
 import { recordResponseError } from './response-hooks'
 
@@ -35,35 +37,12 @@ export interface CacheFront {
   wrap(cached: RequestHandler): RequestHandler
   /** The names of the headers the middleware of `req` set (a cache stores a page without them). */
   middlewareHeaders(req: Request): ReadonlySet<string> | undefined
-}
-
-const CACHE_FRONT: unique symbol = Symbol.for('pyreon.server.cacheFront') as never
-
-type FrontedHandler = RequestHandler & { [CACHE_FRONT]?: CacheFront }
-
-/** @internal Expose `front` as the middleware phase of `handler`; returns `handler`. */
-export function _setCacheFront<H extends RequestHandler>(handler: H, front: CacheFront | undefined): H {
-  if (front !== undefined) (handler as FrontedHandler)[CACHE_FRONT] = front
-
-  return handler
-}
-
-/**
- * Keep the cache front of `wrapped` on `wrapper`, a function of yours that
- * calls it: `createISRHandler(keepCacheFront((req) => server(req), server))`.
- * A cache then runs `wrapped`'s middleware in front of itself, as it does when
- * given `wrapped` directly. Without it the wrapper hides the front: the cache
- * looks up before any middleware ran, so a HIT skips middleware and a
- * signed-in visitor can be served the shared page (dev warns). `wrapper` must
- * hand `wrapped` the SAME `Request` object it received. Returns `wrapper`.
- */
-export function keepCacheFront<H extends RequestHandler>(wrapper: H, wrapped: RequestHandler): H {
-  return _setCacheFront(wrapper, _cacheFront(wrapped))
-}
-
-/** @internal The middleware phase `handler` exposes, if any (see {@link CacheFront}). */
-export function _cacheFront(handler: RequestHandler): CacheFront | undefined {
-  return (handler as FrontedHandler)[CACHE_FRONT]
+  /**
+   * The pages of the entry: what a cache needs to know which of them an address
+   * gets. Stated by every front: one that lost them would store pages under
+   * another key than the one they are looked up by. `undefined`: it has none.
+   */
+  readonly pages: { readonly routes: RouteRecord[]; readonly base: string } | undefined
 }
 
 /** @internal The names of the headers in `headers`. */
@@ -127,8 +106,8 @@ export function _callOnError(
   }
 }
 
-/** A server entry's middleware phase: a {@link CacheFront}, plus what the entry itself runs. */
-export interface MiddlewareFront extends CacheFront {
+/** A server entry's middleware phase: a {@link CacheFront} that has no pages yet, plus what the entry itself runs. */
+export interface MiddlewareFront extends Omit<CacheFront, 'pages'> {
   /**
    * The entry's own middleware phase for `req`: what a front carried for it
    * (the entry then counts as having rendered), else one run of the chain.
@@ -138,30 +117,21 @@ export interface MiddlewareFront extends CacheFront {
 }
 
 /**
- * Requests an ISR handler with NO front rendered (dev only, see
- * `_noteFrontlessRender`). Weak: an entry lives as long as its `Request`.
- */
-const _frontlessRenders = new WeakSet<Request>()
-
-/**
- * @internal Dev: an ISR handler whose wrapped handler exposes no front is
- * rendering `req`. If a front's `enter` then runs middleware for it, the
- * front was hidden by a wrapper: that entry warns once.
- */
-export function _noteFrontlessRender(req: Request): void {
-  _frontlessRenders.add(req)
-}
-
-/**
  * @internal The ONE middleware phase of a server entry (`createHandler`,
  * zero's pipeline gate): runs `middleware` once per request, either in front
  * of a cache (`wrap`) or in the entry (`enter`), which restores what the
  * front carried instead of running it again.
  */
-export function _createMiddlewareFront(middleware: readonly Middleware[], onError: ServerErrorHandler | undefined): MiddlewareFront {
+export function _createMiddlewareFront(
+  middleware: readonly Middleware[],
+  onError: ServerErrorHandler | undefined,
+): MiddlewareFront {
   const carried = new WeakMap<Request, { ctx: MiddlewareContext; rendered: boolean }>()
   const names = new WeakMap<Request, ReadonlySet<string>>()
-  let warnedHidden = false
+  // Every Request middleware puts in `ctx.req` lives as long as the visitor's:
+  // on Node each one's signal follows the one before it only while both are
+  // alive, so a client that left is reported through all of them.
+  const replacements = new WeakMap<Request, Request[]>()
 
   /**
    * One run of the chain: the populated context, or the answer. In front of
@@ -170,8 +140,17 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
    */
   async function run(req: Request, inFront: boolean): Promise<MiddlewareContext | Response> {
     const url = new URL(req.url)
+    let current = req
     const ctx: MiddlewareContext = {
-      req,
+      get req() {
+        return current
+      },
+      set req(next) {
+        const all = replacements.get(req)
+        if (all === undefined) replacements.set(req, [next])
+        else all.push(next)
+        current = next
+      },
       url,
       path: url.pathname + url.search,
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
@@ -184,6 +163,7 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
         _callOnError(onError, err, req, phase)
       },
     }
+    _contextOfRequest(ctx)
     // A throwing middleware (an API route calling `req.json()` on a bad body)
     // must cost ONE request a 500, not take the process down.
     try {
@@ -194,8 +174,13 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
       }
       if (inFront && _localsCarryVisitorData(ctx.locals)) _markPerVisitor()
     } catch (err) {
-      // oxlint-disable-next-line no-console
-      console.error(`[Pyreon] Middleware failed for ${ctx.path}:`, err)
+      if (_isRefusedAnswer(err)) {
+        _noteRefusedAnswer(req, err)
+        _logRefusedAnswer(err)
+      } else {
+        // oxlint-disable-next-line no-console
+        console.error('[Pyreon] Middleware failed for %s:', ctx.path, err)
+      }
       recordResponseError(req, err)
       _callOnError(onError, err, req, 'middleware')
 
@@ -210,9 +195,6 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
 
   return {
     wrap: (cached) => async (req) => {
-      // Re-entry: an outer front of this entry already ran the chain for this
-      // request (nested caches) and applies its headers.
-      if (carried.has(req)) return cached(req)
       const ctx = await run(req, true)
       if (ctx instanceof Response) return ctx
       const state = { ctx, rendered: false }
@@ -223,7 +205,7 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
         return state.rendered ? res : _applyMiddlewareHeaders(res, ctx.headers)
       } finally {
         // Only for this pass: the same Request handled again (a retry) runs
-        // the chain again. An inner front's pass ends before this one does.
+        // the chain again.
         carried.delete(req)
       }
     },
@@ -234,17 +216,6 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
         state.rendered = true
 
         return Promise.resolve(state.ctx)
-      }
-      if (process.env.NODE_ENV !== 'production' && !warnedHidden && _frontlessRenders.has(req)) {
-        warnedHidden = true
-        // Said once per request too: zero's createServer has two fronts.
-        _frontlessRenders.delete(req)
-        console.warn(
-          '[Pyreon] createISRHandler cached a handler whose middleware ran AFTER the cache lookup: a function wrapping ' +
-            'it hid its cache front, so a HIT skips the middleware (security headers, auth) and a signed-in visitor can ' +
-            'be served the shared page. Pass the handler to createISRHandler directly, or forward its front from your ' +
-            'wrapper with keepCacheFront(wrapper, handler) from @pyreon/server.',
-        )
       }
 
       return run(req, false)

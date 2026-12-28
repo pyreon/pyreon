@@ -98,7 +98,7 @@
    },
    {
     "name": "`createStorage({ get, set, remove })`",
-    "text": "your own backend, for example encrypted at rest."
+    "text": "your own backend, for example with a prefix for every key."
    },
    {
     "name": "`version` + `migrate`",

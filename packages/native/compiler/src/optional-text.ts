@@ -6,6 +6,7 @@
 // `` `Picked: ${xs.find(p)}` `` read `Picked: Optional(2)` on iOS. Every such position goes through the runtimes'
 // `pyreonOptionalText(value, absent)`, which prints the present value as the web does (a Double through
 // `pyreonNumberString`) and the absent one with the spelling the TypeScript type names.
+import { refuseEitherNilRead } from './nil-only'
 import type { ExprIR, TypeIR } from './types'
 
 /**
@@ -35,7 +36,10 @@ export function interpolandAbsentSpelling(
   expr: ExprIR,
   infer: (e: ExprIR) => TypeIR,
 ): 'undefined' | 'null' | null {
-  const own = absentSpelling(infer(expr))
+  const t = infer(expr)
+  // Which nil a value that can be either is cannot be printed natively (nil-only.ts, #5310).
+  refuseEitherNilRead(expr, t, 'text (a template, `String(…)` or a `+` with a string)')
+  const own = absentSpelling(t)
   if (own !== null) return own
   // `a?.b.c` / `a?.m()` is absent whenever `a` is, whatever the inference says about `c`.
   if (hasOptionalChain(expr)) return 'undefined'
@@ -86,4 +90,9 @@ export function hasOptionalChain(expr: ExprIR): boolean {
  */
 export function isUntypedTextChild(t: TypeIR): boolean {
   return t.kind === 'unknown' || t.kind === 'typeRef' || t.kind === 'object'
+}
+
+/** `text`, the emit of `expr`, as the receiver of a member call: an operator form (a ternary, `a ?? b`) in parentheses. */
+export function asReceiver(expr: ExprIR, text: string): string {
+  return expr.kind === 'ternary' || expr.kind === 'logical' ? `(${text})` : text
 }

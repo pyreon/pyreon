@@ -52,6 +52,26 @@ describe('components accept a typed form in JSX', () => {
   })
 })
 
+describe('`error()` is the submit, `errors()` are the fields', () => {
+  const form = typedForm()
+
+  it('one read as the other does not compile', () => {
+    const reads = () => [
+      // @ts-expect-error — an error that was thrown has no fields
+      form.error().email,
+      // @ts-expect-error — the fields are no error with a message
+      form.errors().message,
+      // @ts-expect-error — nor text to show
+      <p>{form.errors()}</p>,
+      // @ts-expect-error — nor is an accessor of them
+      <p>{() => form.errors()}</p>,
+      // @ts-expect-error — `unknown` is no text either: say what to show of it
+      <p>{form.error()}</p>,
+    ]
+    expectTypeOf(reads).toBeFunction()
+  })
+})
+
 describe('hooks accept a typed form', () => {
   it('useField / useFormState / useWatch keep the field types', () => {
     const form = typedForm()

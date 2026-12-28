@@ -144,7 +144,7 @@ describe('StaggerRenderer', () => {
     }
   })
 
-  it('injects --stagger-index CSS custom property on each child', () => {
+  it('injects --pyreon-kinetic-index CSS custom property on each child', () => {
     const config = makeConfig()
     const children = [makeChild('a', 'Alpha'), makeChild('b', 'Beta'), makeChild('c', 'Charlie')]
 
@@ -163,19 +163,19 @@ describe('StaggerRenderer', () => {
       const childProps = clonedChild?.props as Record<string, unknown>
       const style = childProps?.style as Record<string, unknown>
 
-      expect(style?.['--stagger-index']).toBe(i)
+      expect(style?.['--pyreon-kinetic-index']).toBe(i)
     }
   })
 
-  it('injects --stagger-interval CSS custom property on each child', () => {
-    const config = makeConfig({ interval: 100 })
+  it('injects --pyreon-kinetic-interval CSS custom property on each child', () => {
+    const config = makeConfig({ intervalMs: 100 })
     const children = [makeChild('a', 'Alpha'), makeChild('b', 'Beta')]
 
     const vnode = StaggerRenderer({
       config,
       htmlProps: {},
       show: () => true,
-      interval: 100,
+      intervalMs: 100,
       callbacks: {},
       children,
     })
@@ -187,7 +187,7 @@ describe('StaggerRenderer', () => {
       const childProps = clonedChild?.props as Record<string, unknown>
       const style = childProps?.style as Record<string, unknown>
 
-      expect(style?.['--stagger-interval']).toBe('100ms')
+      expect(style?.['--pyreon-kinetic-interval']).toBe('100ms')
     }
   })
 
@@ -199,7 +199,7 @@ describe('StaggerRenderer', () => {
       config,
       htmlProps: {},
       show: () => true,
-      interval: 75,
+      intervalMs: 75,
       callbacks: {},
       children,
     })
@@ -235,7 +235,7 @@ describe('StaggerRenderer', () => {
     const style = childProps?.style as Record<string, unknown>
 
     expect(style?.transitionDelay).toBe('50ms')
-    expect(style?.['--stagger-interval']).toBe('50ms')
+    expect(style?.['--pyreon-kinetic-interval']).toBe('50ms')
   })
 
   it('reverseLeave keeps enter forward and reverses ONLY the leave delay', () => {
@@ -249,7 +249,7 @@ describe('StaggerRenderer', () => {
       config,
       htmlProps: {},
       show: () => true,
-      interval: 100,
+      intervalMs: 100,
       reverseLeave: true,
       callbacks: {},
       children,
@@ -262,18 +262,18 @@ describe('StaggerRenderer', () => {
       const style = (extractStaggerChild(wrapperChildren[i] as VNode)?.props as Record<string, unknown>)
         ?.style as Record<string, unknown>
       // Enter is always forward (item 0 enters first).
-      expect(style?.['--stagger-index']).toBe(i)
-      expect(style?.['--kinetic-delay']).toBe(`${i * 100}ms`)
+      expect(style?.['--pyreon-kinetic-index']).toBe(i)
+      expect(style?.['--pyreon-kinetic-delay']).toBe(`${i * 100}ms`)
       // Leave is reversed: the last-entered item (highest index) leaves first.
-      expect(style?.['--kinetic-leave-delay']).toBe(`${(count - 1 - i) * 100}ms`)
+      expect(style?.['--pyreon-kinetic-leave-delay']).toBe(`${(count - 1 - i) * 100}ms`)
     }
     // Concretely for 3 @ 100ms: child 2 (last-in) leaves first (0ms), child 0 last (200ms).
     const s0 = (extractStaggerChild(wrapperChildren[0] as VNode)?.props as Record<string, unknown>)
       ?.style as Record<string, unknown>
     const s2 = (extractStaggerChild(wrapperChildren[2] as VNode)?.props as Record<string, unknown>)
       ?.style as Record<string, unknown>
-    expect(s2['--kinetic-leave-delay']).toBe('0ms')
-    expect(s0['--kinetic-leave-delay']).toBe('200ms')
+    expect(s2['--pyreon-kinetic-leave-delay']).toBe('0ms')
+    expect(s0['--pyreon-kinetic-leave-delay']).toBe('200ms')
   })
 
   it('reverseLeave reverses the leave delay even when show is true at mount (the common case)', () => {
@@ -288,7 +288,7 @@ describe('StaggerRenderer', () => {
       config,
       htmlProps: {},
       show: () => true,
-      interval: 100,
+      intervalMs: 100,
       reverseLeave: true,
       callbacks: {},
       children,
@@ -300,10 +300,10 @@ describe('StaggerRenderer', () => {
     const s1 = (extractStaggerChild(wrapperChildren[1] as VNode)?.props as Record<string, unknown>)
       ?.style as Record<string, unknown>
     // Enter forward, leave reversed: child 1 (last-in) leaves first (0ms).
-    expect(s0['--kinetic-delay']).toBe('0ms')
-    expect(s1['--kinetic-delay']).toBe('100ms')
-    expect(s0['--kinetic-leave-delay']).toBe('100ms')
-    expect(s1['--kinetic-leave-delay']).toBe('0ms')
+    expect(s0['--pyreon-kinetic-delay']).toBe('0ms')
+    expect(s1['--pyreon-kinetic-delay']).toBe('100ms')
+    expect(s0['--pyreon-kinetic-leave-delay']).toBe('100ms')
+    expect(s1['--pyreon-kinetic-leave-delay']).toBe('0ms')
   })
 
   it('passes transition class config to TransitionItem children', () => {
@@ -374,8 +374,8 @@ describe('StaggerRenderer', () => {
       config,
       htmlProps: {},
       show: () => true,
-      timeout: 1000,
-      interval: 100,
+      timeoutMs: 1000,
+      intervalMs: 100,
       callbacks: {},
       children,
     })
@@ -388,7 +388,7 @@ describe('StaggerRenderer', () => {
       const expectedTimeout = 1000 + i * 100
       // An ACCESSOR now — the deadline is re-armed per cycle so it stays live
       // (see live-prop.ts). Same invariant: base + staggerIndex * interval.
-      expect((tiProps.timeout as () => number)()).toBe(expectedTimeout)
+      expect((tiProps.timeoutMs as () => number)()).toBe(expectedTimeout)
     }
   })
 
@@ -446,7 +446,7 @@ describe('StaggerRenderer', () => {
   })
 
   it('uses config.interval when interval prop is not provided', () => {
-    const config = makeConfig({ interval: 200 })
+    const config = makeConfig({ intervalMs: 200 })
     const children = [makeChild('a', 'Alpha'), makeChild('b', 'Beta')]
 
     const vnode = StaggerRenderer({
@@ -463,18 +463,18 @@ describe('StaggerRenderer', () => {
     const style = childProps?.style as Record<string, unknown>
 
     expect(style?.transitionDelay).toBe('200ms')
-    expect(style?.['--stagger-interval']).toBe('200ms')
+    expect(style?.['--pyreon-kinetic-interval']).toBe('200ms')
   })
 
   it('interval prop overrides config.interval', () => {
-    const config = makeConfig({ interval: 200 })
+    const config = makeConfig({ intervalMs: 200 })
     const children = [makeChild('a', 'Alpha'), makeChild('b', 'Beta')]
 
     const vnode = StaggerRenderer({
       config,
       htmlProps: {},
       show: () => true,
-      interval: 300,
+      intervalMs: 300,
       callbacks: {},
       children,
     })
@@ -485,7 +485,7 @@ describe('StaggerRenderer', () => {
     const style = childProps?.style as Record<string, unknown>
 
     expect(style?.transitionDelay).toBe('300ms')
-    expect(style?.['--stagger-interval']).toBe('300ms')
+    expect(style?.['--pyreon-kinetic-interval']).toBe('300ms')
   })
 
   it('preserves existing style on child when injecting stagger styles', () => {
@@ -497,7 +497,7 @@ describe('StaggerRenderer', () => {
       config,
       htmlProps: {},
       show: () => true,
-      interval: 50,
+      intervalMs: 50,
       callbacks: {},
       children: [childWithStyle],
     })
@@ -511,8 +511,8 @@ describe('StaggerRenderer', () => {
     expect(style?.color).toBe('red')
     expect(style?.fontWeight).toBe('bold')
     // Stagger styles injected
-    expect(style?.['--stagger-index']).toBe(0)
-    expect(style?.['--stagger-interval']).toBe('50ms')
+    expect(style?.['--pyreon-kinetic-index']).toBe(0)
+    expect(style?.['--pyreon-kinetic-interval']).toBe('50ms')
     expect(style?.transitionDelay).toBe('0ms')
   })
 

@@ -492,6 +492,12 @@ export abstract class Schema<T> {
       code?: string
       key?: string
       params?: Record<string, unknown>
+      /**
+       * Send `params` to the client when a server action answers this issue
+       * (zero sends only schema-declared bounds such as `min` / `max`
+       * otherwise). Mark only params that hold no submitted data.
+       */
+      publicParams?: true
       fallback?: string
     },
   ): this {
@@ -614,6 +620,12 @@ export abstract class Schema<T> {
       /** i18n key for the issue (distinct from the registry `key`). */
       key?: string
       params?: Record<string, unknown>
+      /**
+       * Send `params` to the client when a server action answers this issue
+       * (zero sends only schema-declared bounds such as `min` / `max`
+       * otherwise). Mark only params that hold no submitted data.
+       */
+      publicParams?: true
       fallback?: string
     },
   ): this {
@@ -1214,6 +1226,7 @@ interface RefineSpec {
     code?: string
     key?: string
     params?: Readonly<Record<string, unknown>>
+    publicParams?: true
     fallback?: string
   }
 }
@@ -1291,6 +1304,7 @@ function makeRefineIssue(opts: RefineSpec['opts'], path: ParseCtx['path']): Pyre
   if (opts.key !== undefined) (issue as { key?: string }).key = opts.key
   if (opts.params !== undefined)
     (issue as { params?: Readonly<Record<string, unknown>> }).params = opts.params
+  if (opts.publicParams === true) (issue as { publicParams?: true }).publicParams = true
   if (opts.fallback !== undefined) (issue as { fallback?: string }).fallback = opts.fallback
   return issue
 }

@@ -1,6 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { h, popContext } from '@pyreon/core'
-import { effect, signal } from '@pyreon/reactivity'
+import { computed, effect, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import * as format from '../index'
 import { resetLocaleState } from '../locale'
@@ -57,6 +57,26 @@ describe('provideLocale', () => {
     expect(root.textContent).toBe(raw('de'))
     active.set('ja')
     expect(root.textContent).toBe(raw('ja'))
+    done()
+  })
+
+  it('inside a computed first read outside the component, the provided locale is used and tracked (#5360)', () => {
+    const active = signal('de')
+    let text!: () => string
+    const Probe = () => {
+      text = computed(() => formatNumber(1234.5))
+
+      return h('i', null)
+    }
+    const Provider = () => {
+      provideLocale(() => active())
+      return h(Probe, null)
+    }
+    const { done } = render(h(Provider, null))
+
+    expect(text()).toBe(new Intl.NumberFormat('de').format(1234.5))
+    active.set('en-US')
+    expect(text()).toBe(new Intl.NumberFormat('en-US').format(1234.5))
     done()
   })
 
@@ -142,10 +162,18 @@ describe('provideLocale', () => {
     done()
   })
 
-  it('validates static tags and zones', () => {
+  it('a bad tag or zone, as a string or an accessor, formats with en and UTC instead of throwing', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(() => provideLocale('en_US')).toThrow(/\[Pyreon\] provideLocale\(\): "en_US" is not a valid BCP 47/)
-    expect(() => provideTimeZone('Nope/Zone')).toThrow(/\[Pyreon\] provideTimeZone\(\): .*IANA/)
+    const Bad = (props: { tag: string | (() => string); zone: string | (() => string) }) => {
+      provideLocale(props.tag)
+      provideTimeZone(props.zone)
+      return h('span', null, () => format.formatDate(Date.UTC(2026, 0, 1, 23, 30), { dateStyle: 'long' }))
+    }
+    const { root, done } = render(h('div', null, h(Bad, { tag: 'not a tag', zone: 'Nope/Zone' }), h(Bad, { tag: () => '', zone: () => '' })))
+
+    expect([...root.querySelectorAll('span')].map((s) => s.textContent)).toEqual(['January 1, 2026', 'January 1, 2026'])
+    expect(warn).toHaveBeenCalledTimes(4)
+    done()
     warn.mockRestore()
   })
 

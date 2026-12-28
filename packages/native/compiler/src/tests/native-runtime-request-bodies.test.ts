@@ -7,7 +7,7 @@
 // buildQuery, executed) and `native-json-stringify-parity` (the body serializer).
 import { describe, expect, it } from 'vitest'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 const HEAD = `
 import { signal } from '@pyreon/reactivity'
@@ -289,12 +289,13 @@ export function C(props: { org: string }) {
 
   it('compiles with invalidation roots', () => compiles(INVALIDATES), 120_000)
 
-  it('a mutationFn that does not call a same-file endpoint stays web, by name', () => {
-    const { swift } = both(`
+  it('a mutationFn that does not call a same-file endpoint is named, and the read of `m` refuses the compile', () => {
+    const swift = transformOrRefusal(`${HEAD}
 export function C() {
   const m = useMutation({ mutationFn: (v: string) => fetch('https://x', { method: 'POST', body: v }) })
   return <Button onPress={() => m.mutate('a')}>x</Button>
-}`)
+}`, { target: 'swift' })
+    expect(swift.refused).toMatch(/`m` is read in C, but its declaration/)
     expect(swift.warnings.some((w) => w.includes('must return a call of a same-file `@pyreon/http` endpoint'))).toBe(true)
   })
 
@@ -333,4 +334,25 @@ export function C() {
   })
 
   it('compiles', () => compiles(SRC), 120_000)
+})
+
+describe('an early `return` in a callback of a mutation leaves the callback', () => {
+  const callbacks = (n: number): string => `onSuccess: (item) => { if (busy()) return; name.set(item.name + '${n}') }, onError: () => { if (busy()) return; name.set('${n}') }, onSettled: () => { if (busy()) return name.set('busy'); name.set('${n}') }`
+  const SRC = `
+const save = api.endpoint<'POST /items', (raw: unknown) => Reply>('POST /items')
+export function App() {
+  const busy = signal(false)
+  const name = signal('')
+  const m = useMutation<Reply, Error, { id: number }>({ mutationFn: (vars) => save({ json: vars }), ${callbacks(1)} })
+  return <Stack><Text>{name()}</Text><Button onPress={() => m.mutate({ id: 1 }, { ${callbacks(2)} })}>Save</Button></Stack>
+}`
+
+  it('in the options of the hook and of the call, on both targets', () => {
+    const { swift, kotlin } = both(SRC)
+    expect([swift.warnings, kotlin.warnings]).toEqual([[], []])
+    expect(kotlin.code.match(/on(Success|Error|Settled) = \{ \w+(, \w+)? ->\s+kotlin\.run pyreonCallback@\{/g)).toHaveLength(6)
+    expect(kotlin.code.match(/return@pyreonCallback$/gm)).toHaveLength(6)
+    expect(kotlin.code).not.toMatch(/\breturn$/m)
+    compiles(SRC)
+  }, 120_000)
 })

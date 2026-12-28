@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { effectScope } from '@pyreon/reactivity'
+import { effect, effectScope } from '@pyreon/reactivity'
 import { useFetch } from '../useFetch'
 
 // Stub the PLATFORM fetch boundary (not the framework) — the hook's
@@ -30,13 +30,13 @@ afterEach(() => {
 })
 
 describe('useFetch', () => {
-  it('fires on setup: isPending true, then data lands and isPending false', async () => {
+  it('fires on setup: pending true, then data lands and pending false', async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse([{ id: 1, text: 'hi' }]))
     const quotes = useFetch<{ id: number; text: string }[]>('/api/quotes.json')
-    expect(quotes.isPending()).toBe(true)
+    expect(quotes.pending()).toBe(true)
     expect(quotes.data()).toBeUndefined()
     await flush()
-    expect(quotes.isPending()).toBe(false)
+    expect(quotes.pending()).toBe(false)
     expect(quotes.data()).toEqual([{ id: 1, text: 'hi' }])
     expect(quotes.error()).toBeUndefined()
   })
@@ -45,7 +45,7 @@ describe('useFetch', () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ nope: true }, { status: 404 }))
     const r = useFetch<unknown>('/missing.json')
     await flush()
-    expect(r.isPending()).toBe(false)
+    expect(r.pending()).toBe(false)
     expect(r.data()).toBeUndefined()
     expect(String(r.error())).toContain('/missing.json')
     expect(String(r.error())).toContain('404')
@@ -57,8 +57,23 @@ describe('useFetch', () => {
     })
     const r = useFetch<unknown>('/api/x')
     await flush()
-    expect(r.isPending()).toBe(false)
+    expect(r.pending()).toBe(false)
     expect(String(r.error())).toContain('Failed to fetch')
+  })
+
+  it('a request that fails without a reason is an Error, in one flush with pending', async () => {
+    globalThis.fetch = () => Promise.reject()
+    const result = useFetch<number>('/api/none')
+    const seen: [boolean, boolean][] = []
+    const watching = effect(() => {
+      seen.push([result.error() === undefined, result.pending()])
+    })
+
+    await vi.waitFor(() => expect(result.pending()).toBe(false))
+    expect(result.error()).toBeInstanceOf(Error)
+    expect((result.error() as Error).message).toContain('/api/none')
+    expect(seen).toEqual([[true, true], [false, false]])
+    watching.dispose()
   })
 
   it('refetch re-runs and replaces data; error clears on success', async () => {
@@ -72,7 +87,7 @@ describe('useFetch', () => {
     await flush()
     expect(r.data()).toEqual({ v: 'first' })
     r.refetch()
-    expect(r.isPending()).toBe(true)
+    expect(r.pending()).toBe(true)
     await flush()
     expect(r.data()).toEqual({ v: 'second' })
     expect(r.error()).toBeUndefined()
@@ -149,11 +164,11 @@ describe('useFetch', () => {
       scope.runInScope(() => {
         r = useFetch(new Promise((res) => (resolve = res)) as never)
       })
-      scope.stop()
+      scope.dispose()
       resolve({ late: true })
       await flush()
       expect(r.data()).toBeUndefined()
-      expect(r.isPending()).toBe(true)
+      expect(r.pending()).toBe(true)
     })
 
     it('ignores a late rejection', async () => {
@@ -163,11 +178,11 @@ describe('useFetch', () => {
       scope.runInScope(() => {
         r = useFetch(new Promise((_res, rej) => (reject = rej)) as never)
       })
-      scope.stop()
+      scope.dispose()
       reject(new Error('late'))
       await flush()
       expect(r.error()).toBeUndefined()
-      expect(r.isPending()).toBe(true)
+      expect(r.pending()).toBe(true)
     })
 
     it('refetch() on a promise source is silent in production', () => {
@@ -179,7 +194,7 @@ describe('useFetch', () => {
         scope.runInScope(() => {
           useFetch(Promise.resolve({}) as never).refetch()
         })
-        scope.stop()
+        scope.dispose()
         expect(warn).not.toHaveBeenCalled()
       } finally {
         process.env.NODE_ENV = prev

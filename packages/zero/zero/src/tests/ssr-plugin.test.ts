@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { _internal, ssrPlugin } from '../ssr-plugin'
 import { renderSsrEntrySource } from '../ssr-build-shared'
+import { endBuild } from './end-build'
 
 describe('ssrPlugin', () => {
   describe('plugin shape', () => {
@@ -79,7 +80,7 @@ describe('ssrPlugin', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const plugin = ssrPlugin({ mode: 'ssr' }) as any
       plugin.configResolved(RESOLVED)
-      await plugin.closeBundle()
+      await endBuild(plugin)
       expect(warn).not.toHaveBeenCalledWith(
         expect.stringContaining('Skipping SSR build'),
         ...([] as unknown[]),
@@ -92,7 +93,7 @@ describe('ssrPlugin', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const plugin = ssrPlugin({ mode: 'ssr' }) as any
       plugin.configResolved(RESOLVED)
-      await plugin.closeBundle()
+      await endBuild(plugin)
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining('Skipping SSR build'),
         ...([] as unknown[]),
@@ -124,7 +125,7 @@ describe('ssrPlugin', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const plugin = ssrPlugin({ mode: 'ssr' }) as any
       plugin.configResolved(CLIENT_RESOLVED)
-      await plugin.closeBundle()
+      await endBuild(plugin)
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining('leaked in from the environment'),
       )
@@ -138,7 +139,7 @@ describe('ssrPlugin', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const plugin = ssrPlugin({ mode: 'ssr' }) as any
         plugin.configResolved(CLIENT_RESOLVED)
-        await plugin.closeBundle()
+        await endBuild(plugin)
         expect(warn).not.toHaveBeenCalled()
       } finally {
         _exitInnerBuild()
@@ -156,7 +157,7 @@ describe('ssrPlugin', () => {
         ...CLIENT_RESOLVED,
         build: { ...CLIENT_RESOLVED.build, ssr: 'src/entry-server.ts' },
       })
-      await plugin.closeBundle()
+      await endBuild(plugin)
       expect(warn).not.toHaveBeenCalled()
     })
 
@@ -165,7 +166,7 @@ describe('ssrPlugin', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const plugin = ssrPlugin({ mode: 'spa' }) as any
       plugin.configResolved(CLIENT_RESOLVED)
-      await plugin.closeBundle()
+      await endBuild(plugin)
       expect(warn).not.toHaveBeenCalled()
     })
   })
@@ -201,7 +202,7 @@ describe('ssrPlugin', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const plugin = ssrPlugin({ mode: 'ssr' }) as any
       plugin.configResolved(SERVER_RESOLVED)
-      await plugin.closeBundle()
+      await endBuild(plugin)
       expect(warn).not.toHaveBeenCalledWith(
         expect.stringContaining('Skipping SSR build'),
         ...([] as unknown[]),
@@ -215,7 +216,7 @@ describe('ssrPlugin', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const plugin = ssrPlugin({ mode: 'ssr' }) as any
       plugin.configResolved(CLIENT_RESOLVED)
-      await plugin.closeBundle()
+      await endBuild(plugin)
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining('Skipping SSR build'),
         ...([] as unknown[]),

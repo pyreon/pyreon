@@ -19,11 +19,11 @@ export type KineticConfig = StyleTransitionProps &
     mode: KineticMode
     appear?: boolean | undefined
     unmount?: boolean | undefined
-    timeout?: number | undefined
+    timeoutMs?: number | undefined
     /** Collapse: CSS transition for height. */
     transition?: string | undefined
     /** Stagger: delay between each child in ms. */
-    interval?: number | undefined
+    intervalMs?: number | undefined
     /** Stagger: reverse order on leave. */
     reverseLeave?: boolean | undefined
   }
@@ -41,25 +41,25 @@ export type ClassConfig = {
 export type TransitionConfigOpts = {
   appear?: boolean | undefined
   unmount?: boolean | undefined
-  timeout?: number | undefined
+  timeoutMs?: number | undefined
 }
 
 export type CollapseConfigOpts = {
   appear?: boolean | undefined
-  timeout?: number | undefined
+  timeoutMs?: number | undefined
   transition?: string | undefined
 }
 
 export type StaggerConfigOpts = {
   appear?: boolean | undefined
-  timeout?: number | undefined
-  interval?: number | undefined
+  timeoutMs?: number | undefined
+  intervalMs?: number | undefined
   reverseLeave?: boolean | undefined
 }
 
 export type GroupConfigOpts = {
   appear?: boolean | undefined
-  timeout?: number | undefined
+  timeoutMs?: number | undefined
 }
 
 // ─── Mode-specific component props ───────────────────────
@@ -68,14 +68,14 @@ export type KineticTransitionProps<_Tag extends string> = Record<string, unknown
   show?: boolean | (() => boolean) | undefined
   appear?: boolean | undefined
   unmount?: boolean | undefined
-  timeout?: number | undefined
+  timeoutMs?: number | undefined
   children?: VNodeChild | undefined
 } & Partial<TransitionCallbacks>
 
 export type KineticCollapseProps<_Tag extends string> = Record<string, unknown> & {
   show?: boolean | (() => boolean) | undefined
   appear?: boolean | undefined
-  timeout?: number | undefined
+  timeoutMs?: number | undefined
   transition?: string | undefined
   children?: VNodeChild | undefined
 } & Partial<TransitionCallbacks>
@@ -83,15 +83,15 @@ export type KineticCollapseProps<_Tag extends string> = Record<string, unknown> 
 export type KineticStaggerProps<_Tag extends string> = Record<string, unknown> & {
   show?: boolean | (() => boolean) | undefined
   appear?: boolean | undefined
-  timeout?: number | undefined
-  interval?: number | undefined
+  timeoutMs?: number | undefined
+  intervalMs?: number | undefined
   reverseLeave?: boolean | undefined
   children: VNodeChild
 } & Partial<TransitionCallbacks>
 
 export type KineticGroupProps<_Tag extends string> = Record<string, unknown> & {
   appear?: boolean | undefined
-  timeout?: number | undefined
+  timeoutMs?: number | undefined
   children: VNodeChild
 } & Partial<TransitionCallbacks>
 
@@ -135,7 +135,7 @@ export type KineticChain<Tag extends string, Mode extends KineticMode> = {
   on: (callbacks: Partial<TransitionCallbacks>) => KineticComponent<Tag, Mode>
   collapse: (opts?: CollapseConfigOpts) => KineticComponent<Tag, 'collapse'>
   stagger: (opts?: {
-    interval?: number | undefined
+    intervalMs?: number | undefined
     reverseLeave?: boolean | undefined
   }) => KineticComponent<Tag, 'stagger'>
   group: () => KineticComponent<Tag, 'group'>

@@ -103,7 +103,7 @@ const S3_ROUTES: Record<string, S3Handler> = {
     send(res, 200, { uploadId })
   },
   '/sign': (q, _b, _r, res) => send(res, 200, { url: `/__u/s3/obj?uploadId=${q.get('uploadId')}&partNumber=${q.get('partNumber')}&sig=ok`, headers: { 'x-amz-test': 'signed' } }),
-  '/sign-single': (q, _b, _r, res) => send(res, 200, { url: `/__u/s3/obj?key=${q.get('key')}&sig=ok` }),
+  '/sign-single': (q, _b, _r, res) => send(res, 200, { url: `/__u/s3/obj?key=${q.get('key')}&sig=ok`, key: q.get('key') }),
   '/obj': (q, body, req, res) => (req.method === 'PUT' ? s3Put(q, body, req, res) : send(res, 405, { error: 'method' })),
   '/list': (q, _b, _r, res) => {
     const upload = s3.uploads.get(q.get('uploadId') ?? '')

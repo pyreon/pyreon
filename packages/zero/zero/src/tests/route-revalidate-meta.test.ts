@@ -52,12 +52,6 @@ describe('export const revalidate → meta.revalidate', () => {
     expect(() => generate('bad.tsx', `export default function B() { return null }\n${decl}\n`)).toThrow(/^\[Pyreon\] Route "bad\.tsx": `revalidate`/)
     expect(() => generate('bad.tsx', `export default function B() { return null }\n${decl}\n`)).toThrow(phrase)
   })
-
-  it('the shared parser is anchored as a whole (no prefix or suffix matches)', async () => {
-    const { parseRevalidateLiteral } = await import('../revalidate-literal')
-    for (const bad of ['12abc', 'xfalse', 'false1', '1 2', '', '-1', 'Infinity', 'NaN', '1e999', '0x10', '0b11', '0o7']) expect(parseRevalidateLiteral(bad), bad).toBeNull()
-    expect([parseRevalidateLiteral('60'), parseRevalidateLiteral('1e3'), parseRevalidateLiteral('false'), parseRevalidateLiteral('0')]).toEqual([60, 1000, false, 0])
-  })
 })
 
 describe('route revalidate semantics at runtime (#5083 review 5)', () => {
@@ -88,10 +82,7 @@ describe('route revalidate semantics at runtime (#5083 review 5)', () => {
     }
   })
 
-  it('`false` is inlined too; the build manifest keeps `false` and drops `0` (never cached: nothing to revalidate)', async () => {
+  it('`false` is inlined too', () => {
     expect(generate('c.tsx', 'export default function C() { return null }\nexport const revalidate = false\n')).toMatch(/meta: \{ revalidate: false \}/)
-    const { buildRevalidateManifest } = await import('../ssg-plugin')
-    const route = (urlPath: string, literal: string) => ({ urlPath, isLayout: false, isError: false, isLoading: false, isNotFound: false, exports: { revalidateLiteral: literal } })
-    expect(buildRevalidateManifest([route('/a', '0'), route('/b', 'false'), route('/c', '30'), route('/d', '1e3')], ['/a', '/b', '/c', '/d'])).toEqual({ '/b': false, '/c': 30, '/d': 1000 })
   })
 })

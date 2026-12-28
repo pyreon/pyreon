@@ -109,11 +109,12 @@ function updateWithFiles(h: ReturnType<typeof createHash>, files: Array<[string,
  * Global salt: invalidates ALL package hashes on a shared dep / tooling /
  * TS-config change. `bun.lock` carries third-party versions (some are BUNDLED
  * into lib) and the build-tool version; the root tsconfig shapes every
- * package's compiler options.
+ * package's compiler options; `default-export-build.mjs` is a build step that
+ * several packages share.
  */
 export function computeGlobalSalt(root: string): string {
   const h = createHash('sha1').update(HASH_SCHEME_VERSION)
-  for (const shared of ['bun.lock', 'tsconfig.json']) {
+  for (const shared of ['bun.lock', 'tsconfig.json', 'scripts/default-export-build.mjs']) {
     try {
       h.update(readFileSync(join(root, shared)))
     } catch {
@@ -123,18 +124,74 @@ export function computeGlobalSalt(root: string): string {
   return h.digest('hex')
 }
 
+/** The folders in `folder`. A file beside them (`.DS_Store`) is none. */
+const foldersIn = (folder: string): string[] =>
+  readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map(({ name }) => join(folder, name))
+
+/**
+ * The private packages without a build of their own (`@pyreon/ansi`), by name.
+ * No registry has them, so the build writes their code into the lib/ of each
+ * package that imports them.
+ */
+export function findInlinedPackages(root: string): Map<string, string> {
+  const folders = foldersIn(join(root, 'packages')).flatMap(foldersIn)
+  const found = new Map<string, string>()
+  for (const folder of folders) {
+    const manifest = join(folder, 'package.json')
+    if (!existsSync(manifest)) continue
+    const { name, private: isPrivate, scripts } = JSON.parse(readFileSync(manifest, 'utf8')) as {
+      name: string
+      private?: boolean
+      scripts?: Record<string, string>
+    }
+    if (isPrivate && !scripts?.build) found.set(name, folder)
+  }
+  return found
+}
+
+/** `from '@pyreon/ansi'`, `import('@pyreon/ansi/term')`: the package, without the subpath. */
+const IMPORTED = /\b(?:from|import)\s*\(?\s*['"](@[\w.-]+\/[\w.-]+)/g
+
+/** `src/manifest.ts` and its parts feed the docs. No build has them in lib/. */
+const isShipped = ([path]: [string, Buffer]): boolean => !/^src\/manifest[^/]*$/.test(path)
+
+const readSource = (pkgPath: string): Array<[string, Buffer]> =>
+  collectFiles(pkgPath, join(pkgPath, 'src'), (name) => !shouldSkipForHash(name))
+
+/** Those of `inlined` that these files import, and what those import in turn. Sorted. */
+function inlinedInto(files: Array<[string, Buffer]>, inlined: ReadonlyMap<string, string>): string[] {
+  const reached = new Set<string>()
+  const queue = [files]
+  for (const source of queue) {
+    for (const [, content] of source.filter(isShipped)) {
+      for (const [, name] of content.toString('utf8').matchAll(IMPORTED)) {
+        const folder = inlined.get(name!)
+        if (folder === undefined || reached.has(folder)) continue
+        reached.add(folder)
+        queue.push(readSource(folder))
+      }
+    }
+  }
+  return [...reached].sort()
+}
+
 /**
  * Content hash of a package's build INPUTS: its src/** file contents +
  * package.json + tsconfig.json + its own build config (`vl-tools.config.mjs`,
- * which can set the lib chunking) + the global salt. Deterministic. Without
+ * which can set the lib chunking) + the source of the private packages that
+ * the build writes into its lib/ + the global salt. Deterministic. Without
  * the build config, a change to only that file left the old lib/ in place.
  */
-export function computePkgHash(pkgPath: string, salt: string): string {
+export function computePkgHash(pkgPath: string, salt: string, inlined: ReadonlyMap<string, string> = new Map()): string {
   const h = createHash('sha1').update(salt)
-  updateWithFiles(
-    h,
-    collectFiles(pkgPath, join(pkgPath, 'src'), (name) => !shouldSkipForHash(name)),
-  )
+  const source = readSource(pkgPath)
+  updateWithFiles(h, source)
+  for (const folder of inlinedInto(source, inlined)) {
+    updateWithFiles(h, readSource(folder))
+    h.update(readFileSync(join(folder, 'package.json')))
+  }
   for (const cfg of ['package.json', 'tsconfig.json', 'vl-tools.config.mjs']) {
     try {
       h.update(readFileSync(join(pkgPath, cfg)))

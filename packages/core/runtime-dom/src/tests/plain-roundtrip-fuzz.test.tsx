@@ -47,7 +47,11 @@ function generate(seed: number): Program {
   const nSignals = int(r, 1, 3)
   const signals = Array.from({ length: nSignals }, (_, i) => `s${i}`)
   const decls: string[] = []
-  for (const s of signals) decls.push(`const ${s} = signal(${int(r, 0, 9)})`)
+  for (const s of signals) {
+    const value = `signal(${int(r, 0, 9)})`
+    // A `var` of an inner block belongs to the whole module.
+    decls.push(r() < 0.2 ? `if (keep(true)) { var ${s} = ${value} }` : `const ${s} = ${value}`)
+  }
 
   const nComputed = int(r, 0, 2)
   const computeds: string[] = []
@@ -65,9 +69,11 @@ function generate(seed: number): Program {
   }
 
   const mutators: string[] = []
+  /** Functions written above the signals they use: they run later. */
+  const above: string[] = []
   let m = 0
   for (const s of signals) {
-    const forms = [
+    const functions = [
       `export const m${m} = () => { ${s}.set(${s}() + ${int(r, 1, 3)}) }`,
       `export const m${m} = () => { ${s}.set(${int(r, 0, 9)}) }`,
       `export const m${m} = () => { ${s}.update((v) => v * 2 + 1) }`,
@@ -77,11 +83,15 @@ function generate(seed: number): Program {
       // an .update body that READS another binding — its rewrite must survive
       `export const m${m} = () => { ${s}.update((v) => v + ${pick(r, signals)}() + 1) }`,
       `export const m${m} = () => { ${s}.update((v) => { const n = v + ${pick(r, signals)}(); return n }) }`,
+      `export function m${m}() { keep(${s}).set(${s}.peek() + 1) }`,
+    ]
+    const statements = [
       // signal IDENTITY handed to other code — the codemod emits signalOf
       `const box${m} = { ${s} }\nexport const m${m} = () => { box${m}.${s}.set(${int(r, 10, 19)}) }`,
       `const hold${m} = keep(${s})\nexport const m${m} = () => { hold${m}.set(hold${m}() + 1) }`,
     ]
-    decls.push(pick(r, forms))
+    if (r() < 0.3) above.push(pick(r, functions))
+    else decls.push(pick(r, [...functions, ...statements]))
     mutators.push(`m${m}`)
     m++
   }
@@ -125,7 +135,7 @@ function generate(seed: number): Program {
 
   const classic = `import { computed, effect, signal } from '@pyreon/reactivity'
 const keep = (x) => x
-${decls.join('\n')}
+${[...above, ...decls].join('\n')}
 ${effectPart}${view}
 `
   return { classic, mutators }

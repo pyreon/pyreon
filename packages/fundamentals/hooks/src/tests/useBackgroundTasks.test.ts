@@ -44,8 +44,8 @@ describe('useBackgroundTasks — the web half of PyreonBackgroundTasks', () => {
     expect(bg.isScheduled('sync')).toBe(true)
     vi.runAllTimers()
     expect(hits).toBe(1)
-    expect(bg.runs).toBe(1)
-    expect(bg.lastRun).toBe('sync')
+    expect(bg.runs()).toBe(1)
+    expect(bg.lastRun()).toBe('sync')
     expect(bg.isScheduled('sync')).toBe(false)
     vi.runAllTimers()
     expect(hits, 'a one-off never runs twice').toBe(1)
@@ -58,7 +58,7 @@ describe('useBackgroundTasks — the web half of PyreonBackgroundTasks', () => {
     bg.schedule('job', () => seen.push('second'))
     vi.runAllTimers()
     expect(seen).toEqual(['second'])
-    expect(bg.runs).toBe(1)
+    expect(bg.runs()).toBe(1)
   })
 
   it('a periodic task clamps to 15 minutes, repeats, and stops on cancel', () => {
@@ -91,7 +91,7 @@ describe('useBackgroundTasks — the web half of PyreonBackgroundTasks', () => {
     })
     bg.schedule('a', () => hits++)
     bg.schedulePeriodic('b', 30, () => hits++)
-    scope.stop()
+    scope.dispose()
     vi.advanceTimersByTime(2 * 60 * 60_000)
     expect(hits).toBe(0)
   })
@@ -100,7 +100,7 @@ describe('useBackgroundTasks — the web half of PyreonBackgroundTasks', () => {
     const bg = useBackgroundTasks()
     const seen: string[] = []
     const fx = effect(() => {
-      seen.push(`${bg.runs}:${bg.lastRun || '-'}:${bg.isScheduled('sync')}`)
+      seen.push(`${bg.runs()}:${bg.lastRun() || '-'}:${bg.isScheduled('sync')}`)
     })
     bg.schedule('sync', () => {})
     vi.runAllTimers()

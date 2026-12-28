@@ -53,7 +53,7 @@ export interface PaletteOptions {
   /** List disabled commands (with their reason, announced when active) instead of hiding them. Default `false`. */
   showDisabled?: boolean
   /** How long an async source waits after the last keystroke, in ms. Default 150. */
-  debounce?: number
+  debounceMs?: number
   /** How far PageUp and PageDown move. Default 8. */
   pageSize?: number
   /** Return focus to the element that had it when the palette opened. Default `true`. */

@@ -19,6 +19,9 @@
  * checked, so the rule applies to new work. A missing base ref fails in CI
  * (never "nothing changed") and skips loudly locally.
  *
+ * Every codemod of the registry also needs a row in the table of the CLI's docs
+ * page: that is where a reader finds what `pyreon upgrade` changes.
+ *
  *   bun scripts/check-breaking-changeset-codemod.ts
  */
 import { spawnSync } from 'node:child_process'
@@ -90,6 +93,15 @@ export function changesetProblems(
   return [`${file}: unrecognised "Upgrade: ${value}". ${how}`]
 }
 
+const CODEMOD_DOCS = 'docs/src/content/docs/cli.md'
+
+/** The codemods without a row in the table of the docs page. */
+export function undocumentedCodemods(ids: readonly string[], page: string): string[] {
+  const rows = new Set([...page.matchAll(/^\| `([a-z0-9-]+)` \|/gm)].map((row) => row[1]))
+
+  return ids.filter((id) => !rows.has(id))
+}
+
 function addedChangesets(baseRef: string): string[] | 'no-ref' {
   const ref = spawnSync('git', ['rev-parse', '--verify', '--quiet', `origin/${baseRef}`], { cwd: root() })
   if (ref.status !== 0) return 'no-ref'
@@ -109,6 +121,11 @@ function main(): void {
   const baseRef = process.env['BASE_REF'] || 'main'
   if (!/^[a-zA-Z0-9._/-]+$/.test(baseRef)) {
     console.error(`[check-breaking-changeset-codemod] refusing BASE_REF "${baseRef}"`)
+    process.exit(1)
+  }
+  const undocumented = undocumentedCodemods(CODEMODS.map((c) => c.id), readFileSync(join(root(), CODEMOD_DOCS), 'utf-8'))
+  if (undocumented.length > 0) {
+    console.error(`[check-breaking-changeset-codemod] add a row for each of these codemods to the table in ${CODEMOD_DOCS}: ${undocumented.join(', ')}`)
     process.exit(1)
   }
   const files = addedChangesets(baseRef)

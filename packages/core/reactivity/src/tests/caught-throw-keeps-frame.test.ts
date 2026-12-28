@@ -22,7 +22,7 @@ const failingStop = () => {
     throw new Error('disposer')
   })
   try {
-    sc.stop()
+    sc.dispose()
   } finally {
     setErrorHandler(() => {})
   }
@@ -45,7 +45,7 @@ const failingEffect = () => {
 
 describe('a caught throw inside a run keeps the run tracking', () => {
   for (const [name, fail] of [
-    ['a caught failing scope.stop() with a throwing handler', failingStop],
+    ['a caught failing scope.dispose() with a throwing handler', failingStop],
     ['a caught effect() whose first run throws, with a throwing handler', failingEffect],
   ] as const) {
     it(`effect: ${name}, then a read of b; a later write to b re-runs it`, () => {

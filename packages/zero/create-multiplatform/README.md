@@ -18,7 +18,7 @@ npm run build:android # src/App.tsx → android/.../generated/App.kt, then Gradl
 ## Usage
 
 ```text
-Usage: create-multiplatform <project-name> [--dir <path>] [--scheme <url-scheme>]
+Usage: bun create @pyreon/multiplatform <project-name> [--dir <path>] [--scheme <url-scheme>]
 ```
 
 | Arg | Description |

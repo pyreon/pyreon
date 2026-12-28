@@ -21,10 +21,15 @@
  * }
  * ```
  */
+import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import type { Plugin } from 'vite'
-import { parseFileRoutes } from './fs-router'
+import { viteRouteBase } from './config'
+import { isPageRoute, parseFileRoutes } from './fs-router'
+import { stripBase } from './base-path'
+import { appAddress } from './join-base'
 import { generateAiPluginManifest, generateOpenApiSpec, parseApiFiles } from './ai-manifests'
 import { declareDevParity } from './dev-parity'
+import { pluginsHaveServer } from './zero-plugin-config'
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -33,7 +38,7 @@ export interface AiPluginConfig {
   name: string
   /** App description for AI agents. */
   description: string
-  /** Base URL. e.g. "https://example.com" */
+  /** The site's origin, e.g. "https://example.com". `aiPlugin` adds the app's base, unless it is there already. */
   origin: string
   /** Contact email (required by OpenAI plugin spec). */
   contactEmail?: string
@@ -123,8 +128,7 @@ export function generateLlmsTxt(
   // described here, before the link sections, rather than as `##` sections of
   // bare `- /users/:id` bullets (which break the shape).
   const dynamicRoutes = routes.filter(
-    (r) => !r.isLayout && !r.isError && !r.isLoading && !r.isNotFound
-      && (r.urlPath.includes(':') || r.isCatchAll),
+    (r) => isPageRoute(r) && (r.urlPath.includes(':') || r.isCatchAll),
   )
   if (dynamicRoutes.length > 0) {
     lines.push('Dynamic pages (one page per parameter value):')
@@ -136,7 +140,8 @@ export function generateLlmsTxt(
     lines.push('')
   }
 
-  const apiPatterns = parseApiFiles(apiFiles)
+  // Zero's own API routes (`src/routes/api/`) and the files in `apiDir`.
+  const apiPatterns = [...new Set([...routeFiles.filter(isApiRoute).map(apiFilePathToPattern), ...parseApiFiles(apiFiles)])]
   if (apiPatterns.length > 0 || config.apiDescriptions) {
     lines.push('API endpoints:')
     lines.push('')
@@ -157,10 +162,7 @@ export function generateLlmsTxt(
   }
 
   // Static pages: a `##` section of links.
-  const pages = routes.filter(
-    (r) => !r.isLayout && !r.isError && !r.isLoading && !r.isNotFound
-      && !r.isCatchAll && !r.urlPath.includes(':'),
-  )
+  const pages = routes.filter((r) => isPageRoute(r) && !r.isCatchAll && !r.urlPath.includes(':'))
   if (pages.length > 0) {
     lines.push('## Pages')
     lines.push('')
@@ -211,9 +213,7 @@ export function generateLlmsFullTxt(
 
   // All pages with details
   const routes = parseFileRoutes(routeFiles)
-  const pages = routes.filter(
-    (r) => !r.isLayout && !r.isError && !r.isLoading && !r.isNotFound,
-  )
+  const pages = routes.filter(isPageRoute)
 
   if (pages.length > 0) {
     lines.push('## All Routes')
@@ -419,8 +419,13 @@ export function inferJsonLd(options: InferJsonLdOptions): Record<string, unknown
  * ```
  */
 export function aiPlugin(config: AiPluginConfig): Plugin {
+  // Known once zero has resolved it.
+  let base = () => '/'
   let root = ''
   let isBuild = false
+  // Without a server nothing answers an API route of the deployed app, so the
+  // files do not name them.
+  let served = true
   let routeFiles: string[] = []
   let apiFiles: string[] = []
 
@@ -430,8 +435,10 @@ export function aiPlugin(config: AiPluginConfig): Plugin {
       enforce: 'post',
 
       configResolved(resolvedConfig) {
+        base = () => viteRouteBase(resolvedConfig)
         root = resolvedConfig.root
         isBuild = resolvedConfig.command === 'build'
+        served = pluginsHaveServer(resolvedConfig.plugins)
       },
 
       async buildStart() {
@@ -442,7 +449,7 @@ export function aiPlugin(config: AiPluginConfig): Plugin {
           const routesDir = join(root, config.routesDir ?? 'src/routes')
           const apiDir = join(root, config.apiDir ?? 'src/api')
 
-          routeFiles = await scanDir(routesDir, routesDir)
+          routeFiles = (await scanDir(routesDir, routesDir)).filter((file) => served || !isApiRoute(file))
           apiFiles = await scanDir(apiDir, apiDir)
         } catch {
           // Directories may not exist
@@ -454,8 +461,9 @@ export function aiPlugin(config: AiPluginConfig): Plugin {
       // in dev and never emitted, #5086).
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
-          const pathname = (req.url ?? '').split('?')[0]!
-          const file = aiFiles(routeFiles, apiFiles, config).find((f) => `/${f.fileName}` === pathname)
+          // This runs before Vite takes the base off.
+          const pathname = stripBase((req.url ?? '').split('?')[0]!, server.config)
+          const file = aiFiles(routeFiles, apiFiles, config, base()).find((f) => `/${f.fileName}` === pathname)
           if (!file) return next()
           res.setHeader('Content-Type', file.contentType)
           res.end(file.source)
@@ -464,7 +472,7 @@ export function aiPlugin(config: AiPluginConfig): Plugin {
 
       async generateBundle() {
         if (!isBuild) return
-        for (const file of aiFiles(routeFiles, apiFiles, config)) {
+        for (const file of aiFiles(routeFiles, apiFiles, config, base())) {
           this.emitFile({ type: 'asset', fileName: file.fileName, source: file.source })
         }
       },
@@ -487,7 +495,8 @@ interface AiFile {
  * JSON text (a JSON document is valid YAML 1.2), for tools that look for the
  * YAML name.
  */
-function aiFiles(routeFiles: string[], apiFiles: string[], config: AiPluginConfig): AiFile[] {
+function aiFiles(routeFiles: string[], apiFiles: string[], userConfig: AiPluginConfig, base: string): AiFile[] {
+  const config = { ...userConfig, origin: appAddress(userConfig.origin, base) }
   const openApi = JSON.stringify(generateOpenApiSpec(apiFiles, config), null, 2)
 
   return [

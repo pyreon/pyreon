@@ -1,4 +1,12 @@
 import { type Signal, signal } from '@pyreon/reactivity'
+import { _trackField } from './client'
+
+const NO_REASON = /* @__PURE__ */ new Error('[Pyreon] The request failed, and the function that made it gave no error.')
+
+/** The error of a result, or `undefined`. A failure without a reason (`Promise.reject()`) still reads as one. */
+export function errorOf<E>(result: { isError: boolean; error: E | null }): E | undefined {
+  return result.error ?? (result.isError ? (NO_REASON as E) : undefined)
+}
 
 /**
  * Shared-prototype builder for query/mutation result objects.
@@ -51,7 +59,7 @@ export interface ResultInstance<
  *
  * `O` defaults to the minimal `{ getCurrentResult(): C }` — the getters only
  * ever call `getCurrentResult()`, so call sites with awkward observer generic
- * arity (infinite / suspense) can pass just `C`.
+ * arity (infinite) can pass just `C`.
  */
 /**
  * Build one lazy-materialize getter. Extracted to a top-level factory (not an
@@ -65,7 +73,11 @@ function lazyGetter<C, O extends { getCurrentResult(): C }>(
   read: (cur: C) => unknown,
 ): (this: ResultInstance<C, O>) => Signal<unknown> {
   return function (this: ResultInstance<C, O>) {
-    return (this._slots[name] ??= signal(read(this._observer.getCurrentResult())))
+    const slot = (this._slots[name] ??= signal(read(this._observer.getCurrentResult())))
+
+    // During a server request, a read of it decides whether the page sends the
+    // query's data (`./request-transfer`); in a browser this is `slot`.
+    return _trackField(this._observer, name, slot)
   }
 }
 
@@ -86,5 +98,13 @@ export function makeResultProto<
       configurable: true,
     })
   }
+  // The name every Pyreon source has (`AsyncLike`), next to TanStack's: the same signal.
+  Object.defineProperty(proto, 'pending', {
+    get(this: { isPending: Signal<boolean> }) {
+      return this.isPending
+    },
+    configurable: true,
+  })
+
   return proto
 }

@@ -83,6 +83,8 @@ store.add('Buy milk')
 store.visible()
 ```
 
+`toggle` replaces the item, and a row of a keyed list is built once for each id. [When an item changes](/docs/patterns/keyed-lists#when-an-item-changes) shows how the row follows the change.
+
 Supports `getSnapshot()` / `applySnapshot()` for serialisation, `onPatch()` / `applyPatch()` for record-replay, and `addMiddleware()` for logging / analytics / optimistic updates.
 
 ## Why three tiers?

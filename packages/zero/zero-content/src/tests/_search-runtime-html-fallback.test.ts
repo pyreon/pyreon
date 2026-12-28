@@ -33,7 +33,7 @@ const url = () => `/spec-${++n}/search-index.json`
 describe('an HTML body is reported as a MISSING FILE, not as bad JSON', () => {
   it('names the URL, the SPA fallback, and both likely causes', async () => {
     const u = url()
-    const err = await loadSearchIndex(u, respond(SPA_FALLBACK) as never).catch((e: Error) => e)
+    const err = await loadSearchIndex(u, { fetch: respond(SPA_FALLBACK) as never }).catch((e: Error) => e)
     expect(err).toBeInstanceOf(Error)
     const msg = (err as Error).message
     expect(msg, 'the URL locates the problem').toContain(u)
@@ -52,7 +52,7 @@ describe('an HTML body is reported as a MISSING FILE, not as bad JSON', () => {
       String(target) === u
         ? new Response(JSON.stringify({ collections: [{ name: 'docs', url: '/search-index-docs.json' }] }))
         : new Response(SPA_FALLBACK, { status: 200 })
-    const err = await loadSearchIndex(u, fetchFn as never).catch((e: Error) => e)
+    const err = await loadSearchIndex(u, { fetch: fetchFn as never }).catch((e: Error) => e)
     expect((err as Error).message).toContain('/search-index-docs.json')
     expect((err as Error).message).toContain('HTML')
   })
@@ -61,7 +61,7 @@ describe('an HTML body is reported as a MISSING FILE, not as bad JSON', () => {
     // A truncated write or a proxy that mangled the body. Blaming the
     // SPA fallback there sends the reader after the wrong thing.
     const u = url()
-    const err = await loadSearchIndex(u, respond('{ truncated') as never).catch((e: Error) => e)
+    const err = await loadSearchIndex(u, { fetch: respond('{ truncated') as never }).catch((e: Error) => e)
     const msg = (err as Error).message
     expect(msg).toContain('did not contain valid JSON')
     expect(msg).not.toContain('SPA fallback')
@@ -72,7 +72,7 @@ describe('an HTML body is reported as a MISSING FILE, not as bad JSON', () => {
     // must not be replaced by the HTML explanation.
     const u = url()
     const err = await loadSearchIndex(
-      u, respond('nope', { status: 404 }) as never,
+      u, { fetch: respond('nope', { status: 404 }) as never },
     ).catch((e: Error) => e)
     expect((err as Error).message).toContain('404')
   })
@@ -85,6 +85,6 @@ describe('an HTML body is reported as a MISSING FILE, not as bad JSON', () => {
       String(target) === u
         ? new Response(JSON.stringify({ collections: [{ name: 'docs', url: '/c.json' }] }))
         : new Response(JSON.stringify({ docs: [{ id: '1', title: 'T', body: 'b', url: '/x' }] }))
-    await expect(loadSearchIndex(u, fetchFn as never)).resolves.toBeTruthy()
+    await expect(loadSearchIndex(u, { fetch: fetchFn as never })).resolves.toBeTruthy()
   })
 })

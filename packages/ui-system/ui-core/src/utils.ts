@@ -1,3 +1,5 @@
+import { _isPlainRecord } from '@pyreon/reactivity/internal'
+
 /**
  * Copy a descriptor onto `target` VERBATIM. A plain writable + enumerable +
  * configurable data property — nearly every prop — is reproduced exactly by
@@ -178,12 +180,10 @@ export const throttle = <T extends (...args: any[]) => any>(
   return throttled as T & { cancel: () => void }
 }
 
-const isPlainObject = (value: unknown): value is Record<string, any> =>
-  value !== null &&
-  typeof value === 'object' &&
-  !Array.isArray(value) &&
-  Object.getPrototypeOf(value) === Object.prototype
-
+/**
+ * Deep-merge `sources` into `target`, left to right. Plain objects merge key by
+ * key; everything else (an array, a class instance, JSX) is replaced.
+ */
 export const merge = <T extends Record<string, any>>(
   target: T,
   ...sources: Record<string, any>[]
@@ -194,7 +194,7 @@ export const merge = <T extends Record<string, any>>(
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
       const targetVal = (target as Record<string, unknown>)[key]
       const sourceVal = source[key]
-      if (isPlainObject(targetVal) && isPlainObject(sourceVal)) {
+      if (_isPlainRecord(targetVal) && _isPlainRecord(sourceVal)) {
         ;(target as Record<string, unknown>)[key] = merge({ ...targetVal }, sourceVal)
       } else {
         ;(target as Record<string, unknown>)[key] = sourceVal

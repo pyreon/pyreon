@@ -127,7 +127,7 @@ describe('same-key call with different options', () => {
 
   it('does not warn for equal object defaults, equal dates, or fresh inline callbacks', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const opts = () => ({ serializer: (v: { a: number }) => JSON.stringify(v), expires: new Date(1) })
+    const opts = () => ({ serialize: (v: { a: number }) => JSON.stringify(v), expires: new Date(1) })
     useCookie('o', { a: 1 }, opts())
     useCookie('o', { a: 1 }, opts())
     expect(warn).not.toHaveBeenCalled()

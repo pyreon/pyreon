@@ -15,7 +15,7 @@
  * **`revalidate()`.** This is called from a production webhook: a CMS
  * publishes, the adapter purges. Every failure mode is a stale page that
  * nobody notices for hours. The env-var guard is the common one — a
- * forgotten token returns `regenerated: false` and the author is left
+ * forgotten token returns `accepted: false` and the author is left
  * wondering why publishing does nothing — and the URL join is the
  * subtle one, because a doubled or missing slash purges a URL that does
  * not exist and reports success.
@@ -30,7 +30,7 @@ import { CLOUDFLARE_ADAPTER_OUTPUT } from '../adapters/contract'
 
 const ENV_KEYS = [
   'CLOUDFLARE_ZONE_ID', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_SITE_URL',
-  'VERCEL_DEPLOYMENT_URL', 'VERCEL_URL', 'VERCEL_REVALIDATE_TOKEN',
+  'VERCEL_DEPLOYMENT_URL', 'VERCEL_URL', 'PYREON_REVALIDATE_SECRET', 'VERCEL_REVALIDATE_TOKEN',
 ] as const
 
 let saved: Record<string, string | undefined>
@@ -50,7 +50,7 @@ afterEach(() => {
 // ─────────────────────────────── _routes.json ───────────────────────────────
 
 /** Run the REAL cloudflare SSR build over a temp tree and read back the config. */
-async function buildAndReadRoutes(ssgManifest?: unknown): Promise<{
+async function buildAndReadRoutes(ssgManifest?: unknown, files: string[] = []): Promise<{
   version: number
   include: string[]
   exclude: string[]
@@ -60,6 +60,7 @@ async function buildAndReadRoutes(ssgManifest?: unknown): Promise<{
   const clientOutDir = join(root, 'client')
   mkdirSync(outDir, { recursive: true })
   mkdirSync(clientOutDir, { recursive: true })
+  for (const file of files) writeFileSync(join(clientOutDir, file), '')
   writeFileSync(join(clientOutDir, 'index.html'), '<html></html>')
   const serverEntry = join(root, 'entry-server.js')
   writeFileSync(serverEntry, 'export default {}')
@@ -94,13 +95,23 @@ describe('_routes.json excludes the pages the SSG pass already rendered', () => 
     expect(cfg.include, 'the worker still handles everything else').toEqual(['/*'])
   })
 
-  it('always excludes the static asset prefix and the well-known files', async () => {
-    // These are static regardless of prerendering; invoking a worker for
-    // `robots.txt` is pure waste on every crawl.
-    const cfg = await buildAndReadRoutes()
-    for (const path of ['/favicon.*', '/robots.txt', '/sitemap.xml', '/site.webmanifest']) {
-      expect(cfg.exclude, path).toContain(path)
-    }
+  it('always excludes the static asset prefix, and the well-known files that are there', async () => {
+    // These files are static regardless of prerendering; invoking a worker for
+    // `robots.txt` is pure waste on every crawl. Without the file the worker
+    // has to be asked: the app may answer it.
+    const names = ['favicon.ico', 'robots.txt', 'site.webmanifest', 'sitemap.xml']
+    expect((await buildAndReadRoutes()).exclude).toEqual(['/assets/*'])
+    expect(console.warn).not.toHaveBeenCalled()
+    expect((await buildAndReadRoutes(undefined, names)).exclude).toEqual(['/assets/*', ...names.map((name) => `/${name}`)])
+  })
+
+  it('stays within the 100 rules that Cloudflare accepts, with the well-known files first', async () => {
+    const paths = Array.from({ length: 150 }, (_, i) => `/posts/${i}`)
+    const { include, exclude } = await buildAndReadRoutes({ paths }, ['robots.txt', 'humans.txt'])
+    expect(include.length + exclude.length).toBe(100)
+    expect(exclude.slice(0, 3)).toEqual(['/assets/*', '/robots.txt', '/posts/0'])
+    expect(console.warn).toHaveBeenCalledTimes(1)
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('54 of the 152 prerendered pages and static files'))
   })
 
   it('DROPS an entry that is not an absolute path', async () => {
@@ -151,7 +162,7 @@ describe('cloudflare revalidate', () => {
     // a webhook that silently does nothing is the worst version of this.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const out = await cf.revalidate!('/p')
-    expect(out.regenerated).toBe(false)
+    expect(out.accepted).toBe(false)
     const msg = warn.mock.calls.flat().join(' ')
     for (const k of ['CLOUDFLARE_ZONE_ID', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_SITE_URL']) {
       expect(msg, k).toContain(k)
@@ -177,7 +188,7 @@ describe('cloudflare revalidate', () => {
     const fetchMock = vi.fn(async () => ({ ok: true }) as Response)
     vi.stubGlobal('fetch', fetchMock)
 
-    expect((await cf.revalidate!('/blog/a')).regenerated).toBe(true)
+    expect((await cf.revalidate!('/blog/a')).accepted).toBe(true)
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('https://api.cloudflare.com/client/v4/zones/zone1/purge_cache')
     expect(JSON.parse(String(init.body))).toEqual({ files: ['https://site.com/blog/a'] })
@@ -202,12 +213,12 @@ describe('cloudflare revalidate', () => {
   })
 
   it('reports failure on a non-ok response rather than claiming success', async () => {
-    // A 403 from a revoked token must not read as "page regenerated".
+    // A 403 from a revoked token is not an accepted request.
     process.env.CLOUDFLARE_ZONE_ID = 'z'
     process.env.CLOUDFLARE_API_TOKEN = 't'
     process.env.CLOUDFLARE_SITE_URL = 'https://site.com'
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false }) as Response))
-    expect((await cf.revalidate!('/p')).regenerated).toBe(false)
+    expect((await cf.revalidate!('/p')).accepted).toBe(false)
     vi.unstubAllGlobals()
   })
 
@@ -219,7 +230,7 @@ describe('cloudflare revalidate', () => {
     process.env.CLOUDFLARE_SITE_URL = 'https://site.com'
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNRESET') }))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect((await cf.revalidate!('/blog/a')).regenerated).toBe(false)
+    expect((await cf.revalidate!('/blog/a')).accepted).toBe(false)
     expect(warn.mock.calls.flat().join(' ')).toContain('/blog/a')
     vi.unstubAllGlobals()
   })
@@ -232,7 +243,7 @@ describe('cloudflare revalidate', () => {
     process.env.CLOUDFLARE_SITE_URL = 'https://site.com'
     vi.stubGlobal('fetch', vi.fn(async () => { throw 'plain string' }))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect((await cf.revalidate!('/p')).regenerated).toBe(false)
+    expect((await cf.revalidate!('/p')).accepted).toBe(false)
     expect(warn.mock.calls.flat().join(' ')).toContain('plain string')
     vi.unstubAllGlobals()
   })
@@ -245,10 +256,10 @@ describe('vercel revalidate', () => {
     // `VERCEL_URL` is the one the platform auto-injects; requiring the
     // other would make revalidation fail on every default deploy.
     process.env.VERCEL_URL = 'my-app.vercel.app'
-    process.env.VERCEL_REVALIDATE_TOKEN = 'secret'
+    process.env.PYREON_REVALIDATE_SECRET = 'secret'
     const fetchMock = vi.fn(async () => ({ ok: true }) as Response)
     vi.stubGlobal('fetch', fetchMock)
-    expect((await vc.revalidate!('/p')).regenerated).toBe(true)
+    expect((await vc.revalidate!('/p')).accepted).toBe(true)
     expect(String(fetchMock.mock.calls[0]![0])).toContain('https://my-app.vercel.app/')
     vi.unstubAllGlobals()
   })
@@ -257,7 +268,7 @@ describe('vercel revalidate', () => {
     // `https://https://…` fails DNS, and the catch reports it as a
     // network error rather than as a config mistake.
     process.env.VERCEL_DEPLOYMENT_URL = 'https://my-app.vercel.app'
-    process.env.VERCEL_REVALIDATE_TOKEN = 'secret'
+    process.env.PYREON_REVALIDATE_SECRET = 'secret'
     const fetchMock = vi.fn(async () => ({ ok: true }) as Response)
     vi.stubGlobal('fetch', fetchMock)
     await vc.revalidate!('/p')
@@ -272,7 +283,7 @@ describe('vercel revalidate', () => {
     // extra parameters into the endpoint — at best it revalidates the
     // wrong page, at worst the secret is truncated and the call 403s.
     process.env.VERCEL_URL = 'app.vercel.app'
-    process.env.VERCEL_REVALIDATE_TOKEN = 'a&b=c'
+    process.env.PYREON_REVALIDATE_SECRET = 'a&b=c'
     const fetchMock = vi.fn(async () => ({ ok: true }) as Response)
     vi.stubGlobal('fetch', fetchMock)
     await vc.revalidate!('/blog/a b?x=1')
@@ -287,16 +298,28 @@ describe('vercel revalidate', () => {
 
   it('refuses and names the missing variables', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect((await vc.revalidate!('/p')).regenerated).toBe(false)
-    expect(warn.mock.calls.flat().join(' ')).toContain('VERCEL_REVALIDATE_TOKEN')
+    expect((await vc.revalidate!('/p')).accepted).toBe(false)
+    expect(warn.mock.calls.flat().join(' ')).toContain('PYREON_REVALIDATE_SECRET')
+  })
+
+  it('does not send a secret under its former name, and says what the name is now', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const fetched = vi.fn()
+    vi.stubGlobal('fetch', fetched)
+    process.env.VERCEL_URL = 'app.vercel.app'
+    process.env.VERCEL_REVALIDATE_TOKEN = 'secret'
+    expect((await vc.revalidate!('/p')).accepted).toBe(false)
+    expect(fetched).not.toHaveBeenCalled()
+    expect(warn.mock.calls.flat().join(' ')).toContain('VERCEL_REVALIDATE_TOKEN is set, but its name is PYREON_REVALIDATE_SECRET')
+    vi.unstubAllGlobals()
   })
 
   it('survives a network throw', async () => {
     process.env.VERCEL_URL = 'app.vercel.app'
-    process.env.VERCEL_REVALIDATE_TOKEN = 't'
+    process.env.PYREON_REVALIDATE_SECRET = 't'
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ETIMEDOUT') }))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect((await vc.revalidate!('/p')).regenerated).toBe(false)
+    expect((await vc.revalidate!('/p')).accepted).toBe(false)
     expect(warn.mock.calls.flat().join(' ')).toContain('/p')
     vi.unstubAllGlobals()
   })

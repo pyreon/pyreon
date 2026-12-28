@@ -133,7 +133,7 @@ const KineticStaggerUl = kinetic('ul')
   .enter({ opacity: 0, transform: 'translateY(16px)' })
   .enterTo({ opacity: 1, transform: 'translateY(0)' })
   .enterTransition(ENTER_TRANSITION)
-  .stagger({ interval: 20 })
+  .stagger({ intervalMs: 20 })
 
 const kineticStagger: Impl = {
   setup(container, n) {

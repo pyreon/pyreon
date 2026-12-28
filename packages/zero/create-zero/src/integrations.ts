@@ -61,7 +61,7 @@ const META: Record<IntegrationId, IntegrationMeta> = {
       '@pyreon/document': PYREON_DEP_RANGE,
       '@pyreon/connector-document': PYREON_DEP_RANGE,
     }),
-    envKeys: () => ['RESEND_API_KEY', 'EMAIL_FROM'],
+    envKeys: () => ['RESEND_API_KEY', 'EMAIL_FROM', 'APP_URL'],
   },
 }
 

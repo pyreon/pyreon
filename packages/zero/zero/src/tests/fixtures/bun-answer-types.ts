@@ -2,7 +2,7 @@
  * Run by `bun` (see `bun-answer-types.test.ts`): a real `createServer` behind
  * `Bun.serve`, whose API routes answer bodies that carry an IMPLICIT type (a
  * string, an untyped Blob, FormData, URLSearchParams) or a file, with every
- * header middleware that adds to an API answer and a cookie the request set.
+ * default (security headers, compression) and middleware that adds to an API answer and a cookie the request set.
  * Prints what arrives on the wire, one JSON object per route.
  */
 import { mkdtempSync, writeFileSync } from 'node:fs'
@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { h } from '@pyreon/core'
 import type { Middleware } from '@pyreon/server'
-import { securityHeaders } from '../../cache'
 import { corsMiddleware } from '../../cors'
 import { createServer } from '../../entry-server'
 import { rateLimitMiddleware } from '../../rate-limit'
@@ -58,7 +57,7 @@ const handler = createServer({
   routes: [{ path: '/', component: () => h('p', null, 'page') }],
   apiRoutes,
   config: { mode: 'ssr', ssr: { mode: 'string' } },
-  middleware: [setsCookie, corsMiddleware({ origin: 'https://app.example' }), securityHeaders(), rateLimitMiddleware({ max: 1000, keyFn: () => 'wire-test' })],
+  middleware: [setsCookie, corsMiddleware({ origin: 'https://app.example' }), rateLimitMiddleware({ max: 1000, key: () => 'wire-test' })],
 })
 
 const server = bun.serve({ port: 0, fetch: (req) => handler(req) })

@@ -10,7 +10,7 @@
 import { constants, gunzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ApiRouteEntry } from '../api-routes'
-import { compressionMiddleware } from '../compression'
+import type { CompressionConfig } from '../compression'
 import { createServer } from '../entry-server'
 import { _setZlibLoaderForTests, applyResponseHooks, compressStream } from '../internal-server'
 import { onResponse } from '../response-hooks'
@@ -38,8 +38,8 @@ function erroring(prefix: Uint8Array[], delayMs = 0): ReadableStream<Uint8Array>
   })
 }
 
-function server(GET: () => Response, middleware = [compressionMiddleware()]) {
-  return createServer({ routes: [], apiRoutes: [api('/x', GET)], middleware })
+function server(GET: () => Response, compression: CompressionConfig = {}) {
+  return createServer({ routes: [], apiRoutes: [api('/x', GET)], config: { compression } })
 }
 
 const req = (accept = 'gzip') => new Request('http://h/x', { headers: { 'Accept-Encoding': accept } })
@@ -137,10 +137,10 @@ describe('backpressure and cancel', () => {
     expect(idle).toBeLessThan(40)
     await new Promise((r) => setTimeout(r, 200))
     expect(src.pulls()).toBe(idle)
-    // Reading resumes the flow.
+    // Reading resumes the flow, once the output that was waiting is read.
     const reader = out.getReader()
-    for (let i = 0; i < 5; i++) await reader.read()
-    await new Promise((r) => setTimeout(r, 50))
+    let ended = false
+    while (src.pulls() === idle && !ended) ended = (await reader.read()).done
     expect(src.pulls()).toBeGreaterThan(idle)
     await reader.cancel()
   })
@@ -193,9 +193,9 @@ describe('server-sent events', () => {
   })
 
   it('`filter` can exclude them', async () => {
-    const res = await server(sse, [
-      compressionMiddleware({ filter: (_q, r) => !r.headers.get('content-type')?.startsWith('text/event-stream') }),
-    ])(req())
+    const res = await server(sse, {
+      filter: (_q, r) => !r.headers.get('content-type')?.startsWith('text/event-stream'),
+    })(req())
     expect(res.headers.get('content-encoding')).toBeNull()
     expect(new TextDecoder().decode((await drain(res)).bytes)).toContain('event-3')
   })

@@ -5,10 +5,11 @@
  * hooks need a mounted QueryClientProvider.
  */
 
+import { Async } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import type { QueryObserverResult } from '@tanstack/query-core'
 import { describe, expectTypeOf, it } from 'vitest'
-import { useQueries, useQuery, useSuspenseQuery } from '../index'
+import { useInfiniteQuery, useQueries, useQuery } from '../index'
 
 interface User {
   id: number
@@ -48,17 +49,6 @@ describe('useQuery — select changes the data type', () => {
     void typeOnly
   })
 
-  it('useSuspenseQuery narrows the selected type too', () => {
-    const typeOnly = () => {
-      const q = useSuspenseQuery(() => ({
-        queryKey: ['user'],
-        queryFn: fetchUser,
-        select: (u) => u.id,
-      }))
-      expectTypeOf(q.data).toEqualTypeOf<Signal<number>>()
-    }
-    void typeOnly
-  })
 })
 
 describe('useQueries — per-query result types', () => {
@@ -80,6 +70,47 @@ describe('useQueries — per-query result types', () => {
     const typeOnly = (ids: number[]) => {
       const results = useQueries(() => ids.map((id) => ({ queryKey: ['user', id], queryFn: fetchUser })))
       expectTypeOf(results()).toEqualTypeOf<QueryObserverResult<User>[]>()
+    }
+    void typeOnly
+  })
+
+  it('the result is one source over all queries: `data` is the tuple, or undefined', () => {
+    const typeOnly = () => {
+      const results = useQueries(() => [
+        { queryKey: ['user'], queryFn: fetchUser },
+        { queryKey: ['name'], queryFn: fetchUser, select: (u: User) => u.name },
+      ])
+      expectTypeOf(results.data()).toEqualTypeOf<[User, string] | undefined>()
+      Async({
+        of: results,
+        children: (all) => {
+          expectTypeOf(all).toEqualTypeOf<() => [User, string]>()
+
+          return all()[1]
+        },
+      })
+    }
+    void typeOnly
+  })
+
+  it('several hooks as the sources of one <Async>: one typed accessor each', () => {
+    const typeOnly = () => {
+      const user = useQuery(() => ({ queryKey: ['user'], queryFn: fetchUser }))
+      const pages = useInfiniteQuery(() => ({
+        queryKey: ['pages'],
+        queryFn: async () => 1,
+        initialPageParam: 0,
+        getNextPageParam: () => undefined,
+      }))
+      Async({
+        of: [user, pages],
+        children: (one, all) => {
+          expectTypeOf(one).toEqualTypeOf<() => User>()
+          expectTypeOf(all().pages).toEqualTypeOf<number[]>()
+
+          return one().name
+        },
+      })
     }
     void typeOnly
   })

@@ -19,6 +19,8 @@ export interface StoreIR {
   fields: { name: string; type: TypeIR; initial: ExprIR }[]
   computeds?: StoreComputed[]
   methods?: Extract<DeclIR, { kind: 'function' }>[]
+  /** What else the setup declares, which has no native form. */
+  leftOut?: string[]
 }
 export const storeOf = (item: ExtModuleItem): StoreIR => item.payload as unknown as StoreIR
 export function storeScope(item: ExtModuleItem): MemberEmitScope {
@@ -26,6 +28,7 @@ export function storeScope(item: ExtModuleItem): MemberEmitScope {
   return {
     name: `PyreonStore_${store.storeId}`,
     observable: true,
+    leftOut: store.leftOut,
     declarations: [
       ...store.fields.map((field) => ({ kind: 'signal' as const, ...field })),
       ...(store.computeds ?? []).map((computed) => ({

@@ -116,8 +116,7 @@ const fetcher = createMachine({
 const data = signal<User[]>([])
 const error = signal<Error | null>(null)
 
-effect(async () => {
-  if (!fetcher.matches('loading')) return
+async function load() {
   try {
     data.set(await api.fetchUsers())
     fetcher.send('SUCCESS')
@@ -125,7 +124,10 @@ effect(async () => {
     error.set(e as Error)
     fetcher.send('ERROR')
   }
-})
+}
+
+// Runs for FETCH and for RETRY: both lead to `loading`.
+fetcher.onEnter('loading', () => void load())
 
 fetcher.send('FETCH')
 ```
@@ -158,7 +160,7 @@ function logState(s: FetcherState) {
 
 ## Native (iOS / Android)
 
-`createMachine({ initial, states })` lowers to the `PyreonMachine` container on SwiftUI and Compose. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`createMachine({ initial, states })` lowers to the `PyreonMachine` container on SwiftUI and Compose. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## Documentation
 

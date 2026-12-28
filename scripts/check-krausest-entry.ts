@@ -15,9 +15,10 @@
  *   - `package-lock.json`: present, written by npm (lockfileVersion 3), in
  *     sync with `package.json`, and resolving only from registry.npmjs.org
  *     (upstream's `rebuild-ci` refuses any other registry);
- *   - the pin is the current release or the one before it (a lockfile can
- *     only name a published version, so the pin trails the workspace by at
- *     most one release; `sync-krausest-pin.ts` moves it);
+ *   - the pin is the current release or the published one before it (a
+ *     lockfile can only name a published version, so the pin trails the
+ *     workspace by one release; `sync-krausest-pin.ts` moves it and writes
+ *     the versions npm never got into `not-on-npm.json`);
  *   - the markup contract upstream's `isKeyed` and benchmark driver read:
  *     button ids, table classes, the preload icon, and the row template the
  *     real compiler emits for `src/main.tsx`;
@@ -44,6 +45,8 @@ import { fileURLToPath } from 'node:url'
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const ENTRY_DIR = join(REPO_ROOT, 'contrib/krausest/pyreon-keyed')
 export const BENCH_ARM = join(REPO_ROOT, 'examples/benchmark/src/impl/pyreon.tsx')
+/** The versions `sync-krausest-pin.ts` stepped over because npm does not have them. Outside the entry, which is copied upstream. */
+export const NOT_ON_NPM_FILE = join(REPO_ROOT, 'contrib/krausest/not-on-npm.json')
 /** Any fixed-group package carries the release version; the entry renders with this one. */
 export const VERSION_SOURCE_DIR = join(REPO_ROOT, 'packages/core/runtime-dom')
 
@@ -185,26 +188,41 @@ export function changelogVersions(changelog: string): string[] {
 }
 
 /**
- * The versions the pin may name: the workspace version and the release before
- * it. The lockfile can only name a published version, and the release PR
- * bumps the workspace before anything is published, so "current" alone would
- * turn every release PR red.
+ * The workspace version and every one before it, newest first.
  *
  * Stable releases only: during a release-candidate series (`1.0.0-rc.N`) the
  * independent benchmark keeps naming the last stable release, which is what
  * `npm i` serves, rather than walking the rc chain.
  */
-export function acceptablePins(workspaceVersion: string, changelog: string): string[] {
-  const stable = (v: string): boolean => !v.includes('-')
-  const current = stable(workspaceVersion) ? [workspaceVersion] : []
-  const previous = changelogVersions(changelog).find((v) => v !== workspaceVersion && stable(v))
-  return previous === undefined ? current : [...current, previous]
+export function stableVersions(workspaceVersion: string, changelog: string): string[] {
+  return [...new Set([workspaceVersion, ...changelogVersions(changelog)])].filter((v) => !v.includes('-'))
 }
 
-export function checkPinFreshness(pkg: EntryPackageJson, workspaceVersion: string, changelog: string): string[] {
+/**
+ * The versions the pin may name: the workspace version and the release before
+ * it. The lockfile can only name a published version, and the release PR
+ * bumps the workspace before anything is published, so "current" alone would
+ * turn every release PR red.
+ *
+ * A changelog entry is not a release: a version can be given up after its
+ * release PR was merged. `notOnNpm` names those, and the release before them
+ * counts instead.
+ */
+export function acceptablePins(workspaceVersion: string, changelog: string, notOnNpm: readonly string[]): string[] {
+  const versions = stableVersions(workspaceVersion, changelog)
+  const previous = versions.find((v) => v !== workspaceVersion && !notOnNpm.includes(v))
+  return versions.filter((v) => v === workspaceVersion || v === previous)
+}
+
+export function checkPinFreshness(
+  pkg: EntryPackageJson,
+  workspaceVersion: string,
+  changelog: string,
+  notOnNpm: readonly string[],
+): string[] {
   const pin = pinnedPyreonVersion(pkg)
   if (pin === undefined) return []
-  const acceptable = acceptablePins(workspaceVersion, changelog)
+  const acceptable = acceptablePins(workspaceVersion, changelog, notOnNpm)
   if (acceptable.includes(pin)) return []
   return [
     `the entry pins Pyreon ${pin}, but the workspace is at ${workspaceVersion}. Submitting it would publish an old Pyreon as the independent result. Accepted: ${acceptable.join(' or ')}. Run \`bun scripts/sync-krausest-pin.ts\`, then re-run upstream's checks (.agents/guides/benchmarks/references/krausest-submission.md).`,
@@ -368,13 +386,14 @@ export interface EntryFiles {
   benchSource: string
   workspaceVersion: string
   changelog: string
+  notOnNpm: string[]
 }
 
 export function checkEntry(files: EntryFiles): string[] {
   return [
     ...checkPackageJson(files.pkg),
     ...checkLockfile(files.pkg, files.lock),
-    ...checkPinFreshness(files.pkg, files.workspaceVersion, files.changelog),
+    ...checkPinFreshness(files.pkg, files.workspaceVersion, files.changelog, files.notOnNpm),
     ...checkMarkup(files.source, files.compiled, files.indexHtml),
     ...checkIssueFlags(files.pkg, files.source),
     ...checkRowParity(files.source, files.benchSource),
@@ -407,6 +426,7 @@ export async function readEntryFiles(): Promise<EntryFiles> {
     benchSource: readFileSync(BENCH_ARM, 'utf8'),
     workspaceVersion: readJson<{ version: string }>(join(VERSION_SOURCE_DIR, 'package.json')).version,
     changelog: readFileSync(join(VERSION_SOURCE_DIR, 'CHANGELOG.md'), 'utf8'),
+    notOnNpm: readJson<string[]>(NOT_ON_NPM_FILE),
   }
 }
 

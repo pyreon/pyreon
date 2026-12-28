@@ -5,7 +5,6 @@ import { breakpoints, clampSize, color, display, font, gradient, inset, motion, 
 import { el, focusRing, pair, tone, txt, type LinkAttrs } from './bases'
 import { InstallCommand, Pill } from './controls'
 import { ctaStackOnPhone, PillGroup } from './cta'
-import { useLinkClick } from './link'
 import { Wrap } from './primitives/wrap'
 import { keepRanges, numeralSize, StatBody, type StatChartSource } from './stat'
 import { Eyebrow, renderInline, StatusDot } from './type'
@@ -67,11 +66,10 @@ const ProseLink = el
     focus: focusRing(m),
   }))
 
-/** An underlined text link (internal paths through the router). */
+/** An underlined text link. */
 export function TextLink(props: { href: string; children?: VNodeChild }) {
-  const click = useLinkClick()
   return (
-    <ProseLink href={props.href} onClick={click(props.href)}>
+    <ProseLink href={props.href}>
       {props.children}
     </ProseLink>
   )

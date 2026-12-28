@@ -63,7 +63,7 @@ describe('SSG — lazy chunks of the SSR bundle next to packages the build proce
       build: { outDir: OUT, emptyOutDir: true },
     })
 
-    const errorsFile = join(OUT, '_pyreon-ssg-errors.json')
+    const errorsFile = join(FIXTURE, 'node_modules/.cache/pyreon-zero/ssg-errors.json')
     const errors = existsSync(errorsFile) ? readFileSync(errorsFile, 'utf8') : ''
     expect(errors).not.toContain('Multiple instances')
     expect(errors).toBe('')

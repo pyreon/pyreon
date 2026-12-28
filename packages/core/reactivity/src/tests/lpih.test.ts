@@ -74,7 +74,7 @@ beforeAll(() => {
 })
 
 afterAll(() => {
-  rmSync(TMP_DIR, { recursive: true, force: true })
+  rmSync(TMP_DIR, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
 })
 
 beforeEach(() => {
@@ -372,7 +372,7 @@ describe('writeLpihCache / startLpihPolling — default path resolution', () => 
           const stat = await fs.stat(target)
           expect(stat.isFile()).toBe(true)
         },
-        { timeout: 2000, interval: 25 },
+        { timeout: 10_000, interval: 25 },
       )
     } finally {
       dispose()

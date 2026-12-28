@@ -6,6 +6,10 @@
  * prove each rule fails on the drift it exists for, by mutating the real
  * files.
  */
+import { spawnSync } from 'node:child_process'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import {
   acceptablePins,
   changelogVersions,
@@ -23,6 +27,7 @@ import {
   type EntryPackageJson,
   pinnedPyreonVersion,
   readEntryFiles,
+  REPO_ROOT,
   rowIdioms,
 } from '../../../../../scripts/check-krausest-entry'
 
@@ -116,20 +121,93 @@ describe('check-krausest-entry', () => {
     })
 
     it('accepts the workspace version and the release before it, and nothing older', () => {
-      expect(acceptablePins('0.9.0', changelog)).toEqual(['0.9.0', '0.8.0'])
-      expect(checkPinFreshness(pinned('0.9.0'), '0.9.0', changelog)).toEqual([])
-      expect(checkPinFreshness(pinned('0.8.0'), '0.9.0', changelog)).toEqual([])
-      expect(checkPinFreshness(pinned('0.7.0'), '0.9.0', changelog).join('\n')).toContain('pins Pyreon 0.7.0')
+      expect(acceptablePins('0.9.0', changelog, [])).toEqual(['0.9.0', '0.8.0'])
+      expect(checkPinFreshness(pinned('0.9.0'), '0.9.0', changelog, [])).toEqual([])
+      expect(checkPinFreshness(pinned('0.8.0'), '0.9.0', changelog, [])).toEqual([])
+      expect(checkPinFreshness(pinned('0.7.0'), '0.9.0', changelog, []).join('\n')).toContain('pins Pyreon 0.7.0')
     })
 
     it('accepts the previous release when the workspace version has no changelog entry yet', () => {
-      expect(acceptablePins('0.10.0', changelog)).toEqual(['0.10.0', '0.9.0'])
+      expect(acceptablePins('0.10.0', changelog, [])).toEqual(['0.10.0', '0.9.0'])
+    })
+
+    it('counts the release before a version that npm never got', () => {
+      expect(acceptablePins('0.10.0', changelog, ['0.9.0'])).toEqual(['0.10.0', '0.8.0'])
+      expect(checkPinFreshness(pinned('0.8.0'), '0.10.0', changelog, ['0.9.0'])).toEqual([])
+      expect(checkPinFreshness(pinned('0.7.0'), '0.10.0', changelog, ['0.9.0'])).toHaveLength(1)
+      expect(checkPinFreshness(pinned('0.8.0'), '0.10.0', changelog, [])).toHaveLength(1)
     })
 
     it('never pins a release candidate: during an rc series the last stable release stays the pin', () => {
       const rcLog = '# @pyreon/core\n\n## 1.0.0-rc.1\n\n- x\n\n## 1.0.0-rc.0\n\n- x\n\n## 0.9.0\n\n- x\n'
-      expect(acceptablePins('1.0.0-rc.2', rcLog)).toEqual(['0.9.0'])
-      expect(acceptablePins('1.0.0', rcLog.replace('# @pyreon/core\n', '# @pyreon/core\n\n## 1.0.0\n\n- x\n'))).toEqual(['1.0.0', '0.9.0'])
+      expect(acceptablePins('1.0.0-rc.2', rcLog, [])).toEqual(['0.9.0'])
+      expect(acceptablePins('1.0.0', rcLog.replace('# @pyreon/core\n', '# @pyreon/core\n\n## 1.0.0\n\n- x\n'), [])).toEqual(['1.0.0', '0.9.0'])
+    })
+  })
+
+  describe('sync-krausest-pin', () => {
+    let dir: string
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'pyreon-pin-'))
+    })
+    afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+    /** Runs the real script on a copy of the entry that pins 0.8.0, against an npm that has `published`. */
+    function sync(workspace: string, changelog: string[], published: string[]) {
+      const write = (file: string, content: unknown): void => {
+        mkdirSync(dirname(join(dir, file)), { recursive: true })
+        writeFileSync(join(dir, file), typeof content === 'string' ? content : JSON.stringify(content))
+      }
+      const at = (version: string) => (text: string) => text.replaceAll(pinnedPyreonVersion(files.pkg)!, version)
+      const entry = 'contrib/krausest/pyreon-keyed'
+      for (const script of ['check-krausest-entry.ts', 'sync-krausest-pin.ts']) cpSync(join(REPO_ROOT, 'scripts', script), join(dir, 'scripts', script))
+      write(`${entry}/package.json`, at('0.8.0')(JSON.stringify(files.pkg)))
+      write(`${entry}/package-lock.json`, at('0.8.0')(JSON.stringify(files.lock)))
+      write('contrib/krausest/not-on-npm.json', '[]')
+      write('packages/core/runtime-dom/package.json', { version: workspace })
+      write('packages/core/runtime-dom/CHANGELOG.md', changelog.map((v) => `## ${v}\n`).join('\n'))
+      // `view` answers like npm: empty output for a version it does not have. `install` writes the lockfile for the pin.
+      write(
+        'bin/npm',
+        `#!/usr/bin/env bun
+        import { readFileSync, writeFileSync } from 'node:fs'
+        const [command, spec] = process.argv.slice(2)
+        if (command === 'view') {
+          const version = spec.slice(spec.lastIndexOf('@') + 1)
+          if (${JSON.stringify(published)}.includes(version)) console.log(version)
+        } else {
+          const pin = JSON.parse(readFileSync('package.json', 'utf8')).dependencies['@pyreon/core']
+          writeFileSync('package-lock.json', readFileSync('package-lock.json', 'utf8').replaceAll('0.8.0', pin))
+        }`,
+      )
+      chmodSync(join(dir, 'bin/npm'), 0o755)
+      const r = spawnSync('bun', [join(dir, 'scripts/sync-krausest-pin.ts')], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` },
+      })
+      const read = <T>(file: string): T => JSON.parse(readFileSync(join(dir, file), 'utf8')) as T
+      const pkg = read<EntryPackageJson>(`${entry}/package.json`)
+      const notOnNpm = read<string[]>('contrib/krausest/not-on-npm.json')
+      const gate = [
+        ...checkLockfile(pkg, read<EntryLockfile>(`${entry}/package-lock.json`)),
+        ...checkPinFreshness(pkg, workspace, changelog.map((v) => `## ${v}\n`).join('\n'), notOnNpm),
+      ]
+
+      return { code: r.status, out: r.stdout + r.stderr, pin: pinnedPyreonVersion(pkg), notOnNpm, gate }
+    }
+
+    it('moves the pin to the release before the workspace version', () => {
+      const r = sync('0.10.0', ['0.10.0', '0.9.0', '0.8.0'], ['0.9.0', '0.8.0'])
+      expect(r, r.out).toMatchObject({ code: 0, pin: '0.9.0', notOnNpm: [], gate: [] })
+    })
+
+    it('steps over a version that npm never got, and the gate accepts the pin', () => {
+      const r = sync('0.10.0', ['0.10.0', '0.9.1', '0.9.0', '0.8.0'], ['0.8.0'])
+      expect(r, r.out).toMatchObject({ code: 0, pin: '0.8.0', notOnNpm: ['0.9.1', '0.9.0'], gate: [] })
+    })
+
+    it('fails when npm has no version at all', () => {
+      expect(sync('0.10.0', ['0.10.0', '0.9.0', '0.8.0'], [])).toMatchObject({ code: 1, pin: '0.8.0', notOnNpm: [] })
     })
   })
 

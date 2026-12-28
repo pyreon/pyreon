@@ -8,7 +8,7 @@
  * subprocess. The orchestrator-level integration test exercises the
  * full runCheckDedupGate function against a temp dir.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -24,6 +24,14 @@ describe('_parseBunLock', () => {
   it('returns empty for malformed JSON', () => {
     const result = _parseBunLock('not json{')
     expect(result.size).toBe(0)
+  })
+
+  // Written by Bun itself: a project on 0.59.0, then `bun add @pyreon/feature`, which took 0.59.1 and a second form. Bun ends its lists with a
+  // comma, `JSON.parse` refused every real file, and the gate reported no duplicates.
+  it('finds the second version in a file that Bun wrote', () => {
+    const versions = _parseBunLock(readFileSync(join(import.meta.dirname, 'fixtures/bun-lock-two-versions.txt'), 'utf8'))
+    expect(versions.get('@pyreon/feature')?.versions).toEqual(new Set(['0.59.1']))
+    expect(versions.get('@pyreon/form')?.versions).toEqual(new Set(['0.59.0', '0.59.1']))
   })
 
   it('returns empty when no @pyreon/* packages present', () => {

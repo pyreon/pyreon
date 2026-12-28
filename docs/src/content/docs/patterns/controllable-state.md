@@ -6,7 +6,7 @@ seeAlso: [signal-writes]
 
 ## The pattern
 
-Use `useControllableState` (exported from `@pyreon/core`, and re-exported by `@pyreon/hooks`) for any primitive that exposes both controlled (`value` + `onChange`) and uncontrolled (`defaultValue`) props:
+Use `useControllableState` (exported from `@pyreon/core`, and re-exported by `@pyreon/hooks`) for any primitive that exposes both controlled (`value` + `onChange`) and uncontrolled (`defaultValue`) props. It is web only:
 
 ```tsx
 import { useControllableState } from '@pyreon/hooks'

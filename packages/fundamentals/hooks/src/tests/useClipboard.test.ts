@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useClipboard } from '../useClipboard'
 
 const scopes: Array<{ dispose: () => void }> = []
-function mountHook(options?: { timeout?: number }) {
+function mountHook(options?: { timeoutMs?: number }) {
   let r!: ReturnType<typeof useClipboard>
   const e = effect(() => {
     r = useClipboard(options)

@@ -6,7 +6,7 @@ import { literalScalar } from '@pyreon/native-compiler/plugin-api'
 type AnyNode = any
 
 /**
- * A `timeout` as written: milliseconds, `false` (no deadline), or `'nonliteral'` (a value the compiler cannot read,
+ * A `timeoutMs` as written: milliseconds, `false` (no deadline), or `'nonliteral'` (a value the compiler cannot read,
  * named at the call and skipped, so the next level — declaration, client, the web's default — decides).
  */
 export type TimeoutSetting = number | false | 'nonliteral'
@@ -31,7 +31,7 @@ export function decideTimeoutMs(levels: readonly [string, TimeoutSetting | undef
   for (const [where, setting] of levels) {
     if (setting === undefined) continue
     if (setting === 'nonliteral') {
-      warn(`${where}'s \`timeout\` is not a literal number of milliseconds (or \`false\`), so iOS and Android cannot read it; the next level decides the deadline.`)
+      warn(`${where}'s \`timeoutMs\` is not a literal number of milliseconds (or \`false\`), so iOS and Android cannot read it; the next level decides the deadline.`)
       continue
     }
 

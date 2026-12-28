@@ -37,14 +37,16 @@ export function Workspace() {
   const sidebar = useCookie('sidebar', 'open' as Sidebar, {
     maxAge: 60 * 60 * 24 * 365, // seconds, not milliseconds
     sameSite: 'lax',
-    serializer: (v) => v,
-    deserializer: (s) => (s === 'closed' ? 'closed' : 'open'),
+    perUser: false, // belongs to the browser, so it stays after a sign-out
+    serialize: (v) => v,
+    deserialize: (s) => (s === 'closed' ? 'closed' : 'open'),
   })
 
   // Client-only, synced across tabs. Version 2 renamed the values.
   const density = useStorage('density', 'comfortable' as Density, {
     version: 2,
     migrate: (old) => (old === 'small' ? 'compact' : 'comfortable'),
+    perUser: false,
   })
 
   // Per tab; written at most every 300 ms while typing, flushed on tab close.
@@ -131,6 +133,12 @@ Users keep old values on disk across your releases. Version the value: with `ver
 
 Only `localStorage` does: the browser fires a `storage` event in other tabs, and `useStorage` applies it to the signal there, so every bound element updates. `sessionStorage` is per tab by definition, and `useCookie` and `useIndexedDB` do not sync between tabs. If two tabs edit the same IndexedDB key, the last write wins silently; coordinate with a `BroadcastChannel` if that matters.
 
+## What happens to stored values at a sign-out?
+
+The next person at the same browser should not find the last one's draft. Since 0.60 a stored value belongs to the signed-in user: `resetScope('user')` from `@pyreon/reactivity` deletes it and sets the signal back to its default. An app with `@pyreon/zero` sessions does not have to call it, because the end of the session does.
+
+A setting that everyone at this browser shares gets `perUser: false`, like the sidebar and the density above. The draft and the notes have no such option, so they go. The [signing-out guide](https://pyreon.dev/docs/guides/signing-out) has the order of the steps and what else is cleared.
+
 ## Common mistakes and their symptoms
 
 | Mistake | Symptom |
@@ -144,6 +152,7 @@ Only `localStorage` does: the browser fires a `storage` event in other tabs, and
 | Auth token in `localStorage` | Any XSS bug can read and send it. |
 | `sameSite: 'none'` with `secure: false` | Browsers reject the cookie. Leave `secure` out: `useCookie` sets it for `sameSite: 'none'` and on https pages. |
 | Expecting `sessionStorage` to sync tabs | Two tabs show different values. |
+| A theme or layout setting without `perUser: false` | It is back at its default after every sign-out. |
 
 ## Checklist
 
@@ -153,6 +162,7 @@ Only `localStorage` does: the browser fires a `storage` event in other tabs, and
 - [ ] Keystroke-rate writes use `writeDebounceMs`.
 - [ ] Every stored shape has a `version` and a `migrate` once it changes.
 - [ ] `onError` tells the user when a write did not persist.
+- [ ] Settings that everyone at the browser shares have `perUser: false`; everything else goes at a sign-out.
 - [ ] No tokens in script-readable storage; the server sets an `HttpOnly` cookie.
 - [ ] Cookie `maxAge` is in seconds; `sameSite: 'none'` is never combined with `secure: false`.
 

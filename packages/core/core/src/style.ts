@@ -47,6 +47,8 @@ export const CSS_UNITLESS = new Set([
   'strokeMiterlimit',
   'strokeOpacity',
   'strokeWidth',
+  // The only name of a vendor in this list: there is no other way yet to end a text after some lines.
+  'WebkitLineClamp',
 ])
 
 // ─── Class utilities ─────────────────────────────────────────────────────────
@@ -91,14 +93,14 @@ export function cx(value: ClassValue): string {
 
 // ─── Style utilities ─────────────────────────────────────────────────────────
 
-/** Convert a camelCase CSS property name to kebab-case. */
+/** Convert a camelCase CSS property name to kebab-case. `ms` is the one vendor in lower case: `msFlex` is `-ms-flex`. */
 export function toKebabCase(str: string): string {
-  return str.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+  return str.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`).replace(/^ms-/, '-ms-')
 }
 
 /**
  * Normalize a style value — appends "px" to numbers for non-unitless
- * properties. Never for a custom property (`--stagger-index: 2`): its value is
+ * properties. Never for a custom property (`--pyreon-kinetic-index: 2`): its value is
  * an arbitrary token stream read through `var()`, so `2px` would break
  * `calc(var(--i) * 50ms)`, and code that sets it with `setProperty(name,
  * String(v))` wrote `2` where the server rendered `2px`.

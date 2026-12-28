@@ -1,29 +1,43 @@
+import { Element } from '@pyreon/elements'
 import { signal } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
 
 /**
- * Migrated from `<Playground>` — Three-slot layout — [before] [content] [after].
- *
- * The original playground ran inline JS inside an iframe via `mount(ui, app)`.
- * This is the same code as a real Pyreon component file: typechecked, lint-
- * covered, refactor-safe. See `<Example>` in docs/zero-content for the
- * inline-mount + signal-share contract.
+ * `beforeContent` and `afterContent` keep their size; the label between them takes the rest.
+ * Turn on the long label: it wraps, and the icon and the badge stay in place.
  */
 export default function ThreeSlotLayoutBeforeContentAfter() {
-  // Element renders a flex row with three slots: leading icon, growing
-  // label, trailing badge. The slots auto-size: leading/trailing get
-  // \`flex-shrink: 0\`, the label gets \`flex: 1\` so it wraps gracefully.
   const count = signal(3)
+  const long = signal(false)
 
-  return h('div', { class: 'col' },
-    h('button', {
-      onClick: () => count.update(n => n + 1),
-      style: { display: 'inline-flex', alignItems: 'center', gap: '10px', minWidth: '180px' },
-    },
-      h('span', { style: { flexShrink: 0 } }, '📬'),
-      h('span', { style: { flex: 1, textAlign: 'left' } }, 'Messages'),
-      h('span', { class: 'badge', style: { flexShrink: 0 } }, () => count()),
-    ),
-    h('div', { class: 'muted' }, 'Click the button — only the badge re-renders.'),
+  return (
+    <div class="col">
+      <label class="row">
+        <input type="checkbox" checked={long()} onChange={() => long.update((value) => !value)} />
+        Long label
+      </label>
+      <Element
+        tag="button"
+        block
+        gap={12}
+        style={{ maxWidth: '280px', textAlign: 'left' }}
+        beforeContent={
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M2 5h16v11H2z M2 5l8 6 8-6" />
+          </svg>
+        }
+        afterContent={<span class="badge">{count()}</span>}
+        onClick={() => count.update((n) => n + 1)}
+      >
+        {long() ? 'Messages from everyone in your team' : 'Messages'}
+      </Element>
+      <div class="muted">Press the button to add a message.</div>
+    </div>
   )
 }

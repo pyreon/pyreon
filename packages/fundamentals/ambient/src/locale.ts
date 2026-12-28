@@ -1,37 +1,27 @@
 /**
  * The active locale and time zone.
  *
- * Carried over from `@pyreon/format`'s reactive entry unchanged (same resolution order, same validation, same request
- * isolation), so that package can re-export these functions.
+ * Carried over from `@pyreon/format`'s reactive entry (same validation, same request isolation), so that package can
+ * re-export these functions.
  *
- * Resolution order for the locale: explicit `options.locale` → the nearest
- * `provideLocale` (owner-based context on the client, request-scoped on the
- * server) → the app default set by `setLocale` → `navigator.language` on the
- * client / the runtime default on the server. The time zone follows the same
- * order with `setTimeZone` / `provideTimeZone`, ending at the runtime zone.
+ * Resolution order for the locale: explicit `options.locale` → the nearest locale source (`provideLocaleSource` in
+ * `@pyreon/core`, which `provideLocale` here, an `<I18nProvider>` and zero's i18n routing call; owner-based context on the client, request-scoped on the server) → the app default set by `setLocale` →
+ * `navigator.language` on the client / the runtime default on the server. The time zone follows the same order with `setTimeZone` / `provideTimeZone`, ending at the runtime zone.
  *
- * The app default is a signal, so a formatter read inside an effect, computed
- * or JSX accessor re-runs when it changes. The provided value is an accessor
- * (`createReactiveContext`), so a signal-backed provider is tracked as well.
+ * The app default is a signal, so a formatter read inside an effect, computed or JSX accessor re-runs when it changes.
+ * The provided value is an accessor, so a signal-backed provider is tracked as well.
  *
- * Per-request isolation: nothing here is written during a render. The app
- * default is client-only (`setLocale` is a warned no-op on the server) and the
- * provided value lives in the request-scoped context stack, so one request's
+ * Per-request isolation: nothing here is written during a render. The app default is client-only (`setLocale` is a
+ * warned no-op on the server) and the provided source lives in the request-scoped context stack, so one request's
  * locale is never visible to another.
  */
-import { createReactiveContext, provide, useContext } from '@pyreon/core'
+import { provideLocaleSource, useLocaleSource } from '@pyreon/core'
+import { _missingLocale } from '@pyreon/core/internal'
 import { getContextOwner, isServer, signal } from '@pyreon/reactivity'
 import { _resetWarnings, programmerError, quote, warnOnce } from './warn'
 
-const LocaleContext = createReactiveContext<string | undefined>(undefined)
-const ZoneContext = createReactiveContext<string | undefined>(undefined)
-
 const appLocale = /* @__PURE__ */ signal<string | undefined>(undefined)
 const appZone = /* @__PURE__ */ signal<string | undefined>(undefined)
-
-/** Set once a `provideLocale` / `provideTimeZone` has ever run: until then the context lookup is skipped entirely. */
-let localeProvided = false
-let zoneProvided = false
 
 let runtimeLocale: string | undefined
 let runtimeZone: string | undefined
@@ -61,41 +51,36 @@ function runtimeDefaultZone(): string {
   return (runtimeZone ??= runtimeResolved().timeZone)
 }
 
-/** Test hook: forget the memoized runtime defaults, the provide flags and the printed warnings. */
+/** Test hook: forget the memoized runtime defaults, the app defaults and the printed warnings. */
 export function resetLocaleState(): void {
   _resetWarnings()
   runtimeLocale = undefined
   runtimeZone = undefined
-  localeProvided = false
-  zoneProvided = false
   appLocale.set(undefined)
   appZone.set(undefined)
 }
 
 /**
- * The active locale (a reactive read): the nearest `provideLocale`, then the app default from `setLocale`, then `navigator.language` (client) or the runtime default (server).
+ * The active locale (a reactive read): the nearest provided locale source, then the app default from `setLocale`, then `navigator.language` (client) or the runtime default (server).
  *
  * @example setLocale('cs'); locale() // => 'cs'
  */
 export function locale(): string {
-  if (localeProvided) {
-    const provided = useContext(LocaleContext)()
-    if (provided !== undefined) return provided
-  }
-  const app = appLocale()
-  return app !== undefined ? app : runtimeDefaultLocale()
+  const provided = useLocaleSource()?.locale
+  if (provided !== undefined) return provided()
+  if (process.env.NODE_ENV !== 'production') _missingLocale.report?.()
+
+  return appLocale() ?? runtimeDefaultLocale()
 }
 
 /**
- * The active zone as a formatter argument: `''` means "the runtime zone" (what `Intl` uses when told nothing), so the hot path never builds a name.
+ * The active zone as a formatter argument: `''` means "the runtime zone", when neither a source nor `setTimeZone` gives one, so the hot path never builds a name. A provided zone is never `''`: core reads an empty one as `UTC`.
  *
  * @example setTimeZone('UTC'); activeZone() // => 'UTC'
  */
 export function activeZone(): string {
-  if (zoneProvided) {
-    const provided = useContext(ZoneContext)()
-    if (provided !== undefined) return provided
-  }
+  const provided = useLocaleSource()?.timeZone
+  if (provided !== undefined) return provided()
 
   return appZone() ?? ''
 }
@@ -131,6 +116,8 @@ function checkedZone(zone: string, fn: string): string {
 
 /**
  * Set the app-level default locale (client). A malformed tag throws a `[Pyreon]` error. On the server this is a no-op with a dev warning: use `provideLocale`.
+ * A provided locale source (an `<I18nProvider>`, `provideLocale`) wins over this default; to change the locale under one, change it
+ * at its owner (the signal you provided, `i18n.locale.set(tag)`).
  *
  * @example setLocale('de-de'); locale() // => 'de-DE'
  */
@@ -171,25 +158,26 @@ function warnOutsideComponent(fn: string): void {
 }
 
 /**
- * Scope a subtree to a locale: a tag, or an accessor (`() => i18n.locale()`) that is tracked. Call it in a component's setup.
+ * Scope a subtree to a locale: a tag, or an accessor that is tracked. Call it in a component's setup. It provides a
+ * locale source (`provideLocaleSource` in `@pyreon/core`) carrying only the locale: the outer source's time zone is
+ * kept. Core checks the tag: a malformed one reads as `en`, with a development warning.
  *
  * @example typeof provideLocale // => 'function'
  */
 export function provideLocale(tag: string | (() => string)): void {
   warnOutsideComponent('provideLocale')
-  const value = typeof tag === 'function' ? tag : constant(canonicalLocale(tag, 'provideLocale'))
-  localeProvided = true
-  provide(LocaleContext, value)
+  const value = typeof tag === 'function' ? tag : constant(tag)
+  provideLocaleSource({ locale: value })
 }
 
 /**
- * Scope a subtree to a time zone: a name, or an accessor that is tracked. Call it in a component's setup.
+ * Scope a subtree to a time zone: a name, or an accessor that is tracked. Call it in a component's setup. Core checks the zone:
+ * an unknown or empty one reads as `UTC`, with a development warning.
  *
  * @example typeof provideTimeZone // => 'function'
  */
 export function provideTimeZone(zone: string | (() => string)): void {
   warnOutsideComponent('provideTimeZone')
-  const value = typeof zone === 'function' ? zone : constant(checkedZone(zone, 'provideTimeZone'))
-  zoneProvided = true
-  provide(ZoneContext, value)
+  const value = typeof zone === 'function' ? zone : constant(zone)
+  provideLocaleSource({ timeZone: value })
 }

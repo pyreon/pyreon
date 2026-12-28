@@ -11,7 +11,7 @@
  * not reproduce the bug at all.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { Fragment, h, Show, _fuse, _lc, _rp, _rpd, cx } from '@pyreon/core'
+import { Fragment, h, Show, _fuse, _rp, _rpd, cx } from '@pyreon/core'
 import { _bind, signal } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, test } from 'vitest'
@@ -21,7 +21,7 @@ import { _bindDirect, _bindText, _bindProp, _mountSlot, _setChild, _setChildAt, 
 const RUNTIME_DEPS = {
   _tpl, _bind, _bindText, _bindProp, _bindDirect, _applyProps, _setStyle, _setStyleOnce, _setAttr,
   _mountSlot, _setChild, _setChildAt, bindPolymorphicText, _rp, _cx: cx,
-  h, Fragment, Show, _lc, _fuse, signal, document,
+  h, Fragment, Show, _fuse, signal, document,
 } as const
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)
 const DEP_VALUES = Object.values(RUNTIME_DEPS)
@@ -202,8 +202,8 @@ describe('Show child accessor re-tracking', () => {
 
   test('MULTI-child Show keeps updating after `when` re-runs truthy (#3955)', async () => {
     // The issue's exact shape: more than one child, and a signal read by
-    // `when` changes while the verdict stays true. With a sole child the
-    // memoized `_lc` value hid this; with several, `props.children` is an
+    // `when` changes while the verdict stays true. With an only child
+    // the same value came back each time; with several, `props.children` is an
     // ARRAY, and a fresh array per read defeats an identity comparison, so the
     // boundary tore the existing nodes down and re-mounted them without
     // re-binding.

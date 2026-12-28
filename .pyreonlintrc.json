@@ -74,6 +74,7 @@
       "error",
       {
         "exemptPaths": [
+          "packages/core/reactivity/src/reset",
           "packages/tools/devtools/",
           "packages/tools/vue-compat/",
           "packages/ui-system/styler/",
@@ -118,14 +119,7 @@
     ],
     "pyreon/no-guard-only-signal-reads-in-effect": "error",
     "pyreon/no-heavy-import-only-in-handler": "error",
-    "pyreon/no-href-navigation": [
-      "error",
-      {
-        "exemptPaths": [
-          "packages/zero/zero/src/link.tsx"
-        ]
-      }
-    ],
+    "pyreon/no-href-navigation": "error",
     "pyreon/no-htmlfor": "error",
     "pyreon/no-imperative-effect-on-create": [
       "error",
@@ -136,7 +130,7 @@
           "packages/fundamentals/rx/",
           "__tests__/",
           ".test.",
-          "packages/zero/zero/src/theme.tsx"
+          "packages/zero/zero/src/color-mode.tsx"
         ]
       }
     ],
@@ -162,7 +156,7 @@
       {
         "exemptPaths": [
           "packages/zero/zero/src/i18n-routing-state.ts",
-          "packages/zero/zero/src/theme.tsx"
+          "packages/zero/zero/src/color-mode.tsx"
         ]
       }
     ],
@@ -187,7 +181,7 @@
           "packages/zero/zero/src/ssg-plugin.ts",
           "packages/zero/zero/src/ssr-build-shared.ts",
           "packages/zero/zero/src/perf-advisor-plugin.ts",
-          "packages/zero/zero/src/vercel-revalidate-handler.ts",
+          "packages/zero/zero/src/revalidate-secret.ts",
           "packages/zero/zero-content/src/plugin.ts",
           "packages/zero/zero-content/src/runtime.ts"
         ]
@@ -243,6 +237,7 @@
           "packages/fundamentals/http/",
           "packages/tools/atlas/src/verify/",
           "packages/internals/test-utils/src/happy-dom-hashchange-guard.ts",
+          "packages/core/reactivity/src/reset.ts",
           "packages/core/runtime-server/",
           "packages/core/server/",
           "packages/ui-system/kinetic/",
@@ -358,6 +353,7 @@
         "exemptPaths": [
           "packages/core/runtime-dom/",
           "packages/core/compiler/",
+          "packages/core/reactivity/src/reset",
           "-compat/",
           "packages/tools/devtools/",
           "packages/tools/testing/",

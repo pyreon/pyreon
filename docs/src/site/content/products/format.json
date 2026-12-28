@@ -318,7 +318,7 @@
  "faq": [
   {
    "q": "Does it work with @pyreon/i18n?",
-   "a": "`provideLocale` takes an accessor, so `provideLocale(() => i18n.locale())` makes every formatter follow an i18n instance's language today, and a test covers that seam. Having i18n's own `n()` and `d()` delegate to this package is planned, not shipped."
+   "a": "`<I18nProvider>` provides its locale as the one locale source in `@pyreon/core`, so every formatter follows an i18n instance's language with no bridge line, and a test covers the pair. Having i18n's own `n()` and `d()` delegate to this package is not planned: both read the same locale and zone instead."
   },
   {
    "q": "Where does the locale live?",
@@ -354,7 +354,7 @@
    "href": "/products/i18n",
    "category": "fundamentals",
    "name": "i18n",
-   "text": "Translations and plurals. `provideLocale(() => i18n.locale())` points every formatter at the same language.",
+   "text": "Translations and plurals. `<I18nProvider>` points every formatter at the same language.",
    "package": "@pyreon/i18n"
   },
   {

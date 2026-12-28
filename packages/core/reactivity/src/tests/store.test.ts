@@ -167,6 +167,116 @@ describe('createStore', () => {
     expect(bValues).toEqual([2, undefined, 99, undefined, 7])
   })
 
+  /** What an effect with `read` in it saw, run by run. */
+  const seen = (read: () => unknown): unknown[] => {
+    const out: unknown[] = []
+    effect(() => void out.push(read()))
+
+    return out
+  }
+
+  test('a property that is added later reaches who has read it', () => {
+    const state = createStore<{ by: Record<string, { n: number }>; title?: string }>({ by: {} })
+    const title = seen(() => state.title)
+    const nested = seen(() => state.by.a?.n)
+    state.title = 'T'
+    state.by.a = { n: 1 }
+    state.by.a.n = 2
+    expect(title).toEqual([undefined, 'T'])
+    expect(nested).toEqual([undefined, 1, 2])
+  })
+
+  test('an entry that is added later: one run, with the new length', () => {
+    const state = createStore<{ items: string[] }>({ items: [] })
+    const first = seen(() => [state.items[0], state.items.length])
+    state.items.push('a')
+    expect(first).toEqual([[undefined, 0], ['a', 1]])
+  })
+
+  test('reading a key that nobody follows leaves nothing behind', () => {
+    const state = createStore<Record<string, number>>({})
+    const add = vi.spyOn(Map.prototype, 'set')
+    for (let i = 0; i < 10; i++) expect(state[`key ${i}`]).toBeUndefined()
+    expect(add).not.toHaveBeenCalled()
+    add.mockRestore()
+  })
+
+  /** The map in which a store keeps the signals of `run`'s object: the one that got `key`. */
+  const signalsFor = (key: string, run: () => void): Map<unknown, unknown> => {
+    const add = vi.spyOn(Map.prototype, 'set')
+    run()
+    const at = add.mock.calls.findIndex(([name]) => name === key)
+    const map = add.mock.contexts[at] as Map<unknown, unknown>
+    add.mockRestore()
+
+    return map
+  }
+
+  test('keys that never come do not pile up, and who still waits for one is told', () => {
+    const state = createStore<Record<string, number>>({})
+    let waiting: unknown[] = []
+    const signals = signalsFor('waited for', () => {
+      waiting = seen(() => state['waited for'])
+    })
+    for (let i = 0; i < 1000; i++) effect(() => void state[`key ${i}`]).dispose()
+    expect(signals.size).toBeLessThan(130)
+    state['waited for'] = 1
+    expect(waiting).toEqual([undefined, 1])
+  })
+
+  test('deleted keys do not pile up', () => {
+    const state = createStore<Record<string, number>>({ first: 0 })
+    const signals = signalsFor('first', () => void state.first)
+    for (let i = 0; i < 1000; i++) {
+      state[`key ${i}`] = i
+      effect(() => void state[`key ${i}`]).dispose()
+      delete state[`key ${i}`]
+    }
+    expect(signals.size).toBeLessThan(130)
+    expect(state.first).toBe(0)
+  })
+
+  test('a value that nobody has read makes no signal', () => {
+    const state = createStore<{ items: number[] }>({ items: [] })
+    const { items } = state
+    const add = vi.spyOn(Map.prototype, 'set')
+    for (let i = 0; i < 10; i++) items.push(i)
+    expect(add).not.toHaveBeenCalled()
+    add.mockRestore()
+    expect(items[9]).toBe(9)
+  })
+
+  test('a method of the prototype is not followed', () => {
+    const state = createStore({ items: [1] })
+    const doubled = seen(() => state.items.map((n) => n * 2))
+    state.items.push(2)
+    expect(doubled).toEqual([[2], [2, 4]])
+  })
+
+  test('entries that `length` cuts off are gone, also for who has read them', () => {
+    const state = createStore({ items: ['a', 'b', 'c'] })
+    const first = seen(() => state.items[0])
+    const both = seen(() => [state.items[1], state.items.length])
+    state.items.length = 1
+    expect(first).toEqual(['a'])
+    expect(both).toEqual([['b', 3], [undefined, 1]])
+    expect(state.items[1]).toBeUndefined()
+    state.items.push('d')
+    expect(both.at(-1)).toEqual(['d', 2])
+  })
+
+  // Few entries go: they are looked up. Many go: the names that were read are.
+  test.each([3, 100_000])('`length` cuts entries only, not names that look like a number (%i entries)', (length) => {
+    const list = Object.assign(['a', 'b', 'c'], { '01': 'x', '1.5': 'y', '-1': 'z', 'constructor-': 'w' })
+    list.length = length
+    const { list: items } = createStore({ list })
+    const entries = seen(() => [items[0], items[2]])
+    const names = seen(() => [items['01'], items['1.5'], items['-1'], items['constructor-']])
+    items.length = 1
+    expect(entries).toEqual([['a', 'c'], ['a', undefined]])
+    expect(names).toEqual([['x', 'y', 'z', 'w']])
+  })
+
   // Regression: built-in objects with internal slots (Map, Set, Date, …) used
   // to be wrapped in the proxy, which broke their methods (`Map.prototype.set`
   // called on a Proxy → `TypeError: incompatible receiver`). Fix returns the
@@ -276,6 +386,39 @@ describe('reconcile', () => {
     const state = createStore({ items: [1, 2, 3, 4, 5] })
     reconcile({ items: [1, 2] }, state)
     expect(state.items.length).toBe(2)
+  })
+
+  test('replaces an object that carries the `$$pyreon` mark as one value', () => {
+    // The mark is all this package knows of JSX. The same with a real `h()`: core's `reconcile-jsx.test.ts`.
+    const marked = { name: 'b', props: { id: 'a' }, $$pyreon: Symbol.for('pyreon.vnode') }
+    const data = JSON.parse('{"name":"i","props":{"id":"data"}}')
+    const state = createStore({ icon: marked, icons: [marked] } as Record<string, any>)
+    const seen: string[] = []
+    effect(() => {
+      for (const v of [state.icon, state.icons[0]]) {
+        seen.push(`${'$$pyreon' in v ? 'marked' : 'data'} ${v.name} ${v.props.id}`)
+      }
+    })
+    reconcile({ icon: data, icons: [data] }, state)
+    expect(new Set(seen)).toEqual(new Set(['marked b a', 'data i data']))
+    expect(marked.props).toEqual({ id: 'a' })
+    reconcile({ icon: marked, icons: [marked] }, state)
+    expect(new Set(seen)).toEqual(new Set(['marked b a', 'data i data']))
+  })
+
+  test('a `$$pyreon` key in data is a key like any other: the object is still merged into', () => {
+    const state = createStore(JSON.parse('{"user":{"name":"a","age":1,"$$pyreon":1}}') as Record<string, any>)
+    const user = state.user
+    let ageRuns = 0
+    effect(() => {
+      void user.age
+      ageRuns++
+    })
+    reconcile(JSON.parse('{"user":{"name":"b","age":1,"$$pyreon":2}}'), state)
+    expect(state.user).toBe(user)
+    expect(user.name).toBe('b')
+    expect(user.$$pyreon).toBe(2)
+    expect(ageRuns).toBe(1)
   })
 
   test('removes deleted keys', () => {

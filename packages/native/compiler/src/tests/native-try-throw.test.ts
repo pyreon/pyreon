@@ -273,7 +273,7 @@ function f(x: number): number {
   if (x < 0) throw { code: 1 }
   return x
 }
-function App() { return (<Stack><Text>{String(f(1))}</Text></Stack>) }`
+function App() { return (<Stack><Button onPress={() => { console.log(String(f(1))) }}>x</Button></Stack>) }`
     expect(warnings(src, 'swift')).toContain('throws some other value')
   })
 

@@ -98,7 +98,7 @@ describe('<FileDrop>: markup and ARIA', () => {
   })
 
   it('label, labelledby (which replaces the label), busy, class, disabled, single file and folders', () => {
-    const root = drop({ label: 'Upload photos', busy: true, class: 'zone', multiple: false, directories: true })
+    const root = drop({ label: 'Upload photos', pending: true, class: 'zone', multiple: false, directories: true })
     const zone = zoneOf(root)
 
     expect(zone.getAttribute('aria-label')).toBe('Upload photos')
@@ -359,7 +359,7 @@ describe('<FilePicker>', () => {
   it('is a native button that opens the dialog; picking takes the files and returns focus to the button', async () => {
     const seen = clicks()
     const onFiles = vi.fn()
-    const root = picker({ label: 'Choose a photo', busy: true, class: 'pick', accept: ['image/*'], onFiles }, 'Choose')
+    const root = picker({ label: 'Choose a photo', pending: true, class: 'pick', accept: ['image/*'], onFiles }, 'Choose')
     const button = root.querySelector('button')!
 
     expect(button.type).toBe('button')

@@ -138,6 +138,6 @@ describe('isSubmitted / isSubmitSuccessful', () => {
     })
     await expect(form.handleSubmit({ rethrow: true })).rejects.toThrow('boom')
     expect(form.isSubmitSuccessful()).toBe(false)
-    expect(form.submitError()).toBeInstanceOf(Error)
+    expect(form.error()).toBeInstanceOf(Error)
   })
 })

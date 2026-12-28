@@ -1,3 +1,5 @@
+// On the web the pickers have `supported()`; both runtimes call it `isAvailable()`, and the compiler writes that name.
+//
 // `isAvailable()` was DOCUMENTED on the shared picker surface and implemented
 // on exactly one of the three targets.
 //
@@ -47,14 +49,14 @@ const guarded = (imp: string, decl: string, recv: string) => `
       <Stack>
         <Text>{s()}</Text>
         <Button onPress={async () => {
-          if (${recv}.isAvailable()) { const u = await ${recv}.pick(); s.set(u ?? 'x') }
+          if (${recv}.supported()) { const u = await ${recv}.pick(); s.set(u ?? 'x') }
         }}>go</Button>
       </Stack>
     )
   }
 `
 
-describe('picker isAvailable() lowers on both targets', () => {
+describe('picker supported() lowers on both targets', () => {
   const CASES = [
     ['image', guarded('useImagePicker', 'const p = useImagePicker()', 'p')],
     ['file', guarded('useFilePicker', 'const f = useFilePicker()', 'f')],

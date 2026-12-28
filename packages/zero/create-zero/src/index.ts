@@ -8,20 +8,8 @@ import { detectPackageManager, nextSteps } from './package-manager'
 import { runPrompts } from './prompts'
 import { scaffold } from './scaffold'
 
-/**
- * Detect which bin alias the user invoked. The same package ships two
- * entry points: `create-pyreon-app` (canonical, discoverable via
- * `bunx create-pyreon-app`) and `create-zero` (back-compat alias for
- * users following older docs / `bun create @pyreon/zero` flow).
- *
- * The --help text echoes the alias the user actually typed so docs
- * links and copy-paste invocations stay consistent.
- */
-function detectInvocation(): 'create-pyreon-app' | 'create-zero' {
-  const argv1 = process.argv[1] ?? ''
-  // basename match — works whether invoked via absolute path, npm shim, or bunx
-  return argv1.includes('create-pyreon-app') ? 'create-pyreon-app' : 'create-zero'
-}
+/** Names the tool in its own output. The command to run it is `COMMAND` in `args.ts`. */
+const TOOL = 'create-zero'
 
 /** Files (not directories) under `dir`, recursively. */
 function countFiles(dir: string): number {
@@ -29,8 +17,6 @@ function countFiles(dir: string): number {
 }
 
 async function main() {
-  const invokedAs = detectInvocation()
-
   let args: CliArgs
   try {
     args = parseArgs(process.argv.slice(2))
@@ -39,19 +25,19 @@ async function main() {
     // The parser's own "Run with --help" tail becomes the fix: line.
     const message = (err instanceof Error ? err.message : String(err)).replace(/\s*Run with --help for usage\.?$/, '')
     console.error(
-      finding(t, { severity: 'error', source: invokedAs, message, fix: `run ${invokedAs} --help for usage` }, { indent: 0, width: t.width }).join('\n'),
+      finding(t, { severity: 'error', source: TOOL, message, fix: 'run bunx @pyreon/create-zero --help for usage' }, { indent: 0, width: t.width }).join('\n'),
     )
 
     return exitAfterFlush(2)
   }
 
   if (args.help) {
-    console.log(helpText(invokedAs))
+    console.log(helpText())
     return exitAfterFlush(0)
   }
 
-  // Rule 1: the first line names what ran — the alias typed, and its version.
-  p.intro(invokedAs, OWN_VERSION)
+  // Rule 1: the first line names what ran, and its version.
+  p.intro(TOOL, OWN_VERSION)
 
   const config = await runPrompts(args)
 
@@ -67,7 +53,7 @@ async function main() {
 
   // Next steps
   const pm = config.packageManager ?? detectPackageManager(process.env.npm_config_user_agent)
-  p.note(nextSteps(config.name, pm, config.template).join('\n'), 'Next steps')
+  p.note(nextSteps(config, pm).join('\n'), 'Next steps')
 
   // The verdict: what was created, how many files are in it, how long it took.
   // `runPrompts` refuses an existing directory, so every file counted here

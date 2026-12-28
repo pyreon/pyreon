@@ -29,17 +29,17 @@ describe('useIdle', () => {
   })
 
   it('starts not idle by default', () => {
-    const idle = useIdle(1000)
+    const idle = useIdle({ timeoutMs: 1000 })
     expect(idle()).toBe(false)
   })
 
   it('honours initialState', () => {
-    const idle = useIdle(1000, { initialState: true })
+    const idle = useIdle({ timeoutMs: 1000, initialState: true })
     expect(idle()).toBe(true)
   })
 
   it('goes idle after the timeout with no activity', () => {
-    const idle = useIdle(1000)
+    const idle = useIdle({ timeoutMs: 1000 })
     mountCallbacks.forEach((cb) => cb())
     expect(idle()).toBe(false)
     vi.advanceTimersByTime(1000)
@@ -47,7 +47,7 @@ describe('useIdle', () => {
   })
 
   it('resets to active on an activity event and re-arms the timer', () => {
-    const idle = useIdle(1000)
+    const idle = useIdle({ timeoutMs: 1000 })
     mountCallbacks.forEach((cb) => cb())
     vi.advanceTimersByTime(1000)
     expect(idle()).toBe(true)
@@ -63,7 +63,7 @@ describe('useIdle', () => {
   })
 
   it('activity before the timeout keeps it active', () => {
-    const idle = useIdle(1000)
+    const idle = useIdle({ timeoutMs: 1000 })
     mountCallbacks.forEach((cb) => cb())
     vi.advanceTimersByTime(500)
     document.dispatchEvent(new Event('keydown'))
@@ -72,7 +72,7 @@ describe('useIdle', () => {
   })
 
   it('respects a custom events list', () => {
-    const idle = useIdle(1000, { events: ['click'] })
+    const idle = useIdle({ timeoutMs: 1000, events: ['click'] })
     mountCallbacks.forEach((cb) => cb())
     vi.advanceTimersByTime(1000)
     expect(idle()).toBe(true)
@@ -87,7 +87,7 @@ describe('useIdle', () => {
   it('clears the timer and listeners on unmount', () => {
     const removeSpy = vi.spyOn(document, 'removeEventListener')
     const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
-    useIdle(1000)
+    useIdle({ timeoutMs: 1000 })
     mountCallbacks.forEach((cb) => cb())
     unmountCallbacks.forEach((cb) => cb())
     expect(clearSpy).toHaveBeenCalled()

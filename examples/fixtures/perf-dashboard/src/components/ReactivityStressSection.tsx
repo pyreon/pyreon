@@ -89,10 +89,10 @@ if (typeof window !== 'undefined') {
       const sig = signal(0)
       _retained.push(sig as Signal<unknown>)
       // Use an EffectScope to batch-dispose the subscribers cleanly when
-      // the next journey calls clearAll(). The scope.stop() path is
+      // the next journey calls clearAll(). The scope.dispose() path is
       // exercised in scopeDispose-10k separately.
       const scope = effectScope()
-      _artifacts.push({ dispose: () => scope.stop() })
+      _artifacts.push({ dispose: () => scope.dispose() })
       let sink = 0
       scope.runInScope(() => {
         for (let i = 0; i < subscribers; i++) {
@@ -126,7 +126,7 @@ if (typeof window !== 'undefined') {
       // The reading effect aggregates all K computeds. Without dedup,
       // a naive impl could schedule the effect K times per write.
       const scope = effectScope()
-      _artifacts.push({ dispose: () => scope.stop() })
+      _artifacts.push({ dispose: () => scope.dispose() })
       let sink = 0
       scope.runInScope(() => {
         effect(() => {
@@ -157,7 +157,7 @@ if (typeof window !== 'undefined') {
       // Critical part of this journey: stop() must dispose ALL k effects.
       // If any leak, the post-dispose write fires cascades and effectRun
       // climbs above k. Counter signature post-fix: exactly k.
-      scope.stop()
+      scope.dispose()
       sig.set(1)
       ;(globalThis as { __pyreon_perf_sink__?: number }).__pyreon_perf_sink__ = sink
       status.set(`scopeDispose k=${k}`)

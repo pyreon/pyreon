@@ -6,7 +6,11 @@
  *
  * DEFAULT: every page is `private, no-cache` (unless the app set its own
  * header). The in-process ISR cache still stores and serves it: this label is
- * applied after the store decision, on the way out.
+ * applied after the store decision, on the way out. When the request had a
+ * `Cookie`, it also says `Vary: Cookie`: a browser shows the page it kept when
+ * the visitor goes back, without asking, and only `Vary` makes it ask when
+ * somebody else is signed in by then. A page with another `Cache-Control` of
+ * its own says that itself.
  *
  * A shared cache (a CDN) sits IN FRONT of the gates: it answers later
  * visitors without running app or route middleware. The framework cannot
@@ -27,8 +31,9 @@
  *   `Surrogate-Control` of its own.
  *
  * The site root negotiated by `zero({ i18n })` is always private with
- * `Vary: Accept-Language, Cookie`. Non-HTML responses (a feed, a stream) are
- * left as they are.
+ * `Vary: Accept-Language, Cookie`. A page whose Content-Security-Policy names
+ * a nonce is always private too, whatever the app set, because a nonce belongs
+ * to one answer. Non-HTML responses (a feed, a stream) are left as they are.
  *
  * It is a response hook so it sees the final response: after the ISR cache
  * applied this request's middleware headers to a HIT, and at the OUTERMOST
@@ -36,7 +41,8 @@
  * unlabelled, and a background revalidation, whose hooks never run, stores it
  * unlabelled too.
  */
-import { _privateHeaders, _requestPerVisitor } from '@pyreon/runtime-server/internal'
+import { _privateHeaders, _requestPerVisitor, _sessionAnswer } from '@pyreon/runtime-server/internal'
+import { mergeVary } from './answer-headers'
 import { onResponse } from './response-hooks'
 import { gateOrCredentialsDecided } from './shared-cache-gate'
 
@@ -46,11 +52,17 @@ export const SERVER_RENDERED_CACHE_CONTROL = 'private, no-cache'
 /** What the root locale negotiation varies by. */
 export const LOCALE_VARY = 'Accept-Language, Cookie'
 
+/** The label of a page no shared cache may store (see DEFAULT in the module comment). */
+function labelPrivate(headers: Headers, req: Request): void {
+  headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
+  if (req.headers.has('cookie')) headers.set('vary', mergeVary(headers.get('vary'), 'Cookie'))
+}
+
 /** What a cache vouched for, per request. Seconds. */
 export type SharedGrant = { maxAge: number; swr: number }
 
 /** Registry-keyed so every bundled copy of zero shares them (the dev SSR graph, a server bundle). */
-function registry<T extends object>(key: string, make: () => T): T {
+export function registry<T extends object>(key: string, make: () => T): T {
   const g = globalThis as unknown as Record<symbol, T | undefined>
   const sym = Symbol.for(key)
 
@@ -128,6 +140,32 @@ function isHtml(headers: Headers): boolean {
   return type !== null && type.trimStart().toLowerCase().startsWith('text/html')
 }
 
+let warnedSharedNonce = false
+
+/** `cacheMiddleware` (or a page) shared a nonce-carrying page: say so once, in production too. */
+function warnSharedNonce(control: string): void {
+  if (warnedSharedNonce || !/\bpublic\b|\bs-maxage\b/i.test(control)) return
+  warnedSharedNonce = true
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] A page with a CSP nonce asked a shared cache to keep it (Cache-Control: ${control}). A nonce protects ` +
+      'only when each response has its own, so the page is sent `private`. For a page a CDN may keep, use a policy ' +
+      'without a nonce: hashes (cspHashForInlineScript) or `zero({ security: { csp } })`.',
+  )
+}
+
+/** @internal Test reset. */
+export function _resetSharedNonceWarning(): void {
+  warnedSharedNonce = false
+}
+
+/** Whether a policy (enforced or report-only) names a nonce. Shared with the ISR cache's own refusal. */
+export function hasCspNonce(headers: Headers): boolean {
+  return ['content-security-policy', 'content-security-policy-report-only'].some((name) =>
+    headers.get(name)?.includes("'nonce-"),
+  )
+}
+
 /**
  * The ONE decision (see the module comment). HTML only: a feed, a file or a
  * stream answered on a page path keeps what it had. Headers are set in
@@ -137,18 +175,30 @@ function isHtml(headers: Headers): boolean {
 export function decidePageCacheControl(res: Response, req: Request): Response {
   if (!isHtml(res.headers)) return res
 
-  return withHeaders(res, (headers) => {
+  // First: an answer that used the session gets no default of a page.
+  return withHeaders(_sessionAnswer(res), (headers) => {
+    const label = headers.get('cache-control')
+    // The renderer says the same of a page that read the request (`_privateHeaders`), before this runs.
+    const isDefault = label === null || label === SERVER_RENDERED_CACHE_CONTROL
     if (negotiated().has(req)) {
       if (!headers.has('cache-control')) headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
       _privateHeaders(headers, 'locale')
-      const vary = headers.get('vary')
-      const have = new Set((vary ?? '').split(',').map((t) => t.trim().toLowerCase()))
-      const missing = LOCALE_VARY.split(', ').filter((name) => !have.has(name.toLowerCase()))
-      if (missing.length > 0) headers.set('vary', vary ? `${vary}, ${missing.join(', ')}` : missing.join(', '))
+      headers.set('vary', mergeVary(headers.get('vary'), LOCALE_VARY))
 
       return
     }
-    if (headers.has('cache-control')) return
+    if (hasCspNonce(headers)) {
+      warnSharedNonce(label ?? '')
+      if (isDefault) labelPrivate(headers, req)
+      _privateHeaders(headers, null)
+
+      return
+    }
+    if (label !== null) {
+      if (isDefault) labelPrivate(headers, req)
+
+      return
+    }
     const grant = grants().get(req)
     const shareable =
       grant !== undefined &&
@@ -161,7 +211,7 @@ export function decidePageCacheControl(res: Response, req: Request): Response {
       const swr = grant.swr > 0 ? `, stale-while-revalidate=${grant.swr}` : ''
       headers.set('cache-control', `public, max-age=0, s-maxage=${grant.maxAge}${swr}`)
     } else {
-      headers.set('cache-control', SERVER_RENDERED_CACHE_CONTROL)
+      labelPrivate(headers, req)
     }
   })
 }
@@ -193,11 +243,9 @@ const registered = (): WeakSet<Request> => registry('pyreon.zero.pageCacheDecisi
  * Register {@link decidePageCacheControl} as a response hook for `req` when
  * it is a page request (GET/HEAD, not an endpoint), once per request. It runs
  * on the final response at the outermost entry that claims the request's
- * hooks. `createServer` calls it from its handler AND from its cache front, so
- * an outer `createISRHandler(createServer(...))` answering a HIT (which never
- * calls the server) is decided too.
+ * hooks.
  */
-export function registerPageCacheDecision(req: Request, isEndpoint: (pathname: string) => boolean): void {
+function registerPageCacheDecision(req: Request, isEndpoint: (pathname: string) => boolean): void {
   if (req.method !== 'GET' && req.method !== 'HEAD') return
   const seen = registered()
   if (seen.has(req) || isEndpoint(new URL(req.url).pathname)) return

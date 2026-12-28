@@ -9,8 +9,7 @@
  * module's source uses `innerHTML`. `dangerouslySetInnerHTML` is raw by
  * design (React semantics) and never involves this module.
  */
-import { isUnsafeUrl, URL_ATTRS } from '@pyreon/core'
-import { isSafeImageDataUri } from '@pyreon/core/internal'
+import { safeAttrText } from '@pyreon/core/internal'
 import { _setDefaultSanitizer } from './props'
 
 // Safe HTML tags allowed by the fallback sanitizer (block + inline, no scripts/embeds/forms)
@@ -172,16 +171,9 @@ function fallbackSanitize(html: string): string {
 function stripUnsafeAttrs(el: Element): void {
   const attrs = Array.from(el.attributes)
   for (const attr of attrs) {
-    if (UNSAFE_ATTR_RE.test(attr.name)) {
-      el.removeAttribute(attr.name)
-    } else if (
-      // `href`/`src`/… (HTML) plus SVG's `xlink:href` — whose qualified name is
-      // NOT in URL_ATTRS but whose localName IS `href`, so `<a xlink:href=
-      // "javascript:…">` / `<use xlink:href>` would otherwise slip the guard.
-      (URL_ATTRS.has(attr.name) || attr.localName === 'href') &&
-      isUnsafeUrl(attr.value) &&
-      !isSafeImageDataUri(el.tagName, attr.name, attr.value)
-    ) {
+    // `on*` handlers, and URLs the shared guard refuses to write (SVG's
+    // `xlink:href` is one of its URL attributes).
+    if (UNSAFE_ATTR_RE.test(attr.name) || safeAttrText(el.tagName, attr.name, attr.value) === null) {
       el.removeAttribute(attr.name)
     }
   }
@@ -217,11 +209,10 @@ function sanitizeNode(node: Node): void {
 }
 
 /**
- * Sanitize an HTML string using the browser Sanitizer API (Chrome 105+).
- * Falls back to a tag-allowlist sanitizer that strips unsafe elements and attributes.
+ * The built-in sanitizer: a tag allowlist that strips unsafe elements and
+ * attributes. Exported for direct use and testing; the `innerHTML` prop decides
+ * when it runs (`applyStaticProp` in `props.ts`).
  */
-
-/** The default sanitize pipeline (exported for direct use/testing). */
 export function defaultSanitize(html: string): string {
   return fallbackSanitize(html)
 }

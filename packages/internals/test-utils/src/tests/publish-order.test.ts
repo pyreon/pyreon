@@ -5,8 +5,8 @@ import {
 } from '../../../../../scripts/publish-order'
 
 /**
- * Regression: publish leaf-first so a dependent is never published carrying a
- * `^X.Y.Z` range on a sibling that hasn't published yet (the dangling-constraint
+ * Regression: publish leaf-first so a dependent is never published carrying an
+ * exact range on a sibling that hasn't published yet (the dangling-constraint
  * window that made `bun install` unresolvable). See scripts/publish-order.ts.
  */
 describe('topoSortByWorkspaceDeps — leaf-first publish order', () => {

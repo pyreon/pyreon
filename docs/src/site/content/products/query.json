@@ -85,8 +85,8 @@
     "text": "named parallel queries in one declaration."
    },
    {
-    "name": "Suspense",
-    "text": "`useSuspenseQuery`, `useSuspenseInfiniteQuery`, `useSuspenseQueries` and a `QuerySuspense` boundary."
+    "name": "Loading, error and empty states",
+    "text": "`<Async of={query}>` shows them, and updates the content in place when new data arrives."
    },
    {
     "name": "`invalidates` on mutations",
@@ -98,7 +98,7 @@
    },
    {
     "name": "SSR hydration",
-    "text": "`dehydrate` on the server, `HydrationBoundary` on the client, no refetch on load."
+    "text": "The page carries the data its components read. The browser starts with it, and data that is still fresh is not fetched again."
    },
    {
     "name": "Prefetch",
@@ -128,9 +128,6 @@
      "useQueries",
      "useInfiniteQuery",
      "defineQueries",
-     "useSuspenseQuery",
-     "useSuspenseQueries",
-     "useSuspenseInfiniteQuery",
      "usePrefetchQuery",
      "usePrefetchInfiniteQuery"
     ]
@@ -165,7 +162,6 @@
      "QueryClientProvider",
      "useQueryClient",
      "HydrationBoundary",
-     "QuerySuspense",
      "QueryErrorResetBoundary",
      "IsRestoringProvider",
      "useIsFetching"
@@ -199,7 +195,7 @@
   },
   {
    "title": "Don't return early on `isPending()`",
-   "text": "A component runs once, so `if (user.isPending()) return …` pins it to the first branch. Use `<Show>`, `<Switch>`/`<Match>` or an accessor."
+   "text": "A component runs once, so `if (user.isPending()) return …` pins it to the first branch. Use `<Async>`: it shows loading, failure and data, and keeps the content while a reload runs."
   },
   {
    "title": "Create the `QueryClient` once",
@@ -207,7 +203,7 @@
   },
   {
    "title": "Native covers the common hooks",
-   "text": "On iOS and Android `useQuery`, `useStream`, `useMutation` and `useInfiniteQuery` lower; `QueryClient` config, devtools and suspense queries stay web."
+   "text": "On iOS and Android `useQuery`, `useStream`, `useMutation` and `useInfiniteQuery` lower; `QueryClient` config and devtools stay web."
   }
  ],
  "related": [
@@ -292,8 +288,8 @@
    "lib": "TanStack Query (React)",
    "title": "Same options, as a function. Same client.",
    "before": "import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'\ntype User = { id: number; name: string }\n\nfunction Profile({ userId }: { userId: number }) {\n  const client = useQueryClient()\n  const user = useQuery({\n    queryKey: ['user', userId],\n    queryFn: () => fetchUser(userId),\n  })\n  const rename = useMutation({\n    mutationFn: saveUser,\n    onSuccess: () => client.invalidateQueries({ queryKey: ['user', userId] }),\n  })\n\n  if (user.isPending) return <p>Loading…</p>\n  if (user.isError) return <p>{user.error.message}</p>\n  return (\n    <button onClick={() => rename.mutate({ ...user.data, name: 'Ada' })}>\n      {user.data.name}\n    </button>\n  )\n}",
-   "after": "import { Match, Switch } from '@pyreon/core'\nimport { useMutation, useQuery } from '@pyreon/query'\ntype User = { id: number; name: string }\n\nfunction Profile(props: { userId: number }) {\n  const user = useQuery(() => ({\n    queryKey: ['user', props.userId], // reads a prop: a new id refetches\n    queryFn: () => fetchUser(props.userId),\n  }))\n  const rename = useMutation({\n    mutationFn: saveUser,\n    invalidates: [['user']],\n  })\n\n  return (\n    <Switch>\n      <Match when={() => user.isPending()}><p>Loading…</p></Match>\n      <Match when={() => user.isError()}><p>{() => user.error()?.message}</p></Match>\n      <Match when={() => user.data()}>\n        <button onClick={() => rename.mutate({ ...user.data()!, name: 'Ada' })}>\n          {() => user.data()?.name}\n        </button>\n      </Match>\n    </Switch>\n  )\n}",
-   "note": "Keys, `queryFn`, `staleTime`, `QueryClient` and `invalidateQueries` are TanStack's own. The changes: options are a function, results are called (`user.data()`), branches use `<Match>` instead of early returns, and `invalidates` replaces the `onSuccess` boilerplate."
+   "after": "import { Async } from '@pyreon/core'\nimport { useMutation, useQuery } from '@pyreon/query'\ntype User = { id: number; name: string }\n\nfunction Profile(props: { userId: number }) {\n  const user = useQuery(() => ({\n    queryKey: ['user', props.userId], // reads a prop: a new id refetches\n    queryFn: () => fetchUser(props.userId),\n  }))\n  const rename = useMutation({\n    mutationFn: saveUser,\n    invalidates: [['user']],\n  })\n\n  return (\n    <Async of={user} pending={<p>Loading…</p>} error={(e) => <p>{String(e)}</p>}>\n      {(data) => (\n        <button onClick={() => rename.mutate({ ...data(), name: 'Ada' })}>{data().name}</button>\n      )}\n    </Async>\n  )\n}",
+   "note": "Keys, `queryFn`, `staleTime`, `QueryClient` and `invalidateQueries` are TanStack's own. The changes: options are a function, results are called (`user.data()`), `<Async>` takes the place of early returns, and `invalidates` replaces the `onSuccess` boilerplate."
   }
  ],
  "recipes": [

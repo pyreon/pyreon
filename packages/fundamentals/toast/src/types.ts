@@ -59,7 +59,7 @@ export interface ToastAction {
 export interface ToasterProps {
   /** Default position for all toasts. Default: "top-right". */
   position?: ToastPosition
-  /** Maximum visible toasts. Default: 5. */
+  /** Maximum visible toasts; `0` shows none. Default: 5. */
   max?: number
   /** Gap between toasts in px. Default: 8. */
   gap?: number

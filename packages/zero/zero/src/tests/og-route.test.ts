@@ -78,7 +78,7 @@ describe('rasterizeOgSvg without sharp', () => {
       throw new Error('Cannot find module sharp')
     })
     const { rasterizeOgSvg } = await import('../og-route-shared')
-    await expect(rasterizeOgSvg('<svg/>', 1, 1)).rejects.toThrow(/\[Pyreon\].*sharp.*bun add -D sharp/)
+    await expect(rasterizeOgSvg('<svg/>', 1, 1)).rejects.toThrow(/\[Pyreon\].*sharp.*bun add sharp`/)
     vi.doUnmock('sharp')
   })
 })

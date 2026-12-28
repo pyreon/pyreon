@@ -1,24 +1,19 @@
-import { cx, For, onMount } from '@pyreon/core'
+import { cx, For } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
-import { computed, signal } from '@pyreon/reactivity'
+import { computed } from '@pyreon/reactivity'
+import { useLoaderData } from '@pyreon/router'
 
-import { type Invoice, invoiceTotal, listInvoices, listUsers, type User } from '../../lib/db'
 import { formatMoney } from '../../lib/format'
+import { type Invoice, invoiceTotal, type User } from '../../lib/models'
 
 export const meta = { title: 'Overview' }
 
 export default function Dashboard() {
   useHead({ title: meta.title })
 
-  const users = signal<User[]>([])
-  const invoices = signal<Invoice[]>([])
-
-  onMount(() => {
-    void Promise.all([listUsers(), listInvoices()]).then(([u, i]) => {
-      users.set(u)
-      invoices.set(i)
-    })
-  })
+  // Loaded on the server by `dashboard.server.ts`.
+  const data = useLoaderData<{ users: User[]; invoices: Invoice[] }>()
+  const invoices = computed(() => data().invoices)
 
   const revenue = computed(() =>
     invoices()
@@ -40,7 +35,7 @@ export default function Dashboard() {
       <div class="stats-grid">
         <div class="stat-card">
           <div class="label">Users</div>
-          <div class="value">{() => users().length}</div>
+          <div class="value">{() => data().users.length}</div>
           <div class="delta">+2 this month</div>
         </div>
         <div class="stat-card">

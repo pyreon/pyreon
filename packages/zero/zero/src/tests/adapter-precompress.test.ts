@@ -18,6 +18,7 @@ import { bunAdapter } from '../adapters/bun'
 import { nodeAdapter } from '../adapters/node'
 import { STATIC_CODINGS_RUNTIME, precompressStaticFiles } from '../adapters/precompress'
 import { negotiateEncoding } from '../internal-server'
+import type { ZeroConfig } from '../types'
 import { raw, startRunner, which } from './runner-harness'
 
 const TMP = join(import.meta.dirname, '..', '..', '.test-adapter-precompress')
@@ -112,11 +113,10 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
 
   // Review of #4995: with precompression OFF the runners still looked for
   // `.br` / `.gz` siblings on every request (two failed reads) and added `Vary:
-  // Accept-Encoding` to every text file. Off must be exactly the pre-#4992
-  // static path (A/B-checked against main's runners: identical headers and
-  // bodies): header sets pinned to main's, siblings on disk ignored.
+  // Accept-Encoding` to every text file. Off is the plain static path: the
+  // exact header set is pinned, siblings on disk are ignored.
   it.skipIf(bin === null)(
-    'precompress off: static responses are byte-identical to before (no Vary, no sibling lookup)',
+    'security: false + compression: false: static responses have no Vary and no added header, and no sibling is looked up',
     async () => {
       await fixture()
       await writeFile(join(CLIENT, 'robots.txt'), BUNDLE)
@@ -126,7 +126,8 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
         serverEntry: join(SERVER, 'entry-server.js'),
         clientOutDir: CLIENT,
         outDir,
-        config: {},
+        // With both off, the runner has no code for them.
+        config: { security: false, compression: false },
       })
       const runner = await readFile(join(outDir, entry), 'utf8')
       expect(runner).not.toContain('__pyreonStaticCodings')
@@ -139,7 +140,7 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
       }
 
       const expectedHeaders = name === 'node'
-        ? ['cache-control', 'connection', 'content-type', 'keep-alive', 'transfer-encoding']
+        ? ['cache-control', 'connection', 'content-length', 'content-type', 'keep-alive']
         : ['cache-control', 'content-length', 'content-type']
       const { stop, port } = await startRunner(bin as string, args(join(outDir, entry)))
       try {
@@ -163,18 +164,27 @@ describe.each(RUNNERS)('$name runner serves precompressed static files', ({ name
     30000,
   )
 
-  it('precompression is opt-in: the default writes no siblings', async () => {
-    await fixture()
-    const outDir = join(TMP, `${name}-off`)
-    await adapter().build({
-      kind: 'ssr',
-      serverEntry: join(SERVER, 'entry-server.js'),
-      clientOutDir: CLIENT,
-      outDir,
-      config: {},
-    })
-    expect(existsSync(join(outDir, 'client', 'assets', 'app-abc12345.js'))).toBe(true)
-    expect(existsSync(join(outDir, 'client', 'assets', 'app-abc12345.js.br'))).toBe(false)
+  it('precompression follows zero({ compression }); the adapter option decides alone when set', async () => {
+    const siblings = async (label: string, config: ZeroConfig, precompress?: boolean) => {
+      await fixture()
+      const outDir = join(TMP, `${name}-${label}`)
+      await adapter(precompress === undefined ? {} : { precompress }).build({
+        kind: 'ssr',
+        serverEntry: join(SERVER, 'entry-server.js'),
+        clientOutDir: CLIENT,
+        outDir,
+        config,
+      })
+      const asset = join(outDir, 'client', 'assets', 'app-abc12345.js')
+      expect(existsSync(asset)).toBe(true)
+
+      return ['.br', '.gz'].filter((suffix) => existsSync(asset + suffix))
+    }
+    expect(await siblings('default', {})).toEqual(['.br', '.gz'])
+    expect(await siblings('gzip-only', { compression: { encodings: ['gzip'] } })).toEqual(['.gz'])
+    expect(await siblings('config-off', { compression: false })).toEqual([])
+    expect(await siblings('adapter-off', {}, false)).toEqual([])
+    expect(await siblings('adapter-on', { compression: false }, true)).toEqual(['.br', '.gz'])
   })
 })
 
@@ -242,13 +252,12 @@ describe('node runner survives broken bodies and cancels on disconnect', () => {
     'errors before / after the threshold, mid-stream, a locked body; disconnect cancels an endless stream',
     async () => {
       await fixture()
-      // Through the REAL pipeline (the built lib's createServer +
-      // compressionMiddleware, what a deployed app runs), plus a raw locked body.
+      // Through the REAL pipeline (the built lib's createServer, which
+      // compresses by default), plus a raw locked body.
       const lib = pathToFileURL(join(import.meta.dirname, '..', '..', 'lib')).href
       await writeFile(
         join(SERVER, 'entry-server.js'),
         `import { createServer } from '${lib}/server.js'
-import { compressionMiddleware } from '${lib}/compression.js'
 const enc = new TextEncoder()
 const big = 'compress me '.repeat(500)
 const erroring = (prefix, delay = 0) => { let i = 0; return new ReadableStream({ async pull(c) {
@@ -257,7 +266,7 @@ const erroring = (prefix, delay = 0) => { let i = 0; return new ReadableStream({
 globalThis.__pulls = 0
 const text = (body) => new Response(body, { headers: { 'content-type': 'text/plain' } })
 const api = (pattern, GET) => ({ pattern, module: { GET } })
-const app = createServer({ routes: [], middleware: [compressionMiddleware()], apiRoutes: [
+const app = createServer({ routes: [], apiRoutes: [
   api('/err-before', () => text(erroring([]))),
   api('/err-small', () => text(erroring(['tiny']))),
   api('/err-after', () => text(erroring([big]))),

@@ -1,3 +1,4 @@
+import { detectPlain } from '@pyreon/compiler/plain'
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isDestructuring } from '../../utils/ast'
 
@@ -5,7 +6,7 @@ function containsJSXReturn(node: any, allowH = false): boolean {
   if (!node) return false
   if (node.type === 'JSXElement' || node.type === 'JSXFragment') return true
   // `h(tag, props, …)` IS the JSX of framework and library code that is not
-  // compiled — RouterLink, Dynamic and the a11y components all build their
+  // compiled — Link, Dynamic and the a11y components all build their
   // output this way, and all of them destructured props unnoticed because this
   // rule only recognised a JSX return. Only honoured for a PascalCase function
   // (`allowH`), so an ordinary helper that happens to return `h(...)` from an
@@ -39,7 +40,7 @@ function getDestructuredNames(pattern: any): string[] {
   if (pattern.type !== 'ObjectPattern') return []
   const names: string[] = []
   for (const prop of pattern.properties ?? []) {
-    if (prop.type === 'ObjectProperty' && prop.key?.type === 'Identifier') {
+    if (prop.type === 'Property' && prop.key?.type === 'Identifier') {
       names.push(prop.key.name)
     }
   }
@@ -91,6 +92,9 @@ export const noPropsDestructure: Rule = {
     schema: { exemptPaths: 'string[]' },
   },
   create(context) {
+    // Plain Mode compiles a destructured prop to a live read of `props.x`;
+    // `pyreon/plain-mode-footgun` reports the patterns it has to keep.
+    if (detectPlain(context.getSourceText())) return {}
 
     let functionDepth = 0
     // oxc visitor doesn't pass `parent` to callbacks — previous

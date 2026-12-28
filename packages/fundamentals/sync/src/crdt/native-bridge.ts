@@ -40,7 +40,7 @@ export interface NativeSyncHost {
   /** Whether a key currently has a value. */
   has(map: string, key: string): boolean
   /** Tear down the transport + document. */
-  destroy(): void
+  dispose(): void
 }
 
 export interface NativeSyncHostOptions {
@@ -78,9 +78,9 @@ export function createNativeSyncHost(opts: NativeSyncHostOptions): NativeSyncHos
     has(mapName, key) {
       return doc.getMap(mapName).has(key)
     },
-    destroy() {
+    dispose() {
       transport?.disconnect()
-      doc.destroy()
+      doc.dispose()
     },
   }
 }

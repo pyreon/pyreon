@@ -74,8 +74,8 @@ function svgTemplatePage(): VNodeChild {
   return _ssrDeferred(() => _ssr(['<main><svg>', '</svg><p>after</p></main>'], _ssrNode(boundary, 's'))) as unknown as VNodeChild
 }
 
-async function collect(stream: ReadableStream<string>): Promise<string> {
-  const reader = stream.getReader()
+async function collect(stream: ReadableStream<Uint8Array<ArrayBuffer>>): Promise<string> {
+  const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
   let html = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -86,8 +86,12 @@ async function collect(stream: ReadableStream<string>): Promise<string> {
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'])
 
+/** The end tags the raw HTML of a case brings, which close nothing. A `</template>` has another name in late content. */
+const RAW_END_TAGS = '</template-></script>'
+
 /** The elements, `$` ranges and `<For>` ranges `html` leaves open (the scripts' own text skipped). */
-function unbalanced(html: string): string[] {
+function unbalanced(page: string): string[] {
+  const html = page.replace(RAW_END_TAGS, '')
   const open: string[] = []
   const re = /<script[^>]*>[\s\S]*?<\/script>|<!--([\s\S]*?)-->|<\/([a-zA-Z][^\s/>]*)\s*>|<([a-zA-Z][^\s/>]*)(?:"[^"]*"|'[^']*'|[^'">])*>/g
   for (let m = re.exec(html); m !== null; m = re.exec(html)) {

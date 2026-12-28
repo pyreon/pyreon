@@ -25,6 +25,7 @@
  */
 import { h, type VNode } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
+import '@pyreon/runtime-dom/sanitizer'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('~/utils', () => ({
@@ -172,6 +173,18 @@ describe('Wrapper — dangerouslySetInnerHTML forwarding (real h() + mount)', ()
     expect(host.textContent).not.toContain('this child text should NOT appear')
     expect(host.textContent).toContain('html wins')
 
+    unmount()
+    root.remove()
+  })
+
+  it.each(['div', 'button', 'fieldset', 'legend'])('Element with innerHTML on <%s> puts the HTML right into the element', (tag) => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = mount(h(Element, { tag, innerHTML: '<b>Save</b>', 'data-testid': 'x' } as never), root)
+
+    const element = root.querySelector('[data-testid="x"]')
+    expect(element?.tagName).toBe(tag.toUpperCase())
+    expect([...(element?.children ?? [])].map((child) => child.outerHTML)).toEqual(['<b>Save</b>'])
     unmount()
     root.remove()
   })

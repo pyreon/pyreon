@@ -8,6 +8,8 @@ export const noEagerImport: Rule = {
     category: 'performance',
     description: 'Suggest lazy-loading heavy Pyreon packages (charts, code, document, flow).',
     severity: 'info',
+    // The initial bundle is the browser's: a server file adds nothing to it.
+    appliesTo: ['client', 'shared'],
     fixable: false,
   },
   create(context) {

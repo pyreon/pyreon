@@ -2,7 +2,7 @@
  * @vitest-environment happy-dom
  */
 import { queryOptional } from '@pyreon/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 // Script module's strategy state machine + dedup logic. Mirror link.test.ts's
 // approach: test pure derivations + the public API surface; leave the full
@@ -169,6 +169,22 @@ describe('useScript — real hook (bisect-verifies the strategy / needsSentinel 
       strategy: 'onViewport',
     })
     expect(typeof result.load).toBe('function')
+  })
+
+  it('load() asks the URL guard: a refused `src` is an error, and no element is added', async () => {
+    const { useScript } = await import('../script')
+    const added = vi.spyOn(document.head, 'appendChild').mockImplementation((node) => node)
+    const onError = vi.fn()
+    const refused = useScript({ src: 'javascript:void 0', strategy: 'onViewport', onError })
+    refused.load()
+    expect(added).not.toHaveBeenCalled()
+    expect(refused.errored()).toBe(true)
+    expect(refused.pending()).toBe(false)
+    expect(onError).toHaveBeenCalledTimes(1)
+
+    useScript({ src: '/widget.js', strategy: 'onViewport' }).load()
+    expect((added.mock.calls[0]![0] as HTMLScriptElement).getAttribute('src')).toBe('/widget.js')
+    added.mockRestore()
   })
 })
 

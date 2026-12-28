@@ -23,15 +23,15 @@
           "source": "BENCHMARKS.md §1"
         },
         {
-          "stat": "3.8×",
-          "label": "less JavaScript than React for the same keyed-table app (18.5 KB vs 69.6 KB gzip)",
-          "condition": "2026-11-24, one run (sizes are deterministic)",
+          "stat": "3.2×",
+          "label": "less JavaScript than React for the same keyed-table app (21.7 KB vs 69.6 KB gzip)",
+          "condition": "2026-12-24, one run (sizes are deterministic)",
           "source": "BENCHMARKS.md §7"
         },
         {
           "stat": "6.5×",
           "label": "faster compiled server rendering than React 19 at 1,000 rows (109.9 vs 714.4 µs)",
-          "condition": "overnight run, one run · Apple M3 Max · synthetic, author-run",
+          "condition": "one run under Bun, 2026-11-05 · Apple M3 Max · synthetic, author-run",
           "source": "BENCHMARKS.md §5"
         }
       ],
@@ -184,8 +184,8 @@
       "path": "BENCHMARKS.md §0, §1 (re-measured 2026-11-26)"
     },
     {
-      "claim": "Bundle 18.5 vs 69.6 KB (3.76×)",
-      "path": "BENCHMARKS.md §7 (2026-11-24)"
+      "claim": "Bundle 21.7 vs 69.6 KB (3.21×)",
+      "path": "BENCHMARKS.md §7 (2026-12-24)"
     },
     {
       "claim": "Compiled SSR 109.9 vs React 714.4 µs at 1,000 rows (6.50×), one run",

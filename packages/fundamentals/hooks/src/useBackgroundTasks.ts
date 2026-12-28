@@ -1,5 +1,6 @@
 import { batch, signal } from '@pyreon/reactivity'
-import { onHookCleanup } from './lifecycle'
+import { _lasting } from '@pyreon/reactivity/internal'
+import { onHookEnd } from './lifecycle'
 
 /**
  * Deferred work the platform runs when it allows — the cross-platform
@@ -23,7 +24,7 @@ import { onHookCleanup } from './lifecycle'
  * - `cancel(name)` — unschedule; a no-op for an unknown name.
  * - `isScheduled(name)` — reactive: true from `schedule*` until a one-off task
  *   ran or the task was cancelled.
- * - `runs` — how many task runs completed in this session; `lastRun` — the
+ * - `runs()` — how many task runs completed in this session; `lastRun()` — the
  *   name of the most recent one (`''` before any).
  *
  * A task's handler is synchronous (`() => void`): it may write signals and
@@ -35,9 +36,9 @@ import { onHookCleanup } from './lifecycle'
  */
 export interface UseBackgroundTasksResult {
   /** Completed task runs in this session. */
-  readonly runs: number
+  runs: () => number
   /** The name of the most recent completed run (`''` before any). */
-  readonly lastRun: string
+  lastRun: () => string
   /** Is `name` scheduled (and, for a one-off task, not yet run)? Reactive. */
   isScheduled(name: string): boolean
   /** Run `run` once, as soon as the platform allows. Replaces a task of the same name. */
@@ -88,10 +89,14 @@ function deferOnce(run: () => void): Cancel {
  * const synced = signal(0)
  *
  * <Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
- * <Text>Runs: {bg.runs}</Text>
+ * <Text>Runs: {bg.runs()}</Text>
  * ```
  */
 export function useBackgroundTasks(): UseBackgroundTasksResult {
+  return _lasting(useBackgroundTasks, null, makeBackgroundTasks)
+}
+
+function makeBackgroundTasks(): UseBackgroundTasksResult {
   const runs = signal(0)
   const lastRun = signal('')
   const scheduled = signal<ReadonlySet<string>>(new Set())
@@ -118,22 +123,19 @@ export function useBackgroundTasks(): UseBackgroundTasksResult {
     })
   }
 
-  onHookCleanup(() => {
+  const gone = onHookEnd(() => {
     for (const cancel of pending.values()) cancel()
     pending.clear()
   })
 
   return {
-    get runs() {
-      return runs()
-    },
-    get lastRun() {
-      return lastRun()
-    },
+    runs,
+    lastRun,
     isScheduled(name) {
       return scheduled().has(name)
     },
     schedule(name, run) {
+      if (gone()) return
       warnNoBackground()
       unschedule(name)
       markScheduled(name)
@@ -150,6 +152,7 @@ export function useBackgroundTasks(): UseBackgroundTasksResult {
       )
     },
     schedulePeriodic(name, everyMinutes, run) {
+      if (gone()) return
       warnNoBackground()
       unschedule(name)
       markScheduled(name)

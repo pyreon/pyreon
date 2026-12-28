@@ -4,7 +4,7 @@ import { waitForHydration } from '../hydration-barrier'
 /**
  * The playground sidebar rendered raw blue, underlined links on its navy
  * background (#4268): `style.css` styled `.sidebar button`, but the layout's
- * nav items are `RouterLink` anchors, so no rule reached them.
+ * nav items are `Link` anchors, so no rule reached them.
  *
  * Measures every sidebar link's text against the sidebar background, idle and
  * active: ≥ 4.5:1 (WCAG 1.4.3), and no default link underline.

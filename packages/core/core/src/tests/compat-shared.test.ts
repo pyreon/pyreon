@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { mapCompatDomProps, shallowEqualProps } from '../compat-shared'
+import { _hostVNode, blanksOff, BOOLEAN_PROP_RE, type HostVNode, isBlank, shallowEqualProps } from '../compat-shared'
+import { h } from '../h'
 
 describe('shallowEqualProps', () => {
   it('equal for same-key same-value objects', () => {
@@ -24,76 +25,58 @@ describe('shallowEqualProps', () => {
   })
 })
 
-describe('mapCompatDomProps', () => {
-  it('no-op for component (non-string) type', () => {
-    const Comp = () => null
-    const p: Record<string, unknown> = { className: 'x', htmlFor: 'y' }
-    mapCompatDomProps(p, Comp)
-    expect(p).toEqual({ className: 'x', htmlFor: 'y' })
+describe('_hostVNode', () => {
+  it('is the element as a renderer reads it: what its layer makes of it, or the element itself', () => {
+    const own = h('label', { htmlFor: 'name' })
+    const read = h('label', { for: 'name' })
+    const ofLayer: HostVNode = { ...own, _host: (vnode) => (vnode === ofLayer ? read : own) }
+
+    expect(_hostVNode(own)).toBe(own)
+    expect(_hostVNode(ofLayer)).toBe(read)
+  })
+})
+
+describe('a value that switches a boolean attribute off', () => {
+  it.each(['', 0, NaN, false])('is %j', (value) => {
+    expect(isBlank(value)).toBe(true)
   })
 
-  it('className → class, htmlFor → for', () => {
-    const p: Record<string, unknown> = { className: 'btn', htmlFor: 'email' }
-    mapCompatDomProps(p, 'label')
-    expect(p).toEqual({ class: 'btn', for: 'email' })
+  it.each([null, undefined, 'false', 'disabled', 1, true, []])('is not %j', (value) => {
+    expect(isBlank(value)).toBe(false)
   })
 
-  it('onChange → onInput on input/textarea/select', () => {
-    for (const tag of ['input', 'textarea', 'select']) {
-      const fn = () => {}
-      const p: Record<string, unknown> = { onChange: fn }
-      mapCompatDomProps(p, tag)
-      expect(p).toEqual({ onInput: fn })
+  it('counts for the names React has', () => {
+    for (const name of ['disabled', 'readOnly', 'autoFocus', 'defaultChecked', 'noValidate', 'formNoValidate']) {
+      expect(BOOLEAN_PROP_RE.test(name), name).toBe(true)
+    }
+    for (const name of ['readonly', 'title', 'default', 'disable', 'openly', 'value', 'data-open']) {
+      expect(BOOLEAN_PROP_RE.test(name), name).toBe(name === 'default')
     }
   })
+})
 
-  it('onChange does not clobber an explicit onInput', () => {
-    const onChange = () => {}
-    const onInput = () => {}
-    const p: Record<string, unknown> = { onChange, onInput }
-    mapCompatDomProps(p, 'input')
-    expect(p).toEqual({ onInput })
+describe('blanksOff', () => {
+  const off = (tag: string, props: Record<string, unknown>, kept = /^$/) => {
+    blanksOff(tag, props, kept)
+
+    return props
+  }
+
+  it('makes false of a blank value, in both spellings', () => {
+    expect(off('input', { disabled: '', readOnly: 0, readonly: NaN })).toEqual({ disabled: false, readOnly: false, readonly: false })
   })
 
-  it('onChange left alone on non-form elements', () => {
-    const onChange = () => {}
-    const p: Record<string, unknown> = { onChange }
-    mapCompatDomProps(p, 'div')
-    expect(p).toEqual({ onChange })
+  it('leaves no value at all, a value that is on, and other names', () => {
+    const props = { checked: undefined, disabled: null, required: 'required', title: '', value: 0 }
+
+    expect(off('input', { ...props })).toEqual(props)
   })
 
-  it('autoFocus → autofocus', () => {
-    const p: Record<string, unknown> = { autoFocus: true }
-    mapCompatDomProps(p, 'input')
-    expect(p).toEqual({ autofocus: true })
+  it('leaves what the framework writes as an attribute', () => {
+    expect(off('div', { hidden: '', inert: '' }, /^hidden=/)).toEqual({ hidden: '', inert: false })
   })
 
-  it('defaultValue/defaultChecked → value/checked only when uncontrolled', () => {
-    const a: Record<string, unknown> = { defaultValue: 'd', defaultChecked: true }
-    mapCompatDomProps(a, 'input')
-    expect(a).toEqual({ value: 'd', checked: true })
-
-    const b: Record<string, unknown> = {
-      defaultValue: 'd',
-      value: 'controlled',
-      defaultChecked: true,
-      checked: false,
-    }
-    mapCompatDomProps(b, 'input')
-    expect(b).toEqual({
-      defaultValue: 'd',
-      value: 'controlled',
-      defaultChecked: true,
-      checked: false,
-    })
-  })
-
-  it('strips authoring-only props with no DOM equivalent', () => {
-    const p: Record<string, unknown> = {
-      suppressHydrationWarning: true,
-      suppressContentEditableWarning: true,
-    }
-    mapCompatDomProps(p, 'div')
-    expect(p).toEqual({})
+  it('leaves a custom element, which reads its attributes itself', () => {
+    expect(off('my-input', { disabled: '' })).toEqual({ disabled: '' })
   })
 })

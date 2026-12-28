@@ -36,7 +36,7 @@ describe('request owner reader', () => {
     })
     expect(g.debug().subscriberCount).toBe(3)
     expect(getCurrentScope()).toBeNull()
-    request.stop()
+    request.dispose()
     expect(g.debug().subscriberCount).toBe(0)
   })
 
@@ -55,9 +55,9 @@ describe('request owner reader', () => {
       })
     })
     expect(reads).toBe(0)
-    request.stop()
+    request.dispose()
     expect(g.debug().subscriberCount).toBe(1)
-    own.stop()
+    own.dispose()
     expect(g.debug().subscriberCount).toBe(0)
   })
 
@@ -89,8 +89,8 @@ describe('request owner reader', () => {
     own.runInScope(() => {
       expect(_requestOwner()).toBe(request)
     })
-    request.stop()
-    own.stop()
+    request.dispose()
+    own.dispose()
   })
 })
 

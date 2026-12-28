@@ -137,7 +137,7 @@ describe('owners keep a working dep list after the exact-size copy', () => {
       })
     })
     expect(subs(x)).toBe(2)
-    scope.stop()
+    scope.dispose()
     expect(subs(x)).toBe(0)
   })
 })

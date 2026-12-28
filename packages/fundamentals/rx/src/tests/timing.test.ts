@@ -5,13 +5,13 @@ import { debounce, throttle } from '../timing'
 // ─── Scope-lifecycle teardown (leak class I) ─────────────────────────────────
 // A component that unmounts mid-debounce must not leave a pending setTimeout
 // that fires post-unmount. The internal effect auto-registers with the active
-// EffectScope, so scope.stop() disposes it — and the effect's returned cleanup
+// EffectScope, so scope.dispose() disposes it — and the effect's returned cleanup
 // must ALSO clear the pending timer. Bisect-verified: without the cleanup
 // return in timing.ts, `debounced()` reads 1 after stop (the timer fired).
 describe('debounce/throttle — scope teardown clears the pending timer', () => {
   afterEach(() => vi.useRealTimers())
 
-  it('debounce: scope.stop() clears the pending timer (no post-unmount fire)', () => {
+  it('debounce: scope.dispose() clears the pending timer (no post-unmount fire)', () => {
     vi.useFakeTimers()
     const scope = effectScope()
     let debounced!: ReturnType<typeof debounce<number>>
@@ -21,12 +21,12 @@ describe('debounce/throttle — scope teardown clears the pending timer', () => 
       debounced = debounce(src, 100)
       src.set(1) // schedule a timer inside the scope
     })
-    scope.stop() // simulate component unmount BEFORE the timer fires
+    scope.dispose() // simulate component unmount BEFORE the timer fires
     vi.advanceTimersByTime(500)
     expect(debounced()).toBe(0) // timer was cancelled, value frozen at seed
   })
 
-  it('throttle: scope.stop() clears the pending trailing timer', () => {
+  it('throttle: scope.dispose() clears the pending trailing timer', () => {
     vi.useFakeTimers()
     const scope = effectScope()
     let throttled!: ReturnType<typeof throttle<number>>
@@ -39,7 +39,7 @@ describe('debounce/throttle — scope teardown clears the pending timer', () => 
       src.set(2) // trailing timer scheduled
     })
     expect(throttled()).toBe(1)
-    scope.stop()
+    scope.dispose()
     vi.advanceTimersByTime(500)
     expect(throttled()).toBe(1) // trailing update never fires post-unmount
   })

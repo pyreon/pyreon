@@ -50,28 +50,43 @@ export function App() {
 describe('inline guard shapes', () => {
   it('a destructured parameter is refused with the parameter rule', () => {
     for (const target of ['swift', 'kotlin'] as const) {
-      const w = transform(app("beforeEach: [({ path }) => path !== '/admin']"), { target }).warnings.join('\n')
-      expect(w, target).toContain('an inline guard is not lowered to native — its parameters must be plain names')
+      expect(() => transform(app("beforeEach: [({ path }) => path !== '/admin']"), { target }), target).toThrow(
+        'router `beforeEach` cannot be lowered to iOS/Android: the parameters of an inline guard must be plain names',
+      )
     }
   })
 
   it('a third parameter is refused', () => {
-    const w = transform(app("beforeEach: [(to, from, extra) => to.path !== '/admin']"), { target: 'swift' }).warnings.join('\n')
-    expect(w).toContain('an inline guard takes more than (to, from). It is dropped')
+    expect(() => transform(app("beforeEach: [(to, from, extra) => to.path !== '/admin']"), { target: 'swift' })).toThrow(
+      'an inline guard takes more than (to, from).',
+    )
   })
 
   it('a block body that binds its own names through every pattern reads nothing from outside, and lowers', () => {
     const guard = `(to) => {
       const { length } = to.path
-      const [first, ...rest] = BLOCKED
-      const hit = BLOCKED.some((b = first) => b === to.path)
-      const tail = rest.find(({ length: n }) => n === length)
-      return !hit && tail === undefined
+      const [first, second] = BLOCKED
+      const hit = BLOCKED.some((b) => b === to.path)
+      return !hit && first !== second && length > 0
     }`
     for (const target of ['swift', 'kotlin'] as const) {
       const r = transform(app(`beforeEach: [${guard}]`), { target })
       expect(r.warnings.filter((w) => w.includes('inline guard')), target).toEqual([])
-      expect(r.code, target).toMatch(target === 'swift' ? /r\.beforeEachGuards\.append\(/ : /beforeEachGuards\.add\(::/)
+      expect(r.code, target).toMatch(target === 'swift' ? /PyreonRouter\(.*beforeEach: \[\w/ : /PyreonRouter\(.*beforeEach = listOf<\(String\) -> Boolean>\(::/)
+    }
+  })
+
+  it('a pattern the compiler cannot lower in a guard is a compile error about the pattern, not about a captured name', () => {
+    const guard = `(to) => {
+      const [first, ...rest] = BLOCKED
+      const hit = BLOCKED.some((b = first) => b === to.path)
+      const tail = rest.find(({ length: n }) => n === to.path.length)
+      return !hit && tail === undefined
+    }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(() => transform(app(`beforeEach: [${guard}]`), { target }), target).toThrow(
+        /part of it has no native lowering\. .*destructuring in a function body is not lowered/,
+      )
     }
   })
 })

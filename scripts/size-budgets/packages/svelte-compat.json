@@ -1,4 +1,7 @@
 {
   "package": "@pyreon/svelte-compat",
-  "bundle": 2524
+  "bundle": 3360,
+  "imports": {
+    "mount": 2177
+  }
 }

@@ -1,7 +1,8 @@
 import { type ComponentFn, h } from '@pyreon/core'
 import { describe, expect, it } from 'vitest'
+import { userEvent } from 'vitest/browser'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
-import { createApp, defineAsyncComponent, ref, isRef, unref } from './index'
+import { createApp, defineAsyncComponent, defineComponent, reactive, ref, isRef, unref } from './index'
 import { jsx } from './jsx-runtime'
 
 /**
@@ -78,5 +79,67 @@ describe('@pyreon/vue-compat — createApp root in real Chromium', () => {
     expect(el.textContent).toBe('count 1')
     unmount()
     el.remove()
+  })
+})
+
+describe('@pyreon/vue-compat — typing into a form with real keys', () => {
+  interface Form {
+    name: string
+  }
+
+  /** Types "hello" into a field of what `makeForm` gives, sends the form, and says what was sent and what has the focus. */
+  async function typeAndSend(makeForm: () => Form): Promise<[sent: string, focus: string]> {
+    let sent = ''
+    const Page = defineComponent({
+      setup() {
+        const form = makeForm()
+
+        return () =>
+          jsx('form', {
+            onSubmit: (event: Event) => {
+              event.preventDefault()
+              sent = form.name
+            },
+            children: [
+              jsx('input', { value: form.name, onInput: (event: Event) => (form.name = (event.target as HTMLInputElement).value) }),
+              jsx('button', { children: 'Send' }),
+            ],
+          })
+      },
+    })
+    const el = document.body.appendChild(document.createElement('div'))
+    const unmount = createApp(Page).mount(el)
+    await userEvent.click(el.querySelector('input')!)
+    await userEvent.keyboard('hello')
+    const focus = document.activeElement!.tagName
+    await userEvent.click(el.querySelector('button')!)
+    unmount()
+    el.remove()
+
+    return [sent, focus]
+  }
+
+  it('an object in a ref: the whole word arrives, in the field that had the focus', async () => {
+    expect(await typeAndSend(() => ref({ name: '' }).value)).toEqual(['hello', 'INPUT'])
+  })
+
+  // Unlike Vue: each letter asks for a render, and that builds the field anew
+  // without the focus. These two change once a render updates the page in place.
+  it.each<[string, () => Form]>([
+    ['a string in a ref', () => {
+      const name = ref('')
+
+      return {
+        get name() {
+          return name.value
+        },
+        set name(value) {
+          name.value = value
+        },
+      }
+    }],
+    ['a reactive() object of the component', () => reactive({ name: '' })],
+  ])('%s: only the first letter arrives', async (_what, makeForm) => {
+    expect(await typeAndSend(makeForm)).toEqual(['h', 'BODY'])
   })
 })

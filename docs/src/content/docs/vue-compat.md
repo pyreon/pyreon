@@ -16,40 +16,44 @@ The compat layer is at **near-full public-API parity** with Vue, not complete pa
 :::code-group
 
 ```bash [npm]
-npm install @pyreon/vue-compat
+npm install @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+npm install -D vite @pyreon/vite-plugin
 ```
 
 ```bash [bun]
-bun add @pyreon/vue-compat
+bun add @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+bun add -d vite @pyreon/vite-plugin
 ```
 
 ```bash [pnpm]
-pnpm add @pyreon/vue-compat
+pnpm add @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+pnpm add -D vite @pyreon/vite-plugin
 ```
 
 ```bash [yarn]
-yarn add @pyreon/vue-compat
+yarn add @pyreon/vue-compat @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
+yarn add -D vite @pyreon/vite-plugin
 ```
 
 :::
 
 ## Quick Start
 
-Replace your Vue imports:
+**1. Turn the layer on** in the Vite config:
 
-```tsx
-// Before
-import { ref, computed, watch, onMounted, defineComponent } from 'vue'
+```ts title="vite.config.ts"
+import pyreon from '@pyreon/vite-plugin'
+import { defineConfig } from 'vite'
 
-// After
-import { ref, computed, watch, onMounted, defineComponent } from '@pyreon/vue-compat'
+export default defineConfig({ plugins: [pyreon({ compat: 'vue' })] })
 ```
 
-A complete counter component:
+The option points every import from `vue` to this package, and it lets the layer handle the JSX of your app.
 
-```tsx
-import { ref, computed, watch, onMounted, defineComponent, h } from '@pyreon/vue-compat'
-import { createApp } from '@pyreon/vue-compat'
+**2. Keep your code.** The imports stay as they are:
+
+```tsx title="src/main.tsx"
+import { computed, createApp, defineComponent, onMounted, ref, watch } from 'vue'
 
 const Counter = defineComponent({
   name: 'Counter',
@@ -57,20 +61,16 @@ const Counter = defineComponent({
     const count = ref(0)
     const doubled = computed(() => count.value * 2)
 
-    watch(count, (newVal, oldVal) => {
-      console.log(`count: ${oldVal} -> ${newVal}`)
+    watch(count, (value, previous) => {
+      console.log(`count: ${previous} -> ${value}`)
     })
 
-    onMounted(() => {
-      console.log('Counter mounted')
-    })
+    onMounted(() => console.log('Counter is on the page'))
 
     return () => (
-      <div>
-        <p>Count: {count.value}</p>
-        <p>Doubled: {doubled.value}</p>
-        <button onClick={() => count.value++}>+1</button>
-      </div>
+      <button class="counter" onClick={() => count.value++}>
+        {count.value} times two is {doubled.value}
+      </button>
     )
   },
 })
@@ -78,32 +78,100 @@ const Counter = defineComponent({
 createApp(Counter).mount('#app')
 ```
 
+Components are functions with JSX: the layer does not read `.vue` files. You can also import from `@pyreon/vue-compat` directly, which is the same code. The examples below do that.
+
+Pyreon's own hooks work in these components too: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
+
 ## Key Differences from Vue 3
 
 | Behavior                   | Vue 3                                    | @pyreon/vue-compat                                            |
 | -------------------------- | ---------------------------------------- | ------------------------------------------------------------- |
 | Reactive engine            | Vue's Proxy-based reactivity             | Pyreon's signal-based reactivity                              |
-| `deep` option in `watch()` | Controls deep observation                | **Supported** -- `deep: true` tracks every nested property of a `reactive()` value the source returns; `watch(reactiveObj, cb)` is deep, as in Vue. A `ref()` holding a plain object stays shallow |
+| `deep` option in `watch()` | Controls deep observation                | **Supported** -- `deep: true`, or a number of levels, tracks what is inside a `reactive()` value the source returns; `watch(reactiveObj, cb)` is deep, as in Vue. What is inside a plain object in a `ref()` is not tracked |
 | `computed` setter          | Supported via getter/setter object       | **Supported** -- `computed({ get, set })` is writable; the getter-only form is readonly (throws on write, like Vue) |
-| `shallowRef`               | Separate shallow implementation          | Identical to `ref()` -- Pyreon signals are inherently shallow |
-| `shallowReactive`          | Separate shallow implementation          | Same as `reactive()` in practice                              |
-| `readonly`                 | Vue's full readonly reactive proxy       | Simple Proxy that throws on set/delete                        |
+| `ref`                      | Deep: a change inside an object is tracked | Keeps its value as it is: replace the object, call `triggerRef()`, or use `reactive()` |
+| `reactive`                 | Deep, one proxy per object               | Deep, one proxy per object in each component                  |
+| `readonly`                 | A write is ignored, with a warning in development | A write throws an error, on nested objects too |
 | `defineComponent`          | Supports Options API and Composition API | **Composition API only** (setup function)                     |
 | Templates                  | `<template>` with compilation            | Not supported -- use JSX or `h()` render functions            |
-| Components                 | Run setup once, re-render via template   | Run setup **once**, return a render function                  |
+| Components                 | Run setup once, re-render via template   | Run `setup()` again on **every** render. Refs, computeds, watchers and lifecycle hooks keep what the first run made; any other statement in it runs again |
 | Plugins / directives       | `app.use()`, `v-model`, `v-if`, etc.     | `app.use(plugin)` calls `plugin.install(app)`; the app has only `mount`, `use` and `provide`, so a plugin that needs `app.component`, `app.directive` or `app.config` fails. Directives are not supported |
+| A render that throws, no boundary | Production shows nothing in its place, development keeps the old content | Keeps the old content and reports the error |
 | Lifecycle timing           | `beforeMount` vs `mounted` distinction   | No distinction -- both map to `onMount`                       |
+
+## What to change
+
+**Shared state is read in a function.** A `ref` or `reactive` object from outside the component keeps its first value when you read it directly in the JSX, and so does a `computed` over it ([#5450](https://github.com/pyreon/pyreon/issues/5450)). Write the read as a function:
+
+```tsx
+const cart = ref<string[]>([])
+
+const CartButton = defineComponent({
+  setup() {
+    return () => <button onClick={() => (cart.value = [...cart.value, 'Tea'])}>{() => cart.value.length} items</button>
+  },
+})
+```
+
+State that the component creates itself, or gets with `inject`, needs no change.
 
 ## Known limitation: a parent re-render mounts its children again
 
 When a component re-renders, the compat layer mounts its child components again instead of updating them in place. In `@pyreon/vue-compat` the child is a new instance: its `ref` / `reactive` state created in `setup()` starts over and its DOM is rebuilt. A prop's default factory (`default: () => ({ … })`) runs again for the new instance, so the child gets a new default object, and changes made to the previous one are gone; within one instance the factory runs once, across the component's own re-renders. Vue keeps the child and updates it.
 
+The component's own elements are made again too, so a template ref gets the new element on each update. Read it in `onMounted`, `onUpdated`, a handler or a watcher. Store the element in a `ref`, a number in a `ref`, and write only when it changes (a `ref` ignores a number it already holds):
+
+```tsx
+const height = ref(0)
+
+return () => (
+  <p ref={(el) => { if (el) height.value = el.offsetHeight }}>{height.value}</p>
+)
+```
+
+An element that stores itself asks for a render only when a render has read that place, and only when the element appears or goes: `box.value ? 'on the page' : 'not yet'` is right after a second render, and so is the length of a list that function refs fill. A component still renders without end when one of these happens on every update:
+
+- a watcher copies the element into a second `ref`;
+- a watcher or `onUpdated` stores a new object, such as `el.getBoundingClientRect()`.
+
+A template ref shown only by a function that Pyreon calls later (a `<TransitionGroup>` row, a function fallback of core's `<Suspense>`) or by a `computed` of `@pyreon/reactivity` can keep showing the old element. Tracked in [#5249](https://github.com/pyreon/pyreon/issues/5249).
+
+A field is made again too, so it loses the focus while somebody types. That happens when each letter asks for a render: with a string in a ref (`name.value = …`), and with a `reactive()` object of the component. A write **inside** the object of a ref asks for none, so keep a form there:
+
+```tsx
+const form = ref({ name: '', email: '' })
+
+return () => (
+  <form onSubmit={(e) => { e.preventDefault(); save(form.value) }}>
+    <input value={form.value.name} onInput={(e) => { form.value.name = e.currentTarget.value }} />
+  </form>
+)
+```
+
+`save()` gets every letter. Text beside the field that shows the value does not follow: `triggerRef(form)` updates it, and takes the focus as well.
+
+Three kinds of template ref that Vue has are missing: a `ref` on a component stays `null`, a string ref (`ref="box"`, with or without `useTemplateRef`) does nothing, and one `ref` on every element of a list holds only the last element. Use a function `ref` for a list.
+
 What works today:
 
-- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child, or lift it into the parent and pass it down.
+- Keep state that must survive in a store, or in a `ref`, `reactive` or signal created outside the component. Read it in a function, `{() => count.value}`: a component does not render again when such state changes, so `{count.value}` keeps the old value (Vue follows it). Or lift the state into the parent and pass it down.
 - Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
 
 Real reconciliation, which updates children in place, is planned.
+
+## Pyreon's own hooks in a component
+
+`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work in a component of this layer. When the state of the component changes, its body runs again and calls them all again. There are two kinds.
+
+**The hooks of `@pyreon/hooks`, and `useSubscription()` and `useSSE()`, last as long as the component calls them.** A timer goes on, a debounced callback keeps its last call, `useToggle()` keeps its state, and a connection stays open. A callback is that of the last run, and a value they start with, such as the one of `useCounter(1)`, counts once. Two calls of the same hook are told apart by their order: do not call one of them in an `if`.
+
+Read what such a hook gives in a function: `{() => size().width}`. The body runs again for the component's own state only, so `{size().width}` keeps the first value.
+
+**`onMount()`, `effect()` and what is made of them (`useHead()`, `useQuery()`, `useStorage()`, `useUpdateEffect()`) belong to one run of the body.** What the last run set up ends, and the new run sets it up anew.
+
+`onMount()` runs again after every run of the body. To load data once, use `onMounted()` of this layer. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`.
+
+So a `signal()` or a `useForm()` made in the body starts over when that happens. Keep state that has to last in `ref()` or `reactive()`. A component marked with [`nativeCompat()`](/docs/native-compat) runs its body once, as in Pyreon, until a component around it renders again. It cannot use the hooks of this layer.
 
 ## API Reference
 
@@ -159,6 +227,8 @@ list.value.push(4)
 triggerRef(list)
 ```
 
+Writing the same array back does not update either, as in Vue: after `list.value.sort()`, `list.value = list.value` changes nothing. Use `triggerRef(list)` or a new array.
+
 For deep reactivity, use `reactive()` instead of `ref()`.
 
 #### `shallowRef`
@@ -167,28 +237,12 @@ For deep reactivity, use `reactive()` instead of `ref()`.
 function shallowRef<T>(value: T): Ref<T>
 ```
 
-Identical to `ref()`. Pyreon signals are inherently shallow -- they do not perform deep conversion. This function exists for API compatibility with Vue 3.
+The same as `ref()`, which keeps its value as it is too. Only `isShallow()` tells them apart. In Vue `ref()` is deep, so leave `shallowRef()` where ported code has it:
 
 ```tsx
-// These two are equivalent in Pyreon:
-const a = ref({ count: 0 })
-const b = shallowRef({ count: 0 })
-```
-
-In Vue 3, `shallowRef` skips deep conversion of the inner value, while `ref` deeply converts it. In Pyreon, neither performs deep conversion, so the distinction does not exist at runtime.
-
-#### `ref` vs `shallowRef` -- When Does It Matter?
-
-It does not matter in Pyreon. Use whichever name makes your intent clearer to other developers reading the code. If you are migrating from Vue 3, you can leave `shallowRef` calls as-is.
-
-```tsx
-// Vue 3: shallowRef is meaningful because ref() deeply converts
-import { shallowRef } from 'vue'
-const heavyData = shallowRef(someLargeObject) // avoids deep Proxy wrapping
-
-// Pyreon: both behave the same -- signals are always shallow
-import { shallowRef, ref } from '@pyreon/vue-compat'
-const heavyData = shallowRef(someLargeObject) // same as ref(someLargeObject)
+const rows = shallowRef(tenThousandRows)
+rows.value = nextRows // tracked
+rows.value.push(row) // not tracked, triggerRef(rows) tells about it
 ```
 
 #### `triggerRef`
@@ -291,7 +345,8 @@ const count = ref(2)
 const doubled = computed(() => count.value * 2)
 
 doubled.value // 4
-doubled.value = 10 // throws: "Cannot set value of a computed ref"
+// @ts-expect-error TypeScript sees it too
+doubled.value = 10 // throws: Cannot set value of a computed ref
 ```
 
 Computed values are lazy and cached -- the getter function only re-runs when a dependency changes:
@@ -350,13 +405,17 @@ const doubled = computed(() => _internal.value * 2)
 function reactive<T extends object>(obj: T): T
 ```
 
-Creates a deeply reactive proxy backed by Pyreon's `createStore()`. Each property is backed by its own signal, so mutations trigger only the affected subscribers.
+Creates a deeply reactive proxy of an object, an array, a `Map` or a `Set`. A property has a signal from the moment an effect, a `computed` or a watcher reads it, so a change runs only what reads that property, and a list that only a render reads costs one proxy per row.
 
 As in Vue:
 
 - A ref stored in a property reads as its value and is written through on assignment (`reactive({ count })` → `state.count` is a number; `state.count = 5` sets `count.value`). Array elements keep their refs.
-- `reactive(raw)` returns the same proxy every time for the same object, and `reactive(proxy)` returns `proxy`.
-- `Map` and `Set` (top level or nested) are reactive: `get`, `has`, `size` and iteration are tracked, and `set` / `add` / `delete` / `clear` notify when they change something. Tracking is per collection, not per key, so reading `map.get('a')` also re-runs on `map.set('b', …)`.
+- An object has one proxy in a component: `reactive(raw)` returns the same one every time, and `reactive(proxy)` returns `proxy`. So `state.selected === row` works for a row of the same component, and `list.includes(row)` with the object or any proxy of it. In Vue there is one for the whole app; here compare rows of two components with `toRaw()`.
+- What is stored is the object, not the proxy: `state.user = reactive(user)` puts `user` into the source object.
+- `Map` and `Set` (top level or nested) are reactive per key: `map.get('a')` runs again on `map.set('a', …)`, not on `map.set('b', …)`.
+- A `Date`, a DOM element, a frozen object, a VNode and what `markRaw()` marked are handed out as they are, at any depth.
+
+A component renders again after a write that goes through state it made itself, at any depth. A write that goes through a store, or through the state of another component, asks this one for no render, also when it holds the same object. Read such state in a function, `{() => state.count}` (see [the known limitation](#known-limitation-a-parent-re-render-mounts-its-children-again)).
 
 ```tsx
 const state = reactive({ count: 0, user: { name: 'Alice' } })
@@ -410,17 +469,14 @@ state.notifications.push({ id: 1, message: 'Welcome!' })
 function shallowReactive<T extends object>(obj: T): T
 ```
 
-Same as `reactive()` in practice. Pyreon's `createStore()` handles both cases. This function exists for API compatibility with Vue 3.
+Follows only the properties of the object itself. What is in them stays as it is: a nested object is not reactive, and a ref is not unwrapped.
 
 ```tsx
-// These two are equivalent in Pyreon:
-const a = reactive({ count: 0, nested: { value: 1 } })
-const b = shallowReactive({ count: 0, nested: { value: 1 } })
+const state = shallowReactive({ count: 0, nested: { value: 1 } })
+state.count++ // tracked
+state.nested.value = 2 // not tracked
+state.nested = { value: 3 } // tracked
 ```
-
-#### `reactive` vs `shallowReactive` in Pyreon
-
-In Vue 3, `shallowReactive` only tracks root-level properties, while `reactive` recursively wraps nested objects. In Pyreon, `createStore()` uses per-property signals, so the distinction does not apply in the same way. Both are backed by `createStore()`.
 
 #### `readonly`
 
@@ -428,12 +484,13 @@ In Vue 3, `shallowReactive` only tracks root-level properties, while `reactive` 
 function readonly<T extends object>(obj: T): Readonly<T>
 ```
 
-Returns a proxy that throws on any mutation attempt (set or delete). Useful for exposing state that should not be mutated by consumers.
+Returns a proxy that throws when someone sets or deletes a property, on nested objects and arrays too. Useful for state that others may read but not change. Reads of a `reactive()` source are tracked.
 
 ```tsx
 const config = readonly({ apiUrl: '/api', debug: false })
 config.apiUrl // '/api' -- reads work normally
-config.apiUrl = '/v2' // throws: 'Cannot set property "apiUrl" on a readonly object'
+// @ts-expect-error TypeScript sees it too
+config.apiUrl = '/v2' // throws: Cannot set property "apiUrl" on a readonly object
 ```
 
 Nested readonly objects:
@@ -451,25 +508,12 @@ const settings = readonly({
 })
 
 settings.database.host // 'localhost' -- nested reads work
-settings.database = { host: 'remote', port: 5432 } // throws
+settings.database.port = 1 // throws as well
 ```
 
-Note that `readonly` only traps direct property writes on the proxy. Nested objects are **not** deeply wrapped in readonly proxies:
+For a view that protects only the first level, use `shallowReadonly`. There, `settings.database.port = 1` works.
 
-```tsx
-const data = { inner: { count: 0 } }
-const ro = readonly(data)
-
-// This throws (setting a property on the readonly proxy):
-ro.inner = { count: 1 } // Error!
-
-// But this does NOT throw (mutating the nested object directly):
-ro.inner.count = 1 // Works -- the inner object is not wrapped
-```
-
-If you need deep immutability, freeze the object with `Object.freeze()` or use `readonly(reactive(obj))` and avoid direct references to nested objects.
-
-**Difference from Vue:** Uses a simple Proxy with a throwing set trap, rather than Vue's full readonly reactive system. Vue's `readonly()` deeply wraps nested objects; Pyreon's does not.
+**Difference from Vue:** a write throws an error. Vue prints a warning in development and ignores the write.
 
 #### Combining `reactive` and `readonly`
 
@@ -502,7 +546,8 @@ import { state, increment } from './store'
 function Counter() {
   return (
     <div>
-      <p>Count: {state.count}</p>
+      {/* a function, because the state was created outside the component */}
+      <p>Count: {() => state.count}</p>
       <button onClick={increment}>+1</button>
       {/* state.count = 99 would throw */}
     </div>
@@ -631,7 +676,7 @@ function watch<T>(
 
 interface WatchOptions {
   immediate?: boolean // Fire cb immediately with current value
-  deep?: boolean // Track nested properties of the (reactive) value the source returns
+  deep?: boolean | number // Track what is inside the value the source returns, at every depth or so many levels
   flush?: 'pre' | 'post' | 'sync' // 'pre' (default) batches one tick's changes into one call; 'sync' fires per change
 }
 ```
@@ -719,7 +764,7 @@ state.nested.count = 5 // all three fire
 state.tags.push('b') // only the first fires
 ```
 
-`deep` follows `reactive()` data only: a `ref()` holding a plain object does not track its inner properties (see `ref` above).
+`watch(list, cb)` on a ref calls back when `list.value` is replaced and after `triggerRef(list)`. `deep` follows `reactive()` data only: a `ref()` holding a plain object does not track its inner properties (see `ref` above). A number is a depth: `deep: 1` tracks the properties of the value, not what is in them.
 
 **Stopping a watcher:**
 
@@ -735,10 +780,13 @@ count.value = 2 // nothing -- watcher is disposed
 #### `watchEffect`
 
 ```ts
-function watchEffect(fn: () => void): () => void
+function watchEffect(
+  fn: (onCleanup: (fn: () => void) => void) => void,
+  options?: { flush?: 'pre' | 'post' | 'sync' },
+): () => void
 ```
 
-Runs `fn` immediately and re-runs it whenever its tracked dependencies change. Returns a stop function. Unlike `watch`, it does not provide old/new values and does not require specifying the source explicitly.
+Runs `fn` immediately and re-runs it whenever its tracked dependencies change. Returns a stop function. Unlike `watch`, it does not provide old/new values and does not require specifying the source explicitly. `flush` decides what a server render does. In a browser the effect runs at once on every change.
 
 ```tsx
 const count = ref(0)
@@ -781,7 +829,7 @@ lastName.value = 'Jones'
 ```tsx
 const searchQuery = ref('')
 
-watchEffect(() => {
+watchEffect((onCleanup) => {
   const query = searchQuery.value
   if (!query) return
 
@@ -790,23 +838,28 @@ watchEffect(() => {
     .then((r) => r.json())
     .then((data) => console.log(data))
 
-  // Note: Pyreon does not have a cleanup callback like Vue 3's onCleanup.
-  // If you need cancellation, use watch() and manage the AbortController manually.
+  onCleanup(() => controller.abort())
 })
 ```
+
+**On a server** a watcher made in `setup` follows Vue's rule:
+
+- `watchEffect` and `watch` with `immediate` run once and are stopped at once, with their cleanup.
+- With `flush: 'sync'` (also `watchSyncEffect`) a watcher follows every change until the render ends. Inside your own `runWithRequestContext` it follows until that request ends.
+- Any other never runs: `watch` without `immediate`, `watchPostEffect`, `watchEffect` with `flush: 'post'`.
 
 **`watch` vs `watchEffect`:**
 
 | Feature          | `watch`                                   | `watchEffect`                |
 | ---------------- | ----------------------------------------- | ---------------------------- |
 | Source           | Explicit ref or getter                    | Implicit -- tracks all reads |
-| Runs immediately | Only with `&#123; immediate: true &#125;` | Always                       |
+| Runs immediately | Only with `{ immediate: true }` | Always                       |
 | Old/new values   | Yes                                       | No                           |
 | Use case         | React to specific changes                 | Sync side effects with state |
 
 ### Lifecycle Hooks
 
-All lifecycle hooks must be called during component setup (inside `defineComponent`'s `setup` function).
+All lifecycle hooks must be called during component setup (inside `defineComponent`'s `setup` function). None of them runs on a server, as in Vue.
 
 #### `onMounted`
 
@@ -899,6 +952,14 @@ const AutoScroll = defineComponent({
 })
 ```
 
+#### `onBeforeUpdate`
+
+```ts
+function onBeforeUpdate(fn: () => void): void
+```
+
+Runs before the component renders again, never before the first render. The page still shows the old content, so it is the place to read a scroll position. A value it writes is in the render that follows and does not cause another one.
+
 #### `onBeforeMount`
 
 ```ts
@@ -915,6 +976,68 @@ function onBeforeUnmount(fn: () => void): void
 
 Maps to `onUnmount`. Pyreon does not have a separate pre-unmount phase, so `onBeforeUnmount` and `onUnmounted` behave identically.
 
+#### `onServerPrefetch`
+
+```ts
+function onServerPrefetch(fn: () => unknown): void
+```
+
+A server render waits for `fn` before it renders the component, with `renderToString` and with a stream. A browser never calls it, so load there what the server did not send:
+
+```tsx
+const Profile = defineComponent({
+  setup() {
+    const users = useUserStore()
+
+    onServerPrefetch(() => users.load())
+
+    onMounted(() => {
+      if (!users.current) users.load()
+    })
+
+    return () => <h1>{users.current?.name}</h1>
+  },
+})
+```
+
+- As in Vue, the data does not travel to the browser by itself. Send what the page needs, or the browser starts with the empty state and draws the component again.
+- The callbacks of one component run together. Those of two components beside each other run one after the other (in Vue together), so put requests that belong to one page into one component.
+- A callback that fails is logged and goes to `registerErrorHandler`; the component renders without its data. A `redirect()` or `notFound()` in it answers the request.
+- A component that returns its elements directly instead of a render function runs a second time when its data is there.
+
+#### `onErrorCaptured`
+
+```ts
+function onErrorCaptured<TError = Error>(
+  hook: (error: TError, instance: null, info: string) => boolean | void,
+): void
+```
+
+Called for an error in a component **below** this one: in its setup, render function, lifecycle hooks (also after an `await`), watchers, event handlers, `onServerPrefetch`, and in an async component that does not load. The nearest component is asked first. Return `false` to stop the error; otherwise it goes on to the next component above, and to an `<ErrorBoundary>`.
+
+```tsx
+const Panel = defineComponent({
+  setup(props: { children?: VNodeChild }) {
+    const failed = ref('')
+
+    onErrorCaptured((error, _instance, info) => {
+      failed.value = `${error.message} (${info})`
+
+      return false
+    })
+
+    return () => (failed.value ? <p role="alert">{failed.value}</p> : props.children)
+  },
+})
+```
+
+A component whose error was stopped shows nothing until its next render succeeds. What differs from Vue:
+
+- `instance` is always `null`; `info` has the texts of Vue's development build (`'render function'`, `'mounted hook'`, `'watcher callback'`, …) in production too.
+- An error nobody stops is logged, and the rest of the page stays. Vue's `mount()` throws it.
+- An error inside a `computed` is logged there and reads as `undefined`, so the hook does not get it.
+- An async component with an `errorComponent` shows that one and does not call the hook.
+
 #### Lifecycle Hook Summary
 
 | Vue 3 Hook        | Pyreon Mapping | Notes                                    |
@@ -924,8 +1047,9 @@ Maps to `onUnmount`. Pyreon does not have a separate pre-unmount phase, so `onBe
 | `onBeforeUnmount` | `onUnmount`    | No separate pre-unmount phase            |
 | `onUnmounted`     | `onUnmount`    | Identical to `onBeforeUnmount` in Pyreon |
 | `onUpdated`       | `onUpdate`     | Fires after reactive updates             |
-| `onBeforeUpdate`  | Not available  | Use `watch`/`watchEffect` instead        |
-| `onErrorCaptured` | Exported, never invoked | Stored for compatibility but never called — use `<ErrorBoundary>` from `@pyreon/core` |
+| `onBeforeUpdate`  | Before the next render | The page still shows the old content |
+| `onServerPrefetch` | Server render waits for it | Never called in a browser           |
+| `onErrorCaptured` | Asked for errors below   | Before an `<ErrorBoundary>` further out  |
 | `onRenderTracked` / `onRenderTriggered` | Exported, no-op | Dev-only hooks with no Pyreon equivalent |
 | `onActivated`     | Not available  | `<KeepAlive>` works (see below) but does not emit activation hooks |
 | `onDeactivated`   | Not available  | `<KeepAlive>` works (see below) but does not emit deactivation hooks |
@@ -936,9 +1060,10 @@ Maps to `onUnmount`. Pyreon does not have a separate pre-unmount phase, so `onBe
 
 ```ts
 function nextTick(): Promise<void>
+function nextTick<R>(fn: () => R | Promise<R>): Promise<R>
 ```
 
-Returns a Promise that resolves after all pending reactive updates have flushed. Useful when you need to read the DOM after a reactive state change.
+Returns a Promise that resolves after all pending reactive updates have flushed. With a callback, it runs the callback then and resolves with what it returned. Useful when you need to read the DOM after a reactive state change.
 
 ```tsx
 count.value = 42
@@ -1006,7 +1131,7 @@ Injects a value provided by an ancestor component. Returns `defaultValue` if no 
 const Child = defineComponent({
   setup() {
     const theme = inject(ThemeKey, { color: 'gray', fontSize: 14 })
-    return () => <div style={{ color: theme.color }}>Themed</div>
+    return () => <div style={{ color: theme?.color }}>Themed</div>
   },
 })
 ```
@@ -1102,14 +1227,14 @@ const Display = defineComponent({
 #### `defineComponent`
 
 ```ts
-function defineComponent<P extends Props>(
+function defineComponent<P extends object>(
   options: ComponentOptions<P> | ((props: P) => VNodeChild),
 ): ComponentFn<P>
 
 interface ComponentOptions<P> {
-  setup: (props: P, ctx?: SetupContext) => (() => VNodeChild) | VNodeChild
+  setup: (props: P, ctx: SetupContext) => (() => VNodeChild) | VNodeChild
   name?: string
-  props?: Record<string, unknown>
+  props?: PropsOption // names, or a declaration per name: `setup` gets their types
 }
 
 type SetupContext = {
@@ -1121,7 +1246,48 @@ type SetupContext = {
 
 Defines a component. Accepts either an options object with a `setup` function, or a plain function component.
 
-**The `props` option** works as in Vue. It takes an array of names (`props: ['title']`) or an object whose values are a type (`String`, `Number`, `Boolean`, `Array`, `Object`, `Function`, `Symbol`, `BigInt`, a class, an array of these, or `null` for any) or a declaration `{ type, required, default, validator }`. Declared names are left out of `ctx.attrs`. A `default` applies when the prop is absent or `undefined`. A function default is a factory: it is called once per component instance with the raw props, unless `type` is `Function`, and the component's re-renders get the same object back. A `Boolean` prop is `false` when absent (and it has no default), and `true` when passed `''` or its own hyphenated name (`disabled="disabled"`, `ariaHidden="aria-hidden"`), unless `String` comes before `Boolean` in its type list. A `Boolean` prop passed `undefined` explicitly takes its default, or stays `undefined` without one, as in Vue. One known gap: a parent re-render rebuilds its child components, so a child's default factory runs again then, just as the child's `ref`s start over (#5249). A prop with a default stays reactive: when the parent later passes a value, `props.x` returns it. In development, a missing `required` prop, a value of the wrong `type` and a `validator` that returns `false` each log a `[Pyreon]` warning. The checks run when the component is set up, not on later updates. Type props for TypeScript with the generic (`defineComponent<UserCardProps>(…)`). Without `props`, `ctx.attrs` holds every passed prop.
+**The `props` option** works as in Vue. It takes an array of names (`props: ['title']`) or an object whose values are a type (`String`, `Number`, `Boolean`, `Array`, `Object`, `Function`, `Symbol`, `BigInt`, a class, an array of these, or `null` for any) or a declaration `{ type, required, default, validator }`. Declared names are left out of `ctx.attrs`. A `default` applies when the prop is absent or `undefined`. A function default is a factory: it is called once per component instance with the raw props, unless `type` is `Function`, and the component's re-renders get the same object back. A `Boolean` prop is `false` when absent (and it has no default), and `true` when passed `''` or its own hyphenated name (`disabled="disabled"`, `ariaHidden="aria-hidden"`), unless `String` comes before `Boolean` in its type list. A `Boolean` prop passed `undefined` explicitly takes its default, or stays `undefined` without one, as in Vue. One known gap: a parent re-render rebuilds its child components, so a child's default factory runs again then, just as the child's `ref`s start over (#5249). A prop with a default stays reactive: when the parent later passes a value, `props.x` returns it. In development, a missing `required` prop, a value of the wrong `type` and a `validator` that returns `false` each log a `[Pyreon]` warning. The checks run when the component is set up, not on later updates. Without `props`, `ctx.attrs` holds every passed prop.
+
+**Types.** `setup` gets the types of its props from the `props` option, as in Vue. `PropType` says more than the constructor can:
+
+```tsx
+import { defineComponent, h, type PropType } from 'vue'
+
+const Tags = defineComponent({
+  props: {
+    label: { type: String, required: true }, // string
+    tags: { type: Array as PropType<string[]>, default: () => [] }, // string[]
+    size: [String, Number], // string | number | undefined
+    open: Boolean, // boolean
+  },
+  setup(props) {
+    return () => h('p', null, props.label, props.tags.join(', '))
+  },
+})
+```
+
+`ExtractPropTypes` and `ExtractPublicPropTypes` give the same types for a declaration of its own. You can also name the types yourself, with `defineComponent<UserCardProps>(…)` or on the parameter of `setup`. Then TypeScript also checks what a parent passes. With types from the `props` option it does not yet: in development a wrong value logs a warning.
+
+**Difference from Vue:** undeclared props stay in `ctx.attrs`. Vue also puts them on the component's root element, so `<Button class="big" onClick={save} />` styles the button and handles its click even when `Button` declares neither. Here the root element does not get them: spread them yourself.
+
+```tsx
+interface ButtonProps {
+  label: string
+  class?: string
+  onClick?: () => void
+}
+
+const Button = defineComponent<ButtonProps>({
+  props: ['label'],
+  setup(props, { attrs }) {
+    return () => (
+      <button {...attrs} class={`btn ${attrs.class ?? ''}`}>
+        {props.label}
+      </button>
+    )
+  },
+})
+```
 
 **Options object with named component:**
 
@@ -1147,7 +1313,7 @@ const MyComp = defineComponent((props) => {
 **With typed props:**
 
 ```tsx
-interface UserCardProps {
+type UserCardProps = {
   name: string
   email: string
   avatar?: string
@@ -1186,18 +1352,18 @@ The setup function can return either a render function (called on every re-rende
 ```tsx
 // Returning a render function (recommended for reactive components)
 const Dynamic = defineComponent({
-setup() {
-  const count = ref(0)
-  // This function is called on every render
-  return () => <p>{count.value}</p>
-},
+  setup() {
+    const count = ref(0)
+    // This function is called on every render
+    return () => <p>{count.value}</p>
+  },
 })
 
 // Returning a VNode directly (for static content)
 const Static = defineComponent({
-setup() {
-  return <p>I never change</p>
-},
+  setup() {
+    return <p>I never change</p>
+  },
 })
 ```
 
@@ -1309,7 +1475,7 @@ leaveActiveClass?: string
 leaveToClass?: string
 moveClass?: string
 items: () => T[]
-keyFn: (item: T, index: number) => string | number
+by: (item: T, index: number) => string | number
 render: (item: T, index: number) => VNode
 onBeforeEnter?: (el: HTMLElement) => void
 onAfterEnter?: (el: HTMLElement) => void
@@ -1331,7 +1497,7 @@ setup() {
       tag="ul"
       name="list"
       items={() => items.value}
-      keyFn={(it) => it.id}
+      by={(it) => it.id}
       render={(it) => <li class="item">{it.id}</li>}
     />
   )
@@ -1339,7 +1505,7 @@ setup() {
 })
 ```
 
-**Difference from Vue:** Vue's `<TransitionGroup>` renders its children via slots and reads keys from each child VNode's `key`. Pyreon's API is explicit -- pass `items` (a reactive accessor), `keyFn` (a stable key extractor), and `render` (returns one DOM-element VNode per item). The animation behavior (enter/leave/FLIP-move) is identical. `mode` and `css: false` are **not supported** -- CSS-class transitions only.
+**Difference from Vue:** Vue's `<TransitionGroup>` renders its children via slots and reads keys from each child VNode's `key`. Pyreon's API is explicit -- pass `items` (a reactive accessor), `by` (a stable key extractor), and `render` (returns one DOM-element VNode per item). The animation behavior (enter/leave/FLIP-move) is identical. `mode` and `css: false` are **not supported** -- CSS-class transitions only.
 
 #### `Suspense`
 
@@ -1371,7 +1537,7 @@ setup() {
 
 **Difference from Vue:** Vue resolves `<Suspense>` against any `async setup()` in the subtree and supports `@resolve` / `@pending` / `@fallback` events plus the `timeout` prop. Pyreon's `Suspense` resolves against components carrying a `__loading` accessor (the output of `defineAsyncComponent`), **not** an arbitrary `async setup()`. The events and `timeout` prop are accepted for typechecking but **ignored**.
 
-On the server, `renderToString` and `renderToStream` wait for a `defineAsyncComponent` whose chunk has not loaded yet, so the HTML carries the real content (not the fallback) and hydration adopts it. As in Vue, hydration waits for the loader: if the browser's chunk has not landed when `hydrateRoot` reaches the component, the server nodes stay in place and are hydrated when it does — for a `suspensible: false` component too.
+On the server, `renderToString` and `renderToStream` wait for a `defineAsyncComponent` whose chunk has not loaded yet, so the HTML carries the real content (not the fallback) and hydration adopts it. The loader runs outside of the request, because the chunk is loaded once for all requests. As in Vue, hydration waits for the loader: if the browser's chunk has not landed when `hydrateRoot` reaches the component, the server nodes stay in place and are hydrated when it does — for a `suspensible: false` component too.
 
 #### `defineAsyncComponent` options
 
@@ -1393,7 +1559,7 @@ const AsyncChart = defineAsyncComponent({
 ```
 
 - **`suspensible`** (default `true`): as the direct child of a `<Suspense>`, the boundary's `fallback` shows and the loading/error/delay/timeout options are ignored, as in Vue. `suspensible: false` renders the component's own `loadingComponent` even there. As in Vue, a suspensible component *nested* anywhere below a `<Suspense>` (not only its direct child) makes the nearest boundary show its fallback; the boundary's content stays mounted off-screen meanwhile. A `suspensible: false` component never suspends a boundary.
-- **Errors**: a rejected load goes to `onError` first (which may `retry()`), then renders `errorComponent`, or — without one — is thrown to the nearest `<ErrorBoundary>`. A load that lands after its `timeout` still replaces the error with the component, as in Vue. A failed load is retried by the **next** mount, as in Vue — including the next `<Suspense>` render or server request that asks for it — while an instance already showing the error keeps showing it. (The `<Suspense>` that was holding the component when it failed mounts it once to show the error; that instance does not retry, so a permanently failing loader cannot loop.)
+- **Errors**: a rejected load goes to `onError` first (which may `retry()`), then renders `errorComponent`, or — without one — goes to the `onErrorCaptured` hooks above and the nearest `<ErrorBoundary>`. A load that lands after its `timeout` still replaces the error with the component, as in Vue. A failed load is retried by the **next** mount, as in Vue — including the next `<Suspense>` render or server request that asks for it — while an instance already showing the error keeps showing it. (Every `<Suspense>` that was holding the component when it failed shows the error, without a retry, so a permanently failing loader cannot loop.)
 - **SSR**: the server always waits for the load and renders the component (or `errorComponent`) — for a `suspensible: false` component too, because Vue's server renderer also awaits every async component. `delay` and `timeout` are client-only and never scheduled on the server.
 - **Timers** (`delay`, `timeout`) are per mounted instance and are cleared when the load settles or the component unmounts.
 
@@ -1470,7 +1636,7 @@ setup() {
 })
 ```
 
-**Difference from Vue:** When the component is defined via `defineComponent({ props })`, `useAttrs()` returns the Vue **fallthrough split** — every consumer-supplied attribute that is **not** a declared prop (and not the internal `children` payload). For a plain-function component that declared no props, the split is unknowable, so the **full props object** is returned (honest fallback — read the specific keys you need in that case). Returns an empty object when called outside a component.
+**Difference from Vue:** When the component is defined via `defineComponent({ props })`, `useAttrs()` returns the Vue **fallthrough split** — every consumer-supplied attribute that is **not** a declared prop (and not the internal `children` payload). For a plain-function component that declared no props, the split is unknowable, so the **full props object** is returned (honest fallback — read the specific keys you need in that case). Returns an empty object when called outside a component. Nothing puts the attributes on the root element for you: see [`defineComponent`](#definecomponent).
 
 ### Rendering
 
@@ -1482,53 +1648,23 @@ function h(type: string | ComponentFn, props: Props | null, ...children: VNodeCh
 
 Builds a VNode for manual render functions (variadic children, Pyreon-style). A component passed to `h()` gets the same compat wrapper as a JSX-written one, so it re-renders when its reactive state changes. `Fragment` is exported alongside.
 
-**HTML elements:**
-
 ```tsx
+import { Fragment, h } from '@pyreon/vue-compat'
+
 // <div class="card"><p>Hello</p></div>
-<div class="card">
-<p>Hello</p>
+h('div', { class: 'card' }, h('p', null, 'Hello'))
+
+// <UserCard name="Alice" />
+h(UserCard, { name: 'Alice' })
+
+// <><p>First</p><p>Second</p></>
+h(Fragment, null, h('p', null, 'First'), h('p', null, 'Second'))
+
+// A list
+h('ul', null, ...['Apple', 'Cherry'].map((name) => h('li', { key: name }, name)))
 ```
 
-**Components:**
-
-```tsx
-<UserCard name="Alice" email="alice@example.com" />
-```
-
-**Fragments (multiple root elements):**
-
-```tsx
-<>
-  <p>First</p>
-  <p>Second</p>
-</>
-```
-
-**Dynamic children:**
-
-```tsx
-const items = ['Apple', 'Banana', 'Cherry']
-<ul>{items.map(item => <li>{item}</li>)}</ul>
-```
-
-**Event handlers:**
-
-```tsx
-<button onClick={() => count.value++} onMouseEnter={() => console.log('hover')}>
-  Click me
-</button>
-```
-
-**Style and class:**
-
-```tsx
-<div class="container active" style={{ backgroundColor: 'blue', padding: '16px' }}>
-  Content
-</div>
-```
-
-In most cases, JSX is more ergonomic than `h()`. Use `h()` when you need programmatic VNode construction or when building utility libraries.
+JSX does the same and is easier to read. Use `h()` where the element is only known at run time.
 
 #### `createApp`
 
@@ -1865,13 +2001,13 @@ const KeyTracker = defineComponent({
 
 ### Step-by-Step Migration
 
-**1. Replace imports:**
+**1. Turn the layer on** with `pyreon({ compat: 'vue' })`, as in the [Quick Start](#quick-start). Imports from `vue` can stay:
 
 ```tsx
 // Before
 import { ref, computed, watch, onMounted } from 'vue'
 
-// After
+// After: the same, or directly from the package
 import { ref, computed, watch, onMounted } from '@pyreon/vue-compat'
 ```
 
@@ -1909,15 +2045,15 @@ const MyComp = defineComponent({
 
 **3. Replace Vue directives with JSX patterns:**
 
-| Vue Directive           | JSX Equivalent                                                |
-| ----------------------- | ------------------------------------------------------------- |
-| `v-if="cond"`           | `&#123;cond && <Comp />&#125;`                                |
-| `v-else`                | Ternary: `&#123;cond ? <A /> : <B />&#125;`                   |
-| `v-show="cond"`         | `style=&#123;&#123; display: cond ? '' : 'none' &#125;&#125;` |
-| `v-for="item in items"` | `&#123;items.map(item => <Comp />)&#125;`                     |
-| `v-model="val"`         | `value=&#123;val.value&#125; :onInput='...'`                  |
-| `v-on:click="fn"`       | `onClick=&#123;fn&#125;`                                      |
-| `v-bind:class="cls"`    | `class=&#123;cls&#125;`                                       |
+| Vue directive | JSX |
+| --- | --- |
+| `v-if="cond"` | `{cond && <Comp />}` |
+| `v-else` | `{cond ? <A /> : <B />}` |
+| `v-show="cond"` | `style={{ display: cond ? '' : 'none' }}` |
+| `v-for="item in items"` | `{items.map((item) => <Comp key={item.id} />)}` |
+| `v-model="name"` | `value={name.value} onInput={(e) => (name.value = e.currentTarget.value)}` |
+| `v-on:click="fn"` | `onClick={fn}` |
+| `v-bind:class="cls"` | `class={cls}` |
 
 **4. Replace Options API with Composition API:**
 
@@ -1996,9 +2132,9 @@ createApp(App).mount('#app')
 
 ### Migration Checklist
 
-1. Replace `vue` imports with `@pyreon/vue-compat`.
+1. Turn the layer on with `pyreon({ compat: 'vue' })` in `vite.config.ts`. Imports from `vue` can stay.
 2. Replace `<template>` blocks with render functions returned from `setup()`.
-3. Remove `deep: true` from `watch` options (it is ignored -- Pyreon auto-tracks).
+3. `watch` with `deep: true` works for `reactive()` data. A `ref()` that holds a plain object is shallow: use `reactive()`, or set a new object.
 4. Replace Options API components (`data`, `methods`, `computed`) with Composition API `setup()`.
 5. Writable computed (`computed({ get, set })`) ports as-is -- no change needed.
 6. Replace `app.use()` plugin registrations with direct imports.
@@ -2014,27 +2150,40 @@ createApp(App).mount('#app')
 | `triggerRef`      | Function | Force-trigger ref subscribers                        |
 | `isRef`           | Function | Check if a value is a ref                            |
 | `unref`           | Function | Unwrap a ref or return as-is                         |
+| `toValue`         | Function | Unwrap a ref or call a getter, or return as-is       |
+| `customRef`       | Function | A ref with your own `get` and `set`                  |
 | `computed`        | Function | Create a readonly computed ref                       |
 | `reactive`        | Function | Create a deeply reactive proxy                       |
-| `shallowReactive` | Function | Create a shallow reactive proxy (same as `reactive`) |
-| `readonly`        | Function | Create a readonly proxy                              |
+| `shallowReactive` | Function | Create a proxy that follows the first level only     |
+| `readonly`        | Function | Create a readonly proxy, nested objects included     |
+| `shallowReadonly` | Function | Create a readonly proxy for the first level only     |
+| `isReactive`, `isReadonly`, `isProxy`, `isShallow` | Function | Ask what kind of proxy a value is |
+| `markRaw`         | Function | Keep an object out of `reactive()`, at every level   |
 | `toRaw`           | Function | Get the raw object behind a proxy                    |
 | `toRef`           | Function | Create a ref linked to a reactive property           |
 | `toRefs`          | Function | Convert all properties to refs                       |
 | `watch`           | Function | Watch a source and run a callback on change          |
 | `watchEffect`     | Function | Run a function reactively                            |
+| `watchPostEffect`, `watchSyncEffect` | Function | `watchEffect` with `flush: 'post'` or `flush: 'sync'` |
 | `onMounted`       | Function | Lifecycle: after mount                               |
 | `onUnmounted`     | Function | Lifecycle: on unmount                                |
 | `onUpdated`       | Function | Lifecycle: after update                              |
+| `onBeforeUpdate`  | Function | Lifecycle: before an update, with the old content    |
 | `onBeforeMount`   | Function | Lifecycle: before mount (same as `onMounted`)        |
 | `onBeforeUnmount` | Function | Lifecycle: before unmount (same as `onUnmounted`)    |
+| `onServerPrefetch` | Function | Lifecycle: a server render waits for it             |
+| `onErrorCaptured` | Function | Lifecycle: an error in a component below             |
 | `nextTick`        | Function | Wait for reactive flush                              |
+| `effectScope`, `getCurrentScope`, `onScopeDispose` | Function | Collect effects and stop them together |
 | `provide`         | Function | Provide a value to descendants                       |
 | `inject`          | Function | Inject a value from ancestors                        |
+| `hasInjectionContext` | Function | Whether `inject` can be called here              |
 | `defineComponent` | Function | Define a component                                   |
 | `KeepAlive`         | Function | Keep a child subtree alive (wraps runtime-dom KeepAlive) |
 | `Transition`        | Function | CSS enter/leave transition for a single child        |
 | `TransitionGroup`   | Function | CSS enter/leave + FLIP move for a keyed list         |
+| `Teleport`          | Function | Render children in another place of the page        |
+| `defineAsyncComponent` | Function | Load a component on first use                    |
 | `Suspense`          | Function | Show fallback while an async child loads             |
 | `getCurrentInstance` | Function | Minimal current-component-instance handle            |
 | `useSlots`          | Function | Current component's slots (`default` only)           |
@@ -2043,6 +2192,7 @@ createApp(App).mount('#app')
 | `Fragment`        | Symbol   | Fragment for multiple root elements                  |
 | `createApp`       | Function | Create an application instance                       |
 | `batch`           | Function | Batch multiple reactive writes                       |
+| `version`         | String   | `3.5.0-pyreon`                                       |
 | `Ref`             | Type     | Ref interface                                        |
 | `ComputedRef`     | Type     | Computed ref interface                               |
 | `WatchOptions`    | Type     | Watch options interface                              |

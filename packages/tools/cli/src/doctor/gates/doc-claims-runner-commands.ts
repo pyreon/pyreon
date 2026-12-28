@@ -5,8 +5,8 @@
  * inside source files, the narrow, reasoned allowances, and the finding.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join, relative } from 'node:path'
+import { loadTs } from '../../typescript'
 import type { Finding } from '../types'
 
 /**
@@ -14,6 +14,7 @@ import type { Finding } from '../types'
  * CLI output, error and diagnostic `fix` text, generated READMEs and scripts.
  * Only string and template-literal text is checked (see `stringLiteralText`);
  * tests, fixtures, type declarations and build output are not shipped prose.
+ * `vscode` is an editor extension next to a package's source.
  */
 export function commandSourceFiles(repoRoot: string): string[] {
   const out: string[] = []
@@ -32,7 +33,7 @@ export function commandSourceFiles(repoRoot: string): string[] {
   for (const group of readdirSync(packagesDir)) {
     const groupDir = join(packagesDir, group)
     if (!statSync(groupDir).isDirectory()) continue
-    for (const pkg of readdirSync(groupDir)) walk(join(groupDir, pkg, 'src'))
+    for (const pkg of readdirSync(groupDir)) for (const dir of ['src', 'vscode']) walk(join(groupDir, pkg, dir))
   }
 
   return out
@@ -44,7 +45,7 @@ export function commandSourceFiles(repoRoot: string): string[] {
  * offsets and line numbers stay true). Comments, code, regex literals and the
  * `${…}` holes of a template vanish.
  *
- * Parsed with the TypeScript compiler (a peer of `@pyreon/cli`), not a
+ * Parsed with the TypeScript compiler (see `loadTs`), not a
  * hand-rolled scanner: telling a regex literal from a comment or a template
  * needs the grammar. A scanner read `/\/\//` as a line comment and lost the
  * real string after it, and a regex containing a backtick inverted
@@ -53,7 +54,7 @@ export function commandSourceFiles(repoRoot: string): string[] {
  * @internal — exported for tests.
  */
 export function stringLiteralText(source: string, fileName = 'source.tsx'): string {
-  const ts = loadTypeScript()
+  const ts = loadTs('the doc-claims gate')
   const out = source.replace(/[^\n]/g, ' ').split('')
   const keep = (from: number, to: number): void => {
     for (let i = from; i < to; i++) out[i] = source[i] as string
@@ -85,13 +86,6 @@ function scriptKindOf(ts: typeof import('typescript'), fileName: string): import
   if (/\.[cm]?jsx?$/.test(fileName)) return jsx ? ts.ScriptKind.JSX : ts.ScriptKind.JS
 
   return jsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-}
-
-let tsModule: typeof import('typescript') | undefined
-
-function loadTypeScript(): typeof import('typescript') {
-  tsModule ??= createRequire(import.meta.url)('typescript') as typeof import('typescript')
-  return tsModule
 }
 
 /**
@@ -141,19 +135,22 @@ export function pyreonBins(repoRoot: string): Map<string, string> {
   return bins
 }
 
-/** The pages a reader copies commands from: the docs site's content and every README. */
-function commandDocFiles(repoRoot: string): string[] {
+/** The pages a reader copies commands from: the docs site's content and marketing pages, every README and the examples' docs. */
+export function commandDocFiles(repoRoot: string): string[] {
   const out: string[] = []
+  const SKIP_DIRS = new Set(['node_modules', 'lib', 'dist', 'build'])
   const walk = (dir: string, accept: (file: string) => boolean): void => {
     if (!existsSync(dir)) return
     for (const entry of readdirSync(dir)) {
-      if (entry === 'node_modules' || entry === 'lib' || entry.startsWith('.')) continue
+      if (SKIP_DIRS.has(entry) || entry.startsWith('.')) continue
       const full = join(dir, entry)
       if (statSync(full).isDirectory()) walk(full, accept)
       else if (accept(entry)) out.push(full)
     }
   }
   walk(join(repoRoot, 'docs', 'src', 'content'), (f) => /\.mdx?$/.test(f))
+  walk(join(repoRoot, 'docs', 'src', 'site'), (f) => f.endsWith('.json'))
+  walk(join(repoRoot, 'examples'), (f) => f.endsWith('.md'))
   walk(join(repoRoot, 'packages'), (f) => f === 'README.md')
   if (existsSync(join(repoRoot, 'README.md'))) out.push(join(repoRoot, 'README.md'))
 
@@ -161,15 +158,62 @@ function commandDocFiles(repoRoot: string): string[] {
 }
 
 /**
- * Whether `raw` can hold a runner command at all: every runner the pattern
- * below names contains `npx`, `bunx` or `dlx`, and `stringLiteralText` only
- * blanks characters, so a file without one of the three can match nothing.
- * Checked on the raw text BEFORE parsing: a few dozen of the ~2,600 source
- * files contain one, and the TypeScript parse is what this scan costs, most of
- * all under coverage instrumentation (#4774).
+ * Whether `raw` can hold a runner command at all: every runner the patterns
+ * below name matches this, and `stringLiteralText` only blanks characters, so
+ * a file that does not match can hold none. Checked on the raw text BEFORE
+ * parsing: a few dozen of the ~2,600 source files match, and the TypeScript
+ * parse is what this scan costs, most of all under coverage instrumentation
+ * (#4774).
  */
 function mayHoldRunnerCommand(raw: string): boolean {
-  return raw.includes('npx') || raw.includes('bunx') || raw.includes('dlx')
+  return /npx|bunx|dlx|bun\s+x\s|npm\s+exec\s|(?:npm|bun|pnpm|yarn)\s+(?:create|init)\s/.test(raw)
+}
+
+/** What one of our binaries is called in a command, the package it belongs to, and the command to write instead. */
+interface CommandForm {
+  pattern: RegExp
+  /** The npm package the unscoped command fetches. */
+  fetches: (name: string) => string
+  /** The scoped command for `pkg`. */
+  scoped: (runner: string, pkg: string) => string
+}
+
+/**
+ * The two ways a command names a package to fetch and run: a runner takes the
+ * package name (`npx lathe`), and `create` / `init` prefixes it
+ * (`bun create zero` runs `create-zero`, `npm create @pyreon/zero` runs
+ * `@pyreon/create-zero`).
+ */
+function commandForms(bins: ReadonlyMap<string, string>): CommandForm[] {
+  const oneOf = (names: string[]): string =>
+    names
+      .sort((a, b) => b.length - a.length)
+      .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('|')
+  // An optional version, then the end of the name: whitespace, a quote, a
+  // closing bracket, sentence punctuation (`npx loom.`, `npx atlas,`), or an
+  // escape in raw string text (`'npx pyreon-native\\n'`) — but `npx loom.js`
+  // names a file, not the bin.
+  const end = String.raw`(?:@[\w.^~-]*\w)?(?=$|[\s` + '`' + String.raw`'")\]},;:!?<>\\]|\.(?![\w-]))`
+  const flags = String.raw`(?:(?:-y|--yes|--)\s+)*`
+  const starters = [...bins.keys()].filter((n) => n.startsWith('create-')).map((n) => n.slice('create-'.length))
+
+  return [
+    {
+      pattern: new RegExp(String.raw`\b(npx|bunx|pnpx|pnpm dlx|yarn dlx|bun x|npm exec)\s+${flags}(${oneOf([...bins.keys()])})${end}`, 'gm'),
+      fetches: (name) => name,
+      scoped: (runner, pkg) => `${runner} ${pkg}`,
+    },
+    ...(starters.length === 0
+      ? []
+      : [
+          {
+            pattern: new RegExp(String.raw`\b((?:npm|bun|pnpm|yarn) (?:create|init))\s+${flags}(${oneOf(starters)})${end}`, 'gm'),
+            fetches: (name: string) => `create-${name}`,
+            scoped: (runner: string, pkg: string) => `${runner} ${pkg.replace('/create-', '/')}`,
+          },
+        ]),
+  ]
 }
 
 /**
@@ -180,20 +224,14 @@ function mayHoldRunnerCommand(raw: string): boolean {
  * `lathe`, `loom`, `zero` and others is someone else's project (`npx lathe
  * init` ran a solid modeller). The scoped form (`npx @pyreon/lathe init`)
  * runs our CLI whether or not it is installed.
+ *
+ * `bun create zero` is the same case through the `create` convention: it runs
+ * `create-zero`, and ours is `bun create @pyreon/zero`.
  */
 export function findUnscopedRunnerCommands(repoRoot: string): Finding[] {
   const bins = pyreonBins(repoRoot)
   if (bins.size === 0) return []
-  const names = [...bins.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  const re = new RegExp(
-    // The bin ends at whitespace, a quote, a closing bracket, sentence
-    // punctuation (`npx loom.`, `npx atlas,`), or an escape in raw string text
-    // (`'npx pyreon-native\\n'`) — but `npx loom.js` names a file, not the bin.
-    String.raw`\b(npx|bunx|pnpx|pnpm dlx|yarn dlx)\s+(?:(?:-y|--yes)\s+)?(${names.join('|')})(?=$|[\s` +
-      '`' +
-      String.raw`'")\]},;:!?<>\\]|\.(?![\w-]))`,
-    'gm',
-  )
+  const forms = commandForms(bins)
   const findings: Finding[] = []
   const sources: Array<[string, boolean]> = [
     ...commandDocFiles(repoRoot).map((f): [string, boolean] => [f, false]),
@@ -202,32 +240,38 @@ export function findUnscopedRunnerCommands(repoRoot: string): Finding[] {
   for (const [filePath, isSource] of sources) {
     const raw = readFileSync(filePath, 'utf8')
     if (!mayHoldRunnerCommand(raw)) continue
-    const content = isSource ? stringLiteralText(raw, filePath) : raw
+    // A JSON string keeps a whole code sample on one line of the file. Its
+    // escaped newlines become real ones here (same length, so offsets hold),
+    // or one line naming the package would excuse every other line.
+    const content = isSource ? stringLiteralText(raw, filePath) : filePath.endsWith('.json') ? raw.replaceAll('\\n', ' \n') : raw
     const relPath = relative(repoRoot, filePath)
     const allowed = RUNNER_COMMAND_ALLOWANCES.get(relPath.split('\\').join('/'))
-    for (const m of content.matchAll(re)) {
-      const runner = m[1] ?? 'npx'
-      const bin = m[2] ?? ''
-      if (allowed?.bins.includes(bin)) continue
-      const pkg = bins.get(bin) ?? `@pyreon/${bin}`
-      // A line that also names the package (`… use \`bunx @pyreon/mcp\`; an
-      // unscoped \`npx pyreon-mcp\` resolves another package`) is contrasting
-      // the two on purpose, or saying the bin comes from the installed
-      // package. Only a bare instruction is reported.
-      const lineStart = content.lastIndexOf('\n', m.index) + 1
-      const lineEnd = content.indexOf('\n', m.index)
-      const lineText = content.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
-      if (lineText.includes(pkg)) continue
-      const line = content.slice(0, m.index).split('\n').length
-      findings.push({
-        category: 'documentation',
-        severity: 'error',
-        code: 'doc-claims/unscoped-runner-command',
-        gate: 'doc-claims',
-        message: `${relPath}:${line}: \`${runner} ${bin}\` runs the npm package named "${bin}", not ${pkg}, when it is not installed locally.`,
-        location: { path: filePath, relPath },
-        fix: `Write \`${runner} ${pkg}\` (the package's ${bin} binary).`,
-      })
+    for (const { pattern, fetches, scoped } of forms) {
+      for (const m of content.matchAll(pattern)) {
+        const runner = m[1] ?? 'npx'
+        const name = m[2] ?? ''
+        const bin = fetches(name)
+        if (allowed?.bins.includes(bin)) continue
+        const pkg = bins.get(bin) ?? `@pyreon/${bin}`
+        // A line that also names the package (`… use \`bunx @pyreon/mcp\`; an
+        // unscoped \`npx pyreon-mcp\` resolves another package`) is contrasting
+        // the two on purpose, or saying the bin comes from the installed
+        // package. Only a bare instruction is reported.
+        const lineStart = content.lastIndexOf('\n', m.index) + 1
+        const lineEnd = content.indexOf('\n', m.index)
+        const lineText = content.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
+        if (lineText.includes(pkg) || lineText.includes(scoped(runner, pkg))) continue
+        const line = raw.slice(0, m.index).split('\n').length
+        findings.push({
+          category: 'documentation',
+          severity: 'error',
+          code: 'doc-claims/unscoped-runner-command',
+          gate: 'doc-claims',
+          message: `${relPath}:${line}: \`${runner} ${name}\` runs the npm package named "${bin}", not ${pkg}, when it is not installed locally.`,
+          location: { path: filePath, relPath },
+          fix: `Write \`${scoped(runner, pkg)}\` (the package's ${bin} binary).`,
+        })
+      }
     }
   }
 

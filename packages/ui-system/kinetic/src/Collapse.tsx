@@ -4,6 +4,7 @@ import { runUntracked, signal, watch } from '@pyreon/reactivity'
 import { readLive, readLiveValue } from './live-prop'
 import { showAccessorFrom } from './show-accessor'
 import type { CollapseProps, TransitionCallbacks, TransitionStage } from './types'
+import { animatedElement } from './animated-element'
 import useAnimationEnd from './useAnimationEnd'
 import { useReducedMotion } from './useReducedMotion'
 
@@ -14,11 +15,10 @@ const Collapse = (props: CollapseProps): VNode | null => {
   // CONSTRUCTION-TIME: a first-mount question, spent once the ref wires up.
   const appear = props.appear ?? false
   // LIVE: the animation-end deadline is re-armed on each active cycle.
-  const timeout = () => readLiveValue<number>(props, 'timeout') ?? 5000
+  const timeout = () => readLiveValue<number>(props, 'timeoutMs') ?? 5000
 
   const reducedMotion = useReducedMotion()
   let wrapperRef: { current: HTMLDivElement | null } = createRef<HTMLDivElement>()
-  const contentRef = createRef<HTMLDivElement>()
 
   // Re-reads `props.show` per call — `show={sig}` arrives as a live getter.
   const showAcc = showAccessorFrom(props)
@@ -26,6 +26,8 @@ const Collapse = (props: CollapseProps): VNode | null => {
   // When appear=true and show starts true, mount but defer animation until ref is wired
   const needsAppear = appear && initialShow
   const stage = signal<TransitionStage>(initialShow ? 'entered' : 'hidden')
+  const shown = animatedElement<HTMLDivElement>(stage)
+  const contentRef = shown.ref
   let isInitialMount = true
   let appearTriggered = false
 
@@ -59,14 +61,8 @@ const Collapse = (props: CollapseProps): VNode | null => {
         return
       }
 
-      // A processed run always sees a real `show` change, so showVal correlates
-      // with the current stage: show→true only after stage was left
-      // hidden/leaving (IF), show→false only after stage was left
-      // entering/entered (ELSE). The redundant
-      // `else if (!showVal && (entered|entering))` would carry an unreachable
-      // false arm (the no-change cross-states), so a plain `else` keeps the
-      // only reachable behaviour (leaving) and is fully coverable. See
-      // useTransitionState.ts for the full argument.
+      // `show` is a computed boolean, so each run after the first is a change
+      // of it (see useTransitionState.ts).
       const currentStage = runUntracked(() => stage())
       if (showVal && (currentStage === 'hidden' || currentStage === 'leaving')) {
         stage.set('entering')
@@ -79,15 +75,11 @@ const Collapse = (props: CollapseProps): VNode | null => {
 
   // Animate height
   watch(
-    () => stage(),
+    shown.stage,
     (currentStage) => {
       const wrapper = wrapperRef.current
       const content = contentRef.current
-      // Reduced motion measures nothing, so it needs only the wrapper. On a
-      // reopen the content is not mounted yet — `<Show when={shouldRender}>`
-      // mounts it on this very stage change — and returning early left the
-      // stage at `entering` with `height: 0px` forever: `useAnimationEnd`, the
-      // only other way out, is switched off under reduced motion.
+      // Reduced motion measures nothing, so it needs only the wrapper.
       if (!wrapper) return
 
       if (reducedMotion()) {
@@ -104,6 +96,7 @@ const Collapse = (props: CollapseProps): VNode | null => {
           readLive<TransitionCallbacks['onAfterLeave']>(props, 'onAfterLeave')?.()
           stage.set('hidden')
         }
+
         return
       }
 
@@ -139,8 +132,8 @@ const Collapse = (props: CollapseProps): VNode | null => {
   // Listen for animation end
   useAnimationEnd({
     ref: wrapperRef,
-    active: () => (stage() === 'entering' || stage() === 'leaving') && !reducedMotion(),
-    timeout,
+    active: () => (shown.stage() === 'entering' || shown.stage() === 'leaving') && !reducedMotion(),
+    timeoutMs: timeout,
     onEnd: () => {
       const wrapper = wrapperRef.current
       // `onEnd` only fires while `active` is true (stage ∈ {entering, leaving}),

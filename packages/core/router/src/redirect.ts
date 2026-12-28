@@ -1,3 +1,5 @@
+import { _markFlowControl } from '@pyreon/reactivity/internal'
+
 // ─── Redirect symbol + throw ────────────────────────────────────────────────
 
 const REDIRECT = Symbol.for('pyreon.redirect')
@@ -44,6 +46,7 @@ interface RedirectInfo {
 export function redirect(url: string, status: RedirectStatus = 307): never {
   const err = new Error(`Redirect to ${url}`)
   ;(err as unknown as Record<symbol, RedirectInfo>)[REDIRECT] = { url, status }
+  _markFlowControl(err)
   throw err
 }
 
@@ -99,7 +102,7 @@ export type RedirectClass =
  * second half of the bug: even a correct verdict would have handed the caller
  * back the bytes that produce a different one.
  */
-function normaliseTarget(target: string): string {
+export function normaliseTarget(target: string): string {
   // Step 2 first, because it is the one a regex expresses safely: a character
   // class with no quantifier scans linearly and cannot backtrack.
   const s = target.replace(/[\t\n\r]/g, '')
@@ -182,10 +185,62 @@ function blocked(target: string, outcome: string | undefined, why: string): Redi
   return { kind: 'block', url: '/' }
 }
 
-/** Server-safe redirect target: `external`/`internal` pass through, everything else → `/`. */
-export function safeRedirectLocation(target: string): string {
-  const c = classifyRedirectTarget(target)
-  return c.kind === 'block' ? '/' : c.url
+/**
+ * Server-safe redirect target: `external`/`internal` pass through, everything
+ * else → `/`. The value is always a valid `Location` header: whatever a header
+ * cannot carry (a control character, a space, anything outside ASCII) is
+ * percent-encoded, exactly as the browser's URL parser would encode it, so it
+ * names the same URL. Existing percent-escapes are kept.
+ *
+ * `base` is the app's base path (`/app` or `/app/`). A path of the app gets it
+ * in front, as the router does in the browser: `/login` is `/app/login`, and a
+ * blocked target leads to `/app/`. Another origin stays as it is, and so does
+ * a path that has the base already. Do not pass it for a target that the
+ * router follows in the browser, or one whose base was removed before.
+ */
+export function safeRedirectLocation(target: string, base = ''): string {
+  // One code point at a time (`u`); a lone surrogate has no UTF-8 form, and
+  // the URL parser encodes it as U+FFFD.
+  const location = classifyRedirectTarget(target).url.replace(/[^\x21-\x7e]/gu, (ch) =>
+    encodeURIComponent(/[\ud800-\udfff]/u.test(ch) ? '\ufffd' : ch),
+  )
+  // A single `\` starts a path too, see `classifyRedirectTarget`.
+  if (!/^[/\\]/.test(location) || pathInBase(location, base) !== null) return location
+
+  return withoutSlash(base) + location
+}
+
+/**
+ * The counterpart of {@link safeRedirectLocation}, for a target that a server
+ * hands to the router in the browser (the result of an action, the data of a
+ * page): the router puts the base in front itself, so a base that the target
+ * has already goes. `redirect('/login')` and `redirect('/app/login')` then mean
+ * the same page however a server's answer is delivered.
+ *
+ * What is left is checked again: `/app//host` is a path, `//host` is not.
+ *
+ * @internal
+ */
+export function _redirectForRouter(target: string, base: string): string {
+  const location = safeRedirectLocation(target)
+  const path = pathInBase(location, base)
+
+  return path === null ? location : safeRedirectLocation(path)
+}
+
+function withoutSlash(base: string): string {
+  return base.endsWith('/') ? base.slice(0, -1) : base
+}
+
+/** `location` without the `base` in front, or `null` when it does not have it (`/application` under `/app`). */
+function pathInBase(location: string, base: string): string | null {
+  const prefix = withoutSlash(base)
+  if (prefix === '' || !location.startsWith(prefix)) return null
+  const rest = location.slice(prefix.length)
+  // The URL parser reads `\` as `/`.
+  if (/^[/\\]/.test(rest)) return rest
+
+  return rest === '' || rest.startsWith('?') || rest.startsWith('#') ? `/${rest}` : null
 }
 
 /** Check if an error is a RedirectError thrown by `redirect()`. */

@@ -35,7 +35,7 @@ function collapseOpt(candidates: string[], sites: Record<string, typeof SITE>) {
     collapseRocketstyle: {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sites)),
-      mode: { name: 'useMode', source: '@pyreon/ui-core' },
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     },
   }
 }
@@ -49,7 +49,7 @@ describe('compiler — partial-collapse emission (on*-handler-only)', () => {
 
     expect(code).toContain(
       '__rsCollapseH("<button data-x=\\"1\\"><span class=\\"inner\\">Save</span></button>", ' +
-        '"pyr-L1 pyr-L2", "pyr-D1 pyr-D2", () => __pyrMode() === "dark", ' +
+        '"pyr-L1 pyr-L2", "pyr-D1 pyr-D2", () => __pyrCtx(__pyrUi)().mode === "dark", ' +
         '{ "onClick": (handleClick) })',
     )
     // The runtime helper is imported alongside `_rsCollapse`.

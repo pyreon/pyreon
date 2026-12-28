@@ -23,15 +23,16 @@ const waitForDom = async (cond: () => boolean, timeoutMs = 5000): Promise<void> 
     await new Promise((r) => setTimeout(r, 10))
   }
 }
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createRouter,
-  RouterLink,
+  defineSearch,
+  Link,
   RouterProvider,
   RouterView,
   useIsActive,
   useLoaderData,
-  useSearchParams,
+  useSearch,
 } from '../index'
 import { setActiveRouter } from '../router'
 import { clearRouteAnnouncer } from '../announcer'
@@ -127,7 +128,7 @@ describe('router in real browser', () => {
     unmount()
   })
 
-  it('RouterLink click triggers navigation without a full page load', async () => {
+  it('Link click triggers navigation without a full page load', async () => {
     const router = createRouter({ routes, mode: 'hash' })
     const { container, unmount } = mountInBrowser(
       h(
@@ -136,7 +137,7 @@ describe('router in real browser', () => {
         h(
           'div',
           null,
-          h(RouterLink, { to: '/about', id: 'link' }, 'Go to about'),
+          h(Link, { to: '/about', id: 'link' }, 'Go to about'),
           h(RouterView, {}),
         ),
       ),
@@ -146,7 +147,7 @@ describe('router in real browser', () => {
     expect(link).not.toBeNull()
     link!.click()
 
-    // RouterLink's onClick calls router.push() which is async; give it a tick.
+    // Link's onClick calls router.push() which is async; give it a tick.
     await flush()
 
     expect(container.querySelector('#about')?.textContent).toBe('About Page')
@@ -251,7 +252,7 @@ describe('router in real browser', () => {
   it('useIsActive() reactively flips when the route changes', async () => {
     const router = createRouter({ routes, mode: 'hash' })
     const ActiveBadge = () => {
-      const isAbout = useIsActive('/about', true)
+      const isAbout = useIsActive('/about', { exact: true })
       return h('span', { id: 'badge' }, () => (isAbout() ? 'on-about' : 'off-about'))
     }
     const { container, unmount } = mountInBrowser(
@@ -370,14 +371,15 @@ describe('router in real browser', () => {
     unmount()
   })
 
-  it('useSearchParams reads typed search-string + signal updates from push', async () => {
+  it('useSearch reads the typed search and follows a push', async () => {
     const Search = () => {
-      const [params] = useSearchParams()
-      return h('div', { id: 'q' }, () => `q=${params().q ?? ''}`)
+      const search = useSearch<{ q: string }>()
+
+      return h('div', { id: 'q' }, () => `q=${search().q}`)
     }
     const searchRoutes = [
       { path: '/', component: Home },
-      { path: '/search', component: Search },
+      { path: '/search', component: Search, search: defineSearch((raw) => ({ q: raw.q ?? '' })) },
     ]
     const router = createRouter({ routes: searchRoutes, mode: 'hash' })
     const { container, unmount } = mountInBrowser(
@@ -426,7 +428,7 @@ describe('router in real browser', () => {
     unmount()
   })
 
-  it('RouterLink with replace=true does NOT add to history', async () => {
+  it('Link with replace=true does NOT add to history', async () => {
     const router = createRouter({ routes, mode: 'hash' })
     const { container, unmount } = mountInBrowser(
       h(
@@ -435,8 +437,8 @@ describe('router in real browser', () => {
         h(
           'div',
           null,
-          h(RouterLink, { to: '/about', id: 'l1' }, 'about'),
-          h(RouterLink, { to: '/', id: 'l2', replace: true }, 'home-replace'),
+          h(Link, { to: '/about', id: 'l1' }, 'about'),
+          h(Link, { to: '/', id: 'l2', replace: true }, 'home-replace'),
           h(RouterView, {}),
         ),
       ),
@@ -446,12 +448,17 @@ describe('router in real browser', () => {
     await flush()
     expect(container.querySelector('#about')).not.toBeNull()
 
-    const histLenBefore = window.history.length
+    // A replace navigation adds no history entry. Counted on the writes, not
+    // `history.length` (Chromium caps it at 50, so a shared tab stops moving).
+    const push = vi.spyOn(window.history, 'pushState')
+    const replace = vi.spyOn(window.history, 'replaceState')
     container.querySelector<HTMLAnchorElement>('#l2')!.click()
     await flush()
     expect(container.querySelector('#home')).not.toBeNull()
-    // replace navigation should not increase history length.
-    expect(window.history.length).toBe(histLenBefore)
+    expect(push).not.toHaveBeenCalled()
+    expect(replace).toHaveBeenCalled()
+    push.mockRestore()
+    replace.mockRestore()
     unmount()
   })
 

@@ -239,7 +239,7 @@ describe('parse.ts — warnIfUntypedPropsParam', () => {
 
 describe('parse.ts — component-scope destructuring', () => {
   it('lowers an all-simple container-hook destructure through a synthesized binding', () => {
-    const r = swift(body(`  const { data, isPending } = useFetch<string>('https://x/y')`))
+    const r = swift(body(`  const { data, pending } = useFetch<string>('https://x/y')`))
     expect(r.code).toContain('__pyHook0')
     expect(r.warnings.join('\n')).not.toContain('destructure form')
   })

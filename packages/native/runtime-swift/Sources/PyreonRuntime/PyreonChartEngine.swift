@@ -5322,9 +5322,9 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     let provisionalLabels = cfg.horizontal == true ? cfg.showYAxis ? sideLabels : [] : cfg.showYAxis ? valueTicksY(cfg.height, 0.0).map({ t in t.label }) : []
     let yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
     let widest = yProvisional.widest
-    let yTitleH = (cfg.yTitle.map { yTitle in yTitle != "" && cfg.showYAxis } ?? false) ? titleH : 0.0
+    let yTitleH = (cfg.yTitle.map { yTitle in yTitle != "" && cfg.showYAxis ? titleH : 0.0 } ?? 0.0)
     let yBand = (cfg.showYAxis ? widest + labelGap + tickLen : 0.0) + yTitleH
-    let xTitleH = (cfg.xTitle.map { xTitle in xTitle != "" && cfg.showXAxis } ?? false) ? titleH : 0.0
+    let xTitleH = (cfg.xTitle.map { xTitle in xTitle != "" && cfg.showXAxis ? titleH : 0.0 } ?? 0.0)
     let y2dom = (cfg.y2Domain ?? Domain(min: 0.0, max: 1.0))
     let hasY2 = cfg.y2Domain != nil && cfg.horizontal != true && cfg.showYAxis
     var widest2 = 0.0
@@ -6751,8 +6751,12 @@ public func waterfallLaid(_ spec: ChartSpec, _ values: [Double], _ plot: PyreonC
     return layoutWaterfall(values, bf.frame, dom, (spec.barCategoryGap ?? 0.25), spec.barWidth).map({ st in ({ var c = st; c.rect = shiftRect(st.rect, bf.shifts, st.datumIndex, false); return c }()) })
   }
 
+public func stackGrowLine(_ dom: Domain) -> Double { dom.min <= 0.0 && dom.max >= 0.0 ? 0.0 : dom.min > 0.0 ? dom.min : dom.max }
+
+public func barGrowLine(_ dom: Domain) -> Double { dom.min < 0.0 && dom.max > 0.0 ? 0.0 : dom.min }
+
 public func growEdgeRect(_ r: PyreonChartRect, _ dom: Domain, _ plot: PyreonChartRect, _ horizontal: Bool) -> PyreonChartRect {
-    let zero = dom.min <= 0.0 && dom.max >= 0.0 ? 0.0 : dom.min > 0.0 ? dom.min : dom.max
+    let zero = stackGrowLine(dom)
     if horizontal {
       let zx = xPx(dom, plot, zero)
       let ex = r.x >= zx - 0.5 ? r.x : r.x + r.w
@@ -6787,24 +6791,21 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
     let rowKeys = (spec.rowKeys ?? [])
     let rawProgress = (spec.progress ?? 1.0)
     let progress = rawProgress < 0.0 ? 0.0 : rawProgress > 1.0 ? 1.0 : rawProgress
-    let growRect = { (r: PyreonChartRect, dom: Domain) -> PyreonChartRect in
+    let growRect = { (r: PyreonChartRect, dom: Domain, line: Double) -> PyreonChartRect in
       if progress >= 1.0 {
         return r
       }
-      let zeroY = yPx(dom, plot, dom.min < 0.0 && dom.max > 0.0 ? 0.0 : dom.min)
-      let h = r.h * progress
-      let top = r.y + r.h <= zeroY + 0.5 ? zeroY - h : zeroY
-      return PyreonChartRect(x: r.x, y: top, w: r.w, h: h)
+      let y0 = yPx(dom, plot, line)
+      return PyreonChartRect(x: r.x, y: y0 - (y0 - r.y) * progress, w: r.w, h: r.h * progress)
     }
-    let growRectH = { (r: PyreonChartRect) -> PyreonChartRect in
+    let growRectH = { (r: PyreonChartRect, line: Double) -> PyreonChartRect in
       if progress >= 1.0 {
         return r
       }
-      let zeroX = xPx(yDomain, plot, yDomain.min < 0.0 && yDomain.max > 0.0 ? 0.0 : yDomain.min)
-      let w = r.w * progress
-      let left = r.x >= zeroX - 0.5 ? zeroX : zeroX - w
-      return PyreonChartRect(x: left, y: r.y, w: w, h: r.h)
+      let x0 = xPx(yDomain, plot, line)
+      return PyreonChartRect(x: x0 - (x0 - r.x) * progress, y: r.y, w: r.w * progress, h: r.h)
     }
+    let growSegment = { (r: PyreonChartRect, line: Double) -> PyreonChartRect in spec.horizontal == true ? growRectH(r, line) : growRect(r, yDomain, line) }
     let reveal = { (pts: [PyreonChartPt]) -> [PyreonChartPt] in
       if progress >= 1.0 || pts.count < 2 {
         return pts
@@ -6924,7 +6925,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       let stackSegs = spec.horizontal == true ? setLaidH(spec, "stacked", plot, yDomain) : setLaid(spec, "stacked", plot, yDomain)
       let fmtS = (spec.yFormat ?? plain)
       for seg in stackSegs {
-        let rS = growRect(seg.rect, yDomain)
+        let rS = growSegment(seg.rect, stackGrowLine(yDomain))
         let gS = seriesGradient(stackedSeries[seg.seriesIndex].gradient, plot)
         let cmdS = rectCmd(rS, stateFill(stackedSeries[seg.seriesIndex], seg.datumIndex, stackedSeries[seg.seriesIndex].color), stackedSeries[seg.seriesIndex].corners, gS.stops.count == 0 ? nil : gS, stackedSeries[seg.seriesIndex].pattern)
         out.append(seg.datumIndex < rowKeys.count ? keyedBar(rowKeys[seg.datumIndex], growEdgeRect(seg.rect, yDomain, plot, spec.horizontal == true), cmdS) : cmdS)
@@ -6943,7 +6944,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       let groupSegs = spec.horizontal == true ? setLaidH(spec, "grouped", plot, yDomain) : setLaid(spec, "grouped", plot, yDomain)
       let fmtG = (spec.yFormat ?? plain)
       for seg in groupSegs {
-        let rG = growRect(seg.rect, yDomain)
+        let rG = growSegment(seg.rect, barGrowLine(yDomain))
         let gG = seriesGradient(groupedSeries[seg.seriesIndex].gradient, plot)
         let cmdG = rectCmd(rG, stateFill(groupedSeries[seg.seriesIndex], seg.datumIndex, groupedSeries[seg.seriesIndex].color), groupedSeries[seg.seriesIndex].corners, gG.stops.count == 0 ? nil : gG, groupedSeries[seg.seriesIndex].pattern)
         out.append(seg.datumIndex < rowKeys.count ? keyedBar(rowKeys[seg.datumIndex], growEdgeRect(seg.rect, yDomain, plot, spec.horizontal == true), cmdG) : cmdG)
@@ -7019,7 +7020,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         let rects = barsLaidH(spec, sIdx, plot, yDomain)
         for ri in 0..<rects.count {
           let r = rects[ri]
-          let grown = growRectH(r)
+          let grown = growRectH(r, barGrowLine(yDomain))
           let fillH = stateFill(s, ri, s.color)
           if s.symbol == nil {
             let cmdH = rectCmd(grown, fillH, (s.corners ?? themeCorners(spec.theme.radius, growsToward(spec, s, ((s.values.indices.contains(ri) ? s.values[ri] : nil) ?? 0.0)), true)), sGrad, s.pattern)
@@ -7033,7 +7034,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         for i in 0..<rects.count {
           let lvl = seriesEmphasisLevel(spec, s, i)
           if lvl > 0 {
-            out.append(emphasisOutline(growRectH(rects[i]), lvl, t.label))
+            out.append(emphasisOutline(growRectH(rects[i], barGrowLine(yDomain)), lvl, t.label))
           }
         }
         if s.showValues == true && progress >= 1.0 {
@@ -7054,7 +7055,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         let rects = barsLaid(spec, sIdx, plot, sDomain)
         for ri in 0..<rects.count {
           let r = rects[ri]
-          let grown = growRect(r, sDomain)
+          let grown = growRect(r, sDomain, barGrowLine(sDomain))
           let fillV = stateFill(s, ri, s.color)
           if s.symbol == nil {
             let cmdV = rectCmd(grown, fillV, (s.corners ?? themeCorners(spec.theme.radius, growsToward(spec, s, ((s.values.indices.contains(ri) ? s.values[ri] : nil) ?? 0.0)), false)), sGrad, s.pattern)
@@ -7068,7 +7069,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         for i in 0..<rects.count {
           let lvl = seriesEmphasisLevel(spec, s, i)
           if lvl > 0 {
-            out.append(emphasisOutline(growRect(rects[i], sDomain), lvl, t.label))
+            out.append(emphasisOutline(growRect(rects[i], sDomain, barGrowLine(sDomain)), lvl, t.label))
           }
         }
         if s.showValues == true && progress >= 1.0 {
@@ -8168,10 +8169,10 @@ public func valuePoint(_ s: VisualStrip, _ at: PyreonChartPt, _ v: Double) -> Py
   }
 
 public func pieceContains(_ p: VisualPiece, _ v: Double) -> Bool {
-    if (p.min.map { min in v < (min) } ?? false) {
+    if (p.min.map { min in v < ((p.min ?? v)) } ?? false) {
       return false
     }
-    if (p.max.map { max in v > (max) } ?? false) {
+    if (p.max.map { max in v > ((p.max ?? v)) } ?? false) {
       return false
     }
     return true
@@ -8461,8 +8462,8 @@ public func hitFunnel(_ stages: [FunnelStage], _ plot: PyreonChartRect, _ px: Do
   }
 
 public func nodeValue(_ node: TreeNode) -> Double {
-    if let value = node.value {
-      return value
+    if node.value != nil {
+      return (node.value ?? 0.0)
     }
     var sum = 0.0
     var stack: [TreeNode] = []
@@ -12676,8 +12677,8 @@ public func layoutSingleAxis(_ axis: SingleAxisSpec, _ points: [SingleAxisPoint]
       lo = 0.0
       hi = max(0.0, Double(((axis.categories ?? [])).count) * 1.0 - 1.0)
     } else {
-      if let domainValue = axis.domain {
-        let domain = domainValue
+      if axis.domain != nil {
+        let domain = (axis.domain ?? Domain(min: 0.0, max: 1.0))
         lo = domain.min
         hi = domain.max
       } else {
@@ -13580,10 +13581,10 @@ public func treeTip(_ layout: TreeLayout, _ px: Double, _ py: Double, _ symbolSi
       return []
     }
     let n = layout.nodes[i]
-    guard let value = n.value else {
+    if n.value == nil {
       return [n.name]
     }
-    return [n.name, formatNumber(value, fmt)]
+    return [n.name, formatNumber((n.value ?? 0.0), fmt)]
   }
 
 public func riverTip(_ layout: RiverLayout, _ px: Double, _ py: Double, _ curve: String? = nil) -> [String] {
@@ -13623,10 +13624,10 @@ public func graphTip(_ layout: GraphLayout, _ px: Double, _ py: Double, _ fmt: (
       return []
     }
     let n = layout.nodes[i]
-    guard let value = n.value else {
+    if n.value == nil {
       return [n.name]
     }
-    return [n.name, formatNumber(value, fmt)]
+    return [n.name, formatNumber((n.value ?? 0.0), fmt)]
   }
 
 public func ganttTip(_ layout: GanttLayout, _ px: Double, _ py: Double, _ fmt: ((Double) -> String)? = nil) -> [String] {

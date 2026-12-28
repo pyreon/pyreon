@@ -25,12 +25,25 @@ No entry depends on a third-party charting library.
 ```tsx
 import { Axis, Bar, Legend, Line, Chart, Tooltip, currency } from '@pyreon/charts'
 
-<Chart<Row> data={rows} x="month">
-  <Bar y="revenue" label="Revenue" />
-  <Line y="target" label="Target" />
-  <Axis y format={currency('$')} />
-  <Tooltip /> <Legend />
-</Chart>
+interface Row {
+  month: string
+  revenue: number
+  target: number
+}
+
+const rows: Row[] = [
+  { month: 'Jan', revenue: 120, target: 100 },
+  { month: 'Feb', revenue: 180, target: 150 },
+]
+
+const Revenue = () => (
+  <Chart<Row> data={rows} x="month">
+    <Bar y="revenue" label="Revenue" />
+    <Line y="target" label="Target" />
+    <Axis y format={currency('$')} />
+    <Tooltip /> <Legend />
+  </Chart>
+)
 ```
 
 The same grammar covers the row-array families: `<Chart data={share}><Arc value="pct" label="browser" /></Chart>` is a pie or donut, `<Stage>` a funnel, `<Cell x y value>` a heatmap, `<Candle open high low close>` a candlestick — one family per plot, and `<Chart>` renders that host. `<Label text at="max" />` marks a datum, `<Rule x>` draws a vertical reference.
@@ -119,13 +132,25 @@ iOS and Android.
 ### Bar thickness, per-datum colour, gaps
 
 ```tsx
-import { Bar, Chart, Line, fillBy, shadeBy } from '@pyreon/charts'
+import { Bar, Chart, Line, shadeBy } from '@pyreon/charts'
 
-<Chart data={rows} x="region" barWidth={28} barGap={0.2} barCategoryGap={0.4}>
-  <Bar y="revenue" group />
-  <Bar y="target" group fill={shadeBy('margin')} />   {/* each bar shaded by its margin */}
-  <Line y="trend" connectNulls />                      {/* one stroke across the gaps */}
-</Chart>
+interface Region {
+  region: string
+  revenue: number
+  target: number
+  margin: number
+  trend: number | null
+}
+
+const chart = (
+  <Chart data={regions} x="region" barWidth={28} barGap={0.2} barCategoryGap={0.4}>
+    <Bar<Region> y="revenue" group />
+    {/* each bar shaded by its margin */}
+    <Bar<Region> y="target" group fill={shadeBy<Region>('margin')} />
+    {/* one stroke across the gaps */}
+    <Line<Region> y="trend" connectNulls />
+  </Chart>
+)
 ```
 
 Bars on a time or numeric axis: `<Chart data={days} xValue="at" barSpan={86_400_000}>` with `<Axis x time />`

@@ -9,6 +9,7 @@ import {
 import { type DocTransportSyncState, registerDocTransport } from './doc-sync'
 import { REMOTE_ORIGIN } from './types'
 import { onDocAwareness } from './yjs-awareness'
+import { linkTo } from './user-doc'
 import type { YjsCrdtDoc } from './yjs-adapter'
 import {
   MSG_AWARENESS,
@@ -29,11 +30,18 @@ interface AwarenessChange {
 
 type WebSocketCtor = new (url: string) => WebSocket
 
+/**
+ * Where {@link connectViaWebSocket} connects: one URL for every attempt, or a
+ * function called anew for each attempt (the first one and every reconnect),
+ * so the token in the URL can be short-lived.
+ */
+export type WebSocketTransportUrl = string | (() => string | Promise<string>)
+
 export interface WebSocketTransportOptions {
   /** Reconnect with exponential backoff after an unexpected close. Default `true`. */
   reconnect?: boolean
   /** Cap on the reconnect backoff, in ms. Default `10_000`. */
-  maxBackoffMs?: number
+  maxReconnectDelayMs?: number
   /**
    * WebSocket implementation. Defaults to `globalThis.WebSocket` (browsers,
    * Node 22+, Bun, Deno). Pass one explicitly on older Node (e.g. the `ws`
@@ -42,7 +50,7 @@ export interface WebSocketTransportOptions {
   WebSocketImpl?: WebSocketCtor
   /** Fired after the socket opens and the sync handshake is sent. */
   onConnect?: () => void
-  /** Fired on close / error. */
+  /** Fired on close / error, and when the `url` function of an attempt fails. */
   onDisconnect?: () => void
 }
 
@@ -69,9 +77,9 @@ export interface WebSocketTransport {
    * Resolves once {@link synced} first becomes `true` (or immediately if it
    * already is). Handy to `await transport.whenSynced()` before writing app-level
    * defaults. REJECTS if the transport can never sync: the relay refused the
-   * connection (close code 4401 — `authorize` returned false), or
-   * {@link disconnect} was called first. A caller arriving after either is
-   * rejected immediately.
+   * connection (close code 4401 — `authorize` returned false), the only attempt
+   * failed and `reconnect` is `false`, or {@link disconnect} was called first. A
+   * caller arriving after any of them is rejected immediately.
    */
   whenSynced(): Promise<void>
 }
@@ -93,12 +101,23 @@ export interface WebSocketTransport {
  * called); pass `WebSocketImpl` where there is no global `WebSocket`.
  *
  * Point it at a {@link createSyncServer} relay (`@pyreon/sync/server`), or any
- * server speaking this protocol. Auth: put a token in the `url` query (browser
- * WebSockets can't set headers); the relay's `authorize` hook reads it.
+ * server speaking this protocol. Auth: browser WebSockets can't set headers, so
+ * the token goes into the URL's query, where the relay's `authorize` hook reads
+ * it. URLs end up in access logs: pass a function that fetches a short-lived
+ * token for the room, and it is called for every attempt. A function that throws
+ * or rejects is a failed attempt, retried with the same backoff. The transport
+ * waits for it as long as it takes: give a request in it a time limit.
+ *
+ * @example
+ * connectViaWebSocket(doc, async () => {
+ *   const res = await fetch('/api/sync-token?room=my-room', { method: 'POST' })
+ *   if (!res.ok) throw new Error(`no sync token: ${res.status}`)
+ *   return `wss://sync.example.com/my-room?token=${encodeURIComponent(await res.text())}`
+ * })
  */
 export function connectViaWebSocket(
   doc: YjsCrdtDoc,
-  url: string,
+  url: WebSocketTransportUrl,
   options: WebSocketTransportOptions = {},
 ): WebSocketTransport {
   // Resolve the WebSocket constructor: an explicit impl, else the global one
@@ -114,12 +133,14 @@ export function connectViaWebSocket(
   }
   const WS: WebSocketCtor = resolved
   const reconnect = options.reconnect ?? true
-  const maxBackoff = options.maxBackoffMs ?? 10_000
+  const maxBackoff = options.maxReconnectDelayMs ?? 10_000
 
   let ws: WebSocket | null = null
   let closed = false
   let connected = false
   let attempt = 0
+  /** `attempt` when the last connection synced: see 1009 in `onclose`. */
+  let attemptBeforeSync = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
   // Initial-sync state (the y-websocket `synced` convention). `synced` flips true
@@ -134,6 +155,10 @@ export function connectViaWebSocket(
   const markSynced = () => {
     if (!firstSyncPending) return
     firstSyncPending = false
+    // The relay let us in and answered: only now is the next delay short again. A
+    // socket that opens and is closed right after (1013) is one more failure.
+    attemptBeforeSync = attempt
+    attempt = 0
     syncedSig.set(true)
   }
   // The doc-owned sync state the create-if-missing seed consults (issue #2380).
@@ -154,6 +179,7 @@ export function connectViaWebSocket(
           cb()
         }
       })
+
       return unsub
     },
   }
@@ -221,14 +247,59 @@ export function connectViaWebSocket(
     }, delay)
   }
 
+  // One attempt is over without a connection to keep: try again, or say that
+  // this transport will never sync.
+  const attemptOver = () => {
+    if (closed) return
+    if (reconnect) scheduleReconnect()
+    else {
+      failSyncWaiters(
+        new Error(
+          '[Pyreon] connectViaWebSocket: the connection ended and `reconnect` is off, so this transport will never sync. Remove `reconnect: false`, or call connectViaWebSocket again.',
+        ),
+      )
+    }
+  }
+
+  // Consecutive attempts whose `url` function failed say so once.
+  let urlFailing = false
+
   function open(): void {
     /* v8 ignore next — defensive: open() is only scheduled while not closed; a closed-state
        call would need a reconnect timer to outrace disconnect() — integration-only (e2e). */
     if (closed) return
-    ws = new WS(url)
+    if (typeof url === 'string') {
+      connect(url)
+      return
+    }
+    // Inside the promise a function that throws is a rejection, and so is a
+    // value `WebSocket` refuses as a URL.
+    void Promise.resolve()
+      .then(url)
+      .then((target) => {
+        // `disconnect()` ran while the function was pending: open nothing.
+        if (closed) return
+        connect(target)
+        urlFailing = false
+      })
+      .catch((err: unknown) => {
+        if (closed) return
+        if (process.env.NODE_ENV !== 'production' && !urlFailing) {
+          console.warn(
+            `[Pyreon] connectViaWebSocket: the \`url\` function gave no URL to connect to, so this attempt failed${reconnect ? ' and is retried' : ''}. Return the relay's ws:// or wss:// URL:`,
+            err,
+          )
+        }
+        urlFailing = true
+        options.onDisconnect?.()
+        attemptOver()
+      })
+  }
+
+  function connect(target: string): void {
+    ws = new WS(target)
     ws.binaryType = 'arraybuffer'
     ws.onopen = () => {
-      attempt = 0
       connected = true
       // Arm the first-sync marker: the reply to the SV we send below flips
       // `synced` true once the round-trip completes.
@@ -306,7 +377,17 @@ export function connectViaWebSocket(
           ),
         )
       }
-      if (!closed && reconnect) scheduleReconnect()
+      if (event.code === 1009) {
+        // Our frame was too large. The next connection sends it again, so
+        // syncing was no success: the delay goes on growing.
+        attempt = Math.max(attempt, attemptBeforeSync)
+        if (process.env.NODE_ENV !== 'production') {
+          console.warn(
+            "[Pyreon] connectViaWebSocket: the relay closed the connection because a frame was too large (1009). A document larger than the relay's `maxPayload` cannot be sent: raise it in createSyncServer.",
+          )
+        }
+      }
+      attemptOver()
     }
     ws.onerror = () => {
       // `onclose` always follows an error — reconnect is handled there.
@@ -340,7 +421,8 @@ export function connectViaWebSocket(
         else syncWaiters.add(waiter)
       })
     },
-    disconnect() {
+    // It signed in as the user of the document, and ends with them.
+    disconnect: linkTo([doc], () => {
       closed = true
       failSyncWaiters(
         new Error('[Pyreon] connectViaWebSocket: the transport was disconnected before it synced.'),
@@ -366,6 +448,6 @@ export function connectViaWebSocket(
       }
       ws?.close()
       ws = null
-    },
+    }),
   }
 }

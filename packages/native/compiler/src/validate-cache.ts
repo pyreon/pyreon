@@ -48,6 +48,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /**
  * The shape stored on disk. `v: 2` marks an entry written by code that
@@ -180,7 +181,7 @@ export function cacheDir(): string | null {
 
   // Walk up looking for an existing node_modules. `import.meta.url` is
   // undefined on some runtimes (workerd), so guard it rather than deref.
-  const here = typeof import.meta.url === 'string' ? dirname(new URL(import.meta.url).pathname) : ''
+  const here = import.meta.url?.startsWith('file:') ? dirname(fileURLToPath(import.meta.url)) : ''
   if (here) {
     let cur = here
     for (let i = 0; i < 8; i++) {

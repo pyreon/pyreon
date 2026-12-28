@@ -12,9 +12,9 @@
  *  - treat a key list that does not match the rows it describes as
  *    unadoptable and re-render, never adopt half a table or duplicate it.
  */
-import { For, Fragment, h } from '@pyreon/core'
+import { For, Fragment, h, type VNode } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { renderToString } from '@pyreon/runtime-server'
+import { renderToStream, renderToString } from '@pyreon/runtime-server'
 import { describe, expect, it } from 'vitest'
 import { disableHydrationWarnings, hydrateRoot } from '../index'
 
@@ -34,6 +34,16 @@ function hydrateHtml(html: string, ids: number[]) {
   const list = signal(ids)
   const dispose = hydrateRoot(host, app(() => list()) as never)
   return { host, before, list, dispose }
+}
+
+async function streamed(node: VNode): Promise<string> {
+  const reader = renderToStream(node).pipeThrough(new TextDecoderStream()).getReader()
+  let html = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return html
+    html += value
+  }
 }
 
 const rowsText = (host: Element) => Array.from(host.querySelectorAll('li')).map((li) => li.textContent)
@@ -57,6 +67,25 @@ describe('<For> hydration — SSR marker formats', () => {
     expect(host.querySelectorAll('li')[0]).toBe(before[2])
     dispose()
     host.remove()
+  })
+
+  it.each([
+    ['number', (i: number) => i],
+    ['string', (i: number) => `row ${i}`],
+  ] as [string, (i: number) => string | number][])('adopts 1,200 streamed rows with %s keys', async (_name, keyOf) => {
+    disableHydrationWarnings()
+    const list = signal(Array.from({ length: 1200 }, (_, i) => i))
+    const page = () =>
+      h('ul', null, h(For<number>, { each: () => list(), by: keyOf, children: (i) => h('li', null, `r${i}`) }))
+    const host = document.createElement('div')
+    host.innerHTML = await streamed(page())
+    const before = Array.from(host.querySelectorAll('li'))
+    expect(before).toHaveLength(1200)
+    const dispose = hydrateRoot(host, page())
+    expect(Array.from(host.querySelectorAll('li'))).toEqual(before)
+    list.set([1199, 1000, 3])
+    expect(Array.from(host.querySelectorAll('li'))).toEqual([before[1199], before[1000], before[3]])
+    dispose()
   })
 
   it('still adopts the previous per-row-marker format', () => {

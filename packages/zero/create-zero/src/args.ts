@@ -255,8 +255,16 @@ function pickEnum<T extends string>(
   return raw as T
 }
 
-export function helpText(invokedAs: string): string {
-  return `Usage: ${invokedAs} [name] [flags]
+/**
+ * The command to show wherever a text names one. It uses the npm package name:
+ * `create-zero` and `create-pyreon-app` are bin names, which work only where the
+ * package is installed.
+ */
+export const COMMAND = 'bun create @pyreon/zero'
+
+export function helpText(): string {
+  return `Usage: ${COMMAND} [name] [flags]
+       npm create @pyreon/zero@latest [name] -- [flags]
 
 Scaffold a new Pyreon Zero project.
 
@@ -276,7 +284,7 @@ Features:
                            (explicit list — overrides --preset entirely)
   --with-<feature>         atomic add — e.g. --with-store --with-i18n
   --no-<feature>           atomic remove — e.g. --no-forms
-  --integrations <csv>     supabase,email
+  --integrations <csv>     supabase,email (each needs an account; leave it out for neither)
   --ai <csv>               mcp,claude,cursor,copilot,agents
 
 Other:
@@ -289,10 +297,10 @@ Other:
   --help, -h               show this help
 
 Examples:
-  ${invokedAs} my-app
-  ${invokedAs} my-app --preset dashboard --with-i18n --yes
-  ${invokedAs} my-app --template dashboard --adapter vercel --integrations supabase,email --yes
-  ${invokedAs} my-blog --template blog --adapter cloudflare --yes
-  ${invokedAs} my-monorepo --template monorepo --preset standard --yes
+  ${COMMAND} my-app
+  ${COMMAND} my-app --preset dashboard --with-i18n --yes
+  ${COMMAND} my-app --template dashboard --adapter vercel --integrations supabase,email --yes
+  ${COMMAND} my-blog --template blog --adapter cloudflare --yes
+  ${COMMAND} my-monorepo --template monorepo --preset standard --yes
 `
 }

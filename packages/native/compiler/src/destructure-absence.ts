@@ -1,3 +1,4 @@
+import { mentions } from './expr-walk'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /**
@@ -198,17 +199,6 @@ export function foldAbsenceDefaults(stmts: StatementIR[]): void {
     s.expr = { kind: 'logical', op: '??', left: s.expr, right: fill.value }
     stmts.splice(i + 1, 1)
   }
-}
-
-/** Whether `e` reads the binding `name` (a closure parameter of the same name is another binding). */
-function mentions(e: unknown, name: string): boolean {
-  if (Array.isArray(e)) return e.some((x) => mentions(x, name))
-  if (e === null || typeof e !== 'object') return false
-  const n = e as ExprIR
-  if (n.kind === 'identifier') return n.name === name
-  if (n.kind === 'arrow' && n.params.includes(name)) return false
-
-  return Object.entries(n).some(([k, v]) => k !== 'kind' && mentions(v, name))
 }
 
 interface BindingUse {

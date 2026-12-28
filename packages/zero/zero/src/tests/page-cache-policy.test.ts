@@ -1,8 +1,8 @@
 /**
  * A page's `Cache-Control` is decided ONCE, on the FINAL response
  * (`page-cache-control.ts`). Two columns, each in three topologies (the zero
- * handler with a built config, a hand-written `createServer({ config })`, an
- * outer `createISRHandler(createServer(...))`):
+ * handler with a built config, a hand-written `createServer({ config })`, one
+ * with a function of the app around it, `wrapServer`):
  *
  * - DEFAULT (no `isr.sharedCache`): the in-process ISR cache stores and
  *   serves (MISS, HIT, STALE) and NO response gets shared-cache permission:
@@ -17,6 +17,7 @@
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
+import { wrapServer } from '@pyreon/server'
 import type { RouteMiddlewareEntry } from '../types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from '../entry-server'
@@ -56,8 +57,11 @@ const TOPOLOGIES: Topology[] = [
   }],
   ['hand-written createServer({ config })', (isr, w) =>
     createServer({ routes, notFoundComponent: NotFound, config: { mode: 'isr', ssr: { mode: 'string' }, isr: isr as never }, ...wiringOf(w), apiRoutes: API })],
-  ['outer createISRHandler(createServer(...))', (isr, w) =>
-    createISRHandler(createServer({ routes, notFoundComponent: NotFound, config: { mode: 'ssr', ssr: { mode: 'string' } }, ...wiringOf(w), apiRoutes: API }), isr as never)],
+  ['wrapServer(createServer({ config }))', (isr, w) => {
+    const server = createServer({ routes, notFoundComponent: NotFound, config: { mode: 'isr', ssr: { mode: 'string' }, isr: isr as never }, ...wiringOf(w), apiRoutes: API })
+
+    return wrapServer(server, (req) => server(req))
+  }],
 ]
 
 async function get(handler: Handler, path: string, headers: Record<string, string> = {}): Promise<Response> {
@@ -227,16 +231,19 @@ describe.each(TOPOLOGIES)('OPT-IN (isr.sharedCache) — %s', (_name, make) => {
 })
 
 describe('#1: an outer cache keeps its own credential guard', () => {
-  it('createISRHandler(createServer(isr + cacheKey function)): Alice\'s inner render does not lift the outer refusal', async () => {
+  it('around a function that calls a server with isr + a cacheKey function: Alice\'s inner render does not lift the outer refusal', async () => {
     const inner = createServer({
       routes,
       config: { mode: 'isr', ssr: { mode: 'string' }, isr: { revalidate: 60, cacheKey: (req: Request) => `${new URL(req.url).pathname}::${req.headers.get('cookie') ?? ''}` } },
     })
-    const outer = createISRHandler(inner, { revalidate: 60 })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const outer = createISRHandler((req) => inner(req), { revalidate: 60 })
     const alice = await get(outer, '/news', { cookie: 'sid=alice' })
     expect(show(alice)).toEqual(['BYPASS', PRIVATE])
-    // Nothing was stored for everyone: the next anonymous visitor renders.
-    expect(show(await get(outer, '/news'))[0]).toBe('MISS')
+    // The inner server keeps its pages itself and answers `private`, so the
+    // outer cache stores none: not Alice's, and not the one for everyone.
+    expect(show(await get(outer, '/news'))).toEqual(['BYPASS', PRIVATE])
+    expect(show(await get(outer, '/news'))).toEqual(['BYPASS', PRIVATE])
   })
 })
 

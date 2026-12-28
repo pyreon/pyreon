@@ -109,7 +109,7 @@ describe('KNOWN BUG — a JSX route-loader body emits an unbound `ctx` on BOTH t
       '(ctx) => ({ id: ctx.params.id })',
       '(ctx) => `u-${ctx.params.id}`',
     ]) {
-      expect(transform(mk(loader), { target: 'swift' }).code).toContain('params["id"]')
+      expect(transform(mk(loader), { target: 'swift' }).code).toContain('__pyreonParams["id"]')
     }
     expect(
       transform(mk('(ctx) => fetchUser(ctx)'), { target: 'swift' }).warnings.join('\n'),

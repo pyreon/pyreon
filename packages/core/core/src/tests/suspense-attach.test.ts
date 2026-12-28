@@ -21,6 +21,8 @@ function setup() {
     register: () => {},
     pending: () => pending(),
     fallback: () => 'loading',
+    hold: () => false,
+    hide() {},
   }
   const host = document.createElement('div')
   const start = document.createComment('suspense')
@@ -71,6 +73,18 @@ describe('attachSuspenseBoundary', () => {
     expect(host.textContent).toBe('')
     expect(host.childNodes.length).toBe(0)
     pending.set(0)
+    expect(host.childNodes.length).toBe(0)
+  })
+
+  it('dispose ends the content before the fallback, and puts nothing back when the content no longer waits', () => {
+    const { pending, host, detach } = setup()
+    pending.set(1)
+    let seen: string | null = null
+    detach(() => {
+      pending.set(0)
+      seen = host.textContent
+    })
+    expect(seen).toBe('loading')
     expect(host.childNodes.length).toBe(0)
   })
 

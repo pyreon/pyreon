@@ -20,7 +20,9 @@ afterEach(() => {
 })
 
 const BASE = 'http://up.test/api/uploads'
-const reference: Handler = (req) => chunkedHandler(req)
+/** The reference handler with one signed-in user. */
+const handle = (req: Request): Promise<Response> => chunkedHandler(req, () => 'u1')
+const reference: Handler = handle
 
 const bytes = (n: number): Uint8Array<ArrayBuffer> => Uint8Array.from({ length: n }, (_, i) => i % 251)
 
@@ -130,21 +132,20 @@ describe('chunkedTransport: a new upload against the reference handler', () => {
 
         forged.set('x-part-sha256', '0'.repeat(64))
 
-        return chunkedHandler(new Request(req.url, { method: 'PUT', headers: forged, body: await req.arrayBuffer() }))
+        return handle(new Request(req.url, { method: 'PUT', headers: forged, body: await req.arrayBuffer() }))
       }
 
-      return chunkedHandler(req)
+      return handle(req)
     })
     expect(await failure(chunkedTransport({ url: BASE, checksum: 'sha-256' }).upload(tf(10), ctxOf()))).toMatchObject({ kind: 'server', status: 422, retryable: false, body: { error: 'checksum mismatch' } })
   })
 
   it('uses the chunk size the server asks for', async () => {
     const s = serve(async (req) => {
-      const res = await chunkedHandler(req)
+      if (req.method !== 'POST' || new URL(req.url).pathname !== '/api/uploads') return handle(req)
+      const res = await handle(new Request(req.url, { method: 'POST', body: JSON.stringify({ ...(await req.json()), chunkSize: 50 }) }))
 
-      if (req.method === 'POST' && new URL(req.url).pathname === '/api/uploads') return Response.json({ ...(await res.json()), chunkSize: 50.7 }, { status: 201 })
-
-      return res
+      return Response.json({ ...(await res.json()), chunkSize: 50.7 }, { status: 201 })
     })
 
     await chunkedTransport({ url: BASE, chunkSize: 100 }).upload(tf(120), ctxOf())
@@ -163,7 +164,7 @@ describe('chunkedTransport: a new upload against the reference handler', () => {
     serve(reference)
     const headers = vi.fn(async () => ({ authorization: 'Bearer t' }))
 
-    await chunkedTransport({ url: (f) => `${BASE}/?for=${f.id}`.replace('/?for=u1', '/'), headers, withCredentials: true, timeout: 999, chunkSize: 5 }).upload(tf(9), ctxOf())
+    await chunkedTransport({ url: (f) => `${BASE}/?for=${f.id}`.replace('/?for=u1', '/'), headers, withCredentials: true, timeoutMs: 999, chunkSize: 5 }).upload(tf(9), ctxOf())
     expect(headers).toHaveBeenCalledTimes(1)
     for (const r of xhr.requests) {
       expect(r.header('authorization')).toBe('Bearer t')
@@ -222,21 +223,21 @@ describe('chunkedTransport: resuming', () => {
     expect(s.log.filter((l) => l.startsWith('PUT'))).toHaveLength(2)
   })
 
-  it('a 410 also starts over; a received list with junk keeps only whole, non-negative, distinct indexes', async () => {
-    const gone = serve((req) => (req.method === 'GET' ? new Response(null, { status: 410 }) : chunkedHandler(req)))
+  it('a 410 also starts over; a received list with junk is not used: every part is sent again', async () => {
+    const gone = serve((req) => (req.method === 'GET' ? new Response(null, { status: 410 }) : handle(req)))
 
     await chunkedTransport({ url: BASE, chunkSize: 100 }).upload(tf(150), ctxOf({ uploadId: 'x', chunkSize: 100, done: [] }))
     expect(gone.log[1]).toBe('POST /api/uploads')
     const { state } = await startThenStop(300, 100, 1)
-    const s = serve((req) => (req.method === 'GET' ? Response.json({ received: [0, 0, -1, 1.5, 'x'] }) : chunkedHandler(req)))
+    const s = serve((req) => (req.method === 'GET' ? Response.json({ received: [0, 0, -1, 1.5, 'x'] }) : handle(req)))
 
     await chunkedTransport({ url: BASE, chunkSize: 100 }).upload(tf(300), ctxOf(state))
-    expect(s.log.filter((l) => l.startsWith('PUT')).map((l) => l.split('/').at(-1)).sort()).toEqual(['1', '2'])
+    expect(s.log.filter((l) => l.startsWith('PUT')).map((l) => l.split('/').at(-1)).sort()).toEqual(['0', '1', '2'])
   })
 
   it('a GET answered without a received list resends every part', async () => {
     const { state } = await startThenStop(200, 100, 1)
-    const s = serve((req) => (req.method === 'GET' ? new Response(null, { status: 200 }) : chunkedHandler(req)))
+    const s = serve((req) => (req.method === 'GET' ? new Response(null, { status: 200 }) : handle(req)))
 
     await chunkedTransport({ url: BASE, chunkSize: 100 }).upload(tf(200), ctxOf(state))
     expect(s.log.filter((l) => l.startsWith('PUT'))).toHaveLength(2)
@@ -263,11 +264,11 @@ describe('chunkedTransport: failures and cancel', () => {
     const s = serve((req) => {
       if (req.method === 'PUT' && ++puts === 2) return new Response(null, { status: 503, headers: { 'retry-after': '7' } })
 
-      return chunkedHandler(req)
+      return handle(req)
     })
     const e = await failure(chunkedTransport({ url: BASE, chunkSize: 10, parallel: 2 }).upload(tf(100), ctxOf()))
 
-    expect(e).toMatchObject({ kind: 'server', status: 503, retryable: true, retryAfter: 7000 })
+    expect(e).toMatchObject({ kind: 'server', status: 503, retryable: true, retryAfterMs: 7000 })
     expect(s.log.filter((l) => l.startsWith('PUT')).length).toBeLessThanOrEqual(3)
     expect(s.log.some((l) => l.endsWith('/complete'))).toBe(false)
   })
@@ -291,7 +292,7 @@ describe('chunkedTransport: failures and cancel', () => {
   })
 
   it('a failing DELETE is ignored; a cancel before the upload was created sends none', async () => {
-    const s = serve((req) => (req.method === 'DELETE' ? Promise.reject(new TypeError('offline')) : chunkedHandler(req)))
+    const s = serve((req) => (req.method === 'DELETE' ? Promise.reject(new TypeError('offline')) : handle(req)))
 
     s.hold((x) => x.method === 'PUT')
     const ctx = ctxOf()

@@ -11,7 +11,7 @@ import { renderToStream, renderToString } from '@pyreon/runtime-server'
 import { hydrateRoot, mountChild, onHydrationMismatch } from '../index'
 
 async function streamToString(vnode: Parameters<typeof renderToStream>[0]): Promise<string> {
-  const reader = renderToStream(vnode).getReader()
+  const reader = renderToStream(vnode).pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()

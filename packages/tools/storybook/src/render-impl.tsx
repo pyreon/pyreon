@@ -1,4 +1,5 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { mount } from '@pyreon/runtime-dom'
 
 /**
@@ -64,6 +65,6 @@ export function defaultRender(
   component: ComponentFn<any>,
   args: Record<string, unknown>,
 ): VNodeChild {
-  const Component = component
+  const Component = _appComponent(component)
   return <Component {...args} />
 }

@@ -20,6 +20,9 @@ import { getSpan } from '../../utils/ast'
  * name (`section`/`form`), or other attributes (`select`/`img`) are
  * intentionally excluded to guarantee zero false positives.
  *
+ * `role="list"` on `<ul>` and `<ol>` is allowed: Safari does not announce a list
+ * whose bullets are hidden with CSS, and the explicit role brings it back.
+ *
  * Dynamic role values (`role={x}`) are skipped — only a static string
  * literal can be proven redundant.
  */
@@ -28,8 +31,6 @@ import { getSpan } from '../../utils/ast'
 const IMPLICIT_ROLE: Readonly<Record<string, string>> = {
   button: 'button',
   nav: 'navigation',
-  ul: 'list',
-  ol: 'list',
   li: 'listitem',
   table: 'table',
   tr: 'row',
@@ -140,6 +141,9 @@ export const noRedundantRole: Rule = {
         if (roleValue !== implicitRole) return
 
         const attrSpan = getSpan(roleAttr)
+        const followsSpread = opening.attributes.some(
+          (attr: any) => attr.type === 'JSXSpreadAttribute' && attr.start < attrSpan.start,
+        )
         const source = context.getSourceText()
         // Consume a single leading whitespace char so removing the
         // attribute doesn't leave a double space behind.
@@ -152,7 +156,8 @@ export const noRedundantRole: Rule = {
         context.report({
           message: `Redundant role="${implicitRole}" — ${tag} already has the implicit ARIA role "${implicitRole}". Remove it.`,
           span: attrSpan,
-          fix: { span: removalSpan, replacement: '' },
+          // A `role` in the props spread before it would apply after the removal.
+          ...(!followsSpread && { fix: { span: removalSpan, replacement: '' } }),
         })
       },
     }

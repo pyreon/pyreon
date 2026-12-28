@@ -64,6 +64,21 @@ describe('createPreviewHandler', () => {
     }
   })
 
+  it('redirects to a page whose name needs encoding, with a header that can be sent', async () => {
+    const mw = createPreviewHandler({ secret: SECRET, token: TOKEN })
+    for (const [page, location] of [
+      ['/a b', '/a%20b'],
+      ['/\u017elu\u0165', '/%C5%BElu%C5%A5'],
+      ['/a\u0001b', '/a%01b'],
+    ] as const) {
+      const query = `redirect=${encodeURIComponent(page)}`
+      for (const url of [`/api/preview?token=${TOKEN}&${query}`, `/api/preview/exit?${query}`]) {
+        const res = (await mw(ctxFor(`https://x.test${url}`))) as Response
+        expect([url, res.status, res.headers.get('location')]).toEqual([url, 307, location])
+      }
+    }
+  })
+
   it('exit clears the cookie; other paths pass through', async () => {
     const mw = createPreviewHandler({ secret: SECRET, token: TOKEN })
     const res = (await mw(ctxFor('https://x.test/api/preview/exit'))) as Response

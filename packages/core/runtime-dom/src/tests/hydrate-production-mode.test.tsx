@@ -11,7 +11,7 @@
  * gate was entered.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _fuse, _lc, _rp, For, Fragment, h } from '@pyreon/core'
+import { _fuse, _rp, For, Fragment, h, _wrapSpread } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
@@ -21,7 +21,7 @@ import {
   _bindDirect,
   _bindProp,
   _bindText,
-  _bindSpread,
+  _liveSpread,
   _mountChild,
   _mountSlot,
   _cond,
@@ -35,8 +35,11 @@ import {
   _setValue,
   _textSlot,
   _tpl,
+  disableHydrationWarnings,
+  enableHydrationWarnings,
   hydrateRoot,
   mount,
+  onHydrationMismatch,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
 
@@ -52,7 +55,8 @@ const RUNTIME_DEPS = {
   _setStyleOnce,
   _setAttr,
   _setClass,
-  _bindSpread,
+  _liveSpread,
+  _wrapSpread,
   _mountSlot,
   _cond,
   _textSlot,
@@ -62,7 +66,6 @@ const RUNTIME_DEPS = {
   _setHtml,
   _setValue,
   _fuse,
-  _lc,
   _rp,
   bindPolymorphicText,
   h,
@@ -264,7 +267,7 @@ describe('production hydration of compiled output', () => {
 
   it('recovers when the server rendered a different branch than the client picks', async () => {
     // Server shows the branch; the client's first read is false: the range is
-    // replaced, not left stale, and nothing is reported in production.
+    // removed, not left stale. An error tracker hears of it, the console does not.
     const serverShow = signal(true)
     const clientShow = signal(false)
     const source =
@@ -276,10 +279,17 @@ describe('production hydration of compiled output', () => {
     hosts.push(host)
     const client = build(source, { show: clientShow }, false)
     process.env.NODE_ENV = 'production'
+    // As in a production build, where the lines are off from the start (`hydration-debug.ts`).
+    disableHydrationWarnings()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const reports: unknown[] = []
+    const off = onHydrationMismatch(({ expected, actual }) => reports.push([expected, actual]))
     const dispose = hydrateRoot(host, h(client as never, null))
+    off()
     expect(warn).not.toHaveBeenCalled()
     warn.mockRestore()
+    enableHydrationWarnings()
+    expect(reports).toEqual([['', 'p']])
     expect(host.textContent).toBe('after')
     clientShow.set(true)
     expect(host.textContent).toBe('yesafter')

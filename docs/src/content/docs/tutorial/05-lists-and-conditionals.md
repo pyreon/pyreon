@@ -3,11 +3,11 @@ title: "5. Lists & conditionals"
 description: "Tutorial chapter 5 — render dynamic lists with keyed <For> and conditional UI with <Show>, the fine-grained control-flow primitives."
 ---
 
-Because components run once, nothing re-renders a list or a branch for you. The compiler does wrap `{todos().map(...)}` and `{cond() && <X />}` in a reactive slot, so they update — but bluntly: every change rebuilds the whole list (no keys, no preserved row DOM), and every flip remounts the branch. Pyreon gives you **control-flow components** that update precisely: `<For>` for lists, `<Show>` for conditionals.
+Two components do most of this work: `<For>` renders a list, and `<Show>` renders something only while a condition is true.
 
 ## Lists — `<For>`
 
-`<For>` keys each row so updates, inserts, and removes patch precisely instead of rebuilding the list. The key is the `by` prop (Pyreon reserves `key` for VNode reconciliation):
+`by` tells `<For>` which row belongs to which item. When the list changes, the rows that are still in it stay on the page, with their focus and typed text:
 
 ```tsx
 import { For } from '@pyreon/core'
@@ -17,7 +17,7 @@ import { For } from '@pyreon/core'
 </For>
 ```
 
-Read the signal in `each` (`todos()`: the compiler passes a signal read in a prop as a reactive prop), and give `by` a stable id. Here's a live keyed list — add items and watch only the new row mount:
+Read the signal in `each`, and return an id from `by`. Here is that list, running on this page:
 
 <Example file="./examples/tutorial/todo-1-list" />
 
@@ -31,11 +31,11 @@ import { Show } from '@pyreon/core'
 </Show>
 ```
 
-`when` accepts a signal **or** a plain value. For a quick inline conditional, a reactive thunk works too: `{() => loggedIn() ? <Dashboard /> : <LoginButton />}`.
+For something short, `{loggedIn() ? <Dashboard /> : <LoginButton />}` works too.
 
-**The key idea:** `<For>` and `<Show>` are reactive because the framework owns the iteration/branching and updates surgically. A bare `todos().map(...)` in JSX does update, but it rebuilds every row on each change — row DOM, focus and input state are thrown away. `<For by>` reconciles rows instead, so reach for `<For>` / `<Show>`.
+## When a row has to change
 
-> A `<For>` callback's `item` is a runtime value, not reactive props. A bare `item.text` is baked statically (fine when it won't change); for a per-row value that updates, make that field a signal and call it: `item.text()`.
+`<For>` builds a row once for each key. That is why it is fast, and why a row does not notice when its item is replaced. A value that changes inside a row gets its own signal, and the row calls it: `{todo.text()}`. [Keyed list rendering](/docs/patterns/keyed-lists#when-an-item-changes) has a complete example and two other ways.
 
 ---
 

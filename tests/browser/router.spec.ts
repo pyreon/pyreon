@@ -58,9 +58,9 @@ test.describe("router", () => {
     await expect(page.locator("#about")).toHaveText("About Page")
   })
 
-  test("RouterLink navigates on click", async ({ pyreonPage: page }) => {
+  test("Link navigates on click", async ({ pyreonPage: page }) => {
     await page.evaluate(() => {
-      const { h, mount, createRouter, RouterProvider, RouterView, RouterLink } = (window as any)
+      const { h, mount, createRouter, RouterProvider, RouterView, Link } = (window as any)
         .__PYREON__
 
       const Home = () => h("div", { id: "home" }, "Home Page")
@@ -82,8 +82,8 @@ test.describe("router", () => {
           h(
             "nav",
             null,
-            h(RouterLink, { to: "/" }, "Home"),
-            h(RouterLink, { to: "/about" }, "About"),
+            h(Link, { to: "/" }, "Home"),
+            h(Link, { to: "/about" }, "About"),
           ),
           h(RouterView, null),
         ),
@@ -93,7 +93,7 @@ test.describe("router", () => {
 
     await expect(page.locator("#home")).toBeVisible()
 
-    // RouterLink doesn't forward extra props to <a>, so select by text
+    // Link doesn't forward extra props to <a>, so select by text
     await page.locator("a", { hasText: "About" }).click()
     await expect(page.locator("#about")).toBeVisible()
 

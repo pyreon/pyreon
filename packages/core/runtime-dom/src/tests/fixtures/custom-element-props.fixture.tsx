@@ -1,4 +1,3 @@
-// @ts-nocheck — custom-element tags are not in the JSX intrinsic element types.
 /**
  * Compiled by the REAL Pyreon transform (see `../compiled-fixtures-plugin.ts`) for
  * `custom-element-props.browser.test.tsx` (#5216).
@@ -113,6 +112,26 @@ export function LockAfter(props: { v: Signal<unknown>; s: Signal<unknown> }) {
       <ce-la-prevented count={props.v()} />
       <ce-la-sealed count={props.v()} />
       <ce-throwing count={props.s()} />
+    </div>
+  )
+}
+
+/** `never`: the tests write values here that the types of these attributes refuse. */
+export function Globals(props: { v: Signal<never> }) {
+  return (
+    <div>
+      <ce-globals-class title={props.v()} hidden={props.v()} draggable={props.v()} lang={props.v()} translate={props.v()} />
+      <ce-globals-own title={props.v()} hidden={props.v()} draggable={props.v()} lang={props.v()} translate={props.v()} />
+      <ce-globals-none title={props.v()} hidden={props.v()} draggable={props.v()} lang={props.v()} translate={props.v()} />
+    </div>
+  )
+}
+
+export function LateGlobals(props: { v: Signal<never> }) {
+  return (
+    <div>
+      <ce-late-globals-class title={props.v()} hidden={props.v()} draggable={props.v()} lang={props.v()} translate={props.v()} />
+      <ce-late-globals-none title={props.v()} hidden={props.v()} draggable={props.v()} lang={props.v()} translate={props.v()} />
     </div>
   )
 }

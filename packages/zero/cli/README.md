@@ -21,7 +21,7 @@ Most apps don't install this directly — `bun create @pyreon/zero my-app` adds 
 ```bash
 zero dev                  # start the dev server on :3000 with HMR + route table
 zero build                # production build (= vite build; the zero plugin owns the pipeline)
-zero preview              # serve the production build for smoke-testing
+zero preview              # run the production build on your machine
 zero doctor               # run Pyreon health gates
 ```
 
@@ -48,11 +48,11 @@ There is no `--mode` flag: the render mode comes from `zero({ mode })` in `vite.
 
 ### `zero preview [root]`
 
-Serve the production build for smoke-testing (`dist/client/` when a node/bun-adapter build staged it, otherwise the project's `build.outDir`). Honors the same `port` resolution as `dev`.
+Run the production build on your machine. After a build for the `node` or `bun` adapter it starts the real server, so pages and API routes work. Other builds are served as static files; a server build for Vercel, Netlify, Cloudflare or Deno prints a warning, because its pages and API routes do not work here. The port is found the same way as for `dev`.
 
 ```
 --port <port>      Server port (default: 3000)
---host [host]      Server host
+--host [host]      Address for static files (the built server listens on every address)
 ```
 
 ### `zero doctor [root]`

@@ -14,6 +14,7 @@
  */
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { _reset, toast } from '../toast'
 import { Toaster } from '../toaster'
@@ -52,7 +53,7 @@ async function mountToaster(props: ToasterProps): Promise<HTMLElement> {
   toast('Saved', { duration: 0 })
   await settle()
 
-  return document.querySelector('.pyreon-toast-container') as HTMLElement
+  return query(document, '.pyreon-toast-container')
 }
 
 /** Violations of the stylesheet rule (a `<style>` element), not of anything else. */

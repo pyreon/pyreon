@@ -12,11 +12,14 @@
  * is a live getter, so if the hook returns signals/accessors, reading it after
  * a state change reflects the update.
  */
+import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { render } from './render'
+import { render, type Wrapper } from './render'
 
 export interface RenderHookOptions<Props> {
   initialProps?: Props
+  /** What goes around the hook, as in `render()`: `[withQueryClient()]`. */
+  wrap?: readonly Wrapper[]
 }
 
 export interface RenderHookResult<Result, Props> {
@@ -40,7 +43,7 @@ export function renderHook<Result, Props = undefined>(
     return null
   }
 
-  const { unmount } = render(Probe as unknown as () => null)
+  const { unmount } = render(h(Probe, null), options.wrap ? { wrap: options.wrap } : {})
 
   return {
     result: {

@@ -14,7 +14,7 @@ const toy = (tier2Calls: readonly string[] | undefined): CompilerPlugin => ({
 
 const SRC = `import { signal } from '@pyreon/reactivity'
 import { Stack, Text } from '@pyreon/primitives'
-import { makeWidget } from './mine'
+import { makeWidget } from '@acme/mine'
 export function App() {
   const own = makeWidget(1)
   const w = makeWidget(2)

@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isServer, watch } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 export interface UseFocusReturnOptions {
   /**
@@ -36,22 +37,26 @@ export function useFocusReturn(
   /* v8 ignore next — SSR/isServer guard; tests run with happy-dom */
   if (isServer) return
 
-  let captured: HTMLElement | null = null
+  _lasting(useFocusReturn, { isOpen, options }, (now) => {
+    let captured: HTMLElement | null = null
 
-  onMount(() => {
-    // Mounted already-open: capture the current trigger straight away.
-    if (isOpen()) captured = document.activeElement as HTMLElement | null
-
-    const stop = watch(isOpen, (open, wasOpen) => {
-      if (open && !wasOpen) {
-        captured = document.activeElement as HTMLElement | null
-      } else if (!open && wasOpen) {
-        const target = options.returnTo?.() ?? captured
-        captured = null
-        target?.focus?.()
-      }
-    })
-    return stop
+    onMount(() =>
+      watch(
+        () => now().isOpen(),
+        (open, wasOpen = false) => {
+          if (open === wasOpen) return
+          if (open) {
+            // Mounted already-open captures the current trigger straight away.
+            captured = document.activeElement as HTMLElement | null
+          } else {
+            const target = now().options.returnTo?.() ?? captured
+            captured = null
+            target?.focus?.()
+          }
+        },
+        { immediate: true },
+      ),
+    )
   })
 }
 

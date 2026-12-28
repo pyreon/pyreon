@@ -309,7 +309,7 @@ function benchPresenceWrapperTax(): WrapperTaxRow[] {
     })
 
     presence.dispose()
-    wDoc.destroy()
+    wDoc.dispose()
     awRaw.destroy()
     rawDoc.destroy()
   }
@@ -406,7 +406,7 @@ function benchSyncedTextKeystroke(): BenchResult[] {
           t.set(s)
         }
         t.dispose()
-        doc.destroy()
+        doc.dispose()
       },
       5,
       600,
@@ -517,7 +517,7 @@ function benchStoreDispatch(): { results: BenchResult[]; countsLine: string } {
     }),
   )
   store.dispose()
-  doc.destroy()
+  doc.dispose()
   return { results, countsLine }
 }
 
@@ -700,14 +700,14 @@ function correctnessGate(): void {
     )
   }
   fragText.dispose()
-  fragDoc.destroy()
+  fragDoc.dispose()
 
   text.dispose()
-  tDoc.destroy()
+  tDoc.dispose()
   presence.dispose()
-  wDoc.destroy()
-  listDoc.destroy()
-  sDoc.destroy()
+  wDoc.dispose()
+  listDoc.dispose()
+  sDoc.dispose()
   awRaw.destroy()
   rawDoc.destroy()
   console.log(

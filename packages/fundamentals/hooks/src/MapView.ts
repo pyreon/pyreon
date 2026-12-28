@@ -29,9 +29,9 @@ function span(zoom: number): number {
 export function MapView(props: MapViewProps): VNode {
   const height = props.height ?? 240
   const src = (): string => {
-    const { latitude, longitude, zoom } = props.map.camera
+    const { latitude, longitude, zoom } = props.map.camera()
     const half = span(zoom) / 2
-    const pin = props.map.selectedMarker ?? props.map.markers[0]
+    const pin = props.map.selectedMarker() ?? props.map.markers()[0]
     // Web Mercator stops at ±85.05°; a bbox past it is not a map the embed can show.
     const lat = (n: number): number => Math.max(-85, Math.min(85, n))
     const bbox = [longitude - half, lat(latitude - half / 2), longitude + half, lat(latitude + half / 2)]
@@ -55,13 +55,13 @@ export function MapView(props: MapViewProps): VNode {
       'div',
       { role: 'list' },
       () =>
-        props.map.markers.map((m) =>
+        props.map.markers().map((m) =>
           h(
             'button',
             {
               type: 'button',
               role: 'listitem',
-              'aria-pressed': () => (props.map.selectedMarkerId === m.id ? 'true' : 'false'),
+              'aria-pressed': () => (props.map.selectedMarkerId() === m.id ? 'true' : 'false'),
               onClick: () => props.map.selectMarker(m.id),
             },
             m.title ?? m.id,

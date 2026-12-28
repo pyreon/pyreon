@@ -1,3 +1,4 @@
+import { Async, Show } from '@pyreon/core'
 import { useQuery } from '@pyreon/query'
 import { useHead } from '@pyreon/head'
 import { useRoute } from '@pyreon/router'
@@ -22,31 +23,28 @@ export default function UserPage() {
 
   return (
     <section class="user-detail">
-      {() => {
-        if (query.isPending()) return <div class="feed-state">Loading user…</div>
-        if (query.isError())
-          return <div class="feed-state error">Failed to load: {String(query.error())}</div>
-        const user = query.data()
-        if (!user) return <div class="feed-state">User not found.</div>
-
-        return (
+      <Async
+        of={query}
+        pending={<div class="feed-state">Loading user…</div>}
+        error={(e) => <div class="feed-state error">Failed to load: {String(e)}</div>}
+        empty={<div class="feed-state">User not found.</div>}
+      >
+        {(user) => (
           <div class="user-card">
-            <h1 class="user-name">{user.id}</h1>
+            <h1 class="user-name">{user().id}</h1>
             <dl class="user-stats">
               <dt>Created</dt>
-              <dd>{user.created}</dd>
+              <dd>{user().created}</dd>
               <dt>Karma</dt>
-              <dd>{user.karma}</dd>
-              {user.about && (
-                <>
-                  <dt>About</dt>
-                  <dd innerHTML={user.about} />
-                </>
-              )}
+              <dd>{user().karma}</dd>
+              <Show when={() => Boolean(user().about)}>
+                <dt>About</dt>
+                <dd innerHTML={user().about} />
+              </Show>
             </dl>
           </div>
-        )
-      }}
+        )}
+      </Async>
     </section>
   )
 }

@@ -181,7 +181,7 @@ describe('abort + timeout cover the BODY read, not just the headers', () => {
 
   it('aborting during .json() rejects with AbortError and reaches the transport', async () => {
     const { transport, seen } = stalling()
-    const api = createHttp({ transport, timeout: false })
+    const api = createHttp({ transport, timeoutMs: false })
     const controller = new AbortController()
     const body = api.get('/slow', { signal: controller.signal }).json()
     await tick(5)
@@ -192,7 +192,7 @@ describe('abort + timeout cover the BODY read, not just the headers', () => {
 
   it('the timeout covers a slow body and surfaces as TimeoutError', async () => {
     const { transport, seen } = stalling()
-    const api = createHttp({ transport, timeout: 30 })
+    const api = createHttp({ transport, timeoutMs: 30 })
     await expect(api.get('/slow').text()).rejects.toBeInstanceOf(TimeoutError)
     expect(seen[0]?.signal?.aborted).toBe(true)
   })
@@ -205,12 +205,12 @@ describe('abort + timeout cover the BODY read, not just the headers', () => {
     toHttpResponse(new Response(new ReadableStream({ start() {} })), request)
 
   it('the timeout ends a body read that ignores the signal', { timeout: 2000 }, async () => {
-    const api = createHttp({ transport: unwired(), timeout: 30 })
+    const api = createHttp({ transport: unwired(), timeoutMs: 30 })
     await expect(api.get('/slow').text()).rejects.toBeInstanceOf(TimeoutError)
   })
 
   it("the caller's abort ends a body read that ignores the signal", { timeout: 2000 }, async () => {
-    const api = createHttp({ transport: unwired(), timeout: false })
+    const api = createHttp({ transport: unwired(), timeoutMs: false })
     const controller = new AbortController()
     const body = api.get('/slow', { signal: controller.signal }).json()
     await tick(5)
@@ -468,14 +468,14 @@ describe('error messages never carry the query string', () => {
 
   it('TimeoutError / AbortError / NetworkError / ParseError / ResponseValidationError', async () => {
     const hang: Transport = (request) => new Promise((_, reject) => onAbort(request.signal, reject))
-    const timeout = (await createHttp({ transport: hang, timeout: 5 })
+    const timeout = (await createHttp({ transport: hang, timeoutMs: 5 })
       .get(url)
       .catch((e: unknown) => e)) as Error
     expect(timeout).toBeInstanceOf(TimeoutError)
     expect(timeout.message).not.toContain(secret)
 
     const c = new AbortController()
-    const aborted = createHttp({ transport: hang, timeout: false })
+    const aborted = createHttp({ transport: hang, timeoutMs: false })
       .get(url, { signal: c.signal })
       .catch((e: unknown) => e)
     c.abort()
@@ -628,7 +628,7 @@ describe('hardening — edge paths', () => {
   it('dedupe: callers without any signal share and settle', async () => {
     let calls = 0
     const api = createHttp({
-      timeout: false,
+      timeoutMs: false,
       transport: async (request) => {
         calls++
         await tick(2)

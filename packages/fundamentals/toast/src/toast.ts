@@ -1,5 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { computed, isServer, signal } from '@pyreon/reactivity'
+import { _holds } from '@pyreon/reactivity/internal'
 import type { Toast, ToastOptions, ToastPromiseOptions, ToastType } from './types'
 
 // ─── State ───────────────────────────────────────────────────────────────────
@@ -468,17 +469,25 @@ toast.promise = function toastPromise<T>(
   return promise
 }
 
-// ─── Test utilities ──────────────────────────────────────────────────────────
+// ─── Reset ───────────────────────────────────────────────────────────────────
 
-/** @internal Reset state for testing. */
-export function _reset(): void {
-  const current = _toasts()
-  for (const t of current) {
+/**
+ * @internal Take every toast away at once, without its `onDismiss` (that is an
+ * app callback of the user who is leaving). `all`: also the counter, the
+ * default duration and the pauses, which only a test puts back. Ids go on
+ * counting otherwise, so a `toast.promise` that settles late finds no toast.
+ */
+export function _reset(all = true): void {
+  for (const t of _toasts.peek()) {
     if (t.timer !== undefined) clearTimeout(t.timer)
     if (t.leaveTimer !== undefined) clearTimeout(t.leaveTimer)
   }
   _toasts.set([])
+  if (!all) return
   _idCounter = 0
   _defaultDuration = DEFAULT_DURATION
   _pauseHolds.clear()
 }
+
+// Every toast belongs to the user who was signed in when it was shown.
+_holds((kit) => _reset(kit.scope === 'test'))

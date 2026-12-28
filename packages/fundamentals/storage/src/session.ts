@@ -1,8 +1,7 @@
 import { signal } from '@pyreon/reactivity'
-import { createStorageSignal } from './local'
+import { createStorageSignal, readWeb } from './local'
 import { getEntry, releaseWithOwner, retainEntry, warnIfOptionsDiffer } from './registry'
 import type { StorageOptions, StorageSignal } from './types'
-import { deserialize, getWebStorage } from './utils'
 
 // ─── useSessionStorage ───────────────────────────────────────────────────────
 
@@ -35,19 +34,7 @@ export function useSessionStorage<T>(
     return existing.signal
   }
 
-  const storage = getWebStorage('session')
-
-  // Read initial value from storage
-  let initialValue = defaultValue
-  /* v8 ignore next — defensive null storage guard */
-  if (storage) {
-    const raw = storage.getItem(key)
-    if (raw !== null) {
-      initialValue = deserialize(raw, defaultValue, options)
-    }
-  }
-
-  const sig = signal<T>(initialValue)
+  const sig = signal<T>(readWeb('session', key, defaultValue, options))
   const storageSig = createStorageSignal(sig, key, defaultValue, 'session', options)
   releaseWithOwner('session', key)
 

@@ -25,7 +25,7 @@ const PAYLOADS = [
 ]
 
 async function stream(vnode: ReturnType<typeof h>): Promise<string> {
-  const reader = renderToStream(vnode).getReader()
+  const reader = renderToStream(vnode).pipeThrough(new TextDecoderStream()).getReader()
   const dec = new TextDecoder()
   let out = ''
   for (;;) {

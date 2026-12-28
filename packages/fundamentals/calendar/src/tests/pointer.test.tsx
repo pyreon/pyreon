@@ -36,13 +36,13 @@ function rect(x: number, y: number, width: number, height: number): DOMRect {
 
 const indexIn = (el: Element, selector: string, scope: Element | null): number => (scope === null ? -1 : [...scope.querySelectorAll(selector)].indexOf(el))
 
-/** The box in the reading direction: a right-to-left grid mirrors the columns. A bar is as wide as the days it spans (`--pcal-span`), from its cell towards the inline end. */
+/** The box in the reading direction: a right-to-left grid mirrors the columns. A bar is as wide as the days it spans (`--pyreon-calendar-span`), from its cell towards the inline end. */
 function boxOf(el: Element): DOMRect {
   if (el.matches('.pcal-event:not(.pcal-block)')) {
     const cell = el.closest(CELLS)
     if (cell === null) return rect(0, 0, 0, 0)
     const box = boxOf(cell)
-    const width = Number((el as HTMLElement).style.getPropertyValue('--pcal-span') || 1) * COL_PX
+    const width = Number((el as HTMLElement).style.getPropertyValue('--pyreon-calendar-span') || 1) * COL_PX
     const rtl = getComputedStyle(cell).direction === 'rtl'
 
     return rect(rtl ? box.right - width : box.left, box.top + 20, width, 18)
@@ -63,7 +63,7 @@ function ltrBoxOf(el: Element): DOMRect {
     const cell = el.closest(CELLS)
     if (cell === null) return rect(0, 0, 0, 0)
     const box = ltrBoxOf(cell)
-    const slots = Number((el as HTMLElement).style.getPropertyValue('--pcal-slots') || 1)
+    const slots = Number((el as HTMLElement).style.getPropertyValue('--pyreon-calendar-slots') || 1)
 
     return el.matches('.pcal-block') ? rect(box.left, box.top, box.width, slots * SLOT_PX) : rect(box.left, box.top + 20, box.width, 18)
   }
@@ -945,7 +945,7 @@ describe('the edges of the pointer layer', () => {
 
   it('minBlockMinutes makes a short block as tall as the minimum', () => {
     const { root } = make({ minBlockMinutes: 60, events: () => [ev('short', '2026-11-18T09:00', '2026-11-18T09:10')] })
-    expect(block(root, 'short').style.getPropertyValue('--pcal-slots')).toBe('2.000')
+    expect(block(root, 'short').style.getPropertyValue('--pyreon-calendar-slots')).toBe('2.000')
   })
 
   it('an array of events instead of a function says how to pass it', () => {

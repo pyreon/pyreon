@@ -41,7 +41,7 @@ function collapseOpt(candidates: string[], sites: Record<string, typeof SITE>) {
     collapseRocketstyle: {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sites)),
-      mode: { name: 'useMode', source: '@pyreon/ui-core' },
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     },
   }
 }
@@ -86,7 +86,7 @@ describe('compiler — element-child collapse emission', () => {
 
     expect(code).toContain(
       '__rsCollapse("<div data-progress=\\"1\\"><div style=\\"width:60%;height:100%\\"></div></div>", ' +
-        '"pyr-L1 pyr-L2", "pyr-D1 pyr-D2", () => __pyrMode() === "dark")',
+        '"pyr-L1 pyr-L2", "pyr-D1 pyr-D2", () => __pyrCtx(__pyrUi)().mode === "dark")',
     )
     // NO new runtime helper — the baked template already has the child.
     expect(code).not.toContain('__rsCollapseH(')

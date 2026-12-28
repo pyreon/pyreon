@@ -132,7 +132,8 @@ describe('the published shape', () => {
     }
 
     expect(all('core.js')).toEqual(['@pyreon/schedule/core', '@pyreon/time/core'])
-    expect(all('index.js')).toEqual(['@pyreon/ambient', '@pyreon/format', '@pyreon/reactivity', '@pyreon/schedule/core', '@pyreon/time/core'])
+    // @pyreon/core: createCalendar reads the app's locale source (useLocaleSource), a declared peer.
+    expect(all('index.js')).toEqual(['@pyreon/ambient', '@pyreon/core', '@pyreon/format', '@pyreon/reactivity', '@pyreon/schedule/core', '@pyreon/time/core'])
     expect(all('components.js')).toEqual(['@pyreon/core', '@pyreon/core/jsx-runtime', '@pyreon/format', '@pyreon/reactivity', '@pyreon/schedule/core', '@pyreon/time/core'])
   })
 })

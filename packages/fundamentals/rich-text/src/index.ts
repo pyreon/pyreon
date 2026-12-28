@@ -40,7 +40,6 @@ export { bindRichTextToSignal } from './bind-signal'
 export type {
   BindRichTextToSignalOptions,
   RichTextBinding,
-  SignalLike,
 } from './bind-signal'
 
 // Types
@@ -49,4 +48,5 @@ export type {
   RichTextConfig,
   RichTextEditor,
   RichTextProps,
+  StarterKitOptions,
 } from './types'

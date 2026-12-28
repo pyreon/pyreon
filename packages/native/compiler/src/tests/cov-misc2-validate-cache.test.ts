@@ -6,9 +6,10 @@
 // read one from, the cache the real gates share.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   _resetValidateCache,
   cacheDir,
@@ -68,6 +69,20 @@ describe('validate-cache — cacheDir resolution', () => {
     expect(cacheDir()).toBe(PRIVATE_CACHE)
     _resetValidateCache()
     expect(cacheDir()).toBe(join(PRIVATE_CACHE, 'elsewhere'))
+  })
+
+  it('finds node_modules in a folder with a space in its name', async () => {
+    delete process.env.PYREON_VALIDATE_CACHE_DIR
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'pyreon vcache ')))
+    mkdirSync(join(root, 'node_modules'))
+    // The module looks from where it lies, so a copy of it lies there.
+    const copy = join(root, 'validate-cache.ts')
+    copyFileSync(fileURLToPath(new URL('../validate-cache.ts', import.meta.url)), copy)
+
+    const { cacheDir: from } = (await import(/* @vite-ignore */ copy)) as { cacheDir: () => string | null }
+
+    expect(from()).toBe(join(root, 'node_modules', '.cache', 'pyreon-native-validate'))
+    rmSync(root, { recursive: true, force: true })
   })
 
   it('falls back to a uid-named tmpdir when the override is unusable, and to a uid-less name with no getuid', () => {

@@ -53,7 +53,7 @@ export function delegatedPropName(eventName: string): string {
 }
 
 // Track which containers already have delegation installed
-const _delegated = new WeakSet<Element>()
+const _delegated = new WeakSet<Element | ShadowRoot>()
 
 // Per-dispatch tag for cross-root dedup (see the listener below). Keyed on the
 // (single, shared) event object so every delegation root on the propagation
@@ -61,10 +61,10 @@ const _delegated = new WeakSet<Element>()
 const DELEGATED_ELEMENTS = Symbol('pyreonDelegatedElements')
 
 /**
- * Install delegation listeners on a container element.
+ * Install delegation listeners on a container element or shadow root.
  * Called once from mount(). Idempotent — safe to call multiple times.
  */
-export function setupDelegation(container: Element): void {
+export function setupDelegation(container: Element | ShadowRoot): void {
   if (_delegated.has(container)) return
   _delegated.add(container)
 

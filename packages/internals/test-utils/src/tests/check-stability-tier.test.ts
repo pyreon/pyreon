@@ -7,11 +7,12 @@
 // script and asserts its exit status only.
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  COMPILER_ABI,
   DEPRECATED_ALLOWLIST,
   dependencyFailures,
   deprecatedFailures,
@@ -438,6 +439,13 @@ describe('real repo', () => {
   // loaded runner it took 50.5 s of this 60 s budget. The policy functions keep
   // their in-process fixture specs above; this is the smoke test, so it asserts
   // the exit status only, and stderr (the failure list) is the message.
+  it('the policy page names the helpers of the compiler ABI, and no other', () => {
+    const page = readFileSync(join(REPO, 'docs/src/content/docs/stability-and-direction.md'), 'utf8')
+    const lines = page.split('\n').filter((line) => /^ {2}- `@pyreon\/[\w-]+`: `_/.test(line))
+    const named = lines.map((line) => [line.split('`')[1], [...line.matchAll(/`(_\w+)`/g)].map((m) => m[1]).sort()])
+    expect(Object.fromEntries(named)).toEqual(Object.fromEntries(Object.entries(COMPILER_ABI).map(([name, helpers]) => [name, [...helpers].sort()])))
+  })
+
   it('holds every rule (the gate is green on this tree)', () => {
     // Killed inside the 60 s test budget, so a hang reports as one.
     const r = spawnSync('bun', [join(REPO, 'scripts/check-stability-tier.ts')], { cwd: REPO, encoding: 'utf8', timeout: 55_000 })

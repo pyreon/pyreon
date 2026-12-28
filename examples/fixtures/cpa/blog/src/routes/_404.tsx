@@ -22,7 +22,7 @@ export default function NotFoundPage() {
       <h1>404</h1>
       <p>The page you requested does not exist.</p>
       <p>
-        <Link href="/blog">← Browse all posts</Link>
+        <Link to="/blog">← Browse all posts</Link>
       </p>
     </article>
   )

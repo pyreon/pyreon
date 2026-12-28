@@ -1,14 +1,13 @@
 /**
  * Branch-coverage edge tests for utility + helper modules — drives the
  * remaining `?? ` / typeof / shape-discriminator branches in `utils.ts`,
- * `useStableValue.ts`, `hoistNonReactStatics.ts`, `render.tsx`,
+ * `hoistNonReactStatics.ts`, `render.tsx`,
  * `context.tsx`, and `PyreonUI.tsx` that the main suites miss.
  */
 import { describe, expect, it } from 'vitest'
 import hoistNonReactStatics from '../hoistNonReactStatics'
 import render from '../render'
 import { omit, pick, throttle } from '../utils'
-import useStableValue from '../useStableValue'
 
 describe('utils.omit / pick — null/empty edges', () => {
   it('omit returns empty obj when input is null', () => {
@@ -77,24 +76,6 @@ describe('utils.throttle — trailing + cancel edges', () => {
     throttled() // first call → elapsed >= wait but leading: false → schedules trailing
     await new Promise((r) => setTimeout(r, 50))
     expect(calls).toBe(1)
-  })
-})
-
-describe('useStableValue — equality branch', () => {
-  it('returns same reference when value is deep-equal across calls', () => {
-    const a = useStableValue({ x: 1 })
-    const b = useStableValue({ x: 1 })
-    // Different runs allocate different signal refs, but the equality
-    // branch (!isEqual → set) is exercised on both calls.
-    expect(a).toEqual({ x: 1 })
-    expect(b).toEqual({ x: 1 })
-  })
-
-  it('replaces reference when value differs', () => {
-    const a = useStableValue({ x: 1 })
-    const b = useStableValue({ x: 2 })
-    expect(a).toEqual({ x: 1 })
-    expect(b).toEqual({ x: 2 })
   })
 })
 

@@ -75,24 +75,35 @@ What this leaves to you: a debounce timer for the search box, and keeping two co
 
 ## With signals: one parameter, one signal
 
-In Pyreon, `@pyreon/url-state` turns a query parameter into a signal. `useUrlState('page', 1)` reads `?page=`, parses it as a number because the default is a number, and `.set()` writes it back. Whatever reads `page()` updates on back and forward. Here a product list keeps four parameters in the URL and fetches with them:
+In Pyreon, `@pyreon/url-state` turns the parameters of a route into signals. The route says once, in `search`, which parameters its URL has, with a type and a default for each. `useUrlState(search)` gives one writable signal per parameter: `page()` reads `?page=`, `.set()` writes it, and whatever reads `page()` updates on back and forward. Here a product list keeps four parameters in the URL and fetches with them:
 
 ```tsx
 // src/routes/products.tsx
 import { For, Show } from '@pyreon/core'
 import { keepPreviousData, useQuery } from '@pyreon/query'
-import { batchUrlUpdates, useUrlState } from '@pyreon/url-state'
+import { defineSearch } from '@pyreon/router'
+import { useUrlState } from '@pyreon/url-state'
+import { s } from '@pyreon/validate'
 
 interface Product {
   id: string
   name: string
 }
 
+export const search = defineSearch(
+  s.object({
+    q: s.string().default(''),
+    sort: s.enum(['new', 'price']).default('new'),
+    view: s.enum(['grid', 'list']).default('grid'),
+    page: s.coerce.number().int().min(1).default(1),
+  }),
+)
+
 export default function Products() {
-  const q = useUrlState('q', '', { debounceMs: 300 }) // URL written after a 300 ms pause
-  const sort = useUrlState('sort', 'new')
-  const view = useUrlState('view', 'grid')
-  const page = useUrlState('page', 1, { replace: false }) // Back steps through pages
+  const { q } = useUrlState(search, { resets: 'page', debounceMs: 300 }) // URL written after a 300 ms pause
+  const { sort } = useUrlState(search, { resets: 'page' })
+  const { view } = useUrlState(search)
+  const { page } = useUrlState(search, { replace: false }) // Back steps through pages
 
   const products = useQuery(() => ({
     queryKey: ['products', q(), sort(), page()],
@@ -103,23 +114,15 @@ export default function Products() {
     placeholderData: keepPreviousData,
   }))
 
-  const clearFilters = () =>
-    batchUrlUpdates(() => {
-      q.reset()
-      sort.reset()
-      page.reset()
-    })
+  const clearFilters = () => {
+    q.reset()
+    sort.reset()
+  }
 
   return (
     <section class={view()}>
-      <input
-        value={q()}
-        onInput={(e) => {
-          q.set(e.currentTarget.value)
-          page.reset()
-        }}
-      />
-      <select value={sort()} onChange={(e) => sort.set(e.currentTarget.value)}>
+      <input value={q()} onInput={(e) => q.set(e.currentTarget.value)} />
+      <select value={sort()} onChange={(e) => sort.set(e.currentTarget.value === 'price' ? 'price' : 'new')}>
         <option value="new">Newest</option>
         <option value="price">Price</option>
       </select>
@@ -147,45 +150,39 @@ How the rules map:
 - A parameter equal to its default is removed (`clearOnDefault: false` keeps it).
 - Writes use `replaceState` unless the parameter has `replace: false`.
 - With `debounceMs`, the signal (and the input) update at once; only the URL write waits.
-- `batchUrlUpdates` turns the writes inside it into one history operation.
-- A value that does not parse falls back to the default: `?page=abc` reads as page 1.
-- Two components calling `useUrlState('page', 1)` stay in step without a shared store.
+- `resets: 'page'` takes the page number out together with the change, whoever makes it.
+- All writes of one event are one history operation, so "Clear filters" is one step.
+- A value the schema refuses falls back to its default: `?page=abc` reads as page 1.
+- Two components calling `useUrlState(search)` stay in step without a shared store.
 
-Because the query key reads the URL signals, the URL drives the fetch: change a parameter, get a new key and a request. With `@pyreon/router`, call `setUrlRouter(useRouter())` once in the root component so writes go through the router.
+Because the query key reads the URL signals, the URL drives the fetch: change a parameter, get a new key and a request. With `@pyreon/router`, the writes go through the router; there is nothing to connect. For a single parameter without a schema there is `useUrlState('page', 1)`, which takes the type from the default.
 
 ## Mistakes and their symptoms
 
-**Clicking "Next" on page 1 shows page 11.** The default was a string, `useUrlState('page', '1')`, so `page() + 1` concatenates. The default's type decides the parsing: use `1`.
+**Clicking "Next" on page 1 shows page 11.** The parameter is a string, from `useUrlState('page', '1')` or `s.string()` in the schema, so `page() + 1` concatenates. Use the number `1`, or `s.coerce.number()`.
 
-**The search box writes the URL on every keystroke despite `debounceMs`.** The search write is inside `batchUrlUpdates`. A batch bypasses debounce; keep the per-keystroke write outside it, as above.
+**The search box writes the URL at the first keystroke despite `debounceMs`.** The same handler writes another parameter that has no `debounceMs`, for example `page.set(1)`, and the writes go out together. Use `resets: 'page'`, which waits with the search.
 
 **Back steps through every pause in the search box.** The search parameter has `replace: false`. Keep push for navigations like the page number.
 
-**`new URLSearchParams(location.search)` is empty, but the address bar shows `?page=3`.** `@pyreon/router` defaults to hash mode, where the query lives in the fragment (`#/products?page=3`). Read parameters through `useUrlState`, which follows the registered router.
+**`new URLSearchParams(location.search)` is empty, but the address bar shows `?page=3`.** `@pyreon/router` defaults to hash mode, where the query lives in the fragment (`#/products?page=3`). Read parameters through `useUrlState`, which reads the router's address.
 
-**The server HTML shows page 1, then the list changes after load.** On the server, `useUrlState` returns defaults; the URL's values apply in the browser after hydration. Fine behind a login. For a page whose filtered view must be in the server HTML (indexed search results), read `query` in the route loader and render from its data:
+**The server HTML shows page 1, then the list changes after load.** The signals were made at module level, outside a component. A module belongs to no request, so on the server they show their defaults. Make them in the component, and `?page=3` renders page 3 on the server as well. When the rows themselves must be in the server HTML (indexed search results), load them in the route loader, which gets the same checked values:
 
 ```ts
 import type { LoaderContext } from '@pyreon/zero'
 
-function pageFrom(query: Record<string, string>): number {
-  const page = Number(query.page)
-  return Number.isInteger(page) && page > 0 ? page : 1
-}
-
-// The router's default loader key already covers the query parameters the
-// loader reads. This explicit key says "the parsed page number" instead, so
-// `?page=02` and `?page=2` share one entry.
-export const loaderKey = ({ query }: Pick<LoaderContext, 'query'>) => `products:${pageFrom(query)}`
-
-export async function loader({ query, signal }: LoaderContext) {
-  const page = pageFrom(query)
-  const res = await fetch(`https://api.example.com/products?page=${page}`, { signal })
-  return { page, products: await res.json() }
+export async function loader(ctx: LoaderContext<typeof search>) {
+  const { q, sort, page } = ctx.search
+  const res = await fetch(
+    `https://api.example.com/products?q=${encodeURIComponent(q)}&sort=${sort}&page=${page}`,
+    { signal: ctx.signal },
+  )
+  return (await res.json()) as Product[]
 }
 ```
 
-Without `loaderKey`, the default key (path, params and the parameters the loader read) still runs the loader again for `?page=2`, and `utm_source` never refetches.
+The result is cached under the checked values: `?page=2` runs the loader again, `?page=02` shares its entry, and `utm_source` never refetches. `view` is one of those values too; a `loaderKey` that names only `q`, `sort` and `page` keeps a change of the view from loading again.
 
 Which render mode a route needs in the first place: [SSR vs SSG vs ISR vs SPA](https://pyreon.dev/blog/ssr-vs-ssg-vs-isr-vs-spa). Fetching with signals in the key: [How to use TanStack Query with signals](https://pyreon.dev/blog/tanstack-query-with-signals).
 
@@ -199,6 +196,6 @@ Which render mode a route needs in the first place: [SSR vs SSG vs ISR vs SPA](h
 - [ ] A multi-parameter change is one history entry.
 - [ ] Every value read from the URL is parsed with a fallback.
 - [ ] Back and forward update the view.
-- [ ] Server-rendered pages that must show the filtered view read `query` in the loader; a `loaderKey` (or `validateSearch`) narrows the cache key to what it reads.
+- [ ] Server-rendered pages that must show the filtered view load it from `ctx.search` in the loader.
 
-All options: [url-state docs](https://pyreon.dev/docs/url-state). The router's own `useSearchParams`: [router docs](https://pyreon.dev/docs/router).
+All options: [url-state docs](https://pyreon.dev/docs/url-state). A route's `search`, and reading it without writing: [router docs](https://pyreon.dev/docs/router#search).

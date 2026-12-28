@@ -18,7 +18,7 @@ import { h } from '@pyreon/core'
 import { renderToStream, renderToString } from '../index'
 
 async function streamToString(vnode: Parameters<typeof renderToStream>[0]): Promise<string> {
-  const reader = renderToStream(vnode).getReader()
+  const reader = renderToStream(vnode).pipeThrough(new TextDecoderStream()).getReader()
   let out = ''
   for (;;) {
     const { done, value } = await reader.read()
@@ -96,6 +96,14 @@ describe('<select value> SSR — string renderer', () => {
       h('select', { value: 2 }, h('option', { value: 1 }, 'One'), h('option', { value: 2 }, 'Two')),
     )
     expect(html).toContain('<option value="2" selected>Two</option>')
+  })
+
+  // The browser does the same with both. In a React or Preact app they choose their options.
+  it.each([{ defaultValue: 'b' }, { multiple: true, value: ['a', 'b'] }])('%o chooses no option', async (props) => {
+    const html = await renderToString(
+      h('select', props, h('option', { value: 'a' }, 'A'), h('option', { value: 'b' }, 'B')),
+    )
+    expect(html).not.toContain('selected')
   })
 
   it('null/undefined value emits neither the attribute nor any selected marker', async () => {

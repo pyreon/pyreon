@@ -7,7 +7,9 @@
  */
 import type { VNodeChild } from '@pyreon/core'
 import { createUniqueId, h } from '@pyreon/core'
+import { RouterView } from '@pyreon/router'
 import { renderToString } from '@pyreon/runtime-server'
+import { createHandler } from '../handler'
 import { island } from '../island'
 
 const Field = (): VNodeChild => {
@@ -54,5 +56,20 @@ describe('island() id namespaces (server)', () => {
     const second = await renderToString(h(A, null))
     expect(second).toBe(first)
     expect(second).toContain('data-id-prefix="pyreon-i1-"')
+  })
+
+  it.each(['string', 'stream'] as const)('%s: a render in the loader takes none of the page\'s ids', async (mode) => {
+    const A = makeIsland('A')
+    const both = () => h('main', null, h(Field, null), h(A, null))
+    const mails: string[] = []
+    const handler = createHandler({
+      App: () => h(RouterView, null),
+      routes: [{ path: '/', component: both, loader: async () => void mails.push(await renderToString(both())) }],
+      mode,
+    })
+    const html = await (await handler(new Request('http://x/'))).text()
+    expect(mails.length).toBe(1)
+    // The browser counts the page from 1: it never ran the loader's render.
+    expect(idsIn(html).filter((id) => id.startsWith('pyreon-'))).toEqual(['pyreon-1', 'pyreon-i1-1'])
   })
 })

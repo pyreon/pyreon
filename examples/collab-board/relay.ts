@@ -49,8 +49,8 @@ await createSyncServer({
   // client-side viewer/editor toggle is only a UX gate). A production relay
   // verifies a per-user token here (e.g. a signed JWT in `ctx.token`) and
   // returns false to reject with close code 4401 before any data flows. This
-  // demo allows every room so it runs with zero auth setup.
-  authorize: ({ room }) => room.length > 0,
+  // demo lets everyone into every room so it runs with zero auth setup.
+  authorize: 'everyone',
 })
 
 http.listen(port, () => {

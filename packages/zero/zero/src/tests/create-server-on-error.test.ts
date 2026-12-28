@@ -1,8 +1,8 @@
 import type { ServerErrorInfo } from '@pyreon/server'
+import { wrapServer } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _defineActionWithId, _resetActions } from '../internal'
 import { createServer } from '../entry-server'
-import { createISRHandler } from '../isr'
 
 // `createServer({ onError })` reaches every server error site zero owns:
 // API routes / middleware, the SSR render, and server actions — which catch
@@ -89,8 +89,12 @@ describe('createServer — onError behind a cache (#5067 review)', () => {
     })
 
   it.each([
-    ['createISRHandler(createServer(...))', (seen: Seen) => createISRHandler(make(seen, 'ssr'), { revalidate: 60 })],
     ["mode: 'isr'", (seen: Seen) => make(seen, 'isr')],
+    ["mode: 'isr' in wrapServer", (seen: Seen) => {
+      const server = make(seen, 'isr')
+
+      return wrapServer(server, (req) => server(req))
+    }],
   ])('%s: an API route, an action and a page middleware failure all reach onError; an endpoint is never cached', async (_label, build) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {

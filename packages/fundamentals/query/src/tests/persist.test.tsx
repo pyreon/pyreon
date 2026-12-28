@@ -1,3 +1,4 @@
+import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { onlineManager, QueryClient } from '@tanstack/query-core'
 import { dehydrate, QueryClientProvider, useIsRestoring, useQuery } from '../index'
@@ -125,7 +126,7 @@ describe('PersistQueryClientProvider', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <PersistQueryClientProvider client={client} persistOptions={{ persister, maxAge: Infinity }}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({
             queryKey: ['persist-user'],
             queryFn: async () => {
@@ -136,7 +137,7 @@ describe('PersistQueryClientProvider', () => {
           }))
 
           return null
-        }}
+        }, null)}
       </PersistQueryClientProvider>,
       el,
     )
@@ -161,7 +162,7 @@ describe('PersistQueryClientProvider', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <PersistQueryClientProvider client={client} persistOptions={{ persister }}>
-        {() => {
+        {h(() => {
           isRestoring = useIsRestoring()
           useQuery(() => ({
             queryKey: ['gated'],
@@ -172,7 +173,7 @@ describe('PersistQueryClientProvider', () => {
           }))
 
           return null
-        }}
+        }, null)}
       </PersistQueryClientProvider>,
       el,
     )
@@ -199,10 +200,10 @@ describe('PersistQueryClientProvider', () => {
     document.body.appendChild(el)
     const unmount = mount(
       <PersistQueryClientProvider client={client} persistOptions={{ persister }}>
-        {() => {
+        {h(() => {
           query = useQuery(() => ({ queryKey: ['provided'], queryFn: async () => 'ok' }))
           return null
-        }}
+        }, null)}
       </PersistQueryClientProvider>,
       el,
     )
@@ -233,10 +234,10 @@ describe('PersistQueryClientProvider', () => {
           errored = true
         }}
       >
-        {() => {
+        {h(() => {
           isRestoring = useIsRestoring()
           return null
-        }}
+        }, null)}
       </PersistQueryClientProvider>,
       el,
     )
@@ -378,10 +379,10 @@ describe('useIsRestoring', () => {
     let restoring: (() => boolean) | undefined
     const unmount = mount(
       <QueryClientProvider client={makeClient()}>
-        {() => {
+        {h(() => {
           restoring = useIsRestoring()
           return null
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -396,10 +397,10 @@ describe('useIsRestoring', () => {
     let restoring: (() => boolean) | undefined
     const unmount = mount(
       <IsRestoringProvider value={true}>
-        {() => {
+        {h(() => {
           restoring = useIsRestoring()
           return null
-        }}
+        }, null)}
       </IsRestoringProvider>,
       el,
     )
@@ -414,10 +415,10 @@ describe('useIsRestoring', () => {
     let restoring: (() => boolean) | undefined
     const unmount = mount(
       <IsRestoringProvider value={() => true}>
-        {() => {
+        {h(() => {
           restoring = useIsRestoring()
           return null
-        }}
+        }, null)}
       </IsRestoringProvider>,
       el,
     )

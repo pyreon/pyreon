@@ -183,7 +183,8 @@ What it gives: `range()` (the visible window, end exclusive, a month with its le
 ## Views
 
 ```tsx
-import { CalendarToolbar, MonthView, WeekView } from '@pyreon/calendar/components'
+import type { Calendar } from '@pyreon/calendar'
+import { CalendarToolbar, MonthView } from '@pyreon/calendar/components'
 
 export function Planner(props: { calendar: Calendar }) {
   return (
@@ -199,7 +200,7 @@ export function Planner(props: { calendar: Calendar }) {
 
 - **Render slots**: `renderEvent({ occurrence, label, continuesBefore, continuesAfter })` (what goes inside an event; keep the accessible name, which is `label`), `renderDay(cell)` (the head of a day in a month), `renderMore(count, date)` and `onMore(date)` (the "+N more" button).
 - **Words**: see "Messages and languages" below. Nothing in the components is a hard-coded English string.
-- **Styling**: `@pyreon/calendar/styles.css` is a finished default look (see "The default look and its variables"); or style the `pcal-*` classes and data attributes (`data-today`, `data-selected`, `data-outside`, `data-weekend`, `data-business`, `data-continues-before`, `data-continues-after`, `data-recurring`, `data-short`). An event's `color` becomes its `--pcal-event`.
+- **Styling**: `@pyreon/calendar/styles.css` is a finished default look (see "The default look and its variables"); or style the `pcal-*` classes and data attributes (`data-today`, `data-selected`, `data-outside`, `data-weekend`, `data-business`, `data-continues-before`, `data-continues-after`, `data-recurring`, `data-short`). An event's `color` becomes its `--pyreon-calendar-event`.
 
 ### The month
 
@@ -211,7 +212,7 @@ A WAI-ARIA **grid** whose rows are the slots and whose columns are the days, wit
 
 ### On a phone
 
-The stylesheet answers to the width of the calendar (a container query), not the screen. Below 560 px the **month** shows events as thin bars (their names stay in the markup, and a tap on a day calls `onSelect`, so open a day view or a list there); the **time grid** keeps columns at least `--pcal-col-min` wide (96 px) and **scrolls sideways** with the time gutter and the header kept in place, instead of squeezing seven columns into 40 px each. For a phone the better answer is usually fewer columns: `view: 'days'` with `days: 1` to `3` (and `views` of the toolbar to match). A group of many overlapping events is crowded in any narrow column; a one-day view gives them the whole width. Focus rings are 3 px in `--pcal-focus` (a stronger blue in light mode, a light blue in dark mode); colours follow `prefers-color-scheme` through the system colours, so dark mode needs no extra CSS.
+The stylesheet answers to the width of the calendar (a container query), not the screen. Below 560 px the **month** shows events as thin bars (their names stay in the markup, and a tap on a day calls `onSelect`, so open a day view or a list there); the **time grid** keeps columns at least `--pyreon-calendar-col-min` wide (96 px) and **scrolls sideways** with the time gutter and the header kept in place, instead of squeezing seven columns into 40 px each. For a phone the better answer is usually fewer columns: `view: 'days'` with `days: 1` to `3` (and `views` of the toolbar to match). A group of many overlapping events is crowded in any narrow column; a one-day view gives them the whole width. Focus rings are 3 px in `--pyreon-calendar-focus` (a stronger blue in light mode, a light blue in dark mode); colours follow `prefers-color-scheme` through the system colours, so dark mode needs no extra CSS.
 
 ### Messages and languages
 
@@ -233,19 +234,19 @@ With `@pyreon/i18n`, call your translator inside that function: `messages: () =>
 
 ### The default look and its variables
 
-The stylesheet sets a system UI font stack (set `--pcal-font: inherit` to use the page's), tabular numbers, tinted event chips with a stronger edge in the event's colour, today as a filled day number, subtle weekend and business-hours shading, equal month rows, and a dark scheme that follows `prefers-color-scheme`. In `forced-colors` mode events keep a border, today and the selection are outlined, and the focus ring is the system `Highlight`; transitions run only when `prefers-reduced-motion` is not `reduce`. All of it is custom properties on `.pcal`:
+The stylesheet sets a system UI font stack (set `--pyreon-calendar-font: inherit` to use the page's), tabular numbers, tinted event chips with a stronger edge in the event's colour, today as a filled day number, subtle weekend and business-hours shading, equal month rows, and a dark scheme that follows `prefers-color-scheme`. In `forced-colors` mode events keep a border, today and the selection are outlined, and the focus ring is the system `Highlight`; transitions run only when `prefers-reduced-motion` is not `reduce`. All of it is custom properties on `.pcal`:
 
 | Variable | What |
 | --- | --- |
-| `--pcal-font`, `--pcal-font-size` | The font stack and base size (14px). |
-| `--pcal-bg`, `--pcal-fg` | Page colours (default `Canvas` and `CanvasText`, so the page's `color-scheme` decides light or dark). |
-| `--pcal-accent`, `--pcal-accent-fg` | Today's number, the pressed view button, the selection tint. |
-| `--pcal-border`, `--pcal-border-soft`, `--pcal-muted` | Lines (grid, cells) and secondary text. |
-| `--pcal-today`, `--pcal-selected`, `--pcal-outside`, `--pcal-weekend`, `--pcal-closed` | Backgrounds of today, a selection, days outside the month, weekends and closed hours. |
-| `--pcal-event`, `--pcal-event-tint`, `--pcal-event-bg`, `--pcal-event-fg`, `--pcal-event-edge` | An event's colour (set per event by `color`), how strongly it tints the chip (16%, 26% in dark), the chip background and text derived from it, and the edge width. |
-| `--pcal-now`, `--pcal-focus` | The now line and the focus ring. |
-| `--pcal-radius`, `--pcal-event-radius` | Corners of the calendar and of an event. |
-| `--pcal-lane-size`, `--pcal-day-head`, `--pcal-slot-n`, `--pcal-gutter`, `--pcal-col-min` | Month lane height and day head, the height of a time slot in pixels (a number), the time gutter and the narrowest day column of the time grid. |
+| `--pyreon-calendar-font`, `--pyreon-calendar-font-size` | The font stack and base size (14px). |
+| `--pyreon-calendar-bg`, `--pyreon-calendar-fg` | Page colours (default `Canvas` and `CanvasText`, so the page's `color-scheme` decides light or dark). |
+| `--pyreon-calendar-accent`, `--pyreon-calendar-accent-fg` | Today's number, the pressed view button, the selection tint. |
+| `--pyreon-calendar-border`, `--pyreon-calendar-border-soft`, `--pyreon-calendar-muted` | Lines (grid, cells) and secondary text. |
+| `--pyreon-calendar-today`, `--pyreon-calendar-selected`, `--pyreon-calendar-outside`, `--pyreon-calendar-weekend`, `--pyreon-calendar-closed` | Backgrounds of today, a selection, days outside the month, weekends and closed hours. |
+| `--pyreon-calendar-event`, `--pyreon-calendar-event-tint`, `--pyreon-calendar-event-bg`, `--pyreon-calendar-event-fg`, `--pyreon-calendar-event-edge` | An event's colour (set per event by `color`), how strongly it tints the chip (16%, 26% in dark), the chip background and text derived from it, and the edge width. |
+| `--pyreon-calendar-now`, `--pyreon-calendar-focus` | The now line and the focus ring. |
+| `--pyreon-calendar-radius`, `--pyreon-calendar-event-radius` | Corners of the calendar and of an event. |
+| `--pyreon-calendar-lane-size`, `--pyreon-calendar-day-head`, `--pyreon-calendar-slot-n`, `--pyreon-calendar-gutter`, `--pyreon-calendar-col-min` | Month lane height and day head, the height of a time slot in pixels (a number), the time gutter and the narrowest day column of the time grid. |
 
 **Overlaps.** Events that overlap share the day column. A block narrower than 72px shows its title on one line with an ellipsis (never cut inside a glyph) and the time goes first; hovering or focusing it opens it to at least 160px over its neighbours, and its accessible name always has the full text. The calendar does not collapse four or more overlaps into a "+N" stack in this release: use `renderEvent` and a narrower `dayStart` to `dayEnd` window, or the day view, for very busy days.
 
@@ -402,9 +403,16 @@ The event is shown at its new place (`data-pending`) while the request is out; a
 
 ```tsx
 import { createCalendar } from '@pyreon/calendar'
-import { freeSlots } from '@pyreon/schedule/core'
+import { freeSlots, type WorkingHours } from '@pyreon/schedule/core'
 
-const hours = { 1: [{ from: '09:00', to: '17:00' }], 2: [{ from: '09:00', to: '17:00' }], 3: [{ from: '09:00', to: '17:00' }], 4: [{ from: '09:00', to: '17:00' }], 5: [{ from: '09:00', to: '16:00' }] }
+// 1 is Monday, 5 is Friday
+const hours: WorkingHours = {
+  1: [{ from: '09:00', to: '17:00' }],
+  2: [{ from: '09:00', to: '17:00' }],
+  3: [{ from: '09:00', to: '17:00' }],
+  4: [{ from: '09:00', to: '17:00' }],
+  5: [{ from: '09:00', to: '16:00' }],
+}
 
 const free = () => freeSlots({ within: weekWindow(), busy: bookings().map((b) => ({ start: b.start, end: b.end })), duration: { minutes: 30 } })
 
@@ -463,17 +471,17 @@ The stylesheet has an `@media print` section: light colours, no scrolling or sti
 
 ## Theming
 
-Everything the default stylesheet draws is a custom property on `.pcal` (the table is under "The default look and its variables"). Three common cases:
+Everything the default stylesheet draws is a custom property on `.pcal` (the table is under "The default look and its variables"). Font, background, text, accent, border, muted text and radius follow [the shared ones](/docs/patterns/styler-theming#the-packages-that-bring-their-own-look) (`--pyreon-accent`, …) when the app sets them. Three common cases:
 
 ```css
 /* brand colour: today, the pressed button and the selection follow it */
-.pcal { --pcal-accent: #7c3aed; --pcal-accent-fg: #fff; }
+.pcal { --pyreon-calendar-accent: #7c3aed; --pyreon-calendar-accent-fg: #fff; }
 
 /* denser: smaller slots and lanes, a smaller font */
-.pcal { --pcal-font-size: 13px; --pcal-slot-n: 22; --pcal-lane-size: 18px; --pcal-day-head: 24px; }
+.pcal { --pyreon-calendar-font-size: 13px; --pyreon-calendar-slot-n: 22; --pyreon-calendar-lane-size: 18px; --pyreon-calendar-day-head: 24px; }
 
 /* a dark theme you control (a class on the page) instead of the system setting */
-.dark .pcal { color-scheme: dark; --pcal-bg: #0f172a; --pcal-fg: #e2e8f0; --pcal-accent: #60a5fa; --pcal-event-tint: 26%; }
+.dark .pcal { color-scheme: dark; --pyreon-calendar-bg: #0f172a; --pyreon-calendar-fg: #e2e8f0; --pyreon-calendar-accent: #60a5fa; --pyreon-calendar-event-tint: 26%; }
 ```
 
 An event's own colour is its `color` field (a plain CSS colour); the chip tint, its text and its edge derive from it, and in the tests a teal and an amber event pass `axe-core` contrast in both schemes. To replace the look entirely, do not import the stylesheet: every part has a `pcal-*` class and state is on data attributes (`data-today`, `data-selected`, `data-outside`, `data-weekend`, `data-business`, `data-recurring`, `data-short`, `data-editable`, `data-dragging`, `data-pending`). Custom content goes through `renderEvent`, `renderDay` and `renderMore`; keep the accessible name (`label`).

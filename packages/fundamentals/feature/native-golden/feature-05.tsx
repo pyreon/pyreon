@@ -1,6 +1,6 @@
 import { defineFeature as feature } from '@pyreon/feature'
 import { Text } from '@pyreon/primitives'
-import { defineFeature } from './mine'
+import { defineFeature } from '@acme/mine'
 
 // An aliased import, a same-named import from elsewhere, and a keyword/underscore field name.
 export const A = feature({ name: 'a', schema: { id: 'string' } })

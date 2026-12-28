@@ -1,11 +1,8 @@
 import { computed, signal, type Signal } from '@pyreon/reactivity'
 
 /**
- * Other half of the cross-Example signal-bridge demo. Reads from the
- * shared signal and displays a derived view (using a computed) to
- * prove the reactivity flows ALL THE WAY through Pyreon's primitives
- * — not just signals, but computed values that depend on shared
- * signals also react in real-time.
+ * This example has no button of its own. It reads the signal that it shares with the example above,
+ * and the two computed values follow it too.
  */
 export default function BridgeCounterReadout(props: {
   shared?: Signal<number>
@@ -17,10 +14,8 @@ export default function BridgeCounterReadout(props: {
   return (
     <div class="example-col">
       <div class="example-muted">
-        This is a DIFFERENT <code>{' <Example> '}</code> instance.
-        Its component never imported the button. They communicate
-        via the shared signal — wired by the docs framework, not the
-        component.
+        This is another component. It does not know the button above: it only
+        reads the signal that both of them get.
       </div>
       <div class="example-card">
         <div>

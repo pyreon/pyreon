@@ -49,12 +49,7 @@ describe('production mode — malformed-frame drops are silent (dev-gate false s
     const { syncedSignal } = await import('../synced-signal')
     const { MSG_AWARENESS } = await import('../crdt/ws-protocol')
 
-    // `authorize` supplied deliberately: this spec's invariant is that a
-    // MALFORMED FRAME is dropped silently in production, and it asserts that by
-    // requiring NOTHING to warn. A relay built without `authorize` now warns at
-    // construction (an open relay is a live misconfiguration an operator must
-    // see), which is a different statement — and a production-mode spec should
-    // model a production config anyway.
+    // A malformed frame is dropped silently in production: nothing may warn.
     const server = await createSyncServer({ port: 0, authorize: () => true })
     try {
       const url = `ws://127.0.0.1:${server.port}/prod-garbage`
@@ -119,7 +114,7 @@ describe('production mode — malformed-frame drops are silent (dev-gate false s
     } finally {
       la.disconnect()
       rogue.close()
-      a.destroy()
+      a.dispose()
     }
   })
 
@@ -152,7 +147,7 @@ describe('production mode — malformed-frame drops are silent (dev-gate false s
       t.disconnect()
       for (const c of wss.clients) c.terminate()
       await new Promise<void>((res) => wss.close(() => res()))
-      a.destroy()
+      a.dispose()
     }
   })
 

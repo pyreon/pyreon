@@ -24,7 +24,7 @@ describe('gen-docs — ui-core snapshot', () => {
       'ui-core/PyreonUI',
       'ui-core/compose',
       'ui-core/cssVariablesPrePaintScript',
-      'ui-core/get / set / merge / pick / omit / isEmpty / isEqual',
+      'ui-core/get / set / merge / pick / omit / isEmpty',
       'ui-core/hoistNonReactStatics',
       'ui-core/init',
       'ui-core/isPyreonComponent',
@@ -32,10 +32,8 @@ describe('gen-docs — ui-core snapshot', () => {
       'ui-core/resolveCssVariables',
       'ui-core/resolveSlot',
       'ui-core/throttle',
-      'ui-core/useMode',
       'ui-core/useRootSize',
       'ui-core/useSpacing',
-      'ui-core/useStableValue',
       'ui-core/useThemeValue',
     ])
   })

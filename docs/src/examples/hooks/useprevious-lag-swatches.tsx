@@ -1,45 +1,44 @@
 import { usePrevious } from '@pyreon/hooks'
 import { signal } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+
+const colors = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7']
+
+function Swatch(props: { label: string; color: string | undefined }) {
+  return (
+    <div class="col" style={{ gap: '6px' }}>
+      <span>{props.label}</span>
+      <div
+        style={{
+          width: '84px',
+          height: '84px',
+          borderRadius: '16px',
+          border: '1px solid var(--border)',
+          background: props.color ?? 'transparent',
+        }}
+      />
+      <span class="muted">{props.color ?? 'none yet'}</span>
+    </div>
+  )
+}
 
 /**
- * usePrevious tracks the prior value of a reactive getter. The left swatch is
- * the CURRENT color; the right swatch reads usePrevious(() => idx()) and always
- * lags one step behind — so after each press it shows what the current swatch
- * WAS a moment ago. Grey on the right means "no previous yet" (first render).
+ * Press "Next color": the previous swatch shows the color that the current one had before.
+ * Until the first change there is no previous value.
  */
 export default function HooksUsePreviousLagSwatches() {
-  const palette = ['#4ade80', '#60a5fa', '#a78bfa', '#fbbf24', '#f87171']
-  const idx = signal(0)
-  const prev = usePrevious(() => idx())
+  const index = signal(0)
+  const color = () => colors[index() % colors.length]
+  const previous = usePrevious(color)
 
-  const swatch = (getColor: () => string, cls: string) =>
-    h('div', {
-      class: cls,
-      style: () => ({
-        width: '84px',
-        height: '84px',
-        borderRadius: '16px',
-        background: getColor(),
-        transition: 'background 0.2s ease',
-      }),
-    })
-
-  return h(
-    'div',
-    { class: 'col', style: { alignItems: 'center', gap: '16px', padding: '24px' } },
-    h(
-      'div',
-      { class: 'row', style: { gap: '18px' } },
-      swatch(() => palette[idx()]!, 'current'),
-      swatch(() => {
-        const p = prev()
-        return p === undefined ? '#cbd5e1' : palette[p]!
-      }, 'previous'),
-    ),
-    h('button', {
-      onClick: () => idx.set((idx.peek() + 1) % palette.length),
-      style: { padding: '6px 16px', border: 'none', borderRadius: '9px', cursor: 'pointer', background: '#cbd5e1', color: '#1e293b', fontSize: '13px', fontWeight: 600 },
-    }, 'Next'),
+  return (
+    <div class="col">
+      <div class="row" style={{ gap: '18px' }}>
+        <Swatch label="Current" color={color()} />
+        <Swatch label="Previous" color={previous()} />
+      </div>
+      <div>
+        <button onClick={() => index.update((n) => n + 1)}>Next color</button>
+      </div>
+    </div>
   )
 }

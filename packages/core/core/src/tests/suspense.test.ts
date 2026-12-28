@@ -181,8 +181,10 @@ describe('SuspenseBoundary (registration + hydration awareness)', () => {
     // The server already waited for every lazy before rendering it, so a
     // registration here must never increment `pending()` — there is nothing
     // for a boundary to show a fallback for.
-    boundary.register(new Promise(() => {}))
+    const scope = effectScope()
+    expect(boundary.register(new Promise(() => {}), scope)).toBeUndefined()
     expect(boundary.pending()).toBe(0)
+    expect(scope._isDroppable()).toBe(true)
   })
 
   test('register() is a no-op while hydrating, even off the server', () => {

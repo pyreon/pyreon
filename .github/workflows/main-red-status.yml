@@ -64,6 +64,7 @@ on:
       - Scorecard
       - Size Ceiling Status
       - Stacks Bench Smoke
+      - TypeScript Latest
       - Zero Freshness
       - Publish due blog posts
     types: [completed]

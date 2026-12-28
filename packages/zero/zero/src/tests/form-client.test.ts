@@ -213,15 +213,16 @@ describe('<Form> — client', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('renders the hydrated server result as an inert template', () => {
+  // The server writes the result after the whole page (`form-actions-server.ts`),
+  // outside the app root: the client renders no copy of it.
+  it('renders no template of its own for a hydrated server result', () => {
     const t = document.createElement('template')
     t.setAttribute('data-zero-action-result', 'action_tpl')
     t.setAttribute('data-value', JSON.stringify({ id: 'action_tpl', status: 200, data: 1 }))
     document.body.appendChild(t)
     const { el } = mountInto(h(Form, { action: _actionStub('action_tpl') }))
-    const inner = el.querySelector('form > template[data-zero-action-result="action_tpl"]')
-    expect(inner).not.toBeNull()
-    expect(JSON.parse(inner!.getAttribute('data-value')!)).toEqual({ id: 'action_tpl', status: 200, data: 1 })
+    expect(el.querySelector('form')).not.toBeNull()
+    expect(el.querySelector('template')).toBeNull()
   })
 
   it('keeps a reactive attribute live (props are forwarded by descriptor, not by value)', () => {

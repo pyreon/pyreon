@@ -28,10 +28,8 @@ jobs:
           # the one job whose runtime changed under it without a commit.
           bun-version-file: .bun-version
       - name: Check published state
-        # `--native` ALSO verifies the native compiler binaries (published by
-        # release-native.yml AFTER the JS packages). The in-release check in
-        # release.yml deliberately omits it — native isn't on npm yet at that
-        # point — so this daily run is what guards the native-binary cascade.
+        # `--native` ALSO verifies the platform packages of @pyreon/compiler,
+        # which release-native.yml publishes BEFORE the JS packages.
         run: bun scripts/check-published-state.ts --native
 
   # ── Daily-alarm visibility (sticky issue) ──
@@ -87,9 +85,10 @@ jobs:
                     'The daily `check-published-state --native` run is red: a released',
                     'version is not fully on npm (a JS sentinel, or one of the seven',
                     '`@pyreon/compiler-*` binaries, lags the repo). Read the run log for',
-                    'the lagging package, then re-run `scripts/publish.ts` for it or',
-                    're-dispatch `release-native.yml` for the tag (heal-release-chain',
-                    'does this automatically on the next Release run).',
+                    'the lagging package. A binary: re-run the failed jobs of the',
+                    '`Release Native Binaries` run; nothing else of the version is',
+                    'published before all seven are, and that run starts the release',
+                    'again. Another package: the next Release run resumes it.',
                     '',
                     'This issue is managed by the workflow: one comment per red day,',
                     'auto-closed by the next green run.',

@@ -7,7 +7,7 @@
  * a different build). The client side is real `transformJSX` output.
  */
 import { transformJSX } from '@pyreon/compiler'
-import { _fuse, _lc, For, Fragment, h } from '@pyreon/core'
+import { _fuse, For, Fragment, h, _wrapSpread } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -16,7 +16,7 @@ import {
   _bindDirect,
   _bindProp,
   _bindText,
-  _bindSpread,
+  _liveSpread,
   _mountChild,
   _mountSlot,
   _setAttr,
@@ -46,7 +46,8 @@ const RUNTIME_DEPS = {
   _setStyleOnce,
   _setAttr,
   _setClass,
-  _bindSpread,
+  _liveSpread,
+  _wrapSpread,
   _mountSlot,
   _textSlot,
   _setChild,
@@ -55,7 +56,6 @@ const RUNTIME_DEPS = {
   _setHtml,
   _setValue,
   _fuse,
-  _lc,
   bindPolymorphicText,
   h,
   Fragment,

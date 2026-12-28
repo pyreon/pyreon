@@ -1,5 +1,5 @@
 import { useUrlState as useQs } from '@pyreon/url-state'
-import { useUrlState } from './mine'
+import { useUrlState } from '@acme/mine'
 import { Stack, Text, Show } from '@pyreon/primitives'
 
 export function Aliased() {

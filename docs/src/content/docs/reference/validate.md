@@ -803,6 +803,8 @@ s.nativeEnum(Role).parse('admin') // → { ok: true, value: 'admin' }
 
 ## Package-level notes
 
+> **A thrown ValidationError is not a field-issue carrier:** `fieldIssuesOf(err)` (`@pyreon/validation/issues`) answers `undefined` for a `parseOrThrow` failure on purpose: a schema that failed on RESPONSE data must not land on a form's fields. Convert a parse failure you want on fields with `toFieldIssues(err.issues)`. A server action (zero) sends an issue's `params` only when the schema declared them (`min`, `max`, …); `.refine(fn, { params, publicParams: true })` / `.serverCheck(key, { params, publicParams: true })` lets it send a custom check's params — mark only params that hold no submitted data.
+
 > **Standard Schema is parse-only:** The protocol deliberately omits a metadata channel — that's the gap `withField` fills. The protocol also doesn't carry i18n keys — `formatErrors` adds that layer.
 
 > **Schemas are immutable (copy-on-write):** Every chainable method (`.min()`, `.email()`, `.refine()`, `.field()`, …), every `/mini` action, `pipe()`, and `withField()` returns a NEW schema and never mutates its receiver — a shared base schema can be specialised freely without tightening its other users. Always use the RETURNED schema. Under a CSP without 'unsafe-eval', call `configure({ jit: false })` once at startup (the interpreter then runs every schema; results are identical).

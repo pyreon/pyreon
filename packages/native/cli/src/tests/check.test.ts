@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { isSwiftUIAvailable } from '@pyreon/native-compiler'
+import { isSwiftUIAvailable } from '@pyreon/native-compiler/validators'
 import {
   check,
   resolveCheckInputs,

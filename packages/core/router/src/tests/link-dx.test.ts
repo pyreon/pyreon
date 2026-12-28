@@ -1,7 +1,7 @@
 /**
  * Link-DX regression tests (PZ-07 + PZ-06).
  *
- * PZ-07 — `<RouterLink>` without a resolvable router:
+ * PZ-07 — `<Link>` without a resolvable router:
  *   - resolves its router with the SAME `context ?? activeRouter` fallback
  *     every router hook uses (pre-fix it read the context BARE, ignoring
  *     `setActiveRouter`),
@@ -12,18 +12,18 @@
  *   - and warns once per `to` in dev (client only).
  *
  * PZ-06 — dev-mode document-level warning when a plain internal `<a href>`
- * click is about to trigger a full page reload. RouterLink/zero-Link
+ * click is about to trigger a full page reload. Link/zero-Link
  * preventDefault() their internal clicks, so `e.defaultPrevented` at the
  * document bubble phase uniquely discriminates framework-handled anchors.
  *
  * NOTE ON TEST ORDER: the no-provider specs run FIRST in this file (before
  * any RouterProvider mount) and additionally clear the active router + any
  * leaked context frames — same defensive shape as the existing
- * "RouterLink edge cases" specs in router.test.ts.
+ * "Link edge cases" specs in router.test.ts.
  */
 import { h, popContext } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { createRouter, RouterLink, RouterProvider } from '../index'
+import { createRouter, Link, RouterProvider } from '../index'
 import { setActiveRouter } from '../router'
 import type { RouteRecord, Router } from '../types'
 
@@ -78,11 +78,11 @@ function warnsContaining(needle: string): number {
 
 // ─── PZ-07: no-provider degradation ──────────────────────────────────────────
 
-describe('RouterLink without any router (PZ-07 no-provider degradation)', () => {
+describe('Link without any router (PZ-07 no-provider degradation)', () => {
   test('href is the PLAIN path (native anchor), not a hash fallback', () => {
     clearRouterEnv()
     const el = container()
-    mount(h(RouterLink, { to: '/settings' }, 'Settings'), el)
+    mount(h(Link, { to: '/settings' }, 'Settings'), el)
     const anchor = el.querySelector('a')
     expect(anchor).not.toBeNull()
     // Pre-fix this rendered `#/settings` — wrong for history-mode apps (the
@@ -93,7 +93,7 @@ describe('RouterLink without any router (PZ-07 no-provider degradation)', () => 
   test('click does NOT preventDefault — the link degrades to a full-load native anchor', () => {
     clearRouterEnv()
     const el = container()
-    mount(h(RouterLink, { to: '/pz07-click' }, 'Go'), el)
+    mount(h(Link, { to: '/pz07-click' }, 'Go'), el)
     const anchor = el.querySelector('a')
     const event = new MouseEvent('click', { bubbles: true, cancelable: true })
     expect(() => anchor?.dispatchEvent(event)).not.toThrow()
@@ -105,27 +105,27 @@ describe('RouterLink without any router (PZ-07 no-provider degradation)', () => 
   test('warns once per `to` in dev — and not again for a second instance with the same `to`', () => {
     clearRouterEnv()
     const el = container()
-    mount(h(RouterLink, { to: '/pz07-warn-dedupe' }, 'A'), el)
+    mount(h(Link, { to: '/pz07-warn-dedupe' }, 'A'), el)
     expect(warnsContaining('/pz07-warn-dedupe')).toBe(1)
     expect(warnsContaining('without a RouterProvider')).toBeGreaterThanOrEqual(1)
     // Second mount with the SAME `to` → deduped (once per process per path).
     const el2 = container()
-    mount(h(RouterLink, { to: '/pz07-warn-dedupe' }, 'B'), el2)
+    mount(h(Link, { to: '/pz07-warn-dedupe' }, 'B'), el2)
     expect(warnsContaining('/pz07-warn-dedupe')).toBe(1)
   })
 })
 
 // ─── PZ-07: hook-parity router resolution ────────────────────────────────────
 
-describe('RouterLink router resolution parity with hooks (PZ-07)', () => {
+describe('Link router resolution parity with hooks (PZ-07)', () => {
   test('setActiveRouter-only (no provider component) resolves the active router — history href', () => {
     clearRouterEnv()
     const router = makeRouter({ routes, mode: 'history', url: '/' })
     setActiveRouter(router as never)
     const el = container()
-    mount(h(RouterLink, { to: '/settings' }, 'Settings'), el)
+    mount(h(Link, { to: '/settings' }, 'Settings'), el)
     const anchor = el.querySelector('a')
-    // Pre-fix RouterLink read the context BARE (no `?? _activeRouter`
+    // Pre-fix Link read the context BARE (no `?? _activeRouter`
     // fallback, unlike every hook in router.ts) → rendered `#/settings`.
     expect(anchor?.getAttribute('href')).toBe('/settings')
     // No "without a RouterProvider" warning — a router IS resolvable.
@@ -137,7 +137,7 @@ describe('RouterLink router resolution parity with hooks (PZ-07)', () => {
     const router = makeRouter({ routes, mode: 'history', url: '/' })
     setActiveRouter(router as never)
     const el = container()
-    mount(h(RouterLink, { to: '/settings' }, 'Settings'), el)
+    mount(h(Link, { to: '/settings' }, 'Settings'), el)
     const anchor = el.querySelector('a')
     const event = new MouseEvent('click', { bubbles: true, cancelable: true })
     anchor?.dispatchEvent(event)
@@ -150,7 +150,7 @@ describe('RouterLink router resolution parity with hooks (PZ-07)', () => {
     clearRouterEnv()
     const router = makeRouter({ routes, mode: 'history', url: '/' })
     const el = container()
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/settings' }, 'S')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/settings' }, 'S')), el)
     expect(el.querySelector('a')?.getAttribute('href')).toBe('/settings')
     expect(warnsContaining('without a RouterProvider')).toBe(0)
   })
@@ -159,7 +159,7 @@ describe('RouterLink router resolution parity with hooks (PZ-07)', () => {
     clearRouterEnv()
     const router = makeRouter({ routes, url: '/' })
     const el = container()
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/settings' }, 'S')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/settings' }, 'S')), el)
     expect(el.querySelector('a')?.getAttribute('href')).toBe('#/settings')
     expect(warnsContaining('without a RouterProvider')).toBe(0)
   })
@@ -185,25 +185,25 @@ function click(target: EventTarget, init: MouseEventInit = {}): MouseEvent {
 }
 
 describe('internal <a href> full-reload dev warning (PZ-06)', () => {
-  test('plain internal anchor click warns with RouterLink guidance', () => {
+  test('plain internal anchor click warns with Link guidance', () => {
     clearRouterEnv()
     makeRouter({ routes, mode: 'history', url: '/' })
     const a = plainAnchor('/pz06-plain')
     click(a)
     expect(warnsContaining(RELOAD_MSG)).toBe(1)
-    expect(warnsContaining('<RouterLink to="/pz06-plain">')).toBe(1)
+    expect(warnsContaining('<Link to="/pz06-plain">')).toBe(1)
     // The opt-out is named in the message.
     expect(warnsContaining('data-allow-reload')).toBe(1)
   })
 
-  test('clicking a RouterLink does NOT warn (defaultPrevented discriminator)', async () => {
+  test('clicking a Link does NOT warn (defaultPrevented discriminator)', async () => {
     clearRouterEnv()
     const router = makeRouter({ routes, mode: 'history', url: '/' })
     const el = container()
-    mount(h(RouterProvider, { router }, h(RouterLink, { to: '/settings' }, 'S')), el)
+    mount(h(RouterProvider, { router }, h(Link, { to: '/settings' }, 'S')), el)
     const anchor = el.querySelector('a')
     const ev = click(anchor as Element)
-    expect(ev.defaultPrevented).toBe(true) // sanity: RouterLink handled it
+    expect(ev.defaultPrevented).toBe(true) // sanity: Link handled it
     expect(warnsContaining(RELOAD_MSG)).toBe(0)
     await new Promise<void>((r) => setTimeout(r, 10))
   })
@@ -294,7 +294,7 @@ describe('internal <a href> full-reload dev warning (PZ-06)', () => {
     svg.appendChild(svgA)
     document.body.appendChild(svg)
     expect(() => click(rect)).not.toThrow()
-    expect(warnsContaining('<RouterLink to="/pz06-svg">')).toBe(1)
+    expect(warnsContaining('<Link to="/pz06-svg">')).toBe(1)
   })
 
   test('destroy() removes the listener (identity-based cleanup — leak class D)', () => {
@@ -311,7 +311,7 @@ describe('internal <a href> full-reload dev warning (PZ-06)', () => {
 
 // ─── User event handlers are COMPOSED, not overwritten ───────────────────────
 //
-// `onClick: handleClick` was spread LAST in RouterLink's `h('a', …)` call, so a
+// `onClick: handleClick` was spread LAST in Link's `h('a', …)` call, so a
 // consumer's `onClick` was silently dropped — as were `onMouseEnter`/`onFocus`.
 // The `class` prop had already been fixed for exactly this reason ("overriding
 // the user's class silently dropped any conditional class"), and the events were
@@ -320,8 +320,8 @@ describe('internal <a href> full-reload dev warning (PZ-06)', () => {
 // The shipped instance was `@pyreon/zero-content`'s search overlay, which closes
 // itself in `onClick` — so on pyreon.dev a result click navigated and left the
 // modal dialog covering the destination page. Its unit test passed throughout
-// because it MOCKS RouterLink with a stub that does call `onClick`.
-describe('RouterLink composes user event handlers', () => {
+// because it MOCKS Link with a stub that does call `onClick`.
+describe('Link composes user event handlers', () => {
   test('the user onClick runs AND navigation still happens', async () => {
     clearRouterEnv()
     const router = makeRouter({ routes, mode: 'history', url: '/' })
@@ -329,7 +329,7 @@ describe('RouterLink composes user event handlers', () => {
     const el = container()
     let clicked = 0
     mount(
-      h(RouterLink, { to: '/settings', onClick: () => { clicked++ } }, 'Settings'),
+      h(Link, { to: '/settings', onClick: () => { clicked++ } }, 'Settings'),
       el,
     )
     const event = new MouseEvent('click', { bubbles: true, cancelable: true })
@@ -348,7 +348,7 @@ describe('RouterLink composes user event handlers', () => {
     setActiveRouter(router as never)
     const el = container()
     mount(
-      h(RouterLink, { to: '/settings', onClick: (e: MouseEvent) => e.preventDefault() }, 'S'),
+      h(Link, { to: '/settings', onClick: (e: MouseEvent) => e.preventDefault() }, 'S'),
       el,
     )
     el.querySelector('a')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
@@ -365,7 +365,7 @@ describe('RouterLink composes user event handlers', () => {
     let focused = 0
     mount(
       h(
-        RouterLink,
+        Link,
         { to: '/settings', onMouseEnter: () => { entered++ }, onFocus: () => { focused++ } },
         'S',
       ),

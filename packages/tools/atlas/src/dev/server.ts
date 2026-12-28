@@ -27,6 +27,7 @@ import { runScan } from '../cli/run'
 import { configCandidatePaths } from '../discover/config'
 import { scanInChild } from './rescan'
 import type { ComponentIntelligence } from '../core'
+import { type AllowRequests, formatUnhandledError } from '../verify/requests'
 import { atlasDevPlugin, type RpcMethod } from './plugin'
 import { appDir, loadZeroStack, missingStackMessage, projectDirs, PYREON_OPTIONS, zeroOptions } from './zero-app'
 import { loadProjectViteConfig, projectConfigFields, tailwindSourcePlugin } from './project-vite'
@@ -43,6 +44,8 @@ export interface DevServerOptions {
   title?: string
   /** Extra RPC methods for node-only panels. */
   methods?: Record<string, RpcMethod>
+  /** For the scan at boot; wins over the config's `allowRequests`. The served page sends what it likes. */
+  allowRequests?: AllowRequests
 }
 
 export interface DevServerHandle {
@@ -50,6 +53,8 @@ export interface DevServerHandle {
   url: string
   /** Number of components the catalog was derived from. */
   components: number
+  /** `allowRequests` as the scan at boot applied it. */
+  allowRequests?: AllowRequests
   close(): Promise<void>
 }
 
@@ -100,8 +105,15 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
   // Same set the scan resolved with — see `ScanResult.alias`. Recomputing it
   // here would let the workbench and the catalog disagree about what resolves.
   let alias: readonly { find: string | RegExp; replacement: string }[] = []
+  let allowRequests = options.allowRequests
   try {
-    const scan = await runScan({ cwd: root, dir: scanDir, write: false })
+    const scan = await runScan({
+      cwd: root,
+      dir: scanDir,
+      write: false,
+      ...(allowRequests !== undefined ? { allowRequests } : {}),
+    })
+    allowRequests = scan.allowRequests
     components = scan.graph.list()
     configPath = scan.configPath
     presets = scan.presets
@@ -228,7 +240,9 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
         // slower, with twenty false failures and +420 MB (see `./rescan`).
         rescan: async () => {
           const scan = await scanInChild({ cwd: root, dir: scanDir })
+          for (const one of scan.unhandledErrors ?? []) process.stderr.write(formatUnhandledError(one))
           const nextProjects = scan.projects?.map((pr) => ({ name: pr.name, dir: resolve(root, pr.dir) }))
+
           return {
             entries: collectEntries(root, scan.components),
             configPath: scan.configPath,
@@ -262,6 +276,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
   return {
     url: bound ?? `http://localhost:${options.port ?? 5210}/`,
     components: entries.length,
+    ...(allowRequests !== undefined ? { allowRequests } : {}),
     close: () => server.close(),
   }
 }

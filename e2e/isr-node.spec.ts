@@ -41,6 +41,7 @@ test.describe('ISR node deploy artifact', () => {
 
   test('hydrates + client-side navigation works', async ({ page }) => {
     const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
     page.on('console', (m) => {
       if (m.type() === 'error') errors.push(m.text())
     })

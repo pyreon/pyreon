@@ -1,6 +1,8 @@
-import { batch, signal, type Signal } from '@pyreon/reactivity'
+import { batch, signal, type Signal, wrapSignal } from '@pyreon/reactivity'
+import { _isPlainRecord } from '@pyreon/reactivity/internal'
 import { formatIssues } from '@pyreon/validation'
 import type { NormalizedConfig } from './model'
+import { callListeners } from './listeners'
 import { runAction } from './middleware'
 import { buildContainerValue, isContainerMarker } from './containers'
 import { onPatch, trackedSignal } from './patch'
@@ -26,23 +28,11 @@ function isModelDef(v: unknown): v is AnyModelDef {
 // ─── Plain-object detection + deep merge (used by schema-mode deepPatch) ────
 
 /**
- * Detect a plain object (literal `{}` or `Object.create(null)`) — used by
- * `deepMerge` to decide whether to recurse or replace. Arrays, class
- * instances, Maps, Sets, Dates, Promises etc. are NOT plain objects and
- * REPLACE rather than merge.
- */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value == null || typeof value !== 'object') return false
-  const proto = Object.getPrototypeOf(value)
-  return proto === null || proto === Object.prototype
-}
-
-/**
  * Recursively merge `source` into `target` for plain-object branches.
  * Returns a NEW object — never mutates inputs. Used by `deepPatch`.
  *
  * - Plain object × plain object → recurse
- * - Anything else (array, class instance, primitive, null, undefined) →
+ * - Anything else (array, class instance, JSX, primitive, null, undefined) →
  *   `source` value wins (replace semantics). Matches Vue 3 `reactive` /
  *   Lodash `_.merge` (without array-index merging) — the convention
  *   users expect for "deep-update this nested thing." Parallel to
@@ -53,15 +43,15 @@ function deepMerge(target: unknown, source: unknown): unknown {
   // and the recursion below only descends when both sides are plain — so this
   // non-plain guard is a safety net, never reached in practice.
   /* v8 ignore next */
-  if (!isPlainObject(target) || !isPlainObject(source)) return source
+  if (!_isPlainRecord(target) || !_isPlainRecord(source)) return source
   const out: Record<string, unknown> = { ...target }
   for (const key of Object.keys(source)) {
     // Keys come from DATA (`deepPatch(await res.json())`), so read the
     // target's OWN value only — `target['__proto__']` would return
-    // `Object.prototype`, which `isPlainObject` accepts.
+    // `Object.prototype`, which `_isPlainRecord` accepts.
     const current = Object.hasOwn(target, key) ? target[key] : undefined
     const next = source[key]
-    const value = isPlainObject(current) && isPlainObject(next) ? deepMerge(current, next) : next
+    const value = _isPlainRecord(current) && _isPlainRecord(next) ? deepMerge(current, next) : next
     if (key === '__proto__') {
       // `JSON.parse` makes `__proto__` an ordinary OWN key; `out[key] = value`
       // would run the accessor and turn `value` into `out`'s PROTOTYPE, so a
@@ -153,7 +143,7 @@ function warnUndeclaredContainer(config: object, key: string, value: unknown): v
  *   3. Install schema-mode helpers (`set` / `patch` / `reset`) on the
  *      instance when `_parseFn` is configured.
  *   4. Run every view factory in registration order, merging onto `self`.
- *      Each factory sees prior views + actions via the live `self` proxy.
+ *      Each factory sees prior views + actions via `self`, the instance.
  *   5. Run every action factory in registration order, wrapping each
  *      returned function in `runAction` for middleware interception.
  */
@@ -178,7 +168,7 @@ export function createInstance(
       // Fired by `trackedSignal` ONLY when there is at least one patch or
       // snapshot listener (the `hasListeners` predicate below gates it), so the
       // empty-Set iteration here is already avoided on the hot path.
-      for (const listener of this.patchListeners) listener(patch)
+      callListeners(this.patchListeners, patch)
       // A state write may also need to notify `onSnapshot` subscribers
       // (coalesced to one emit per microtask).
       this.scheduleSnapshotNotify?.()
@@ -208,26 +198,27 @@ export function createInstance(
       const set = meta.snapshotListeners
       if (set.size === 0) return
       const snap = getSnapshot(instance)
-      // Single-listener fast path (the common `onSnapshot(model, fn)` shape).
-      // Capture the sole listener and fire it — matching the `[...]` snapshot's
-      // "listeners present at notify start" semantics — with no allocation.
-      if (set.size === 1) {
-        set.values().next().value!(snap)
-        return
-      }
-      // Snapshot: a listener could unsubscribe a sibling mid-notify.
-      for (const listener of [...set]) listener(snap)
+      callListeners(set, snap)
     })
   }
 
-  // `self` is a live proxy so that actions/views always see the final
-  // (fully-populated) instance — including methods added by later chain
-  // layers and the schema-mode `set / patch / reset` helpers.
-  const self = new Proxy(instance, {
-    get(_, k) {
-      return instance[k as string]
-    },
-  })
+  // Every way to write goes through this guard: a write to a destroyed
+  // instance (a stale handler, an answer that arrives late) is dropped.
+  const guardAlive = (op: string): boolean => {
+    if (meta.alive) return true
+    /* v8 ignore start -- dev-only warning; the production branch is tree-shaken and never taken under test */
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn(`[Pyreon] state-tree: ${op}() called on a destroyed model instance — ignored.`)
+    }
+    /* v8 ignore stop */
+    return false
+  }
+
+  // `self` IS the instance. Actions and views read a property when they run, so
+  // they see the methods that later chain layers and the schema helpers add. It
+  // must not be an object of its own (a proxy): `getSnapshot(self)`,
+  // `destroy(self)` or `parent.selected.set(self)` find a model by its identity.
+  const self = instance
 
   // ── 1. Determine the per-field allocation source ──────────────────────────
   // Schema mode: the parsed value is the authoritative source (schemas
@@ -441,6 +432,7 @@ export function createInstance(
             meta.snapshotCache = undefined
           }
         },
+        () => guardAlive(`${key}.set`),
       )
       instance[key] = accessor
       ;(meta.referenceKeys ??= new Map()).set(key, idSig)
@@ -505,6 +497,7 @@ export function createInstance(
         meta.snapshotCache = undefined
         attachHeld(v, key, ownsDirectChild, containerMarker === undefined)
       },
+      () => guardAlive(`${key}.set`),
     )
     instance[key] = tracked
     // Initial-value scan (the rawSig value never went through tracked.set, so
@@ -512,6 +505,8 @@ export function createInstance(
     // instances in an initial array/object, and wires their upward propagation.
     attachHeld(rawSig.peek(), key, ownsDirectChild, containerMarker === undefined)
   }
+
+  meta.initial = initialSnapshotForReset
 
   // ── 3. Schema-mode helpers ────────────────────────────────────────────────
   // Install set / patch / deepPatch / update / reset when schema mode is
@@ -564,19 +559,6 @@ export function createInstance(
           }
         }
       })
-    }
-
-    // Guard: a validated mutation helper invoked on a destroyed instance is a
-    // bug (stale handler post-teardown). Dev-warn + no-op; direct signal writes
-    // stay unguarded (the documented escape hatch). Tree-shaken in prod.
-    const guardAlive = (op: string): boolean => {
-      if (meta.alive) return true
-      /* v8 ignore start -- dev-only warning; the production branch is tree-shaken and never taken under test */
-      if (process.env.NODE_ENV !== 'production') {
-        console.warn(`[Pyreon] state-tree: ${op}() called on a destroyed model instance — ignored.`)
-      }
-      /* v8 ignore stop */
-      return false
     }
 
     instance.set = (next: Record<string, unknown>) => {
@@ -644,11 +626,12 @@ export function createInstance(
   // ── 3.5 Volatile state (signal-backed, NOT tracked) ────────────────────────
   // Runs after schema helpers (so reserved-helper names are known) and before
   // views/actions (so they can read volatile via `self`). Volatile fields are
-  // PLAIN signals — reactive read/write, but never go through `trackedSignal`,
+  // signals of their own — reactive read/write, but never go through `trackedSignal`,
   // so they emit no patches and are absent from `meta.stateKeys` (hence
   // excluded from `getSnapshot` / `applySnapshot` / `onPatch` / `onSnapshot`).
   if (config.volatileFactories.length > 0) {
     const volatileKeys: string[] = []
+    const volatileInitial: Record<string, unknown> = (meta.volatileInitial = {})
     const failVolatile = (key: string, reason: string): never => {
       throw new Error(
         `[Pyreon] model.volatile(): "${key}" ${reason}. Pick a different name — ` +
@@ -665,7 +648,13 @@ export function createInstance(
         }
         if (volatileKeys.includes(key)) failVolatile(key, 'is a duplicate volatile field')
         // pyreon-lint-disable-next-line pyreon/no-signal-in-loop
-        instance[key] = signal(initialValue)
+        const inner = signal(initialValue)
+        instance[key] = wrapSignal(inner, {
+          set: (next) => {
+            if (guardAlive(`${key}.set`)) inner.set(next)
+          },
+        })
+        volatileInitial[key] = initialValue
         volatileKeys.push(key)
       }
     }
@@ -699,7 +688,7 @@ export function createInstance(
   }
 
   // ── 4. Views (chained, in registration order) ─────────────────────────────
-  // Each factory sees the live `self` proxy — including prior views/actions
+  // Each factory sees `self`, the instance — including prior views/actions
   // and (in schema mode) the set/patch/deepPatch/update/reset helpers
   // installed above.
   for (const factory of config.viewFactories) {
@@ -728,7 +717,20 @@ export function createInstance(
   // `afterCreate` fires bottom-up (children before parents), MST-style.
   if (config.lifecycleFactories.length > 0) {
     const beforeDestroyFns: Array<() => void> = []
+    // Registered before `afterCreate` runs, which may call `destroy(self)`.
+    // Teardown runs in REVERSE registration order (LIFO — mirrors setup). A
+    // handler leaves the list when it has returned: after one that threw, the
+    // next `destroy()` goes on with that one and does not repeat the others.
+    meta.beforeDestroy = () => {
+      while (beforeDestroyFns.length > 0) {
+        beforeDestroyFns.at(-1)!()
+        beforeDestroyFns.pop()
+      }
+    }
     for (const factory of config.lifecycleFactories) {
+      // An earlier `afterCreate` destroyed the instance. A later block would start
+      // what its `beforeDestroy` can no longer stop, so it does not run.
+      if (!meta.alive) break
       const handlers = factory(self) as LifecycleHandlers
       for (const key of Object.keys(handlers)) {
         if (key !== 'afterCreate' && key !== 'beforeDestroy') {
@@ -741,13 +743,7 @@ export function createInstance(
       // Collect beforeDestroy BEFORE running afterCreate, so a throwing
       // afterCreate still leaves teardown registered.
       if (handlers.beforeDestroy) beforeDestroyFns.push(handlers.beforeDestroy)
-      if (handlers.afterCreate) handlers.afterCreate()
-    }
-    if (beforeDestroyFns.length > 0) {
-      // Teardown runs in REVERSE registration order (LIFO — mirrors setup).
-      meta.beforeDestroy = () => {
-        for (let i = beforeDestroyFns.length - 1; i >= 0; i--) beforeDestroyFns[i]!()
-      }
+      if (handlers.afterCreate && meta.alive) handlers.afterCreate()
     }
   }
 

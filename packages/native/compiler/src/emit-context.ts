@@ -17,6 +17,7 @@
  * "Element lowering plugins" table in `.agents/guides/multiplatform/README.md`.
  */
 
+import type { ComponentReadOwner } from './component-reads'
 import type { PluginScope } from './plugin-scope'
 import type { ChildIR, DeclIR, ExprIR, ExtDecl, JsxElementIR, StatementIR, TypeIR } from './types'
 
@@ -26,6 +27,8 @@ export type EmitTarget = 'swift' | 'kotlin'
 export interface MemberEmitScope {
   readonly name: string
   readonly declarations: readonly DeclIR[]
+  /** Names the source declares here that have no native form. A function of the file with such a name is not meant. */
+  readonly leftOut?: readonly string[] | undefined
   /** The parameter through which member bodies address this scope's signal values. */
   readonly receiver?: string | undefined
   /** Use the target's observable-class member spelling (Swift Observation). */
@@ -58,6 +61,13 @@ export interface ComponentInfo {
   readonly valueConsts: ReadonlyMap<string, ExprIR>
   /** Whether `tag` names a component declared in the file being emitted (so it is not the plugin's to claim). */
   isDeclared(tag: string): boolean
+  /**
+   * The component values `body` reads besides its own `params`, by the name the author wrote (`props.category`, `query`),
+   * each with its owner (`ComponentReadOwner`). A lowering that moves a callback out of the component's body asks this:
+   * out there the callback does not see the component's current values, and a module value `hidden` by a prop of the
+   * same name is not what native code reads anywhere in the component.
+   */
+  reads(body: ExprIR, params: readonly string[]): ReadonlyMap<string, ComponentReadOwner>
 }
 
 /** See `EmitContext.helperLiteral`. */
@@ -257,6 +267,11 @@ export interface SwiftEmitContextBackend extends EmitContextBackend, EmitContext
 
 /** Target control for a callback body; the owning plugin supplies its Kotlin lambda label. */
 export interface StatementEmitOptions {
+  /**
+   * The statements are a callback written in place: an early `return` ends them and nothing around them, and nobody
+   * reads a value they return.
+   */
+  readonly callback?: boolean | undefined
   readonly kotlin?:
     | {
         readonly returnLabel?: string | undefined

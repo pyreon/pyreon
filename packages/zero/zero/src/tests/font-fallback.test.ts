@@ -1,3 +1,4 @@
+import { entireMetricsCollection } from '@capsizecss/metrics/entireMetricsCollection'
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildFallbackCss,
@@ -10,6 +11,7 @@ import {
   renderFontFamilyVars,
   resolveApplyToSelector,
   slugifyFamily,
+  SYSTEM_FALLBACK_SLUGS,
   systemFallbackMetrics,
 } from '../font-fallback'
 
@@ -70,6 +72,13 @@ describe('systemFallbackMetrics', () => {
   })
   it('returns null for an unknown system font', async () => {
     expect(await systemFallbackMetrics('Comic Nonexistent')).toBeNull()
+  })
+  // The collection's keys are the directory names. macOS and Windows would
+  // import a slug with the wrong case all the same; Linux does not find it.
+  it('spells every slug exactly as the metrics package does', () => {
+    const slugs = Object.values(SYSTEM_FALLBACK_SLUGS)
+    expect(slugs.length).toBeGreaterThan(0)
+    expect(slugs.filter((slug) => !Object.hasOwn(entireMetricsCollection, slug))).toEqual([])
   })
 })
 

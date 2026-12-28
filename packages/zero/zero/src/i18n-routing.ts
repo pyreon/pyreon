@@ -1,10 +1,23 @@
 import { matchLocale as matchPreferredLocale } from '@pyreon/i18n/core'
-import { isClient } from '@pyreon/reactivity'
+import type { Signal } from '@pyreon/reactivity'
+import { computed, effect, effectScope, isClient, runUntracked } from '@pyreon/reactivity'
 import { getActiveRouter } from '@pyreon/router'
 import { localeSignal, registeredI18nConfig } from './i18n-routing-state'
 import { reportNavigationFailure } from './navigation-failure'
+import { warnLocaleReadOutsidePage } from './locale-read-warning'
 import type { FileRoute } from './types'
-import { matchLocale, validateLocale } from './i18n-locale-guards'
+import { validateLocale } from './i18n-locale-guards'
+import {
+  buildLocalePath,
+  configuredLocale,
+  currentPath,
+  extractLocaleFromPath,
+  loadPath,
+  localeSwitchPath,
+  storeLocale,
+} from './i18n-locale-path'
+
+export { buildLocalePath, extractLocaleFromPath } from './i18n-locale-path'
 
 // The registered i18n config and the module locale signal live in
 // `i18n-routing-state.ts`, so the `_`-prefixed setter the generated routes
@@ -114,49 +127,10 @@ function parseAcceptLanguage(header: string): string[] {
 }
 
 /**
- * Extract locale from a URL path.
- * Returns { locale, pathWithoutLocale }.
- */
-export function extractLocaleFromPath(
-  path: string,
-  locales: string[],
-  defaultLocale: string,
-): { locale: string; pathWithoutLocale: string } {
-  const segments = path.split('/').filter(Boolean)
-  const hit = matchLocale(segments[0], locales)
-
-  if (hit) {
-    return {
-      locale: hit,
-      pathWithoutLocale: '/' + segments.slice(1).join('/') || '/',
-    }
-  }
-
-  return { locale: defaultLocale, pathWithoutLocale: path }
-}
-
-/**
- * Build a localized path.
- */
-export function buildLocalePath(
-  path: string,
-  locale: string,
-  defaultLocale: string,
-  strategy: 'prefix' | 'prefix-except-default',
-): string {
-  const clean = path === '/' ? '' : path
-  if (strategy === 'prefix-except-default' && locale === defaultLocale) {
-    return path
-  }
-
-  return `/${locale}${clean}`
-}
-
-/**
  * Fan a `FileRoute[]` into per-locale duplicates so the file-system router
  * knows about every localized URL pattern at build time. PR H — was the
- * missing half of the i18n story before this PR (the `i18nRouting()` Vite
- * plugin only handled request-time locale detection; routes themselves
+ * missing half of the i18n story before this PR (request-time locale
+ * detection existed, but routes themselves
  * were never duplicated, so static-host SSG outputs and SSR matching had
  * no `/de/about` / `/cs/about` records to render against).
  *
@@ -383,9 +357,31 @@ export function createLocaleContext(
   }
 }
 
-
 // ─── Reactive locale hook ───────────────────────────────────────────────────
 
+type ActiveRouter = NonNullable<ReturnType<typeof getActiveRouter>>
+
+/**
+ * The routed locale of each router, as a computed: a navigation or a query
+ * change that keeps the locale re-runs no reader. Weak, so it ends with its
+ * router. Browser only: on a server a router lives for one request and nothing
+ * re-runs.
+ */
+const routedLocales = new WeakMap<ActiveRouter, () => string>()
+
+function routedLocale(router: ActiveRouter): string {
+  const read = (): string => extractLocaleFromPath(router.currentRoute().path).locale
+  if (!isClient) return read()
+  let locale = routedLocales.get(router)
+  if (locale === undefined) {
+    // In a scope of its own: the component that happens to read first must not
+    // dispose it when it unmounts.
+    locale = effectScope().runInScope(() => computed(read))
+    routedLocales.set(router, locale)
+  }
+
+  return locale()
+}
 
 /**
  * Read the current locale.
@@ -393,7 +389,11 @@ export function createLocaleContext(
  * With `zero({ i18n })` configured, the locale prefix of the CURRENT URL
  * (the router's current route, else `location.pathname`), which gives dev
  * and production SSR, SSG and the hydrating client the same answer; without
- * it, the module signal. Reactive on the client.
+ * it, the module signal. Reactive on the client: a reader re-runs only when the
+ * locale changes, not on every navigation.
+ *
+ * Not for a route loader: it runs before its page, so in the browser this is
+ * still the locale of the page being left. Use `extractLocaleFromPath(ctx.path)`.
  *
  * @example
  * ```tsx
@@ -408,67 +408,134 @@ export function useLocale(): string {
   // same value from the same path (no hydration mismatch).
   const config = registeredI18nConfig()
   if (config) {
+    if (process.env.NODE_ENV !== 'production') warnLocaleReadOutsidePage()
     const router = getActiveRouter()
-    if (router) {
-      return extractLocaleFromPath(router.currentRoute().path, config.locales, config.defaultLocale)
-        .locale
-    }
-    if (isClient) {
-      return extractLocaleFromPath(stripBase(window.location.pathname), config.locales, config.defaultLocale)
-        .locale
-    }
+    if (router) return routedLocale(router)
+    if (isClient) return extractLocaleFromPath(currentPath()).locale
   }
 
   return localeSignal()
 }
 
-declare const __ZERO_BASE__: string
+/**
+ * Switch the active locale to `tag`, one of the configured `zero({ i18n })`
+ * locales (matched case-insensitively, so `'DE'` is `'de'`). In the browser it
+ * navigates to the same page under the new locale, keeping the deploy `base`,
+ * the query string and the hash, and once that page is there it stores the
+ * choice in the locale cookie (which the site-root negotiation reads before
+ * `Accept-Language`). On a page with no router (an islands-only page) it stores
+ * the choice and loads the localized page.
+ *
+ * The promise resolves when the navigation settles. One that a guard refuses or
+ * that fails (it is reported) resolves too, and then nothing has changed: not
+ * the page, not the cookie. When a newer navigation replaces it, the page that
+ * arrives decides: one in the new locale (a quick click on a link there) stores
+ * the choice, any other does not. It rejects only
+ * for a wrong call: a tag that is not configured, or no `zero({ i18n })`.
+ *
+ * Only a configured locale is ever written to the cookie or the URL: any other
+ * tag rejects with a `[Pyreon]` error. The call itself never throws.
+ *
+ * On a server it does nothing (with a development warning): the routed URL is
+ * the locale there, so redirect to `localePath(path, tag)` instead.
+ *
+ * @example
+ * <button onClick={() => switchLocale('de')}>Deutsch</button>
+ */
+export async function switchLocale(tag: string): Promise<void> {
+  // First, so a call on a server never rejects: an unhandled rejection ends a Node process.
+  if (!isClient) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn(
+        '[Pyreon] switchLocale() does nothing on the server: the routed URL decides the locale of a request. Redirect to the localized path instead (buildLocalePath).',
+      )
+    }
 
-function currentBase(): string {
-  const base = typeof __ZERO_BASE__ !== 'undefined' ? __ZERO_BASE__ : '/'
-  let end = base.length
-  while (end > 0 && base.charCodeAt(end - 1) === 47) end--
+    return
+  }
+  const config = registeredI18nConfig()
+  if (config === undefined) {
+    throw new Error(
+      '[Pyreon] switchLocale() needs i18n routing: add `i18n: { locales, defaultLocale }` to zero() in vite.config.',
+    )
+  }
+  const resolved = configuredLocale(tag, config)
+  const router = getActiveRouter()
+  // Router paths never carry the base; window.location.pathname does.
+  const path = localeSwitchPath(resolved, config, router ? router.currentRoute().path : currentPath())
+  if (!router) {
+    storeLocale(resolved, config)
 
-  return base.slice(0, end)
-}
-
-function stripBase(pathname: string): string {
-  const base = currentBase()
-  if (!base) return pathname
-  if (pathname === base) return '/'
-
-  return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname
+    return loadPath(path)
+  }
+  // The first page that arrives from here on decides, once: this navigation's, or the one of a newer
+  // navigation that replaced it. After a refused one the visitor is where they were, and so is their stored choice.
+  let waiting = true
+  const arrive = (at: string): void => {
+    if (waiting && extractLocaleFromPath(at).locale === resolved) storeLocale(resolved, config)
+    stop()
+  }
+  const leave = router.afterEach((to) => arrive(to.path))
+  const stop = (): void => {
+    waiting = false
+    leave()
+  }
+  try {
+    const result = await router.push(path)
+    // Already on that page: no hook runs.
+    if (result === 'committed') arrive(router.currentRoute().path)
+    else if (result !== 'superseded') stop()
+  } catch (err) {
+    stop()
+    reportNavigationFailure(router, err, path)
+  }
 }
 
 /**
- * Switch the active locale. Navigates to the same page under the new locale,
- * preserving the deploy `base`, the query string and the hash. During a
- * server request it sets that request's locale only (no navigation).
+ * The routed locale as a signal: reading it is `useLocale()` (the URL's
+ * locale prefix: per request on the server, reactive on the client), and
+ * writing it (`set` / `update`) is `switchLocale(tag)`. With `zero({ i18n })`
+ * zero provides it at the app root as the app's locale source and writes
+ * `<html lang dir>` from it, so `@pyreon/format`, `@pyreon/time` and
+ * `@pyreon/calendar` follow the URL. Bind an i18n instance to it, and
+ * `i18n.locale` IS this signal:
+ *
+ * @example
+ * // src/i18n.ts: module level is safe, every component reads the URL of its own request
+ * export const i18n = createI18n({ locale: routeLocale, messages, fallbackLocale: 'en' })
+ * i18n.locale.set('de') // switchLocale('de'): navigates to the /de/ URL
  */
-export function setLocale(
-  locale: string,
-  config: I18nRoutingConfig,
-): void {
-  const resolved = matchLocale(locale, config.locales) ?? locale
-  localeSignal.set(resolved)
+export const routeLocale: Signal<string> = /* @__PURE__ */ createRouteLocale()
 
-  if (!isClient) return
-
-  document.cookie = `${config.cookieName ?? 'locale'}=${encodeURIComponent(resolved)}; path=/; max-age=31536000`
-
-  const strategy = config.strategy ?? 'prefix-except-default'
-  const router = getActiveRouter()
-  // Router paths never carry the base; window.location.pathname does.
-  const current = router ? router.currentRoute().path : stripBase(window.location.pathname)
-  const { pathWithoutLocale } = extractLocaleFromPath(current, config.locales, config.defaultLocale)
-  const newPath = buildLocalePath(pathWithoutLocale, resolved, config.defaultLocale, strategy)
-  const suffix = window.location.search + window.location.hash
-  if (router) {
-    const path = newPath + suffix
-    router.push(path).catch((err: unknown) => reportNavigationFailure(router, err, path))
-    return
+function createRouteLocale(): Signal<string> {
+  const read = (): string => useLocale()
+  const peek = (): string => runUntracked(read)
+  // An unconfigured tag rejects with switchLocale's [Pyreon] error (an unhandled rejection: visible, never silent).
+  const write = (tag: string): void => {
+    void switchLocale(tag)
   }
-  const base = currentBase()
-  window.history.pushState(null, '', `${base}${newPath}${suffix}`)
-  window.dispatchEvent(new PopStateEvent('popstate'))
+  // A listener for every LATER change of the routed locale (not the current value).
+  const onChange = (listener: () => void): (() => void) => {
+    let first = true
+    const e = effect(() => {
+      read()
+      if (first) first = false
+      else runUntracked(listener)
+    })
+
+    return () => e.dispose()
+  }
+  const facade = read as Signal<string>
+  facade.peek = peek
+  facade.set = write
+  facade.update = (fn) => write(fn(peek()))
+  // The URL owns the value: there is nothing of this signal's own to force.
+  facade.trigger = () => {}
+  facade.subscribe = onChange
+  facade.direct = onChange
+  facade.debug = () => ({ name: facade.label, value: peek(), subscriberCount: 0 })
+  facade.label = 'routeLocale'
+  Object.defineProperty(facade, '_v', { get: peek, configurable: true })
+
+  return facade
 }

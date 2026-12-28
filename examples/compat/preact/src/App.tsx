@@ -1,6 +1,7 @@
 import { For } from '@pyreon/core'
 import ContextDemo from './examples/ContextDemo'
 import HFragmentDemo from './examples/HFragmentDemo'
+import ReactLibraryDemo from './examples/ReactLibraryDemo'
 import RenderDemo from './examples/RenderDemo'
 import SignalsDemo from './examples/SignalsDemo'
 import UseEffectDemo from './examples/UseEffectDemo'
@@ -50,7 +51,7 @@ export default function App() {
         <p class="subtitle">
           Preact API (core + hooks + signals) running on Pyreon's fine-grained reactive engine
         </p>
-        <p class="api-count">{ALL_APIS.length} APIs demonstrated across 3 entry points</p>
+        <p class="api-count">{ALL_APIS.length} APIs demonstrated across 4 entry points</p>
       </header>
 
       <nav>
@@ -73,9 +74,10 @@ export default function App() {
       <UtilsDemo />
       <RenderDemo />
       <SignalsDemo />
+      <ReactLibraryDemo />
 
       <footer>
-        Built with @pyreon/preact-compat — all {ALL_APIS.length} APIs from 3 entry points
+        Built with @pyreon/preact-compat — all {ALL_APIS.length} APIs from 4 entry points
       </footer>
     </>
   )

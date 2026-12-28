@@ -157,13 +157,14 @@ export function App() {
   it('the module cannot be found', () => {
     const p = project({ 'App.tsx': app("import { useValue } from './missing'") })
     for (const target of both) {
-      expect(transform(p.source, { target, filename: p.path }).warnings.join('\n'), target).toMatch(/useValue\(\) is a hook imported from another file.*'\.\/missing' was not found/)
+      expect(() => transform(p.source, { target, filename: p.path }), target).toThrow(/`useValue` cannot be read: '\.\/missing' was not found .* Correct the import/)
     }
   })
 
   it('the file was compiled from memory, so there is no directory to read from', () => {
-    const r = transform(app("import { useValue } from './hooks'"), { target: 'swift' })
-    expect(r.warnings.join('\n')).toMatch(/compiled from memory rather than from a path/)
+    for (const target of both) {
+      expect(() => transform(app("import { useValue } from './hooks'"), { target }), target).toThrow(/`useValue` cannot be read: '\.\/hooks' was not found .* Correct the import/)
+    }
   })
 
   it('the hook uses a value its own module declares', () => {
@@ -202,7 +203,9 @@ export function useValue() { const v = signal(1); return v }
 function useValue() { const v = signal(1); return v }
 `,
     })
-    expect(transform(p.source, { target: 'swift', filename: p.path }).warnings.join('\n')).toMatch(/exports no hook named `useValue`/)
+    for (const target of both) {
+      expect(() => transform(p.source, { target, filename: p.path }), target).toThrow(/`useValue` cannot be read: '.*hooks\.ts' exports nothing named `useValue`/)
+    }
   })
 })
 
@@ -274,6 +277,12 @@ export function App() {
     ['a named re-export in a barrel index.ts', { 'hooks/index.ts': "export { useCounter } from './counter'\n", 'hooks/counter.ts': COUNTER }, "import { useCounter } from './hooks'", 'useCounter'],
     ['`export *` in a barrel', { 'hooks/index.ts': "export * from './counter'\n", 'hooks/counter.ts': COUNTER }, "import { useCounter } from './hooks'", 'useCounter'],
     ['a barrel two levels deep', { 'lib/index.ts': "export * from './hooks'\n", 'lib/hooks/index.ts': "export { useCounter } from './counter'\n", 'lib/hooks/counter.ts': COUNTER }, "import { useCounter } from './lib'", 'useCounter'],
+    [
+      'the last of many `export *` in a barrel',
+      { 'hooks/index.ts': `${Array.from({ length: 12 }, (_, i) => `export * from './part${i}'\n`).join('')}export * from './counter'\n`, 'hooks/counter.ts': COUNTER, ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`hooks/part${i}.ts`, `export const part${i} = ${i}\n`])) },
+      "import { useCounter } from './hooks'",
+      'useCounter',
+    ],
     ['a default-exported named hook', { 'counter.ts': COUNTER.replace('export function useCounter', 'export default function useCounter') }, "import useCounter from './counter'", 'useCounter'],
     ['a default-exported anonymous hook', { 'counter.ts': COUNTER.replace('export function useCounter(start: number)', 'export default function (start: number)') }, "import useCounter from './counter'", 'useCounter'],
     ['an aliased export', { 'counter.ts': COUNTER.replace('export function useCounter', 'function useInner') + 'export { useInner as useCounter }\n' }, "import { useCounter } from './counter'", 'useCounter'],
@@ -297,6 +306,8 @@ export function App() {
       'a.ts': "export * from './b'\n",
       'b.ts': "export * from './a'\n",
     })
-    expect(transform(p.source, { target: 'swift', filename: p.path }).warnings.join('\n')).toMatch(/useCounter\(\) is a hook imported from another file that cannot be inlined into App/)
+    for (const target of both) {
+      expect(() => transform(p.source, { target, filename: p.path }), target).toThrow(/`useCounter_?` cannot be read: '.*a\.ts' exports nothing named `useCounter`/)
+    }
   })
 })

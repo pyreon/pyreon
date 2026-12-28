@@ -1,7 +1,7 @@
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 // `form.isValid()` is a FUNCTION on the web and a Bool PROPERTY on native.
 //
-// `@pyreon/form`'s web API exposes `isValid` / `isSubmitting` as accessors, so
+// `@pyreon/form`'s web API exposes `isValid` / `pending` as accessors, so
 // the documented spelling is `form.isValid()`. The native `PyreonForm` exposes
 // both as stored Bool properties, and the emit passed the call through
 // verbatim — so the web-correct line failed with `cannot call value of
@@ -21,7 +21,7 @@ const SRC = `import { useForm } from '@pyreon/form'
 import { Stack, Text } from '@pyreon/primitives'
 export function C() {
   const form = useForm({ initialValues: { name: '' }, onSubmit: () => {} })
-  return (<Stack><Text>{String(form.isValid())}</Text><Text>{String(form.isSubmitting())}</Text></Stack>)
+  return (<Stack><Text>{String(form.isValid())}</Text><Text>{String(form.pending())}</Text></Stack>)
 }`
 
 describe('form Bool accessors lower to property reads', () => {

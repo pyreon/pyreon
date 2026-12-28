@@ -45,7 +45,7 @@ describe('effectScope', () => {
     s.set(1)
     expect(count).toBe(2)
 
-    scope.stop()
+    scope.dispose()
     s.set(2)
     expect(count).toBe(2) // effect disposed, no re-run
   })
@@ -62,15 +62,15 @@ describe('effectScope', () => {
     })
 
     setCurrentScope(null)
-    scope.stop()
-    scope.stop() // should not throw
+    scope.dispose()
+    scope.dispose() // should not throw
     s.set(1)
     expect(count).toBe(1)
   })
 
   test('add is ignored after scope is stopped', () => {
     const scope = effectScope()
-    scope.stop()
+    scope.dispose()
     // Should not throw — add is silently ignored on a stopped scope
     expect(() => scope.add({ dispose() {} })).not.toThrow()
   })
@@ -94,7 +94,7 @@ describe('effectScope', () => {
     s.set(1)
     expect(count).toBe(2)
 
-    scope.stop()
+    scope.dispose()
     s.set(2)
     expect(count).toBe(2) // disposed via scope
   })
@@ -153,7 +153,7 @@ describe('effectScope', () => {
       hookCalled++
     })
 
-    scope.stop()
+    scope.dispose()
     scope.notifyEffectRan()
 
     await new Promise((r) => setTimeout(r, 10))
@@ -185,7 +185,7 @@ describe('effectScope', () => {
     })
 
     scope.notifyEffectRan()
-    scope.stop() // stop before microtask runs
+    scope.dispose() // stop before microtask runs
 
     await new Promise((r) => setTimeout(r, 10))
     expect(hookCalled).toBe(0)
@@ -209,13 +209,13 @@ describe('effectScope', () => {
   })
 
   // Regression: pre-fix, addUpdateHook always allocated `_updateHooks` and
-  // pushed the fn even after `stop()`. The fn never fired (because
+  // pushed the fn even after `dispose()`. The fn never fired (because
   // notifyEffectRan checks `_active` first), but the registration leaked
   // an array allocation and gave the caller no signal that the hook was
   // futile. Mirrors `add()`'s silent-no-op-when-stopped contract.
   test('addUpdateHook honors _active — silently no-ops on stopped scope', () => {
     const scope = effectScope()
-    scope.stop()
+    scope.dispose()
 
     let hookFired = false
     scope.addUpdateHook(() => {

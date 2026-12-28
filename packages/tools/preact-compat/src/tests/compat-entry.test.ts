@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import * as compat from '../compat'
+import { describe, expect, expectTypeOf, it } from 'vitest'
+import React, * as compat from '../compat'
 import * as hooks from '../hooks'
 import * as main from '../index'
 
@@ -16,5 +16,31 @@ describe('@pyreon/preact-compat/compat', () => {
     expect(compat.useState).toBe(hooks.useState)
     expect(compat.memo).toBe(hooks.memo)
     expect(compat.h).toBe(main.h)
+  })
+
+  // React code aliased to `preact/compat` starts with `import React from 'react'`.
+  it('the default import carries every named export', () => {
+    const byName: Record<string, unknown> = { ...React }
+    const named = Object.entries(compat).filter(([name]) => name !== 'default')
+
+    expect(named.length).toBeGreaterThan(0)
+    for (const [name, value] of named) expect(byName[name], name).toBe(value)
+    expectTypeOf(React.useState).toEqualTypeOf(hooks.useState)
+  })
+
+  it('only `preact/compat` has a default export, as in Preact', () => {
+    expect(Object.keys(main)).not.toContain('default')
+    expect(Object.keys(hooks)).not.toContain('default')
+  })
+
+  it('tells elements, fragments and memo components apart, as Preact 11.3 does', () => {
+    const Row = compat.memo(function Row() {
+      return null
+    })
+    const asks = (value: unknown) => [compat.isElement(value), compat.isFragment(value), compat.isMemo(value)]
+    expect(asks(compat.h('a', null))).toEqual([true, false, false])
+    expect(asks(compat.h(compat.Fragment, null))).toEqual([true, true, false])
+    expect(asks(Row)).toEqual([false, false, true])
+    for (const value of [compat.h(Row, null), 'x', null, undefined]) expect(asks(value).slice(1)).toEqual([false, false])
   })
 })

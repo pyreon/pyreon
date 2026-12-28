@@ -26,14 +26,14 @@ export function _resetWarnings(): void {
 
 /** A short, safe description of a bad value for a warning (never throws, never prints a huge string). */
 export function describe(value: unknown): string {
-  if (typeof value === 'string') return JSON.stringify(value.length > 40 ? `${value.slice(0, 40)}…` : value)
+  if (typeof value === 'string') return quote(value)
   if (typeof value === 'object' && value !== null) return Object.prototype.toString.call(value)
   return String(value)
 }
 
-/** A user value quoted for a message: strings as JSON, anything else described safely (never throws). */
+/** A user value quoted for a message: strings as JSON, cut to 40 characters, anything else described safely (never throws). */
 export function quote(value: unknown): string {
-  return typeof value === 'string' ? JSON.stringify(value) : describe(value)
+  return typeof value === 'string' ? JSON.stringify(value.length > 40 ? `${value.slice(0, 40)}…` : value) : describe(value)
 }
 
 /** An invalid-input warning: the formatter returns its fallback. Nullish input is not invalid and never warns. */

@@ -109,7 +109,7 @@ describe('verifyIdToken — azp, iat, key_ops, key size, kid-less rotation', () 
       return new Response(JSON.stringify({ keys: published }))
     }
     let t = 0
-    const jwks = createJwksCache(meta, f, { now: () => t })
+    const jwks = createJwksCache(meta, { fetch: f, now: () => t })
     expect(await code(verifyIdToken(await sign(before, { alg: 'RS256' }, base), jwks, meta, opts))).toBe('ok')
     published = [await pub(after)] // the provider rotated
     t = 2 * 60_000 // past the re-fetch throttle, within maxAge
@@ -141,7 +141,7 @@ describe('sessionCookie and the flow binding cookie', () => {
   it('refuses names and values that would inject cookie attributes', () => {
     expect(() => sessionCookie('sid; Domain=evil.example', 'v')).toThrow(/invalid cookie name/)
     expect(() => sessionCookie('sid', 'v; Domain=evil.example')).toThrow(/invalid cookie value/)
-    expect(() => sessionCookie('sid', 'v', -1)).toThrow(/maxAge/)
+    expect(() => sessionCookie('sid', 'v', { maxAge: -1 })).toThrow(/maxAge/)
     expect(sessionCookie('sid', 'abc.DEF-_')).toBe('__Host-sid=abc.DEF-_; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=28800')
   })
   it('creates a host-only binding cookie, reuses it, and reads it back', () => {

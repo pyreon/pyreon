@@ -337,7 +337,7 @@ export const journeys: Record<string, (page: PageLike) => Promise<void>> = {
   //   - reactivityScopeDispose-10k     → effectRun: 10_000 initial, 0 after dispose
   //
   // The scopeDispose journey is the leak detector: a regression that
-  // leaves orphan effects after `scope.stop()` shows up as effectRun >
+  // leaves orphan effects after `scope.dispose()` shows up as effectRun >
   // 10_000 here (the post-dispose write would fire orphan cascades).
 
   /**
@@ -422,7 +422,7 @@ export const journeys: Record<string, (page: PageLike) => Promise<void>> = {
    * Creates 10k effects inside one EffectScope, disposes the scope, then
    * writes the source signal once. Expected: effectRun: 10_000 (only the
    * initial mount runs) — the post-dispose write fires zero cascades.
-   * Any number >10_000 means scope.stop() left effects attached to the
+   * Any number >10_000 means scope.dispose() left effects attached to the
    * signal (the structural leak shape this journey is the regression
    * guard for).
    */

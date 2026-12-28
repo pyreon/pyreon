@@ -11,15 +11,19 @@
  * ```ts
  * import { loggerMiddleware } from "@pyreon/zero"
  *
- * export default defineConfig({
+ * // src/entry-server.ts
+ * export default createServer({
+ *   routes,
  *   middleware: [loggerMiddleware()],
  * })
  * ```
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { oncePerRequest } from '@pyreon/server/internal-shared'
 import { requestUrl } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 import { onResponse } from './response-hooks'
+import { _doesNotProtect } from './shared-cache-gate'
 
 export interface LoggerConfig {
   /**
@@ -191,17 +195,18 @@ function emit(entry: LogEntry, config: LoggerConfig | undefined, colors: boolean
  */
 export function loggerMiddleware(config?: LoggerConfig): Middleware {
   const level = config?.level ?? 'all'
-  if (level === 'none') return () => {}
+  if (level === 'none') return _doesNotProtect(() => {})
 
   const skip = config?.skip ?? ['/__', '/@', '/node_modules']
   const isDev = typeof process !== 'undefined' && process.env.NODE_ENV !== 'production'
   const colors = config?.colors ?? isDev
   const hops = trustedProxyHops(config?.trustProxy ?? false)
 
-  return (ctx: MiddlewareContext) => {
+  return _doesNotProtect(oncePerRequest((ctx: MiddlewareContext) => {
     // Skip internal paths
-    // The URL the request was sent to: a client navigation's data request
-    // shows middleware its page in `ctx.url`, but it is logged as what it is.
+    // The URL the request was sent to: a request that acts for a page (a data
+    // request, an action) shows middleware that page in `ctx.url`, but it is
+    // logged as what it is.
     const sent = requestUrl(ctx)
     if (skip.some((p) => sent.pathname.startsWith(p))) return
 
@@ -225,5 +230,5 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
 
       return response
     })
-  }
+  }))
 }

@@ -1,6 +1,7 @@
 import { isServer, signal } from '@pyreon/reactivity'
+import { _currentScope } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
-import { provide } from './context'
+import { provide, useContext } from './context'
 import { Fragment, h } from './h'
 import { attachSuspenseBoundary } from './suspense-attach'
 import { SUSPENSE_ATTACH, type SuspenseBoundary, SuspenseBoundaryContext } from './suspense-context'
@@ -21,6 +22,15 @@ export type LazyComponent<P extends object = Props> = ((props: P) => VNodeChild)
    * A lazy without it keeps the fallback on the server.
    */
   __load?: () => Promise<void>
+  /**
+   * One boundary's own view of the load, for a `<Suspense>` whose direct child
+   * this is. Each call says what to render now: `true` (still loading: the
+   * fallback), a VNode that shows the failure, or `null` (the child itself).
+   * Every view that waited for a load gets its failure, whoever got it first;
+   * a call after that may load again. Optional: without it the boundary asks
+   * `__loading`, which cannot tell one boundary from another.
+   */
+  __view?: () => () => VNode | true | null
   /**
    * True while the component's real content is not available yet. Optional;
    * defaults to `__loading`. It exists for a lazy whose `__loading` is
@@ -53,22 +63,54 @@ export function _setSuspenseHydrating(v: boolean): boolean {
 // ─── Boundary registration (the React / Vue model) ───────────────────────────
 // The boundary type and context live in `suspense-context.ts`.
 
-function createSuspenseBoundary(fallback: () => VNodeChild): SuspenseBoundary {
+/**
+ * @internal True while server content is adopted. It has its data already, so a
+ * component waits for its own copy, and no boundary shows its fallback.
+ */
+export function _suspenseHydrating(): boolean {
+  return _hydrating
+}
+
+function createSuspenseBoundary(fallback: () => VNodeChild, outer: SuspenseBoundary | null): SuspenseBoundary {
   const count = signal(0)
-  const settle = () => count.update((n) => n - 1)
+  // The hooks that wait until all loads are over and the content is on the page; null while they need not wait.
+  let held: (() => void)[] | null = null
+
   return {
-    register(settled) {
+    register(settled, scope = _currentScope()) {
       // Hydrating over server content: the server already waited for this load
       // and the DOM holds its content — the descendant's own hydration keeps
       // that content standing until the chunk lands. Showing the fallback
       // would hide exactly what hydration is adopting. The server itself never
       // needs to show anything either.
-      if (_hydrating || isServer) return
+      if (_hydrating || isServer) return undefined
+      let waits = true
+      const end = (): void => {
+        if (waits) count.update((n) => n - 1)
+        waits = false
+      }
       count.update((n) => n + 1)
-      settled.then(settle, settle)
+      settled.then(end, end)
+      // It may leave the page first, and its promise may never settle.
+      scope?.add(end)
+
+      return end
     },
     pending: count,
     fallback,
+    hold(run) {
+      // From the first load on: the content is still on the page then, and about to leave it.
+      if (held === null && count.peek() === 0) return outer !== null && outer.hold(run)
+      held ??= []
+      held.push(run)
+
+      return true
+    },
+    hide(hidden) {
+      const runs = held
+      held = hidden ? (runs ?? []) : null
+      if (!hidden && runs !== null) for (const run of runs) run()
+    },
   }
 }
 
@@ -99,7 +141,11 @@ function Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode
   }
   // Descendants below the direct child register with this boundary (see
   // `SuspenseBoundary`); the DOM renderer shows the fallback while any is pending.
-  provide(SuspenseBoundaryContext, createSuspenseBoundary(fallback))
+  provide(SuspenseBoundaryContext, createSuspenseBoundary(fallback, useContext(SuspenseBoundaryContext)))
+
+  // This boundary's view of the lazy it holds, for as long as it holds it.
+  let held: Partial<LazyComponent> | null = null
+  let view: ReturnType<NonNullable<LazyComponent['__view']>> | undefined
 
   return h(Fragment, null, () => {
     const ch = props.children
@@ -122,11 +168,17 @@ function Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode
     // lands and REMOUNT the child over the nodes it just adopted.
     if (_hydrating && typeof lazyType?.__load === 'function') return childNode
 
-    if (lazyType?.__loading?.()) {
+    if (lazyType !== held) {
+      held = lazyType
+      view = lazyType?.__view?.()
+    }
+    const answer = view ? view() : lazyType?.__loading?.()
+    if (answer === true) {
       const fb = props.fallback
       return typeof fb === 'function' ? fb() : fb
     }
-    return childNode
+
+    return answer || childNode
   })
 }
 
@@ -152,4 +204,5 @@ function withSuspenseAttach<T extends object>(component: T): T {
   ;(component as Record<symbol, unknown>)[SUSPENSE_ATTACH] = attachSuspenseBoundary
   return component
 }
+
 export { _Suspense as Suspense }

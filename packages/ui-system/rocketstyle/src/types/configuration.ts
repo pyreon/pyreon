@@ -33,7 +33,6 @@ export type Configuration<
   DEBUG?: boolean | undefined
   inversed?: boolean | undefined
   passProps?: string[] | undefined
-  styled?: boolean | undefined
 
   // array chaining options
   attrs: OptionFunc[]
@@ -56,7 +55,6 @@ export type ExtendedConfiguration<
   DEBUG?: boolean | undefined
   inversed?: boolean | undefined
   passProps?: string[] | undefined
-  styled?: boolean | undefined
 
   // array chaining options
   attrs: OptionFunc

@@ -1,4 +1,5 @@
 import { mergeProps } from '@pyreon/core'
+import { _renderAppComponent } from '@pyreon/core/internal'
 import { compose, hoistNonReactStatics, omit, pick } from '@pyreon/ui-core'
 import { attrsHoc } from './hoc'
 import type { AttrsComponent as AttrsComponentType } from './types/AttrsComponent'
@@ -71,7 +72,7 @@ const attrsComponent: InitAttrsComponent = (options) => {
       ? mergeProps(filteredProps as Record<string, unknown>, { 'data-attrs': componentName })
       : filteredProps
 
-    return RenderComponent(finalProps)
+    return _renderAppComponent(RenderComponent, finalProps)
   }
 
   // Apply the full HOC chain: compose(attrsHoc, ...userHocs)(EnhancedComponent)

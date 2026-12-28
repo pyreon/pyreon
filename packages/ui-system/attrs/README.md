@@ -9,7 +9,7 @@ Chainable HOC factory for default props, base swaps, composition, and statics.
 ## Install
 
 ```bash
-bun add @pyreon/attrs @pyreon/core @pyreon/ui-core
+bun add @pyreon/attrs @pyreon/elements @pyreon/core
 ```
 
 ## Quick start
@@ -19,16 +19,18 @@ import attrs from '@pyreon/attrs'
 import { Element } from '@pyreon/elements'
 
 const Button = attrs({ name: 'Button', component: Element })
-  .attrs({ tag: 'button', alignX: 'center', alignY: 'center' })
-  .attrs<{ primary?: boolean }>(({ primary }) => ({
-    backgroundColor: primary ? 'blue' : 'gray',
-  }))
+  .attrs({ tag: 'button', contentAlignX: 'center', gap: 8 })
+  // Add a prop of your own and turn it into a prop of Element
+  .attrs<{ wide?: boolean }>(({ wide }) => ({ block: wide === true }))
 
-// Renders Element with the accumulated defaults
-<Button label="Click me" />
+// A button with the defaults
+<Button label="Save" />
 
-// Explicit props override .attrs() defaults (including `priority: true` ones)
-<Button tag="a" href="/x" label="Link button" />
+// As wide as its container
+<Button wide label="Save and close" />
+
+// A prop that you pass wins over a default (including `priority: true` ones)
+<Button wide contentAlignX="left" label="Details" />
 ```
 
 ## API
@@ -106,7 +108,7 @@ Btn.meta.category // 'action'
 Resolve the accumulated default props (calls every `.attrs()` callback with `{}`).
 
 ```ts
-Button.getDefaultAttrs() // { tag: 'button', alignX: 'center', alignY: 'center' }
+Button.getDefaultAttrs() // { tag: 'button', contentAlignX: 'center', gap: 8, block: false }
 ```
 
 ### `isAttrsComponent(value)`

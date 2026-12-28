@@ -35,7 +35,7 @@ import {
   onHydrationMismatch,
 } from '../hydration-debug'
 import type { HydrationMismatchContext } from '../hydration-debug'
-import { query } from '@pyreon/test-utils'
+import { expectCleanUpdate, query } from '@pyreon/test-utils'
 
 let container: HTMLElement
 let seen: HydrationMismatchContext[]
@@ -459,7 +459,7 @@ describe('teardown after a recovery', () => {
     const s = signal('client')
     const dispose = ssrThenHydrate('<p>server</p>', h('p', null, () => s()))
     dispose()
-    expect(() => s.set('after')).not.toThrow()
+    expectCleanUpdate(() => s.set('after'))
     expect(container.textContent).toBe('')
   })
 })

@@ -50,7 +50,8 @@ describe('parse.ts — inferTypeFromInitial residual arms', () => {
   })
 
   it('types a unary `!` initial as boolean', () => {
-    expect(swift(body('  const p = signal(!true)')).code).toContain('@State private var p: Bool = !true')
+    // A literal operand folds to its JS truth value (truthiness.ts).
+    expect(swift(body('  const p = signal(!true)')).code).toContain('@State private var p: Bool = (false)')
   })
 
   it('does NOT claim a numeric type when the unary operand is not a number', () => {
@@ -59,8 +60,9 @@ describe('parse.ts — inferTypeFromInitial residual arms', () => {
   })
 
   it('refuses an unsupported unary operator entirely', () => {
-    const r = swift(body('  const p = signal(typeof 3)'))
-    expect(r.warnings.join('\n')).toContain('Unary operator `typeof` is not supported in native')
+    // `typeof` lowers since #5253; `void` has no native meaning.
+    const r = swift(body('  const p = signal(void 3)'))
+    expect(r.warnings.join('\n')).toContain('Unary operator `void` is not supported in native')
   })
 
   it('types an array-of-arrays whose leaf resolves, and degrades one that does not', () => {
@@ -231,7 +233,7 @@ import { signal } from '@pyreon/reactivity'
     `${H}type Resp = { ok: boolean }\nexport function App(){\n  const n = signal(1)\n${stmt}\n  return <Text>x</Text>\n}`
 
   it('falls through to the hook warning when the CONTAINER hook itself declines', () => {
-    const r = swift(b('  declare const u: string\n  const { data, isPending } = useFetch<Resp>(u)'))
+    const r = swift(b('  declare const u: string\n  const { data, pending } = useFetch<Resp>(u)'))
     // Both diagnostics fire: the hook says WHY, the destructure says WHAT.
     expect(r.warnings.join('\n')).toContain('useFetch needs a statically-known url')
     expect(r.warnings.join('\n')).toContain('useFetch() destructure form')

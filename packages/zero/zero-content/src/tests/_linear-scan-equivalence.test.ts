@@ -49,7 +49,8 @@ const OLD = {
     return { out, seen }
   },
   commentOnly: (s: string) => s.replace(/^\s*#[^\n]+/gm, '').trim() === '',
-  callout: (s: string) => s.replace(/^(\s*):::\s+([a-z][a-z0-9-]*)/gm, '$1:::$2'),
+  // Not `\s+` after the fence, as it once was: that took the paragraph below a closing fence for its name.
+  callout: (s: string) => s.replace(/^(\s*):::[^\S\n\r\u2028\u2029]+([a-z][a-z0-9-]*)/gm, '$1:::$2'),
 }
 
 // The shipped form of the frontmatter comment-only check (inline in

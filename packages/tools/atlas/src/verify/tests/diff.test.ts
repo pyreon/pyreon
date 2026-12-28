@@ -46,6 +46,21 @@ describe('diffVerdicts', () => {
     expect(diff.changed[0]?.nowFailing).toEqual(['a11y'])
   })
 
+  it('does not hold it against the project that Atlas began to close requests', () => {
+    const waits: VerifyCheck = {
+      status: 'skip',
+      findings: [{ code: 'load-needs-request', message: 'waits for GET https://api.example.com/flags' }],
+    }
+    const before = [scenario('b--a', verdict({ interaction: pass, leak: pass }))]
+    const after = [scenario('b--a', verdict({ interaction: waits, leak: waits }))]
+    expect(diffVerdicts(before, after, { requestsWereOpen: true })).toMatchObject({ regressed: false, changed: [] })
+    // The committed catalog is from this version: somebody added the request since.
+    expect(diffVerdicts(before, after).changed[0]?.checksLost).toEqual(['interaction', 'leak'])
+    // A check lost for any other reason counts, whichever version wrote the catalog.
+    const other = [scenario('b--a', verdict({ interaction: waits, leak: skip }))]
+    expect(diffVerdicts(before, other, { requestsWereOpen: true }).changed[0]?.checksLost).toEqual(['leak'])
+  })
+
   it('flags a check that stopped RUNNING as a regression too', () => {
     // The failure this exists to catch. Delete a wrapper and every
     // mount-dependent check drops to `skip`: the failures disappear, the counts

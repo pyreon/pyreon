@@ -3,8 +3,9 @@
 // the fix → the spec fails with the stated symptom).
 
 import { h } from '@pyreon/core'
+import { _bind, setErrorHandler } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FormState } from '../index'
 import { Form, Submit, useField, useForm, useWatch } from '../index'
 
@@ -149,7 +150,7 @@ describe("an empty-string ('') validator result is valid everywhere", () => {
   it('register(): no aria-invalid / aria-describedby', () => {
     const form = make()
     form.setFieldValue('name', 'ada')
-    form.fields.name.error.set('')
+    form.setFieldError('name', '')
     const props = form.register('name')
     expect((props['aria-invalid'] as () => unknown)()).toBeUndefined()
     expect((props['aria-describedby'] as () => unknown)()).toBeUndefined()
@@ -159,7 +160,7 @@ describe("an empty-string ('') validator result is valid everywhere", () => {
     const form = make()
     const f = useField(form, 'name')
     form.fields.name.touched.set(true)
-    form.fields.name.error.set('')
+    form.setFieldError('name', '')
     expect(f.hasError()).toBe(false)
     expect(f.showError()).toBe(false)
   })
@@ -178,8 +179,8 @@ describe("an empty-string ('') validator result is valid everywhere", () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     mount(h('div', null, h('input', form.register('a') as never), h('input', form.register('b') as never)), host)
-    form.fields.a.error.set('')
-    form.fields.b.error.set('bad')
+    form.setFieldError('a', '')
+    form.setFieldError('b', 'bad')
     form.focusFirstError()
     expect(document.activeElement?.id).toBe(form.register('b').id)
     host.remove()
@@ -256,7 +257,7 @@ describe('dirty tracking compares non-plain values correctly', () => {
 })
 
 describe('onSubmit errors are captured, not rethrown by default', () => {
-  it('handleSubmit resolves and sets submitError', async () => {
+  it('handleSubmit resolves and sets error', async () => {
     const form = useForm({
       initialValues: { a: 'x' },
       onSubmit: () => {
@@ -264,7 +265,7 @@ describe('onSubmit errors are captured, not rethrown by default', () => {
       },
     })
     await expect(form.handleSubmit()).resolves.toBeUndefined()
-    expect((form.submitError() as Error).message).toBe('boom')
+    expect((form.error() as Error).message).toBe('boom')
   })
 
   it('{ rethrow: true } opts into the rejection', async () => {
@@ -301,7 +302,7 @@ describe('onSubmit errors are captured, not rethrown by default', () => {
     process.off('unhandledRejection', onUnhandled)
     host.remove()
     expect(unhandled).toEqual([])
-    expect((form.submitError() as Error).message).toBe('server down')
+    expect((form.error() as Error).message).toBe('server down')
   })
 })
 
@@ -310,16 +311,16 @@ describe('a schema throwing on blur / change / trigger is surfaced', () => {
     throw new Error('schema exploded')
   }
 
-  it('blur sets submitError and dev-warns', async () => {
+  it('blur sets error and dev-warns', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const form = useForm({ initialValues: { a: '' }, schema: throwing, onSubmit: () => {} })
     form.fields.a.setTouched()
     await tick()
-    expect((form.submitError() as Error).message).toBe('schema exploded')
+    expect((form.error() as Error).message).toBe('schema exploded')
     expect(warn.mock.calls.some((c) => String(c[0]).startsWith('[Pyreon]'))).toBe(true)
   })
 
-  it('change-mode sets submitError', async () => {
+  it('change-mode sets error', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const form = useForm({
       initialValues: { a: '' },
@@ -328,14 +329,14 @@ describe('a schema throwing on blur / change / trigger is surfaced', () => {
       onSubmit: () => {},
     })
     await tick()
-    expect((form.submitError() as Error).message).toBe('schema exploded')
+    expect((form.error() as Error).message).toBe('schema exploded')
   })
 
-  it('trigger() sets submitError and returns false', async () => {
+  it('trigger() sets error and returns false', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const form = useForm({ initialValues: { a: '' }, schema: throwing, onSubmit: () => {} })
     await expect(form.trigger('a')).resolves.toBe(false)
-    expect((form.submitError() as Error).message).toBe('schema exploded')
+    expect((form.error() as Error).message).toBe('schema exploded')
   })
 })
 
@@ -365,7 +366,7 @@ describe('edge arms', () => {
     form.reset()
     reject(new Error('late'))
     await tick()
-    expect(form.submitError()).toBeUndefined()
+    expect(form.error()).toBeUndefined()
   })
 })
 
@@ -392,6 +393,51 @@ describe('useWatch(form) sees fields registered after the watch', () => {
     expect(all()).toEqual({ a: 1, b: 3 })
     form.unregisterField('a')
     expect(all()).toEqual({ b: 3 })
+  })
+})
+
+describe('an error of the page is not an error of the form', () => {
+  const told: string[] = []
+  let ends: (() => void)[] = []
+
+  beforeEach(() => {
+    told.length = 0
+    setErrorHandler((err) => told.push((err as Error).message))
+  })
+
+  afterEach(() => {
+    for (const end of ends) end()
+    ends = []
+    setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+  })
+
+  it('a submit that worked stays successful when a binding that shows it throws', async () => {
+    const onSubmit = vi.fn()
+    const form = useForm({ initialValues: { a: 1 }, onSubmit })
+    ends.push(
+      _bind(() => {
+        if (form.isSubmitSuccessful()) throw new Error('page')
+      }),
+    )
+    await form.handleSubmit({ rethrow: true })
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(form.isSubmitSuccessful()).toBe(true)
+    expect(form.error()).toBeUndefined()
+    expect(told).toEqual(['page'])
+  })
+
+  it('a field keeps the message of its validator when a binding that shows it throws', async () => {
+    const form = useForm({ initialValues: { a: '' }, validators: { a: () => 'Required' }, onSubmit: () => {} })
+    ends.push(
+      _bind(() => {
+        if (form.fields.a.error()) throw new Error('page')
+      }),
+    )
+    form.fields.a.setTouched()
+    await form.handleSubmit()
+    expect(form.fields.a.error()).toBe('Required')
+    expect(form.error()).toBeUndefined()
+    expect(told).toEqual(['page'])
   })
 })
 

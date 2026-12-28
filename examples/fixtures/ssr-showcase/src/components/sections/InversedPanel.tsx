@@ -9,7 +9,8 @@
  * - Toggling the parent signal must update the panel text color
  */
 
-import { PyreonUI, useMode } from '@pyreon/ui-core'
+import { useColorMode } from '@pyreon/core'
+import { PyreonUI } from '@pyreon/ui-core'
 import { Section, SectionHeader } from '../base'
 import { element, text } from '../core'
 import { theme } from '../../theme'
@@ -32,10 +33,11 @@ const ModeLabel = text.theme((t) => ({
 }))
 
 function ModeReadout() {
-  // useMode() returns the RESOLVED mode. If inversed is working, this
-  // returns the OPPOSITE of the parent's mode.
-  const mode = useMode()
-  return <ModeLabel>{`Resolved mode inside inversed panel: ${mode}`}</ModeLabel>
+  // The RESOLVED mode. If inversed is working, it is the OPPOSITE of the
+  // parent's mode.
+  const mode = useColorMode()
+
+  return <ModeLabel>{`Resolved mode inside inversed panel: ${mode()}`}</ModeLabel>
 }
 
 const InversedPanel = () => (

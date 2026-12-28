@@ -49,7 +49,7 @@ describe('sendPart', () => {
     const bad = sendPart({ url: '/x', method: 'PUT', signal: signal() })
 
     xhr.last().respond({ status: 429, headers: { 'retry-after': '3' } })
-    await expect(bad).rejects.toMatchObject({ kind: 'server', status: 429, retryable: true, retryAfter: 3000 })
+    await expect(bad).rejects.toMatchObject({ kind: 'server', status: 429, retryable: true, retryAfterMs: 3000 })
   })
 
   it('progress is scaled to the part size when it is known and the event is computable, else raw bytes', async () => {

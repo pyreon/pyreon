@@ -20,6 +20,9 @@ struct ContentView: View {
         // without reshaping RouterApp's screens.
         if ProcessInfo.processInfo.arguments.contains("-pyreonTabsDemo") {
             TabsApp()
+        } else if ProcessInfo.processInfo.arguments.contains("-pyreonSignInDemo") {
+            // The signed-out start (SignInApp.tsx).
+            SignInApp()
         } else {
             RouterApp()
         }

@@ -39,8 +39,8 @@ describe('nested schema auto-split — leaf preference', () => {
     // … NOT on the top-level ancestor `address` (there is no such field, and it
     // must not appear as a spurious key either).
     expect((form.errors() as Record<string, unknown>)['address']).toBeUndefined()
-    // No orphan: `address.city` is an exact leaf field, so no submitError.
-    expect(form.submitError()).toBeUndefined()
+    // No orphan: `address.city` is an exact leaf field, so no error.
+    expect(form.error()).toBeUndefined()
   })
 
   it('does not call onSubmit while a nested-schema leaf error exists', async () => {
@@ -94,7 +94,7 @@ describe('nested schema auto-split — ancestor fallback (object field)', () => 
 })
 
 describe('nested schema auto-split — orphan (unmatched key still surfaces)', () => {
-  it('flags a nested-schema key matching NO field as an orphan (form invalid + submitError)', async () => {
+  it('flags a nested-schema key matching NO field as an orphan (form invalid + error)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const form = useForm<DotForm>({
       initialValues: { name: 'x', 'address.city': 'NYC', 'address.zip': '10001' },
@@ -108,7 +108,7 @@ describe('nested schema auto-split — orphan (unmatched key still surfaces)', (
       onSubmit: () => {},
     })
     expect(await form.validate()).toBe(false)
-    expect(String(form.submitError())).toContain('billing')
+    expect(String(form.error())).toContain('billing')
     warn.mockRestore()
   })
 })

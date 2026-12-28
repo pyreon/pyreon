@@ -27,7 +27,7 @@ export interface RankOptions<T> extends FuzzyMatchOptions {
 
 export interface RankerOptions {
   /** How many prepared texts the ranker keeps. Default 20000; the cache is cleared when it is full. */
-  cacheSize?: number
+  maxCacheSize?: number
 }
 
 export interface Ranker<T> {
@@ -36,7 +36,7 @@ export interface Ranker<T> {
   reset(): void
   /** How many items the last call looked at (an observable of narrowing). */
   readonly lastScanned: number
-  /** How many prepared texts are cached (never more than `cacheSize`). */
+  /** How many prepared texts are cached (never more than `maxCacheSize`). */
   readonly cached: number
 }
 
@@ -155,7 +155,7 @@ function resultsOf<T>(q: PreparedQuery, found: Matches, items: readonly T[], ord
  * The narrowing is exact: a longer query can only match what its prefix matched.
  */
 export function createRanker<T>(getText: (item: T) => string | readonly string[], rankerOptions?: RankerOptions): Ranker<T> {
-  const cacheSize = rankerOptions?.cacheSize ?? 20000
+  const cacheSize = rankerOptions?.maxCacheSize ?? 20000
   let cache = new Map<string, PreparedText>()
   let lastItems: readonly T[] | null = null
   let lastKey = ''

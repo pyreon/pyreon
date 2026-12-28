@@ -953,7 +953,7 @@ describe('TransitionGroup — leave and enter edge cases', () => {
         name: 'list',
         appear: true,
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number; label: string }) =>
           h('span', { class: 'tg-item' }, item.label),
         onBeforeEnter: () => {
@@ -984,7 +984,7 @@ describe('TransitionGroup — leave and enter edge cases', () => {
         tag: 'div',
         name: 'list',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number; label: string }) =>
           h(ItemComp as unknown as string, { label: item.label }),
       }),
@@ -1013,7 +1013,7 @@ describe('TransitionGroup — leave and enter edge cases', () => {
         tag: 'div',
         name: 'list',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number; label: string }) =>
           h('span', { class: 'leave-item' }, item.label),
         onBeforeLeave: () => {
@@ -2310,7 +2310,7 @@ describe('TransitionGroup — FLIP inner rAF with mocked getBoundingClientRect',
         tag: 'div',
         name: 'flip',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number; label: string }) =>
           h('span', { class: 'flip-mock' }, item.label),
       }),
@@ -2426,7 +2426,7 @@ describe('TransitionGroup — custom class overrides (transition-group.ts ?? bra
         tag: 'ul',
         name: 'tg',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number; label: string }) => h('li', { class: 'tg-item' }, item.label),
         enterFrom: 'custom-ef',
         enterActive: 'custom-ea',
@@ -3087,7 +3087,7 @@ describe('TransitionGroup — component render child (line 204 ternary false)', 
         tag: 'div',
         name: 'comp-render',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number; label: string }) =>
           h(ItemComp as unknown as string, { label: item.label }),
       }),
@@ -3123,7 +3123,7 @@ describe('TransitionGroup — cancel after done (lines 231-238)', () => {
         tag: 'div',
         name: 'move',
         items: () => items(),
-        keyFn: (item: { id: number }) => item.id,
+        by: (item: { id: number }) => item.id,
         render: (item: { id: number; label: string }) =>
           h('span', { class: 'move-item' }, item.label),
       }),

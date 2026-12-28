@@ -228,7 +228,7 @@ await download(tree, 'report.docx')`,
       name: 'DocTable',
       kind: 'component',
       signature:
-        '(props: { columns: TableColumn[]; rows: TableRow[]; headerStyle?: object; striped?: boolean; bordered?: boolean; caption?: string }) => VNodeChild',
+        '(props: { columns?: unknown[]; rows?: unknown[]; headerStyle?: Record<string, unknown>; striped?: boolean; bordered?: boolean; caption?: string }) => VNodeChild',
       summary:
         'Tabular data. `columns` defines the header cells (label, key, optional alignment). `rows` is an array of data rows keyed by column key. `striped` adds alternating row backgrounds; `bordered` adds cell borders; `caption` renders an accessible table caption. Both `rows` and `columns` are filtered before reaching the DOM via `.attrs(..., { filter: [...] })` because `HTMLTableElement.rows` / `.cells` are read-only DOM properties — assignment would crash.',
       example: `<DocTable

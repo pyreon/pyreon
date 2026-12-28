@@ -1,3 +1,6 @@
+import { _canonicalBase } from '@pyreon/server/internal'
+import type { ResolvedConfig } from 'vite'
+import type { I18nRoutingConfig } from './i18n-routing'
 import type { ZeroConfig } from './types'
 import { isRoutePath } from './route-path'
 
@@ -75,10 +78,27 @@ function defaultAdapter(): NonNullable<ZeroConfig['adapter']> {
  * set it is BOTH bases. Without it, Vite's base (CLI `--base`, inline
  * `build({ base })`, `vite.config.base`) is the asset base, and also the route
  * base when it is a path; a `./` or CDN asset base leaves the route base `/`.
+ *
+ * The route base is in canonical form (`/caf%c3%a9/` is `/caf%C3%A9/`), as the
+ * request paths it is compared with are.
  */
 export function routeBaseOf(zeroBase: string | undefined, assetBase: string | undefined): string {
-  if (zeroBase !== undefined) return withTrailingSlash(zeroBase)
-  return assetBase !== undefined && isRoutePath(assetBase) ? withTrailingSlash(assetBase) : '/'
+  if (zeroBase !== undefined) return _canonicalBase(withTrailingSlash(zeroBase))
+  return assetBase !== undefined && isRoutePath(assetBase) ? _canonicalBase(withTrailingSlash(assetBase)) : '/'
+}
+
+/** The route base of a running build or dev server: the one zero compiled in, or without zero the one of Vite's base. */
+export function viteRouteBase(resolved: Pick<ResolvedConfig, 'base' | 'define'>): string {
+  const compiled: unknown = resolved.define?.__ZERO_BASE__
+
+  return typeof compiled === 'string' ? JSON.parse(compiled) : routeBaseOf(undefined, resolved.base)
+}
+
+/** The languages of the app in a running build, as `zero({ i18n })` names them. */
+export function viteI18n(resolved: Pick<ResolvedConfig, 'define'>): I18nRoutingConfig | undefined {
+  const compiled: unknown = resolved.define?.__ZERO_SERVER_CONFIG__
+
+  return typeof compiled === 'string' ? (JSON.parse(compiled) as ZeroConfig).i18n : undefined
 }
 
 /**
@@ -104,7 +124,7 @@ export function resolveConfig(
     port: 3000,
     entryClient: '/src/entry-client.ts',
     ...userConfig,
-    base: userConfig.base !== undefined ? withTrailingSlash(userConfig.base) : '/',
+    base: routeBaseOf(userConfig.base, undefined),
     adapter: userConfig.adapter ?? defaultAdapter(),
     ssr: {
       mode: 'string',

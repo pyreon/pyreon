@@ -1,4 +1,4 @@
-import { RouterLink, type RouterLinkProps } from '@pyreon/router'
+import { Link, type LinkProps } from '@pyreon/router'
 import { flowStyles } from '@pyreon/flow'
 import { createGlobalStyle, styled } from '@pyreon/styler'
 import { Card, Paragraph, Title } from '@pyreon/ui-components'
@@ -85,12 +85,12 @@ export const Sidebar = styled('nav')`
 `
 
 /**
- * Brand "logo" link in the sidebar — wraps RouterLink so the click is
+ * Brand "logo" link in the sidebar — wraps Link so the click is
  * handled by the Pyreon router (no full page reload). Composing
- * `styled(RouterLink)` keeps the prop surface intact (`to`, `replace`,
+ * `styled(Link)` keeps the prop surface intact (`to`, `replace`,
  * `prefetch`) and avoids `as unknown as 'a'` casts.
  */
-export const Brand = styled(RouterLink)<RouterLinkProps>`
+export const Brand = styled(Link)<LinkProps>`
   display: block;
   padding: 0 16px 16px;
   border-bottom: 1px solid ${(p) => t(p).color.system.base[200]};
@@ -124,12 +124,12 @@ export const NavGroupLabel = styled('div')`
 `
 
 /**
- * Sidebar nav link — wraps RouterLink so each item is a real router
+ * Sidebar nav link — wraps Link so each item is a real router
  * link (with prefetch + active class support) while still receiving
  * our $active / $disabled transient props for state-driven CSS.
  */
-export const NavLink = styled(RouterLink)<
-  RouterLinkProps & { $active?: boolean; $disabled?: boolean }
+export const NavLink = styled(Link)<
+  LinkProps & { $active?: boolean; $disabled?: boolean }
 >`
   display: flex;
   align-items: center;
@@ -234,12 +234,12 @@ export const SectionGrid = styled('div')`
 `
 
 /**
- * Section card on the homepage. The available variant wraps RouterLink
+ * Section card on the homepage. The available variant wraps Link
  * so the click is handled by the router; the disabled variant renders
  * as a plain styled `<div>` so it doesn't navigate. The page picks
  * which one based on `section.available`.
  */
-export const SectionCardLink = styled(RouterLink)<RouterLinkProps>`
+export const SectionCardLink = styled(Link)<LinkProps>`
   display: block;
   text-decoration: none;
   color: inherit;

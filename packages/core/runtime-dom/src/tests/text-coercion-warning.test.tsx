@@ -147,7 +147,7 @@ describe('_bindText VNode handling (PZ-02 — fixed: attached bindings upgrade, 
     dispose()
   })
 
-  it('DETACHED text node: NativeItem (__isNative) still warns (nowhere to mount)', () => {
+  it('DETACHED text node: a NativeItem still warns (nowhere to mount)', () => {
     const native = _tpl('<b>x</b>', () => null)
     const sig = signal<unknown>(native)
     const text = document.createTextNode('')

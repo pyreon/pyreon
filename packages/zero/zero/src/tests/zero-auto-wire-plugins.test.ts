@@ -21,7 +21,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { themeScript } from '../theme'
+import { colorModeScript } from '../color-mode'
 import { detectConventionFavicon, zeroPlugin } from '../vite-plugin'
 
 function pluginNames(plugins: ReturnType<typeof zeroPlugin>): string[] {
@@ -222,20 +222,20 @@ describe('favicon file-convention auto-detect', () => {
   })
 })
 
-describe('zero({ theme: true }) — pre-paint theme script injection', () => {
+describe('zero({ colorMode: true }) — pre-paint theme script injection', () => {
   it('default zero() does NOT inject the theme script', () => {
     expect(pluginNames(zeroPlugin())).not.toContain('pyreon-zero-theme-script')
   })
 
-  it('theme: true wires the inject plugin', () => {
-    expect(pluginNames(zeroPlugin({ theme: true }))).toContain('pyreon-zero-theme-script')
+  it('colorMode: true wires the inject plugin', () => {
+    expect(pluginNames(zeroPlugin({ colorMode: true }))).toContain('pyreon-zero-theme-script')
   })
 
-  it('the injected tag is head-prepend with the exact themeScript content (CSP-hash compatible)', () => {
-    const plugin = zeroPlugin({ theme: true }).find((p) => p.name === 'pyreon-zero-theme-script')!
+  it('the injected tag is head-prepend with the exact colorModeScript content (CSP-hash compatible)', () => {
+    const plugin = zeroPlugin({ colorMode: true }).find((p) => p.name === 'pyreon-zero-theme-script')!
     const hook = plugin.transformIndexHtml as { handler: () => Array<Record<string, unknown>> }
     const tags = hook.handler()
     expect(tags).toHaveLength(1)
-    expect(tags[0]).toMatchObject({ tag: 'script', injectTo: 'head-prepend', children: themeScript })
+    expect(tags[0]).toMatchObject({ tag: 'script', injectTo: 'head-prepend', children: colorModeScript })
   })
 })

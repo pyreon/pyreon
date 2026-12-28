@@ -1,5 +1,6 @@
 import { onMount, onUnmount } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 
 /**
  * Subscribe to a CSS media query, returns a reactive boolean.
@@ -9,9 +10,12 @@ import { effect, signal } from '@pyreon/reactivity'
  * breakpoint silently kept answering the first query).
  */
 export function useMediaQuery(query: string | (() => string)): () => boolean {
+  return _lasting(useMediaQuery, query, makeMediaQuery)
+}
+
+function makeMediaQuery(now: () => string | (() => string)): () => boolean {
   const matches = signal(false)
   const mounted = signal(false)
-  const resolveQuery = typeof query === 'function' ? query : () => query
 
   const onChange = (e: MediaQueryListEvent) => {
     matches.set(e.matches)
@@ -19,7 +23,8 @@ export function useMediaQuery(query: string | (() => string)): () => boolean {
 
   const watch = effect(() => {
     if (!mounted()) return
-    const mql = window.matchMedia(resolveQuery())
+    const query = now()
+    const mql = window.matchMedia(typeof query === 'function' ? query() : query)
     matches.set(mql.matches)
     mql.addEventListener('change', onChange)
     return () => mql.removeEventListener('change', onChange)

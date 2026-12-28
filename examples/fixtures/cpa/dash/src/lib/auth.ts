@@ -15,16 +15,17 @@
  *     `Secure` everywhere except plain-HTTP localhost (`session-cookie.ts`).
  *
  * The exported surface (`signIn` / `signUp` / `getSession` / `signOut` +
- * `SessionInfo`) is the contract the API routes consume; nothing imports an
+ * `SessionInfo` / `AuthResult`) is the contract the API routes consume; nothing imports an
  * underlying provider directly. To replace this file with a real
  * implementation, run:
  *
- *   bunx create-pyreon-app --template dashboard --integrations supabase
+ *   bun create @pyreon/zero --template dashboard --integrations supabase
  *
  * (or pick Supabase in the interactive prompt) — the scaffolder overwrites
  * this file with a Supabase-backed implementation that keeps the same
  * function signatures, so routes don't need to change.
  */
+import { demoAccount } from './demo-account'
 import { SESSION_TTL_SECONDS } from './session-cookie'
 
 interface User {
@@ -47,6 +48,9 @@ export interface SessionInfo {
   userId: string
   email: string
 }
+
+/** A new session, or why there is none. `status` replaces the endpoint's own 4xx. */
+export type AuthResult = { sessionId: string } | { error: string; status?: number }
 
 // OWASP's current floor for PBKDF2-HMAC-SHA256.
 const PBKDF2_ITERATIONS = 600_000
@@ -117,22 +121,19 @@ function createSession(user: User): string {
 }
 
 // ─── DEMO ACCOUNT — DEVELOPMENT ONLY ─────────────────────────────────────────
-// `demo@example.com` / `demo1234` exists ONLY under `vite dev`
+// The account in `demo-account.ts` exists ONLY under `vite dev`
 // (`import.meta.env.DEV`). A production build compiles this branch away, so a
 // deployed app has no account with a password printed in its own source.
 // Do not remove the guard: a known login on a public deployment is an open door.
 let demoSeeded: Promise<unknown> | null = null
 
 function ensureDemoUser(): Promise<unknown> {
-  if (!import.meta.env.DEV) return Promise.resolve()
-  demoSeeded ??= createUser('demo@example.com', 'demo1234')
+  if (!import.meta.env.DEV || !demoAccount) return Promise.resolve()
+  demoSeeded ??= createUser(demoAccount.email, demoAccount.password)
   return demoSeeded
 }
 
-export async function signUp(
-  email: string,
-  password: string,
-): Promise<{ sessionId: string } | { error: string }> {
+export async function signUp(email: string, password: string): Promise<AuthResult> {
   await ensureDemoUser()
   if (users.has(email)) return { error: 'Email already registered' }
   if (password.length < 8) return { error: 'Password must be at least 8 characters' }
@@ -144,10 +145,7 @@ export async function signUp(
 // a wrong password and response timing does not reveal which emails exist.
 const DUMMY_SALT = randomHex(16)
 
-export async function signIn(
-  email: string,
-  password: string,
-): Promise<{ sessionId: string } | { error: string }> {
+export async function signIn(email: string, password: string): Promise<AuthResult> {
   await ensureDemoUser()
   const user = users.get(email)
   const hash = await derive(password, user?.salt ?? DUMMY_SALT)

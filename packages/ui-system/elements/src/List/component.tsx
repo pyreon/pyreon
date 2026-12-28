@@ -126,4 +126,6 @@ export default /* @__PURE__ */ Object.assign(Component, {
   displayName: name,
   pkgName: PKG_NAME,
   PYREON__COMPONENT: name,
+  // The root Element gets `class` and `ref` as they are (see `passesClass` in the styler).
+  passesClass: true,
 }) as unknown as ListComponent

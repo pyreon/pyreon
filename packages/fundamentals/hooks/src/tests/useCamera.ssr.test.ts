@@ -11,7 +11,7 @@ const { useCamera } = await import('../useCamera')
 
 describe('useCamera on the server', () => {
   it('reports unavailable', () => {
-    expect(useCamera().isAvailable()).toBe(false)
+    expect(useCamera().supported()).toBe(false)
   })
 
   it('capture() RESOLVES null instead of touching the DOM', async () => {

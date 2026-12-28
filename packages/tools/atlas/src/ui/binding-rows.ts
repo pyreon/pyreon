@@ -79,9 +79,15 @@ const UNNAMED = /^(signal|derived|effect)#\d+$/
  * The nodes of the graph that belong to the previewed component: every node
  * created inside one of its mount windows, its live control values, and
  * anything downstream of either (a binding the component created later, when
- * a `<Show>` opened). Atlas's own nodes inside the preview are excluded, and
- * never traversed — the remount watcher reads the control values, and what it
- * drives is the workbench, not the component.
+ * a `<Show>` opened).
+ *
+ * Downstream there is also the workbench. The preview reads the keys that
+ * re-mount it, so it is a reader of the control values like any binding of the
+ * component. It is always older than the mount it makes, and whatever the
+ * component creates later is newer than the start of that mount. So only a node
+ * newer than the start of the NEWEST mount counts: the canvas can mount the
+ * preview anew, and that reader is newer than the first mounts. Nothing is lost
+ * by it: what an earlier mount created late lost its sources with that mount.
  */
 export function componentNodes(graph: ReactiveGraph, scope: PreviewScope): Set<number> {
   const out = new Set<number>()
@@ -101,10 +107,11 @@ export function componentNodes(graph: ReactiveGraph, scope: PreviewScope): Set<n
     }
   }
   const known = new Set(graph.nodes.map((n) => n.id))
+  const newest = (scope.mounts[scope.mounts.length - 1] as { start: number }).start
   while (queue.length > 0) {
     const id = queue.pop() as number
     for (const to of down.get(id) ?? []) {
-      if (out.has(to) || scope.ignore.has(to) || !known.has(to)) continue
+      if (out.has(to) || scope.ignore.has(to) || !known.has(to) || to < newest) continue
       out.add(to)
       queue.push(to)
     }

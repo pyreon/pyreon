@@ -6,7 +6,7 @@
 import { Fragment, Show, createContext, h, onMount, onUnmount, useContext } from "@pyreon/core"
 import { batch, computed, effect, nextTick, signal } from "@pyreon/reactivity"
 import {
-  RouterLink,
+  Link,
   RouterProvider,
   RouterView,
   createRouter,
@@ -37,7 +37,7 @@ const Pyreon = {
   createRouter,
   RouterProvider,
   RouterView,
-  RouterLink,
+  Link,
   useRouter,
   useRoute,
 }

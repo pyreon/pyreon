@@ -93,14 +93,25 @@ export function App() {
 })
 
 describe('Kotlin: a union of ONLY nullish branches', () => {
-  it('renders as `Any?` rather than a bare `Any`', () => {
+  it('renders as `Nothing?` (an optional that can only be nil), not a bare `Any`', () => {
     const out = kt(`import { Stack, Text } from '@pyreon/primitives'
 import { signal } from '@pyreon/reactivity'
 export function App() {
   const z = signal<null | undefined>(null)
-  return (<Stack><Text>{String(z())}</Text></Stack>)
+  return (<Stack><Text>{z() ?? 'none'}</Text></Stack>)
 }`).code
-    expect(out).toContain('mutableStateOf<Any?>(null)')
+    expect(out).toContain('mutableStateOf<Nothing?>(null)')
+  })
+  it('its text asks which nil, which native cannot answer: a compile error (#5310)', () => {
+    // main printed "undefined" for a value the web prints as "null".
+    expect(() =>
+      kt(`import { Stack, Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+export function App() {
+  const z = signal<null | undefined>(null)
+  return (<Stack><Text>{String(z())}</Text></Stack>)
+}`),
+    ).toThrow(/always `null` or `undefined`, either one\) is read as text.*#5310/)
   })
 })
 
@@ -215,8 +226,9 @@ describe('Kotlin: enum resolution in a file of pure top-level helpers', () => {
     // enum can only come from the file-level struct table. Without that
     // fallback the `??` default and the comparison keep a raw String, which
     // kotlinc rejects against an `enum class`.
+    // `side` can be missing: only then the `??` and its default stay.
     const out = kt(`type Side = 'left' | 'right'
-type Shape = { side: Side; n: number }
+type Shape = { side?: Side; n: number }
 export function pick(s: Shape): Side {
   return s.side ?? 'left'
 }

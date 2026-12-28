@@ -36,6 +36,7 @@ interface GraphMemo {
   byName?: Map<string, IrDocument['models'][number]>
   deps?: Map<string, Set<string>>
   order?: ModelOrder
+  values?: SmallestValues
 }
 const memo = new WeakMap<IrDocument, GraphMemo>()
 
@@ -280,3 +281,112 @@ export function cyclicModels(
   }
   return out
 }
+
+/** The smallest value a type accepts: how deep its references nest, and how many values it holds. */
+export interface SmallestValue {
+  /** Nested references. Every reference inside has a smaller height, so following it down ends. */
+  height: number
+  /** Objects, arrays and scalars in it, all told. */
+  size: number
+}
+
+export interface SmallestValues {
+  /** Per model. A model that is missing has no value that can be written down. */
+  models: ReadonlyMap<string, SmallestValue>
+  /** The models that are missing because their smallest value passes {@link MAX_SMALLEST_SIZE}. */
+  oversize: ReadonlySet<string>
+}
+
+/**
+ * The largest "smallest value" worth writing. Thirty models that each require
+ * two of the next describe a finite value with a billion parts, so finite alone
+ * is not enough to say that a fixture can hold it.
+ */
+export const MAX_SMALLEST_SIZE = 10_000
+
+/**
+ * The smallest value of every model that has one.
+ *
+ * Built from the bottom up: a round settles each model whose required parts
+ * need only models settled in earlier rounds. What is left when a round settles
+ * nothing requires itself (`Node { next: Node }`), and no JSON satisfies it.
+ *
+ * Memoized per document (see {@link memoFor}); read-only for callers.
+ */
+export function smallestValues(doc: IrDocument): SmallestValues {
+  const m = memoFor(doc)
+  m.values ??= computeSmallestValues(doc)
+  return m.values
+}
+
+function computeSmallestValues(doc: IrDocument): SmallestValues {
+  const models = new Map<string, SmallestValue>()
+  const oversize = new Set<string>()
+  const known = modelIndex(doc)
+  let open = [...known.values()]
+  for (;;) {
+    const settled = new Map<string, SmallestValue>()
+    for (const model of open) {
+      const value = smallestValue(model.type, models, known)
+      if (value === undefined) continue
+      if (value.size > MAX_SMALLEST_SIZE) oversize.add(model.name)
+      else settled.set(model.name, value)
+    }
+    if (settled.size === 0) return { models, oversize }
+    for (const [name, value] of settled) {
+      models.set(name, value)
+      oversize.delete(name)
+    }
+    open = open.filter((model) => !settled.has(model.name))
+  }
+}
+
+/** The smallest value of `type`, or `undefined` when it needs a model without one. */
+export function smallestValue(
+  type: IrType,
+  models: ReadonlyMap<string, SmallestValue>,
+  known: ReadonlyMap<string, unknown>,
+): SmallestValue | undefined {
+  switch (type.kind) {
+    case 'ref': {
+      // A name no model carries is sampled as `null`, like `unknown`.
+      if (!known.has(type.name)) return LEAF
+      const target = models.get(type.name)
+      return target && { height: target.height + 1, size: target.size }
+    }
+    case 'array': {
+      const n = type.minItems ?? 0
+      if (n === 0) return LEAF
+      const item = smallestValue(type.items, models, known)
+
+      return item && { height: item.height, size: 1 + n * item.size }
+    }
+    case 'union': {
+      if (type.options.length === 0) return LEAF
+      let best: SmallestValue | undefined
+      for (const option of type.options) {
+        const value = smallestValue(option, models, known)
+        if (value && (!best || value.height < best.height)) best = value
+      }
+
+      return best
+    }
+    case 'object': {
+      let height = 0
+      let size = 1
+      for (const f of type.fields) {
+        if (!f.required) continue
+        const value = smallestValue(f.type, models, known)
+        if (!value) return undefined
+        height = Math.max(height, value.height)
+        size += value.size
+      }
+
+      return { height, size }
+    }
+    default:
+      return LEAF
+  }
+}
+
+const LEAF: SmallestValue = { height: 0, size: 1 }

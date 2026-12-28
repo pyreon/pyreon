@@ -118,10 +118,9 @@ describe('C10 — error isolation', () => {
     expect(c()).toBe(4)
   })
 
-  test('C10: after a drain aborted by a throwing listener, the next read of a pending computed is fresh and its direct updater fires once', () => {
+  test('C10: a flush in which a listener throws still evaluates a pending computed, and its direct updater fires once', () => {
     // An effect earlier in the same pass wrote `s`, so the computed's refresh
-    // was pending when the listener threw. Nothing may be lost: the next read
-    // refreshes it and delivers the change.
+    // was pending when the listener threw. Nothing may be lost.
     const s = signal(0)
     const trigger = signal(0)
     const e = computed(() => s() * 2, { equals: (a, b) => a === b })
@@ -134,12 +133,14 @@ describe('C10 — error isolation', () => {
     trigger.subscribe(() => {
       throw new ContractError('raw')
     })
-    expect(() => trigger.set(1)).toThrow('contract:raw')
+    trigger.set(1)
+    expect(cap.errors.map(String)).toEqual(['Error: contract:raw'])
+    expect(directRuns).toBe(1)
     expect(e()).toBe(2)
     expect(directRuns).toBe(1)
   })
 
-  test('C10: a throwing raw listener propagates out of the write, and leaks no queued work into the next one', () => {
+  test('C10: a throwing raw listener is reported, the write returns, and no queued work leaks into the next one', () => {
     const s = signal(0)
     const t = signal(0)
     const u = signal(0)
@@ -157,14 +158,14 @@ describe('C10 — error isolation', () => {
       u()
       uRuns++
     })
-    expect(() =>
-      batch(() => {
-        s.set(1) // the listener is queued first …
-        t.set(1) // … so the t effect is still queued when it throws
-      }),
-    ).toThrow('contract:listener')
+    batch(() => {
+      s.set(1) // the listener is queued first …
+      t.set(1) // … and the t effect still runs
+    })
+    expect(cap.errors.map(String)).toEqual(['Error: contract:listener'])
     armed = false
     const tAfterThrow = tRuns
+    expect(tAfterThrow).toBe(2)
 
     // An unrelated write afterwards runs only its own effect.
     u.set(1)

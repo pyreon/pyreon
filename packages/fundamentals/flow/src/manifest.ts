@@ -510,7 +510,7 @@ for (const { id, position } of positioned) flow.updateNode(id, { position })`,
     },
     {
       label: 'Theming',
-      note: 'All renderer colors go through `--pyreon-flow-*` CSS custom properties (25 vars) with light-mode fallbacks — set them on the container to re-skin; SVG colors are applied via `style` (never presentation attributes, where `var()` is invalid).',
+      note: 'All renderer colors go through `--pyreon-flow-*` CSS custom properties (25 vars) with light-mode fallbacks — set them on the container to re-skin; accent, background, text and border follow the shared `--pyreon-accent`, `--pyreon-bg`, `--pyreon-fg` and `--pyreon-border` when the flow variable is not set; SVG colors are applied via `style` (never presentation attributes, where `var()` is invalid).',
     },
   ],
 })

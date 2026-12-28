@@ -88,8 +88,10 @@ Three questions find this class in an existing codebase, whatever it is built wi
 
 The fix for both is the same piece of plumbing: **response hooks** ([#4995](https://github.com/pyreon/pyreon/pull/4995), [#5033](https://github.com/pyreon/pyreon/pull/5033)). A middleware can now register a hook that runs on the final response of its request: after the render, after ISR and the other response hooks, on string and streamed pages, API routes and error pages. `createServer`, `zero dev` and `@pyreon/server`'s plain `createHandler` all run them, and the outermost layer claims the request so the hooks run once.
 
-- **`compressionMiddleware` compresses.** It picks `br`, `zstd` or `gzip` by the client's `Accept-Encoding` q-values, merges `Vary`, drops `Content-Length`, weakens a strong `ETag`, and leaves alone what should not be compressed (`HEAD`, 204 and 304, already-encoded bodies, `no-transform`, non-text types, small bodies). It stands down on Vercel, Netlify, Cloudflare and Deno, whose platforms compress. The node and bun adapters can also precompress static files at build time with `precompress: true`.
+- **`compressionMiddleware` compresses.** It picks `br`, `zstd` or `gzip` by the client's `Accept-Encoding` q-values, merges `Vary`, drops `Content-Length`, weakens a strong `ETag`, and leaves alone what should not be compressed (`HEAD`, 204 and 304, already-encoded bodies, `no-transform`, non-text types, small bodies). It stands down on Vercel, Netlify, Cloudflare and Deno, whose platforms compress. The node and bun adapters also compress static files at build time.
 - **`loggerMiddleware` logs from the response.** The line now has the status, for example `  GET     /about 200 12ms`; a failed request is logged with its error status and the error, and the duration ends when the response is produced.
+
+Since 0.60 you do not list the first one at all: a Zero server compresses its answers without configuration, and `zero({ compression })` changes how or turns it off. `compressionMiddleware()` stays for a plain `createHandler`.
 
 Both fixes came with tests of the new shape, and both were checked by putting the old code back: run against the old logger, nine of the first eleven new logger tests fail. The compression tests run real node and bun servers and read the raw bytes.
 
@@ -97,6 +99,6 @@ One more thing we found on the way, and fixed: a plain `createHandler` with the 
 
 ## What upgrading changes
 
-If your app enabled `compressionMiddleware`, its responses are compressed from 0.56 on. If you call `loggerMiddleware` by hand, outside `createServer`, `zero dev` or `createHandler`, it logs nothing now, because there is no response to report. And if you parsed the old default log line, it now has the status between the path and the duration.
+If your app enabled `compressionMiddleware`, its responses are compressed from 0.56 on. From 0.60 on, take it out of the `middleware` list of `createServer`: compression is a setting there, and the server says so with an error in development. If you call `loggerMiddleware` by hand, outside `createServer`, `zero dev` or `createHandler`, it logs nothing now, because there is no response to report. And if you parsed the old default log line, it now has the status between the path and the duration.
 
 The middleware reference is on the [Zero docs page](https://pyreon.dev/docs/zero). Start a server that does what its config says: `npm create @pyreon/zero@latest`.

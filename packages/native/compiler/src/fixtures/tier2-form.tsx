@@ -13,7 +13,7 @@
 //     the type-appropriate default (illegal member access pre-arc)
 //   - `form.submit()` / `form.setFieldValue(...)` — web-parity API on
 //     the runtime ports
-//   - `disabled={form.isSubmitting}` scalar reads
+//   - `disabled={form.pending}` scalar reads
 //
 // Deferred (documented follow-ups):
 //   - Block-body validators; async validators; schema validation
@@ -52,7 +52,7 @@ export function SignIn() {
       </Show>
       <Button
         onPress={() => form.submit()}
-        disabled={form.isSubmitting}
+        disabled={form.pending}
         data-testid="signin-submit"
       >
         Continue

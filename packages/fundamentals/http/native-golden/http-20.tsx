@@ -4,7 +4,7 @@ import { useFetch } from '@pyreon/query'
 import { Stack, Text } from '@pyreon/primitives'
 interface User { id: string }
 const api = createHttp({ baseUrl: '/api' })
-const ep = api.endpoint('GET /users', { timeout: 100 })
+const ep = api.endpoint('GET /users', { timeoutMs: 100 })
 export function S() {
   const u = useFetch<User>(ep())
   return <Stack><Text>{u.data()?.id ?? ''}</Text></Stack>

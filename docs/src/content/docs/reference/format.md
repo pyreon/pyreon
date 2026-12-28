@@ -74,7 +74,7 @@ parseDate('18. 11. 2026', { locale: 'cs' }) // → "2026-11-18"
 | [`formatCompact`](#formatcompact-function) | function | Compact notation: `1_240_000` is `1.2M`. |
 | [`formatUnit`](#formatunit-function) | function | Format a measurement with a sanctioned `Intl` unit (`Unit` is a union of them, plus `<unit>-per-<unit>` compounds). |
 | [`formatBytes`](#formatbytes-function) | function | Format a byte count, choosing the unit. |
-| [`formatDuration`](#formatduration-function) | function | Format a duration given as `&#123; hours, minutes, ... |
+| [`formatDuration`](#formatduration-function) | function | Format a duration given as `{ hours, minutes, ... }` or as milliseconds. |
 | [`formatList`](#formatlist-function) | function | Join items the way the locale does: `and` (default), `or`, `unit`. |
 | [`formatDate`](#formatdate-function) | function | Format the date part. |
 | [`formatTime`](#formattime-function) | function | Format the time part. |
@@ -1165,7 +1165,7 @@ Re-exported from `@pyreon/ambient`, which owns it, so `@pyreon/format`, `@pyreon
 **Common mistakes**
 
 - Calling it outside a component: it applies to the whole page for good (dev warning); use `setLocale`
-- Passing an unvalidated tag from request data: a malformed static tag throws; an accessor value that is malformed degrades to the runtime default with a dev warning
+- Passing a visitor's tag without matching it against your own list first: it never throws (a malformed tag, as a string or from an accessor, reads as `en` with a dev warning), but a valid tag is not always one you support
 
 **See also:** `setLocale` · `locale`
 
@@ -1537,7 +1537,7 @@ The shape `defineFormats` takes: a `kind` and the options of that formatter (`cu
 
 > **Options objects are cached by identity:** A hoisted options object is looked up by identity, so do not mutate it after the first call. A fresh inline literal of the same shape is served by a structural key (no JSON.stringify), at a small extra cost per call.
 
-> **Locale tags from data:** A tag you hand to setLocale / provideLocale (static) / setTimeZone is validated and throws a [Pyreon] error if malformed. A tag that arrives at format time (an accessor value, an options.locale) may be request data, so a malformed one degrades to the runtime default with a dev warning instead of throwing.
+> **Locale tags from data:** `setLocale` and `setTimeZone` throw a [Pyreon] error on a malformed value. `provideLocale` and `provideTimeZone` never throw, because the value may be request data: a malformed tag, given as a string or by an accessor, reads as `en` and an unknown zone as `UTC`, with a dev warning. A malformed `options.locale` falls back to the runtime default, also with a dev warning.
 
 > **Relative time that updates itself:** `useRelativeTime` and `<RelativeTime>` are built on the shared clock of `@pyreon/ambient`: every label shares one timer for the target-relative minute and hour marks and one for seconds; the timers are created by the first reader, stop with the last, and never run on a server. A formatter call (`formatRelativeTo`, `relativeFormatter`) is ONE reading and does not tick. For a server-rendered page emit `clockScript()` (or spread `clockAttributes()`) from `@pyreon/ambient` so the first client render prints what the server printed; the page then updates once to real time.
 

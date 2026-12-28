@@ -11,4 +11,6 @@ export default defineNodeConfig({
   // swiftc/kotlinc lanes.
   coverageExclude: ['src/native-plugin.ts', 'src/native-plugin/**'],
   coverageThresholds: { statements: 99, branches: 98, functions: 99, lines: 99 },
+  // `--expose-gc`: reset-scope.test.ts proves that a sign-out reaches what outlives the object it was made with.
+  overrides: { test: { execArgv: ['--expose-gc'] } },
 })

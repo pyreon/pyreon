@@ -51,14 +51,14 @@ function expectAsyncLoopWarnedOnce(): void {
 /** An async loop never rejects: it runs to the guards' own end. */
 async function expectSpunOut(router: Router, runs: () => number, total: number): Promise<void> {
   await vi.waitFor(() => expect(runs()).toBe(total), { timeout: 8000, interval: 20 })
-  await vi.waitFor(() => expect(router.loading()).toBe(false), { timeout: 2000, interval: 10 })
+  await vi.waitFor(() => expect(router.pending()).toBe(false), { timeout: 2000, interval: 10 })
   expect(errors).toEqual([])
   expectAsyncLoopWarnedOnce()
 }
 
 async function expectUsable(router: Router, at: string): Promise<void> {
   expect(router.currentRoute().path).toBe(at)
-  expect(router.loading()).toBe(false)
+  expect(router.pending()).toBe(false)
   expect(await router.push('/free')).toBe('committed')
   expect(router.currentRoute().path).toBe('/free')
 }
@@ -135,7 +135,7 @@ describe('client: navigations that start one another are stopped (#5146)', () =>
     // development the loop's first push joins its chain.
     void router.push('/slow')
     await settle(1)
-    expect(router.loading()).toBe(true)
+    expect(router.pending()).toBe(true)
     void router.push('/a')
     await settle(60)
     const steps = loopMessage().split('Steps that started them: ')[1]!.split('. ')[0]!
@@ -164,7 +164,7 @@ describe('client: navigations that start one another are stopped (#5146)', () =>
     expect(message).toContain('pingPong (/a)')
     expect(message).toContain('pingPong (/b)')
     expect(['/a', '/b']).toContain(router.currentRoute().path)
-    expect(router.loading()).toBe(false)
+    expect(router.pending()).toBe(false)
     stop()
     expect(await router.push('/free')).toBe('committed')
     router.destroy()

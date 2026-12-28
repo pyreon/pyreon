@@ -1,6 +1,6 @@
 import { RouterView } from '@pyreon/router'
+import { ColorModeToggle } from '@pyreon/zero/color-mode'
 import { Link } from '@pyreon/zero/link'
-import { ThemeToggle } from '@pyreon/zero/theme'
 
 export function layout() {
   return (
@@ -8,29 +8,29 @@ export function layout() {
       <header class="site-header">
         <div class="site-header-inner">
           <Link
-            href="/"
+            to="/"
             class="site-logo"
           >
             Blog
           </Link>
           <nav class="site-nav">
             <Link
-              href="/"
-              prefetch="hover"
+              to="/"
+              prefetch="intent"
               exactActiveClass="nav-active"
             >
               Home
             </Link>
             <Link
-              href="/blog"
-              prefetch="hover"
+              to="/blog"
+              prefetch="intent"
               activeClass="nav-active"
             >
               All posts
             </Link>
             <Link
-              href="/about"
-              prefetch="hover"
+              to="/about"
+              prefetch="intent"
               exactActiveClass="nav-active"
             >
               About
@@ -41,7 +41,7 @@ export function layout() {
             >
               RSS
             </a>
-            <ThemeToggle />
+            <ColorModeToggle />
           </nav>
         </div>
       </header>

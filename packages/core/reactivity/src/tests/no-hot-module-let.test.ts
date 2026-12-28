@@ -27,6 +27,9 @@ const HOT_MODULES = [
 const ALLOWED: Record<string, string> = {
   // Read only when an effect throws.
   'effect.ts:_userErrorHandler': 'error path only',
+  // Written only for a first run that wrote what it had read; read only when a binding throws.
+  'effect.ts:asked': 'a second run that the first one asked for',
+  'effect.ts:askedError': 'error path only',
   // `why()` debugging session state — dev tooling, never on a write/read path.
   'debug.ts:_whyActive': 'debug tooling only',
   'debug.ts:_whyLog': 'debug tooling only',

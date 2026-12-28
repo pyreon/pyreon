@@ -24,13 +24,13 @@ const fetchApp = (binding: string) =>
 type Quote = { text: string }
 function App() {
   ${binding}
-  return (<Stack><Text>{isPending}</Text><Text>{error}</Text><Text>{data()}</Text></Stack>)
+  return (<Stack><Text>{pending}</Text><Text>{error}</Text><Text>{data()}</Text></Stack>)
 }`
 
 describe('PR1 — hook-result destructure lowering', () => {
   it('Swift: useFetch destructure emits the single-binding container + field reads', () => {
     const out = transform(
-      fetchApp(`const { data, isPending, error } = useFetch<Quote>('https://api/q')`),
+      fetchApp(`const { data, pending, error } = useFetch<Quote>('https://api/q')`),
       {
         target: 'swift',
       },
@@ -47,7 +47,7 @@ describe('PR1 — hook-result destructure lowering', () => {
 
   it('Kotlin: useFetch destructure emits remember container + .value field reads', () => {
     const out = transform(
-      fetchApp(`const { data, isPending, error } = useFetch<Quote>('https://api/q')`),
+      fetchApp(`const { data, pending, error } = useFetch<Quote>('https://api/q')`),
       {
         target: 'kotlin',
       },
@@ -62,7 +62,7 @@ describe('PR1 — hook-result destructure lowering', () => {
   it('destructure emit is byte-identical to single-binding (modulo binding name)', () => {
     for (const target of ['swift', 'kotlin'] as const) {
       const destr = transform(
-        fetchApp(`const { data, isPending, error } = useFetch<Quote>('https://api/q')`),
+        fetchApp(`const { data, pending, error } = useFetch<Quote>('https://api/q')`),
         {
           target,
         },
@@ -72,7 +72,7 @@ describe('PR1 — hook-result destructure lowering', () => {
 type Quote = { text: string }
 function App() {
   const q = useFetch<Quote>('https://api/q')
-  return (<Stack><Text>{q.isPending}</Text><Text>{q.error}</Text><Text>{q.data()}</Text></Stack>)
+  return (<Stack><Text>{q.pending}</Text><Text>{q.error}</Text><Text>{q.data()}</Text></Stack>)
 }`,
         { target },
       ).code
@@ -85,7 +85,7 @@ function App() {
     const src = `import { Stack, Text } from '@pyreon/primitives'
 type Quote = { text: string }
 function App() {
-  const { data: rows, isPending: loading } = useFetch<Quote>('https://api/q')
+  const { data: rows, pending: loading } = useFetch<Quote>('https://api/q')
   return (<Stack><Text>{loading}</Text><Text>{rows()}</Text></Stack>)
 }`
     const sw = transform(src, { target: 'swift' }).code
@@ -101,8 +101,8 @@ function App() {
 type Quote = { text: string }
 type Member = { name: string }
 function App() {
-  const { isPending: aPending } = useFetch<Quote>('https://api/a')
-  const { isPending: bPending } = useFetch<Member>('https://api/b')
+  const { pending: aPending } = useFetch<Quote>('https://api/a')
+  const { pending: bPending } = useFetch<Member>('https://api/b')
   return (<Stack><Text>{aPending}</Text><Text>{bPending}</Text></Stack>)
 }`
     const sw = transform(src, { target: 'swift' }).code
@@ -132,7 +132,7 @@ function App() {
 type Quote = { text: string }
 function App() {
   const q = useFetch<Quote>('https://api/q')
-  return (<Stack><Text>{q.isPending}</Text></Stack>)
+  return (<Stack><Text>{q.pending}</Text></Stack>)
 }`,
       { target: 'swift' },
     ).code
@@ -142,7 +142,7 @@ function App() {
 
   it.skipIf(!isSwiftcAvailable())('Swift: destructured useFetch typechecks via swiftc', () => {
     const out = transform(
-      fetchApp(`const { data, isPending, error } = useFetch<Quote>('https://api/q')`),
+      fetchApp(`const { data, pending, error } = useFetch<Quote>('https://api/q')`),
       {
         target: 'swift',
       },
@@ -153,7 +153,7 @@ function App() {
 
   it.skipIf(!isKotlincAvailable())('Kotlin: destructured useFetch typechecks via kotlinc', () => {
     const out = transform(
-      fetchApp(`const { data, isPending, error } = useFetch<Quote>('https://api/q')`),
+      fetchApp(`const { data, pending, error } = useFetch<Quote>('https://api/q')`),
       {
         target: 'kotlin',
       },

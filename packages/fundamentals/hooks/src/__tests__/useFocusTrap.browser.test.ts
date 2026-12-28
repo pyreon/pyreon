@@ -353,7 +353,7 @@ describe('useFocusTrap (real Chromium) — content revealed by the activating up
   // still-`hidden` target, `focus()` was a no-op, and focus stayed on the
   // trigger. Initial focus must wait until the write has reached the DOM.
   //
-  // Bisect: apply initial focus synchronously inside the `active` watcher →
+  // Bisect: apply initial focus synchronously inside the `enabled` watcher →
   // the late-mounted spec keeps focus on the trigger and the close-in-the-same
   // -tick spec drops focus to <body>.
   function mountRevealing(content: (open: () => boolean) => VNodeChild): {
@@ -367,7 +367,7 @@ describe('useFocusTrap (real Chromium) — content revealed by the activating up
     const { unmount } = mountInBrowser(
       h(() => {
         useFocusTrap(() => rootEl, {
-          active: () => open(),
+          enabled: () => open(),
           initialFocus: () => rootEl?.querySelector<HTMLElement>('a') ?? null,
         })
 
@@ -441,7 +441,7 @@ describe('useFocusTrap (real Chromium) — content revealed by the activating up
     const { unmount } = mountInBrowser(
       h(() => {
         useFocusTrap(() => rootEl, {
-          active: () => open(),
+          enabled: () => open(),
           initialFocus: () => rootEl?.querySelector<HTMLElement>('nav a') ?? null,
         })
         return h(
@@ -471,7 +471,7 @@ describe('useFocusTrap (real Chromium) — content revealed by the activating up
     const { unmount } = mountInBrowser(
       h(() => {
         useFocusTrap(() => rootEl, {
-          active: () => open(),
+          enabled: () => open(),
           initialFocus: () => rootEl?.querySelector<HTMLElement>('nav a') ?? null,
         })
         return h(
@@ -500,7 +500,7 @@ describe('useFocusTrap (real Chromium) — content revealed by the activating up
   })
 
   it('re-arming while the user works inside the container does not steal focus', async () => {
-    // `active: () => open() && !saving()` with a named target: the user types in
+    // `enabled: () => open() && !saving()` with a named target: the user types in
     // the password field, a save toggles the trap off and on again — focus must
     // stay in the password field, not jump to the email field.
     const open = signal(true)
@@ -508,7 +508,7 @@ describe('useFocusTrap (real Chromium) — content revealed by the activating up
     let rootEl: HTMLElement | null = null
     const { unmount } = mountInBrowser(
       h(() => {
-        useFocusTrap(() => rootEl, { active: () => open() && !saving(), initialFocus: '[name=email]' })
+        useFocusTrap(() => rootEl, { enabled: () => open() && !saving(), initialFocus: '[name=email]' })
         return h(
           'form',
           { ref: (el: HTMLElement | null) => (rootEl = el) },
@@ -536,7 +536,7 @@ describe('useFocusTrap (real Chromium) — content revealed by the activating up
     let triggerEl: HTMLButtonElement | null = null
     const { unmount } = mountInBrowser(
       h(() => {
-        useFocusTrap(() => rootEl, { active: () => open(), initialFocus: true })
+        useFocusTrap(() => rootEl, { enabled: () => open(), initialFocus: true })
         return h(
           'div',
           {},

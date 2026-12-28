@@ -39,7 +39,7 @@ export function ValidationDemo() {
 
       <div class="section">
         <h3>Zod Schema Form</h3>
-        <form onSubmit={(e: Event) => form.handleSubmit(e)}>
+        <form method="post" onSubmit={(e: Event) => form.handleSubmit(e)}>
           <div class="field">
             <label>Username</label>
             <input placeholder="Letters, numbers, _ only" {...username.register()} />
@@ -59,8 +59,8 @@ export function ValidationDemo() {
           </div>
 
           <div class="row">
-            <button class="primary" type="submit" disabled={form.isSubmitting()}>
-              {() => (form.isSubmitting() ? 'Validating...' : 'Submit')}
+            <button class="primary" type="submit" disabled={form.pending()}>
+              {() => (form.pending() ? 'Validating...' : 'Submit')}
             </button>
             <button type="button" onClick={() => form.reset()}>
               Reset

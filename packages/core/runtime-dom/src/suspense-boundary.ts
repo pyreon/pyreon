@@ -2,7 +2,8 @@ import type { SuspenseBoundary, VNodeChild } from '@pyreon/core'
 
 type Cleanup = () => void
 type Mount = (child: VNodeChild, parent: Node, anchor: Node | null) => Cleanup
-type SuspenseAttach = (boundary: SuspenseBoundary, start: Comment, end: Comment, mount: Mount) => Cleanup
+type Operate = (at: Node, run: (body: () => void) => void, body: () => void) => void
+type SuspenseAttach = (boundary: SuspenseBoundary, start: Comment, end: Comment, mount: Mount, operate: Operate) => (endContent?: Cleanup) => void
 
 // The same registry symbol `@pyreon/core` keys the handler under.
 const SUSPENSE_ATTACH = /* @__PURE__ */ Symbol.for('pyreon:suspense-attach')

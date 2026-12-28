@@ -35,6 +35,7 @@
     "@pyreon/validation": "workspace:^",
     "@pyreon/zero": "workspace:^",
     "@tanstack/query-core": "^5.108.6",
+    "pdfmake": "^0.3.14",
     "zod": "^4.6.7"
   },
   "devDependencies": {

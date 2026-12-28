@@ -1,5 +1,5 @@
 import { h } from '@pyreon/core'
-import { resolvedTheme, toggleTheme } from '@pyreon/zero'
+import { resolvedColorMode, toggleColorMode } from '@pyreon/zero'
 
 /**
  * Theme toggle button.
@@ -8,6 +8,6 @@ import { resolvedTheme, toggleTheme } from '@pyreon/zero'
 export function ThemeToggle() {
   return h('button', {
     'data-testid': 'theme-toggle',
-    onClick: () => toggleTheme(),
-  }, () => `Theme: ${resolvedTheme()}`)
+    onClick: () => toggleColorMode(),
+  }, () => `Theme: ${resolvedColorMode()}`)
 }

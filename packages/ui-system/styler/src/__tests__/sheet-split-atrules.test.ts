@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hash } from '../hash'
 import { createSheet, StyleSheet } from '../sheet'
 import { query } from '@pyreon/test-utils'
@@ -518,12 +518,17 @@ describe('StyleSheet -- tokenizer tolerance (malformed / url-lookalike tails)', 
   })
 
   it('an UNTERMINATED unquoted url token is tolerated (swallows to end, no hang)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const s = createSheet()
     const { rules } = s.prepare(
       '@media (min-width: 600px){color: blue;} background: url(oops-no-close',
     )
     expect(rules).toMatch(/@media \(min-width: 600px\)\{\.pyr-[0-9a-z]+\{color: blue;\}\}/)
-    expect(rules).toContain('background: url(oops-no-close')
+    // The declaration is written as one that browsers skip: without its `)` the
+    // url would take the end of the rule.
+    expect(rules).toMatch(/\.pyr-[0-9a-z]+\{background: !!\}/)
+    expect(warn).toHaveBeenCalledOnce()
+    warn.mockRestore()
   })
 
   it('splitTopLevelRules tolerates an unterminated unquoted url token', async () => {

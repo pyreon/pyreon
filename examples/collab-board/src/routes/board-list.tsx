@@ -1,7 +1,7 @@
 import { For } from '@pyreon/core'
 import { useField, useForm } from '@pyreon/form'
 import { useMutation, useQuery } from '@pyreon/query'
-import { RouterLink } from '@pyreon/router'
+import { Link } from '@pyreon/router'
 import { zodSchema } from '@pyreon/validation'
 import { z } from 'zod'
 import { createBoard, fetchBoards } from '../api/boards'
@@ -47,10 +47,10 @@ export function BoardListRoute() {
         fine-grained DOM update at a time.
       </p>
 
-      <form class="create-form" onSubmit={(e: Event) => form.handleSubmit(e)}>
+      <form method="post" class="create-form" onSubmit={(e: Event) => form.handleSubmit(e)}>
         <input placeholder="New board name…" data-testid="new-board-name" {...name.register()} />
-        <button class="btn primary" type="submit" disabled={form.isSubmitting()} data-testid="create-board">
-          {() => (form.isSubmitting() ? 'Creating…' : 'Create board')}
+        <button class="btn primary" type="submit" disabled={form.pending()} data-testid="create-board">
+          {() => (form.pending() ? 'Creating…' : 'Create board')}
         </button>
       </form>
       {() => (name.showError() ? <div class="error" data-testid="name-error">{name.error()}</div> : null)}
@@ -61,7 +61,7 @@ export function BoardListRoute() {
         <For each={() => boards.data() ?? []} by={(b) => b.id}>
           {(board) => (
             <li>
-              <RouterLink to={`/board/${board.id}`}>{board.title}</RouterLink>
+              <Link to={`/board/${board.id}`}>{board.title}</Link>
             </li>
           )}
         </For>

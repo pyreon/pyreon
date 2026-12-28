@@ -290,6 +290,12 @@ export interface InstanceMeta {
    * produces the same snapshot, so it never fires snapshot listeners).
    */
   volatileKeys?: string[]
+  /** What the volatile fields started with, by key. */
+  volatileInitial?: Record<string, unknown>
+  /** The snapshot this instance started with (a nested model that got none: `{}`). */
+  initial?: Record<string, unknown>
+  /** `false`: an `asHook` singleton that does not belong to the signed-in user. */
+  perUser?: boolean | undefined
   patchListeners: Set<PatchListener>
   /** `onSnapshot` listeners — fired microtask-coalesced after any state change. */
   snapshotListeners: Set<SnapshotListener>
@@ -314,11 +320,12 @@ export interface InstanceMeta {
   isSchema: boolean
   /**
    * Liveness flag. `true` from creation until `destroy(instance)` runs. Actions
-   * + schema-mutation helpers dev-warn (and no-op) when invoked on a dead
-   * instance; direct signal writes (`self.field.set`) are NOT guarded (the
-   * documented escape hatch).
+   * schema-mutation helpers and field writes (`self.field.set`) dev-warn and
+   * do nothing on a dead instance.
    */
   alive: boolean
+  /** True while `destroy()` runs the handlers, which may call `destroy()` again. */
+  destroying?: boolean
   /** Collected from `.lifecycle()` factories; invoked by `destroy()`. */
   beforeDestroy?: () => void
   /**

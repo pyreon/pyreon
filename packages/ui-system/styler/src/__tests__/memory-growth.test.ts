@@ -112,6 +112,18 @@ describe('memory growth', () => {
       expect(ic.size).toBeLessThan(N)
     })
 
+    it('a restyled component whose `Base` has many values keeps the bound', async () => {
+      const maxSize = 50
+      const s = createSheet({ maxCacheSize: maxSize })
+      for (let i = 0; i < maxSize * 6; i++) s.insertLevels([[`top: ${i}px;`], ['left: 1px;'], ['left: 2px;']])
+      await flushEviction()
+
+      const { insertCache, icKeysByClass, domRules } = s as unknown as Record<string, Map<string, unknown>>
+      const sizes = [s.cacheSize, insertCache?.size, icKeysByClass?.size, domRules?.size, s.ruleCountForTest()]
+      expect(sizes[0]).toBeLessThanOrEqual(maxSize)
+      expect(new Set(sizes).size, String(sizes)).toBe(1)
+    })
+
     it('live DOM cssRules count does not grow unbounded', async () => {
       const maxSize = 30
       const s = createSheet({ maxCacheSize: maxSize })

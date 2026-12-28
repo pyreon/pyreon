@@ -55,7 +55,7 @@ The honest read:
 - **A keyed list with conditional cells** (the `maplist` scenario): create and replace lose in both runs, with `<For>` (1.02–1.04×) and with a plain `.map()` of JSX rows (1.03–1.08×). Clearing 1,000 rows is a win with either (1.09–1.19× over Vue 3).
 - **dbmon-style updates**, where every cell changes every tick, are a three-way tie with Octane and Svelte.
 - **Signal creation** is about 5× slower than Preact Signals, and Preact also leads deep unobserved computed chains. Pyreon wins the computed diamond, effect propagation and batching on both V8 and JavaScriptCore.
-- **Bundle size**: the same keyed-table app is 18.5KB gzipped in Pyreon against Solid's 7.7KB and Preact's 10.1KB.
+- **Bundle size**: the same keyed-table app is 21.7KB gzipped in Pyreon against Solid's 7.7KB and Preact's 10.1KB.
 - **This is synthetic, and author-judged.** Real-app shapes are measured too — TodoMVC against `react-dom@19`, a 12-field form against six form libraries, compiled SSR against Vue, Svelte and React, where Pyreon leads in one run each, which is not a verdict — but Pyreon's authors wrote and judge every one of these benches, on one machine in one browser engine, and no independent third-party run exists yet. Until one does, any performance claim stops at this evidence and does not extrapolate to your app.
 
 So: a tie at the front of the row-list suite with one outright win (batch-timed select) and one batch-timed loss (clear cycle), level with Preact on the row-list heap and behind Solid 1.9 on memory per component, and behind on signal creation and bundle size.
@@ -83,14 +83,14 @@ Pyreon ships `llms.txt`, `llms-full.txt`, and a real [MCP server](/docs/mcp) (`g
 
 ## How it compares, in one table
 
-| | **Pyreon** | Solid | React | Vue | Svelte |
+| | **Pyreon** | Solid 1.9 | React 19 | Vue 3 | Svelte 5 |
 | --- | --- | --- | --- | --- | --- |
 | Reactivity | fine-grained signals | fine-grained signals | VDOM + hooks | proxy + VDOM | compiled signals |
 | Re-renders components | no | no | yes | yes | no |
 | Full-stack meta-framework | built-in (zero) | SolidStart | Next/Remix | Nuxt | SvelteKit |
 | AI-native docs (llms + MCP) | yes | no | no | no | no |
-| Synthetic bench (this suite) | leads most ops | close behind (leads deep-tree mount) | mid | mid | mid |
-| Retained memory | lowest (tied with Preact) | low | highest of the suite | mid | mid |
+| Create 10,000 rows (our own benchmark) | 74.3ms | 80.5ms | 198.6ms | 75.9ms | 89.9ms |
+| Memory after that benchmark | 3.16MB | 3.23MB (and less than Pyreon for a mounted component tree) | 3.56MB | 3.37MB | 3.33MB |
 | Ecosystem maturity | young | growing | huge | huge | large |
 
 Pick the framework whose trade-offs match your project. For a lot of apps that's still React or Vue, and that's a fine answer. Pyreon is built for the cases where fine-grained reactivity, an integrated full-stack story, and AI-native tooling matter more than ecosystem size — and it tries to be honest about the rest.

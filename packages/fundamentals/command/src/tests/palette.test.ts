@@ -14,7 +14,7 @@ let registry: Commands
 let palettes: Palette[]
 
 const make = (options?: Parameters<typeof createPalette>[0]): Palette => {
-  const p = createPalette({ commands: registry, hotkey: false, debounce: 0, ...options })
+  const p = createPalette({ commands: registry, hotkey: false, debounceMs: 0, ...options })
   palettes.push(p)
   return p
 }
@@ -281,7 +281,7 @@ describe('pages', () => {
   it('when the page a source row opened is below a page that is unregistered, both go', async () => {
     const off = registry.register(cmd('s', { children: () => [cmd('r', { title: 'Row', children: [cmd('inner')] })] }))
     registry.register(cmd('other'))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     p.setActive('r')
     await p.runActive()
@@ -482,7 +482,7 @@ describe('the hotkey', () => {
     const scope = effectScope()
     scope.runInScope(() => createPalette({ commands: registry, hotkey: 'ctrl+j' }))
     expect(getRegisteredHotkeys().map((h) => h.shortcut)).toEqual(['ctrl+j'])
-    scope.stop()
+    scope.dispose()
     expect(getRegisteredHotkeys()).toHaveLength(0)
   })
 })
@@ -503,7 +503,7 @@ describe('async sources', () => {
     vi.useFakeTimers()
     const asked: string[] = []
     registry.register(cmd('customers', { title: 'Search customers…', children: (q) => { asked.push(q); return [cmd(`c-${q}`, { title: `Customer ${q}` })] } }))
-    const p = make({ debounce: 100 })
+    const p = make({ debounceMs: 100 })
     p.open('customers')
     expect(asked).toEqual([''])
     p.setQuery('a')
@@ -520,7 +520,7 @@ describe('async sources', () => {
   it('latest wins: a slow earlier answer never overwrites a newer one (out-of-order resolution)', async () => {
     const waiting = new Map<string, ReturnType<typeof deferred<Command[]>>>()
     registry.register(cmd('s', { children: (q) => { const d = deferred<Command[]>(); waiting.set(q, d); return d.promise } }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     p.setQuery('a')
     p.setQuery('ab')
@@ -539,7 +539,7 @@ describe('async sources', () => {
   it('aborts the superseded request through its signal, and every pending one on close', async () => {
     const signals: AbortSignal[] = []
     registry.register(cmd('s', { children: (_q, signal) => { signals.push(signal); return new Promise<Command[]>(() => {}) } }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     p.setQuery('a')
     expect(signals.map((s) => s.aborted)).toEqual([true, false])
@@ -552,7 +552,7 @@ describe('async sources', () => {
     const second = deferred<Command[]>()
     const answers = [first, second]
     registry.register(cmd('s', { children: () => answers.shift()!.promise }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     expect(p.status()).toBe('loading')
     expect(p.announcement()).toBe('Loading…')
@@ -571,7 +571,7 @@ describe('async sources', () => {
   it('an error is exposed and announced, the rows of the older query are dropped, and the next query recovers', async () => {
     const answers: (() => Promise<Command[]>)[] = [() => Promise.resolve([cmd('ok')]), () => Promise.reject(new Error('offline')), () => Promise.resolve([cmd('back')])]
     registry.register(cmd('s', { children: () => answers.shift()!() }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     await Promise.resolve()
     p.setQuery('x')
@@ -589,7 +589,7 @@ describe('async sources', () => {
 
   it('a synchronous source answers at once, and one that throws or returns a non-array is an error', async () => {
     registry.register([cmd('sync', { children: (q) => [cmd(`r-${q}`)] }), cmd('bad', { children: (() => 'nope') as never }), cmd('throws', { children: () => { throw new Error('x') } })])
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('sync')
     expect(ids(p)).toEqual(['r-'])
     p.close()
@@ -603,7 +603,7 @@ describe('async sources', () => {
 
   it('rows with the same id are listed once, so option ids stay unique', async () => {
     registry.register(cmd('s', { children: () => [cmd('same', { title: 'First' }), cmd('same', { title: 'Second' }), cmd('other')] }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     expect(p.results().map((r) => [r.id, r.title, r.index])).toEqual([['same', 'First', 0], ['other', 'other', 1]])
   })
@@ -611,7 +611,7 @@ describe('async sources', () => {
   it('rows from a source can be run, and can open a page of their own', async () => {
     const run = vi.fn()
     registry.register(cmd('s', { children: () => [cmd('r1', { run }), cmd('r2', { children: [cmd('inner', { run })] })] }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     p.setActive('r2')
     await p.runActive()
@@ -625,7 +625,7 @@ describe('async sources', () => {
 
   it('highlights the query inside the titles the source returned', async () => {
     registry.register(cmd('s', { children: () => [cmd('c1', { title: 'Acme Corp' })] }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     p.setQuery('acm')
     await Promise.resolve()
@@ -649,7 +649,7 @@ describe('inline async sources (searched from the root while typing)', () => {
   it('the matching commands are listed at once and stay while the source loads; its rows follow under its title', async () => {
     const d = deferred<Command[]>()
     registry.register([cmd('acme-settings', { title: 'Acme settings' }), customers(() => d.promise)])
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open()
     p.setQuery('acme')
     expect(ids(p)).toEqual(['acme-settings'])
@@ -671,7 +671,7 @@ describe('inline async sources (searched from the root while typing)', () => {
       cmd('page-only', { children: (q) => { asked.push(`page:${q}`); return [] } }),
       cmd('off', { inline: true, enabled: false, children: (q) => { asked.push(`off:${q}`); return [] } }),
     ])
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open()
     expect(asked).toEqual([])
     p.setQuery('a')
@@ -682,7 +682,7 @@ describe('inline async sources (searched from the root while typing)', () => {
     vi.useFakeTimers()
     const waiting = new Map<string, ReturnType<typeof deferred<Command[]>>>()
     registry.register(customers((q) => { const d = deferred<Command[]>(); waiting.set(q, d); return d.promise }))
-    const p = make({ debounce: 100 })
+    const p = make({ debounceMs: 100 })
     p.open()
     p.setQuery('a')
     expect([...waiting.keys()]).toEqual(['a'])
@@ -701,7 +701,7 @@ describe('inline async sources (searched from the root while typing)', () => {
   it('closing, going into a page and clearing the query abort the request and drop the rows', async () => {
     const signals: AbortSignal[] = []
     registry.register([customers((_q, signal) => { signals.push(signal); return Promise.resolve([cmd('r', { title: 'row' })]) }), cmd('theme', { children: [cmd('dark')] })])
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open()
     p.setQuery('r')
     await Promise.resolve()
@@ -726,7 +726,7 @@ describe('inline async sources (searched from the root while typing)', () => {
     const signals: AbortSignal[] = []
     const off = registry.register(customers((_q, signal) => { signals.push(signal); return new Promise<Command[]>(() => {}) }))
     registry.register(cmd('x'))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open()
     p.setQuery('x')
     expect(signals.map((s) => s.aborted)).toEqual([false])
@@ -737,7 +737,7 @@ describe('inline async sources (searched from the root while typing)', () => {
 
   it('an error from the source is announced and exposed, the commands stay, and rows already listed are not repeated', async () => {
     registry.register([cmd('shared', { title: 'Shared item' }), customers(() => Promise.reject(new Error('offline')))])
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open()
     p.setQuery('shared')
     await Promise.resolve()
@@ -748,7 +748,7 @@ describe('inline async sources (searched from the root while typing)', () => {
     registry.dispose()
     registry = createCommands()
     registry.register([cmd('dup', { title: 'Dup' }), customers(() => [cmd('dup', { title: 'Dup again' }), cmd('fresh', { title: 'Dup fresh' })])])
-    const q = make({ debounce: 0 })
+    const q = make({ debounceMs: 0 })
     q.open()
     q.setQuery('dup')
     expect(ids(q)).toEqual(['dup', 'fresh'])
@@ -779,7 +779,7 @@ describe('a failed request drops the rows of older queries', () => {
   it('inline: the failed source lists nothing, the old row is not active and cannot be run', async () => {
     const run = vi.fn()
     registry.register(cmd('source', { title: 'Datasets', inline: true, children: okOnly(run) }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open()
     p.setQuery('ok')
     await settle()
@@ -799,7 +799,7 @@ describe('a failed request drops the rows of older queries', () => {
   it('page: the same, when the source is opened as its own page', async () => {
     const run = vi.fn()
     registry.register(cmd('source', { title: 'Datasets', children: okOnly(run) }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('source')
     p.setQuery('ok')
     await settle()
@@ -816,7 +816,7 @@ describe('a failed request drops the rows of older queries', () => {
   it('a synchronous throw, or an answer that is not an array, after a success drops the rows too', () => {
     let mode: 'ok' | 'throw' | 'bad' = 'ok'
     registry.register(cmd('s', { children: (() => (mode === 'ok' ? [cmd('row')] : mode === 'bad' ? 'nope' : (() => { throw new Error('boom') })())) as never }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     expect(ids(p)).toEqual(['row'])
     mode = 'throw'
@@ -840,7 +840,7 @@ describe('a failed request drops the rows of older queries', () => {
       cmd('people', { title: 'People', inline: true, children: async () => [cmd('p1', { title: 'Acme person' })] }),
       cmd('orders', { title: 'Orders', inline: true, children: async () => { if (fail) throw new Error('orders down'); return [cmd('o1', { title: 'Acme order' })] } }),
     ])
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open()
     p.setQuery('acme')
     await settle()
@@ -860,7 +860,7 @@ describe('a failed request drops the rows of older queries', () => {
     const answers = [deferred<Command[]>(), deferred<Command[]>(), deferred<Command[]>()]
     let i = 0
     registry.register(cmd('s', { children: () => answers[i++]!.promise }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     answers[0]!.resolve([cmd('first')])
     await settle()
@@ -882,7 +882,7 @@ describe('a failed request drops the rows of older queries', () => {
     const waiting = new Map<string, ReturnType<typeof deferred<Command[]>>>()
     // The source ignores its AbortSignal on purpose: the ticket alone must keep the late answers out.
     registry.register(cmd('s', { children: (q) => { const d = deferred<Command[]>(); waiting.set(q, d); return d.promise } }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     p.setQuery('a')
     p.setQuery('ab')
@@ -916,7 +916,7 @@ describe('a failed request drops the rows of older queries', () => {
         return d.promise
       },
     }))
-    const p = make({ debounce: 0 })
+    const p = make({ debounceMs: 0 })
     p.open('s')
     await settle()
     p.setQuery('a')
@@ -965,7 +965,7 @@ describe('a failed request drops the rows of older queries', () => {
     for (const [name, answer, message] of shapes) {
       it(`${name}: no debounce`, async () => {
         const s = source(answer)
-        const p = make({ debounce: 0 })
+        const p = make({ debounceMs: 0 })
         p.open('s')
         expect(ids(p)).toEqual(['old'])
         s.fail()
@@ -978,7 +978,7 @@ describe('a failed request drops the rows of older queries', () => {
         vi.useFakeTimers()
         try {
           const s = source(answer)
-          const p = make({ debounce: 50 })
+          const p = make({ debounceMs: 50 })
           p.open('s')
           await vi.advanceTimersByTimeAsync(50)
           expect(ids(p)).toEqual(['old'])
@@ -998,7 +998,7 @@ describe('a failed request drops the rows of older queries', () => {
     it('a thenable that answers and then throws keeps its answer: the first outcome wins', async () => {
       // oxlint-disable-next-line unicorn/no-thenable -- a hand-made thenable is the case under test
       const s = source(() => ({ then(ok: (v: unknown) => void) { ok([cmd('new')]); throw new Error('after') } }))
-      const p = make({ debounce: 0 })
+      const p = make({ debounceMs: 0 })
       p.open('s')
       s.fail()
       p.setQuery('x')
@@ -1029,7 +1029,7 @@ describe('cleanup', () => {
     vi.useFakeTimers()
     const signals: AbortSignal[] = []
     registry.register(cmd('s', { children: (_q, signal) => { signals.push(signal); return new Promise<Command[]>(() => {}) } }))
-    const p = make({ debounce: 100 })
+    const p = make({ debounceMs: 100 })
     p.open('s')
     p.setQuery('a')
     expect(vi.getTimerCount()).toBe(1)
@@ -1059,7 +1059,7 @@ describe('cleanup', () => {
   it('a thousand open, type and close cycles leave no timer, no hotkey, and no open palette', () => {
     vi.useFakeTimers()
     registry.register(cmd('s', { children: () => new Promise<Command[]>(() => {}) }))
-    const p = createPalette({ commands: registry, debounce: 50 })
+    const p = createPalette({ commands: registry, debounceMs: 50 })
     palettes.push(p)
     for (let i = 0; i < 1000; i++) {
       p.open('s')

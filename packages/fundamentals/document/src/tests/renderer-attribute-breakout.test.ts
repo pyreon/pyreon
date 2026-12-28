@@ -7,7 +7,7 @@ import { svgRenderer } from '../renderers/svg'
 import type { DocNode } from '../types'
 
 /**
- * PR #3435 guarded ONE field — `TableColumn.width` breaking out of a `style`
+ * PR #3435 guarded ONE field — `DocTableColumn.width` breaking out of a `style`
  * attribute. The reproduced SHAPE was fixed; the CLASS was not. Every
  * user-controllable value that reaches an attribute or style position in the
  * `html` and `email` renderers broke out the same way, including `col.align`

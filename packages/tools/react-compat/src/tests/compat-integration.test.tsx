@@ -11,39 +11,13 @@ import {
   useRef,
   useState,
 } from '../index'
-import type { RenderContext } from '../jsx-runtime'
-import { beginRender, endRender, jsx } from '../jsx-runtime'
+import { jsx } from '../jsx-runtime'
+import { createHookRunner, withHookCtx } from '@pyreon/test-utils/compat'
 
 function container(): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   return el
-}
-
-/** Creates a RenderContext for testing hooks outside of full render cycle */
-function createHookRunner() {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingInsertionEffects: [],
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-  }
-  return {
-    ctx,
-    run<T>(fn: () => T): T {
-      beginRender(ctx)
-      const result = fn()
-      endRender()
-      return result
-    },
-  }
-}
-
-function withHookCtx<T>(fn: () => T): T {
-  const runner = createHookRunner()
-  return runner.run(fn)
 }
 
 // ─── useState ────────────────────────────────────────────────────────────────
@@ -239,9 +213,9 @@ describe('memo', () => {
 describe('forwardRef', () => {
   test('passes ref through to render function', () => {
     const ref = { current: null as HTMLDivElement | null }
-    let receivedRef: { current: unknown } | null = null
+    let receivedRef: unknown = null
 
-    const FancyInput = forwardRef<{ label: string }>((props, fwdRef) => {
+    const FancyInput = forwardRef<HTMLDivElement, { label: string }>((props, fwdRef) => {
       receivedRef = fwdRef
       return h('div', null, props.label)
     })
@@ -251,9 +225,9 @@ describe('forwardRef', () => {
   })
 
   test('ref defaults to null when not provided', () => {
-    let receivedRef: { current: unknown } | null = 'not-called' as unknown as null
+    let receivedRef: unknown = 'not-called'
 
-    const Comp = forwardRef<Record<string, unknown>>((_props, fwdRef) => {
+    const Comp = forwardRef<HTMLDivElement>((_props, fwdRef) => {
       receivedRef = fwdRef
       return h('div', null, 'no-ref')
     })
@@ -367,26 +341,6 @@ describe('cloneElement', () => {
 // ─── JSX runtime attribute mapping ──────────────────────────────────────────
 
 describe('jsx-runtime attribute mapping', () => {
-  test('className is mapped to class', () => {
-    const vnode = jsx('div', { className: 'my-class', children: 'text' })
-    expect(vnode.props.class).toBe('my-class')
-    expect(vnode.props.className).toBeUndefined()
-  })
-
-  test('htmlFor is mapped to for', () => {
-    const vnode = jsx('label', { htmlFor: 'input-id', children: 'Label' })
-    expect(vnode.props.for).toBe('input-id')
-    expect(vnode.props.htmlFor).toBeUndefined()
-  })
-
-  test('className and htmlFor on same element', () => {
-    const vnode = jsx('label', { className: 'label-class', htmlFor: 'name', children: 'Name' })
-    expect(vnode.props.class).toBe('label-class')
-    expect(vnode.props.for).toBe('name')
-    expect(vnode.props.className).toBeUndefined()
-    expect(vnode.props.htmlFor).toBeUndefined()
-  })
-
   test('className/htmlFor not mapped on component types', () => {
     const MyComp = (props: { className?: string; htmlFor?: string }) =>
       h('div', null, props.className ?? '')

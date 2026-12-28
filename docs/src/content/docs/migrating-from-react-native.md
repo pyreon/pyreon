@@ -40,7 +40,7 @@ function Counter() {
 
 ## UI primitives
 
-Pyreon's cross-platform vocabulary is `@pyreon/primitives` (17 semantic primitives; the [primitives page](/docs/primitives) documents each).
+Pyreon's cross-platform vocabulary is `@pyreon/primitives`. The [primitives page](/docs/primitives) shows each one with its props.
 
 | React Native / Expo | Pyreon primitive |
 | --- | --- |
@@ -55,6 +55,11 @@ Pyreon's cross-platform vocabulary is `@pyreon/primitives` (17 semantic primitiv
 | `TextInput` | `<Field>` |
 | `Switch` | `<Toggle>` |
 | `Modal` | `<Modal>` |
+| `Picker` | `<Select>` |
+| Bottom tabs (React Navigation) | `<Tabs>` with `<Tab>` |
+| A list next to its detail on a tablet | `<Split>` |
+| `react-native-gesture-handler` | `<Gesture>` |
+| `react-native-svg`, simple Skia drawings | `<Canvas>` with its shapes |
 | `FlatList` / `FlashList` | `<Scroll>` with `<For>` (native lazy lists virtualize; a 10,000-row list is device-proven) |
 | `expo-av` / `expo-video` | `<Audio>`, `<Video>` |
 | `react-native-webview` | `<WebView>` |
@@ -67,31 +72,32 @@ Event names are one per concept: `onPress` everywhere (not `onClick` on one plat
 | Expo Router / React Navigation | Pyreon |
 | --- | --- |
 | File-based routes in `app/` (Expo Router) | Web: file-based routing in `@pyreon/zero`. **Native: an explicit `createRouter({ routes: [...] })` array** — there is no file-based routing on the native targets |
-| `useRouter().push('/users/1')` | `useNavigate()` |
-| `useLocalSearchParams()` | `useParams()` |
+| `useRouter().push('/users/1')` | `const navigate = useNavigate()`, then `navigate('/users/1')` |
+| `const { id } = useLocalSearchParams()` | `const { id } = useParams()`. For iOS and Android, take the params apart in this line, as here. |
 | Loaders (Expo Router data APIs) | route `loader` + `useLoaderData()` |
 | Stack / tab navigators | `RouterProvider` + `RouterView`; the [router demo](/docs/multiplatform) covers nav, typed params, guards and loaders |
 | Deep links | Inbound links route through the router (device-proven on iOS and Android, cold and warm); `useLinking` opens outbound URLs |
 
 ## Device APIs: expo-* to Pyreon hooks
 
-The compiler recognizes a fixed set of hooks. The [capability matrix](/docs/multiplatform) states, per area, how much is proven on a simulator or emulator; treat anything not listed there as unproven.
+The hooks come from `@pyreon/hooks`, except where the table names another package. The compiler recognizes a fixed set of them. The [capability matrix](/docs/multiplatform) states, per area, how much is proven on a simulator or emulator; treat anything not listed there as unproven.
 
 | Expo package | Pyreon hook |
 | --- | --- |
 | `expo-secure-store` | `useSecureStorage` |
-| `@react-native-async-storage/async-storage`, `expo-sqlite` | `useStorage`, `useDatabase` |
+| `@react-native-async-storage/async-storage`, `expo-sqlite` | `useStorage` from `@pyreon/storage`, `useDatabase` |
 | `expo-location` | `useGeolocation` |
 | `expo-notifications` (push) | `usePush`, `useNotifications` |
 | `expo-local-authentication` | `useBiometrics` |
 | `expo-clipboard` | `useClipboard` |
 | `expo-haptics` | `useHaptics` |
 | `expo-sharing` / `Share` | `useShare` |
+| `expo-camera` | `useCamera` |
 | `expo-image-picker`, `expo-document-picker` | `useImagePicker`, `useFilePicker` |
 | `expo-linking` | `useLinking` |
 | `expo-network` / NetInfo | `useOnline` |
-| Auth flows (`expo-auth-session`) | `useAuth` |
-| `fetch`, `react-query` | `useFetch`, `useQuery` |
+| Sign-in with a provider (`expo-auth-session`) | `useOidc` from [`@pyreon/auth`](/docs/auth) |
+| `fetch`, `react-query` | `useFetch`, `useQuery` from [`@pyreon/query`](/docs/query) |
 | WebSocket | `useWebSocket` |
 | `react-native-maps` | `useMap` |
 | In-app purchases (`react-native-iap`) | `usePayments` (`connectStore` is StoreKit 2 on iOS) |
@@ -99,7 +105,7 @@ The compiler recognizes a fixed set of hooks. The [capability matrix](/docs/mult
 | Sentry / crash reporting | `useCrashReporter` |
 | `useColorScheme`, `Dimensions` | `useColorScheme`, `useSizeClass` |
 
-For anything not on this list, `useNativeModule('Name')` calls a Swift or Kotlin class **you** write in the app; member calls pass straight through, so the platform compiler type-checks them. That is the equivalent of writing an Expo module, not of installing one from a catalog — plan for more glue code than on Expo.
+For anything not on this list, `useNativeModule('Name')` from `@pyreon/primitives` calls a Swift or Kotlin class **you** write in the app; member calls pass straight through, so the platform compiler type-checks them. That is the equivalent of writing an Expo module, not of installing one from a catalog — plan for more glue code than on Expo.
 
 ## Forms, validation, i18n
 
@@ -111,7 +117,7 @@ For anything not on this list, `useNativeModule('Name')` calls a Swift or Kotlin
 - **Arbitrary npm packages.** The compiler lowers your component *source*, not npm packages. A package runs on native only if it is pure reactive logic the compiler recognizes or has a native runtime — see [PMTC Library Status & Authoring](/docs/multiplatform-libraries).
 - **Arbitrary JavaScript.** Outside the declarative subset (signals, typed props, the primitives, `<For>`/`<Show>`, the supported hooks) the compiler emits a *named* warning. Check output with the native CLI's `check` command during development.
 - **Fast Refresh on native.** Web has hot reload; native changes rebuild the app. [`pyreon-native dev`](/docs/native-dev-loop) automates the rebuild-reinstall-relaunch loop.
-- **Reanimated / Skia.** Animation on native is the platform's own, via `<Transition>`; there is no worklet or canvas-drawing equivalent.
+- **Reanimated worklets.** Animation on native is the platform's own, through `<Transition>`. For drawing there is `<Canvas>` with a set of shapes, not the whole of Skia.
 
 ## A migration path that works
 

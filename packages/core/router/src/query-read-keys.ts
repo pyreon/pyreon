@@ -15,10 +15,11 @@
  */
 import { isClient } from '@pyreon/reactivity'
 import { encodeQueryKeys } from './query-keys'
-import type { LoaderContext, ResolvedRoute, RouteRecord } from './types'
+import { callLoader } from './run-loader'
+import type { AnyLoaderContext, ResolvedRoute, RouteRecord } from './types'
 
 /** What a loader key is computed from (a resolved route). */
-type LoaderKeySource = Pick<ResolvedRoute, 'params' | 'query'>
+type LoaderKeySource = Pick<ResolvedRoute, 'path' | 'params' | 'query'>
 
 /** The query parameters a loader read: their names, or `'all'` (it enumerated the query). */
 type QueryReads = ReadonlySet<string> | 'all'
@@ -243,7 +244,7 @@ export interface LoaderKeyHost {
   /** The record's key without the search: path + params. */
   base: (record: RouteRecord, route: LoaderKeySource) => string
   /** Drop a cache entry whose key turned out too narrow (a late read). */
-  drop: (key: string) => void
+  drop: (record: RouteRecord, key: string) => void
 }
 
 /** How a router keys loader results without `loaderKey`. @internal */
@@ -251,7 +252,7 @@ export interface LoaderKeying {
   /** The cache key to look up; `null` misses. */
   keyOf: (record: RouteRecord, route: LoaderKeySource) => string | null
   /** Run the loader; its data and the key to store it under. */
-  run: (record: RouteRecord, loaderCtx: LoaderContext, route: LoaderKeySource) => Promise<{ data: unknown; key: string }>
+  run: (record: RouteRecord, loaderCtx: AnyLoaderContext, route: LoaderKeySource) => Promise<{ data: unknown; key: string }>
 }
 
 /** The value `createRouter({ loaderKeys })` takes (see {@link queryReadKeys}). */
@@ -283,7 +284,7 @@ function createQueryReadKeying(host: LoaderKeyHost): LoaderKeying {
       let late: (() => void) | null = null
       // A DESCRIPTOR copy, never a spread: a spread reads every getter, and
       // reading `request` marks a server render per-visitor (#5132).
-      const ctx = Object.defineProperties({}, Object.getOwnPropertyDescriptors(loaderCtx)) as LoaderContext
+      const ctx = Object.defineProperties({}, Object.getOwnPropertyDescriptors(loaderCtx)) as AnyLoaderContext
       Object.defineProperty(ctx, 'query', {
         configurable: true,
         enumerable: true,
@@ -300,7 +301,7 @@ function createQueryReadKeying(host: LoaderKeyHost): LoaderKeying {
       })
       let result: unknown
       try {
-        result = await record.loader!(ctx)
+        result = await callLoader(record, ctx)
       } finally {
         ;(tracker as QueryTracker | null)?.done()
       }
@@ -326,7 +327,7 @@ function createQueryReadKeying(host: LoaderKeyHost): LoaderKeying {
       const invalidate = (): void => {
         late = null
         queryReads.set(record, 'all')
-        host.drop(key)
+        host.drop(record, key)
       }
       if (touched === null) late = invalidate
       else touched.onLateRead(invalidate)

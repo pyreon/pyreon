@@ -77,8 +77,8 @@ const payloadOf = (d: ExtDecl): FetchPayload => d.payload as unknown as FetchPay
 /** A native `Error` — what the container's `error` field holds on both runtimes (and on the web). */
 const ERROR_OBJECT: TypeIR = { kind: 'typeRef', name: 'Error', args: [] }
 
-/** The fields a fetch container exposes as plain reads (the web reads them as signals). `refetch` is a real method. */
-const FETCH_FIELDS: ReadonlySet<string> = new Set(['data', 'isPending', 'isFetching', 'error'])
+/** The fields a fetch container exposes as plain reads (the web reads them as signals), with their name there. `refetch` is a real method. */
+const FETCH_FIELDS: ReadonlyMap<string, string> = new Map([['data', 'data'], ['pending', 'isPending'], ['error', 'error']])
 
 const isStringLiteral = (node: AnyNode): boolean =>
   (node?.type === 'Literal' || node?.type === 'StringLiteral') && typeof node.value === 'string'
@@ -327,7 +327,7 @@ export const fetchDecl: DeclEmitter = {
     kotlin: (d, ctx) => ({ pending: `${ctx.ident(d.name)}.isPending.value`, error: `${ctx.ident(d.name)}.error.value != null` }),
   },
   typing: {
-    // `quotes.data()` is the web signal read: data → T | undefined, isPending → boolean, error → an optional error object.
+    // `quotes.data()` is the web signal read: data → T | undefined, pending → boolean, error → an optional error object.
     // `data` is OPTIONAL on every layer (the web hook is `signal<T | undefined>(undefined)`, Swift is `var data: T?`, Kotlin is
     // `MutableState<T?>`); inferring a bare `T` made the receiver look provably non-null, so the Swift member emit STRIPPED the `?.`
     // the author wrote and produced `created.data.id` for `created.data()?.id`.
@@ -339,7 +339,7 @@ export const fetchDecl: DeclEmitter = {
           if (t.kind === 'union' && t.branches.some((b) => b.kind === 'null' || b.kind === 'undefined')) return t
           return { kind: 'union', branches: [t, { kind: 'undefined' }] }
         }
-        case 'isPending':
+        case 'pending':
           return { kind: 'boolean' }
         case 'error':
           return { kind: 'union', branches: [ERROR_OBJECT, { kind: 'undefined' }] }
@@ -352,7 +352,7 @@ export const fetchDecl: DeclEmitter = {
       switch (property) {
         case 'data':
           return payloadOf(d).type
-        case 'isPending':
+        case 'pending':
           return { kind: 'boolean' }
         case 'error':
           return { kind: 'union', branches: [ERROR_OBJECT, { kind: 'null' }] }
@@ -364,27 +364,28 @@ export const fetchDecl: DeclEmitter = {
 }
 
 /**
- * The property of an exact `<binding>.<prop>()` call or `<binding>.<prop>` read on the receiver (the web's signal-read shape), or
- * `undefined` for anything longer or not a plain field.
+ * The container's field for an exact `<binding>.<prop>()` call or `<binding>.<prop>` read on the receiver (the web's signal-read
+ * shape), or `undefined` for anything longer or not a plain field.
  */
 function fieldOf(site: ReceiverSite): string | undefined {
   if (site.kind === 'call') {
     const callee = site.expr.callee
     if (site.expr.args.length !== 0 || callee.kind !== 'member' || callee.object.kind !== 'identifier') return undefined
-    return FETCH_FIELDS.has(callee.property) ? callee.property : undefined
+
+    return FETCH_FIELDS.get(callee.property)
   }
   const read = site.expr
   if (read.object.kind !== 'identifier') return undefined
 
-  return FETCH_FIELDS.has(read.property) ? read.property : undefined
+  return FETCH_FIELDS.get(read.property)
 }
 
 export const fetchReceiver: ReceiverLowering = {
   swift: {
     // `quotes.data()` → a plain @Observable property read. `refetch` is a real method (parens preserved by the generic call emit).
     expr(site, ctx) {
-      if (site.kind !== 'call') return undefined
       const field = fieldOf(site)
+
       return field === undefined ? undefined : `${ctx.ident(site.receiver.name)}.${ctx.ident(field)}`
     },
   },

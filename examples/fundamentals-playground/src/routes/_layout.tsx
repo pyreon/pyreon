@@ -1,15 +1,15 @@
 import type { Props } from '@pyreon/core'
-import { RouterLink, RouterView, useIsActive } from '@pyreon/router'
+import { Link, RouterView, useIsActive } from '@pyreon/router'
 import { tabs } from '../nav'
 import '../style.css'
 
 function NavItem(props: { path: string; label: string }) {
-  const isActive = useIsActive(props.path, true)
+  const isActive = useIsActive(props.path, { exact: true })
   return (
     <li>
-      <RouterLink to={props.path} class={() => (isActive() ? 'active' : '')}>
+      <Link to={props.path} class={() => (isActive() ? 'active' : '')}>
         {props.label}
-      </RouterLink>
+      </Link>
     </li>
   )
 }

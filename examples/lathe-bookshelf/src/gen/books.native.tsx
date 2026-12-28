@@ -96,7 +96,7 @@ export function ListBooksData(props: { children: (data: Book[] | undefined) => V
  * `children` receives the trigger, the latest response (`undefined` until one arrives), whether a request is in flight, and the latest error.
  * `json` is read when `mutate` is called.
  */
-export function CreateBookMutation(props: { json: NewBook; children: (mutate: () => void, data: Book | undefined, isPending: boolean, error: Error | null) => VNodeChild }): VNodeChild {
+export function CreateBookMutation(props: { json: NewBook; children: (mutate: () => void, data: Book | undefined, pending: boolean, error: Error | undefined) => VNodeChild }): VNodeChild {
   const __m = useMutation<Book, Error, { json: NewBook }>(createBook.mutation({ invalidates: [getBook, listBooks] }))
   return (() => props.children(() => __m.mutate({ json: props.json }), __m.data(), __m.isPending(), __m.error())) as VNodeChild
 }

@@ -22,8 +22,8 @@ export function BackgroundPage() {
   const synced = signal(0)
   return (
     <Stack gap={2} padding={4} data-testid="background-page">
-      <Text data-testid="bg-runs">Runs: {bg.runs}</Text>
-      <Text data-testid="bg-last">Last: {bg.lastRun === '' ? 'none' : bg.lastRun}</Text>
+      <Text data-testid="bg-runs">Runs: {bg.runs()}</Text>
+      <Text data-testid="bg-last">Last: {bg.lastRun() === '' ? 'none' : bg.lastRun()}</Text>
       <Text data-testid="bg-synced">Synced: {synced()}</Text>
       <Text data-testid="bg-sync-state">Sync: {bg.isScheduled('sync') ? 'scheduled' : 'idle'}</Text>
       <Text data-testid="bg-refresh-state">Refresh: {bg.isScheduled('refresh') ? 'scheduled' : 'idle'}</Text>

@@ -35,7 +35,7 @@ function mountHoverTip(testids: { trg: string; tip: string }) {
         openOn: 'hover',
         closeOn: 'hover',
         type: 'tooltip',
-        hoverDelay: 40,
+        hoverDelayMs: 40,
         trigger: (p: Record<string, unknown>) =>
           h('button', { ref: p.ref, 'data-testid': testids.trg }, 'focus me'),
         children: (p: Record<string, unknown>) =>
@@ -71,7 +71,7 @@ describe('Overlay — hover overlays are keyboard-operable (real Chromium)', () 
     // focus entering the content must cancel it (same as the pointer flow).
     const link = query<HTMLElement>(document, '[data-testid="kb-tip-link"]')
     link.focus()
-    await sleep(90) // > hoverDelay — the cancelled timer must NOT have fired
+    await sleep(90) // > hoverDelayMs — the cancelled timer must NOT have fired
     expect(
       document.querySelector('[data-testid="kb-tip"]'),
       'tooltip must stay open while focus is inside its content',

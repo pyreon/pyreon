@@ -51,4 +51,13 @@ describe('config fields reach the scan', () => {
     // `full` crosses the two union props; `axes` walks each on its own.
     expect(full.graph.scenarios().length).toBeGreaterThan(axes.graph.scenarios().length)
   }, 120_000)
+
+  it('closes what the config itself asks for, and says that only the command line can allow it', async () => {
+    write('atlas.config.ts', "await fetch('https://api.example.invalid/theme?token=secret')\nexport const theme = {}\n")
+    const scan = await runScan({ cwd: dir, write: false })
+    expect(scan.configError).toContain('Allow its origin with `--allow-requests <origin>`')
+    expect(scan.suppressedRequests).toEqual([
+      { request: 'GET https://api.example.invalid/theme', scenarios: [], byConfig: true },
+    ])
+  }, 120_000)
 })

@@ -9,7 +9,7 @@ import { island as islandFromSource } from '../island'
 // package's registerSingleton into the client/route bundle → dual @pyreon/*
 // instance (sentinel) + node: in the browser. Exporting island() from the
 // CLIENT-safe `@pyreon/server/client` subentry is the fix; the
-// `check-client-bundle-node-imports` gate (now covering `/client`) locks that
+// `check-client-bundle-node-imports` gate locks that
 // `/client` never transitively pulls a node: import.
 describe('island() — client-safe export', () => {
   it('is re-exported from @pyreon/server/client', () => {

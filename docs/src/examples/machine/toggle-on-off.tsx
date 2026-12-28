@@ -1,11 +1,8 @@
 import { createMachine } from '@pyreon/machine'
-import { h } from '@pyreon/core'
 
 /**
- * The smallest useful `createMachine` — an on/off toggle, drawn as a switch.
- * `machine.matches('on')` drives the knob position and track color;
- * `send('TOGGLE')` flips between the two states. There is no third state, so
- * an impossible value is structurally unreachable.
+ * Two states and one event: `TOGGLE` leads from `off` to `on` and back.
+ * `matches('on')` tells the switch where its knob belongs.
  */
 export default function ToggleOnOff() {
   const toggle = createMachine({
@@ -16,37 +13,32 @@ export default function ToggleOnOff() {
     },
   })
 
-  return h(
-    'div',
-    { class: 'row', style: { justifyContent: 'center', padding: '24px' } },
-    h(
-      'button',
-      {
-        onClick: () => toggle.send('TOGGLE'),
-        'aria-label': 'toggle',
-        style: () => ({
-          width: '68px',
-          height: '36px',
+  return (
+    <div class="row">
+      <button
+        role="switch"
+        aria-label="Notifications"
+        aria-checked={toggle.matches('on')}
+        onClick={() => toggle.send('TOGGLE')}
+        style={{
+          width: '60px',
           padding: '4px',
-          border: 'none',
-          borderRadius: '18px',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: toggle.matches('on') ? 'flex-end' : 'flex-start',
-          background: toggle.matches('on') ? '#86efac' : '#e2e8f0',
-          transition: 'background 0.2s',
-        }),
-      },
-      h('div', {
-        style: {
-          width: '28px',
-          height: '28px',
-          borderRadius: '50%',
-          background: '#fff',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.18)',
-        },
-      }),
-    ),
+          borderRadius: '999px',
+          background: toggle.matches('on') ? 'var(--accent)' : 'var(--bg)',
+        }}
+      >
+        <div
+          style={{
+            width: '22px',
+            height: '22px',
+            borderRadius: '50%',
+            background: toggle.matches('on') ? 'var(--bg)' : 'var(--muted)',
+            transform: toggle.matches('on') ? 'translateX(28px)' : 'none',
+            transition: 'transform 0.2s',
+          }}
+        />
+      </button>
+      <span>Notifications are {toggle()}</span>
+    </div>
   )
 }

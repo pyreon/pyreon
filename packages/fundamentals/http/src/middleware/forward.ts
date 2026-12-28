@@ -12,8 +12,10 @@
  * `runWithRequest` — there is simply no ambient request to read.
  */
 
+import { isSameOrigin } from '../origin'
 import { getAmbientRequest } from '../request-context'
 import type { HttpMiddleware } from '../types'
+import { isAbsoluteUrl } from '../url'
 
 export interface ForwardHeadersOptions {
   /**
@@ -31,15 +33,13 @@ export interface ForwardHeadersOptions {
   overwrite?: boolean | undefined
 }
 
-function sameOrigin(requestUrl: string, ambientUrl: string): boolean {
-  // A relative URL has not been origin-resolved yet, which means it targets
-  // our own server — treat it as same-origin.
-  if (requestUrl.startsWith('/')) return true
-  try {
-    return new URL(requestUrl).origin === new URL(ambientUrl).origin
-  } catch {
-    return false
-  }
+/**
+ * Does `url` go to the inbound request's origin? On a server only a
+ * root-relative URL resolves against that request; any other relative one
+ * resolves against nothing, so it has no origin to share.
+ */
+function staysOnOrigin(url: string, ambientUrl: string): boolean {
+  return (url.startsWith('/') || isAbsoluteUrl(url)) && isSameOrigin(url, ambientUrl)
 }
 
 /**
@@ -48,6 +48,11 @@ function sameOrigin(requestUrl: string, ambientUrl: string): boolean {
  * ```ts
  * createHttp({ baseUrl: '/api', use: [forwardHeaders(['cookie'])] })
  * ```
+ *
+ * On a redirect to another origin `fetch` drops `authorization` and `cookie`,
+ * but not a header of your own. Forward such a credential only to an API you
+ * trust, or give the client a transport whose `fetch` sets
+ * `redirect: 'manual'`.
  */
 export function forwardHeaders(
   names: readonly string[],
@@ -60,7 +65,7 @@ export function forwardHeaders(
   return async function forwardHeadersMiddleware(request, next) {
     const ambient = getAmbientRequest()
     if (!ambient) return next()
-    if (!crossOrigin && !sameOrigin(request.url, ambient.url)) return next()
+    if (!crossOrigin && !staysOnOrigin(request.url, ambient.url)) return next()
 
     for (const name of lower) {
       if (!overwrite && request.headers.has(name)) continue

@@ -13,6 +13,7 @@ export type {
   ActionFailure,
   ActionHandler,
   ActionInputError,
+  ActionOptions,
   CreateActionMiddlewareOptions,
   StandardSchemaV1,
 } from './actions-core'

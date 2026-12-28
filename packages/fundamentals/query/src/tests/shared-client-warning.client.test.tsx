@@ -4,6 +4,7 @@
  * client at module scope is the correct shape and must never warn — however
  * many times it is mounted, remounted or read.
  */
+import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryCache as CoreQueryCache, QueryClient as CoreQueryClient } from '@tanstack/query-core'
 import type { MockInstance } from 'vitest'
@@ -26,10 +27,10 @@ it('a module-scope client mounted repeatedly in the browser never warns', async 
     document.body.appendChild(el)
     const unmount = mount(
       <QueryClientProvider client={moduleClient}>
-        {() => {
+        {h(() => {
           const q = useQuery(() => ({ queryKey: ['k'], queryFn: async () => i }))
           return <p>{() => String(q.data())}</p>
-        }}
+        }, null)}
       </QueryClientProvider>,
       el,
     )
@@ -46,10 +47,10 @@ it('in the browser useQueryClient returns the provided client itself', () => {
   document.body.appendChild(el)
   const unmount = mount(
     <QueryClientProvider client={moduleClient}>
-      {() => {
+      {h(() => {
         seen.push(useQueryClient())
         return null
-      }}
+      }, null)}
     </QueryClientProvider>,
     el,
   )
@@ -92,7 +93,7 @@ it('(8) hydration round trip in the browser: dehydrated state renders without a 
   document.body.appendChild(el)
   const unmount = mount(
     <QueryClientProvider client={browser}>
-      {() => {
+      {h(() => {
         const q = useQuery(() => ({
           queryKey: ['greeting'],
           queryFn: async () => {
@@ -102,7 +103,7 @@ it('(8) hydration round trip in the browser: dehydrated state renders without a 
         }))
 
         return <p>{() => String(q.data())}</p>
-      }}
+      }, null)}
     </QueryClientProvider>,
     el,
   )

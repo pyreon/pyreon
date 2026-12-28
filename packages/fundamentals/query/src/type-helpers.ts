@@ -12,10 +12,6 @@
 import type { InfiniteData } from '@tanstack/query-core'
 import type { UseInfiniteQueryResult } from './use-infinite-query'
 import type { UseQueryResult } from './use-query'
-import type {
-  UseSuspenseInfiniteQueryResult,
-  UseSuspenseQueryResult,
-} from './use-suspense-query'
 
 /**
  * The RESOLVED data type of a query result — `Post[]` from
@@ -32,13 +28,9 @@ import type {
 export type QueryData<R> =
   R extends UseQueryResult<infer D, infer _E>
     ? D
-    : R extends UseSuspenseQueryResult<infer D, infer _E>
-      ? D
-      : R extends UseInfiniteQueryResult<infer D, infer _E>
-        ? InfiniteData<D>
-        : R extends UseSuspenseInfiniteQueryResult<infer D, infer _E>
-          ? InfiniteData<D>
-          : never
+    : R extends UseInfiniteQueryResult<infer D, infer _E>
+      ? InfiniteData<D>
+      : never
 
 /**
  * The ERROR type of a query result (the `TError` generic).
@@ -51,10 +43,6 @@ export type QueryData<R> =
 export type QueryError<R> =
   R extends UseQueryResult<infer _D, infer E>
     ? E
-    : R extends UseSuspenseQueryResult<infer _D, infer E>
+    : R extends UseInfiniteQueryResult<infer _D, infer E>
       ? E
-      : R extends UseInfiniteQueryResult<infer _D, infer E>
-        ? E
-        : R extends UseSuspenseInfiniteQueryResult<infer _D, infer E>
-          ? E
-          : never
+      : never

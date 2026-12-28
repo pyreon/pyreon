@@ -44,5 +44,4 @@ export type ConfigAttrs<
   DEBUG: boolean
   inversed: boolean
   passProps: UB extends true ? keyof DimensionBooleanAttrs<D, DKP>[] : never
-  styled: boolean
 }>

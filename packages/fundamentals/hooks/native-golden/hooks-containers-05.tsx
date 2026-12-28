@@ -15,8 +15,8 @@ export function Atlas() {
       <Text>{String(map.camera())}</Text>
       <Text>{String(map.markers().length)}</Text>
       <Text>{map.selectedMarkerId() ?? 'none'}</Text>
-      <Text>{map.selectedMarkerId}</Text>
-      <Text>{String(map.markers)}</Text>
+      <Text>{map.selectedMarkerId()}</Text>
+      <Text>{String(map.markers())}</Text>
     </Stack>
   )
 }

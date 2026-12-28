@@ -77,7 +77,7 @@ Signal-native state management, forms, i18n, and data fetching.
 | [@pyreon/form](/docs/form)               | Signal-based form management with field arrays                                  |
 | [@pyreon/validation](/docs/validation)   | Schema validation adapters for Zod, Valibot, and ArkType                        |
 | [@pyreon/i18n](/docs/i18n)               | Reactive i18n with async namespace loading                                      |
-| [@pyreon/query](/docs/query)             | TanStack Query adapter with Suspense and SSR dehydration                        |
+| [@pyreon/query](/docs/query)             | TanStack Query adapter with live subscriptions and server-rendered data         |
 | [@pyreon/table](/docs/table)             | TanStack Table adapter for reactive table state                                 |
 | [@pyreon/virtual](/docs/virtual)         | TanStack Virtual adapter for virtual scrolling                                  |
 | [@pyreon/machine](/docs/machine)         | Reactive state machines with type-safe transitions                              |
@@ -144,7 +144,7 @@ Specialized packages for rich application features.
 
 | Package                            | Description                                                        |
 | ---------------------------------- | ------------------------------------------------------------------ |
-| [@pyreon/lint](/docs/lint)         | Pyreon-specific linter — 145 rules across 26 categories            |
+| [@pyreon/lint](/docs/lint)         | Pyreon-specific linter — 146 rules across 26 categories            |
 | [@pyreon/testing](/docs/guides/testing) | Testing-Library-style render/screen/fireEvent plus reactive matchers |
 | [@pyreon/atlas](/docs/atlas)       | Component workbench — derives and verifies a component catalog     |
 | [@pyreon/loom](/docs/loom)         | Monorepo dependency observatory                                    |

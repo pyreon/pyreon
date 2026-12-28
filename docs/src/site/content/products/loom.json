@@ -358,7 +358,7 @@
    "path": "packages/tools/loom/src/cli/index.ts emptyWorkspaceMessage; run on fx/packages/app"
   },
   {
-   "claim": "pyreon doctor dependency-fabric gate; MCP get_dependency_fabric",
+   "claim": "the dependency-fabric gate of pyreon doctor; MCP get_dependency_fabric",
    "path": "packages/tools/cli/src/doctor/gates/dependency-fabric.ts; packages/tools/mcp/src/index.ts tool get_dependency_fabric, src/loom.ts"
   },
   {

@@ -96,7 +96,7 @@ export default function VirtualizedComments(props: VirtualizedCommentsProps) {
                 >
                   <header class="comment-meta">
                     {c.user ? (
-                      <Link href={`/user/${c.user}`} class="comment-user">
+                      <Link to={`/user/${c.user}`} class="comment-user">
                         {c.user}
                       </Link>
                     ) : (

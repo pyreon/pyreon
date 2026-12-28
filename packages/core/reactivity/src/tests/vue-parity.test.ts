@@ -116,7 +116,7 @@ describe('onScopeDispose', () => {
       })
     })
     expect(disposed).toBe(0)
-    scope.stop()
+    scope.dispose()
     expect(disposed).toBe(1)
   })
 
@@ -128,7 +128,7 @@ describe('onScopeDispose', () => {
       onScopeDispose(() => order.push('second'))
       onScopeDispose(() => order.push('third'))
     })
-    scope.stop()
+    scope.dispose()
     expect(order).toEqual(['first', 'second', 'third'])
   })
 
@@ -155,9 +155,9 @@ describe('onScopeDispose', () => {
     scopeB.runInScope(() => {
       onScopeDispose(() => log.push('B'))
     })
-    scopeA.stop()
+    scopeA.dispose()
     expect(log).toEqual(['A'])
-    scopeB.stop()
+    scopeB.dispose()
     expect(log).toEqual(['A', 'B'])
   })
 
@@ -173,7 +173,7 @@ describe('onScopeDispose', () => {
     })
     s.set(1)
     expect(events).toEqual(['effect:0', 'effect:1'])
-    scope.stop()
+    scope.dispose()
     expect(events).toEqual(['effect:0', 'effect:1', 'disposed'])
     s.set(2)
     // Both effect and dispose callback are inactive after stop.

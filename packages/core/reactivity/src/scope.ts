@@ -1,8 +1,10 @@
+import { _b, _ownContent } from './batch'
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
+import type { RequestComputeds } from './request-computeds'
 import { _rdSetOwnerReader } from './reactive-devtools'
-import { _t } from './tracking'
-/** Run a stopping scope's disposers; one that throws is reported and never stops the rest. */
-function disposeAll(effects: ({ dispose(): void } | (() => void))[]): void {
+import { _t, runUntracked } from './tracking'
+/** @internal Run the disposers of something that ends; one that throws is reported and never stops the rest. */
+export function _disposeAll(effects: ({ dispose(): void } | (() => void))[]): void {
   for (const e of effects) {
     try {
       if (typeof e === 'function') e()
@@ -17,7 +19,8 @@ export class EffectScope {
   // A registered effect, or a BARE disposer function: render bindings register
   // their dispose function directly instead of wrapping it in `{ dispose }`
   // (one 16 B object per binding, kept for the binding's lifetime).
-  private _effects: ({ dispose(): void } | (() => void))[] | null = null
+  /** @internal Compat instances read its length: did a body register something? */
+  _effects: ({ dispose(): void } | (() => void))[] | null = null
   private _active = true
   private _updateHooks: (() => void)[] | null = null
   private _updatePending = false
@@ -39,6 +42,8 @@ export class EffectScope {
    * retained) unless pinned, because a holder could still register into it.
    */
   _pinned = false
+  /** @internal Only the scope of a body that runs again has it: see {@link _lasting}. */
+  declare _last?: <A, T>(hook: unknown, now: A, make: (now: () => A) => T) => T
 
   /** Provide a context value at this owner. */
   provideContext(id: symbol, value: unknown): void {
@@ -78,16 +83,25 @@ export class EffectScope {
     return this._effects === null && this._updateHooks === null && !this._pinned
   }
 
-  /** Register an effect/computed to be disposed when this scope stops. */
-  add(e: { dispose(): void } | (() => void)): void {
+  /** @internal Whether this scope has not been stopped. A stopped one released its values: nothing resolves context in it. */
+  _isLive(): boolean {
+    return this._active
+  }
+
+  /**
+   * Register an effect/computed to be disposed when this scope stops. A computed says so in the second argument: a scope of
+   * another kind can give it another owner (see `BodyScope` in `@pyreon/runtime-dom`).
+   */
+  add(e: { dispose(): void } | (() => void), _isComputed?: boolean): void {
     if (!this._active) {
-      if (process.env.NODE_ENV !== 'production' && _stoppedAddHook !== null) _stoppedAddHook(this)
+      // A plain function is a cleanup, not a node: nothing is lost by running it.
+      if (process.env.NODE_ENV !== 'production' && typeof e !== 'function') _stoppedAddHook?.(this)
       // A stopped scope never disposes anything again, so dropping the
       // registration left it live with no owner — e.g. an effect whose FIRST
       // run stopped its own scope (registration happens after that run).
       // Release it now instead.
-      if (typeof e === 'function') e()
-      else e.dispose()
+      _disposeAll([e])
+
       return
     }
     // `[e]`, not `[]` + push: V8's first push reserves 16 slots, which a
@@ -106,14 +120,20 @@ export class EffectScope {
     const prev = _sc.s
     _sc.s = this
     // `onCleanup()` called in `fn` (outside any effect it creates) belongs to
-    // THIS scope and runs on `stop()` — the same ownership rule as effects. It
+    // THIS scope and runs on `dispose()` — the same ownership rule as effects. It
     // must not inherit an enclosing effect run's window (a store first created
     // inside a component would otherwise hand its cleanups to that component)
     // nor vanish when no window is open (onCleanup inside onMount).
     const token = _enterCleanupFrame()
+    // A component's scope has a parent. One without lives on its own (a store, a
+    // shared theme): its effects are not content of the boundary that happened to
+    // use it first, neither for the order of a flush nor for the memory they hold.
+    const owner = _b.o
+    if (this._parent === null) _b.o = null
     try {
       return fn()
     } finally {
+      _b.o = owner
       _sc.s = prev
       const collected = _exitCleanupFrame(token)
       if (collected !== null) for (const c of collected) this.add(c)
@@ -123,7 +143,7 @@ export class EffectScope {
   /** Register a callback to run after any reactive update in this scope. */
   addUpdateHook(fn: () => void): void {
     // Mirror `add()`'s behavior: silently no-op when scope is stopped.
-    // Without this, hooks pushed after `stop()` would leak into a freshly-
+    // Without this, hooks pushed after `dispose()` would leak into a freshly-
     // allocated `_updateHooks` array and never fire (because `notifyEffectRan`
     // checks `_active` first), giving the caller no feedback that the
     // registration was futile.
@@ -153,7 +173,7 @@ export class EffectScope {
   }
 
   /** Dispose all tracked effects. */
-  stop(): void {
+  dispose(): void {
     if (!this._active) return
     const effects = this._effects
     if (effects) {
@@ -169,7 +189,7 @@ export class EffectScope {
       const inner = _t.n
       _t.e = _t.n = null
       try {
-        disposeAll(effects)
+        _disposeAll(effects)
       } finally {
         _t.e = frame
         _t.n = inner
@@ -196,6 +216,10 @@ interface ScopeFrame {
   o: EffectScope | null
   /** The server request-owner reader (see `_setRequestOwnerReader`). */
   r: (() => EffectScope | undefined) | null
+  /** Server only: what a computed asks of it (see ./request-computeds). */
+  q: RequestComputeds | null
+  /** Server only: see `_bound`. */
+  b: CallbackBinder | null
   /**
    * The scope of the component whose setup (or onMount) is running and that
    * has NOT become a context owner yet — `provide()` claims it (see
@@ -204,10 +228,13 @@ interface ScopeFrame {
   p: EffectScope | null
 }
 
-const _sc: ScopeFrame = {
+/** @internal Written directly only where a call would cost a stack frame per computed (see `createComputed`). */
+export const _sc: ScopeFrame = {
   s: null,
   o: null,
   r: null,
+  q: null,
+  b: null,
   p: null,
 }
 
@@ -227,6 +254,20 @@ export function getCurrentScope(): EffectScope | null {
 /** @internal The current scope WITHOUT pinning it — see `getCurrentScope`. */
 export function _currentScope(): EffectScope | null {
   return _sc.s
+}
+
+/**
+ * @internal The part of a hook that lasts as long as its component: a timer, a place in an order, a connection, what it found.
+ *
+ * The body of a component runs once, so `make` does too, and `now()` is what the hook got. A layer of React or Preact runs the
+ * body again with every state change. Then the part is made in the first run that calls `hook`, every run after it gets the same
+ * one, and it ends with the component or with the first run that does not call `hook`. `now()` is what the last run on the page
+ * has given to the hook, and tells an effect of the part when that changes. Two calls of one hook are told apart by their order.
+ */
+export function _lasting<A, T>(hook: unknown, now: A, make: (now: () => A) => T): T {
+  const scope = _currentScope()
+
+  return scope?._last ? scope._last(hook, now, make) : make(() => now)
 }
 
 // ─── Lazy context owner ──────────────────────────────────────────────────────
@@ -312,9 +353,62 @@ export function _setStoppedScopeAddHook(fn: ((scope: EffectScope) => void) | nul
 /** Waiting for a request-owner reader (see `_onRequestOwnerReader`). One-shot: emptied when a reader is installed. */
 const _readerWaiters: Array<() => void> = []
 
-/** @internal Installed once by `@pyreon/runtime-server`. */
-export function _setRequestOwnerReader(fn: (() => EffectScope | undefined) | null): void {
+/** @internal What the callbacks of a source ask of a server. */
+export interface CallbackBinder {
+  /** `fn`, a function made for this, bound to the request that is active now. */
+  bind<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void
+  /** The same for a function of the application: given twice, it is still one listener. */
+  listen<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void
+  /** `listen` returns `fn` itself. */
+  leave(fn: () => void): void
+  /** Run `fn` where `bound`, a result of `bind`, runs. */
+  within(bound: object, fn: () => void): void
+}
+
+/**
+ * @internal What a source calls for `fn`. On a server a callback never runs in
+ * another request: it runs in the one that created it; if there is none, or it
+ * has ended, it runs in no request. In a browser this is `fn` itself.
+ */
+export function _bound<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+  return _sc.b === null ? fn : _sc.b.bind(fn)
+}
+
+/** @internal `_bound` for a listener the application gives, which it may give twice. */
+export function _boundListener<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+  return _sc.b === null ? fn : _sc.b.listen(fn)
+}
+
+/** @internal `fn` runs where the write is: it only calls listeners that are bound themselves. */
+export function _unbound(fn: () => void): () => void {
+  _sc.b?.leave(fn)
+
+  return fn
+}
+
+/** @internal `fn` for a call that comes later: it runs where `run` (see `_bound`) runs. */
+export function _boundTo(run: () => void, fn: () => void): () => void {
+  return _sc.b === null ? fn : () => _sc.b?.within(run, fn)
+}
+
+/** @internal Run the clean-up of an effect, untracked, where `run` (see `_bound`) runs. */
+export function _tearDown(run: () => void, cleanUp: () => void): void {
+  runUntracked(_boundTo(run, cleanUp))
+}
+
+/**
+ * @internal Installed once by `@pyreon/runtime-server`: `fn` reads the
+ * request's scope, `computeds` answers for a computed that reads the request,
+ * `binder` binds a callback to its request.
+ */
+export function _setRequestOwnerReader(
+  fn: (() => EffectScope | undefined) | null,
+  computeds: RequestComputeds | null = null,
+  binder: CallbackBinder | null = null,
+): void {
   _sc.r = fn
+  _sc.q = computeds
+  _sc.b = binder
   if (fn !== null && _readerWaiters.length > 0) {
     // Every waiter runs even if one throws (a waiter is a safety hook: one
     // package's failure must not skip another's); the first error is then
@@ -366,6 +460,24 @@ export function _requestOwner(): EffectScope | null {
  */
 export function _hasRequestOwnerReader(): boolean {
   return _sc.r !== null
+}
+
+/** @internal See `ScopeFrame.q`. Null in a browser. */
+export function _requestComputeds(): RequestComputeds | null {
+  return _sc.q
+}
+
+/**
+ * @internal Wrap an accessor an application installs to answer from a request
+ * it tracks itself. A module-level computed over it has one value per request of
+ * the renderer; outside those it is evaluated on every read.
+ */
+export function _ownRequestSource<T>(read: () => T): () => T {
+  return () => {
+    _sc.q?.noteOwnSource()
+
+    return read()
+  }
 }
 
 /**
@@ -426,6 +538,21 @@ export function runWithContextOwner<T>(owner: EffectScope | null, fn: () => T): 
 }
 
 /**
+ * @internal For a mount that happens later (an async component, a lazy one that
+ * hydrates when its chunk is there): capture both owners at SETUP and return
+ * what runs the mount under them. The CONTEXT owner, so `useContext()` finds the
+ * providers above; the CONTENT owner, so what is mounted waits for the
+ * condition around it like everything mounted at once ("Content waits for its
+ * owner" in batch.ts).
+ */
+export function _captureOwners(): <T>(mount: () => T) => T {
+  const context = getContextOwner()
+  const content = _b.o
+
+  return (mount) => _ownContent(content, () => runWithContextOwner(context, mount))
+}
+
+/**
  * Register a callback to run when the current `EffectScope` stops. Vue 3
  * parity. Must be called inside `scope.runInScope(fn)` — the registration
  * captures the ambient scope, so calling outside any scope is a no-op (with
@@ -439,7 +566,7 @@ export function runWithContextOwner<T>(owner: EffectScope | null, fn: () => T): 
  * scope.runInScope(() => {
  *   const ws = new WebSocket(url)
  *   onScopeDispose(() => ws.close())
- *   // ws.close() runs when scope.stop() is called
+ *   // ws.close() runs when scope.dispose() is called
  * })
  */
 export function onScopeDispose(fn: () => void): void {

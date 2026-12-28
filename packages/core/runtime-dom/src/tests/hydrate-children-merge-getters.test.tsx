@@ -33,6 +33,7 @@ import {
   _setAttr,
   _textSlot,
   _tpl,
+  _tplNs,
   hydrateRoot,
   mount,
 } from '../index'
@@ -118,7 +119,7 @@ describe('children merge keeps getter props live — h() forwarding', () => {
 
 // ─── Compiled control: real transformJSX ────────────────────────────────────
 const DEPS = {
-  _tpl, _dispose2, _dispose3, _dispose4, _disposeN, _bind, renderEffect, _bindText, _bindProp, _applyProps, _setAttr, _mountSlot, _textSlot,
+  _tpl, _tplNs, _dispose2, _dispose3, _dispose4, _disposeN, _bind, renderEffect, _bindText, _bindProp, _applyProps, _setAttr, _mountSlot, _textSlot,
   bindPolymorphicText, _fuse, _pp, _rp, _rpd, _wrapSpread, h, Fragment, signal,
 }
 function compile(source: string, sig: Sig): () => unknown {

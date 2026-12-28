@@ -12,6 +12,7 @@ When a collaborative or offline change arrives, a fine-grained signal framework 
 
 ```bash
 bun add @pyreon/sync @pyreon/reactivity
+bun add ws # only for the relay, @pyreon/sync/server
 ```
 
 ## Quick start
@@ -102,9 +103,11 @@ in one tab patches exactly the bound text node in the other (compiled
 `_bindText`), no re-render.
 
 For **offline durability**, `persistViaIndexedDB(doc, dbName)` persists the doc
-to IndexedDB (via `y-indexeddb`) so edits survive a reload and the app works
-offline. Await its `whenSynced` BEFORE creating `syncedSignal`s so create-if-missing
-adopts the persisted value rather than racing a fresh seed against the async load:
+to IndexedDB so edits survive a reload and the app works offline. It uses the
+database layout of `y-indexeddb`, so data stored by either is read by the other.
+Await its `whenSynced` BEFORE creating `syncedSignal`s so create-if-missing
+adopts the persisted value rather than racing a fresh seed against the async load
+(it rejects when IndexedDB cannot be opened; the doc then stays in memory only):
 
 ```ts
 const doc = createYjsDoc()
@@ -158,8 +161,16 @@ cross-device sync, point a doc at a relay over WebSocket:
 import { connectViaWebSocket, createYjsDoc } from '@pyreon/sync/yjs'
 
 const doc = createYjsDoc()
-// token goes in the query string — browser WebSockets can't set headers.
-const transport = connectViaWebSocket(doc, 'wss://sync.example.com/my-room?token=abc')
+// The token goes in the query string: browser WebSockets can't set headers. URLs
+// are commonly written to access logs, so never send your session token here.
+// The function is called for every attempt: fetch a token that opens this room
+// only and is valid for about a minute. A plain string works too; every attempt
+// then uses that same URL. A function that throws or rejects is retried.
+const transport = connectViaWebSocket(doc, async () => {
+  const res = await fetch('/api/sync-token?room=my-room', { method: 'POST' })
+  if (!res.ok) throw new Error(`no sync token: ${res.status}`)
+  return `wss://sync.example.com/my-room?token=${encodeURIComponent(await res.text())}`
+})
 // reconnects with exponential backoff by default; a 4401 (authz) close is terminal.
 
 // Attach the transport BEFORE creating synced signals — `syncedSignal`'s
@@ -189,7 +200,7 @@ import { createSyncServer } from '@pyreon/sync/server'
 
 const relay = await createSyncServer({
   port: 8787,
-  // The per-room/per-doc access gate — REQUIRED for any real deployment.
+  // Required: who may join a room. Pass `'everyone'` for an open relay.
   // Reject → the socket is closed (code 4401) before any doc data flows.
   authorize: async ({ room, token, req }) => isMember(room, token),
 })
@@ -197,10 +208,13 @@ const relay = await createSyncServer({
 
 `authorize` may also return `'read'` for a **read-only** client: it receives the
 document, live updates and presence, and may publish its own presence, but every
-document update it sends is dropped at the relay. Frames a client sends while an
-async `authorize` is still pending are buffered and replayed once it resolves
-(discarded on reject). `whenSynced()` **rejects** on a 4401 refusal or after
-`disconnect()`, so an awaiter never hangs on a transport that cannot sync.
+document update it sends is dropped at the relay. The relay reads nothing from a
+client until `authorize` has answered; what the client sends meanwhile waits on
+the network, in order. A hook that throws, rejects or does not answer within
+`authorizeTimeoutMs` has given no answer: that is logged and closed with 1013,
+and the client tries again. Return `false` to refuse for good. `whenSynced()`
+**rejects** on a 4401 refusal, after `disconnect()`, and when the connection ends
+with `reconnect: false`, so an awaiter never hangs on a transport that cannot sync.
 
 Operational limits (all optional):
 
@@ -209,14 +223,26 @@ await createSyncServer({
   port: 8787,
   authorize,
   heartbeatIntervalMs: 30_000, // default; ping each socket, terminate half-open ones. 0 = off
-  maxPayload: 16 * 1024 * 1024, // largest inbound frame (bytes) → 1009 past it. Default: ws's 100 MiB
+  authorizeTimeoutMs: 10_000,  // default; no answer by then → 1013. 0 = wait forever
+  maxPayload: 16 * 1024 * 1024, // default; largest inbound frame (bytes) → 1009 past it
+  maxBufferedBytes: 16 * 1024 * 1024, // default; live updates kept for a client that reads slowly
   maxRooms: 10_000,             // refuse a connection that would OPEN a room past the cap (1013)
 })
 ```
 
+Set `maxPayload` above your largest document, because a client that joins a room
+which lacks its document sends all of it in one frame. In a public room keep it as
+low as that allows: it is what one frame of one client can make the relay hold. A client past
+`maxBufferedBytes` is dropped; it reconnects and receives the current state. The
+document a client is sent when it joins does not count towards that limit.
+
 The relay also refuses an awareness (presence) update that names a clientId
 owned by another connection, so a client cannot overwrite a peer's cursor — or
 get the peer's presence purged when it disconnects.
+
+Each connection is handled on its own. A request target that is no URL closes
+that socket with 1008, and an unexpected error while handling a socket closes it
+with 1011 and is logged; every other client stays connected.
 
 **Cross-site pages are refused.** WebSockets are not subject to CORS, and a
 browser sends your relay domain's cookies with an upgrade that ANY site's page
@@ -232,15 +258,16 @@ createSyncServer({
 })
 ```
 
+A function lets an origin in by returning exactly `true`. It is not awaited: do
+an async check in `authorize`, which gets the `origin` too.
+
 `authorize` receives the checked `origin` too. If it reads cookies, keep that
 list tight — a cookie alone does not prove the page is yours.
 
-> **Omitting `authorize` makes an open relay.** Every connection is accepted, so
-> anyone who can reach the port joins any room and reads and rewrites its
-> document. That default exists for local development only, and
-> `createSyncServer` now says so at startup — once per server, **in production
-> too**, because it is a live misconfiguration rather than a developer-time
-> nicety.
+> **An open relay has to be asked for.** `createSyncServer` does not start
+> without `authorize`. `authorize: 'everyone'` lets every client that can reach
+> the port join any room and read and rewrite its document: use it for local
+> development, or for a relay that is meant to be public.
 
 One authoritative `Y.Doc` per room: a late-joiner catches up via the
 state-vector handshake, each inbound update is applied + fanned out to the
@@ -254,7 +281,7 @@ the caller owns `listen`, the relay only adds upgrade handling:
 ```ts
 import { createServer } from 'node:http'
 const http = createServer((_req, res) => res.end('ok'))
-await createSyncServer({ server: http }) // shares http's port
+await createSyncServer({ server: http, authorize }) // shares http's port
 http.listen(8787)
 ```
 
@@ -288,7 +315,7 @@ interface CrdtAdapter {
 interface CrdtDoc {
   getMap(name: string): CrdtMap
   transact(fn: () => void, origin?: CrdtOrigin): void
-  destroy(): void
+  dispose(): void
 }
 interface CrdtMap {
   get(key: string): unknown
@@ -370,7 +397,7 @@ const host = createNativeSyncHost({
 })
 const unobserve = host.observe('doc', 'title', (value) => { /* set native @State */ })
 host.set('doc', 'title', 'Hello') // a native UI edit
-host.destroy() // tears down the transport + document
+host.dispose() // tears down the transport + document
 ```
 
 The pure-TS engine and the Yjs engine are **not interchangeable on the wire**
@@ -387,13 +414,17 @@ a native target needs to be a real peer in the sync graph.
 | Yjs engine adapter | raw `Y.Doc` behind the seam (`@pyreon/sync/yjs`) + in-memory peer link | ✅ shipped |
 | Multiplatform engine | pure-TS LWW register-map engine (`PyreonCrdtAdapter`) + JSON transport (`connectPyreonSync`) + native-host bridge (`createNativeSyncHost`) — one wire protocol for web AND native peers | ✅ shipped |
 | Turnkey engine adapter | a managed platform (e.g. Jazz) behind the same seam, for the raw-vs-turnkey decision | planned |
-| Persistence | IndexedDB offline durability (`persistViaIndexedDB`, via y-indexeddb) | ✅ shipped |
+| Persistence | IndexedDB offline durability (`persistViaIndexedDB`) | ✅ shipped |
 | Cross-tab transport | same-origin `BroadcastChannel` sync (`connectViaBroadcastChannel`) | ✅ shipped |
 | Cross-device transport | WebSocket channel (`connectViaWebSocket`, auto-reconnect) | ✅ shipped |
 | Relay | standalone server (`createSyncServer`) with per-room/per-doc authz + attach-to-existing-http-server | ✅ shipped |
 | Collaborative text | `Y.Text` via `syncedText` (character-level merge) | ✅ shipped |
 | List collections | `Y.Array` via `syncedList` (positional merge) | ✅ shipped |
 | Relay on `@pyreon/zero` | mount `createSyncServer({ server })` on zero's Node/Bun adapter | planned |
+
+## Sign-out
+
+`resetScope('user')` (from `@pyreon/reactivity`) ends the connections and the awareness of a document, deletes its database, and leaves an empty document, without sending a deletion to any peer. Connect it again for the next user, with a room, a channel and a database name of their own. `createYjsDoc({ perUser: false })` leaves a document alone.
 
 ## Honest limits
 
@@ -403,7 +434,7 @@ a native target needs to be a real peer in the sync graph.
 
 ## Native (iOS / Android)
 
-`new PyreonCrdtDoc()` and `syncedSignal({ doc, key, initial })` lower to the CRDT doc and `PyreonSyncedSignal` facade on SwiftUI and Compose (scalar synced signals over one doc); a web `CrdtDoc` / `CrdtMap` member with no native counterpart (`transact`, `destroy`) draws a named warning. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
+`new PyreonCrdtDoc()` and `syncedSignal({ doc, key, initial })` lower to the CRDT doc and `PyreonSyncedSignal` facade on SwiftUI and Compose (scalar synced signals over one doc); a web `CrdtDoc` / `CrdtMap` member with no native counterpart (`transact`, `dispose`) draws a named warning. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
 ## License
 

@@ -20,7 +20,7 @@ describe('Phase 4.2 — useForm() native emit', () => {
       `
       export function LoginForm() {
         const form = useForm({ initialValues: { email: 'a@b.com', password: '' } })
-        return <Show when={() => form.isSubmitting}><Text>Saving</Text></Show>
+        return <Show when={() => form.pending}><Text>Saving</Text></Show>
       }
       `,
       { target: 'swift' },
@@ -38,7 +38,7 @@ describe('Phase 4.2 — useForm() native emit', () => {
       `
       export function LoginForm() {
         const form = useForm({ initialValues: { email: 'a@b.com' } })
-        return <Show when={() => form.isSubmitting}><Text>Saving</Text></Show>
+        return <Show when={() => form.pending}><Text>Saving</Text></Show>
       }
       `,
       { target: 'kotlin' },
@@ -53,7 +53,7 @@ describe('Phase 4.2 — useForm() native emit', () => {
       `
       export function StatusForm() {
         const form = useForm()
-        return <Show when={() => form.isSubmitting}><Text>busy</Text></Show>
+        return <Show when={() => form.pending}><Text>busy</Text></Show>
       }
       `,
       { target: 'kotlin' },

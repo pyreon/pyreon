@@ -39,9 +39,12 @@ export interface DifferentialResult {
   warnings: { swift: string[]; kotlin: string[] }
 }
 
-/** The names of the corpus's cases, in source order. */
+/** The names of the corpus's cases, in source order. Throws when there are none: comparing nothing always passes. */
 export function caseNames(src: string): string[] {
-  return [...src.matchAll(/export function (c_\w+)\(\)/g)].map((m) => m[1]!)
+  const names = [...src.matchAll(/export function (c_\w+)\(\)/g)].map((m) => m[1]!)
+  if (names.length === 0) throw new Error('[Pyreon] this corpus has no case. A case is `export function c_name(): string { … }`.')
+
+  return names
 }
 
 /** The web result: the corpus transpiled to JavaScript and run here. */
@@ -282,6 +285,35 @@ export function runKotlinLite(src: string): string[] {
       .split('\n')
       .slice(0, names.length)
       .map((l) => l.replace(/\\(n|\\)/g, (_, c: string) => (c === 'n' ? '\n' : '\\')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** Compiles `code` (Swift statements, top-level `print`s included) with the number and collection runtimes; its stdout. */
+export function runSwiftProgram(code: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pyreon-diff-swift-program-'))
+  try {
+    writeFileSync(join(dir, 'main.swift'), `import Foundation\n${code}\n`)
+    execFileSync('swiftc', ['-o', join(dir, 'run'), ...SWIFT_RUNTIME, join(dir, 'main.swift')], { stdio: 'pipe' })
+
+    return execFileSync(join(dir, 'run'), [], { encoding: 'utf8' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** Compiles `code` (Kotlin declarations and a `fun main()`) with the number and slice runtimes, runs it on the JVM; its stdout. */
+export function runKotlinProgram(code: string): string {
+  const java = jvmPath()
+  if (java === undefined) throw new Error('no JVM to run the Kotlin program (install a JDK or set JAVA_HOME)')
+  const dir = mkdtempSync(join(tmpdir(), 'pyreon-diff-kotlin-program-'))
+  try {
+    writeFileSync(join(dir, 'Main.kt'), `package com.pyreon.runtime\n${code}\n`)
+    const runtime = ['PyreonNumber', 'PyreonSlice'].map((f) => join(NATIVE, 'runtime-kotlin/src/main/kotlin/com/pyreon/runtime', `${f}.kt`))
+    execFileSync('kotlinc', ['-nowarn', ...runtime, join(dir, 'Main.kt'), '-include-runtime', '-d', join(dir, 'run.jar')], { stdio: 'pipe' })
+
+    return execFileSync(java, ['-cp', join(dir, 'run.jar'), 'com.pyreon.runtime.MainKt'], { encoding: 'utf8' })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

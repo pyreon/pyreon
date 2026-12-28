@@ -1,6 +1,8 @@
 // Solid parity for `setStore`: object values are shallow-merged into an
 // object at the path; a single-argument object / returned value updates the
 // root; `produce` and `reconcile` replace (deletes stick).
+import { h } from '@pyreon/core'
+import { _isVNode } from '@pyreon/core/internal'
 import { createStore, produce, reconcile } from '../index'
 
 describe('setStore — Solid merge/replace semantics', () => {
@@ -10,6 +12,18 @@ describe('setStore — Solid merge/replace semantics', () => {
     expect(st.user).toEqual({ name: 'b', age: 1 })
     set('user', (u: { age: number }) => ({ age: u.age + 1 }))
     expect(st.user).toEqual({ name: 'b', age: 2 })
+  })
+
+  test('JSX at the path is one value: it is replaced, not merged into', () => {
+    const icon = h('b', { id: 'a' }, 'x')
+    const [st, set] = createStore({ icon: icon as unknown })
+    expect(_isVNode(st.icon)).toBe(true)
+    const data = JSON.parse('{"type":"i","props":{"id":"data"},"children":["y"],"key":null}')
+    set('icon', data)
+    expect(_isVNode(st.icon)).toBe(false)
+    expect(st.icon).toEqual(data)
+    set('icon', icon)
+    expect(st.icon).toEqual(icon)
   })
 
   test('a filter-predicate path merges too', () => {

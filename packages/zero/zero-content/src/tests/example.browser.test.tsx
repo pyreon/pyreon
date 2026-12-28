@@ -18,6 +18,7 @@
  *    error message (not a silent blank).
  *  - When the loader resolves to a module with no default export,
  *    renders a clear error message (not a runtime crash).
+ *  - When the file does not load, the message names the cause.
  *
  * The cross-mount share test (`share="key"` flows reactively across
  * two Examples) is the contract that proves the entire design wins
@@ -30,7 +31,7 @@ import type { Signal } from '@pyreon/reactivity'
 import { h, type ComponentFn } from '@pyreon/core'
 import { query } from '@pyreon/test-utils'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Example } from '../components/Example'
 import {
   _resetExampleRegistry,
@@ -209,6 +210,20 @@ describe('<Example> browser — error states', () => {
     const err = container.querySelector('.pyreon-example__error')
     expect(err).toBeTruthy()
     expect(err?.textContent).toContain('no default export')
+    unmount()
+  })
+
+  it('names the cause when the file does not load', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    registerExamples({
+      './examples/offline.tsx': () => Promise.reject(new TypeError('Failed to fetch')),
+    })
+    const { container, unmount } = mountInBrowser(<Example file="./examples/offline" />)
+    await expect
+      .poll(() => container.querySelector('.pyreon-example__error')?.textContent)
+      .toBe('Example "./examples/offline" failed to load: Failed to fetch')
+    expect(logged).toHaveBeenCalledTimes(1)
+    logged.mockRestore()
     unmount()
   })
 })

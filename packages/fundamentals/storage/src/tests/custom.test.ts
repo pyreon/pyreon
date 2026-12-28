@@ -157,7 +157,7 @@ describe('createStorage', () => {
     expect(sig.debug().value).toBe('test')
   })
 
-  it('supports custom serializer/deserializer', () => {
+  it('supports custom serialize/deserialize', () => {
     const store = new Map<string, string>()
     const useCustom = createStorage({
       get: (k) => store.get(k) ?? null,
@@ -166,8 +166,8 @@ describe('createStorage', () => {
     })
 
     const date = useCustom('date', new Date('2025-01-01'), {
-      serializer: (d) => d.toISOString(),
-      deserializer: (s) => new Date(s),
+      serialize: (d) => d.toISOString(),
+      deserialize: (s) => new Date(s),
     })
 
     const newDate = new Date('2025-06-15')

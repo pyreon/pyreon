@@ -26,6 +26,7 @@ const REACT_DOM_SURFACE = [
   'preloadModule',
   'preinit',
   'preinitModule',
+  'useFormState',
   'useFormStatus',
   'requestFormReset',
   // React 17 legacy root API, still imported by older code
@@ -121,6 +122,17 @@ describe('react-dom alias target carries the whole react-dom surface', () => {
     expect(head.querySelector('link[rel="stylesheet"][href="/app.css"]')).not.toBeNull()
     expect(head.querySelector('script[src="/analytics.js"]')).not.toBeNull()
     expect(head.querySelector('script[src="/mod.js"][type="module"]')).not.toBeNull()
+  })
+
+  it('a resource hint goes through the URL guard: a refused URL adds no element', () => {
+    const before = document.head.innerHTML
+    for (const href of ['javascript:void 0', ['data:text/javascript,0'] as unknown as string]) {
+      dom.preinit(href, { as: 'script' })
+      dom.preinitModule(href)
+      dom.preinit(href, { as: 'style' })
+      dom.preload(href, { as: 'script' })
+    }
+    expect(document.head.innerHTML).toBe(before)
   })
 
   it('version matches the main entry', async () => {

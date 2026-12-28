@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { resolveAdapter } from '../adapters'
 import { didYouMean, validateZeroConfig } from '../config-validation'
 import { zeroPlugin } from '../vite-plugin'
 
@@ -36,6 +37,11 @@ describe('zero() config validation', () => {
 
   it('is enforced at the shipped entry (zeroPlugin)', () => {
     expect(() => zeroPlugin({ moed: 'ssr' } as never)).toThrow(/\[Pyreon\] Invalid zero\(\) config/)
+  })
+
+  it.each(['node', 'bun', 'static', 'vercel', 'cloudflare', 'netlify', 'deno'])('accepts the built-in adapter %s', (adapter) => {
+    expect(() => validateZeroConfig({ adapter })).not.toThrow()
+    expect(resolveAdapter({ adapter: adapter as 'node' }).name).toBe(adapter)
   })
 
   it('rejects a non-object config and malformed adapter / base values', () => {

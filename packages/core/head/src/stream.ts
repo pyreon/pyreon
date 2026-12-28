@@ -12,8 +12,8 @@
 //
 // Server plumbing for `@pyreon/server`: exported from `@pyreon/head/ssr`
 // without a manifest entry while the streaming design settles.
-import { escapeJsonForScript, isEventHandlerAttr } from '@pyreon/core'
-import { isHeadAttrSafe } from './attr-guard'
+import { escapeJsonForScript } from '@pyreon/core'
+import { headAttrs } from './attr-guard'
 import { createHeadContext, HEAD_ATTR, type HeadContextValue, type HeadEntry, type HeadTag } from './context'
 import { serializeHead } from './serialize'
 import { applyTitleTemplate } from './title'
@@ -90,14 +90,8 @@ const SELF_REMOVE = 'var c=document.currentScript;if(c&&c.parentNode)c.parentNod
  * attribute list): the inline script can never set a handler or throw on a
  * malformed name.
  */
-function safeAttrs(attrs: Record<string, string>, tagName: string): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const k in attrs) {
-    const v = attrs[k] as string
-    if (isHeadAttrSafe(k, v, tagName, isEventHandlerAttr)) out[k] = v
-  }
-
-  return out
+function safeAttrs(attrs: Record<string, unknown>, tagName: string): Record<string, string> {
+  return headAttrs(attrs, tagName)
 }
 
 /**
@@ -106,14 +100,8 @@ function safeAttrs(attrs: Record<string, string>, tagName: string): Record<strin
  * nonce on `<script>` / `<style>` unless the tag sets its own, and the key.
  */
 function streamTag(tag: HeadTag, key: string, nonce: string): StreamTag {
-  const attrs: Record<string, string> = {}
   const props = tag.props as Record<string, string> | undefined
-  if (props) {
-    for (const k in props) {
-      const v = props[k] as string
-      if (isHeadAttrSafe(k, v, tag.tag, isEventHandlerAttr)) attrs[k] = v
-    }
-  }
+  const attrs = safeAttrs(props ?? {}, tag.tag)
   if (nonce && (tag.tag === 'script' || tag.tag === 'style') && !(props && 'nonce' in props)) attrs.nonce = nonce
   attrs[HEAD_ATTR] = key
 

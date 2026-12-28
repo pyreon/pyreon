@@ -8,7 +8,7 @@
  *     inside a component body (the dominant lazy-creation shape — `useStore()`
  *     during component setup, where `mount.ts` has `setCurrentScope(scope)`
  *     active) registered its setup-created `computed()`s/`effect()`s with THAT
- *     component's scope. When the component unmounted, `scope.stop()` disposed
+ *     component's scope. When the component unmounted, `scope.dispose()` disposed
  *     the SINGLETON store's computeds — every other consumer then read a
  *     stale, frozen `computed` forever (a disposed computed never re-dirties).
  *
@@ -30,7 +30,7 @@ afterEach(() => {
 })
 
 describe('setup-scope ownership', () => {
-  test('store computeds survive the stop() of the ambient scope active at first creation (component-unmount shape)', () => {
+  test('store computeds survive the end of the ambient scope active at first creation (component-unmount shape)', () => {
     const useStore = defineStore('scope-adoption-computed', () => {
       const count = signal(1)
       const double = computed(() => count() * 2)
@@ -45,7 +45,7 @@ describe('setup-scope ownership', () => {
     expect(api.store.double()).toBe(2)
 
     // Component unmounts. The SINGLETON store must not lose its computeds.
-    componentScope.stop()
+    componentScope.dispose()
 
     api.store.inc()
     expect(api.store.count()).toBe(2)
@@ -54,7 +54,7 @@ describe('setup-scope ownership', () => {
     expect(api.store.double()).toBe(4)
   })
 
-  test('store effects survive the stop() of the ambient scope active at first creation', () => {
+  test('store effects survive the end of the ambient scope active at first creation', () => {
     let runs = 0
     const useStore = defineStore('scope-adoption-effect', () => {
       const count = signal(0)
@@ -69,7 +69,7 @@ describe('setup-scope ownership', () => {
     const api = componentScope.runInScope(() => useStore())
     expect(runs).toBe(1)
 
-    componentScope.stop()
+    componentScope.dispose()
     api.store.count.set(1)
     expect(runs).toBe(2) // pre-fix: stays 1 — effect disposed with the component scope
   })
@@ -134,7 +134,7 @@ describe('setup-scope ownership', () => {
     const api = componentScope.runInScope(() => useStore())
     expect((api.store.double as () => number)()).toBe(2)
 
-    componentScope.stop()
+    componentScope.dispose()
     api.store.count.set(5)
     expect((api.store.double as () => number)()).toBe(10)
   })

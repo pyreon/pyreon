@@ -126,10 +126,10 @@ describe('<Stagger> keeps a child element’s reactive style live', () => {
       )
       const el = query(root, '[data-id="s"]') as HTMLElement
       expect(el.style.color).toBe('red')
-      expect(el.style.getPropertyValue('--stagger-index')).toBe('0')
+      expect(el.style.getPropertyValue('--pyreon-kinetic-index')).toBe('0')
       color.set('blue')
       expect(el.style.color).toBe('blue')
-      expect(el.style.getPropertyValue('--stagger-index')).toBe('0')
+      expect(el.style.getPropertyValue('--pyreon-kinetic-index')).toBe('0')
     })
   })
 })

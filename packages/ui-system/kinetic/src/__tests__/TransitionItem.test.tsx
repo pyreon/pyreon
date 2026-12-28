@@ -343,7 +343,7 @@ describe('TransitionItem', () => {
     const show = signal(false)
     const onAfterEnter = vi.fn()
 
-    setupTransitionItem({ show: () => show(), timeout: 1000, onAfterEnter })
+    setupTransitionItem({ show: () => show(), timeoutMs: 1000, onAfterEnter })
 
     show.set(true)
     expect(onAfterEnter).not.toHaveBeenCalled()

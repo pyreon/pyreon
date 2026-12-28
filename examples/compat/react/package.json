@@ -15,7 +15,10 @@
     "@pyreon/core": "workspace:*",
     "@pyreon/react-compat": "workspace:*",
     "@pyreon/reactivity": "workspace:*",
-    "@pyreon/runtime-dom": "workspace:*"
+    "@pyreon/runtime-dom": "workspace:*",
+    "react-hook-form": "^7.92.0",
+    "use-sync-external-store": "^1.7.0",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@pyreon/tsconfig": "workspace:*",

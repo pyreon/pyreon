@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { isPyreonFunction, signalWriteFix } from '../../utils/fix'
 import { isProjectDependency } from '../../utils/project-deps'
 
 /**
@@ -28,8 +29,8 @@ import { isProjectDependency } from '../../utils/project-deps'
  *   - only `const` declarations qualify (`let`/`var` may be reassigned to
  *     a non-signal, so a use-site call wouldn't be a reliable write)
  *
- * Auto-fixable: `name(arg)` → `name.set(arg)` (pure syntactic rewrite of
- * the callee identifier; the argument list is left untouched).
+ * Auto-fixable: `name(arg)` → `name.set(arg)`, where `signalWriteFix` finds
+ * that nothing else changes.
  *
  * Stays completely silent in projects that don't depend on
  * `@pyreon/storage` (no noise, no config).
@@ -60,9 +61,15 @@ export const noStorageWriteAsCall: Rule = {
       return {}
     }
 
-    const bindings = new Set<string>()
+    /** `pref` in `const pref = useStorage(…)` → `useStorage`. */
+    const bindings = new Map<string, string>()
+
+    let program: any
 
     const callbacks: VisitorCallbacks = {
+      Program(node: any) {
+        program = node
+      },
       VariableDeclaration(node: any) {
         if (node.kind !== 'const') return
         for (const decl of node.declarations ?? []) {
@@ -72,8 +79,8 @@ export const noStorageWriteAsCall: Rule = {
           if (!init || init.type !== 'CallExpression') continue
           const factory = init.callee
           if (!factory || factory.type !== 'Identifier') continue
-          if (!STORAGE_FACTORIES.has(factory.name)) continue
-          bindings.add(decl.id.name)
+          if (!STORAGE_FACTORIES.has(factory.name) || !isPyreonFunction(program, factory.name)) continue
+          bindings.set(decl.id.name, factory.name)
         }
       },
       CallExpression(node: any) {
@@ -81,7 +88,8 @@ export const noStorageWriteAsCall: Rule = {
         // Member calls (`pref.set(...)`, `pref.update(...)`,
         // `pref.remove()`) are the correct write/clear surface — skip.
         if (!callee || callee.type !== 'Identifier') return
-        if (!bindings.has(callee.name)) return
+        const factory = bindings.get(callee.name)
+        if (!factory) return
         // Zero-arg call is a READ — the documented signal API.
         if (!node.arguments || node.arguments.length === 0) return
 
@@ -90,7 +98,7 @@ export const noStorageWriteAsCall: Rule = {
           message:
             `Calling a storage signal ("${name}(...)") reads and discards the argument — use ${name}.set(...) (or .update(...)) to write.`,
           span: getSpan(node),
-          fix: { span: getSpan(callee), replacement: `${name}.set` },
+          ...signalWriteFix(program, node, factory),
         })
       },
     }

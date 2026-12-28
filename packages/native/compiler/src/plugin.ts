@@ -1,3 +1,4 @@
+import type { ExportRole } from './export-roles'
 import type { BundleWebHostOptions } from './web-host-bundle'
 import type { CompilerRegistries } from './active-registries'
 import type {
@@ -366,6 +367,12 @@ export interface CompilerPlugin<Target extends string = string> {
    * named warning saying the placement is wrong, instead of printing the call verbatim into the emit.
    */
   readonly componentOnlyCalls?: readonly string[] | undefined
+  /**
+   * What exports of `modules` do for an app, keyed by export name (`{ redirect: 'redirect' }`): see {@link ExportRole}.
+   * The compiler finds a route guard's answer and the state an app keeps by following calls through the app's files; a
+   * call of a package ends there, so the package says what it does. Requires `modules`.
+   */
+  readonly exportRoles?: Readonly<Record<string, ExportRole>> | undefined
   /**
    * How a signal that outlives the process (a recognizer's `SignalDeclSpec` with a `persistKey`) is declared on each
    * target — the library's own persistence primitive. A compiler has exactly one backend; two plugins declaring one is

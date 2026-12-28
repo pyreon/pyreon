@@ -10,10 +10,9 @@ A drop-in code editor for in-app editors (markdown previews, query builders, sch
 
 ```bash
 bun add @pyreon/code @pyreon/core @pyreon/reactivity @pyreon/runtime-dom
-# CodeMirror 6 packages are runtime dependencies, installed automatically
 ```
 
-`@pyreon/runtime-dom` is required because `<CodeEditor>` JSX emits `_tpl()` calls.
+`@pyreon/runtime-dom` is required because `<CodeEditor>` JSX emits `_tpl()` calls. The editor and the grammars of JavaScript, TypeScript, JSX, TSX and JSON come with the package; [Languages](#languages) names the packages of the others.
 
 ## Quick start
 
@@ -50,7 +49,8 @@ const App = () => <CodeEditor instance={editor} style="height: 400px" />
 | `autocomplete` | `true` | |
 | `search` | `true` | Cmd/Ctrl+F. `false` omits the search keymap + selection-match highlighting; `openSearchPanel(editor)` still works |
 | `lint` | `false` | Pass diagnostics via `setDiagnostics` |
-| `vim` / `emacs` | `false` | Keybindings |
+| `vim` | `false` | Vim key bindings. Install `@replit/codemirror-vim` |
+| `emacs` | `false` | No effect for now: the Emacs package loses its key bindings in a production bundle |
 | `tabSize` | `2` | |
 | `placeholder` | — | Hint text when empty |
 | `minimap` | `false` | Canvas code-overview sidebar |
@@ -81,22 +81,26 @@ Open the find/replace panel programmatically with `openSearchPanel(editor)` — 
 | `undo()` / `redo()` / `foldAll()` / `unfoldAll()` | imperative |
 | `dispose()` | manual cleanup — lifecycle is user-owned; `<CodeEditor>` does NOT auto-dispose (see Gotchas) |
 
-## Languages — 20 identifiers, lazy-loaded
+## Languages
+
+| `language` | Package to install | Registered |
+|---|---|---|
+| `javascript`, `typescript`, `jsx`, `tsx` | nothing | from the start |
+| `json` | nothing | from the start |
+| `plain` (text without colours) | nothing | from the start |
+| `html`, `css`, `markdown`, `python`, `rust`, `sql`, `xml`, `yaml`, `cpp`, `java`, `go`, `php` | `@codemirror/lang-html`, `@codemirror/lang-css`, … | by you |
+| `ruby`, `shell` | `@codemirror/legacy-modes` | by you |
 
 ```ts
-import { loadLanguage, getAvailableLanguages } from '@pyreon/code'
+import { getAvailableLanguages, loadLanguage, registerLanguage } from '@pyreon/code'
 
-getAvailableLanguages()
-// ['javascript', 'typescript', 'jsx', 'tsx', 'html', 'css', 'json',
-//  'markdown', 'python', 'rust', 'sql', 'xml', 'yaml', 'cpp', 'java',
-//  'go', 'php', 'ruby', 'shell', 'plain']
+getAvailableLanguages() // ['plain', 'javascript', 'typescript', 'jsx', 'tsx', 'json']
 
-await loadLanguage('typescript') // returns a CodeMirror Extension
+registerLanguage('python', () => import('@codemirror/lang-python').then((m) => m.python()))
+await loadLanguage('python') // a CodeMirror Extension
 ```
 
-**19 have a real grammar** (`plain` is intentionally empty — plain-text editing). 17 come from the modern `@codemirror/lang-*` packages; `ruby` and `shell` come from `@codemirror/legacy-modes` (CodeMirror-5-era StreamLanguage grammars). All are lazy-loaded — an uninstalled optional grammar package resolves to an empty extension rather than throwing, so a JSON-only editor never downloads the Rust or C++ grammar.
-
-Setting `editor.language.set('python')` triggers the load + grammar swap; mid-load the editor stays usable in the previous grammar.
+`import '@pyreon/code/languages-all'` registers the other 14 at once, for an editor whose language comes from data. A grammar loads when an editor first uses it, and `editor.language.set('python')` swaps it in while the previous one stays usable. A language that is not registered, or whose package is not installed, shows as plain text, and the console says so in development.
 
 ## Components
 
@@ -133,7 +137,7 @@ import { createTabbedEditor, TabbedEditor } from '@pyreon/code'
 const tabbed = createTabbedEditor({
   tabs: [
     { id: 'main', name: 'main.ts', value: 'export {}', language: 'typescript' },
-    { id: 'style', name: 'style.css', value: 'body {}', language: 'css' },
+    { id: 'config', name: 'config.json', value: '{}', language: 'json' },
   ],
 })
 
@@ -154,7 +158,7 @@ const code = signal('export const x = 1')
 
 const { dispose } = bindEditorToSignal({
   editor,
-  signal: code, // Signal<string> or any SignalLike<T>
+  signal: code, // a Signal<string>, or any object with `()` and `set`
   serialize: (v) => v, // T → string
   parse: (s) => s, // string → T | null (return null on parse failure)
   onParseError: (err) => console.warn('parse failed:', err.message),

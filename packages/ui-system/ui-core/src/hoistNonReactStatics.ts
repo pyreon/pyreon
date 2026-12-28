@@ -11,6 +11,8 @@ const KNOWN_STATICS: Record<string, true> = {
 const COMPONENT_STATICS: Record<string, true> = {
   displayName: true,
   defaultProps: true,
+  // What a component does with its own `class` and `ref`; the wrapper may do something else.
+  passesClass: true,
 }
 
 /**

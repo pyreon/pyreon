@@ -20,10 +20,16 @@
  *
  * A warning nobody reads is not a gate. This is the gate.
  *
+ * It also reports an inline code span that shows an escape instead of the
+ * character. Markdown does not decode entities in code, so `` `&#123;...props}` ``
+ * reaches the reader as those exact letters. Write `{` and `<` as they are:
+ * the pipeline escapes them.
+ *
  * Runs in `validate-fast` — it compiles markdown only, no bundler, no browser.
  */
 import { readFileSync, globSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { compileMarkdown } from '../packages/zero/zero-content/src/pipeline/parse'
 
 /** A warning that means text the author wrote is absent from the output. */
@@ -38,13 +44,41 @@ export function isContentDropWarning(warning: string): boolean {
   )
 }
 
+/**
+ * The inline code spans of compiled output that show the reader an escaped
+ * brace or tag. The emitter writes a plain `{` as `&#123;` and the letters
+ * `&#123;` as `&amp;#123;`, so the double escape is what identifies them. An
+ * entity that stands for itself (a table of escapes, `a&quot;b`) is fine.
+ */
+export function escapedCodeSpans(code: string): string[] {
+  return [...code.matchAll(/<code>([^<]*)<\/code>/g)]
+    .map((m) => m[1]!)
+    .filter((span) => /&amp;(?:#12[35];|lt;[A-Za-z/])/.test(span))
+    .map((span) => span.replaceAll('&#123;', '{').replaceAll('&#125;', '}').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'))
+}
+
 export interface DropFinding {
   file: string
   warnings: string[]
 }
 
+/** Each code span with the line it stands in. The same span twice names both lines. */
+export function withLines(source: string, spans: readonly string[]): string[] {
+  const next = new Map<string, number>()
+
+  return spans.map((span) => {
+    const at = source.indexOf('`' + span + '`', next.get(span) ?? 0)
+    // A span the page writes differently, such as `\|` in a table, has no line.
+    if (at === -1) return span
+    next.set(span, at + 1)
+
+    return `line ${source.slice(0, at).split('\n').length}: ${span}`
+  })
+}
+
 async function main(): Promise<number> {
-  const root = join(import.meta.dir, '..')
+  // Not `import.meta.dir`, which only Bun has: a test under Node imports this file.
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
   const docsRoot = join(root, 'docs/src/content/docs')
   const files = globSync(join(docsRoot, '**/*.md')).sort()
 
@@ -57,11 +91,26 @@ async function main(): Promise<number> {
   }
 
   const findings: DropFinding[] = []
+  const escaped: DropFinding[] = []
   for (const file of files) {
     const source = readFileSync(file, 'utf8')
     const result = await compileMarkdown(source, file)
     const dropped = result.warnings.filter(isContentDropWarning)
     if (dropped.length > 0) findings.push({ file: file.slice(root.length + 1), warnings: dropped })
+    const spans = escapedCodeSpans(result.code)
+    if (spans.length > 0) {
+      escaped.push({ file: file.slice(root.length + 1), warnings: withLines(source, spans) })
+    }
+  }
+
+  if (escaped.length > 0) {
+    console.error(`✗ ${escaped.length} doc page(s) show an escape inside inline code:\n`)
+    for (const f of escaped) {
+      console.error(`  ${f.file}`)
+      for (const w of f.warnings) console.error(`    ${w}`)
+    }
+    console.error('\n  Markdown does not decode entities in code. Write `{` and `<` as they are.')
+    console.error('  To show the reader the escape itself, put it in a code block.')
   }
 
   if (findings.length > 0) {
@@ -72,8 +121,8 @@ async function main(): Promise<number> {
     }
     console.error('\n  Text the author wrote is absent from the built page.')
     console.error('  Callouts: valid types are tip, warning, note, danger, info.')
-    return 1
   }
+  if (findings.length + escaped.length > 0) return 1
 
   console.log(`✓ ${files.length} doc page(s) render without dropping content.`)
   return 0

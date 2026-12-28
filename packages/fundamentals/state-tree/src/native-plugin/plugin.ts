@@ -14,7 +14,7 @@ const modelItem: ModuleItemEmitter = {
 }
 export const stateTreePlugin: CompilerPlugin = Object.freeze({
   name: '@pyreon/state-tree', apiVersion: 2,
-  modules: Object.freeze(['@pyreon/state-tree']),
+  modules: Object.freeze(['@pyreon/state-tree']), exportRoles: Object.freeze({ model: 'definition' }),
   topLevel(node: AstNode, ctx: ModuleParseContext) {
     const model = recognizeModel(node, ctx)
     return model === null ? undefined : { type: 'model', name: model.instanceName, payload: model as unknown as ExtPayload }

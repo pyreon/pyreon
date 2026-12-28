@@ -46,7 +46,7 @@ describe('__PYREON_ROUTER_LOADERS__', () => {
     expect(await router.push('/a')).toBe('committed')
     expect(loader).not.toHaveBeenCalled()
     expect(router._loaderData.has(routes[1]!)).toBe(false)
-    // The prefetch/RouterLink path is guarded too.
+    // The prefetch/Link path is guarded too.
     expect(await router._executeLoader(routes[1]!, { params: {}, query: {} } as never, router.currentRoute())).toBe(
       undefined,
     )

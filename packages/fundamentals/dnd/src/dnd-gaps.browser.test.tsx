@@ -76,7 +76,7 @@ describe('useDraggable — custom native drag preview (real pdnd)', () => {
   })
 })
 
-describe('useDroppable — closest-edge detection (real pdnd hitbox)', () => {
+describe('useDroppable — closest-edge detection (real pointer geometry)', () => {
   it('overEdge flips with real pointer geometry and clears on drop', async () => {
     const card = document.createElement('div')
     card.textContent = 'Drag me'

@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * #4992 — `compressionMiddleware` compressed nothing: it stored the chosen
+ * #4992 — the compression middleware compressed nothing: it stored the chosen
  * coding in `ctx.locals.__compressionEncoding`, which nothing read, and
  * added `Vary: Accept-Encoding` to an identity body. These specs send real
  * requests through `createServer` (the production pipeline: app middleware,
@@ -10,8 +10,10 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, Suspense } from '@pyreon/core'
 import { brotliDecompressSync, constants, gunzipSync, zstdDecompressSync } from 'node:zlib'
-import { afterEach, describe, expect, it } from 'vitest'
+import type { Middleware } from '@pyreon/server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ApiRouteEntry } from '../api-routes'
+import type { CompressionConfig } from '../compression'
 import { compressionMiddleware, compressResponse } from '../compression'
 import { createServer } from '../entry-server'
 import { negotiateEncoding } from '../internal-server'
@@ -73,7 +75,6 @@ function server(config: Parameters<typeof createServer>[0]['config'] = { mode: '
     ],
     config,
     apiRoutes,
-    middleware: [compressionMiddleware()],
   })
 }
 
@@ -100,9 +101,10 @@ const PLATFORM = Symbol.for('pyreon.zero.platformCompression')
 
 afterEach(() => {
   delete (globalThis as Record<symbol, unknown>)[PLATFORM]
+  vi.unstubAllEnvs()
 })
 
-describe('compressionMiddleware through createServer (#4992)', () => {
+describe('compression through createServer (#4992)', () => {
   it('compresses a string-mode SSR page with the preferred coding', async () => {
     const res = await server()(get('/', 'gzip, deflate, br'))
     expect(res.status).toBe(200)
@@ -240,8 +242,7 @@ describe('compressionMiddleware through createServer (#4992)', () => {
   it('a filter can skip a response', async () => {
     const handler = createServer({
       routes: [{ path: '/', component: Page }],
-      config: { mode: 'ssr', ssr: { mode: 'string' } },
-      middleware: [compressionMiddleware({ filter: (req) => !new URL(req.url).pathname.startsWith('/') })],
+      config: { mode: 'ssr', ssr: { mode: 'string' }, compression: { filter: (req) => !new URL(req.url).pathname.startsWith('/') } },
     })
     const res = await handler(get('/', 'gzip'))
     expect(res.headers.get('content-encoding')).toBeNull()
@@ -250,11 +251,63 @@ describe('compressionMiddleware through createServer (#4992)', () => {
   it('custom encodings restrict what is offered', async () => {
     const handler = createServer({
       routes: [{ path: '/', component: Page }],
-      config: { mode: 'ssr', ssr: { mode: 'string' } },
-      middleware: [compressionMiddleware({ encodings: ['gzip'] })],
+      config: { mode: 'ssr', ssr: { mode: 'string' }, compression: { encodings: ['gzip'] } },
     })
     const res = await handler(get('/', 'br, gzip'))
     expect(res.headers.get('content-encoding')).toBe('gzip')
+  })
+})
+
+// In development this app gets an error that names `compression`. A deployed one
+// has to answer, with one compression: its own, for the requests it takes.
+describe('a deployed app whose own middleware calls compressionMiddleware() itself', () => {
+  const PATHS = ['/', '/stream', '/api/big', '/locked']
+
+  /** Asks for `path` with br and gzip, from an app that compresses everything but `/api/*` and guards `/locked`. */
+  async function answer(path: string, options?: CompressionConfig) {
+    vi.stubEnv('NODE_ENV', 'production')
+    const compress = compressionMiddleware(options)
+    const own: Middleware = (ctx) => {
+      const early = ctx.url.pathname.startsWith('/api/') ? undefined : compress(ctx)
+
+      return early ?? (ctx.url.pathname === '/locked' ? new Response(BIG, { status: 401 }) : undefined)
+    }
+    const handler = createServer({
+      routes: [
+        { path: '/', component: Page },
+        { path: '/stream', component: StreamPage },
+        { path: '/locked', component: Page },
+      ],
+      middleware: [own],
+      config: { mode: 'ssr', ssr: { mode: path === '/stream' ? 'stream' : 'string' } },
+      apiRoutes,
+    })
+    const res = await handler(get(path, 'br, gzip'))
+
+    return { status: res.status, encoding: res.headers.get('content-encoding'), vary: res.headers.get('vary'), body: await bytes(res) }
+  }
+
+  it.each(PATHS)('%s is compressed once, and says so once', async (path) => {
+    const { status, encoding, vary, body } = await answer(path)
+    expect(status).toBe(path === '/locked' ? 401 : 200)
+    expect(encoding).toBe('br')
+    expect(vary).toBe('Accept-Encoding')
+    // One decoding gives the text, so there was one encoding.
+    expect(decode('br', body)).toContain(BIG)
+  })
+
+  it('its own options count for what it compresses, the config for the rest', async () => {
+    const gzip: CompressionConfig = { encodings: ['gzip'] }
+    for (const path of ['/', '/stream', '/locked']) {
+      const { encoding, body } = await answer(path, gzip)
+      expect([path, encoding]).toEqual([path, 'gzip'])
+      expect(decode('gzip', body)).toContain(BIG)
+    }
+    expect((await answer('/api/big', gzip)).encoding).toBe('br')
+
+    const none = await answer('/', { filter: () => false })
+    expect(none.encoding).toBeNull()
+    expect(none.body.toString('utf8')).toContain(BIG)
   })
 })
 
@@ -271,6 +324,29 @@ describe('compressResponse', () => {
     const res = await compressResponse(new Response(body, { headers: { 'Content-Type': 'text/html' } }), 'gzip')
     expect(res.headers.get('content-encoding')).toBe('gzip')
     expect(decode('gzip', await bytes(res))).toBe(BIG.repeat(3))
+  })
+
+  it('answers with a short first chunk before the next one is there', async () => {
+    let finish = (): void => {}
+    const rest = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(new TextEncoder().encode('shell'))
+        await rest
+        controller.enqueue(new TextEncoder().encode(', then the rest'))
+        controller.close()
+      },
+    })
+    const answer = compressResponse(new Response(body, { headers: { 'Content-Type': 'text/html' } }), 'gzip')
+    const first = await Promise.race([
+      answer.then(() => 'answered'),
+      new Promise<string>((resolve) => setTimeout(() => resolve('held back'), 2000)),
+    ])
+    finish()
+    expect(first).toBe('answered')
+    expect(decode('gzip', await bytes(await answer))).toBe('shell, then the rest')
   })
 
   it('keeps status and statusText', async () => {

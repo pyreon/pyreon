@@ -52,17 +52,16 @@ describe('styler — scoped SSR collection edges', () => {
     expect(tag).toContain(`.${cls}{color: teal;}`)
   })
 
-  it('the same CSS under another insert layer reuses the class and is emitted once', async () => {
+  it('the same CSS under another insert layer is another class, and only the used one is emitted', async () => {
     const s = createSheet()
-    s.insert('color: sienna;') // caches the class under the plain insert key
+    s.insert('color: sienna;') // another request's class
     const tag = await runWithRequestContext(async () => {
-      // Different insertCache key (layer), same hash → the className-cache path.
       const cls = s.insert('color: sienna;', 'elements')
       s.insert('color: sienna;', 'rocketstyle', false) // define-only: no push
       return [cls, s.getStyleTag()] as const
     })
     expect(count(tag[1], 'color: sienna;')).toBe(1)
-    expect(tag[1]).toContain(`.${tag[0]}{color: sienna;}`)
+    expect(tag[1]).toContain(`@layer elements{.${tag[0]}{color: sienna;}}`)
   })
 
   it('define-only inserts (`use = false`) never enter the request buffer', async () => {
@@ -134,7 +133,7 @@ describe('styler — scoped SSR collection edges', () => {
     const s = createSheet()
     await runWithRequestContext(async () => s.injectRules(['.pyr-b2{color: gold;}'], 'k2'))
     const later = await runWithRequestContext(async () => {
-      s.injectRules(['.pyr-b2{color: gold;}'], 'k2') // injectedBundles hit
+      s.injectRules(['.pyr-b2{color: gold;}'], 'k2') // known bundle
       return s.getStyleTag()
     })
     expect(count(later, 'color: gold;')).toBe(1)

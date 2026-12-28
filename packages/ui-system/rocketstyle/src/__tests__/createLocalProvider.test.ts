@@ -56,7 +56,7 @@ describe('createLocalProvider', () => {
     HOC({} as any)
 
     const callProps = BaseComponent.mock.calls[0]?.[0] as Record<string, unknown>
-    const rocketstate = callProps.$rocketstate as Record<string, unknown>
+    const rocketstate = (callProps.$rocketstate as () => Record<string, unknown>)()
     const pseudo = rocketstate?.pseudo as Record<string, boolean>
 
     expect(pseudo.hover).toBe(false)
@@ -181,7 +181,7 @@ describe('createLocalProvider', () => {
     } as any)
 
     const callProps = BaseComponent.mock.calls[0]?.[0] as Record<string, unknown>
-    const rocketstate = callProps.$rocketstate as Record<string, unknown>
+    const rocketstate = (callProps.$rocketstate as () => Record<string, unknown>)()
 
     expect(rocketstate.someExisting).toBe('value')
     const pseudo = rocketstate.pseudo as Record<string, unknown>
@@ -197,8 +197,8 @@ describe('createLocalProvider', () => {
     HOC({} as any)
 
     expect(mockedProvide).toHaveBeenCalledTimes(1)
-    const [, providedValue] = mockedProvide.mock.calls[0] as [unknown, Record<string, unknown>]
-    const pseudo = providedValue.pseudo as Record<string, boolean>
+    const [, providedValue] = mockedProvide.mock.calls[0] as [unknown, () => Record<string, unknown>]
+    const pseudo = providedValue().pseudo as Record<string, boolean>
     expect(pseudo.hover).toBe(false)
     expect(pseudo.focus).toBe(false)
     expect(pseudo.pressed).toBe(false)
@@ -224,7 +224,7 @@ describe('createLocalProvider', () => {
     HOC({ $rocketstate: originalState } as any)
 
     const callProps = BaseComponent.mock.calls[0]?.[0] as Record<string, unknown>
-    const rocketstate = callProps.$rocketstate as Record<string, unknown>
+    const rocketstate = (callProps.$rocketstate as () => Record<string, unknown>)()
     // Should have merged pseudo state
     expect(rocketstate.pseudo).toBeDefined()
     // Original state is preserved

@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isCallTo } from '../../utils/ast'
+import { collectEventOnlyFunctions } from '../../utils/deferred-callbacks'
 import { isTestFile } from '../../utils/file-roles'
 
 const DOM_METHODS = new Set([
@@ -89,11 +90,14 @@ export const noDomInSetup: Rule = {
     }
     // Per-function depth bumps from early-return guards — popped on exit.
     const earlyReturnStack: number[] = []
+    let eventOnly: WeakSet<object> | undefined
     function pushFunctionScope(node: any) {
       const body = node?.body
       const stmts = body?.type === 'BlockStatement' ? body.body : null
       let bumps = 0
-      if (stmts && stmts.length > 0 && isEarlyReturnDocumentGuard(stmts[0])) {
+      // The browser alone calls these: an event handler, a `ref`, a Portal's
+      // `target` function (see `collectEventOnlyFunctions`).
+      if (eventOnly?.has(node) || (stmts && stmts.length > 0 && isEarlyReturnDocumentGuard(stmts[0]))) {
         bumps = 1
         safeDepth++
       }
@@ -104,6 +108,9 @@ export const noDomInSetup: Rule = {
       if (bumps > 0) safeDepth -= bumps
     }
     const callbacks: VisitorCallbacks = {
+      Program(node: any) {
+        if (context.getSourceText().includes('document')) eventOnly = collectEventOnlyFunctions(node)
+      },
       FunctionDeclaration: pushFunctionScope,
       'FunctionDeclaration:exit': popFunctionScope,
       FunctionExpression: pushFunctionScope,

@@ -86,7 +86,7 @@ describe('actions', () => {
     expect(c.count()).toBe(5)
   })
 
-  it('actions can call other actions via self (Proxy)', () => {
+  it('actions can call other actions via self', () => {
     const M = model({ state: { x: 0 } })
          .actions((self) => ({
         doubleInc: () => {

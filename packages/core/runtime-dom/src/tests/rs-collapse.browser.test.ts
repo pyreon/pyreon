@@ -2,7 +2,7 @@ import { query } from '@pyreon/test-utils'
 import { signal } from '@pyreon/reactivity'
 import { flush } from '@pyreon/test-utils/browser'
 import { afterEach, describe, expect, it } from 'vitest'
-import { _rsCollapse, hydrateRoot, mount } from '../index'
+import { _rsCollapse, hydrateRoot, mount, onHydrationMismatch } from '../index'
 
 // Layer 2 of the P0 rocketstyle-collapse slice, in real Chromium.
 // `_rsCollapse` deliberately does NOT import @pyreon/styler (layer
@@ -202,61 +202,85 @@ describe('_rsCollapse (real browser)', () => {
     expect((query(r2, 'button')).className).toBe('rsc-sd')
   })
 
-  it('element-child: SSR markup → hydrateRoot(_rsCollapse) swaps in the baked subtree, no mismatch, reactive after hydrate', async () => {
-    // The SSR→hydrate seam for the ELEMENT-CHILD shape. The P0 design
-    // diverges the graphs: SSR keeps the real 5-layer mount; the CLIENT
-    // graph collapses to `_rsCollapse`, which returns a `_tpl` NativeItem
-    // → under hydrateRoot it hits hydrate.ts's `__isNative` branch and
-    // SWAPS the SSR subtree for the freshly-built collapsed node (same
-    // final DOM, no mismatch). Not collapse-specific — inherited from
-    // `_tpl` — but proven here for a BAKED CHILD SUBTREE specifically:
-    // the swapped-in node must carry the real nested `<span class="ico">`
-    // child AND stay reactive on a mode flip.
-    injectCss('.rsc-h-l{color:rgb(5,6,7)}.rsc-h-d{color:rgb(70,80,90)}')
-    // SSR-delivered markup: the class-bearing root + the baked child subtree
-    // (what the server's real mount would emit).
-    const ssrHtml = '<button data-x="1" class="rsc-h-l"><span class="ico">Save</span></button>'
-    const templateHtml = ssrHtml.replace(/ class="[^"]*"/, '') // resolver strips root class
-    const app = document.createElement('div')
-    app.innerHTML = ssrHtml
-    document.body.appendChild(app)
-    const ssrNodeBefore = query<HTMLElement>(app, 'button')
-    expect(ssrNodeBefore.querySelector('span.ico')?.textContent).toBe('Save')
+  // The SSR→hydrate seam for the ELEMENT-CHILD shape: SSR keeps the real
+  // 5-layer mount; the CLIENT graph collapses to `_rsCollapse`, a template
+  // that is built where it is mounted. Under hydrateRoot that place is the
+  // server's own element, so the template binds to it when both agree, and
+  // replaces it when what is baked in differs.
+  describe('hydrates the markup of the server', () => {
+    const TEMPLATE = '<button data-x="1"><span class="ico">Save</span></button>'
 
-    const isDark = signal(false)
-    const errors: string[] = []
-    const origError = console.error
-    console.error = (...a: unknown[]) => errors.push(a.map(String).join(' '))
-    let unmount: (() => void) | undefined
-    try {
-      unmount = hydrateRoot(
-        app,
-        _rsCollapse(templateHtml, 'rsc-h-l', 'rsc-h-d', () => isDark()) as unknown as Parameters<
-          typeof hydrateRoot
-        >[1],
+    /** Hydrate `inside` in a button of class `serverClass`; the app starts light. */
+    async function hydrateOver(serverClass: string, inside: string) {
+      injectCss('.rsc-h-l{color:rgb(5,6,7)}.rsc-h-d{color:rgb(70,80,90)}')
+      const app = document.createElement('div')
+      app.innerHTML = `<button data-x="1" class="${serverClass}">${inside}</button>`
+      document.body.appendChild(app)
+      const server = query<HTMLElement>(app, 'button')
+      const serverIcon = app.querySelector('span.ico')
+      const isDark = signal(false)
+      const reported: unknown[] = []
+      const stopListening = onHydrationMismatch(({ type, expected, actual }) =>
+        reported.push({ type, expected, actual }),
       )
+      const node = _rsCollapse(TEMPLATE, 'rsc-h-l', 'rsc-h-d', () => isDark())
+      const unmount = hydrateRoot(app, node as unknown as Parameters<typeof hydrateRoot>[1])
+      cleanup.push(() => {
+        stopListening()
+        unmount()
+        app.remove()
+      })
+      // Read before a flush: the class is right as soon as hydration returns.
+      const btn = query<HTMLElement>(app, 'button')
+      expect(btn.className).toBe('rsc-h-l')
+      expect(getComputedStyle(btn).color).toBe('rgb(5, 6, 7)')
       await flush()
-    } finally {
-      console.error = origError
+
+      return { app, server, serverIcon, btn, isDark, reported }
     }
-    // No hydration-mismatch reported — the __isNative swap is intentional.
-    expect(errors.filter((e) => /hydrat|mismatch/i.test(e))).toEqual([])
-    const btn = query<HTMLElement>(app, 'button')
-    // The swap happened: in-DOM node is the freshly-built collapsed clone.
-    expect(btn).not.toBe(ssrNodeBefore)
-    // The baked child subtree is present on the swapped-in node + class parity.
-    expect(btn.querySelector('span.ico')?.textContent).toBe('Save')
-    expect(btn.className).toBe('rsc-h-l')
-    // Reactivity SURVIVES hydration: a mode flip patches the root class in
-    // place (same node) and the baked child subtree is preserved.
-    isDark.set(true)
-    await flush()
-    expect(app.querySelector('button')).toBe(btn) // patched in place, no remount
-    expect(btn.className).toBe('rsc-h-d')
-    expect(btn.querySelector('span.ico')?.textContent).toBe('Save')
-    unmount?.()
-    app.remove()
-    await flush()
+
+    /** One button with the baked inside, whose class follows the mode in place. */
+    async function expectBakedAndLive({ app, btn, isDark }: Awaited<ReturnType<typeof hydrateOver>>) {
+      for (const [dark, cls] of [[false, 'rsc-h-l'], [true, 'rsc-h-d'], [false, 'rsc-h-l']] as const) {
+        isDark.set(dark)
+        await flush()
+        expect(app.querySelectorAll('button').length).toBe(1)
+        expect(app.querySelector('button')).toBe(btn)
+        expect(btn.className).toBe(cls)
+        expect(btn.innerHTML).toBe('<span class="ico">Save</span>')
+      }
+    }
+
+    it('keeps the element and its baked child, reports nothing, follows the mode', async () => {
+      const t = await hydrateOver('rsc-h-l', '<span class="ico">Save</span>')
+      expect(t.btn).toBe(t.server)
+      expect(t.app.querySelector('span.ico')).toBe(t.serverIcon)
+      expect(t.reported).toEqual([])
+      await expectBakedAndLive(t)
+    })
+
+    it('keeps the element when the server rendered the other mode, with the class of this one', async () => {
+      const t = await hydrateOver('rsc-h-d', '<span class="ico">Save</span>')
+      expect(t.btn).toBe(t.server)
+      expect(t.app.querySelector('span.ico')).toBe(t.serverIcon)
+      expect(t.reported).toEqual([])
+      await expectBakedAndLive(t)
+    })
+
+    it.each([
+      ['another text', '<span class="ico">Old</span>', { type: 'text', expected: 'Save', actual: 'Old' }],
+      ['no child', '', { type: 'tag', expected: 'span', actual: 'null' }],
+      ['another element', '<b class="ico">Save</b>', { type: 'tag', expected: 'span', actual: 'b' }],
+      [
+        'one child too many',
+        '<span class="ico">Save</span><i>more</i>',
+        { type: 'tag', expected: 'null', actual: 'i' },
+      ],
+    ])('shows the baked inside when the server sent %s, and reports it once', async (_, inside, mismatch) => {
+      const t = await hydrateOver('rsc-h-l', inside)
+      expect(t.reported).toEqual([mismatch])
+      await expectBakedAndLive(t)
+    })
   })
 
   it('element-child: a baked subtree of ANY depth collapses to ONE _tpl cloneNode (perf signature: mountChild == 1)', async () => {

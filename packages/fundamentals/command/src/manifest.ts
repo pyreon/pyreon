@@ -22,6 +22,7 @@ export default defineManifest({
     'Recents with a bounded recency boost, persisted through any { get, set } storage',
     'createPalette: the state of a palette (pages, grouped ranked rows, async sources with latest-wins and retry of a failed one, the ARIA wiring) with no markup; <CommandPalette> renders it as a modal dialog with focus trap and return, inert background, announcements and windowed long lists',
     'Inert on the server; unregister, dispose and unmount leave no hotkey, listener, computed or effect behind',
+    'resetScope(\'user\') clears the recents, in their storage too; `recents: { perUser: false }` keeps them',
   ],
   longExample: `import { createCommands } from '@pyreon/command'
 
@@ -36,7 +37,7 @@ fuzzyMatch('resume', 'Résumé')?.ranges   // => [[0, 6]]
 fuzzyMatch('xyz', 'New Project')   // => null`),
     entry('rank', '(query, items, getText, options?) => Ranked[]', 'Rank `items` against `query`, best first. `getText` returns one text or several (title, then keywords): the best one counts, and a text after the first is weighted down. Equal scores keep the order of `items`. `boost` adds to the score and `priority` breaks ties; `limit` keeps the best few.', `rank('sa', ['Save', 'Save As…', 'Disable Autosave'], (t) => t).map((r) => r.item)   // => ['Save', 'Save As…', 'Disable Autosave']
 rank('np', ['Open Panel', 'New Project'], (t) => t)[0]!.item   // => 'New Project'`),
-    entry('createRanker', '(getText, options?: { cacheSize? }) => { rank, reset, lastScanned }', 'A ranker that remembers: the prepared (split and folded) texts, bounded by `cacheSize`, and the previous candidates, so a query that extends the previous one on the same list only looks at what matched before. The answer is exactly the one a fresh `rank` gives. Call `reset()` when the texts of the items changed.', `const ranker = createRanker<string>((t) => t)
+    entry('createRanker', '(getText, options?: { maxCacheSize? }) => { rank, reset, lastScanned }', 'A ranker that remembers: the prepared (split and folded) texts, bounded by `maxCacheSize`, and the previous candidates, so a query that extends the previous one on the same list only looks at what matched before. The answer is exactly the one a fresh `rank` gives. Call `reset()` when the texts of the items changed.', `const ranker = createRanker<string>((t) => t)
 const list = ['open', 'close', 'save']
 ranker.rank('o', list).length   // => 2
 (ranker.rank('o', list), ranker.rank('op', list).length)   // => 1
@@ -63,13 +64,13 @@ palette.results().map((r) => r.id)   // => ['save']
 let up = false
 const offline = () => { throw new Error('offline') }
 commands.register({ id: 'users', title: 'Users', children: () => (up ? [{ id: 'ada', title: 'Ada' }] : offline()) })
-const palette = createPalette({ commands, hotkey: false, debounce: 0 })
+const palette = createPalette({ commands, hotkey: false, debounceMs: 0 })
 palette.open('users')
 palette.status()   // => 'error'
 palette.canRetry()   // => true
 (up = true, palette.retry(), palette.status())   // => 'loading'
 (up = true, palette.retry(), palette.canRetry())   // => false`, { since: '0.56.0' }),
-    entry('CommandPalette', '(props: CommandPaletteProps) => VNode', 'A complete palette in a native modal `<dialog>` (import `@pyreon/command/components`): opens on `mod+k`, focus moves to the input, Tab stays inside, the page behind is inert, scroll is locked without a layout shift, Escape goes back a page and then closes, focus returns to what had it, and the close and back buttons work on touch. Pass `palette` (from `createPalette`) or the palette options (`commands`, `hotkey`, `placeholder`, `messages`, `emptyQuery`, `showDisabled`, `filter`, `debounce`). Closed, it renders nothing, so the server and the first client render agree. Give it children to lay it out yourself with the parts.', `import { CommandPalette } from '@pyreon/command/components'
+    entry('CommandPalette', '(props: CommandPaletteProps) => VNode', 'A complete palette in a native modal `<dialog>` (import `@pyreon/command/components`): opens on `mod+k`, focus moves to the input, Tab stays inside, the page behind is inert, scroll is locked without a layout shift, Escape goes back a page and then closes, focus returns to what had it, and the close and back buttons work on touch. Pass `palette` (from `createPalette`) or the palette options (`commands`, `hotkey`, `placeholder`, `messages`, `emptyQuery`, `showDisabled`, `filter`, `debounceMs`). Closed, it renders nothing, so the server and the first client render agree. Give it children to lay it out yourself with the parts.', `import { CommandPalette } from '@pyreon/command/components'
 import { createCommands } from '@pyreon/command'
 import '@pyreon/command/style.css'
 
@@ -131,6 +132,10 @@ routeCommands(routes, { navigate: () => {}, filter: (r) => r.path !== '/' }).map
     { label: 'Narrowing needs the same list', note: '`createRanker` reuses candidates only for the same array and the same options; the registry resets its rankers when a function title changes. If you keep a ranker over texts that change, call `reset()`.' },
     { label: 'Long input is cut', note: 'A query is cut at 128 characters and 8 words, a text is matched on its first 512 units. Both are far beyond a command title.' },
     { label: 'A failed source stays failed until asked again', note: 'Typing the same query does not ask again (the query did not change). Call `palette.retry()`, or render `<CommandError retry />` (the default dialog does), to ask the failed sources again for the current query.' },
+    {
+      label: 'Sign-out',
+      note: '`resetScope(\'user\')` (from `@pyreon/reactivity`) clears the recents, in the `storage` you passed too. Commands registered in a component go with it; those registered at module level stay. `recents: { perUser: false }` keeps the recents.',
+    },
   ],
   since: '0.53.0',
 })

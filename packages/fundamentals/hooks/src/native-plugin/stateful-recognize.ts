@@ -143,6 +143,17 @@ export const recognizePrevious: CallRecognizer = (_call, ctx) => {
   return spec('previous-value', { source, type: ctx.initialType(source) })
 }
 
+/** Whether a function body returns a value itself — a bare `return` and the returns of a function inside it do not. */
+function returnsValue(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(returnsValue)
+  if (node === null || typeof node !== 'object' || isFn(node as AnyNode)) return false
+  const { type, argument } = node as AnyNode
+  if (type === 'FunctionDeclaration') return false
+  if (type === 'ReturnStatement') return argument !== null && argument !== undefined
+
+  return Object.values(node).some(returnsValue)
+}
+
 /** `useUpdateEffect(() => expr, (next, prev) => { … })` — `watch` semantics: skips the first run, then fires per change. */
 export const recognizeUpdateEffect: CallRecognizer = (_call, ctx) => {
   const getter = ctx.unwrap(ctx.args[0]) as AnyNode | undefined
@@ -160,7 +171,7 @@ export const recognizeUpdateEffect: CallRecognizer = (_call, ctx) => {
     return null
   }
   const body = cb.body as AnyNode
-  if (body.type === 'BlockStatement' && JSON.stringify(body).includes('"type":"ReturnStatement"')) {
+  if (body.type === 'BlockStatement' && returnsValue(body)) {
     ctx.report(
       `Component ${ctx.declName}: useUpdateEffect() callbacks that return a cleanup function are not lowered natively (the native observers have no per-run cleanup slot) — so it was DROPPED and will not run on device. Move the cleanup into an onUnmount, or use effect().`,
     )

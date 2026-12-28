@@ -209,10 +209,10 @@ describe('Transition — leave path + unmount:false fallback', () => {
 
   it('child without props → childProps falls back to {} (child?.props ?? {} arm)', () => {
     const show = signal(false)
-    // A bare vnode-like with no `props` field → `child?.props` is undefined →
+    // A vnode without `props` → `child?.props` is undefined →
     // the `?? {}` right arm fires. cloneVNode at the end still works because
     // it spreads `...vnode.props` (undefined spreads to nothing).
-    const propless = { type: 'div', children: ['x'] } as unknown as VNode
+    const propless = { ...h('div', null, 'x'), props: undefined } as unknown as VNode
     const vnode = Transition({ show, children: propless } as any)
     expect(vnode).toBeDefined()
   })
@@ -236,7 +236,7 @@ describe('TransitionItem — leave path + unmount:false fallback + propless chil
 
   it('child without props → childProps falls back to {} (child?.props ?? {} arm)', () => {
     const show = signal(false)
-    const propless = { type: 'div', children: ['x'] } as unknown as VNode
+    const propless = { ...h('div', null, 'x'), props: undefined } as unknown as VNode
     const vnode = TransitionItem({ show, children: propless } as any)
     expect(vnode).toBeDefined()
   })

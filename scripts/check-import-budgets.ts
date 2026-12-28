@@ -10,7 +10,7 @@
  *
  * This gate locks the gzipped size of the CANONICAL MINIMAL IMPORTS that
  * real apps actually write — `mount`-only, `signal`/`computed`/`effect`,
- * a basic `RouterProvider`+`RouterView`+`RouterLink`. If a future change
+ * a basic `RouterProvider`+`RouterView`+`Link`. If a future change
  * makes one of those pull in (say) the animation runtime or the SSR
  * loader helpers, the minimal-import size jumps and this gate fails even
  * though the full-barrel budget is unchanged.

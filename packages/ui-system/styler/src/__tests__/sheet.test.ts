@@ -250,6 +250,26 @@ describe('StyleSheet', () => {
       expect(local.ruleCountForTest()).toBe(afterFirst)
     })
 
+    it('clearAll() removes the inserted rules and keeps each injected bundle once', () => {
+      const local = new StyleSheet()
+      local.clearAll()
+      const texts = () => Array.from((local as unknown as { sheet: CSSStyleSheet }).sheet.cssRules, (rule) => rule.cssText.replace(/\s+/g, ''))
+      local.injectRules([':root{--pair:light}', '[data-theme="dark"]{--pair:dark}'], 'pair', true)
+      const pair = texts()
+      expect(pair).toHaveLength(2)
+      local.insert('color: red;')
+      local.injectRules(['.pyr-collapsed{color:blue}'], 'collapsed')
+      const all = texts()
+      expect(all).toHaveLength(4)
+      const kept = all.filter((_, i) => i !== 2)
+      local.clearAll()
+      expect(texts()).toEqual(kept)
+      // They are still known, so another call or another purge adds nothing.
+      local.injectRules([':root{--pair:light}', '[data-theme="dark"]{--pair:dark}'], 'pair', true)
+      local.clearAll()
+      expect(texts()).toEqual(kept)
+    })
+
     it('injectRules silently tolerates malformed rules in dev (logs warn)', () => {
       const local = new StyleSheet()
       const realSheet = (local as unknown as { sheet: CSSStyleSheet | null }).sheet
@@ -261,7 +281,7 @@ describe('StyleSheet', () => {
         throw new SyntaxError('bad collapsed rule')
       })
       local.injectRules(['malformed not valid CSS'], 'inject-bad')
-      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('injectRules'))).toBe(true)
+      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('[styler] Failed to insert rule'))).toBe(true)
       insertSpy.mockRestore()
       warnSpy.mockRestore()
     })

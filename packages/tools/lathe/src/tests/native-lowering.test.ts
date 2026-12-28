@@ -10,6 +10,10 @@
  * `useQuery` verbatim — zero warnings, and Swift that cannot find the symbol.
  */
 
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createModuleIndex } from '@pyreon/native-compiler'
 import { transform } from './native-plugins'
 import { resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
@@ -123,7 +127,11 @@ describe('generated native modules lower', () => {
       expect(out.code, target).not.toContain('useListBooks')
       // Never silent: the compiler names the hook it did not lower.
       expect(
-        out.warnings.filter((w) => w.startsWith('useListBooks() is a hook that is not inlined') && w.includes('not lowered')),
+        out.warnings.filter(
+          (w) =>
+            w.startsWith('useListBooks() is a hook that is not inlined') &&
+            w.includes('not lowered'),
+        ),
         target,
       ).toHaveLength(1)
     }
@@ -132,16 +140,52 @@ describe('generated native modules lower', () => {
     expect(report.files.map((f) => f.verdict)).toEqual(['web-only', 'web-only'])
   })
 
-  it('BISECT LOCK: splitting the client into another file breaks lowering', () => {
-    // PMTC has no module graph. An imported `api` resolves against nothing, so
-    // the endpoint URL cannot be baked and the query stays web — which is why
-    // the native layout duplicates the client into every tag module.
+  it('BISECT LOCK: a client split into another file is refused without the module index, never a dangling query', () => {
+    // Compiled alone (no module index, as a snippet), an imported `api` resolves against nothing, so the endpoint URL
+    // cannot be baked and the query does not lower. Its data component still READS that query: the compile is refused
+    // with the reason (#5162), where it used to emit a view reading a query nothing declared (a broken build, exit 0).
+    // The generated layout still declares the client in every tag module, which lowers either way.
     const split = nativeModule!.contents.replace(
       /const api = createHttp\([^)]*\)/,
       "import { api } from './client'",
     )
-    const out = transform(split, { target: 'swift' })
-    expect(out.code).not.toContain('PyreonQuery<')
+    expect(split).not.toBe(nativeModule!.contents)
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(() => transform(split, { target }), target).toThrow(
+        /^\[Pyreon\] input\.tsx:\d+:\d+: this statement of a component's body cannot be lowered to iOS\/Android: `api` cannot be read: '\.\/client' was not found/,
+      )
+    }
+    // The verifier reports the refusal as a broken module, naming it.
+    const report = verifyNative([{ path: 'x.native.tsx', contents: split }], transform)
+    expect(report.files.map((f) => f.verdict)).toEqual(['broken', 'broken'])
+    expect(report.files[0]!.warnings.join('\n')).toMatch(/transform threw: \[Pyreon\]/)
+  })
+
+  it('a client split into another file lowers when the build compiles the files together (#5257)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lathe-split-client-'))
+    try {
+      const client = /const api = createHttp\([^)]*\)/.exec(nativeModule!.contents)![0]
+      const imports = nativeModule!.contents
+        .split('\n')
+        .filter((l) => /^import .*from '@pyreon\/(http|validation|validate)'/.test(l))
+        .join('\n')
+      writeFileSync(join(dir, 'client.ts'), `${imports}\nexport ${client}\n`)
+      writeFileSync(
+        join(dir, 'books.native.tsx'),
+        nativeModule!.contents.replace(
+          /const api = createHttp\([^)]*\)/,
+          "import { api } from './client'",
+        ),
+      )
+      for (const target of ['swift', 'kotlin'] as const) {
+        const moduleIndex = createModuleIndex({ compiledModules: [join(dir, 'books.native.tsx')] })
+        const file = join(dir, 'books.native.tsx')
+        const out = transform(readFileSync(file, 'utf8'), { target, filename: file, moduleIndex })
+        expect(out.code, target).toContain('PyreonQuery<')
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

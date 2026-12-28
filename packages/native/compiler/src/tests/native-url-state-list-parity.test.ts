@@ -82,7 +82,7 @@ const RAWS: string[] = [
 /** What the web serializer yields for `raw`, as the repr both harnesses print. Int lists apply the native-only integer rule. */
 function expectedGet(kind: Kind, raw: string): string {
   const def = DEFAULTS[kind]
-  const ser = inferSerializer(DEFAULTS[kind], 'comma')
+  const ser = inferSerializer(DEFAULTS[kind])
   let out = ser.deserialize(raw) as unknown[]
   if (kind === 'ints' && out.some((n) => !Number.isInteger(n) || Math.abs(n as number) > 9007199254740991)) out = def
   return repr(kind, out)
@@ -99,7 +99,7 @@ const SETS: Record<Kind, unknown[][]> = {
 }
 
 const expectedSet = (kind: Kind, list: unknown[]): string => {
-  const ser = inferSerializer(DEFAULTS[kind], 'comma')
+  const ser = inferSerializer(DEFAULTS[kind])
   return ser.serialize(list)
 }
 

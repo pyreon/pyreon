@@ -12,7 +12,6 @@ import type {
   QueryError,
   UseInfiniteQueryResult,
   UseQueryResult,
-  UseSuspenseQueryResult,
 } from '../index'
 
 interface Post {
@@ -24,10 +23,6 @@ describe('QueryData — resolved data type of a query result', () => {
   it('unwraps UseQueryResult (no undefined — that is the signal artifact)', () => {
     expectTypeOf<QueryData<UseQueryResult<Post[]>>>().toEqualTypeOf<Post[]>()
     expectTypeOf<QueryData<UseQueryResult<string, Error>>>().toEqualTypeOf<string>()
-  })
-
-  it('unwraps UseSuspenseQueryResult', () => {
-    expectTypeOf<QueryData<UseSuspenseQueryResult<Post>>>().toEqualTypeOf<Post>()
   })
 
   it('unwraps infinite results to InfiniteData<Page>', () => {

@@ -28,7 +28,7 @@ const TS6 = {
 describe('assertClassicTs — TypeScript 7 diagnosis', () => {
   it('throws an actionable [Pyreon] error on a TS7-shaped module', () => {
     expect(() => assertClassicTs(TS7)).toThrow(
-      /\[Pyreon\].*TypeScript 5\.x or 6\.x.*7\.0\.2.*ScriptTarget.*>=5\.0\.0 <7\.0\.0/s,
+      /\[Pyreon\].*TypeScript 5\.x or 6\.x.*7\.0\.2.*ScriptTarget.*overrides.*remove it for @pyreon\/compiler/s,
     )
   })
 

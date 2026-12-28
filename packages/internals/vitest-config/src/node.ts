@@ -137,6 +137,12 @@ export function defineNodeConfig(
     merged = mergeConfig(merged, nodeExcludeBrowserTests)
   }
   if (opts.overrides) {
+    // Vitest keeps compiled files on disk, under a key that holds the NAME of
+    // each plugin and not its code. After an edit in the compiler, a test
+    // compiled by `pyreon()` would run the output of the old one.
+    if (opts.overrides.plugins?.length) {
+      merged = mergeConfig(merged, { test: { fsModuleCache: false } })
+    }
     merged = mergeConfig(merged, opts.overrides)
   }
   return merged

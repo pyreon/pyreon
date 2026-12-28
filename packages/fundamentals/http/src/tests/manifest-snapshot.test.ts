@@ -25,6 +25,7 @@ describe('gen-docs — http snapshot', () => {
       'http/HttpMiddleware',
       'http/RequestError',
       'http/buildUrl',
+      'http/carryFieldIssues',
       'http/compose',
       'http/createFetchTransport',
       'http/createHttp',

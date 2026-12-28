@@ -422,10 +422,10 @@ export function C() { return (<PyreonUI><Stack><Text>a</Text></Stack></PyreonUI>
     name: '@pyreon/router',
     mechanism: 'pmtc-lowers',
     rationale:
-      'RouterLink/navigation lower onto the native router runtimes (@pyreon/native-router-{swift,kotlin}).',
-    snippet: `import { RouterLink } from '@pyreon/router'
+      'Link/navigation lower onto the native router runtimes (@pyreon/native-router-{swift,kotlin}).',
+    snippet: `import { Link } from '@pyreon/router'
 import { Stack, Text } from '@pyreon/primitives'
-export function C() { return (<Stack><RouterLink to="/about"><Text>About</Text></RouterLink></Stack>) }`,
+export function C() { return (<Stack><Link to="/about"><Text>About</Text></Link></Stack>) }`,
   },
   {
     name: '@pyreon/validate',
@@ -607,7 +607,7 @@ export function C() {
     name: '@pyreon/table',
     mechanism: 'native-container',
     rationale:
-      'ships the PyreonTable native runtime; the useTable() authoring lowering is a documented open refinement.',
+      'createTableState(…) lowers to the native PyreonTableState engine, with column accessors, row ids and a filter; render its rows() with <For>. The TanStack-backed useTable stays web.',
     requiresCoSource: true,
     // Its manifest has declared a nativeFrontend for `createTableState` all
     // along; the registry just never carried a snippet, so the gate could not
@@ -632,7 +632,7 @@ export function C() {
     name: '@pyreon/toast',
     mechanism: 'native-container',
     rationale:
-      'ships the PyreonToast native runtime; the useToast() authoring lowering is a documented open refinement.',
+      'toast(…) and <Toaster> lower to the native PyreonToast runtime, which the package ships. toast.promise() and toast.update() stay web.',
     requiresCoSource: true,
     // Verified: lowers to `PyreonToast.shared.add(...)` / `PyreonToast.add(...)`.
     snippet: `import { toast } from '@pyreon/toast'
@@ -759,7 +759,7 @@ export function C() {
     name: '@pyreon/url-state',
     mechanism: 'partial',
     rationale:
-      "history entries, popstate and the pluggable serializers stay web, but useUrlState(key, 'default') with a STRING default DOES lower, bound to the native router's query. Verified zero-warning on both targets (a typed/number default still warns on this branch — #2943 widens that).",
+      "history entries, popstate and custom serializers stay web, but useUrlState(key, default) DOES lower for a string, number, boolean or list default, bound to the native router's query. The build warns about an option that has no effect there. Verified zero-warning on both targets.",
     snippet: `import { useUrlState } from '@pyreon/url-state'
 import { Stack, Text } from '@pyreon/primitives'
 export function C() {
@@ -1485,7 +1485,7 @@ function resolveRelativeModule(fromFile: string, rel: string): string | undefine
  * package silently fails to cross, and it needs NO toolchain, so it runs on
  * every `validate-fast` rather than only where swiftc lives. Every instance
  * found so far — `createMachine(...)`, `createI18n(...)`, `syncedSignal(...)`,
- * `model(...)`, `rocketstyle(...)`, `attrs(...)`, `RouterLink(...)` — produced
+ * `model(...)`, `rocketstyle(...)`, `attrs(...)`, `Link(...)` — produced
  * ZERO transform warnings, which is exactly why a warning-count gate was blind
  * to all of them.
  *

@@ -24,13 +24,14 @@ if (!RUNTIMES.includes(runtime) || !port) {
 
 const example = exampleDir('fixtures/edge-runtimes')
 const here = import.meta.dirname
-const denoFlags = ['run', '--allow-net', '--allow-read', '--allow-env']
+const denoFlags = ['run', '--no-prompt', '--allow-net', '--allow-env']
 
 const commands: Record<Runtime, [string, string[]]> = {
-  // denoAdapter's own runner — `deno run … dist/main.js`, exactly as documented.
-  deno: [edgeToolBin('deno'), [...denoFlags, join(example, 'dist-deno/main.js')]],
+  // denoAdapter's own runner with the documented permissions: it reads the
+  // client folder and nothing else.
+  deno: [edgeToolBin('deno'), [...denoFlags, `--allow-read=${join(example, 'dist-deno/client')}`, join(example, 'dist-deno/main.js')]],
   // Netlify Edge Functions run on Deno; the host imports the emitted function.
-  netlify: [edgeToolBin('deno'), [...denoFlags, join(here, 'netlify-edge-host.js'), join(example, 'dist-netlify'), port]],
+  netlify: [edgeToolBin('deno'), [...denoFlags, '--allow-read', join(here, 'netlify-edge-host.js'), join(example, 'dist-netlify'), port]],
   // Vercel's Edge Runtime sandbox over the emitted `.vercel/output`.
   vercel: ['node', [join(here, 'vercel-edge-host.mjs'), example, port, edgeToolsDir()]],
   // Cloudflare's own local Pages emulator — the worker runs in workerd.

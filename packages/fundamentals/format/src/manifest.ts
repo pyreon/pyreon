@@ -578,7 +578,7 @@ formatNumber(1234.5) // → "1,234.5"`,
 // provideLocale(() => userSettings.locale())`,
       mistakes: [
         "Calling it outside a component: it applies to the whole page for good (dev warning); use `setLocale`",
-        "Passing an unvalidated tag from request data: a malformed static tag throws; an accessor value that is malformed degrades to the runtime default with a dev warning",
+        "Passing a visitor's tag without matching it against your own list first: it never throws (a malformed tag, as a string or from an accessor, reads as `en` with a dev warning), but a valid tag is not always one you support",
       ],
       seeAlso: ["setLocale", "locale"],
     },
@@ -752,7 +752,7 @@ formatDateTime(Date.UTC(2026, 10, 18, 23, 30), { locale: 'en-US', dateStyle: 'sh
     },
     {
       label: 'Locale tags from data',
-      note: 'A tag you hand to setLocale / provideLocale (static) / setTimeZone is validated and throws a [Pyreon] error if malformed. A tag that arrives at format time (an accessor value, an options.locale) may be request data, so a malformed one degrades to the runtime default with a dev warning instead of throwing.',
+      note: '`setLocale` and `setTimeZone` throw a [Pyreon] error on a malformed value. `provideLocale` and `provideTimeZone` never throw, because the value may be request data: a malformed tag, given as a string or by an accessor, reads as `en` and an unknown zone as `UTC`, with a dev warning. A malformed `options.locale` falls back to the runtime default, also with a dev warning.',
     },
     {
       label: 'Relative time that updates itself',

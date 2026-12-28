@@ -14,7 +14,10 @@ export async function POST(ctx: ApiContext) {
   if (creds instanceof Response) return creds
 
   const result = await signIn(creds.email, creds.password)
-  if ('error' in result) return Response.json({ error: result.error }, { status: 401 })
+
+  if ('error' in result) {
+    return Response.json({ error: result.error }, { status: result.status ?? 401 })
+  }
 
   return Response.json(
     { ok: true },

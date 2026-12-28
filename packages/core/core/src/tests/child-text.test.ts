@@ -10,14 +10,14 @@
  * `@pyreon/core` owns.
  */
 import { signal } from '@pyreon/reactivity'
-import { describe, expect, it } from 'vitest'
-import { _fuse, Fragment, h } from '../index'
-import { _childText, _isStructuralChild, _isVNodeLike } from '../internal'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { _fuse, h } from '../index'
+import { _childText, _isStructuralChild, _resetUnmarkedVNodeWarning, NATIVE_MARK } from '../internal'
 import type { NativeItem, VNode } from '../types'
 
 /** A NativeItem as `_tpl()` / `createTemplate()` returns it. */
 function nativeItem(): NativeItem {
-  return { __isNative: true, el: document.createElement('span'), cleanup: null }
+  return { $$pyreon: NATIVE_MARK, el: document.createElement('span'), cleanup: null }
 }
 
 function Comp(): VNode {
@@ -56,6 +56,13 @@ const TEXT_VALUES: { name: string; value: unknown; text: string }[] = [
   { name: 'a Date', value: new Date(0), text: String(new Date(0)) },
   { name: 'an object with toString', value: { toString: () => 'T' }, text: 'T' },
   { name: 'a plain object', value: { a: 1 }, text: '[object Object]' },
+  {
+    name: 'a plain object with the keys of a VNode',
+    value: JSON.parse('{"type":"b","props":{},"children":["x"],"key":null}'),
+    text: '[object Object]',
+  },
+  { name: 'a plain object with a `toString` key', value: JSON.parse('{"toString":1,"valueOf":2}'), text: '[object Object]' },
+  { name: 'an object without a prototype', value: Object.create(null), text: '[object Object]' },
   { name: 'an object inside an array', value: ['x', { toString: () => 'T' }], text: 'xT' },
   { name: 'a symbol', value: Symbol('s'), text: 'Symbol(s)' },
 ]
@@ -87,43 +94,36 @@ describe('_childText — the text of a child value', () => {
   })
 })
 
-describe('_isVNodeLike — the two object shapes a renderer mounts', () => {
-  it('a VNode from the real h(): element, component, fragment', () => {
-    expect(_isVNodeLike(h('div', null))).toBe(true)
-    expect(_isVNodeLike(h('div', { id: 'a' }, 'x'))).toBe(true)
-    expect(_isVNodeLike(h(Comp, null))).toBe(true)
-    expect(_isVNodeLike(h(Fragment, null, 'a', 'b'))).toBe(true)
+describe('_childText — the dev warning for a hand-built VNode', () => {
+  const handBuilt = { type: 'b', props: {}, children: ['x'] }
+
+  beforeEach(() => {
+    _resetUnmarkedVNodeWarning()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
-  it('a hand-built object with the VNode shape (VNodes carry no brand)', () => {
-    expect(_isVNodeLike({ type: 'div', props: {}, children: [] })).toBe(true)
+  it('says once how to build a VNode', () => {
+    _childText(handBuilt)
+    _childText(['a', handBuilt])
+    expect(console.warn).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(console.warn).mock.calls[0]![0]).toMatch(/^\[Pyreon\] .*build it with JSX or `h\(/)
   })
 
-  it('a NativeItem, which has none of the VNode keys', () => {
-    const item = nativeItem()
-    expect('type' in item).toBe(false)
-    expect(_isVNodeLike(item)).toBe(true)
+  it('says nothing for any other object', () => {
+    _childText(new Date(0))
+    _childText({ type: 'b', props: {} })
+    _childText({ a: 1 })
+    expect(console.warn).not.toHaveBeenCalled()
   })
 
-  it('an object missing any one of type / props / children is not a VNode', () => {
-    expect(_isVNodeLike({ props: {}, children: [] })).toBe(false)
-    expect(_isVNodeLike({ type: 'div', children: [] })).toBe(false)
-    expect(_isVNodeLike({ type: 'div', props: {} })).toBe(false)
-    expect(_isVNodeLike({})).toBe(false)
-  })
-
-  it('__isNative must be exactly true', () => {
-    expect(_isVNodeLike({ __isNative: false })).toBe(false)
-    expect(_isVNodeLike({ __isNative: 1 })).toBe(false)
-  })
-
-  it('a Date, an array and a class instance are not VNodes', () => {
-    class Money {
-      constructor(readonly type: string) {}
-    }
-    expect(_isVNodeLike(new Date(0))).toBe(false)
-    expect(_isVNodeLike(['a'])).toBe(false)
-    expect(_isVNodeLike(new Money('eur'))).toBe(false)
+  it('says nothing in production', () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(_childText(handBuilt)).toBe('[object Object]')
+    expect(console.warn).not.toHaveBeenCalled()
   })
 })
 

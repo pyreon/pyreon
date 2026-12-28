@@ -131,5 +131,12 @@ describe('the verdict', () => {
     expect(verdictLine(t, { failed: 1, verified: 1, unverified: 0, regressed: true })).toBe(
       '✗ regressed against the committed catalog (--check) · 1 failing scenario · 1 verified · 0 unverified',
     )
+    // It stands above, and with the errors thrown away this line is all there is.
+    expect(verdictLine(t, { failed: 0, verified: 1, unverified: 0, unhandledErrors: 1 })).toBe(
+      '✓ no failing scenarios · 1 error after a closed request, see above · 1 verified · 0 unverified',
+    )
+    expect(verdictLine(t, { failed: 1, verified: 1, unverified: 0, unhandledErrors: 2 })).toBe(
+      '✗ 1 failing scenario · 2 errors after a closed request, see above · 1 verified · 0 unverified',
+    )
   })
 })

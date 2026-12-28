@@ -1,10 +1,10 @@
 /**
  * A DOM element's spread argument compiles by ONE rule on every element path.
  *
- * The template path sliced it (`_applyProps(el, sliceExpr(arg))` /
- * `_bindSpread(el, () => (…))`): signals auto-called, prop-derived consts
- * inlined. The h() path — a self-closing element, an element with a
- * component child, every SSR render — left it verbatim, so
+ * The template path sliced it (`_applyProps(el, sliceExpr(arg))`): signals
+ * auto-called, prop-derived consts inlined. The h() path — a self-closing
+ * element, an element with a component child, every SSR render — left it
+ * verbatim, so
  * `<div {...{ onClick: () => count.set(count + 1) }} />` set the signal to its
  * own source text plus "1", and a prop-derived const in it read its setup
  * value. A component's spread was already sliced (`_wrapSpread(sliceExpr(…))`).

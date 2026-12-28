@@ -1,6 +1,7 @@
 import { signal } from '@pyreon/reactivity'
-import { cx } from '@pyreon/core'
+import { cx, Fragment } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
+import { _isVNode } from '@pyreon/core/internal'
 
 // ─── <Tabs> — generic tab strip (PR-K audit H2) ───────────────────────────
 //
@@ -30,13 +31,18 @@ export interface TabsProps {
   class?: string
 }
 
+/** The panels, one per label. In a fragment, or in an app of a compat layer, they are the children of one VNode. */
+function panels(children: VNodeChild): VNodeChild[] {
+  if (_isVNode(children) && children.type === Fragment) return children.children
+
+  return Array.isArray(children) ? children : [children]
+}
+
 export function Tabs(props: TabsProps): VNodeChild {
+  const childs = panels(props.children)
   const items: Array<{ label: string; content: VNodeChild }> =
     props.items
     ?? (props.labels ?? []).map((label, i) => {
-      const childs = Array.isArray(props.children)
-        ? props.children
-        : props.children !== undefined ? [props.children] : []
       return { label, content: childs[i] ?? null }
     })
 

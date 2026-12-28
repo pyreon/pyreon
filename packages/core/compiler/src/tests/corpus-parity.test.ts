@@ -9,7 +9,7 @@
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { corpusParity, type NativeModule } from './_corpus-parity'
+import { corpusFiles, corpusParity, type NativeModule } from './_corpus-parity'
 
 let native: NativeModule | null = null
 
@@ -25,12 +25,38 @@ describe('full-corpus backend parity', () => {
     if (process.env.PYREON_REQUIRE_NATIVE_COMPILER) expect(native).not.toBeNull()
   })
 
-  it('every corpus file compiles identically on JS and Rust', { timeout: 120_000 }, () => {
+  // The corpus is compiled in PARTS, file index modulo PARTS, one test each. As
+  // one test it took up to 61 s of its 120 s timeout on `Coverage (Full)`'s four
+  // packages at once; a part does a quarter of that work under the same timeout.
+  // Together the parts do exactly the work the single test did: every file,
+  // client and SSR, on both backends (the partition test below proves every
+  // file lands in exactly one part). No sampling: every run compiles all of it.
+  const PARTS = 4
+  const files = corpusFiles()
+  const part = (k: number): string[] => files.filter((_, i) => i % PARTS === k)
+  const totals = { files: 0, compilations: 0, jsThrows: 0 }
+
+  it('the parts partition the corpus: every file in exactly one part', () => {
+    const parts = Array.from({ length: PARTS }, (_, k) => part(k))
+    expect(parts.flat().sort()).toEqual([...files].sort())
+    expect(new Set(parts.flat()).size).toBe(files.length)
+    for (const p of parts) expect(p.length).toBeGreaterThan(0)
+  })
+
+  it.each(Array.from({ length: PARTS }, (_, k) => k))(`corpus part %i of ${PARTS} compiles identically on JS and Rust`, (k) => {
     if (!native) return
-    const r = corpusParity(native, null, null)
-    // A corpus that shrank to nothing would pass vacuously.
-    expect(r.files).toBeGreaterThan(2000)
-    expect(r.jsThrows).toBeLessThan(r.compilations / 100)
+    const r = corpusParity(native, null, null, part(k))
+    totals.files += r.files
+    totals.compilations += r.compilations
+    totals.jsThrows += r.jsThrows
     expect(r.headVsJs).toEqual([])
+  }, 120_000)
+
+  it('the parts together covered the whole corpus', () => {
+    if (!native) return
+    // A corpus that shrank to nothing would pass vacuously.
+    expect(totals.files).toBe(files.length)
+    expect(totals.files).toBeGreaterThan(2000)
+    expect(totals.jsThrows).toBeLessThan(totals.compilations / 100)
   })
 })

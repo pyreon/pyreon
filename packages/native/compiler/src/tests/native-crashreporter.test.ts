@@ -21,8 +21,8 @@ export function CrashPage() {
   const crash = useCrashReporter()
   return (
     <Stack gap={3}>
-      <Text data-testid="had-crash">Crashed: {crash.hadCrash}</Text>
-      <Text data-testid="last-crash">Last: {crash.lastCrash}</Text>
+      <Text data-testid="had-crash">Crashed: {crash.hadCrash()}</Text>
+      <Text data-testid="last-crash">Last: {crash.lastCrash()}</Text>
       <Press data-testid="record" onPress={() => crash.recordError("manual")}>
         <Text>Record</Text>
       </Press>

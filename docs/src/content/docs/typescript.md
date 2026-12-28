@@ -29,7 +29,7 @@ yarn add -D @pyreon/typescript
 
 :::
 
-It's a dev dependency — the presets are plain JSON config files that TypeScript reads at type-check time. The package declares a peer dependency on `typescript >=5.9.0 <7.0.0` (TypeScript 7 is excluded).
+It's a dev dependency — the presets are plain JSON config files that TypeScript reads at type-check time. The package declares a peer dependency on `typescript >=5.9.0`, TypeScript 7 included.
 
 ## Quick Start
 
@@ -300,9 +300,11 @@ All presets inherit the JSX wiring from base — you never configure it per proj
 
 When you use `@pyreon/vite-plugin`, it configures Vite's JSX transform (OXC) with the same automatic runtime and import source at *build* time. The preset is what makes `tsc --noEmit` and your editor agree with the bundler at *type-check* time. They're two halves of the same contract — keep them in sync.
 
-### Compat layers override `jsxImportSource`
+### Compat layers
 
-`jsxImportSource` is fixed to `@pyreon/core` in base. If you're running a drop-in compat layer (so existing React/Vue/etc. code resolves to Pyreon), override it in your own config:
+In a [compat project](/docs/react-compat) the Vite plugin sends `react`, `vue` and the others to Pyreon's layer. TypeScript does not read the Vite config, so it needs two things. A project made with `--compat` has both; add them by hand to an older one.
+
+**The JSX types of the layer.** With the ones of `@pyreon/core`, an element refuses some props that are right in the other framework, such as React's `ref` and event types:
 
 ```json title="tsconfig.json (React compat)"
 {
@@ -312,6 +314,48 @@ When you use `@pyreon/vite-plugin`, it configures Vite's JSX transform (OXC) wit
   }
 }
 ```
+
+**The imports of the framework.** Without this file, `import … from 'react'` is an unknown module:
+
+```ts title="src/compat.d.ts"
+declare module 'react' {
+  export * from '@pyreon/react-compat'
+}
+
+declare module 'react-dom' {
+  export * from '@pyreon/react-compat/dom'
+}
+
+declare module 'react-dom/client' {
+  export * from '@pyreon/react-compat/dom'
+}
+
+// Libraries name these in their types; your own code does not need them.
+declare module 'react/jsx-runtime' {
+  export * from '@pyreon/react-compat/jsx-runtime'
+}
+
+declare module 'react/jsx-dev-runtime' {
+  export * from '@pyreon/react-compat/jsx-runtime'
+}
+```
+
+The other layers need the same file with their own imports:
+
+| Layer | Declare | As |
+| --- | --- | --- |
+| Preact | `preact` | `@pyreon/preact-compat` |
+| | `preact/hooks` | `@pyreon/preact-compat/hooks` |
+| | `preact/compat` | `@pyreon/preact-compat/compat` |
+| | `@preact/signals`, `@preact/signals-core` | `@pyreon/preact-compat/signals` |
+| | `preact/jsx-runtime`, `preact/jsx-dev-runtime`, `preact/compat/jsx-runtime`, `preact/compat/jsx-dev-runtime` | `@pyreon/preact-compat/jsx-runtime` |
+| Vue | `vue`, `@vue/reactivity`, `@vue/runtime-core`, `@vue/runtime-dom` | `@pyreon/vue-compat` |
+| | `vue/jsx-runtime`, `vue/jsx-dev-runtime` | `@pyreon/vue-compat/jsx-runtime` |
+| Solid | `solid-js`, `solid-js/web`, `solid-js/store` | `@pyreon/solid-compat` |
+| | `solid-js/jsx-runtime`, `solid-js/jsx-dev-runtime` | `@pyreon/solid-compat/jsx-runtime` |
+| Svelte | `svelte`, `svelte/internal` | `@pyreon/svelte-compat` |
+| | `svelte/store` | `@pyreon/svelte-compat/store` |
+| | `svelte/jsx-runtime`, `svelte/jsx-dev-runtime` | `@pyreon/svelte-compat/jsx-runtime` |
 
 ## Strict-mode gotchas
 
@@ -434,7 +478,7 @@ The pre-existing family — `ExtractProps` (multi-overload-aware), `ComponentFn`
 
 ## Versioning & compatibility
 
-- **Peer dependency:** `typescript >=5.9.0 <7.0.0` — TypeScript 7 is excluded. The presets use options stable in TypeScript 5.9+ (`module: "Preserve"`, `moduleResolution: "Bundler"`, `verbatimModuleSyntax`).
+- **Peer dependency:** `typescript >=5.9.0`. CI typechecks a new app with the `app` preset on TypeScript 7 for each change, and daily on the newest release. The presets use options stable in TypeScript 5.9+ (`module: "Preserve"`, `moduleResolution: "Bundler"`, `verbatimModuleSyntax`).
 - **`@pyreon/core` dependency:** the same Pyreon release (`^` the current version) — for the `@pyreon/core/jsx-runtime` that `jsxImportSource` points at. Your project already depends on `@pyreon/core` if it renders anything.
 - **`sideEffects: false`** — the presets are pure JSON config; nothing in the package executes.
 

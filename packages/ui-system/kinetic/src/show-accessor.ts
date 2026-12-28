@@ -1,3 +1,5 @@
+import { computed, runUntracked } from '@pyreon/reactivity'
+
 /**
  * Normalize a `show` prop to an accessor — reading it from its HOLDER, per
  * call, never once at setup.
@@ -54,12 +56,21 @@
  * visible. The siblings degrade to "the first value wins", which is quieter but
  * not smaller: a frozen callback fires into the closure the parent had at
  * mount, seconds later, with no visual trace at all.
+ *
+ * A computed, and a real boolean: the state machine takes each run of its
+ * `watch` for a change of `show`. `show={items().length > 0}` is evaluated again
+ * with every item, and a second item must not look like a change.
  */
 export const showAccessorFrom = (holder: { show?: unknown }): (() => boolean) => {
-  return () => {
-    const show = holder.show
-    return typeof show === 'function'
-      ? (show as () => boolean)()
-      : ((show as boolean | undefined) ?? true)
+  const read = (): boolean => {
+    const { show } = holder
+
+    return Boolean(typeof show === 'function' ? show() : (show ?? true))
   }
+
+  // An error of the first read ends the setup, so the boundary around the
+  // component takes it. The computed would only report it and go on.
+  runUntracked(read)
+
+  return computed(read)
 }

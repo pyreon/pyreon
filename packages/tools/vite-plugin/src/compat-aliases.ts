@@ -135,14 +135,14 @@ export function _isUnaliasedFrameworkImport(compat: CompatFramework, id: string)
 
 /**
  * Detect whether a file id resolves to a `@pyreon/*` framework-package source
- * (i.e. a published Pyreon package whose .tsx is being pulled in via the
- * `bun` condition workspace-link, NOT user code, NOT an example app).
+ * (i.e. a Pyreon package that is linked from a workspace and read from its
+ * .tsx, NOT user code, NOT an example app).
  *
  * Why this exists: in compat mode, OXC's per-project `importSource` is set
  * to `@pyreon/core` and the resolveId hook redirects `@pyreon/core/jsx-runtime`
  * to the compat package. That's correct for user code (the whole point of
  * compat mode) but WRONG for framework-internal sources like
- * `@pyreon/zero/src/link.tsx`, which need the real `@pyreon/core` runtime.
+ * `@pyreon/zero/src/image.tsx`, which need the real `@pyreon/core` runtime.
  * The fix skips the redirect when the importer is a `@pyreon/*` framework
  * file. Result: published-package consumers (where `@pyreon/zero` resolves
  * to its pre-built `lib/`) and workspace-dev consumers (where it resolves

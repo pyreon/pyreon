@@ -459,8 +459,10 @@ describe('useHead — CSR', () => {
       useHead({ bodyAttrs: { class: 'dark-mode' } })
       return h('div', null)
     }
-    mount(h(HeadProvider, { context: ctx, children: h(Page, null) }), container)
+    const unmount = mount(h(HeadProvider, { context: ctx, children: h(Page, null) }), container)
     expect(document.body.getAttribute('class')).toBe('dark-mode')
+    unmount()
+    expect(document.body.getAttribute('class')).toBeNull()
   })
 
   test('incremental sync updates attributes in place', () => {

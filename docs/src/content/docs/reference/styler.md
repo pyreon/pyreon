@@ -41,14 +41,14 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 | [`useThemeAccessor`](#usethemeaccessor-hook) | hook | Returns the raw `() => T` theme accessor (not a snapshot). |
 | [`ThemeContext`](#themecontext-constant) | constant | The reactive context backing the theme. |
 | [`createSheet`](#createsheet-function) | function | Creates an ISOLATED `StyleSheet` instance (its own FNV-1a dedup cache + rule registry) instead of the shared singleton… |
-| [`StyleSheet`](#stylesheet-class) | class | The CSS injection engine: FNV-1a content hashing, a dedup cache (identical CSS → one rule), and SSR support (collect… |
+| [`StyleSheet`](#stylesheet-class) | class | The CSS injection engine: FNV-1a content hashing, a dedup cache (identical CSS in the same layer → one class and one… |
 | [`sheet`](#sheet-constant) | constant | The process-wide singleton `StyleSheet` that `styled()` / `css` / `keyframes` / `createGlobalStyle` inject into by… |
 | [`resolve`](#resolve-function) | function | Low-level: resolve a tagged-template (strings + interpolations) against a `props` object into a final CSS string… |
 | [`normalizeCSS`](#normalizecss-function) | function | Normalizes a raw CSS string (whitespace/format canonicalization) so identical-intent CSS hashes to the same FNV-1a key… |
 | [`resolveValue`](#resolvevalue-function) | function | Resolves a SINGLE interpolation against `props`: invokes function interpolations with `props`, flattens nested… |
 | [`clearNormCache`](#clearnormcache-function) | function | Clears the `normalizeCSS` memo cache. |
-| [`buildProps`](#buildprops-function) | function | Builds the final prop object forwarded to the rendered element: merges the generated class, drops `$`-transient props,… |
-| [`filterProps`](#filterprops-function) | function | Returns a copy of `props` keeping ONLY known HTML attributes plus `data-*` / `aria-*` (an allowlist, not a denylist);… |
+| [`buildProps`](#buildprops-function) | function | Builds the final prop object forwarded to the rendered element: puts the generated class in front of the `class` prop… |
+| [`filterProps`](#filterprops-function) | function | Returns a copy of `props` keeping ONLY what a DOM element takes (an allowlist, not a denylist): the attributes of the… |
 | [`isDynamic`](#isdynamic-function) | function | True when an interpolation is a function (signal accessor / props reader) — i.e. |
 | [`hash / hashUpdate / hashFinalize / HASH_INIT`](#hash-hashupdate-hashfinalize-hash_init-function) | function | The FNV-1a non-cryptographic hash styler uses for compact, deduped class names + rule keys. |
 
@@ -94,7 +94,7 @@ const Card = styled(Stack)`
 styled: ((tag: Tag, options?: StyledOptions) => TagTemplateFn) & { div: TagTemplateFn; span: TagTemplateFn; /* …all HTML tags via Proxy */ }
 ```
 
-Component factory. `styled('div')`, `styled(MyComp)`, and `styled.div` (Proxy sugar) are all tagged templates returning a `ComponentFn` that injects a generated class. Tagged-template interpolations are called with the live `props` object (theme included), so a function interpolation reading `p.theme.color` / signal-driven values works and puts the component on the dynamic resolve path. Supports the polymorphic `as` prop and `$`-prefixed TRANSIENT props (consumed by styles, NOT forwarded to the DOM); `innerRef` is accepted as an alias for `ref`. `options` takes `shouldForwardProp(prop)` (per-component DOM prop filter — replaces the default allowlist) and `layer` (wrap the generated rules in `@layer <name>`; a NAMED `@layer x { … }` block written inside the template goes to the top-level layer `x` under the same class, not a sublayer — the framework order is `@layer elements, rocketstyle, instance;`, declared once per sheet). A template with NO function interpolation is resolved and injected ONCE, when the component is defined; per-definition caching keys generated classes so repeat mounts skip re-resolution.
+Component factory. `styled('div')`, `styled(MyComp)`, and `styled.div` (Proxy sugar) are all tagged templates returning a `ComponentFn` that injects a generated class. Over a component that `styled()` made, it adds a level: `styled(Base)` renders the element of `Base` with the class of `Base` and one of its own, whose rule always comes later, so the outer CSS wins and selectors that name the class of `Base` still match; the props reach the CSS of every level, `as` keeps the CSS of all, each level keeps its own `layer`, and a prop reaches the element only if the `shouldForwardProp` of every level allows it, a `$` prop never. Any other component gets the class in its `class` prop. Tagged-template interpolations are called with the live `props` object (theme included), so a function interpolation reading `p.theme.color` / signal-driven values works and puts the component on the dynamic resolve path. Supports the polymorphic `as` prop and `$`-prefixed TRANSIENT props (consumed by styles, NOT forwarded to the DOM); `innerRef` is accepted as an alias for `ref`. `options` takes `shouldForwardProp(prop)` (per-component DOM prop filter — replaces the default allowlist) and `layer` (wrap the generated rules in `@layer <name>`; a NAMED `@layer x { … }` block written inside the template goes to the top-level layer `x` under the same class, not a sublayer — the framework order is `@layer elements, rocketstyle, instance;`, declared once per sheet). A template with NO function interpolation is resolved and injected ONCE, when the component is defined; per-definition caching keys generated classes so repeat mounts skip re-resolution.
 
 **Example**
 
@@ -111,8 +111,10 @@ const Button = styled("button")`
 **Common mistakes**
 
 - Expecting `$`-prefixed props to reach the DOM — they are transient by design (consumed by the template, stripped before forwarding). Use a non-`$` name if the attribute must land on the element
-- Destructuring `props` in the interpolation (`${({ theme }) => …}`) and being surprised it does not update on a whole-theme swap — read `props.theme` lazily; the theme context is reactive and the styled resolver re-runs on swap
+- Expecting a mounted `styled()` component to follow a whole-theme swap — it reads the theme once, when it mounts. rocketstyle components follow it; a plain one takes a CSS variable for a colour that changes, or is remounted
 - Passing a resolved value where a function interpolation is needed for reactivity — `${signal()}` snapshots once at definition; use `${() => signal()}` (or `${(p) => p.x}`) to stay on the dynamic path
+- Interpolating a value the app does not control (user input, a profile colour) — an interpolation is CSS source. The sheet keeps it inside the rule of its component (a declaration that would end the rule is not used, development builds warn), but a balanced value can still add declarations, and in `createGlobalStyle` it is CSS for the whole page. Pass it through the `style` prop or a CSS variable: `<Badge style={{ "--badge-color": user.color }} />` with `color: var(--badge-color)`
+- Restyling through another component (`styled(Plain)` where `Plain` renders a `styled()` one, or an `attrs()` / `rocketstyle()` one) and expecting the outer CSS to win always — the rule written later wins then, which is the inner one when only it depends on props. Use `styled(Base)` directly, or give the inner one a `layer`: CSS without one wins over it
 - Using `styled.div` and expecting a different identity per call — the Proxy returns the same tag template fn shape; per-definition caches key on the template, not the call site
 - Enumerating the props inside an interpolation or a helper it calls (`({ theme, ...rest }) => …`, `Object.keys(props)`, `{ ...props }`) — the class cache records which props the styles read, and styles that enumerate them may depend on any prop, so that component's class is never cached and every mount re-resolves. Read the props you need by name
 - Calling a FUNCTION prop inside an interpolation to compute CSS — the class cache keys a function prop by presence (handlers change identity per instance), so every instance gets the first one's result. Pass the computed value as a primitive prop instead
@@ -184,7 +186,7 @@ const Spinner = styled("div")`animation: ${spin} 1s linear infinite;`
 createGlobalStyle(strings: TemplateStringsArray, ...values: Interpolation[]): ComponentFn
 ```
 
-Returns a `ComponentFn` that injects GLOBAL CSS (resets, `:root` tokens, body styles) when MOUNTED — it is not a side-effecting call. Render the returned component once near the app root. The injected rule PERSISTS for the document's lifetime, deduped by content hash — like emotion's `injectGlobal`, and UNLIKE styled-components' `createGlobalStyle`, it is NOT removed on unmount (a global reset shouldn't vanish when the mounting component re-renders away). A template with NO function interpolation is injected immediately, when `createGlobalStyle` is called — rendering the component is then a no-op. A template WITH function interpolations resolves when the component mounts, ONCE per mount, against its props plus a snapshot of the theme; it does not re-resolve when a signal or the theme changes later, and each distinct resolution adds another persistent rule.
+Returns a `ComponentFn` that injects GLOBAL CSS (resets, `:root` tokens, body styles) when MOUNTED — it is not a side-effecting call. Render the returned component once near the app root. The injected rule PERSISTS for the document's lifetime, deduped by content hash — like emotion's `injectGlobal`, and UNLIKE styled-components' `createGlobalStyle`, it is NOT removed on unmount (a global reset shouldn't vanish when the mounting component re-renders away). A template with NO function interpolation is injected immediately, when `createGlobalStyle` is called — rendering the component is then a no-op. A template WITH function interpolations resolves when the component mounts, ONCE per mount, against its props plus a snapshot of the theme; it does not re-resolve when a signal or the theme changes later, and each distinct resolution adds another persistent rule. At equal specificity the later rule wins, on the server as on the client: a static global has its place where it is defined, a dynamic one comes after the static components.
 
 **Example**
 
@@ -352,7 +354,7 @@ const shadowSheet = createSheet({ /* StyleSheetOptions */ })
 class StyleSheet { constructor(options?: StyleSheetOptions) }
 ```
 
-The CSS injection engine: FNV-1a content hashing, a dedup cache (identical CSS → one rule), and SSR support (collect rules to a string on the server, hydrate on the client). `sheet` is the process singleton; `createSheet()` wraps `new StyleSheet()`. Direct instantiation is for custom integrations (server frameworks collecting critical CSS, test harnesses).
+The CSS injection engine: FNV-1a content hashing, a dedup cache (identical CSS in the same layer → one class and one rule), and SSR support (collect rules to a string on the server, hydrate on the client). `sheet` is the process singleton; `createSheet()` wraps `new StyleSheet()`. Direct instantiation is for custom integrations (server frameworks collecting critical CSS, test harnesses). `insert(cssText, layer?)` returns a class and keeps its rule for the next use. `hold(cssText)` is for CSS whose variants depend on the visitors, such as the variables of a chosen theme: it returns `{ className, release }`, and the rule ends with its last user in the browser and with the request on the server.
 
 **Example**
 
@@ -365,6 +367,7 @@ const s = new StyleSheet({ /* options */ })
 **Common mistakes**
 
 - Instantiating `new StyleSheet()` in app code — use the exported `sheet` singleton (or `createSheet()` for explicit isolation); a stray instance will not be where `styled()` injects
+- Keeping the class of `hold()` in a cache, or never calling its `release` in the browser — the rule goes when the last holder releases it, or stays for good. Use `insert()` for a class that is used again
 
 **See also:** `createSheet` · `sheet`
 
@@ -376,7 +379,7 @@ const s = new StyleSheet({ /* options */ })
 sheet: StyleSheet
 ```
 
-The process-wide singleton `StyleSheet` that `styled()` / `css` / `keyframes` / `createGlobalStyle` inject into by default. For SSR, render the app and then emit `sheet.getStyleTag(nonce?)` (a complete `<style>` tag) or `sheet.getStyles()` (the CSS text) into the document head; do not mutate it directly. `sheet.setRootVariables(css)` owns ONE replaceable root-variables block (what `<PyreonUI>` writes its `cssVariables` `:root` block into): each call replaces the previous block, server side it is per request and emitted first.
+The process-wide singleton `StyleSheet` that `styled()` / `css` / `keyframes` / `createGlobalStyle` inject into by default. For a page that the browser hydrates, render the app and then put `sheet.getStyleTag(nonce?)` into the document head: only its tags can be taken over by the client. `sheet.getStyles()` is the bare CSS text, for an e-mail or a file; in a hand-written `<style data-pyreon-styler>` a change of the theme with `cssVariables` has no effect. Do not mutate the sheet directly. `sheet.setRootVariables(css)` owns ONE replaceable root-variables block (what `<PyreonUI>` writes its `cssVariables` `:root` block into): each call replaces the previous block, server side it is per request. The block has an element of its own in front of the rules, on the server and on the client, so a global style can change a variable of the theme.
 
 **Example**
 
@@ -472,23 +475,23 @@ afterEach(() => clearNormCache())
 ### `buildProps` `function`
 
 ```ts
-buildProps(rawProps: Record<string, any>, generatedCls: string, isDOM: boolean, customFilter?: (prop: string) => boolean): Record<string, any>
+buildProps(rawProps: Record<string, any>, generatedCls: string | (() => string), target: string | boolean, customFilter?: (prop: string) => boolean, textClass?: boolean): Record<string, any>
 ```
 
-Builds the final prop object forwarded to the rendered element: merges the generated class, drops `$`-transient props, and (for DOM targets) filters non-DOM attributes — `customFilter` overrides per-component. **Copies DESCRIPTORS, not values**, so compiler-emitted reactive (`_rp` getter) props survive forwarding instead of collapsing to a static snapshot.
+Builds the final prop object forwarded to the rendered element: puts the generated class in front of the `class` prop (any value a plain element takes: text, a list, an object, an accessor), makes the class a getter when that prop is live or `generatedCls` is a function (called with every read; `textClass` calls a function once unless the prop is live), drops `$`-transient props, and (for DOM targets) filters non-DOM attributes — `customFilter` overrides per-component. `target` is the tag of a DOM element, or `false` for a component; `true` is a DOM element whose tag is not known, which drops the attributes that only some elements have (`label`, `color`). **Copies DESCRIPTORS, not values**, so compiler-emitted reactive (`_rp` getter) props survive forwarding instead of collapsing to a static snapshot.
 
 **Example**
 
 ```tsx
 import { buildProps } from "@pyreon/styler"
 
-const forwarded = buildProps(rawProps, "sc-abc123", true)
+const forwarded = buildProps(rawProps, "sc-abc123", "button")
 ```
 
 **Common mistakes**
 
 - Re-implementing prop forwarding with `result[key] = source[key]` — that fires getters and freezes reactive props to a one-time value. styler uses descriptor copy specifically to preserve the `_rp` getter contract; any custom forwarder must do the same
-- Passing `isDOM: true` for a component target — DOM-attr filtering will strip props the wrapped component legitimately needs
+- Passing a tag or `true` for a component target — DOM-attr filtering will strip props the wrapped component legitimately needs
 - Assuming a `customFilter` still strips `$`-props — on a DOM target, a custom filter REPLACES the default allowlist entirely, `$`-transient handling included; return `false` for `$`-prefixed names yourself
 
 **See also:** `filterProps` · `styled`
@@ -498,17 +501,17 @@ const forwarded = buildProps(rawProps, "sc-abc123", true)
 ### `filterProps` `function`
 
 ```ts
-filterProps(props: Record<string, unknown>): Record<string, unknown>
+filterProps(props: Record<string, unknown>, tag?: string): Record<string, unknown>
 ```
 
-Returns a copy of `props` keeping ONLY known HTML attributes plus `data-*` / `aria-*` (an allowlist, not a denylist); `$`-transient props and `as` are always dropped, and any unknown prop name is dropped too. It is the default DOM-safety filter `buildProps` applies for element targets, exposed for consumers doing their own forwarding. Own enumerable keys only; descriptor-preserving, same reactive-prop rationale as `buildProps`.
+Returns a copy of `props` keeping ONLY what a DOM element takes (an allowlist, not a denylist): the attributes of the HTML standard in both spellings (`tabindex`, `tabIndex`), event handlers (`on` and a capital letter), and every name with a dash (`data-*`, `aria-*`). With a `tag`, also the attributes that only some elements have: `label` on `<option>`, `color` on `<link>`. An SVG name without a dash (`viewBox`) needs `shouldForwardProp`. `$`-transient props and `as` are always dropped, and any unknown prop name is dropped too. It is the default DOM-safety filter `buildProps` applies for element targets, exposed for consumers doing their own forwarding. Own enumerable keys only; descriptor-preserving, same reactive-prop rationale as `buildProps`.
 
 **Example**
 
 ```tsx
 import { filterProps } from "@pyreon/styler"
 
-const domSafe = filterProps(props)
+const domSafe = filterProps(props, "input")
 ```
 
 **See also:** `buildProps`
@@ -565,7 +568,7 @@ hashFinalize(hashUpdate(hashUpdate(HASH_INIT, "a"), "b")) === hash("ab")
 
 > **css / keyframes return lazy values, not strings:** The `css` tagged template yields a `CSSResult` (resolved on use, never injected by itself); `keyframes` stringifies to an animation NAME and injects its `@keyframes` rule at CALL time; `createGlobalStyle` returns a `ComponentFn` — a fully static template injects at call time, a dynamic one when the component mounts.
 
-> **Theme context is reactive:** `useTheme()` is a snapshot; `useThemeAccessor()` is the tracking accessor. `styled` / `useCSS` templates already track the theme through their resolver, so whole-theme swaps re-resolve CSS + swap class names WITHOUT remounting the VNode. Destructuring `useTheme()` and reading outside a reactive scope freezes the value.
+> **Theme context is reactive:** `useTheme()` is a snapshot; `useThemeAccessor()` is the tracking accessor. rocketstyle components track the theme, so a whole-theme swap gives them a new class WITHOUT remounting. A plain `styled()` component resolves its CSS once, when it mounts. Destructuring `useTheme()` and reading outside a reactive scope freezes the value.
 
 > **Prop forwarding copies descriptors:** `buildProps` / `filterProps` copy property DESCRIPTORS (not values) so compiler-emitted `_rp` getter props keep their reactive subscription end-to-end. Any custom prop-forwarding wrapper layered on styler MUST do the same — plain `result[k] = src[k]` silently collapses signal-driven props to a one-time snapshot.
 

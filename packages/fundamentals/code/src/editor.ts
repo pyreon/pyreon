@@ -214,6 +214,8 @@ export function createEditor(config: EditorConfig = {}): EditorInstance {
   const editableCompartment = new Compartment()
   const extraKeymapCompartment = new Compartment()
   const keyModeCompartment = new Compartment()
+  // Vim, once its package is loaded.
+  let keyMode: Extension = []
 
   // ── Computed ─────────────────────────────────────────────────────────
 
@@ -359,7 +361,8 @@ export function createEditor(config: EditorConfig = {}): EditorInstance {
       // CSP: CodeMirror's injected `<style>` carries the page's nonce (#4825 class).
       ...(nonce ? [EditorView.cspNonce.of(nonce)] : []),
 
-      // Keymaps
+      // Keymaps. Vim comes first: the default keymap has its own Enter, Backspace and Escape.
+      keyModeCompartment.of(keyMode),
       keymap.of([
         ...closeBracketsKeymap,
         ...defaultKeymap,
@@ -382,7 +385,6 @@ export function createEditor(config: EditorConfig = {}): EditorInstance {
       readOnlyCompartment.of(EditorState.readOnly.of(readOnly.peek())),
       editableCompartment.of(EditorView.editable.of(editable.peek())),
       extraKeymapCompartment.of(customKeymap()),
-      keyModeCompartment.of([]),
 
       // Update listener — sync CM changes to signal
       EditorView.updateListener.of((update) => {
@@ -631,6 +633,7 @@ export function createEditor(config: EditorConfig = {}): EditorInstance {
           readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly.peek())),
           editableCompartment.reconfigure(EditorView.editable.of(editable.peek())),
           extraKeymapCompartment.reconfigure(customKeymap()),
+          keyModeCompartment.reconfigure(keyMode),
         ],
       })
     }
@@ -869,35 +872,33 @@ export function createEditor(config: EditorConfig = {}): EditorInstance {
     })
   }
 
-  // ── Vim / Emacs mode loading ───────────────────────────────────────
+  // ── Vim mode loading ───────────────────────────────────────────────
 
   async function loadKeyMode(): Promise<void> {
     // pyreon-lint-disable-next-line pyreon/no-peek-in-tracked
     const v = view.peek()
     if (!v) return
-    if (!enableVim && !enableEmacs) return
 
-    if (enableVim && enableEmacs && process.env.NODE_ENV !== 'production') {
+    if (enableEmacs && process.env.NODE_ENV !== 'production') {
       console.warn(
-        '[Pyreon] @pyreon/code: both `vim` and `emacs` are enabled — they bind the same keys, so only one ' +
-          'can be active. Using vim; set one of them to false.',
+        '[Pyreon] @pyreon/code: `emacs: true` has no effect for now, because the Emacs package loses its key ' +
+          `bindings in a production bundle. The editor uses ${enableVim ? 'the Vim keys' : 'the default keymap'}.`,
       )
     }
 
-    // Use string concat to prevent Vite from statically analyzing these optional imports
-    const pkg = enableVim ? '@replit/codemirror-' + 'vim' : '@replit/codemirror-' + 'emacs'
+    if (!enableVim) return
+
     try {
-      const mod = await import(/* @vite-ignore */ pkg)
+      keyMode = (await import('@replit/codemirror-vim')).vim()
+
       // Disposed or re-created while the mode package loaded.
       if (view.peek() !== v) return
-      v.dispatch({
-        effects: keyModeCompartment.reconfigure(enableVim ? mod.vim() : mod.emacs()),
-      })
+      v.dispatch({ effects: keyModeCompartment.reconfigure(keyMode) })
     } catch (err) {
       if (process.env.NODE_ENV !== 'production') {
         console.warn(
-          `[Pyreon] @pyreon/code: \`${enableVim ? 'vim' : 'emacs'}: true\` needs the optional peer ` +
-            `\`${pkg}\` — install it. The editor keeps the default keymap.`,
+          '[Pyreon] @pyreon/code: `vim: true` has no effect, because "@replit/codemirror-vim" could not be loaded. ' +
+            'Install it: bun add @replit/codemirror-vim (or npm/pnpm/yarn). The editor uses the default keymap.',
           err,
         )
       }

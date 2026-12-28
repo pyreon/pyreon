@@ -2,13 +2,13 @@ import { _rp, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createRouter, RouterLink, RouterProvider } from '../index'
+import { createRouter, Link, RouterProvider } from '../index'
 import { setActiveRouter } from '../router'
 
-describe('RouterLink forwards reactive attributes live', () => {
+describe('Link forwards reactive attributes live', () => {
   afterEach(() => setActiveRouter(null))
 
-  it('a signal-driven aria-label / class / title on RouterLink updates the <a>', () => {
+  it('a signal-driven aria-label / class / title on Link updates the <a>', () => {
     const label = signal('first')
     const cls = signal('a')
     const router = createRouter({ routes: [{ path: '/', component: () => h('div', null) }], mode: 'hash' })
@@ -18,7 +18,7 @@ describe('RouterLink forwards reactive attributes live', () => {
       h(
         RouterProvider,
         { router },
-        h(RouterLink, {
+        h(Link, {
           to: '/x',
           id: 'l',
           'aria-label': _rp(() => label()),

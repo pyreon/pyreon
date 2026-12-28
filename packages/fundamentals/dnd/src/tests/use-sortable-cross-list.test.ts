@@ -27,7 +27,7 @@ vi.mock('@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter', () => ({
 vi.mock('@atlaskit/pragmatic-drag-and-drop/utils/combine', () => ({
   combine: (...fns: any[]) => () => fns.forEach((fn) => fn?.()),
 }))
-vi.mock('@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge', () => ({
+vi.mock('../closest-edge', () => ({
   attachClosestEdge: (data: any) => data,
   extractClosestEdge: (data: any) => data?.__edge ?? 'top',
 }))

@@ -1,3 +1,4 @@
+import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
@@ -110,10 +111,10 @@ function withProvider(client: QueryClient, component: () => void): () => void {
   document.body.appendChild(el)
   const unmount = mount(
     <QueryClientProvider client={client}>
-      {() => {
+      {h(() => {
         component()
         return null
-      }}
+      }, null)}
     </QueryClientProvider>,
     el,
   )
@@ -324,14 +325,14 @@ describe('useSSE', () => {
 
     lastMockES()._simulateError()
     expect(sse!.status()).toBe('error')
-    expect(sse!.error()).not.toBeNull()
+    expect(sse!.error()).not.toBeUndefined()
     expect(errors).toHaveLength(1)
     unmount()
   })
 
   it('auto-reconnects when EventSource closes', async () => {
     // Fake timers eliminate wall-clock dependence on CI — the previous real
-    // setTimeout(100ms) could resolve before the scheduled reconnectDelay(50)
+    // setTimeout(100ms) could resolve before the scheduled reconnectDelayMs(50)
     // timer actually fired under shared-runner load. Narrow fake-timer scope
     // (only the reconnect scheduler uses setTimeout; signals/effects in
     // useSSE are synchronous) keeps this safe despite the general
@@ -344,7 +345,7 @@ describe('useSSE', () => {
         useSSE({
           url: 'http://example.com/events',
           reconnect: true,
-          reconnectDelay: 50,
+          reconnectDelayMs: 50,
         })
       })
 
@@ -398,7 +399,7 @@ describe('useSSE', () => {
       sse = useSSE({
         url: 'http://example.com/events',
         reconnect: true,
-        reconnectDelay: 50,
+        reconnectDelayMs: 50,
       })
     })
 
@@ -417,7 +418,7 @@ describe('useSSE', () => {
       useSSE({
         url: 'http://example.com/events',
         reconnect: true,
-        reconnectDelay: 10,
+        reconnectDelayMs: 10,
         maxReconnectAttempts: 2,
       })
     })
@@ -623,14 +624,14 @@ describe('useSSE', () => {
       useSSE({
         url: 'http://example.com/events',
         reconnect: true,
-        reconnectDelay: 20,
+        reconnectDelayMs: 20,
       })
     })
 
     lastMockES()._simulateOpen()
     unmount()
 
-    // Wait longer than reconnectDelay — should not create new connections
+    // Wait longer than reconnectDelayMs — should not create new connections
     await new Promise((r) => setTimeout(r, 80))
     expect(mockInstances).toHaveLength(1)
   })
@@ -643,11 +644,11 @@ describe('useSSE', () => {
       sse = useSSE({ url: 'http://example.com/events' })
     })
 
-    expect(sse!.data()).toBeNull()
+    expect(sse!.data()).toBeUndefined()
     unmount()
   })
 
-  it('error() starts as null and is set on error', () => {
+  it('error() starts as undefined and is set on error', () => {
     const client = makeClient()
     let sse: UseSSEResult<string> | null = null
 
@@ -658,10 +659,10 @@ describe('useSSE', () => {
       })
     })
 
-    expect(sse!.error()).toBeNull()
+    expect(sse!.error()).toBeUndefined()
 
     lastMockES()._simulateError()
-    expect(sse!.error()).not.toBeNull()
+    expect(sse!.error()).not.toBeUndefined()
 
     unmount()
   })
@@ -678,13 +679,13 @@ describe('useSSE', () => {
     })
 
     lastMockES()._simulateError()
-    expect(sse!.error()).not.toBeNull()
+    expect(sse!.error()).not.toBeUndefined()
 
     // Manually reconnect
     sse!.reconnect()
     lastMockES()._simulateOpen()
 
-    expect(sse!.error()).toBeNull()
+    expect(sse!.error()).toBeUndefined()
     expect(sse!.status()).toBe('connected')
 
     unmount()
@@ -770,7 +771,7 @@ describe('useSSE', () => {
       useSSE({
         url: 'http://example.com/events',
         reconnect: true,
-        reconnectDelay: 10,
+        reconnectDelayMs: 10,
         onOpen: (event) => openEvents.push(event),
       })
     })
@@ -861,7 +862,7 @@ describe('useSSE', () => {
       useSSE({
         url: 'http://example.com/events',
         reconnect: true,
-        reconnectDelay: 10,
+        reconnectDelayMs: 10,
         maxReconnectAttempts: 2,
       })
     })

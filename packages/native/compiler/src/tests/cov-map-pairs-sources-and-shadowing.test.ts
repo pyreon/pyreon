@@ -24,7 +24,8 @@ describe('map pairs: annotated, from a set, and a shadowing parameter', () => {
   it('Swift', () => {
     const { code, warnings } = transform(SRC, { target: 'swift' })
     expect(warnings).toEqual([])
-    expect(code).toContain('PyreonMap(names.map { x in (x, x.utf16.count) })')
+    // The `Map<string, number>` annotation names the dictionary's types.
+    expect(code).toContain('PyreonMap<String, Int>(names.map { x in (x, x.utf16.count) })')
     expect(code).toContain('PyreonMap(tags.map { t in (t, true) })')
     // `x` is the Double local again after the pairs.
     expect(code).toContain('pyreonNumberString(x * Double(2))')

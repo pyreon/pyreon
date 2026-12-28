@@ -38,8 +38,8 @@ const RESOLVED_REPORT_ID = `\0${REPORT_ID}`
 
 export const NO_BUILD_DEPS =
   '[Pyreon] loom build needs Vite and the zero stack, which are not installed in this project.\n' +
-  '  Install them as dev dependencies:\n\n' +
-  '    bun add -d vite @pyreon/vite-plugin @pyreon/zero\n\n' +
+  '  Install them as dev dependencies (with Bun here; npm, pnpm and yarn work too):\n\n' +
+  '    bun add -D vite @pyreon/vite-plugin @pyreon/zero\n\n' +
   '  `loom scan` does not need any of them and keeps working without them.'
 
 /**

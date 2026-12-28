@@ -1,15 +1,16 @@
-import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
 import { batch } from '@pyreon/reactivity'
 import type {
   DefaultError,
   MutateFunction,
+  MutationCache,
   MutationObserverOptions,
   MutationObserverResult,
 } from '@tanstack/query-core'
+import type { Flight } from '@pyreon/reactivity/internal'
 import { MutationObserver } from '@tanstack/query-core'
-import { _useHookClient } from './query-client'
-import { makeResultProto } from './result-proto'
+import { _onHookEnd, _useHookClient } from './query-client'
+import { errorOf, makeResultProto } from './result-proto'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -25,7 +26,7 @@ const MutationResultProto = makeResultProto<
 >({
   result: (c) => c,
   data: (c) => c.data,
-  error: (c) => c.error ?? null,
+  error: errorOf,
   status: (c) => c.status,
   isPending: (c) => c.isPending,
   isSuccess: (c) => c.isSuccess,
@@ -42,8 +43,10 @@ export interface UseMutationResult<
   /** Raw signal — full observer result. Fine-grained accessors below are preferred. */
   result: Signal<MutationObserverResult<TData, TError, TVariables, TContext>>
   data: Signal<TData | undefined>
-  error: Signal<TError | null>
+  error: Signal<TError | undefined>
   status: Signal<'idle' | 'pending' | 'success' | 'error'>
+  /** The same signal as `isPending`, under the name every Pyreon source has. */
+  pending: Signal<boolean>
   isPending: Signal<boolean>
   isSuccess: Signal<boolean>
   isError: Signal<boolean>
@@ -95,6 +98,10 @@ export interface MutationOptions<
  *   invalidates: [['posts']], // auto-invalidates on success
  * })
  * ```
+ *
+ * `resetScope('user')` ends every mutation in flight: no callback runs, and
+ * `mutateAsync` rejects with an `AbortError`. A sign-out does everything in its
+ * `mutationFn`, or says `perUser: false` when it needs `onSuccess`.
  */
 export function useMutation<
   TData = unknown,
@@ -142,7 +149,7 @@ export function useMutation<
   const slots: {
     result?: Signal<Result>
     data?: Signal<TData | undefined>
-    error?: Signal<TError | null>
+    error?: Signal<TError | undefined>
     status?: Signal<'idle' | 'pending' | 'success' | 'error'>
     isPending?: Signal<boolean>
     isSuccess?: Signal<boolean>
@@ -154,7 +161,7 @@ export function useMutation<
     batch(() => {
       if (slots.result) slots.result.set(r)
       if (slots.data) slots.data.set(r.data)
-      if (slots.error) slots.error.set(r.error ?? null)
+      if (slots.error) slots.error.set(errorOf(r))
       if (slots.status) slots.status.set(r.status)
       if (slots.isPending) slots.isPending.set(r.isPending)
       if (slots.isSuccess) slots.isSuccess.set(r.isSuccess)
@@ -163,7 +170,26 @@ export function useMutation<
     })
   })
 
-  onUnmount(() => unsub())
+  _onHookEnd(client, unsub)
+
+  // The caller's promise is one of its own, so that `resetScope()` can end it
+  // while the request is still on its way (see `Flight` in @pyreon/reactivity).
+  const start = (
+    vars: TVariables,
+    callbackOptions?: Parameters<MutateFunction<TData, TError, TVariables, TContext>>[1],
+  ): Promise<TData> =>
+    new Promise((resolve, reject) => {
+      const cache = client.getMutationCache() as MutationCache & { flights?: Set<Flight> }
+      const flights = (cache.flights ??= new Set())
+      let flight: Flight | undefined
+      // The observer keeps its mutation to itself, and tells the cache about it before anything runs.
+      const stop = cache.subscribe((event) => {
+        if (event.type === 'observerAdded' && event.observer === observer) flights.add((flight = { mutation: event.mutation, observer, reject }))
+      })
+      const answer = observer.mutate(vars, callbackOptions)
+      stop()
+      void answer.then(resolve, reject).then(() => flights.delete(flight!))
+    })
 
   // Build the result on the shared getters-only prototype (2 plain fields +
   // detachment-safe method arrows + setPrototypeOf) instead of 8 per-instance
@@ -178,15 +204,12 @@ export function useMutation<
       vars: TVariables,
       callbackOptions?: Parameters<MutateFunction<TData, TError, TVariables, TContext>>[1],
     ) => {
-      observer.mutate(vars, callbackOptions).catch(() => {
+      start(vars, callbackOptions).catch(() => {
         // Error is already captured in the error signal via the observer subscription.
         // This catch prevents an unhandled promise rejection for fire-and-forget callers.
       })
     },
-    mutateAsync: (
-      vars: TVariables,
-      callbackOptions?: Parameters<MutateFunction<TData, TError, TVariables, TContext>>[1],
-    ) => observer.mutate(vars, callbackOptions),
+    mutateAsync: start,
     reset: () => observer.reset(),
   }
   Object.setPrototypeOf(result, MutationResultProto)

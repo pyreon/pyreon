@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { transform } from './first-party-plugins'
+import { transform, transformOrRefusal } from './first-party-plugins'
 
 /**
  * `useUrlState`'s key is BAKED into the native emit, so it has to be known at
@@ -11,7 +11,8 @@ import { transform } from './first-party-plugins'
  *
  * A shared key constant is the ordinary way to write this — the reader and
  * whatever writes the param both want the same string — so a module-scope
- * `const` now resolves. What still cannot be known warns by name.
+ * `const` now resolves. What still cannot be known is named: since #5162 a declaration that cannot lower while the
+ * component reads it refuses the compile with that reason, instead of a warning plus an emit that does not build.
  */
 const P = '@pyreon/primitives'
 
@@ -24,7 +25,10 @@ export function C() {
 }`
 
 const run = (pre: string, call: string, target: 'swift' | 'kotlin' = 'kotlin') =>
-  transform(app(pre, call), { target })
+  transformOrRefusal(app(pre, call), { target })
+
+/** `v` is read by the view, so a key that cannot be known refuses the compile (#5162). */
+const REFUSED = /^\[Pyreon\] `v` is read in C/
 
 describe('useUrlState key resolution', () => {
   it.each(['swift', 'kotlin'] as const)('%s: an inline literal key still lowers', (t) => {
@@ -54,17 +58,19 @@ describe('useUrlState key resolution', () => {
     expect(r.code).toContain('"filter"')
   })
 
-  it('an UNRESOLVABLE key warns by name instead of vanishing', () => {
+  it('an UNRESOLVABLE key is named instead of vanishing', () => {
     // `let` is deliberately not collected: it can be reassigned, so baking its
     // initial value would emit a stale key.
     const r = run(`let k = 'filter'`, `useUrlState(k, '')`)
+    expect(r.refused).toMatch(REFUSED)
     expect(r.warnings.length).toBe(1)
     expect(r.warnings[0]).toContain('statically-known key')
     expect(r.warnings[0]).toContain('module-scope')
   })
 
-  it('a computed key warns rather than dropping the declaration', () => {
+  it('a computed key is named rather than dropping the declaration', () => {
     const r = run(`const base = 'fil'`, `useUrlState(base + 'ter', '')`)
+    expect(r.refused).toMatch(REFUSED)
     expect(r.warnings.length).toBe(1)
     expect(r.warnings[0]).toContain('statically-known key')
   })
@@ -72,6 +78,7 @@ describe('useUrlState key resolution', () => {
   it('the default-value warning reports the RESOLVED key, not the identifier', () => {
     // Otherwise the message names a symbol rather than the key it stands for.
     const r = run(`const TAGS = 'tags'`, `useUrlState(TAGS, {})`)
+    expect(r.refused).toMatch(REFUSED)
     expect(r.warnings[0]).toContain('"tags"')
     expect(r.warnings[0]).not.toContain('TAGS')
   })

@@ -1,5 +1,5 @@
-import { computed } from '@pyreon/reactivity'
-import type { KeyOf, ReadableSignal } from './types'
+import { computed, type ReadonlySignal } from '@pyreon/reactivity'
+import type { KeyOf } from './types'
 import { isSignal, resolveKey } from './types'
 
 
@@ -28,12 +28,12 @@ function dict<V>(): Record<string, V> {
 function reactive<TIn, TOut>(
   source: TIn,
   fn: (val: any) => TOut,
-): TIn extends ReadableSignal<any> ? ReturnType<typeof computed<TOut>> : TOut {
+): TIn extends ReadonlySignal<any> ? ReturnType<typeof computed<TOut>> : TOut {
   if (isSignal(source)) {
     // Signal input → allocate a tracked computed. Counter pairs with
     // `rx.transform.raw` for the signal-vs-raw distribution diagnostic.
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('rx.transform.signal')
-    return computed(() => fn((source as ReadableSignal<any>)())) as any
+    return computed(() => fn((source as ReadonlySignal<any>)())) as any
   }
   // Raw array input → direct call, no computed. A spike in this counter
   // means consumers passed resolved values where signals were expected
@@ -46,12 +46,12 @@ function reactive<TIn, TOut>(
 
 /** Filter items by predicate. Signal in → Computed out. */
 export function filter<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   predicate: (item: T, index: number) => boolean,
 ): ReturnType<typeof computed<T[]>>
 export function filter<T>(source: readonly T[], predicate: (item: T, index: number) => boolean): T[]
 export function filter<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   predicate: (item: T, index: number) => boolean,
 ): any {
   return reactive(source, (arr: readonly T[]) => {
@@ -68,12 +68,12 @@ export function filter<T>(
 
 /** Map items to a new type. */
 export function map<T, U>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   fn: (item: T, index: number) => U,
 ): ReturnType<typeof computed<U[]>>
 export function map<T, U>(source: readonly T[], fn: (item: T, index: number) => U): U[]
 export function map<T, U>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   fn: (item: T, index: number) => U,
 ): any {
   return reactive(source, (arr: readonly T[]) => {
@@ -91,13 +91,13 @@ export function map<T, U>(
 
 /** Sort items by key or selector, ascending by default (`'desc'` to invert). */
 export function sortBy<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   key: KeyOf<T>,
   direction?: 'asc' | 'desc',
 ): ReturnType<typeof computed<T[]>>
 export function sortBy<T>(source: readonly T[], key: KeyOf<T>, direction?: 'asc' | 'desc'): T[]
 export function sortBy<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   key: KeyOf<T>,
   direction: 'asc' | 'desc' = 'asc',
 ): any {
@@ -125,11 +125,11 @@ export function sortBy<T>(
 
 /** Group items by key. Returns Record<string, T[]>. */
 export function groupBy<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   key: KeyOf<T>,
 ): ReturnType<typeof computed<Record<string, T[]>>>
 export function groupBy<T>(source: readonly T[], key: KeyOf<T>): Record<string, T[]>
-export function groupBy<T>(source: ReadableSignal<readonly T[]> | readonly T[], key: KeyOf<T>): any {
+export function groupBy<T>(source: ReadonlySignal<readonly T[]> | readonly T[], key: KeyOf<T>): any {
   const getKey = resolveKey(key)
   return reactive(source, (arr: readonly T[]) => {
     const result = dict<T[]>()
@@ -148,11 +148,11 @@ export function groupBy<T>(source: ReadableSignal<readonly T[]> | readonly T[], 
 
 /** Index items by key. Returns Record<string, T> (last wins on collision). */
 export function keyBy<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   key: KeyOf<T>,
 ): ReturnType<typeof computed<Record<string, T>>>
 export function keyBy<T>(source: readonly T[], key: KeyOf<T>): Record<string, T>
-export function keyBy<T>(source: ReadableSignal<readonly T[]> | readonly T[], key: KeyOf<T>): any {
+export function keyBy<T>(source: ReadonlySignal<readonly T[]> | readonly T[], key: KeyOf<T>): any {
   const getKey = resolveKey(key)
   return reactive(source, (arr: readonly T[]) => {
     const result = dict<T>()
@@ -174,11 +174,11 @@ export function keyBy<T>(source: ReadableSignal<readonly T[]> | readonly T[], ke
  * ```
  */
 export function countBy<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   key: KeyOf<T>,
 ): ReturnType<typeof computed<Record<string, number>>>
 export function countBy<T>(source: readonly T[], key: KeyOf<T>): Record<string, number>
-export function countBy<T>(source: ReadableSignal<readonly T[]> | readonly T[], key: KeyOf<T>): any {
+export function countBy<T>(source: ReadonlySignal<readonly T[]> | readonly T[], key: KeyOf<T>): any {
   const getKey = resolveKey(key)
   return reactive(source, (arr: readonly T[]) => {
     const result = dict<number>()
@@ -192,11 +192,11 @@ export function countBy<T>(source: ReadableSignal<readonly T[]> | readonly T[], 
 
 /** Deduplicate items by key. */
 export function uniqBy<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   key: KeyOf<T>,
 ): ReturnType<typeof computed<T[]>>
 export function uniqBy<T>(source: readonly T[], key: KeyOf<T>): T[]
-export function uniqBy<T>(source: ReadableSignal<readonly T[]> | readonly T[], key: KeyOf<T>): any {
+export function uniqBy<T>(source: ReadonlySignal<readonly T[]> | readonly T[], key: KeyOf<T>): any {
   const getKey = resolveKey(key)
   return reactive(source, (arr: readonly T[]) => {
     const seen = new Set<string | number>()
@@ -210,19 +210,19 @@ export function uniqBy<T>(source: ReadableSignal<readonly T[]> | readonly T[], k
 }
 
 /** Take the first n items. */
-export function take<T>(source: ReadableSignal<readonly T[]>, n: number): ReturnType<typeof computed<T[]>>
+export function take<T>(source: ReadonlySignal<readonly T[]>, n: number): ReturnType<typeof computed<T[]>>
 export function take<T>(source: readonly T[], n: number): T[]
-export function take<T>(source: ReadableSignal<readonly T[]> | readonly T[], n: number): any {
+export function take<T>(source: ReadonlySignal<readonly T[]> | readonly T[], n: number): any {
   return reactive(source, (arr: readonly T[]) => arr.slice(0, n))
 }
 
 /** Split into chunks of given size. */
 export function chunk<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   size: number,
 ): ReturnType<typeof computed<T[][]>>
 export function chunk<T>(source: readonly T[], size: number): T[][]
-export function chunk<T>(source: ReadableSignal<readonly T[]> | readonly T[], size: number): any {
+export function chunk<T>(source: ReadonlySignal<readonly T[]> | readonly T[], size: number): any {
   return reactive(source, (arr: readonly T[]) => {
     const result: T[][] = []
     for (let i = 0; i < arr.length; i += size) result.push(arr.slice(i, i + size))
@@ -231,9 +231,9 @@ export function chunk<T>(source: ReadableSignal<readonly T[]> | readonly T[], si
 }
 
 /** Flatten one level of nesting. */
-export function flatten<T>(source: ReadableSignal<readonly (readonly T[])[]>): ReturnType<typeof computed<T[]>>
+export function flatten<T>(source: ReadonlySignal<readonly (readonly T[])[]>): ReturnType<typeof computed<T[]>>
 export function flatten<T>(source: readonly (readonly T[])[]): T[]
-export function flatten<T>(source: ReadableSignal<readonly (readonly T[])[]> | readonly (readonly T[])[]): any {
+export function flatten<T>(source: ReadonlySignal<readonly (readonly T[])[]> | readonly (readonly T[])[]): any {
   return reactive(source, (arr: readonly (readonly T[])[]) => arr.flat())
 }
 
@@ -248,12 +248,12 @@ export function flatten<T>(source: ReadableSignal<readonly (readonly T[])[]> | r
  * ```
  */
 export function flatMap<T, U>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   fn: (item: T, index: number) => U[],
 ): ReturnType<typeof computed<U[]>>
 export function flatMap<T, U>(source: readonly T[], fn: (item: T, index: number) => U[]): U[]
 export function flatMap<T, U>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   fn: (item: T, index: number) => U[],
 ): any {
   return reactive(source, (arr: readonly T[]) => arr.flatMap(fn))
@@ -261,11 +261,11 @@ export function flatMap<T, U>(
 
 /** Find the first item matching a predicate. */
 export function find<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   predicate: (item: T) => boolean,
 ): ReturnType<typeof computed<T | undefined>>
 export function find<T>(source: readonly T[], predicate: (item: T) => boolean): T | undefined
-export function find<T>(source: ReadableSignal<readonly T[]> | readonly T[], predicate: (item: T) => boolean): any {
+export function find<T>(source: ReadonlySignal<readonly T[]> | readonly T[], predicate: (item: T) => boolean): any {
   return reactive(source, (arr: readonly T[]) => {
     // Unlike filter/some/every, Array.prototype.find visits holes (as
     // `undefined`), so this loop does too.
@@ -279,16 +279,16 @@ export function find<T>(source: ReadableSignal<readonly T[]> | readonly T[], pre
 }
 
 /** Skip the first n items. */
-export function skip<T>(source: ReadableSignal<readonly T[]>, n: number): ReturnType<typeof computed<T[]>>
+export function skip<T>(source: ReadonlySignal<readonly T[]>, n: number): ReturnType<typeof computed<T[]>>
 export function skip<T>(source: readonly T[], n: number): T[]
-export function skip<T>(source: ReadableSignal<readonly T[]> | readonly T[], n: number): any {
+export function skip<T>(source: ReadonlySignal<readonly T[]> | readonly T[], n: number): any {
   return reactive(source, (arr: readonly T[]) => arr.slice(n))
 }
 
 /** Take the last n items. */
-export function last<T>(source: ReadableSignal<readonly T[]>, n: number): ReturnType<typeof computed<T[]>>
+export function last<T>(source: ReadonlySignal<readonly T[]>, n: number): ReturnType<typeof computed<T[]>>
 export function last<T>(source: readonly T[], n: number): T[]
-export function last<T>(source: ReadableSignal<readonly T[]> | readonly T[], n: number): any {
+export function last<T>(source: ReadonlySignal<readonly T[]> | readonly T[], n: number): any {
   // Guard n <= 0: `slice(-0)` === `slice(0)` returns the WHOLE array, so
   // `last(items, 0)` would surface the entire list instead of nothing.
   return reactive(source, (arr: readonly T[]) => (n <= 0 ? [] : arr.slice(-n)))
@@ -304,10 +304,10 @@ export function last<T>(source: ReadableSignal<readonly T[]> | readonly T[], n: 
  * ```
  */
 export function first<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
 ): ReturnType<typeof computed<T | undefined>>
 export function first<T>(source: readonly T[]): T | undefined
-export function first<T>(source: ReadableSignal<readonly T[]> | readonly T[]): any {
+export function first<T>(source: ReadonlySignal<readonly T[]> | readonly T[]): any {
   return reactive(source, (arr: readonly T[]) => arr[0])
 }
 
@@ -320,11 +320,11 @@ export function first<T>(source: ReadableSignal<readonly T[]> | readonly T[]): a
  * ```
  */
 export function compact<T>(
-  source: ReadableSignal<readonly (T | null | undefined | false | 0 | '')[]>,
+  source: ReadonlySignal<readonly (T | null | undefined | false | 0 | '')[]>,
 ): ReturnType<typeof computed<T[]>>
 export function compact<T>(source: readonly (T | null | undefined | false | 0 | '')[]): T[]
 export function compact<T>(
-  source: ReadableSignal<readonly (T | null | undefined | false | 0 | '')[]> | readonly (T | null | undefined | false | 0 | '')[],
+  source: ReadonlySignal<readonly (T | null | undefined | false | 0 | '')[]> | readonly (T | null | undefined | false | 0 | '')[],
 ): any {
   return reactive(source, (arr: any[]) => arr.filter(Boolean))
 }
@@ -337,9 +337,9 @@ export function compact<T>(
  * reverse([1, 2, 3]) // [3, 2, 1]
  * ```
  */
-export function reverse<T>(source: ReadableSignal<readonly T[]>): ReturnType<typeof computed<T[]>>
+export function reverse<T>(source: ReadonlySignal<readonly T[]>): ReturnType<typeof computed<T[]>>
 export function reverse<T>(source: readonly T[]): T[]
-export function reverse<T>(source: ReadableSignal<readonly T[]> | readonly T[]): any {
+export function reverse<T>(source: ReadonlySignal<readonly T[]> | readonly T[]): any {
   return reactive(source, (arr: readonly T[]) => [...arr].reverse())
 }
 
@@ -353,7 +353,7 @@ export function reverse<T>(source: ReadableSignal<readonly T[]> | readonly T[]):
  * ```
  */
 export function partition<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   predicate: (item: T, index: number) => boolean,
 ): ReturnType<typeof computed<[T[], T[]]>>
 export function partition<T>(
@@ -361,7 +361,7 @@ export function partition<T>(
   predicate: (item: T, index: number) => boolean,
 ): [T[], T[]]
 export function partition<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   predicate: (item: T, index: number) => boolean,
 ): any {
   return reactive(source, (arr: readonly T[]) => {
@@ -384,7 +384,7 @@ export function partition<T>(
  * ```
  */
 export function takeWhile<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   predicate: (item: T, index: number) => boolean,
 ): ReturnType<typeof computed<T[]>>
 export function takeWhile<T>(
@@ -392,7 +392,7 @@ export function takeWhile<T>(
   predicate: (item: T, index: number) => boolean,
 ): T[]
 export function takeWhile<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   predicate: (item: T, index: number) => boolean,
 ): any {
   return reactive(source, (arr: readonly T[]) => {
@@ -415,7 +415,7 @@ export function takeWhile<T>(
  * ```
  */
 export function dropWhile<T>(
-  source: ReadableSignal<readonly T[]>,
+  source: ReadonlySignal<readonly T[]>,
   predicate: (item: T, index: number) => boolean,
 ): ReturnType<typeof computed<T[]>>
 export function dropWhile<T>(
@@ -423,7 +423,7 @@ export function dropWhile<T>(
   predicate: (item: T, index: number) => boolean,
 ): T[]
 export function dropWhile<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
   predicate: (item: T, index: number) => boolean,
 ): any {
   return reactive(source, (arr: readonly T[]) => {
@@ -442,9 +442,9 @@ export function dropWhile<T>(
  * unique([1, 2, 2, 3, 1]) // [1, 2, 3]
  * ```
  */
-export function unique<T>(source: ReadableSignal<readonly T[]>): ReturnType<typeof computed<T[]>>
+export function unique<T>(source: ReadonlySignal<readonly T[]>): ReturnType<typeof computed<T[]>>
 export function unique<T>(source: readonly T[]): T[]
-export function unique<T>(source: ReadableSignal<readonly T[]> | readonly T[]): any {
+export function unique<T>(source: ReadonlySignal<readonly T[]> | readonly T[]): any {
   return reactive(source, (arr: readonly T[]) => [...new Set(arr)])
 }
 
@@ -457,9 +457,9 @@ export function unique<T>(source: ReadableSignal<readonly T[]> | readonly T[]): 
  * sample([1, 2, 3, 4, 5], 2) // e.g. [3, 1]
  * ```
  */
-export function sample<T>(source: ReadableSignal<readonly T[]>, n: number): ReturnType<typeof computed<T[]>>
+export function sample<T>(source: ReadonlySignal<readonly T[]>, n: number): ReturnType<typeof computed<T[]>>
 export function sample<T>(source: readonly T[], n: number): T[]
-export function sample<T>(source: ReadableSignal<readonly T[]> | readonly T[], n: number): any {
+export function sample<T>(source: ReadonlySignal<readonly T[]> | readonly T[], n: number): any {
   return reactive(source, (arr: readonly T[]) => {
     const copy = [...arr]
     const count = Math.min(n, copy.length)
@@ -480,19 +480,19 @@ export function sample<T>(source: ReadableSignal<readonly T[]> | readonly T[], n
  * signal; the result recomputes when either changes. O(n + m) via a Set.
  */
 export function intersection<T>(
-  source: ReadableSignal<readonly T[]>,
-  other: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]>,
+  other: ReadonlySignal<readonly T[]> | readonly T[],
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<T[]>>
 export function intersection<T>(
   source: readonly T[],
-  other: ReadableSignal<readonly T[]>,
+  other: ReadonlySignal<readonly T[]>,
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<T[]>>
 export function intersection<T>(source: readonly T[], other: readonly T[], key?: KeyOf<T>): T[]
 export function intersection<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
-  other: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
+  other: ReadonlySignal<readonly T[]> | readonly T[],
   key?: KeyOf<T>,
 ): any {
   const getKey = key ? resolveKey(key) : (item: T) => item as unknown
@@ -507,19 +507,19 @@ export function intersection<T>(
  * Signal-aware on both inputs. O(n + m).
  */
 export function difference<T>(
-  source: ReadableSignal<readonly T[]>,
-  other: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]>,
+  other: ReadonlySignal<readonly T[]> | readonly T[],
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<T[]>>
 export function difference<T>(
   source: readonly T[],
-  other: ReadableSignal<readonly T[]>,
+  other: ReadonlySignal<readonly T[]>,
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<T[]>>
 export function difference<T>(source: readonly T[], other: readonly T[], key?: KeyOf<T>): T[]
 export function difference<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
-  other: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
+  other: ReadonlySignal<readonly T[]> | readonly T[],
   key?: KeyOf<T>,
 ): any {
   const getKey = key ? resolveKey(key) : (item: T) => item as unknown
@@ -534,19 +534,19 @@ export function difference<T>(
  * `key`) — order-preserving, source first. Signal-aware on both inputs.
  */
 export function union<T>(
-  source: ReadableSignal<readonly T[]>,
-  other: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]>,
+  other: ReadonlySignal<readonly T[]> | readonly T[],
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<T[]>>
 export function union<T>(
   source: readonly T[],
-  other: ReadableSignal<readonly T[]>,
+  other: ReadonlySignal<readonly T[]>,
   key?: KeyOf<T>,
 ): ReturnType<typeof computed<T[]>>
 export function union<T>(source: readonly T[], other: readonly T[], key?: KeyOf<T>): T[]
 export function union<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
-  other: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
+  other: ReadonlySignal<readonly T[]> | readonly T[],
   key?: KeyOf<T>,
 ): any {
   const getKey = key ? resolveKey(key) : (item: T) => item as unknown
@@ -569,23 +569,23 @@ export function union<T>(
  * plain arrays, a computed tracking whichever inputs are signals otherwise.
  */
 function reactiveSetOp<T>(
-  source: ReadableSignal<readonly T[]> | readonly T[],
-  other: ReadableSignal<readonly T[]> | readonly T[],
+  source: ReadonlySignal<readonly T[]> | readonly T[],
+  other: ReadonlySignal<readonly T[]> | readonly T[],
   op: (a: readonly T[], b: readonly T[]) => T[],
 ): any {
   const sSig = isSignal(source)
   const oSig = isSignal(other)
   if (!sSig && !oSig) return op(source as readonly T[], other as readonly T[])
   return computed(() => {
-    const a = sSig ? (source as ReadableSignal<readonly T[]>)() : (source as readonly T[])
-    const b = oSig ? (other as ReadableSignal<readonly T[]>)() : (other as readonly T[])
+    const a = sSig ? (source as ReadonlySignal<readonly T[]>)() : (source as readonly T[])
+    const b = oSig ? (other as ReadonlySignal<readonly T[]>)() : (other as readonly T[])
     return op(a, b)
   })
 }
 
 /** Map over values of a Record. Useful after groupBy. */
 export function mapValues<T, U>(
-  source: ReadableSignal<Record<string, T>>,
+  source: ReadonlySignal<Record<string, T>>,
   fn: (value: T, key: string) => U,
 ): ReturnType<typeof computed<Record<string, U>>>
 export function mapValues<T, U>(
@@ -593,7 +593,7 @@ export function mapValues<T, U>(
   fn: (value: T, key: string) => U,
 ): Record<string, U>
 export function mapValues<T, U>(
-  source: ReadableSignal<Record<string, T>> | Record<string, T>,
+  source: ReadonlySignal<Record<string, T>> | Record<string, T>,
   fn: (value: T, key: string) => U,
 ): any {
   return reactive(source, (obj: Record<string, T>) => {

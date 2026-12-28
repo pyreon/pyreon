@@ -82,3 +82,59 @@ describe('server-loader SSR wiring — plugin load(id, { ssr })', () => {
     expect(code).not.toContain('.serverLoader')
   })
 })
+
+/**
+ * A route file with `middleware`: only the browser's module of an app that a
+ * server answers says so (`hasServerMiddleware`). Without a server nobody
+ * would answer the router's question.
+ */
+describe('route middleware in the routes module, plugin load(id, { ssr })', () => {
+  let dir: string
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  async function routesOf(config: Parameters<typeof zeroPlugin>[0], ssr: boolean): Promise<string> {
+    dir = mkdtempSync(join(tmpdir(), 'pyreon-wiring-'))
+    mkdirSync(join(dir, 'src/routes/account'), { recursive: true })
+    const page = 'export default function P() { return null }\n'
+    writeFileSync(join(dir, 'src/routes/index.tsx'), page)
+    writeFileSync(join(dir, 'src/routes/staff.tsx'), `export const middleware = () => undefined\n${page}`)
+    writeFileSync(
+      join(dir, 'src/routes/account/_layout.tsx'),
+      'export const middleware = () => undefined\nexport function layout(props) { return props.children }\n',
+    )
+    writeFileSync(join(dir, 'src/routes/account/index.tsx'), page)
+    const main = zeroPlugin(config)[0] as {
+      configResolved?: (c: object) => void
+      load?: (this: unknown, id: string, options?: { ssr?: boolean }) => Promise<string | undefined>
+    }
+    main.configResolved?.({ root: dir, base: '/', build: {} })
+
+    return (await main.load?.call({}, RESOLVED_VIRTUAL_ROUTES_ID, { ssr })) ?? ''
+  }
+
+  const count = (code: string, part: string): number => code.split(part).length - 1
+
+  it.each(['ssr', 'isr'] as const)('mode %s: the browser asks for the page and for the layout', async (mode) => {
+    const code = await routesOf({ mode }, false)
+    expect(count(code, 'hasServerMiddleware: true')).toBe(2)
+    expect(count(code, 'serverData: __serverData')).toBe(2)
+    expect(count(code, 'const __serverData = serverData()')).toBe(1)
+  })
+
+  it.each([
+    ['ssg', { mode: 'ssg' }],
+    ['spa', { mode: 'spa' }],
+    ['an adapter of files only', { mode: 'ssr', adapter: 'static' }],
+  ] as const)('%s: the browser asks nobody', async (_name, config) => {
+    const code = await routesOf(config, false)
+    expect(code).toContain('/staff')
+    expect(code).not.toContain('hasServerMiddleware')
+    expect(code).not.toContain('serverData')
+  })
+
+  it('the module of the server has no marker: there the middleware itself runs', async () => {
+    const code = await routesOf({ mode: 'ssr' }, true)
+    expect(code).toContain('/staff')
+    expect(code).not.toContain('hasServerMiddleware')
+  })
+})

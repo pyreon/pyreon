@@ -212,7 +212,7 @@ describe('sheet.flushSSRPending — globalThis registration', () => {
     // The singleton `sheet` module-init registration is gated on
     // `typeof document === 'undefined'`. Under happy-dom, document is
     // defined, so the hook is NOT registered.
-    const hook = (globalThis as { __PYREON_STYLER_FLUSH__?: () => string })
+    const hook = (globalThis as { __PYREON_STYLER_FLUSH__?: unknown })
       .__PYREON_STYLER_FLUSH__
     expect(hook).toBeUndefined()
   })

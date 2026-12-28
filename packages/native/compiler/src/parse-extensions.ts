@@ -21,6 +21,8 @@ export type ParseRefinement = (target: ParseRefinementTarget) => void
 type ParseExtensionPlugin = {
   readonly name: string
   readonly runtimeTypes?: readonly string[] | undefined
+  /** A service's runtime structs (`ServiceDescriptor.structs`) are runtime types of the plugin too. */
+  readonly services?: Readonly<Record<string, { readonly structs?: readonly { readonly name: string }[] | undefined }>> | undefined
   readonly refineParse?: ParseRefinement | undefined
 }
 
@@ -30,7 +32,7 @@ export interface RegisteredParseRefinement {
 }
 
 /**
- * Type name → owning plugin, from every plugin's `runtimeTypes`. A name
+ * Type name → owning plugin, from every plugin's `runtimeTypes` and its services' runtime structs. A name
  * declared by two plugins is a load-time error naming both (which one a
  * helper's type resolves against would otherwise depend on plugin order).
  */
@@ -39,7 +41,8 @@ export function createRuntimeTypeRegistry(
 ): ReadonlyMap<string, string> {
   const out = new Map<string, string>()
   for (const plugin of plugins) {
-    for (const name of plugin.runtimeTypes ?? []) {
+    const structs = Object.values(plugin.services ?? {}).flatMap((svc) => (svc.structs ?? []).map((st) => st.name))
+    for (const name of new Set([...(plugin.runtimeTypes ?? []), ...structs])) {
       const existing = out.get(name)
       if (existing !== undefined && existing !== plugin.name) {
         throw new Error(

@@ -110,16 +110,10 @@ describe('extractDocumentTree — branch gaps', () => {
   })
 
   it('flattens a nested ARRAY child (flattenChildren Array.isArray arm)', () => {
-    // h() spreads varargs, so to land a literal array as a single child we
-    // hand-construct the vnode's children list with a nested array inside.
     const Section = docComponent('section')
     const Text = docComponent('text')
     const inner = h(Text, {}, 'nested') as any
-    const tree: any = {
-      type: Section,
-      props: {},
-      children: [[inner, 'loose-string']],
-    }
+    const tree = h(Section, {}, [inner, 'loose-string'])
     const result = extractDocumentTree(tree)
     expect(result.type).toBe('section')
     expect(result.children).toHaveLength(2)
@@ -138,15 +132,10 @@ describe('extractDocumentTree — branch gaps', () => {
     expect((result.children[1] as any).children).toEqual(['b'])
   })
 
-  it('drops a non-VNode object child (extractChildren isVNode false arm)', () => {
-    // An object that is not null/string/number AND fails isVNode (no
-    // type/props) is silently dropped.
+  it('drops a plain object child, whatever its keys are', () => {
     const Section = docComponent('section')
-    const tree: any = {
-      type: Section,
-      props: {},
-      children: [{ notAVNode: true }, 'kept'],
-    }
+    const parsed = JSON.parse('[{"a":1},{"type":"text","props":{},"children":["x"],"key":null}]')
+    const tree = h(Section, {}, ...parsed, 'kept')
     const result = extractDocumentTree(tree)
     expect(result.children).toEqual(['kept'])
   })
@@ -214,11 +203,10 @@ describe('extractDocumentTree — branch gaps', () => {
   })
 
   it('docType vnode with children explicitly null uses the `?? []` fallback', () => {
-    // Hand-constructed vnode whose `children` is null (real h() always sets
-    // []). Exercises `extractChildren(children ?? [])` right arm for a
+    // A vnode whose `children` is null (h() always sets []). Exercises `extractChildren(children ?? [])` right arm for a
     // documentType node.
     const Section = docComponent('section')
-    const tree: any = { type: Section, props: { _documentProps: { x: 1 } }, children: null }
+    const tree: any = { ...h(Section, { _documentProps: { x: 1 } }), children: null }
     const result = extractDocumentTree(tree)
     expect(result.type).toBe('section')
     expect(result.props).toEqual({ x: 1 })
@@ -252,8 +240,8 @@ describe('extractDocumentTree — branch gaps', () => {
   it('a vnode with a non-string, non-function type returns null (trailing return)', () => {
     // type is neither a function (no docType, not a component) nor a string —
     // none of the branches fire and extractNode falls through to `return
-    // null`. Hand-constructed: numeric type passes isVNode (has type+props).
-    const tree: any = { type: 123, props: {}, children: ['x'] }
+    // null`.
+    const tree = h(123 as any, {}, 'x')
     const result = extractDocumentTree(tree)
     expect(result.type).toBe('document')
     expect(result.children).toEqual([])
@@ -262,7 +250,7 @@ describe('extractDocumentTree — branch gaps', () => {
   it('a DOM-element vnode with children explicitly null uses the `?? []` fallback', () => {
     // String-type element with children: null → extractChildren(children ??
     // []) right arm → [] → returns null → outer wraps as empty document.
-    const tree: any = { type: 'div', props: {}, children: null }
+    const tree: any = { ...h('div', {}), children: null }
     const result = extractDocumentTree(tree)
     expect(result.type).toBe('document')
     expect(result.children).toEqual([])

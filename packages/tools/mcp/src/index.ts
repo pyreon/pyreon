@@ -51,6 +51,7 @@ import {
   formatIslandAudit,
   formatTestAudit,
 } from '@pyreon/compiler/audits'
+import { isBuildOutput } from '@pyreon/compiler/build-output'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { isAbsolute, relative, resolve } from 'node:path'
@@ -110,7 +111,7 @@ import {
   suggestPatterns,
 } from './patterns'
 import { enrichDiagnosis, formatEnrichedDiagnosis } from './diagnose-enrich'
-import { describeUnreadable, fenceNote, prepareSnippet } from './snippet-input'
+import { AS_SNIPPET, describeUnreadable, fenceNote, prepareSnippet } from './snippet-input'
 import { generateContext, type ProjectContext } from './project-scanner'
 import { renderMcpInstructions } from '@pyreon/ai-guidance'
 
@@ -242,7 +243,7 @@ server.registerTool(
     const source = prepared.code
     const note = fenceNote(prepared.fence)
     const reactDiags = detectReactPatterns(source, fname)
-    const pyreonDiags = detectPyreonPatterns(source, fname)
+    const pyreonDiags = detectPyreonPatterns(source, fname, AS_SNIPPET)
     // Native (multiplatform) hazards — only fire for snippets that import
     // `@pyreon/primitives` (the multiplatform signal), so a pure-web snippet
     // never false-positives. Catches code that compiles for web but silently
@@ -399,7 +400,7 @@ server.registerTool(
     const fname = filename ?? 'component.tsx'
     const prepared = prepareSnippet(code, fname)
     if (prepared.kind !== 'ok') return textResult(describeUnreadable(prepared, fname, 'migrated'))
-    const result = migratePyreonCode(prepared.code, fname)
+    const result = migratePyreonCode(prepared.code, fname, AS_SNIPPET)
 
     const changeList = result.changes
       .map((c) => `- Line ${c.line}: ${c.description} (${c.code})`)
@@ -810,14 +811,7 @@ server.registerTool(
         return false
       }
       for (const name of entries) {
-        if (
-          name.startsWith('.') ||
-          name === 'node_modules' ||
-          name === 'lib' ||
-          name === 'dist'
-        ) {
-          continue
-        }
+        if (name.startsWith('.') || name === 'node_modules' || isBuildOutput(dir, name, entries)) continue
         const full = path.join(dir, name)
         let isDir = false
         try {

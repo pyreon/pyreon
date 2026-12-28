@@ -33,6 +33,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Accessible: type-aware live regions — role="alert" (assertive) for error/warning, role="status" (polite) for info/success
 - Translatable accessible names — `label` (region) and `dismissLabel` (close button) take a string or an accessor that follows a locale signal; a toast can set its own `dismissLabel`
 - Strict-CSP ready — a `nonce` for the injected `<style>`, or `injectStyles={false}` plus `import "@pyreon/toast/styles.css"`
+- resetScope('user') removes every toast at sign-out
 
 ## Complete example
 
@@ -186,6 +187,10 @@ import '@pyreon/toast/styles.css'
 
 > **Peer dep:** `@pyreon/runtime-dom` is required because `<Toaster />` JSX emits `_tpl()` calls — declare it in consumer app dependencies.
 
+> **Colours:** `--pyreon-toast-bg`, `-fg`, `-muted`, `-border`, `-accent` and `-radius` style a toast; one that is not set follows the variable every package shares (`--pyreon-bg`, `--pyreon-fg`, `--pyreon-muted`, `--pyreon-border`, `--pyreon-accent`, `--pyreon-radius`), then the default.
+
 > **Content Security Policy:** `<Toaster />` injects its stylesheet once as `<style data-pyreon-toast>`, which a policy without `'unsafe-inline'` in `style-src` refuses (a console error on every page, and no base layout). Pass `nonce` to have the element carry the request's nonce, or set `injectStyles={false}` and `import '@pyreon/toast/styles.css'` — the same rules as a file, which `style-src 'self'` allows. Inline `style` props are applied through CSSOM and are not affected.
 
 > **When the countdown is suspended:** The auto-dismiss timer suspends while the pointer is over the stack, while keyboard focus is inside it, and while the tab is hidden — a four-second toast is four seconds of ATTENTION, not of wall clock, so one raised just before the user switches tabs is still there when they come back. The three are INDEPENDENT holds: releasing one (a `mouseleave`) does not restart the clock while another (focus still inside) is outstanding. Built into `<Toaster />` with no configuration needed.
+
+> **Sign-out:** `resetScope('user')` (from `@pyreon/reactivity`) removes every toast with its timer and does not call `onDismiss`. Raise the toast about the sign-out itself after it.

@@ -1,46 +1,26 @@
 /**
- * How a `workspace:` range is written into a PUBLISHED manifest.
+ * How a `workspace:` range is written into a PUBLISHED manifest: always as
+ * the exact version, in every dependency field.
  *
- * Stable versions (0.x and 1.0.0 on) publish the range the manifest asked
- * for, exactly as publish.ts always has: `workspace:^` → `^X.Y.Z`,
- * `workspace:*` → `X.Y.Z`. Caret ranges between our own packages let npm
- * dedupe one copy of a stateful package (`@pyreon/ui-core`, `@pyreon/router`)
- * and keep a patch skew from becoming a peer conflict.
+ * All our packages ship together, in one version, and call each other's
+ * internals and compiler-emitted helpers (`_rp`, `_tpl`, …). Many also hold
+ * state a process may have once. A range such as `^0.60.0` between two of
+ * them lets an installer keep one package and raise the other, and the raised
+ * one then brings its own copy of a third.
  *
- * Release candidates are the exception. A changesets pre-mode version
- * (`1.0.0-rc.2`, decided by `isPreModeVersion` in release-channel.ts, the same
- * rule that picks its `rc` dist-tag) publishes an edge between two
- * fixed-group members EXACT, in `dependencies`, `peerDependencies` and
- * `optionalDependencies`. A caret on a prerelease (`^1.0.0-rc.2`) also admits
- * every later candidate AND every 1.x stable, and candidates are not
- * compatible with each other: their `lib/` output calls each other's
- * compiler-emitted helpers (`_rp`, `_tpl`, …), which may change between any
- * two candidates. `devDependencies` (never installed by consumers) keep
- * their range.
+ * - `dependencies` / `optionalDependencies`: a project that sets one of our
+ *   packages to a version gets that version of what it brings.
+ * - `peerDependencies`: exact too. A peer is what the project itself installs,
+ *   and one from another release does not fit. With an exact peer the package
+ *   manager can report that; with a range it stays silent.
+ * - `devDependencies`: nobody installs them from a published package, so they
+ *   need no rule of their own.
+ *
+ * What a scaffolder writes into a user's project (`PYREON_DEP_RANGE` in
+ * create-zero and create-multiplatform) is not a `workspace:` range and does
+ * not come through here: an app keeps `^X.Y.Z`, so an update raises all of our
+ * packages.
  */
-
-import { isPreModeVersion, type PreState } from './release-channel'
-
-export type DepField = 'dependencies' | 'peerDependencies' | 'optionalDependencies' | 'devDependencies'
-
-export function publishedRange(
-  range: string,
-  targetVersion: string,
-  opts: {
-    field: DepField
-    /** Both ends of the edge are members of the changesets `fixed` group. */
-    lockstep: boolean
-    /** The checkout's `.changeset/pre.json` state (null outside pre mode). */
-    pre: PreState | null
-  },
-): string {
-  if (!range.startsWith('workspace:')) return range
-  const prefix = range.slice('workspace:'.length)
-  if (opts.lockstep && opts.field !== 'devDependencies' && isPreModeVersion(targetVersion, opts.pre)) {
-    return targetVersion
-  }
-  if (prefix === '*') return targetVersion
-  if (prefix === '^' || prefix === '~') return `${prefix}${targetVersion}`
-  // `workspace:^1.2.3`-style explicit ranges: keep the explicit part.
-  return prefix
+export function publishedRange(range: string, targetVersion: string): string {
+  return range.startsWith('workspace:') ? targetVersion : range
 }

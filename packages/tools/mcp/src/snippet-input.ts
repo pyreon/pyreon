@@ -26,7 +26,10 @@
  *     work on a partial tree may still report what they found; the verdict is
  *     the syntax error, never a pass.
  */
-import { findSyntaxErrors, type SourceSyntaxError } from '@pyreon/compiler/analyze'
+import { findSyntaxErrors, type SourceOptions, type SourceSyntaxError } from '@pyreon/compiler/analyze'
+
+/** For the detectors and the codemod: a snippet often comes without its imports. */
+export const AS_SNIPPET: SourceOptions = { isExcerpt: true }
 
 export interface FenceInfo {
   /** The info string after the opening fence (`tsx`), or `''`. */

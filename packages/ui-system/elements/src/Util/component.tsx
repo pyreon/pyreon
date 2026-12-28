@@ -4,7 +4,7 @@
  * helper to clone children with the merged props.
  */
 
-import type { VNode, VNodeChild } from '@pyreon/core'
+import { type ClassValue, cx, type VNode, type VNodeChild } from '@pyreon/core'
 import { render } from '@pyreon/ui-core'
 import { PKG_NAME } from '../constants'
 import type { PyreonComponent } from '../types'
@@ -18,7 +18,7 @@ export interface Props {
   /**
    * Class name(s) to be added to children component.
    */
-  className?: string | string[] | undefined
+  className?: ClassValue | (() => ClassValue)
   /**
    * Style property to extend children component inline styles
    */
@@ -36,7 +36,8 @@ const Component: PyreonComponent<Props> = ((props: Props) => {
   // keep the one-shot render, byte-equivalent to the old body.
   const renderBody = () => {
     const { children, className, style } = props
-    const mergedClasses = Array.isArray(className) ? className.join(' ') : className
+    // An accessor stays one, so the child follows it.
+    const mergedClasses = typeof className === 'function' ? className : cx(className)
 
     const finalProps: Record<string, any> = {}
     if (style) finalProps.style = style

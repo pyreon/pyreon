@@ -38,7 +38,7 @@
   {
    "stat": "48",
    "label": "checks on those 8 scenarios after `atlas scan` and `atlas verify-browser`. One failed twice: the static name check and axe-core `button-name (critical)` on the Empty scenario.",
-   "source": "`atlas verify-browser .` output: \"8 scenario(s) — coverage measured on 8, axe-core run on 8 (1 with violations), 8 baseline(s) created, 0 visual diff(s)\""
+   "source": "`atlas verify-browser . --update-snapshots` output: \"8 scenario(s) — coverage measured on 8, axe-core run on 8 (1 with violations), 0 screenshot(s) compared, 0 visual diff(s), 8 baseline(s) recorded\""
   },
   {
    "stat": "44",
@@ -162,10 +162,12 @@
     "name": "atlas verify-browser",
     "items": [
      "--update-snapshots",
+     "--no-snapshots",
      "--no-axe",
      "--axe-min-impact",
      "--settle-ms",
-     "--settle-timeout"
+     "--settle-timeout",
+     "--max-diff-pixels"
     ]
    },
    {
@@ -282,8 +284,8 @@
  "recipes": [
   {
    "title": "Gate pull requests on the catalog",
-   "text": "The scan exits 1 when any scenario fails a check. `verify-browser` writes axe-core and coverage verdicts into the catalog and exits 1 on a visual diff. Baselines are machine-specific, so this workflow records them on `main` and restores them from the runner cache for every pull request; without a stored baseline the first run only records one.",
-   "code": "# .github/workflows/components.yml\nname: components\non:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  atlas:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: oven-sh/setup-bun@v2\n      - run: bun install\n      - run: bunx atlas scan .            # exit 1 on any failing check\n      - run: bunx playwright-core install chromium\n      # baselines are machine-specific: keep them in the runner's cache, recorded on main\n      - uses: actions/cache@v4\n        with:\n          path: atlas-snapshots\n          key: atlas-snapshots-${{ runner.os }}-${{ github.sha }}\n          restore-keys: atlas-snapshots-${{ runner.os }}-\n      # exit 1 on a visual diff; axe-core and coverage verdicts go into atlas-catalog.json\n      - run: bunx atlas verify-browser . ${{ github.event_name == 'push' && '--update-snapshots' || '' }}"
+   "text": "The scan exits 1 when any scenario fails a check. `verify-browser` writes axe-core and coverage verdicts into the catalog and exits 1 on a visual diff. Baselines are machine-specific, so this workflow records them on `main` and restores them from the runner cache for every pull request. A scenario without one is named as not compared, and a run that could compare nothing exits 1.",
+   "code": "# .github/workflows/components.yml\nname: components\non:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  atlas:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: oven-sh/setup-bun@v2\n      - run: bun install\n      - run: bunx @pyreon/atlas scan .            # exit 1 on any failing check\n      - run: bunx playwright-core install chromium\n      # baselines are machine-specific: keep them in the runner's cache, recorded on main\n      - uses: actions/cache@v4\n        with:\n          path: atlas-snapshots\n          key: atlas-snapshots-${{ runner.os }}-${{ github.sha }}\n          restore-keys: atlas-snapshots-${{ runner.os }}-\n      # exit 1 on a visual diff; axe-core and coverage verdicts go into atlas-catalog.json\n      - run: bunx @pyreon/atlas verify-browser . ${{ github.event_name == 'push' && '--update-snapshots' || '' }}"
   },
   {
    "title": "Stop an agent shipping `variant=\"solidd\"`",

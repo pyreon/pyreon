@@ -11,12 +11,12 @@
  */
 import { createRequire } from 'node:module'
 import { transformJSX_JS } from '@pyreon/compiler'
-import { Fragment, h, _rp, _rpd } from '@pyreon/core'
+import { Fragment, h, _rp, _rpd, _wrapSpread } from '@pyreon/core'
 import { type Signal, signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
-import { _applyProps, _bindSpread, mount } from '../index'
+import { _applyProps, _liveSpread, mount } from '../index'
 import { _bindText, _mountSlot, _setChild, _tpl } from '../template'
 
 type Backend = (source: string, ssr: boolean) => string
@@ -34,7 +34,7 @@ try {
   // The JavaScript backend runs without the optional addon; Rust runs when built.
 }
 
-const RUNTIME = { h, Fragment, _rp, _rpd, _tpl, _bindText, _mountSlot, _setChild, _applyProps, _bindSpread }
+const RUNTIME = { h, Fragment, _rp, _rpd, _tpl, _bindText, _mountSlot, _setChild, _applyProps, _liveSpread, _wrapSpread }
 
 /** Compile `App` (closing over the test's `count`), lower JSX to `h`, return the component. */
 function load(compile: Backend, src: string, count: Signal<number>, ssr = false) {

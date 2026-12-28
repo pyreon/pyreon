@@ -1,16 +1,18 @@
 /**
  * `@pyreon/testing/router` — happy-dom suite.
  *
- * renderWithRouter settles the INITIAL route before mount (lazy components
+ * withRouter settles the INITIAL route before mount (lazy components
  * resolved + loaders run — the SSR-handler contract), `navigate()` resolves
  * after the pipeline commits, expectRouter matches concrete paths AND
  * matched-record patterns.
  */
+import type { VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, lazy, useLoaderData, useParams } from '@pyreon/router'
 import { describe, expect, it } from 'vitest'
-import { expectRouter, renderWithRouter } from '../router'
+import { render, type Wrapper } from '../index'
+import { expectRouter, withRouter, type WithRouterOptions } from '../router'
 
 const Home = () => <div>Home Page</div>
 const About = () => <div>About Page</div>
@@ -35,15 +37,22 @@ const routes: RouteRecord[] = [
   },
 ]
 
-describe('renderWithRouter', () => {
+/** `ui` under a settled router: what `render` returns, plus the router's handles. */
+async function renderAt(ui: VNodeChild, options: WithRouterOptions, outer: Wrapper[] = []) {
+  const app = await withRouter(options)
+
+  return { ...render(ui, { wrap: [...outer, app] }), router: app.router, navigate: app.navigate }
+}
+
+describe('withRouter', () => {
   it('mounts a bare <RouterView/> (ui = null) settled at the initial route', async () => {
-    const { container, unmount } = await renderWithRouter(null, { routes, route: '/about' })
+    const { container, unmount } = await renderAt(null, { routes, route: '/about' })
     expect(container.textContent).toContain('About Page')
     unmount()
   })
 
   it('runs the initial route loaders BEFORE mount — useLoaderData populated on first render', async () => {
-    const { container, unmount } = await renderWithRouter(null, { routes, route: '/posts/7' })
+    const { container, unmount } = await renderAt(null, { routes, route: '/posts/7' })
     expect(container.textContent).toContain('Post 7: Title 7')
     unmount()
   })
@@ -52,14 +61,14 @@ describe('renderWithRouter', () => {
     const lazyRoutes: RouteRecord[] = [
       { path: '/lazy', component: lazy(() => Promise.resolve({ default: About })) },
     ]
-    const { container, unmount } = await renderWithRouter(null, { routes: lazyRoutes, route: '/lazy' })
+    const { container, unmount } = await renderAt(null, { routes: lazyRoutes, route: '/lazy' })
     // No loading fallback — the component was preloaded into the cache.
     expect(container.textContent).toContain('About Page')
     unmount()
   })
 
   it('navigate() settles guards + loaders + DOM before resolving', async () => {
-    const { container, navigate, unmount } = await renderWithRouter(null, { routes, route: '/' })
+    const { container, navigate, unmount } = await renderAt(null, { routes, route: '/' })
     expect(container.textContent).toContain('Home Page')
     const result = await navigate('/posts/3')
     expect(result).toBe('committed')
@@ -75,7 +84,7 @@ describe('renderWithRouter', () => {
         {h(RouterView, {})}
       </main>
     )
-    const { container, unmount } = await renderWithRouter(<Shell />, { routes, route: '/about' })
+    const { container, unmount } = await renderAt(<Shell />, { routes, route: '/about' })
     expect(container.textContent).toContain('Shell Nav')
     expect(container.textContent).toContain('About Page')
     unmount()
@@ -83,39 +92,43 @@ describe('renderWithRouter', () => {
 
   it('accepts a pre-built router', async () => {
     const router = createRouter({ routes, url: '/about' })
-    const { container, router: returned, unmount } = await renderWithRouter(null, { router, route: '/about' })
+    const { container, router: returned, unmount } = await renderAt(null, { router, route: '/about' })
     expect(returned).toBe(router)
     expect(container.textContent).toContain('About Page')
     unmount()
   })
 
-  it('composes an outer wrapper around the provider tree', async () => {
-    const { container, unmount } = await renderWithRouter(null, {
-      routes,
-      route: '/',
-      wrapper: (children) => <section data-outer="1">{children}</section>,
-    })
+  it('a pre-built router settles at its own URL when no `route` is given; another one throws', async () => {
+    const { container, unmount } = await renderAt(null, { router: createRouter({ routes, url: '/posts/3' }) })
+    expect(container.textContent).toContain('Post 3: Title 3')
+    unmount()
+    const elsewhere = createRouter({ routes, url: '/about' })
+    await expect(withRouter({ router: elsewhere, route: '/posts/3' })).rejects.toThrow('created at a different URL')
+  })
+
+  it('sits inside what is listed before it', async () => {
+    const { container, unmount } = await renderAt(null, { routes, route: '/' }, [(children) => <section data-outer="1">{children}</section>])
     expect(container.querySelector('[data-outer="1"]')!.textContent).toContain('Home Page')
     unmount()
   })
 
   it('defaults to a memory router started at `route`: navigating never touches the page URL', async () => {
     const before = window.location.href
-    const { router, navigate, unmount } = await renderWithRouter(null, { routes, route: '/posts/7' })
+    const { router, navigate, unmount } = await renderAt(null, { routes, route: '/posts/7' })
     expect(router.mode).toBe('memory')
     expectRouter(router).toBeAt('/posts/7')
     await navigate('/about')
     expectRouter(router).toBeAt('/about')
     expect(window.location.href).toBe(before)
     unmount()
-    const explicit = await renderWithRouter(null, { routes, route: '/about', mode: 'memory' })
+    const explicit = await renderAt(null, { routes, route: '/about', mode: 'memory' })
     expect(explicit.router.mode).toBe('memory')
     expect(explicit.container.textContent).toContain('About Page')
     explicit.unmount()
   })
 
   it('an explicit hash mode drives the page URL', async () => {
-    const { router, navigate, unmount } = await renderWithRouter(null, { routes, route: '/', mode: 'hash' })
+    const { router, navigate, unmount } = await renderAt(null, { routes, route: '/', mode: 'hash' })
     expect(router.mode).toBe('hash')
     await navigate('/about')
     expect(window.location.hash).toBe('#/about')
@@ -124,7 +137,7 @@ describe('renderWithRouter', () => {
   })
 
   it('throws an actionable error when neither routes nor router is given', async () => {
-    await expect(renderWithRouter(null, {} as never)).rejects.toThrow(
+    await expect(withRouter({})).rejects.toThrow(
       /pass `routes` \(or a pre-built `router`\)/,
     )
   })
@@ -132,7 +145,7 @@ describe('renderWithRouter', () => {
 
 describe('expectRouter', () => {
   it('toBeAt matches the concrete path AND the matched pattern', async () => {
-    const { router, unmount } = await renderWithRouter(null, { routes, route: '/posts/7' })
+    const { router, unmount } = await renderAt(null, { routes, route: '/posts/7' })
     expectRouter(router).toBeAt('/posts/7')
     expectRouter(router).toBeAt('/posts/:id')
     expectRouter(router).notToBeAt('/about')
@@ -140,7 +153,7 @@ describe('expectRouter', () => {
   })
 
   it('failure messages name the current path + matched patterns', async () => {
-    const { router, unmount } = await renderWithRouter(null, { routes, route: '/posts/7' })
+    const { router, unmount } = await renderAt(null, { routes, route: '/posts/7' })
     expect(() => expectRouter(router).toBeAt('/about')).toThrow(
       /expected router to be at "\/about", but it is at path "\/posts\/7" \(matched: \/posts\/:id\)/,
     )
@@ -151,7 +164,7 @@ describe('expectRouter', () => {
   })
 
   it('tracks navigation', async () => {
-    const { router, navigate, unmount } = await renderWithRouter(null, { routes, route: '/' })
+    const { router, navigate, unmount } = await renderAt(null, { routes, route: '/' })
     expectRouter(router).toBeAt('/')
     await navigate('/about')
     expectRouter(router).toBeAt('/about')

@@ -31,6 +31,9 @@ function makePlugin(opts: { command: 'build' | 'serve'; isProduction: boolean })
     cacheDir: string
     publicDir: string
     build: { outDir: string }
+    plugins: []
+    environments: Record<string, never>
+    resolve: { preserveSymlinks: boolean }
   }
   ;(plugin.configResolved as unknown as (c: Resolved) => void)({
     command: opts.command,
@@ -39,6 +42,9 @@ function makePlugin(opts: { command: 'build' | 'serve'; isProduction: boolean })
     cacheDir: join(REPO, 'node_modules/.vite'),
     publicDir: '',
     build: { outDir: 'dist' },
+    plugins: [],
+    environments: {},
+    resolve: { preserveSymlinks: false },
   })
   return plugin
 }

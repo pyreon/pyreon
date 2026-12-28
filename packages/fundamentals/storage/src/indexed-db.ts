@@ -1,8 +1,9 @@
-import { signal, wrapSignal } from '@pyreon/reactivity'
+import { signal } from '@pyreon/reactivity'
 import { registerPendingFlush, unregisterPendingFlush } from './local'
-import { getEntry, releaseWithOwner, retainEntry, setEntry, warnIfOptionsDiffer } from './registry'
+import { addSignal, getEntry, releaseWithOwner, retainEntry, warnIfOptionsDiffer } from './registry'
 import type { IndexedDBOptions, IndexedDBSignal } from './types'
-import { deserialize, isBrowser, reportTo, serialize } from './utils'
+import { mayReadUnlisted, storeElsewhere } from './user-data'
+import { attempt, deserialize, isBrowser, reportTo, serialize } from './utils'
 
 
 // ─── Database management ─────────────────────────────────────────────────────
@@ -26,6 +27,7 @@ function rawOpen(dbName: string, storeName: string, version?: number): Promise<I
   if (typeof indexedDB === 'undefined') {
     return Promise.reject(new Error('[Pyreon] indexedDB is not available in this environment'))
   }
+
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request =
       version === undefined ? indexedDB.open(dbName) : indexedDB.open(dbName, version)
@@ -61,6 +63,7 @@ function openDB(dbName: string, storeName: string): Promise<IDBDatabase> {
       // The database exists without this store — upgrade to create it.
       const nextVersion = db.version + 1
       db.close()
+
       return rawOpen(dbName, storeName, nextVersion)
     })
 
@@ -72,6 +75,7 @@ function openDB(dbName: string, storeName: string): Promise<IDBDatabase> {
     throw err
   })
   dbCache.set(dbName, cachedPromise)
+
   return cachedPromise
 }
 
@@ -174,6 +178,32 @@ export async function deleteIndexedDBKey(
 
 // ─── useIndexedDB ────────────────────────────────────────────────────────────
 
+/** Hand what lies there to `show`, unless `isOver()` by then. What an earlier user left is deleted instead. */
+async function readStored<T>(
+  note: readonly ['db', string, string, string],
+  options: IndexedDBOptions<T>,
+  isOver: () => boolean,
+  show: (raw: string) => void,
+): Promise<void> {
+  const [, dbName, storeName, key] = note
+  try {
+    const db = await openDB(dbName, storeName)
+    const raw = await idbGet(db, storeName, key)
+    if (raw === null || isOver()) return
+    let removed: Promise<void> | undefined
+    if (mayReadUnlisted(note, options, () => (removed = idbDelete(db, storeName, key)))) show(raw)
+    await removed
+    /* v8 ignore start — IDB init-failure catch block; requires controlled storage corruption to trigger */
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'production') {
+      // oxlint-disable-next-line no-console
+      console.warn(`[Pyreon] IndexedDB "${key}" init failed, using default:`, err)
+    }
+    reportTo(options)(err)
+  }
+  /* v8 ignore stop */
+}
+
 /**
  * Reactive signal backed by IndexedDB. Suitable for large or structured
  * data that exceeds localStorage limits. Writes are debounced.
@@ -213,6 +243,7 @@ export function useIndexedDB<T>(
   const dbName = options.dbName ?? 'pyreon-storage'
   const storeName = options.storeName ?? 'kv'
   const debounceMs = options.debounceMs ?? 100
+  const note = ['db', dbName, storeName, key] as const
 
   const sig = signal<T>(defaultValue)
   const readySig = signal(false)
@@ -233,54 +264,49 @@ export function useIndexedDB<T>(
 
   // Async initial load
   if (isBrowser() && typeof indexedDB !== 'undefined') {
-    openDB(dbName, storeName)
-      .then((db) => idbGet(db, storeName, key))
-      .then((raw) => {
-        if (raw !== null && !localWrite) {
-          sig.set(deserialize(raw, defaultValue, options))
-        }
-      })
-      /* v8 ignore start — IDB init-failure catch block; requires controlled storage corruption to trigger */
-      .catch((err) => {
-        if (process.env.NODE_ENV !== 'production') {
-          // oxlint-disable-next-line no-console
-          console.warn(`[Pyreon] IndexedDB "${key}" init failed, using default:`, err)
-        }
-        reportTo(options)(err)
-      })
-      /* v8 ignore stop */
-      .finally(markReady)
+    void readStored(
+      note,
+      options,
+      () => localWrite,
+      (raw) => sig.set(deserialize(raw, defaultValue, options)),
+    ).finally(markReady)
   } else {
     // SSR / no IndexedDB: nothing to load.
     markReady()
   }
 
   // Debounced write
-  let writeTimer: ReturnType<typeof setTimeout> | null = null
+  let writeTimer: ReturnType<typeof setTimeout> | undefined
   let hasPending = false
   let pendingValue: T = defaultValue
   let lastWrite: Promise<void> = Promise.resolve()
+  /** Counts what puts another value in the place of one on its way to the disk. */
+  let turns = 0
 
   function flushWrite(): Promise<void> {
-    if (writeTimer !== null) {
-      clearTimeout(writeTimer)
-      writeTimer = null
-    }
+    clearTimeout(writeTimer)
     unregisterPendingFlush(flushWrite)
     if (!hasPending) return lastWrite
     hasPending = false
+    if (entry.isClosed(true)) return lastWrite
     const value = pendingValue
+    const turn = turns
 
     /* v8 ignore next — SSR/no-IDB guard */
     if (!isBrowser() || typeof indexedDB === 'undefined') return lastWrite
 
-    lastWrite = openDB(dbName, storeName)
-      .then((db) => idbSet(db, storeName, key, serialize(value, options)))
-      /* v8 ignore start — write-failure catch: signal already holds the value; notify onError */
-      // Write failed — the signal still has the value and the stored value is
-      // unchanged (the transaction rolled back).
-      .catch(reportTo(options))
-    /* v8 ignore stop */
+    const write = (): void => {
+      lastWrite = openDB(dbName, storeName)
+        // The database may open after a sign-out.
+        .then((db) => (turn === turns && !entry.isClosed(true) ? idbSet(db, storeName, key, serialize(value, options)) : undefined))
+        /* v8 ignore start — write-failure catch: signal already holds the value; notify onError */
+        // Write failed — the signal still has the value and the stored value is
+        // unchanged (the transaction rolled back).
+        .catch(reportTo(options))
+      /* v8 ignore stop */
+    }
+    attempt(options, () => storeElsewhere(note, options, write, () => void deleteStored()))
+
     return lastWrite
   }
 
@@ -288,42 +314,51 @@ export function useIndexedDB<T>(
     pendingValue = value
     hasPending = true
     registerPendingFlush(flushWrite)
-    if (writeTimer !== null) clearTimeout(writeTimer)
+    clearTimeout(writeTimer)
     writeTimer = setTimeout(flushWrite, debounceMs)
   }
 
-  // `wrapSignal` delegates reads (incl. `.direct` + `_v`) to the shared base
-  // `sig` and routes writes through the debounced IDB writer; `.update` defaults.
-  const storageSig = wrapSignal(sig, {
-    set: (value: T) => {
-      localWrite = true
-      sig.set(value)
-      scheduleWrite(value)
-    },
-  }) as unknown as IndexedDBSignal<T>
-
   // Resolves once the delete commits (or fails and `onError` is notified).
-  storageSig.remove = (): Promise<void> => {
-    localWrite = true
-    sig.set(defaultValue)
-    hasPending = false
-    if (writeTimer !== null) clearTimeout(writeTimer)
-    writeTimer = null
-    unregisterPendingFlush(flushWrite)
-
+  function deleteStored(): Promise<void> {
     /* v8 ignore next — SSR/no-IDB guard */
     if (!isBrowser() || typeof indexedDB === 'undefined') return Promise.resolve()
-    // Delete failed — the signal is already reset. Report it like a write.
+
     return openDB(dbName, storeName)
       .then((db) => idbDelete(db, storeName, key))
       .catch(reportTo(options))
   }
 
+  // The value in memory, with no write on its way, nor a read that brings an older one.
+  const applyExternal = (value: T): void => {
+    turns++
+    localWrite = true
+    sig.set(value)
+    hasPending = false
+    clearTimeout(writeTimer)
+    unregisterPendingFlush(flushWrite)
+  }
+
+  const entry = addSignal('indexeddb', key, sig, defaultValue, options, {
+    write: (value) => {
+      localWrite = true
+      scheduleWrite(value)
+    },
+    // Delete failed — the signal is already reset. Report it like a write.
+    remove: () => {
+      applyExternal(defaultValue)
+
+      return deleteStored()
+    },
+    applyExternal,
+  })
+  const storageSig = entry.signal as IndexedDBSignal<T>
+  const { remove } = storageSig
+  storageSig.remove = () => Promise.resolve(remove())
+
   storageSig.ready = () => readySig()
   storageSig.whenReady = () => readyPromise
   storageSig.flush = flushWrite
 
-  setEntry('indexeddb', key, storageSig, defaultValue, options)
   releaseWithOwner('indexeddb', key)
 
   return storageSig

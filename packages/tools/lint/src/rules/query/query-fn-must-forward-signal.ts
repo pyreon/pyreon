@@ -43,8 +43,6 @@ const QUERY_HOOKS = new Set([
   'useQuery',
   'useInfiniteQuery',
   'useQueries',
-  'useSuspenseQuery',
-  'useSuspenseInfiniteQuery',
   'usePrefetchQuery',
   'usePrefetchInfiniteQuery',
 ])

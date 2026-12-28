@@ -8,7 +8,16 @@ export interface FileFieldLike {
   value: () => readonly File[] | FileList | null | undefined
   setValue(value: never): void
   setTouched(): void
-  error: { set(message: string | undefined): void }
+}
+
+/**
+ * The part of an `@pyreon/form` form the adapter uses: the field, and
+ * `setFieldError` — the form owns a field's error, so a rejected file's reason
+ * is written through it. Structural: this package does not import `@pyreon/form`.
+ */
+export interface FileFormLike<N extends string> {
+  fields: { readonly [K in N]: FileFieldLike }
+  setFieldError(field: N, error: string | undefined): void
 }
 
 export interface FileFieldOptions {
@@ -26,7 +35,13 @@ const filesOf = (value: readonly File[] | FileList | null | undefined): File[] =
  *
  * @example typeof bindFileField // => 'function'
  */
-export function bindFileField(uploader: Uploader, field: FileFieldLike, options: FileFieldOptions = {}): () => void {
+export function bindFileField<N extends string>(
+  uploader: Uploader,
+  form: FileFormLike<NoInfer<N>>,
+  name: N,
+  options: FileFieldOptions = {},
+): () => void {
+  const field = form.fields[name]
   let seen = 0
   let writing = false
   const stop = effect(() => {
@@ -41,7 +56,7 @@ export function bindFileField(uploader: Uploader, field: FileFieldLike, options:
     writing = true
     field.setValue(accepted.map((f) => f.file as File) as never)
     writing = false
-    field.error.set(rejected?.rejections()[0]?.message)
+    form.setFieldError(name, rejected?.rejections()[0]?.message)
     if (options.touchOnAdd !== false && list.length > seen) field.setTouched()
     seen = list.length
   })

@@ -24,7 +24,7 @@ const routes: RouteRecord[] = [
 const settle = async (r: Router): Promise<void> => {
   for (let i = 0; i < 50; i++) {
     await new Promise((res) => setTimeout(res, 0))
-    if (!r.loading()) return
+    if (!r.pending()) return
   }
   throw new Error('router did not settle')
 }

@@ -70,15 +70,10 @@ export interface AssetStat {
 export interface BuildStats {
   clientAssets: AssetStat[]
   /**
-   * Prerendered page HTML under outDir (excluding dist/server).
-   *
-   * `count` is what the prerender pass actually RENDERED when it reported an
-   * outcome, not the number of `.html` files on disk — a failed path leaves
-   * its untouched shell behind, and counting files reported that shell as a
-   * rendered page. `failed` is non-zero only when paths threw; `bytes` stays
-   * disk-derived, since the bytes really are there either way.
+   * What the prerender pass reported; zero pages when none ran. Not the
+   * `.html` files on disk: the client shell is one, and no page.
    */
-  prerendered: { count: number; bytes: number; failed?: number; errorArtifact?: string }
+  prerendered: { count: number; bytes: number; failed?: number; failedRoutes?: string[]; errorArtifact?: string }
   /** Top-level files of dist/server when an SSR/ISR bundle was emitted. */
   server: Array<{ file: string; bytes: number }>
 }
@@ -164,16 +159,7 @@ export function collectBuildStats(outDir: string, assetsDir = 'assets'): BuildSt
     }
   })
 
-  let prerenderedCount = 0
-  let prerenderedBytes = 0
   const serverDir = join(outDir, 'server')
-  for (const { path, size } of walk(outDir)) {
-    if (path.startsWith(serverDir + '/') || path.startsWith(serverDir + '\\')) continue
-    if (extOf(path) !== '.html') continue
-    prerenderedCount++
-    prerenderedBytes += size
-  }
-
   const server: BuildStats['server'] = []
   try {
     for (const name of readdirSync(serverDir)) {
@@ -190,18 +176,14 @@ export function collectBuildStats(outDir: string, assetsDir = 'assets'): BuildSt
   }
   server.sort((a, b) => b.bytes - a.bytes)
 
-  // Prefer the prerender pass's own numbers. Walking the filesystem cannot
-  // distinguish a rendered page from the shell a FAILED render left behind,
-  // which is exactly how a 4-of-5 build reported "5 prerendered pages".
   const outcome = readSsgOutcome()
-  const prerendered = outcome
-    ? {
-        count: outcome.rendered,
-        bytes: prerenderedBytes,
-        ...(outcome.failed > 0 ? { failed: outcome.failed } : {}),
-        ...(outcome.errorArtifact ? { errorArtifact: outcome.errorArtifact } : {}),
-      }
-    : { count: prerenderedCount, bytes: prerenderedBytes }
+  const prerendered = {
+    count: outcome?.rendered ?? 0,
+    bytes: outcome?.bytes ?? 0,
+    ...(outcome && outcome.failed > 0 ? { failed: outcome.failed } : {}),
+    ...(outcome && outcome.failedRoutes.length > 0 ? { failedRoutes: outcome.failedRoutes } : {}),
+    ...(outcome?.errorArtifact ? { errorArtifact: outcome.errorArtifact } : {}),
+  }
 
   return { clientAssets, prerendered, server }
 }
@@ -300,18 +282,20 @@ export function formatBuildSummary(stats: BuildStats, opts: FormatSummaryOptions
   }
 
   const failed = stats.prerendered.failed ?? 0
-  if (failed > 0) {
-    // The build continues past a failed path on purpose (one bad route must
-    // not kill a thousand-page build: that is what `ssg.onPathError` and the
-    // errors artifact are for). Reporting it as a success is not part of
-    // that bargain, so the verdict below says so too.
+  const failedRoutes = stats.prerendered.failedRoutes ?? []
+  const failures = [failed > 0 && plural(failed, 'failed page'), failedRoutes.length > 0 && plural(failedRoutes.length, 'failed route')]
+    .filter((part) => part !== false)
+    .join(' and ')
+  if (failures !== '') {
+    // Only a build with a server gets here with a missing page (one without
+    // has ended with an error), and the verdict below says so too.
+    const see = `${t.sym('dash')} ${stats.prerendered.errorArtifact ?? 'see the errors above'}`
+    if (failed > 0) lines.push(`  ${t.err(t.sym('err'))} ${plural(failed, 'page')} FAILED to prerender ${see}`)
+    for (const route of failedRoutes) {
+      lines.push(`  ${t.err(t.sym('err'))} no page of ${route} was prerendered, because its getStaticPaths FAILED ${see}`)
+    }
     lines.push(
-      `  ${t.err(t.sym('err'))} ${plural(failed, 'page')} FAILED to prerender ${t.sym('dash')} ${
-        stats.prerendered.errorArtifact ?? 'see the errors above'
-      }`,
-    )
-    lines.push(
-      `    ${t.dim(`the client shell is still on disk for ${failed === 1 ? 'it' : 'them'}, so ${failed === 1 ? 'that URL serves' : 'those URLs serve'} an empty page`)}`,
+      `    ${t.dim(`the server renders ${failed === 1 && failedRoutes.length === 0 ? 'it' : 'them'} on request instead`)}`,
     )
     lines.push('')
   }
@@ -319,9 +303,9 @@ export function formatBuildSummary(stats: BuildStats, opts: FormatSummaryOptions
   const pages = stats.prerendered.count
   const time = opts.elapsedMs === undefined ? '' : ` in ${formatElapsed(opts.elapsedMs)}`
   lines.push(
-    `  ${verdict(t, failed > 0 ? 'err' : 'ok', failed > 0 ? `built with ${plural(failed, 'failed page')}${time}` : `built${time}`, [
+    `  ${verdict(t, failures === '' ? 'ok' : 'err', failures === '' ? `built${time}` : `built with ${failures}${time}`, [
       sorted.length > 0 && plural(sorted.length, 'asset'),
-      (pages > 0 || failed > 0) && `${plural(pages, 'prerendered page')} (${formatKB(stats.prerendered.bytes)} html)`,
+      (pages > 0 || failures !== '') && `${plural(pages, 'prerendered page')} (${formatKB(stats.prerendered.bytes)} html)`,
       stats.server.length > 0 && `server ${formatKB(stats.server.reduce((n, f) => n + f.bytes, 0))}`,
     ])}`,
   )

@@ -1,4 +1,4 @@
-import { detectPyreonPatterns } from '../pyreon-intercept'
+import { detectPyreonPatterns, hasPyreonPatterns } from '../pyreon-intercept'
 
 /**
  * #5098 — `register()` of `@pyreon/form` returns an `id`, the one
@@ -32,6 +32,40 @@ describe('register-spread-with-id', () => {
     expect(d!.message).toContain('cannot focus the field')
     expect(d!.message).not.toContain('aria-describedby')
     expect(d!.message).toContain("login.labelProps('password')")
+  })
+
+  it('fires for a name BEFORE the spread (the spread overwrites it), alone or beside an id', () => {
+    const [d, ...rest] = codes(
+      `${FORM}export function F() { const form = useForm({}); return <input name="mail" {...form.register('email')} /> }`,
+    )
+    expect(rest).toHaveLength(0)
+    expect(d!.message).toContain('yours is lost')
+    expect(d!.current).toBe('name="mail"')
+    expect(d!.suggested).toBe(`{...form.register('email')} name="mail"`)
+    expect(
+      codes(`${FORM}export function F() { const form = useForm({}); return <input id="e" name="mail" {...form.register('email')} /> }`).map((x) => x.current),
+    ).toEqual(['id="e"', 'name="mail"'])
+  })
+
+  it('sees through a cast, parentheses and `!` around the spread call', () => {
+    for (const call of [`(form.register('e') as any)`, `form.register('e')!`]) {
+      expect(codes(`${FORM}export function F() { const form = useForm({}); return <input id="e" {...${call}} /> }`), call).toHaveLength(1)
+    }
+  })
+
+  it('the prefilter lets a file with only a name through', () => {
+    expect(hasPyreonPatterns(`const f = <input name="mail" {...form.register('email')} />`)).toBe(true)
+  })
+
+  it('stays quiet for a name after the spread, and for another library\'s register', () => {
+    expect(codes(`${FORM}export function F() { const form = useForm({}); return <input {...form.register('email')} name="mail" /> }`)).toEqual([])
+    expect(
+      codes(`${FORM}export function F() { const form = useForm({}); return <input name="a" {...form.register('email')} name="mail" /> }`),
+    ).toEqual([])
+    expect(
+      codes(`import { useForm } from 'react-hook-form'
+export function F() { const form = useForm(); return <input name="mail" {...form.register('email')} /> }`),
+    ).toEqual([])
   })
 
   it('a useField binding suggests its own labelProps(), and a destructured register is checked', () => {

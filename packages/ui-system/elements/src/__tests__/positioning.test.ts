@@ -34,6 +34,24 @@ describe('positioning helpers — browser path (happy-dom)', () => {
     expect(result.resolvedAlignX).toBe('right')
   })
 
+  // All in parts of the window. The trigger is 0.1 long, the offset 0.01.
+  it.each([
+    ['has room', 0.45, 0.5, 0.25, 'center'],
+    ['runs out at the start: it starts with the trigger', 0, 0.5, 0.01, 'start'],
+    ['runs out at the end: it ends with the trigger', 0.9, 0.5, 0.49, 'end'],
+    ['is too long to start with the trigger', 0.3, 0.8, 0.2, 'start'],
+    ['is too long to end with the trigger', 0.6, 0.8, 0, 'end'],
+    ['is longer than the window', 0.45, 1.2, 0, 'start'],
+  ] as const)('a centered layer that %s', (_, at, size, start, aligned) => {
+    const [w, h] = [window.innerWidth, window.innerHeight]
+    const below = calcDropdownVertical(rect(0, 0, size * w, 40), rect(300, at * w, 0.1 * w, 20), 'bottom', 'center', 0.01 * w, 0)
+    expect(below.pos.left).toBeCloseTo(start * w)
+    expect(below.resolvedAlignX).toBe({ start: 'left', center: 'center', end: 'right' }[aligned])
+    const beside = calcDropdownHorizontal(rect(0, 0, 40, size * h), rect(at * h, 300, 20, 0.1 * h), 'right', 'center', 0, 0.01 * h)
+    expect(beside.pos.top).toBeCloseTo(start * h)
+    expect(beside.resolvedAlignY).toBe({ start: 'top', center: 'center', end: 'bottom' }[aligned])
+  })
+
   it('calcModalPos: centers horizontally and vertically', () => {
     const content = rect(0, 0, 400, 300)
     const pos = calcModalPos(content, 'center', 'center', 0, 0)

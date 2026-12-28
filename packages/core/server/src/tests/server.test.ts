@@ -390,15 +390,13 @@ describe('createHandler — M1.2 runtime SSR 404 layout chrome', () => {
     expect(html).toContain('data-testid="nav"')
   })
 
-  test('legacy routes tree without notFoundComponent emits 200 (no synthetic chain)', async () => {
-    // Backward-compat: apps without `_404.tsx` in the routes tree fall through
-    // to whatever the App renders (typically empty RouterView). The handler
-    // doesn't synthesize a 404 status out of thin air — it requires the
-    // router's `findNotFoundFallback` to produce the synthetic chain first.
+  test('an address without a route is a 404 also in a routes tree without notFoundComponent', async () => {
+    // The App renders what it renders (typically an empty RouterView); the
+    // status says that no route has the address (#5542).
     const plainRoutes = [{ path: '/specific', component: HomePage }]
     const handler = createHandler({ App: RouterView, routes: plainRoutes })
     const res = await handler(new Request('http://localhost/unrelated'))
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(404)
   })
 })
 
@@ -478,6 +476,14 @@ describe('createHandler — stream mode', () => {
     expect(html).toContain('</body></html>')
   })
 
+  test('stream mode keeps a character whose halves are two text children', async () => {
+    // A flush is due between the halves, and each chunk is encoded on its own.
+    const Page: ComponentFn = () => h('p', null, `${'x'.repeat(5000)}\uD83D`, '\uDC1F!')
+    const handler = createHandler({ App: Page, routes, mode: 'stream' })
+    const res = await handler(new Request('http://localhost/'))
+    expect(await res.text()).toContain('x🐟!</p>')
+  })
+
   test('stream mode with custom client entry', async () => {
     const handler = createHandler({
       App: Home,
@@ -517,14 +523,15 @@ describe('createHandler — stream mode', () => {
 
   test('stream mode forwards suspenseTimeoutMs to renderToStream — short timeout drops slow boundary content', async () => {
     // Public-API integration test for the new `suspenseTimeoutMs`
-    // handler option. The 100ms boundary should time out at 20ms,
-    // leaving only the fallback in the rendered HTML. Without the
-    // forward through to renderToStream, the 30s default would let
-    // the boundary resolve and `loaded-too-late` would land in the
-    // response.
+    // handler option. The boundary waits until the response has ended, so
+    // only the timeout can end it, on a busy machine too: the HTML then has
+    // the fallback alone. Without the forward through to renderToStream the
+    // response would wait for the 30s default, longer than a test may take.
     const { Suspense } = await import('@pyreon/core')
+    let responseEnded = (): void => {}
+    const afterResponse = new Promise<void>((resolve) => (responseEnded = resolve))
     async function SlowBoundary() {
-      await new Promise<void>((r) => setTimeout(r, 100))
+      await afterResponse
       return h('div', null, 'loaded-too-late')
     }
     const App: ComponentFn = () =>
@@ -541,6 +548,7 @@ describe('createHandler — stream mode', () => {
     })
     const res = await handler(new Request('http://localhost/'))
     const html = await res.text()
+    responseEnded()
     expect(html).toContain('loading-shown')
     expect(html).not.toContain('loaded-too-late')
     expect(html).not.toMatch(/__NS\(\s*["']pyreon-s-/)
@@ -1098,7 +1106,8 @@ describe('prerender', () => {
     // build writes HTML OUTSIDE the output root. `path` derives from
     // caller route params (CMS slugs via getStaticPaths).
     const App: ComponentFn = () => h('div', null, 'secret')
-    const handler = createHandler({ App, routes: [{ path: '/', component: App }] })
+    // The route answers the path with a page, so that only the guard keeps it out.
+    const handler = createHandler({ App, routes: [{ path: '/:slug', component: App }] })
     const stamp = Date.now()
     const outDir = `/tmp/pyreon-ssgtrav-${stamp}`
     const siblingEvil = `/tmp/pyreon-ssgtrav-${stamp}-evil`

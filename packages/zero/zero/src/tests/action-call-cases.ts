@@ -78,7 +78,6 @@ export const handlerCases: HandlerCase[] = [
       data: {
         error: 'Invalid input',
         issues: [{ message: 'Title is required', path: 'title' }],
-        fields: { title: ['Title is required'] },
       },
     },
   },

@@ -4,6 +4,6 @@ import { Text } from '@pyreon/primitives'
 export function App() {
   const doc = new PyreonCrdtDoc('a')
       const sparse = [1, , 3]
-      doc.destroy()
+      doc.dispose()
   return (<Text>x</Text>)
 }

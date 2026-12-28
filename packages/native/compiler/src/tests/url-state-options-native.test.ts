@@ -35,12 +35,12 @@ describe('useUrlState options on native', () => {
       expect(out.code).toMatch(/PyreonUrlState\(/)
     })
 
-    it(`${target}: replace: false, arrayFormat: 'repeat', serialize and onChange are reported`, () => {
+    it(`${target}: replace: false, arrayFormat: 'repeat', serialize, resets and onChange are reported`, () => {
       const w = warnings(
-        `useUrlState('q', 'a', { replace: false, arrayFormat: 'repeat', serialize: (v: string) => v, onChange: () => {} })`,
+        `useUrlState('q', 'a', { replace: false, arrayFormat: 'repeat', serialize: (v: string) => v, resets: 'page', onChange: () => {} })`,
         target,
       ).join('\n')
-      for (const name of ['replace', 'arrayFormat', 'serialize', 'onChange']) expect(w).toContain(`\`${name}\``)
+      for (const name of ['replace', 'arrayFormat', 'serialize', 'resets', 'onChange']) expect(w).toContain(`\`${name}\``)
     })
 
     it(`${target}: options that match native behaviour are not reported`, () => {
@@ -54,6 +54,31 @@ describe('useUrlState options on native', () => {
       const w = warnings(`useUrlState('q', 'a', { debounce: 300 })`, target).join('\n')
       expect(w).toContain('`debounce` is not an option any more')
       expect(w).toContain('Rename it to `debounceMs`')
+    })
+
+    it(`${target}: \`reset()\` and \`remove()\` clear the parameter, \`update()\` is reported by name`, () => {
+      const app = (call: string) =>
+        transform(
+          `import { useUrlState } from '@pyreon/url-state'
+export function App() {
+  const page = useUrlState('page', 1)
+  return <Button onPress={() => ${call}}>{page()}</Button>
+}`,
+          { target },
+        )
+      for (const call of ['page.reset()', 'page.remove()']) {
+        const out = app(call)
+        expect(out.code).toContain('page.clear()')
+        expect(out.code).not.toContain(call)
+        expect(out.warnings).toEqual([])
+      }
+      expect(app('page.update((n) => n + 1)').warnings.join()).toContain('`page.set(page() + 1)`')
+    })
+
+    it(`${target}: the forms that make several cells stop the compile, with the call to write instead`, () => {
+      for (const call of ['useUrlState(search)', "useUrlState({ q: '', page: 1 })"]) {
+        expect(() => warnings(call, target)).toThrow("give each parameter its own call, `const page = useUrlState('page', 1)`")
+      }
     })
 
     it(`${target}: options that are not an inline object are reported`, () => {

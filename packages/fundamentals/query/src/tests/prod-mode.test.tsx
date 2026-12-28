@@ -10,11 +10,12 @@
  * import is fine — no dynamic re-import needed.
  *
  * Every hook path that carries a dev-gate is exercised here:
- *   - useQuery / useSuspenseQuery: entry + observerNotify (subscribe) + setOptions (effect)
- *   - useInfiniteQuery / useSuspenseInfiniteQuery: entry + observerNotify + setOptions
+ *   - useQuery: entry + observerNotify (subscribe) + setOptions (effect)
+ *   - useInfiniteQuery: entry + observerNotify + setOptions
  *   - useMutation: entry + invalidate (onSuccess fan-out)
  *   - useIsFetching / useIsMutating: cache-event scan
  */
+import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { QueryClient } from '@tanstack/query-core'
@@ -26,9 +27,6 @@ import {
   useIsMutating,
   useMutation,
   useQuery,
-  useSuspenseInfiniteQuery,
-  useSuspenseQueries,
-  useSuspenseQuery,
 } from '../index'
 
 function makeClient() {
@@ -42,10 +40,10 @@ function withProvider(client: QueryClient, component: () => void): () => void {
   document.body.appendChild(el)
   const unmount = mount(
     <QueryClientProvider client={client}>
-      {() => {
+      {h(() => {
         component()
         return null
-      }}
+      }, null)}
     </QueryClientProvider>,
     el,
   )
@@ -134,75 +132,6 @@ describe('production-mode dev-gate false side', () => {
 
     await tick()
     key.set('b')
-    await tick()
-
-    unmount()
-  })
-
-  it('useSuspenseQuery: entry + observerNotify + setOptions run in production', async () => {
-    const client = makeClient()
-    const key = signal(1)
-    let q: ReturnType<typeof useSuspenseQuery> | null = null
-
-    const unmount = withProvider(client, () => {
-      q = useSuspenseQuery(() => ({
-        queryKey: ['prod-susp', key()],
-        queryFn: async () => 'sok',
-      }))
-      void q.data
-    })
-
-    await tick()
-    expect(q!.data()).toBe('sok')
-    key.set(2)
-    await tick()
-
-    unmount()
-  })
-
-  it('useSuspenseInfiniteQuery: entry + observerNotify + setOptions run in production', async () => {
-    const client = makeClient()
-    const key = signal('x')
-    let q: ReturnType<typeof useSuspenseInfiniteQuery> | null = null
-
-    const unmount = withProvider(client, () => {
-      q = useSuspenseInfiniteQuery(() => ({
-        queryKey: ['prod-susp-inf', key()],
-        queryFn: async ({ pageParam }) => `p-${pageParam}`,
-        initialPageParam: 0,
-        getNextPageParam: (_last: unknown, _all: unknown[], lastPageParam: number) =>
-          lastPageParam + 1,
-      }))
-      void q.data
-    })
-
-    await tick()
-    key.set('y')
-    await tick()
-
-    unmount()
-  })
-
-  it('useSuspenseQueries: entry + observerNotify + setOptions run in production', async () => {
-    const client = makeClient()
-    const ids = signal([1])
-    let q: ReturnType<typeof useSuspenseQueries> | null = null
-
-    const unmount = withProvider(client, () => {
-      q = useSuspenseQueries(() =>
-        ids().map((id) => ({
-          queryKey: ['prod-susp-queries', id],
-          queryFn: async () => `v-${id}`,
-        })),
-      )
-      // Read an aggregate so the subscribe callback body (apply) matters.
-      void q.data
-    })
-
-    await tick()
-    expect(q!.data()).toEqual(['v-1'])
-    // Flip the reactive list → re-runs the setQueries effect in production.
-    ids.set([1, 2])
     await tick()
 
     unmount()

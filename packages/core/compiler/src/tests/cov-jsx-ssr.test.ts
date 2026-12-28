@@ -99,19 +99,19 @@ describe('jsx.ts (SSR) — valueless (boolean) attributes', () => {
 
 describe('jsx.ts (SSR) — the aria prefix test is a fast char check, not a substring scan', () => {
   it('`aria-label` is recognised as aria (routed to `_ssrAttr`, never `_ssrAttrGen`)', () => {
-    const out = s('<div aria-label={l}>x</div>')
+    const out = s('const App = () => <div aria-label={l}>x</div>')
     expect(out).toContain('_ssrAttr("div", "aria-label", l)')
     expect(out).not.toContain('_ssrAttrGen')
   })
 
   it('`alt` starts with the same char but is NOT aria — it takes the generic helper', () => {
-    const out = s('<div><img alt={a} /></div>')
+    const out = s('const App = () => <div><img alt={a} /></div>')
     expect(out).toContain('_ssrAttrGen("alt", a)')
     expect(out).not.toContain('_ssrAttr("img"')
   })
 
   it('a non-`a` name also takes the generic helper', () => {
-    expect(s('<div id={i}>x</div>')).toContain('_ssrAttrGen("id", i)')
+    expect(s('const App = () => <div id={i}>x</div>')).toContain('_ssrAttrGen("id", i)')
   })
 })
 
@@ -181,14 +181,14 @@ describe('jsx.ts (SSR) — proven-non-null dynamic attrs bake `name="` + `_esc(v
   })
 
   it('does NOT bake a `+` concat with an UNPROVABLE operand', () => {
-    const out = s('<div id={1 + x}>x</div>')
+    const out = s('const App = () => <div id={1 + x}>x</div>')
     expect(out).toContain('_ssrAttrGen("id", 1 + x)')
     expect(out).not.toContain('_esc(')
   })
 
   it('bakes a ternary whose BOTH arms are provable', () => {
     // Two string literals: both attribute renderings are escaped at compile time.
-    expect(s('<div id={c ? "a" : "b"}>x</div>')).toContain('(c ? " id=\\"a\\"" : " id=\\"b\\"")')
+    expect(s('const App = () => <div id={c ? "a" : "b"}>x</div>')).toContain('(c ? " id=\\"a\\"" : " id=\\"b\\"")')
   })
 
   it('does NOT bake a ternary with ONE unprovable arm', () => {
@@ -196,8 +196,8 @@ describe('jsx.ts (SSR) — proven-non-null dynamic attrs bake `name="` + `_esc(v
   })
 
   it('bakes `String(x)` and `Number(x)` coercions', () => {
-    expect(s('<div id={String(x)}>y</div>')).toContain('_esc(String(x))')
-    expect(s('<div id={Number(x)}>y</div>')).toContain('_esc(Number(x))')
+    expect(s('const App = () => <div id={String(x)}>y</div>')).toContain('_esc(String(x))')
+    expect(s('const App = () => <div id={Number(x)}>y</div>')).toContain('_esc(Number(x))')
   })
 
   it('declines EVERY method call — a name on an untyped receiver proves nothing', () => {
@@ -215,7 +215,7 @@ describe('jsx.ts (SSR) — proven-non-null dynamic attrs bake `name="` + `_esc(v
 
 describe('jsx.ts (SSR) — URL attrs additionally require a provably-SAFE start', () => {
   it('bakes a template-literal URL whose first quasi starts safe', () => {
-    const out = bothAgree('<div><a href={`/x${y}`}>l</a></div>')
+    const out = bothAgree('const App = () => <div><a href={`/x${y}`}>l</a></div>')
     expect(out).toContain('href=\\"')
     expect(out).toContain('_esc(`/x${y}`)')
   })
@@ -228,8 +228,12 @@ describe('jsx.ts (SSR) — URL attrs additionally require a provably-SAFE start'
     expect(s('<div><a href={`j${y}`}>l</a></div>')).toContain('_ssrAttrUrl')
   })
 
+  it('does NOT bake a template-literal URL starting with `v` (the `vbscript:` prefix char)', () => {
+    expect(s('<div><a href={`v${y}`}>l</a></div>')).toContain('_ssrAttrUrl')
+  })
+
   it('bakes a `+` concat URL whose LEFT side starts safe', () => {
-    expect(s('<div><a href={"/x" + y}>l</a></div>')).toContain('_esc("/x" + y)')
+    expect(s('const App = () => <div><a href={"/x" + y}>l</a></div>')).toContain('_esc("/x" + y)')
   })
 
   it('does NOT bake a `+` concat URL whose left side is unprovable', () => {
@@ -237,8 +241,8 @@ describe('jsx.ts (SSR) — URL attrs additionally require a provably-SAFE start'
   })
 
   it('bakes a ternary URL when BOTH arms start safe, and declines when one does not', () => {
-    expect(s('<div><a href={c ? "/a" : "/b"}>l</a></div>')).toContain('(c ? " href=\\"/a\\"" : " href=\\"/b\\"")')
-    expect(s('<div><a href={c ? "/a" : "data:x"}>l</a></div>')).toContain('_ssrAttrUrl')
+    expect(s('const App = () => <div><a href={c ? "/a" : "/b"}>l</a></div>')).toContain('(c ? " href=\\"/a\\"" : " href=\\"/b\\"")')
+    expect(s('const App = () => <div><a href={c ? "/a" : "data:x"}>l</a></div>')).toContain('_ssrAttrUrl')
   })
 
   it('does NOT bake an EMPTY-string URL literal (no first char to prove)', () => {
@@ -282,7 +286,7 @@ describe('jsx.ts (SSR) — `.map(cb => <el/>)` child lowering and its bails', ()
 })
 
 describe('jsx.ts (SSR) — keyed `<For>` child lowering and its bails', () => {
-  const FOR = '<ul><For each={items} by={(i) => i.id}>{(i) => <li>{i.n}</li>}</For></ul>'
+  const FOR = 'const App = () => <ul><For each={items} by={(i) => i.id}>{(i) => <li>{i.n}</li>}</For></ul>'
 
   it('lowers an exact `<For each by>{arrow => el}</For>` child to `_ssrForKeyed`', () => {
     const out = bothAgree(FOR)
@@ -351,7 +355,7 @@ describe('jsx.ts (SSR) — conditional ELEMENT children lower to a nested `_ssr`
   })
 
   it('does NOT lower an `&&` whose right operand is not an element', () => {
-    const out = s('<div>{c && v}</div>')
+    const out = s('const App = () => <div>{c && v}</div>')
     expect(out).toContain('_escSole(c && v)')
     expect(out).not.toContain('&& _ssr([')
   })
@@ -372,7 +376,7 @@ describe('jsx.ts (SSR) — conditional ELEMENT children lower to a nested `_ssr`
   })
 
   it('leaves a ternary of NON-elements alone', () => {
-    const out = s('<div>{c ? a : b}</div>')
+    const out = s('const App = () => <div>{c ? a : b}</div>')
     expect(out).toContain('_escSole(c ? a : b)')
     expect(out).not.toContain(': _ssr([')
   })

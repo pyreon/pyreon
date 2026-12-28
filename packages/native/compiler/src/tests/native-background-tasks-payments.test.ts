@@ -25,8 +25,8 @@ export function BackgroundPage() {
   const synced = signal(0)
   return (
     <Stack>
-      <Text data-testid="bg-runs">Runs: {bg.runs}</Text>
-      <Text data-testid="bg-last">Last: {bg.lastRun === '' ? 'none' : bg.lastRun}</Text>
+      <Text data-testid="bg-runs">Runs: {bg.runs()}</Text>
+      <Text data-testid="bg-last">Last: {bg.lastRun() === '' ? 'none' : bg.lastRun()}</Text>
       <Text data-testid="bg-state">Sync: {bg.isScheduled('sync') ? 'scheduled' : 'idle'}</Text>
       <Button onPress={() => bg.schedule('sync', () => synced.set(synced() + 1))}>Sync later</Button>
       <Button onPress={() => bg.schedulePeriodic('refresh', 15, () => synced.set(synced() + 10))}>Refresh</Button>
@@ -42,9 +42,9 @@ export function Paywall() {
   const pay = usePayments()
   return (
     <Stack>
-      <Text>Products: {pay.products.length}</Text>
+      <Text>Products: {pay.products().length}</Text>
       <Text>Pro: {pay.owns('pro') ? 'owned' : 'not owned'}</Text>
-      <Text>Error: {pay.error ? pay.error.message : 'none'}</Text>
+      <Text>Error: {pay.error() ? pay.error().message : 'none'}</Text>
       ${connect ? "<Button onPress={() => pay.connectStore(['pro', 'coins'])}>Connect</Button>" : ''}
       <Button onPress={() => pay.purchase('pro')}>Buy</Button>
       <Button onPress={() => pay.restore()}>Restore</Button>
@@ -120,7 +120,7 @@ import { usePayments } from '@pyreon/hooks'
 export function Paywall() {
   const pay = usePayments()
   const shop = { connectStore: (ids: string[]) => ids.length }
-  return <Button onPress={() => shop.connectStore(['pro'])}>{pay.products.length}</Button>
+  return <Button onPress={() => shop.connectStore(['pro'])}>{pay.products().length}</Button>
 }
 `
     expect(transform(other, { target: 'kotlin' }).warnings).not.toContain(PAYMENTS_ANDROID_WARNING)
@@ -143,15 +143,15 @@ export function Paywall() {
 
 // Every payments result names its operation (#5080): shared source reports a result with the token its operation
 // returned, and a failure as a message (a string on the web; the native runtimes take it through an overload).
-// The object-literal form `pay.connect(() => ({ purchase, restore }))` does not lower yet (no contextual struct
-// for a service-method argument), tracked in #5105; this covers the transitions themselves.
+// The object-literal form `pay.connect(() => ({ purchase, restore }))` is covered in
+// `native-service-method-params.test.ts` (#5105); this covers the transitions themselves.
 const TOKENS = `
 import { usePayments } from '@pyreon/hooks'
 export function Checkout() {
   const pay = usePayments()
   return (
     <Stack>
-      <Text>Buying: {pay.purchasing ?? 'nothing'}</Text>
+      <Text>Buying: {pay.purchasing() ?? 'nothing'}</Text>
       <Button onPress={() => {
         const p = pay.purchaseStarted('gift')
         if (p.productId === 'gift') pay.purchaseFailed(p, 'Gifts are not sold here.')

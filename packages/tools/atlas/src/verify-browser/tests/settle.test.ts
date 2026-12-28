@@ -18,6 +18,7 @@ import { runScan } from '../../cli/run'
 import { decodePng } from '../png'
 import { runBrowserVerify, unsettledOutcome } from '../runner'
 import { SETTLE_SOURCE, unsettledMessage } from '../settle'
+import { provisionedChromium } from './chromium'
 
 /**
  * A port the OS says is free. A fixed port made this suite fail whenever
@@ -39,23 +40,7 @@ async function freePort(): Promise<number> {
 
 const FIXTURE = resolve(import.meta.dirname, 'fixtures/settle')
 
-async function chromiumAvailable(): Promise<boolean> {
-  try {
-    const pw = (await import('playwright-core')) as unknown as {
-      chromium: { executablePath(): string }
-    }
-    return existsSync(pw.chromium.executablePath())
-  } catch {
-    return false
-  }
-}
-
-const HAS_CHROMIUM = await chromiumAvailable()
-if (!HAS_CHROMIUM) {
-  console.warn(
-    '[atlas] settle.test.ts: real-Chromium specs SKIPPED — Chromium is not installed (bunx playwright-core install chromium). CI runs them in the atlas-verify-browser e2e suite, which sets PYREON_REQUIRE_CHROMIUM=1.',
-  )
-}
+const HAS_CHROMIUM = (await provisionedChromium('settle.test.ts')) !== undefined
 
 describe('capture readiness (pure)', () => {
   it('the in-page settle source is a parseable async function', () => {
@@ -68,7 +53,7 @@ describe('capture readiness (pure)', () => {
       300,
       5000,
     )
-    expect(outcome.created).toBe(false)
+    expect(outcome.image).toBe('none')
     expect(outcome.snapshot.status).toBe('fail')
     expect(outcome.snapshot.findings?.[0]?.code).toBe('capture-unsettled')
     expect(outcome.snapshot.findings?.[0]?.message).toContain('canvas #0 pixels')
@@ -205,6 +190,7 @@ describe('verify-browser capture readiness (real Chromium, end to end)', () => {
         cwd: work,
         port: await freePort(),
         axe: false,
+        updateSnapshots: true,
         settleMs: 300,
         settleTimeoutMs: 4500,
       })
@@ -237,8 +223,10 @@ describe('verify-browser capture readiness (real Chromium, end to end)', () => {
       const snap = (name: string) => catalog.components.find((c) => c.name === name)?.scenarios[0]?.verify.snapshot
       expect(snap('EndlessCanvas')?.status).toBe('fail')
       expect(snap('EndlessCanvas')?.findings?.[0]?.code).toBe('capture-unsettled')
-      expect(snap('MovingCanvas')?.status).toBe('pass')
-      expect(snap('StaticCard')?.status).toBe('pass')
+      // Recorded, and compared with nothing: not a pass.
+      for (const name of ['MovingCanvas', 'StaticCard']) {
+        expect(snap(name)).toMatchObject({ status: 'skip', findings: [{ code: 'baseline-updated' }] })
+      }
     },
     300_000,
   )

@@ -52,6 +52,8 @@ export interface ExtItemSpec {
   readonly name: string
   /** JSON data for the emitter; defaults to `{}`. */
   readonly payload?: ExtPayload | undefined
+  /** For an item that declares nothing natively: why. Native code that reads its name then stops the compile with this text. */
+  readonly noValue?: string | undefined
 }
 
 /** What a module-level recognizer may read of the parser. */
@@ -69,6 +71,8 @@ export interface ModuleParseContext {
     | undefined
   /** Report a limitation to the author exactly as written. */
   report(message: string): void
+  /** Fail the compile with `message` and the warnings this hook reported first (see `ParseContext.fail`). */
+  fail(message: string): never
   /** Plugin-owned memory for THIS file (shared with `scanModule`); namespace the key with the plugin name. */
   fileState<T>(key: string, init: () => T): T
   /** The statically-known string an argument denotes — a literal, or a module-scope `const` holding one — else `null`. */

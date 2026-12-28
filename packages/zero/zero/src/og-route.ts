@@ -36,13 +36,18 @@
  * SSG sub-build and the SSR bundle) — the client bundle never imports it.
  */
 import type { VNodeChild } from '@pyreon/core'
+import { cardMarkup } from './card-markup'
 import { loadOutsideRequest } from './load-outside-request'
+import { NoTurn, type Patience } from './draw-svg'
 import { gateOrCredentialsDecided, ROUTE_MIDDLEWARE_RAN } from './shared-cache-gate'
 import { h } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, getRedirectInfo, isNotFoundError, preloadRoute, resolveRoute } from '@pyreon/router'
+import { _searchProblem } from '@pyreon/router/internal'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { _registerFrameworkLocal } from '@pyreon/server/internal'
+import { hasRouteGate } from '@pyreon/server/internal'
+import { _registerFrameworkLocal } from '@pyreon/server/internal-shared'
 import type { Middleware } from '@pyreon/server'
 import {
   absoluteOgUrl,
@@ -137,9 +142,10 @@ export async function renderRouteOgSvg(
       throw err
     }
     // No card (the endpoint answers 404 `no-store`) when the route's guards
-    // did not approve it (the page renders nothing) or the path is in the
-    // not-found state (a guard's or a loader's `notFound()`).
-    if (router._initialGate() || router.currentRoute().isNotFound === true) return null
+    // did not approve it (the page renders nothing), the path is in the
+    // not-found state (a guard's or a loader's `notFound()`), or the route's
+    // `search` refuses to be without a parameter.
+    if (router._initialGate() || router.currentRoute().isNotFound === true || _searchProblem(path, routes) !== undefined) return null
 
     return renderOgSvgFromLoaded(routes, path, router._loaderData)
   })
@@ -166,22 +172,13 @@ export async function renderOgSvgFromLoaded(
         `(got ${og === null ? 'null' : typeof og}).`,
     )
   }
-  const markup = await renderToString(h(og, { path, params: resolved.params, data: loaderData.get(leaf) }))
+  const markup = await renderToString(h(_appComponent(og), { path, params: resolved.params, data: loaderData.get(leaf) }))
 
   return normalizeSvg(markup, path)
 }
 
 function normalizeSvg(markup: string, path: string): string {
-  // Strip hydration comment markers — librsvg ignores comments, but a
-  // leading one would defeat the root-element check below.
-  // Repeated until nothing changes: one pass over `<!<!---->--` leaves a fresh
-  // `<!--` behind (CodeQL js/incomplete-multi-character-sanitization).
-  let svg = markup
-  for (let prev = ''; prev !== svg; ) {
-    prev = svg
-    svg = svg.replace(/<!--[\s\S]*?-->/g, '')
-  }
-  svg = svg.trim()
+  const svg = cardMarkup(markup).trim()
   if (!/^<svg[\s>]/i.test(svg)) {
     throw new Error(
       `[Pyreon] The \`og\` export for "${path}" must render an <svg> root element ` +
@@ -201,6 +198,9 @@ export function routeHasOg(routes: RouteRecord[], path: string): boolean {
   const leaf = resolved.matched[resolved.matched.length - 1] as (RouteRecord & OgRecord) | undefined
   return !resolved.isNotFound && typeof leaf?.og === 'function'
 }
+
+/** A request does not wait longer for the cards of others: it is told to come back. */
+const PATIENCE: Patience = { most: 100, wait: 10_000 }
 
 /**
  * Runtime OG endpoint (`GET /_zero/og/<path>.png`) for SSR/ISR routes.
@@ -223,11 +223,20 @@ export function createOgImageMiddleware(
     }
     const svg = await renderRouteOgSvg(routes, pagePath, ctx.req)
     if (svg === null) return new Response('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } })
-    const png = await rasterizeOgSvg(svg, width, height)
+    let png: Uint8Array
+    try {
+      png = await rasterizeOgSvg(svg, width, height, PATIENCE)
+    } catch (error) {
+      if (!(error instanceof NoTurn)) throw error
+
+      return new Response('Service Unavailable', { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } })
+    }
     // A shared cache sits AFTER the origin's gates: a `public` image rendered
     // for a request the page's middleware admitted (or from a loader that read
     // the caller's credentials) would be replayed by the CDN to everyone.
-    const personal = gateOrCredentialsDecided(ctx.req, ctx.locals)
+    // The page's own guard is such a gate.
+    const personal =
+      gateOrCredentialsDecided(ctx.req, ctx.locals) || resolveRoute(pagePath, routes).matched.some(hasRouteGate)
 
     return new Response(ctx.req.method === 'HEAD' ? null : new Uint8Array(png), {
       status: 200,

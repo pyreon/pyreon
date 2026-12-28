@@ -10,7 +10,7 @@
  * length / range, then the readable guess — with no randomness, because a
  * fixture that changes between runs turns every snapshot into a flake.
  */
-import type { IrField, IrNumberType, IrStringType, IrType } from './ir'
+import type { IrField, IrNumberType, IrStringType, IrType, StringFormat } from './ir'
 
 /**
  * A string matching `pattern`, or `undefined` when the pattern uses syntax
@@ -197,17 +197,41 @@ class PatternSampler {
  * spec `example` may be used verbatim: OpenAI's spec carries 40 examples that
  * contradict their own schema, and each one produced a fixture the generated
  * client rejects.
+ *
+ * Walks the whole value: every step into an array or object consumes a part of
+ * it, and a value is finite. The one step that consumes nothing is a reference,
+ * so `open` holds the names followed since the last part; one that comes back
+ * (`A = A | string`) says nothing about the value and does not accept it.
  */
-export function conforms(
-  value: unknown,
-  type: IrType,
-  resolveRef: (name: string) => IrType | undefined,
-  depth = 0,
-): boolean {
-  if (depth > 8) return true
+export function conforms(value: unknown, type: IrType, resolveRef: (name: string) => IrType | undefined): boolean {
+  return accepts(value, type, { resolveRef, answers: new WeakMap() }, [])
+}
+
+/** One check of one example, against the models of one document. */
+interface Check {
+  readonly resolveRef: (name: string) => IrType | undefined
+  /**
+   * What is known about a part of the example. Every member of a union asks
+   * about the same parts, so without this the work multiplies at each level.
+   */
+  readonly answers: WeakMap<object, Map<IrType, boolean>>
+}
+
+function accepts(value: unknown, type: IrType, check: Check, open: readonly string[]): boolean {
+  // Behind an open reference the answer holds for this path alone.
+  if (open.length > 0 || value === null || typeof value !== 'object') return matches(value, type, check, open)
+  let answers = check.answers.get(value)
+  if (!answers) check.answers.set(value, (answers = new Map()))
+  let answer = answers.get(type)
+  if (answer === undefined) answers.set(type, (answer = matches(value, type, check, open)))
+
+  return answer
+}
+
+function matches(value: unknown, type: IrType, check: Check, open: readonly string[]): boolean {
   switch (type.kind) {
     case 'nullable':
-      return value === null || conforms(value, type.inner, resolveRef, depth + 1)
+      return value === null || accepts(value, type.inner, check, open)
     case 'null':
       return value === null
     case 'enum':
@@ -216,6 +240,7 @@ export function conforms(
       if (typeof value !== 'string') return false
       if (type.minLength !== undefined && value.length < type.minLength) return false
       if (type.maxLength !== undefined && value.length > type.maxLength) return false
+      if (type.format && !hasFormat(value, type.format)) return false
       if (type.pattern) {
         try {
           if (!new RegExp(type.pattern).test(value)) return false
@@ -258,13 +283,15 @@ export function conforms(
       if (!Array.isArray(value)) return false
       if (type.minItems !== undefined && value.length < type.minItems) return false
       if (type.maxItems !== undefined && value.length > type.maxItems) return false
-      return value.every((v) => conforms(v, type.items, resolveRef, depth + 1))
+      if (type.uniqueItems && new Set(value.map(itemKey)).size !== value.length) return false
+      return value.every((v) => accepts(v, type.items, check, []))
     case 'ref': {
-      const target = resolveRef(type.name)
-      return target ? conforms(value, target, resolveRef, depth + 1) : true
+      if (open.includes(type.name)) return false
+      const target = check.resolveRef(type.name)
+      return target ? accepts(value, target, check, [...open, type.name]) : true
     }
     case 'union':
-      return type.options.some((o) => conforms(value, o, resolveRef, depth + 1))
+      return type.options.some((o) => accepts(value, o, check, open))
     case 'object': {
       if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
       const rec = value as Record<string, unknown>
@@ -274,10 +301,30 @@ export function conforms(
           if (f.required) return false
           continue
         }
-        if (!conforms(v, f.type, resolveRef, depth + 1)) return false
+        if (!accepts(v, f.type, check, [])) return false
       }
-      return true
+      const { additional } = type
+      return !additional || extraKeys(rec, type.fields).every((k) => accepts(rec[k], additional, check, []))
     }
+  }
+}
+
+/**
+ * Does `value` have `format`, for every validator a client can be generated
+ * for? Narrower than each of them: an example turned down costs a derived value,
+ * one let through wrongly is a fixture the client rejects. The formats that are
+ * missing here (`date`, `date-time`, `binary`) are plain strings there too.
+ */
+function hasFormat(value: string, format: StringFormat): boolean {
+  switch (format) {
+    case 'email':
+      return /^[\w+-]+(\.[\w+-]+)*@([A-Za-z0-9]+(-+[A-Za-z0-9]+)*\.)+[A-Za-z]{2,}$/.test(value)
+    case 'uuid':
+      return /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value)
+    case 'uri':
+      return /^[a-z][a-z\d+.-]*:\S+$/i.test(value) && URL.canParse(value)
+    default:
+      return true
   }
 }
 
@@ -290,29 +337,27 @@ export function conforms(
  * number at a bigint position and leaving everything else as it was -- the
  * SAME object when nothing changes, so the default mode is untouched.
  */
-export function asGeneratedValue(
-  value: unknown,
-  type: IrType,
-  resolveRef: (name: string) => IrType | undefined,
-  depth = 0,
-): unknown {
-  if (depth > 8) return value
+export function asGeneratedValue(value: unknown, type: IrType, resolveRef: (name: string) => IrType | undefined): unknown {
+  return converted(value, type, { resolveRef, answers: new WeakMap() }, [])
+}
+
+function converted(value: unknown, type: IrType, check: Check, open: readonly string[]): unknown {
   switch (type.kind) {
     case 'bigint':
       return typeof value === 'number' && Number.isSafeInteger(value) ? BigInt(value) : value
     case 'nullable':
-      return value === null ? value : asGeneratedValue(value, type.inner, resolveRef, depth + 1)
+      return value === null ? value : converted(value, type.inner, check, open)
     case 'ref': {
-      const target = resolveRef(type.name)
-      return target ? asGeneratedValue(value, target, resolveRef, depth + 1) : value
+      const target = open.includes(type.name) ? undefined : check.resolveRef(type.name)
+      return target ? converted(value, target, check, [...open, type.name]) : value
     }
     case 'union': {
-      const option = type.options.find((o) => conforms(value, o, resolveRef, depth + 1))
-      return option ? asGeneratedValue(value, option, resolveRef, depth + 1) : value
+      const option = type.options.find((o) => accepts(value, o, check, open))
+      return option ? converted(value, option, check, open) : value
     }
     case 'array': {
       if (!Array.isArray(value)) return value
-      const out = value.map((v) => asGeneratedValue(v, type.items, resolveRef, depth + 1))
+      const out = value.map((v) => converted(v, type.items, check, []))
       return out.every((v, i) => v === value[i]) ? value : out
     }
     case 'object': {
@@ -320,19 +365,30 @@ export function asGeneratedValue(
       const rec = value as Record<string, unknown>
       let changed = false
       const out: Record<string, unknown> = { ...rec }
-      for (const f of type.fields) {
-        if (rec[f.name] === undefined) continue
-        const v = asGeneratedValue(rec[f.name], f.type, resolveRef, depth + 1)
-        if (v !== rec[f.name]) {
-          out[f.name] = v
-          changed = true
-        }
+      const convert = (key: string, to: IrType): void => {
+        const v = converted(rec[key], to, check, [])
+        if (v === rec[key]) return
+        out[key] = v
+        changed = true
       }
+      for (const f of type.fields) if (rec[f.name] !== undefined) convert(f.name, f.type)
+      if (type.additional) for (const k of extraKeys(rec, type.fields)) convert(k, type.additional)
       return changed ? out : value
     }
     default:
       return value
   }
+}
+
+/** The keys of `value` no declared field names. */
+function extraKeys(value: Record<string, unknown>, fields: readonly IrField[]): string[] {
+  const declared = new Set(fields.map((f) => f.name))
+  return Object.keys(value).filter((k) => !declared.has(k))
+}
+
+/** An array item as text, the way the generated `uniqueItems` check compares it. */
+export function itemKey(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) => (typeof v === 'bigint' ? `${v}n` : v)) ?? 'undefined'
 }
 
 /** A deterministic string honouring pattern and length, in that order. */

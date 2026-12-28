@@ -19,11 +19,13 @@
  * assert the re-exports ARE these functions, so a local copy can never be
  * silently reintroduced on either side.
  *
- * This module is deliberately dependency-free (no `node:*`, no `typescript`)
+ * This module is deliberately free of packages (no `node:*`, no `typescript`)
  * and lives on its own subpath (`@pyreon/compiler/fs-route-convention`) so
  * zero's server/plugin code can import it without cold-loading the whole
  * compiler (the main barrel pulls the TypeScript compiler API).
  */
+
+import { unwrapTypeLayers } from './ast'
 
 /** Route-file extensions, in zero's fs-router precedence order. */
 export const ROUTE_EXTENSIONS: readonly string[] = ['.tsx', '.jsx', '.ts', '.js']
@@ -184,22 +186,14 @@ export type RevalidateExport =
   /** A number literal that is not a finite number >= 0. */
   | { status: 'out-of-range'; value: number }
 
-const TS_EXPRESSION_WRAPPERS = new Set([
-  'TSAsExpression',
-  'TSSatisfiesExpression',
-  'TSNonNullExpression',
-  'TSTypeAssertion',
-  'ParenthesizedExpression',
-])
-
 /**
  * The value of a `revalidate` initializer node: the number a numeric literal
  * DENOTES (`86_400`, `0x3c`, `60.`, `1e3` are all valid) or `false`, with
  * TypeScript wrappers (`as const`, `satisfies`, `!`, `<T>`) and parentheses
  * removed. Anything else is not statically known.
  */
-function revalidateInitValue(node: EsNode): RevalidateExport {
-  if (TS_EXPRESSION_WRAPPERS.has(node.type)) return revalidateInitValue(node.expression as EsNode)
+function revalidateInitValue(init: EsNode): RevalidateExport {
+  const node: EsNode = unwrapTypeLayers(init)
   if (node.type === 'Literal' && node.value === false) return { status: 'value', value: false }
   if (node.type === 'Literal' && typeof node.value === 'number' && node.bigint == null) {
     const value = node.value

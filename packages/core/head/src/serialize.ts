@@ -4,9 +4,9 @@
 // `data-pyreon-head="<key>"`, the attribute `dom.ts` seeds from on the first
 // sync, so a hydrating client patches the server's tags instead of appending a
 // second copy of each.
-import { escapeJsonForScript, isEventHandlerAttr } from '@pyreon/core'
-import { isHeadAttrSafe } from './attr-guard'
-import { documentAttrName, documentAttrValue, HEAD_ATTR, type HeadTag } from './context'
+import { escapeJsonForScript } from '@pyreon/core'
+import { headAttrText } from './attr-guard'
+import { documentAttrName, HEAD_ATTR, type HeadTag } from './context'
 import { applyTitleTemplate } from './title'
 
 const VOID_TAGS = new Set(['meta', 'link', 'base'])
@@ -62,9 +62,8 @@ function serializeTag(
       // sharing the predicates from `@pyreon/core` rather than re-deriving them,
       // since two serializers with private copies is how the element renderer
       // acquired its own gaps.
-      const v = props[k] as string
-      if (!isHeadAttrSafe(k, v, tag.tag, isEventHandlerAttr)) continue
-      open += ` ${k}="${esc(v)}"`
+      const v = headAttrText(k, props[k], tag.tag)
+      if (v !== null) open += ` ${k}="${esc(v)}"`
     }
   }
   // CSP: stamp the request nonce on inline/executable tags so a strict
@@ -345,9 +344,9 @@ function attrText(name: string, value: string): string {
 function renderStartTag(tag: SourceTag, tagName: string, attrs: Record<string, unknown>): string | null {
   const writes: Array<[string, string]> = []
   for (const key in attrs) {
-    const v = documentAttrValue(attrs[key])
     const k = documentAttrName(key)
-    if (v !== null && isHeadAttrSafe(k, v, tagName, isEventHandlerAttr)) writes.push([k, v])
+    const v = headAttrText(k, attrs[key], tagName)
+    if (v !== null) writes.push([k, v])
   }
   if (writes.length === 0) return null
   const parts = tag.attrs.map((a) => a.raw)

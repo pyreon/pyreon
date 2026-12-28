@@ -179,6 +179,10 @@ describe('pyreon/no-redundant-role — dynamic href is not proof of an implicit 
   })
 
   it('still flags a non-conditional tag regardless of other attributes', () => {
-    expect(run(`const X = ({ id }) => <ul id={id} role="list" />`)).toHaveLength(1)
+    expect(run(`const X = ({ id }) => <li id={id} role="listitem" />`)).toHaveLength(1)
+  })
+
+  it('allows role="list": Safari does not announce a list whose bullets are hidden', () => {
+    expect(run(`const X = () => <><ul role="list" /><ol role="list" /></>`)).toHaveLength(0)
   })
 })

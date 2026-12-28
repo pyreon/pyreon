@@ -168,9 +168,9 @@ describe('a declared root decoration is adopted at hydration (#4382)', () => {
     expect(r.after[0]!.querySelector('b')!.className).toBe('client')
   })
 
-  it('declared on a plain (non-remountable) _tpl item, as an element held in a const is', async () => {
+  it('declared on an element that is held in a const', async () => {
     const held = 'const App = () => { const item = <li class="own">a</li>; return <Deco>{item}</Deco> }'
-    expect(transformJSX(held, 'case.tsx').code).toContain('_tpl("<li class=\\"own\\">a</li>", () => null)')
+    expect(transformJSX(held, 'case.tsx').code).toContain('_tpl("<li class=\\"own\\">a</li>", () => null, 1)')
     const r = await roundTrip(held, held, true)
     expect(r.serverHtml).toContain('<li class="own pre" style="opacity: 0">a</li>')
     expect(r.adopted).toEqual([true])

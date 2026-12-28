@@ -55,7 +55,7 @@ import { expect, test } from '@playwright/test'
  *     Cloudflare can redirect to `/en/`; serve-ssg / vite preview can't
  *     without explicit `_redirects` entry). Out of scope; document the
  *     limitation, don't gate it.
- *   - Locale-aware RouterLink emission — RouterLinks still emit
+ *   - Locale-aware Link emission — Links still emit
  *     literal hrefs from `to` regardless of strategy. Out of scope
  *     (separate locale-aware-link feature not yet shipped).
  *

@@ -1,8 +1,10 @@
 import { h } from '@pyreon/core'
 import { effect, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
+import { LAYOUT, PASSIVE } from '@pyreon/runtime-dom/compat'
 import { createRoot, render } from '../dom'
 import {
+  act,
   batch,
   createContext,
   createElement,
@@ -23,52 +25,14 @@ import {
   useReducer,
   useRef,
   useState,
-  useTransition,
 } from '../index'
-import type { RenderContext } from '../jsx-runtime'
-import { beginRender, endRender, jsx } from '../jsx-runtime'
+import { jsx } from '../jsx-runtime'
+import { createHookRunner, withHookCtx } from '@pyreon/test-utils/compat'
 
 function container(): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   return el
-}
-
-/** Helper: creates a RenderContext for testing hooks outside of full render cycle */
-function withHookCtx<T>(fn: () => T): T {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingInsertionEffects: [],
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-  }
-  beginRender(ctx)
-  const result = fn()
-  endRender()
-  return result
-}
-
-/** Re-render helper: calls fn with the same ctx to simulate re-render */
-function createHookRunner() {
-  const ctx: RenderContext = {
-    hooks: [],
-    scheduleRerender: () => {},
-    pendingInsertionEffects: [],
-    pendingEffects: [],
-    pendingLayoutEffects: [],
-    unmounted: false,
-  }
-  return {
-    ctx,
-    run<T>(fn: () => T): T {
-      beginRender(ctx)
-      const result = fn()
-      endRender()
-      return result
-    },
-  }
 }
 
 // ─── useState ─────────────────────────────────────────────────────────────────
@@ -178,12 +142,13 @@ describe('useReducer', () => {
     expect(state2).toBe(0)
   })
 
-  test('initializer function is called once', () => {
+  test('init is called once', () => {
     let calls = 0
     const runner = createHookRunner()
     const [state] = runner.run(() =>
       useReducer(
         (s: number) => s,
+        undefined,
         () => {
           calls++
           return 99
@@ -196,6 +161,7 @@ describe('useReducer', () => {
     runner.run(() =>
       useReducer(
         (s: number) => s,
+        undefined,
         () => {
           calls++
           return 99
@@ -315,14 +281,14 @@ describe('useEffect', () => {
     expect(cleanups).toBe(1)
   })
 
-  test('pendingEffects populated during render', () => {
+  test('a render asks for its effect', () => {
     const runner = createHookRunner()
     runner.run(() => {
       useEffect(() => {
         /* noop */
       })
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
   })
 
   test('effect with same deps does not re-queue', () => {
@@ -330,13 +296,13 @@ describe('useEffect', () => {
     runner.run(() => {
       useEffect(() => {}, [1, 2])
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
 
     // Second render with same deps
     runner.run(() => {
       useEffect(() => {}, [1, 2])
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(0)
+    expect(runner.effects(PASSIVE)).toBe(0)
   })
 })
 
@@ -359,12 +325,12 @@ describe('useLayoutEffect', () => {
     expect(effectRuns).toBeGreaterThanOrEqual(1)
   })
 
-  test('pendingLayoutEffects populated during render', () => {
+  test('a render asks for its effect', () => {
     const runner = createHookRunner()
     runner.run(() => {
       useLayoutEffect(() => {})
     })
-    expect(runner.ctx.pendingLayoutEffects).toHaveLength(1)
+    expect(runner.effects(LAYOUT)).toBe(1)
   })
 
   test('layout effect with same deps does not re-queue', () => {
@@ -372,12 +338,12 @@ describe('useLayoutEffect', () => {
     runner.run(() => {
       useLayoutEffect(() => {}, [1])
     })
-    expect(runner.ctx.pendingLayoutEffects).toHaveLength(1)
+    expect(runner.effects(LAYOUT)).toBe(1)
 
     runner.run(() => {
       useLayoutEffect(() => {}, [1])
     })
-    expect(runner.ctx.pendingLayoutEffects).toHaveLength(0)
+    expect(runner.effects(LAYOUT)).toBe(0)
   })
 })
 
@@ -503,20 +469,6 @@ describe('memo', () => {
     expect(renderCount).toBe(1)
     Memoized({ a: 1, b: 2 })
     expect(renderCount).toBe(2)
-  })
-})
-
-// ─── useTransition ────────────────────────────────────────────────────────────
-
-describe('useTransition', () => {
-  test('returns [false, fn => fn()]', () => {
-    const [isPending, startTransition] = useTransition()
-    expect(isPending).toBe(false)
-    let ran = false
-    startTransition(() => {
-      ran = true
-    })
-    expect(ran).toBe(true)
   })
 })
 
@@ -658,13 +610,15 @@ describe('createRoot', () => {
     expect(el.innerHTML).toBe('')
   })
 
-  test('re-render replaces previous content', () => {
+  test('a second render updates the tree in place', async () => {
     const el = container()
     const root = createRoot(el)
     root.render(h('span', null, 'first'))
+    const span = el.querySelector('span')
     expect(el.textContent).toBe('first')
-    root.render(h('span', null, 'second'))
+    await act(() => root.render(h('span', null, 'second')))
     expect(el.textContent).toBe('second')
+    expect(el.querySelector('span')).toBe(span)
   })
 
   test('unmount after unmount is safe (no-op)', () => {
@@ -772,14 +726,15 @@ describe('re-exports', () => {
 describe('jsx-runtime', () => {
   test('jsx with string type creates element VNode', () => {
     const vnode = jsx('div', { className: 'test', children: 'hello' })
-    // className should be mapped to class
-    expect(vnode.props.class).toBe('test')
-    expect(vnode.props.className).toBeUndefined()
+    expect(vnode.type).toBe('div')
+    expect(vnode.props).toEqual({ className: 'test', children: 'hello' })
+    expect(vnode.children).toEqual(['hello'])
   })
 
-  test('jsx with key prop', () => {
+  test('the key stands on the element, not in its props', () => {
     const vnode = jsx('div', { children: 'x' }, 'my-key')
-    expect(vnode.props.key).toBe('my-key')
+    expect(vnode.key).toBe('my-key')
+    expect('key' in vnode.props).toBe(false)
   })
 
   test('jsx with component wraps for re-render', () => {
@@ -858,13 +813,13 @@ describe('edge cases', () => {
     runner.run(() => {
       useEffect(() => {}, [1, 2])
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
 
     // Different length deps — should re-queue
     runner.run(() => {
       useEffect(() => {}, [1, 2, 3])
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
   })
 
   test('depsChanged with undefined deps always re-runs', () => {
@@ -872,12 +827,12 @@ describe('edge cases', () => {
     runner.run(() => {
       useEffect(() => {})
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
 
     // No deps — always re-queue
     runner.run(() => {
       useEffect(() => {})
     })
-    expect(runner.ctx.pendingEffects).toHaveLength(1)
+    expect(runner.effects(PASSIVE)).toBe(1)
   })
 })

@@ -26,6 +26,7 @@ const TOLERATED_CONSOLE_NOISE = [
 
 function captureRealConsoleErrors(page: Page): string[] {
   const errors: string[] = []
+  page.on('pageerror', (err) => errors.push(err.message))
   page.on('console', (msg) => {
     if (msg.type() !== 'error') return
     const text = msg.text()

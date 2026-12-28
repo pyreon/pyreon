@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rocketstyleCollapseKey, transformJSX } from '../jsx'
+import { rocketstyleCollapseKey, transformJSX, transformJSX_JS } from '../jsx'
 
 // Layer 4: the compiler DETECTS a literal-prop rocketstyle call site
 // (bail catalogue — RFC decision 3) and EMITS the collapsed
@@ -23,7 +23,7 @@ function collapseOpt(candidates: string[], sites: Record<string, typeof SITE>) {
     collapseRocketstyle: {
       candidates: new Set(candidates),
       sites: new Map(Object.entries(sites)),
-      mode: { name: 'useMode', source: '@pyreon/ui-core' },
+      modeContext: { name: 'context', source: '@pyreon/ui-core' },
     },
   }
 }
@@ -49,10 +49,12 @@ export function App() {
     const { code } = transformJSX(src, 'App.tsx', collapseOpt(['Button'], { [key]: SITE }))
     // collapsed call replaces the JSX
     expect(code).toContain(
-      '__rsCollapse("<button data-x=\\"1\\"><span class=\\"inner\\">Save</span></button>", "pyr-L1 pyr-L2", "pyr-D1 pyr-D2", () => __pyrMode() === "dark")',
+      '__rsCollapse("<button data-x=\\"1\\"><span class=\\"inner\\">Save</span></button>", "pyr-L1 pyr-L2", "pyr-D1 pyr-D2", () => __pyrCtx(__pyrUi)().mode === "dark")',
     )
-    // dual-emit mode accessor imported from the configured source
-    expect(code).toContain('import { useMode as __pyrMode } from "@pyreon/ui-core";')
+    // the mode is read from the context that rocketstyle reads
+    expect(code).toContain(
+      'import { useContext as __pyrCtx } from "@pyreon/core";\nimport { context as __pyrUi } from "@pyreon/ui-core";',
+    )
     // runtime helper + styler sheet imports
     expect(code).toContain('import { _rsCollapse as __rsCollapse } from "@pyreon/runtime-dom";')
     expect(code).toContain('import { sheet as __rsSheet } from "@pyreon/styler";')
@@ -62,6 +64,33 @@ export function App() {
     expect(code).toContain('"bundleA")')
     // the original <Button …> JSX is gone
     expect(code).not.toContain('<Button')
+  })
+
+  const ONE = `import { Button } from '@pyreon/ui-components'\nexport const A = () => <Button state="primary">X</Button>`
+  const withContext = (modeContext: { name: string; source: string }) => {
+    const { collapseRocketstyle } = collapseOpt(['Button'], { [rocketstyleCollapseKey('Button', { state: 'primary' }, 'X')]: SITE })
+
+    return { collapseRocketstyle: { ...collapseRocketstyle, modeContext } }
+  }
+
+  it.each([
+    ['transformJSX', transformJSX],
+    ['the JS backend', transformJSX_JS],
+  ])('imports the mode context the caller names: %s', (_, transform) => {
+    const { code } = transform(ONE, 'M.tsx', withContext({ name: 'look', source: './my-look' }))
+    expect(code).toContain('import { look as __pyrUi } from "./my-look";')
+    expect(code).toContain('__pyrCtx(__pyrUi)().mode === "dark"')
+    expect(code).not.toContain('@pyreon/ui-core')
+  })
+
+  it.each([
+    ['is missing', '{}'],
+    ['has no source', '{ "modeContext": { "name": "context" } }'],
+    ['has no name', '{ "modeContext": { "source": "@pyreon/ui-core" } }'],
+  ])('refuses a mode context that %s', (_, json) => {
+    // From JSON, like a caller without types.
+    const { modeContext } = JSON.parse(json)
+    expect(() => transformJSX(ONE, 'M.tsx', withContext(modeContext))).toThrow(/^\[Pyreon\] `collapseRocketstyle` needs `modeContext/)
   })
 
   it('two identical sites in one module emit ONE injectRules (deduped by ruleKey)', () => {
@@ -189,7 +218,7 @@ export const C = () => <div state="primary">not a candidate</div>`
       collapseRocketstyle: {
         candidates: new Set(['Btn']),
         sites: new Map([[s.key, SITE]]),
-        mode: { name: 'useMode', source: '@pyreon/ui-core' },
+        modeContext: { name: 'context', source: '@pyreon/ui-core' },
       },
     })
     // exactly the literal-prop site collapsed; the {expr} <Btn> bailed

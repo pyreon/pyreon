@@ -25,14 +25,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { _take } from '../late'
 import { _rsCollapse, _setChild, _tpl } from '../template'
+import { _tplNs } from '../template-ns'
 import { mount } from '../index'
 
 let container: HTMLElement
 
 /** Mount a NativeItem the way the compiled path does. */
 function mountNative(item: unknown): () => void {
-  const native = item as { el: Node; cleanup?: () => void }
+  const native = _take(item as never, document.body) as { el: Node; cleanup?: () => void }
   container.appendChild(native.el)
   return () => {
     native.cleanup?.()
@@ -120,7 +122,7 @@ describe('rocketstyle collapse picks its class per mode', () => {
     // The element is gone; an effect still writing to it keeps the whole
     // subtree alive and does work nobody can see.
     const dark = signal(false)
-    const item = _rsCollapse('<div></div>', 'l', 'd', () => dark())
+    const item = _take(_rsCollapse('<div></div>', 'l', 'd', () => dark()), document.body)
     const el = (item as { el: HTMLElement }).el
     const dispose = mountNative(item)
     dispose()
@@ -202,7 +204,7 @@ describe('the template cache builds one template per html string', () => {
     // answers `querySelector`, reports the right `localName`, and draws
     // nothing. The template path parses inside an `<svg>` wrapper precisely
     // so a bare `<g>`/`<path>` root lands in the right namespace.
-    const item = _tpl('<g><path d="M0 0"/></g>', () => null, 2) as { el: Element }
+    const item = _tplNs('<g><path d="M0 0"/></g>', () => null, 2) as { el: Element }
     expect(item.el.namespaceURI).toBe('http://www.w3.org/2000/svg')
     expect(item.el.firstElementChild?.namespaceURI).toBe('http://www.w3.org/2000/svg')
   })

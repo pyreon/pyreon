@@ -28,6 +28,7 @@ public final class PyreonQueryCache {
   public var liveCount: Int { 0 }
   public func invalidate(_ key: String) {}
   public func clearAll() {}
+  public func clear() {}
   @discardableResult public func invalidateQueries(_ root: String) -> _Concurrency.Task<Void, Never> { _Concurrency.Task {} }
   @discardableResult public func invalidateQueries(_ key: String, exact: Bool) -> _Concurrency.Task<Void, Never> { _Concurrency.Task {} }
   @discardableResult public func invalidateAllQueries() -> _Concurrency.Task<Void, Never> { _Concurrency.Task {} }
@@ -157,6 +158,7 @@ object PyreonQueryCache {
   val liveCount: Int get() = 0
   fun invalidate(key: String) {}
   fun clearAll() {}
+  fun clear() {}
   fun invalidateQueries(root: String) {}
   fun invalidateQueries(key: String, exact: Boolean) {}
   fun invalidateAllQueries() {}
@@ -261,11 +263,12 @@ public final class PyreonInfiniteQuery<Page> {
   public let initialParam: String
   public var requestPage: ((String) -> Void)?
   public var getNextParam: ((Page) -> String?)?
+  public private(set) var round = 0
   public init(queryKey: String, initialParam: String) { self.queryKey = queryKey; self.initialParam = initialParam }
   public func start() {}
   public func fetchNextPage() {}
-  public func resolve(_ page: Page, param: String) {}
-  public func reject(_ failure: Error) {}
+  public func resolve(_ page: Page, param: String, began: Int? = nil) {}
+  public func reject(_ failure: Error, began: Int? = nil) {}
 }
 `
 
@@ -281,10 +284,11 @@ class PyreonInfiniteQuery<Page>(val queryKey: String, val initialParam: String) 
   val hasNextPage: MutableState<Boolean> = mutableStateOf(false)
   var requestPage: ((String) -> Unit)? = null
   var getNextParam: ((Page) -> String?)? = null
+  val round: Int = 0
   fun start() {}
   fun fetchNextPage() {}
-  fun resolve(page: Page, param: String) {}
-  fun reject(failure: Throwable) {}
+  fun resolve(page: Page, param: String, began: Int? = null) {}
+  fun reject(failure: Throwable, began: Int? = null) {}
 }
 
 `

@@ -82,7 +82,7 @@ describe('<Iterator> — function-wrapped children', () => {
     // `mountChild` SAMPLES the accessor once (keyed-array detection) before
     // the tracked effect run — so the iteration loop fires twice and the
     // injectors run per pass: positions is one-or-more [1,2,3] groups.
-    // Injectors (itemProps/wrapProps/itemKey) must be PURE — the framework
+    // Injectors (itemProps/wrapProps/by) must be PURE — the framework
     // may re-invoke them (documented in the reactive-Iterator changeset).
     expect(
       positions.length > 0 && positions.length % 3 === 0,

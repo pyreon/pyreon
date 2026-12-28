@@ -99,16 +99,16 @@ describe('un-lowered CRDT members warn instead of emitting silently', () => {
     expect(w).toContain('VERBATIM')
   })
 
-  it('warns on doc.destroy', () => {
+  it('warns on doc.dispose', () => {
     const w = warn(`
       import { PyreonCrdtDoc } from '@pyreon/sync'
       export function App() {
         const doc = new PyreonCrdtDoc('a1')
-        doc.destroy()
+        doc.dispose()
         return <Text>x</Text>
       }
     `)
-    expect(w).toContain('CrdtDoc.destroy')
+    expect(w).toContain('CrdtDoc.dispose')
   })
 
   it('stays QUIET for members that DO lower — the half that proves it is not firing blindly', () => {

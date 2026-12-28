@@ -1,5 +1,5 @@
 import { batch, nextTick } from '../batch'
-import { effect } from '../effect'
+import { effect, setErrorHandler } from '../effect'
 import { signal } from '../signal'
 
 describe('batch', () => {
@@ -495,10 +495,20 @@ describe('batch — property-based: random cascade graph maintains invariant', (
 //
 // Effect callbacks wrap their internals in try/catch so the bug rarely
 // surfaces from `effect()`, but raw `signal.subscribe(fn)` callbacks (and
-// any future internal consumer that doesn't pre-wrap) throw straight
-// through. Fix: move `clear()` to the finally block.
+// any future internal consumer that doesn't pre-wrap) threw straight
+// through. Fix: move `clear()` to the finally block. Today such an error goes
+// to the error handler, and the write returns.
 
 describe('batch — subscriber-throw stale-Set leak (audit bug #19)', () => {
+  let told: string[] = []
+  beforeEach(() => {
+    told = []
+    setErrorHandler((err) => told.push((err as Error).message))
+  })
+  afterEach(() => {
+    setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+  })
+
   test('throwing subscriber does not leak stale notifications into next batch', () => {
     const a = signal(0)
     const b = signal(0)
@@ -515,12 +525,11 @@ describe('batch — subscriber-throw stale-Set leak (audit bug #19)', () => {
     })
 
     // Batch 1 — A's subscriber throws mid-flush.
-    expect(() => {
-      batch(() => {
-        a.set(1)
-        b.set(1)
-      })
-    }).toThrow('boom')
+    batch(() => {
+      a.set(1)
+      b.set(1)
+    })
+    expect(told).toEqual(['boom'])
 
     // Sanity: a fired once and threw; b may or may not have fired depending
     // on iteration order. The bug manifests in the SECOND batch — refiring
@@ -530,14 +539,9 @@ describe('batch — subscriber-throw stale-Set leak (audit bug #19)', () => {
 
     // Batch 2 — only b changes. Without the fix, A's stale subscriber
     // still in pendingNotifications fires AGAIN.
-    try {
-      batch(() => {
-        b.set(2)
-      })
-    } catch {
-      // If A's subscriber refires, the throw escapes here. Catch + assert
-      // below so the test reports the right reason.
-    }
+    batch(() => {
+      b.set(2)
+    })
 
     expect(aFires).toBe(aFiresAfterFirst) // A must NOT refire
     expect(bFires).toBeGreaterThan(bFiresAfterFirst) // B should fire for its update
@@ -554,16 +558,15 @@ describe('batch — subscriber-throw stale-Set leak (audit bug #19)', () => {
     // Three batches, each with a throw — fires count must equal batch count,
     // not multiply per leak.
     for (let i = 1; i <= 3; i++) {
-      expect(() => {
-        batch(() => sig.set(i))
-      }).toThrow('always')
+      batch(() => sig.set(i))
     }
 
     expect(fires).toBe(3)
+    expect(told).toEqual(['always', 'always', 'always'])
   })
 })
 
-// Regression: pre-fix, MAX_PASSES=32 exhaustion was a bisect blind spot — no
+// Regression: pre-fix, MAX_PASSES exhaustion was a bisect blind spot — no
 // test verified the warning fires AND that the queue is cleared so the next
 // batch starts clean. Without queue clearing, the offending effect immediately
 // re-trips MAX_PASSES on every subsequent batch, masking the original cause.

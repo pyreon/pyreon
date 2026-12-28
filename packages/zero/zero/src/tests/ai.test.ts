@@ -95,6 +95,16 @@ describe('generateLlmsTxt', () => {
     expect(txt).toContain('/api/posts/:id')
   })
 
+  it('lists an API route as an endpoint only, never as a page (#5415)', () => {
+    const files = ['index.tsx', 'api/posts.ts', 'api/posts/[id].ts']
+    // Found in the routes folder, and once more in `apiDir`: listed once.
+    const txt = generateLlmsTxt(files, ['posts.ts'], baseConfig)
+    expect(txt).toContain('API endpoints:\n\n- `/api/posts`\n- `/api/posts/:id`\n')
+    expect(txt.match(/\/api\/posts/g)).toHaveLength(2)
+    expect(txt).not.toContain('Dynamic pages')
+    expect(generateLlmsFullTxt(files, [], baseConfig)).not.toContain('/api/posts')
+  })
+
   it('includes extra content', () => {
     const txt = generateLlmsTxt([], [], {
       ...baseConfig,
@@ -296,10 +306,10 @@ describe('aiPlugin', () => {
 
   it('configureServer serves llms.txt', async () => {
     const plugin = aiPlugin(baseConfig) as any
-    plugin.configResolved({ root: '/tmp/test', command: 'serve' })
+    plugin.configResolved({ root: '/tmp/test', command: 'serve', plugins: [] })
 
     let handler: any
-    plugin.configureServer({ middlewares: { use: (h: any) => { handler = h } } })
+    plugin.configureServer({ config: { base: '/' }, middlewares: { use: (h: any) => { handler = h } } })
 
     let capturedBody = ''
     let capturedContentType = ''
@@ -317,10 +327,10 @@ describe('aiPlugin', () => {
 
   it('configureServer passes through non-AI URLs', async () => {
     const plugin = aiPlugin(baseConfig) as any
-    plugin.configResolved({ root: '/tmp/test', command: 'serve' })
+    plugin.configResolved({ root: '/tmp/test', command: 'serve', plugins: [] })
 
     let handler: any
-    plugin.configureServer({ middlewares: { use: (h: any) => { handler = h } } })
+    plugin.configureServer({ config: { base: '/' }, middlewares: { use: (h: any) => { handler = h } } })
 
     let nextCalled = false
     await handler({ url: '/about' }, {}, () => { nextCalled = true })

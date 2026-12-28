@@ -3,7 +3,8 @@ import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { z } from 'zod'
 import { defineFeature } from '../define-feature'
-import { defaultInitialValues, extractFields, isReference, reference } from '../schema'
+import { isReference, reference } from '../reference'
+import { defaultInitialValues, extractFields } from '../schema'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -896,12 +897,12 @@ describe('auto-fetch edit form', () => {
     )
 
     // Should be loading initially
-    expect(form.isSubmitting()).toBe(true)
+    expect(form.pending()).toBe(true)
 
     await new Promise((r) => setTimeout(r, 100))
 
     // Should have populated values
-    expect(form.isSubmitting()).toBe(false)
+    expect(form.pending()).toBe(false)
     expect(form.values().name).toBe('Alice')
     expect(form.values().email).toBe('alice@example.com')
     expect(form.values().role).toBe('admin')
@@ -913,7 +914,7 @@ describe('auto-fetch edit form', () => {
     // Regression: the populate loop iterated EVERY server key and called
     // form.setFieldValue, which THROWS on a field the form doesn't have (`id`,
     // `createdAt`). Inside the batch that throw aborted before
-    // isSubmitting.set(false) → form stuck submitting, fields unpopulated. The
+    // pending.set(false) → form stuck submitting, fields unpopulated. The
     // loop now skips keys that aren't registered form fields.
     const serverUser = {
       id: 42, // server-assigned — NOT a schema field
@@ -937,11 +938,11 @@ describe('auto-fetch edit form', () => {
       users.useForm({ mode: 'edit', id: 42 }),
     )
 
-    expect(form.isSubmitting()).toBe(true)
+    expect(form.pending()).toBe(true)
     await new Promise((r) => setTimeout(r, 100))
 
     // Must have SETTLED (not stuck on the throw) and populated the real fields.
-    expect(form.isSubmitting()).toBe(false)
+    expect(form.pending()).toBe(false)
     expect(form.values().name).toBe('Alice')
     expect(form.values().email).toBe('alice@example.com')
     expect(form.values().role).toBe('admin')
@@ -965,9 +966,9 @@ describe('auto-fetch edit form', () => {
       users.useForm({ mode: 'edit', id: 999 }),
     )
 
-    expect(form.isSubmitting()).toBe(true)
+    expect(form.pending()).toBe(true)
     await new Promise((r) => setTimeout(r, 100))
-    expect(form.isSubmitting()).toBe(false)
+    expect(form.pending()).toBe(false)
     unmount()
   })
 })

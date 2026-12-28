@@ -104,6 +104,18 @@ describe('a monorepo scan', () => {
   })
 })
 
+describe('a project whose folder does not exist', () => {
+  it('has no components, and the others keep theirs', async () => {
+    write(
+      'atlas.config.ts',
+      `export const projects = [{ name: 'Gone', dir: '../gone/src' }, { name: 'Here', dir: 'src' }]\n`,
+    )
+    write('src/Here.tsx', 'export function Here(props: { count: number }) {\n  return 1 as never\n}\n')
+    const result = await runScan({ cwd: root, write: false })
+    expect(result.graph.list().map(({ name }) => name)).toEqual(['Here'])
+  }, 60_000)
+})
+
 describe('a single-package scan is unchanged', () => {
   beforeEach(() => {
     write('src/Button.tsx', 'export function Button(props: { label: string }) {\n  return 1 as never\n}\n')

@@ -54,7 +54,7 @@ describe('SSR serializes the qualified attribute name', () => {
     const vnode = () => h('svg', null, [h('use', { 'xlink:href': '#icon' })])
     const chunks: string[] = []
     const stream = renderToStream(vnode())
-    const reader = stream.getReader()
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
     const dec = new TextDecoder()
     for (;;) {
       const { done, value } = await reader.read()

@@ -1,47 +1,45 @@
-import { signal, computed } from '@pyreon/reactivity'
-import { h } from '@pyreon/core'
+import { createMachine } from '@pyreon/machine'
+import { signal } from '@pyreon/reactivity'
+
+const events = ['FETCH', 'SUCCESS', 'ERROR', 'RETRY', 'RESET'] as const
+type Event = (typeof events)[number]
 
 /**
- * Migrated from `<Playground>` — State machine — only valid transitions fire.
- *
- * The original playground ran inline JS inside an iframe via `mount(ui, app)`.
- * This is the same code as a real Pyreon component file: typechecked, lint-
- * covered, refactor-safe. See `<Example>` in docs/zero-content for the
- * inline-mount + signal-share contract.
+ * Press any event. The machine moves only if its current state lists that event.
+ * In `idle`, only FETCH does something; the other events are ignored.
  */
 export default function StateMachineOnlyValidTransitionsFire() {
-  // A state machine is a signal + a transition table. Invalid events
-  // for the current state are no-ops — impossible states stay
-  // structurally impossible.
-  const state = signal('idle')
-  const transitions = {
-    idle:    { FETCH: 'loading' },
-    loading: { SUCCESS: 'done', ERROR: 'error' },
-    done:    { RESET: 'idle' },
-    error:   { RETRY: 'loading', RESET: 'idle' },
-  }
-  const send = (event: any) => {
-    const next = (transitions as Record<string, any>)[state()]?.[event]
-    if (next) state.set(next)
-  }
-  const allowed = computed(() => Object.keys((transitions as Record<string, any>)[state()] || {}))
+  const machine = createMachine({
+    initial: 'idle',
+    states: {
+      idle: { on: { FETCH: 'loading' } },
+      loading: { on: { SUCCESS: 'done', ERROR: 'error' } },
+      done: { on: { RESET: 'idle' } },
+      error: { on: { RETRY: 'loading', RESET: 'idle' } },
+    },
+  })
+  const result = signal('Press an event.')
 
-  return h('div', { class: 'col' },
-    h('div', { class: 'card', style: { textAlign: 'center' } },
-      h('div', { class: 'muted' }, 'current state'),
-      h('div', { style: { fontSize: '22px', fontWeight: '700', marginTop: '4px' } },
-        h('span', { class: 'badge' }, () => state()),
-      ),
-    ),
-    h('div', { class: 'row' }, () =>
-      ['FETCH', 'SUCCESS', 'ERROR', 'RETRY', 'RESET'].map((ev) =>
-        h('button', {
-          onClick: () => send(ev),
-          disabled: () => allowed().includes(ev) ? null : '',
-          style: () => ({ opacity: allowed().includes(ev) ? 1 : 0.4 }),
-        }, ev),
-      ),
-    ),
-    h('div', { class: 'muted' }, () => 'allowed: ' + allowed().join(', ')),
+  const send = (event: Event) => {
+    const before = machine()
+    const after = machine.send(event)
+    result.set(
+      after === before ? `${event} is ignored in "${before}".` : `${event}: ${before} → ${after}`,
+    )
+  }
+
+  return (
+    <div class="col">
+      <div class="card">
+        State: <span class="badge">{machine()}</span>
+      </div>
+      <div class="row">
+        {events.map((event) => (
+          <button onClick={() => send(event)}>{event}</button>
+        ))}
+      </div>
+      <output>{result()}</output>
+      <div class="muted">Allowed now: {machine.nextEvents().join(', ')}</div>
+    </div>
   )
 }

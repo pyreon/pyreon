@@ -1,4 +1,5 @@
-import { resolveRoute } from '../match'
+import { defineSearch } from '../search'
+import { resolvePage, resolveRoute } from '../match'
 import type { RouteRecord } from '../types'
 
 // ─── Fast-lane / general-lane equivalence + contracts ────────────────────────
@@ -135,58 +136,61 @@ describe('frozen-empty singleton contract (params / query / search)', () => {
   })
 })
 
-describe('validateSearch through the precomputed validateFn', () => {
-  it('runs the leaf validateSearch on a static fast-path hit', () => {
+describe('search of the matched chain', () => {
+  it('runs the leaf search on a static fast-path hit', () => {
     const routes = freshRoutes([
       {
         path: '/search',
-        validateSearch: (raw: Record<string, string>) => ({ q: raw['q'] ?? '', n: 1 }),
+        search: defineSearch((raw: Record<string, string>) => ({ q: raw['q'] ?? '', n: 1 })),
       },
     ])
     expect(resolveRoute('/search?q=pyreon', routes).search).toEqual({ q: 'pyreon', n: 1 })
   })
 
-  it('leaf validateSearch wins over an ancestor layout one', () => {
+  it('the keys of a page win over those of its layout', () => {
     const routes = freshRoutes([
       {
         path: '/app',
-        validateSearch: () => ({ from: 'layout' }),
+        search: defineSearch(() => ({ from: 'layout' })),
         children: [
-          { path: 'inner', component: Noop, validateSearch: () => ({ from: 'leaf' }) },
+          { path: 'inner', component: Noop, search: defineSearch(() => ({ from: 'leaf' })) },
         ],
       },
     ])
     expect(resolveRoute('/app/inner', routes).search).toEqual({ from: 'leaf' })
   })
 
-  it('ancestor validateSearch applies when the leaf has none', () => {
+  it('ancestor search applies when the leaf has none', () => {
     const routes = freshRoutes([
       {
         path: '/app',
-        validateSearch: () => ({ from: 'layout' }),
+        search: defineSearch(() => ({ from: 'layout' })),
         children: [{ path: 'plain', component: Noop }],
       },
     ])
     expect(resolveRoute('/app/plain', routes).search).toEqual({ from: 'layout' })
   })
 
-  it('a throwing validator falls back to a raw query copy', () => {
+  it('a search that refuses the address: the path has its records, the page is not found, no raw value', () => {
     const routes = freshRoutes([
       {
         path: '/strict',
-        validateSearch: () => {
+        search: defineSearch(() => {
           throw new Error('invalid')
-        },
+        }),
       },
     ])
-    expect(resolveRoute('/strict?a=1', routes).search).toEqual({ a: '1' })
+    expect(resolveRoute('/strict?a=1', routes)).toMatchObject({ search: {}, matched: [routes[0]] })
+    // Like a path without a route: nothing here has a `notFoundComponent`.
+    expect(resolvePage('/strict?a=1', routes)).toEqual({ ...resolvePage('/nowhere?a=1', routes), path: '/strict' })
+    expect(resolvePage('/strict?a=1', routes)).toMatchObject({ search: {}, matched: [] })
   })
 
-  it('dynamic-route validateSearch runs through the fast lane', () => {
+  it('dynamic-route search runs through the fast lane', () => {
     const routes = freshRoutes([
       {
         path: '/user/:id',
-        validateSearch: (raw: Record<string, string>) => ({ tab: raw['tab'] ?? 'default' }),
+        search: defineSearch((raw: Record<string, string>) => ({ tab: raw['tab'] ?? 'default' })),
       },
     ])
     expect(resolveRoute('/user/9?tab=posts', routes).search).toEqual({ tab: 'posts' })

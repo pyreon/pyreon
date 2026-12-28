@@ -1,4 +1,4 @@
-import { nativeCompat, provide, splitProps } from '@pyreon/core'
+import { h, mergeProps, nativeCompat, provide, splitProps } from '@pyreon/core'
 import { PKG_NAME } from '../constants'
 import ContainerContext from '../context/ContainerContext'
 import type { ElementFn } from '../types'
@@ -61,10 +61,11 @@ const Component: ElementFn<['containerWidth']> = (props) => {
   // Provide container context to descendant Row/Col components
   provide(ContainerContext, context)
 
-  return (
-    <Styled {...omitCtxKeys(rest)} as={own.component} {...finalProps} {...DEV_PROPS}>
-      {own.children}
-    </Styled>
+  // `h` with `mergeProps`, not a JSX spread: the spread in the built package
+  // copies values, which would freeze every live prop (`class`, `id`, `aria-*`).
+  return h(
+    Styled,
+    mergeProps(omitCtxKeys(rest), { as: own.component, ...finalProps, ...DEV_PROPS, children: own.children }),
   )
 }
 

@@ -31,6 +31,7 @@ import { runAdvisor } from './perf-advisor/checks'
 import { collectRouteInputsFromManifest } from './perf-advisor/manifest-inputs'
 import { buildAdvisorArtifact, formatAdvisorReport } from './perf-advisor/report'
 import type { ViteManifest } from './ssg-modulepreload'
+import { writtenOutput } from './written-output'
 
 export interface PerfAdvisorConfig {
   /** Per-route static-JS-closure byte budget. A `route-js-budget` finding fires above it. Default 150 KB. */
@@ -53,6 +54,7 @@ export function perfAdvisorPlugin(opts: PerfAdvisorConfig | boolean = true): Plu
   let distDir = ''
   let userEnabledManifest = false
   let enabled = true
+  const output = writtenOutput()
 
   return {
     name: 'pyreon-zero-perf-advisor',
@@ -74,8 +76,10 @@ export function perfAdvisorPlugin(opts: PerfAdvisorConfig | boolean = true): Plu
       distDir = resolve(resolved.root, resolved.build.outDir)
     },
 
+    writeBundle: output.written,
+
     async closeBundle() {
-      if (!enabled) return
+      if (!enabled || !output.take()) return
       // Don't run inside the SSG/SSR plugins' inner sub-builds.
       if (
         process.env.PYREON_ZERO_SSR_INNER_BUILD === '1' ||

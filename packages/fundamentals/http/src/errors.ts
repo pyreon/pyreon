@@ -130,28 +130,28 @@ export function httpErrorFor(response: HttpResponse, body?: unknown, matched?: s
 }
 
 /**
- * The request exceeded its deadline: the client's `timeout`, or a timeout on
+ * The request exceeded its deadline: the client's `timeoutMs`, or a timeout on
  * the caller's own signal (`AbortSignal.timeout(ms)` — any abort whose reason
  * is named `TimeoutError`).
  */
 export class TimeoutError extends RequestError {
   /**
-   * The client's `timeout` in ms. `undefined` when the deadline was the
+   * The client's `timeoutMs` in ms. `undefined` when the deadline was the
    * caller's own signal (its reason is on {@link TimeoutError.cause}).
    */
-  readonly timeout: number | undefined
+  readonly timeoutMs: number | undefined
 
   constructor(timeout: number | undefined, request?: HttpRequest, options?: { cause?: unknown }) {
     super(
       timeout === undefined
         ? `[Pyreon] ${request ? `${describeRequest(request)} ` : ''}timed out: its signal aborted with a TimeoutError ` +
-            `(e.g. \`AbortSignal.timeout()\`). Raise that signal's timeout, or use the client's \`timeout\` option.`
+            `(e.g. \`AbortSignal.timeout()\`). Raise that signal's timeout, or use the client's \`timeoutMs\` option.`
         : `[Pyreon] ${request ? `${describeRequest(request)} ` : ''}timed out after ${timeout}ms. ` +
-            `Pass \`timeout\` to raise it, or \`timeout: false\` to disable.`,
+            `Pass \`timeoutMs\` to raise it, or \`timeoutMs: false\` to disable.`,
       request,
     )
     this.name = 'TimeoutError'
-    this.timeout = timeout
+    this.timeoutMs = timeout
     if (options && 'cause' in options) this.cause = options.cause
   }
 }

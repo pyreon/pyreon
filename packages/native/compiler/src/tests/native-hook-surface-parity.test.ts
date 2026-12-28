@@ -21,7 +21,7 @@ const SURFACES: ReadonlyArray<readonly [string, string, string, string]> = [
   ['useShare', 'const s = useShare()', 's.text("hi"); s.url("u"); s.textUrl("a", "b")', 'PyreonShare'],
   ['useHaptics', 'const h = useHaptics()', 'h.impact("light"); h.notification("success"); h.selection()', 'PyreonHaptics'],
   ['useNotifications', 'const n = useNotifications()', 'n.requestPermission(); n.notify("t", "b")', 'PyreonNotifications'],
-  ['useBiometrics', 'const b = useBiometrics()', 'const ok = b.isAvailable()', 'PyreonBiometrics'],
+  ['useBiometrics', 'const b = useBiometrics()', 'const ok = b.supported()', 'PyreonBiometrics'],
   ['useClipboard', 'const c = useClipboard()', 'c.copy("hi")', 'PyreonClipboard'],
 ]
 

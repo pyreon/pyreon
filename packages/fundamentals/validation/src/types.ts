@@ -4,10 +4,15 @@
 // @pyreon/feature all consume it), so anchoring the contract to `form` coupled
 // every validation consumer to the forms package. @pyreon/validation depends on
 // nothing pyreon; the consumers depend on it. @pyreon/form re-exports these for
-// back-compat, so `import { ValidationError } from '@pyreon/form'` still works.
+// back-compat, so `import { FieldError } from '@pyreon/form'` still works.
 
-/** A validation error message (or `undefined` for "no error"). */
-export type ValidationError = string | undefined
+/**
+ * A field's error message, or `undefined` for "no error".
+ *
+ * Named `FieldError` (not `ValidationError`) so one name means one thing:
+ * `ValidationError` is `@pyreon/validate`'s thrown error class.
+ */
+export type FieldError = string | undefined
 
 /**
  * Single-field validator. Receives the field value and all current values for
@@ -18,7 +23,7 @@ export type ValidateFn<T, TValues = Record<string, unknown>> = (
   value: T,
   allValues: TValues,
   signal?: AbortSignal,
-) => ValidationError | Promise<ValidationError>
+) => FieldError | Promise<FieldError>
 
 /**
  * Whole-object validator: maps a values object to a per-key error record.
@@ -28,8 +33,8 @@ export type ValidateFn<T, TValues = Record<string, unknown>> = (
 export type SchemaValidateFn<TValues> = (
   values: TValues,
 ) =>
-  | Partial<Record<keyof TValues, ValidationError>>
-  | Promise<Partial<Record<keyof TValues, ValidationError>>>
+  | Partial<Record<keyof TValues, FieldError>>
+  | Promise<Partial<Record<keyof TValues, FieldError>>>
 
 // ─── Standard Schema contract (https://standardschema.dev) ──────────────────
 // The `~standard` contract zod ≥3.24 / valibot ≥1 / arktype ≥2 / Effect Schema /
@@ -40,15 +45,33 @@ export type SchemaValidateFn<TValues> = (
 // `StandardSchemaV1.Issue`, `StandardSchemaV1.Result<Output>`.
 export type { StandardSchemaV1 } from './standard-schema'
 
+/** Interpolation values of a {@link FieldIssue}: primitives only, so an issue is always plain JSON. */
+export type FieldIssueParams = Readonly<Record<string, string | number | boolean | null>>
+
 /**
- * Generic issue produced by any schema library.
- * Adapters normalize library-specific errors into this shape.
+ * THE issue shape of the Pyreon stack: "what went wrong with which field".
+ *
+ * Every producer emits it and every consumer reads it — the schema adapters
+ * here (`zodSchema`, `valibotSchema`, `arktypeSchema`, `standardSchemaToValidator`),
+ * `@pyreon/validate`, zero's server actions
+ * (`ActionInputError.issues`) and a carrier read through `fieldIssuesOf`
+ * (`@pyreon/validation/issues`). Build it from Standard Schema issues with
+ * `toFieldIssues`; never hand-flatten a path. Its fields are read-only.
+ *
+ * Plain JSON by construction (a string path, primitive `params`), so it crosses
+ * the network and the server-to-browser boundary unchanged.
  */
-export interface ValidationIssue {
-  /** Dot-separated field path (e.g. "address.city"). */
-  path: string
-  /** Human-readable error message. */
-  message: string
+export interface FieldIssue {
+  /** Dot-separated field path (`'address.city'`, `'items.0.qty'`); `''` is the whole form. */
+  readonly path: string
+  /** The message as produced — the schema's text, or a server's. */
+  readonly message: string
+  /** Machine-readable kind (`'too_small'`, `'invalid_format'`, …) when the producer set one. */
+  readonly code?: string | undefined
+  /** Translation key for the message (`@pyreon/validate` sets one on every built-in check). */
+  readonly key?: string | undefined
+  /** Interpolation values for `key` (`{ min: 3 }`). */
+  readonly params?: FieldIssueParams | undefined
 }
 
 /**
@@ -103,7 +126,7 @@ export interface TypedSchemaAdapter<TValues extends Record<string, unknown>> {
  */
 export type ParseResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly issues: ValidationIssue[] }
+  | { readonly ok: false; readonly issues: FieldIssue[] }
 
 /**
  * A generic schema adapter transforms library-specific parse results

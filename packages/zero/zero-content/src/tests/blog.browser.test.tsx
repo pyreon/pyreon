@@ -89,6 +89,20 @@ describe.runIf(inRealBrowser)('blog components in Chromium', () => {
     unmount()
   })
 
+  it('takes the shared CSS variables, and its own ones win', async () => {
+    const { container, unmount } = mountInBrowser(
+      <div style="--pyreon-muted: rgb(1, 2, 3)">
+        <PostList posts={POSTS} />
+      </div>,
+    )
+    await flush()
+    const color = (): string => getComputedStyle(query<HTMLElement>(container, '.pyreon-blog-meta')).color
+    expect(color()).toBe('rgb(1, 2, 3)')
+    query<HTMLElement>(container, 'div').style.setProperty('--pyreon-blog-muted', 'rgb(7, 8, 9)')
+    expect(color()).toBe('rgb(7, 8, 9)')
+    unmount()
+  })
+
   it('previous/next sit side by side when wide and stack when narrow', async () => {
     const [newer, older] = POSTS as [BlogPost, BlogPost]
     const layout = async (width: number) => {
