@@ -1984,7 +1984,7 @@ export function createRouter<TNames extends string = string>(
 
   /** Load the pages of `to`: their data and, beside it, the code of the `lazy()` ones (`lazy.ts`). */
   async function loadPages(to: ResolvedRoute, gen: number, ac: AbortController, from: ResolvedRoute): Promise<GuardOutcome> {
-    const codes = to.matched.map((record) => (record.component as LazyComponent)._start?.(router, record, to, ac.signal))
+    const codes = to.matched.map((record) => (record.component as LazyComponent | undefined)?._start?.(router, record, to, ac.signal))
     let outcome = await runLoaders(to, gen, ac, from)
     for (const code of codes) {
       // A redirect or a not-found page does not wait for them.

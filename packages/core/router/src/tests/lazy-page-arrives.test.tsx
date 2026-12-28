@@ -124,6 +124,18 @@ describe('the first visit to a lazy page', () => {
     expect([layout.load, page.load].map((f) => f.mock.calls.length)).toEqual([1, 1])
   })
 
+  it('is loaded below a route without a component, after its guard', async () => {
+    let isSignedIn = false
+    const code = vi.fn(async () => ({ default: heading('Users') }))
+    const group = { path: '/admin', beforeEnter: () => isSignedIn, children: [{ path: 'users', component: lazy(code) }] }
+    start([])
+    router.destroy()
+    router = createRouter({ mode: 'history', routes: [{ path: '/', component: heading('Home') }, group as unknown as RouteRecord] })
+    expect([await router.push('/admin/users'), code.mock.calls.length]).toEqual(['cancelled', 0])
+    isSignedIn = true
+    expect([await router.push('/admin/users'), code.mock.calls.length]).toEqual(['committed', 1])
+  })
+
   it('shows its `loading` component as soon as the data is there', async () => {
     const code = pageCode()
     const data = pending<string>()
