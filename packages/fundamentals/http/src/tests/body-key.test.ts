@@ -89,6 +89,20 @@ describe('the examples that the web, generated clients and the native runtimes s
     }
   })
 
+  // The last bit of `**` may differ between browsers: an error of about 2^-18 here.
+  it('its constants are the same in every browser: no root is near the edge to the next one', () => {
+    const primes = Array.from({ length: 310 }, (_, i) => i + 2).filter((n) => {
+      for (let by = 2; by * by <= n; by++) if (n % by === 0) return false
+
+      return true
+    })
+    const roots = [...primes.slice(0, 8).map((p) => p ** (1 / 2)), ...primes.map((p) => p ** (1 / 3))]
+    const toEdge = roots.map((root) => Math.abs(root * 2 ** 32 - Math.round(root * 2 ** 32)))
+
+    expect(primes).toHaveLength(64)
+    expect(Math.min(...toEdge)).toBeGreaterThan(2 ** -12)
+  })
+
   it.each(vectors.bodies)('body $name', ({ body, digest }) => {
     expect(bodyDigest(body)).toBe(digest)
   })
