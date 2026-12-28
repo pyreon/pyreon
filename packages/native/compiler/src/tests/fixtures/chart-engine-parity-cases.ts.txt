@@ -228,6 +228,32 @@ export function c_heat_render_and_hit(): string {
   return String(cmds.length) + '|' + hits.map((h) => String(h)).join(',')
 }
 
+/** The rule for names under a plot: enough room, too little for upright names, too little for slanted ones, the other modes, and names at places of their own. */
+export function c_fit_names(): string {
+  const names = ['Customer retention', 'Warehouse', 'Payment service', 'Support', 'Quarterly report', 'Logistics']
+  const wide = (t: string, s: Double): Double => t.length * s * 0.5
+  const show = (f: NameFit): string => [f.rotate, f.slantH, f.left].map((v) => r3(v)).join('/') + '/' + String(f.every)
+  const fit = (room: Double, mode: string, at: Double[]): NameFit => fitNames({ names: names, at: at, left: 20.0, room: room, fontSize: 11.0, mode: mode }, wide)
+  return [
+    fit(900.0, 'auto', []),
+    fit(300.0, 'auto', []),
+    fit(50.0, 'auto', []),
+    fit(300.0, 'thin', []),
+    fit(50.0, 'all', []),
+    fit(300.0, 'rotate', [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]),
+  ].map((f) => show(f)).join(',')
+}
+
+export function c_fit_rows(): string {
+  return [fitRows(5, 100.0, 11.0), fitRows(24, 177.0, 11.0), fitRows(200, 177.0, 11.0), fitRows(0, 177.0, 11.0), fitRows(5, 0.0, 11.0)].map((k) => String(k)).join(',')
+}
+
+export function c_heat_plot_with_slanted_names(): string {
+  const grid = buildHeatGrid(['Customer retention', 'Warehouse', 'Payment service'], ['Mon', 'Tue'], [0.0, 1.0, 2.0], [0.0, 1.0, 0.0], [1.0, 5.0, 3.0])
+  const p = heatPlotFor(grid, 160.0, 200.0, 11.0, (t: string, s: Double): Double => t.length * s * 0.5)
+  return [p.x, p.y, p.w, p.h].map((v) => r3(v)).join(',')
+}
+
 export function c_view_annotation(): string {
   const a = viewAnnotation({ x: 10.0, y: 100.0, xFrom: 1.0, xTo: -1.0 }, 'log', 1.0, true)
   const show = (v: Double | undefined): string => (v === undefined ? 'u' : isFiniteNumber(v) ? r3(v) : 'gap')

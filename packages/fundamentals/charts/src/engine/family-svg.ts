@@ -22,7 +22,8 @@ import { renderRadar } from './radar'
 import type { RadarAxis } from './radar'
 import { ohlcExtent, renderCandles } from './candlestick'
 import type { CandleOptions, Ohlc } from './candlestick'
-import { buildHeatGrid, renderHeat } from './heat'
+import { buildHeatGrid } from './heat'
+import { renderHeatChart } from './heat-chart'
 import { renderFunnel } from './funnel'
 import { layoutTreemap, renderTreemap } from './treemap'
 import type { TreeNode, TreemapOptions } from './treemap'
@@ -541,54 +542,7 @@ export function heatmapToSvg<T>(options: HeatmapToSvgOptions<T>): string {
       return Number.isFinite(v) ? v : 0
     }),
   )
-  const measure = options.measure ?? measureApprox()
-  let widest = 0.0
-  for (const r of grid.rows) {
-    const lw = measure(r, t.fontSize)
-    if (lw > widest) widest = lw
-  }
-  const left = widest + 8.0
-  const bottom = t.fontSize + 8.0
-  const plot: Rect = {
-    x: left,
-    y: 4.0,
-    w: Math.max(0, width - left - 4.0),
-    h: Math.max(0, height - 4.0 - bottom),
-  }
-  const cmds: DrawCmd[] = renderHeat({
-    grid,
-    plot,
-    stops: options.colors ?? t.ramp,
-    gap: options.gap,
-    domain: options.selection?.domain,
-    inRange: options.selection?.inRange,
-    outBands: options.selection?.outBands,
-    outColor: options.selection?.outColor,
-  })
-  const nc = grid.cols.length
-  const nr = grid.rows.length
-  for (let i = 0; i < nr; i++) {
-    cmds.push({
-      kind: 'text',
-      text: grid.rows[i]!,
-      at: { x: plot.x - 4.0, y: plot.y + (plot.h / Math.max(1, nr)) * (i + 0.5) },
-      fill: t.label,
-      size: t.fontSize,
-      align: 'end',
-      baseline: 'middle',
-    })
-  }
-  for (let i = 0; i < nc; i++) {
-    cmds.push({
-      kind: 'text',
-      text: grid.cols[i]!,
-      at: { x: plot.x + (plot.w / Math.max(1, nc)) * (i + 0.5), y: plot.y + plot.h + 4.0 },
-      fill: t.label,
-      size: t.fontSize,
-      align: 'middle',
-      baseline: 'top',
-    })
-  }
+  const cmds = renderHeatChart(grid, width, height, t, options.colors ?? t.ramp, options.gap ?? 1.0, options.measure ?? measureApprox(), 1.0, options.selection)
 
   return renderSvg(cmds, width, height, svgTail(options.svg, options.title, options.description, () => {
     /* v8 ignore next 2 — the `?? '<name>'` fallbacks here are unreachable:
@@ -597,7 +551,7 @@ export function heatmapToSvg<T>(options: HeatmapToSvgOptions<T>): string {
        separate a11y gap worth closing on its own. */
     const loc = svgLocale(options)
     const v = loc.format ?? String
-    return describeHeatmap({ title: options.title ?? loc.messages?.untitled ?? 'Heatmap', columns: nc, rows: nr, cells: grid.cells.length, min: v(grid.min), max: v(grid.max) }, loc.messages, loc.number)
+    return describeHeatmap({ title: options.title ?? loc.messages?.untitled ?? 'Heatmap', columns: grid.cols.length, rows: grid.rows.length, cells: grid.cells.length, min: v(grid.min), max: v(grid.max) }, loc.messages, loc.number)
   }))
 }
 
