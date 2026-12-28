@@ -86,7 +86,7 @@ describe('ssrTemplate — emission shapes', () => {
     expect(out).toContain('_ssrMapKeyed(props.rows, (r, i) => (r.id), (r, i) => ')
     expect(out).toMatch(/import \{[^}]*_ssrMapKeyed[^}]*\} from "@pyreon\/runtime-server"/)
     // A plain value is not kept by key in the browser, and a key that is not text cannot be written.
-    expect(ssrFast('const names = ["a"]; const L = () => <ul>{names.map((n) => <li key={n}>x</li>)}</ul>')).not.toContain('_ssrRows')
+    expect(ssrFast('const names = ["a"]; const L = () => <ul>{names.map((n) => <li key={n}>x</li>)}</ul>')).toContain('_ssrChildren(')
     expect(ssrFast('const L = (props) => <ul>{props.rows.map((r) => <li key>x</li>)}</ul>')).toContain('_ssrChildren(')
   })
 

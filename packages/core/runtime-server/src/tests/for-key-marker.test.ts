@@ -103,6 +103,56 @@ describe('For SSR — key marker safety', () => {
     expect(decodeKeyFromMarker(encoded)).toBe(attackKey)
   })
 
+  describe('a keyed .map()', () => {
+    const page = (keys: unknown[]) => renderToString(h('ul', null, () => keys.map((key) => h('li', { key: key as string }, 'x'))))
+
+    it('has its keys in the page like a <For>, without the rows that show nothing', async () => {
+      expect(await page([1, 'a b', ''])).toBe('<ul><!--pyreon-for--><li>x</li><li>x</li><li>x</li><!--/pyreon-for:1 a%20b --></ul>')
+      expect(await renderToString(h('ul', null, () => [null, h('li', { key: 1 }, 'x'), false]))).toBe(
+        '<ul><!--pyreon-for--><li>x</li><!--/pyreon-for:1--></ul>',
+      )
+      expect(await renderToString(h('ul', null, h('li', null, 'a'), () => [h(CompRow, { key: 1 })]))).toBe(
+        '<ul><li>a</li><!--$--><!--pyreon-for--><!--k:1--><li>x</li><li>y</li><!--/pyreon-for--><!--/$--></ul>',
+      )
+    })
+
+    it('keeps a key from ending the comment', async () => {
+      const html = await page(['--><script>alert(1)</script><!--'])
+      expect(html).not.toContain('<script>')
+      expect(html.match(/-->/g)).toHaveLength(2)
+    })
+
+    it('has none when a key is no text or number, or a row has none', async () => {
+      for (const keys of [[1, { a: 1 }], [1, null], [undefined], [1, true], [Symbol('a')]]) {
+        expect(await page(keys)).toBe(`<ul>${'<li>x</li>'.repeat(keys.length)}</ul>`)
+      }
+      expect(await renderToString(h('ul', null, () => [h('li', { key: 1 }, 'x'), 'text']))).toBe('<ul><li>x</li>text</ul>')
+      expect(await renderToString(h('ul', null, () => []))).toBe('<ul></ul>')
+    })
+
+    it('has none as a plain value: the browser does not keep it by key', async () => {
+      expect(await renderToString(h('ul', null, [h('li', { key: 1 }, 'x'), h('li', { key: 2 }, 'x')]))).toBe('<ul><li>x</li><li>x</li></ul>')
+    })
+
+    it('waits for the rows that load', async () => {
+      const Late = async (props: { n: number }) => {
+        await null
+
+        return h('li', null, props.n)
+      }
+      expect(await renderToString(h('ul', null, () => [1, 2].map((n) => h(Late as never, { key: n, n } as never))))).toMatch(
+        /^<ul><!--pyreon-for-->.*<li>1<\/li>.*<li>2<\/li>.*<!--\/pyreon-for.*--><\/ul>$/,
+      )
+    })
+  })
+
+  it('half of a surrogate pair in a key does not stop the page', async () => {
+    const row = (key: string) => h('li', null, key.length)
+    expect(await renderToString(h(For<string>, { each: ['a\uD800', '\u{1F600}'], by: (key) => key, children: row }))).toBe(
+      '<!--pyreon-for--><li>2</li><li>2</li><!--/pyreon-for:a%EF%BF%BD %F0%9F%98%80-->',
+    )
+  })
+
   describe('component rows', () => {
     const Single = (p: { n: number }) => h('li', null, `c${p.n}`)
     const Wrapper = (p: { n: number }) => h(Single, p)
