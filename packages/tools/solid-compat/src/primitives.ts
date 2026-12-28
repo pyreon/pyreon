@@ -1,7 +1,8 @@
 /** Signals, effects and memos with the names, the options and the order they have in Solid. */
 import { SuspenseBoundaryContext, useContext } from '@pyreon/core'
+import { ErrorBoundaryContext } from '@pyreon/core/internal'
 import { computed, effect, onCleanup as endWithRun, runUntracked, signal } from '@pyreon/reactivity'
-import { _effectOwned, _requestOwner, _t } from '@pyreon/reactivity/internal'
+import { _effectOwned, _errorHandler, _reportLater, _requestOwner, _t } from '@pyreon/reactivity/internal'
 import { _afterPage } from '@pyreon/runtime-dom/compat'
 import { currentOwner, runAtEnd, runOwned, Runs } from './owner'
 import { noteRead } from './reads'
@@ -182,43 +183,52 @@ export function createMemo<T>(
   const next = fn as (prev?: T) => T
   if (_requestOwner()) return serverMemo(() => next(initialValue))
   const runs = new Runs()
+  const showError = useContext(ErrorBoundaryContext)
   let value = initialValue
-  let isFirst = true
-  let failed: { error: unknown } | null = null
   /** Another object for its readers when it is another value. */
-  let answer = {}
+  let answer: object | undefined
+  let failed: { error: unknown } | undefined
+  let isEnded = false
+  // Its value stays, and the `<ErrorBoundary>` around the memo shows the error.
+  const report = (error: unknown): void => {
+    if (!isEnded && !showError?.(error)) _errorHandler(error)
+  }
   // With `equals` it is computed on every change, and what reads it only runs when the answer is another one.
-  const made = computed(() => {
-    runs.end()
-    const hasFailed = failed !== null
-    failed = null
-    try {
-      const now = runs.run(() => next(value))
-      if (isFirst || hasFailed || !equals || !equals(value as T, now)) answer = {}
-      else return answer
-      isFirst = false
-      value = now
-    } catch (error) {
-      failed = answer = { error }
-    }
+  const made = computed(
+    () => {
+      runs.end()
+      try {
+        const now = runs.run(() => next(value))
+        if (answer && equals && equals(value as T, now)) return answer
+        value = now
+        answer = {}
+      } catch (error) {
+        if (answer) _reportLater(() => report(error))
+        else failed = { error }
+      }
 
-    return answer
-  }, { equals: Object.is })
-  const read = (): T => {
+      return answer
+    },
+    { equals: Object.is },
+  )
+  const end = (): void => {
+    isEnded = true
+    made.dispose()
+    runs.end()
+  }
+  runUntracked(made)
+  if (failed) {
+    end()
+    throw (failed as { error: unknown }).error
+  }
+  runAtEnd(end)
+
+  return () => {
     noteRead()
     made()
-    // Whoever shows the memo gets its error, as in Solid.
-    if (failed) throw failed.error
 
     return value as T
   }
-  runUntracked(read)
-  runAtEnd(() => {
-    made.dispose()
-    runs.end()
-  })
-
-  return read
 }
 
 // ─── What runs now ───────────────────────────────────────────────────────────

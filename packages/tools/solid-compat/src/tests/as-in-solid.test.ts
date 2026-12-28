@@ -108,6 +108,9 @@ async function run({ log, steps }: Page, show: () => () => void, ms: number): Pr
 
 const inSolid = ({ default: App }: Page) => () => SolidWeb.render(() => SolidWeb.createComponent(App as never, {}) as never, page)
 
+/** A server tells its log of an error that a boundary took. */
+const isNoReport = (args: unknown): boolean => !String((args as unknown[])[0]).startsWith('[Pyreon SSR] <ErrorBoundary> caught an error')
+
 /** Settled: long enough for the requests of a page. */
 const SETTLED = 40
 
@@ -141,6 +144,6 @@ describe.each(names)('pages/%s', (name) => {
     const layer = await run(ours, () => Layer.hydrate(app, page), SETTLED)
     expect(layer.map(({ step, dom }) => ({ step, dom }))).toEqual(solid.map(({ step, dom }) => ({ step, dom })))
     expect(sent.size).toBeGreaterThan(0)
-    expect(errors).toEqual([])
+    expect(errors.filter(isNoReport)).toEqual([])
   })
 })

@@ -10,7 +10,7 @@ import {
   type ComponentFn,
   type Context as CoreContext,
   createContext as coreCreateContext,
-  ErrorBoundary,
+  ErrorBoundary as CoreErrorBoundary,
   h,
   type LazyComponent,
   lazy as coreLazy,
@@ -23,12 +23,13 @@ import {
   type VNodeChild,
   type VNodeChildAtom,
 } from '@pyreon/core'
+import { _takesUpdateErrors, ErrorBoundaryContext } from '@pyreon/core/internal'
 import { batch, computed, createSelector as coreCreateSelector, effect, runUntracked, signal } from '@pyreon/reactivity'
 import { _hasSubscribers, _requestOwner, _t } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { jsx, toCompatComponent } from './jsx-runtime'
 import type { JSX } from './jsx-types'
-import { createRoot, runAtEnd, runOwned } from './owner'
+import { createRoot, runAtEnd, runInPart, runOwned } from './owner'
 import { type Accessor, createEffect, createMemo, createSignal, type EffectOptions, type Setter } from './primitives'
 import { splitProps } from './props'
 import { type List, matchLiveRows, type Row, trackAll } from './rows'
@@ -361,18 +362,51 @@ export const DEV = process.env.NODE_ENV !== 'production' ? {} : undefined
 // ─── catchError ─────────────────────────────────────────────────────────────
 
 /**
- * Solid-compatible `catchError` — wraps a function and catches synchronous errors.
+ * Solid's `catchError`: `onError` gets what `fn` throws, now and later in the effects and memos that it makes. An error that
+ * `onError` throws goes on to who is around.
  */
-export function catchError<T>(
-  tryFn: () => T,
-  onError: (err: Error) => void,
-): T | undefined {
-  try {
-    return tryFn()
-  } catch (e) {
-    onError(e instanceof Error ? e : new Error(String(e)))
-    return undefined
+export function catchError<T>(fn: () => T, onError: (error: Error) => void): T | undefined {
+  const outer = coreUseContext(ErrorBoundaryContext)
+  const take = (thrown: unknown): void => onError(thrown instanceof Error ? thrown : new Error(String(thrown)))
+  const now = (): T | undefined => {
+    try {
+      return fn()
+    } catch (error) {
+      return void take(error)
+    }
   }
+  // Nothing runs later on a server.
+  if (_requestOwner()) return now()
+
+  return runInPart(() => {
+    provide(ErrorBoundaryContext, (thrown) => {
+      try {
+        take(thrown)
+      } catch (error) {
+        if (!outer?.(error)) throw error
+      }
+
+      return true
+    })
+    _takesUpdateErrors()
+
+    return now()
+  })
+}
+
+/** What `<ErrorBoundary>` shows instead of its children when one of them fails. */
+type ErrorFallback = VNodeChild | ((error: any, reset: () => void) => VNodeChild)
+
+/** Solid's `<ErrorBoundary>`: `fallback` is content, or a function that gets the error and what tries the children again. */
+export function ErrorBoundary(props: ParentProps<{ fallback: ErrorFallback }>): VNodeChild {
+  const [content] = splitProps(props, ['children'])
+  const fallback = (error: unknown, reset: () => void): VNodeChildAtom => {
+    const shown = props.fallback
+
+    return (typeof shown === 'function' && shown.length > 0 ? shown(error, reset) : shown) as VNodeChildAtom
+  }
+
+  return h(CoreErrorBoundary, Object.assign(content, { fallback }))
 }
 
 // ─── createDeferred ─────────────────────────────────────────────────────────
@@ -540,7 +574,7 @@ export {
 } from './control-flow'
 export type { JSX } from './jsx-types'
 export { Portal, type PortalProps } from './portal'
-export { ErrorBoundary, Suspense }
+export { Suspense }
 
 /**
  * Solid's `<SuspenseList>` (#4366): it was not provided, so code importing it

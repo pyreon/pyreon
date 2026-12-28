@@ -204,20 +204,33 @@ class Held extends Owned {
   }
 }
 
-function runIn<T>(scope: EffectScope | null, fn: () => T): T {
+function runHere<T>(scope: EffectScope | null, fn: () => T): T {
   const outer = getCurrentScope()
-  let result!: T
   setCurrentScope(scope)
   try {
-    // Its effects wait for the end of `fn`, and nothing around it follows what it reads.
-    batch(() => {
-      result = runUntracked(() => runOwned(scope && new Held(scope), fn))
-    })
+    return runOwned(scope && new Held(scope), fn)
   } finally {
     setCurrentScope(outer)
   }
+}
+
+function runIn<T>(scope: EffectScope | null, fn: () => T): T {
+  let result!: T
+  // Its effects wait for the end of `fn`, and nothing around it follows what it reads.
+  batch(() => {
+    result = runHere(scope, () => runUntracked(fn))
+  })
 
   return result
+}
+
+/** Run `fn` as a part of the running code whose contexts may be others. What it makes ends with that. */
+export function runInPart<T>(fn: () => T): T {
+  const scope = effectScope()
+  scope._parent = getContextOwner()
+  runAtEnd(() => scope.dispose())
+
+  return runWithContextOwner(scope, () => runHere(scope, fn))
 }
 
 /**
