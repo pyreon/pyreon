@@ -462,7 +462,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       url: '/a',
       guardNotFound: guardNotFoundPages(),
     })
-    await router.preloadComponents('/a')
+    await router.push('/a')
     expect(await router.push('/b')).toBe('cancelled')
     expect(router.currentRoute().path).toBe('/a')
     expect(warn).toHaveBeenCalled()

@@ -124,6 +124,7 @@ describe('lazyGuardNotFoundPages', () => {
     const routes = app()
     routes[0]!.children![0]!.beforeLeave = () => notFound()
     const router = await at(lazyGuardNotFoundPages(load), routes)
+    await router.push('/home')
     expect(await Promise.race([router.push('/other'), new Promise((r) => setTimeout(() => r('still waiting'), 50))])).toBe('cancelled')
     expect(load).not.toHaveBeenCalled()
   })

@@ -5,7 +5,7 @@ import { isNotFoundError } from '../not-found'
 import { getRedirectInfo } from '../redirect'
 import { createRouter } from '../router'
 import { preloadRoute, runServerLoaders } from '../server-loaders'
-import type { RouterInstance } from '../types'
+import type { RouteRecord, RouterInstance } from '../types'
 import { eachStepRefuses, ENTER, orderApp, type Refusal } from './navigation-order.cases'
 
 const URL = '/admin/users'
@@ -51,6 +51,14 @@ describe('a page', () => {
 })
 
 describe('a data request', () => {
+  test.each(['/', '/admin', URL])('the page that the client comes from (%s) cannot refuse: nobody leaves it on the server', async (from) => {
+    const beforeLeave = vi.fn(() => false)
+    const record = (path: string, children?: RouteRecord[]): RouteRecord => ({ path, component: () => null, beforeLeave, serverLoader: async () => path, ...(children && { children }) })
+    const router = createRouter({ routes: [record('/'), record('/admin', [record('users')])], mode: 'memory', url: URL })
+    expect(await runServerLoaders(router, URL, undefined, { from })).toEqual({ kind: 'data', data: { 0: '/admin', 1: 'users' } })
+    expect(beforeLeave).not.toHaveBeenCalled()
+  })
+
   test('the order', async () => expect(await data()).toEqual({ log: [...ENTER, 'loader'], end: { kind: 'data', data: { 1: undefined } } }))
 
   test.each([
