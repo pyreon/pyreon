@@ -110,7 +110,12 @@ A control asks `disabled` at the moment of the press. Three things are different
 - `router` of `<Tabs>` is read once, when the tabs appear.
 
 A picture that is still loading has no source yet: `<Image src={photo() ?? ''} …>`
-leaves the attribute out until there is one. The same goes for `<Video>` and `<Audio>`.
+leaves the attribute out until there is one. Show a `<Video>` or an `<Audio>` when
+there is something to play:
+
+```tsx
+<Show when={() => clip()}>{() => <Video src={clip()!} />}</Show>
+```
 
 ## Layout
 
