@@ -6,7 +6,9 @@ import { HOME, type HomeHero } from '../content/home'
 import { shareImage } from '../kit/assets'
 import { AnimatedSvg, Loop, Picture, Poster } from '../kit/media'
 import notFoundArt from '../media/illustrations/404.svg?raw'
+import solidArt from '../media/compare/solid.svg?raw'
 import proofChartsArt from '../media/home/proof-charts.svg?raw'
+import performanceArt from '../media/why/performance.svg?raw'
 import { PyreonUI } from '@pyreon/ui-core'
 import type { ProductData } from '../content/model'
 import form from '../content/products/form.json'
@@ -24,6 +26,8 @@ import { FamilySpecimens } from './KitGalleryFamilies'
 import { Reveal } from '../kit/motion'
 import { Badge } from '../kit/badge'
 import { Tag } from '../kit/tag'
+import { barChartOf } from '../kit/bar-chart'
+import { BarList } from '../kit/bars'
 import { CaveatLine, EndCTA, HookHero, Numeral, ProofBand, QuoteBlock, StatBody, StatCard } from '../kit/proof'
 import { Code, Eyebrow, Heading, Lede, renderInline, StatusDot } from '../kit/type'
 import { color, font, text, type ColorKey } from '../theme'
@@ -277,6 +281,14 @@ export function KitGallery() {
                 <StatCard stat={STRIP_ITEM.stat} label={STRIP_ITEM.label} lines={[STRIP_ITEM.rival]} note={STRIP_ITEM.condition} />
               </AutoGrid>
             ) : null}
+          </Specimen>
+
+          <Specimen name="BarList: one group with a reference (dashed) · groups with a verdict each">
+            <AutoGrid min={280} gap={150}>
+              <For each={[performanceArt, solidArt].flatMap((svg) => barChartOf(svg) ?? [])} by={(chart) => chart.title ?? chart.scale}>
+                {(chart) => <BarList chart={chart} />}
+              </For>
+            </AutoGrid>
           </Specimen>
 
           <Specimen name="Numeral: default · long · strip · card">
