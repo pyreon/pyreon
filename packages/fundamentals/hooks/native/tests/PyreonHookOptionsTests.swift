@@ -113,6 +113,7 @@ struct PyreonHookOptionsTests {
         clock.pass(5000)
         check(geo.error is PyreonGeolocationTimeout, "the timeout sets error")
         check(geo.error?.localizedDescription == "[Pyreon] useGeolocation: no position within 5000 ms", "the message names the time")
+        check(PyreonGeolocationTimeout(milliseconds: 1e30).localizedDescription.hasSuffix("within 2147483647 ms"), "a huge time has a message too")
         geo.wait.begin()
         geo.waitForPosition(true)
         geo.waitForPosition(false)

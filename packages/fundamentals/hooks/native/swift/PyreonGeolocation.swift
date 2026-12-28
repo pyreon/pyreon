@@ -54,7 +54,7 @@ public struct PyreonGeolocationTimeout: LocalizedError {
     public let milliseconds: Double
 
     public var errorDescription: String? {
-        "[Pyreon] useGeolocation: no position within \(Int(milliseconds)) ms"
+        "[Pyreon] useGeolocation: no position within \(Int(min(milliseconds, PyreonPositionWait.longest))) ms"
     }
 }
 

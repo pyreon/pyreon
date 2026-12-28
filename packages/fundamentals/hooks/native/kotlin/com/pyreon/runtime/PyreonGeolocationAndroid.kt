@@ -117,7 +117,7 @@ public class AndroidLocationSource(
 
         try {
             // The app takes a position that is already known: the platform keeps the last one.
-            if ((handlers.options.maximumAge ?: 0.0) > 0) manager.getLastKnownLocation(provider)?.let(listener::onLocationChanged)
+            if ((handlers.options.maximumAge ?: 0.0) > 0) manager.getLastKnownLocation(provider)?.let { listener.onLocationChanged(it) }
             manager.requestLocationUpdates(
                 provider,
                 minTimeMs,

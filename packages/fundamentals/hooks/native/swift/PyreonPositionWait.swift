@@ -5,7 +5,7 @@ import Foundation
 
 final class PyreonPositionWait {
     /// The longest wait a browser's timer takes, in milliseconds.
-    private static let longest = 2_147_483_647.0
+    static let longest = 2_147_483_647.0
 
     private let timeout: Double?
     private let scheduler: PyreonScheduler
