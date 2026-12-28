@@ -184,7 +184,7 @@ describe('_lastingWith', () => {
     const all = options(first, last)
     expect(all()).toBe('last')
     expect([all.peek(), 'peek' in all, 'nothing' in all]).toEqual(['last', true, false])
-    const labelled = options(Object.assign(() => 0, { label: 'one' }), Object.assign(() => 1, { label: 'two' }))
+    const labelled = options<(() => number) & { label: string }>(Object.assign(() => 0, { label: 'one' }), Object.assign(() => 1, { label: 'two' }))
     expect([labelled(), labelled.label]).toEqual([1, 'two'])
   })
 
