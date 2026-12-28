@@ -1,9 +1,9 @@
-import type { Ctx } from './bindings'
+import { type Ctx, isDeclared, isMemberName } from './bindings'
 import { type At, keyOf, type ProjectValues, projectValues, valueOf } from './project-values'
 import { declarationOf, declaredBy, resolved, unwrap, walk } from './scope'
 import { placeAt } from './taken-from'
 import type { ByHand, ProjectCodemod } from './types'
-import { componentAround, isView, viewsBeside } from './views-beside'
+import { viewsBeside } from './views-beside'
 
 type Node = import('typescript').Node
 
@@ -23,7 +23,7 @@ const left = (what: string): string =>
   `${what} is asked when the visitor leaves the layout, no longer for every page inside. To ask for every page, use a global guard: ${DOCS}`
 
 const LEAVE = left('The `beforeLeave` of a route with `children`')
-const LEAVE_HOOK = left('An `onBeforeRouteLeave` in a layout')
+const LEAVE_HOOK = left('An `onBeforeRouteLeave` in a layout, also one in a hook or a component that a layout uses,')
 
 const VIEW =
   'Two `<RouterView>` in one component show the same page now. If this one showed the child of the page in the first one, ' +
@@ -130,17 +130,18 @@ function routeSteps(values: ProjectValues, ctx: Ctx): Place[] {
   return found
 }
 
-/** `onBeforeRouteLeave()` in a component that shows the page inside it, or in a layout file of zero. */
+/** Every use of `onBeforeRouteLeave`, whatever the file calls it: which layout uses a hook or a component is not known here. */
 function leaveHooks(ctx: Ctx): Node[] {
-  const { ts, sf } = ctx
-  const calls: Node[] = []
-  const layouts = new Set<Node | undefined>()
+  const { ts } = ctx
+  const uses: Node[] = []
   walk(ctx, (node) => {
-    if (isView(ctx, node)) layouts.add(componentAround(ctx, node))
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'onBeforeRouteLeave') calls.push(node)
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'onBeforeRouteLeave') uses.push(node)
+    if (!ts.isIdentifier(node) || isDeclared(node) || isMemberName(ts, node)) return
+    const by = resolved(ctx, node)
+    if (ts.isImportSpecifier(by) && by !== node.parent && (by.propertyName ?? by.name).text === 'onBeforeRouteLeave') uses.push(node)
   })
 
-  return calls.filter((call) => /(?:^|\/)_layout\.\w+$/.test(sf.fileName) || layouts.has(componentAround(ctx, call)))
+  return uses
 }
 
 /**
@@ -149,7 +150,7 @@ function leaveHooks(ctx: Ctx): Node[] {
  * `beforeLeave` only when its record is left. No code can be changed for that
  * without knowing what a guard reads, so this lists the places: each global
  * guard, each `beforeEnter` above a route with a `middleware`, each
- * `beforeLeave` of a route with children and `onBeforeRouteLeave` of a layout.
+ * `beforeLeave` of a route with children and each `onBeforeRouteLeave`.
  * And the second `<RouterView>` of a component: each one shows the record after
  * the one it is in, so both show the same.
  */
@@ -158,7 +159,7 @@ export const routerGuardOrder: ProjectCodemod = {
   package: '@pyreon/router',
   introducedIn: '0.62.0',
   description:
-    'List the global guards, which run before the steps of the routes now, each `beforeEnter` above a route with a `middleware`, each `beforeLeave` and `onBeforeRouteLeave` of a layout, and a second `<RouterView>` in one component.',
+    'List the global guards, which run before the steps of the routes now, each `beforeEnter` above a route with a `middleware`, each `beforeLeave` of a route with children, each `onBeforeRouteLeave`, and a second `<RouterView>` in one component.',
   matches: (p) => /\.[mc]?[jt]sx?$/.test(p) && !/\.(?:test|spec)\.[mc]?[jt]sx?$|\.d\.[mc]?ts$/.test(p),
   transformProject: (_root, files) => {
     const values = projectValues(ID, files)

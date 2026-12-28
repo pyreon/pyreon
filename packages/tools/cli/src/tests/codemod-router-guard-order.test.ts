@@ -151,23 +151,20 @@ describe('a layout that is left', () => {
     ).toEqual(['src/routes.ts:6 leave'])
   })
 
-  it('lists `onBeforeRouteLeave` where the page inside is shown, and in a layout file', () => {
-    expect(
-      listed({
-        'src/edit.tsx': `import { onBeforeRouteLeave, RouterView } from '@pyreon/router'
-export function Edit() {
-  onBeforeRouteLeave(ask)
-  return <main><RouterView /></main>
-}
-export function Text() {
-  onBeforeRouteLeave(ask)
-  return <textarea />
-}
-`,
-        'src/routes/edit/_layout.tsx': `import { onBeforeRouteLeave } from '@pyreon/router'\nexport function layout(props) {\n  onBeforeRouteLeave(ask)\n  return <main>{props.children}</main>\n}\n`,
-        'src/routes/edit/text.tsx': `import { onBeforeRouteLeave } from '@pyreon/router'\nexport default function Text() {\n  onBeforeRouteLeave(ask)\n  return <textarea />\n}\n`,
-      }),
-    ).toEqual(['src/edit.tsx:3 leave hook', 'src/routes/edit/_layout.tsx:3 leave hook'])
+  const IN_ROUTER = "import { onBeforeRouteLeave } from '@pyreon/router'\n"
+
+  it.each([
+    ['in a layout', `${IN_ROUTER}export const Edit = () => {\n  onBeforeRouteLeave(ask)\n  return <main><RouterView /></main>\n}\n`, 3],
+    ['in a hook of the app', `${IN_ROUTER}export const useDirty = () => onBeforeRouteLeave(() => !dirty())\n`, 2],
+    ['under another name', "import { onBeforeRouteLeave as onLeave } from '@pyreon/router'\nexport function Form() {\n  onLeave(ask)\n}\n", 3],
+    ['of the whole module', "import * as router from '@pyreon/router'\nrouter.onBeforeRouteLeave(ask)\n", 2],
+    ['handed on', `${IN_ROUTER}\nuse(onBeforeRouteLeave)\n`, 3],
+  ])('lists each `onBeforeRouteLeave`: %s', (_name, source, line) => {
+    expect(listed({ 'src/a.tsx': source })).toEqual([`src/a.tsx:${line} leave hook`])
+  })
+
+  it('not a function of the app with that name', () => {
+    expect(listed({ 'src/a.tsx': 'function onBeforeRouteLeave() {}\nonBeforeRouteLeave()\n' })).toEqual([])
   })
 })
 

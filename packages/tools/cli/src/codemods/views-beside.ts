@@ -9,7 +9,7 @@ const NAME = 'RouterView'
 const OWN_CHAIN = new Set(['Tab', 'withTab', 'RouterProvider'])
 
 /** `<RouterView …>` and `h(RouterView, …)`, without one that names its router. */
-export function isView({ ts }: Ctx, node: Node): boolean {
+function isView({ ts }: Ctx, node: Node): boolean {
   if (ts.isCallExpression(node)) return node.arguments[0] !== undefined && ts.isIdentifier(node.arguments[0]) && node.arguments[0].text === NAME && !/\brouter\s*:/.test(node.arguments[1]?.getText() ?? '')
   if (!ts.isJsxSelfClosingElement(node) && !ts.isJsxOpeningElement(node)) return false
 
@@ -26,9 +26,6 @@ function around({ ts }: Ctx, node: Node): Node[] {
 
   return path
 }
-
-/** The component that `node` is in, as the function that it is written as. */
-export const componentAround = (ctx: Ctx, node: Node): Node | undefined => around(ctx, node).at(-1)
 
 /** `Tab` of `<Tab>` and of `h(Tab, …)`, `withTab` of `router.withTab(…)`. */
 function tagOf({ ts }: Ctx, node: Node): string {
