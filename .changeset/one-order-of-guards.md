@@ -72,9 +72,9 @@ const List = () => <div class="columns"><MailList /><RouterView /></div>
 
 Also different:
 
-- `onBeforeRouteLeave` follows the rule of `beforeLeave` for the route in whose component it is called: in a layout it is called when the layout is left, not for another page inside it that keeps the layout.
+- `onBeforeRouteLeave` follows the rule of `beforeLeave` for the route in whose component it is called: in a layout it is called when the layout is left, not for another page inside it that keeps the layout. In a component of a compat layer a navigation asks it once, also when the component renders again meanwhile.
 - The page the router starts with can be left once a `<RouterView>` has shown it, or the server has sent it. Without a view the page of a navigation counts as shown, so a test without one goes there first: `await router.push('/form')`, then the navigation that `beforeLeave` is asked about.
 - When a global guard and a step of a route both refuse, the global guard's answer counts.
 - When a route answers `notFound()`, the global guards have been asked about that route already. They are not asked again with `to.isNotFound`.
 - The first load of an app is the first page at an address with a fragment (`/a#x`), too: when it fails, it shows its error page and is reported once. A click on the link of the page that is shown is a later navigation, also when it is the first one.
-- When the code of a page is gone after a deploy and the document has the address of that page already, the document is reloaded at most once a minute. After that the failure goes to `onError`. Another address is loaded each time, as before.
+- When the code of a page is gone after a deploy and the document has the address of that page already, with or without a slash at its end, the document is reloaded at most once a minute. After that the failure goes to `onError`. Another address is loaded each time, as before.

@@ -1436,6 +1436,8 @@ function EditorPage() {
 
 Returns an unregister function. Automatically cleaned up on component unmount.
 
+A navigation asks every call of `onBeforeRouteLeave` on the page once. Since 0.62 that also holds in a component of a compat layer (React, Preact, Vue, Solid, Svelte) whose body runs again meanwhile: the guard stays registered, and the function of the last run is asked. A call that is new in that run is asked, too.
+
 ### onBeforeRouteUpdate
 
 In-component guard called when the route changes but the component is reused (e.g., `/user/1` to `/user/2`):

@@ -1,7 +1,7 @@
 import { createContext, onUnmount, useContext } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { batch, computed, isClient, signal, untrack } from '@pyreon/reactivity'
-import { _address, _holdsInstance, _onPopstate, _writeHistory, type Holder, type WithUsers } from '@pyreon/reactivity/internal'
+import { _address, _holdsInstance, _lasting, _onPopstate, _writeHistory, type Holder, type WithUsers } from '@pyreon/reactivity/internal'
 import { SizedMap } from '@pyreon/sized-map'
 import {
   buildNameIndex,
@@ -193,12 +193,13 @@ function leaveAnswer(value: unknown, fn: { name: string }, kind: string, from: R
 }
 
 /**
- * `onBeforeRouteLeave` registered it: in the component of the record `_of`, or outside every `RouterView` (`null`).
- * `_isLeft`: does a navigation ask it that these records go for, and that has asked `asked`?
+ * `onBeforeRouteLeave` registered it, for a function with the text `_text`.
+ * `_isLeft`: does a navigation ask it that these records go for, and that has asked `asked`? It takes out of `asked` what must
+ * not count there.
  */
 type GlobalGuard = NavigationGuard & {
-  _of?: RouteRecord | null
-  _isLeft?: (left: RouteRecord[], asked: Walk['asked'], guards: GlobalGuard[]) => boolean
+  _text?: string
+  _isLeft?: (left: RouteRecord[], asked: Set<unknown>, guards: GlobalGuard[]) => boolean
 }
 
 /** Development: `wrapper` appears under the name of the guard it wraps, or of the hook that wrapped it. */
@@ -208,9 +209,7 @@ function nameAfter(wrapper: NavigationGuard, guard: NavigationGuard, hook: strin
 
 /** A router path without its fragment: what a data request and a document load send. */
 function hrefOf(path: string): string {
-  const hashAt = path.indexOf('#')
-
-  return hashAt === -1 ? path : path.slice(0, hashAt)
+  return path.split('#', 1)[0]!
 }
 
 /** What failed (see `reportNavigationFailure`); `unawaited`: a navigation nobody awaited, or a revalidate. */
@@ -495,7 +494,7 @@ function* stillIn<T>(list: readonly T[]): Generator<T, void> {
  * - The walk ends when nobody is left to ask, or, from round 2 on, when no more
  *   are left than were asked in this round and are gone: those stand in for
  *   entries that have answered (a guard that installs its own successor). An
- *   entry that `list` has found its successor for is not in `asked` any more.
+ *   entry that somebody has taken out of `asked` meanwhile is no such one.
  *
  * Entries that keep adding more are an error after ten rounds, which refuses
  * the navigation.
@@ -542,26 +541,45 @@ export function onBeforeRouteLeave(guard: NavigationGuard): () => void {
     )
   // The record in whose component this is.
   const scope = viewScopeOf(router)
-  const own = (scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)).matched[scope.depth - 1] ?? null
-  const wrappedGuard: GlobalGuard = async (to, from) => leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
-  wrappedGuard._of = own
-  wrappedGuard._isLeft = (left, asked, guards) => {
-    if (own ? !left.includes(own) : left.length === 0) return false
-    // A component that runs again (the compat layers) registers its hook again: the new one stands in for one of the same record
-    // that has been asked and is gone.
-    const last = !asked.has(wrappedGuard) && ([...asked] as GlobalGuard[]).find((one) => one._of === own && !guards.includes(one))
-    if (last) {
-      asked.delete(last)
-      asked.add(wrappedGuard)
+  const own = (scope.tab === null ? router.currentRoute() : router._tabRoute(scope.tab)).matched[scope.depth - 1]
+
+  // One registration for all the runs of a body that runs again (the compat layers), so a navigation asks it once. A function that
+  // the body writes is a new one in every run: it is known by its text, and two of one text by their order.
+  const text = String(guard)
+
+  return _lasting(text, guard, (now) => {
+    const wrappedGuard: GlobalGuard = async (to, from) => leaveAnswer(await now()(to, from), guard, 'onBeforeRouteLeave', from)
+    /** What the last navigation has asked, and at that time: the function, and how many there were of its text. */
+    let walk: Set<unknown> | undefined
+    let last: NavigationGuard
+    let count: number
+    wrappedGuard._text = text
+    wrappedGuard._isLeft = (left, asked, guards) => {
+      if (own ? !left.includes(own) : left.length === 0) return false
+      walk = asked
+      const beside = guards.filter((one) => one._text === text).length
+      // The last run brought another one of this text, and may have put it before this one: nobody knows which has been asked.
+      if (last !== now() && beside > count) asked.delete(wrappedGuard)
+      if (!asked.has(wrappedGuard)) {
+        last = now()
+        count = beside
+        // It is a question of its own, and stands in for no guard that has answered and is gone (`eachOnce`).
+        for (const one of asked) if (typeof one === 'function' && !guards.includes(one as GlobalGuard)) asked.delete(one)
+      }
+
+      return true
     }
+    if (process.env.NODE_ENV !== 'production') nameAfter(wrappedGuard, guard, 'onBeforeRouteLeave')
+    const unregister = router.beforeEach(wrappedGuard)
+    const remove = (): void => {
+      // Nor does another one stand in for it.
+      walk?.delete(wrappedGuard)
+      unregister()
+    }
+    onUnmount(remove)
 
-    return true
-  }
-  if (process.env.NODE_ENV !== 'production') nameAfter(wrappedGuard, guard, 'onBeforeRouteLeave')
-  const remove = router.beforeEach(wrappedGuard)
-  onUnmount(() => remove())
-
-  return remove
+    return remove
+  })
 }
 
 /**
@@ -992,14 +1010,15 @@ export function createRouter<TNames extends string = string>(
 
   // ── Initial location ──────────────────────────────────────────────────────
 
+  /** The path of a document's address: without the base, and without a fragment. */
+  const pathOf = ({ pathname, search }: Location | URL): string => stripBase(pathname, base) + search
+
   const getInitialLocation = (): string => {
     if (memory) return memEntries[memIdx]!.path
     // SSR: use explicitly provided url (strip base if present)
     if (opts.url) return stripBase(opts.url, base)
     if (!isClient) return '/'
-    if (mode === 'history') {
-      return stripBase(window.location.pathname, base) + window.location.search
-    }
+    if (mode === 'history') return pathOf(window.location)
     const hash = window.location.hash
 
     return hash.startsWith('#') ? hash.slice(1) || '/' : '/'
@@ -1007,9 +1026,7 @@ export function createRouter<TNames extends string = string>(
 
   const getCurrentLocation = (): string => {
     if (!isClient) return currentPath()
-    if (mode === 'history') {
-      return stripBase(window.location.pathname, base) + window.location.search
-    }
+    if (mode === 'history') return pathOf(window.location)
     const hash = window.location.hash
 
     return hash.startsWith('#') ? hash.slice(1) || '/' : '/'
@@ -1032,10 +1049,10 @@ export function createRouter<TNames extends string = string>(
   const initialGate = signal(false)
 
   /** Is `path` the URL `at` (a normalised one): path and query, the hash aside? */
-  function isUrl(path: string, at: string): boolean {
-    const url = (p: string): string => p.split('#', 1)[0]!
+  function isUrl(path: string, at: string, slash = trailingSlash): boolean {
+    const url = (p: string): string => hrefOf(normalizeTrailingSlash(p, slash))
 
-    return url(normalizeTrailingSlash(path, trailingSlash)) === url(at)
+    return url(path) === url(at)
   }
   /** Is `path` the URL the router is AT? */
   const isOwnUrl = (path: string): boolean => isUrl(path, currentPath.peek())
@@ -1120,10 +1137,10 @@ export function createRouter<TNames extends string = string>(
         // The router's one way out of the SPA (`applyRedirect` → `loadDocument`),
         // `replace` honoured. The navigation counts as committed, so a traversal
         // does not undo the URL the load is going to.
-        if (hrefOf(url.href) !== hrefOf(window.location.href)) return applyRedirect(url.href, replace, depth + 1)
+        if (!isUrl(pathOf(window.location), pathOf(url), 'strip')) return applyRedirect(url.href, replace, depth + 1)
         // The document has this address already (its own, or Back/Forward moved
-        // it): once a minute, or a page that comes here on every start would
-        // reload for ever.
+        // it), written with or without the slash at its end: once a minute, or a
+        // page that comes here on every start would reload for ever.
         if (reloadForStaleChunk(path, url.href)) {
           // This document is leaving: no page is loaded into it any more.
           router._onIdle = undefined
@@ -1568,12 +1585,12 @@ export function createRouter<TNames extends string = string>(
    * would stay away without a trace. A leave guard is the exception (see
    * `leaveAnswer`).
    */
-  function judge(gen: number, value: unknown, fn: { name: string }, to: ResolvedRoute, kind = 'guard'): StepAnswer {
+  function judge(gen: number, value: unknown, fn: { name: string }, to: ResolvedRoute, isMiddleware?: boolean): StepAnswer {
     const answer = inTurn(gen, readAnswer(value))
     if (answer !== null) return answer
     let message = '[Pyreon Router] a guard or middleware returned an unknown value: https://pyreon.dev/docs/router#what-a-guard-returns'
     if (process.env.NODE_ENV !== 'production') {
-      message = warnAnswer(value, fn, kind, to, 'so the navigation was cancelled. Return true (or nothing) to continue, false to cancel, or a path to redirect. For a session check: `(await session()) ? true : "/login"`.')
+      message = warnAnswer(value, fn, isMiddleware ? 'middleware' : 'guard', to, 'so the navigation was cancelled. Return true (or nothing) to continue, false to cancel, or a path to redirect. For a session check: `(await session()) ? true : "/login"`.')
     } else if (!onError) {
       // oxlint-disable-next-line no-console
       console.error(message)
@@ -1627,8 +1644,7 @@ export function createRouter<TNames extends string = string>(
     const { from, asked } = walk
     const list = (): GlobalGuard[] => guards.filter((fn) => (fn._isLeft ? fn._isLeft(left, asked, guards) : pos !== undefined))
     for (const fn of eachOnce(list, asked)) {
-      const call = () => fn(to, from)
-      yield fn._isLeft ? { fn, call } : { fn, call, pos: pos!, nth: walk.nth++ }
+      yield { fn, call: () => fn(to, from), ...(!fn._isLeft && { pos: pos!, nth: walk.nth++ }) }
     }
     for (const fn of list()) asked.add(fn)
   }
@@ -1649,15 +1665,14 @@ export function createRouter<TNames extends string = string>(
     try {
       for (const { fn, call, pos, nth, isMiddleware } of steps) {
         if (gen !== _navGen) return { action: 'cancel' }
-        const kind = isMiddleware ? 'middleware' : 'guard'
         let value: unknown
         try {
-          value = await callStep(call, process.env.NODE_ENV !== 'production' && stepName(fn, kind, to.path))
+          value = await callStep(call, process.env.NODE_ENV !== 'production' && stepName(fn, isMiddleware ? 'middleware' : 'guard', to.path))
         } catch (error) {
           // The navigation decides what a throw means (`stepThrew`, `initialThrow`).
           return gen === _navGen ? { action: 'threw', error, pos, nth, isMiddleware } : { action: 'cancel' }
         }
-        const answer = judge(gen, pos === undefined ? leaveAnswer(value, fn, 'beforeLeave', from) : value, fn, to, kind)
+        const answer = judge(gen, pos === undefined ? leaveAnswer(value, fn, 'beforeLeave', from) : value, fn, to, isMiddleware)
         if (process.env.NODE_ENV !== 'production' && answer.action === 'cancel') {
           return { ...answer, by: isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}` }
         }
@@ -2264,24 +2279,17 @@ export function createRouter<TNames extends string = string>(
   const pageGone = (): boolean => _isEmptied && initialGate.peek()
 
   /**
-   * Whether a page is on the screen (`_shows`). Behind the initial gate it is only the one that the server drew, until a step of
-   * the first page goes elsewhere (`isFirst`).
-   */
-  const isPageShown = (isFirst: boolean): boolean =>
-    router._shows !== undefined && !(initialGate.peek() && (isFirst || router._shows !== 'drawn'))
-
-  /**
    * WHO is on the screen, and can be left: the records of the page at the path. Not one that shows an error, because its code or
-   * its data did not come, and nothing inside it. Ask anew for each question: a page can come, or fail, during a navigation.
+   * its data did not come, and nothing inside it. Behind the initial gate it is only the page that the server drew, until a step
+   * of the first page goes elsewhere (`isFirst`). Ask anew for each question: a page can come, or fail, during a navigation.
    */
   function recordsOnScreen(isFirst: boolean): RouteRecord[] {
-    if (!isPageShown(isFirst)) return []
     const { matched } = untrack(routeAtPath)
-    const showsError = (record: RouteRecord): boolean =>
-      router._erroredChunks.has(record) || (!!record.errorComponent && router._loaderDataKeys.has(record) && !router._loaderData.has(record))
+    const shown = router._shows
+    const isThere = initialGate.peek() ? !isFirst && shown === 'drawn' : shown
 
-    // `>>> 0`: all of them when none is found (-1).
-    return matched.slice(0, matched.findIndex(showsError) >>> 0)
+    // `>>> 0`: all of them when none shows an error (-1).
+    return isThere ? matched.slice(0, matched.indexOf(shown as RouteRecord) >>> 0) : []
   }
 
   /**
@@ -2340,7 +2348,8 @@ export function createRouter<TNames extends string = string>(
       // Any committed navigation supersedes the initial one: the route on
       // screen is now one the pipeline approved.
       _commitCount++
-      router._shows = 'page'
+      // Unless a view says more: a layout that stays can show an error.
+      router._shows ??= 'page'
       // The `from` a later data request for this route sends (see
       // `dataRequestFrom`). A commit of the location already on screen keeps
       // the one that brought it there.
@@ -2573,7 +2582,7 @@ export function createRouter<TNames extends string = string>(
       return 'committed'
     }
 
-    return navigate(c.url, replace, depth, coldStart ? { coldStart } : {})
+    return navigate(c.url, replace, depth, { coldStart })
   }
 
   /** A `push`/`replace` target (path or named location) as a sanitized path. */
@@ -2739,7 +2748,7 @@ export function createRouter<TNames extends string = string>(
       // starts so, with the fragment of the URL), and the redirects that follow
       // it. Not a redirect hop (`hops`), even when it started while the initial
       // pipeline ran, and not a click on the link of a page that is shown.
-      const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && !isPageShown(false) && isUrl(path, initialPath))
+      const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && !router._shows && isUrl(path, initialPath))
       if (coldStart) {
         to._coldStart = true
         // It loads the first page: when it is refused, nothing asks a second time.
@@ -2754,7 +2763,7 @@ export function createRouter<TNames extends string = string>(
       _stepGen = gen
       const redirectTarget = callStep(() => resolveRedirect(to), process.env.NODE_ENV !== 'production' && `redirect (${to.path})`)
       _stepGen = -1
-      if (redirectTarget !== null) return navigate(redirectTarget, replace, redirectDepth + 1)
+      if (redirectTarget !== null) return navigate(redirectTarget, replace, redirectDepth + 1, { coldStart })
 
       const blockerResult = await checkBlockers(to, from, gen)
       if (blockerResult !== 'continue') {

@@ -1206,10 +1206,11 @@ export interface RouterInstance extends Router {
    */
   _initialGate: Signal<boolean>
   /**
-   * What is on the screen. `page`: a view has shown a page or its error, or a navigation has committed. `drawn`: the page that
-   * the server drew, until the views take it over (`_beforeHydration`). Not set: no page has been shown.
+   * What is on the screen. `page`: a view has shown a page, or a navigation has committed. A record: a view shows the error of
+   * that one, in the place of its page. `drawn`: the page that the server drew, until the views take it over
+   * (`_beforeHydration`). Not set: no page has been shown.
    */
-  _shows?: 'page' | 'drawn' | undefined
+  _shows?: 'page' | 'drawn' | RouteRecord | undefined
   /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */
   _cancel(): void
   /**
