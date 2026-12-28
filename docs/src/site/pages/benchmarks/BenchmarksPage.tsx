@@ -110,7 +110,7 @@ const ChartBox = el
     backgroundColor: tone(m, 'well'),
     // A static chart is drawn for 960px; below 560px it scrolls inside its box
     // instead of shrinking past legibility (the table below is the text alternative).
-    extendCss: `& [data-svg] { border: 0 !important; background: transparent !important; overflow-x: auto !important; }
+    extendCss: `& [data-svg] { border: 0 !important; padding: 0 !important; background: transparent !important; overflow-x: auto !important; }
       & [data-svg] svg { min-width: 560px; }`,
   }))
 
