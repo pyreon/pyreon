@@ -1520,7 +1520,7 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
   })
   // Nothing that a stream sends later finds a place in these, so what the hole holds is waited for.
   test('path on child holes in a <template> or an <iframe>', () => {
-    for (const tag of ['template', 'iframe', 'TEMPLATE']) {
+    for (const tag of ['template', 'iframe', 'iFrame']) {
       const source = `const A = (p) => <div>{p.a}<${tag}>{p.b}<g>{p.c}</g></${tag}><Wrap /></div>`
       compareSsrTemplate(source)
       const js = transformJSX_JS(source, 'test.tsx', { ssr: true, ssrTemplate: true }).code
