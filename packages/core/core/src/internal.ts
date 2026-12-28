@@ -35,6 +35,7 @@ export {
 } from './component'
 export {
   _readServerFallback,
+  _takesUpdateErrors,
   createErrorBoundary,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryOptions,

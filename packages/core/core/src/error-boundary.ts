@@ -203,6 +203,15 @@ const showError: NonNullable<typeof _b.x> = (err, part, read) => {
   return taken > 0
 }
 
+/**
+ * @internal Whatever provides a handler in {@link ErrorBoundaryContext} calls this, in a layer of another framework too:
+ * from then on a part that fails in an update asks for its boundary. A page without any does not carry the question.
+ */
+export function _takesUpdateErrors(): void {
+  // A server runs nothing again: there the renderer asks.
+  if (isClient) _b.x = showError
+}
+
 function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   if (process.env.NODE_ENV !== 'production' && typeof props.fallback !== 'function') {
     // oxlint-disable-next-line no-console
@@ -212,8 +221,7 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
     )
   }
 
-  // A server runs nothing again: there the renderer asks.
-  if (isClient) _b.x = showError
+  _takesUpdateErrors()
 
   const error = signal<unknown>(null)
   const reset = () => error.set(null)
