@@ -12,7 +12,7 @@ import { activeRegistries } from './active-registries'
 import type { AppDeclaration, Binding, Meaning } from './binding'
 import { type ImportedFrom, type ImportResolution, renamedValue } from './module-index'
 import { parseModule } from './module-language'
-import { isRelative } from './module-resolve'
+import { looksLikeAppModule } from './module-resolve'
 import { type Declaration, FUNCTIONS, isComponentTag, type NameTable, nameTable } from './name-table'
 import { declaredExport } from './package-exports'
 import { type NamePlace, parsedBinding, PLACE, type Place, placeOf } from './parsed-binding'
@@ -93,7 +93,7 @@ class FileNames {
       this.meanings.set(declaration, { ...this.imported(declaration.module, declaration.name), from } as Meaning)
     } else {
       // A constant can lead back to itself (`const a = a.b()`, two that name each other). While it is followed, it is a value.
-      this.meanings.set(declaration, ofApp(this.home ?? this.path, declaration.id.name, 'value', this.siblings))
+      this.meanings.set(declaration, ofApp(this.home ?? this.path, declaration.as, 'value', this.siblings))
       const own = this.own(declaration)
       this.meanings.set(declaration, own)
       this.meanings.set(declaration, this.renamed(declaration) ?? own)
@@ -113,10 +113,17 @@ class FileNames {
   imported(module: string, name: string): Meaning {
     const { home, siblings } = this
     const isOnDisk = home !== undefined && siblings !== undefined
-    if (!(isOnDisk ? siblings.index.isAppImport(home, module) : isRelative(module))) return packageExport(module, name)
+    if (!(isOnDisk ? siblings.index.isAppImport(home, module) : looksLikeAppModule(module))) return packageExport(module, name)
     const file = isOnDisk ? siblings.index.resolve(home, module)?.path : undefined
 
     return file === undefined ? ofApp(undefined, name, 'unknown', siblings) : exportOf(file, name, siblings!)
+  }
+
+  /** The declaration that `const load = getUser` holds, whatever that one is. */
+  held(declaration: Declaration): Declaration | undefined {
+    const named = declaration.kind === 'top' ? renamedBy(declaration)?.named : undefined
+
+    return named && (this.table.at(named) ?? undefined)
   }
 
   /** What `.name` read off `object` stands for: an export of a namespace import, or a property. */
@@ -129,8 +136,7 @@ class FileNames {
     return { ...(object.file === undefined || this.siblings === undefined ? ofApp(undefined, name, 'unknown', this.siblings) : exportOf(object.file, name, this.siblings)), from } as Meaning
   }
 
-  private own({ by, id }: TopDeclaration): AppMeaning {
-    const { name } = id as { name: string }
+  private own({ by, id, as: name }: TopDeclaration): AppMeaning {
     const file = this.home ?? this.path
     if (TYPES.has(by.type)) return ofApp(file, name, 'type', this.siblings)
     if (by.type === 'ClassDeclaration') return ofApp(file, name, 'class', this.siblings)
@@ -211,8 +217,9 @@ function fileNames(path: string, siblings: Siblings): FileNames | undefined {
 export class ParsedNames {
   private readonly file: FileNames
   /** The names that a step gave the file's declarations and members, and what they stand for. */
-  private readonly given = new Map<string, Binding>()
-  private readonly parsedIds = new Map<object, string>()
+  private readonly given = new Map<string, () => Binding>()
+  /** What the nodes that a step renamed were called. */
+  private readonly parsedNames = new Map<object, string>()
 
   constructor(program: object, text: string, path: string | undefined, siblings: Siblings | undefined) {
     this.file = new FileNames(nameTable(program), text, path, siblings)
@@ -222,14 +229,33 @@ export class ParsedNames {
     }
   }
 
-  /** Whether `name` is a request of an API client, which only the plugin that owns it can tell. The parser sets it when the plugins have read the file. */
-  isRequest: (name: string) => boolean = () => false
+  /** Whether the name that the program has now is a request of an API client, which only the plugin that owns it can tell. The parser sets it when the plugins have read the file. */
+  isRequest: ((name: string) => boolean) | undefined
+  /** By declaration, the request it is, or `null`. */
+  private readonly requests = new Map<Declaration, Meaning | null>()
 
   bindingAt({ name, offset, declaration }: NamePlace): Binding {
-    const meaning = this.file.meaning(declaration)
-    const isRequest = meaning.kind === 'app' && meaning.is === 'value' && this.isRequest(name)
+    return { ...(this.requestOf(declaration) ?? this.file.meaning(declaration)), written: writtenName(this.file.text, offset, name) } as Binding
+  }
 
-    return { ...meaning, ...(isRequest ? { is: 'endpoint' } : {}), written: writtenName(this.file.text, offset, name) } as Binding
+  /** The request that `declaration` is, or only gives another name (`const load = getUser`). */
+  private requestOf(declaration: Declaration | null): Meaning | null {
+    if (this.isRequest === undefined) return null
+    const passed: Declaration[] = []
+    let request: Meaning | null | undefined
+    for (let at: Declaration | null | undefined = declaration; at && request === undefined; at = this.file.held(at)) {
+      request = this.requests.get(at)
+      if (request !== undefined) break
+      const meaning = this.file.meaning(at)
+      if (meaning.kind !== 'app' || meaning.is !== 'value') break
+      if (this.isRequest(at.id.name)) request = { ...meaning, is: 'endpoint' }
+      // It can lead back to itself: while it is followed, it is none.
+      this.requests.set(at, null)
+      passed.push(at)
+    }
+    for (const one of passed) this.requests.set(one, request ?? null)
+
+    return request ?? null
   }
 
   /** What `.name` read off `object` stands for. */
@@ -240,14 +266,16 @@ export class ParsedNames {
   /** What `name` stands for where the whole file sees it; `undefined` when nothing at its top level has the name. */
   named(name: string): Binding | undefined {
     const declaration = this.file.table.top(name, 'value')
-    if (declaration === undefined || this.parsedIds.has(declaration.id)) return this.given.get(name)
+    if (declaration === undefined || this.parsedNames.has(declaration.id)) return this.given.get(name)?.()
 
     return this.bindingAt({ names: this, name, offset: declaration.id.start, declaration })
   }
 
   /** What the name that `id` declares inside the file stands for: itself. */
   declaredBy(id: Node): Binding {
-    return this.bindingAt({ names: this, name: this.parsedIds.get(id) ?? id.name, offset: id.start, declaration: { kind: 'local', id } })
+    const as = this.parsedNames.get(id) ?? id.name
+
+    return this.bindingAt({ names: this, name: as, offset: id.start, declaration: { kind: 'local', id, as } })
   }
 
   // ─── For the step that renames (`canonical-names.ts`) ──────────────────────
@@ -267,15 +295,15 @@ export class ParsedNames {
 
   /** The name the author gave `declaration`. */
   written(declaration: Declaration): string {
-    return writtenName(this.file.text, declaration.id.start, this.parsedIds.get(declaration.id) ?? declaration.id.name)
+    return writtenName(this.file.text, declaration.id.start, declaration.as)
   }
 
   /** Write `name` wherever the file has the name of `declaration`. The bindings keep what the author wrote. */
   rename(declaration: Declaration, name: string): void {
     const { table } = this.file
-    this.give(name, this.bindingAt({ names: this, name: this.parsedIds.get(declaration.id) ?? declaration.id.name, offset: declaration.id.start, declaration }))
+    this.give(name, () => this.bindingAt({ names: this, name: declaration.as, offset: declaration.id.start, declaration }))
     for (const id of table.declarations.get(declaration) ?? []) {
-      if (!this.parsedIds.has(id)) this.parsedIds.set(id, id.name)
+      this.parsedNames.set(id, declaration.as)
       this.write(id, name)
     }
     for (const reference of table.references) if (reference.declaration === declaration) this.write(reference.node, name)
@@ -300,10 +328,10 @@ export class ParsedNames {
     const type = node.type === 'JSXMemberExpression' ? 'JSXIdentifier' : 'Identifier'
     for (const key of Object.keys(node)) delete node[key]
     Object.assign(node, { type, name, start, end, [PLACE]: { made: binding } })
-    this.give(name, binding)
+    this.give(name, () => binding)
   }
 
-  private give(name: string, binding: Binding): void {
+  private give(name: string, binding: () => Binding): void {
     if (!this.given.has(name)) this.given.set(name, binding)
   }
 }

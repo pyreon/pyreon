@@ -12,6 +12,8 @@ import { type CompilerPlugin, createCompiler } from '../index'
 import { createModuleIndex } from '../module-index'
 import type { ExprIR, TargetLanguage } from '../types'
 
+const TARGETS = ['swift', 'kotlin'] as const
+
 const root = mkdtempSync(join(tmpdir(), 'pyreon-binding-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
@@ -54,7 +56,7 @@ function namedNodes(source: string, target: TargetLanguage, filename?: string, c
 let projects = 0
 
 /** The bindings of `App.tsx` among `files`, by the name the author wrote. */
-function bindings(files: Record<string, string>, target: TargetLanguage = 'swift'): { readonly dir: string; readonly of: (written: string) => Binding | undefined } {
+function bindingsFor(target: TargetLanguage, files: Record<string, string>): { readonly dir: string; readonly of: (written: string) => Binding | undefined } {
   const dir = join(root, `p${projects++}`)
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true })
@@ -65,12 +67,13 @@ function bindings(files: Record<string, string>, target: TargetLanguage = 'swift
   return { dir, of: (written) => found.map(bindingOf).find((binding) => binding?.written === written) }
 }
 
-/** The bindings of one file alone. */
-const inFile = (source: string, target?: TargetLanguage) => bindings({ 'App.tsx': source }, target).of
 
 const UI = `import { Stack, Text } from '@pyreon/primitives'\n`
 
-describe('what a name stands for', () => {
+describe.each(TARGETS)('%s: what a name stands for', (target) => {
+  const bindings = (files: Record<string, string>) => bindingsFor(target, files)
+  const inFile = (source: string) => bindings({ 'App.tsx': source }).of
+
   it('a package: the module that declares the export, whichever passes it on', () => {
     const of = inFile(`import { Stack as Box, Text } from '@pyreon/primitives'
 import { signal as cell } from '@pyreon/store'
@@ -87,6 +90,9 @@ export function App() { const n = cell(1); return <Box><Show when={() => n() > 0
       ['@pyreon/store', 'batch', '@pyreon/reactivity', 'batch'],
       ['@pyreon/meta', 'batch', '@pyreon/reactivity', 'batch'],
       ['@pyreon/format', 'setLocale', '@pyreon/ambient', 'setLocale'],
+      // `@pyreon/reactivity` declares it for the packages alone: an app has it from this one.
+      ['@pyreon/url-state', 'defineSearch', '@pyreon/url-state', 'defineSearch'],
+      ['@pyreon/meta', 'defineSearch', '@pyreon/url-state', 'defineSearch'],
       ['@pyreon/preact-compat/signals', 'untracked', '@pyreon/reactivity', 'runUntracked'],
     ] as const
     for (const [from, exported, module, name] of cases) {
@@ -96,7 +102,7 @@ export function App() { const n = cell(1); return <Box><Show when={() => n() > 0
   })
 
   it('a package read whole: the export behind `P.`, on the element and on the member', () => {
-    const nodes = namedNodes(`import * as P from '@pyreon/primitives'\nimport * as F from '@acme/format'\nexport function App() { return <P.Stack><P.Text>{F.price(1)}</P.Text></P.Stack> }`, 'kotlin')
+    const nodes = namedNodes(`import * as P from '@pyreon/primitives'\nimport * as F from '@acme/format'\nexport function App() { return <P.Stack><P.Text>{F.price(1)}</P.Text></P.Stack> }`, target)
     expect(bindingOf(nodes.find((n) => n.kind === 'jsx-element')!)).toEqual({ kind: 'package', module: '@pyreon/primitives', name: 'Stack', from: '@pyreon/primitives', written: 'P.Stack' })
     expect(bindingOf(nodes.find((n) => n.kind === 'member')!)).toEqual({ kind: 'package', module: '@acme/format', name: 'price', from: '@acme/format', written: 'F.price' })
   })
@@ -146,6 +152,57 @@ export function App() {
     expect(of('gone')).toEqual({ kind: 'app', file: undefined, name: 'gone', is: 'unknown', from: './gone', written: 'gone' })
   })
 
+  it('a class, an enum and a type', () => {
+    const { dir, of } = bindings({
+      'App.tsx': `${UI}import { Money, Status, type Item } from './lib'
+class Rate {}
+function first(x: unknown) { return 1 }
+export function App() { return <Stack><Text>{first(Money)}</Text><Text>{first(Status)}</Text><Text>{first(Item)}</Text><Text>{first(Rate)}</Text></Stack> }`,
+      'lib.ts': `export class Money {}\nexport enum Status { Open = 'open' }\nexport type Item = { id: string }\n`,
+    })
+    const file = join(dir, 'lib.ts')
+    expect(of('Money')).toEqual({ kind: 'app', file, name: 'Money', is: 'class', from: './lib', written: 'Money' })
+    expect(of('Rate')).toEqual({ kind: 'app', file: join(dir, 'App.tsx'), name: 'Rate', is: 'class', written: 'Rate' })
+    for (const name of ['Status', 'Item']) expect(of(name)).toEqual({ kind: 'app', file, name, is: 'type', from: './lib', written: name })
+  })
+
+  it('a request of an API client, also under the name that a constant of the file gives it', () => {
+    const api = `import { createHttp } from '@pyreon/http'\nexport const api = createHttp({ baseUrl: 'https://example.com' })\nexport const getUser = api.endpoint('GET /users/:id')\nexport const fetchUser = getUser\n`
+    const read = (names: string[]) => `function first(x: unknown) { return 1 }\nexport function App() { return <Stack>${names.map((name) => `<Text>{first(${name})}</Text>`).join('')}</Stack> }`
+    const here = bindings({ 'App.tsx': `${UI}${api}const again = load\nconst load = getUser\n${read(['load', 'again', 'api'])}` })
+    for (const name of ['load', 'again']) expect(here.of(name)).toEqual({ kind: 'app', file: join(here.dir, 'App.tsx'), name: 'getUser', is: 'endpoint', written: name })
+    expect(here.of('api')).toMatchObject({ name: 'api', is: 'value' })
+    const there = bindings({ 'App.tsx': `${UI}import * as net from './api'\nimport { fetchUser, getUser } from './api'\nconst load = getUser\n${read(['load', 'fetchUser', 'net.getUser'])}`, 'api.ts': api })
+    expect(there.of('load')).toEqual({ kind: 'app', file: join(there.dir, 'api.ts'), name: 'getUser', is: 'endpoint', from: './api', written: 'load' })
+    // The name of a function of the framework, which is another one in the parsed file.
+    const named = bindings({ 'App.tsx': `${UI}import { useOnline } from './api'\nconst load = useOnline\n${read(['load'])}`, 'api.ts': api.replaceAll('getUser', 'useOnline') })
+    expect(named.of('load')).toEqual({ kind: 'app', file: join(named.dir, 'api.ts'), name: 'useOnline', is: 'endpoint', from: './api', written: 'load' })
+    // No call of these two is lowered as a request.
+    for (const name of ['fetchUser', 'net.getUser']) expect(there.of(name)).toMatchObject({ kind: 'app', is: 'value' })
+  })
+
+  it('a function of the app with the name of one of the framework: the name its file has, in that file and in another one', () => {
+    const files = {
+      'App.tsx': `${UI}import { signal, useOnline, Label } from './lib'\nexport function App() { return <Stack><Label /><Text>{signal(2)}{String(useOnline())}</Text></Stack> }`,
+      'lib.tsx': `${UI}export function useOnline() { return true }\nexport function signal(n: number): number { return n }\nexport function Label() { return <Text>{signal(1)}{String(useOnline())}</Text> }`,
+    }
+    const there = bindings(files)
+    const here = bindings({ ...files, 'App.tsx': files['lib.tsx'] })
+    for (const [name, is] of [['signal', 'function'], ['useOnline', 'hook']] as const) {
+      expect(there.of(name)).toEqual({ kind: 'app', file: join(there.dir, 'lib.tsx'), name, is, from: './lib', written: name })
+      expect(here.of(name)).toEqual({ kind: 'app', file: join(here.dir, 'App.tsx'), name, is, written: name })
+    }
+  })
+
+  it.each(['./card', '..', '@/card', '~/card', '#card'])('a module of the app that cannot be read: %s', (from) => {
+    const source = `import { Card } from '${from}'\nexport function App() { return <Card /> }`
+    const unread = { kind: 'app', file: undefined, name: 'Card', is: 'unknown', from, written: 'Card' }
+    expect(inFile(source)('Card')).toEqual(unread)
+    // Also where the file itself is not on the disk.
+    expect(bindingOf(namedNodes(source, target)[0]!)).toEqual(unread)
+    expect(bindingOf(namedNodes(source, target, join(root, 'none', 'App.tsx'))[0]!)).toEqual(unread)
+  })
+
   it('an app file that only passes a package on stands for the package', () => {
     const { of } = bindings({
       'App.tsx': `import { Box, Text } from './ui'\nexport function App() { return <Box><Text>a</Text></Box> }`,
@@ -189,22 +246,22 @@ export function App() { return <Column><Rows /><Tile title="a" /><Other title="b
   })
 
   it('a name of the file hides an import, and an inner one hides both', () => {
-    const nodes = namedNodes(`${UI}import { price } from '@acme/format'\nconst sizes = [1, 2]\nexport function App() { return <Text>{sizes.map((price) => price + 1).join(',')}{price(2)}</Text> }`, 'swift')
+    const nodes = namedNodes(`${UI}import { price } from '@acme/format'\nconst sizes = [1, 2]\nexport function App() { return <Text>{sizes.map((price) => price + 1).join(',')}{price(2)}</Text> }`, target)
     expect(nodes.filter((n) => n.kind === 'identifier' && n.name === 'price').map((n) => bindingOf(n)?.kind)).toEqual(['local', 'package'])
   })
 })
 
-describe('the name as the author wrote it', () => {
+describe.each(TARGETS)('%s: the name as the author wrote it', (target) => {
+  const bindings = (files: Record<string, string>) => bindingsFor(target, files)
+
   it('stays beside a name that Swift or a hook of a package takes', () => {
     const source = `import { Stack, Text } from '@pyreon/primitives'
 import { useOnline as useNet } from '@pyreon/hooks'
 function Task(props: { title: string }) { return <Text>{props.title}</Text> }
 export function App() { const net = useNet(); return <Stack><Task title="a" /><Text>{net() ? 'on' : 'off'}</Text></Stack> }`
-    for (const target of ['swift', 'kotlin'] as const) {
-      const of = inFile(source, target)
-      expect(of('Task'), target).toMatchObject({ kind: 'app', is: 'component', written: 'Task' })
-      expect(of('net'), target).toEqual({ kind: 'local', at: expect.any(Number), written: 'net' })
-    }
+    const { of } = bindings({ 'App.tsx': source })
+    expect(of('Task')).toMatchObject({ kind: 'app', is: 'component', written: 'Task' })
+    expect(of('net')).toEqual({ kind: 'local', at: expect.any(Number), written: 'net' })
   })
 
   it('stays when the props are taken apart, when the component is an arrow, and in Plain Mode', () => {
@@ -246,7 +303,7 @@ describe('a node of the compiler', () => {
     let names = 0
     for (const file of files) {
       const source = readFileSync(join(repo, file), 'utf8')
-      for (const target of ['swift', 'kotlin'] as const) {
+      for (const target of TARGETS) {
         const nodes = namedNodes(source, target, join(repo, file)).filter((n) => n.kind !== 'member')
         names += nodes.length
         for (const node of nodes) if (bindingOf(node) === undefined) missing.add(`${file}: ${node.kind === 'identifier' ? node.name : `<${node.tag}>`}`)

@@ -6,7 +6,7 @@ import {
 } from '../loader'
 import { preloadRoute } from '../server-loaders'
 import { createRouter, setActiveRouter, useIsActive } from '../router'
-import { lazy } from '../types'
+import { lazy } from '../lazy'
 import type { RouteRecord, RouterInstance } from '../types'
 
 const Home = () => null

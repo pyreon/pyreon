@@ -46,6 +46,7 @@ import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, Component
 import { cloneIr, errorLocation } from './source-location'
 import { inWrittenNames, withSourceTrace, writtenAs } from './source-trace'
 import { parseModule } from './module-language'
+import { looksLikeAppModule } from './module-resolve'
 
 export { BUILT_IN_PLUGINS }
 
@@ -875,7 +876,7 @@ export function createCompiler<Target extends string = never>(
       }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':')),
     )
     if (guardReads !== undefined) {
-      const isAppImport = (spec: string): boolean => (filename === undefined ? spec.startsWith('.') : index.isAppImport(filename, spec))
+      const isAppImport = (spec: string): boolean => (filename === undefined ? looksLikeAppModule(spec) : index.isAppImport(filename, spec))
       inSourceSpelling(swift, () => refuseGuardLeftovers(guardReads, { source: swift.source, code: emitted.code, target }, filename, isAppImport))
     }
     // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
