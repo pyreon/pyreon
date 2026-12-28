@@ -12,7 +12,7 @@ import { activeRegistries } from './active-registries'
 import type { AppDeclaration, Binding, Meaning } from './binding'
 import type { ImportedFrom, ImportResolution } from './module-index'
 import { parseModule } from './module-language'
-import { isRelative } from './module-resolve'
+import { looksLikeAppModule } from './module-resolve'
 import { type Declaration, isComponentTag, type NameTable, nameTable } from './name-table'
 import { PACKAGE_REEXPORTS } from './package-reexports'
 import { type NamePlace, parsedBinding, PLACE, type Place, placeOf } from './parsed-binding'
@@ -121,7 +121,7 @@ class FileNames {
       this.meanings.set(declaration, { ...this.imported(declaration.module, declaration.name), from } as Meaning)
     } else {
       // A constant can lead back to itself (`const a = a.b()`, two that name each other). While it is followed, it is a value.
-      this.meanings.set(declaration, ofApp(this.home ?? this.path, declaration.id.name, 'value', this.siblings))
+      this.meanings.set(declaration, ofApp(this.home ?? this.path, declaration.as, 'value', this.siblings))
       const own = this.own(declaration)
       this.meanings.set(declaration, own)
       this.meanings.set(declaration, this.renamed(declaration) ?? own)
@@ -141,10 +141,15 @@ class FileNames {
   imported(module: string, name: string): Meaning {
     const { home, siblings } = this
     const isOnDisk = home !== undefined && siblings !== undefined
-    if (!(isOnDisk ? siblings.index.isAppImport(home, module) : isRelative(module))) return packageExport(module, name)
+    if (!(isOnDisk ? siblings.index.isAppImport(home, module) : looksLikeAppModule(module))) return packageExport(module, name)
     const file = isOnDisk ? siblings.index.resolve(home, module)?.path : undefined
 
     return file === undefined ? ofApp(undefined, name, 'unknown', siblings) : exportOf(file, name, siblings!)
+  }
+
+  /** The declaration that `const load = getUser` only gives another name. */
+  behind(declaration: Declaration): Declaration | undefined {
+    return declaration.kind === 'top' ? (this.table.at(renamedValue(declaration)) ?? undefined) : undefined
   }
 
   /** What `.name` read off `object` stands for: an export of a namespace import, or a property. */
@@ -157,8 +162,7 @@ class FileNames {
     return { ...(object.file === undefined || this.siblings === undefined ? ofApp(undefined, name, 'unknown', this.siblings) : exportOf(object.file, name, this.siblings)), from } as Meaning
   }
 
-  private own({ by, id }: TopDeclaration): AppMeaning {
-    const { name } = id as { name: string }
+  private own({ by, id, as: name }: TopDeclaration): AppMeaning {
     const file = this.home ?? this.path
     if (TYPES.has(by.type)) return ofApp(file, name, 'type', this.siblings)
     if (by.type === 'ClassDeclaration') return ofApp(file, name, 'class', this.siblings)
@@ -241,13 +245,32 @@ export class ParsedNames {
   }
 
   /** Whether `name` is a request of an API client, which only the plugin that owns it can tell. The parser sets it when the plugins have read the file. */
-  isRequest: (name: string) => boolean = () => false
+  isRequest: ((name: string) => boolean) | undefined
+  /** By declaration, the request it is, or `null`. */
+  private readonly requests = new Map<Declaration, Meaning | null>()
 
   bindingAt({ name, offset, declaration }: NamePlace): Binding {
-    const meaning = this.file.meaning(declaration)
-    const isRequest = meaning.kind === 'app' && meaning.is === 'value' && this.isRequest(name)
+    return { ...(this.requestOf(declaration) ?? this.file.meaning(declaration)), written: writtenName(this.file.text, offset, name) } as Binding
+  }
 
-    return { ...meaning, ...(isRequest ? { is: 'endpoint' } : {}), written: writtenName(this.file.text, offset, name) } as Binding
+  /** The request that `declaration` is, or only gives another name (`const load = getUser`). */
+  private requestOf(declaration: Declaration | null): Meaning | null {
+    if (this.isRequest === undefined) return null
+    const passed: Declaration[] = []
+    let request: Meaning | null | undefined
+    for (let at: Declaration | null | undefined = declaration; at && request === undefined; at = this.file.behind(at)) {
+      request = this.requests.get(at)
+      if (request !== undefined) break
+      const meaning = this.file.meaning(at)
+      if (meaning.kind !== 'app' || meaning.is !== 'value') break
+      if (this.isRequest(at.as)) request = { ...meaning, is: 'endpoint' }
+      // It can lead back to itself: while it is followed, it is none.
+      this.requests.set(at, null)
+      passed.push(at)
+    }
+    for (const one of passed) this.requests.set(one, request ?? null)
+
+    return request ?? null
   }
 
   /** What `.name` read off `object` stands for. */
@@ -264,7 +287,7 @@ export class ParsedNames {
 
   /** What the name that `id` declares inside the file stands for: itself. */
   declaredBy(id: Node): Binding {
-    return this.bindingAt({ names: this, name: id.name, offset: id.start, declaration: { kind: 'local', id } })
+    return this.bindingAt({ names: this, name: id.name, offset: id.start, declaration: { kind: 'local', id, as: id.name } })
   }
 }
 

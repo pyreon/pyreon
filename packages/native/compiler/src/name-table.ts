@@ -15,14 +15,15 @@ type Node = any
 
 type Space = 'value' | 'type'
 
-/** Where a name is declared. */
-export type Declaration =
+/** Where a name is declared. `as` is the name in the file that was read: a later step can rename `id`. */
+export type Declaration = { readonly id: Node; readonly as: string } & (
   /** By an import: `name` is the exported name, `default`, or `*` for the whole module. */
-  | { readonly kind: 'import'; readonly id: Node; readonly module: string; readonly name: string }
+  | { readonly kind: 'import'; readonly module: string; readonly name: string }
   /** At the top level of the file. `by` is what declares it: a function, a class, a type, or one declarator of a `const`. */
-  | { readonly kind: 'top'; readonly id: Node; readonly by: Node; readonly isConst: boolean }
+  | { readonly kind: 'top'; readonly by: Node; readonly isConst: boolean }
   /** Inside the file: a parameter, a variable of a function or a block, a type parameter. */
-  | { readonly kind: 'local'; readonly id: Node }
+  | { readonly kind: 'local' }
+)
 
 /** One place of the file that reads or writes a name. */
 export interface Reference {
@@ -132,7 +133,7 @@ class TableBuilder {
     for (const space of spaces) {
       const names = scope[space]
       // A function beside a namespace of its name, or an overload: the first declaration stands for all.
-      if (!names.has(id.name)) names.set(id.name, scope === this.root ? { kind: 'top', id, by, isConst } : { kind: 'local', id })
+      if (!names.has(id.name)) names.set(id.name, scope === this.root ? { kind: 'top', id, as: id.name, by, isConst } : { kind: 'local', id, as: id.name })
     }
   }
 
@@ -174,7 +175,7 @@ class TableBuilder {
         return this.declare(node.id, scope, ['type'], node)
       case 'ImportDeclaration':
         for (const specifier of node.specifiers) {
-          const declaration: Declaration = { kind: 'import', id: specifier.local, module: node.source.value, name: importedName(specifier) }
+          const declaration: Declaration = { kind: 'import', id: specifier.local, as: specifier.local.name, module: node.source.value, name: importedName(specifier) }
           scope.value.set(specifier.local.name, declaration)
           scope.type.set(specifier.local.name, declaration)
         }

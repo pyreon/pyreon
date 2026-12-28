@@ -639,7 +639,8 @@ function parsePyreonClassic(
   // declarations carry (an `@pyreon/http` client and its endpoints) before any hook that reads
   // them is parsed, regardless of where the declaration sits relative to the component.
   runModuleScanners(ast.program as AnyNode, source, ctx)
-  ctx.names.isRequest = (name) => requestSourceFor(name, parseContextFor('', ast.program as unknown as AnyNode, ctx)) !== undefined
+  const wholeFile = parseContextFor('', ast.program as unknown as AnyNode, ctx)
+  ctx.names.isRequest = (name) => requestSourceFor(name, wholeFile) !== undefined
   warnUnloadedPluginImports(ast.program.body as AnyNode[], ctx)
   warnUnloweredPyreonHooks(ast.program.body as AnyNode[], ctx)
   warnUnloweredControlFlow(ast.program.body as AnyNode[], ctx)
