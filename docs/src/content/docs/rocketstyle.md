@@ -505,7 +505,7 @@ const StyledMenuIcon = MenuIcon.styles(
 
 A `consumer` can also choose the `state`, `size` or `variant` of its component, for example `consumer: (ctx) => ctx(({ pseudo }) => ({ state: pseudo.hover ? 'active' : 'idle' }))`. The choice follows the parent, and the component's own prop wins over it.
 
-The provider shares the state with its children. For the look of the row itself, use the `hover` group.
+For the look of the row itself, use its `hover`, `focus` and `active` groups. In a `.styles()` of its own, `$rocketstate.pseudo` has its state as well, for what a group cannot say. Since 0.62. In 0.61 a provider does not follow its own mouse there. `pseudo.focus` is also on after a click, so a focus ring belongs into the `focus` group.
 
 ## Dark/Light Mode
 
