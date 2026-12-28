@@ -22,7 +22,8 @@ import { renderRadar } from './radar'
 import type { RadarAxis } from './radar'
 import { ohlcExtent, renderCandles } from './candlestick'
 import type { CandleOptions, Ohlc } from './candlestick'
-import { buildHeatGrid, renderHeat } from './heat'
+import { buildHeatGrid } from './heat'
+import { renderHeatChart } from './heat-chart'
 import { renderFunnel } from './funnel'
 import { layoutTreemap, renderTreemap } from './treemap'
 import type { TreeNode, TreemapOptions } from './treemap'
@@ -101,6 +102,7 @@ function taskExtent(layout: GanttLayout): { min: Double; max: Double } {
     if (r.startDay < min) min = r.startDay
     if (r.endDay > max) max = r.endDay
   }
+
   return min <= max ? { min, max } : { min: layout.domain.min, max: layout.domain.max }
 }
 
@@ -278,6 +280,7 @@ export function gaugeToSvg(options: GaugeToSvgOptions): string {
       baseline: 'bottom',
     })
   }
+
   return renderSvg(cmds, width, height, svgTail(options.svg, options.title, options.description, () =>
   /* v8 ignore next — the `?? '<name>'` fallbacks below are unreachable:
      `svgTail` only calls this deriver when `title` is defined. They are
@@ -461,6 +464,7 @@ export function candlestickToSvg<T>(options: CandlestickToSvgOptions<T>): string
   for (const c of renderCandles(candles, l.plot, domain, { upColor: t.positive, downColor: t.negative, ...options.candle })) cmds.push(c)
 
   const fmt = loc.format ?? groupThousands
+
   return renderSvg(cmds, width, height, svgTail(options.svg, options.title, options.description, () => {
     /* v8 ignore next 2 — the `?? '<name>'` fallbacks here are unreachable:
        `svgTail` only calls this deriver when `title` is defined. Kept as a
@@ -469,6 +473,7 @@ export function candlestickToSvg<T>(options: CandlestickToSvgOptions<T>): string
     const title = options.title ?? loc.messages?.untitled ?? 'Candlestick chart'
     if (candles.length === 0) return describeCandles({ title, count: 0, min: '', max: '', close: '' }, loc.messages, loc.number)
     const ext = ohlcExtent(candles)
+
     return describeCandles({ title, count: candles.length, min: fmt(ext.min), max: fmt(ext.max), close: fmt(candles[candles.length - 1]!.close) }, loc.messages, loc.number)
   }))
 }
@@ -509,6 +514,7 @@ function firstSeen<T>(data: readonly T[], of: (d: T, i: number) => string): stri
     seen.add(k)
     out.push(k)
   }
+
   return out
 }
 
@@ -536,54 +542,8 @@ export function heatmapToSvg<T>(options: HeatmapToSvgOptions<T>): string {
       return Number.isFinite(v) ? v : 0
     }),
   )
-  const measure = options.measure ?? measureApprox()
-  let widest = 0.0
-  for (const r of grid.rows) {
-    const lw = measure(r, t.fontSize)
-    if (lw > widest) widest = lw
-  }
-  const left = widest + 8.0
-  const bottom = t.fontSize + 8.0
-  const plot: Rect = {
-    x: left,
-    y: 4.0,
-    w: Math.max(0, width - left - 4.0),
-    h: Math.max(0, height - 4.0 - bottom),
-  }
-  const cmds: DrawCmd[] = renderHeat({
-    grid,
-    plot,
-    stops: options.colors ?? t.ramp,
-    gap: options.gap,
-    domain: options.selection?.domain,
-    inRange: options.selection?.inRange,
-    outBands: options.selection?.outBands,
-    outColor: options.selection?.outColor,
-  })
-  const nc = grid.cols.length
-  const nr = grid.rows.length
-  for (let i = 0; i < nr; i++) {
-    cmds.push({
-      kind: 'text',
-      text: grid.rows[i]!,
-      at: { x: plot.x - 4.0, y: plot.y + (plot.h / Math.max(1, nr)) * (i + 0.5) },
-      fill: t.label,
-      size: t.fontSize,
-      align: 'end',
-      baseline: 'middle',
-    })
-  }
-  for (let i = 0; i < nc; i++) {
-    cmds.push({
-      kind: 'text',
-      text: grid.cols[i]!,
-      at: { x: plot.x + (plot.w / Math.max(1, nc)) * (i + 0.5), y: plot.y + plot.h + 4.0 },
-      fill: t.label,
-      size: t.fontSize,
-      align: 'middle',
-      baseline: 'top',
-    })
-  }
+  const cmds = renderHeatChart(grid, width, height, t, options.colors ?? t.ramp, options.gap ?? 1.0, options.measure ?? measureApprox(), 1.0, options.selection)
+
   return renderSvg(cmds, width, height, svgTail(options.svg, options.title, options.description, () => {
     /* v8 ignore next 2 — the `?? '<name>'` fallbacks here are unreachable:
        `svgTail` only calls this deriver when `title` is defined. Kept as a
@@ -591,7 +551,7 @@ export function heatmapToSvg<T>(options: HeatmapToSvgOptions<T>): string {
        separate a11y gap worth closing on its own. */
     const loc = svgLocale(options)
     const v = loc.format ?? String
-    return describeHeatmap({ title: options.title ?? loc.messages?.untitled ?? 'Heatmap', columns: nc, rows: nr, cells: grid.cells.length, min: v(grid.min), max: v(grid.max) }, loc.messages, loc.number)
+    return describeHeatmap({ title: options.title ?? loc.messages?.untitled ?? 'Heatmap', columns: grid.cols.length, rows: grid.rows.length, cells: grid.cells.length, min: v(grid.min), max: v(grid.max) }, loc.messages, loc.number)
   }))
 }
 
@@ -645,6 +605,7 @@ export function funnelToSvg<T>(options: FunnelToSvgOptions<T>): string {
     (options.title !== undefined
       ? svgSentence(loc.messages?.funnelDescription, () => `${options.title}: ${n(stages.length)} stages, ${list}.`, { title: options.title, count: n(stages.length), list })
       : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -687,6 +648,7 @@ export function treemapToSvg(options: TreemapToSvgOptions): string {
     (options.title !== undefined
       ? svgSentence(loc.messages?.treemapDescription, () => `${options.title}: ${n(leaves.length)} leaves, largest ${largest}.`, { title: options.title, leaves: n(leaves.length), largest })
       : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -731,6 +693,7 @@ export function sunburstToSvg(options: SunburstToSvgOptions): string {
     (options.title !== undefined
       ? svgSentence(loc.messages?.sunburstDescription, () => `${options.title}: ${n(treeDepth(options.data))} levels, ${n(leaves.length)} leaves.`, { title: options.title, levels: n(treeDepth(options.data)), leaves: n(leaves.length) })
       : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -771,6 +734,7 @@ export function treeToSvg(options: TreeToSvgOptions): string {
   const description =
     options.description ??
     (options.title !== undefined ? svgSentence(loc.messages?.treeDescription, () => `${options.title}: ${n(layout.nodes.length)} nodes, ${n(leaves)} leaves.`, { title: options.title, nodes: n(layout.nodes.length), leaves: n(leaves) }) : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -813,6 +777,7 @@ export function chordToSvg(options: ChordToSvgOptions): string {
     (options.title !== undefined
       ? svgSentence(loc.messages?.chordDescription, () => `${options.title}: ${n(layout.arcs.length)} categories, ${n(layout.ribbons.length)} flows.`, { title: options.title, categories: n(layout.arcs.length), flows: n(layout.ribbons.length) })
       : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -850,6 +815,7 @@ export function riverToSvg(options: RiverToSvgOptions): string {
   const description =
     options.description ??
     (options.title !== undefined ? svgSentence(loc.messages?.riverDescription, () => `${options.title}: ${n(options.series.length)} streams over ${n(layout.xs.length)} points (${names}).`, { title: options.title, streams: n(options.series.length), points: n(layout.xs.length), list: names }) : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -893,6 +859,7 @@ export function polarToSvg(options: PolarToSvgOptions): string {
     (options.title !== undefined
       ? svgSentence(loc.messages?.polarDescription, () => `${options.title}: ${n(options.series.length)} series over ${n(options.axes.categories.length)} categories, values ${v(layout.domain.min)} to ${v(layout.domain.max)}.`, { title: options.title, series: n(options.series.length), count: n(options.axes.categories.length), min: v(layout.domain.min), max: v(layout.domain.max) })
       : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -942,6 +909,7 @@ export function sankeyToSvg(options: SankeyToSvgOptions): string {
   const description =
     options.description ??
     (options.title !== undefined ? svgSentence(loc.messages?.sankeyDescription, () => `${options.title}: ${count(layout.nodes.length, 'node', 'nodes', loc.number)}, ${count(layout.links.length, 'flow', 'flows', loc.number)} totalling ${totalText}.`, { title: options.title, nodes: n(layout.nodes.length), flows: n(layout.links.length), total: totalText }) : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -983,6 +951,7 @@ export function graphToSvg(options: GraphToSvgOptions): string {
   const description =
     options.description ??
     (options.title !== undefined ? svgSentence(loc.messages?.graphDescription, () => `${options.title}: ${count(layout.nodes.length, 'node', 'nodes', loc.number)}, ${count(layout.links.length, 'link', 'links', loc.number)}.`, { title: options.title, nodes: n(layout.nodes.length), links: n(layout.links.length) }) : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -1034,6 +1003,7 @@ export function calendarToSvg(options: CalendarToSvgOptions): string {
   const description =
     options.description ??
     (options.title !== undefined ? svgSentence(loc.messages?.calendarDescription, () => `${options.title}: ${n(layout.cells.length)} days from ${options.start} to ${options.end}, ${n(filled)} with values from ${v(dom.min)} to ${v(dom.max)}.`, { title: options.title, days: n(layout.cells.length), start: options.start, end: options.end, filled: n(filled), min: v(dom.min), max: v(dom.max) }) : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -1076,6 +1046,7 @@ export function ganttToSvg(options: GanttToSvgOptions): string {
     (options.title !== undefined
       ? svgSentence(loc.messages?.ganttDescription, () => `${options.title}: ${count(layout.rows.length, 'task', 'tasks', loc.number)} from ${start} to ${end}.`, { title: options.title, tasks: svgNumber(layout.rows.length, loc.number), start, end })
       : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),
@@ -1123,6 +1094,7 @@ export function parallelToSvg(options: ParallelToSvgOptions): string {
   const description =
     options.description ??
     (options.title !== undefined ? svgSentence(loc.messages?.parallelDescription, () => `${options.title}: ${n(options.rows.length)} rows across ${n(options.axes.length)} axes (${axisNames}).`, { title: options.title, rows: n(options.rows.length), axes: n(options.axes.length), list: axisNames }) : undefined)
+
   return renderSvg(cmds, width, height, {
     ...options.svg,
     ...(options.title !== undefined ? { title: options.title } : {}),

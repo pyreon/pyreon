@@ -2289,6 +2289,34 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
     "external": true
   },
   {
+    "name": "NameFit",
+    "fields": [
+      {
+        "name": "rotate",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "every",
+        "type": {
+          "kind": "number"
+        }
+      },
+      {
+        "name": "slantH",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      }
+    ],
+    "external": true
+  },
+  {
     "name": "LabelSample",
     "fields": [
       {
@@ -12199,6 +12227,28 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
     "external": true
   },
   {
+    "name": "HeatFrame",
+    "fields": [
+      {
+        "name": "plot",
+        "type": {
+          "kind": "typeRef",
+          "name": "PyreonChartRect",
+          "args": []
+        }
+      },
+      {
+        "name": "colNames",
+        "type": {
+          "kind": "typeRef",
+          "name": "NameFit",
+          "args": []
+        }
+      }
+    ],
+    "external": true
+  },
+  {
     "name": "HeatSelection",
     "fields": [
       {
@@ -15093,6 +15143,7 @@ export const CHART_ENGINE_DECLARED_NAMES: readonly string[] = [
   "GraphOptions",
   "Gutters",
   "HeatCell",
+  "HeatFrame",
   "HeatGrid",
   "HeatSelection",
   "HeatSummary",
@@ -15108,6 +15159,7 @@ export const CHART_ENGINE_DECLARED_NAMES: readonly string[] = [
   "LegendPlacement",
   "LegendPlan",
   "LegendPosition",
+  "NameFit",
   "NavigatorLayout",
   "Ohlc",
   "ParallelAxis",

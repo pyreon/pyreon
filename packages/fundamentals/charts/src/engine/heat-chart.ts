@@ -4,8 +4,10 @@
 
 import { buildHeatGrid, hitHeatCell, renderHeat } from './heat'
 import type { HeatGrid } from './heat'
+import { fitNames } from './layout'
+import type { NameFit } from './layout'
 import type { ChartTheme } from './render'
-import type { Domain, Double, DrawCmd, MeasureText, Rect } from './types'
+import type { Domain, Double, DrawCmd, MeasureText, Pt, Rect } from './types'
 import { isFiniteNumber } from './scale'
 
 /**
@@ -49,23 +51,38 @@ export function heatGridFrom(xs: string[], ys: string[], values: Double[]): Heat
     const v = i < values.length ? values[i]! : 0.0
     vals.push(isFiniteNumber(v) ? v : 0.0)
   }
+
   return buildHeatGrid(cols, rows, colOf, rowOf, vals)
 }
 
+/** The plot rect of a heatmap and how its column names fit under it. */
+export interface HeatFrame {
+  plot: Rect
+  colNames: NameFit
+}
+
 /**
- * The grid's plot rect for a given size — gutters sized from the actual
- * labels (rows on the left, columns along the bottom). Shared by the draw and
- * the hit test, so a hit can never disagree with the paint.
+ * The frame for a given size: gutters sized from the actual labels (rows on
+ * the left, columns along the bottom). Column names that have too little room
+ * slant, and some are left out, by the same rule as on the axis of `<Chart>`.
  */
-export function heatPlotFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure: MeasureText): Rect {
+export function heatFrameFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure: MeasureText): HeatFrame {
   let widest = 0.0
   for (const r of grid.rows) {
     const lw = measure(r, fontSize)
     if (lw > widest) widest = lw
   }
   const left = widest + 8.0
-  const bottom = fontSize + 8.0
-  return { x: left, y: 4.0, w: Math.max(0.0, w - left - 4.0), h: Math.max(0.0, h - 4.0 - bottom) }
+  const plotW = Math.max(0.0, w - left - 4.0)
+  const colNames = fitNames(grid.cols, plotW, fontSize, 'auto', measure)
+  const bottom = fontSize + 8.0 + colNames.slantH
+
+  return { plot: { x: left, y: 4.0, w: plotW, h: Math.max(0.0, h - 4.0 - bottom) }, colNames }
+}
+
+/** The plot rect of `heatFrameFor`. Shared by the draw and the hit test, so a hit can never disagree with the paint. */
+export function heatPlotFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure: MeasureText): Rect {
+  return heatFrameFor(grid, w, h, fontSize, measure).plot
 }
 
 /** A visualMap's hold on the cells: its value domain and its selection. */
@@ -88,7 +105,9 @@ export function renderHeatChart(
   progress?: Double,
   selection?: HeatSelection,
 ): DrawCmd[] {
-  const plot = heatPlotFor(grid, w, h, theme.fontSize, measure)
+  const frame = heatFrameFor(grid, w, h, theme.fontSize, measure)
+  const plot = frame.plot
+  const colNames = frame.colNames
   // A fresh array: on Kotlin an array RETURNED by a function is an immutable
   // List, so the labels below could not be pushed onto the cells' own list.
   const cmds: DrawCmd[] = []
@@ -113,19 +132,13 @@ export function renderHeatChart(
     })
     rf += 1.0
   }
-  let cf = 0.0
-  for (const c of grid.cols) {
-    cmds.push({
-      kind: 'text',
-      text: c,
-      at: { x: plot.x + colStep * (cf + 0.5), y: plot.y + plot.h + 4.0 },
-      fill: theme.label,
-      size: theme.fontSize,
-      align: 'middle',
-      baseline: 'top',
-    })
-    cf += 1.0
+  for (let i = 0; i < grid.cols.length; i++) {
+    if (i % colNames.every !== 0) continue
+    const at: Pt = { x: plot.x + colStep * (Number(i) + 0.5), y: plot.y + plot.h + 4.0 }
+    if (colNames.rotate !== 0.0) cmds.push({ kind: 'text', text: grid.cols[i]!, at, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle', rotate: colNames.rotate })
+    else cmds.push({ kind: 'text', text: grid.cols[i]!, at, fill: theme.label, size: theme.fontSize, align: 'middle', baseline: 'top' })
   }
+
   return cmds
 }
 
