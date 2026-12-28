@@ -9,7 +9,7 @@
  * writes nothing and fails when the committed file says something else than the packages.
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import ts from 'typescript'
 
 const REPO = resolve(import.meta.dirname, '../../../..')
@@ -129,13 +129,14 @@ ${lines.join('\n')}
 /** Write the file, or only compare it. The exit code. */
 function main(isCheck: boolean): number {
   const source = reexportsSource(readReexports())
+  const file = relative(REPO, OUT)
   const isCurrent = existsSync(OUT) && readFileSync(OUT, 'utf8') === source
   if (isCheck && !isCurrent) {
-    console.error(`✗ ${OUT} is not what the packages export. Run: bun packages/native/compiler/scripts/gen-package-reexports.ts`)
+    console.error(`✗ ${file} is not what the packages export. Run: bun packages/native/compiler/scripts/gen-package-reexports.ts`)
     return 1
   }
   if (!isCurrent) writeFileSync(OUT, source)
-  console.log(`✓ ${OUT} is what the packages export`)
+  console.log(`✓ ${file} is what the packages export`)
 
   return 0
 }
