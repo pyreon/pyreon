@@ -2,6 +2,7 @@
 "@pyreon/charts": minor
 "@pyreon/native-runtime-swift": minor
 "@pyreon/native-runtime-kotlin": minor
+"@pyreon/native-compiler": patch
 ---
 
 A `<GraphChart>` with the force layout spreads over its chart, on the web, iOS and Android. Its nodes were bunched in the middle, on 2 to 10 % of a large chart; now they take about half of it or more, in a small chart as in a large one, and keep off the edge.
