@@ -422,7 +422,9 @@ function inlineOnce(
             continue
           }
         }
-        edits.push({ start: s.start, end: s.end, text: result.text, names: result.names })
+        // The call's own `;` ends what takes its place: more of the component may follow on the same line.
+        const ended = source[s.end - 1] !== ';' || /;\s*$|^$/.test(result.text) ? '' : ';'
+        edits.push({ start: s.start, end: s.end, text: `${result.text}${ended}`, names: result.names })
       }
     }
   }
