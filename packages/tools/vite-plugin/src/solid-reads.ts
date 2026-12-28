@@ -18,6 +18,9 @@ const HELPERS = {
   live: '_$live',
   cond: '_$cond',
   kids: '_$kids',
+  on: '_$on',
+  prop: '_$prop',
+  bound: '_$bound',
 }
 /** The name that a condition gets its tests by. It is a parameter, so one inside another is no conflict. */
 const TEST = '_$test'
@@ -276,19 +279,44 @@ function attributes(jsx: JSXElement, isPart: boolean, rule: Rule, text: Wraps, s
       continue
     }
     const value = item.value?.type === 'JSXExpressionContainer' ? item.value.expression : undefined
-    if (name.startsWith('use:') && !isPart) {
-      const open = `_use${directives++}={[${name.slice(4)}, () => (`
+    const directive = isPart ? undefined : directiveOf(item, text)
+    if (directive) {
+      const open = `_use${directives++}={[${directive}, () => (`
       if (value) {
         text.replace(item.start, value.start, open)
         text.after(value.end, ')]')
-      } else text.replace(item.start, item.end, `${open}true)]}`)
+      } else text.replace(item.start, item.end, `${open}${item.value ? text.textOf(item.value) : true})]}`)
       continue
     }
+    const kind = !isPart && item.name.type === 'JSXNamespacedName' ? item.name.namespace.name : ''
+    if (item.name.type === 'JSXNamespacedName' && (kind === 'attr' || kind === 'bool')) {
+      text.replace(item.name.start, item.name.end, item.name.name.name)
+    }
     if (!value || value.type === 'JSXEmptyExpression') continue
-    if (name === 'ref') reference(value, text, scope)
+    if (kind === 'bool') text.around(value, `${rule.isLive(value) ? '() => ' : ''}!!(`, ')')
+    else if (!isPart && isHandler(name) && bareValue(value).type === 'ArrayExpression') text.around(value, `${text.helper('bound')}(`, ')')
+    else if (name === 'ref') reference(value, text, scope)
     else if (isPart) prop(value, rule, text)
     else if (!isHandler(name) && rule.isLive(value)) text.around(value, '() => (', ')')
   }
+}
+
+/** What is done with the element itself: `use:`, a listener that no other element gets first, and a property. */
+function directiveOf({ name }: Extract<JSXAttributeItem, { type: 'JSXAttribute' }>, text: Wraps): string | undefined {
+  if (name.type !== 'JSXNamespacedName') return undefined
+  const of = name.name.name
+  switch (name.namespace.name) {
+    case 'use':
+      return of
+    case 'on':
+      return `${text.helper('on')}(${JSON.stringify(of)})`
+    case 'oncapture':
+      return `${text.helper('on')}(${JSON.stringify(of)}, true)`
+    case 'prop':
+      return `${text.helper('prop')}(${JSON.stringify(of)})`
+  }
+
+  return undefined
 }
 
 /** `ref={box}` sets a variable. A function that has the name is called. */

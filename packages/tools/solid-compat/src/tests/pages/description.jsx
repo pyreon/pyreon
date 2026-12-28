@@ -1,5 +1,5 @@
 /** JSX is a node in Solid, and here the description of one: what follows from that. */
-import { createSignal } from 'solid-js'
+import { createSignal, onMount } from 'solid-js'
 export const log = []
 const [n, setN] = createSignal(1)
 const Made = (props) => { log.push('made ' + props.of); return <i>{props.of}</i> }
@@ -8,6 +8,7 @@ export default function App() {
   const once = <b>once</b>
   const kept = <Made of="kept" />
   log.push('body')
+  onMount(() => () => log.push('returned'))
   return <div>
     <p>{once}</p>
     <p>{once}</p>
@@ -22,6 +23,7 @@ const again = page + ' JSX that comes back is made again, and in Solid it is the
 export const differs = [
   { step: 'start', why: component, what: 'log', solid: 'made never shown, made kept, body', layer: 'body, made kept' },
   { step: 'back', why: component, what: 'log', solid: '', layer: 'made kept' },
+  { step: 'end', why: 'A function that `onMount` returns runs at the end.', what: 'log', solid: '', layer: 'returned' },
   {
     step: 'start',
     why: page,

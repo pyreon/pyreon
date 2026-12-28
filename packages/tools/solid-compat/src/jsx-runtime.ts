@@ -12,6 +12,7 @@ import { computed, runUntracked } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { _liveSpread } from '@pyreon/runtime-dom'
 import { derived, ownExpression, runAtEnd, runBody } from './owner'
+import { createRenderEffect } from './primitives'
 import { merge, mergeProps } from './props'
 import { Awaits, isHeld, runHeld } from './resource'
 import { inBody, noteJsx } from './unseen'
@@ -82,25 +83,25 @@ function refOf(ref: unknown, directives: Directive[]): unknown {
   })
 }
 
-/** An empty text in a boolean attribute is off, as an expression is in Solid. */
-function blankIsOff(tag: string, props: Props): void {
+const asText = (value: unknown): unknown => (typeof value === 'boolean' ? String(value) : value)
+const blankIsOff = (value: unknown): unknown => (isBlank(value) ? false : value)
+
+/**
+ * An empty text in a boolean attribute is off, as an expression is in Solid. A `data-` attribute says `true` or `false`, and is
+ * never left out for it.
+ */
+function solidValues(tag: string, props: Props): void {
   blanksOff(tag, props, /^(?:allowFullS|auto[FP]|itemScope)/)
-  if (tag.includes('-')) return
   for (const name in props) {
     const value = props[name]
-    if (typeof value === 'function' && BOOLEAN_PROP_RE.test(name)) {
-      props[name] = () => {
-        const now: unknown = value()
-
-        return isBlank(now) ? false : now
-      }
-    }
+    const change = name.startsWith('data-') ? asText : typeof value === 'function' && !tag.includes('-') && BOOLEAN_PROP_RE.test(name) ? blankIsOff : undefined
+    if (change) props[name] = typeof value === 'function' ? () => change(value()) : change(value)
   }
 }
 
 /** The props of an element as the renderer takes them. */
 function elementProps(tag: string | symbol, props: Props): Props {
-  if (typeof tag === 'string') blankIsOff(tag, props)
+  if (typeof tag === 'string') solidValues(tag, props)
   if ('classList' in props) joinClasses(props)
   const directives: Directive[] = []
   for (let at = 0; `_use${at}` in props; at++) {
@@ -243,6 +244,28 @@ export function _cond(content: (test: (at: number, fn: () => unknown) => unknown
     return content(test)
   }
 }
+
+type Listener = (EventListener | (EventListenerObject & AddEventListenerOptions)) | null | undefined
+
+/** `on:click={fn}`: a listener of the element itself. `oncapture:` gets the event on its way down. */
+export const _on =
+  (type: string, isCapture?: boolean) =>
+  (el: Element, given: () => Listener): void => {
+    const listener = given()
+    if (listener) el.addEventListener(type, listener, isCapture ?? (typeof listener === 'object' && listener))
+  }
+
+/** `onClick={[select, row]}`: the handler gets the data before the event. */
+export const _bound =
+  ([handler, data]: [handler: (data: unknown, event: Event) => unknown, data: unknown]) =>
+  (event: Event): unknown =>
+    handler(data, event)
+
+/** `prop:value={text()}`: a property, also where the renderer would write an attribute. */
+export const _prop =
+  (name: string) =>
+  (el: Element, value: () => unknown): void =>
+    createRenderEffect(() => void Object.assign(el, { [name]: value() }))
 
 /** The children of a component that are made when it asks for them, as one list. */
 export const _kids = (make: () => VNode): (() => VNodeChild[]) => _rp(() => make().children)
