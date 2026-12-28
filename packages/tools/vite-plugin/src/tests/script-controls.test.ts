@@ -44,6 +44,7 @@ describe('a script that makes a control', () => {
     ['a range', "export const Volume = Base.attrs({ tag: 'input', type: 'range' })", LIMITS],
     ["styled('input')", "export const Input = styled('input')`color: red;`", '\n'],
     ['styled.textarea', 'export const Area = styled.textarea`color: red;`', '\n'],
+    ['a field of @pyreon/primitives that is passed on', "export { Field } from '@pyreon/primitives'", '\n'],
   ])('%s', async (_name, code, lines) => {
     expect(await added(code)).toBe(lines + FIELD)
   })

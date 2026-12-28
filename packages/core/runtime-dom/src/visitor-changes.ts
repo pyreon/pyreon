@@ -113,12 +113,29 @@ let tracked: typeof keepChanges | undefined
 export const withVisitorChanges = <T>(within: (ParentNode & Node) | null, walk: () => T, part?: Part): T =>
   tracked && within ? tracked(within, walk, part) : walk()
 
+let hasHintedField = false
+
+/**
+ * Dev, for an element of the server that hydration takes over without compiled code:
+ * names `trackVisitorChanges()` if this is a field and nothing in the app asked for it.
+ * The compiler cannot see a tag that is only known when the app runs.
+ */
+export function hintUntrackedField(el: Element): void {
+  if (tracked || hasHintedField || !el.matches('input:not([type=hidden]),textarea,select')) return
+  hasHintedField = true
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] What a visitor types into this <${el.localName}> before the page is hydrated is lost, because the compiler did not see the field: its tag is only known when the app runs, or the app is not compiled. Call trackVisitorChanges() from '@pyreon/runtime-dom' once, before hydrateRoot().`,
+  )
+}
+
 /**
  * Keep what a visitor typed, ticked or chose before the page was hydrated
  * (#5583), and tell the app. The compiler emits a call in every client module
  * with an `<input>`, a `<textarea>` or a `<select>`, so an app without one never
  * ships it, and neither does an app that does not hydrate. Idempotent. Call it
- * yourself only in an app that is not compiled.
+ * yourself in an app that is not compiled, or whose only fields have a tag that is
+ * known when the app runs; `hintUntrackedField` names those.
  */
 export function trackVisitorChanges(): void {
   tracked = keepChanges

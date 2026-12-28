@@ -49,6 +49,13 @@ describe('a module with a form field asks for it once', () => {
     ["kinetic('select')", "const Box = kinetic('select')"],
     ['rocketstyle on a tag', "const Input = rocketstyle()({ name: 'Input', component: 'input' })"],
     ['attrs', "const Input = Base.attrs({ tag: 'input' })"],
+    ['Dynamic', '<Dynamic component="input" />'],
+    ['Dynamic with a name that is one of two', "<Dynamic component={long() ? 'textarea' : 'input'} />"],
+    ['a field of @pyreon/primitives', "import { Field, Stack } from '@pyreon/primitives'\nconst A = () => <Stack><Field value={v} /></Stack>"],
+    ['one with another name', "import { Toggle as Switch } from '@pyreon/primitives'\nconst A = () => <Switch value={v} />"],
+    ['one that is passed on', "export { Select } from '@pyreon/primitives'"],
+    ['all of @pyreon/primitives', "import * as P from '@pyreon/primitives'\nconst A = () => <P.Toggle value={v} />"],
+    ['the field of a feature', 'const A = () => <tasks.Field form={form} name="title" />'],
   ])('%s', (_name, source) => {
     expect(asks(source)).toBe(1)
     expect(asks(source, true)).toBe(0)
@@ -63,6 +70,10 @@ describe('any other module does not', () => {
     ['a word in an object', "const A = () => <p>{t({ kind: 'textarea' })}</p>"],
     ['a word in a text', 'const A = () => <p>input</p>'],
     ['another tag', "const Box = styled('div')``"],
+    ['another component of @pyreon/primitives', "import { Stack } from '@pyreon/primitives'\nconst A = () => <Stack />"],
+    ['a component of another package', "import { Field } from './ui'\nconst A = () => <Field />"],
+    ['another member', 'const A = () => <Tabs.Panel />'],
+    ['a tag that is only known when the app runs', 'const A = (p) => <Dynamic component={p.kind} />'],
   ])('%s', (_name, source) => {
     expect(asks(source)).toBe(0)
   })

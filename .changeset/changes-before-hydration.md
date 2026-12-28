@@ -13,6 +13,6 @@ The field keeps what the visitor did and gets its `input` and `change` events on
 
 Not carried over: text in a `contenteditable` element, and a handler that only listens to `click`.
 
-Only an app that hydrates and has an `<input>`, a `<textarea>` or a `<select>` carries the code, about 0.5 KB (gzip). The compiler asks for it with a call of the new `trackVisitorChanges()`.
+Only an app that hydrates and has a form field carries the code, about 0.5 KB (gzip). The compiler asks for it with a call of the new `trackVisitorChanges()`.
 
-Upgrade: none for an app that is compiled or uses a compat package. Manual for one that writes its fields with `h()` alone, without the compiler: call `trackVisitorChanges()` once before `hydrateRoot()`.
+Upgrade: none for an app that is compiled or uses a compat package. Manual for one without the compiler, or whose only fields have a tag that is known when the app runs, like `<Dynamic component={kind} />`: call `trackVisitorChanges()` once before `hydrateRoot()`. In development a warning names such a field.

@@ -125,7 +125,7 @@ import type { DeferredNativeItem } from './template-adopt'
 import { _takeParkedRange } from './slot-brands'
 import { _take } from './late'
 import { _markAdoptedHtmlEl, _noteServerStyles, applyProps, applySelectValueProp } from './props'
-import { withVisitorChanges } from './visitor-changes'
+import { hintUntrackedField, withVisitorChanges } from './visitor-changes'
 
 type Cleanup = () => void
 
@@ -1981,6 +1981,7 @@ function hydrateElement(
     (domNode as Element).localName === vnode.type
   ) {
     const el = domNode as Element
+    if (process.env.NODE_ENV !== 'production') hintUntrackedField(el)
 
     // Attach props (events + reactive effects); static attrs are already in the
     // SSR DOM. `<select value>` is deferred until after children hydrate (PZ-09):

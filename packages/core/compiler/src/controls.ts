@@ -21,7 +21,7 @@
  *
  * For `trackVisitorChanges()` an `<input>`, a `<textarea>` or a `<select>` is enough,
  * whatever its props are and however it is made: a field needs no `value` to be filled
- * in, and the app wants to hear of it.
+ * in, and the app wants to hear of it. So is a component of `@pyreon/*` that is a field.
  *
  * Any other `'select'` is a word: `emit('select')`, `{ kind: 'select' }`.
  *
@@ -45,6 +45,13 @@ const TAKES_TAG: ReadonlySet<string> = new Set(['h', 'styled', 'kinetic'])
 const HOLDS_TAG: ReadonlySet<string> = new Set(['tag', 'as', 'component'])
 
 const FIELDS: readonly Control[] = ['select', 'input', 'textarea']
+
+/**
+ * The components of our packages that are a field. A built package is one module, which
+ * writes no call: everybody who uses a part of it would carry the code. So the module
+ * that uses one does: `import { Field } from '@pyreon/primitives'`, `<tasks.Field />`.
+ */
+const FIELD_COMPONENTS: ReadonlySet<string> = new Set(['Field', 'Select', 'Toggle'])
 
 /** The attributes of an `<input>` by which the browser changes its value. */
 const INPUT_LIMITS: ReadonlySet<string> = new Set(['type', 'min', 'max', 'step'])
@@ -189,8 +196,15 @@ export function findControls(program: N): Controls {
         const props = attributesOf(node)
         const tag = node.name.type === 'JSXIdentifier' ? node.name.name : ''
         element((control) => tag === control || holdsTag(props)(control), isComponentElement({ openingElement: node }), props)
+        hasField ||= node.name.type === 'JSXMemberExpression' && FIELD_COMPONENTS.has(node.name.property.name)
         break
       }
+      case 'ImportDeclaration':
+      case 'ExportNamedDeclaration':
+        if (node.source?.value === '@pyreon/primitives') {
+          hasField ||= node.specifiers.some((s: N) => FIELD_COMPONENTS.has((s.imported ?? s.local).name))
+        }
+        break
       case 'ObjectExpression': {
         const props = propertiesOf(node)
         component(holdsTag(props), props)

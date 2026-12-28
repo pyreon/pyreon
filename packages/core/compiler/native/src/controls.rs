@@ -29,6 +29,20 @@ const SPREAD: Written<'static, 'static> = Written { name: None, value: Value::Ab
 /// Mirrors `FIELDS`.
 const FIELDS: [&str; 3] = ["select", "input", "textarea"];
 
+/// Mirrors `FIELD_COMPONENTS`.
+fn is_field_component(name: &str) -> bool {
+    matches!(name, "Field" | "Select" | "Toggle")
+}
+
+/// The name in `import { name as other }`, `None` for one in quotes.
+fn plain_name<'b>(name: &'b ModuleExportName) -> Option<&'b str> {
+    match name {
+        ModuleExportName::IdentifierName(n) => Some(n.name.as_str()),
+        ModuleExportName::IdentifierReference(n) => Some(n.name.as_str()),
+        ModuleExportName::StringLiteral(_) => None,
+    }
+}
+
 /// Mirrors `TAKES_TAG`.
 fn takes_tag(name: &str) -> Option<&'static str> {
     ["h", "styled", "kinetic"].into_iter().find(|f| *f == name)
@@ -241,7 +255,22 @@ impl<'a> Visit<'a> for Controls<'a> {
             _ => "",
         };
         self.element(|control| tag == control || holds_tag(&props, control), is_component_name(&it.name), &props);
+        self.has_field |= matches!(&it.name, JSXElementName::MemberExpression(m) if is_field_component(m.property.name.as_str()));
         walk::walk_jsx_opening_element(self, it);
+    }
+
+    fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+        self.has_field |= it.source.value == "@pyreon/primitives"
+            && it.specifiers.iter().flatten().any(|s| match s {
+                ImportDeclarationSpecifier::ImportSpecifier(s) => plain_name(&s.imported).is_some_and(is_field_component),
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => is_field_component(s.local.name.as_str()),
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => is_field_component(s.local.name.as_str()),
+            });
+    }
+
+    fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+        self.has_field |= it.source.value == "@pyreon/primitives"
+            && it.specifiers.iter().any(|s| plain_name(&s.local).is_some_and(is_field_component));
     }
 
     fn visit_object_expression(&mut self, it: &ObjectExpression<'a>) {

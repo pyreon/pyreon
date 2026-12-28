@@ -250,7 +250,16 @@ return <input type="email" value={email()} onInput={(e) => email.set(e.currentTa
 - **A part that hydrates later**, an island, a `lazy` or an async component, does the same when its own turn comes. Every handler of your app hears of a change once: those around the part when the page is hydrated, those inside when the part is.
 - **A choice that your app does not have**, an `<option>` that only the server rendered, is dropped, without an event.
 
-The compiler turns this on for an app with an `<input>`, a `<textarea>` or a `<select>`, and so does the `hydrate()` of a compat package. An app that writes its fields with `h()` alone, without the compiler, calls `trackVisitorChanges()` once before `hydrateRoot()`.
+The compiler turns this on when it sees a field in your source: `<input>`, `<textarea>` and `<select>`, the same with `h('input')`, `<Element tag="input">`, `<Dynamic component="input">` or `styled('input')`, and `Field`, `Select` and `Toggle` of `@pyreon/primitives` or the `Field` of a feature. The `hydrate()` of a compat package turns it on as well.
+
+It cannot see a tag that is only known when the app runs, like `<Dynamic component={question.kind} />`, or a field inside a package that was built without the compiler. If your app has no other field, call it yourself, once before `hydrateRoot()`. An app that is not compiled does the same. In development a warning names such a field.
+
+```tsx
+import { hydrateRoot, trackVisitorChanges } from '@pyreon/runtime-dom'
+
+trackVisitorChanges()
+hydrateRoot(document.getElementById('app')!, <App />)
+```
 
 The events are new ones, so a listener that was on the page before hydration, such as a script for statistics, hears the change a second time. `event.isTrusted` is `false` for them.
 

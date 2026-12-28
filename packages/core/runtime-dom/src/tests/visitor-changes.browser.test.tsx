@@ -3,7 +3,7 @@
  * over (#5583). It counts as if it was done right after: the fields keep it and
  * the app knows it. Real input: only that gives a field `:user-valid`.
  */
-import { type ComponentFn, h, lazy, type VNodeChild } from '@pyreon/core'
+import { type ComponentFn, Dynamic, h, lazy, type VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { hydrateRoot, trackSelectOptions, trackVisitorChanges } from '@pyreon/runtime-dom'
 import { flush } from '@pyreon/test-utils/browser'
@@ -142,6 +142,15 @@ describe.each([
 })
 
 describe('what a visitor did before hydration', () => {
+  it.each(['input', 'textarea'])('stays in an <%s> whose tag is only known when the app runs', async (component) => {
+    const page = serve(component === 'input' ? '<input name="a" value="a">' : '<textarea name="a">a</textarea>')
+    const field = page.field('[name=a]')
+    await page.type('[name=a]', 'b')
+    const text = signal('a')
+    await page.hydrate(h(Dynamic, { component, name: 'a', value: () => text(), onInput: (e: Event) => text.set((e.currentTarget as HTMLInputElement).value) }))
+    expect([page.field('[name=a]') === field, field.value, text()]).toEqual([true, 'ab', 'ab'])
+  })
+
   it('is nothing when it was taken back', async () => {
     const page = serve(FORM)
     await userEvent.click(page.field('[name=box]'))
