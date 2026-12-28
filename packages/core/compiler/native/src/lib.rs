@@ -942,6 +942,8 @@ struct Ctx<'a> {
     /// in an operand kept as source. Mirrors JS `ssrLowerResidualJsx`.
     ssr_lower_residual_jsx: bool,
     needs_ssr_for_keyed_import: bool,
+    needs_ssr_map_keyed_import: bool,
+    needs_ssr_rows_import: bool,
     needs_esc_import: bool,
     needs_esc_sole_import: bool,
     /// The baked namespace-changing ancestors (`s` svg, `m` math, `f`
@@ -1184,6 +1186,8 @@ impl<'a> Ctx<'a> {
             needs_ssr_deferred_import: false,
             ssr_lower_residual_jsx: false,
             needs_ssr_for_keyed_import: false,
+            needs_ssr_map_keyed_import: false,
+            needs_ssr_rows_import: false,
             needs_esc_import: false,
             needs_esc_sole_import: false,
             ssr_ns_path: String::new(),
@@ -1546,6 +1550,12 @@ impl<'a> Ctx<'a> {
             }
             if self.needs_ssr_for_keyed_import {
                 ssr_imports.push("_ssrForKeyed");
+            }
+            if self.needs_ssr_map_keyed_import {
+                ssr_imports.push("_ssrMapKeyed");
+            }
+            if self.needs_ssr_rows_import {
+                ssr_imports.push("_ssrRows");
             }
             if self.needs_esc_import {
                 ssr_imports.push("_esc");
@@ -7276,6 +7286,9 @@ struct SrcHole {
     end: u32,
     open: &'static str,
     close: &'static str,
+    /// The namespace argument goes in front of `close`: behind the bracket of `_ssrRows(`,
+    /// which `open` ends with then (JS `rows`).
+    rows: bool,
     is_expr: bool,
     /// A comma expression. The range is an argument, so it gets its brackets back (see
     /// `slice_expr`).
@@ -7285,8 +7298,17 @@ struct SrcHole {
 }
 
 impl SrcHole {
-    fn bracket(self, text: &'static str) -> &'static str {
-        if self.is_sequence { text } else { "" }
+    fn bracket(self) -> &'static str {
+        if self.is_sequence { "(" } else { "" }
+    }
+
+    /// The bracket of a comma expression, then that of `_ssrRows(`.
+    fn end_brackets(self) -> &'static str {
+        match (self.is_sequence, self.rows) {
+            (true, true) => "))",
+            (false, false) => "",
+            _ => ")",
+        }
     }
 }
 
@@ -7323,7 +7345,7 @@ impl SsrBuf {
     fn emit_source_hole(&mut self, el: &JSXElement, client: u8, ctx: &mut Ctx) {
         let sp = el.span();
         let ns = ctx.ssr_ns_path.clone();
-        self.emit_source_hole_wrapped(sp.start, sp.end, "_ssrNode(", ")", false, ns, client, false);
+        self.emit_source_hole_wrapped(sp.start, sp.end, "_ssrNode(", ")", false, ns, client, false, false);
     }
     #[allow(clippy::too_many_arguments)]
     fn emit_source_hole_wrapped(
@@ -7336,10 +7358,11 @@ impl SsrBuf {
         ns: String,
         client: u8,
         is_sequence: bool,
+        rows: bool,
     ) {
         self.holes.push(String::new());
         self.hole_str.push(false);
-        self.hole_src.push(Some(SrcHole { start, end, open, close, is_expr, is_sequence, client }));
+        self.hole_src.push(Some(SrcHole { start, end, open, close, rows, is_expr, is_sequence, client }));
         self.hole_ns.push(ns);
         self.statics.push(String::new());
     }
@@ -7774,6 +7797,47 @@ fn ssr_ns_code(tag: &str) -> &'static str {
     }
 }
 
+/// Can this child be a list of rows with a key? An accessor's list is kept by key in the
+/// browser, so the server writes the keys (`_ssrRows` in runtime-server); a plain value is
+/// not kept by key. Mirrors JS `ssrMayBeRows`.
+fn ssr_may_be_rows(expr: &Expression, ctx: &mut Ctx) -> bool {
+    should_wrap(expr, ctx) && can_be_list(expr)
+}
+
+/// A form that always gives a text, a number or one element cannot be a list. Mirrors JS
+/// `canBeList`.
+fn can_be_list(expr: &Expression) -> bool {
+    match unwrap_type_layers(expr) {
+        Expression::TemplateLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::RegExpLiteral(_)
+        | Expression::BinaryExpression(_)
+        | Expression::PrivateInExpression(_)
+        | Expression::UnaryExpression(_)
+        | Expression::UpdateExpression(_)
+        | Expression::JSXElement(_)
+        | Expression::JSXFragment(_) => false,
+        Expression::ConditionalExpression(c) => can_be_list(&c.consequent) || can_be_list(&c.alternate),
+        Expression::LogicalExpression(l) => {
+            can_be_list(&l.right) || (l.operator != LogicalOperator::And && can_be_list(&l.left))
+        }
+        _ => true,
+    }
+}
+
+/// The text of a child that `ssr_may_be_rows`. Mirrors JS `ssrRowsText`.
+fn ssr_rows_text(expr_text: String, expr: &Expression, ctx: &mut Ctx) -> String {
+    if !ssr_may_be_rows(expr, ctx) {
+        return expr_text;
+    }
+    ctx.needs_ssr_rows_import = true;
+    format!("_ssrRows({})", expr_text)
+}
+
 /// Emit a SOLE expression child as `_escSole(expr)` — `_esc` minus the accessor
 /// range markers, matching `renderElement`'s sole-child elision. Mirrors JS
 /// `emitEscSoleHole`.
@@ -8165,14 +8229,24 @@ fn ssr_try_map(buf: &mut SsrBuf, expr: &Expression, sole: bool, walked: bool, ct
     if !sole {
         buf.emit_static("<!--$-->");
     }
-    buf.emit_hole(format!(
-        "_ssrChildren({}.map(({}) => {}))",
-        recv, param_text, item_body
-    ));
+    let key_text = if should_wrap(expr, ctx) { template_root_key_text(body_el, ctx) } else { None };
+    if let Some(key) = key_text {
+        // In brackets: a key can be an object literal or a comma expression.
+        buf.emit_hole(format!(
+            "_ssrMapKeyed({}, ({}) => ({}), ({}) => {})",
+            recv, param_text, key, param_text, item_body
+        ));
+        ctx.needs_ssr_map_keyed_import = true;
+    } else {
+        buf.emit_hole(format!(
+            "_ssrChildren({}.map(({}) => {}))",
+            recv, param_text, item_body
+        ));
+        ctx.needs_ssr_children_import = true;
+    }
     if !sole {
         buf.emit_static("<!--/$-->");
     }
-    ctx.needs_ssr_children_import = true;
     true
 }
 
@@ -8443,17 +8517,23 @@ fn ssr_emit_preserved_expr_hole(
     let sp = expr.span();
     let is_sequence = matches!(expr, Expression::SequenceExpression(_));
     let ns = ctx.ssr_ns_path.clone();
+    // In marks it is a plain value (`ssr_slot_needs_markers`), else it can be an accessor.
+    let rows = !marks && ssr_may_be_rows(expr, ctx);
+    if rows {
+        ctx.needs_ssr_rows_import = true;
+    }
     if sole {
         ctx.needs_esc_sole_import = true;
         buf.emit_source_hole_wrapped(
             sp.start,
             sp.end,
-            "_escSole(",
+            if rows { "_escSole(_ssrRows(" } else { "_escSole(" },
             ")",
             true,
             ns,
             inner,
             is_sequence,
+            rows,
         );
     } else if marks {
         ctx.needs_esc_sole_import = true;
@@ -8467,6 +8547,7 @@ fn ssr_emit_preserved_expr_hole(
             ns,
             inner,
             is_sequence,
+            false,
         );
         buf.emit_static("<!--/$-->");
     } else {
@@ -8478,12 +8559,13 @@ fn ssr_emit_preserved_expr_hole(
         buf.emit_source_hole_wrapped(
             sp.start,
             sp.end,
-            "_esc(",
+            if rows { "_esc(_ssrRows(" } else { "_esc(" },
             ")",
             true,
             ns,
             inner,
             is_sequence,
+            rows,
         );
         if wrapped {
             buf.emit_static("<!--/$-->");
@@ -8622,14 +8704,16 @@ fn ssr_emit_expr_hole(
     // SOLE child of this element → no markers on EITHER side, whatever the
     // expression's static shape; `_escSole` decides from the runtime value kind.
     if sole {
-        emit_esc_sole_hole(buf, expr_text, ctx);
+        let text = ssr_rows_text(expr_text, expr, ctx);
+        emit_esc_sole_hole(buf, text, ctx);
         return;
     }
     if should_wrap(expr, ctx) {
         // The h() path wraps a dynamic child in `() => expr` → `<!--$-->…<!--/$-->`
         // markers. Bake the markers + `_esc(expr)`: byte-identical.
+        let text = ssr_rows_text(expr_text, expr, ctx);
         buf.emit_static("<!--$-->");
-        emit_esc_hole(buf, expr_text, true, ctx);
+        emit_esc_hole(buf, text, true, ctx);
         buf.emit_static("<!--/$-->");
     } else if marks {
         // `_escSole` unwraps a function value WITHOUT its own range, so the
@@ -9266,7 +9350,7 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
         statics_arr,
         generated_up_to(first_idx, &mut hole, &buf),
         first_span.open,
-        first_span.bracket("(")
+        first_span.bracket()
     );
     if needs_braces {
         prefix = format!("{{{}", prefix);
@@ -9278,12 +9362,12 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
         let (idx, span) = preserved[k];
         let between = format!(
             "{}{}{}{}, {}{}",
-            preserved[k - 1].1.bracket(")"),
+            preserved[k - 1].1.end_brackets(),
             ssr_ns_arg(&buf.hole_ns[preserved[k - 1].0]),
             preserved[k - 1].1.close,
             generated_up_to(idx, &mut hole, &buf),
             span.open,
-            span.bracket("(")
+            span.bracket()
         );
         ctx.add_replacement(preserved[k - 1].1.end, span.start, between);
         hole = idx + 1;
@@ -9294,7 +9378,7 @@ fn try_ssr_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     let last_ns = ssr_ns_arg(&buf.hole_ns[preserved[preserved.len() - 1].0]);
     let mut suffix = format!(
         "{}{}{}{}))",
-        last.bracket(")"),
+        last.end_brackets(),
         last_ns,
         last.close,
         generated_up_to(buf.holes.len(), &mut hole, &buf)

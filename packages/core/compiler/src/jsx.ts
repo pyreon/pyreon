@@ -1714,6 +1714,8 @@ export function transformJSX_JS(
    * in an operand it kept as source. */
   let ssrLowerResidualJsx = false
   let needsSsrForKeyedImport = false
+  let needsSsrMapKeyedImport = false
+  let needsSsrRowsImport = false
   let needsEscImport = false
   let needsEscSoleImport = false
   /**
@@ -2704,6 +2706,8 @@ export function transformJSX_JS(
     node: N
     open: string
     close: string
+    /** The namespace argument goes in front of it: behind the bracket of `_ssrRows(`, which `open` ends with then. */
+    rows: boolean
     ns: string
     /** `ssrClient` for the later walk of the preserved range. */
     client: number
@@ -2798,6 +2802,7 @@ export function transformJSX_JS(
     open = '_ssrNode(',
     close = ')',
     client = ssrClient === SSR_CLIENT_RAW ? SSR_CLIENT_RAW : SSR_CLIENT_NONE,
+    rows = false,
   ): void {
     buf.holes.push('')
     buf.holeStr.push(false)
@@ -2805,8 +2810,9 @@ export function transformJSX_JS(
       start: el.start as number,
       end: el.end as number,
       node: el,
-      open,
+      open: rows ? `${open}_ssrRows(` : open,
       close,
+      rows,
       ns: ssrNsPath,
       client,
     })
@@ -3192,7 +3198,9 @@ export function transformJSX_JS(
   /**
    * `.map(item => <eligibleEl>)` fast path (recursed mode only). Bakes the
    * accessor markers the h() wrap adds and emits
-   * `_ssrChildren(recv.map(param => <item _ssr>))`. Returns false to fall back
+   * `_ssrChildren(recv.map(param => <item _ssr>))`, or, for an item with a `key`,
+   * `_ssrMapKeyed(recv, param => key, param => <item _ssr>)`, which writes the keys
+   * too (see `ssrMayBeRows`). Returns false to fall back
    * to the general wrapped-hole delegation (still byte-identical, just not
    * item-fast).
    */
@@ -3248,11 +3256,57 @@ export function transformJSX_JS(
     // A SOLE `.map` child needs no markers — the element's tag boundary is the
     // extent (h() wraps the call, so `renderElement` elides it there too).
     if (!sole) ssrEmitStatic(buf, '<!--$-->')
-    ssrEmitHole(buf, `_ssrChildren(${recv}.map((${paramText}) => ${itemBody}))`)
+    const keyAttr = jsxAttrs(body).find((a) => a.type === 'JSXAttribute' && jsxAttrName(a) === 'key')
+    const keyText = keyAttr !== undefined && shouldWrap(expr) ? templateKeyText(keyAttr) : null
+    if (keyText === null) {
+      ssrEmitHole(buf, `_ssrChildren(${recv}.map((${paramText}) => ${itemBody}))`)
+      needsSsrChildrenImport = true
+    } else {
+      // In brackets: a key can be an object literal or a comma expression.
+      ssrEmitHole(buf, `_ssrMapKeyed(${recv}, (${paramText}) => (${keyText}), (${paramText}) => ${itemBody})`)
+      needsSsrMapKeyedImport = true
+    }
     if (!sole) ssrEmitStatic(buf, '<!--/$-->')
-    needsSsrChildrenImport = true
 
     return true
+  }
+
+  /**
+   * Can this child be a list of rows with a key? Then the browser keeps them by key,
+   * and the server writes the keys (`_ssrRows` in runtime-server), but only when the
+   * child is an accessor (`shouldWrap`): a plain value is not kept by key. A form that
+   * always gives a text, a number or one element cannot be a list.
+   */
+  function ssrMayBeRows(expr: N): boolean {
+    return shouldWrap(expr) && canBeList(expr)
+  }
+
+  function canBeList(node: N): boolean {
+    const expr = unwrapTypeLayers(node)
+    switch (expr.type) {
+      case 'TemplateLiteral':
+      case 'Literal':
+      case 'BinaryExpression':
+      case 'UnaryExpression':
+      case 'UpdateExpression':
+      case 'JSXElement':
+      case 'JSXFragment':
+        return false
+      case 'ConditionalExpression':
+        return canBeList(expr.consequent) || canBeList(expr.alternate)
+      case 'LogicalExpression':
+        return canBeList(expr.right) || (expr.operator !== '&&' && canBeList(expr.left))
+      default:
+        return true
+    }
+  }
+
+  /** The text of a child that `ssrMayBeRows`. */
+  function ssrRowsText(exprText: string, expr: N): string {
+    if (!ssrMayBeRows(expr)) return exprText
+    needsSsrRowsImport = true
+
+    return `_ssrRows(${exprText})`
   }
 
   /** Emit a text/expression child as `_esc(expr)` — byte-identical to
@@ -3641,17 +3695,22 @@ export function transformJSX_JS(
   function ssrEmitPreservedExprHole(buf: SsrBuf, expr: N, sole: boolean, marks: boolean, inner: number): void {
     if (sole || marks) {
       needsEscSoleImport = true
+      // In marks it is a plain value (`ssrSlotNeedsMarkers`), else it can be an accessor.
+      const rows = !marks && ssrMayBeRows(expr)
+      if (rows) needsSsrRowsImport = true
       if (marks) ssrEmitStatic(buf, '<!--$-->')
-      ssrEmitSourceHole(buf, expr, '_escSole(', ')', inner)
+      ssrEmitSourceHole(buf, expr, '_escSole(', ')', inner, rows)
       if (marks) ssrEmitStatic(buf, '<!--/$-->')
 
       return
     }
     // Same marker decision as the generated path.
     const wrapped = shouldWrap(expr)
+    const rows = ssrMayBeRows(expr)
+    if (rows) needsSsrRowsImport = true
     needsEscImport = true
     if (wrapped) ssrEmitStatic(buf, '<!--$-->')
-    ssrEmitSourceHole(buf, expr, '_esc(', ')', inner)
+    ssrEmitSourceHole(buf, expr, '_esc(', ')', inner, rows)
     if (wrapped) ssrEmitStatic(buf, '<!--/$-->')
   }
 
@@ -3662,7 +3721,7 @@ export function transformJSX_JS(
     // kind, which is the only thing that determines whether `_esc` would have
     // added them. See `soleAccessorChild` in @pyreon/runtime-server.
     if (sole) {
-      emitEscSoleHole(buf, exprText)
+      emitEscSoleHole(buf, ssrRowsText(exprText, expr))
 
       return
     }
@@ -3672,7 +3731,7 @@ export function transformJSX_JS(
       // `_esc(expr)`: byte-identical, since renderNode(() => v) === `<!--$-->` +
       // renderNode(v) + `<!--/$-->` and `_esc(v)` === renderNode(v).
       ssrEmitStatic(buf, '<!--$-->')
-      emitEscHole(buf, exprText)
+      emitEscHole(buf, ssrRowsText(exprText, expr))
       ssrEmitStatic(buf, '<!--/$-->')
     } else if (marks) {
       // `_escSole` unwraps a function value WITHOUT its own range, so the
@@ -4055,7 +4114,7 @@ export function transformJSX_JS(
     let pieces: SsrPiece[] = [`_ssr([${buf.statics.map(ssrStaticLit).join(', ')}]`]
     buf.holes.forEach((hole, i) => {
       const src = buf.holeSrc[i]
-      if (src) pieces.push(`, ${src.open}`, src, ssrNsArg(src.ns) + src.close)
+      if (src) pieces.push(`, ${src.open}`, src, (src.rows ? ')' : '') + ssrNsArg(src.ns) + src.close)
       else pieces.push(`, ${hole}`)
     })
     pieces.push(')')
@@ -6626,6 +6685,8 @@ export function transformJSX_JS(
     if (needsSsrNodeImport) ssrImports.push('_ssrNode', '_ssrDeferred')
     else if (needsSsrDeferredImport) ssrImports.push('_ssrDeferred')
     if (needsSsrForKeyedImport) ssrImports.push('_ssrForKeyed')
+    if (needsSsrMapKeyedImport) ssrImports.push('_ssrMapKeyed')
+    if (needsSsrRowsImport) ssrImports.push('_ssrRows')
     if (needsEscImport) ssrImports.push('_esc')
     if (needsEscSoleImport) ssrImports.push('_escSole')
     if (needsSsrAttrImport) ssrImports.push('_ssrAttr')

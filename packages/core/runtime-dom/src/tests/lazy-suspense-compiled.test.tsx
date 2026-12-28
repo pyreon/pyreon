@@ -64,8 +64,8 @@ function compile(
     jsxFactory: 'h',
     jsxFragment: 'Fragment',
   }).code
-  const names = ['h', 'Fragment', 'Suspense', '_pk', '_pp', '_rp', '_fuse', '_ssr', '_ssrNode', '_ssrDeferred', '_esc', '_escSole', 'Lazy']
-  const vals = [h, Fragment, Suspense, _pk, _pp, _rp, _fuse, _ssr, _ssrNode, _ssrDeferred, _esc, _escSole, Lazy]
+  const names = ['h', 'Fragment', 'Suspense', '_pk', '_pp', '_rp', '_fuse', '_ssr', '_ssrNode', '_ssrDeferred', '_esc', '_escSole', '_ssrRows', 'Lazy']
+  const vals = [h, Fragment, Suspense, _pk, _pp, _rp, _fuse, _ssr, _ssrNode, _ssrDeferred, _esc, _escSole, _ssrRows, Lazy]
   // oxlint-disable-next-line no-new-func
   return new Function(...names, `${lowered}\nreturn Node`)(...vals)
 }

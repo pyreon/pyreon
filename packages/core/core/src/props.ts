@@ -480,9 +480,12 @@ export function _fuse(...parts: unknown[]): string | unknown[] {
  *
  * The value is read where the compile put it, as the plain child was, so
  * nothing about evaluation order changes. Emitted by the compiler only.
+ *
+ * A list comes as the one item of another: it stays a plain value in the browser,
+ * so its keys are not written, as those of an accessor's list are (`_ssrRows`).
  */
 export function _slot(v: unknown): () => unknown {
-  return typeof v === 'function' ? (v as () => unknown) : () => v
+  return typeof v === 'function' ? (v as () => unknown) : () => (Array.isArray(v) ? [v] : v)
 }
 
 function hasOwnGetter(source: object): boolean {
