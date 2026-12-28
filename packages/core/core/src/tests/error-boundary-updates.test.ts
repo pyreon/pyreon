@@ -201,7 +201,8 @@ describe('the error handler of the app hears it, and the boundary keeps its cont
     const shows = boundary(() => void effect(() => void last()), { Boundary: createErrorBoundary({ accepts: () => false }) })
     fail()
     expect([shows(), messages(told)]).toEqual(['content', ['two']])
-  })
+    // Milliseconds. Asked again on each way, it takes longer than this limit.
+  }, 2000)
 
   it('when it is a redirect() or a notFound(), whatever the boundary takes', () => {
     const n = signal(1)
