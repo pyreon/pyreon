@@ -24,29 +24,66 @@ export interface KeyedBody {
 /** The JSON encoder of each client that has its own: a key is made of the text that the client sends. */
 export const jsonEncoders = /* @__PURE__ */ new WeakMap<object, (value: unknown) => string>()
 
+/** The words that SHA-256 starts with and adds in its rounds: the square and cube roots of the first primes. */
+let constants: { start: number[]; rounds: number[] } | undefined
+
+function shaConstants(): { start: number[]; rounds: number[] } {
+  const primes: number[] = []
+  for (let n = 2; primes.length < 64; n++) if (primes.every((p) => n % p !== 0)) primes.push(n)
+  const word = (root: number): number => (root * 2 ** 32) | 0
+
+  return { start: primes.slice(0, 8).map((p) => word(p ** (1 / 2))), rounds: primes.map((p) => word(p ** (1 / 3))) }
+}
+
+const rotate = (word: number, by: number): number => (word >>> by) | (word << (32 - by))
+
 /**
- * 128 bits of `text` as 32 hex digits (cyrb128, over UTF-16 units). It tells
- * bodies apart; it is not a cryptographic hash and does not hide a short text.
+ * The first 128 bits of the SHA-256 of `text`, as 32 hex digits.
+ *
+ * Not a shorter hash: a query client can be shared by all visitors of a server
+ * (`shareAcrossRequests`), and there nobody may find a body that gets the
+ * stored answer of another one. Not Web Crypto: a key is needed at once.
  */
 export function digestText(text: string): string {
-  let a = 1779033703
-  let b = 3144134277
-  let c = 1013904242
-  let d = 2773480762
-  for (let i = 0; i < text.length; i++) {
-    const unit = text.charCodeAt(i)
-    a = b ^ Math.imul(a ^ unit, 597399067)
-    b = c ^ Math.imul(b ^ unit, 2869860233)
-    c = d ^ Math.imul(c ^ unit, 951274213)
-    d = a ^ Math.imul(d ^ unit, 2716044179)
-  }
-  a = Math.imul(c ^ (a >>> 18), 597399067)
-  b = Math.imul(d ^ (b >>> 22), 2869860233)
-  c = Math.imul(a ^ (c >>> 17), 951274213)
-  d = Math.imul(b ^ (d >>> 19), 2716044179)
-  a ^= b ^ c ^ d
+  constants ??= shaConstants()
+  const bytes = new TextEncoder().encode(text)
+  // One bit, zeros, and the length in bits, up to a whole block of 16 words.
+  const words = new Int32Array((((bytes.length + 8) >> 6) + 1) * 16)
+  for (let i = 0; i < bytes.length; i++) words[i >> 2]! |= bytes[i]! << (24 - (i % 4) * 8)
+  words[bytes.length >> 2]! |= 0x80 << (24 - (bytes.length % 4) * 8)
+  words[words.length - 2] = bytes.length / 2 ** 29
+  words[words.length - 1] = bytes.length << 3
 
-  return [a, b ^ a, c ^ a, d ^ a].map((lane) => (lane >>> 0).toString(16).padStart(8, '0')).join('')
+  const hash = [...constants.start]
+  const w = new Int32Array(64)
+  for (let block = 0; block < words.length; block += 16) {
+    let [a, b, c, d, e, f, g, h] = hash as [number, number, number, number, number, number, number, number]
+    for (let i = 0; i < 64; i++) {
+      if (i < 16) w[i] = words[block + i]!
+      else {
+        const x = w[i - 15]!
+        const y = w[i - 2]!
+        w[i] =
+          w[i - 16]! + (rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3)) + w[i - 7]! + (rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10))
+      }
+      const t = h + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) + ((e & f) ^ (~e & g)) + constants.rounds[i]! + w[i]!
+      const u = (rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))
+      h = g
+      g = f
+      f = e
+      e = (d + t) | 0
+      d = c
+      c = b
+      b = a
+      a = (t + u) | 0
+    }
+    for (const [i, word] of [a, b, c, d, e, f, g, h].entries()) hash[i] = (hash[i]! + word) | 0
+  }
+
+  return hash
+    .slice(0, 4)
+    .map((word) => (word >>> 0).toString(16).padStart(8, '0'))
+    .join('')
 }
 
 /**

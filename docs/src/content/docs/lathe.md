@@ -1166,7 +1166,8 @@ const things = useListThings(() => ({ meta: { tenant: tenant() }, headers: { 'x-
 const all = useListThings() // no request options
 ```
 
-The key of a query holds its `params`, its `query` and a digest of its body.
+The key of a query holds its `params`, its `query` and, since 0.62, a digest of
+its body ([what the key is made of](/docs/http#what-the-key-is-made-of)).
 When headers, a cookie, a file or the caller change the result (a tenant, a
 locale), extend it with `key`, which receives the endpoint's key. Start from `base`, so
 invalidating the endpoint still matches:

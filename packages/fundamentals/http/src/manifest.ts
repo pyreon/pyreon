@@ -122,6 +122,7 @@ console.log(options.queryKey)`,
       mistakes: [
         'Hand-writing a `queryKey` next to an endpoint call. Use `endpoint.query(...)` so the key is derived from the same declaration as the URL.',
         'Expecting headers, cookies or an uploaded file to be in the key of `.query()`. Two queries that differ only there share one answer: name the difference with `.query(args, { key: (base) => [...base, { language }] })`.',
+        'Sending a value that is new each time (`Date.now()`, a random id) in the body of a `.query()`. The body is in the key, so no stored answer is ever found. Send it as a header, or give the key: `.query(args, { key: () => [...search.key.prefix, { text }] })`.',
         'Expecting `mutationFn` to receive an AbortSignal. TanStack gives mutations no context at all — pass one in the variables if the mutation must be cancellable.',
         'Writing the spec without a method (`"/users"`). It must be `"<METHOD> <path>"`.',
         'Assuming `invalidates` takes strings. It takes ENDPOINTS, and resolves each to its key prefix.',

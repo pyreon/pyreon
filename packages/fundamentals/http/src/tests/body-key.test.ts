@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { h } from '@pyreon/core'
 import { QueryClient, QueryClientProvider, hashKey, useQuery } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
@@ -81,6 +82,13 @@ describe('the examples that the web, generated clients and the native runtimes s
     expect(digestText(text)).toBe(digest)
   })
 
+  it('is the start of the SHA-256, for every length up to three blocks', () => {
+    for (let length = 0; length <= 192; length++) {
+      const text = 'é'.repeat(length % 5) + 'a'.repeat(length)
+      expect(digestText(text)).toBe(createHash('sha256').update(text).digest('hex').slice(0, 32))
+    }
+  })
+
   it.each(vectors.bodies)('body $name', ({ body, digest }) => {
     expect(bodyDigest(body)).toBe(digest)
   })
@@ -128,6 +136,19 @@ describe('the body in the key', () => {
     expect(count(search.key({ params: { in: 'books' } }))).toBe(2)
     expect(count(search.key(args('books', 'a')))).toBe(1)
     expect(queries.getQueryData(search.key(args('films', 'a')))).toEqual({ found: '{"q":"a"}' })
+  })
+
+  it('a key of your own replaces it: a value that is new each time stays out', async () => {
+    const { api, sent } = echo()
+    const search = api.endpoint('POST /search')
+    const queries = client()
+    const query = (text: string, sentAt: number) =>
+      search.query({ json: { text, sentAt } }, { key: () => [...search.key.prefix, { text }] })
+    expect(query('a', 1).queryKey).toEqual(['POST', '/search', { text: 'a' }])
+
+    await queries.fetchQuery(query('a', 1))
+    expect(await queries.fetchQuery(query('a', 2))).toEqual({ found: '{"text":"a","sentAt":1}' })
+    expect(sent).toHaveLength(1)
   })
 
   it('the text of the body is not in the key', () => {

@@ -276,6 +276,9 @@ fun testUrlRootCoversPathsBelowAndQueryStrings() {
     check(PyreonQueryCache.under(root, "$root/1")) { "a URL root covers a path below it" }
     check(PyreonQueryCache.under(root, "$root?q=a")) { "a URL root covers its query strings" }
     check(!PyreonQueryCache.under(root, "GET:https://h/bookshelf")) { "segment-safe" }
+    val search = "POST:https://h/search"
+    check(PyreonQueryCache.under(search, "$search:973490cd1223b8f5e00fbb3f394e2de2")) { "a URL covers every body sent to it" }
+    check(!PyreonQueryCache.under(search, "$search-all:973490cd1223b8f5e00fbb3f394e2de2")) { "and no other URL's" }
     check(PyreonQueryCache.under("todo", "todo:8") && !PyreonQueryCache.under("todo", "todos")) { "`:` scoping unchanged" }
     var calls = 0
     val detail = PyreonQuery<Int>("$root/7", staleMillis = 60_000)

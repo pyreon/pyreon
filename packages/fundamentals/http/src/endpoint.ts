@@ -394,10 +394,12 @@ export interface Endpoint<
   readonly path: PathOf<S>
   /**
    * Cache key from scope/method/path/params/query/body; `.prefix` matches them
-   * all. A body is in it as a digest, so its text is not in the key. A file, a
-   * stream or bytes have no digest, and headers and cookies are not in the key:
-   * when they change the answer, pass `options.key` to `.query()`. Never put
-   * credentials in a key.
+   * all. A file, a stream or bytes, headers and cookies are not in it: when they
+   * change the answer, pass `options.key` to `.query()`.
+   *
+   * The key holds a digest of the body, not the body itself. It is there to tell
+   * two requests apart, not to hide anything: whoever can read the key can guess
+   * a very short body. Send secrets with a mutation, not with a query.
    */
   readonly key: ((...args: CallArgs<I & EndpointCallOptions>) => EndpointKey) & {
     readonly prefix: EndpointKey
@@ -407,7 +409,8 @@ export interface Endpoint<
    *
    * `options.key` receives the endpoint's key and returns the one to cache
    * under — `(base) => [...base, { tenant }]` when a header, a cookie, a file
-   * or the caller changes the result. Start from `base`, so invalidating the endpoint still
+   * or the caller changes the result, and `() => [...endpoint.key.prefix, id]`
+   * when the body has a value that is new each time. Start from `base`, so invalidating the endpoint still
    * matches; a loader that prefetches with the same `key` hits the hook's cache.
    */
   query(...args: [...CallArgs<I & EndpointCallOptions>, options?: EndpointQueryOptions]): QueryOptionsLike<TResponse>

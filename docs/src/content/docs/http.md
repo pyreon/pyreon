@@ -203,7 +203,7 @@ The live example above uses `@pyreon/http/mock` (see "Testing" below) so the pag
 
 ### What the key is made of
 
-`endpoint.query(args)` makes the key from the method, the path, `params`, `query` and the body. So two searches with different bodies are two queries, and a body that reads a signal is sent again when the signal changes:
+`endpoint.query(args)` makes the key from the method, the path, `params`, `query` and, since 0.62, the body. So two searches with different bodies are two queries, and a body that reads a signal is sent again when the signal changes:
 
 ```ts
 const search = api.endpoint('POST /search', { response: Results })
@@ -211,7 +211,20 @@ const search = api.endpoint('POST /search', { response: Results })
 useQuery(() => search.query({ json: { text: text(), page: page() } }))
 ```
 
-The key holds a short digest of the body, not its text. The order of the fields in an object makes no difference. `search.key({ json })` is the key of one search, and `search.key.prefix` matches all of them.
+The order of the fields in an object makes no difference. `search.key({ json })` is the key of one search, and `search.key.prefix` matches all of them.
+
+The key holds a digest of the body, not the body itself. It is there to tell two requests apart, not to hide anything: whoever can read the key can guess a very short body. Send secrets with a mutation, not with a query.
+
+A value that is new each time, such as the time or a random id, gives a new key each time, so no stored answer is found and the data of a page from the server is loaded once more in the browser. Send such a value as a header, or give the key yourself:
+
+```ts
+useQuery(() =>
+  search.query(
+    { json: { text: text(), sentAt: Date.now() } },
+    { key: () => [...search.key.prefix, { text: text() }] },
+  ),
+)
+```
 
 Headers and cookies are not in the key, and neither is a file, a stream or bytes. When one of them changes the answer, add what makes it different:
 
