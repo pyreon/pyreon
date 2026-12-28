@@ -109,7 +109,7 @@ Native-ported: reactivity, the 22 canonical primitives, `store`, `machine`, `sta
 | `new QueryClient()` / `<QueryClientProvider>` | ✅ accepted and emits nothing (the native query holds its own state), so one shared source still builds |
 | `useStream` over `@pyreon/http/stream` | ✅ lowers to `PyreonStream` |
 | `useMutation` over a same-file `@pyreon/http` endpoint | ✅ lowers to `PyreonMutation` |
-| `useQueryClient()` with `invalidateQueries` and `clear` | ✅ lowers to `PyreonQueryCache`, see [query](/docs/query#multiplatform) |
+| `useQueryClient()` with `invalidateQueries`, and `clear` since 0.62 | ✅ lowers to `PyreonQueryCache`, see [query](/docs/query#multiplatform) |
 | `useInfiniteQuery<Page>` with a fixed key and a plain GET `fetch` whose URL contains `pageParam` | ✅ lowers to `PyreonInfiniteQuery`; other shapes warn by name |
 | `useQueries`, query persistence/devtools | ❌ no native lowering — the compiler warns by name; call them only behind `<Web>` or hand-roll from signals + `useFetch` |
 

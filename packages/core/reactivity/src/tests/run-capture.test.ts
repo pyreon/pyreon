@@ -1,13 +1,13 @@
 import {
   effect,
   onCleanup,
-  type RunCapture,
   signal,
   type SubscriberHost,
 } from '../index'
 import {
   _captureRun,
   _frameReads,
+  _newRun,
   _releaseRun,
   _replayReads,
   _sampleReads,
@@ -19,13 +19,11 @@ import { runCollect } from '../tracking'
 // reads and whatever it registered to the binding that owns it). These pin the
 // contracts at the reactivity layer, independent of the DOM consumers.
 
-const fresh = (): RunCapture => ({ inner: null, cleanups: null })
-
 describe('_captureRun / _releaseRun', () => {
   test('records effects and onCleanups instead of registering them in the caller frame', () => {
     const log: string[] = []
     const s = signal(0)
-    const run = fresh()
+    const run = _newRun()
     const outer = effect(() => {
       _captureRun(() => {
         effect(() => {
@@ -55,16 +53,16 @@ describe('_captureRun / _releaseRun', () => {
   })
 
   test('a run that registers nothing captures nothing', () => {
-    const run = fresh()
+    const run = _newRun()
     expect(_captureRun(() => 42, run)).toBe(42)
-    expect(run).toEqual({ inner: null, cleanups: null })
+    expect(run).toMatchObject({ inner: null, cleanups: null })
     _releaseRun(run) // no-op
-    expect(run).toEqual({ inner: null, cleanups: null })
+    expect(run).toMatchObject({ inner: null, cleanups: null })
   })
 
   test('a throwing run still records what it registered, and restores the frames', () => {
     const log: string[] = []
-    const run = fresh()
+    const run = _newRun()
     expect(() =>
       _captureRun(() => {
         onCleanup(() => log.push('cleanup'))
