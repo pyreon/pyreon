@@ -123,10 +123,12 @@ let hasHintedField = false
 export function hintUntrackedField(el: Element): void {
   if (tracked || hasHintedField || !el.matches('input:not([type=hidden]),textarea,select')) return
   hasHintedField = true
-  // oxlint-disable-next-line no-console
-  console.warn(
-    `[Pyreon] What a visitor types into this <${el.localName}> before the page is hydrated is lost, because the compiler did not see the field: its tag is only known when the app runs, or the app is not compiled. Call trackVisitorChanges() from '@pyreon/runtime-dom' once, before hydrateRoot().`,
-  )
+  if (process.env.NODE_ENV !== 'production') {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon] What a visitor types into this <${el.localName}> before the page is hydrated is lost, because the compiler did not see the field: its tag is only known when the app runs, or the app is not compiled. Call trackVisitorChanges() from '@pyreon/runtime-dom' once, before hydrateRoot().`,
+    )
+  }
 }
 
 /**
