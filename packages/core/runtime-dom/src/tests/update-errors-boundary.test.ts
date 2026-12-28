@@ -5,7 +5,7 @@
  */
 import * as Core from '@pyreon/core'
 import { ErrorBoundaryContext } from '@pyreon/core/internal'
-import { batch, computed, effect, effectScope, onScopeDispose, renderEffect, setErrorHandler, signal, wrapSignal } from '@pyreon/reactivity'
+import { batch, computed, createSelector, effect, effectScope, onScopeDispose, renderEffect, setErrorHandler, signal, wrapSignal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _bindDirect, _setText, _tpl, hydrateRoot, KeepAlive, mount, Transition } from '../index'
@@ -71,14 +71,14 @@ interface User {
   name: string
 }
 
-function world(path: Path, page: string, more = '', ssr = false) {
+function world(path: Path, page: string, more = '', ssr = false, extra: Record<string, unknown> = {}) {
   const user = signal<User | null>({ name: 'Ann' })
   const Reads2 = () => {
     throw new TypeError(`Cannot read properties of null (reading 'name')`)
   }
   const w = { log: [] as string[], user, other: signal(1) }
   const { ErrorBoundary, For, Match, onMount, onUnmount, Show, Switch } = Core
-  const names = { ...w, computed, effect, ErrorBoundary, ErrorBoundaryContext, For, KeepAlive, Match, onMount, onUnmount, provide: Core.provide, Reads2, Show, signal, Switch, Transition }
+  const names = { ...w, ...extra, computed, effect, ErrorBoundary, ErrorBoundaryContext, For, KeepAlive, Match, onMount, onUnmount, provide: Core.provide, Reads2, Show, signal, Switch, Transition }
   // Only the compiler makes a plain read follow its signal.
   const parts = path === 'compiled' ? PARTS : PARTS.replace(/\{(n|twice)\(\)\}/g, '{() => $1()}')
   const App = build(path, `${parts}\n${more}\nexport const App = () => <main>${page}<i>{() => 'other ' + other()}</i></main>`, names, ssr)
@@ -209,6 +209,63 @@ describe('what the compiler binds in a way of its own', () => {
     w.user.set(null)
     expect(hasFailed()).toBe(NO_USER)
     expect(reports).toEqual(['ErrorBoundary render'])
+  })
+})
+
+describe('a binding of createSelector()', () => {
+  const ROW: Record<string, string> = {
+    'a class': `<p class={isChosen(props.id) ? user().name : 'off'}>row</p>`,
+    'a text': `<p>{isChosen(props.id) ? user().name : 'off'}</p>`,
+  }
+  // Made outside every boundary, as for the rows of a list. The compiler binds each row with `isChosen.subscribe()`.
+  const more = (row: string) => `const isChosen = createSelector(chosen)
+const Row = (props) => ${row}
+const Rows = () => <Bounded><Row id={1} /><Row id={2} /></Bounded>`
+
+  function rows(row: string, page = '<Bounded><Rows /></Bounded>', first = 0) {
+    const chosen = signal(first)
+    const w = world('compiled', page, more(row), false, { chosen, createSelector })
+    if (first) w.user.set(null)
+    stop = mount(Core.h(w.App, null), host)
+
+    return { ...w, chosen }
+  }
+
+  it.each(Object.keys(ROW))('%s: the nearest boundary shows what it throws, once', (name) => {
+    const { chosen, user } = rows(ROW[name]!)
+    user.set(null)
+    expect(hasFailed()).toBeUndefined()
+    chosen.set(1)
+    expect(host.innerHTML.match(/<b>/g)).toHaveLength(1)
+    expect(host.querySelector('p')).toBeNull()
+    expect([hasFailed(), reports, told]).toEqual([NO_USER, ['ErrorBoundary render'], []])
+  })
+
+  it('without a boundary: the handler hears it, and the row that is chosen instead shows it', () => {
+    const { chosen, user } = rows(`<p class={isChosen(props.id) ? 'on' : user().name}>row</p>`, '<div><Row id={1} /><Row id={2} /></div>')
+    chosen.set(1)
+    user.set(null)
+    chosen.set(2)
+    expect([...host.querySelectorAll('p')].map((p) => p.className)).toEqual(['on', 'on'])
+    expect(told).toEqual(["Cannot read properties of null (reading 'name')"])
+  })
+
+  it('that the same update removes: nobody is told', () => {
+    const { chosen, other, user } = rows(ROW['a class']!, '<Bounded><div>{() => other() > 1 ? null : <Row id={1} />}</div></Bounded>')
+    batch(() => {
+      user.set(null)
+      chosen.set(1)
+      other.set(2)
+    })
+    expect([hasFailed(), reports, told]).toEqual([undefined, [], []])
+  })
+
+  it('that fails while it is built: the boundary shows it, and it does not run again', () => {
+    const { chosen } = rows(ROW['a class']!, '<ErrorBoundary fallback={() => <u>outside</u>}><Rows /></ErrorBoundary>', 1)
+    expect(hasFailed()).toBe(NO_USER)
+    chosen.set(2)
+    chosen.set(1)
+    expect([hasFailed(), host.querySelector('u'), told]).toEqual([NO_USER, null, []])
   })
 })
 

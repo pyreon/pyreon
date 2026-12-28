@@ -1,6 +1,7 @@
-import { effect } from './effect'
+import { type Answer, _contentOwner, _reportLater, _waits, type QueuedEffect } from './batch'
+import { _errorHandler, effect } from './effect'
 import { _rdSelectorUpdater } from './reactive-devtools'
-import { _boundListener } from './scope'
+import { _boundListener, getContextOwner } from './scope'
 import { type SubscriberHost, trackSubscriber } from './tracking'
 
 /**
@@ -71,8 +72,13 @@ const SWEEP_FLOOR = 512
  * see the `boundSubs` declaration for why that is load-bearing.
  */
 interface BoundHolder {
-  fn: ((matches: boolean) => void) | Set<(matches: boolean) => void> | null
+  fn: Updater | Map<Updater, Answer> | null
+  /** Where `fn` was made (`Answer` in ./batch): asked when it fails. In a Map each has its own. */
+  owner: Answer[0]
+  place: Answer[1]
 }
+
+type Updater = (matches: boolean) => void
 
 /** Selector predicate with `dispose()` + `subscribe()` methods. */
 export interface Selector<T> {
@@ -97,7 +103,7 @@ export interface Selector<T> {
    * then again only when the selection actually crosses this key.
    *
    * Per-row cost in the dominant one-subscriber-per-key shape is one `Map.set`
-   * of a small holder plus one dispose closure — a Set is allocated only when a
+   * of a small holder plus one dispose closure — a Map is allocated only when a
    * SECOND subscriber binds the same key. UNSUBSCRIBING touches no map at all
    * (the disposer clears one field on its holder), which is what keeps tearing
    * down an N-row list off the hashed-delete path.
@@ -165,7 +171,7 @@ export function createSelector<T>(source: () => T): Selector<T> {
   //
   // Inline-first-subscriber storage (the signal `_d1` trick): the DOMINANT shape
   // is <For> rows where every key has EXACTLY ONE subscriber, so `holder.fn`
-  // stores a bare function; it promotes to a Set only when a SECOND subscriber
+  // stores a bare function; it promotes to a Map only when a SECOND subscriber
   // arrives for the same key.
   //
   // The value is a HOLDER rather than the updater itself so that UNSUBSCRIBING
@@ -265,17 +271,43 @@ export function createSelector<T>(source: () => T): Selector<T> {
     // updater can run with zero closure overhead per fire.
     // One extra field deref per SELECTION CHANGE (not per key, not per row) —
     // the holder indirection is paid exactly twice here.
-    const oldBoundBucket = boundSubs.get(old)?.fn
-    const newBoundBucket = boundSubs.get(next)?.fn
-    if (oldBoundBucket) {
-      if (typeof oldBoundBucket === 'function') oldBoundBucket(false)
-      else for (const fn of oldBoundBucket) fn(false)
-    }
-    if (newBoundBucket) {
-      if (typeof newBoundBucket === 'function') newBoundBucket(true)
-      else for (const fn of newBoundBucket) fn(true)
-    }
+    const oldHolder = boundSubs.get(old)
+    const newHolder = boundSubs.get(next)
+    if (oldHolder) tellBound(oldHolder, old, false)
+    if (newHolder) tellBound(newHolder, next, true)
   })
+
+  /** Like any other binding: what one throws stops no other. */
+  const tellBound = (h: BoundHolder, key: T, matches: boolean): void => {
+    const { fn } = h
+    if (typeof fn === 'function') {
+      try {
+        fn(matches)
+      } catch (err) {
+        boundFailed(h, key, fn, h.owner, h.place, err)
+      }
+    } else if (fn !== null) {
+      for (const [one, [owner, place]] of fn) {
+        try {
+          one(matches)
+        } catch (err) {
+          boundFailed(h, key, one, owner, place, err)
+        }
+      }
+    }
+  }
+
+  /** It is told at the end of the update, when the updater is still there. */
+  const boundFailed = (h: BoundHolder, key: T, fn: Updater, owner: Answer[0], place: Answer[1], err: unknown): void => {
+    const isThere = (): boolean => h.fn === fn || (h.fn instanceof Map && h.fn.has(fn))
+    // Made only for one that failed: it says where that is, and can run it again.
+    const run: QueuedEffect = () => {
+      if (!_waits(owner, run, place) && isThere()) fn(Object.is(current, key))
+    }
+    _reportLater(() => {
+      if (isThere()) _errorHandler(err, run)
+    })
+  }
 
   /**
    * Drop every key whose tracked-subscriber bucket is empty.
@@ -336,15 +368,21 @@ export function createSelector<T>(source: () => T): Selector<T> {
     // reactive-graph node with an edge from the source effect (this channel
     // bypasses every subscriber slot). Folds away in production.
     if (process.env.NODE_ENV !== 'production') updater = _rdSelectorUpdater(updater, sourceEffect)
+    // The first call, with the state of now, same shape as `_bindDirect` /
+    // `_bindText`. Before anything knows the updater: when it throws, nobody
+    // gets a disposer for it.
+    const matches = Object.is(current, value)
+    updater(matches)
     if (disposed) {
-      // Selector is disposed — call updater once with the stale-last value,
-      // then return a no-op dispose. Matches the documented contract that
-      // post-dispose calls return the last known result.
-      updater(Object.is(current, value))
+      // Selector is disposed — that was the stale-last value. Return a no-op
+      // dispose. Matches the documented contract that post-dispose calls return
+      // the last known result.
       return () => {
         /* no-op */
       }
     }
+    const owner = _contentOwner()
+    const place = getContextOwner()
     let holder = boundSubs.get(value)
     if (holder === undefined) {
       // NEW key — the only place the map can grow, so (as with `subs`) the
@@ -352,29 +390,30 @@ export function createSelector<T>(source: () => T): Selector<T> {
       // mid-notification: the source effect holds bucket references across its
       // two `boundSubs.get` calls and must not have the map swapped underneath.
       if (!notifying && deadBound >= SWEEP_FLOOR && deadBound > liveBound) sweepBound()
-      // First subscriber for this key — store the bare updater (no Set).
-      holder = { fn: updater }
+      // First subscriber for this key — store the bare updater (no Map).
+      holder = { fn: updater, owner, place }
       boundSubs.set(value, holder)
       liveBound++
     } else if (holder.fn === null) {
       // Reviving a holder left dead by an earlier unsubscribe — it is still in
       // the map, so no map write is needed, only the accounting.
       holder.fn = updater
+      holder.owner = owner
+      holder.place = place
       liveBound++
       deadBound--
     } else if (typeof holder.fn === 'function') {
-      // Second subscriber — promote to a Set holding both. The holder stays
+      // Second subscriber — promote to a Map holding both. The holder stays
       // live, so the live/dead counts are unchanged.
-      const promoted = new Set<(matches: boolean) => void>()
-      promoted.add(holder.fn)
-      promoted.add(updater)
+      const promoted = new Map<Updater, Answer>([[holder.fn, [holder.owner, holder.place]]])
+      promoted.set(updater, [owner, place])
       holder.fn = promoted
+      holder.owner = holder.place = null
     } else {
-      holder.fn.add(updater)
+      holder.fn.set(updater, [owner, place])
     }
-    // Initial inline call — consumer expects the updater to run synchronously
-    // with the current state, same shape as `_bindDirect` / `_bindText`.
-    updater(Object.is(current, value))
+    // The first call wrote what the selector reads.
+    if (Object.is(current, value) !== matches) updater(!matches)
     const h = holder
     return () => {
       // NO map lookup: the holder is closed over. `h.fn === updater` is the
@@ -383,11 +422,13 @@ export function createSelector<T>(source: () => T): Selector<T> {
       // else, matches nothing and correctly no-ops.
       const bucket = h.fn
       if (bucket === updater) {
+        // The place too: a dead holder must not hold the page around the row.
         h.fn = null
+        h.owner = h.place = null
         releaseBound()
       } else if (bucket !== null && typeof bucket !== 'function') {
         bucket.delete(updater)
-        // Last subscriber of a promoted key left — drop the now-empty Set so
+        // Last subscriber of a promoted key left — drop the now-empty Map so
         // the holder stops retaining it and the key becomes sweepable.
         if (bucket.size === 0) {
           h.fn = null
