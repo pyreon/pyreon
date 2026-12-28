@@ -10,8 +10,8 @@
 import type { VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { _appComponent, _isVNode } from '@pyreon/core/internal'
-import { isEmpty, omit, render } from '@pyreon/ui-core'
-import { renderChild as renderWith } from '@pyreon/ui-core/internal'
+import { isEmpty, omit } from '@pyreon/ui-core'
+import { renderPlain } from '@pyreon/ui-core/internal'
 import { hasGetterProps } from '../../utils'
 import type {
   ChildrenProps,
@@ -83,9 +83,9 @@ const attachItemProps: AttachItemProps = ({ i, length }: { i: number; length: nu
   }
 }
 
-/** One item: `component`, or the element of that name. To `render` a string is text, as it is among the children. */
+/** One item: `component`, or the element of that name. To `renderPlain` a string is text, as it is among the children. */
 const renderItemAs = (component: ElementType | undefined, props: Record<string, unknown>): VNodeChild => {
-  if (typeof component !== 'string') return render(component, props)
+  if (typeof component !== 'string') return renderPlain(component, props)
   // No `key` on the element, see renderChild.
   const { key: _key, children, ...attributes } = props
 
@@ -99,18 +99,22 @@ const HTML_FIELD = /^(?:innerhtml|dangerouslysetinnerhtml|srcdoc)$/i
 /** Development only: the warnings already printed, so that a long list prints one. */
 let told: Set<string> | undefined
 
+const warnOnce = (message: string) => {
+  told ??= new Set()
+  // oxlint-disable-next-line no-console
+  if (!told.has(message)) console.warn(message)
+  told.add(message)
+}
+
 /** What an item gives to `component`: to a component all its fields, to an element only text and attributes. */
 const fieldsFor = (component: ElementType | undefined, item: ObjectValue): ObjectValue => {
   const html = typeof component === 'string' ? Object.keys(item).filter((name) => HTML_FIELD.test(name)) : []
   if (html.length === 0) return item
   if (process.env.NODE_ENV !== 'production') {
-    const message =
+    warnOnce(
       `[Pyreon] <List component="${component as string}"> left out \`${html.join('`, `')}\` of an item: with a tag name, the ` +
-      'fields of an item are text and attributes, not HTML. Pass it in `itemProps`, or use a component.'
-    told ??= new Set()
-    // oxlint-disable-next-line no-console
-    if (!told.has(message)) console.warn(message)
-    told.add(message)
+        'fields of an item are text and attributes, not HTML. Pass it in `itemProps`, or use a component.',
+    )
   }
 
   return omit(item, html) as ObjectValue
@@ -173,11 +177,15 @@ const Component = (props: LooseProps) => {
       return index
     }
 
-    const give = (child: VNodeChild, props: Record<string, unknown> | undefined) =>
-      renderWith(child, { component: props, element: props, each: true })
-
     const renderChild = (child: VNodeChild, total = 1, i = 0) => {
       if (!itemProps && !Wrapper) return child
+      if (process.env.NODE_ENV !== 'production' && itemProps && child && child !== true && typeof child !== 'function') {
+        warnOnce(
+          '[Pyreon] <List itemProps> does not reach a child that is written out, such as <li>…</li>: that one is made ' +
+            'before the list sees it. Pass the items as `data` with a `component`, and it gets `itemProps`. ' +
+            'Or write the props on the child.',
+        )
+      }
 
       const extendedProps = attachItemProps({
         i,
@@ -196,10 +204,10 @@ const Component = (props: LooseProps) => {
         // FROZEN. Iterator rows bake plain props (no per-row signals), so
         // whole-list replacement is the only correct reactive semantic. The
         // static path never used the keys (`mountChildren` is positional).
-        return <Wrapper {...finalWrapProps}>{give(child, finalItemProps)}</Wrapper>
+        return <Wrapper {...finalWrapProps}>{renderPlain(child, finalItemProps)}</Wrapper>
       }
 
-      return give(child, {
+      return renderPlain(child, {
         key: i,
         ...finalItemProps,
       })

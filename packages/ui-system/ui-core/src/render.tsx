@@ -41,8 +41,12 @@ const show = (content: unknown, attachProps: Attached | undefined, attach: typeo
 
 const render: Render = (content, attachProps) => show(content, attachProps, withProps)
 
-/** `render` without props. Apart, so that an app whose slots get no props does not carry `withProps`. */
-export const renderSlot = (content: unknown): VNodeChild => show(content, undefined, (one) => one as VNodeChild)
+/**
+ * `render` that leaves an element as it is: only a component or a function gets the props. Apart, so that an app
+ * which needs no more does not carry `withProps`.
+ */
+export const renderPlain = (content: unknown, attachProps?: Attached): VNodeChild =>
+  show(content, attachProps, (one) => one as VNodeChild)
 
 /** A function that asks for no props and does not say that it is a component, as the compiler makes one of `{open() ? … : …}`. */
 const isBare = (value: unknown): value is (props?: Attached) => unknown =>
