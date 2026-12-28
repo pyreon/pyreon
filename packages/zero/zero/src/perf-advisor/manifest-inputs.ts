@@ -12,7 +12,7 @@
  *   - `jsBytes`  — total bytes of the chunk's STATIC closure (the JS the
  *      browser actually loads for that route). Static-only — `dynamicImports`
  *      (islands / lazy) are deliberately NOT followed, same rule as
- *      `ssg-modulepreload`.
+ *      the preloads (`client-files.ts`).
  *   - `cssText`  — concatenated CSS emitted for the closure (for the CLS scan).
  *
  * `collapseEnabled` / `collapsibleSiteCount` / `heroImage` are left at
@@ -20,30 +20,8 @@
  * parsing the next increment adds; their check functions already ship in
  * `checks.ts`.
  */
-import type { ViteManifest } from '../ssg-modulepreload'
+import { type ViteManifest, staticFiles } from '../client-files'
 import type { RouteAdvisorInput } from './checks'
-
-/** Walk the STATIC-import closure of `entryKey`, collecting emitted JS + CSS files. */
-function closureFiles(manifest: ViteManifest, entryKey: string): { js: string[]; css: string[] } {
-  const js = new Set<string>()
-  const css = new Set<string>()
-  const visited = new Set<string>()
-  const stack = [entryKey]
-  while (stack.length > 0) {
-    const key = stack.pop()!
-    if (visited.has(key)) continue
-    visited.add(key)
-    const chunk = manifest[key]
-    if (!chunk) continue
-    if (chunk.file?.endsWith('.js')) js.add(chunk.file)
-    for (const c of chunk.css ?? []) css.add(c)
-    // STATIC imports only — NEVER chunk.dynamicImports (islands / lazy).
-    for (const imp of chunk.imports ?? []) {
-      if (!visited.has(imp)) stack.push(imp)
-    }
-  }
-  return { js: [...js], css: [...css] }
-}
 
 /** Derive a human-readable route label for a manifest entry chunk. */
 export function routeLabelForChunk(key: string, chunk: ViteManifest[string]): string {
@@ -75,9 +53,9 @@ export function collectRouteInputsFromManifest(args: CollectRouteInputsArgs): Ro
   const inputs: RouteAdvisorInput[] = []
   for (const [key, chunk] of Object.entries(manifest)) {
     if (!chunk.isEntry && !chunk.isDynamicEntry) continue
-    const { js, css } = closureFiles(manifest, key)
+    const { js, css } = staticFiles(manifest, [key])
     let jsBytes = 0
-    for (const f of js) jsBytes += fileSize(f)
+    for (const f of js) if (f.endsWith('.js')) jsBytes += fileSize(f)
     const input: RouteAdvisorInput = {
       path: routeLabelForChunk(key, chunk),
       // collapse + hero inputs are populated by a later increment; defaulted

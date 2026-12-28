@@ -10,8 +10,8 @@
  * This module is intentionally PURE: every check is `(RouteAdvisorInput)
  * → AdvisorFinding | null` over already-gathered inputs. The Vite
  * `closeBundle` wiring that populates the input from the manifest + dist
- * (per-route chunk closure via `ssg-modulepreload`'s
- * `collectStaticChunkClosure`, collapsible-site counts via the compiler's
+ * (per-route chunk closure via `client-files`'
+ * `staticFiles`, collapsible-site counts via the compiler's
  * `scanCollapsibleSites`, emitted image formats via the image plugin) is
  * a separate layer — keeping the LOGIC pure makes it fixture-testable
  * without a real build, and lets both the build plugin AND a future

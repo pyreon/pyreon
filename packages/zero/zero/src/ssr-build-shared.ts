@@ -272,9 +272,12 @@ export interface BuildSsrBundleOptions {
   /**
    * Extra compile-time constants for the server bundle, merged into its
    * `define`. The SSR post-step passes `__ZERO_CLIENT_PRELOAD__` (the
-   * client-start modulepreload sets read from the client manifest, #4371).
+   * client-start modulepreload sets read from the client manifest, #4371),
+   * and both builds `__ZERO_CLIENT_STYLES__` (`page-styles.ts`).
    */
   define?: Record<string, string>
+  /** Plugins of this build alone. */
+  plugins?: Plugin[]
 }
 
 /**
@@ -793,6 +796,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // as a total Record.
       plugins: [
         ...packagePlugins(options),
+        ...(options.plugins ?? []),
         syntheticEntryResolvePlugin(options.entryPath, options.root),
         pyreon(innerPyreonOptions(forwardable)),
         zeroPlugin(innerZeroConfig),
@@ -841,6 +845,9 @@ export function syntheticEntryPath(dir: string, filename: string): string {
   const unique = `${process.pid}-${randomBytes(4).toString('hex')}`
   return join(dir, filename.replace(/\.js$/, `-${unique}.js`))
 }
+
+/** What {@link syntheticEntryPath} makes of a name: another one in every build, so it must not get into the output. */
+export const SYNTHETIC_ENTRY_NAME = /__pyreon-zero-ss[gr]-entry-\d+-[\da-f]{8}/
 
 /**
  * Resolve the synthetic entry's bare imports (`@pyreon/zero/server`,
@@ -937,11 +944,13 @@ export function injectIntoTemplate(
     htmlAttrs?: Record<string, string> | undefined
     /** `useHead({ bodyAttrs })` — written into the template's `<body>` tag. */
     bodyAttrs?: Record<string, string> | undefined
+    /** The links of the page's stylesheets, for the end of the template's `<head>`. */
+    styles?: string | undefined
   },
 ): string {
-  const { appHtml: app, loaderScript: scripts, head, htmlAttrs, bodyAttrs } = result
+  const { appHtml: app, loaderScript: scripts, head, htmlAttrs, bodyAttrs, styles } = result
 
-  return _processTemplate(template, { head, app, scripts, htmlAttrs, bodyAttrs })
+  return _processTemplate(template, { head, app, scripts, htmlAttrs, bodyAttrs, styles })
 }
 
 /**

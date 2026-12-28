@@ -83,11 +83,13 @@ import { resolveConfig } from './config'
 import { consoleWarn } from './config-code'
 import { checkEntry, findServerEntry, readSecondCache, reportBundle } from './entry-source'
 import { hasServer } from './has-server'
+import { type FileAddress, type ViteManifest, fileAddress, readClientManifest } from './client-files'
 import { collectFileRouteModes } from './fs-router'
+import { serverPageStyles } from './page-styles'
 import { formatRouteModeTable } from './route-modes'
 import { writeServiceWorker } from './pwa'
 import { buildSsrBundle, materializeEntry, renderSsrEntrySource, runtimeConditions, syntheticEntryPath } from './ssr-build-shared'
-import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
+import { computeClientStartPreload } from './ssg-modulepreload'
 import { listMiddleware } from './server-config'
 import type { ZeroConfig } from './types'
 import { isHeaderOnlyMiddleware, sharedCacheMiddlewareWarning } from './shared-cache-gate'
@@ -156,6 +158,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // so it emits assets exactly as the outer build did. Route URLs read
   // `config.base`, the ROUTE base (see `routeBaseOf` in config.ts).
   let assetBase = '/'
+  /** The address of a file of the client build in the pages. */
+  let address!: FileAddress
   // Replaced in configResolved with Vite's logger (honours `logLevel`).
   // oxlint-disable-next-line no-console
   let logInfo: (msg: string) => void = (msg) => console.log(msg)
@@ -174,8 +178,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   let builtTemplate: string | undefined
   // The client build manifest, read in `writeBundle` too: the SSG plugin
   // (which enables it, for modulepreload) deletes it in its own closeBundle,
-  // which runs before ours. `build.manifest` decides its file name.
-  let manifestOption: BuildOptions['manifest'] = false
+  // which runs before ours.
   let clientManifest: ViteManifest | undefined
   // Capture inner-build state once at plugin instantiation. The inner
   // build re-loads zero's plugin chain (same as SSG); without this gate
@@ -245,8 +248,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
       adoptRouteBase(config, userConfig.base, resolved.base)
       assetBase = resolved.base
+      address = fileAddress(assetBase, resolved.experimental.renderBuiltUrl)
       resolvedPlugins = resolved.plugins as readonly Plugin[]
-      manifestOption = resolved.build.manifest
     },
 
     // Snapshot the production SSR template the moment the client build has
@@ -268,18 +271,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       } catch {
         builtTemplate = undefined
       }
-      clientManifest = undefined
-      if (manifestOption) {
-        const file = typeof manifestOption === 'string' ? manifestOption : '.vite/manifest.json'
-        try {
-          clientManifest = JSON.parse(
-            await readFile(join(outputOptions.dir ?? distDir, file), 'utf-8'),
-          ) as ViteManifest
-        } catch {
-          // No manifest: server-rendered pages get no client-start preloads.
-          clientManifest = undefined
-        }
-      }
+      clientManifest = await readClientManifest(outputOptions.dir ?? distDir, thisBuild.build.manifest)
     },
 
     async closeBundle() {
@@ -379,9 +371,15 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       // per page. Empty when the entry is not lazy.
       const clientPreload =
         clientManifest && builtTemplate
-          ? computeClientStartPreload(clientManifest, builtTemplate, assetBase)
+          ? computeClientStartPreload(clientManifest, builtTemplate, address)
           : undefined
+      const styles = await serverPageStyles(
+        { root, outDir: distDir, manifest: clientManifest, address, nonce: thisBuild.html?.cspNonce },
+        config,
+        mode,
+      )
       const define = {
+        ...styles.define,
         ...(clientPreload && (clientPreload.app.length > 0 || clientPreload.islands.length > 0)
           ? { __ZERO_CLIENT_PRELOAD__: JSON.stringify(clientPreload) }
           : {}),
@@ -406,6 +404,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
             base: assetBase,
             edge: true,
             define,
+            plugins: styles.plugins,
           })
         }
         await buildSsrBundle({
@@ -426,6 +425,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           conditions: runtimeConditions(adapter.capabilities),
           warn: logWarn,
           define,
+          plugins: styles.plugins,
         })
       } catch (buildError) {
         // Surface with structured context — mode + entry + output +

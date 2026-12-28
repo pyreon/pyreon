@@ -1,0 +1,28 @@
+/** Builds the route-styles fixture with zero's SOURCE. */
+import pyreon from '@pyreon/vite-plugin'
+import { type UserConfig, build } from 'vite'
+import { testCacheDir } from '../../vite-test-cache'
+import type { ZeroConfig } from '../../../types'
+import { zeroPlugin } from '../../../vite-plugin'
+
+const FIXTURE = import.meta.dirname
+
+/** `zero` is the app's `zero({ … })`, `vite` what its Vite config adds. */
+export async function buildRouteStylesFixture(outDir: string, zero: ZeroConfig, vite: UserConfig = {}): Promise<void> {
+  await build({
+    ...vite,
+    cacheDir: testCacheDir(),
+    root: FIXTURE,
+    configFile: false,
+    logLevel: 'error',
+    plugins: [pyreon(), ...zeroPlugin(zero)],
+    resolve: { conditions: ['bun'] },
+    define: { 'globalThis.__PYREON_USERS__': 'false' },
+    build: { assetsInlineLimit: 0, ...vite.build, outDir, emptyOutDir: true },
+  })
+}
+
+if (import.meta.main) {
+  const [outDir, zero, vite] = process.argv.slice(2)
+  await buildRouteStylesFixture(outDir ?? '', JSON.parse(zero ?? '{}') as ZeroConfig, JSON.parse(vite ?? '{}') as UserConfig)
+}
