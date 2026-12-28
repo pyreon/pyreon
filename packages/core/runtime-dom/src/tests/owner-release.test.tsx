@@ -55,6 +55,11 @@ const CASES: [string, string, string][] = [
     `const Row = () => { const late = signal('x'); const v = <p>{late()}</p>; kept.push(v); writes[1] = () => { late.set(<i>{label()}</i>); late.set(<b>{label()}</b>) }; return v }`,
     '{() => <Row/>}',
   ],
+  [
+    'JSX with an accessor that shows text and then JSX',
+    `const Row = () => { const late = signal(false); const v = <p>{() => { if (!late()) return 'x'; return <i>{() => label()}</i> }}</p>; kept.push(v); writes[1] = () => { late.set(true); label.set('c') }; return v }`,
+    '{() => <Row/>}',
+  ],
   ['JSX that the module holds', 'const items = Array.from({ length: 8 }, () => <p>{() => label()}</p>)\nkept.push(items)', '{items[p.i]}'],
   ['JSX without a binding that the module holds', 'const items = Array.from({ length: 8 }, () => <p>x</p>)\nkept.push(items)', '{items[p.i]}'],
   [
