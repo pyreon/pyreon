@@ -502,6 +502,13 @@ function valueLabel(text: string, at: Pt, align: 'start' | 'middle' | 'end', bas
   return { kind: 'text', text, at, fill: t.label, size: t.fontSize, align, baseline }
 }
 
+/** The value of a bar, past its free end: `positive` is the direction the bar grows in (`growsToward`), as for `themeCorners`. */
+function barLabel(text: string, r: Rect, positive: boolean, horizontal: boolean, t: ChartTheme): DrawCmd {
+  if (horizontal) return valueLabel(text, { x: positive ? r.x + r.w + 4.0 : r.x - 4.0, y: r.y + r.h / 2.0 }, positive ? 'start' : 'end', 'middle', t)
+
+  return valueLabel(text, { x: r.x + r.w / 2.0, y: positive ? r.y - 4.0 : r.y + r.h + 4.0 }, 'middle', positive ? 'bottom' : 'top', t)
+}
+
 /** A value label tagged with its row key (a keyed spec only), so a keyed tween can hide it mid-morph as the web does. */
 function keyedLabel(key: string, cmd: DrawCmd): DrawCmd {
   switch (cmd.kind) {
@@ -1098,8 +1105,8 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
   // not "3".
   const spec = geometrySpec(raw)
   const printed = (k: number, i: number): Double => {
-    // Always in range: every caller's `i` indexes geometry built from the same values.
-    return raw.series[k]!.values[i]!
+    // A series that is shorter than its set has no value to print there.
+    return i < raw.series[k]!.values.length ? raw.series[k]!.values[i]! : NaN
   }
   const yDomain = resolveYDomain(spec)
   // Non-optional on purpose: when no right axis exists this aliases the left
@@ -1337,7 +1344,8 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
   // Before this, `horizontal` simply filtered stacked and grouped series out:
   // the chart drew its axes and nothing else, with no warning — a population
   // pyramid or a ranked breakdown rendered as an empty box.
-  const stackedSeries = spec.series.filter((s) => s.kind === 'stacked')
+  const stackedAt = indicesOf(spec, 'stacked')
+  const stackedSeries = stackedAt.map((k) => spec.series[k]!)
   if (stackedSeries.length > 0) {
     const stackSegs = spec.horizontal === true
       ? setLaidH(spec, 'stacked', plot, yDomain)
@@ -1353,13 +1361,16 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       // A stacked segment labels INSIDE itself: its value is the segment's
       // own, not the running total, and there is no outside edge to hang it
       // from that would not collide with the segment above.
-      if (stackedSeries[seg.seriesIndex]!.showValues === true && progress >= 1.0) {
-        const labS = valueLabel(fmtS(seg.value), { x: rS.x + rS.w / 2.0, y: rS.y + rS.h / 2.0 }, 'middle', 'middle', t)
+      // A normalized stack prints the share, which is what it shows.
+      const vS = raw.stackNormalize === true ? seg.value : printed(stackedAt[seg.seriesIndex]!, seg.datumIndex)
+      if (stackedSeries[seg.seriesIndex]!.showValues === true && progress >= 1.0 && isFiniteValue(vS)) {
+        const labS = valueLabel(fmtS(vS), { x: rS.x + rS.w / 2.0, y: rS.y + rS.h / 2.0 }, 'middle', 'middle', t)
         out.push(seg.datumIndex < rowKeys.length ? keyedLabel(rowKeys[seg.datumIndex]!, labS) : labS)
       }
     }
   }
-  const groupedSeries = spec.series.filter((s) => s.kind === 'grouped')
+  const groupedAt = indicesOf(spec, 'grouped')
+  const groupedSeries = groupedAt.map((k) => spec.series[k]!)
   if (groupedSeries.length > 0) {
     const groupSegs = spec.horizontal === true
       ? setLaidH(spec, 'grouped', plot, yDomain)
@@ -1373,9 +1384,10 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
       const lvlG = seriesEmphasisLevel(spec, groupedSeries[seg.seriesIndex]!, seg.datumIndex)
       if (lvlG > 0) out.push(emphasisOutline(rG, lvlG, t.label))
       // A grouped bar has a free outer edge, so it labels OUTSIDE like a
-      // plain bar — above a positive one, below a negative one.
-      if (groupedSeries[seg.seriesIndex]!.showValues === true && progress >= 1.0) {
-        const labG = valueLabel(fmtG(seg.value), { x: rG.x + rG.w / 2.0, y: seg.value < 0.0 ? rG.y + rG.h + 4.0 : rG.y - 4.0 }, 'middle', seg.value < 0.0 ? 'top' : 'bottom', t)
+      // plain bar.
+      const vG = printed(groupedAt[seg.seriesIndex]!, seg.datumIndex)
+      if (groupedSeries[seg.seriesIndex]!.showValues === true && progress >= 1.0 && isFiniteValue(vG)) {
+        const labG = barLabel(fmtG(vG), rG, growsToward(spec, groupedSeries[seg.seriesIndex]!, vG), spec.horizontal === true, t)
         out.push(seg.datumIndex < rowKeys.length ? keyedLabel(rowKeys[seg.datumIndex]!, labG) : labG)
       }
     }
@@ -1384,7 +1396,8 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
   // Stacked areas are laid out as a SET, like stacked bars: each band is
   // filled between the running total below it and its own top, so the
   // outline of the topmost series is the total.
-  const areaStack = spec.horizontal === true ? [] : spec.series.filter((s) => s.kind === 'stackedArea')
+  const areaAt = spec.horizontal === true ? [] : indicesOf(spec, 'stackedArea')
+  const areaStack = areaAt.map((k) => spec.series[k]!)
   if (areaStack.length > 0) {
     const levels = levelsOf(areaStack)
     // A band with nothing below it fills to zero, held inside the axis (ECharts' `origin: 'auto'`).
@@ -1415,7 +1428,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
         if (sA.showValues === true && progress >= 1.0) {
           const fmtA = spec.yFormat ?? plain
           for (let i = 0; i < upper.length; i++) {
-            const v = i < sA.values.length ? sA.values[i]! : NaN
+            const v = printed(areaAt[k]!, i)
             if (!isFiniteValue(v)) continue
             const labA = valueLabel(fmtA(v), { x: upper[i]!.x, y: (upper[i]!.y + lower[i]!.y) / 2.0 }, 'middle', 'middle', t)
             out.push(i < rowKeys.length ? keyedLabel(rowKeys[i]!, labA) : labA)
@@ -1485,9 +1498,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
           const v = printed(sIdx, i)
           // A gap has no value to print.
           if (!isFiniteValue(v)) continue
-          // The label sits just past the bar's far end — right of a positive
-          // bar, left of a negative one.
-          const labH = valueLabel(fmt(v), { x: v < 0.0 ? r.x - 4.0 : r.x + r.w + 4.0, y: r.y + r.h / 2.0 }, v < 0.0 ? 'end' : 'start', 'middle', t)
+          const labH = barLabel(fmt(v), r, growsToward(spec, s, v), true, t)
           out.push(i < rowKeys.length ? keyedLabel(rowKeys[i]!, labH) : labH)
         }
       }
@@ -1520,9 +1531,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
           const r = rects[i]!
           const v = printed(sIdx, i)
           if (!isFiniteValue(v)) continue
-          // A negative bar hangs below the zero line, so its label goes under
-          // its bottom edge — above the top would sit ON the zero line.
-          const labV = valueLabel(fmt(v), { x: r.x + r.w / 2.0, y: v < 0.0 ? r.y + r.h + 4.0 : r.y - 4.0 }, 'middle', v < 0.0 ? 'top' : 'bottom', t)
+          const labV = barLabel(fmt(v), r, growsToward(spec, s, v), false, t)
           out.push(i < rowKeys.length ? keyedLabel(rowKeys[i]!, labV) : labV)
         }
       }
@@ -1549,7 +1558,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
         if (s.showValues === true && progress >= 1.0) {
           const fmt = spec.yFormat ?? plain
           const v = printed(sIdx, st.datumIndex)
-          const labW = valueLabel(fmt(v), { x: st.rect.x + st.rect.w / 2.0, y: v < 0.0 ? st.rect.y + st.rect.h + 4.0 : st.rect.y - 4.0 }, 'middle', v < 0.0 ? 'top' : 'bottom', t)
+          const labW = barLabel(fmt(v), st.rect, growsToward(spec, s, v), false, t)
           out.push(st.datumIndex < rowKeys.length ? keyedLabel(rowKeys[st.datumIndex]!, labW) : labW)
         }
       }
