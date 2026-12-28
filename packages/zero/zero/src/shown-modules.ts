@@ -3,7 +3,7 @@
  * in the browser (`hydrate = 'islands'`).
  *
  * The server has a route file whole. A page shows what its component, its error
- * component and its `meta` use. What the other exports use runs around the page
+ * component, its loader and its `meta` use. What the other exports use runs around the page
  * (`UNSHOWN_ROUTE_EXPORTS`), and so does the handler of an action, which the
  * page only names. The rules are those for the browser's copy of a file:
  * `withoutServerExports` and `transformServerActions`.

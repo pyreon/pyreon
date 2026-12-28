@@ -32,7 +32,7 @@ const VALUES: Partial<Record<(typeof ROUTE_EXPORT_NAMES)[number], string>> = {
 }
 
 describe('a page shows', () => {
-  it.each(ROUTE_EXPORT_NAMES.map((name) => [name, name === 'error' || name === 'meta'] as const))(
+  it.each(ROUTE_EXPORT_NAMES.map((name) => [name, ['error', 'loader', 'meta'].includes(name)] as const))(
     'what its component uses; the files of `%s`: %s',
     async (name, isShown) => {
       const code = `import { defineAction } from '@pyreon/zero/actions'
@@ -49,21 +49,21 @@ export default () => <img src={own} />`
 import b from '../files/b.svg'
 const helper = () => a
 const Part = lazy(() => import('../files/part.tsx'))
-export const loader = () => helper()
+export const guard = () => helper()
 export function layout() { return <img src={helper()} alt={b}><Part /></img> }`
     expect(await shownFiles({ [PAGE]: code })).toEqual(['a.svg', 'b.svg', 'part.tsx'])
   })
 
-  it('a file that its component names in another way than its loader', async () => {
+  it('a file that its component names in another way than its guard', async () => {
     const code = `import a from '../files/a.svg'
 import again from '~/files/a.svg'
-export const loader = () => a
+export const guard = () => a
 export default () => <img src={again} />`
     expect(await shownFiles({ [PAGE]: code })).toEqual(['a.svg'])
   })
 
-  it('nothing of a loader or a guard from another file, and nothing of the handler of an action there', async () => {
-    const page = `export { loader, guard } from '../files/server.ts'
+  it('nothing of a guard or a middleware from another file, and nothing of the handler of an action there', async () => {
+    const page = `export { guard, middleware } from '../files/server.ts'
 import { save } from '../lib.ts'
 export default () => <Form action={save} />`
     const lib = `import { defineAction } from '@pyreon/zero/actions'
@@ -74,9 +74,9 @@ export const sign = icon`
     expect(await shownFiles({ [PAGE]: page, [LIB]: lib })).toEqual(['icon.svg'])
   })
 
-  it('the files of an `import.meta.glob` in its component, and not those in its loader', async () => {
-    const own = `import a from '../files/a.svg'\nexport const loader = () => a\n`
+  it('the files of an `import.meta.glob` in its component, and not those in its guard', async () => {
+    const own = `import a from '../files/a.svg'\nexport const guard = () => a\n`
     expect(await shownFiles({ [PAGE]: `${own}const all = import.meta.glob('../files/b.svg')\nexport default () => <Gallery all={all} />` })).toEqual(['b.svg'])
-    expect(await shownFiles({ [PAGE]: `export const loader = () => import.meta.glob('../files/b.svg')\nexport default () => <p />` })).toEqual([])
+    expect(await shownFiles({ [PAGE]: `export const guard = () => import.meta.glob('../files/b.svg')\nexport default () => <p />` })).toEqual([])
   })
 })

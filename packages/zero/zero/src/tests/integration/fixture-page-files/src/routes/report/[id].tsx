@@ -1,3 +1,4 @@
+import { useLoaderData } from '@pyreon/router'
 import { Form, defineAction } from '@pyreon/zero/actions'
 import ofAction from '../../files/of-action.svg'
 import ofComponent from '../../files/of-component.svg'
@@ -15,9 +16,13 @@ const helper = () => ofHelper
 
 export const meta = { title: 'Report', image: ofMeta }
 
-export const loader = () => ({ names: [ofLoader, Mail.name, ...Object.values(import.meta.glob('../../files/of-glob.svg', { eager: true }))] })
+export const loader = () => ({ hero: ofLoader })
 
-export const guard = () => ofGuard !== ''
+export const guard = () => {
+  const names = [ofGuard, Mail.name, ...Object.values(import.meta.glob('../../files/of-glob.svg', { eager: true }))]
+
+  return names.every((name) => name !== undefined)
+}
 
 export const middleware = [
   () => {
@@ -38,8 +43,11 @@ export const action = defineAction(() => ofAction)
 export const error = () => <img src={ofError} width="8" height="8" alt="" />
 
 export default function Report() {
+  const data = useLoaderData<{ hero: string }>()
+
   return (
     <main>
+      <img src={data().hero} width="8" height="8" alt="" />
       <img src={ofComponent} width="8" height="8" alt="" />
       <img src={helper()} width="8" height="8" alt="" />
       <Form action={action} />

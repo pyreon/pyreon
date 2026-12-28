@@ -1919,6 +1919,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // headers (`ssg.earlyHints`). Append-only under the concurrent worker pool
       // (single-threaded mutations — same safety rationale as errors[]).
       const earlyHints = new Map<string, EarlyHints>()
+      // The stylesheets of the written pages: the service worker keeps a page with them.
+      const linkedStyles = new Set<string>()
 
       const ogWidth = config.routeOg?.width ?? OG_DEFAULT_WIDTH
       const ogHeight = config.routeOg?.height ?? OG_DEFAULT_HEIGHT
@@ -2030,6 +2032,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             if (modules.length > 0) result.head = `${renderModulePreloadLinks(modules)}\n${result.head}`
           }
           const stylesheets = result.stylesheets ?? []
+          for (const href of stylesheets) linkedStyles.add(href)
           // Phase 6 — collect for the per-path `Link:` headers block
           // (`ssg.earlyHints`) written after the render loop.
           if (config.ssg?.earlyHints === true && modules.length + stylesheets.length > 0) {
@@ -2375,7 +2378,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           base: config.base,
           assetsDir: assetsDir ?? 'assets',
           includeHtml: true,
-          except: pageFiles,
+          except: new Set([...pageFiles].filter((file) => !linkedStyles.has(address(file)))),
         })
       }
 

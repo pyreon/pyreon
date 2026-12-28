@@ -16,7 +16,8 @@ import { buildRouteStylesFixture } from './fixture-route-styles/build'
 
 const TIMEOUT_MS = 180_000
 const LAZY = { entryClient: '/src/entry-client-lazy.ts' }
-const ISLANDS = { ...LAZY, routeRules: { '/**': { hydrate: 'islands' as const } } }
+const ISLANDS_ONLY = { routeRules: { '/**': { hydrate: 'islands' as const } } }
+const ISLANDS = { ...LAZY, ...ISLANDS_ONLY }
 
 const scratch = mkdtempSync(join(tmpdir(), 'pyreon-route-styles-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
@@ -118,8 +119,7 @@ describe.each<[name: string, zero: ZeroConfig]>([
 
 describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS }, () => {
   const ROOT = join(import.meta.dirname, 'fixture-page-files')
-  const ISLANDS_ONLY = { routeRules: { '/**': { hydrate: 'islands' as const } } }
-  const SHOWN = ['component', 'helper', 'meta', 'error']
+  const SHOWN = ['component', 'helper', 'meta', 'error', 'loader']
   /** Whose files are in the output: the export that uses them. */
   const of = (dist: string): string[] =>
     readdirSync(join(dist, 'assets')).flatMap((file) => {
@@ -137,7 +137,9 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
     const { dist, page } = await buildApp(zero, {}, ROOT)
     expect(of(dist).sort()).toEqual([...SHOWN].sort())
     expect(hrefs(await page('/report/1'))).toEqual([])
-    expect(await page('/report/1')).toMatch(/of-component-[\w-]+\.svg/)
+    const pictures = [...(await page('/report/1')).matchAll(/<img src="([^"]*)"/g)].map((m) => m[1]!)
+    expect(pictures.map((src) => /of-(\w+)-/.exec(src)?.[1])).toEqual(['loader', 'component', 'helper'])
+    for (const src of pictures) expect(readFileSync(join(dist, src), 'utf8')).toContain('<svg')
   })
 
   // The browser opens these pages itself: it runs their loader and their guard.
@@ -146,7 +148,7 @@ describe('assets of a page are those its component uses', { timeout: TIMEOUT_MS 
     ['server', { mode: 'ssr' }],
   ])('%s', async (_name, zero) => {
     const { dist } = await buildApp(zero, {}, ROOT)
-    expect(of(dist).sort()).toEqual([...SHOWN, 'glob', 'guard', 'loader', 'mail'].sort())
+    expect(of(dist).sort()).toEqual([...SHOWN, 'glob', 'guard', 'mail'].sort())
   })
 })
 
@@ -160,13 +162,22 @@ describe('the server build of an app whose every page is islands-only', { timeou
 
   it('fails when a plugin takes the place of their names away', async () => {
     const cut: UserConfig = { plugins: [{ name: 'cut', renderChunk: (code) => code.replaceAll('PYREON_CLIENT_STYLES', 'SOMETHING') }] }
-    await expect(buildApp({ mode: 'ssr', ...ISLANDS }, cut)).rejects.toThrow('[Pyreon] The server build has no list of the stylesheets of the pages')
+    await expect(buildApp({ mode: 'ssr', ...ISLANDS }, cut)).rejects.toThrow('[Pyreon] The server build has no place for the list of the stylesheets of the pages')
+  })
+
+  it('says what to add when the server entry of the app answers without `createServer`', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await buildApp({ mode: 'ssr', ...ISLANDS_ONLY }, {}, join(import.meta.dirname, 'fixture-own-entry'))
+    const said = warn.mock.calls.map(([text]) => String(text)).filter((text) => text.includes('stylesheets'))
+    warn.mockRestore()
+    expect(said).toEqual([expect.stringContaining('createServer({ routes, routeMiddleware, apiRoutes })')])
   })
 })
 
 describe('the files of single pages', { timeout: TIMEOUT_MS }, () => {
-  it.each<[mode: 'ssg' | 'ssr']>([['ssg'], ['ssr']])('are kept by the service worker when a page is visited, not before (%s, every page islands-only)', async (mode) => {
-    const pwa = { manifest: { name: 'Pages', icons: [] } }
+  const pwa = { manifest: { name: 'Pages', icons: [] } }
+  /** The list of the service worker, the stylesheets of a page and one of its pictures. */
+  async function build(mode: 'ssg' | 'ssr') {
     const { dist, page } = await buildApp({ mode, pwa, ...ISLANDS })
     const { precache } = JSON.parse(/const CFG = (.*);/.exec(readFileSync(join(dist, 'sw.js'), 'utf8'))![1]!) as { precache: string[] }
     // The files of the islands are in the client build, with their scripts.
@@ -174,7 +185,21 @@ describe('the files of single pages', { timeout: TIMEOUT_MS }, () => {
     expect(precache).toContain(entry)
     expect(precache.some((file) => /\/islands-runtime-[\w-]+\.js$/.test(file))).toBe(true)
     expect(own).toHaveLength(4)
-    for (const file of [...own, .../\/assets\/picture-[\w-]+\.svg/.exec(await page('/'))!]) expect(precache).not.toContain(file)
+    const picture = /\/assets\/picture-[\w-]+\.svg/.exec(await page('/'))![0]
+
+    return { precache, own, picture }
+  }
+
+  it('are kept by the service worker when a page is visited, not before (every page islands-only)', async () => {
+    const { precache, own, picture } = await build('ssr')
+    for (const file of [...own, picture]) expect(precache).not.toContain(file)
+  })
+
+  it('are kept from the start when they are the stylesheets of a page that is', async () => {
+    const { precache, own, picture } = await build('ssg')
+    expect(precache).toContain('/about/index.html')
+    for (const file of own) expect(precache).toContain(file)
+    expect(precache).not.toContain(picture)
   })
 })
 
