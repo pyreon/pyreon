@@ -299,9 +299,9 @@ describe('what a guard returns', () => {
 })
 
 describe('what a guard runs is lowered completely, or the compile stops', () => {
-  /** A statement neither target can express; the parser leaves it out with a warning. */
+  /** A statement neither target can express: the build stops where a guard reaches it, and says so in a warning elsewhere. */
   const LOST = 'outer: { if (!authed()) break outer }'
-  const PARTLY = /does not lower completely\. .*labeled statement/
+  const PARTLY = /a label \(`outer`\) on something other than a loop/
 
   it.each(TARGETS)('a function, a computed and a constant it reaches (%s)', (target) => {
     const reached: Record<string, [string, string]> = {
@@ -346,7 +346,7 @@ describe('what a guard runs is lowered completely, or the compile stops', () => 
       ),
       { target },
     )
-    expect(out.warnings.join('\n')).toContain('labeled statement')
+    expect(out.warnings.join('\n')).toContain('a label (`outer`)')
     expect(gate(out.code, '/admin', target)).toBe('auth.on')
   })
 })
@@ -403,7 +403,7 @@ export const useAuth = defineStore('auth', () => {
   })
 
   const REFUSED: Record<string, [string, string, RegExp]> = {
-    'a function that lowers in part': ["import { partly } from './auth'", '() => partly()', /^\[Pyreon\] \/app\/auth\.tsx: `partly`, which a route guard reads, cannot be lowered .*labeled statement/],
+    'a function that lowers in part': ["import { partly } from './auth'", '() => partly()', /^\[Pyreon\] \/app\/auth\.tsx: `partly`, which a route guard reads, cannot be lowered .*a label \(`outer`\)/],
     'a function reached through a third file': ["import { through } from './between'", '() => through()', /^\[Pyreon\] \/app\/auth\.tsx: `partly`/],
     'a store method that lowers in part': ["import { useAuth } from './store'", '() => useAuth().store.partly()', /^\[Pyreon\] \/app\/store\.tsx: `useAuth`.*`partly`, which it runs/],
     'state, which only its own file can read': ["import { authed as on } from './auth'", '() => on()', /a route guard cannot be lowered/],

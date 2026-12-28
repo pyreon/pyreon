@@ -4650,7 +4650,7 @@ let _typedClosureLet = false
 /** What a `for … in` walks over. Pairs are tuples of `key` and `value` (`walkedPairs`), as `PyreonMap` gives them. */
 function swiftWalked(iterable: ExprIR, indent: number): string {
   const nothing = walksNothing(iterable, _activeInferCtx)
-  if (nothing !== undefined) throw new Error(`[Pyreon] ${nothing}`)
+  if (nothing !== undefined) throw thrownIn(iterable, new Error(`[Pyreon] ${nothing}`))
   const pairs = walkedPairs(iterable, _activeInferCtx)
   if (pairs === undefined) return emitSwiftExpr(iterable, indent)
   if (pairs.from === 'fields') return `zip(${emitSwiftExpr(pairs.keys, indent)}, ${emitSwiftExpr(pairs.values, indent)}).map { (key: $0, value: $1) }`

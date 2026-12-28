@@ -1,7 +1,7 @@
 // Statements that Swift and Kotlin spell another way (`statement-forms.ts`): each case gives the web's value on both, or the
 // build stops with the line and what to write instead. No statement is left out.
 import { describe, expect, it } from 'vitest'
-import { canRunKotlinLite, canRunSwift, caseNames, emitCorpus, mismatches, runKotlinLite, runSwift, runWeb } from './differential-harness'
+import { canRunKotlin, canRunSwift, caseNames, emitCorpus, mismatches, runKotlin, runSwift, runWeb } from './differential-harness'
 import { transform } from './first-party-plugins'
 
 const TARGETS = ['swift', 'kotlin'] as const
@@ -95,7 +95,7 @@ describe('every statement gives the web result', () => {
   })
   it.each(TARGETS)('nothing is said about any of them (%s)', (target) => expect(emitCorpus(CORPUS, target).warnings).toEqual([]))
   it.runIf(canRunSwift())('Swift', { timeout: 180_000 }, () => expect(mismatches(names, web, runSwift(CORPUS))).toEqual([]))
-  it.runIf(canRunKotlinLite())('Kotlin', { timeout: 180_000 }, () => expect(mismatches(names, web, runKotlinLite(CORPUS))).toEqual([]))
+  it.runIf(canRunKotlin())('Kotlin', { timeout: 180_000 }, () => expect(mismatches(names, web, runKotlin(CORPUS))).toEqual([]))
 })
 
 const inFunction = (body: string): string => `import { Text } from '@pyreon/primitives'\nfunction f(xs: number[], m: Map<string, number>): number {\n  ${body}\n  return 0\n}\nexport function App() { return <Text>{f([1], new Map())}</Text> }`
@@ -136,7 +136,7 @@ describe('a loop that only counts stays a range', () => {
 
   it.each([
     ['a method that changes another list', 'const out: number[] = []; for (let i = 0; i < xs.length; i++) { out.push(xs[i]!) }'],
-    ['a function of the file, which cannot reach a parameter', 'for (let i = 0; i < xs.length; i++) { Math.max(i, 1) }'],
+    ['a call that changes nothing', 'for (let i = 0; i < xs.length; i++) { Math.max(i, 1) }'],
     ['a name that nothing assigns to', 'const n = xs.length; for (let i = 0; i < n; i++) { xs.push(i) }'],
     ['an item that is written', 'for (let i = 0; i < xs.length; i++) { xs[i] = 1 }'],
     ['a loop in a loop', 'let s = 0; for (let i = 0; i < xs.length; i++) { for (let j = 0; j < xs.length; j++) { s += i * j } }'],

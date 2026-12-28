@@ -3569,7 +3569,7 @@ let _typedLambdaLet = false
 /** What a `for (… in …)` walks over. Pairs are `Map.Entry` values (`walkedPairs`), in a list of their own: a loop may remove the entry it is at. */
 function kotlinWalked(iterable: ExprIR, indent: number): string {
   const nothing = walksNothing(iterable, _kotlinExprInferCtx)
-  if (nothing !== undefined) throw new Error(`[Pyreon] ${nothing}`)
+  if (nothing !== undefined) throw thrownIn(iterable, new Error(`[Pyreon] ${nothing}`))
   const pairs = walkedPairs(iterable, _kotlinExprInferCtx)
   if (pairs === undefined) return emitKotlinExpr(iterable, indent)
   const entry = 'java.util.AbstractMap.SimpleEntry'
