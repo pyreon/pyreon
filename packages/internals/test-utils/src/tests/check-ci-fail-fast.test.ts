@@ -293,6 +293,42 @@ describe('scheduling invariants', () => {
     ).toContain('native-rest cache ownership must follow membership, not batch name')
   })
 
+  describe('the checkout of Install', () => {
+    const message =
+      'Install must stop a hanging checkout at its own limit and try it once more, with the same inputs'
+    const start = ci.indexOf('      - name: Checkout\n        id: checkout\n')
+    const end = ci.indexOf('      - ', ci.indexOf('      - name: Checkout, second try\n') + 1)
+    const both = ci.slice(start, end)
+    const second = both.slice(both.indexOf('      - name: Checkout, second try\n'))
+    const first = both.slice(0, both.length - second.length)
+    const violations = (steps: string) =>
+      findCiSchedulingViolations(ci.slice(0, start) + steps + ci.slice(end), setup)
+
+    it('reads the two steps from the real workflow', () => {
+      expect(start).toBeGreaterThan(0)
+      expect(both.match(/uses: actions\/checkout@/g)).toHaveLength(2)
+      expect(violations(both)).toEqual([])
+    })
+
+    it.each([
+      ['no second try', first],
+      ['no limit on the first', first.replace('        timeout-minutes: 3\n', '') + second],
+      ['no limit on the second', first + second.replace('        timeout-minutes: 3\n', '')],
+      ['a limit as long as the job', both.replaceAll('timeout-minutes: 3', 'timeout-minutes: 15')],
+      ['a first try that ends the job', both.replace('        continue-on-error: true\n', '')],
+      [
+        'a second try that may fail',
+        first + second.replace('        timeout-minutes: 3\n', '        continue-on-error: true\n        timeout-minutes: 3\n'),
+      ],
+      ['a second try that runs every time', both.replace("        if: steps.checkout.outcome != 'success'\n", '')],
+      ['a second try with less history', first + second.replace('fetch-depth: 0', 'fetch-depth: 2')],
+      ['a second try with another version', first + second.replace(/checkout@\w+/, 'checkout@v7')],
+    ])('rejects %s', (_, steps) => {
+      expect(steps).not.toBe(both)
+      expect(violations(steps)).toContain(message)
+    })
+  })
+
   it('requires the scheduler result payload', () => {
     expect(
       findCiSchedulingViolations(ci.replace('NEEDS_JSON: ${{ toJSON(needs) }}', ''), setup),

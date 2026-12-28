@@ -60,10 +60,14 @@ name: Required Check Autoheal
 # One exception to "one genuinely failed job keeps the run red": a fail-closed
 # AGGREGATOR whose only cause is an unstarted job. Since 2026-12-22 the
 # required `iOS — xcodebuild (Simulator SDK)` is a Linux aggregator over two
-# macOS shards (`iOS shard a` / `iOS shard b`); a not-acquired shard makes it
-# fail by design. The aggregator is ignored ONLY when at least one other bad
-# job is a not-acquired one and no bad job is a real failure; the rerun then
-# re-runs the unstarted shard and the aggregator after it.
+# macOS shards (`iOS shard a` / `iOS shard b`), and the required `Android —
+# gradlew assembleDebug` one over two Linux emulator shards (`Android shard
+# a` / `Android shard b`); a not-acquired shard makes its aggregator fail by
+# design. Hosted Linux runners are rarely not acquired, but the annotation
+# is the same, so the Android aggregator follows the same rule. An
+# aggregator is ignored ONLY when at least one other bad job is a
+# not-acquired one and no bad job is a real failure; the rerun then re-runs
+# the unstarted shard and the aggregators after it.
 #
 # The decision logic is covered by
 # packages/internals/test-utils/src/tests/required-check-autoheal.test.ts,
@@ -182,7 +186,7 @@ jobs:
               }
               // Fail-closed aggregators over other jobs of the run: their red is
               // derived from the jobs they need, judged below on their own.
-              const aggregators = new Set(['iOS — xcodebuild (Simulator SDK)'])
+              const aggregators = new Set(['iOS — xcodebuild (Simulator SDK)', 'Android — gradlew assembleDebug'])
               const unstarted = []
               for (const j of bad) {
                 if (j.conclusion === 'failure' && aggregators.has(j.name)) continue
