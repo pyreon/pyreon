@@ -996,7 +996,7 @@ const isProd = import.meta.env.PROD
 const mode = import.meta.env.MODE
 ```
 
-In SSR mode, the server entry has access to all environment variables (not just `VITE_`-prefixed ones) through `process.env`, since it runs in Node.js:
+In SSR mode, the server entry reads what your shell or host sets from `process.env`, with any name. The `.env` files are not in there: load them with Vite's `loadEnv`, or start the server with `node --env-file`. An app on `@pyreon/zero` [has them there on your machine](/docs/zero#env-files-processenv-in-server-code).
 
 ```ts
 // src/entry-server.ts -- server-only env vars

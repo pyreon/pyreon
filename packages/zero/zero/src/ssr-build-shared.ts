@@ -28,7 +28,7 @@ import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { applyDocumentAttrs } from '@pyreon/head/ssr'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
-import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
 import { innerPyreonOptions, outerTold } from './inner-pyreon-options'
 import { isRoutePath } from './route-path'
@@ -208,6 +208,12 @@ export interface BuildSsrBundleOptions {
    * here so both builds agree on the asset prefix.
    */
   base?: string
+  /**
+   * The OUTER build's `mode`, `envDir` and `envPrefix`: which `.env` files
+   * there are and what `import.meta.env` and `publicEnv()` have from them, the
+   * same in the server's bundle as in the browser's.
+   */
+  env?: Pick<ResolvedConfig, 'mode' | 'envDir' | 'envPrefix'> | undefined
   assetsInlineLimit?: BuildOptions['assetsInlineLimit']
   /** The OUTER build's `build.assetsDir` — same URL-consistency rationale. */
   assetsDir?: string | undefined
@@ -775,9 +781,13 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
         ? { ...options.userConfig, base: options.base }
         : options.userConfig
 
+    const { mode = 'production', envDir, envPrefix } = options.env ?? {}
+
     await build({
       root: options.root,
-      mode: 'production',
+      mode,
+      ...(envDir === undefined ? {} : { envDir }),
+      ...(envPrefix === undefined ? {} : { envPrefix }),
       logLevel: 'error',
       configFile: false,
       publicDir: false,

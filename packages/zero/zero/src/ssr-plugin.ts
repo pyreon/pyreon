@@ -404,6 +404,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
             css: userCss,
             outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
             base: assetBase,
+            env: thisBuild,
             edge: true,
             define,
           })
@@ -422,6 +423,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           css: userCss,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
+          env: thisBuild,
           selfContained: adapter.capabilities?.selfContained === true,
           conditions: runtimeConditions(adapter.capabilities),
           warn: logWarn,

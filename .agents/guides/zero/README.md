@@ -160,6 +160,11 @@ Read before touching `packages/zero/**`, a build adapter, SSG/SSR/ISR output, or
   - `csp: 'strict'` does not exist yet: the client entry script, template scripts and cached HTML have no nonce or hash (#5364).
 - CSP: `cspMiddleware` + `useNonce`. `renderPage` reads `useRequestLocals().cspNonce` once and stamps it on the loader-data and store-state `<script>`s, passes it to `collectStyles(nonce)` and `renderWithHead(app, { nonce })`. The client styler inherits the nonce from the reused SSR `<style>` (`.nonce` property). SSG/SPA cannot carry a per-request nonce (use hash-based CSP); the client entry `<script src>` relies on `'self'`.
 - Also: `loggerMiddleware`, `aiPlugin` (llms.txt/JSON-LD), `useRequestLocals`.
+- **`process.env` has the `.env` files on the developer's machine** (`env-files.ts`, #5402): zero's `config()` hook fills it for `zero dev`, a build and `zero preview` (whose CLI resolves the Vite config before it starts the runner), never in a test run (`isTestRunner`) and never in a built server.
+  - The shell wins. `fillFromEnvFiles` remembers what it set, by folder and on `globalThis`, and takes that back before it reads again, because `loadEnv` prefers `process.env`. `watchChange` reads again before Vite's restart: the restart loads `vite.config` first, and a `loadEnv` in it must see the new values.
+  - Bun has read the files by itself, in another order and always those of `development`: on the first call a value equal to one in a file counts as the file's.
+  - The inner server build gets `mode`, `envDir` and `envPrefix` of the outer one (`BuildSsrBundleOptions.env`), so both bundles have the values of the same files.
+  - Locked by `env-files.test.ts`, `integration/env-files.test.ts`, `e2e/public-env.spec.ts`.
 - Env vars (`@pyreon/zero/env`: `str`/`num`/`bool`/`url`/`oneOf`/`schema`, typed from defaults):
   - `validateEnv` is server-only (reads live `process.env`).
   - `publicEnv()` is isomorphic: the plugin loads `ZERO_PUBLIC_*` at build and inlines the prefix-stripped snapshot as the `__ZERO_PUBLIC_ENV__` define into client and SSR bundles, so both read the same value.

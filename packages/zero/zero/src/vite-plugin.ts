@@ -25,6 +25,7 @@ import { isRelativeBase, resolveConfig, viteRouteBase } from './config'
 import { checkOtherBuild, findServerEntry, warnInDev } from './entry-source'
 import { staticPreviewPlugin } from './static-preview'
 import { routeServerExportsPlugin } from './route-server-exports'
+import { envFolder, fillFromEnvFiles, isEnvFile } from './env-files'
 import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
 // `redirect()` errors into real HTTP redirects (302/307/308).
@@ -266,6 +267,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	// they sit UPSTREAM of the proxy. Any URL owned by a proxy context must
 	// fall through (`next()`) or zero's SSR/404 catch-alls swallow it.
 	let proxyContexts: string[] = [];
+	// Which `.env` files the server's code has its values from; unset in a test
+	// run. Set in config().
+	let readEnvFiles: { dir: string | false; fill: () => Promise<void> } | undefined;
 
 	// The virtual routes module. `ssr` is true for a server module graph (see the
 	// `serverLoaders` and `hmrIds` options below). A helper so `load` stays a
@@ -964,17 +968,34 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			};
 		},
 
+		// Vite waits for this hook and restarts the server then. The restart
+		// loads vite.config first, and a `loadEnv` in it prefers what is in
+		// `process.env`: the new values have to be there already.
+		async watchChange(file) {
+			if (readEnvFiles && isEnvFile(file, readEnvFiles.dir)) await readEnvFiles.fill()
+		},
+
 		async config(viteUserConfig, configEnv: ConfigEnv) {
 			// Discover all @pyreon/* packages installed in node_modules.
 			// A linked one is read from its TS source — esbuild's dep optimizer
 			// would compile that with the wrong JSX runtime.
 			const cwd = viteUserConfig.root ?? process.cwd()
-			const pyreonExclude = (await import('@pyreon/vite-plugin/internal')).installedPyreonPackages(cwd)
+			const { installedPyreonPackages, isTestRunner } = await import('@pyreon/vite-plugin/internal')
+			const pyreonExclude = installedPyreonPackages(cwd)
+
+			const envMode = configEnv?.mode ?? 'production'
+			const envDir = envFolder(viteUserConfig, cwd)
+			// Before any server code runs: loaders, API routes, a prerender. A
+			// test gets only what it sets itself, never the keys of a developer.
+			if (configEnv && !isTestRunner(configEnv)) {
+				readEnvFiles = { dir: envDir, fill: () => fillFromEnvFiles(envMode, envDir) }
+				await readEnvFiles.fill()
+			}
 
 			// Snapshot public (ZERO_PUBLIC_*) env for build-time inlining — read
 			// once here from `.env*` + shell env; both client and SSR bundles get
 			// the SAME values so `publicEnv()` is hydration-consistent.
-			const publicEnvVars = await loadPublicEnvVars(configEnv?.mode ?? 'production', cwd)
+			const publicEnvVars = await loadPublicEnvVars(envMode, envDir)
 
 			// Router loader flag (production builds only). `false` compiles the
 			// router's loader engine out of the bundle (~0.9–1 KB gz); `true` folds

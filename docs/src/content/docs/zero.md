@@ -1932,6 +1932,34 @@ registerServiceWorker({
 
 ## Environment Variables
 
+### Env files — `process.env` in server code
+
+Put the values your server code needs on your machine into an env file. Loaders, API routes, actions, middleware and prerendered pages read them from `process.env`:
+
+```bash
+# .env.local
+DATABASE_URL=postgres://localhost/app
+```
+
+```ts
+// src/routes/api/health.ts
+export const GET = () => Response.json({ database: process.env.DATABASE_URL !== undefined })
+```
+
+The files are the ones Vite knows: `.env`, `.env.local`, `.env.[mode]` and `.env.[mode].local`, where a later one wins, in the root of the app or in Vite's `envDir`. A variable that is set in your shell wins over all of them. When you change a file, the dev server restarts by itself, and server code has the new values.
+
+| What runs | Which files it reads |
+| --- | --- |
+| `zero dev` or `vite` | those of `development` |
+| `zero build` or `vite build` | those of `production`, or of its `--mode`: a prerendered page can need them |
+| `zero preview` | those of `production` |
+| the built server | none: set the variables on your host, or start it with `node --env-file=.env.production dist/index.js` |
+| a test (Vitest) | none: a test sets what it needs |
+
+A value without a public prefix does not get into the files of a build, unless your code puts it there: what a loader returns is part of the page. `vite.config.ts` runs before the files are read, so call Vite's `loadEnv` when the config itself needs one of the values.
+
+Since 0.62. In 0.61 write `Object.assign(process.env, loadEnv('development', process.cwd(), ''))` at the top of `vite.config.ts` for the dev server, and start it again after a change.
+
 ### Server env — `validateEnv`
 
 Server-only (reads live `process.env`). Types are inferred from defaults; explicit validators cover the rest.
