@@ -5,7 +5,7 @@
  */
 import * as Core from '@pyreon/core'
 import { ErrorBoundaryContext } from '@pyreon/core/internal'
-import { batch, computed, effect, setErrorHandler, signal, wrapSignal } from '@pyreon/reactivity'
+import { batch, computed, effect, effectScope, onScopeDispose, renderEffect, setErrorHandler, signal, wrapSignal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _bindDirect, _setText, _tpl, hydrateRoot, KeepAlive, mount, Transition } from '../index'
@@ -418,6 +418,103 @@ describe('not for a boundary', () => {
     expect(hasFailed()).toBeUndefined()
     expect(told).toHaveLength(1)
     e.dispose()
+  })
+})
+
+describe('a scope that lives on its own (a store) belongs to nobody who uses it', () => {
+  type Use = (name: () => string) => void
+  const MAKES: Record<string, Use> = {
+    'an effect': (name) => void effect(() => void name()),
+    'an effect in an effect': (name) => void effect(() => void effect(() => void name())),
+    'a renderEffect': (name) => void renderEffect(() => void name()),
+    'a computed that an effect reads': (name) => {
+      const read = computed(name)
+      effect(() => void read())
+    },
+    'an effect of a scope in it': (name) => effectScope().runInScope(() => void effect(() => void name())),
+  }
+
+  /** `useStore()` in a component of a panel, and before that in the app when `first` says so. */
+  function page(make: Use, first: 'panel' | 'app') {
+    const user = signal<User | null>({ name: 'Ann' })
+    const isOpen = signal(true)
+    const scope = effectScope()
+    let isMade = false
+    const useStore = () => {
+      if (!isMade) scope.runInScope(() => make(() => user()!.name))
+      isMade = true
+    }
+    const User = () => {
+      useStore()
+
+      return Core.h('p', null, 'panel')
+    }
+    const App = () => {
+      if (first === 'app') useStore()
+
+      return Core.h(
+        Core.ErrorBoundary,
+        { fallback: () => Core.h('b', null, 'failed') },
+        Core.h('u', null, 'content'),
+        Core.h(Core.Show, { when: () => isOpen() }, Core.h(User, null)),
+      )
+    }
+    stop = mount(Core.h(App, null), host)
+
+    return { user, isOpen, scope }
+  }
+
+  describe.each(Object.keys(MAKES))('%s', (name) => {
+    it.each([
+      ['the panel', 'panel', true],
+      ['a panel that is gone', 'panel', false],
+      ['the app', 'app', true],
+    ] as const)('first used by %s: the page stays, and the handler hears it', (_, first, isOpen) => {
+      const w = page(MAKES[name]!, first)
+      w.isOpen.set(isOpen)
+      w.user.set(null)
+      expect(host.textContent).toBe(isOpen ? 'contentpanel' : 'content')
+      expect(told).toHaveLength(1)
+      w.scope.dispose()
+    })
+  })
+
+  it('an effect whose first run fails: the panel is built all the same', () => {
+    const w = page(() => {
+      effect(() => {
+        throw new Error('first run')
+      })
+    }, 'panel')
+    expect([host.textContent, told]).toEqual(['contentpanel', ['first run']])
+    w.scope.dispose()
+  })
+
+  it('a computed that is read while the scope is set up', () => {
+    const w = page((name) => {
+      const broken = computed(() => (name() as unknown as { missing: string }).missing.length)
+      broken()
+    }, 'panel')
+    expect(host.textContent).toBe('contentpanel')
+    expect(told).toHaveLength(1)
+    w.scope.dispose()
+  })
+
+  it('an app that it mounts has boundaries of its own', () => {
+    const inner = document.createElement('div')
+    const bad = signal(false)
+    const text = () => {
+      if (bad()) throw new Error('inner')
+
+      return 'fine'
+    }
+    const w = page(() => {
+      const failed = () => Core.h('b', null, 'failed inside')
+      const end = mount(Core.h(Core.ErrorBoundary, { fallback: failed }, Core.h('p', null, text)), inner)
+      onScopeDispose(end)
+    }, 'panel')
+    bad.set(true)
+    expect([inner.textContent, host.textContent, told]).toEqual(['failed inside', 'contentpanel', []])
+    w.scope.dispose()
   })
 })
 

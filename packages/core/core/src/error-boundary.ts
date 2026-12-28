@@ -1,5 +1,5 @@
 import { type EffectScope, isClient, type Signal, signal } from '@pyreon/reactivity'
-import { _b, _isFlowControl, _placeOf, _readers, type LazyNotify, type LazyTarget, type QueuedEffect } from '@pyreon/reactivity/internal'
+import { type Answer, _b, _isFlowControl, _placeOf, _readers, type LazyNotify, type LazyTarget, type PagePart, type QueuedEffect } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
 import { ErrorBoundaryContext, type ErrorBoundaryHandler } from './component'
 import { provide, useContext } from './context'
@@ -159,23 +159,25 @@ export function createErrorBoundary(options: ErrorBoundaryOptions): (props: Erro
  * Something failed in an update: a binding, an effect, a computed. The nearest boundary shows it, as it shows what a
  * component throws while it is built. A computed has no place on the page, so it is the boundary of everything that
  * reads it, also through other computeds, each asked once. When nothing on the page reads it yet, it is the one around
- * the code that asked for the value (`place`).
+ * the code that asked for the value (`read`).
  */
-const showError: NonNullable<typeof _b.x> = (err, part, place) => {
+const showError: NonNullable<typeof _b.x> = (err, part, read) => {
   const asked = new Set<unknown>()
   /** How many boundaries have taken it. */
   let taken = 0
   let isRead = false
-  const ask = (at: unknown): void => {
-    if (!at || asked.has(at)) return
+  const askAt = ([owner, place]: Answer): void => {
+    // Up to the scope that lives on its own, if it is in one (`_alone`): what is around that has nothing to do with it.
+    while (owner && !owner._at) owner = owner._o
+    const handler = (place as EffectScope | null)?.lookupContext(ErrorBoundaryContext.id, owner?._at).value as ErrorBoundaryHandler | undefined
+    if (!handler || asked.has(handler)) return
+    asked.add(handler)
+    if (handler(err, taken > 0)) taken++
+  }
+  const ask = (at: PagePart): void => {
+    if (asked.has(at)) return
     asked.add(at)
-    if (typeof at !== 'function') {
-      const { value } = (at as EffectScope).lookupContext(ErrorBoundaryContext.id)
-      const handler = value as ErrorBoundaryHandler | undefined
-      if (!handler || asked.has(handler)) return
-      asked.add(handler)
-      if (handler(err, taken > 0)) taken++
-    } else if ('_dirty' in at) {
+    if ('_dirty' in at) {
       const readers = _readers(at as unknown as LazyTarget)
       let left = readers
       let before = taken
@@ -189,13 +191,13 @@ const showError: NonNullable<typeof _b.x> = (err, part, place) => {
       }
     } else {
       isRead = true
-      if (!(at as QueuedEffect)._l) ask(_placeOf(at as QueuedEffect))
+      if (!(at as QueuedEffect)._l) askAt(_placeOf(at as QueuedEffect))
     }
   }
   // Not for a boundary, also not for one that takes a `notFound()` while the page is built.
   if (!_isFlowControl(err)) {
     ask(part)
-    if (!isRead) ask(place)
+    if (!isRead && read) askAt(read)
   }
 
   return taken > 0

@@ -1,4 +1,4 @@
-import { _b, _reportLater, _waits, type QueuedEffect } from './batch'
+import { type Answer, _b, _reportLater, _waits, type QueuedEffect } from './batch'
 import { isServer } from './environment'
 import { _isFlowControl } from './flow-control'
 import {
@@ -227,8 +227,8 @@ export type ErrorListener = (err: unknown, part?: PagePart, pass?: number) => bo
 
 let _userErrorHandler: ((err: unknown) => void) | undefined
 
-/** `place`: where a computed was read that has no reader (see `_b.x`). */
-export const _errorHandler: (...error: [...Parameters<ErrorListener>, place?: unknown]) => void = (err, part, pass, place) => {
+/** `at`: where a computed was read that has no reader (see `_b.x`). */
+export const _errorHandler: (...error: [...Parameters<ErrorListener>, at?: Answer]) => void = (err, part, pass, at) => {
   // Outside the run that failed: a handler that reads a signal (an
   // error-state signal, a logger's config) must not link that read to the
   // failing run or to whoever was reading the failing computed, an effect it
@@ -251,7 +251,7 @@ export const _errorHandler: (...error: [...Parameters<ErrorListener>, place?: un
     // 1. A `resetScope()` that is running: whatever fails then makes it fail.
     const isTaken = (globalThis as WithUsers).__PYREON_USERS__ !== false && _b.h?.(err, part, pass)
     // 2. The error boundary around it, which reports what it takes.
-    if (!isTaken && part && _b.x?.(err, part, place)) return
+    if (!isTaken && part && _b.x?.(err, part, at)) return
     if ((globalThis as WithUsers).__PYREON_USERS__ !== false && part && !_b.h) _b.e = true
     // 3. User-set or default direct handler.
     if (!isTaken) (_userErrorHandler ?? _defaultErrorHandler)(err)
