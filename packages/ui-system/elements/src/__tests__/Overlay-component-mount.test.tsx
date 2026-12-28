@@ -10,10 +10,10 @@
  *   - isClient && active() === true → Portal + Provider + content render
  *   - role / aria-modal modal arms + passHandlers spread
  */
-import { h } from '@pyreon/core'
+import { h, onMount } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Overlay } from '../Overlay'
+import { Overlay, useOverlay } from '../Overlay'
 
 const mountOverlay = (props: Record<string, unknown>) => {
   const root = document.createElement('div')
@@ -269,19 +269,49 @@ describe('Overlay component — active modal render (mount)', () => {
     cleanup()
   })
 
-  it('gives no offsets to content that closed again at once', async () => {
+  it('places the next opening after one that closed again at once', async () => {
     const { show, hide, content, cleanup } = mountDropdown()
     show()
-    const closed = content()!
     hide()
     expect(content()).toBeNull()
     await Promise.resolve()
-    expect(closed.style.top).toBe('')
 
-    // The next opening is placed.
     show()
     await Promise.resolve()
     expect(content()!.style.top).toBe('2rem')
     cleanup()
+  })
+
+  it('leaves a layer that stays in the page while it closes where it stands', async () => {
+    let overlay!: ReturnType<typeof useOverlay>
+    const layer = document.createElement('div')
+    const Fading = () => {
+      overlay = useOverlay({ openOn: 'manual', closeOn: 'manual', type: 'dropdown', offsetY: 32 })
+      onMount(() => overlay.setupListeners())
+
+      return h('button', { ref: overlay.triggerRef }, 'open')
+    }
+    const root = document.createElement('div')
+    document.body.append(root, layer)
+    const unmount = mount(h(Fading, null), root)
+
+    const show = () => {
+      overlay.showContent()
+      overlay.contentRef(layer)
+    }
+    show()
+    await Promise.resolve()
+    expect(layer.style.top).toBe('2rem')
+    overlay.hideContent()
+
+    // Opened and closed again while it fades out.
+    show()
+    overlay.hideContent()
+    await Promise.resolve()
+    expect(layer.style.top).toBe('2rem')
+
+    unmount()
+    root.remove()
+    layer.remove()
   })
 })
