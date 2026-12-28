@@ -1,9 +1,8 @@
 // Web implementation of `<Press>` — un-styled press wrapper.
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { PressProps } from '../types/interaction'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw } from './passthrough'
 
 /**
  * `<Press>` — un-styled press wrapper for custom-chromed interactive
@@ -32,96 +31,85 @@ export const Press = (props: PressProps): VNode => {
   // matching the native lowering, where the drag recognizer claims the
   // gesture. Thresholds mirror the native emits: ≥40px end-delta along the
   // dominant axis.
-  const hasHorizontalSwipe = props.onSwipeLeft !== undefined || props.onSwipeRight !== undefined
-  const hasVerticalSwipe = props.onSwipeUp !== undefined || props.onSwipeDown !== undefined
-  const hasSwipe = hasHorizontalSwipe || hasVerticalSwipe
-  let swipeStartX = 0
-  let swipeStartY = 0
+  const swipesX = (): boolean => props.onSwipeLeft !== undefined || props.onSwipeRight !== undefined
+  const swipesY = (): boolean => props.onSwipeUp !== undefined || props.onSwipeDown !== undefined
+  let startX = 0
+  let startY = 0
   let suppressClick = false
 
-  const onClick = props.disabled
-    ? undefined
-    : (e: MouseEvent) => {
-        if (suppressClick) {
-          suppressClick = false
-          e.preventDefault()
-          return
-        }
-        props.onPress()
-      }
-  const onKeyDown = props.disabled
-    ? undefined
-    : (e: KeyboardEvent) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          props.onPress()
-        }
-      }
+  // Whether it is disabled is asked at the press, never at setup.
+  const onClick = (e: MouseEvent): void => {
+    if (props.disabled) return
+    if (suppressClick) {
+      suppressClick = false
+      e.preventDefault()
+
+      return
+    }
+    props.onPress()
+  }
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (props.disabled || (e.key !== 'Enter' && e.key !== ' ')) return
+    e.preventDefault()
+    props.onPress()
+  }
 
   // Long-press polyfill — 500ms pointer-down without release.
   // Browsers don't have a native long-press event, so we synthesize
   // via pointerdown + setTimeout, cancel on pointerup/pointerleave.
   let longPressTimer: ReturnType<typeof setTimeout> | undefined
-  const needPointerTracking = props.onLongPress !== undefined || hasSwipe
-  const onPointerDown = needPointerTracking
-    ? (e: PointerEvent) => {
-        if (hasSwipe) {
-          swipeStartX = e.clientX
-          swipeStartY = e.clientY
-        }
-        if (props.onLongPress) {
-          longPressTimer = setTimeout(() => {
-            if (!props.disabled) props.onLongPress?.()
-            longPressTimer = undefined
-          }, 500)
-        }
-      }
-    : undefined
-  const onPointerUp = needPointerTracking
-    ? (e: PointerEvent) => {
-        if (longPressTimer !== undefined) {
-          clearTimeout(longPressTimer)
-          longPressTimer = undefined
-        }
-        if (hasSwipe && !props.disabled && e.type === 'pointerup') {
-          const dx = e.clientX - swipeStartX
-          const dy = e.clientY - swipeStartY
-          if (hasHorizontalSwipe && Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy)) {
-            suppressClick = true
-            if (dx < 0) props.onSwipeLeft?.()
-            else props.onSwipeRight?.()
-          } else if (hasVerticalSwipe && Math.abs(dy) >= 40 && Math.abs(dy) > Math.abs(dx)) {
-            suppressClick = true
-            if (dy < 0) props.onSwipeUp?.()
-            else props.onSwipeDown?.()
-          }
-        }
-      }
-    : undefined
+  const onPointerDown = (e: PointerEvent): void => {
+    startX = e.clientX
+    startY = e.clientY
+    if (!props.onLongPress) return
+    longPressTimer = setTimeout(() => {
+      if (!props.disabled) props.onLongPress?.()
+      longPressTimer = undefined
+    }, 500)
+  }
+  const onPointerUp = (e: PointerEvent): void => {
+    clearTimeout(longPressTimer)
+    longPressTimer = undefined
+    if (props.disabled || e.type !== 'pointerup') return
+    const dx = e.clientX - startX
+    const dy = e.clientY - startY
+    if (swipesX() && Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy)) {
+      suppressClick = true
+      if (dx < 0) props.onSwipeLeft?.()
+      else props.onSwipeRight?.()
+    } else if (swipesY() && Math.abs(dy) >= 40 && Math.abs(dy) > Math.abs(dx)) {
+      suppressClick = true
+      if (dy < 0) props.onSwipeUp?.()
+      else props.onSwipeDown?.()
+    }
+  }
+  const tracksPointer = ['onLongPress', 'onSwipeLeft', 'onSwipeRight', 'onSwipeUp', 'onSwipeDown'].some((name) => name in props)
 
-  const computedStyle: Record<string, string> = {
+  const style = (): Record<string, string> => ({
     cursor: props.disabled ? 'not-allowed' : 'pointer',
     'user-select': 'none',
-  }
-  // A touch drag the browser claims as a scroll or zoom ends in
-  // `pointercancel`, never `pointerup`, so the swipe never fires. A vertical
-  // swipe keeps the horizontal pan for the browser (`pan-x`); with both axes
-  // the element takes every touch drag (`none`).
-  if (hasVerticalSwipe) computedStyle['touch-action'] = hasHorizontalSwipe ? 'none' : 'pan-x'
-  const attrs: Record<string, unknown> = {
-    ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-    role: 'button',
-    tabIndex: props.disabled ? -1 : 0,
-    // ARIA attrs are strings, not booleans — set "true" explicitly.
-    'aria-disabled': props.disabled ? 'true' : undefined,
-    style: mergePassthroughStyle(computedStyle, props),
-    onClick,
-    onKeyDown,
-  }
-  if (onPointerDown !== undefined) attrs.onPointerDown = onPointerDown
-  if (onPointerUp !== undefined) {
-    attrs.onPointerUp = onPointerUp
-    attrs.onPointerLeave = onPointerUp
-  }
-  return h('div', attrs, props.children)
+    // A touch drag the browser claims as a scroll or zoom ends in
+    // `pointercancel`, never `pointerup`, so the swipe never fires. A vertical
+    // swipe keeps the horizontal pan for the browser (`pan-x`); with both axes
+    // the element takes every touch drag (`none`).
+    ...(swipesY() && { 'touch-action': swipesX() ? 'none' : 'pan-x' }),
+  })
+
+  return draw(
+    'div',
+    props,
+    {
+      style,
+      attrs: (bind) => ({
+        role: 'button',
+        tabIndex: bind(() => (props.disabled ? -1 : 0)),
+        // ARIA attrs are strings, not booleans — set "true" explicitly.
+        'aria-disabled': bind(() => (props.disabled ? 'true' : undefined)),
+        onClick,
+        onKeyDown,
+        ...(tracksPointer && { onPointerDown, onPointerUp, onPointerLeave: onPointerUp }),
+      }),
+    },
+    contentOf(props, 'children'),
+  )
 }

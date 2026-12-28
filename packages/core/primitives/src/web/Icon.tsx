@@ -3,7 +3,7 @@
 import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { IconProps } from '../types/content'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { binderOf, draw, valueOf } from './passthrough'
 import { resolveColor } from './tokens'
 
 const SIZE_PX: Record<'sm' | 'md' | 'lg', string> = {
@@ -32,27 +32,33 @@ const SIZE_PX: Record<'sm' | 'md' | 'lg', string> = {
  * attr to mark it meaningful and the hidden default is dropped.
  */
 export const Icon = (props: IconProps): VNode => {
-  // `props.size ?? 'md'` is exactly 'sm' | 'md' | 'lg' and `SIZE_PX` is
-  // keyed by that union, so the lookup is `string` (no undefined / no branch).
-  const px = SIZE_PX[props.size ?? 'md']
-  const style: Record<string, string> = {
-    width: px,
-    height: px,
-    fill: props.color !== undefined ? resolveColor(props.color) : 'currentColor',
-    display: 'inline-block',
-    'flex-shrink': '0',
+  const style = (): Record<string, string> => {
+    // `props.size ?? 'md'` is exactly 'sm' | 'md' | 'lg' and `SIZE_PX` is
+    // keyed by that union, so the lookup is `string` (no undefined / no branch).
+    const px = SIZE_PX[props.size ?? 'md']
+
+    return {
+      width: px,
+      height: px,
+      fill: props.color !== undefined ? resolveColor(props.color) : 'currentColor',
+      display: 'inline-block',
+      'flex-shrink': '0',
+    }
   }
-  const passthrough = collectPassthroughAttrs(props as unknown as Record<string, unknown>)
-  // Decorative by default; a consumer-supplied aria-* (e.g. aria-label)
-  // means the icon conveys meaning, so drop the hidden default.
-  const hasAria = Object.keys(passthrough).some((k) => k.startsWith('aria-'))
-  return h(
+
+  return draw(
     'svg',
+    props,
     {
-      ...passthrough,
-      ...(hasAria ? {} : { 'aria-hidden': 'true' }),
-      style: mergePassthroughStyle(style, props),
+      style,
+      // Decorative by default; a consumer-supplied aria-* (e.g. aria-label)
+      // means the icon conveys meaning, so drop the hidden default.
+      attrs: (bind, through) => {
+        const aria = Object.keys(through).filter((name) => name.startsWith('aria-'))
+
+        return { 'aria-hidden': bind(() => (aria.some((name) => valueOf(through[name]) !== undefined) ? valueOf(through['aria-hidden']) : 'true')) }
+      },
     },
-    h('use', { href: `#${props.name}` }),
+    h('use', { href: binderOf(props)(() => `#${props.name}`) }),
   )
 }

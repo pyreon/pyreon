@@ -1,84 +1,108 @@
-// Web-side helper for forwarding HTML pass-through attrs (`data-*`,
-// `aria-*`, `id`, `class`, `style`) from canonical primitive props
-// to the rendered DOM node.
+// What every web primitive has in common: `draw` makes the element, with the attributes that go through to it (`data-*`,
+// `aria-*`, `id`, `class`), the shared accessibility props under their ARIA names, and the style.
 //
-// Each primitive's web impl picks out the keys it OWNS (e.g.
-// `<Stack>` owns `gap` / `align` / `padding` etc.) and routes everything
-// else through this helper before calling `h('tag', attrs)`. Pyreon's
-// `h()` accepts arbitrary attrs so passthrough is just data-flow —
-// no special runtime support needed.
-//
-// Native targets (PMTC iOS / Android) ignore the passthrough keys at
-// emit time; they're type-level only there.
+// A prop that reads a signal is a GETTER, and a component runs once: a value that is read here is the value forever. So an
+// attribute that can change is given to `h()` as an accessor. One that cannot is given as a value, and costs no effect.
 
-import { isServer, signal, type Signal } from '@pyreon/reactivity'
+import { h } from '@pyreon/core'
+import type { VNode, VNodeChild } from '@pyreon/core'
+import { computed, isServer, runUntracked, signal, type Signal } from '@pyreon/reactivity'
 import type { StyleObject, StyleValue, TransformProps } from '../types/shared'
 
-const OWN_KEYS_PREFIX_DATA = 'data-'
-const OWN_KEYS_PREFIX_ARIA = 'aria-'
+type Attributes = Record<string, unknown>
+type Styles = Record<string, string>
 
-// accessibilityRole → the ARIA `role` token. Keyed by the constrained
-// AccessibilityRole enum (button / image / header) so it maps 1:1 with the
-// iOS trait + Android Compose Role the PMTC emit produces.
+/** Whether a prop can still change. */
+const isLive = (props: object, name: string): boolean => Object.getOwnPropertyDescriptor(props, name)?.get !== undefined
+
+/** A value that may be given as an accessor. */
+export const valueOf = <T,>(value: T | (() => T)): T => (typeof value === 'function' ? (value as () => T)() : value)
+
+/** The accessor when a prop of the component can still change, else its value. */
+export type Bind = <T>(read: () => T) => T | (() => T)
+
+// Any prop, not the ones an attribute is made of: a list of those would go stale. The children bind themselves.
+export function binderOf(props: object): Bind {
+  const live = Object.keys(props).some((name) => name !== 'children' && isLive(props, name))
+
+  return (read) => (live ? read : read())
+}
+
+/** A prop that holds content: an accessor when it can change. */
+export const contentOf = (props: object, name: string): VNodeChild => {
+  const read = (): VNodeChild => (props as Record<string, VNodeChild>)[name]
+
+  return isLive(props, name) ? read : read()
+}
+
+/**
+ * For a prop that decides WHICH element is drawn. A change of `read` draws a new one; any other change keeps the element,
+ * its focus and what is in it.
+ */
+export function drawPer<T>(props: object, name: string, read: () => T, element: (value: T) => VNode): VNodeChild {
+  if (!isLive(props, name)) return element(read())
+  const value = computed(read)
+
+  return () => {
+    const now = value()
+
+    return runUntracked(() => element(now))
+  }
+}
+
+/** `accessibilityRole` → the ARIA `role`, 1:1 with the iOS trait and the Compose Role. */
 const ARIA_ROLE: Record<string, string> = {
   button: 'button',
   image: 'img',
   header: 'heading',
 }
 
-/**
- * Extract `data-*`, `aria-*`, `id`, `class`, and `style` from `props`,
- * returning them as a flat record suitable for spreading into the
- * primitive's rendered `h()` attrs.
- *
- * `style` from props is intentionally NOT returned here — primitives
- * compute their own `style` and merge it with the passthrough `style`
- * at the call site (see `mergePassthroughStyle`). This lets the
- * primitive's tokens-first style win for the props the primitive
- * understands, while still letting consumers override raw CSS for
- * the rest.
- */
-export function collectPassthroughAttrs(
-  props: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const key in props) {
-    if (
-      key.startsWith(OWN_KEYS_PREFIX_DATA) ||
-      key.startsWith(OWN_KEYS_PREFIX_ARIA) ||
-      key === 'id' ||
-      key === 'class'
-    ) {
-      out[key] = props[key]
+/** The attributes that go through to the element. `style` is not one of them: see `styleOf`. */
+export function passthrough(props: Attributes): Attributes {
+  const out: Attributes = {}
+  for (const name in props) {
+    if (name.startsWith('data-') || name.startsWith('aria-') || name === 'id' || name === 'class') {
+      out[name] = isLive(props, name) ? () => valueOf(props[name]) : props[name]
     }
   }
-  // Lower the cross-platform a11y vocabulary (AccessibilityProps) to web
-  // aria-*. A raw `aria-label` / `aria-hidden` (collected in the loop above)
-  // WINS — it's the explicit web override — so only fill from the neutral
-  // prop when the aria- attr isn't already set. (Native targets lower these
-  // same props to `.accessibilityLabel` / `semantics{}` via PMTC emit.)
-  if (typeof props.accessibilityLabel === 'string' && out['aria-label'] === undefined) {
-    out['aria-label'] = props.accessibilityLabel
+  // A raw `aria-*` is the explicit web spelling, so it wins as long as it has a value.
+  const shared = (name: string, from: string, convert: (value: unknown) => string | undefined): void => {
+    if (!(from in props)) return
+    const raw = out[name]
+    const read = (): unknown => valueOf(raw) ?? convert(props[from])
+    out[name] = isLive(props, from) || typeof raw === 'function' ? read : read()
   }
-  // Emit the STRING "true" (not a boolean) so it renders as aria-hidden="true",
-  // never presence-only `aria-hidden=""` (which assistive tech ignores). Omit
-  // when false/unset — an absent aria-hidden means "not hidden".
-  if (props.accessibilityHidden === true && out['aria-hidden'] === undefined) {
-    out['aria-hidden'] = 'true'
-  }
-  // accessibilityRole → ARIA `role` (a raw `role`, if passed, wins).
-  if (typeof props.accessibilityRole === 'string' && out['role'] === undefined) {
-    const ariaRole = ARIA_ROLE[props.accessibilityRole]
-    if (ariaRole !== undefined) out['role'] = ariaRole
-  }
+  shared('aria-label', 'accessibilityLabel', (label) => (typeof label === 'string' ? label : undefined))
+  // The STRING "true": a present `aria-hidden=""` is ignored by assistive tech. An absent one means "not hidden".
+  shared('aria-hidden', 'accessibilityHidden', (hidden) => (hidden === true ? 'true' : undefined))
+  shared('role', 'accessibilityRole', (role) => ARIA_ROLE[role as string])
+
   return out
 }
 
-/** The {@link TransformProps} keys, in their fixed application order. */
-const TRANSFORM_KEYS = ['translateX', 'translateY', 'scale', 'rotate'] as const
+/** The class of a primitive that brings a stylesheet, then the app's own. */
+export const classAfter = (own: string, props: { class?: string | undefined }, bind: Bind): unknown =>
+  bind(() => (props.class === undefined ? own : `${own} ${props.class}`))
 
-/** The props `mergePassthroughStyle` reads: the consumer `style` and the transform props. */
-export interface StyleSourceProps extends TransformProps {
+interface Drawing {
+  /** The style of the primitive itself. The app's `style` is merged after it. */
+  style?: () => Styles
+  /** What wins over the app's `style`: the state of an animation. */
+  over?: () => Styles
+  /** Its own attributes, which win over the ones that go through. `through` holds those. */
+  attrs?: (bind: Bind, through: Attributes) => Attributes
+}
+
+/** The element of a primitive. */
+export function draw(tag: string, props: object, { style = () => ({}), over, attrs }: Drawing = {}, ...children: VNodeChild[]): VNode {
+  const bind = binderOf(props)
+  const through = passthrough(props as Attributes)
+
+  return h(tag, { ...through, style: styleOf(props, bind, style, over), ...attrs?.(bind, through) }, ...children)
+}
+
+/** The consumer `style` and the transform props. */
+interface StyleSourceProps extends TransformProps {
   style?: string | StyleObject | undefined
 }
 
@@ -164,58 +188,34 @@ export function transformCss(props: TransformProps): string | undefined {
   if (tx !== undefined || ty !== undefined) parts.push(`translate(${tx ?? 0}px, ${ty ?? 0}px)`)
   if (s !== undefined) parts.push(`scale(${s})`)
   if (r !== undefined) parts.push(`rotate(${r}deg)`)
+
   return parts.length === 0 ? undefined : parts.join(' ')
 }
 
-function mergeStatic(
-  computed: Record<string, string>,
-  consumer: string | Record<string, string> | undefined,
-): string | Record<string, string> {
-  if (consumer === undefined) return computed
-  if (typeof consumer === 'string') {
-    // Serialize the primitive's style object + suffix the consumer's
-    // string. Browser parses concatenated `;`-separated CSS just fine.
-    const computedStr = Object.entries(computed)
-      .map(([k, v]) => `${k}: ${v}`)
-      .join('; ')
-    return `${computedStr}; ${consumer}`
-  }
-  // Both objects — consumer wins per-key.
-  return { ...computed, ...consumer }
-}
+const textOf = (style: string | Styles): string =>
+  typeof style === 'string'
+    ? style
+    : Object.entries(style)
+        .map(([name, value]) => `${name}: ${value}`)
+        .join('; ')
+
+/** Two styles as one; the second wins. A string is appended to what is before it. */
+const join = (first: string | Styles, second: string | Styles): string | Styles =>
+  typeof first === 'string' || typeof second === 'string' ? [textOf(first), textOf(second)].filter(Boolean).join('; ') : { ...first, ...second }
 
 /**
- * Merge consumer `style` (from passthrough) AFTER the primitive's
- * computed style — consumer overrides win for any key collision.
- * Returns either a string (when consumer passed a string), a merged
- * object, or the primitive's style if no consumer override.
- *
- * String `style` (`<Stack style="color: red">`) is rare but allowed
- * by HTML; we concatenate it onto the primitive's style with `;`.
- *
- * When any {@link TransformProps} key is PRESENT on `props`, the result is an
- * ACCESSOR so the transform stays live: the compiler passes `scale={s()}` as a
- * getter, and reading it here at setup would freeze it at its first value.
- * Presence is tested with `in`, not by reading, for the same reason. The
- * transform is applied last, so it wins over a consumer `transform` in
- * `style`.
+ * The `style` of a primitive, each part winning over the one before: its own, the app's `style`, the transform props, and
+ * `over`, the state of an animation.
  */
-export function mergePassthroughStyle(
-  computed: Record<string, string>,
-  props: StyleSourceProps,
-): string | Record<string, string> | (() => string | Record<string, string>) {
-  const responsive = hasResponsive(props.style)
-  if (!responsive && !TRANSFORM_KEYS.some((k) => k in props)) {
-    return mergeStatic(computed, props.style as string | Record<string, string> | undefined)
+export function styleOf(props: StyleSourceProps, bind: Bind, own: () => Styles, over: () => Styles = () => ({})): string | Styles | (() => string | Styles) {
+  const read = (): string | Styles => {
+    const { style = {} } = props
+    const transform = transformCss(props)
+    const app = hasResponsive(style) ? resolveResponsive(style) : (style as string | Styles)
+
+    return [app, transform === undefined ? {} : { transform }, over()].reduce(join, own())
   }
 
-  return () => {
-    const style = props.style
-    const merged = mergeStatic(computed, hasResponsive(style) ? resolveResponsive(style) : (style as string | Record<string, string> | undefined))
-    const transform = transformCss(props)
-    if (transform === undefined) return merged
-    return typeof merged === 'string'
-      ? `${merged}; transform: ${transform}`
-      : { ...merged, transform }
-  }
+  // A `[compact, regular]` pair follows the width of the window, also when no prop can change.
+  return hasResponsive(props.style) ? read : bind(read)
 }

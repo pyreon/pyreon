@@ -1,0 +1,13 @@
+---
+"@pyreon/primitives": patch
+---
+
+On the web, every prop of every primitive follows a signal: `<Button disabled={busy()}>`, `<Text color={…}>`, `<Stack gap={…}>`, `<Field placeholder={…}>`, `<Image src={…}>`, and also `id`, `class`, `style`, `data-*`, `aria-*` and `accessibility*`. The element stays, with its focus and its content. Before, most of them kept the value they had when the primitive appeared.
+
+A control that becomes disabled stops at once, and one that starts disabled works as soon as it no longer is: `<Button>` and `<Press>` ask `disabled` at the moment of the press.
+
+- A change of `level` on `<Heading>` or of `multiline` on `<Field>` draws a new element.
+- The timing, the easing and the `name` of a `<Transition>` count from the next animation. After an animation the element has the `opacity` and `transform` again that the app gave it.
+- `<Button onPress>` is called without the click event, as its type says and as on iOS and Android.
+
+Upgrade: none
