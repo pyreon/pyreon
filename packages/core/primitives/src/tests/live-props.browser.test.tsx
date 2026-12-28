@@ -5,9 +5,8 @@
 import { h, type ComponentFn } from '@pyreon/core'
 import { signal, type Signal } from '@pyreon/reactivity'
 import { hydrateRoot } from '@pyreon/runtime-dom'
-import { renderToString } from '@pyreon/runtime-server'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
-import { userEvent } from '@vitest/browser/context'
+import { userEvent } from 'vitest/browser'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Button, Field, Press, Select, Stack, Text, Toggle, Transition } from '../index'
 
@@ -130,11 +129,12 @@ describe('a <Select> shows the option of its value', () => {
     expect(chosen(el)).toBe('b')
   })
 
-  it('after hydration', async () => {
+  it('after hydration', () => {
     const value = signal('b')
     const page = () => h(Select, Object.defineProperty({ options: list, onChange } as never, 'value', { get: value, enumerable: true }))
     const root = document.body.appendChild(document.createElement('div'))
-    root.innerHTML = await renderToString(page())
+    // What `renderToString` gives for this page, without the style. It does not run in a browser.
+    root.innerHTML = '<select><option value="" disabled></option><option value="a">a</option><option value="b" selected>b</option><option value="c">c</option></select>'
     const el = root.firstElementChild as HTMLElement
     expect(chosen(el)).toBe('b')
     unmount = hydrateRoot(root, page())

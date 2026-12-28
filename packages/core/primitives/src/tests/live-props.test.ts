@@ -182,7 +182,7 @@ const TABLE: Record<string, Entry> = {
     P.Select,
     {
       ...shared,
-      value: need('a', 'b', { probe: (root) => [...root.querySelectorAll('option')].map((o) => o.selected).join() }),
+      value: 'happy-dom shows the first option of a list that comes in as a whole: see live-props.browser.test.tsx',
       options: need([{ value: 'a', label: 'A' }], [{ value: 'b', label: 'B' }]),
       placeholder: ['one', 'two'],
       disabled,
