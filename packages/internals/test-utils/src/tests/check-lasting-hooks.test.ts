@@ -4,6 +4,7 @@ import { findProblems, hooksOf } from '../../../../../scripts/check-lasting-hook
 /** `scripts/check-lasting-hooks.ts`: a hook that makes something makes it for the whole life of a component. */
 
 const FILE = 'packages/fundamentals/it/src/use-it.ts'
+
 const problemsOf = (source: string, reads: string[] = [], startsOver: Record<string, string> = {}): string[] =>
   findProblems(hooksOf(FILE, source), { it: reads }, startsOver)
 

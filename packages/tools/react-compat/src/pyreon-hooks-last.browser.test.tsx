@@ -17,10 +17,12 @@ const wait = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(res
 const find = <T extends Element = HTMLElement>(selector: string): T => document.querySelector<T>(selector)!
 
 let unmount = (): void => {}
+
 const show = async (component: () => VNodeChild): Promise<void> => {
   ;({ unmount } = mountInBrowser(jsx(component, {})))
   await wait()
 }
+
 afterEach(() => unmount())
 
 function drag(target: Element, type: string, dataTransfer: DataTransfer): void {

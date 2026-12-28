@@ -30,6 +30,7 @@ const choose = (): void => {
   Object.defineProperty(input, 'files', { value: [new File(['text'], 'a.png', { type: 'image/png' })] })
   input.dispatchEvent(new Event('change'))
 }
+
 const picker = (use: () => () => Promise<string | null>) => ({
   use,
   read: () => 'a picker',

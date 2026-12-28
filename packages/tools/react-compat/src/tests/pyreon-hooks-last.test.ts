@@ -35,10 +35,12 @@ const wait = (ms = 15): Promise<void> => new Promise((resolve) => setTimeout(res
 
 const file = (): File => new File(['text'], 'a.txt', { type: 'text/plain' })
 const features = tableFeatures({ rowSortingFeature, sortedRowModel: createSortedRowModel() })
+
 interface Item extends Record<string, unknown> {
   id: string
   title: string
 }
+
 const tasks = defineFeature<Item>({ name: 'tasks', schema: { id: 'string', title: 'string' } as never, api: 'http://tasks.test/tasks' })
 
 const rows = [

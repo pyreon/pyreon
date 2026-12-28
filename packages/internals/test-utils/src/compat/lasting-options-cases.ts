@@ -1,3 +1,4 @@
+/* oxlint-disable max-lines-per-function -- one list of cases: a layer runs them all with one call */
 /** What a lasting part of a hook gets as its options, over the runs of a body. For all five layers. */
 import type { VNodeChild } from '@pyreon/core'
 import { effect, onScopeDispose, type Signal, signal } from '@pyreon/reactivity'
