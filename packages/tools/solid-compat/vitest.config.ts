@@ -1,4 +1,27 @@
+import { transformAsync } from '@babel/core'
+import { compileSolid } from '@pyreon/vite-plugin/internal'
 import { defineNodeConfig } from '@pyreon/vitest-config'
+import solidPreset from 'babel-preset-solid'
+
+/**
+ * The step that `pyreon({ compat: 'solid' })` runs for the files of an app. The plugin itself leaves those of Pyreon alone.
+ * A page of `src/tests/pages` is asked for twice: `?layer` is compiled in this way, and `?solid` for `solid-js`, by its compiler.
+ */
+const solidReads = {
+  name: 'solid-reads',
+  enforce: 'pre' as const,
+  async transform(code: string, id: string) {
+    const [file = '', query = ''] = id.split('?')
+    if (!/\/src\/tests\/.*\.[jt]sx$/.test(file)) return null
+    const layer = `${import.meta.dirname}/src/index.ts`
+    if (!query.startsWith('solid')) {
+      return compileSolid(code.replaceAll(/'solid-js(\/web|\/store)?'/g, (name) => (query.startsWith('layer') ? `'${layer}'` : name)), file, true)
+    }
+    const made = await transformAsync(code, { filename: file, babelrc: false, configFile: false, presets: [[solidPreset, { generate: 'dom' }]] })
+
+    return { code: String(made?.code).replaceAll(/(['"])solid-js(?:\/(web|store))?\1/g, (_, _quote, part?: string) => (part ? `'solid-js/${part}/dist/${part}.js'` : `'solid-js/dist/solid.js'`)) }
+  },
+}
 
 export default defineNodeConfig({
   category: 'tools',
@@ -58,6 +81,7 @@ export default defineNodeConfig({
     functions: 97,
   },
   overrides: {
+    plugins: [solidReads],
     // @ts-expect-error vitest's UserConfig type doesn't know about oxc plugin opts
     oxc: { jsx: { runtime: 'automatic', importSource: '@pyreon/solid-compat' } },
     // `solid-js/store` imports `solid-js`, which Node resolves to its server build. Nothing
