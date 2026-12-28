@@ -1,6 +1,6 @@
 import { onMount, onUnmount } from '@pyreon/core'
 import { effect, onCleanup, runUntracked, signal } from '@pyreon/reactivity'
-import { _currentScope, _lastingWith } from '@pyreon/reactivity/internal'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { registerHotkey } from './registry'
 import type { HotkeyOptions } from './types'
 
@@ -39,14 +39,9 @@ export function useHotkey(
   handler: (event: KeyboardEvent) => void,
   options?: UseHotkeyOptions,
 ): void {
-  if (!_currentScope()?._last) {
-    bindHotkey(shortcut, handler, options)
-
-    return
-  }
-  const target = typeof options?.target === 'function' ? undefined : options?.target
-  // A body that runs again: registered anew each time, a sequence would lose its first keys and a `once` begin anew.
-  _lastingWith([useHotkey, shortcut, target, JSON.stringify({ ...options, target: undefined })], { handler, options }, (given) =>
+  const { target, ...seen } = options ?? {}
+  // In a body that runs again (a compat layer) it stays registered: else a sequence would lose its first keys, and `once` begin anew.
+  _lastingWith([useHotkey, shortcut, typeof target === 'function' || target, JSON.stringify(seen)], { handler, options }, (given) =>
     bindHotkey(shortcut, (event) => given.handler(event), given.options),
   )
 }

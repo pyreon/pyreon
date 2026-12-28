@@ -37,7 +37,7 @@ export function useCommand(command: Command | readonly Command[] | (() => Comman
 
     return
   }
-  for (const one of typeof command === 'function' ? [command()] : [command].flat() as Command[]) {
+  for (const one of [typeof command === 'function' ? command() : command].flat() as Command[]) {
     _lastingWith([useCommand, one.id], one, (newest, now) => registerLasting(commands, newest, now))
   }
 }

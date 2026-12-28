@@ -105,7 +105,7 @@ function makeQueries<const T extends readonly UseQueriesInput[]>(
   // The per-entry types exist for the CALLER; the observer is untyped by
   // design (TanStack's QueriesObserver takes a homogeneous options array).
   const observer = observeOptions(
-    (use: (queries: UseQueriesOptions[]) => void) => follow((q) => use(q as readonly UseQueriesInput[] as UseQueriesOptions[])),
+    follow as unknown as (use: (queries: UseQueriesOptions[]) => void) => void,
     (q) => new QueriesObserver(client, q),
     (obs, q) => obs.setQueries(q),
   )

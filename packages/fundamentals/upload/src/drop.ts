@@ -169,7 +169,10 @@ function makeFileDrop(options: FileDropOptions): FileDrop {
     isOver: () => over(),
     isValid: () => valid(),
     get dropProps() {
-      return options.paste === true ? Object.defineProperties({ onPaste }, Object.getOwnPropertyDescriptors(dropProps)) : dropProps
+      if (options.paste === true) dropProps.onPaste = onPaste
+      else delete dropProps.onPaste
+
+      return dropProps
     },
     dispose: reset,
   }
