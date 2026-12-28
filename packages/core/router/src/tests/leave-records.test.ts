@@ -394,9 +394,10 @@ describe('who is asked, and whose view goes', () => {
     const printed = vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const ends: unknown[] = []
-    // `shop` goes for another part of the app, and for the not-found page that the loader brings.
-    for (const to of ['/plain/1', '/shop/9']) {
-      const app = open('/shop/1', { isGuarded })
+    // `shop` goes for another part of the app, and for the not-found page that the loader brings. That page is inside a layout,
+    // or (`isFlat`) it has none, and a guard could show it.
+    for (const [to, isFlat] of [['/plain/1', false], ['/shop/9', false], ['/plain/1', true], ['/shop/9', true]] as const) {
+      const app = open('/shop/1', { isGuarded, isFlat })
       await app.settled()
       const before = app.shows()
       app.log[where].shop = step
@@ -408,8 +409,8 @@ describe('who is asked, and whose view goes', () => {
       printed.mockClear()
       app.close()
     }
-    expect(ends[0]).toEqual(['cancelled', [], errors ? [expect.stringContaining('guard')] : []])
-    expect(ends[1]).toEqual(ends[0])
+    const cancelled = ['cancelled', [], errors ? [expect.stringContaining('guard')] : []]
+    expect(ends).toEqual([cancelled, cancelled, cancelled, cancelled])
   })
 
   test('Back to an address that has no page any more: a layout that says no gets the old address back', async () => {
