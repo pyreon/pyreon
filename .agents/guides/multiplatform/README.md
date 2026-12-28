@@ -198,11 +198,12 @@ A declined declaration in a `use*` hook refuses where the hook is inlined. The r
 
 ## What a name stands for (`bindingOf`)
 
-A name in the app is compared with nothing: the parser settles once what it stands for and leaves the answer on the node. Four files, one step each:
+A name in the app is compared with nothing: the parser settles once what it stands for and leaves the answer on the node. Five files, one step each:
 
 - `name-table.ts`: which declaration of the FILE a name means, by TypeScript's scopes (a value and a type of one name are two). `name-table.test.ts` asks TypeScript's checker about every name of the native packages and the native examples, and about one source with every form of scope.
 - `binding-resolve.ts`: what that declaration is in the end. It follows imports, re-exports of the app (`ModuleIndex.resolveExport`), re-exports between Pyreon's packages, a namespace import (`P.Stack`) and a `const` that only gives something another name (`const Card = MyCard`; a `let` can change, so it stands for itself).
 - `package-reexports.ts`: which package passes on which other one's exports, for every entry in `exports`. TypeScript writes it: `bun scripts/gen-package-reexports.ts` in `packages/native/compiler`; `validate-fast` stops at a stale one. An export of a package that is not in it is that package's own.
+- `parsed-binding.ts`: the answer for a node of the parsed file, before there is IR (`parsedBinding`, `namedTag`). `plugin-api` passes it on, and an entry for plugins loads nothing of Node, so it does not import the resolver.
 - `binding.ts`: the answer, `Binding`, and the makers. `plugin-api` has them for plugins.
 
 Rules for code that handles IR:

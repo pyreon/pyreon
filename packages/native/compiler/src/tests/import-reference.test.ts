@@ -1,6 +1,7 @@
 import { parseSync } from 'oxc-parser'
 import { describe, expect, it } from 'vitest'
-import { ParsedNames, parsedBinding } from '../binding-resolve'
+import { ParsedNames } from '../binding-resolve'
+import { parsedBinding } from '../parsed-binding'
 
 const imported = `import { SizedMap as Cache } from '@pyreon/sized-map';`
 const fixtures = {
