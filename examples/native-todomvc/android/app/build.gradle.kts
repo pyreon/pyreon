@@ -15,7 +15,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     kotlin("plugin.serialization")
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 // ── The app's ONE version source: ../version.xcconfig ──
@@ -188,7 +188,7 @@ dependencies {
     // dependency above the ceiling fails `checkDebugAarMetadata`, not the
     // compile. compose 1.12 (compose-bom 2026.08.00+) and androidx.core 1.19
     // need 37, which is why this app compiles against 37.
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
@@ -213,9 +213,9 @@ dependencies {
     // brings coroutines-android transitively, but the runtime sources
     // import kotlinx.coroutines.* directly — pin it explicitly so the
     // compile classpath doesn't depend on transitive luck.
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
-    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.biometric:biometric:1.4.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // material (M2) — the PMTC emit's Compose dispatcher uses
     // androidx.compose.material.* widgets (Text/Button/TextField/
@@ -244,7 +244,7 @@ dependencies {
     // so without this line ui-test-junit4 resolves VERSIONLESS
     // ("Could not find androidx.compose.ui:ui-test-junit4:" — the
     // first device-CI run to reach dependency resolution caught it).
-    androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

@@ -12,7 +12,7 @@
 plugins {
     id("com.android.application")
     kotlin("plugin.serialization")
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 // ── The app's ONE version source: ../version.xcconfig ──
@@ -111,7 +111,7 @@ dependencies {
     // dependency above the ceiling fails `checkDebugAarMetadata`, not the
     // compile. compose 1.12 (compose-bom 2026.08.00+) and androidx.core 1.19
     // need 37, which is why this app compiles against 37.
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
@@ -139,13 +139,13 @@ dependencies {
     // import; the DEP lives here — an emit whose import resolves but
     // whose artifact is missing fails only at the real gradle build,
     // the stub-masked-symbol class).
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     // Coil 3 has no network fetcher by default: without this an http(s)
     // model renders nothing. Rides the okhttp artifact this file declares.
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
+    implementation("androidx.core:core-ktx:1.20.0")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
-    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.biometric:biometric:1.4.0")
     // <WebView> document start — the use-gated primitives/native/kotlin-webview source root
     // (below) calls androidx.webkit. No R8 rule
     // needed here: this app's builds are not minified.
@@ -154,7 +154,7 @@ dependencies {
     // (hooks' pyreon.native.kotlinOptIn, srcDir above): an app wires it, this artifact and its R8 rules
     // only when it uses the hook. `pyreon-native wire` does that for a scaffolded app; this example
     // lists its srcDirs by hand, so it declares the artifact by hand too (debug-only: no R8 rules).
-    implementation("androidx.work:work-runtime:2.10.1")
+    implementation("androidx.work:work-runtime:2.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.compose.material:material")
     // <Icon> and <Tab icon> emit Icons.Filled.* at compile time — the small core
@@ -167,12 +167,12 @@ dependencies {
     // so without this line ui-test-junit4 resolves VERSIONLESS
     // ("Could not find androidx.compose.ui:ui-test-junit4:" — the
     // first device-CI run to reach dependency resolution caught it).
-    androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     // BackgroundTasksInstrumentedTest: WorkManager's synchronous test instance + TestDriver.
-    androidTestImplementation("androidx.work:work-testing:2.10.1")
+    androidTestImplementation("androidx.work:work-testing:2.12.0")
     // UiAutomator: the web-tab test taps a link INSIDE a WebView, which Compose
     // semantics cannot see (same artifact as native-tasks).
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
