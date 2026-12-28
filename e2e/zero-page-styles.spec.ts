@@ -10,6 +10,9 @@ const SITES = [
   { name: 'a streaming server below a base path', root: 'http://localhost:5241/app' },
 ]
 
+/** No page starts the app here, only its islands run. */
+const ISLANDS_ONLY = { name: 'every page islands-only', root: 'http://localhost:5242' }
+
 const PAGES: [path: string, element: string, order: string][] = [
   ['/', '.home', '3'],
   ['/about', '.about', '4'],
@@ -58,7 +61,7 @@ function askedStyles(page: Page): string[] {
 test.describe('without JavaScript', () => {
   test.use({ javaScriptEnabled: false })
 
-  for (const { name, root } of [...SITES, { name: 'every page islands-only', root: 'http://localhost:5242' }]) {
+  for (const { name, root } of [...SITES, ISLANDS_ONLY]) {
     test(`${name}: each page has the styles of its layouts, its own and those of its islands`, async ({ page }) => {
       for (const [path, element, order] of PAGES) {
         await page.goto(`${root}${path}`)
@@ -73,32 +76,32 @@ test.describe('without JavaScript', () => {
   }
 })
 
+for (const site of [...SITES, ISLANDS_ONLY]) {
+  test(`${site.name}: the links stay when the page starts, and each stylesheet is asked for once`, async ({ page }) => {
+    const asked = askedStyles(page)
+    for (const [path, element, order] of PAGES.slice(0, 5)) {
+      const served = await servedLinks(page, `${site.root}${path}`)
+      asked.length = 0
+      await page.goto(`${site.root}${path}`)
+      if (site !== ISLANDS_ONLY && path !== '/article') await waitForHydration(page)
+      // An island that counts has loaded its script, which asks for the stylesheets that are not there.
+      if (ISLANDS[path]) {
+        await expect(async () => {
+          await page.locator('.counter').click()
+          await expect(page.locator('.counter')).not.toHaveText('0', { timeout: 100 })
+        }).toPass()
+      }
+
+      const styled = [[element, order], ...(ISLANDS[path] ?? []), FOOTER, ...(path === '/article' ? [['.quote', '13']] : [])]
+      for (const [shown, itsOrder] of styled) await expect(page.locator(shown!), path).toHaveCSS('order', itsOrder!)
+      expect(await linksOf(page), path).toEqual(served)
+      expect([...asked].sort(), path).toEqual([...served].sort())
+    }
+  })
+}
+
 for (const { name, root } of SITES) {
   test.describe(name, () => {
-    test('the links stay when the app starts, and each stylesheet is asked for once', async ({ page }) => {
-      const asked = askedStyles(page)
-      for (const [path, element, order] of PAGES.slice(0, 5)) {
-        const served = await servedLinks(page, `${root}${path}`)
-        asked.length = 0
-        await page.goto(`${root}${path}`)
-        if (path === '/article') await expect(page.locator('.quote')).toHaveCSS('order', '13')
-        else await waitForHydration(page)
-        // The islands run, so their scripts have asked for the stylesheets.
-        if (ISLANDS[path]) {
-          await expect(async () => {
-            await page.locator('.counter').click()
-            await expect(page.locator('.counter')).not.toHaveText('0', { timeout: 100 })
-          }).toPass()
-        }
-
-        for (const [shown, styled] of [[element, order], ...(ISLANDS[path] ?? []), FOOTER] as const) {
-          expect(await orderOf(page, shown), path).toBe(styled)
-        }
-        expect(await linksOf(page), path).toEqual(served)
-        expect([...asked].sort(), path).toEqual([...served].sort())
-      }
-    })
-
     test('a change of page gives the order of a first load, and asks for nothing that is there', async ({ page }) => {
       await page.goto(`${root}/about`)
       const first = withoutFooter(await linksOf(page))
