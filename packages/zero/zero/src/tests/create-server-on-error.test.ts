@@ -1,8 +1,10 @@
 import type { ServerErrorInfo } from '@pyreon/server'
-import { wrapServer } from '@pyreon/server'
+import { createHandler, wrapServer } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _defineActionWithId, _resetActions } from '../internal'
 import { createServer } from '../entry-server'
+import { createISRHandler } from '../isr'
+import { zeroServerParts } from '../server-parts'
 
 // `createServer({ onError })` reaches every server error site zero owns:
 // API routes / middleware, the SSR render, and server actions — which catch
@@ -62,6 +64,15 @@ describe('createServer — onError', () => {
     const res = await server(seen)(new Request('http://localhost/api/fail'))
     expect(res.status).toBe(500)
     expect(seen.map((s) => [s.info.phase, (s.error as Error).message])).toEqual([['middleware', 'api failed']])
+  })
+
+  it('every kind of server hands on who hears of an error that belongs to no request', () => {
+    const seen: Array<{ error: unknown; info: ServerErrorInfo }> = []
+    const page = createHandler({ App: home, routes: [{ path: '/', component: home }], onError: (error, info) => void seen.push({ error, info }) })
+    const own = server(seen)
+    const failure = new Error('not saved')
+    for (const each of [own, wrapServer(own, own), createISRHandler(page, { revalidate: 60 })]) zeroServerParts(each)?.unhandled?.(failure)
+    expect(seen).toEqual(Array.from({ length: 3 }, () => ({ error: failure, info: { phase: 'unhandled' } })))
   })
 
   it('does not report a successful request', async () => {

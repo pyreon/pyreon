@@ -17,7 +17,7 @@
 import type { RouteRecord } from '@pyreon/router'
 import { _contextOfRequest, _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
 import { _localsCarryVisitorData, _newLocals } from './locals'
-import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
+import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorInfo } from './middleware'
 import { _isRefusedAnswer, _logRefusedAnswer, _noteRefusedAnswer } from './middleware-answer'
 import { _withRequestCookies } from './request-cookies'
 import { recordResponseError } from './response-hooks'
@@ -88,8 +88,7 @@ export function _applyMiddlewareHeaders(res: Response, headers: Headers): Respon
 export function _callOnError(
   onError: ServerErrorHandler | undefined,
   err: unknown,
-  request: Request,
-  phase: ServerErrorPhase,
+  info: ServerErrorInfo,
 ): void {
   if (!onError) return
   const report = (hookErr: unknown): void => {
@@ -97,7 +96,7 @@ export function _callOnError(
     console.error('[Pyreon] The onError hook itself failed:', hookErr)
   }
   try {
-    const result = onError(err, { request, phase })
+    const result = onError(err, info)
     if (result && typeof (result as Promise<void>).then === 'function') {
       ;(result as Promise<void>).then(undefined, report)
     }
@@ -160,7 +159,7 @@ export function _createMiddlewareFront(
       // reported error, marked as reported, on a request that still succeeded.
       reportError: (err, phase) => {
         recordResponseError(req, err, true)
-        _callOnError(onError, err, req, phase)
+        _callOnError(onError, err, { request: req, phase })
       },
     }
     _contextOfRequest(ctx)
@@ -182,7 +181,7 @@ export function _createMiddlewareFront(
         console.error('[Pyreon] Middleware failed for %s:', ctx.path, err)
       }
       recordResponseError(req, err)
-      _callOnError(onError, err, req, 'middleware')
+      _callOnError(onError, err, { request: req, phase: 'middleware' })
 
       const failed = new Response('Internal Server Error', { status: 500, headers: { 'Content-Type': 'text/plain' } })
 

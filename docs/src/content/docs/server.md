@@ -120,7 +120,7 @@ interface HandlerOptions {
    */
   base?: string
   /** Forward unexpected server errors to a reporter (Sentry, OpenTelemetry, a log shipper) — see "Error handling" */
-  onError?: (error: unknown, info: { request: Request; phase: ServerErrorPhase }) => void | Promise<void>
+  onError?: (error: unknown, info: ServerErrorInfo) => void | Promise<void>
 }
 ```
 
@@ -252,13 +252,14 @@ Pass `onError` to forward every unexpected server error to an error tracker. It 
 | `'stream'` | a streamed render failed after the response started |
 | `'action'` | a `@pyreon/zero` server action handler threw |
 | `'reported'` | a middleware called `ctx.reportError(error, 'reported')` for an error it handled itself |
+| `'unhandled'` | a promise that nothing waited for failed (since 0.62, in the servers that `@pyreon/zero` writes). Nothing says which request it belonged to, so `request` is `undefined` |
 
 ```ts
 createHandler({
   App,
   routes,
   onError: (error, { phase, request }) => {
-    Sentry.captureException(error, { tags: { phase }, extra: { url: request.url } })
+    Sentry.captureException(error, { tags: { phase }, extra: { url: request?.url } })
   },
 })
 ```

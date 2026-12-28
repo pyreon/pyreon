@@ -8,6 +8,7 @@ import { bunStaticResponseRuntime, precompressOptions, precompressStaticFiles } 
 import { SECURED_ANSWERS_RUNTIME, securityRuntime } from './security-runtime'
 import { stageClientThenServer, stagePrerenderedPaths } from './stage'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
+import { REPORT_UNHEARD_ERRORS } from './unheard-errors'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -148,6 +149,7 @@ async function serveStatic(pathname, acceptEncoding) {
 // code that resolves against the request origin (a relative fetch,
 // \`new URL(p, ctx.url)\`) follows the client to any host it names.
 const FIXED_ORIGIN = __pyreonFixedOrigin(process.env.ORIGIN)
+${REPORT_UNHEARD_ERRORS}
 const httpServer = Bun.serve({
   port: PORT,
   // Bun defaults to \`development: true\` unless NODE_ENV says otherwise, and

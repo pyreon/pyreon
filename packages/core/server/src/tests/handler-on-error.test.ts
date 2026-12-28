@@ -4,6 +4,7 @@ import { useHead } from '@pyreon/head'
 import { redirect, RouterView } from '@pyreon/router'
 import { createHandler } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
+import { _serverParts, wrapServer } from '../server-parts'
 
 // `createHandler({ onError })` — the one place an app can forward server
 // errors to Sentry / OpenTelemetry. Before it, every server error went only to
@@ -172,5 +173,20 @@ describe('createHandler — onError', () => {
     const res = await handler(new Request('http://localhost/'))
     expect(await res.text()).toContain('<p>titled</p>')
     expect(errorSpy.mock.calls.some((args: unknown[]) => String(args[1]).includes('useHead() could not be serialized'))).toBe(true)
+  })
+
+  test('an error that belongs to no request is reported with phase "unhandled"', async () => {
+    const { seen, onError } = collect()
+    const failure = new Error('not saved')
+    const handler = createHandler({ App, routes, onError })
+    // A function around the server hands it on.
+    _serverParts(wrapServer(handler, handler))?.unhandled?.(failure)
+    expect(seen).toEqual([{ error: failure, info: { phase: 'unhandled' } }])
+
+    const failing = createHandler({ App, routes, onError: async () => { throw new Error('hook') } })
+    _serverParts(failing)?.unhandled?.(failure)
+    await Promise.resolve()
+    expect(errorSpy).toHaveBeenCalledWith('[Pyreon] The onError hook itself failed:', new Error('hook'))
+    expect(_serverParts(createHandler({ App, routes }))).not.toHaveProperty('unhandled')
   })
 })

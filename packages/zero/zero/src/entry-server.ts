@@ -25,7 +25,7 @@ import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
 import { mergeServerConfig } from './server-config'
 import { _withHandlerScope } from '@pyreon/runtime-server/internal'
-import { _canonicalBase, _withServerParts } from '@pyreon/server/internal'
+import { _canonicalBase, _unhandledPart, _withServerParts } from '@pyreon/server/internal'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -99,7 +99,7 @@ export interface CreateServerOptions {
    * @example
    * export default createServer({
    *   routes, config,
-   *   onError: (error, { phase, request }) => Sentry.captureException(error, { tags: { phase }, extra: { url: request.url } }),
+   *   onError: (error, { phase, request }) => Sentry.captureException(error, { tags: { phase }, extra: { url: request?.url } }),
    * })
    */
   onError?: ServerErrorHandler
@@ -416,7 +416,7 @@ export function createServer(options: CreateServerOptions): ZeroServer {
   // The page render opens its own scope; the inner `createHandler`s join this
   // one for the same Request.
   const purges = pages.purges ?? NO_PAGES
-  const parts: ZeroServerParts = { pipeline: pipelineParts(options), purges }
+  const parts: ZeroServerParts = { pipeline: pipelineParts(options), purges, ..._unhandledPart(options.onError) }
 
   return _withServerParts(Object.assign(_withHandlerScope(withResponseHooks(handler)), purges), parts)
 }

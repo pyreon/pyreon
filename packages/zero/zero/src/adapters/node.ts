@@ -8,6 +8,7 @@ import { writeSecurityHeadersFile } from './host-headers'
 import { nodeStaticReadRuntime, precompressOptions, precompressStaticFiles } from './precompress'
 import { securityRuntime } from './security-runtime'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
+import { REPORT_UNHEARD_ERRORS } from './unheard-errors'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -473,6 +474,7 @@ async function respond(req, res) {
   }
 }
 
+${REPORT_UNHEARD_ERRORS}
 // Honor \`$PORT\` at runtime (Vercel / Heroku / Cloud Run / CI all set it),
 // falling back to the build-time configured port (default 3000). A set-but-
 // empty \`PORT\` falls back too; \`PORT=0\` binds an ephemeral port.

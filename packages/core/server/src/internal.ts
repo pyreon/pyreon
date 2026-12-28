@@ -45,5 +45,5 @@ export {
   _headerNames,
 } from './cache-front'
 export type { ServerParts } from './server-parts'
-export { _serverParts, _withServerParts } from './server-parts'
+export { _serverParts, _unhandledPart, _withServerParts } from './server-parts'
 export { _renderForStore } from './stored-query'

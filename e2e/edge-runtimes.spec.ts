@@ -83,6 +83,16 @@ test.describe('edge runtime deploy artifact', () => {
     expect((await request.get('/')).status()).toBe(200)
   })
 
+  // The other three run on a platform that decides this itself.
+  test('an error that nothing waits for is reported, and the server goes on', async ({ request }, info) => {
+    test.skip(info.project.name !== 'deno', 'only the server that zero writes')
+    const lost = await request.delete('/api/runtime')
+    expect(await lost.json()).toEqual({ answered: true })
+    // It is reported a second later.
+    await new Promise((done) => setTimeout(done, 1500))
+    expect((await request.get('/api/runtime')).status()).toBe(200)
+  })
+
   test('a streamed route flushes the fallback before the resolved boundary', async ({ request }) => {
     const html = await (await request.get('/stream')).text()
     const fallback = html.indexOf('data-testid="stream-fallback"')

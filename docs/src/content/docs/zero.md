@@ -2051,7 +2051,15 @@ export default createServer({
 })
 ```
 
-**Error reporting.** `onError` receives every unexpected server error with its phase: a throwing middleware or API route (`'middleware'`), a failed render (`'render'` / `'stream'`), a server action handler that threw (`'action'`), and anything a middleware reports with `ctx.reportError`. It runs after the console line and never changes the response. It is a function, so it goes here, not in `zero({...})`. See [`@pyreon/server` error handling](/docs/server#reporting-errors-onerror).
+**Error reporting.** `onError` receives every unexpected server error with its phase: a throwing middleware or API route (`'middleware'`), a failed render (`'render'` / `'stream'`), a server action handler that threw (`'action'`), anything a middleware reports with `ctx.reportError`, and an error in a promise that nothing waited for (`'unhandled'`, below). It runs after the console line and never changes the response. It is a function, so it goes here, not in `zero({...})`. See [`@pyreon/server` error handling](/docs/server#reporting-errors-onerror).
+
+**An error that nothing waits for.** A `void save()` or a forgotten `await` can fail after the request it belongs to was answered. Since 0.62 the server that a build writes for Node, Bun and Deno reports such an error and goes on, and every request gets its answer. `zero dev` does the same and writes the error to the terminal.
+
+- The error goes to the log with its stack, and to `onError` with the phase `'unhandled'` and no `request`. It is reported after a second, and not at all if some code has waited for the promise by then.
+- `onError` hears at most 100 of them a minute; the log has them all.
+- A listener of your own comes first: with `process.on('unhandledRejection', …)`, also one that a monitoring library adds, zero does nothing. Without one, a listener for `uncaughtException` gets the error, as from Node itself.
+- An uncaught exception still ends the process.
+- On Vercel, Netlify and Cloudflare the platform decides what happens. A server that you start yourself around `createServer` or `createHandler` keeps the rules of its runtime.
 
 **Your `zero({...})` settings reach this server automatically.** A production build injects the data part of the config (`mode`, `base`, `ssr`, `isr`, `routeRules`, `i18n`, `security`, `compression`), and a `config` you pass here wins key by key. Settings that are code, such as `middleware` or a custom ISR `store` / `cacheKey` function, belong here, because `vite.config.ts` is not part of the server. The build stops when `zero({...})` holds a `middleware` or an ISR function that this call does not have, and shows the lines to add; when it cannot tell, the built server does not start without it. Middleware the app is no less protected without (`loggerMiddleware()`, `corsMiddleware()`, …) gives a warning.
 

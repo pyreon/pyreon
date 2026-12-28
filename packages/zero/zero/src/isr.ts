@@ -237,7 +237,7 @@ export function createISRHandler(
   // request's handler scope, so the per-visitor rule and the middleware
   // headers hold here exactly as in `mode: 'isr'` (#5072).
   // The response hooks are claimed outside it, so they run on a HIT too.
-  const front = zeroServerParts(handler)?.front
+  const { front, unhandled } = zeroServerParts(handler) ?? {}
   if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') {
     // A cache around anything else (a widget, a feed) may well do without the rules of the app's pages.
     const goesOn = front === undefined ? { warn: consoleWarn, more: ISR_HANDLER_ONLY } : undefined
@@ -246,7 +246,7 @@ export function createISRHandler(
   const cache = _createISRHandler(handler, config, front)
   const purges = _purgesOf(cache)
   const serve = front === undefined ? cache : _withHandlerScope(withResponseHooks(front.wrap(cache)))
-  const parts: ZeroServerParts = { purges }
+  const parts: ZeroServerParts = { purges, ...(unhandled ? { unhandled } : {}) }
 
   return _withServerParts(Object.assign(serve, purges), parts)
 }

@@ -7,6 +7,7 @@ import { stageClientThenServer } from './stage'
 import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
+import { REPORT_UNHEARD_ERRORS } from './unheard-errors'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -81,6 +82,8 @@ export function denoAdapter(): Adapter {
 import "./${DENO_ADAPTER_OUTPUT.serverDir}/${EDGE_INIT_FILE}"
 import handler from "./${DENO_ADAPTER_OUTPUT.serverDir}/entry-server.js"
 import { extname, join, sep } from "node:path"
+import process from "node:process"
+import { clearTimeout, setTimeout } from "node:timers"
 import { fileURLToPath } from "node:url"
 
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
@@ -126,6 +129,7 @@ const PORT = Number(Deno.env.get("PORT") || ${port})
 // \`new URL(p, ctx.url)\`) follows the client to any host it names.
 const FIXED_ORIGIN = __pyreonFixedOrigin(Deno.env.get("ORIGIN"))
 
+${REPORT_UNHEARD_ERRORS}
 // One failing request answers 500 and is logged, whatever failed. The answers
 // built here carry the security headers, that one included.
 Deno.serve({ port: PORT }, __pyreonSecured((request) => respond(request).catch((err) => {

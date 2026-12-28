@@ -42,6 +42,7 @@ import { hostHeadersPlugin } from './host-headers-plugin'
 import { matchesProxyContext } from './proxy-context'
 import { _missingRequestHeaders, resolveSecurity } from './security-headers'
 import { addConfigHeaders, addWhenAnswered } from './vite-answer-headers'
+import { unheardErrorsPlugin } from './unheard-errors-plugin'
 
 /**
  * `@pyreon/runtime-server` and `@pyreon/server`, with their subpaths. The server
@@ -1098,6 +1099,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 		mainPlugin,
 		clientFlagsPlugin(userConfig, config.mode ?? "ssr"),
 		routeServerExportsPlugin(),
+		unheardErrorsPlugin(),
 	];
 	// Opt-in build perf advisor. Pushed BEFORE ssgPlugin so its closeBundle
 	// reads `dist/.vite/manifest.json` before the SSG plugin deletes it; in
