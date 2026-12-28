@@ -98,6 +98,7 @@ import { exportedSignals, importedSignals } from './signal-exports'
 import { isPyreonPackageFile } from './pyreon-package-file'
 import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
+import { solidReads } from './solid-reads'
 import { SourceMapChain, type SourceMapLike } from './source-map-chain'
 import { checkUsers, checkWritten, defineUsers } from './users-flag'
 import type { CollapseResolver } from './rocketstyle-collapse'
@@ -1374,6 +1375,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       ) {
         if (compat === 'react' || compat === 'preact') {
           chain.edit(compatAttributeEdits(code, id))
+        }
+        // A component of the framework reads its props and signals in functions already.
+        if (compat === 'solid' && !_isPyreonWorkspaceFile(id, pyreonWorkspaceDirCache)) {
+          const { edits, tail } = solidReads(syntax, !isBuild)
+          chain.edit(edits)
+          chain.append(tail)
         }
 
         return output()
