@@ -372,7 +372,10 @@ export interface ComparePage {
   hook: { eyebrow: string; title: string; lede: string }
   proof: SiteProof[]                    // ≤ 3
   table: { title: string; note: string
-    rows: { topic: string; pyreon: string; rival: string; verdict: CompareVerdict; source: string }[] }
+    rows: { topic: string
+      /** The row's title in the chart, where a bar is one number: set it when `topic` names more than one measurement. */
+      chartTitle?: string
+      pyreon: string; rival: string; verdict: CompareVerdict; source: string }[] }
   code: { title: string; caption: string; rival: CodeSide; pyreon: CodeSide; checked: string }
   deletes: null | { title: string; items: { what: string; instead: string }[] }
   pickTheOther: { title: string; items: string[] }   // rendered low on the page, plain
