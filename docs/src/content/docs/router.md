@@ -1575,7 +1575,7 @@ A layout stays as long as its key stays. With a `loader` the key holds all param
 Who is on the screen and goes away is asked, once in a navigation (a redirect starts a new one):
 
 - When a loader or a guard answers `notFound()`, or a loader fails and its route has an `errorComponent`, that page can take down what the address itself would have kept. Who goes for it is asked before it shows. After a no the address, the page and its data stay.
-- As long as no page has been shown, nobody is asked. So the first page always gives way: to its not-found page, or to the page a guard sends the visitor to. A page that the server rendered is on the screen from the start. A test without a view waits for `router.isReady()` before it calls `push()`.
+- As long as no page has been shown, nobody is asked. So the first page always gives way: to its not-found page, or to the page a guard sends the visitor to. A page that the server rendered is on the screen from the start. In a test without a view, the address the router starts with counts as shown once its guards and loaders have answered: wait for `router.isReady()` before you call `push()`. The page of a navigation that committed counts at once.
 - `revalidate()` is no navigation, and asks nobody.
 - With [tabs](#tab-stacks), the new page is compared with the page of the active tab. So a page is asked when another tab opens, although its view stays, and not again when a later navigation replaces it in its own tab.
 

@@ -86,6 +86,32 @@ describe('beforeLeave', () => {
     // Out of everything to `/old`, then only out of the page.
     expect(asked).toEqual(['app', 'team', 'board', 'board'])
   })
+
+  test.each<[start: string, more: Partial<RouteRecord>, guard: boolean, first: string[]]>([
+    ['nothing to wait for: it is shown at once', {}, false, ['start']],
+    ['a global guard', {}, true, []],
+    ['a guard of its own', { beforeEnter: () => true }, false, []],
+    ['a loader', { loader: async () => 1 }, false, []],
+  ])('without a view, and without `isReady()`: the page of a navigation that committed counts as shown. The start has %s', async (_what, more, isGuarded, first) => {
+    const asked: string[] = []
+    let answer = true
+    const page = (path: string, extra: Partial<RouteRecord> = {}): RouteRecord =>
+      ({ path, component: Page, beforeLeave: () => (asked.push(path.slice(1)), answer), ...extra }) as RouteRecord
+    const router = createRouter({
+      url: '/start',
+      mode: 'memory',
+      beforeEach: isGuarded ? [() => true] : [],
+      routes: [page('/start', more), page('/a', { loader: async () => 1 }), page('/b')],
+    })
+    expect(await router.push('/a')).toBe('committed')
+    expect(asked).toEqual(first)
+    expect(await router.push('/b')).toBe('committed')
+    expect(asked).toEqual([...first, 'a'])
+    answer = false
+    expect(await router.push('/a')).toBe('cancelled')
+    expect(router.currentRoute().path).toBe('/b')
+    router.destroy()
+  })
 })
 
 describe('onBeforeRouteLeave', () => {
@@ -203,6 +229,7 @@ describe('who is asked, and whose view goes', () => {
         children: [record('own.item', ':id', { loader: missing })],
       }),
       record('feed', '/feed', { loader: fails, errorComponent }),
+      record('desk', '/desk', { children: [record('desk.page', ':id', { loader: fails, errorComponent })] }),
       record('panel', '/panel', { loader: fails, loaderKey: () => 'panel', errorComponent, children: [record('panel.page', ':id')] }),
     ]
     const home = { notFoundComponent: () => 'nothing here' }
@@ -282,6 +309,7 @@ describe('who is asked, and whose view goes', () => {
     ['in a layout: it, and the page in it', ['/panel/1?q=a', '/panel/1?q=b'], ['panel', 'panel.page']],
     ['a page whose error page is on the screen is not there', ['/feed?q=a', '/feed?q=b', '/plain'], []],
     ['nor one inside the error page of a layout', ['/panel/1?q=a', '/panel/1?q=b', '/panel/2?q=a'], []],
+    ['but the layout around the error page is, and is asked', ['/desk/1?q=a', '/desk/1?q=b', '/plain'], ['desk']],
   ])('%s: %j', async (_why, way, left, gone = left) => {
     const app = open(way[0]!)
     await app.settled()
@@ -529,8 +557,8 @@ describe('who is asked, and whose view goes', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const pages = ['/app', '/app/1', '/app/2', '/app/list/all', '/m/1', '/m/2', '/path/a', '/path/b', '/query?id=1', '/query?id=1&tab=a', '/query?id=2', '/fixed/1/a', '/fixed/2/a']
     pages.push('/one/1', '/one/2', '/plain', '/plain/1', '/plain/2', '/plain/new', '/user/1', '/user/1/edit', '/user/2/edit', '/shop', '/shop/1', '/shop/9', '/shop/old/9', '/own', '/own/1', '/own/9')
-    pages.push('/feed', '/feed?q=a', '/feed?q=b', '/panel/1', '/panel/1?q=b', '/panel/2')
-    const names = ['root', 'app', 'item', 'shop', 'shop.item', 'own', 'own.item', 'plain', 'plain.page', 'user', 'edit', 'feed', 'panel', 'panel.page', 'fixed', 'middle']
+    pages.push('/feed', '/feed?q=a', '/feed?q=b', '/panel/1', '/panel/1?q=b', '/panel/2', '/desk', '/desk/1', '/desk/1?q=b')
+    const names = ['root', 'app', 'item', 'shop', 'shop.item', 'own', 'own.item', 'plain', 'plain.page', 'user', 'edit', 'feed', 'panel', 'panel.page', 'desk', 'desk.page', 'fixed', 'middle']
     // Where a redirect goes. Nothing is refused there, or a walk would not end.
     const end = '/plain/new'
     let state = isFlat ? 7 : 1

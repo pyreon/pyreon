@@ -73,6 +73,6 @@ const List = () => <div class="columns"><MailList /><RouterView /></div>
 Also different:
 
 - `onBeforeRouteLeave` follows the rule of `beforeLeave` for the route in whose component it is called: in a layout it is called when the layout is left, not for another page inside it that keeps the layout.
-- A test that calls `router.push()` on a router with guards and without a view waits for `router.isReady()` first, or no `beforeLeave` is asked: no page has been shown yet.
+- The address the router starts with can be left once its guards and loaders have answered. A test that expects its `beforeLeave` waits for `router.isReady()` before it calls `push()`. The page of a navigation that committed counts as shown, also without a view.
 - When a global guard and a step of a route both refuse, the global guard's answer counts.
 - When a route answers `notFound()`, the global guards have been asked about that route already. They are not asked again with `to.isNotFound`.
