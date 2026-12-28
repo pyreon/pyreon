@@ -162,8 +162,16 @@ describe('every attribute of every primitive', () => {
   }
 })
 
+describe('a <Transition> with a duration', () => {
+  it.each(TARGETS)('on %s: the shared attributes change the output, or a warning names them', (target) => {
+    const all = cases('Transition').filter(({ name }) => name in SHARED).map((c) => ({ ...c, together: ['duration={700}'] }))
+    expect(all.length).toBeGreaterThan(8)
+    expect(silent('Transition', all, target)).toEqual([])
+  })
+})
+
 describe('an attribute that the types do not have and iOS and Android read', () => {
-  const layout = PRIMITIVES.filter((p) => SAMPLES[p].inside === undefined && p !== 'Link' && p !== 'TransitionGroup')
+  const layout = PRIMITIVES.filter((p) => SAMPLES[p].inside === undefined && !['Link', 'Modal', 'TransitionGroup'].includes(p))
 
   it.each(layout)('<%s> keeps the layout attributes', (primitive) => {
     const untyped = Object.entries(LAYOUT).filter(([name]) => !(name in ATTRIBUTES[primitive]))
@@ -171,17 +179,22 @@ describe('an attribute that the types do not have and iOS and Android read', () 
       const attribute = element(primitive, [`${name}=${value}`])
       const [before, now] = [emitted(element(primitive, [])), emitted(attribute)]
       expect(now[0], `${name} on iOS`).not.toBe(before[0])
-      if (primitive === 'Modal') expect(messages(attribute)).toEqual([`<Modal>: Android does not have \`${name}\` here, so it leaves it out. Write it on a \`<Stack>\` inside.`])
-      else {
-        expect(now[1], `${name} on Android`).not.toBe(before[1])
-        expect(messages(attribute)).toEqual([])
-      }
+      expect(now[1], `${name} on Android`).not.toBe(before[1])
+      expect(messages(attribute)).toEqual([])
     }
   })
 
-  it('onClick is onPress on a button, and direction turns an Inline', () => {
-    expect(emitted(`<Button onClick=${RUN}>a</Button>`)).toEqual(emitted(`<Button onPress=${RUN}>a</Button>`))
-    expect(messages(`<Button onClick=${RUN}>a</Button>`)).toEqual([])
+  it.each([
+    ['<Button', 'onClick', 'onPress', RUN, '>a</Button>'],
+    ['<Press', 'onClick', 'onPress', RUN, `>${TEXT}</Press>`],
+    ['<Field value={s()}', 'onChange', 'onChangeText', '{(v) => s.set(v)}', ' />'],
+  ])('%s %s> is %s', (open, second, first, handler, end) => {
+    expect(emitted(`${open} ${second}=${handler}${end}`)).toEqual(emitted(`${open} ${first}=${handler}${end}`))
+    expect(messages(`${open} ${second}=${handler}${end}`)).toEqual([])
+    expect(messages(`${open} ${first}=${handler} ${second}=${handler}${end}`)).toEqual([expect.stringContaining(`there is no attribute \`${second}\`, so iOS and Android leave it out. Write \`${first}\`.`)])
+  })
+
+  it('direction turns an Inline', () => {
     expect(emitted(`<Inline direction="column">${TEXT}</Inline>`)).not.toEqual(emitted(`<Inline>${TEXT}</Inline>`))
     expect(messages(`<Inline direction="column">${TEXT}</Inline>`)).toEqual([])
   })
@@ -242,6 +255,23 @@ describe('a warning says where, what and what to write instead', () => {
     ['<Modal open={b()} onClose={() => b.set(false)} style={{ padding: 8 }}><Text>a</Text></Modal>', '<Modal>: iOS and Android do not have `style` here yet, so they leave it out.'],
   ])('%s', (jsx, message) => {
     expect(messages(jsx)).toEqual([message])
+  })
+
+  it('a layout attribute of a modal belongs on a stack inside', () => {
+    const modal = (more: string): string => element('Modal', more === '' ? [] : [more])
+    expect(messages(modal('padding={2}'))).toEqual(['<Modal>: there is no attribute `padding`, so iOS and Android leave it out. Write it on a `<Stack>` inside.'])
+    expect(emitted(modal('padding={2}'))).toEqual(emitted(modal('')))
+  })
+
+  it('names the platform when one of them has the attribute', () => {
+    const only = (tag: string, platform: string, name: string, beside = ''): string => `<${tag}>: ${platform} does not have \`${name}\` here yet${beside}, so it leaves it out. Write it on a \`<Stack>\` inside.`
+    for (const [name, value] of Object.entries({ 'aria-label': '"L"', 'aria-hidden': '{true}', accessibilityLabel: '{s()}', scale: '{2}', translateX: '{b() ? 1 : 2}' })) {
+      expect(messages(element('Modal', [`${name}=${value}`]))).toEqual([only('Modal', 'iOS', name)])
+      expect(messages(element('Transition', ['duration={700}', `${name}=${value}`]))).toEqual([only('Transition', 'Android', name, ' together with `duration`')])
+      expect(messages(element('Transition', [`${name}=${value}`]))).toEqual([])
+    }
+    expect(messages(element('Transition', ['leaveEasing="linear"', 'data-testid="x"']))).toEqual([only('Transition', 'Android', 'data-testid', ' together with `leaveEasing`')])
+    expect(messages(element('Modal', ['data-testid="x"']))).toEqual([])
   })
 
   it('names the file, the line and the column', () => {

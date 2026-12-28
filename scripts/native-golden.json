@@ -152,14 +152,14 @@
       "warnings": 0
     },
     "fixture:every-primitive.tsx|swift": {
-      "sha": "612ee5f793c8db33b204e5fb26620201dbd79416776cd2677dfe86b30c086b9f",
+      "sha": "cf207cce36debbdaa5bbd2409c4154b2e8afb25c16f663883f03817d70705873",
       "bytes": 7637,
-      "warnings": 0
+      "warnings": 1
     },
     "fixture:every-primitive.tsx|kotlin": {
-      "sha": "00a91fba24e07fa860ebeb0dddc56670ae9bebc01247a62821f9544fa861333f",
+      "sha": "678cc94085a8a5e5424457c0a808f5cca1e6c91edc2a825e850bb2b18e5d2cbb",
       "bytes": 7559,
-      "warnings": 0
+      "warnings": 1
     },
     "fixture:lifecycle-errorboundary.tsx|swift": {
       "sha": "7da7b116a6a83fa49ed8235a2b295e608fb3c32070c68dc0b404869e1cdc117d",

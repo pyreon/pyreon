@@ -92,17 +92,41 @@ const SHARED_MISSING: { readonly [K in Drawn]?: readonly (Shared | 'data-testid'
   TransitionGroup: ['accessibilityHidden', 'accessibilityLabel', 'accessibilityRole', 'data-testid', 'rotate', 'scale', 'style', 'translateX', 'translateY'],
 }
 
-/** They do not read the layout attributes at all. A canvas shape and a tab have nothing around them. */
-const WITHOUT_LAYOUT: ReadonlySet<string> = new Set([...WITHOUT_SHARED, 'Link', 'TransitionGroup'])
+/** They do not read the layout attributes at all. A canvas shape and a tab have nothing around them, a modal is not in the page. */
+const WITHOUT_LAYOUT: ReadonlySet<string> = new Set([...WITHOUT_SHARED, 'Link', 'Modal', 'TransitionGroup'])
+
+/** With one of these a transition on Android is drawn without the attributes that are not about the animation. */
+const TIMING = ['duration', 'easing', 'enterDuration', 'enterEasing', 'leaveDuration', 'leaveEasing']
+
+/**
+ * A `<Modal>` on iOS, and a `<Transition>` with a timing on Android, do not put these anywhere yet. The other platform does, so
+ * the attribute stays.
+ */
+function missingOnOne(primitive: Drawn, name: string, nativeName: string, el: JsxElementIR, ctx: JsxRewriteContext): string | undefined {
+  const isShared = nativeName in LAYOUT || (nativeName in SHARED && nativeName !== 'id' && nativeName !== 'class')
+  const rest = 'so it leaves it out. Write it on a `<Stack>` inside.'
+  if (primitive === 'Modal') return isShared ? `iOS does not have \`${name}\` here yet, ${rest}` : undefined
+  if (primitive !== 'Transition' || !(isShared || name === 'data-testid')) return undefined
+  const timing = el.attrs.find((attr) => attr.kind === 'attr' && TIMING.includes(attr.name) && ctx.writtenValue(attr.value) !== undefined)
+
+  return timing?.kind === 'attr' ? `Android does not have \`${name}\` here yet together with \`${timing.name}\`, ${rest}` : undefined
+}
+
+/** An event that iOS and Android read under a second name, on an element without the first. */
+const SECOND_NAMES: { readonly [K in Drawn]?: Readonly<Record<string, string>> } = {
+  Button: { onClick: 'onPress' },
+  Field: { onChange: 'onChangeText' },
+  Press: { onClick: 'onPress' },
+}
 
 /**
  * Whether iOS and Android read an attribute that the types do not have. It arrives, so there is nothing to say about it: the
- * layout ones work on nearly every primitive, `onClick` on a button without `onPress` is its `onPress`, and `direction` turns
- * an `Inline`.
+ * layout ones work on nearly every primitive, a few events have a second name, and `direction` turns an `Inline`.
  */
 function arrivesUntyped(primitive: Drawn, name: string, el: JsxElementIR): boolean {
   if (name in LAYOUT) return !WITHOUT_LAYOUT.has(primitive)
-  if (name === 'onClick') return primitive === 'Button' && !el.attrs.some((attr) => attr.kind === 'event' && attr.name === 'press')
+  const first = SECOND_NAMES[primitive]?.[name]
+  if (first !== undefined) return !el.attrs.some((attr) => attr.kind === 'event' && `on${attr.name}` === first.toLowerCase())
 
   return primitive === 'Inline' && name === 'direction'
 }
@@ -143,7 +167,8 @@ function nearest(name: string, known: readonly string[]): string | undefined {
 }
 
 /** The end of a message about `name`: what to write instead, when there is something. */
-function instead(name: string, known: readonly string[]): string {
+function instead(primitive: Drawn, name: string, known: readonly string[]): string {
+  if (primitive === 'Modal' && name in LAYOUT) return ' Write it on a `<Stack>` inside.'
   const here = CALLED_HERE[name]
   if (here !== undefined && known.includes(here)) return ` Write \`${here}\`.`
   const near = nearest(name, known)
@@ -187,7 +212,7 @@ function nativeSpelling(attr: Attribute, role: AccessibilityRole | undefined): A
 }
 
 /** What the emitters get, and what the build says. An attribute with a message only is left out. */
-type Lowered = { readonly attr?: Attribute; readonly problem?: string }
+type Lowered = { readonly attr?: Attribute; readonly problem?: string | undefined }
 
 function lowerAttribute(attr: Attribute, primitive: Drawn, el: JsxElementIR, ctx: JsxRewriteContext): Lowered {
   const readings: Readonly<Record<string, Reading>> = { ...(WITHOUT_SHARED.has(primitive) ? {} : SHARED), ...ATTRIBUTES[primitive] }
@@ -207,13 +232,12 @@ function lowerAttribute(attr: Attribute, primitive: Drawn, el: JsxElementIR, ctx
   if (readings[nativeName] === 'literal' && written === undefined) {
     return { problem: `\`${name}\` does not follow a signal on iOS and Android yet: they take a value that is written out, and leave this one out. To change it while the app runs, choose between two elements with \`<Show>\`.` }
   }
-  if (readings[nativeName] !== undefined || name.startsWith('data-') || name === 'id' || name === 'class' || name === 'key' || name === 'children') return { attr: native }
-  if (arrivesUntyped(primitive, name, el)) {
-    return primitive === 'Modal' ? { attr, problem: `Android does not have \`${name}\` here, so it leaves it out. Write it on a \`<Stack>\` inside.` } : { attr }
+  if (readings[nativeName] !== undefined || name.startsWith('data-') || name === 'id' || name === 'class' || name === 'key' || name === 'children' || arrivesUntyped(primitive, name, el)) {
+    return { attr: native, problem: missingOnOne(primitive, name, nativeName, el, ctx) }
   }
   // A hook of a package can hand out a `ref`, and the plugin of that package lowers it.
   if (name === 'ref' && attr.kind === 'attr' && attr.value.kind !== 'arrow') return { attr }
-  const advice = instead(name, WITHOUT_SHARED.has(primitive) ? known : [...known, ...Object.keys(WEB_NAMES)])
+  const advice = instead(primitive, name, WITHOUT_SHARED.has(primitive) ? known : [...known, ...Object.keys(WEB_NAMES)])
 
   return { problem: `${name.startsWith('aria-') ? `\`${name}\` has no form on iOS and Android, so they leave it out` : `there is no attribute \`${name}\`, so iOS and Android leave it out`}.${advice}` }
 }
