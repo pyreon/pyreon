@@ -182,6 +182,16 @@ describe('the address of a group is no page', () => {
     expect(await visit('/team/users')).toBe(view(`<main>${view('<h1>Users</h1>')}</main>`))
   })
 
+  it('runs no guard and no loader of the group, and not those of its children', async () => {
+    const loader = vi.fn(async () => 'team')
+    const beforeEnter = vi.fn(() => true)
+    start([{ path: '/', component: Layout, notFoundComponent: heading('Lost'), children: [{ path: 'admin', loader, beforeEnter, children: [{ path: 'users', component: Data, loader, beforeEnter }] }] }])
+    expect(await visit('/admin')).toBe(view(`<main>${view('<h1>Lost</h1>')}</main>`))
+    expect([loader.mock.calls.length, beforeEnter.mock.calls.length]).toEqual([0, 0])
+    expect(await visit('/admin/users')).toBe(view(`<main>${view('<p>team</p>')}</main>`))
+    expect([loader.mock.calls.length, beforeEnter.mock.calls.length]).toEqual([2, 2])
+  })
+
   it('a guard of the group that finds nothing', async () => {
     start([{ path: '/', component: Layout, notFoundComponent: heading('Lost'), children: [{ path: 'admin', beforeEnter: () => notFound(), children }] }], { guardNotFound: guardNotFoundPages() })
     expect(await visit('/admin/users')).toBe(view(`<main>${view('<h1>Lost</h1>')}</main>`))
