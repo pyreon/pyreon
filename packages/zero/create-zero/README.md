@@ -86,6 +86,8 @@ Maps to the `mode` + `ssr.mode` options on `@pyreon/zero`'s Vite plugin. `ssr-st
 | `dashboard` | `standard` + `table` + `charts` | `ssr-stream` | `vercel` |
 | `full` | every feature (22) | `ssr-stream` | `vercel` |
 
+With `--preset`, the mode and the adapter of the table are the defaults. `--mode` and `--adapter` win over them, and a template with a fixed mode (`blog`, `dashboard`) keeps its own mode and adapter. The interactive flow asks for the mode and the adapter first, so a preset picked there sets the features only.
+
 Per-feature `--with-<feature>` / `--no-<feature>` flags (e.g. `--with-i18n --no-forms`) compose on top of whichever base set is active — explicit `--features`, a `--preset`, or (under `--yes`) the template's default. `--no-X` wins over `--with-X` for the same feature; an unknown feature name in either is a hard error listing the known set. `--features <csv>` overrides `--preset` entirely.
 
 ```bash

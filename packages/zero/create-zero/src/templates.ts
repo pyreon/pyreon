@@ -119,11 +119,12 @@ export const FEATURE_CATEGORIES = {
  *
  * Templates remain orthogonal — a preset doesn't pick the template; it
  * just sets the feature/mode/adapter trio that's reasonable for any
- * chosen template.
+ * chosen template. Mode and adapter are defaults of the FLAG: the prompt asks
+ * for a preset after both are chosen, so its labels name the features only.
  */
 export const PRESETS = {
   minimal: {
-    label: 'Minimal — no features, SPA, static deploy',
+    label: 'Minimal — no features',
     features: [] as readonly string[],
     mode: 'spa' as const,
     adapter: 'static' as const,
