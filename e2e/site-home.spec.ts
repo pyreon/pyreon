@@ -223,7 +223,7 @@ test.describe('homepage', () => {
 test.describe('stat blocks and badges', () => {
   type StatLayout = { label: string; inset: number; edges: { part: string; left: number }[]; html: string[]; drawn: string[]; artOverflow: number; svgTextOut: string[] }
 
-  /** Every stat block on the page: the left edge of each part relative to its surface, and the leaf texts. */
+  /** Every stat block on the page: the left edge of each part relative to its surface, and its printed lines. */
   const statLayouts = (page: import('@playwright/test').Page) =>
     page.locator('[data-stat]').evaluateAll((heads): StatLayout[] =>
       heads.map((head) => {
@@ -239,11 +239,12 @@ test.describe('stat blocks and badges', () => {
           const first = svg?.querySelector('text')
           if (first) edges.push({ part: `chart text "${(first.textContent ?? '').slice(0, 20)}"`, left: Math.round(first.getBoundingClientRect().left - box.left) })
         }
-        const leafTexts = (sel: string) =>
+        // A line is an element with text of its own. An element inside a line (a day, a range, code) is a part of it.
+        const hasText = (e: Element | null) => e !== null && Array.from(e.childNodes).some((n) => n.nodeType === 3 && (n.textContent ?? '').trim() !== '')
+        const lines = (sel: string) =>
           Array.from(surface.querySelectorAll(sel))
-            .filter((e) => e.children.length === 0)
+            .filter((e) => hasText(e) && !hasText(e.parentElement))
             .map((e) => (e.textContent ?? '').trim())
-            .filter((t) => t.length > 0)
         const art = surface.querySelector<HTMLElement>('[data-art]')
         const svg = surface.querySelector('svg')
         const svgBox = svg?.getBoundingClientRect()
@@ -254,8 +255,9 @@ test.describe('stat blocks and badges', () => {
           label: (head.textContent ?? '').trim().slice(0, 40),
           inset: Math.round(head.getBoundingClientRect().left - box.left),
           edges,
-          html: leafTexts('span, h3, p'),
-          drawn: leafTexts('svg text'),
+          // The rows of the list are the bars of the chart as text (kit/bars.tsx). Its footnotes are printed lines.
+          html: lines('span:not([data-bars] li span), h3, p'),
+          drawn: lines('svg text, [data-bars] li span'),
           artOverflow: art ? art.scrollWidth - art.clientWidth : 0,
           svgTextOut,
         }
@@ -285,10 +287,12 @@ test.describe('stat blocks and badges', () => {
   test('a stat block states its run condition once (the chart footnote carries it when there is a chart)', async ({ page }) => {
     await page.goto('/')
     for (const b of await statLayouts(page)) {
-      // A printed line repeated as a line, or as the first `·` part of the chart's footnote.
+      // A printed line repeated as a line, or all its parts in another line: "one run, 2026-11-05" over "one run · M3 Max · record of 2026-11-05".
       // (The chart redrawing the numbers is the point of the chart: an exact match in the drawing is fine.)
+      const parts = (line: string) => line.split(/ · |, /).map((part) => part.replace(/^record of /, ''))
       for (const note of new Set(b.html)) {
-        const repeats = [...b.html.filter((t) => t === note), ...[...b.html, ...b.drawn].filter((t) => t.startsWith(`${note} · `))]
+        const states = (line: string) => line !== note && parts(note).every((part) => parts(line).includes(part))
+        const repeats = [...b.html.filter((t) => t === note), ...[...b.html, ...b.drawn].filter(states)]
         expect(repeats, `${b.label}: "${note}" printed ${repeats.length} times`).toHaveLength(1)
       }
     }
