@@ -6,9 +6,10 @@ import { describe, expect, it } from 'vitest'
 import { ParsedNames } from '../binding-resolve'
 import { parsedBinding } from '../parsed-binding'
 import { canonicalizeNames } from '../canonical-names'
-import { authorsNames, ownName } from '../own-names'
+import { authorsNames, isRuntimeName, ownName } from '../own-names'
 
 const KNOWN = new Set(['signal', 'useOnline', 'useQuery'])
+const isTaken = (name: string): boolean => KNOWN.has(name) || isRuntimeName(name)
 
 type Node = Record<string, unknown> & { type: string; name?: string }
 
@@ -24,7 +25,7 @@ function nodesOf(value: unknown): Node[] {
 function run(source: string, isFrom = (_name: string, module: string) => module.startsWith('@pyreon/'), unloadedOwner: (module: string) => string | undefined = () => undefined) {
   const { program } = parseSync('a.tsx', source, { sourceType: 'module', lang: 'tsx' })
   const names = new ParsedNames(program, source, undefined, undefined)
-  const { warnings, ownNames } = canonicalizeNames(program, names, { names: KNOWN, isFrom, unloadedOwner })
+  const { warnings, ownNames } = canonicalizeNames(program, names, { names: KNOWN, isTaken, isFrom, unloadedOwner })
   const nodes = nodesOf(program)
 
   return {
@@ -179,6 +180,6 @@ it('a file without any of it is left as it is', () => {
   const { program } = parseSync('a.tsx', source, { sourceType: 'module', lang: 'tsx' })
   const before = JSON.stringify(program)
   const names = new ParsedNames(program, source, undefined, undefined)
-  expect(canonicalizeNames(program, names, { names: KNOWN, isFrom: () => true, unloadedOwner: () => undefined }).warnings).toEqual([])
+  expect(canonicalizeNames(program, names, { names: KNOWN, isTaken, isFrom: () => true, unloadedOwner: () => undefined }).warnings).toEqual([])
   expect(JSON.stringify(program)).toBe(before)
 })

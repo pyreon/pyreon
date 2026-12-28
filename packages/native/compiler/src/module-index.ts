@@ -83,6 +83,8 @@ export interface SourceView {
   readonly written: (name: string) => string
   /** What `rewrite` calls the top-level declaration that the author calls `name`. */
   readonly spelled: (name: string) => string
+  /** Whether these are sources of a native runtime, which declare the names that an app steps aside for (`own-names.ts`). */
+  readonly isRuntime: boolean
 }
 
 export interface ModuleIndex {

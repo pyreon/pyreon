@@ -86,7 +86,7 @@ import {
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
 import { importedBindings, importedItems } from './module-index'
-import { authorsNames, itemsInOwnNames, messagesInOwnNames, ownName } from './own-names'
+import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -401,7 +401,7 @@ function parsePyreonWithPlain(source: string, filename: string, readModule: Modu
 export function prepareForInlining(source: string, filename: string): string {
   const plained = plainStage(source, filename)?.code ?? source
   const forms = normalizeComponentForms(plained, filename)
-  const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename, knownFunctions())
+  const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename, namesTaken(false))
 
   return destructured?.code ?? forms?.code ?? plained
 }
@@ -416,7 +416,7 @@ function parseWithInlinedHooks(source: string, filename: string, readModule: Mod
   // then hook inlining. Each is a property of how a component is WRITTEN, so each normalises the source into the one
   // form the parser lowers.
   const forms = normalizeComponentForms(source, filename)
-  const destructured = rewritePropsDestructuring(forms?.code ?? source, filename, knownFunctions())
+  const destructured = rewritePropsDestructuring(forms?.code ?? source, filename, namesTaken(readModule.resolution?.view.isRuntime))
   const code = destructured?.code ?? forms?.code ?? source
   const inlined = inlineCustomHooks(code, filename, inlineOptionsOf(readModule))
   const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule)
@@ -556,6 +556,7 @@ function parsePyreonClassic(
   // Before any recognizer reads a name: an export of the framework has its own one, and a function of the app has another.
   const canonical = canonicalizeNames(ast.program, ctx.names, {
     names: knownFunctions(),
+    isTaken: namesTaken(resolution?.view.isRuntime),
     isFrom: (name, module) =>
       name === 'signal' || name === 'computed'
         ? hookClaimsSource(name, module)
@@ -1274,8 +1275,27 @@ function warnDynamicKey(prop: AnyNode, where: string, ctx: ParseCtx): void {
 /** The functions of @pyreon/reactivity that the parser and the emitters know themselves. */
 const CORE_FUNCTIONS: ReadonlySet<string> = new Set(['signal', 'computed', 'effect', 'batch', 'untrack'])
 
-/** The functions of the framework that the compiler and the loaded plugins look for by name. */
+/** The functions of the framework that the compiler and the loaded plugins lower by name. */
 const knownFunctions = (): ReadonlySet<string> => new Set([...CORE_FUNCTIONS, ...nativeLoweredHooks()])
+
+/** What the compiler itself reads by name beside them: a call that belongs to another one, or whose function runs later. */
+const READ_FUNCTIONS = ['createRouter', 'defineTheme', 'nextTick', 'onCleanup', 'onMount', 'onUnmount', 'routerTabs', 'watch']
+
+/** Which names an app has for its own things as own names alone: what the compiler and the plugins look for, and what the native runtimes declare. */
+function namesTaken(isRuntime: boolean | undefined): (name: string) => boolean {
+  const lowered = knownFunctions()
+  // The source of a runtime declares the others itself.
+  if (isRuntime === true) return (name) => lowered.has(name)
+  const { calls, exportRoles, unlowered } = activeRegistries()
+  const read = new Set([
+    ...READ_FUNCTIONS,
+    ...calls.tier2Calls.keys(),
+    ...[...exportRoles.values()].flatMap((roles) => [...roles.keys()]),
+    ...[...unlowered.values()].flatMap(({ supported }) => [...(supported ?? [])]).filter((name) => /^[a-z]/.test(name)),
+  ])
+
+  return (name) => lowered.has(name) || read.has(name) || isRuntimeName(name)
+}
 
 /**
  * Loaded plugins declare the supported hook set. Calls outside that set receive
@@ -3853,7 +3873,7 @@ function warnLocalShadowsProp(
   const seen = new Set<string>()
   for (const d of decls) {
     if (d.kind !== 'function' && d.kind !== 'signal' && d.kind !== 'computed') continue
-    if (!propNames.has(d.name) || seen.has(d.name)) continue
+    if (!propNames.has(nativeNames(d.name)) || seen.has(d.name)) continue
     seen.add(d.name)
     ctx.warnings.push(
       `Component \`${component}\`: the local \`${d.name}\` has the same name as the prop \`${d.name}\`. Props and locals share one namespace natively, ` +

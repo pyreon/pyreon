@@ -4,7 +4,8 @@
  * of its own under the name. This step rewrites the parsed file, so that the comparison is right everywhere:
  *
  *   - an export of a Pyreon package has the name that its package gives it;
- *   - whatever the app declares under the name of an export, in any scope, is an own name (`own-names.ts`);
+ *   - whatever the app declares under the name of an export or of a function of the native runtimes, in any scope, is an
+ *     own name (`own-names.ts`);
  *   - a constant that only gives a component or a function another name (`const Tile = Card`) is gone.
  *
  * A name that nothing declares stays: a snippet without imports means the framework. What the author wrote stays in each
@@ -25,8 +26,10 @@ type Node = any
 type TopDeclaration = Extract<Declaration, { kind: 'top' }>
 
 export interface KnownFunctions {
-  /** The functions that the compiler and the loaded plugins know. */
+  /** The functions that the compiler and the loaded plugins lower. */
   readonly names: ReadonlySet<string>
+  /** Whether an app that declares `name` has an own name (`own-names.ts`): it is one of `names`, or the output can have it for something else. */
+  isTaken(name: string): boolean
   /** Whether the known function `name` is an export of `module`. */
   isFrom(name: string, module: string): boolean
   /** The package of `module`, where it lowers through a native plugin that is not loaded. */
@@ -51,7 +54,7 @@ class CanonicalNames {
   private readonly warnings: string[] = []
   /** The package whose plugin is not loaded → what is imported from it. */
   private readonly unloaded = new Map<string, string[]>()
-  /** What the app declares under the name of an export. */
+  /** What the app declares under a name that can mean something of the framework. */
   private readonly own = new Set<Declaration>()
   /** The exports that the file takes from Pyreon packages, by their own names. */
   private readonly taken = new Set<string>()
@@ -92,7 +95,7 @@ class CanonicalNames {
     for (const [d, { name }] of imports) if (d.id.name === name) inFile.add(name)
     const ownNames = new Set([...this.own].map((d) => d.id.name as string))
     const keys = this.storeKeys()
-    for (const d of this.own) this.names.rename(d, ownName(d.id.name, keys.has(d.id) || this.isImportedType(d)))
+    for (const d of this.own) this.names.rename(d, ownName(d.id.name, keys.has(d.id) || this.isType(d)))
     for (const [d, { module, name }] of renamed) {
       this.names.rename(d, name)
       if (d.kind === 'import' && d.module !== module) this.missing.set(name, { module, name })
@@ -114,12 +117,12 @@ class CanonicalNames {
     return isOurs ? { module, name } : undefined
   }
 
-  /** Whether the compiler looks for an export under `name`. An element is found by what it stands for (`element-lowering.ts`). */
+  /** Whether `name` can mean something of the framework in the compiled file. An element is found by what it stands for (`element-lowering.ts`). */
   private isLookedUp(name: string): boolean {
-    return this.known.names.has(name) || (this.taken.has(name) && !/^[A-Z]/.test(name))
+    return this.known.isTaken(name) || (this.taken.has(name) && !/^[A-Z]/.test(name))
   }
 
-  /** Whether the app declares `d` under the name of an export. */
+  /** Whether the app declares `d` under a name that can mean something of the framework. */
   private isOwn(d: Declaration): boolean {
     const { name } = d.id as { name: string }
     if (d.only !== undefined || !this.isLookedUp(name)) return false
@@ -130,8 +133,8 @@ class CanonicalNames {
     return true
   }
 
-  /** Whether `d` is a type that another file declares. */
-  private isImportedType(d: Declaration): boolean {
+  /** Whether `d` is a type, of this file or of another one. Another file knows it by the author's name. */
+  private isType(d: Declaration): boolean {
     const meaning = this.names.meaning(d)
 
     return meaning.kind === 'app' && meaning.is === 'type'

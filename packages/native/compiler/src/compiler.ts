@@ -174,6 +174,7 @@ function siblingResolution(
       rewrite: (source, path) => swiftNames(source, target, path, runtimeSource, index).source,
       written: renamesReserved(target, runtimeSource) ? swiftWritten : (name) => name,
       spelled: (name) => (renamesReserved(target, runtimeSource) && isSwiftReservedName(name) ? swiftRenamed(name) : name),
+      isRuntime: runtimeSource === true,
     },
     parse: (source, path) => inAuthorsNames(withImportedItems([], () => parsePyreon(source, path, { resolution }))),
     isSharedItem: (item) => registries.items.emitter(item.plugin, item.type)?.shared === true,
@@ -215,7 +216,8 @@ function parseWithSiblings(
   module.structs.push(...imported.structs.filter((st) => !ownTypes.has(st.name)))
   module.enums.push(...imported.enums.filter((e) => !ownTypes.has(e.name)))
   module.crossFile = {
-    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => authorsNames(md.name))))].map((name) => (module.ownNames?.has(name) ? ownName(name) : name)),
+    // A type has the author's name, and a value under the same one an own name.
+    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => authorsNames(md.name))))].flatMap((name) => (module.ownNames?.has(name) ? [name, ownName(name)] : [name])),
     components: imported.components,
     moduleDecls: imported.moduleDecls,
     helperFns: imported.helperFns,

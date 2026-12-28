@@ -1,38 +1,41 @@
 /**
- * A name of the app that is also the name of an export of the framework: a prop `effect`, a constant `signal`, a
- * function `announce`. The compiler and its plugins know an export by its name, so while a file is compiled its own one is
- * `effect__pyOwn` (`canonical-names.ts`): the two never have one spelling, whatever the scope. A property key, a member
- * and a type stay as they are.
+ * A name of the app that is also the name of an export of the framework, or of a function of the native runtimes: a
+ * constant `signal`, a parameter `effect`, a function `compact`. The compiler and its plugins know an export by its name,
+ * so while a file is compiled its own one is `signal__pyOwn` (`canonical-names.ts`): the two never have one spelling,
+ * whatever the scope. A property key, a member and a type stay as they are.
  *
  * What the compiler writes has the author's name again: the code, a message, the tag of a file, and the parse of a file
- * that another one reads. Only the hooks that native code calls by their own names keep one apart: an app's `useParams` is
- * `useParams_` in the code, in every file, because the files of an app share one module. A prop, a key of a store and a type
- * have the author's name there as well.
+ * that another one reads. Only a name that a runtime has too (`runtime-names.ts`) is another one in native code: an app's
+ * `compact` is `compact_` there, in every scope and file, because the code calls the runtime's `compact` wherever it needs
+ * it, and the files of an app share one module. A prop, a key of a store and a type have the author's name there as well.
  */
 import type { ImportedDeclarations } from './module-index'
+import { RUNTIME_NAMES } from './runtime-names'
 import type { ExtModuleItem } from './types'
 import { escapeRegExp } from './verbatim-call-warning'
 
 const OWN = '__pyOwn'
+/** The end of a name that is another one in native code. */
+const APART = `__apart${OWN}`
 
-/** The exports that the native router declares under their own names. */
-export const NATIVE_HOOKS: ReadonlySet<string> = new Set(['useNavigate', 'useParams', 'useRouter', 'useLoaderData'])
+/** Whether native code cannot have `name` for something of the app. `compact_` is what it has for an own `compact`, so that one steps aside too. */
+export const isRuntimeName = (name: string): boolean => RUNTIME_NAMES.has(name.replace(/_+$/, ''))
 
 /** What the compiled file calls the app's own `name`. A type and a key of a store have the author's name in native code (`isPlain`). */
-export const ownName = (name: string, isPlain = false): string => `${name}${NATIVE_HOOKS.has(name) && !isPlain ? '_' : ''}${OWN}`
+export const ownName = (name: string, isPlain = false): string => `${name}${isRuntimeName(name) && !isPlain ? APART : OWN}`
 
 /** `text`, or a single name, as the author has it. */
-export const authorsNames = (text: string): string => (text.includes(OWN) ? text.replace(/_?__pyOwn/g, '') : text)
+export const authorsNames = (text: string): string => (text.includes(OWN) ? text.replaceAll(APART, '').replaceAll(OWN, '') : text)
 
-/** The emitted `code` with the names that native code has for what the app declares. */
-export const nativeNames = (code: string): string => code.replaceAll(OWN, '')
+/** The emitted `code`, or a single name, with the names that native code has for what the app declares. */
+export const nativeNames = (code: string): string => (code.includes(OWN) ? code.replaceAll(APART, '_').replaceAll(OWN, '') : code)
 
 /** Messages about the text of a file, which name what the app declares: each of `own` in them is an own name. */
 export function messagesInOwnNames(messages: readonly string[], own: ReadonlySet<string> | undefined): string[] {
   if (own === undefined || own.size === 0) return [...messages]
   const name = new RegExp(`(?<![\\w$])(?:${[...own].map(escapeRegExp).join('|')})(?![\\w$])`, 'g')
 
-  return messages.map((message) => message.replace(name, ownName))
+  return messages.map((message) => message.replace(name, (one) => ownName(one)))
 }
 
 /** Give everything in `value` the author's names, in place. */
