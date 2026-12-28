@@ -27,7 +27,7 @@ import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
-import { astReassignsIdent, runsPastEnd, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
+import { astReassignsIdent, runsPastEnd, runsSomething, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
@@ -258,6 +258,8 @@ interface ParseCtx {
   viewFns?: ReadonlySet<string> | undefined
   /** How many statement blocks enclose the one being parsed (1: a function or handler body). */
   statementBlockDepth?: number
+  /** Whether anything in the file assigns to a variable of this name, once asked (`statementPlace`). */
+  assignedNames?: Map<string, boolean>
   /** The parameters of the function whose body is being parsed (a handler or a component's callback has none). */
   blockParams?: ReadonlySet<string> | undefined
   /** Bindings holding a native reference handle (`collectReferenceHandles`): writes through them are not judged. */
@@ -7286,9 +7288,8 @@ function isNilLiteral(e: ExprIR): boolean {
 }
 
 /**
- * Walk a BlockStatement's statements into a StatementIR[]. Handles
- * the four TodoMVC-relevant kinds (let / if / return / expr); other
- * statement types warn + drop.
+ * Walk a BlockStatement's statements into a StatementIR[]. One that no
+ * platform can say stops the build (`statementForm`, `refusedStatement`).
  */
 function parseStatementBlock(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   const bindings = ((block.body as AnyNode[] | undefined) ?? []).flatMap((stmt) =>
@@ -7311,7 +7312,7 @@ function parseStatementBlock(block: AnyNode, ctx: ParseCtx): StatementIR[] {
 function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode = block): StatementIR[] {
   const out: StatementIR[] = []
   for (const stmt of withFunctionsFirst((block.body as AnyNode[] | undefined) ?? [])) {
-    const around = Array.isArray(scope) ? scope : ((scope.body as AnyNode[] | undefined) ?? [])
+    const around = (scope.body as AnyNode[] | undefined) ?? []
     const form = 'stop' in stmt ? stmt : statementForm(stmt, statementPlace(around, ctx))
     if (form !== undefined && 'stop' in form) {
       out.push(refusedStatement(form.stop, form.at, ctx))
@@ -7354,128 +7355,21 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx, scope: AnyNode =
       out.push(...copies)
       continue
     }
-    // Body-local object destructure — `const { x, y } = <expr>` inside a
-    // computed / function body. `parseStatement` drops it (the ObjectPattern
-    // id has no `.name`). Expand here into block-scoped `let`s: a synthetic
-    // container `let __pyDestrN = <expr>` + one `let <local> = __pyDestrN.<key>`
-    // per key. These are real, properly-scoped block bindings (NOT the
-    // component-level `hookFieldAliases` map, which would leak across sibling
-    // computeds). Mirrors the component-level lowering in
-    // tryDeclFromVarDeclarator. Rest / nested patterns bail the whole
-    // expansion (allSimple guard) → fall through to the single-statement
-    // warn-drop, never half-binding.
-    if (
-      stmt.type === 'VariableDeclaration' &&
-      ((stmt.declarations as AnyNode[])?.length ?? 0) === 1 &&
-      (stmt.declarations as AnyNode[])[0]?.id?.type === 'ObjectPattern' &&
-      (stmt.declarations as AnyNode[])[0]?.init
-    ) {
-      const d = (stmt.declarations as AnyNode[])[0]!
-      const props = (d.id.properties as AnyNode[] | undefined) ?? []
-      const allSimple =
-        props.length > 0 &&
-        props.every(
-          (p) =>
-            p?.type === 'Property' &&
-            staticPropKey(p) !== undefined &&
-            p.value?.type === 'Identifier',
-        )
-      if (allSimple) {
-        const synthName = `__pyDestr${ctx.hookDestructureCounter++}`
-        out.push({ kind: 'let', name: synthName, expr: parseExpr(d.init as AnyNode, ctx) })
-        for (const p of props) {
-          const key = staticPropKey(p as AnyNode) as string
-          const local = (p as AnyNode).value.name as string
-          // A block-scoped local SHADOWS any component-scope alias of the
-          // same name. The component classifier may have parsed this same
-          // declarator earlier (before the helper path won) and registered
-          // `local -> __pyDestrM.key` in the component-lifetime alias map —
-          // without this delete, parseExpr's Identifier case rewrites later
-          // reads to the STALE container (referenced but never declared:
-          // "cannot find '__pyDestrM' in scope").
-          ctx.hookFieldAliases.delete(local)
-          out.push({
-            kind: 'let',
-            name: local,
-            expr: {
-              kind: 'member',
-              object: { kind: 'identifier', name: synthName },
-              property: key,
-            },
-          })
-        }
+    // `const { a, b: { c } } = o`, `const [d, , ...e] = o`: `o` once, then a `let` for each name. A default is only used for
+    // `undefined`, which a platform cannot tell from `null`.
+    const declarator = stmt.type === 'VariableDeclaration' ? (stmt.declarations as AnyNode[])[0] : undefined
+    if (declarator?.init && declarator.id.type !== 'Identifier') {
+      const parts = destructureBindings(declarator.id)
+      if (parts === undefined) {
+        out.push(refusedStatement('a default (`{ a = 1 }`), an object `...rest` and a computed name have no form in a pattern there. Take the fields one by one: `const a = o.a ?? 1`.', stmt, ctx))
         continue
       }
-    }
-    // Body-local ARRAY destructure — `const [a, b] = <expr>` (the parallel of
-    // the object-destructure expansion above). `parseStatement` drops it (the
-    // ArrayPattern id has no `.name`). Expand into a synthetic container `let
-    // __pyDestrN = <expr>` + one indexed `let <local> = __pyDestrN[i]` per
-    // element. Only the all-simple shape lowers — a hole (`[, b]` → null
-    // element), rest (`[...r]`), default (`[a = 1]`), or nested pattern bails
-    // the whole expansion (allSimple guard) → falls through to the single-
-    // statement warn-drop, never a half-binding.
-    if (
-      stmt.type === 'VariableDeclaration' &&
-      ((stmt.declarations as AnyNode[])?.length ?? 0) === 1 &&
-      (stmt.declarations as AnyNode[])[0]?.id?.type === 'ArrayPattern' &&
-      (stmt.declarations as AnyNode[])[0]?.init
-    ) {
-      const d = (stmt.declarations as AnyNode[])[0]!
-      const els = (d.id.elements as (AnyNode | null)[] | undefined) ?? []
-      const allSimple = els.length > 0 && els.every((el) => el?.type === 'Identifier')
-      if (allSimple) {
-        const synthName = `__pyDestr${ctx.hookDestructureCounter++}`
-        out.push({ kind: 'let', name: synthName, expr: parseExpr(d.init as AnyNode, ctx) })
-        els.forEach((el, i) => {
-          // Same shadowing rule as the object arm above: the block-scoped
-          // local must beat any stale component-scope alias for this name.
-          ctx.hookFieldAliases.delete((el as AnyNode).name as string)
-          out.push({
-            kind: 'let',
-            name: (el as AnyNode).name as string,
-            expr: {
-              kind: 'index',
-              object: { kind: 'identifier', name: synthName },
-              index: { kind: 'literal', value: i },
-              destructured: true,
-            },
-          })
-        })
-        continue
-      }
-    }
-    // A body-local destructure that did NOT match the all-simple expansions
-    // above (nested `const {a:{b}} = o`, rest `const {a,...r}` / `[a,...r]`, or
-    // default `const {a = 1}`) reaches here. `parseStatement` would SILENTLY
-    // drop it (the ObjectPattern/ArrayPattern id has no `.name` → returns null),
-    // leaving every later reference to the would-be locals UNBOUND → invalid
-    // native code with NO warning (`var x: Any { b }` where `b` was never
-    // declared). Fail LOUDLY instead, naming the escape hatch — zero silent
-    // drops in the supported vocab. (Flat `const {x, y} = …` / `const [a, b]
-    // = …` lower above; this only fires for the shapes that don't.)
-    if (
-      stmt.type === 'VariableDeclaration' &&
-      ((stmt.declarations as AnyNode[])?.length ?? 0) === 1 &&
-      ((stmt.declarations as AnyNode[])[0]?.id?.type === 'ObjectPattern' ||
-        (stmt.declarations as AnyNode[])[0]?.id?.type === 'ArrayPattern') &&
-      (stmt.declarations as AnyNode[])[0]?.init
-    ) {
-      ctx.warnings.push(
-        'Nested / rest / default destructuring in a function body is not lowered to native — bind the fields explicitly (`const a = o().a; const b = a.b`). Only flat `const { x, y } = …` and `const [a, b] = …` lower.',
-      )
-      continue
-    }
-    // Statement-position comma operator (`a.set(1), b.set(2);`) — expand
-    // each sub-expression into its own statement (the sequence value is
-    // discarded here; only VALUE-position sequences keep the warning).
-    if (
-      stmt.type === 'ExpressionStatement' &&
-      (stmt.expression as AnyNode | undefined)?.type === 'SequenceExpression'
-    ) {
-      for (const x of ((stmt.expression as AnyNode).expressions as AnyNode[]) ?? []) {
-        const one = parseStatement({ ...stmt, expression: x }, ctx)
-        if (one !== null) out.push(one)
+      const whole = `__pyDestr${ctx.hookDestructureCounter++}`
+      out.push({ kind: 'let', name: whole, expr: parseExpr(declarator.init, ctx) })
+      for (const [name, path] of parts) {
+        // The name of a component's hook field can be a local of this block: `parseExpr` must not read the field for it.
+        ctx.hookFieldAliases.delete(name)
+        out.push({ kind: 'let', name, expr: destructureAccess(whole, path) })
       }
       continue
     }
@@ -7737,17 +7631,33 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
 
 const statementPlace = (block: readonly AnyNode[], ctx: ParseCtx): StatementPlace => ({
   block,
-  params: ctx.blockParams ?? new Set(),
+  declared(name, at) {
+    const file = ownSource(ctx)
+    const found = declaredAt(name, at, file)
+
+    return found && { ...found, local: found.node !== file.declared.get(name) }
+  },
+  assigned: (name) => {
+    const known = (ctx.assignedNames ??= new Map())
+    if (!known.has(name)) known.set(name, astReassignsIdent(ctx.programAst!, name))
+
+    return known.get(name)!
+  },
   fresh: () => `__pyLoop${ctx.hookDestructureCounter++}`,
 })
 
 const ASSIGN_OPS: ReadonlySet<string> = new Set<AssignOp>(['=', '+=', '-=', '*=', '/=', '%='])
 
-/** `x = v`, `x += v`. The operators that a platform does not have are written out: `x **= 2` is `x = x ** 2`. */
-function parseAssignment(node: AnyNode, ctx: ParseCtx): { target: ExprIR; op: AssignOp; value: ExprIR } {
+/** `x = v`, `x += v`. The operators that a platform does not have are written out: `x **= 2` is `x = x ** 2`. `asValue`: `const y = (x = v)`. */
+function parseAssignment(node: AnyNode, ctx: ParseCtx, asValue = false): { target: ExprIR; op: AssignOp; value: ExprIR } {
   warnAssignedParameter(node.left, ctx)
   const operator = node.operator as string
   const target = parseExpr(node.left, ctx)
+  if ((asValue || !ASSIGN_OPS.has(operator)) && runsSomething(node.left)) {
+    const why = `what \`${operator}\` assigns to is read once more here, and reading it runs code. Put the object, or the index, into a \`const\` first.`
+
+    return { target, op: '=', value: refusedHere(why, node, ctx) }
+  }
   if (ASSIGN_OPS.has(operator)) return { target, op: operator as AssignOp, value: parseExpr(node.right, ctx) }
   const op = operator.slice(0, -1)
   const whole = { type: /^(?:&&|\|\||\?\?)$/.test(op) ? 'LogicalExpression' : 'BinaryExpression', start: node.start, end: node.end, operator: op, left: node.left, right: node.right }
@@ -7757,10 +7667,14 @@ function parseAssignment(node: AnyNode, ctx: ParseCtx): { target: ExprIR; op: As
 
 /** A statement that no platform can say. The build stops where it is reached (`Refusal`), as for a call that cannot lower. */
 function refusedStatement(why: string, at: AnyNode, ctx: ParseCtx): StatementIR {
+  return { kind: 'expr', expr: refusedHere(why, at, ctx) }
+}
+
+function refusedHere(why: string, at: AnyNode, ctx: ParseCtx): ExprIR {
   const message = `${ctx.filename ?? 'input.tsx'}:${locOf(at, ctx)}: this statement cannot be lowered to iOS/Android: ${why}`
   ctx.warnings.push(message)
 
-  return { kind: 'expr', expr: refusedCall(new DeferredRefusal(message, []), ctx) }
+  return refusedCall(new DeferredRefusal(message, []), ctx)
 }
 
 function parseStatement(node: AnyNode, ctx: ParseCtx): StatementIR | null {
@@ -9109,7 +9023,8 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
     }
     // `const b = (i += 2)`, `while ((x = next()) > 0)`.
     case 'AssignmentExpression': {
-      const { target, op, value } = parseAssignment(node, ctx)
+      if (node.left.type === 'ArrayPattern' || node.left.type === 'ObjectPattern') return refusedHere('an assignment to a pattern gives a value here. Write it as a statement of its own.', node, ctx)
+      const { target, op, value } = parseAssignment(node, ctx, true)
 
       return { kind: 'update', op, argument: target, value }
     }

@@ -15,8 +15,8 @@ import {
 // the component-classifier's bare-call warning so a helper the helper path
 // emits COMPLETELY (charts' `smooth`) no longer false-warns "DROPPED".
 //
-// Bisect-load-bearing: revert the `descending` arm in classifyForRange → the
-// stride/downTo specs fail with the count-loop warning present; revert the
+// Bisect-load-bearing: revert the `down` arm in countLoopOf → the
+// stride/downTo specs fail with a while in the emit; revert the
 // droppedStmtWarnings deferral → the zero-warnings helper spec fails.
 
 const sw = (src: string) => transform(src, { target: 'swift' })
@@ -87,10 +87,9 @@ describe('descending count-loops lower to native', () => {
     expect(r.warnings).toEqual([])
   })
 
-  it('mixed-direction (`i < n; i--`) still warns — it is an infinite loop in JS', () => {
-    for (const r of [sw(MIXED), kt(MIXED)]) {
-      expect(r.warnings.some((w) => String(w).includes('count-loop'))).toBe(true)
-    }
+  it('mixed-direction (`i < n; i--`) is no range — it is an infinite loop in JS too', () => {
+    expect(sw(MIXED).code).toContain('while i < 5')
+    expect(kt(MIXED).code).toContain('while (i < 5L)')
   })
 
   it('a fractional EXCLUSIVE descending bound floors (JS `i > 2.5` bottoms at 3)', () => {

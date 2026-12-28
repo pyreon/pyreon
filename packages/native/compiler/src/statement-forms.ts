@@ -4,7 +4,7 @@
 //
 // The rule: the value of the web, or the build stops and says what to write instead. Nothing is left out.
 
-import { COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
+import { MUTATING_METHODS } from './write-sites'
 
 // oxlint-disable-next-line typescript/no-explicit-any -- ESTree nodes are read structurally, as in the parser.
 type AnyNode = any
@@ -15,8 +15,10 @@ export type StatementForm = { readonly statements: readonly AnyNode[] } | { read
 export interface StatementPlace {
   /** The block that holds the statement: a name of it is not free for a variable of a loop. */
   readonly block: readonly AnyNode[]
-  /** The parameters of the function around it. */
-  readonly params: ReadonlySet<string>
+  /** What gives `name` its value where `at` stands, when the file declares it: a declarator, a function, or `parameter`. `local`: inside of a function. */
+  declared(name: string, at: AnyNode): { readonly node: AnyNode; readonly parameter: boolean; readonly local: boolean } | undefined
+  /** Does anything in the file assign to a variable of this name? */
+  assigned(name: string): boolean
   /** A name that nothing in the file has. */
   fresh(): string
 }
@@ -24,10 +26,17 @@ export interface StatementPlace {
 /** `CountLoop` is made here (`statementForm`): a `for` that is a range. */
 const LOOPS = new Set(['CountLoop', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement'])
 const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
-const NOT_A_CHILD = new Set(['type', 'loc', 'range', 'span', 'start', 'end'])
+/** A label is no variable. */
+const NOT_A_CHILD = new Set(['type', 'loc', 'range', 'span', 'start', 'end', 'label'])
 /** Where the names are types. */
 const TYPES = new Set(['typeAnnotation', 'returnType', 'typeArguments', 'typeParameters'])
-const CHANGES_IN_PLACE = new Set([...MUTATING_METHODS, ...COLLECTION_METHODS, 'update'])
+/** Methods that only read what they are called on. */
+const READS_ONLY = new Set(
+  ('at charAt charCodeAt codePointAt concat endsWith entries every filter find findIndex findLast findLastIndex flat flatMap forEach get has includes indexOf join keys lastIndexOf localeCompare ' +
+    'map match padEnd padStart peek reduce reduceRight repeat replace replaceAll slice some split startsWith substr substring toFixed toLocaleString toLowerCase toString toUpperCase trim trimEnd trimStart values').split(' '),
+)
+/** What the web gives every file, and that changes nothing of it. */
+const PURE_GLOBALS = new Set(['Array', 'Boolean', 'Date', 'JSON', 'Math', 'Number', 'Object', 'String', 'isFinite', 'isNaN', 'parseFloat', 'parseInt'])
 
 // ---- reading the tree -------------------------------------------------------------------------------------------------
 
@@ -70,13 +79,15 @@ export function identifiersRead(root: AnyNode): string[] {
   return out
 }
 
-/** A copy of `root` with every use of a name in `replacements` swapped for its replacement. */
-function substituteIdentifiers(root: AnyNode, replacements: ReadonlyMap<string, AnyNode>): AnyNode {
+/** A copy of `root` in which `replaced` says what stands for a use of a variable, or undefined to leave it. */
+function substituteIdentifiers(root: AnyNode, replaced: (name: AnyNode) => AnyNode | undefined): AnyNode {
   const visit = (node: AnyNode, key?: string, parent?: AnyNode): AnyNode => {
     if (node === null || typeof node !== 'object') return node
     if (Array.isArray(node)) return node.map((child) => visit(child, key, parent))
-    if (node.type === 'Identifier') return isPropertyName(parent, key) ? node : (replacements.get(node.name as string) ?? node)
+    if (node.type === 'Identifier') return isPropertyName(parent, key) ? node : (replaced(node) ?? node)
     const copy: Record<string, unknown> = { ...node }
+    // `{ i }` keeps its field and gets another value.
+    if (node.shorthand === true) copy.shorthand = false
     for (const childKey of Object.keys(node)) if (!NOT_A_CHILD.has(childKey)) copy[childKey] = visit(node[childKey], childKey, node)
 
     return copy
@@ -86,7 +97,7 @@ function substituteIdentifiers(root: AnyNode, replacements: ReadonlyMap<string, 
 }
 
 /** `root` with every variable `from` called `to`. */
-const renamed = (root: AnyNode, from: string, to: string): AnyNode => substituteIdentifiers(root, new Map([[from, { type: 'Identifier', name: to }]]))
+const renamed = (root: AnyNode, from: string, to: string): AnyNode => substituteIdentifiers(root, (name) => (name.name === from ? { ...name, name: to } : undefined))
 
 /** What an assignment, a `++` or an in-place method changes: `xs` of `xs[0].n = 1`. */
 function rootNameOf(target: AnyNode): string | undefined {
@@ -217,7 +228,7 @@ function withCachedBoundsInlined(loop: AnyNode): AnyNode {
   const readByTest = new Set(identifiersRead(loop.test))
   if ([...replacements.keys()].some((name) => !readByTest.has(name))) return loop
 
-  return { ...loop, init: { ...loop.init, declarations: [counter] }, test: substituteIdentifiers(loop.test, replacements) }
+  return { ...loop, init: { ...loop.init, declarations: [counter] }, test: substituteIdentifiers(loop.test, (name) => replacements.get(name.name as string)) }
 }
 
 const numberOf = (expression: AnyNode): number | undefined =>
@@ -252,41 +263,55 @@ function countLoopOf(written: AnyNode, place: StatementPlace): CountLoop | undef
   return { item, from: counter.init, to: test.right, step: step === 1 ? undefined : step, inclusive: (test.operator as string).endsWith('='), down }
 }
 
-/** Can a turn of the loop change what `limit` gives? The web asks it again before each one. */
+/** Does anything in `root` run, so that reading it twice is not the same as once? */
+export const runsSomething = (root: AnyNode): boolean => someNode(root, (at) => /^(?:Call|New|Update|Assignment|Await)Expression$/.test(at.type as string))
+
+/** The names whose value decides what `limit` gives. One that is read by itself (`n`) changes only where the file assigns to it. */
+function namesThatMove(limit: AnyNode, place: StatementPlace): Set<string> {
+  const names = identifiersRead(limit).filter((name) => !PURE_GLOBALS.has(name))
+  const asks = someNode(limit, (at) => at.type === 'CallExpression' && !PURE_GLOBALS.has(rootNameOf(at.callee) ?? ''))
+  const insideOf = (name: string): boolean => someNode(limit, (at) => at.type === 'MemberExpression' && rootNameOf(at) === name)
+
+  return new Set(names.filter((name) => asks || insideOf(name) || place.assigned(name)))
+}
+
+/** Can a turn of the loop change what `limit` gives? The web asks it again before each one. What nobody can tell counts as yes. */
 function limitMoves(limit: AnyNode, item: string, body: AnyNode, place: StatementPlace): boolean {
-  const names = new Set(identifiersRead(limit))
+  const names = namesThatMove(limit, place)
   if (names.size === 0) return false
-  const own = new Set([...place.params, ...place.block.flatMap(declaredBy)])
-  // A function of the file cannot reach a parameter or a local of this one.
-  const reachable = [...names].some((name) => !own.has(name) && name !== 'Math' && name !== 'Number')
-  const functions = new Map(place.block.flatMap(functionsOf))
-  const asked = new Set<string>()
+  // Code outside of this function cannot reach a local of it.
+  const reachable = [...names].some((name) => place.declared(name, limit)?.local !== true)
+  const asked = new Set<AnyNode>()
+  const calls = (at: AnyNode): boolean => {
+    const { callee } = at
+    const root = rootNameOf(callee.type === 'MemberExpression' ? callee.object : callee)
+    if (callee.type === 'MemberExpression') {
+      if (root !== undefined && names.has(root)) return !READS_ONLY.has(callee.property.name as string)
+
+      return reachable && (root === undefined || !(PURE_GLOBALS.has(root) || place.declared(root, at)?.local === true))
+    }
+    if (root === undefined) return true
+    // `items()` of the limit itself.
+    if (names.has(root)) return false
+    const declared = place.declared(root, at)
+    if (declared === undefined) return reachable && !PURE_GLOBALS.has(root)
+    const f = declared.node.type === 'VariableDeclarator' ? declared.node.init : declared.node
+    if (declared.parameter || !FUNCTIONS.has(f?.type as string)) return true
+    if (asked.has(f)) return false
+    asked.add(f)
+
+    return changes(f.body)
+  }
   const changes = (root: AnyNode): boolean =>
     someNode(root, (at) => {
       const target = writtenBy(at)
       // `xs[i] = …` writes in the list, below its end.
       if (target !== undefined) return names.has(rootNameOf(target) ?? '') && !(target.type === 'MemberExpression' && target.computed && target.property.name === item)
-      if (at.type !== 'CallExpression') return false
-      if (at.callee.type === 'MemberExpression') return CHANGES_IN_PLACE.has(at.callee.property.name as string) && names.has(rootNameOf(at.callee.object) ?? '')
-      if (at.callee.type !== 'Identifier') return false
-      const name = at.callee.name as string
-      const f = functions.get(name)
-      if (f === undefined) return reachable && !names.has(name) && !/^(?:String|Number|Boolean)$/.test(name)
-      if (asked.has(name)) return false
-      asked.add(name)
 
-      return changes(f)
+      return at.type === 'CallExpression' && calls(at)
     })
 
   return someNode(limit, (at) => at.type === 'CallExpression' && at.callee.type === 'MemberExpression' && MUTATING_METHODS.has(at.callee.property.name as string)) || changes(body)
-}
-
-/** The functions that `written` declares, by name: `function f() {}`, `const f = () => {}`. */
-function functionsOf(written: AnyNode): [name: string, body: AnyNode][] {
-  if (written.type === 'FunctionDeclaration') return [[written.id.name as string, written.body]]
-  if (written.type !== 'VariableDeclaration') return []
-
-  return (written.declarations as AnyNode[]).flatMap((d): [string, AnyNode][] => (FUNCTIONS.has(d.init?.type as string) && d.id.type === 'Identifier' ? [[d.id.name as string, d.init.body]] : []))
 }
 
 // ---- every other `for` --------------------------------------------------------------------------------------------------
@@ -462,10 +487,51 @@ export function withFunctionsFirst(statements: readonly AnyNode[]): readonly (An
   return out
 }
 
+const PATTERNS = new Set(['ObjectPattern', 'ArrayPattern'])
+
+/** `pattern` with each variable of it replaced. */
+function withTargets(pattern: AnyNode, replaced: (target: AnyNode) => AnyNode): AnyNode {
+  const inside = (part: AnyNode): AnyNode => withTargets(part, replaced)
+  if (pattern.type === 'ArrayPattern') return { ...pattern, elements: (pattern.elements as (AnyNode | null)[]).map((part) => (part === null ? null : inside(part))) }
+  if (pattern.type === 'ObjectPattern') return { ...pattern, properties: (pattern.properties as AnyNode[]).map((prop) => (prop.type === 'RestElement' ? inside(prop) : { ...prop, shorthand: false, value: inside(prop.value) })) }
+  if (pattern.type === 'RestElement') return { ...pattern, argument: inside(pattern.argument) }
+
+  return pattern.type === 'AssignmentPattern' ? { ...pattern, left: inside(pattern.left) } : replaced(pattern)
+}
+
+/** `[a, b] = [b, a]`, `({ x, y } = point)`: everything is read first, then each variable is set. */
+function patternAssigned(assignment: AnyNode, place: StatementPlace): StatementForm {
+  const { left, right } = assignment
+  const sets: AnyNode[] = []
+  const held = withTargets(left, (target) => {
+    const value = nameNode(target, place.fresh())
+    sets.push(statement(target, node(target, 'AssignmentExpression', { operator: '=', left: target, right: value })))
+
+    return value
+  })
+  const values: readonly (AnyNode | null)[] = left.type === 'ArrayPattern' && right.type === 'ArrayExpression' ? right.elements : []
+  // Two values of two types are no list on a platform.
+  const each = values.length > 0 && values.length === held.elements.length && values.every((value, i) => value !== null && value.type !== 'SpreadElement' && held.elements[i] !== null && held.elements[i].type !== 'RestElement')
+  const reads = each ? values.map((value, i) => declare(value, 'const', held.elements[i], value)) : [declare(assignment, 'const', held, right)]
+
+  return { statements: [...reads, ...sets] }
+}
+
+const withoutParens = (expression: AnyNode): AnyNode => (expression.type === 'ParenthesizedExpression' ? withoutParens(expression.expression) : expression)
+
+/** `i++, j--`, and an assignment to a pattern. */
+function severalInOne(written: AnyNode, place: StatementPlace): StatementForm | undefined {
+  const inner = withoutParens(written.expression)
+  if (inner.type === 'SequenceExpression') return { statements: (inner.expressions as AnyNode[]).map((part) => statement(part, part)) }
+
+  return inner.type === 'AssignmentExpression' && PATTERNS.has(inner.left.type as string) ? patternAssigned(inner, place) : undefined
+}
+
 /** What `written` becomes, or undefined when the parser reads it as it is. */
 export function statementForm(written: AnyNode, place: StatementPlace): StatementForm | undefined {
   if (written.type === 'EmptyStatement' || written.type === 'DebuggerStatement') return { statements: [] }
   if (written.type === 'BlockStatement') return innerBlock(written, place)
+  if (written.type === 'ExpressionStatement') return severalInOne(written, place)
   const label = written.type === 'LabeledStatement' ? (written.label.name as string) : undefined
   const loop = label === undefined ? written : written.body
   if (loop.type === 'ForStatement') {
@@ -482,12 +548,10 @@ export function statementForm(written: AnyNode, place: StatementPlace): Statemen
   return undefined
 }
 
-/** `{ … }` on its own: its statements, when its names are free in the block around it. */
+/** `{ … }` on its own: its statements. A name that the block around it uses too gets another one. */
 function innerBlock(written: AnyNode, place: StatementPlace): StatementForm {
-  const names = new Set((written.body as AnyNode[]).flatMap(declaredBy))
-  const taken = identifiersRead(place.block.filter((other) => other !== written)).find((name) => names.has(name))
+  const around = new Set(identifiersRead(place.block.filter((other) => other !== written)))
+  const taken = [...new Set((written.body as AnyNode[]).flatMap(declaredBy))].filter((name) => around.has(name))
 
-  return taken === undefined
-    ? { statements: written.body as AnyNode[] }
-    : { stop: `the inner block declares \`${taken}\`, a name that the block around it uses too. Give the inner \`${taken}\` another name.`, at: written }
+  return { statements: taken.reduce((body, name) => renamed(body, name, place.fresh()), written.body) as AnyNode[] }
 }

@@ -6526,7 +6526,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       //      call (should be id=1).
       //   2. Drops the side-effect entirely — `nextId` never
       //      incremented. Every new Todo got id=2 forever.
-      if (e.value !== undefined) return `run { ${emitKotlinStatement(asAssignment(e), indent, _activeKotlinCtx!)}; ${emitKotlinExpr(e.argument, indent)} }`
+      if (e.value !== undefined) return `run { ${emitKotlinStatement(asAssignment(e), indent, _activeKotlinCtx ?? { componentName: '', synthesizedDataClasses: [] })}; ${emitKotlinExpr(e.argument, indent)} }`
       if (kotlinNumericKind(e.argument) === 'int') {
         // A Long `++` wraps at `Long.MAX_VALUE`; the web's never does (`integer-arithmetic.ts`).
         const arg = emitKotlinExpr(e.argument, indent)

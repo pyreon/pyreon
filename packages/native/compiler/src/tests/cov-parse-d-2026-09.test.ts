@@ -125,45 +125,44 @@ describe('parse.ts — parseTypeAnnotation: rare arms', () => {
 describe('parse.ts — parseStatement: helper-body loops', () => {
   const body = (stmts: string) =>
     `${PRIM}function g(xs: number[]): number {\n let a = 0\n ${stmts}\n return a\n}\nexport function App(){ return <Text>{g([1])}</Text> }`
-  const RANGE_WARN = 'Only the canonical count-loop lowers to native'
-
   it.each([
     ['no test', 'for (let i = 0; ; i++) { a += i }'],
     ['no init/test/update', 'for (;;) { break }'],
     ['init is an assignment, not a declaration', 'let i = 0\n for (i = 0; i < 3; i++) { a += 1 }'],
     ['destructured counter', 'for (let [i] = [0]; i < 3; i++) { a += 1 }'],
-    ['counter without an initializer', 'for (let i; i < 3; i++) { a += 1 }'],
-  ])('a non-canonical for (%s) warns and drops', (_label, loop) => {
+  ])('a for that does more than count (%s) is a while', (_label, loop) => {
     const r = swift(body(loop))
-    expect(r.warnings.join('\n')).toContain(RANGE_WARN)
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('while ')
     expect(r.code).not.toContain('for i in')
   })
 
-  it('a second declarator that the test does not read warns (its initialiser must not be dropped)', () => {
+  it('a second variable that the test does not read is declared before the loop', () => {
     const r = swift(body('for (let i = 0, j = 1; i < 3; i++) { a += 1 }'))
-    expect(r.warnings.join('\n')).toContain('cached bound')
-    expect(r.code).not.toContain('for i in')
+    expect(r.warnings).toEqual([])
+    expect(r.code).toMatch(/var i = 0\n\s+let j = 1\n\s+while i < 3/)
   })
 
   it('the canonical count loop is the positive control', () => {
     const r = swift(body('for (let i = 0; i < 3; i++) { a += i }'))
     expect(r.code).toContain('for i in 0..<3')
-    expect(r.warnings.join('\n')).not.toContain(RANGE_WARN)
+    expect(r.warnings).toEqual([])
   })
 
-  it('for-of with a destructured or bare-identifier binding warns', () => {
-    const w1 = swift(body('for (const { q } of xs) { a += 1 }')).warnings.join('\n')
-    expect(w1).toContain('Unsupported for-of binding')
-    const w2 = swift(body('let x = 0\n for (x of xs) { a += 1 }')).warnings.join('\n')
-    expect(w2).toContain('Unsupported for-of binding')
+  it('for-of with a pattern, or a variable from outside, binds in the first line of the body', () => {
+    const pattern = swift(body('const os = [{ q: 1 }]\n for (const { q } of os) { a += q }'))
+    expect(pattern.warnings).toEqual([])
+    expect(pattern.code).toMatch(/for (__pyLoop\d+) in os \{\n\s+let (__pyDestr\d+) = \1\n\s+let q = \2\.q/)
+    const outside = swift(body('let x = 0\n for (x of xs) { a += x }'))
+    expect(outside.warnings).toEqual([])
+    expect(outside.code).toMatch(/for (__pyLoop\d+) in xs \{\n\s+x = \1/)
   })
 
-  it('a labeled loop keeps its label on both targets; a labeled block warns', () => {
+  it('a labeled loop keeps its label on both targets; a labeled block stops the build', () => {
     const src = body('outer: for (const x of xs) { if (x > 1) continue outer; a += x }')
     expect(swift(src).code).toContain('outer: for x in xs')
     expect(kotlin(src).code).toContain('outer@ for')
-    const w = swift(body('lbl: { a = 1 }')).warnings.join('\n')
-    expect(w).toContain('A labeled statement is only supported on a LOOP')
+    expect(() => swift(body('lbl: { a = 1 }'))).toThrow(/a label \(`lbl`\) on something other than a loop/)
   })
 
   it('an un-braced if/else lowers both single-statement branches', () => {
@@ -256,28 +255,29 @@ describe('parse.ts — parseStatementBlock: multi-declarator split', () => {
     expect(r.code).toContain('val m = 2')
   })
 
-  it('a nested destructure in a helper body warns by name', () => {
+  it('a nested destructure in a helper body reads each part from the whole', () => {
     const r = swift(
       `${PRIM}const g = (o: { a: { b: number } }): number => { const { a: { b } } = o; return b }\nexport function App(){ return <Text>{g({ a: { b: 1 } })}</Text> }`,
     )
-    expect(r.warnings.join('\n')).toContain('Nested / rest / default destructuring in a function body')
+    expect(r.warnings).toEqual([])
+    expect(r.code).toMatch(/let (__pyDestr\d+) = o\n\s+let b = \1\.a\.b/)
   })
 
-  it('an un-braced if/else whose branches drop to nothing still emits the if', () => {
-    const r = swift(helper('let n = 0; if (n > 0) lbl: {} else lbl2: {} return n'))
+  it('an un-braced if/else with empty branches still emits the if', () => {
+    const r = swift(helper('let n = 0; if (n > 0) {} else ; return n'))
     expect(r.code).toContain('if n > 0 {')
-    expect(r.warnings.join('\n')).toContain('A labeled statement is only supported on a LOOP')
+    expect(r.warnings).toEqual([])
   })
 
-  it('a single-statement while body that drops to nothing yields an empty loop', () => {
-    const r = swift(helper('let n = 0; while (n < 1) lbl: {} return n'))
+  it('a while without a body yields an empty loop', () => {
+    const r = swift(helper('let n = 0; while (n < 1) ; return n'))
     expect(r.code).toContain('while n < 1 {')
   })
 
-  it('a labeled for-of whose binding is unsupported drops the loop and keeps no label', () => {
-    const r = swift(helper('outer: for (const { z } of [o]) {} return 0'))
-    expect(r.code).not.toContain('outer:')
-    expect(r.warnings.join('\n')).toContain('Unsupported for-of binding')
+  it('a labeled for-of with a pattern keeps its label', () => {
+    const r = swift(helper('outer: for (const { b } of [o]) { if (b > 1) break outer } return 0'))
+    expect(r.code).toMatch(/outer: for __pyLoop\d+ in/)
+    expect(r.warnings).toEqual([])
   })
 })
 
@@ -598,27 +598,28 @@ describe('parse.ts — refineReduceSeedFloats: sources it cannot resolve', () =>
   })
 })
 
-describe('parse.ts — parseStatement: destructures outside a braced block (fixed: now warn)', () => {
+describe('parse.ts — parseStatement: declarations outside a braced block', () => {
   const helper = (stmts: string) =>
     `${PRIM}const g = (o: { b: number; c: number }): number => { ${stmts} }\nexport function App(){ return <Text>{g({ b: 1, c: 2 })}</Text> }`
-  const W = 'A destructuring declaration outside a braced block'
 
-  it('an un-braced if body that destructures warns instead of dropping silently', () => {
+  it('an un-braced if body that destructures declares each name', () => {
     const r = swift(helper('let n = 0; if (n > 0) var { c } = o; return n'))
-    expect(r.warnings.join('\n')).toContain(W)
+    expect(r.warnings).toEqual([])
+    expect(r.code).toMatch(/let c = __pyDestr\d+\.c/)
   })
 
   it('a flat destructure in a switch case LOWERS, as it does in a braced block', () => {
     // Case bodies go through the block walker now, so the flat-destructure
     // expansion applies there too instead of dropping the declaration.
     const r = swift(helper('let n = 0; switch (n) { case 1: const { b } = o; break } return n'))
-    expect(r.warnings.join('\n')).not.toContain(W)
+    expect(r.warnings).toEqual([])
     expect(r.code).toMatch(/let b = __pyDestr\d+\.b/)
   })
 
-  it('an un-braced multi-declarator var warns as a multi-declarator', () => {
+  it('an un-braced var with two names declares both', () => {
     const r = swift(helper('let n = 0; if (n > 0) var p = 1, q = 2; return n'))
-    expect(r.warnings.join('\n')).toContain('Unsupported statement: multi-declarator VariableDeclaration (2 decls).')
+    expect(r.warnings).toEqual([])
+    expect(r.code).toMatch(/let p = 1\n\s+let q = 2/)
   })
 })
 
@@ -650,10 +651,9 @@ describe('parse.ts — warnIfHookInsideRenderCallback: non-arrow and expression-
   })
 })
 
-describe('parse.ts — classifyForRange: test / update shapes that are not the canonical count', () => {
+describe('statement-forms.ts — countLoopOf: tests and updates that are more than a count', () => {
   const body = (loop: string) =>
     `${PRIM}const ok = (i: number): boolean => i < 3\nfunction g(xs: number[]): number {\n let a = 0\n let j = 0\n const n = 2\n ${loop}\n return a\n}\nexport function App(){ return <Text>{g([1])}</Text> }`
-  const RANGE_WARN = 'Only the canonical count-loop lowers to native'
 
   it.each([
     ['a call test', 'for (let i = 0; ok(i); i++) { a += 1 }'],
@@ -665,9 +665,10 @@ describe('parse.ts — classifyForRange: test / update shapes that are not the c
     ['a non-literal step', 'for (let i = 0; i < 3; i += n) { a += 1 }'],
     ['a multiplicative update', 'for (let i = 0; i < 3; i *= 2) { a += 1 }'],
     ['an ascending test with a decrement', 'for (let i = 0; i < 3; i--) { a += 1 }'],
-  ])('%s warns and drops', (_label, loop) => {
+  ])('%s is a while', (_label, loop) => {
     const r = swift(body(loop))
-    expect(r.warnings.join('\n')).toContain(RANGE_WARN)
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('while ')
     expect(r.code).not.toContain('for i in')
   })
 

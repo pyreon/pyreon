@@ -91,8 +91,8 @@ export function App() {
   })
 })
 
-describe('a `for` that is NOT the canonical count-loop is NAMED, never silently emitted', () => {
-  it('a non-literal FROM bound declines with the rewrite advice', () => {
+describe('a `for` that does more than count is a while', () => {
+  it('a step that is a name', () => {
     const r = transform(
       `import { Stack, Text, Press } from '${P}'
 import { signal } from '@pyreon/reactivity'
@@ -104,9 +104,8 @@ export function App() {
 }`,
       { target: 'swift' },
     )
-    expect(r.warnings.some((w) => w.includes('Only the canonical count-loop lowers to native'))).toBe(
-      true,
-    )
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('while i < ')
   })
 })
 
