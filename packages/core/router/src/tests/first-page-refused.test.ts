@@ -145,6 +145,21 @@ describe('what comes after', () => {
     expect(refusals()).toHaveLength(1)
   })
 
+  it('the same page again, once its guard approves: shown by the first click', async () => {
+    let isOpen = false
+    const page = open({ beforeEnter: () => isOpen })
+    page.show()
+    await settle()
+    expect(await page.router.push('/orders')).toBe('cancelled')
+    expect(page.text()).toBe(BUILT_IN)
+    const again = open({ beforeEnter: () => isOpen })
+    again.show()
+    await settle()
+    isOpen = true
+    expect(await again.router.push('/orders')).toBe('committed')
+    expect(again.text()).toBe('ORDERS')
+  })
+
   it('a navigation that is refused as well leaves the error state', async () => {
     const page = open({ beforeEnter: () => false })
     page.show()

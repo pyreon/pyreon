@@ -2679,8 +2679,10 @@ export function createRouter<TNames extends string = string>(
       }
       // A cold-start replay of the URL on screen after the initial navigation
       // already failed (reported, or a stale-chunk reload under way): one
-      // attempt chain and one report, never a second retry series.
-      if (coldStart && isClient && (isLeaving || initialError.peek())) return 'cancelled'
+      // attempt chain and one report, never a second retry series. A page that
+      // was refused is asked for again: the visitor may have signed in since.
+      const failure = initialError.peek()
+      if (coldStart && isClient && (isLeaving || (failure && !failure.isRefused))) return 'cancelled'
       // The route at the path even while nothing is approved (its `beforeLeave`
       // and the in-place check see the records the URL resolves to). Nothing
       // of a page that is gone can refuse to leave.
