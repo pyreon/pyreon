@@ -4,6 +4,7 @@
 "@pyreon/runtime-dom": minor
 "@pyreon/kinetic": patch
 "@pyreon/vue-compat": patch
+"@pyreon/compiler": patch
 ---
 
 An `<ErrorBoundary>` shows its `fallback` for an error in an update, too, and not only when a component below it fails while it is created. The same holds for the `errorComponent` of a route.
