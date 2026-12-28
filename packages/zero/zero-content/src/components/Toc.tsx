@@ -1,4 +1,4 @@
-import { computed, isServer, signal } from '@pyreon/reactivity'
+import { computed, effect, isServer, onCleanup, signal } from '@pyreon/reactivity'
 import { _writeHistory } from '@pyreon/reactivity/internal'
 import { cx, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
@@ -52,12 +52,8 @@ export function filterHeadings(
 }
 
 export function Toc(props: TocProps): VNodeChild {
-  const minLevel = props.minLevel ?? 2
-  const maxLevel = props.maxLevel ?? 3
-  const smoothScroll = props.smoothScroll !== false
-  const scrollOffset = props.scrollOffset ?? 0
   const filtered = computed(() =>
-    filterHeadings(props.headings, minLevel, maxLevel),
+    filterHeadings(props.headings, props.minLevel ?? 2, props.maxLevel ?? 3),
   )
 
   // PR-I audit H13 — smooth-scroll on click handler. The native
@@ -65,13 +61,13 @@ export function Toc(props: TocProps): VNodeChild {
   // it gives us animated scroll + sticky-header offset. Falls through
   // to the browser default when smoothScroll is off.
   const handleClick = (slug: string) => (e: Event) => {
-    if (!smoothScroll) return
+    if (props.smoothScroll === false) return
     if (isServer) return
     const el = document.getElementById(slug)
     if (el === null) return
     e.preventDefault()
     const rect = el.getBoundingClientRect()
-    const target = (window.pageYOffset || 0) + rect.top - scrollOffset
+    const target = (window.pageYOffset || 0) + rect.top - (props.scrollOffset ?? 0)
     window.scrollTo({ top: target, behavior: 'smooth' })
     // Update history hash WITHOUT triggering the browser's native jump. Keep
     // the entry's state: it belongs to whoever created the entry (the
@@ -82,37 +78,45 @@ export function Toc(props: TocProps): VNodeChild {
   // Internal scroll-spy state. Used only when no external `activeSlug`
   // accessor is supplied.
   const internalActive = signal<string | null>(null)
-  const activeSlug = props.activeSlug ?? (() => internalActive())
+
+  const activeSlug = (): string | null => (props.activeSlug ?? internalActive)()
 
   onMount(() => {
-    if (props.activeSlug) return undefined
-    if (isServer || typeof IntersectionObserver === 'undefined') {
-      return undefined
-    }
-    const slugs = filtered().map((h) => h.slug)
-    if (slugs.length === 0) return undefined
-    const elements = slugs
-      .map((s) => document.getElementById(s))
-      .filter((el): el is HTMLElement => el !== null)
-    if (elements.length === 0) return undefined
+    if (isServer || typeof IntersectionObserver === 'undefined') return undefined
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        // Pick the topmost intersecting heading.
-        const visible = entries.filter((e) => e.isIntersecting)
-        if (visible.length === 0) return
-        visible.sort(
-          (a, b) =>
-            a.target.getBoundingClientRect().top -
-            b.target.getBoundingClientRect().top,
-        )
-        const id = visible[0]!.target.id
-        if (id) internalActive.set(id)
-      },
-      { rootMargin: '0px 0px -60% 0px', threshold: 0 },
-    )
-    for (const el of elements) observer.observe(el)
-    return () => observer.disconnect()
+    const spy = effect(() => {
+      const slugs = filtered().map((h) => h.slug)
+      if (props.activeSlug || slugs.length === 0) return
+
+      const observer = new IntersectionObserver(
+        (entries) => {
+          // Pick the topmost intersecting heading.
+          const visible = entries.filter((e) => e.isIntersecting)
+          if (visible.length === 0) return
+          visible.sort(
+            (a, b) =>
+              a.target.getBoundingClientRect().top -
+              b.target.getBoundingClientRect().top,
+          )
+          const id = visible[0]!.target.id
+          if (id) internalActive.set(id)
+        },
+        { rootMargin: '0px 0px -60% 0px', threshold: 0 },
+      )
+      // In the next frame: with the headings of another page, the page itself is only then in the document.
+      const frame = requestAnimationFrame(() => {
+        for (const slug of slugs) {
+          const el = document.getElementById(slug)
+          if (el) observer.observe(el)
+        }
+      })
+      onCleanup(() => {
+        cancelAnimationFrame(frame)
+        observer.disconnect()
+      })
+    })
+
+    return () => spy.dispose()
   })
 
   return (

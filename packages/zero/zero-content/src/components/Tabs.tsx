@@ -1,4 +1,4 @@
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import { cx, Fragment } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { _isVNode } from '@pyreon/core/internal'
@@ -39,19 +39,22 @@ function panels(children: VNodeChild): VNodeChild[] {
 }
 
 export function Tabs(props: TabsProps): VNodeChild {
-  const childs = panels(props.children)
-  const items: Array<{ label: string; content: VNodeChild }> =
-    props.items
-    ?? (props.labels ?? []).map((label, i) => {
-      return { label, content: childs[i] ?? null }
-    })
+  const items = computed(() => {
+    if (props.items) return props.items
+    const childs = panels(props.children)
 
-  const active = signal(Math.min(Math.max(props.initial ?? 0, 0), items.length - 1))
+    return (props.labels ?? []).map((label, i) => ({ label, content: childs[i] ?? null }))
+  })
+
+  const chosen = signal(Math.max(props.initial ?? 0, 0))
+
+  /** The last tab when the list got shorter than the choice. */
+  const active = (): number => Math.min(chosen(), items().length - 1)
 
   return (
     <div class={cx(['pyreon-tabs', props.class])}>
       <div role="tablist" class="pyreon-tabs__list">
-        {items.map((item, i) => (
+        {() => items().map((item, i) => (
           <button
             type="button"
             role="tab"
@@ -62,13 +65,13 @@ export function Tabs(props: TabsProps): VNodeChild {
             }
             aria-selected={() => active() === i ? 'true' : 'false'}
             tabIndex={() => active() === i ? 0 : -1}
-            onClick={() => active.set(i)}
+            onClick={() => chosen.set(i)}
           >
             {item.label}
           </button>
         ))}
       </div>
-      {items.map((item, i) => (
+      {() => items().map((item, i) => (
         <div
           role="tabpanel"
           class={() =>

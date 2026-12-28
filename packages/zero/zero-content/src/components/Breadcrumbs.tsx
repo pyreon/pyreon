@@ -91,10 +91,8 @@ export function humanize(segment: string): string {
 }
 
 export function Breadcrumbs(props: BreadcrumbsProps): VNodeChild {
-  const homeLabel = props.homeLabel ?? 'Home'
-  const homeUrl = props.homeUrl ?? '/'
   const crumbs = computed(() =>
-    buildBreadcrumbs(props.currentPath(), homeLabel, homeUrl, props.entries),
+    buildBreadcrumbs(props.currentPath(), props.homeLabel ?? 'Home', props.homeUrl ?? '/', props.entries),
   )
 
   return (

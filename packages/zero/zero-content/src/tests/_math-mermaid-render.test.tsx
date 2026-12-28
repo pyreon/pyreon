@@ -26,6 +26,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@pyreon/runtime-dom'
+import { signal } from '@pyreon/reactivity'
 import { Math as MathComponent } from '../components/Math'
 import { Mermaid } from '../components/Mermaid'
 
@@ -219,5 +220,38 @@ describe('KaTeX is called with trust DISABLED', () => {
       ['b^2', { displayMode: false, throwOnError: false, trust: false }],
     ]), SOON)
     expect(host.querySelector('.pyreon-math__rendered b')?.textContent).toBe('formula')
+  })
+})
+
+describe('a text that reads a signal', () => {
+  it('<Math> draws the new formula', async () => {
+    vi.doMock('katex', () => ({ default: { renderToString: (source: string) => `<b>${source}</b>` } }))
+    const formula = signal('')
+    const { host, unmount } = render(<MathComponent>{() => formula()}</MathComponent>)
+    const drawn = () => host.querySelector('.pyreon-math__rendered b')?.textContent
+    formula.set('a')
+    await vi.waitFor(() => expect(drawn()).toBe('a'), SOON)
+    formula.set('b')
+    await vi.waitFor(() => expect(drawn()).toBe('b'), SOON)
+    formula.set('')
+    await vi.waitFor(() => expect(host.textContent).toBe(''), SOON)
+    unmount()
+  })
+
+  it('<Mermaid> drops the picture of an older text that is ready late', async () => {
+    const ready: Record<string, () => void> = {}
+    const draw = (_: string, source: string) => new Promise((done) => (ready[source] = () => done({ svg: `<b>${source}</b>` })))
+    vi.doMock('mermaid', () => ({ default: { initialize: () => {}, render: draw } }))
+    const diagram = signal('old')
+    const { host, unmount } = render(<Mermaid>{() => diagram()}</Mermaid>)
+    await vi.waitFor(() => expect(ready.old).toBeDefined(), SOON)
+    diagram.set('new')
+    await vi.waitFor(() => expect(ready.new).toBeDefined(), SOON)
+    ready.new!()
+    await vi.waitFor(() => expect(host.textContent).toBe('new'), SOON)
+    ready.old!()
+    await flush()
+    expect(host.textContent).toBe('new')
+    unmount()
   })
 })
