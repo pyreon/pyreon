@@ -11,6 +11,7 @@ import { _lastingWith, type Flight } from '@pyreon/reactivity/internal'
 import { MutationObserver } from '@tanstack/query-core'
 import { _onHookEnd, _useHookClient } from './query-client'
 import { errorOf, makeResultProto } from './result-proto'
+import { watchFailure } from './throw-on-error'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -167,6 +168,7 @@ function makeMutation<TData, TError, TVariables, TContext>(
     isIdle?: Signal<boolean>
   } = {}
 
+  const checkFailure = watchFailure(observer)
   const unsub = observer.subscribe((r) => {
     batch(() => {
       if (slots.result) slots.result.set(r)
@@ -178,6 +180,7 @@ function makeMutation<TData, TError, TVariables, TContext>(
       if (slots.isError) slots.isError.set(r.isError)
       if (slots.isIdle) slots.isIdle.set(r.isIdle)
     })
+    checkFailure()
   })
 
   _onHookEnd(client, unsub)

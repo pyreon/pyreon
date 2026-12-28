@@ -5,12 +5,14 @@ import { graphToSvg } from './family-svg'
 
 const box = { x: 0, y: 0, w: 400, h: 300 }
 const nodes = [{ id: 'a', value: 10 }, { id: 'b', value: 5 }, { id: 'c' }, { id: 'd' }, { id: 'e' }, { id: 'f' }]
+
 const links = [
   { source: 'a', target: 'b', value: 2 },
   { source: 'a', target: 'c' },
   { source: 'b', target: 'c' },
   { source: 'd', target: 'e' },
 ]
+
 const dist = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(p.x - q.x, p.y - q.y)
 
 describe('graph layout', () => {
@@ -30,6 +32,30 @@ describe('graph layout', () => {
     const by = (id: string) => a.nodes.find((n) => n.id === id)!
     expect(dist(by('a').at, by('b').at)).toBeLessThan(dist(by('a').at, by('f').at))
     expect(a.dropped).toEqual([])
+  })
+  it.each([[1100, 540], [360, 240], [600, 600]])('force: a graph spreads over a box of %i x %i and keeps off its edge', (w, h) => {
+    const tree = (count: number) => Array.from({ length: count - 1 }, (_, i) => ({ source: `n${Math.floor(i / 3)}`, target: `n${i + 1}` }))
+    const ring = Array.from({ length: 12 }, (_, i) => ({ source: `n${i}`, target: `n${(i + 1) % 12}` }))
+    for (const [count, edges] of [[12, ring], [40, tree(40)], [100, tree(100)], [10, []]] as const) {
+      const l = layoutGraph(Array.from({ length: count }, (_, i) => ({ id: `n${i}` })), edges, { x: 0, y: 0, w, h })
+      const xs = l.nodes.map((n) => n.at.x)
+      const ys = l.nodes.map((n) => n.at.y)
+      const share = ((Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys))) / (w * h)
+      expect(share, `${count} nodes`).toBeGreaterThan(0.35)
+      expect(share, `${count} nodes`).toBeLessThan(0.8)
+      const onEdge = l.nodes.filter((n) => Math.min(n.at.x, w - n.at.x, n.at.y, h - n.at.y) < n.radius + 1)
+      expect(onEdge, `${count} nodes`).toHaveLength(0)
+    }
+  })
+  it('force: two linked nodes rest where the push of `repulsion` and the pull of `linkDistance` are equal', () => {
+    // repulsion / d² = d² / linkDistance, so d⁴ = repulsion * linkDistance.
+    const pair = (repulsion: number, linkDistance: number) => {
+      const l = layoutGraph([{ id: 'a' }, { id: 'b' }], [{ source: 'a', target: 'b' }], { x: 0, y: 0, w: 900, h: 900 }, { repulsion, linkDistance, gravity: 0 })
+
+      return dist(l.nodes[0]!.at, l.nodes[1]!.at)
+    }
+    expect(Math.abs(pair(1e6, 100) - 100)).toBeLessThan(2)
+    expect(Math.abs(pair(16e6, 100) - 200)).toBeLessThan(2)
   })
   it('a different seed gives a different arrangement', () => {
     const a = layoutGraph(nodes, links, box, { seed: 1 })
