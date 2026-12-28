@@ -1610,6 +1610,24 @@ export function sameMatchedRoute(a: ResolvedRoute, b: ResolvedRoute): boolean {
   return sameParams(a.params, b.params)
 }
 
+/** The path params that `record` names itself, in its path or an alias (`''` for a plain segment). */
+const ownParams = (record: RouteRecord): string[] =>
+  [record.path, ...[record.alias ?? []].flat()].flatMap((path) => path.split('/').map((segment) => compileSegment(segment).paramName))
+
+/**
+ * The records that a navigation from `from` to `to` leaves, parent first: the
+ * first one that `to` does not match, or matches with another value of a path
+ * param of its own, and every record inside it. So a layout that stays is not
+ * left, and a new query or hash leaves nothing.
+ */
+export function leftRecords(from: ResolvedRoute, to: ResolvedRoute): RouteRecord[] {
+  const first = from.matched.findIndex(
+    (record, i) => record !== to.matched[i] || ownParams(record).some((name) => from.params[name] !== to.params[name]),
+  )
+
+  return first < 0 ? [] : from.matched.slice(first)
+}
+
 /**
  * A PROGRAMMATIC `replace` that keeps the page (same records, same params, same
  * hash; only the query moved) is an in-place edit of the current entry. A

@@ -9,6 +9,7 @@ import {
   resolveLoaderNotFound,
   resolvePage,
   isInPlaceReplace,
+  leftRecords,
 } from './match'
 import { addressOf, loaderContext, type LoaderSource } from './loader-context'
 import { callLoader } from './run-loader'
@@ -521,8 +522,8 @@ export function onBeforeRouteLeave(guard: NavigationGuard): () => void {
   // Register as a global guard that only fires when leaving the current route
   const currentMatched = router.currentRoute().matched
   const wrappedGuard: NavigationGuard = async (to, from) => {
-    // Only fire if we're actually leaving one of the matched routes
-    const isLeaving = from.matched.some((r) => currentMatched.includes(r))
+    // Only when a page is left, and it is one that this component is on.
+    const isLeaving = leftRecords(from, to).length > 0 && from.matched.some((r) => currentMatched.includes(r))
     if (!isLeaving) return undefined
     return leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
   }
@@ -1542,7 +1543,7 @@ export function createRouter<TNames extends string = string>(
 
   /**
    * THE order of a navigation, on every path: a `push`, Back, the first page, the server's render and its data endpoint
-   * (#5372). `beforeLeave` of the page being left, the global guards, then each matched record, parent first: its
+   * (#5372). `beforeLeave` of each record being left (`leftRecords`), the global guards, then each matched record, parent first: its
    * `middleware`, then its `beforeEnter`. So nothing of a record runs until everything outside it has approved.
    *
    * A guard that is registered while the records' steps run is asked last: no page shows that a registered one has not
@@ -2675,7 +2676,7 @@ export function createRouter<TNames extends string = string>(
       // From here every await is a step that can navigate (see `_stepGen`).
       _stepGen = gen
       const asked = new Set<NavigationGuard>()
-      let gate: ResolvedRoute | GuardOutcome = await runSteps(stepsOf(to, from, asked, from.matched), to, from, gen)
+      let gate: ResolvedRoute | GuardOutcome = await runSteps(stepsOf(to, from, asked, leftRecords(from, to)), to, from, gen)
       // On the server a middleware's throw rejects the navigation.
       if (!isClient && gate.action === 'threw' && gate.isMiddleware) throw gate.error
       // A guard's `notFound()`: the not-found page above the record that
