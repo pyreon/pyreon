@@ -974,10 +974,11 @@ export function rewritePluginElement(element: JsxElementIR, scope: PluginScope, 
     const item = isOfApp(above) ? scope.itemByName(above.tag) : undefined
     const below = item && activeRegistries().items.emitter(item.plugin, item.type)?.element?.(item, above, ctx())
     if (below === undefined) return base
-    if (passed.has(item!))
+    if (passed.has(item!)) {
       throw new Error(
         `[Pyreon] \`<${above.tag}>\` is built on itself: its \`component\` leads back to \`${above.tag}\`. Build it on another element, or give it another name than the one it is built on.`,
       )
+    }
     passed.add(item!)
     base = below
   }

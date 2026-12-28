@@ -8557,8 +8557,6 @@ function emitSwiftJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numbe
 }
 
 function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  const tag = e.tag
-
   // Library elements claimed by a registered element lowering (the built-ins
   // are `@pyreon/elements` Element — what makes the whole ui-system lower — and
   // the `@pyreon/coolgrid` Container/Row/Col). A lowering either RETAGS to a

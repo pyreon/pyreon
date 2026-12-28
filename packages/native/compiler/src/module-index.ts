@@ -421,8 +421,9 @@ function renamedDeclaration(name: string, scope: ExportScope): Found | undefined
   const named = declarator?.type === 'VariableDeclarator' ? renamedValue(declarator)?.named : undefined
   const found = named && scope.once(name, () => namedValue(named, scope))
   if (found === undefined) return undefined
+  const isRenamed = 'reason' in found ? found.standsFor !== undefined : scope.isType(found)
 
-  return ('reason' in found ? found.standsFor !== undefined : scope.isType(found)) ? found : undefined
+  return isRenamed ? found : undefined
 }
 
 /** What the name `named`, or the member of a namespace import (`P.Stack`), leads to. */

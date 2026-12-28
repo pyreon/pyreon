@@ -44,10 +44,10 @@ describe('WrittenNames', () => {
     expect(two.inMessage('<Button> is dropped.')).toBe('<Button> is dropped.')
   })
 
-  it('says it too where the file has the same name for something else', () => {
+  it('leaves a name that the file has too', () => {
     const own = names(['Stack', 'Box', PRIMITIVES])
-    own.addThemselves(new Set(['Stack', 'Text']))
-    expect(own.inMessage('<Stack> has no `gap`.')).toBe('<Stack> has no `gap`. In this file `Box` is `Stack` of @pyreon/primitives.')
+    own.leave(new Set(['Stack', 'Text']))
+    expect(own.inMessage('<Stack> has no `gap`.')).toBe('<Stack> has no `gap`.')
   })
 })
 

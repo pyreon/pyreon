@@ -94,7 +94,7 @@ class CanonicalNames {
     for (const reference of table.references) this.member(reference.node)
     for (const { d, target } of constants) this.constant(d, target)
     this.importMissing()
-    this.written.addThemselves(inFile)
+    this.written.leave(inFile)
 
     return { warnings: this.warnings, written: this.written }
   }
@@ -127,13 +127,15 @@ class CanonicalNames {
 
   private sayWhy(name: string, { module, name: imported }: Extract<Declaration, { kind: 'import' }>): void {
     const owner = imported === name ? this.known.unloadedOwner(module) : undefined
-    if (owner !== undefined) this.unloaded.set(owner, [...(this.unloaded.get(owner) ?? []), name])
-    else if (module.startsWith('@pyreon/'))
+    if (owner !== undefined) {
+      this.unloaded.set(owner, [...(this.unloaded.get(owner) ?? []), name])
+    } else if (module.startsWith('@pyreon/')) {
       this.warnings.push(`\`${name}\` is imported here as \`${imported}\` from \`${module}\`, not as the \`${name}\` hook, so it is NOT lowered as the framework hook of that name.`)
-    else
+    } else {
       this.warnings.push(
         `\`${name}\` is imported from \`${module}\`, so it is NOT lowered as the framework hook of that name — PMTC has no module graph and cannot see what that file exports. Import it from its \`@pyreon/*\` package to use the native lowering.`,
       )
+    }
   }
 
   /** Whether the file can have `export_` under its own name: nothing else at the top level has it, or that one makes room. */

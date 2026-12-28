@@ -142,10 +142,11 @@ const BUILT_IN_FROM: ReadonlySet<string> = new Set(['@pyreon/primitives', '@pyre
 export function refuseNameOfBuiltIn(e: JsxElementIR, isOwn: boolean, target: 'swift' | 'kotlin'): void {
   const { tag } = e
   const binding = elementBinding(e)
-  if (binding.kind === 'package' && isBuiltInTag(tag) && !BUILT_IN_FROM.has(packageRoot(binding.module)))
+  if (binding.kind === 'package' && isBuiltInTag(tag) && !BUILT_IN_FROM.has(packageRoot(binding.module))) {
     throw new Error(
       `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`<${tag}>\` in its place. Import \`${tag}\` from @pyreon/primitives for iOS and Android, or put this element in \`<Web>\`.`,
     )
+  }
   if (!isOwn || !WRITTEN_BY_EMITTER[target].has(tag)) return
   const platform = WRITTEN_BY_EMITTER.swift.has(tag) ? 'a native build for iOS or Android' : 'a native build for Android'
   throw new Error(

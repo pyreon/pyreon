@@ -17,9 +17,9 @@ export class WrittenNames {
     this.names.set(name, inFile.set(written, meaning.kind === 'package' ? `\`${name}\` of ${meaning.module}` : `\`${name}\``))
   }
 
-  /** The file also has each of these under its own name: the same export, or something of the app. */
-  addThemselves(names: ReadonlySet<string>): void {
-    for (const [name, inFile] of this.names) if (names.has(name)) inFile.set(name, '')
+  /** The file has each of `names` itself: a message can say it. */
+  leave(names: ReadonlySet<string>): void {
+    for (const name of names) this.names.delete(name)
   }
 
   /** `message` with the names in the file. Where the file has two for one, the message says so instead. */
@@ -30,7 +30,7 @@ export class WrittenNames {
       const place = placeInMessage(name)
       if (!place.test(message)) continue
       if (inFile.size === 1) text = text.replace(new RegExp(place, 'g'), () => [...inFile.keys()][0]!)
-      else for (const [written, what] of inFile) if (written !== name) notes.push(`\`${written}\` is ${what}`)
+      else for (const [written, what] of inFile) notes.push(`\`${written}\` is ${what}`)
     }
 
     return notes.length === 0 ? text : `${text} In this file ${notes.join(', ')}.`

@@ -7136,8 +7136,6 @@ function emitKotlinJsx(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
 }
 
 function emitKotlinJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  const tag = e.tag
-
   // Library elements claimed by a registered element lowering — see the Swift
   // dispatcher; the registry and import guard are shared.
   const lowering = findElementLowering(e)
