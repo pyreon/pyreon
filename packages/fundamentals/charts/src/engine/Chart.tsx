@@ -16,7 +16,7 @@ import { batch, effect, isClient, isServer, signal, untrack } from '@pyreon/reac
 import { getFrameSerializer } from './frame-seam'
 import { canKeyMorph, keyedGeometry, keyedGeoCmds, keyedMorphGeometry, maskForMorph, morphMatches } from './keyed-morph'
 import type { KeyedGeo } from './keyed-morph'
-import { canvasSizeAttrs, paint, prepareCanvas, sharedCanvasMeasure } from './canvas-web'
+import { canvasSizeAttrs, drawWithCanvas, paint, prepareCanvas, sharedCanvasMeasure } from './canvas-web'
 import { placeLegend } from './legend'
 import type { LegendPager } from './legend'
 import { renderTitle } from './title'
@@ -1546,6 +1546,8 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
   const brushCmds = (spec: ChartSpec, l: PlotLayout): DrawCmd[] => {
     const plot = l.plot
     const live = brushDrag
+    // Read before the live drag can return: a chart drawn in the middle of a drag follows the selection too.
+    const committed = brushSel()
     const bf = band()
     if (bf === undefined) return []
     // Either end may come first (a drag runs both ways, and a reversed axis swaps them).
@@ -1553,7 +1555,6 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
     if (zoomSelect() && live !== null) return drawBand(live.a, live.b)
     if (props.brush !== true || props.horizontal === true) return []
     if (live !== null) return drawBand(live.a, live.b)
-    const committed = brushSel()
     if (committed === null) return []
     const vis = bf.brushBand(plot, committed, zoomWin() ?? { start: 0.0, end: 1.0 }, readData().length)
 
@@ -1581,33 +1582,8 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
   /** The plot rect at the current size (in PLOT space — right of a side legend, under the chrome) — gestures are plot-relative. */
   const plotNow = (): Rect | null => frameNow()?.layout.plot ?? null
 
-  // Repaint whenever anything the spec reads changes. Registered here rather
-  // than in onMount so the first paint happens as soon as the ref lands.
-  effect(() => {
-    // Touch the reactive inputs so the effect subscribes to them even on a
-    // first run where the canvas ref is not attached yet.
-    readData()
-    void props.marks
-    hiddenSeries()
-    hoverIdx()
-    zoomWin()
-    selected()
-    selectedSeries()
-    brushSel()
-    legendPage()
-    focusIdx()
-    magicKind()
-    magicStack()
-    zoomSelect()
-    dataView()
-    // A dispatched `brush` / `takeGlobalCursor` changes these from outside a pointer handler.
-    brushAreas()
-    areaType()
-    // The theme in scope — a provider mode flip repaints; touched HERE because
-    // draw() bails before reading it while the canvas ref is still unattached.
-    theme()
-    draw()
-  })
+  // The chart follows what `draw` reads, and nothing else needs to be named here.
+  const setCanvasThere = drawWithCanvas(draw)
 
   /**
    * Which datum the pointer is over.
@@ -2207,11 +2183,12 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
         tweenFrame = 0.0
         coreTweenFrame = 0.0
         frameCache = null
+        setCanvasThere(false)
 
         return
       }
       startEntrance()
-      draw()
+      setCanvasThere(true)
       // Observe the CONTAINER, because the first draw runs before it has laid
       // out: the ref fires while the wrapper still measures 0, the fallback
       // width is used, and a one-shot measurement would leave the chart pinned
