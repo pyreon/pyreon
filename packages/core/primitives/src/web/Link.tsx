@@ -47,9 +47,9 @@ export const Link = (props: LinkProps): VNode => {
     props,
     {
       attrs: (bind) => ({
-        href: bind(() => props.to),
-        target: bind(() => (props.external === true ? '_blank' : undefined)),
-        rel: bind(() => (props.external === true ? 'noopener noreferrer' : undefined)),
+        href: bind('to'),
+        target: bind('external', (external) => (external === true ? '_blank' : undefined)),
+        rel: bind('external', (external) => (external === true ? 'noopener noreferrer' : undefined)),
         onClick,
       }),
     },

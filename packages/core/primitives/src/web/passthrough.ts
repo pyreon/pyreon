@@ -2,7 +2,7 @@
 // `aria-*`, `id`, `class`), the shared accessibility props under their ARIA names, and the style.
 //
 // A prop that reads a signal is a GETTER, and a component runs once: a value that is read here is the value forever. So an
-// attribute that can change is given to `h()` as an accessor. One that cannot is given as a value, and costs no effect.
+// attribute whose prop can change is given to `h()` as an accessor. The others are given as values, and cost no effect.
 
 import { h } from '@pyreon/core'
 import type { VNode, VNodeChild } from '@pyreon/core'
@@ -13,19 +13,23 @@ type Attributes = Record<string, unknown>
 type Styles = Record<string, string>
 
 /** Whether a prop can still change. */
-const isLive = (props: object, name: string): boolean => Object.getOwnPropertyDescriptor(props, name)?.get !== undefined
+export const isLive = (props: object, name: string): boolean => Object.getOwnPropertyDescriptor(props, name)?.get !== undefined
 
 /** A value that may be given as an accessor. */
 export const valueOf = <T,>(value: T | (() => T)): T => (typeof value === 'function' ? (value as () => T)() : value)
 
-/** The accessor when a prop of the component can still change, else its value. */
-export type Bind = <T>(read: () => T) => T | (() => T)
+/**
+ * What `make` makes of the prop `name`: an accessor when that prop can still change, else the value. An attribute made of
+ * two props binds the second one inside: `bind('kind', (kind) => (isDate(kind) ? bind('min') : undefined))`.
+ */
+export type Bind<Props> = <Name extends keyof Props & string>(name: Name, make?: (value: Props[Name]) => unknown) => unknown
 
-// Any prop, not the ones an attribute is made of: a list of those would go stale. The children bind themselves.
-export function binderOf(props: object): Bind {
-  const live = Object.keys(props).some((name) => name !== 'children' && isLive(props, name))
+export function binderOf<Props extends object>(props: Props): Bind<Props> {
+  return (name, make = (value) => value) => {
+    const read = (): unknown => make(props[name])
 
-  return (read) => (live ? read : read())
+    return isLive(props, name) ? () => valueOf(read()) : read()
+  }
 }
 
 /** A prop that holds content: an accessor when it can change. */
@@ -60,10 +64,9 @@ const ARIA_ROLE: Record<string, string> = {
 /** The attributes that go through to the element. `style` is not one of them: see `styleOf`. */
 export function passthrough(props: Attributes): Attributes {
   const out: Attributes = {}
+  const bind = binderOf(props)
   for (const name in props) {
-    if (name.startsWith('data-') || name.startsWith('aria-') || name === 'id' || name === 'class') {
-      out[name] = isLive(props, name) ? () => valueOf(props[name]) : props[name]
-    }
+    if (name.startsWith('data-') || name.startsWith('aria-') || name === 'id' || name === 'class') out[name] = bind(name)
   }
   // A raw `aria-*` is the explicit web spelling, so it wins as long as it has a value.
   const shared = (name: string, from: string, convert: (value: unknown) => string | undefined): void => {
@@ -80,30 +83,30 @@ export function passthrough(props: Attributes): Attributes {
   return out
 }
 
-/** The class of a primitive that brings a stylesheet, then the app's own. */
-export const classAfter = (own: string, props: { class?: string | undefined }, bind: Bind): unknown =>
-  bind(() => (props.class === undefined ? own : `${own} ${props.class}`))
+/** The class of a primitive that brings a stylesheet, then the app's own: `bind('class', classAfter('pyreon-tabs'))`. */
+export const classAfter = (own: string) => (app: string | undefined): string => (app === undefined ? own : `${own} ${app}`)
 
-interface Drawing {
+interface Drawing<Props> {
   /** The style of the primitive itself. The app's `style` is merged after it. */
   style?: () => Styles
   /** What wins over the app's `style`: the state of an animation. */
   over?: () => Styles
   /** Its own attributes, which win over the ones that go through. `through` holds those. */
-  attrs?: (bind: Bind, through: Attributes) => Attributes
+  attrs?: (bind: Bind<Props>, through: Attributes) => Attributes
 }
 
 /** The element of a primitive. */
-export function draw(tag: string, props: object, { style = () => ({}), over, attrs }: Drawing = {}, ...children: VNodeChild[]): VNode {
-  const bind = binderOf(props)
+export function draw<Props extends object>(tag: string, props: Props, { style = () => ({}), over, attrs }: Drawing<Props> = {}, ...children: VNodeChild[]): VNode {
   const through = passthrough(props as Attributes)
+  // Any prop, not a list of the ones the style is made of: it would go stale. The children bind themselves.
+  const live = Object.keys(props).some((name) => name !== 'children' && isLive(props, name))
 
-  return h(tag, { ...through, style: styleOf(props, bind, style, over), ...attrs?.(bind, through) }, ...children)
+  return h(tag, { ...through, style: styleOf(props, live, style, over), ...attrs?.(binderOf(props), through) }, ...children)
 }
 
 /** The consumer `style` and the transform props. */
 interface StyleSourceProps extends TransformProps {
-  style?: string | StyleObject | undefined
+  style?: string | StyleObject | null | undefined
 }
 
 /**
@@ -139,7 +142,7 @@ export function _resetRegularWidth(): void {
   regularWidth = undefined
 }
 
-function hasResponsive(style: string | StyleObject | undefined): style is StyleObject {
+function hasResponsive(style: string | StyleObject): style is StyleObject {
   return typeof style === 'object' && Object.values(style).some((v) => Array.isArray(v))
 }
 
@@ -205,11 +208,12 @@ const join = (first: string | Styles, second: string | Styles): string | Styles 
 
 /**
  * The `style` of a primitive, each part winning over the one before: its own, the app's `style`, the transform props, and
- * `over`, the state of an animation.
+ * `over`, the state of an animation. An accessor when it is `live`.
  */
-export function styleOf(props: StyleSourceProps, bind: Bind, own: () => Styles, over: () => Styles = () => ({})): string | Styles | (() => string | Styles) {
+export function styleOf(props: StyleSourceProps, live: boolean, own: () => Styles, over: () => Styles = () => ({})): string | Styles | (() => string | Styles) {
+  const written = (): string | StyleObject => props.style ?? {}
   const read = (): string | Styles => {
-    const { style = {} } = props
+    const style = written()
     const transform = transformCss(props)
     const app = hasResponsive(style) ? resolveResponsive(style) : (style as string | Styles)
 
@@ -217,5 +221,5 @@ export function styleOf(props: StyleSourceProps, bind: Bind, own: () => Styles, 
   }
 
   // A `[compact, regular]` pair follows the width of the window, also when no prop can change.
-  return hasResponsive(props.style) ? read : bind(read)
+  return live || hasResponsive(written()) ? read : read()
 }

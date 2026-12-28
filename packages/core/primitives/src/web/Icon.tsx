@@ -53,12 +53,13 @@ export const Icon = (props: IconProps): VNode => {
       style,
       // Decorative by default; a consumer-supplied aria-* (e.g. aria-label)
       // means the icon conveys meaning, so drop the hidden default.
-      attrs: (bind, through) => {
+      attrs: (_bind, through) => {
         const aria = Object.keys(through).filter((name) => name.startsWith('aria-'))
+        const hidden = (): unknown => (aria.some((name) => valueOf(through[name]) !== undefined) ? valueOf(through['aria-hidden']) : 'true')
 
-        return { 'aria-hidden': bind(() => (aria.some((name) => valueOf(through[name]) !== undefined) ? valueOf(through['aria-hidden']) : 'true')) }
+        return { 'aria-hidden': aria.some((name) => typeof through[name] === 'function') ? hidden : hidden() }
       },
     },
-    h('use', { href: binderOf(props)(() => `#${props.name}`) }),
+    h('use', { href: binderOf(props)('name', (name) => `#${name}`) }),
   )
 }

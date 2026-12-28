@@ -27,6 +27,6 @@ export const Audio = (props: AudioProps): VNode =>
       // Clamp rather than throw: a volume outside 0..1 is a caller slip, and
       // refusing to play is a worse answer than playing at the nearest legal
       // level. The native runtimes clamp identically.
-      ...('volume' in props && { volume: bind(() => Math.min(1, Math.max(0, props.volume ?? 1))) }),
+      ...('volume' in props && { volume: bind('volume', (volume) => Math.min(1, Math.max(0, volume ?? 1))) }),
     }),
   })

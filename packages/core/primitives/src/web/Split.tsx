@@ -1,7 +1,7 @@
 // Web implementation of `<Split>` — adaptive list/detail layout.
 
 import { h } from '@pyreon/core'
-import type { VNode } from '@pyreon/core'
+import type { VNode, VNodeChild } from '@pyreon/core'
 import { renderEffect } from '@pyreon/reactivity'
 import type { SplitProps } from '../types/navigation'
 import { binderOf, classAfter, contentOf, draw, valueOf } from './passthrough'
@@ -68,7 +68,7 @@ export const Split = (props: SplitProps): VNode => {
     props,
     {
       attrs: (bind) => ({
-        class: classAfter('pyreon-split', props, bind),
+        class: bind('class', classAfter('pyreon-split')),
         'data-split-pane': () => (showDetail() ? 'detail' : 'sidebar'),
       }),
     },
@@ -87,7 +87,7 @@ export const Split = (props: SplitProps): VNode => {
           },
           onClick: () => props.onBack(),
         },
-        binderOf(props)(() => props.backLabel ?? 'Back'),
+        binderOf(props)('backLabel', (label) => label ?? 'Back') as VNodeChild,
       ),
       contentOf(props, 'children'),
     ),

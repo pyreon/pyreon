@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Gesture, Stack, Text } from '../index'
 import type { PanEvent, PinchEvent, RotateEvent } from '../types/gesture'
 import { GESTURE_SLOP, GestureTracker } from '../web/gesture-tracker'
-import { binderOf, styleOf, transformCss } from '../web/passthrough'
+import { styleOf, transformCss } from '../web/passthrough'
 
 function collect() {
   const pan: PanEvent[] = []
@@ -174,18 +174,18 @@ describe('transform props on the web', () => {
     )
   })
 
-  const style = (props: object): unknown => styleOf(props, binderOf(props), () => ({ a: '1' }))
+  const style = (props: object): unknown => styleOf(props, false, () => ({ a: '1' }))
 
-  it('the style is a value as long as no prop can change', () => {
+  it('the style is a value when nothing in it can change', () => {
     expect(style({})).toEqual({ a: '1' })
     expect(style({ style: 'b: 2' })).toBe('a: 1; b: 2')
     expect(style({ style: { transform: 'none' }, scale: 2 })).toEqual({ a: '1', transform: 'scale(2)' })
     expect(style({ style: 'b: 2', rotate: 90 })).toBe('a: 1; b: 2; transform: rotate(90deg)')
+    expect(style({ style: null })).toEqual({ a: '1' })
   })
 
-  it('it is an accessor when one can, whatever that one is now', () => {
-    const props = Object.defineProperty({}, 'scale', { get: () => undefined, enumerable: true })
-    expect((style(props) as () => unknown)()).toEqual({ a: '1' })
+  it('it is an accessor when something can', () => {
+    expect((styleOf({}, true, () => ({ a: '1' })) as () => unknown)()).toEqual({ a: '1' })
   })
 
   it('a reactive transform prop updates the element in place', () => {

@@ -77,7 +77,8 @@ const disabled = [true, false] as const
 const children = ['one', 'two'] as const
 
 const playback = {
-  src: need('one.mp4', 'https://e.com/two.mp4'),
+  // The type wants one, but a source can come later.
+  src: ['one.mp4', 'https://e.com/two.mp4'],
   autoPlay: [true, false],
   loop: [true, false],
   muted: [true, false],
@@ -136,7 +137,7 @@ const TABLE: Record<string, Entry> = {
   Spacer: entry(P.Spacer, shared),
   Text: entry(P.Text, { ...shared, color: ['primary', 'danger'], size: ['xs', 'xl'], weight: ['regular', 'bold'], font: ['One', 'Two'], truncate: [true, false], children }),
   Heading: entry(P.Heading, { ...shared, level: [2, 3], color: ['primary', 'danger'], children }),
-  Image: entry(P.Image, { ...shared, src: need('one.png', '/two.png'), alt: need('one', 'two'), fit: ['fill', 'contain'], width: [10, '50%'], height: [10, '50%'] }, { src: 'a.png', alt: 'a' }),
+  Image: entry(P.Image, { ...shared, src: ['one.png', '/two.png'], alt: need('one', 'two'), fit: ['fill', 'contain'], width: [10, '50%'], height: [10, '50%'] }, { src: 'a.png', alt: 'a' }),
   Icon: entry(P.Icon, { ...shared, 'aria-hidden': ['false', 'true'], accessibilityHidden: 'an icon without a label is hidden anyway', name: need('one', 'two'), size: ['sm', 'lg'], color: ['primary', 'danger'] }, { name: 'a' }),
   Audio: entry(P.Audio, { ...shared, ...playback, volume: { values: [0.2, 3], probe: (root) => root.querySelector('audio')!.volume } }, { src: 'a.mp3' }),
   Video: entry(P.Video, { ...shared, ...playback, controls: [false, true], width: [10, '50%'], height: [10, '50%'] }, { src: 'a.mp4' }),
@@ -275,6 +276,93 @@ describe('after a mount', () => {
   it.each(Object.keys(TABLE))('%s', async (name) => {
     const { component, samples, props = {} } = TABLE[name]!
     expect(summary(await follows(component, samples as never, { props }))).toEqual([])
+  })
+})
+
+/** The element of a primitive with these props, before it is mounted. */
+const drawn = (component: unknown, props: Record<string, unknown>, live: Record<string, unknown> = {}): VNode => {
+  const getters = Object.entries(live).map(([name, value]) => [name, { get: () => value, enumerable: true }])
+
+  return (component as (props: object) => VNode)(Object.defineProperties({ ...props }, Object.fromEntries(getters)))
+}
+
+describe('a prop that can change', () => {
+  /** What the element follows. Handlers are functions anyway. */
+  const followed = (vnode: VNode): string[] =>
+    Object.entries(vnode.props)
+      .filter(([name, value]) => typeof value === 'function' && !/^(on[A-Z]|ref$)/.test(name))
+      .map(([name]) => name)
+      .sort()
+
+  // The style follows every prop but the children.
+  it.each<[string, unknown, Record<string, unknown>, Record<string, unknown>, string[]]>([
+    // `value` of a field may be an accessor itself, so it always is one.
+    ['Field value', P.Field, { onChangeText: noop, placeholder: 'p' }, { value: 'a' }, ['style', 'value']],
+    ['Field kind', P.Field, { value: 'a', onChangeText: noop }, { kind: 'date' }, ['max', 'min', 'style', 'type', 'value']],
+    ['Field min', P.Field, { value: 'a', onChangeText: noop, kind: 'date' }, { min: '2026-01-01' }, ['min', 'style', 'value']],
+    ['Toggle value', P.Toggle, { onChange: noop }, { value: true }, ['checked', 'style']],
+    ['Link to', P.Link, {}, { to: '/a' }, ['href', 'style']],
+    ['Link external', P.Link, { to: '/a' }, { external: true }, ['rel', 'style', 'target']],
+    ['Image src', P.Image, { alt: 'a' }, { src: 'a.png' }, ['src', 'style']],
+    ['Button onPress', P.Button, {}, { onPress: noop }, ['style']],
+    ['Button disabled', P.Button, { onPress: noop }, { disabled: true }, ['disabled', 'style']],
+    ['Press onPress', P.Press, {}, { onPress: noop }, ['style']],
+    ['Text color', P.Text, { id: 'a', 'data-x': 'b' }, { color: 'primary' }, ['style']],
+    ['Text aria-label', P.Text, { id: 'a' }, { 'aria-label': 'b' }, ['aria-label', 'style']],
+    ['Icon name', P.Icon, {}, { name: 'a' }, ['style']],
+    ['Stack children', P.Stack, { gap: 'md' }, { children: 'a' }, []],
+  ])('%s: only the attributes made of it follow it', (_name, component, props, live, names) => {
+    expect(followed(drawn(component, props, live))).toEqual(names)
+  })
+})
+
+describe('a value that is not there', () => {
+  const page = (component: unknown, props: Record<string, unknown>, prop: string, value: () => unknown): HTMLElement => {
+    const root = document.body.appendChild(document.createElement('div'))
+    mount(h(component as ComponentFn, Object.defineProperty({ ...props }, prop, { get: value, enumerable: true })), root)
+
+    return root.firstElementChild as HTMLElement
+  }
+
+  it.each(['Image', 'Video', 'Audio'] as const)('<%s> has no `src` until there is one', (name) => {
+    const src = signal<string | undefined>(undefined)
+    const element = page(P[name], { alt: 'a' }, 'src', src)
+    expect(element.hasAttribute('src')).toBe(false)
+    src.set('a.mp4')
+    expect(element.getAttribute('src')).toBe('/assets/a.mp4')
+    src.set('')
+    expect(element.hasAttribute('src')).toBe(false)
+  })
+
+  it('a `style` of null is no style', () => {
+    const style = signal<unknown>(null)
+    const element = page(P.Text, { color: 'primary' }, 'style', style)
+    const own = element.style.cssText
+    style.set({ opacity: '0.5' })
+    expect(element.style.opacity).toBe('0.5')
+    style.set(null)
+    expect(element.style.cssText).toBe(own)
+  })
+})
+
+describe('the buttons of <Tabs>', () => {
+  const html = (tab: VNodeChild): Promise<string> => renderToString(h(P.Tabs as unknown as ComponentFn, { value: 'a', onChange: noop }, tab))
+  const tab = (props: Record<string, unknown> = {}): VNode => h(P.Tab, { value: 'a', label: 'A', ...props } as never, 'panel')
+
+  it('a tab with fixed props is written as it is', async () => {
+    expect(await html(tab({ 'data-testid': 't' }))).toMatch(/<button[^>]* data-testid="t"[^>]*><span>A<\/span><\/button>/)
+  })
+
+  it('one that comes out of an accessor can become another one', async () => {
+    const label = signal('A')
+    const root = document.body.appendChild(document.createElement('div'))
+    mount(h(P.Tabs as unknown as ComponentFn, { value: 'a', onChange: noop }, () => tab({ label: label(), icon: label() })), root)
+    const button = root.querySelector('[role=tab]')!
+    label.set('B')
+    await settled()
+    expect(root.querySelector('[role=tab]')).toBe(button)
+    expect(button.textContent).toBe('B')
+    expect(button.querySelector('use')!.getAttribute('href')).toBe('#B')
   })
 })
 

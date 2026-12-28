@@ -21,5 +21,5 @@ import { draw } from './passthrough'
 export const Image = (props: ImageProps): VNode =>
   draw('img', props, {
     style: () => ({ 'object-fit': props.fit ?? 'cover', ...sizeStyle(props) }),
-    attrs: (bind) => ({ src: bind(() => assetUrl(props.src)), alt: bind(() => props.alt) }),
+    attrs: (bind) => ({ src: bind('src', assetUrl), alt: bind('alt') }),
   })

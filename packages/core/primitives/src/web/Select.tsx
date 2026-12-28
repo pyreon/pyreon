@@ -62,7 +62,7 @@ export const Select = (props: SelectProps): VNode => {
     {
       style: () => ({ ...controlStyle(props), 'background-color': 'transparent' }),
       attrs: (bind) => ({
-        disabled: bind(() => props.disabled || undefined),
+        disabled: bind('disabled', (disabled) => disabled || undefined),
         onChange: (e: Event) => props.onChange((e.target as HTMLSelectElement).value),
       }),
     },

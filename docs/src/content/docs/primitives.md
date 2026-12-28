@@ -109,6 +109,9 @@ A control asks `disabled` at the moment of the press. Three things are different
   animation.
 - `router` of `<Tabs>` is read once, when the tabs appear.
 
+A picture that is still loading has no source yet: `<Image src={photo() ?? ''} …>`
+leaves the attribute out until there is one. The same goes for `<Video>` and `<Audio>`.
+
 ## Layout
 
 ### Stack

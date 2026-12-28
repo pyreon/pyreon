@@ -33,7 +33,7 @@ export const Toggle = (props: ToggleProps): VNode =>
       role: 'switch',
       // An accessor always: `value` may be one itself.
       checked: () => valueOf(props.value),
-      disabled: bind(() => props.disabled || undefined),
+      disabled: bind('disabled', (disabled) => disabled || undefined),
       onChange: (e: Event) => props.onChange((e.target as HTMLInputElement).checked),
     }),
   })

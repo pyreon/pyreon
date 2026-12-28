@@ -23,5 +23,5 @@ import { draw } from './passthrough'
 export const Video = (props: VideoProps): VNode =>
   draw('video', props, {
     style: () => sizeStyle(props),
-    attrs: (bind) => ({ ...playback(props, bind), controls: bind(() => props.controls ?? true), playsinline: true }),
+    attrs: (bind) => ({ ...playback(props, bind), controls: bind('controls', (on) => on ?? true), playsinline: true }),
   })

@@ -76,7 +76,7 @@ export const Button = (props: ButtonProps): VNode => {
       style,
       attrs: (bind) => ({
         type: 'button',
-        disabled: bind(() => props.disabled || undefined),
+        disabled: bind('disabled', (disabled) => disabled || undefined),
         // onPress is the canonical event; on web it maps to onClick. Whether
         // the button is disabled is asked at the press.
         onClick: () => {

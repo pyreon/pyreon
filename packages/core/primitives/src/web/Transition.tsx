@@ -165,7 +165,7 @@ export const Transition = (props: TransitionProps): VNode => {
   const written: Record<string, string> = applied ? {} : { display: 'none', ...hidden() }
   /** What the app itself gives the element for one property, whichever way its `style` is written. */
   const appStyle = (node: HTMLElement, name: string): string => {
-    const style = valueOf(styleOf(props, (read) => read(), () => ({})))
+    const style = valueOf(styleOf(props, false, () => ({})))
     const own = node.ownerDocument.createElement('div').style
     if (typeof style === 'string') own.cssText = style
     else Object.assign(own, style)
