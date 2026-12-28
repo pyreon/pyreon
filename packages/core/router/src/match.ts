@@ -1620,14 +1620,36 @@ const ownParamDiffers = (record: RouteRecord, a: ResolvedRoute, b: ResolvedRoute
   // A plain segment has the name '', which no route has a param for.
   [record.path, record.alias].flat().join('/').split('/').some((segment) => a.params[compileSegment(segment).paramName] !== b.params[compileSegment(segment).paramName])
 
+/** The key of a record's loader for a route (`_loaderMountKeyOf`), `undefined` without a loader. */
+type MountKeyOf = (record: RouteRecord, route: ResolvedRoute) => string | undefined
+
+/** A route on screen, and the key of the loader that one of its records has. */
+interface Shown {
+  route: ResolvedRoute
+  loaderKey: string | undefined
+}
+
+/**
+ * Does the view at `depth` keep what it shows of a record that is in both
+ * routes? A page (the last record) stays for the same params, and any record
+ * with a loader for the same key. Else the view is built anew.
+ */
+export const staysMounted = (a: Shown, b: Shown, depth: number): boolean =>
+  (depth < b.route.matched.length - 1 || sameParams(a.route.params, b.route.params)) && a.loaderKey === b.loaderKey
+
 /**
  * The records that a navigation from `from` to `to` leaves, parent first: the
- * first one that `to` does not match, or matches with another value of a path
- * param of its own, and every record inside it. So a layout that stays is not
- * left, and a new query or hash leaves nothing.
+ * first one whose view goes (`staysMounted`) or with another value of a param
+ * of its own (`/users/1/edit` to `/users/2/edit`, where a layout can keep its
+ * view), and every record inside it.
  */
-export function leftRecords(from: ResolvedRoute, to: ResolvedRoute): RouteRecord[] {
-  const first = from.matched.findIndex((record, i) => record !== to.matched[i] || ownParamDiffers(record, from, to))
+export function leftRecords(from: ResolvedRoute, to: ResolvedRoute, keyOf: MountKeyOf): RouteRecord[] {
+  const first = from.matched.findIndex(
+    (record, depth) =>
+      record !== to.matched[depth] ||
+      ownParamDiffers(record, from, to) ||
+      !staysMounted({ route: from, loaderKey: keyOf(record, from) }, { route: to, loaderKey: keyOf(record, to) }, depth),
+  )
 
   return first < 0 ? [] : from.matched.slice(first)
 }
