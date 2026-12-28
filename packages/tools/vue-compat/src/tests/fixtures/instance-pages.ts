@@ -1,0 +1,492 @@
+import type { Ref } from 'vue'
+import { type Api, type Side, type Steps } from './two-sides'
+
+type Say = (what: string) => void
+type Render = () => unknown
+type Props = Record<string, unknown>
+type Context = { slots: { default?: () => unknown }; emit: (event: string, ...args: unknown[]) => void }
+type Kit = Api & {
+  say: Say
+  /** A component. The names of its props are declared. */
+  make: (props: string[], setup: (props: Props, context: Context) => Render) => unknown
+  /** Says each hook of the component being set up. */
+  hooks: (name: string) => void
+}
+type Page = (kit: Kit) => Steps
+
+const HOOKS = ['onBeforeMount', 'onMounted', 'onBeforeUpdate', 'onUpdated', 'onBeforeUnmount', 'onUnmounted'] as const
+
+function kitOf({ api, say }: Side): Kit {
+  return {
+    ...api,
+    say,
+    make: (props, setup) => api.defineComponent({ props, inheritAttrs: false, setup } as never),
+    hooks: (name) => {
+      for (const hook of HOOKS) api[hook](() => say(`${name} ${hook}`))
+    },
+  }
+}
+
+/** A component with a number of its own that grows by a click, and all its hooks. */
+const counter = ({ make, ref, h, say, hooks }: Kit, name = 'counter'): unknown =>
+  make(['label'], (props) => {
+    const n = ref(0)
+    say(`${name} setup`)
+    hooks(name)
+
+    return () => {
+      say(`${name} render`)
+
+      return h('button', { onClick: () => n.value++ }, [`${String(props.label ?? '')}${n.value}`])
+    }
+  })
+
+const pages: Record<string, (page: Element) => Page> = {
+  'state survives a render of the parent': (page) => (kit) => {
+    const { make, ref, h } = kit
+    const Counter = counter(kit)
+    const title = ref('a')
+
+    return [
+      make([], () => () => h('div', null, [h('h1', null, [title.value]), h(Counter)])),
+      () => page.querySelector('button')!.click(),
+      () => void (title.value = 'b'),
+      () => page.querySelector('button')!.click(),
+    ]
+  },
+  'a new prop reaches the component, the same one does not render it': (page) => (kit) => {
+    const { make, ref, h } = kit
+    const Counter = counter(kit)
+    const [label, other] = [ref('x'), ref(0)]
+
+    return [
+      make([], () => () => h('div', { title: String(other.value) }, [h(Counter, { label: label.value })])),
+      () => page.querySelector('button')!.click(),
+      () => void (label.value = 'y'),
+      () => void other.value++,
+    ]
+  },
+  'a list with keys takes its rows along': (page) => (kit) => {
+    const { make, ref, h } = kit
+    const Counter = counter(kit)
+    const rows = ref([1, 2, 3])
+
+    return [
+      make([], () => () => h('ul', null, rows.value.map((row) => h(Counter, { key: row, label: `${row}:` })))),
+      () => page.querySelectorAll('button')[1]!.click(),
+      () => void (rows.value = [2, 1, 3]),
+      () => void (rows.value = [2, 3]),
+      () => void (rows.value = [2, 3, 4]),
+      () => void (rows.value = []),
+    ]
+  },
+  'a list without keys goes on by its places': (page) => (kit) => {
+    const { make, ref, h } = kit
+    const Counter = counter(kit)
+    const rows = ref([1, 2, 3])
+
+    return [
+      make([], () => () => h('ul', null, rows.value.map((row) => h(Counter, { label: `${row}:` })))),
+      () => page.querySelectorAll('button')[0]!.click(),
+      () => void (rows.value = [2, 1, 3]),
+      () => void (rows.value = [3]),
+    ]
+  },
+  'a condition ends the component, and starts another one': (page) => (kit) => {
+    const { make, ref, h } = kit
+    const Counter = counter(kit)
+    const open = ref(true)
+
+    return [
+      make([], () => () => h('div', null, [open.value ? h(Counter) : null, h('i')])),
+      () => page.querySelector('button')!.click(),
+      () => void (open.value = false),
+      () => void (open.value = true),
+    ]
+  },
+  'another key makes another component': (page) => (kit) => {
+    const { make, ref, h } = kit
+    const Counter = counter(kit)
+    const id = ref(1)
+
+    return [
+      make([], () => () => h('div', null, [h(Counter, { key: id.value })])),
+      () => page.querySelector('button')!.click(),
+      () => void id.value++,
+    ]
+  },
+  'a component in the place of another one': (page) => (kit) => {
+    const { make, ref, h } = kit
+    const [One, Two] = [counter(kit, 'one'), counter(kit, 'two')]
+    const first = ref(true)
+
+    return [
+      make([], () => () => h('div', null, [h(first.value ? One : Two)])),
+      () => page.querySelector('button')!.click(),
+      () => void (first.value = false),
+      () => void (first.value = true),
+    ]
+  },
+  'hooks of three levels': () => (kit) => {
+    const { make, ref, h, hooks, say } = kit
+    const n = ref(0)
+    const Inner = make(['n'], (props) => {
+      hooks('inner')
+
+      return () => (say('inner render'), h('b', null, [String(props.n)]))
+    })
+    const Middle = make(['n'], (props) => {
+      hooks('middle')
+
+      return () => (say('middle render'), [h(Inner, { n: props.n }), h(Inner, { n: 'same' })])
+    })
+
+    return [
+      make([], () => {
+        hooks('outer')
+
+        return () => (say('outer render'), h('div', null, [n.value < 2 ? h(Middle, { n: n.value }) : 'gone']))
+      }),
+      () => void n.value++,
+      () => void n.value++,
+    ]
+  },
+  'what a component shows from its parent': (page) => (kit) => {
+    const { make, ref, h, say } = kit
+    const Counter = counter(kit)
+    const n = ref(0)
+    const Box = make([], (_props, { slots }) => () => {
+      say('box render')
+
+      return h('section', null, [slots.default?.()])
+    })
+
+    return [
+      make([], () => () => h('div', null, [h(Box, null, [String(n.value), h(Counter)]), h(Box, null, ['same'])])),
+      () => page.querySelector('button')!.click(),
+      () => void n.value++,
+    ]
+  },
+  'watch() and computed() on a prop': () => (kit) => {
+    const { make, ref, h, say, watch, computed, watchEffect } = kit
+    const n = ref(1)
+    const Child = make(['n'], (props) => {
+      const double = computed(() => (props.n as number) * 2)
+      const last = ref('')
+      watch(
+        () => props.n,
+        (now, before) => {
+          say(`watch ${String(before)} -> ${String(now)}`)
+          last.value = `was ${String(before)}`
+        },
+      )
+      watch(double, (now) => say(`double ${now}`), { flush: 'post' })
+      watchEffect(() => say(`effect ${String(props.n)}`))
+
+      return () => (say('render'), h('p', null, [`${double.value} ${last.value}`]))
+    })
+
+    return [make([], () => () => h(Child, { n: n.value })), () => void n.value++, () => void (n.value += 0), () => void n.value++]
+  },
+  'a child tells its parent in a watcher': () => (kit) => {
+    const { make, ref, h, say, watch, hooks } = kit
+    const n = ref(1)
+    const Child = make(['n'], (props, { emit }) => {
+      hooks('child')
+      watch(
+        () => props.n,
+        () => emit('told', (props.n as number) * 10),
+      )
+
+      return () => (say('child render'), h('i', null, [String(props.n)]))
+    })
+
+    return [
+      make([], () => {
+        const told = ref(0)
+        hooks('parent')
+
+        return () => (
+          say('parent render'), h('div', null, [String(told.value), h(Child, { n: n.value, onTold: (value: number) => (told.value = value) })])
+        )
+      }),
+      () => void n.value++,
+      () => void n.value++,
+    ]
+  },
+  'writes in each hook': () => (kit) => {
+    const { make, ref, h, say, onBeforeMount, onMounted, onBeforeUpdate, onUpdated, watch } = kit
+    const n = ref(0)
+
+    return [
+      make([], () => {
+        const [a, b, c, d] = [ref(0), ref(0), ref(0), ref(0)]
+        a.value++
+        onBeforeMount(() => void a.value++)
+        onMounted(() => void b.value++)
+        onBeforeUpdate(() => void c.value++)
+        onUpdated(() => {
+          say('updated')
+          if (d.value < 3) d.value++
+        })
+        watch([a, b, c, d], (now) => say(`watch ${now.join()}`))
+
+        return () => (say('render'), h('p', null, [[n, a, b, c, d].map((one) => one.value).join()]))
+      }),
+      () => void n.value++,
+    ]
+  },
+  'a watcher that corrects what it follows': () => (kit) => {
+    const { make, ref, h, say, watch } = kit
+    const [n, m, s] = [ref(1), ref(1), ref(1)]
+
+    return [
+      make([], () => {
+        for (const [one, flush] of [[n, 'pre'], [m, 'post'], [s, 'sync']] as const) {
+          watch(
+            one,
+            (now, before, onCleanup) => {
+              say(`${flush} ${String(before)} -> ${now}`)
+              onCleanup(() => say(`${flush} cleanup ${now}`))
+              if (now > 5) one.value = now - 3
+            },
+            { flush, immediate: true },
+          )
+        }
+
+        return () => (say('render'), h('p', null, [`${n.value} ${m.value} ${s.value}`]))
+      }),
+      () => void (n.value = 12),
+      () => void (m.value = 12),
+      () => void (s.value = 12),
+      () => void [n, m, s].map((one) => one.value++),
+    ]
+  },
+  'what follows a value of a row that goes': () => (kit) => {
+    const { make, ref, h, say, watch, watchEffect, computed } = kit
+    const items = ref<Record<string, { name: string }>>({ a: { name: 'A' }, b: { name: 'B' } })
+    const Row = make(['id'], (props) => {
+      const name = (): string => items.value[props.id as string]!.name
+      const shout = computed(() => name().toUpperCase())
+      watch(name, (now) => say(`watch ${now}`))
+      watchEffect(() => say(`effect ${name()}`))
+
+      return () => h('li', null, [name(), shout.value])
+    })
+
+    return [
+      make([], () => () => h('ul', null, Object.keys(items.value).map((id) => h(Row, { id, key: id })))),
+      () => void (items.value.b!.name = 'C'),
+      () => void delete items.value.a,
+      () => void (items.value = { c: { name: 'D' } }),
+    ]
+  },
+  'what a component started ends with it': () => (kit) => {
+    const { make, ref, h, say, watch, watchEffect, effectScope, onScopeDispose, computed } = kit
+    const [n, open] = [ref(0), ref(true)]
+    let stop = (): void => {}
+    const Child = make([], () => {
+      watch(n, () => say('watch'))
+      watch(n, () => say('sync'), { flush: 'sync' })
+      watchEffect((onCleanup) => {
+        say(`effect ${n.value}`)
+        onCleanup(() => say('effect ends'))
+      })
+      onScopeDispose(() => say('scope ends'))
+      effectScope().run(() => watch(n, () => say('in scope')))
+      const detached = effectScope(true)
+      detached.run(() => watch(n, () => say('detached')))
+      stop = () => detached.stop()
+      const odd = computed(() => n.value % 2)
+
+      return () => (say('render'), h('p', null, [String(odd.value)]))
+    })
+
+    return [
+      make([], () => () => h('div', null, [open.value ? h(Child) : 'closed'])),
+      () => void n.value++,
+      () => void (n.value += 2),
+      () => void (open.value = false),
+      () => void n.value++,
+      () => stop(),
+      () => void n.value++,
+    ]
+  },
+  'provide() and inject() over a component between': () => (kit) => {
+    const { make, ref, h, provide, inject, say } = kit
+    const [n, m] = [ref(0), ref(0)]
+    const Reader = make([], () => {
+      const value = inject<Ref<number>>('value')!
+
+      return () => (say('reader render'), h('b', null, [String(value.value), String(inject('none', 'nothing'))]))
+    })
+    const Between = make([], () => {
+      const outer = inject<Ref<number>>('value')!
+      if (m.value === 0) provide('value', ref('own'))
+
+      return () => (say('between render'), h('p', null, [String(outer.value), h(Reader)]))
+    })
+
+    return [
+      make([], () => {
+        provide('value', n)
+
+        return () => h('div', null, [String(inject('value', 'not here')), h(Between, { key: m.value })])
+      }),
+      () => void n.value++,
+      () => void m.value++,
+      () => void n.value++,
+    ]
+  },
+  'refs of elements': () => (kit) => {
+    const { make, ref, h, say, onMounted, onUpdated, watch } = kit
+    const [open, n] = [ref(true), ref(0)]
+
+    return [
+      make([], () => {
+        const box = ref<Element | null>(null)
+        const row = ref<Element | null>(null)
+        const told = (): string => `${box.value?.localName ?? 'none'} ${row.value?.textContent ?? 'none'}`
+        onMounted(() => say(`mounted ${told()}`))
+        onUpdated(() => say(`updated ${told()}`))
+        watch(row, () => say(`watch ${told()}`), { flush: 'post' })
+
+        return () => h('div', { ref: box }, [open.value ? h('p', { ref: row }, [String(n.value)]) : null])
+      }),
+      () => void n.value++,
+      () => void (open.value = false),
+      () => void (open.value = true),
+    ]
+  },
+  'every kind of child in one place': () => (kit) => {
+    const { make, ref, h } = kit
+    const Counter = counter(kit)
+    const at = ref(0)
+    const kinds = [
+      () => 'text',
+      () => 7,
+      () => null,
+      () => h('p', null, ['p']),
+      () => h('b', null, ['b']),
+      () => [h('i'), 'list'],
+      () => [],
+      () => h(Counter),
+      () => [h(Counter)],
+      () => '',
+      () => false,
+      () => h('p', { title: 'other' }, []),
+    ]
+
+    return [
+      make([], () => () => h('div', null, ['before', kinds[at.value % kinds.length]!(), h('i')])),
+      ...kinds.map(() => () => void at.value++),
+      ...kinds.map(() => () => void (at.value += 5)),
+    ]
+  },
+  'a component that is only text, a list or nothing': () => (kit) => {
+    const { make, ref, h } = kit
+    const at = ref(0)
+    const Child = make([], () => () => [null, 'text', [h('i'), h('b')], [], h('p')][at.value % 5])
+
+    return [
+      make([], () => () => h('div', null, [h(Child), h('hr'), h(Child)])),
+      ...Array.from({ length: 5 }, () => () => void at.value++),
+      () => void (at.value += 2),
+    ]
+  },
+  'an input that the user changes': (page) => (kit) => {
+    const { make, ref, h } = kit
+    const n = ref(0)
+    const input = (): HTMLInputElement => page.querySelector('input')!
+    const box = (): HTMLInputElement => page.querySelectorAll('input')[1]!
+    const told = (): void => kit.say(`${input().value} ${box().checked}`)
+
+    return [
+      make([], () => {
+        kit.onMounted(told)
+        kit.onUpdated(told)
+
+        return () => h('p', { title: String(n.value) }, [h('input', { value: 'kept' }), h('input', { type: 'checkbox', checked: true })])
+      }),
+      () => {
+        input().value = 'typed'
+        box().checked = false
+        n.value++
+      },
+    ]
+  },
+  'what the page shows when a hook runs': (page) => (kit) => {
+    const { make, ref, h, say } = kit
+    const first = ref(true)
+    const child = (name: string): unknown =>
+      make([], () => {
+        for (const hook of HOOKS) kit[hook](() => say(`${name} ${hook}, the page shows ${page.textContent}`))
+
+        return () => h('b', null, [name])
+      })
+    const [One, Two] = [child('one'), child('two')]
+
+    return [
+      make([], () => () => h('div', null, [h(first.value ? One : Two), first.value ? null : h(Two), h(One)])),
+      () => void (first.value = false),
+      () => void (first.value = true),
+    ]
+  },
+  'watchers run before the render of their component, also below another one': () => (kit) => {
+    const { make, ref, h, say, watch, watchEffect } = kit
+    const n = ref(0)
+    const level = (name: string, below: unknown): unknown =>
+      make([], () => {
+        const seen = ref(0)
+        watch(n, (now) => {
+          say(`${name} watch ${now}`)
+          seen.value = now
+        })
+        watchEffect(() => say(`${name} effect ${n.value}`))
+        watch(n, () => say(`${name} post`), { flush: 'post' })
+
+        return () => (say(`${name} render`), h('p', null, [`${n.value} ${seen.value}`, below ? h(below, { n: n.value }) : null]))
+      })
+
+    return [level('outer', level('middle', level('inner', null))), () => void n.value++, () => void (n.value += 2)]
+  },
+  'a watcher takes its own component away': () => (kit) => {
+    const { make, ref, h, say, watch, hooks } = kit
+    const [n, open] = [ref(0), ref(true)]
+    const Child = make([], () => {
+      hooks('child')
+      watch(n, () => {
+        say('watch')
+        open.value = false
+      })
+      watch(n, () => say('second watch'))
+
+      return () => (say('child render'), h('i', null, [String(n.value)]))
+    })
+
+    return [make([], () => () => (say('render'), h('p', null, [open.value ? h(Child) : 'closed']))), () => void n.value++, () => void n.value++]
+  },
+  'rows that each tell the next one': () => (kit) => {
+    const { make, ref, h, watch, say } = kit
+    const values = Array.from({ length: 80 }, () => ref(0))
+    const Row = make(['at'], (props) => {
+      const [own, next] = [values[props.at as number]!, values[(props.at as number) + 1]]
+      watch(own, (now) => {
+        if (next) next.value = now
+      })
+
+      return () => (say(`row ${String(props.at)}`), h('li', null, [String(own.value)]))
+    })
+
+    return [
+      make([], () => () => h('ul', null, values.map((_, at) => h(Row, { at, key: at })))),
+      () => void values[0]!.value++,
+      () => void (values[40]!.value = 7),
+    ]
+  },
+}
+
+/** Each page, and how one side opens it. */
+export const instancePages = Object.entries(pages).map(
+  ([name, page]) => [name, (side: Side): Steps => page(side.page)(kitOf(side))] as const,
+)

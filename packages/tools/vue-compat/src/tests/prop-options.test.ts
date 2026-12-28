@@ -260,9 +260,12 @@ describe('defineComponent props option — per-instance defaults and Vue casting
         bump = () => {
           n.value++
         }
-        seen.push(props.opts)
 
-        return () => jsx('i', { children: String(n.value) })
+        return () => {
+          seen.push(props.opts)
+
+          return jsx('i', { children: String(n.value) })
+        }
       },
     })
     const el = container()
@@ -278,7 +281,7 @@ describe('defineComponent props option — per-instance defaults and Vue casting
     unmount()
   })
 
-  it('a factory default runs again when a parent re-render recreates the child (the documented limitation)', async () => {
+  it('a factory default survives the re-renders of the parent', async () => {
     let calls = 0
     const seen: unknown[] = []
     let bumpParent = () => {}
@@ -315,9 +318,8 @@ describe('defineComponent props option — per-instance defaults and Vue casting
       await tick()
     }
     expect(el.textContent).toBe('2c')
-    // the child is a new instance on each parent re-render: a new default object each time
-    expect(calls).toBe(3)
-    expect(new Set(seen).size).toBe(3)
+    expect(calls).toBe(1)
+    expect(seen).toEqual([{}])
     unmount()
   })
 

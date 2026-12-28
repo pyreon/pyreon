@@ -2,7 +2,7 @@ import { type ComponentFn, h } from '@pyreon/core'
 import { describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
-import { createApp, defineAsyncComponent, defineComponent, reactive, ref, isRef, unref } from './index'
+import { createApp, defineAsyncComponent, defineComponent, isRef, KeepAlive, nextTick, reactive, ref, Teleport, Transition, unref } from './index'
 import { jsx } from './jsx-runtime'
 
 /**
@@ -119,13 +119,8 @@ describe('@pyreon/vue-compat — typing into a form with real keys', () => {
     return [sent, focus]
   }
 
-  it('an object in a ref: the whole word arrives, in the field that had the focus', async () => {
-    expect(await typeAndSend(() => ref({ name: '' }).value)).toEqual(['hello', 'INPUT'])
-  })
-
-  // Unlike Vue: each letter asks for a render, and that builds the field anew
-  // without the focus. These two change once a render updates the page in place.
   it.each<[string, () => Form]>([
+    ['an object in a ref', () => ref({ name: '' }).value],
     ['a string in a ref', () => {
       const name = ref('')
 
@@ -139,7 +134,83 @@ describe('@pyreon/vue-compat — typing into a form with real keys', () => {
       }
     }],
     ['a reactive() object of the component', () => reactive({ name: '' })],
-  ])('%s: only the first letter arrives', async (_what, makeForm) => {
-    expect(await typeAndSend(makeForm)).toEqual(['h', 'BODY'])
+  ])('%s: the whole word arrives, in the field that had the focus', async (_what, makeForm) => {
+    expect(await typeAndSend(makeForm)).toEqual(['hello', 'INPUT'])
+  })
+})
+
+describe('@pyreon/vue-compat — what only a browser shows', () => {
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)))
+
+  function open(setup: () => () => unknown): [page: HTMLElement, close: () => void] {
+    const page = document.body.appendChild(document.createElement('div'))
+    const app = createApp(defineComponent({ setup: setup as never }))
+    app.mount(page)
+
+    return [page, () => {
+      app.unmount()
+      page.remove()
+    }]
+  }
+
+  it('the cursor stays in the middle of a word while the page around the field renders', async () => {
+    const word = ref('held')
+    const [page, close] = open(() => () =>
+      jsx('div', {
+        title: word.value,
+        children: [
+          jsx('p', { children: word.value.length }),
+          jsx('input', { value: word.value, onInput: (event: Event) => (word.value = (event.target as HTMLInputElement).value) }),
+        ],
+      }),
+    )
+    const input = page.querySelector('input')!
+    input.focus()
+    input.setSelectionRange(2, 2)
+    await userEvent.keyboard('ab')
+    await frame()
+    expect([word.value, input.selectionStart, document.activeElement === input, page.querySelector('p')!.textContent]).toEqual(['heabld', 4, true, '6'])
+    close()
+  })
+
+  it('<KeepAlive> keeps the field and the state of what it hides, also when its parent renders', async () => {
+    const [shown, n] = [ref(true), ref(0)]
+    const [page, close] = open(() => () =>
+      jsx('div', { children: [n.value, jsx(KeepAlive, { active: () => shown.value, children: jsx('input', { title: String(n.value) }) })] }),
+    )
+    const input = page.querySelector('input')!
+    await userEvent.type(input, 'text')
+    shown.value = false
+    await frame()
+    expect(input.checkVisibility()).toBe(false)
+    n.value++
+    shown.value = true
+    await frame()
+    expect([page.querySelector('input') === input, input.value, input.title, input.checkVisibility()]).toEqual([true, 'text', '1', true])
+    close()
+  })
+
+  it('<Teleport> updates its content in place, and takes it away with the app', async () => {
+    const target = document.body.appendChild(document.createElement('aside'))
+    const n = ref(0)
+    const [, close] = open(() => () => jsx(Teleport, { to: target, children: [jsx('input', {}), jsx('b', { children: n.value })] }))
+    const input = target.querySelector('input')!
+    await userEvent.type(input, 'text')
+    n.value++
+    await frame()
+    expect([target.querySelector('input') === input, input.value, target.textContent, document.activeElement === input]).toEqual([true, 'text', '1', true])
+    close()
+    expect(target.childNodes).toHaveLength(0)
+    target.remove()
+  })
+
+  it('<Transition> gives its classes to the element that comes and goes', async () => {
+    const shown = ref(false)
+    const [page, close] = open(() => () => jsx(Transition, { name: 'fade', show: () => shown.value, children: jsx('p', { style: 'transition: opacity 50ms' }) }))
+    expect(page.querySelector('p')).toBeNull()
+    shown.value = true
+    await nextTick()
+    expect(page.querySelector('p')!.className).toContain('fade-enter')
+    close()
   })
 })

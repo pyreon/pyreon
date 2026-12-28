@@ -3,7 +3,7 @@
 // refs"; "Calling reactive() on the same object returns the identical proxy, and
 // calling reactive() on an existing proxy returns that same proxy"; collections
 // (Map / Set) are reactive.
-import { reactive, ref, watch, watchEffect } from '../index'
+import { reactive, ref, watch, watchSyncEffect } from '../index'
 
 describe('reactive() — Vue parity', () => {
   test('a ref property is unwrapped on read and written through on assignment', () => {
@@ -27,7 +27,7 @@ describe('reactive() — Vue parity', () => {
     const count = ref(1)
     const state = reactive({ count })
     const seen: number[] = []
-    watchEffect(() => {
+    watchSyncEffect(() => {
       seen.push(state.count as number)
     })
     count.value = 2
@@ -44,7 +44,7 @@ describe('reactive() — Vue parity', () => {
   test('a reactive Map is tracked through get / has / size / iteration', () => {
     const m = reactive(new Map<string, number>())
     const seen: unknown[] = []
-    watchEffect(() => {
+    watchSyncEffect(() => {
       seen.push([m.get('a'), m.has('a'), m.size, [...m.keys()]])
     })
     m.set('a', 1)
@@ -59,7 +59,7 @@ describe('reactive() — Vue parity', () => {
   test('a reactive Set is tracked; a no-op add does not notify', () => {
     const s = reactive(new Set<string>())
     let runs = 0
-    watchEffect(() => {
+    watchSyncEffect(() => {
       runs++
       s.has('x')
     })
@@ -73,7 +73,7 @@ describe('reactive() — Vue parity', () => {
   test('a Map nested in a reactive object is reactive', () => {
     const state = reactive({ users: new Map<number, { name: string }>() })
     const seen: unknown[] = []
-    watchEffect(() => {
+    watchSyncEffect(() => {
       seen.push(state.users.get(1)?.name)
     })
     state.users.set(1, { name: 'a' })

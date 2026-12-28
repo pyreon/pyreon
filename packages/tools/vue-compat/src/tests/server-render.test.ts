@@ -13,6 +13,7 @@ import {
   defineComponent,
   h,
   inject,
+  nextTick,
   onBeforeMount,
   onMounted,
   onUnmounted,
@@ -146,6 +147,7 @@ describe('vue-compat, when the request ends', () => {
     await renderToString(jsx(Page, {}))
     const { seen, source } = await import('./fixtures/shared-state')
     source.value = 1
+    await nextTick()
 
     expect(seen).toEqual([0, 1])
   })

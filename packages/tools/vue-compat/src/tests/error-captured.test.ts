@@ -354,7 +354,8 @@ describe('onErrorCaptured()', () => {
     cleanups.push(hydrateRoot(el, h(Page, null)))
     await settle()
     expect(calls).toEqual(['page: browser in render function'])
-    expect(page()).toBe('<p></p>')
+    // Where the browser has nothing to show, what the server sent stays.
+    expect(page()).toBe('<p><b>server</b></p>')
   })
 })
 
