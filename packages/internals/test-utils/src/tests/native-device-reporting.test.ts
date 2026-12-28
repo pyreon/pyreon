@@ -333,6 +333,48 @@ describe('the Gradle dependency store in the workflows', () => {
     expect(save.split('\n')[1]).toBe("        if: success() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'")
   })
 
+  it('is used without the network when it was saved for exactly these Gradle files', () => {
+    const device = workflow('native-device.yml')
+    const at = device.indexOf('- name: Choose between the store alone and the network\n')
+    const step = device.slice(at, device.indexOf('\n      # No bun tarball-store', at))
+    expect(step).toContain('EXACT_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}\n')
+    expect(at).toBeGreaterThan(device.indexOf('id: gradle-cache\n'))
+    expect(at).toBeLessThan(device.indexOf('bash "$GITHUB_WORKSPACE/scripts/native-gradle.sh"'))
+
+    const script = step.slice(step.indexOf('run: |\n') + 'run: |\n'.length).replace(/^ {10}/gm, '')
+    const run = (hit: string) => {
+      const home = mkdtempSync(join(tmpdir(), 'pyreon-gradle-home-'))
+      const { status, stdout } = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { ...process.env, HOME: home, EXACT_HIT: hit } })
+      const file = join(home, '.gradle/init.d/store-only.init.gradle.kts')
+
+      return { status, lines: stdout.trim().split('\n'), init: existsSync(file) ? readFileSync(file, 'utf8') : undefined }
+    }
+    expect(run('true')).toEqual({
+      status: 0,
+      lines: [expect.stringMatching(/^::notice::Gradle modules: from the restored store alone/)],
+      init: 'gradle.startParameter.isOffline = true\n',
+    })
+    for (const miss of ['false', '']) {
+      expect(run(miss)).toEqual({ status: 0, lines: [expect.stringMatching(/^::notice::Gradle modules: from the network/)], init: undefined })
+    }
+  })
+
+  // A version the key does not see would leave an exact hit without the module, on every run after it.
+  it('is keyed on every file of an app that can name a version', () => {
+    const device = workflow('native-device.yml')
+    const globs = [...device.matchAll(/hashFiles\(('examples\/native-[^)]+)\)/g)].map((m) => [...m[1]!.matchAll(/'([^']+)'/g)].map((g) => g[1]!))
+    expect(globs).toHaveLength(2)
+    expect(globs[0]).toEqual(globs[1])
+    const patterns = globs[0]!.map((g) => new RegExp(`^${g.replaceAll('.', '\\.').replaceAll('**/', '(?:.+/)?').replace(/(?<!\))\*/g, '[^/]*')}$`))
+    const root = resolve(import.meta.dirname, '../../../../..')
+    const files = spawnSync('git', ['ls-files', 'examples/native-*'], { cwd: root, encoding: 'utf8' }).stdout.split('\n')
+    const named = files.filter((f) => /\/android\//.test(f) && /\.gradle(?:\.kts)?$|\.toml$|\.properties$|\.lockfile$|\/buildSrc\//.test(f))
+    expect(named.length).toBeGreaterThan(20)
+    expect(named.filter((f) => !patterns.some((p) => p.test(f)))).toEqual([])
+    // Offline, `1.+` would stay at the version the store happens to hold.
+    expect(named.filter((f) => /:[\d.]*\+"|latest\.(?:release|integration)|-SNAPSHOT"/.test(readFileSync(join(root, f), 'utf8')))).toEqual([])
+  })
+
   it('is keyed on the Gradle version wherever it is restored or saved', () => {
     expect(workflow('native-device.yml').match(SHARD_KEY)).toHaveLength(2)
     expect(workflow('scaffold-gradle.yml').match(KEY)).toHaveLength(1)
@@ -349,8 +391,11 @@ describe('native-gradle.sh', () => {
   const SCRIPT = resolve(import.meta.dirname, '../../../../../scripts/native-gradle.sh')
 
   /** Put a fake `gradle` first on PATH: attempt N prints `outputs[N-1]` and exits `codes[N-1]`. */
-  function runWithFakeGradle(outputs: string[], codes: number[], env: Record<string, string> = {}) {
+  function runWithFakeGradle(outputs: string[], codes: number[], env: Record<string, string> = {}, storeOnly = false) {
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-gradle-'))
+    const initFile = join(dir, 'init.d/store-only.init.gradle.kts')
+    mkdirSync(join(dir, 'init.d'))
+    if (storeOnly) writeFileSync(initFile, 'gradle.startParameter.isOffline = true\n')
     const counter = join(dir, 'count')
     writeFileSync(counter, '0')
     outputs.forEach((o, i) => writeFileSync(join(dir, `out-${i + 1}`), o))
@@ -372,13 +417,13 @@ describe('native-gradle.sh', () => {
       encoding: 'utf8',
       // spawnSync blocks the event loop, so vitest's own timeout cannot fire.
       timeout: 15_000,
-      env: { ...process.env, PYREON_ALLOW_KOTLIN_WARNINGS: '', PATH: `${dir}:${process.env.PATH}`, PYREON_GRADLE_RETRY_SLEEP: '0', PYREON_GRADLE_PROBE: '0', ...env },
+      env: { ...process.env, PYREON_ALLOW_KOTLIN_WARNINGS: '', PATH: `${dir}:${process.env.PATH}`, PYREON_GRADLE_RETRY_SLEEP: '0', PYREON_GRADLE_PROBE: '0', GRADLE_USER_HOME: dir, ...env },
     })
     const probed = existsSync(join(dir, 'probed')) ? readFileSync(join(dir, 'probed'), 'utf8').trim().split('\n') : []
 
     const slept = existsSync(join(dir, 'slept')) ? readFileSync(join(dir, 'slept'), 'utf8').trim().split('\n') : []
 
-    return { status: r.status, stdout: r.stdout, calls: Number(readFileSync(counter, 'utf8')), probed, slept }
+    return { status: r.status, stdout: r.stdout, calls: Number(readFileSync(counter, 'utf8')), probed, slept, offline: existsSync(initFile) }
   }
 
   const RESOLVE_FAILURE = [
@@ -415,6 +460,36 @@ describe('native-gradle.sh', () => {
     const r = runWithFakeGradle([PLUGIN_RESOLVE_FAILURE, 'BUILD SUCCESSFUL in 2s'], [1, 0])
     expect(r).toMatchObject({ status: 0, calls: 2 })
     expect(r.stdout).toContain('dependency download failed on attempt 1 of 5')
+  })
+
+  // What Gradle prints offline for a module the store does not hold.
+  const STORE_LACKS_MODULE = [
+    "Execution failed for task ':app:compileDebugKotlin'.",
+    "> Could not resolve all files for configuration ':app:debugCompileClasspath'.",
+    '      > No cached version of com.google.code.gson:gson:2.11.0 available for offline mode.',
+  ].join('\n')
+
+  it('keeps a job that builds from the store off the network', () => {
+    expect(runWithFakeGradle(['BUILD SUCCESSFUL in 2s'], [0], {}, true)).toMatchObject({ status: 0, calls: 1, offline: true })
+  })
+
+  it('goes online at once, for the rest of the job, when the store lacks a module', () => {
+    for (const missing of [STORE_LACKS_MODULE, PLUGIN_RESOLVE_FAILURE]) {
+      const r = runWithFakeGradle([missing, 'BUILD SUCCESSFUL in 2s'], [1, 0], { PYREON_GRADLE_PROBE: '1' }, true)
+      expect(r).toMatchObject({ status: 0, calls: 2, offline: false, slept: [], probed: [] })
+      expect(r.stdout).toContain('::warning::gradle assembleDebug --stacktrace: the restored dependency store lacks a module (')
+    }
+  })
+
+  it('still has five attempts with the network after that', () => {
+    const r = runWithFakeGradle([STORE_LACKS_MODULE, ...Array(5).fill(PLUGIN_RESOLVE_FAILURE)], [1, 1, 1, 1, 1, 1], {}, true)
+    expect(r).toMatchObject({ status: 1, calls: 6, offline: false })
+    expect(r.stdout).toContain('still failing after 5 attempt(s)')
+  })
+
+  it('stays offline when the build fails for another reason', () => {
+    const r = runWithFakeGradle(["e: Foo.kt:3:1 Unresolved reference 'bar'.\n> Task :app:compileDebugKotlin FAILED"], [1], {}, true)
+    expect(r).toMatchObject({ status: 1, calls: 1, offline: true })
   })
 
   // The nightlies of 2026-12-13 and 2026-12-19 failed three attempts inside 75 s on this marker and left no

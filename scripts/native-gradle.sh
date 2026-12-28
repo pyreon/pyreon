@@ -21,6 +21,12 @@
 # plugin marker, on a commit and a dependency cache that were green the day
 # before.
 #
+# With an exact hit of the dependency store the workflow writes the init file
+# `store-only.init.gradle.kts`, and every Gradle call of the job runs offline
+# (native-device.yml, "Choose between the store alone and the network"). When a build then
+# misses a module, this script removes that file and runs the build again with
+# the network. That run is attempt 1; the rest of the job uses the network too.
+#
 # Each failed attempt also asks the three plugin repositories for the artifact
 # Gradle named and prints the HTTP status of each (`repository probe`), because
 # Gradle's message is the same for a 404, a 403, a 429 and a dead connection,
@@ -92,6 +98,7 @@ REPOSITORIES
   echo "::warning::gradle $2: repository probe for ${gav} (HTTP status of its .pom; 000 = no connection): ${result}"
 }
 
+store_only="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/store-only.init.gradle.kts"
 log="$(mktemp)"
 # Every attempt's output: a compile that ran (and its warnings) in attempt 1 is
 # up to date in attempt 2, and must count for the whole invocation.
@@ -127,6 +134,12 @@ while :; do
     while IFS= read -r line; do echo "::error::Kotlin compiler warning: ${line#w: }"; done <<< "$warnings"
     echo "::error::gradle $*: the build succeeded with ${count} compiler warning(s); an app's build must be warning-free (#4946). Fix each at its cause."
     exit 1
+  fi
+  if [ -f "$store_only" ] && grep -Eq "$download_failure" "$log"; then
+    cause="$(grep -Em1 "$download_failure" "$log" | sed 's/^[[:space:]>*]*//')"
+    rm -f "$store_only"
+    echo "::warning::gradle $*: the restored dependency store lacks a module (${cause}); Gradle modules: from the network for the rest of the job"
+    continue
   fi
   if [ "$attempt" -lt "$max_attempts" ] && grep -Eq "$download_failure" "$log"; then
     cause="$(grep -Em1 "$download_failure" "$log" | sed 's/^[[:space:]>*]*//')"
