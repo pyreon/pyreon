@@ -1376,13 +1376,11 @@ function handOffStructural(
  *   mount, and the reads performed by the classification call are byte-for-
  *   byte the reads the old machinery's first run tracked.
  * - KEYED-ARRAY / GENERAL initial: hand off to mountKeyedList /
- *   mountReactive UNCHANGED — they own effect()-grade semantics
- *   (ErrorBoundary routing, inner-effect/onCleanup windows) that a renderEffect-flavored dispatcher cannot replicate — then
- *   dispose this dispatcher so its first-run subscriptions are dropped. The classified VALUE and the sources
- *   its call read are handed over as a `FirstRun`, so the machinery's first
- *   run mounts that value and replays those reads instead of calling the
- *   accessor again: ONE invocation at mount on every branch (a `.map` maps
- *   once, a compat component body runs once).
+ *   mountReactive UNCHANGED, whose `effect()` collects inner effects and
+ *   cleanups, and dispose this dispatcher with its subscriptions. The value and
+ *   the sources its call read go along as a `FirstRun`, so the accessor is not
+ *   called again: ONE invocation at mount on every branch (a `.map` maps once,
+ *   a compat component body runs once).
  *
  * Classification stays PINNED at the first run's value, exactly as the old
  * untracked sample pinned it — a textish-first accessor that later yields a
