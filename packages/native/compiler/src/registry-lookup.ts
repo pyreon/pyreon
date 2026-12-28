@@ -102,22 +102,30 @@ export function retaggedElement(lowering: ElementLowering, element: JsxElementIR
 /** The name of the plugin that `lowering` is from. */
 const ownerOf = (lowering: ElementLowering): string | undefined => activeRegistries().elements.entries.find((entry) => entry.lowering === lowering)?.owner
 
-/** The elements whose `emit` is running, each inside the one before it. */
-const _emitting: { readonly lowering: ElementLowering; readonly element: JsxElementIR }[] = []
+/** An element whose `emit` is running, inside the one of `outer`. */
+interface Emitting {
+  readonly lowering: ElementLowering
+  readonly element: JsxElementIR
+  readonly outer: Emitting | undefined
+}
+
+let _emitting: Emitting | undefined
 
 /** Runs the `emit` of `lowering` for `element`, and stops where that hands the element it was given to `ctx.emit` again. */
 export function emitThroughLowering(lowering: ElementLowering, element: JsxElementIR, emit: () => string): string {
   const isSame = (other: JsxElementIR): boolean => other.tag === element.tag && other.attrs === element.attrs && other.children === element.children
-  if (_emitting.some((running) => running.lowering === lowering && isSame(running.element))) {
+  const outer = _emitting
+  for (let running = outer; running !== undefined; running = running.outer) {
+    if (running.lowering !== lowering || !isSame(running.element)) continue
     throw new Error(
       `[Pyreon] \`<${element.tag}>\`: the plugin "${ownerOf(lowering)}" passes the element that its \`emit\` was given to \`ctx.emit\`, which calls the same \`emit\` again. Use \`ctx.generic\` for the call of a component, or \`madeElement\` for a built-in element of that name.`,
     )
   }
-  _emitting.push({ lowering, element })
+  _emitting = { lowering, element, outer }
   try {
     return emit()
   } finally {
-    _emitting.pop()
+    _emitting = outer
   }
 }
 

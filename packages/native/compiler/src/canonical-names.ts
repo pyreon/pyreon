@@ -80,8 +80,9 @@ class CanonicalNames {
       this.written.add(export_.name, this.names.written(d), this.names.meaning(d))
       if (this.isFree(export_)) own.set(d, export_)
     }
-    // Before anything is renamed: what the file itself has under each name.
+    // Before anything is renamed: what the file itself has under each name. An import has its name without a use of it.
     const inFile = new Set(table.references.filter(({ declaration }) => declaration === null || declaration.kind !== 'local').map(({ name }) => name))
+    for (const d of declarations) if (d.kind === 'import' && !this.aside.has(d) && this.exportOf(this.names.meaning(d))?.name === d.id.name) inFile.add(d.id.name)
     for (const d of this.aside) {
       const name = `${d.id.name}${NOT_FRAMEWORK_SUFFIX}`
       this.written.add(name, this.names.written(d), this.names.meaning(d))
@@ -162,7 +163,7 @@ class CanonicalNames {
     if (this.names.table.top(export_.name, 'value') === undefined) this.missing.set(export_.name, export_)
   }
 
-  /** The constants that only give something another name, each with that name as the file has it. */
+  /** The constants that only give something another name, each with that name as the file has it, and after the one it names. */
   private constants(declarations: readonly Declaration[]): { readonly d: TopDeclaration; readonly target: Node }[] {
     const { names } = this
     const exported = exportedValueNames(this.program)
@@ -174,19 +175,21 @@ class CanonicalNames {
 
       return target === undefined || staysForOthers ? [] : [{ d: d as TopDeclaration, target }]
     })
-    const targets = new Map<Declaration, Declaration | null | undefined>(found.map(({ d, target }) => [d, names.table.at(target)]))
-    // `const A = B<string>` beside `const B = A<string>` names nothing: they stay as written.
-    const isCircle = (d: Declaration): boolean => {
-      const passed = new Set<Declaration>()
-      for (let at: Declaration | null | undefined = d; at; at = targets.get(at)) {
-        if (passed.has(at)) return true
+    const constants = new Map<Declaration, (typeof found)[number]>(found.map((constant) => [constant.d, constant]))
+    const ordered = new Set<(typeof found)[number]>()
+    for (const constant of found) {
+      const passed = new Set<(typeof found)[number]>()
+      let at: (typeof found)[number] | undefined = constant
+      while (at && !ordered.has(at) && !passed.has(at)) {
         passed.add(at)
+        const named = names.table.at(at.target)
+        at = named ? constants.get(named) : undefined
       }
-
-      return false
+      // `const A = B<string>` beside `const B = A<string>` names nothing: they stay as written.
+      if (at === undefined || ordered.has(at)) for (const one of [...passed].reverse()) ordered.add(one)
     }
 
-    return found.filter(({ d }) => !isCircle(d))
+    return [...ordered]
   }
 
   /** `const Tile = Card`: every `Tile` is written `Card`, and the constant goes. */

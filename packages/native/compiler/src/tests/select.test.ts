@@ -77,6 +77,20 @@ describe('<Select> — the option-list shapes', () => {
     expect(none.swift.warnings).toEqual([])
   })
 
+  it('`SelectOption` and `Select` imported under other names are the same type and control', () => {
+    const page = (select: string, option: string, imports: string) => `
+      import { signal } from '@pyreon/reactivity'
+      ${imports}
+      export function P() { const o = signal<${option}[]>([]); const v = signal(''); return <${select} value={v()} options={o()} onChange={(x) => v.set(x)} /> }`
+    const plain = page('Select', 'SelectOption', "import { Select, type SelectOption } from '@pyreon/primitives'")
+    const renamed = page('Pick', 'Opt', "import { Select as Pick, type SelectOption as Opt } from '@pyreon/primitives'")
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { code, warnings } = transform(renamed, { target })
+      expect(warnings).toEqual([])
+      expect(code).toBe(transform(plain, { target }).code)
+    }
+  })
+
   it('`disabled` on the control, and every write goes through onChange', () => {
     const { swift, kotlin } = both(
       `<Select value={fruit()} options={typed()} onChange={(v) => { fruit.set(v); fruits.set([]) }} disabled data-testid="sel" />`,
@@ -108,17 +122,6 @@ describe('<Select> — every shape that cannot lower is NAMED', () => {
 
   it('an element type with no value/label', () => {
     warns(`<Select value={fruit()} options={props.people} onChange={(v) => fruit.set(v)} />`, /have no `value` and `label` fields/)
-  })
-
-  it('a renamed SelectOption import', () => {
-    const src = `
-      import { signal } from '@pyreon/reactivity'
-      import { Select } from '@pyreon/primitives'
-      import type { SelectOption as Opt } from '@pyreon/primitives'
-      export function P() { const o = signal<Opt[]>([]); const v = signal(''); return <Select value={v()} options={o()} onChange={(x) => v.set(x)} /> }`
-    for (const target of ['swift', 'kotlin'] as const) {
-      expect(transform(src, { target }).warnings.join('\n')).toMatch(/RENAMED import/)
-    }
   })
 })
 

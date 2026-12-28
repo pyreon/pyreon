@@ -43,6 +43,7 @@ describe('an export of a Pyreon package has the name its package gives it', () =
     ['a namespace', `import * as R from '@pyreon/reactivity'\nexport const a = R.signal(1)`],
     ['a constant', `import { signal } from '@pyreon/reactivity'\nconst cell = signal\nexport const a = cell(1)`],
     ['a constant of a constant', `import { signal as s } from '@pyreon/reactivity'\nconst b = s\nconst cell = b\nexport const a = cell(1)`],
+    ['a constant of a constant that comes later', `import { signal } from '@pyreon/reactivity'\nconst cell = b\nconst b = c\nconst c = signal\nexport const a = cell(1)`],
     ['a constant of a namespace', `import * as R from '@pyreon/reactivity'\nconst cell = R.signal\nexport const a = cell(1)`],
     ['an import name in quotes', `import { "signal" as cell } from '@pyreon/reactivity'\nexport const a = cell(1)`],
   ])('%s', (_how, source) => {

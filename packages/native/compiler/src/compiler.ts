@@ -44,7 +44,7 @@ import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
 import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
 import { cloneIr, errorLocation } from './source-location'
-import { inWrittenNames, withSourceTrace } from './source-trace'
+import { inWrittenNames, withSourceTrace, writtenAs } from './source-trace'
 import { parseModule } from './module-language'
 
 export { BUILT_IN_PLUGINS }
@@ -885,7 +885,7 @@ export function createCompiler<Target extends string = never>(
       code: emitted.code,
       warnings: distinctUntypeableLiterals([
         ...known,
-        ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known),
+        ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known, writtenAs),
         ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
         ...platformLeftovers(swift.source, emitted.code, resolvedOptions.target, known).map((left) => left.warning),
       ]),

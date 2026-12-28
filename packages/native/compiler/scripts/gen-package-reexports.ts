@@ -28,7 +28,13 @@ interface Exported {
   readonly symbol: ts.Symbol
 }
 
-type Manifest = { name: string; private?: boolean; exports?: Record<string, string | { bun?: string }> }
+type Manifest = {
+  name: string
+  private?: boolean
+  exports?: Record<string, string | { bun?: string }>
+  dependencies?: Record<string, string>
+  peerDependencies?: Record<string, string>
+}
 
 /** The packages an app can install, each with its folder. */
 function publishedPackages(repo: string): { folder: string; manifest: Manifest }[] {
@@ -41,11 +47,11 @@ function publishedPackages(repo: string): { folder: string; manifest: Manifest }
     .filter(({ manifest }) => manifest.private !== true)
 }
 
-/** Every entry with a source that an app's code imports from. A compiler plugin is not one. */
+/** Every entry with a source that an app's code imports from. A compiler plugin is not one, and neither is what the packages keep to themselves. */
 function entriesOf({ folder, manifest }: { folder: string; manifest: Manifest }): Entry[] {
   return Object.entries(manifest.exports ?? {}).flatMap(([path, target]) => {
     const source = typeof target === 'string' ? undefined : target.bun
-    if (source === undefined || !/\.tsx?$/.test(source) || path.endsWith('/native-plugin')) return []
+    if (source === undefined || !/\.tsx?$/.test(source) || /\/(?:native-plugin|internal)$/.test(path)) return []
 
     return [{ package: manifest.name, module: manifest.name + path.slice(1), file: join(folder, source) }]
   })
@@ -91,13 +97,23 @@ export function readReexports(repo: string = REPO): Reexports {
       symbol: s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s,
     }))
   })
-  const homes = new Map<ts.Symbol, Exported[]>()
-  for (const e of exported) if (packageOf(e.symbol) === e.entry.package) homes.set(e.symbol, [...(homes.get(e.symbol) ?? []), e])
+  const everywhere = Map.groupBy(exported, ({ symbol }) => symbol)
+  const needs = new Map(packages.map(({ manifest }) => [manifest.name, new Set(Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies }))]))
+  /**
+   * The entries of the package that an app has `symbol` from: the one that declares it. Where that one does not export it
+   * (it is of another repository, or of an `internal` entry), it is the package that takes it from no other one here.
+   */
+  const homesOf = (symbol: ts.Symbol): Exported[] => {
+    const all = everywhere.get(symbol)!
+    const declaring = all.filter(({ entry }) => entry.package === packageOf(symbol))
+
+    return declaring.length > 0 ? declaring : all.filter(({ entry }) => !all.some((other) => needs.get(entry.package)!.has(other.entry.package)))
+  }
   const out: Reexports = {}
   for (const { entry, name, symbol } of exported) {
-    if (packageOf(symbol) === entry.package) continue
-    // Declared in a package outside of this repository, or not exported by the one that declares it: it stays the passing one's.
-    const [home] = [...(homes.get(symbol) ?? [])].sort(byRank(name))
+    const homes = homesOf(symbol)
+    if (homes.some((home) => home.entry.package === entry.package)) continue
+    const [home] = homes.sort(byRank(name))
     if (home === undefined) continue
     const names = ((out[entry.module] ??= {})[home.entry.module] ??= [])
     names.push(home.name === name ? name : `${name}=${home.name}`)

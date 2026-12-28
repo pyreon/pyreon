@@ -85,6 +85,9 @@ export function noteWrittenNames(text: string, written: WrittenNames): void {
 /** `message` of the running compile with the names that the file has. */
 export const inWrittenNames = (message: string): string => trace?.written?.inMessage(message) ?? message
 
+/** What the file calls the export that the parsed program has as `name`, in each way it does. */
+export const writtenAs = (name: string): readonly string[] => trace?.written?.of(name) ?? [name]
+
 /** The offset in `step.from` of `offset` in `text`, which the step wrote. Inside a replacement it is where the replaced text starts. */
 function before(step: Step, text: string, offset: number): number {
   if (step.edits === undefined) return sameLine(step.from, text, offset)

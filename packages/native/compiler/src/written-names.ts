@@ -10,6 +10,8 @@ import { escapeRegExp } from './verbatim-call-warning'
 export class WrittenNames {
   /** A name of the compiler → each name in the file that stands for it, with what that one is. */
   private readonly names = new Map<string, Map<string, string>>()
+  /** The names of the compiler that the file has too. */
+  private readonly inFile = new Set<string>()
 
   /** The compiler says `name`, which stands for `meaning`, and the file has `written`. */
   add(name: string, written: string, meaning: Meaning): void {
@@ -18,8 +20,13 @@ export class WrittenNames {
   }
 
   /** The file has each of `names` itself: a message can say it. */
-  leave(names: ReadonlySet<string>): void {
-    for (const name of names) this.names.delete(name)
+  leave(names: Iterable<string>): void {
+    for (const name of names) this.inFile.add(name)
+  }
+
+  /** What `name` can be called in the file: itself, and each name that stands for it. */
+  of(name: string): string[] {
+    return [name, ...(this.names.get(name)?.keys() ?? [])]
   }
 
   /** `message` with the names in the file. Where the file has two for one, the message says so instead. */
@@ -28,7 +35,7 @@ export class WrittenNames {
     const notes: string[] = []
     for (const [name, inFile] of this.names) {
       const place = placeInMessage(name)
-      if (!place.test(message)) continue
+      if (this.inFile.has(name) || !place.test(message)) continue
       if (inFile.size === 1) text = text.replace(new RegExp(place, 'g'), () => [...inFile.keys()][0]!)
       else for (const [written, what] of inFile) notes.push(`\`${written}\` is ${what}`)
     }

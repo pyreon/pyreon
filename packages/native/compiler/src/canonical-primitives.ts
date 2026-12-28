@@ -109,7 +109,7 @@ const WRITTEN_ON_BOTH = [
   'Web', 'WebView', 'NativeIOS', 'NativeAndroid',
 ]
 
-const WRITTEN_BY_EMITTER: Readonly<Record<'swift' | 'kotlin', ReadonlySet<string>>> = {
+export const WRITTEN_BY_EMITTER: Readonly<Record<'swift' | 'kotlin', ReadonlySet<string>>> = {
   swift: new Set(WRITTEN_ON_BOTH),
   kotlin: new Set([...WRITTEN_ON_BOTH, 'Text', 'Button', 'Spacer', 'Gesture', 'Canvas', 'RouterView']),
 }
@@ -130,40 +130,6 @@ export function isElementOf(e: JsxElementIR, tag: string, module: string): boole
   if (e.tag !== tag || binding.kind === 'app' || binding.kind === 'local') return false
 
   return binding.kind !== 'package' || packageRoot(binding.module) === module
-}
-
-/** The packages whose elements are the built-in ones. */
-const BUILT_IN_FROM: ReadonlySet<string> = new Set(['@pyreon/primitives', '@pyreon/core', '@pyreon/runtime-dom', '@pyreon/router'])
-
-/**
- * Stops the build at `<Text>` where `Text` is a component of the app, or of a package that no plugin lowers, and the target
- * would show its built-in element instead.
- */
-export function refuseNameOfBuiltIn(e: JsxElementIR, isOwn: boolean, target: 'swift' | 'kotlin'): void {
-  const { tag } = e
-  const binding = elementBinding(e)
-  if (binding.kind === 'package' && isBuiltInTag(tag) && !BUILT_IN_FROM.has(packageRoot(binding.module))) {
-    throw new Error(
-      `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`<${tag}>\` in its place. Import \`${tag}\` from @pyreon/primitives for iOS and Android, or put this element in \`<Web>\`.`,
-    )
-  }
-  if (!isOwn || !WRITTEN_BY_EMITTER[target].has(tag)) return
-  const platform = WRITTEN_BY_EMITTER.swift.has(tag) ? 'a native build for iOS or Android' : 'a native build for Android'
-  throw new Error(
-    `[Pyreon] \`<${tag}>\` is a component of this app with the name of a built-in element, and ${platform} would show the built-in one in its place. Give the component another name, for example \`App${tag}\`.`,
-  )
-}
-
-/** SwiftUI's names for a layout and a control. An app can write them without an import. */
-const SWIFTUI_NAMES: ReadonlySet<string> = new Set(['VStack', 'HStack', 'ZStack', 'ScrollView', 'TextField', 'Checkbox'])
-
-/** Stops the build at an element that nothing declares: the output would call a view that is not there. */
-export function refuseUndeclaredElement(e: JsxElementIR): void {
-  const binding = elementBinding(e)
-  if (binding.kind !== 'free' || SWIFTUI_NAMES.has(e.tag) || !/^[A-Z]/.test(e.tag)) return
-  throw new Error(
-    `[Pyreon] \`<${binding.written}>\` is neither imported nor declared in this file, and no built-in element has that name. Import it, or \`declare\` it when it is a view of your native project. A build for iOS or Android does not read \`jsxAutoImport.mappings\` of the Vite config.`,
-  )
 }
 
 // ============================================================================

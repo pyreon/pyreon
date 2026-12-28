@@ -38,7 +38,10 @@ describe.each(TARGETS)('%s: a component of the app with the name of a built-in e
     const out = result(own(name), target)
     const called = new RegExp(`\\b${name}_?\\(label(?: =|:) "a"\\)`).test(out)
 
-    expect(called || out.includes(`\`<${name}>\` is a component of this app with the name of a built-in element`), out).toBe(true)
+    // Or it names the `<T>` inside it, whose call the component would take.
+    const isNamed = out.includes(`\`<${name}>\` is a component of this app with the name of a built-in element`) || out.includes(`a component of this app is named \`${name}\` too`)
+
+    expect(called || isNamed, out).toBe(true)
   })
 
   it('stops for a component of another file', () => {
@@ -83,7 +86,8 @@ it('the message names both platforms where both have the built-in element', () =
 
 it('a component named Text is called on iOS and stops the build for Android', () => {
   expect(result(own('Text'), 'swift')).toContain('Text_(label: "a")')
-  expect(result(own('Text'), 'kotlin')).toBe('[Pyreon] input.tsx:3:32: Native compiler backend "kotlin" failed in emit: [Pyreon] `<Text>` is a component of this app with the name of a built-in element, and a native build for Android would show the built-in one in its place. Give the component another name, for example `AppText`.')
+  const besides = own('Text').replace("import { Text as T }", 'import { Heading as T }')
+  expect(result(besides, 'kotlin')).toBe('[Pyreon] input.tsx:3:32: Native compiler backend "kotlin" failed in emit: [Pyreon] `<Text>` is a component of this app with the name of a built-in element, and a native build for Android would show the built-in one in its place. Give the component another name, for example `AppText`.')
 })
 
 const FACTORIES = {

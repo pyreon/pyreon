@@ -40,6 +40,7 @@ import {
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { ElementNames } from './written-names'
+import { refuseNameOfBuiltIn, refuseUndeclaredElement } from './refused-elements'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -113,8 +114,6 @@ import {
   isCanonicalPrimitive,
   isElementOf,
   isOfApp,
-  refuseNameOfBuiltIn,
-  refuseUndeclaredElement,
   FIELD_KEYBOARD_SWIFT,
   TEXT_SIZE_PT,
   TEXT_WEIGHT_SWIFT,
@@ -513,8 +512,10 @@ let _exportedNames: ReadonlySet<string> = new Set()
 
 /** A component of this app the call site can type: declared in this file, or in the sibling it is imported from. */
 function isAppComponentSwift(e: JsxElementIR): boolean {
-  return (_componentNames.has(e.tag) || _importedComponentNames.has(e.tag)) && isOfApp(e)
+  return isComponentNameSwift(e.tag) && isOfApp(e)
 }
+
+const isComponentNameSwift = (name: string): boolean => _componentNames.has(name) || _importedComponentNames.has(name)
 
 /** The slots of the component being emitted, by prop name. */
 let _activeSlots: Map<string, SlotProp> = new Map()
@@ -8563,7 +8564,7 @@ function emitSwiftJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
   // the `@pyreon/coolgrid` Container/Row/Col). A lowering either RETAGS to a
   // built-in element, or emits through the facade.
   const lowering = findElementLowering(e)
-  if (lowering === undefined) refuseNameOfBuiltIn(e, isAppComponentSwift(e), 'swift')
+  if (lowering === undefined) refuseNameOfBuiltIn(e, isComponentNameSwift, 'swift')
   else {
     const retagged = retaggedElement(lowering, e, _pluginScope, { warn: pushEmitWarning })
     // It takes the place of `e`, at the same depth and in the same parent, and nothing claims it any more.

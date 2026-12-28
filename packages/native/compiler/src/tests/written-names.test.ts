@@ -50,6 +50,7 @@ describe('WrittenNames', () => {
     const own = names(['Stack', 'Box', PRIMITIVES])
     own.leave(new Set(['Stack', 'Text']))
     expect(own.inMessage('<Stack> has no `gap`.')).toBe('<Stack> has no `gap`.')
+    expect(own.of('Stack')).toEqual(['Stack', 'Box'])
   })
 })
 

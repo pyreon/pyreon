@@ -50,16 +50,19 @@ export function App() {
     }
   })
   // Swift renames a file binding that shadows a runtime name (`Text` → `Text_`, swift-reserved-rename.ts) before the
-  // parse, so the alias lowers. Kotlin has no such rename (#5301): the build stops at the element.
-  it('a rename whose exported name the file binds to something else: lowered on Swift, named on Kotlin', () => {
+  // parse, so the alias lowers. Kotlin has no such rename: the build stops at the element.
+  it('a rename whose exported name the file binds to something else: lowered on Swift, refused on Kotlin', () => {
     const src = `import { Text as Label } from '@pyreon/primitives'
 function Text() { return <Label>x</Label> }
 export function App() { return <Text /> }`
     const swift = transform(src, { target: 'swift' })
     expect(swift.warnings).toEqual([])
     expect(swift.code).toContain('struct Text_: View {\n  var body: some View {\n    Text("x")')
-    expect(() => transform(src, { target: 'kotlin' })).toThrow('`<Text>` is a component of this app with the name of a built-in element')
-    // No element uses the file's own `Text` here: a warning is enough.
-    expect(transform(src.replace('<Text />', '<Label>y</Label>'), { target: 'kotlin' }).warnings.join('\n')).toContain('`Text as Label` is imported from @pyreon/primitives, but this file also binds `Text`')
+    // The output would call the file's own `Text(text: String)` for the label, also where no element uses it.
+    const besides = src.replace('<Text />', '<Label>y</Label>')
+    for (const text of [src, besides]) {
+      expect(() => transform(text, { target: 'kotlin' })).toThrow('`<Label>` is the built-in `Text`, and a component of this app is named `Text` too: a native build for Android would call that one in its place. Give the component another name, for example `AppText`.')
+    }
+    expect(transform(besides, { target: 'swift' }).code).toContain('struct App: View {\n  var body: some View {\n    Text("y")')
   })
 })

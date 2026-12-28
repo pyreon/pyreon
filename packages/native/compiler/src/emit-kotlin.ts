@@ -55,6 +55,7 @@ import {
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { ElementNames } from './written-names'
+import { refuseNameOfBuiltIn, refuseUndeclaredElement } from './refused-elements'
 import {
   asyncValueReturnWarning,
   functionResultWarning,
@@ -133,8 +134,6 @@ import {
   isCanonicalPrimitive,
   isElementOf,
   isOfApp,
-  refuseNameOfBuiltIn,
-  refuseUndeclaredElement,
   FIELD_KEYBOARD_KOTLIN,
   TEXT_SIZE_PT,
   TEXT_WEIGHT_KOTLIN,
@@ -536,8 +535,10 @@ let _exportedNames: ReadonlySet<string> = new Set()
 
 /** A component of this app the call site can type: declared in this file, or in the sibling it is imported from. */
 function isAppComponentKotlin(e: JsxElementIR): boolean {
-  return (_componentNames.has(e.tag) || _importedComponentNames.has(e.tag)) && isOfApp(e)
+  return isComponentNameKotlin(e.tag) && isOfApp(e)
 }
+
+const isComponentNameKotlin = (name: string): boolean => _componentNames.has(name) || _importedComponentNames.has(name)
 
 /**
  * Each component's data classes from its PROP types, rendered before any component is emitted — emit-swift's
@@ -7140,7 +7141,7 @@ function emitKotlinJsxElement(e: Extract<ExprIR, { kind: 'jsx-element' }>, inden
   // Library elements claimed by a registered element lowering — see the Swift
   // dispatcher; the registry and import guard are shared.
   const lowering = findElementLowering(e)
-  if (lowering === undefined) refuseNameOfBuiltIn(e, isAppComponentKotlin(e), 'kotlin')
+  if (lowering === undefined) refuseNameOfBuiltIn(e, isComponentNameKotlin, 'kotlin')
   else {
     const retagged = retaggedElement(lowering, e, _pluginScope, { warn: pushEmitWarning })
     // It takes the place of `e`, at the same depth and in the same parent, and nothing claims it any more.
