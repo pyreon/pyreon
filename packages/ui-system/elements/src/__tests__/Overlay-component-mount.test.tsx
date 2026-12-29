@@ -10,15 +10,16 @@
  *   - isClient && active() === true → Portal + Provider + content render
  *   - role / aria-modal modal arms + passHandlers spread
  */
-import { h } from '@pyreon/core'
+import { h, onMount } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Overlay } from '../Overlay'
+import { Overlay, useOverlay } from '../Overlay'
 
 const mountOverlay = (props: Record<string, unknown>) => {
   const root = document.createElement('div')
   document.body.appendChild(root)
   const unmount = mount(h(Overlay, props), root)
+
   return {
     root,
     cleanup: () => {
@@ -210,9 +211,9 @@ describe('Overlay component — active modal render (mount)', () => {
     cleanup()
   })
 
-  it('repositions the content one frame after a manual open (rAF path)', async () => {
-    // showContent → content mounts → isContentLoaded flips → repositionOnOpen
-    // defers a frame, re-checks, and runs setContentPosition on the live node.
+  it('places the content after a manual open', async () => {
+    // showContent → content mounts → isContentLoaded flips → setContentPosition
+    // runs on the live node, still in the same task.
     let show: (() => void) | undefined
     const { cleanup } = mountOverlay({
       openOn: 'manual',
@@ -232,11 +233,112 @@ describe('Overlay component — active modal render (mount)', () => {
     const content = document.querySelector('[data-testid="content-6"]')
     expect(content).not.toBeNull()
 
-    // Let the deferred rAF measurement land with the overlay still open.
-    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))
+    await Promise.resolve()
     // Position pass ran against the live content — the overlay stayed mounted.
-    expect(document.querySelector('[data-testid="content-6"]')).not.toBeNull()
+    expect(document.querySelector<HTMLElement>('[data-testid="content-6"]')?.style.position).toBe('fixed')
 
+    cleanup()
+  })
+
+  /** A dropdown 32 px below a trigger that stands at the top left corner (no layout here: every size is 0). */
+  const mountDropdown = () => {
+    const calls: { show?: () => void; hide?: () => void } = {}
+    const { cleanup } = mountOverlay({
+      openOn: 'manual',
+      closeOn: 'manual',
+      type: 'dropdown',
+      offsetY: 32,
+      trigger: (p: { ref?: unknown; showContent: () => void; hideContent: () => void }) => {
+        calls.show = p.showContent
+        calls.hide = p.hideContent
+
+        return h('button', { ref: p.ref }, 'open')
+      },
+      children: (p: { ref?: unknown }) => h('div', { ref: p.ref, 'data-testid': 'content-7' }, 'menu'),
+    })
+
+    return { show: () => calls.show!(), hide: () => calls.hide!(), cleanup, content: () => document.querySelector<HTMLElement>('[data-testid="content-7"]') }
+  }
+
+  it('gives a dropdown its offsets before the next task', async () => {
+    const { show, content, cleanup } = mountDropdown()
+    show()
+    expect(content()!.style.top).toBe('')
+    await Promise.resolve()
+    expect(content()!.style.top).toBe('2rem')
+    cleanup()
+  })
+
+  it('places the next opening after one that closed again at once', async () => {
+    const { show, hide, content, cleanup } = mountDropdown()
+    show()
+    hide()
+    expect(content()).toBeNull()
+    await Promise.resolve()
+
+    show()
+    await Promise.resolve()
+    expect(content()!.style.top).toBe('2rem')
+    cleanup()
+  })
+
+  it('leaves a layer that stays in the page while it closes where it stands', async () => {
+    let overlay!: ReturnType<typeof useOverlay>
+    const layer = document.createElement('div')
+    const Fading = () => {
+      overlay = useOverlay({ openOn: 'manual', closeOn: 'manual', type: 'dropdown', offsetY: 32 })
+      onMount(() => overlay.setupListeners())
+
+      return h('button', { ref: overlay.triggerRef }, 'open')
+    }
+    const root = document.createElement('div')
+    document.body.append(root, layer)
+    const unmount = mount(h(Fading, null), root)
+
+    const show = () => {
+      overlay.showContent()
+      overlay.contentRef(layer)
+    }
+    show()
+    await Promise.resolve()
+    expect(layer.style.top).toBe('2rem')
+    overlay.hideContent()
+
+    // Opened and closed again while it fades out.
+    show()
+    overlay.hideContent()
+    await Promise.resolve()
+    expect(layer.style.top).toBe('2rem')
+
+    unmount()
+    root.remove()
+    layer.remove()
+  })
+
+  it('keeps Tab in an open dialog, and leads it back from a menu that was opened there', () => {
+    const open = { isOpen: true, openOn: 'manual', closeOn: 'manual' }
+    const menu: Record<string, unknown> = {
+      ...open,
+      type: 'dropdown',
+      trigger: (p: { ref?: unknown }) => h('button', { ref: p.ref, id: 'menu' }, 'Menu'),
+      children: (p: { ref?: unknown }) => h('div', { ref: p.ref }, h('button', { id: 'copy' }, 'Copy')),
+    }
+    const { cleanup } = mountOverlay({
+      ...open,
+      type: 'modal',
+      trigger: (p: { ref?: unknown }) => h('button', { ref: p.ref }, 'open'),
+      children: (p: { ref?: unknown }) =>
+        h('div', { ref: p.ref }, h(Overlay, menu), h('button', { id: 'save' }, 'Save')),
+    })
+    const tabFrom = (id: string) => {
+      document.getElementById(id)!.focus()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+
+      return document.activeElement!.id
+    }
+
+    expect(tabFrom('save')).toBe('menu')
+    expect(tabFrom('copy')).toBe('save')
     cleanup()
   })
 })

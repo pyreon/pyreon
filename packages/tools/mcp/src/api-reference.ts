@@ -8758,9 +8758,9 @@ function MyNode(props: NodeComponentProps<WorkflowData>) {
   'flow/Controls': {
     signature: '(props?: { showZoomIn?: boolean; showZoomOut?: boolean; showFitView?: boolean; showLock?: boolean; position?: "top-left" | "top-right" | "bottom-left" | "bottom-right" }) => VNodeChild',
     example: `<Flow instance={flow}>
-  <Controls position="bottom-right" showLock />
+  <Controls position={wide() ? 'bottom-right' : 'top-right'} showLock={canEdit()} />
 </Flow>`,
-    notes: 'Zoom / fit-view button cluster plus a live zoom-level readout. Renders absolutely inside the flow viewport at the configured corner (default `"bottom-left"`). `showZoomIn` / `showZoomOut` / `showFitView` default to `true` and dispatch to `instance.zoomIn()` / `zoomOut()` / `fitView()`; `showLock` (default `false`) adds a lock/unlock toggle. Each button is `title`-labelled for accessibility. See also: Flow, Background, MiniMap.',
+    notes: 'Zoom / fit-view button cluster plus a live zoom-level readout. Renders absolutely inside the flow viewport at the configured corner (default `"bottom-left"`). `showZoomIn` / `showZoomOut` / `showFitView` default to `true` and dispatch to `instance.zoomIn()` / `zoomOut()` / `fitView()`; `showLock` (default `false`) adds a lock/unlock toggle. These props follow a signal; the buttons that stay keep their element and their focus. Each button is `title`-labelled for accessibility. Children are shown after the buttons. See also: Flow, Background, MiniMap.',
   },
 
   'flow/MiniMap': {
@@ -11388,7 +11388,7 @@ const theme = enrichTheme({ colors: { primary: "#3b82f6" } })
 
 // mode="system" auto-detects OS dark mode via prefers-color-scheme
 // inversed flips the resolved mode (light↔dark)`,
-    notes: `Unified provider replacing the previous theme / mode / config split (3 nested providers became 1). Accepts an enriched \`theme\` object (merge with defaults via \`enrichTheme()\`), a \`mode\` of \`'light' | 'dark' | 'system'\`, and an optional \`inversed\` flip. When \`mode='system'\`, the provider subscribes to \`matchMedia('(prefers-color-scheme: dark)')\` and re-resolves the mode reactively. Calls \`init()\` internally so consumers don\\'t need to wire it up themselves. Whole-theme swaps (user-preference themes) propagate through the styler resolver and re-resolve CSS without remounting the VNode. Under \`init({ cssVariables: true })\` the provider additionally autogenerates CSS custom properties from the theme (unistyle\\'s \`themeToCssVars\`), writes the \`:root\` block into the sheet's one root-variables slot (replaced on every theme swap, so A -> B -> A shows A), provides a var-leaf theme tree and writes the mode attribute to \`<html>\` — a dark/light flip becomes ONE attribute write (zero re-resolution, zero className churn). A NESTED provider renders a layout-neutral \`display: contents\` wrapper with its mode and the values of its own theme, so both hold only in its part of the page, on the server and the client; portals opened from inside it get the same wrapper. See also: enrichTheme, init.`,
+    notes: `Unified provider replacing the previous theme / mode / config split (3 nested providers became 1). Accepts an enriched \`theme\` object (merge with defaults via \`enrichTheme()\`), a \`mode\` of \`'light' | 'dark' | 'system'\`, and an optional \`inversed\` flip. When \`mode='system'\`, the provider subscribes to \`matchMedia('(prefers-color-scheme: dark)')\` and re-resolves the mode reactively. Calls \`init()\` internally so consumers don\\'t need to wire it up themselves. A new theme gives rocketstyle components new styles without a remount; a plain \`styled()\` component keeps the CSS it mounted with. Under \`init({ cssVariables: true })\` the provider additionally autogenerates CSS custom properties from the theme (unistyle\\'s \`themeToCssVars\`), writes the \`:root\` block into the sheet's one root-variables slot (replaced on every theme swap, so A -> B -> A shows A), provides a var-leaf theme tree and writes the mode attribute to \`<html>\` — a dark/light flip becomes ONE attribute write (zero re-resolution, zero className churn). A NESTED provider renders a layout-neutral \`display: contents\` wrapper with its mode and the values of its own theme, so both hold only in its part of the page, on the server and the client; portals opened from inside it get the same wrapper. See also: enrichTheme, init.`,
     mistakes: `- Hand-wiring the theme, mode and config contexts separately — \`PyreonUI\` is the single provider covering all three
 - Flipping \`init({ cssVariables })\` after the first render — the switch is a boot-time contract; theme-resolution caches across the ui-system assume it does not change mid-session
 - Expecting \`mode(a, b)\` pairs with NUMBER values to unit-convert under \`cssVariables\` — pairs are emitted verbatim into CSS custom properties; pass unit-complete strings
@@ -16055,7 +16055,7 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },
   }))`,
-    notes: 'Always-applied base styles, merged under every dimension slice. The callback receives `(theme, mode, css)`: `theme` is the app theme from context, `mode` is the `mode(light, dark)` HELPER function (returns the value matching the active mode — NOT a string), `css` is the styler helper. Chaining `.theme()` multiple times is additive (results deep-merge in chain order). Pseudo-state styles nest as objects (`hover` / `focus` / `active` / `pressed` / `disabled` / `readOnly`) and compile to CSS pseudo-selectors. Property names follow the unistyle convention. See also: .states() / .sizes() / .variants(), .styles(), resolveModeVar.',
+    notes: 'Always-applied base styles, merged under every dimension slice. The callback receives `(theme, mode, css)`: `theme` is the app theme from context, `mode` is the `mode(light, dark)` HELPER function (returns the value matching the active mode — NOT a string), `css` is the styler helper. Chaining `.theme()` multiple times is additive (results deep-merge in chain order). State groups nest as objects: in a chain without `.styles()`, `hover` becomes `:hover`, `focus` `:focus-visible`, `active` `:active`, `disabled` `:disabled` and `[aria-disabled=true]`, `readOnly` `[readonly]`; `pressed` has no selector. A boolean prop of the same name (`<Card hover>`) or the parent of a `consumer` turns a group on without the selector. Since 0.62 (in 0.61 the groups need a `.styles()` that writes them). Property names follow the unistyle convention. See also: .states() / .sizes() / .variants(), .styles(), resolveModeVar.',
     mistakes: `- Chaining an empty \`.theme({})\` — a no-op that merges nothing; skip \`.theme()\` entirely when a component has no base styles
 - Treating the second callback argument as a string — in \`.theme()\` and dimension callbacks \`mode\` is the \`mode(light, dark)\` HELPER function (\`backgroundColor: mode("#fff", "#333")\`), not \`"light" | "dark"\`; the resolved string form lives on \`.attrs()\` callbacks' \`helpers.mode\`
 - Using CSS-spec property order — rocketstyle themes use the unistyle convention (\`borderWidthTop\`, \`borderColorLeft\`), NOT \`borderTopWidth\` / \`borderLeftColor\`
@@ -16143,20 +16143,25 @@ const Button2 = rs({ name: 'Button2', component: Element })
   'rocketstyle/.styles()': {
     signature: '(cb: (css) => CSSResult) => RocketStyleComponent',
     example: `const Button = rs({ name: 'Button', component: 'button' })
-  .theme((t) => ({ background: '#eee', hover: { background: '#ddd' } }))
+  .theme({ backgroundColor: '#eee', hover: { backgroundColor: '#ddd' } })
   .styles(
     (css) => css\`
-      transition: background 0.15s ease;
-      border: none;
-      \${({ $rocketstyle }) => css\`
-        background: \${resolveTheme($rocketstyle).background};
-      \`}
+      transition: background-color 0.15s ease;
+      \${({ $rocketstyle }) => {
+        const { hover, ...rest } = resolveTheme($rocketstyle)
+
+        return css\`
+          \${makeItResponsive({ theme: rest, styles, css })};
+          &:hover { \${makeItResponsive({ theme: hover, styles, css })}; }
+        \`
+      }}
     \`,
   )`,
-    notes: `Raw-CSS escape hatch for what the dimension model can't express. The callback receives the styler's tagged-template \`css\` helper; interpolation functions inside the template receive the component's styled-props, notably \`$rocketstyle\` (the fully resolved theme — base + active dimension slices merged, identity-cached per dimension-prop combo) and \`$rocketstate\` (active dimension values + \`pseudo: { hover, focus, pressed, active, disabled, readOnly }\` flags). See also: resolveTheme, .theme(), @pyreon/styler.`,
-    mistakes: `- Reading \`$rocketstyle\` as a plain object in interpolations — it may be a function ACCESSOR (reactive) or a plain object depending on the render path; resolve it with \`resolveTheme($rocketstyle)\` from \`@pyreon/rocketstyle\`
+    notes: `Raw-CSS escape hatch for what the dimension model can't express. The FIRST \`.styles()\` of a chain replaces the automatic step that writes \`.theme()\` and the dimension values with their state groups, so it must write them itself; later ones add CSS. Put it into the base that your components start from. The callback receives the styler's tagged-template \`css\` helper; interpolation functions inside the template receive the component's styled-props, notably \`$rocketstyle\` (the fully resolved theme — base + active dimension slices merged, identity-cached per dimension-prop combo) and \`$rocketstate\` (active dimension values + \`pseudo: { hover, focus, pressed, active, disabled, readOnly }\` flags). See also: resolveTheme, .theme(), @pyreon/styler.`,
+    mistakes: `- Adding a first \`.styles()\` with only the extra CSS — the values of \`.theme()\` and the choices disappear, because the automatic step is gone; write them with \`makeItResponsive({ theme, styles, css })\` from \`@pyreon/unistyle\`, best once in the shared base
+- Reading \`$rocketstyle\` as a plain object in interpolations — it may be a function ACCESSOR (reactive) or a plain object depending on the render path; resolve it with \`resolveTheme($rocketstyle)\` from \`@pyreon/rocketstyle\`
 - Reaching for \`.styles()\` for things the dimension model expresses — colors/spacing per state belong in \`.states()\` / \`.theme()\` where they get the mode helper, caching, and CSS-variables support; \`.styles()\` is for selectors and interpolation the object model can't say
-- Driving pseudo-state visuals from \`$rocketstate.pseudo\` when a CSS pseudo-selector would do — the nested \`hover: {...}\` theme object already compiles to \`:hover\`; the JS flags are for components that track interaction state in JavaScript (via \`.config({ provider: true })\` wiring)`,
+- Driving pseudo-state visuals from \`$rocketstate.pseudo\` when a CSS pseudo-selector would do — a \`hover: {...}\` group is a \`:hover\` rule in a chain without \`.styles()\`, and a \`&:hover\` rule does it in your own; the JS flags are for components that track interaction state in JavaScript (via \`.config({ provider: true })\` wiring)`,
   },
 
   'rocketstyle/.compose()': {
@@ -16316,7 +16321,8 @@ resolveModeVar('#ff0000', 'dark')              // '#ff0000' — passthrough`,
 - A mobile-first array is positional \`[xs, sm, md, lg, xl]\` and values CASCADE upward — \`size={[12, 6, 4]}\` leaves lg/xl at the md value (4), it does not reset them
 - Expecting \`padding={16}\` to render 16px of padding — grid padding (like gap) is halved per side, so it renders \`padding: 8px\`
 - Setting \`size\` greater than the resolved \`columns\` — the width math produces >100% and the column overflows its row
-- Expecting \`size={wide() ? 12 : 6}\` to follow the signal — the layout props of Container, Row and Col are read once; build the Col in an accessor: \`{() => <Col size={wide() ? 12 : 6}>…</Col>}\`. \`class\`, \`title\`, \`id\` and \`aria-*\` do follow`,
+- Building the Col again to change its layout, \`{() => <Col size={wide() ? 12 : 6}>…</Col>}\` — since 0.62 \`<Col size={wide() ? 12 : 6}>\` follows the signal and keeps its element and content. \`component\` and \`as\` are chosen once
+- Passing \`gap={undefined}\` for no space — \`undefined\` counts as not set and takes the value of the Row or Container above; write \`gap={0}\``,
   },
 
   'coolgrid/theme': {

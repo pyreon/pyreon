@@ -38,6 +38,7 @@ function frameEdge(l: FrameLength, extent: Double, size: Double): Double {
   if (l.mode === 'center') return (extent - size) / 2.0
   if (l.mode === 'start') return 0.0
   if (l.mode === 'end') return extent - size
+
   return frameLength(l, extent, 0.0)
 }
 
@@ -57,5 +58,18 @@ export function frameView(spec: FrameSpec, width: Double, height: Double): Rect 
   const y = hasTop ? frameEdge(spec.top, height, hasH ? h0 : 0.0) : hasH && hasBottom ? height - bottom - h0 : 0.0
   const w = hasW ? w0 : Math.max(0.0, width - x - right)
   const h = hasH ? h0 : Math.max(0.0, height - y - bottom)
+
   return { x, y, w: Math.max(0.0, w), h: Math.max(0.0, h) }
+}
+
+/**
+ * How far from a mark at `x` its name begins: `offset` to the right, or as far
+ * to the left (negative) when the right side has no room for the name and the
+ * left side has more. A mark outside the box keeps its name on the right, so no
+ * name is left in the box without its mark.
+ */
+export function nameOffset(width: Double, x: Double, offset: Double, box: Rect): Double {
+  const right = box.x + box.w - x
+
+  return right >= 0.0 && width + offset > right && x - box.x > right ? -offset : offset
 }
