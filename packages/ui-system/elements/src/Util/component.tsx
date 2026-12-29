@@ -1,11 +1,11 @@
 /**
  * Utility wrapper that injects className and/or style props into its
- * children without adding any DOM nodes of its own. Uses the core `render`
- * helper to clone children with the merged props.
+ * children without adding any DOM nodes of its own. What a child sets itself
+ * stays: the classes are joined, the styles merged.
  */
 
-import { type ClassValue, cx, type VNode, type VNodeChild } from '@pyreon/core'
-import { render } from '@pyreon/ui-core'
+import { _rp, type ClassValue, cx, type VNode, type VNodeChild } from '@pyreon/core'
+import { renderChild, withProps } from '@pyreon/ui-core/internal'
 import { PKG_NAME } from '../constants'
 import type { PyreonComponent } from '../types'
 import { hasGetterProps } from '../utils'
@@ -25,28 +25,31 @@ export interface Props {
   style?: Record<string, unknown> | undefined
 }
 
-const UTIL_KEYS = ['children', 'className', 'style'] as const
-
 const Component: PyreonComponent<Props> = ((props: Props) => {
-  // Two-path reactive gate: a getter-shaped prop (compiler `_rp()` →
-  // getter — e.g. `className={cls()}`) must be re-read per change, so the
-  // body runs inside a reactive accessor. Pre-fix, the parameter destructure
-  // fired every getter once and the render was a one-shot — the injected
-  // class/style froze at its first value. Static props (the dominant case)
-  // keep the one-shot render, byte-equivalent to the old body.
-  const renderBody = () => {
-    const { children, className, style } = props
-    // An accessor stays one, so the child follows it.
-    const mergedClasses = typeof className === 'function' ? className : cx(className)
+  // An accessor stays one, so the child follows it.
+  const className = () => (typeof props.className === 'function' ? props.className : cx(props.className))
+  const values = () => {
+    const given: Record<string, unknown> = {}
+    const classes = className()
+    if (props.style) given.style = props.style
+    if (classes) given.className = classes
 
-    const finalProps: Record<string, any> = {}
-    if (style) finalProps.style = style
-    if (mergedClasses) finalProps.className = mergedClasses
-
-    return render(children, finalProps) as VNode | null
+    return given
   }
+  const live = hasGetterProps(props, ['className', 'style'])
+  const given = {
+    attach: withProps,
+    each: true,
+    // An element follows a value that changes, and keeps its state.
+    element: live ? { className: _rp(className), style: _rp(() => props.style) } : values(),
+    // Read here, so a component is made again with the new value. It may be one that reads its props once.
+    get component() {
+      return values()
+    },
+  }
+  const renderBody = () => renderChild(props.children, given) as VNode | null
 
-  return hasGetterProps(props, UTIL_KEYS) ? () => renderBody() : renderBody()
+  return live || hasGetterProps(props, ['children']) ? () => renderBody() : renderBody()
 }) as PyreonComponent<Props>
 
 const name = `${PKG_NAME}/Util` as const

@@ -3826,9 +3826,9 @@ const users = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
 
 import { Util } from "@pyreon/elements"
 
-// No wrapper div — the child gets the class/style merged in:
+// <p class="note highlight" style="opacity: 0.5">, no element around it
 <Util className="highlight" style={{ opacity: 0.5 }}>
-  <SomeChild />
+  <p class="note">Saved</p>
 </Util>
 ```
 
