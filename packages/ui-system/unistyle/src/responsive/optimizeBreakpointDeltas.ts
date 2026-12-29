@@ -164,12 +164,21 @@ const undoes = (later: Entry, entry: Entry): boolean => {
   return later.prop || entry.prop ? (later.prop ? entry : later).text.startsWith('@') : true
 }
 
+/** A text that nothing is compared with: closed, so that what follows it is read as before. */
+const closed = (css: string): string => {
+  const text = stripComments(css).trim()
+
+  return !text || text.endsWith(';') || text.endsWith('}') ? text : `${text};`
+}
+
 /**
  * Apply the mobile-first cascade diff. The first breakpoint keeps everything;
  * the others are pruned to what they change.
  */
 export const optimizeBreakpointDeltas = (cssStrings: string[]): string[] => {
   if (cssStrings.length <= 1) return cssStrings
+  // Values without breakpoints, the common case: one text, and nothing to compare it with.
+  if (cssStrings.findIndex(Boolean) === cssStrings.findLastIndex(Boolean)) return cssStrings.map(closed)
 
   // Everything written so far, in the order it was written.
   const written: Entry[] = []
@@ -178,6 +187,12 @@ export const optimizeBreakpointDeltas = (cssStrings: string[]): string[] => {
     if (!css) return ''
 
     const entries = parse(stripComments(css))
+    if (!written.length) {
+      written.push(...entries)
+
+      return entries.map(write).join(' ')
+    }
+
     const kept: string[] = []
 
     // Whether the entry was written before and nothing after that undid it.

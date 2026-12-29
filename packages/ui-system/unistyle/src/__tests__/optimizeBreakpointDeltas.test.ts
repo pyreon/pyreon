@@ -263,5 +263,17 @@ describe('optimizeBreakpointDeltas', () => {
     it('run to the end when nothing closes them', () => {
       expect(optimizeBreakpointDeltas(['color: red; /* top: 0;', ''])[0]).toBe('color: red;')
     })
+
+    it('closes the text of the only breakpoint that has one, and leaves it as it is', () => {
+      const css = 'color:red;\n  &:hover { top: 0 }'
+      expect(optimizeBreakpointDeltas(['', css, ''])).toEqual(['', css, ''])
+      expect(optimizeBreakpointDeltas([' color: red ', ''])).toEqual(['color: red;', ''])
+      expect(optimizeBreakpointDeltas(['', ''])).toEqual(['', ''])
+    })
+
+    it('keeps what the first breakpoint says twice', () => {
+      const css = 'color: red; color: blue; color: red;'
+      expect(optimizeBreakpointDeltas([css, 'color: red; top: 0;'])).toEqual([css, 'top: 0;'])
+    })
   })
 })
