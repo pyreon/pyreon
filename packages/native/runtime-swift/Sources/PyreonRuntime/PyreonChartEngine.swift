@@ -428,13 +428,17 @@ public struct NameRow: Codable {
   public var at: [Double]
   public var left: Double
   public var room: Double
+  public var right: Double
+  public var height: Double
   public var fontSize: Double
   public var mode: String
-  public init(names: [String], at: [Double], left: Double, room: Double, fontSize: Double, mode: String) {
+  public init(names: [String], at: [Double], left: Double, room: Double, right: Double, height: Double, fontSize: Double, mode: String) {
     self.names = names
     self.at = at
     self.left = left
     self.room = room
+    self.right = right
+    self.height = height
     self.fontSize = fontSize
     self.mode = mode
   }
@@ -445,20 +449,22 @@ public struct NameFit: Codable {
   public var every: Int
   public var slantH: Double
   public var left: Double
-  public init(rotate: Double, every: Int, slantH: Double, left: Double) {
+  public var longest: Double
+  public init(rotate: Double, every: Int, slantH: Double, left: Double, longest: Double) {
     self.rotate = rotate
     self.every = every
     self.slantH = slantH
     self.left = left
+    self.longest = longest
   }
 }
 
 public struct LabelSample: Codable {
   public var widest: Double
-  public var need: Double
-  public init(widest: Double, need: Double) {
+  public var widths: [Double]
+  public init(widest: Double, widths: [Double]) {
     self.widest = widest
-    self.need = need
+    self.widths = widths
   }
 }
 
@@ -2774,9 +2780,11 @@ public struct BoxplotFrame: Codable {
 
 public struct HeatFrame: Codable {
   public var plot: PyreonChartRect
+  public var longestRow: Double
   public var colNames: NameFit
-  public init(plot: PyreonChartRect, colNames: NameFit) {
+  public init(plot: PyreonChartRect, longestRow: Double, colNames: NameFit) {
     self.plot = plot
+    self.longestRow = longestRow
     self.colNames = colNames
   }
 }
@@ -3467,6 +3475,10 @@ private let Y_TICK_SPACING = 40.0
 private let X_TICK_SPACING = 80.0
 
 private let LABEL_GAP = 6.0
+
+private let NAMES_SHARE = 0.4
+
+private let SAMPLED_FROM = 40
 
 private let POLYGON_CIRCLE_SIDES = 24
 
@@ -5366,19 +5378,62 @@ public func valueTickTarget(_ width: Double, _ height: Double, _ fontSize: Doubl
 
 public func fitNames(_ row: NameRow, _ measure: @escaping (String, Double) -> Double) -> NameFit {
     let n = row.names.count
-    let sample = labelSample(row.names, row.fontSize, LABEL_GAP, measure)
-    let overflow = sample.need > row.room && n > 1
-    if (row.mode == "rotate" && n > 0) || (row.mode == "auto" && overflow) {
+    let sample = labelSample(row.names, row.fontSize, measure)
+    if (row.mode == "rotate" && n > 0) || (row.mode == "auto" && !standUpright(row, sample)) {
       return slantNames(row, sample.widest, measure)
     }
-    return NameFit(rotate: 0.0, every: row.mode == "thin" && overflow ? ceilRatio(sample.need, row.room) : 1, slantH: 0.0, left: row.left)
+    var every = 1
+    if row.mode == "thin" {
+      if n > SAMPLED_FROM {
+        every = ceilRatio((sample.widest + LABEL_GAP) * Double(n), row.room)
+      }
+      while every < n && !standApart(row, sample, every) {
+        every = pyreonAdd(every, 1)
+      }
+    }
+    return NameFit(rotate: 0.0, every: every, slantH: 0.0, left: row.left, longest: 0.0)
+  }
+
+public func standApart(_ row: NameRow, _ sample: LabelSample, _ every: Int) -> Bool {
+    let n = row.names.count
+    let step = (row.room / Double(max(1, n))) * Double(every)
+    if n > SAMPLED_FROM {
+      return sample.widest + LABEL_GAP <= step
+    }
+    var i = 0
+    while pyreonAdd(i, every) < n {
+      let next = pyreonAdd(i, every)
+      let apart = next < row.at.count ? abs(row.at[next] - row.at[i]) * row.room : step
+      if (sample.widths[i] + sample.widths[next]) / 2.0 + LABEL_GAP > apart {
+        return false
+      }
+      i = next
+    }
+    return true
+  }
+
+public func standUpright(_ row: NameRow, _ sample: LabelSample) -> Bool {
+    let n = row.names.count
+    if n < 2 {
+      return true
+    }
+    if !standApart(row, sample, 1) {
+      return false
+    }
+    if n > SAMPLED_FROM {
+      return true
+    }
+    let band = row.room / Double(n)
+    return sample.widths[0] <= band + row.left * 2.0 && sample.widths[pyreonSub(n, 1)] <= band + row.right * 2.0
   }
 
 public func slantNames(_ row: NameRow, _ widest: Double, _ measure: (String, Double) -> Double) -> NameFit {
     let n = row.names.count
-    let slantH = max(0.0, (widest + row.fontSize) * 0.7071 - row.fontSize)
+    let limit = row.at.count > 0 ? widest : max(1.0, (row.height * NAMES_SHARE) / 0.7071 - row.fontSize)
+    let slantH = max(0.0, (min(widest, limit) + row.fontSize) * 0.7071 - row.fontSize)
+    var longest = widest > limit ? limit : 0.0
     if row.room <= 0.0 {
-      return NameFit(rotate: -45.0, every: 1, slantH: slantH, left: row.left)
+      return NameFit(rotate: -45.0, every: 1, slantH: slantH, left: row.left, longest: longest)
     }
     let end = row.left + row.room
     let everyIn = { (room: Double) -> Int in ceilRatio(row.fontSize * 1.3 * Double(n), room) }
@@ -5391,7 +5446,11 @@ public func slantNames(_ row: NameRow, _ widest: Double, _ measure: (String, Dou
       var i = 0
       while i < n {
         let share = i < row.at.count ? row.at[i] : (Double(i) + 0.5) / Double(n)
-        let reach = (measure(row.names[i], row.fontSize) + row.fontSize / 2.0) * 0.7071
+        let width = measure(row.names[i], row.fontSize)
+        if width > limit {
+          longest = limit
+        }
+        let reach = (min(width, limit) + row.fontSize / 2.0) * 0.7071
         if share < 1.0 {
           left = max(left, (reach - end * share) / (1.0 - share))
         }
@@ -5400,7 +5459,55 @@ public func slantNames(_ row: NameRow, _ widest: Double, _ measure: (String, Dou
       left = min(left, row.left + row.room / 2.0)
       next = everyIn(end - left)
     }
-    return NameFit(rotate: -45.0, every: every, slantH: slantH, left: left)
+    return NameFit(rotate: -45.0, every: every, slantH: slantH, left: left, longest: longest)
+  }
+
+public func namesWidth(_ widest: Double, _ chart: Double) -> Double { min(widest, chart * NAMES_SHARE) }
+
+public func shortName(_ name: String, _ room: Double, _ fontSize: Double, _ measure: (String, Double) -> Double) -> String {
+    var fits = 0
+    var over = name.utf16.count
+    while pyreonAdd(fits, 1) < over {
+      let half = floorRatio(Double(pyreonAdd(fits, over)), 2.0)
+      if measure("\(pyreonSlice(name, 0, half))...", fontSize) <= room {
+        fits = half
+      } else {
+        over = half
+      }
+    }
+    if fits > 0 && Double(Array(name.utf16)[Int(pyreonSub(fits, 1))]) >= 55296.0 && Double(Array(name.utf16)[Int(pyreonSub(fits, 1))]) < 56320.0 {
+      fits = pyreonSub(fits, 1)
+    }
+    return "\(pyreonSlice(name, 0, fits))..."
+  }
+
+public func shortNames(_ names: [String], _ every: Int, _ longest: Double, _ fontSize: Double, _ measure: @escaping (String, Double) -> Double) -> [String] {
+    if longest <= 0.0 {
+      return names
+    }
+    var out: [String] = []
+    for i in 0..<names.count {
+      let name = names[i]
+      out.append(pyreonRem(i, every) == 0 && measure(name, fontSize) > longest ? shortName(name, longest, fontSize, measure) : name)
+    }
+    return out
+  }
+
+public func labelsBelow(_ ticks: [Tick], _ every: Int, _ rotate: Double, _ y: Double, _ fill: String, _ size: Double) -> [PyreonDrawCmd] {
+    var out: [PyreonDrawCmd] = []
+    for i in 0..<ticks.count {
+      if pyreonRem(i, every) != 0 {
+        continue
+      }
+      let tick = ticks[i]
+      let at = PyreonChartPt(x: tick.pos, y: y)
+      if rotate != 0.0 {
+        out.append(PyreonDrawCmd(kind: "text", fill: fill, text: tick.label, at: at, size: size, align: "end", baseline: "middle", rotate: rotate))
+      } else {
+        out.append(PyreonDrawCmd(kind: "text", fill: fill, text: tick.label, at: at, size: size, align: "middle", baseline: "top"))
+      }
+    }
+    return out
   }
 
 public func fitRows(_ count: Int, _ height: Double, _ fontSize: Double) -> Int {
@@ -5428,8 +5535,9 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     let numericY = cfg.categories.count == 0 && cfg.xNumeric == true
     let sideLabels = numericY ? numericXTicks(0.0, cfg.height, autoTickCount(cfg.height, Y_TICK_SPACING)).map({ t in t.label }) : cfg.categories
     let provisionalLabels = cfg.horizontal == true ? cfg.showYAxis ? sideLabels : [] : cfg.showYAxis ? valueTicksY(cfg.height, 0.0).map({ t in t.label }) : []
-    let yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
-    let widest = yProvisional.widest
+    let yProvisional = labelSample(provisionalLabels, cfg.fontSize, measure)
+    let sideNames = cfg.horizontal == true && !numericY
+    let widest = sideNames ? namesWidth(yProvisional.widest, cfg.width) : yProvisional.widest
     let yTitleH = (cfg.yTitle.map { yTitle in yTitle != "" && cfg.showYAxis ? titleH : 0.0 } ?? 0.0)
     let yBand = (cfg.showYAxis ? widest + LABEL_GAP + tickLen : 0.0) + yTitleH
     let xTitleH = (cfg.xTitle.map { xTitle in xTitle != "" && cfg.showXAxis ? titleH : 0.0 } ?? 0.0)
@@ -5452,7 +5560,7 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     let hasNames = cfg.showXAxis && cfg.horizontal != true
     let xNumbers = hasNames && cfg.categories.count == 0 ? numericXTicks(0.0, provisionalW, xCount) : []
     let mode = (cfg.xLabels ?? "auto")
-    let fit = fitNames(NameRow(names: hasNames && cfg.categories.count > 0 ? cfg.categories : xNumbers.map({ t in t.label }), at: xNumbers.map({ t in t.pos / provisionalW }), left: left, room: provisionalW, fontSize: cfg.fontSize, mode: mode == "auto" && cfg.categories.count == 0 ? "thin" : mode), measure)
+    let fit = fitNames(NameRow(names: hasNames && cfg.categories.count > 0 ? cfg.categories : xNumbers.map({ t in t.label }), at: xNumbers.map({ t in t.pos / provisionalW }), left: left, room: provisionalW, right: right, height: cfg.height, fontSize: cfg.fontSize, mode: mode == "auto" && cfg.categories.count == 0 ? "thin" : mode), measure)
     var edgeLeft = 0.0
     var edgeRight = 0.0
     if cfg.showXAxis && fit.rotate == 0.0 && (cfg.horizontal == true || cfg.categories.count == 0) {
@@ -5475,38 +5583,34 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     let gutters = Gutters(left: leftG, right: rightG, top: padTop, bottom: bottom)
     let plot = PyreonChartRect(x: leftG, y: padTop, w: max(0.0, cfg.width - leftG - rightG), h: max(0.0, cfg.height - padTop - bottom))
     if cfg.horizontal == true {
-      let bandY = numericY ? numericXTicks(plot.y, plot.y + plot.h, autoTickCount(plot.h, Y_TICK_SPACING)) : bandTicksY(cfg.categories, plot)
+      let yEvery = fitRows(cfg.categories.count, plot.h, cfg.fontSize)
+      let longest = yProvisional.widest > widest || cfg.categories.count > SAMPLED_FROM ? widest : 0.0
+      let bandY = numericY ? numericXTicks(plot.y, plot.y + plot.h, autoTickCount(plot.h, Y_TICK_SPACING)) : bandTicksY(shortNames(cfg.categories, yEvery, longest, cfg.fontSize, measure), plot)
       let yTicks = cfg.showYAxis ? bandY : []
       let xTicks = cfg.showXAxis ? makeTicks(cfg.yDomain, plot.x, plot.x + plot.w, yCount, cfg.yFormat) : []
-      let yEvery = fitRows(cfg.categories.count, plot.h, cfg.fontSize)
       return PlotLayout(plot: plot, xTicks: xTicks, yTicks: yTicks, y2Ticks: [], xDomainUsed: cfg.xDomain, xLabelRotate: 0.0, xLabelEvery: 1, yLabelEvery: yEvery, gutters: gutters)
     }
     let yTicks = cfg.showYAxis ? valueTicksY(plot.y + plot.h, plot.y) : []
-    let xTicks = cfg.showXAxis ? cfg.categories.count > 0 ? bandTicks(cfg.categories, plot) : numericXTicks(plot.x, plot.x + plot.w, xCount) : []
+    let xTicks = cfg.showXAxis ? cfg.categories.count > 0 ? bandTicks(shortNames(cfg.categories, fit.every, fit.longest, cfg.fontSize, measure), plot) : numericXTicks(plot.x, plot.x + plot.w, xCount) : []
     let y2Ticks = hasY2 ? makeTicks(y2dom, plot.y + plot.h, plot.y, yCount, cfg.y2Format) : []
     return PlotLayout(plot: plot, xTicks: xTicks, yTicks: yTicks, y2Ticks: y2Ticks, xDomainUsed: cfg.xDomain, xLabelRotate: fit.rotate, xLabelEvery: fit.every, yLabelEvery: 1, gutters: gutters)
   }
 
-public func labelSample(_ labels: [String], _ fontSize: Double, _ gap: Double, _ measure: (String, Double) -> Double) -> LabelSample {
+public func labelSample(_ labels: [String], _ fontSize: Double, _ measure: (String, Double) -> Double) -> LabelSample {
     let n = labels.count
-    let step = n > 40 ? floorRatio(Double(n) * 1.0, 40.0) : 1
+    let step = n > SAMPLED_FROM ? floorRatio(Double(n) * 1.0, 40.0) : 1
+    var widths: [Double] = []
     var widest = 0.0
-    var need = 0.0
-    var sampled = 0.0
     var i = 0
     while i < n {
       let w = measure(labels[i], fontSize)
-      need = need + w + gap
+      widths.append(w)
       if w > widest {
         widest = w
       }
-      sampled = sampled + 1.0
       i = pyreonAdd(i, step)
     }
-    if step > 1 && sampled > 0.0 {
-      need = (need * (Double(n) * 1.0)) / sampled
-    }
-    return LabelSample(widest: widest, need: need)
+    return LabelSample(widest: widest, widths: widths)
   }
 
 public func intRatio(_ num: Double, _ den: Double) -> IntRatio {
@@ -7452,17 +7556,8 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
     for tick in l.y2Ticks {
       out.append(PyreonDrawCmd(kind: "text", fill: t.label, text: tick.label, at: PyreonChartPt(x: plot.x + plot.w + 6.0, y: tick.pos), size: t.fontSize, align: "start", baseline: "middle"))
     }
-    let xLabelY = xAxisY + 6.0
-    for ti in 0..<l.xTicks.count {
-      let tick = l.xTicks[ti]
-      if l.xLabelEvery > 1 && pyreonRem(ti, l.xLabelEvery) != 0 {
-        continue
-      }
-      if l.xLabelRotate != 0.0 {
-        out.append(PyreonDrawCmd(kind: "text", fill: t.label, text: tick.label, at: PyreonChartPt(x: tick.pos, y: xLabelY), size: t.fontSize, align: "end", baseline: "middle", rotate: l.xLabelRotate))
-      } else {
-        out.append(PyreonDrawCmd(kind: "text", fill: t.label, text: tick.label, at: PyreonChartPt(x: tick.pos, y: xLabelY), size: t.fontSize, align: "middle", baseline: "top"))
-      }
+    for c in labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, xAxisY + 6.0, t.label, t.fontSize) {
+      out.append(c)
     }
     let xTitle = (spec.xTitle ?? "")
     if xTitle != "" && spec.showXAxis {
@@ -12873,16 +12968,8 @@ public func renderCandlestickChart(_ candles: [Ohlc], _ w: Double, _ h: Double, 
       cmds.append(PyreonDrawCmd(kind: "line", from: PyreonChartPt(x: l.plot.x, y: tick.pos), to: PyreonChartPt(x: l.plot.x + l.plot.w, y: tick.pos), stroke: theme.grid, width: 1.0))
       cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: tick.label, at: PyreonChartPt(x: l.plot.x - 6.0, y: tick.pos), size: theme.fontSize, align: "end", baseline: "middle"))
     }
-    for ti in 0..<l.xTicks.count {
-      let tick = l.xTicks[ti]
-      if l.xLabelEvery > 1 && pyreonRem(ti, l.xLabelEvery) != 0 {
-        continue
-      }
-      if l.xLabelRotate != 0.0 {
-        cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: tick.label, at: PyreonChartPt(x: tick.pos, y: l.plot.y + l.plot.h + 6.0), size: theme.fontSize, align: l.xLabelRotate < 0.0 ? "end" : "start", baseline: "middle", rotate: l.xLabelRotate))
-      } else {
-        cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: tick.label, at: PyreonChartPt(x: tick.pos, y: l.plot.y + l.plot.h + 6.0), size: theme.fontSize, align: "middle", baseline: "top"))
-      }
+    for c in labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, l.plot.y + l.plot.h + 6.0, theme.label, theme.fontSize) {
+      cmds.append(c)
     }
     let body = renderCandles(candles, l.plot, f.domain, CandleOptions(upColor: (options?.upColor ?? theme.positive), downColor: (options?.downColor ?? theme.negative), widthRatio: options?.widthRatio))
     for c in body {
@@ -13056,8 +13143,8 @@ public func renderBoxplotChart(_ rows: [FiveNumber], _ width: Double, _ height: 
       out.append(PyreonDrawCmd(kind: "line", from: PyreonChartPt(x: l.plot.x, y: tick.pos), to: PyreonChartPt(x: l.plot.x + l.plot.w, y: tick.pos), stroke: theme.grid, width: 1.0))
       out.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: tick.label, at: PyreonChartPt(x: l.plot.x - 6.0, y: tick.pos), size: theme.fontSize, align: "end", baseline: "middle"))
     }
-    for tick in l.xTicks {
-      out.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: tick.label, at: PyreonChartPt(x: tick.pos, y: l.plot.y + l.plot.h + 6.0), size: theme.fontSize, align: "middle", baseline: "top"))
+    for c in labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, l.plot.y + l.plot.h + 6.0, theme.label, theme.fontSize) {
+      out.append(c)
     }
     let p = (progress ?? options.progress)
     let opts = BoxplotOptions(fill: options.fill, stroke: options.stroke, widthRatio: options.widthRatio, outlierRadius: options.outlierRadius, progress: p)
@@ -13122,11 +13209,12 @@ public func heatFrameFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize:
         widest = lw
       }
     }
-    let rowsW = widest + 8.0
-    let colNames = fitNames(NameRow(names: grid.cols, at: [], left: rowsW, room: max(0.0, w - rowsW - 4.0), fontSize: fontSize, mode: "auto"), measure)
+    let rowsW = namesWidth(widest, w)
+    let before = rowsW + 8.0
+    let colNames = fitNames(NameRow(names: grid.cols, at: [], left: before, room: max(0.0, w - before - 4.0), right: 4.0, height: h, fontSize: fontSize, mode: "auto"), measure)
     let left = colNames.left
     let bottom = fontSize + 8.0 + colNames.slantH
-    return HeatFrame(plot: PyreonChartRect(x: left, y: 4.0, w: max(0.0, w - left - 4.0), h: max(0.0, h - 4.0 - bottom)), colNames: colNames)
+    return HeatFrame(plot: PyreonChartRect(x: left, y: 4.0, w: max(0.0, w - left - 4.0), h: max(0.0, h - 4.0 - bottom)), longestRow: widest > rowsW ? max(rowsW, left - 8.0) : 0.0, colNames: colNames)
   }
 
 public func heatPlotFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: Double, _ measure: @escaping (String, Double) -> Double) -> PyreonChartRect { heatFrameFor(grid, w, h, fontSize, measure).plot }
@@ -13144,29 +13232,18 @@ public func renderHeatChart(_ grid: HeatGrid, _ w: Double, _ h: Double, _ theme:
     for _ in 0..<grid.rows.count {
       nrF += 1.0
     }
-    var ncF = 0.0
-    for _ in 0..<grid.cols.count {
-      ncF += 1.0
-    }
     let rowStep = plot.h / max(1.0, nrF)
-    let colStep = plot.w / max(1.0, ncF)
     let everyRow = fitRows(grid.rows.count, plot.h, theme.fontSize)
+    let rowNames = shortNames(grid.rows, everyRow, frame.longestRow, theme.fontSize, measure)
     for i in 0..<grid.rows.count {
       if pyreonRem(i, everyRow) != 0 {
         continue
       }
-      cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: grid.rows[i], at: PyreonChartPt(x: plot.x - 4.0, y: plot.y + rowStep * (Double(i) + 0.5)), size: theme.fontSize, align: "end", baseline: "middle"))
+      cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: rowNames[i], at: PyreonChartPt(x: plot.x - 4.0, y: plot.y + rowStep * (Double(i) + 0.5)), size: theme.fontSize, align: "end", baseline: "middle"))
     }
-    for i in 0..<grid.cols.count {
-      if pyreonRem(i, colNames.every) != 0 {
-        continue
-      }
-      let at = PyreonChartPt(x: plot.x + colStep * (Double(i) + 0.5), y: plot.y + plot.h + 4.0)
-      if colNames.rotate != 0.0 {
-        cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: grid.cols[i], at: at, size: theme.fontSize, align: "end", baseline: "middle", rotate: colNames.rotate))
-      } else {
-        cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: grid.cols[i], at: at, size: theme.fontSize, align: "middle", baseline: "top"))
-      }
+    let ticks = bandTicks(shortNames(grid.cols, colNames.every, colNames.longest, theme.fontSize, measure), plot)
+    for c in labelsBelow(ticks, colNames.every, colNames.rotate, plot.y + plot.h + 4.0, theme.label, theme.fontSize) {
+      cmds.append(c)
     }
     return cmds
   }

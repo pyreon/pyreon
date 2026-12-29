@@ -2328,6 +2328,22 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
         }
       },
       {
+        "name": "right",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "height",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
         "name": "fontSize",
         "type": {
           "kind": "typeRef",
@@ -2376,6 +2392,14 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
           "name": "Double",
           "args": []
         }
+      },
+      {
+        "name": "longest",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
       }
     ],
     "external": true
@@ -2392,11 +2416,14 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
         }
       },
       {
-        "name": "need",
+        "name": "widths",
         "type": {
-          "kind": "typeRef",
-          "name": "Double",
-          "args": []
+          "kind": "array",
+          "element": {
+            "kind": "typeRef",
+            "name": "Double",
+            "args": []
+          }
         }
       }
     ],
@@ -12306,6 +12333,14 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
         "type": {
           "kind": "typeRef",
           "name": "PyreonChartRect",
+          "args": []
+        }
+      },
+      {
+        "name": "longestRow",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
           "args": []
         }
       },

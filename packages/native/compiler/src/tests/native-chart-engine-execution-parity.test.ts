@@ -29,10 +29,15 @@ describe('chart engine — the changed functions run the same on the web, Swift 
   const web = runWeb(CORPUS)
 
   it('the web results are real answers (no case threw)', () => {
-    expect(names.length).toBe(37)
+    expect(names.length).toBe(39)
     for (const [i, w] of web.entries()) expect(w, names[i]).not.toMatch(/^<THROW/)
     expect(web[names.indexOf('c_count_to_double')]).toBe('-3,0,5')
     expect(web[names.indexOf('c_count_of')]).toBe('0,0,3')
+    // Whether names stand or slant, and which of them are drawn; then the room they leave to the plot.
+    expect(web[names.indexOf('c_names_fit_as_pairs')]).toBe('0/1,-45/1,0/1,-45/1,-45/1,0/2,0/2')
+    expect(web[names.indexOf('c_long_names')]).toBe(
+      '138/170/171 Customers who came b...;Teams 🚀🚀🚀🚀🚀🚀🚀...;New|29.733/278.267/102 Customers who c...;Teams 🚀🚀🚀🚀...;New',
+    )
     // Only negative values: each bar hangs from zero, at the top of a vertical and on the right of a horizontal chart.
     expect(web[names.indexOf('c_negative_bars')]).toBe(
       '24.25,8,145.5,292 218.25,8,145.5,146|0,26.25,388,109.5 194,172.25,194,109.5|24.25,8,145.5,292 218.25,8,145.5,146|0,26.25,388,109.5 194,172.25,194,109.5',

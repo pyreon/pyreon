@@ -232,8 +232,8 @@ export function c_heat_render_and_hit(): string {
 export function c_fit_names(): string {
   const names = ['Customer retention', 'Warehouse', 'Payment service', 'Support', 'Quarterly report', 'Logistics']
   const wide = (t: string, s: Double): Double => t.length * s * 0.5
-  const show = (f: NameFit): string => [f.rotate, f.slantH, f.left].map((v) => r3(v)).join('/') + '/' + String(f.every)
-  const fit = (room: Double, mode: string, at: Double[]): NameFit => fitNames({ names: names, at: at, left: 20.0, room: room, fontSize: 11.0, mode: mode }, wide)
+  const show = (f: NameFit): string => [f.rotate, f.slantH, f.left, f.longest].map((v) => r3(v)).join('/') + '/' + String(f.every)
+  const fit = (room: Double, mode: string, at: Double[]): NameFit => fitNames({ names: names, at: at, left: 20.0, room: room, right: 12.0, height: 200.0, fontSize: 11.0, mode: mode }, wide)
   return [
     fit(900.0, 'auto', []),
     fit(300.0, 'auto', []),
@@ -242,6 +242,29 @@ export function c_fit_names(): string {
     fit(50.0, 'all', []),
     fit(300.0, 'rotate', [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]),
   ].map((f) => show(f)).join(',')
+}
+
+/** Names fit as pairs of neighbours, 10 px per letter in places of 100 px: just enough room, a little too little, and too little at the left and right edge. */
+export function c_names_fit_as_pairs(): string {
+  const fit = (letters: number[], mode: string): string => {
+    const names = letters.map((n) => 'xxxxxxxxxxxxxxxxxxxx'.slice(0, n))
+    const f = fitNames({ names: names, at: [], left: 20.0, room: Number(letters.length) * 100.0, right: 12.0, height: 1000.0, fontSize: 10.0, mode: mode }, (t: string, s: Double): Double => t.length * s)
+    return r3(f.rotate) + '/' + String(f.every)
+  }
+  return [fit([2, 16, 2, 2], 'auto'), fit([2, 17, 2, 2], 'auto'), fit([14, 2, 2], 'auto'), fit([15, 2, 2], 'auto'), fit([2, 2, 13], 'auto'), fit([2, 19, 2, 19, 2], 'thin'), fit([15, 15, 15, 15], 'thin')].join(',')
+}
+
+/** The names beside a horizontal chart 320 px wide and under a chart 200 px high: they are shortened, also beside an emoji, and the plot keeps its room. */
+export function c_long_names(): string {
+  const names = ['Customers who came back within a month', 'Teams \u{1F680}\u{1F680}\u{1F680}\u{1F680}\u{1F680}\u{1F680}\u{1F680}\u{1F680}\u{1F680}\u{1F680}\u{1F680}\u{1F680}', 'New']
+  const series: Series[] = [{ kind: 'bars', label: 'a', values: [3.0, 2.0, 1.0], color: '#111', width: 1.0, radius: 1.0 }]
+  const show = (horizontal: boolean): string => {
+    const spec: ChartSpec = { width: 320.0, height: 200.0, series: series, categories: names, theme: defaultTheme, showXAxis: true, showYAxis: true, showGrid: false, horizontal: horizontal }
+    const l = layoutChart(spec, (t: string, s: Double): Double => t.length * s * 0.5)
+    const ticks = horizontal ? l.yTicks : l.xTicks
+    return [l.plot.x, l.plot.w, l.plot.h].map((v) => r3(v)).join('/') + ' ' + ticks.map((t) => t.label).join(';')
+  }
+  return show(true) + '|' + show(false)
 }
 
 export function c_fit_rows(): string {

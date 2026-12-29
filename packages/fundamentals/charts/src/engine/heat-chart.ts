@@ -4,10 +4,10 @@
 
 import { buildHeatGrid, hitHeatCell, renderHeat } from './heat'
 import type { HeatGrid } from './heat'
-import { fitNames, fitRows } from './layout'
+import { bandTicks, fitNames, fitRows, labelsBelow, namesWidth, shortNames } from './layout'
 import type { NameFit } from './layout'
 import type { ChartTheme } from './render'
-import type { Domain, Double, DrawCmd, MeasureText, Pt, Rect } from './types'
+import type { Domain, Double, DrawCmd, MeasureText, Rect } from './types'
 import { isFiniteNumber } from './scale'
 
 /**
@@ -58,13 +58,16 @@ export function heatGridFrom(xs: string[], ys: string[], values: Double[]): Heat
 /** The plot rect of a heatmap and how its column names fit under it. */
 export interface HeatFrame {
   plot: Rect
+  /** Row names that are wider end in an ellipsis; 0 when all of them are drawn whole. */
+  longestRow: Double
   colNames: NameFit
 }
 
 /**
  * The frame for a given size: gutters sized from the actual labels (rows on
- * the left, columns along the bottom). Column names that have too little room
- * slant, and some are left out, by the same rule as on the axis of `<Chart>`.
+ * the left, columns along the bottom). Names that have too little room do what
+ * they do on the axes of `<Chart>`: row names end in an ellipsis, column names
+ * slant, and some are left out.
  */
 export function heatFrameFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure: MeasureText): HeatFrame {
   let widest = 0.0
@@ -72,12 +75,13 @@ export function heatFrameFor(grid: HeatGrid, w: Double, h: Double, fontSize: Dou
     const lw = measure(r, fontSize)
     if (lw > widest) widest = lw
   }
-  const rowsW = widest + 8.0
-  const colNames = fitNames({ names: grid.cols, at: [], left: rowsW, room: Math.max(0.0, w - rowsW - 4.0), fontSize, mode: 'auto' }, measure)
+  const rowsW = namesWidth(widest, w)
+  const before = rowsW + 8.0
+  const colNames = fitNames({ names: grid.cols, at: [], left: before, room: Math.max(0.0, w - before - 4.0), right: 4.0, height: h, fontSize, mode: 'auto' }, measure)
   const left = colNames.left
   const bottom = fontSize + 8.0 + colNames.slantH
 
-  return { plot: { x: left, y: 4.0, w: Math.max(0.0, w - left - 4.0), h: Math.max(0.0, h - 4.0 - bottom) }, colNames }
+  return { plot: { x: left, y: 4.0, w: Math.max(0.0, w - left - 4.0), h: Math.max(0.0, h - 4.0 - bottom) }, longestRow: widest > rowsW ? Math.max(rowsW, left - 8.0) : 0.0, colNames }
 }
 
 /** The plot rect of `heatFrameFor`. Shared by the draw and the hit test, so a hit can never disagree with the paint. */
@@ -115,21 +119,15 @@ export function renderHeatChart(
   for (const c of cells) cmds.push(c)
   let nrF = 0.0
   for (let i = 0; i < grid.rows.length; i++) nrF += 1.0
-  let ncF = 0.0
-  for (let i = 0; i < grid.cols.length; i++) ncF += 1.0
   const rowStep = plot.h / Math.max(1.0, nrF)
-  const colStep = plot.w / Math.max(1.0, ncF)
   const everyRow = fitRows(grid.rows.length, plot.h, theme.fontSize)
+  const rowNames = shortNames(grid.rows, everyRow, frame.longestRow, theme.fontSize, measure)
   for (let i = 0; i < grid.rows.length; i++) {
     if (i % everyRow !== 0) continue
-    cmds.push({ kind: 'text', text: grid.rows[i]!, at: { x: plot.x - 4.0, y: plot.y + rowStep * (Number(i) + 0.5) }, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle' })
+    cmds.push({ kind: 'text', text: rowNames[i]!, at: { x: plot.x - 4.0, y: plot.y + rowStep * (Number(i) + 0.5) }, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle' })
   }
-  for (let i = 0; i < grid.cols.length; i++) {
-    if (i % colNames.every !== 0) continue
-    const at: Pt = { x: plot.x + colStep * (Number(i) + 0.5), y: plot.y + plot.h + 4.0 }
-    if (colNames.rotate !== 0.0) cmds.push({ kind: 'text', text: grid.cols[i]!, at, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle', rotate: colNames.rotate })
-    else cmds.push({ kind: 'text', text: grid.cols[i]!, at, fill: theme.label, size: theme.fontSize, align: 'middle', baseline: 'top' })
-  }
+  const ticks = bandTicks(shortNames(grid.cols, colNames.every, colNames.longest, theme.fontSize, measure), plot)
+  for (const c of labelsBelow(ticks, colNames.every, colNames.rotate, plot.y + plot.h + 4.0, theme.label, theme.fontSize)) cmds.push(c)
 
   return cmds
 }

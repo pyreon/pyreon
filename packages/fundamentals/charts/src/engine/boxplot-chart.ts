@@ -6,7 +6,7 @@
 import { boxplotExtent, hitBox, renderBoxplot } from './boxplot'
 import type { BoxplotOptions, FiveNumber } from './boxplot'
 import type { Formatter } from './format'
-import { computeLayout, valueTickTarget } from './layout'
+import { computeLayout, labelsBelow, valueTickTarget } from './layout'
 import type { LayoutConfig, PlotLayout } from './layout'
 import type { ChartTheme } from './render'
 import { niceDomain } from './scale'
@@ -55,9 +55,7 @@ export function renderBoxplotChart(rows: readonly FiveNumber[], width: Double, h
     out.push({ kind: 'line', from: { x: l.plot.x, y: tick.pos }, to: { x: l.plot.x + l.plot.w, y: tick.pos }, stroke: theme.grid, width: 1.0 })
     out.push({ kind: 'text', text: tick.label, at: { x: l.plot.x - 6.0, y: tick.pos }, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle' })
   }
-  for (const tick of l.xTicks) {
-    out.push({ kind: 'text', text: tick.label, at: { x: tick.pos, y: l.plot.y + l.plot.h + 6.0 }, fill: theme.label, size: theme.fontSize, align: 'middle', baseline: 'top' })
-  }
+  for (const c of labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, l.plot.y + l.plot.h + 6.0, theme.label, theme.fontSize)) out.push(c)
   const p = progress ?? options.progress
   const opts: BoxplotOptions = { fill: options.fill, stroke: options.stroke, widthRatio: options.widthRatio, outlierRadius: options.outlierRadius, progress: p }
   for (const c of renderBoxplot(rows, l.plot, f.domain, opts)) out.push(c)

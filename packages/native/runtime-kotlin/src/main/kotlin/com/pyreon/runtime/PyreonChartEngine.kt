@@ -68,11 +68,11 @@ data class PlotLayout(var plot: PyreonChartRect, var xTicks: List<Tick>, var yTi
 
 data class LayoutConfig(var width: Double, var height: Double, var xDomain: Domain, var yDomain: Domain, var categories: List<String>, var fontSize: Double, var xTickCount: Double, var yTickCount: Double, var showXAxis: Boolean, var showYAxis: Boolean, var rightReserve: Double? = null, var yFormat: ((Double) -> String)? = null, var xFormat: ((Double) -> String)? = null, var xTime: Boolean? = null, var y2Domain: Domain? = null, var y2Format: ((Double) -> String)? = null, var horizontal: Boolean? = null, var xTitle: String? = null, var yTitle: String? = null, var y2Title: String? = null, var yLog: Boolean? = null, var yLogMin: Double? = null, var yLogMax: Double? = null, var yViewTicks: ((Domain, Double, Double, Double, ((Double) -> String)?) -> List<Tick>)? = null, var yViewReal: Domain? = null, var xViewTicks: ((Domain, Double, Double, Double, ((Double) -> String)?) -> List<Tick>)? = null, var xViewReal: Domain? = null, var xNumeric: Boolean? = null, var yTime: Boolean? = null, var xLabels: String? = null)
 
-data class NameRow(var names: List<String>, var at: List<Double>, var left: Double, var room: Double, var fontSize: Double, var mode: String)
+data class NameRow(var names: List<String>, var at: List<Double>, var left: Double, var room: Double, var right: Double, var height: Double, var fontSize: Double, var mode: String)
 
-data class NameFit(var rotate: Double, var every: Long, var slantH: Double, var left: Double)
+data class NameFit(var rotate: Double, var every: Long, var slantH: Double, var left: Double, var longest: Double)
 
-data class LabelSample(var widest: Double, var need: Double)
+data class LabelSample(var widest: Double, var widths: List<Double>)
 
 data class IntRatio(var k: Long, var kd: Double)
 
@@ -330,7 +330,7 @@ data class BoxplotOptions(var fill: String? = null, var stroke: String? = null, 
 
 data class BoxplotFrame(var domain: Domain, var layout: PlotLayout)
 
-data class HeatFrame(var plot: PyreonChartRect, var colNames: NameFit)
+data class HeatFrame(var plot: PyreonChartRect, var longestRow: Double, var colNames: NameFit)
 
 data class HeatSelection(var domain: Domain? = null, var inRange: Domain? = null, var outBands: List<Double>? = null, var outColor: String? = null)
 
@@ -439,6 +439,10 @@ private val Y_TICK_SPACING = 40.0
 private val X_TICK_SPACING = 80.0
 
 private val LABEL_GAP = 6.0
+
+private val NAMES_SHARE = 0.4
+
+private val SAMPLED_FROM = 40L
 
 private val POLYGON_CIRCLE_SIDES = 24L
 
@@ -2338,19 +2342,62 @@ fun valueTickTarget(width: Double, height: Double, fontSize: Double, horizontal:
 
 fun fitNames(row: NameRow, measure: (String, Double) -> Double): NameFit {
     val n = row.names.length
-    val sample = labelSample(row.names, row.fontSize, LABEL_GAP, measure)
-    val overflow = sample.need > row.room && n > 1L
-    if ((row.mode == "rotate" && n > 0L) || (row.mode == "auto" && overflow)) {
+    val sample = labelSample(row.names, row.fontSize, measure)
+    if ((row.mode == "rotate" && n > 0L) || (row.mode == "auto" && !standUpright(row, sample))) {
       return slantNames(row, sample.widest, measure)
     }
-    return NameFit(rotate = 0.0, every = if (row.mode == "thin" && overflow) ceilRatio(sample.need, row.room) else 1L, slantH = 0.0, left = row.left)
+    var every = 1L
+    if (row.mode == "thin") {
+      if (n > SAMPLED_FROM) {
+        every = ceilRatio((sample.widest + LABEL_GAP) * (n).toDouble(), row.room)
+      }
+      while (every < n && !standApart(row, sample, every)) {
+        every = pyreonAdd(every, 1L)
+      }
+    }
+    return NameFit(rotate = 0.0, every = every, slantH = 0.0, left = row.left, longest = 0.0)
+  }
+
+fun standApart(row: NameRow, sample: LabelSample, every: Long): Boolean {
+    val n = row.names.length
+    val step = (row.room / (Math.max(1L, n)).toDouble()) * (every).toDouble()
+    if (n > SAMPLED_FROM) {
+      return sample.widest + LABEL_GAP <= step
+    }
+    var i = 0L
+    while (pyreonAdd(i, every) < n) {
+      val next = pyreonAdd(i, every)
+      val apart = if (next < row.at.length) Math.abs(row.at[(next).toInt()] - row.at[(i).toInt()]) * row.room else step
+      if ((sample.widths[(i).toInt()] + sample.widths[(next).toInt()]) / 2.0 + LABEL_GAP > apart) {
+        return false
+      }
+      i = next
+    }
+    return true
+  }
+
+fun standUpright(row: NameRow, sample: LabelSample): Boolean {
+    val n = row.names.length
+    if (n < 2L) {
+      return true
+    }
+    if (!standApart(row, sample, 1L)) {
+      return false
+    }
+    if (n > SAMPLED_FROM) {
+      return true
+    }
+    val band = row.room / (n).toDouble()
+    return sample.widths[0] <= band + row.left * 2.0 && sample.widths[(pyreonSub(n, 1L)).toInt()] <= band + row.right * 2.0
   }
 
 fun slantNames(row: NameRow, widest: Double, measure: (String, Double) -> Double): NameFit {
     val n = row.names.length
-    val slantH = Math.max(0.0, (widest + row.fontSize) * 0.7071 - row.fontSize)
+    val limit = if (row.at.length > 0L) widest else Math.max(1.0, (row.height * NAMES_SHARE) / 0.7071 - row.fontSize)
+    val slantH = Math.max(0.0, (Math.min(widest, limit) + row.fontSize) * 0.7071 - row.fontSize)
+    var longest = if (widest > limit) limit else 0.0
     if (row.room <= 0.0) {
-      return NameFit(rotate = -45.0, every = 1L, slantH = slantH, left = row.left)
+      return NameFit(rotate = -45.0, every = 1L, slantH = slantH, left = row.left, longest = longest)
     }
     val end = row.left + row.room
     val everyIn = { room: Double -> ceilRatio(row.fontSize * 1.3 * (n).toDouble(), room) }
@@ -2363,7 +2410,11 @@ fun slantNames(row: NameRow, widest: Double, measure: (String, Double) -> Double
       var i = 0L
       while (i < n) {
         val share = if (i < row.at.length) row.at[(i).toInt()] else ((i).toDouble() + 0.5) / (n).toDouble()
-        val reach = (measure(row.names[(i).toInt()], row.fontSize) + row.fontSize / 2.0) * 0.7071
+        val width = measure(row.names[(i).toInt()], row.fontSize)
+        if (width > limit) {
+          longest = limit
+        }
+        val reach = (Math.min(width, limit) + row.fontSize / 2.0) * 0.7071
         if (share < 1.0) {
           left = Math.max(left, (reach - end * share) / (1.0 - share))
         }
@@ -2372,7 +2423,55 @@ fun slantNames(row: NameRow, widest: Double, measure: (String, Double) -> Double
       left = Math.min(left, row.left + row.room / 2.0)
       next = everyIn(end - left)
     }
-    return NameFit(rotate = -45.0, every = every, slantH = slantH, left = left)
+    return NameFit(rotate = -45.0, every = every, slantH = slantH, left = left, longest = longest)
+  }
+
+fun namesWidth(widest: Double, chart: Double): Double = Math.min(widest, chart * NAMES_SHARE)
+
+fun shortName(name: String, room: Double, fontSize: Double, measure: (String, Double) -> Double): String {
+    var fits = 0L
+    var over = name.length.toLong()
+    while (pyreonAdd(fits, 1L) < over) {
+      val half = floorRatio((pyreonAdd(fits, over)).toDouble(), 2.0)
+      if (measure("${pyreonSlice(name, 0L, half)}...", fontSize) <= room) {
+        fits = half
+      } else {
+        over = half
+      }
+    }
+    if (fits > 0L && name[(pyreonSub(fits, 1L)).toInt()].code.toDouble() >= 55296.0 && name[(pyreonSub(fits, 1L)).toInt()].code.toDouble() < 56320.0) {
+      fits = pyreonSub(fits, 1L)
+    }
+    return "${pyreonSlice(name, 0L, fits)}..."
+  }
+
+fun shortNames(names: List<String>, every: Long, longest: Double, fontSize: Double, measure: (String, Double) -> Double): List<String> {
+    if (longest <= 0.0) {
+      return names
+    }
+    val out: MutableList<String> = mutableListOf()
+    for (i in 0L until names.length) {
+      val name = names[(i).toInt()]
+      out.add(if (pyreonRem(i, every) == 0L && measure(name, fontSize) > longest) shortName(name, longest, fontSize, measure) else name)
+    }
+    return out
+  }
+
+fun labelsBelow(ticks: List<Tick>, every: Long, rotate: Double, y: Double, fill: String, size: Double): List<PyreonDrawCmd> {
+    val out: MutableList<PyreonDrawCmd> = mutableListOf()
+    for (i in 0L until ticks.length) {
+      if (pyreonRem(i, every) != 0L) {
+        continue
+      }
+      val tick = ticks[(i).toInt()]
+      val at = PyreonChartPt(x = tick.pos, y = y)
+      if (rotate != 0.0) {
+        out.add(PyreonDrawCmd(kind = "text", fill = fill, text = tick.label, at = at, size = size, align = "end", baseline = "middle", rotate = rotate))
+      } else {
+        out.add(PyreonDrawCmd(kind = "text", fill = fill, text = tick.label, at = at, size = size, align = "middle", baseline = "top"))
+      }
+    }
+    return out
   }
 
 fun fitRows(count: Long, height: Double, fontSize: Double): Long {
@@ -2400,8 +2499,9 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
     val numericY = cfg.categories.length == 0L && cfg.xNumeric == true
     val sideLabels = if (numericY) numericXTicks(0.0, cfg.height, autoTickCount(cfg.height, Y_TICK_SPACING)).map({ t -> t.label }) else cfg.categories
     val provisionalLabels = if (cfg.horizontal == true) if (cfg.showYAxis) sideLabels else listOf() else if (cfg.showYAxis) valueTicksY(cfg.height, 0.0).map({ t -> t.label }) else listOf()
-    val yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
-    val widest = yProvisional.widest
+    val yProvisional = labelSample(provisionalLabels, cfg.fontSize, measure)
+    val sideNames = cfg.horizontal == true && !numericY
+    val widest = if (sideNames) namesWidth(yProvisional.widest, cfg.width) else yProvisional.widest
     val yTitleH = when (val yTitle = cfg.yTitle) { null -> 0.0 else -> if (yTitle != "" && cfg.showYAxis) titleH else 0.0 }
     val yBand = (if (cfg.showYAxis) widest + LABEL_GAP + tickLen else 0.0) + yTitleH
     val xTitleH = when (val xTitle = cfg.xTitle) { null -> 0.0 else -> if (xTitle != "" && cfg.showXAxis) titleH else 0.0 }
@@ -2424,7 +2524,7 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
     val hasNames = cfg.showXAxis && cfg.horizontal != true
     val xNumbers = if (hasNames && cfg.categories.length == 0L) numericXTicks(0.0, provisionalW, xCount) else listOf()
     val mode = (cfg.xLabels ?: "auto")
-    val fit = fitNames(NameRow(names = if (hasNames && cfg.categories.length > 0L) cfg.categories else xNumbers.map({ t -> t.label }), at = xNumbers.map({ t -> t.pos / provisionalW }), left = left, room = provisionalW, fontSize = cfg.fontSize, mode = if (mode == "auto" && cfg.categories.length == 0L) "thin" else mode), measure)
+    val fit = fitNames(NameRow(names = if (hasNames && cfg.categories.length > 0L) cfg.categories else xNumbers.map({ t -> t.label }), at = xNumbers.map({ t -> t.pos / provisionalW }), left = left, room = provisionalW, right = right, height = cfg.height, fontSize = cfg.fontSize, mode = if (mode == "auto" && cfg.categories.length == 0L) "thin" else mode), measure)
     var edgeLeft = 0.0
     var edgeRight = 0.0
     if (cfg.showXAxis && fit.rotate == 0.0 && (cfg.horizontal == true || cfg.categories.length == 0L)) {
@@ -2447,38 +2547,34 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
     val gutters = Gutters(left = leftG, right = rightG, top = padTop, bottom = bottom)
     val plot = PyreonChartRect(x = leftG, y = padTop, w = Math.max(0.0, cfg.width - leftG - rightG), h = Math.max(0.0, cfg.height - padTop - bottom))
     if (cfg.horizontal == true) {
-      val bandY = if (numericY) numericXTicks(plot.y, plot.y + plot.h, autoTickCount(plot.h, Y_TICK_SPACING)) else bandTicksY(cfg.categories, plot)
+      val yEvery = fitRows(cfg.categories.length, plot.h, cfg.fontSize)
+      val longest = if (yProvisional.widest > widest || cfg.categories.length > SAMPLED_FROM) widest else 0.0
+      val bandY = if (numericY) numericXTicks(plot.y, plot.y + plot.h, autoTickCount(plot.h, Y_TICK_SPACING)) else bandTicksY(shortNames(cfg.categories, yEvery, longest, cfg.fontSize, measure), plot)
       val yTicks = if (cfg.showYAxis) bandY else listOf()
       val xTicks = if (cfg.showXAxis) makeTicks(cfg.yDomain, plot.x, plot.x + plot.w, yCount, cfg.yFormat) else listOf()
-      val yEvery = fitRows(cfg.categories.length, plot.h, cfg.fontSize)
       return PlotLayout(plot = plot, xTicks = xTicks, yTicks = yTicks, y2Ticks = listOf(), xDomainUsed = cfg.xDomain, xLabelRotate = 0.0, xLabelEvery = 1L, yLabelEvery = yEvery, gutters = gutters)
     }
     val yTicks = if (cfg.showYAxis) valueTicksY(plot.y + plot.h, plot.y) else listOf()
-    val xTicks = if (cfg.showXAxis) if (cfg.categories.length > 0L) bandTicks(cfg.categories, plot) else numericXTicks(plot.x, plot.x + plot.w, xCount) else listOf()
+    val xTicks = if (cfg.showXAxis) if (cfg.categories.length > 0L) bandTicks(shortNames(cfg.categories, fit.every, fit.longest, cfg.fontSize, measure), plot) else numericXTicks(plot.x, plot.x + plot.w, xCount) else listOf()
     val y2Ticks = if (hasY2) makeTicks(y2dom, plot.y + plot.h, plot.y, yCount, cfg.y2Format) else listOf()
     return PlotLayout(plot = plot, xTicks = xTicks, yTicks = yTicks, y2Ticks = y2Ticks, xDomainUsed = cfg.xDomain, xLabelRotate = fit.rotate, xLabelEvery = fit.every, yLabelEvery = 1L, gutters = gutters)
   }
 
-fun labelSample(labels: List<String>, fontSize: Double, gap: Double, measure: (String, Double) -> Double): LabelSample {
+fun labelSample(labels: List<String>, fontSize: Double, measure: (String, Double) -> Double): LabelSample {
     val n = labels.length
-    val step = if (n > 40L) floorRatio(n * 1.0, 40.0) else 1L
+    val step = if (n > SAMPLED_FROM) floorRatio(n * 1.0, 40.0) else 1L
+    val widths: MutableList<Double> = mutableListOf()
     var widest = 0.0
-    var need = 0.0
-    var sampled = 0.0
     var i = 0L
     while (i < n) {
       val w = measure(labels[(i).toInt()], fontSize)
-      need = need + w + gap
+      widths.add(w)
       if (w > widest) {
         widest = w
       }
-      sampled = sampled + 1.0
       i = pyreonAdd(i, step)
     }
-    if (step > 1L && sampled > 0.0) {
-      need = (need * (n * 1.0)) / sampled
-    }
-    return LabelSample(widest = widest, need = need)
+    return LabelSample(widest = widest, widths = widths)
   }
 
 fun intRatio(num: Double, den: Double): IntRatio {
@@ -4428,17 +4524,8 @@ fun renderChartIn(raw: ChartSpec, measure: (String, Double) -> Double, l: PlotLa
     for (tick in l.y2Ticks) {
       out.add(PyreonDrawCmd(kind = "text", fill = t.label, text = tick.label, at = PyreonChartPt(x = plot.x + plot.w + 6.0, y = tick.pos), size = t.fontSize, align = "start", baseline = "middle"))
     }
-    val xLabelY = xAxisY + 6.0
-    for (ti in 0L until l.xTicks.length) {
-      val tick = l.xTicks[(ti).toInt()]
-      if (l.xLabelEvery > 1L && pyreonRem(ti, l.xLabelEvery) != 0L) {
-        continue
-      }
-      if (l.xLabelRotate != 0.0) {
-        out.add(PyreonDrawCmd(kind = "text", fill = t.label, text = tick.label, at = PyreonChartPt(x = tick.pos, y = xLabelY), size = t.fontSize, align = "end", baseline = "middle", rotate = l.xLabelRotate))
-      } else {
-        out.add(PyreonDrawCmd(kind = "text", fill = t.label, text = tick.label, at = PyreonChartPt(x = tick.pos, y = xLabelY), size = t.fontSize, align = "middle", baseline = "top"))
-      }
+    for (c in labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, xAxisY + 6.0, t.label, t.fontSize)) {
+      out.add(c)
     }
     val xTitle = (spec.xTitle ?: "")
     if (xTitle != "" && spec.showXAxis) {
@@ -9852,16 +9939,8 @@ fun renderCandlestickChart(candles: List<Ohlc>, w: Double, h: Double, categories
       cmds.add(PyreonDrawCmd(kind = "line", from = PyreonChartPt(x = l.plot.x, y = tick.pos), to = PyreonChartPt(x = l.plot.x + l.plot.w, y = tick.pos), stroke = theme.grid, width = 1.0))
       cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = tick.label, at = PyreonChartPt(x = l.plot.x - 6.0, y = tick.pos), size = theme.fontSize, align = "end", baseline = "middle"))
     }
-    for (ti in 0L until l.xTicks.length) {
-      val tick = l.xTicks[(ti).toInt()]
-      if (l.xLabelEvery > 1L && pyreonRem(ti, l.xLabelEvery) != 0L) {
-        continue
-      }
-      if (l.xLabelRotate != 0.0) {
-        cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = tick.label, at = PyreonChartPt(x = tick.pos, y = l.plot.y + l.plot.h + 6.0), size = theme.fontSize, align = if (l.xLabelRotate < 0.0) "end" else "start", baseline = "middle", rotate = l.xLabelRotate))
-      } else {
-        cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = tick.label, at = PyreonChartPt(x = tick.pos, y = l.plot.y + l.plot.h + 6.0), size = theme.fontSize, align = "middle", baseline = "top"))
-      }
+    for (c in labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, l.plot.y + l.plot.h + 6.0, theme.label, theme.fontSize)) {
+      cmds.add(c)
     }
     val body = renderCandles(candles, l.plot, f.domain, CandleOptions(upColor = (options?.upColor ?: theme.positive), downColor = (options?.downColor ?: theme.negative), widthRatio = options?.widthRatio))
     for (c in body) {
@@ -10035,8 +10114,8 @@ fun renderBoxplotChart(rows: List<FiveNumber>, width: Double, height: Double, ca
       out.add(PyreonDrawCmd(kind = "line", from = PyreonChartPt(x = l.plot.x, y = tick.pos), to = PyreonChartPt(x = l.plot.x + l.plot.w, y = tick.pos), stroke = theme.grid, width = 1.0))
       out.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = tick.label, at = PyreonChartPt(x = l.plot.x - 6.0, y = tick.pos), size = theme.fontSize, align = "end", baseline = "middle"))
     }
-    for (tick in l.xTicks) {
-      out.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = tick.label, at = PyreonChartPt(x = tick.pos, y = l.plot.y + l.plot.h + 6.0), size = theme.fontSize, align = "middle", baseline = "top"))
+    for (c in labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, l.plot.y + l.plot.h + 6.0, theme.label, theme.fontSize)) {
+      out.add(c)
     }
     val p = (progress ?: options.progress)
     val opts = BoxplotOptions(fill = options.fill, stroke = options.stroke, widthRatio = options.widthRatio, outlierRadius = options.outlierRadius, progress = p)
@@ -10101,11 +10180,12 @@ fun heatFrameFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure
         widest = lw
       }
     }
-    val rowsW = widest + 8.0
-    val colNames = fitNames(NameRow(names = grid.cols, at = listOf(), left = rowsW, room = Math.max(0.0, w - rowsW - 4.0), fontSize = fontSize, mode = "auto"), measure)
+    val rowsW = namesWidth(widest, w)
+    val before = rowsW + 8.0
+    val colNames = fitNames(NameRow(names = grid.cols, at = listOf(), left = before, room = Math.max(0.0, w - before - 4.0), right = 4.0, height = h, fontSize = fontSize, mode = "auto"), measure)
     val left = colNames.left
     val bottom = fontSize + 8.0 + colNames.slantH
-    return HeatFrame(plot = PyreonChartRect(x = left, y = 4.0, w = Math.max(0.0, w - left - 4.0), h = Math.max(0.0, h - 4.0 - bottom)), colNames = colNames)
+    return HeatFrame(plot = PyreonChartRect(x = left, y = 4.0, w = Math.max(0.0, w - left - 4.0), h = Math.max(0.0, h - 4.0 - bottom)), longestRow = if (widest > rowsW) Math.max(rowsW, left - 8.0) else 0.0, colNames = colNames)
   }
 
 fun heatPlotFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure: (String, Double) -> Double): PyreonChartRect = heatFrameFor(grid, w, h, fontSize, measure).plot
@@ -10123,29 +10203,18 @@ fun renderHeatChart(grid: HeatGrid, w: Double, h: Double, theme: ChartTheme, sto
     for (i in 0L until grid.rows.length) {
       nrF += 1.0
     }
-    var ncF = 0.0
-    for (i in 0L until grid.cols.length) {
-      ncF += 1.0
-    }
     val rowStep = plot.h / Math.max(1.0, nrF)
-    val colStep = plot.w / Math.max(1.0, ncF)
     val everyRow = fitRows(grid.rows.length, plot.h, theme.fontSize)
+    val rowNames = shortNames(grid.rows, everyRow, frame.longestRow, theme.fontSize, measure)
     for (i in 0L until grid.rows.length) {
       if (pyreonRem(i, everyRow) != 0L) {
         continue
       }
-      cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = grid.rows[(i).toInt()], at = PyreonChartPt(x = plot.x - 4.0, y = plot.y + rowStep * ((i).toDouble() + 0.5)), size = theme.fontSize, align = "end", baseline = "middle"))
+      cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = rowNames[(i).toInt()], at = PyreonChartPt(x = plot.x - 4.0, y = plot.y + rowStep * ((i).toDouble() + 0.5)), size = theme.fontSize, align = "end", baseline = "middle"))
     }
-    for (i in 0L until grid.cols.length) {
-      if (pyreonRem(i, colNames.every) != 0L) {
-        continue
-      }
-      val at = PyreonChartPt(x = plot.x + colStep * ((i).toDouble() + 0.5), y = plot.y + plot.h + 4.0)
-      if (colNames.rotate != 0.0) {
-        cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = grid.cols[(i).toInt()], at = at, size = theme.fontSize, align = "end", baseline = "middle", rotate = colNames.rotate))
-      } else {
-        cmds.add(PyreonDrawCmd(kind = "text", fill = theme.label, text = grid.cols[(i).toInt()], at = at, size = theme.fontSize, align = "middle", baseline = "top"))
-      }
+    val ticks = bandTicks(shortNames(grid.cols, colNames.every, colNames.longest, theme.fontSize, measure), plot)
+    for (c in labelsBelow(ticks, colNames.every, colNames.rotate, plot.y + plot.h + 4.0, theme.label, theme.fontSize)) {
+      cmds.add(c)
     }
     return cmds
   }

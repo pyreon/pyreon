@@ -630,4 +630,26 @@ describe('PlotChart — horizontal frame', () => {
     // similar reach through the bar bodies).
     expect(bottomReach).toBeGreaterThan(topReach * 2)
   })
+
+  it('long names leave half of a narrow chart to the bars, and stay whole in the tooltip and the table', async () => {
+    const names = ['Customers who came back within a month', 'Customers who never came back afterwards']
+    const { container } = mountInBrowser(() =>
+      PlotChart<string>({ data: names, x: (d) => d, marks: [bars((_, i) => 3 - i)], width: 320, height: 200, horizontal: true, animate: false, showGrid: false, tooltip: true }),
+    )
+    await flush()
+    const canvas = query<HTMLCanvasElement>(container, 'canvas')
+    const ctx = canvas.getContext('2d')
+    if (ctx === null) throw new Error('no ctx')
+    const dpr = canvas.width / 320
+    const inked = (x: number, w: number): boolean => ctx.getImageData(Math.round(x * dpr), 0, Math.round(w * dpr), Math.round(170 * dpr)).data.some((v, i) => i % 4 === 3 && v > 0)
+    // The names begin inside the canvas, and the long bar fills the right half of it.
+    expect(inked(0, 2)).toBe(false)
+    expect(inked(4, 100)).toBe(true)
+    expect(inked(170, 100)).toBe(true)
+    const r = canvas.getBoundingClientRect()
+    canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 200, clientY: r.top + 40, bubbles: true }))
+    await flush()
+    expect(query<HTMLElement>(container, '[data-pyreon-chart-tooltip]').textContent).toContain(names[0])
+    expect([...container.querySelectorAll('table tbody th')].map((e) => e.textContent)).toEqual(names)
+  })
 })

@@ -1,6 +1,6 @@
 // Marks → draw commands. The whole chart, as plain data.
 
-import { computeLayout, valueTickTarget, layoutBars, layoutBarsH, layoutSeriesPoints, layoutSeriesPointsAt, layoutSeriesPointsH } from './layout'
+import { computeLayout, labelsBelow, valueTickTarget, layoutBars, layoutBarsH, layoutSeriesPoints, layoutSeriesPointsAt, layoutSeriesPointsH } from './layout'
 import { m4CategoryPoints, m4Pixels } from './decimate-values'
 import { DEFAULT_PALETTE } from './palette'
 import { layoutGroupedBars, layoutGroupedBarsH, layoutStackLevels, layoutStackLevelsH, layoutWaterfall, normalizeStack, stackLevels, stackLevelsExtent, waterfallExtent } from './stack'
@@ -1871,18 +1871,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
   for (const tick of l.y2Ticks) {
     out.push({ kind: 'text', text: tick.label, at: { x: plot.x + plot.w + 6.0, y: tick.pos }, fill: t.label, size: t.fontSize, align: 'start', baseline: 'middle' })
   }
-  const xLabelY = xAxisY + 6.0
-  for (let ti = 0; ti < l.xTicks.length; ti++) {
-    const tick = l.xTicks[ti]!
-    if (l.xLabelEvery > 1 && ti % l.xLabelEvery !== 0) continue
-    if (l.xLabelRotate !== 0.0) {
-      // Slanted: the label's END sits at the tick and the text hangs
-      // down-left along the rotation, which is where the gutter made room.
-      out.push({ kind: 'text', text: tick.label, at: { x: tick.pos, y: xLabelY }, fill: t.label, size: t.fontSize, align: 'end', baseline: 'middle', rotate: l.xLabelRotate })
-    } else {
-      out.push({ kind: 'text', text: tick.label, at: { x: tick.pos, y: xLabelY }, fill: t.label, size: t.fontSize, align: 'middle', baseline: 'top' })
-    }
-  }
+  for (const c of labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, xAxisY + 6.0, t.label, t.fontSize)) out.push(c)
 
   // Axis titles sit in the line the layout reserved outside the tick
   // labels: the x title centred under the plot, the y titles rotated to run
