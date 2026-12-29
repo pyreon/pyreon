@@ -4711,6 +4711,7 @@ Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 | [A lazy page and its data arrive together](#a-lazy-page-and-its-data-arrive-together) | router, zero | apps that show something of their own while the place of a page is empty; routers whose `onError` returns `false` |
 | [Guards and middleware run in one order](#guards-and-middleware-run-in-one-order) | router | apps with a global guard and with `middleware` or `beforeEnter` on routes, with `beforeLeave` on a layout, or with two `<RouterView>` in one component: codemod `router-guard-order` lists each place |
 | [The state groups of a theme give CSS](#the-state-groups-of-a-theme-give-css) | rocketstyle | components with a `hover`, `focus`, `active`, `disabled` or `readOnly` group and no `.styles()` |
+| [Content that leaves with an animation rests](#content-that-leaves-with-an-animation-rests) | runtime-dom, kinetic | content of a `<Transition>`, a `<TransitionGroup>` or `kinetic()` with an `effect()` that has to run while it leaves, or with a reactive class that sets the direction |
 | [`useUrlState` takes what `defineSearch` made](#useurlstate-takes-what-definesearch-made) | url-state | every `useUrlState(…)` with a schema or a function |
 | [The key of a query has the body in it](#the-key-of-a-query-has-the-body-in-it) | http, lathe | `.query()` and `.key()` with a body; clients that Lathe generated |
 | [`throwOnError` gives the error to a boundary](#throwonerror-gives-the-error-to-a-boundary) | query | apps that set `throwOnError` |
@@ -4894,6 +4895,29 @@ The codemod `router-guard-order` changes nothing and lists the places to read. *
 **What changed.** A rocketstyle component without a `.styles()` writes the `hover`, `focus`, `active`, `disabled` and `readOnly` groups of its theme as rules for [these states](/docs/rocketstyle#pseudo-states). A component with a `.styles()` of its own, or on a base with one, keeps the CSS it has.
 
 **By hand:** look for these groups in components without a `.styles()`, and remove a group whose look you do not want. A `.styles()` that you wrote only for the groups can stay: the result looks the same.
+
+### Animations in 0.62
+
+#### Content that leaves with an animation rests
+
+**What changed.** From the start of a leave to its end, nothing runs in the content of a `<Transition>`, a `<TransitionGroup>` or `kinetic()`. A card whose user is gone fades out with the name on it. When the leave is cancelled, what has missed a change runs once.
+
+**By hand:**
+
+- **An `effect()` that has to run while its content leaves:** move it out of that content, or do the work in `onBeforeLeave` of `<Transition>`, in kinetic `onLeave`.
+- **A reactive class on the child that sets the direction of the animation:** put it into `name`, which is read when a phase starts.
+
+  ```tsx
+  // before
+  <Transition name="slide" show={() => open()}>
+    <div class={isForward() ? 'to-left' : 'to-right'}>…</div>
+  </Transition>
+
+  // after
+  <Transition name={isForward() ? 'slide-left' : 'slide-right'} show={() => open()}>
+    <div>…</div>
+  </Transition>
+  ```
 
 ### State and data in 0.62
 
