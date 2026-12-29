@@ -18,6 +18,7 @@
 // primitives — migration happens in Phase E.
 
 import { describe, expect, it } from 'vitest'
+import { boundIdentifier } from '../binding'
 import { transform, validateKotlin } from './first-party-plugins'
 
 // Shared minimal-component wrapper so tests focus on the JSX-body emit.
@@ -993,6 +994,7 @@ describe('Phase C5.1 — route extraction from createRouter({routes:[…]})', ()
     declare const UserPage: any
     declare const SettingsPage: any
   `
+  const HOME_PAGE = boundIdentifier('HomePage', { kind: 'app', file: 'input.tsx', name: 'HomePage', is: 'value', written: 'HomePage' })
 
   it('extracts a single literal-path route', async () => {
     const result = await parse(`
@@ -1008,10 +1010,7 @@ describe('Phase C5.1 — route extraction from createRouter({routes:[…]})', ()
     const routerDecl = decls.find((d) => d.kind === 'router')
     expect(routerDecl?.routes).toHaveLength(1)
     expect(routerDecl?.routes?.[0]?.path).toBe('/')
-    expect(routerDecl?.routes?.[0]?.component).toEqual({
-      kind: 'identifier',
-      name: 'HomePage',
-    })
+    expect(routerDecl?.routes?.[0]?.component).toEqual(HOME_PAGE)
   })
 
   it('extracts multiple routes including a :param pattern', async () => {
@@ -1113,7 +1112,7 @@ describe('Phase C5.1 — route extraction from createRouter({routes:[…]})', ()
     // Only path + component captured; name/meta dropped for v1.
     expect(routerDecl?.routes?.[0]).toEqual({
       path: '/',
-      component: { kind: 'identifier', name: 'HomePage' },
+      component: HOME_PAGE,
     })
   })
 

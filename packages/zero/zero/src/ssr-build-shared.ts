@@ -26,7 +26,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { applyDocumentAttrs } from '@pyreon/head/ssr'
+import { _processTemplate } from '@pyreon/server/internal'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
 import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
@@ -212,6 +212,12 @@ export interface BuildSsrBundleOptions {
   /** The OUTER build's `build.assetsDir` — same URL-consistency rationale. */
   assetsDir?: string | undefined
   /**
+   * The OUTER build's resolved `publicDir` (`''`: none). `import logo from '/logo.svg'` and
+   * `url(/logo.svg)` in a stylesheet name a file of this folder. The sub-build has to find it to
+   * write its address, and does not copy the folder.
+   */
+  publicDir?: string | undefined
+  /**
    * The OUTER build's resolved `build.cssTarget` and `build.cssMinify`, and
    * the user's raw `css` option. A stylesheet imported with `?url` is emitted
    * by BOTH builds and its URL is baked into the server-rendered HTML, so the
@@ -298,6 +304,7 @@ export function buildInnerBuildOptions(options: BuildSsrBundleOptions): BuildOpt
     ssr: options.entryPath,
     outDir: options.outDir,
     emptyOutDir: true,
+    copyPublicDir: false,
     target: 'esnext',
     rollupOptions: {
       input: options.entryPath,
@@ -780,7 +787,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       mode: 'production',
       logLevel: 'error',
       configFile: false,
-      publicDir: false,
+      publicDir: options.publicDir || false,
       // Also pass at top-level for any non-zero consumer that reads
       // `resolvedConfig.base` directly (forwarded plugins, etc.).
       ...(options.base !== undefined ? { base: options.base } : {}),
@@ -919,16 +926,11 @@ export async function writeFileAtomic(target: string, content: string | Uint8Arr
 }
 
 /**
- * Inject a rendered SSR result into the index.html template. Prefers
- * Pyreon's `<!--pyreon-head-->` / `<!--pyreon-app-->` /
- * `<!--pyreon-scripts-->` placeholders; falls back to inserting before
- * `</head>` / inside `<div id="app">` / before `</body>` so a bare
- * Vite-style `index.html` (no Pyreon comments) still receives content.
- *
- * Shared so the 404 emission path AND any future SSR-side
- * template-injection logic apply the exact same injection rules —
- * keeps rendered pages subject to the same head/body/scripts pipeline
- * (styler tag, @pyreon/head meta, hashed asset preload links).
+ * Write a rendered page into the index.html template: the pages of the static
+ * build, the 404 page and dev. It is the production server's own function, so
+ * every way to render a page gives the same document: the attributes of
+ * `useHead` in the template's own `<html>` / `<body>` tags, and a placeholder
+ * that the template does not have in its place (`_withTemplateSlots`).
  *
  * @internal
  */
@@ -944,63 +946,9 @@ export function injectIntoTemplate(
     bodyAttrs?: Record<string, string> | undefined
   },
 ): string {
-  // Every insertion below is a FUNCTION replacement (or string slicing),
-  // never a string replacement: `String.prototype.replace` interprets
-  // `$$`, `$&`, `` $` ``, `$'` and `$n` in a STRING replacement even when
-  // the search is a literal, and rendered HTML / head tags / loader JSON
-  // routinely contain them (prices, code samples, regexes) — `<p>$$5</p>`
-  // rendered `$5`, and `$'` spliced the rest of the template into the page.
-  // Same rule `@pyreon/server`'s `processTemplate` follows.
-  // The page's `useHead({ htmlAttrs, bodyAttrs })` goes into the TEMPLATE's
-  // own `<html>` / `<body>` tags before anything is inserted, so rendered
-  // markup can never be mistaken for them (#5002: SSG kept the template's
-  // `<html lang>` for every page and locale).
-  let html = applyDocumentAttrs(template, result.htmlAttrs, result.bodyAttrs)
-  if (html.includes('<!--pyreon-head-->')) {
-    html = html.replace('<!--pyreon-head-->', () => result.head)
-  } else if (result.head) {
-    html = html.replace('</head>', () => `${result.head}</head>`)
-  }
-  if (html.includes('<!--pyreon-app-->')) {
-    html = html.replace('<!--pyreon-app-->', () => result.appHtml)
-  } else if (result.appHtml) {
-    // Find `<div id="app">` (either quote style) with linear indexOf
-    // rather than a regex, to avoid CodeQL polynomial-regex flags AND
-    // any genuine backtracking risk on attacker-controlled templates.
-    // Both `id="app"` and `id='app'` shapes are matched.
-    const findOpenAppDiv = (s: string): number => {
-      const candidates = ['<div id="app">', "<div id='app'>"]
-      let best = -1
-      for (const c of candidates) {
-        const i = s.indexOf(c)
-        if (i !== -1 && (best === -1 || i < best)) best = i
-      }
+  const { appHtml: app, loaderScript: scripts, head, htmlAttrs, bodyAttrs } = result
 
-      return best
-    }
-    const openIdx = findOpenAppDiv(html)
-    if (openIdx !== -1) {
-      const openLen = '<div id="app">'.length // both quote styles same length
-      const closeIdx = html.indexOf('</div>', openIdx + openLen)
-      if (closeIdx !== -1) {
-        html =
-          html.slice(0, openIdx) +
-          `<div id="app">${result.appHtml}</div>` +
-          html.slice(closeIdx + '</div>'.length)
-      } else {
-        html = html.replace('</body>', () => `<div id="app">${result.appHtml}</div></body>`)
-      }
-    } else {
-      html = html.replace('</body>', () => `<div id="app">${result.appHtml}</div></body>`)
-    }
-  }
-  if (html.includes('<!--pyreon-scripts-->')) {
-    html = html.replace('<!--pyreon-scripts-->', () => result.loaderScript)
-  } else if (result.loaderScript) {
-    html = html.replace('</body>', () => `${result.loaderScript}</body>`)
-  }
-
-  return html
+  return _processTemplate(template, { head, app, scripts, htmlAttrs, bodyAttrs })
 }
 
 /**

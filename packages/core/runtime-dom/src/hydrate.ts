@@ -126,6 +126,7 @@ import type { DeferredNativeItem } from './template-adopt'
 import { _takeParkedRange } from './slot-brands'
 import { _take } from './late'
 import { _markAdoptedHtmlEl, _noteServerStyles, applyProps, applySelectValueProp } from './props'
+import { hintUntrackedField, withVisitorChanges } from './visitor-changes'
 
 type Cleanup = () => void
 
@@ -1994,6 +1995,7 @@ function hydrateElement(
     (domNode as Element).localName === vnode.type
   ) {
     const el = domNode as Element
+    if (process.env.NODE_ENV !== 'production') hintUntrackedField(el)
 
     // Attach props (events + reactive effects); static attrs are already in the
     // SSR DOM. `<select value>` is deferred until after children hydrate (PZ-09):
@@ -2254,7 +2256,7 @@ function hydrateDeferredLazy(
   const expected = _expected.on
   // The head keeps the tags of the part until then.
   const release = _holdServerPart(0)
-  settled.then(() => runMount(null, () => {
+  settled.then(() => withVisitorChanges(open.parentNode, () => runMount(null, () => {
     const parent = open.parentNode
     if (underOwners === null || parent === null) return release()
     const outside = _expected.on
@@ -2283,7 +2285,7 @@ function hydrateDeferredLazy(
     // nodes with no bindings behind. No teardown is running here, and the range
     // may be parked by a `<Suspense>`: `detachNode` leaves that alone.
     removeRange(open, close, (n) => n.remove())
-  }))
+  }), [open, close]))
   const after = close.nextSibling
 
   return [
@@ -2513,7 +2515,7 @@ function hydrateComponent(
       const release = _holdServerPart(1)
 
       output
-        .then((resolved) => runMount(null, () => {
+        .then((resolved) => withVisitorChanges(endMarker.parentNode, () => runMount(null, () => {
           const owners = underOwners
           if (owners === null) return
           phase = 'render'
@@ -2558,7 +2560,7 @@ function hydrateComponent(
             release()
           }
           owners(() => enqueue(mounted))
-        }))
+        }), [startMarker, endMarker]))
         .catch((error) => {
           release()
           if (underOwners) asyncFailed({ component: componentName, phase, error, props: vnode.props }, hooks, underOwners)
@@ -2721,7 +2723,7 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
 
   // An operation of its own: `onMount` hooks run when the walk is over and its
   // flags are restored, so a hook that mounts something mounts it normally.
-  return runMount(null, hydrateWalk, container, vnode)
+  return withVisitorChanges(container, () => runMount(null, hydrateWalk, container, vnode))
 }
 
 function hydrateWalk(container: Element | ShadowRoot, vnode: VNodeChild): () => void {

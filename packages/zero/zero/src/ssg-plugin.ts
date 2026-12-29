@@ -1342,6 +1342,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // client build emits hashed files. See `buildInnerBuildOptions`.
   let assetsInlineLimit: BuildOptions['assetsInlineLimit']
   let assetsDir: string | undefined
+  let publicDir: string | undefined
   let cssTarget: BuildOptions['cssTarget']
   let cssMinify: BuildOptions['cssMinify']
   let userCss: UserConfig['css']
@@ -1453,6 +1454,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       isSsrTargetBuild = Boolean(resolved.build.ssr)
       assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
+      publicDir = resolved.publicDir
       cssTarget = resolved.build.cssTarget
       cssMinify = resolved.build.cssMinify
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
@@ -1574,6 +1576,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           userConfig,
           assetsInlineLimit,
           assetsDir,
+          publicDir,
           cssTarget,
           cssMinify,
           css: userCss,
@@ -1715,10 +1718,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
       // Read the user's built index.html template. Vite has just produced it
       // with hashed asset URLs (`/assets/index-XYZ.js`), preload links, etc.
-      // We inject the rendered head/body/loader-data into placeholder
-      // comments — same convention as zero's dev SSR. If the template lacks
-      // the placeholders, we fall back to inserting before `</head>` and
-      // `</body>` respectively so a bare `index.html` still works.
+      // We inject the rendered head/body/loader-data into the placeholder
+      // comments, as dev and the server do (`injectIntoTemplate`).
       const template = await readFile(indexHtmlPath, 'utf-8')
 
       // Per-route modulepreload: read the client build manifest (enabled via

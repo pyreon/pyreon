@@ -21,6 +21,7 @@ import {
   sourceSpelling,
   type SwiftReservedRename,
   swiftRenamed,
+  swiftWritten,
   swiftRenameNote,
   synthesizedReservedRenames,
 } from './swift-reserved-rename'
@@ -42,17 +43,9 @@ import { layoutNames } from './route-ir-helpers'
 import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
 import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
-import { carryIrSideTables, errorLocation } from './source-location'
+import { cloneIr, errorLocation } from './source-location'
 import { withSourceTrace } from './source-trace'
 import { parseModule } from './module-language'
-
-/** `structuredClone`, keeping the side-table facts (source positions, parse facts) of the nodes it copies (see `source-location.ts`). */
-function cloneWithLocations<T>(value: T): T {
-  const copy = structuredClone(value)
-  carryIrSideTables(value, copy)
-
-  return copy
-}
 
 export { BUILT_IN_PLUGINS }
 
@@ -135,6 +128,9 @@ interface SwiftNames {
   readonly reserved: SwiftReservedRename | undefined
 }
 
+/** Whether the output is Swift that is compiled beside the runtime's own sources, whose names an app must not take. */
+const renamesReserved = (target: string, runtimeSource: boolean | undefined): boolean => target === 'swift' && runtimeSource !== true
+
 /**
  * Swift: a user type named like a name the runtime sources spell bare shadows it inside the app target, so it is
  * renamed before anything reads the source; every later pass, and every plugin, sees the renamed source. An import of
@@ -148,7 +144,7 @@ function swiftNames(
   runtimeSource: boolean | undefined,
   index: ModuleIndex | undefined,
 ): SwiftNames {
-  const enabled = target === 'swift' && runtimeSource !== true
+  const enabled = renamesReserved(target, runtimeSource)
   const isAppImport = index === undefined || filename === undefined ? undefined : (spec: string) => index.isAppImport(filename, spec)
   const direct = importPassedOnNamesDirectly(source, filename, index)
   const reserved = enabled ? renameSwiftReservedNames(direct, filename, isAppImport) : undefined
@@ -171,6 +167,7 @@ function siblingResolution(
     view: {
       key: `${target}${runtimeSource === true ? ':runtime' : ''}`,
       rewrite: (source, path) => swiftNames(source, target, path, runtimeSource, index).source,
+      written: renamesReserved(target, runtimeSource) ? swiftWritten : (name) => name,
     },
     parse: (source, path) => withImportedItems([], () => parsePyreon(source, path, { resolution })),
     isSharedItem: (item) => registries.items.emitter(item.plugin, item.type)?.shared === true,
@@ -810,14 +807,14 @@ export function createCompiler<Target extends string = never>(
           pass(current, contextOf(`plugin "${plugin.name}"`))
         } else {
           current = invoke(`plugin "${plugin.name}"`, phase, () => {
-            const owned = cloneWithLocations(current)
+            const owned = cloneIr(current)
             const result = pass(owned, contextOf(`plugin "${plugin.name}"`))
             assertSync(result)
             const next = result === undefined ? owned : result
             assertModule(next)
             // A plugin may return cached/shared data. The emitter must not
             // mutate it, nor retain it as the next compilation's input.
-            return cloneWithLocations(next)
+            return cloneIr(next)
           })
         }
       }
@@ -848,7 +845,7 @@ export function createCompiler<Target extends string = never>(
     const emitted = withSynthStructSuffix(suffix, () =>
       invoke(backend.owner, 'emit', () => {
         const result = backend.emit(
-          backend.custom ? structuredClone(module) : module,
+          backend.custom ? cloneIr(module) : module,
           context(backend.owner),
         )
         assertSync(result)

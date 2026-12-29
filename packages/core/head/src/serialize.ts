@@ -253,47 +253,65 @@ function findEndTag(html: string, lower: string, name: string, i: number): numbe
   return -1
 }
 
+/** A tag that {@link scanDocumentTags} found: a start tag, or an end tag (`closing`, no attributes). */
+export interface DocumentTag extends SourceTag {
+  /** In lower case. */
+  name: string
+  closing: boolean
+}
+
 /**
- * Locate the document's real `<html …>` and `<body …>` start tags in one pass:
- * a small tokenizer that skips comments (`<!-- … -->`, including the IE
- * conditional-comment forms), `<!doctype>` / `<?…>` declarations, end tags,
- * the TEXT content of raw-text elements (`<script>`, `<style>`, `<textarea>`,
- * `<title>`, …) and the content of `<template>` elements (inert for a browser,
- * nested templates included), so a `<body>` inside a commented-out block, a
- * script string or a template is never taken for the real one. The first real
- * match of each name wins; an unterminated comment or raw-text element hides
- * everything after it (as it does for a browser).
+ * Walk the real tags of a document in one pass, until `visit` returns `true`: a
+ * small tokenizer that skips comments (`<!-- … -->`, including the IE
+ * conditional-comment forms), `<!doctype>` / `<?…>` declarations, the TEXT
+ * content of raw-text elements (`<script>`, `<style>`, `<textarea>`, `<title>`,
+ * …) and the content of `<template>` elements (inert for a browser, nested
+ * templates included), so a `<body>` inside a commented-out block, a script
+ * string or a template is never taken for the real one. An unterminated comment
+ * or raw-text element hides everything after it (as it does for a browser).
+ *
+ * @internal shared with `@pyreon/server`, which finds the places in a template.
  */
-function findDocumentTags(html: string): { html: SourceTag | null; body: SourceTag | null } {
-  const found: { html: SourceTag | null; body: SourceTag | null } = { html: null, body: null }
+export function scanDocumentTags(html: string, visit: (tag: DocumentTag) => boolean): void {
   const lower = html.toLowerCase()
   let templateDepth = 0
   let i = 0
-  while (i >= 0 && i < html.length && (found.html === null || found.body === null)) {
+  while (i >= 0 && i < html.length) {
     const lt = html.indexOf('<', i)
-    if (lt < 0) break
-    const next = html.charAt(lt + 1)
-    if (next === '/' && templateDepth > 0 && isNamedAt(html, lower, lt + 2, 'template')) templateDepth--
-    const skipped = skipNonElement(html, lt)
-    if (skipped !== null) {
-      i = skipped
+    if (lt < 0) return
+    const closing = html.charAt(lt + 1) === '/'
+    const from = closing ? lt + 2 : lt + 1
+    if (!TAG_NAME_START.test(html.charAt(from))) {
+      i = skipNonElement(html, lt) ?? lt + 1
       continue
     }
-    if (!TAG_NAME_START.test(next)) {
-      i = lt + 1
-      continue
-    }
-    let j = lt + 1
+    let j = from
     while (j < html.length && !/[\s/>]/.test(html.charAt(j))) j++
-    const name = lower.slice(lt + 1, j)
-    const parsed = readAttrs(html, j)
-    if (parsed === null) break
-    if (name === 'template') templateDepth++
-    else if (templateDepth === 0 && (name === 'html' || name === 'body') && found[name] === null) {
-      found[name] = { start: lt, end: parsed.end, attrs: parsed.attrs, open: html.slice(lt, j) }
-    }
-    i = RAW_TEXT.has(name) ? skipRawText(html, lower, name, parsed.end) : parsed.end
+    const name = lower.slice(from, j)
+    const parsed = closing ? endTag(html, j) : readAttrs(html, j)
+    if (parsed === null) return
+    if (closing && name === 'template' && templateDepth > 0) templateDepth--
+    if (templateDepth === 0 && visit({ name, closing, start: lt, end: parsed.end, attrs: parsed.attrs, open: html.slice(lt, j) })) return
+    if (!closing && name === 'template') templateDepth++
+    i = !closing && RAW_TEXT.has(name) ? skipRawText(html, lower, name, parsed.end) : parsed.end
   }
+}
+
+/** The rest of an end tag from `i` (just after its name); `null` when it never closes. */
+function endTag(html: string, i: number): { attrs: SourceAttr[]; end: number } | null {
+  const close = html.indexOf('>', i)
+
+  return close < 0 ? null : { attrs: [], end: close + 1 }
+}
+
+/** The document's real `<html …>` and `<body …>` start tags. The first of each name wins. */
+function findDocumentTags(html: string): { html: SourceTag | null; body: SourceTag | null } {
+  const found: { html: SourceTag | null; body: SourceTag | null } = { html: null, body: null }
+  scanDocumentTags(html, (tag) => {
+    if (!tag.closing && (tag.name === 'html' || tag.name === 'body')) found[tag.name] ??= tag
+
+    return found.html !== null && found.body !== null
+  })
 
   return found
 }
@@ -319,14 +337,6 @@ function skipNonElement(html: string, lt: number): number | null {
 /** Index of a raw-text element's end tag (its text is not markup), or -1 when it never closes. */
 function skipRawText(html: string, lower: string, name: string, from: number): number {
   return name === 'plaintext' ? -1 : findEndTag(html, lower, name, from)
-}
-
-/** Is the tag name at `i` exactly `name` (name-bounded, case-insensitive)? */
-function isNamedAt(html: string, lower: string, i: number, name: string): boolean {
-  if (!lower.startsWith(name, i)) return false
-  const after = html.charAt(i + name.length)
-
-  return after === '' || after === '>' || after === '/' || SPACE.test(after)
 }
 
 /** Render one attribute: `name` for an empty value, `name="value"` otherwise. */

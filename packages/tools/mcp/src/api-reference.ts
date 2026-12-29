@@ -3565,8 +3565,8 @@ export default createHandler({
   mode: "stream",  // or "string"
   onError: (error, { phase, request }) => Sentry.captureException(error, { tags: { phase } }),
 })`,
-    notes: `Build a production SSR handler from your \`App\`, \`routes\`, and optional template / client entry / middleware. The template is precompiled once at handler-creation (split into 4 parts to skip three string scans per request); a missing \`<!--pyreon-app-->\` placeholder throws at creation time, not per request. Middleware, API routes and response hooks run in the request's HANDLER scope (#5012): request-scoped state they use (\`defineStore\` stores, a module-level \`QueryClient\`, \`useCookie\`, state-tree hooks, \`provide()\`, effects) is per request and never reaches the page, which renders in its own fresh scope. \`ctx.locals\` is the one channel from middleware to the page: the page receives a frozen snapshot, and a key set to a value (not \`undefined\` / \`null\`; framework keys like \`cspNonce\` excepted) makes the request per-visitor, so EVERY response it sends leaves through one exit that sets \`Cache-Control: private\` and removes every shared-cache header (\`CDN-Cache-Control\`, any \`*-Cache-Control\`, \`Surrogate-Control\`, \`Edge-Control\`, \`X-Accel-Expires\`), plus \`x-pyreon-per-visitor: locals\`. Return a \`Response\` to short-circuit the chain; a \`text/event-stream\` answer keeps the handler scope open until its body ends (\`holdUntilBodyEnds\` for any other streamed body). \`mode: "stream"\` uses \`renderToStream\` so Suspense boundaries flush out-of-order, and writes the \`useHead()\` registered before the first flush point into \`<head>\` (anything later arrives as a delta by inline script); \`mode: "string"\` uses \`renderToString\` (default). \`onError(error, { request, phase })\` receives every unexpected server error (\`phase\`: \`middleware\` — including API routes —, \`render\`, \`stream\`, \`action\` from zero server actions, or \`reported\` via \`ctx.reportError\`) to forward to Sentry / OpenTelemetry; it runs after the console line, never changes the 500 response, and a throwing hook is caught. \`clientPreload: { app?, islands? }\` (base-prefixed hrefs) emits \`<link rel=modulepreload>\` for what the client entry loads with a dynamic import, per page kind: \`app\` on a page that starts the app, \`islands\` on an islands-only page with an island to hydrate (string mode in the head; streaming puts the app set in the head and the islands set before the scripts). \`@pyreon/zero\` fills it from the client manifest for \`startClientLazy\`. See also: prerender, island, useRequestLocals.`,
-    mistakes: `- Omitting \`<!--pyreon-app-->\` from the custom template — throws at handler-creation, not per request
+    notes: `Build a production SSR handler from your \`App\`, \`routes\`, and optional template / client entry / middleware. The template is precompiled once at handler-creation (split into 4 parts to skip three string scans per request); a missing placeholder gets its place (the page inside the element with \`id="app"\`, the head tags before \`</head>\`, the scripts before \`</body>\`), and a template with no place for the page or the head tags throws at creation time, not per request. Middleware, API routes and response hooks run in the request's HANDLER scope (#5012): request-scoped state they use (\`defineStore\` stores, a module-level \`QueryClient\`, \`useCookie\`, state-tree hooks, \`provide()\`, effects) is per request and never reaches the page, which renders in its own fresh scope. \`ctx.locals\` is the one channel from middleware to the page: the page receives a frozen snapshot, and a key set to a value (not \`undefined\` / \`null\`; framework keys like \`cspNonce\` excepted) makes the request per-visitor, so EVERY response it sends leaves through one exit that sets \`Cache-Control: private\` and removes every shared-cache header (\`CDN-Cache-Control\`, any \`*-Cache-Control\`, \`Surrogate-Control\`, \`Edge-Control\`, \`X-Accel-Expires\`), plus \`x-pyreon-per-visitor: locals\`. Return a \`Response\` to short-circuit the chain; a \`text/event-stream\` answer keeps the handler scope open until its body ends (\`holdUntilBodyEnds\` for any other streamed body). \`mode: "stream"\` uses \`renderToStream\` so Suspense boundaries flush out-of-order, and writes the \`useHead()\` registered before the first flush point into \`<head>\` (anything later arrives as a delta by inline script); \`mode: "string"\` uses \`renderToString\` (default). \`onError(error, { request, phase })\` receives every unexpected server error (\`phase\`: \`middleware\` — including API routes —, \`render\`, \`stream\`, \`action\` from zero server actions, or \`reported\` via \`ctx.reportError\`) to forward to Sentry / OpenTelemetry; it runs after the console line, never changes the 500 response, and a throwing hook is caught. \`clientPreload: { app?, islands? }\` (base-prefixed hrefs) emits \`<link rel=modulepreload>\` for what the client entry loads with a dynamic import, per page kind: \`app\` on a page that starts the app, \`islands\` on an islands-only page with an island to hydrate (string mode in the head; streaming puts the app set in the head and the islands set before the scripts). \`@pyreon/zero\` fills it from the client manifest for \`startClientLazy\`. See also: prerender, island, useRequestLocals.`,
+    mistakes: `- A custom template with neither \`<!--pyreon-app-->\` nor an element with \`id="app"\` — throws at handler-creation, not per request
 - Returning a \`Response\` from middleware and expecting downstream middleware to still run — the chain short-circuits on the first \`Response\`
 - Reading \`ctx.locals\` from inside the component without \`useRequestLocals()\` — the component tree only sees locals when bridged through that hook
 - Filling a store or a module-level \`QueryClient\` in middleware and expecting the page to read it — middleware runs in its own request scope; pass the data through \`ctx.locals\` and seed the page's store from \`useRequestLocals()\`
@@ -3860,7 +3860,7 @@ dispose()`,
 
 // Hydrate SSR-rendered HTML — container FIRST, then the app:
 hydrateRoot(document.getElementById("app")!, <App />)`,
-    notes: 'Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Where the server HTML differs from what the client renders, hydration corrects it: what fits stays, what is missing is created, what is left over is removed, and dev mode warns. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`. See also: mount, @pyreon/runtime-server.',
+    notes: 'Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Where the server HTML differs from what the client renders, hydration corrects it: what fits stays, what is missing is created, what is left over is removed, and dev mode warns. What a visitor typed, ticked or chose in a form field before that is kept, and the app hears of it (`trackVisitorChanges`). Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`. See also: mount, @pyreon/runtime-server.',
     mistakes: `- Passing arguments in \`mount\` order — \`hydrateRoot(container, root)\` takes the container FIRST (opposite of \`mount(root, container)\`)
 - Filling an element from a script before hydration — an element the client renders without children is emptied. Fill it in a \`ref\`, or in the \`onMount\` of the component that renders it, or give it \`dangerouslySetInnerHTML={{ __html: "" }}\` so that hydration keeps what it holds`,
   },
@@ -4020,6 +4020,25 @@ names.set(["a", "b"]) // selects "b"`,
     notes: `Let a \`<select value>\` wait for its option. Setting the value selects an option only if it exists at that moment, so a list that loads after the mount would leave the first option selected. With this on, the select takes the value once the option arrives, unless the user has picked one before. It also gives the option of the first value the \`selected\` attribute, as the server does, so \`form.reset()\` goes back to it. The compiler emits the call for a module with a \`<select value>\` or a \`<select {...spread}>\`, also in \`h()\` or as \`tag="select"\`, and for one that makes a component of it: \`styled('select')\`. Call it yourself, once when the app starts, only in an app that is not compiled or uses a compat package. See also: trackInputLimits, mount. Added in v0.60.0.`,
     mistakes: `- Calling it in an app that writes \`<select value={…}>\` in JSX: the compiler does that already
 - Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user's; set the signal to select something else`,
+  },
+
+  'runtime-dom/trackVisitorChanges': {
+    signature: 'trackVisitorChanges(): void',
+    example: `import { h } from "@pyreon/core"
+import { signal } from "@pyreon/reactivity"
+import { hydrateRoot, trackVisitorChanges } from "@pyreon/runtime-dom"
+
+const name = signal("")
+
+trackVisitorChanges()
+hydrateRoot(
+  document.getElementById("app")!,
+  h("input", { value: name, onInput: (e: InputEvent) => name.set((e.target as HTMLInputElement).value) }),
+)
+name() // what the visitor had typed by now`,
+    notes: `Keep what a visitor typed, ticked or chose before the page was hydrated, and tell the app: the field gets its \`input\` and \`change\` events once the handlers are attached. The compiler emits the call for a module with an \`<input>\`, a \`<textarea>\` or a \`<select>\`, also in \`h()\`, as \`tag="input"\`, or for one that makes a component of it: \`styled('input')\`. A field of \`@pyreon/primitives\` or of a feature counts too. A compat package turns it on by itself. Call it yourself, once before \`hydrateRoot()\`, in an app that is not compiled, or whose only fields have a tag that is known when the app runs: \`<Dynamic component={kind} />\`. A development build warns about such a field. An app that only mounts does not carry the code. See also: hydrateRoot, trackSelectOptions. Added in the next release (not published yet).`,
+    mistakes: `- Calling it in an app that writes \`<input>\` in JSX: the compiler does that already
+- Expecting a \`click\` handler to run for a box that was ticked before hydration: listen to \`change\``,
   },
 
   'runtime-dom/__PYREON_DEVTOOLS__': {
@@ -14662,18 +14681,21 @@ import hero from './images/hero.jpg?optimize'
   },
 
   'zero/usePreloadFont': {
-    signature: 'function usePreloadFont(href: string, opts?: PreloadFontOptions): void',
+    signature: 'function usePreloadFont(font: string | { src: string; type: string }, opts?: PreloadFontOptions): void',
     example: `export default function HeroRoute() {
   usePreloadFont('/fonts/display-bold.woff2')
   return <h1 style="font-family: 'Display Bold'">Hero</h1>
 }
+
+// With a font import (import display from './display-bold.woff2?font'):
+usePreloadFont(display)
 
 // With explicit type override (rare):
 usePreloadFont('https://cdn.example.com/brand.woff2', {
   type: 'font/woff2',
   crossorigin: 'anonymous'
 })`,
-    notes: 'Runtime hook to emit `<link rel="preload" as="font">` tags for fonts not declared in the global config (per-route hero fonts, conditional loads, or CDN-hosted faces). Auto-infers MIME type from file extension and enforces the `crossorigin="anonymous"` attribute required by the CSS Fonts CORS spec — without it, browsers preload then refuse to use the file and re-fetch it, causing a double-fetch penalty. See also: inferFontMimeType, PreloadFontOptions, fontPlugin.',
+    notes: 'Runtime hook to emit `<link rel="preload" as="font">` tags for fonts not declared in the global config (per-route hero fonts, conditional loads, or CDN-hosted faces). Takes an address, or the descriptor of a `?font` import (since 0.62), whose `src` and `type` it uses. Auto-infers MIME type from file extension and enforces the `crossorigin="anonymous"` attribute required by the CSS Fonts CORS spec — without it, browsers preload then refuse to use the file and re-fetch it, causing a double-fetch penalty. See also: inferFontMimeType, PreloadFontOptions, fontPlugin.',
     mistakes: `- Forgetting that \`usePreloadFont\` must be called at component render time (during SSR), not in loaders or global code — it relies on \`@pyreon/head\`'s render-time collection
 - Omitting the MIME type for non-standard extensions (e.g. \`.custom\`) — the auto-infer defaults to \`font/woff2\`, which silently breaks the preload if the extension is actually a different format; pass \`type\` explicitly
 - Thinking the \`crossorigin\` attribute is optional for same-origin fonts — the CSS Fonts spec requires CORS for all font loads, even local files; the default \`'anonymous'\` is required
@@ -14762,12 +14784,12 @@ export default function Hero() {
 // Or with usePreloadFont:
 usePreloadFont(display)
 // Emits preload + uses auto-generated @font-face`,
-    notes: `Vite plugin that transforms \`import x from './path.woff2?font'\` into typed \`FontDescriptor\` modules with auto-generated \`@font-face\` CSS and hashed font URLs. Auto-extracts family/weight/style from the filename (e.g. \`inter-700.woff2\` → family='inter', weight=700), generates the \`@font-face\` rule as a side-effect CSS import, emits the font file with a content-addressed hash to \`/assets/fonts/\` in production, and serves it via \`/@fs/\` in dev. Auto-wired by the zero plugin alongside \`fontPlugin\` unless \`zero({ font: false })\` is set. See also: usePreloadFont, FontDescriptor, fontPlugin.`,
+    notes: `Vite plugin that transforms \`import x from './path.woff2?font'\` into typed \`FontDescriptor\` modules with auto-generated \`@font-face\` CSS and hashed font URLs. Auto-extracts family/weight/style from the filename (e.g. \`inter-700.woff2\` → family='inter', weight=700), puts the \`@font-face\` rule into the CSS of the chunk that imports the font, and lets Vite serve the file: hashed below \`base\` in production, from its source path in dev. A font of the \`public\` folder (\`import x from '/fonts/x.woff2?font'\`) keeps its address. Auto-wired by the zero plugin alongside \`fontPlugin\` unless \`zero({ font: false })\` is set. See also: usePreloadFont, FontDescriptor, fontPlugin.`,
     mistakes: `- Forgetting to include font-types ambient declarations in tsconfig — without \`/// <reference types="@pyreon/zero/font-types" />\` or \`"types": ["@pyreon/zero/font-types"]\`, TypeScript cannot find the module of a \`?font\` import (TS2307)
 - Assuming filename inference applies to all tokens — weight keywords like \`bold\`, \`semibold\`, etc. are recognized, but \`inter-bold-italic.woff2\` extracts \`family='inter'\`, \`weight=700\`, \`style='italic'\`, NOT \`family='inter-bold'\`
 - Overriding \`family\` in the query without matching the CSS rule — the plugin generates \`@font-face { font-family: '...' }\` with the FAMILY from your override, so \`?font&family=Custom\` must match the CSS you reference
-- Using the descriptor's \`src\` directly in custom CSS without the \`?font\` query context — the src changes per mode (dev=\`/@fs/...\`, build=Vite asset placeholder); always use the descriptor object to stay synchronized
-- Stacking multiple query parameters in the wrong order — the plugin parses \`?font&family=X&weight=700\`, so always put \`?font\` first`,
+- Writing the address of the font by hand in custom CSS — it has a hash in the build and another path in dev; read \`src\` from the descriptor
+- Putting an override in front of \`font\` (\`?weight=700&font\`) — the import works, but the type declarations of \`@pyreon/zero/font-types\` end with \`?font\`, so TypeScript does not find the module; write \`?font\` first`,
   },
 
   'zero/FontDescriptor': {
@@ -14779,7 +14801,7 @@ console.log(display.family)    // 'display'
 console.log(display.weight)    // 700
 console.log(display.style)     // 'normal'
 console.log(display.type)      // 'font/woff2'
-console.log(display.src)       // '/assets/fonts/display-abc123.woff2' (build) or '/@fs/...' (dev)
+console.log(display.src)       // '/assets/display-bold-abc123.woff2' (build) or '/src/fonts/display-bold.woff2?no-inline' (dev)
 
 // toString() for interpolation:
 const style = \`font-family: \${display};\` // 'font-family: display;'
@@ -14790,8 +14812,8 @@ usePreloadFont(display)
     notes: `Descriptor object returned by \`import x from './path.woff2?font'\`. Contains the CSS family name, hashed src URL (auto-updated per build), font-weight/style/display values inferred from or overridden via query params, MIME type for preload contracts, and the auto-generated \`@font-face\` CSS rule string. The descriptor's \`toString()\` returns the family name, so it interpolates directly in template literals: \`font-family: \${descriptor}\`. The object is frozen to prevent accidental mutations. See also: fontImportPlugin, usePreloadFont.`,
     mistakes: `- Calling \`JSON.stringify(descriptor)\` and expecting it to be safe — the descriptor contains a \`fontFace\` string with user-facing CSS; for logging, use a property selector instead
 - Attempting to mutate descriptor properties (e.g. \`descriptor.weight = 500\`) — the object is frozen; reassign to a new variable or create a new import with query overrides
-- Assuming \`descriptor.src\` is stable across dev/build — in dev it's \`/@fs/...\`; in build it's a Vite asset hash like \`/assets/fonts/...\`; always reference the descriptor, never hardcode the src
-- Using \`descriptor.fontFace\` directly instead of relying on Vite's CSS pipeline — the \`?font\` import side-effects a CSS module; if you want the rule in a stylesheet, use the descriptor's family/weight/style to build a fresh \`@font-face\``,
+- Assuming \`descriptor.src\` is stable across dev/build — in dev it is the path of the source file; in the build it has a hash, like \`/assets/display-bold-abc123.woff2\`; always reference the descriptor, never hardcode the src
+- Adding \`descriptor.fontFace\` to the page — the \`?font\` import has already put the rule into the app's CSS; \`fontFace\` is for a document that this CSS does not reach (an iframe, a shadow root)`,
   },
 
   'zero/usePreconnect': {
@@ -16012,7 +16034,7 @@ const ButtonIcon = rs({ name: 'ButtonIcon', component: Element })
 
 // Swap the base — resets attrs/compose chains (see mistakes)
 const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '#' })`,
-    notes: `Reconfigure the builder: rename (\`name\` → \`displayName\`), swap the base (\`component\`), wire parent-child pseudo-state context (\`provider: true\` exposes this component's hover/focus/pressed state to descendants; \`consumer\` takes the parent provider's pseudo-state and dimension values and returns this component's \`state\` / \`size\` / … or \`pseudo\`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (\`inversed: true\` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (\`passProps\`), and toggle dev-only \`console.debug\` render logging (\`DEBUG\`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored. See also: rocketstyle, Provider.`,
+    notes: `Reconfigure the builder: rename (\`name\` → \`displayName\`), swap the base (\`component\`), wire parent-child pseudo-state context (\`provider: true\` exposes this component's hover/focus/pressed state to descendants, and to its own \`.styles()\` in \`$rocketstate.pseudo\`, beside the flags from props or its own parent; \`consumer\` takes the parent provider's pseudo-state and dimension values and returns this component's \`state\` / \`size\` / … or \`pseudo\`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (\`inversed: true\` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (\`passProps\`), and toggle dev-only \`console.debug\` render logging (\`DEBUG\`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored. See also: rocketstyle, Provider.`,
     mistakes: `- \`.config({ component: NewBase })\` with a DIFFERENT component RESETS the accumulated \`attrs\` / \`priorityAttrs\` / \`filterAttrs\` / \`compose\` chains — they were tailored to the previous component's prop shape and would leak invalid props to the DOM (e.g. \`disabled\` on an \`<a>\`). \`theme\` / \`styles\` / dimension chains ARE preserved. Re-chain shared attrs explicitly after the swap
 - Expecting \`.config({ inversed: true })\` to set a mode — it INVERTS whatever mode the surrounding provider resolves (light↔dark); it does not force dark
 - Expecting \`.config({ inversed: true })\` to flip the component's CHILDREN — it only changes how THIS component resolves \`mode()\`; nested rocketstyle components still read the surrounding mode. For a dark island in a light page, wrap the subtree in \`<PyreonUI inversed>\`

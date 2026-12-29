@@ -12,6 +12,7 @@
 // `.value`). The web reads these fields by calling (`ws.lastMessage()`); `web-accessors.ts` turns that into the property read.
 
 import {
+  madeIdentifier,
   kotlinStr,
   swiftStr,
   type CallRecognizer,
@@ -448,7 +449,7 @@ type Statement = Extract<DeclIR, { kind: 'on-mount' }>['body'][number]
 
 const wsCall = (name: string, method: 'connect' | 'close'): Statement => ({
   kind: 'expr',
-  expr: { kind: 'call', callee: { kind: 'member', object: { kind: 'identifier', name }, property: method }, args: [] },
+  expr: { kind: 'call', callee: { kind: 'member', object: madeIdentifier(name), property: method }, args: [] },
 })
 
 /**

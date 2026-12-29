@@ -63,6 +63,7 @@ interface HandlerOptions {
    *   <!--pyreon-head-->     — head tags (title, meta, link, etc.)
    *   <!--pyreon-app-->      — rendered app HTML
    *   <!--pyreon-scripts-->  — client entry script + inline loader data
+   * One that is missing gets its place, see "Custom template".
    *
    * Defaults to DEFAULT_TEMPLATE (a minimal HTML5 shell).
    */
@@ -173,13 +174,15 @@ The default template is a minimal HTML5 document. For production, provide your o
 </html>
 ```
 
-The three comment placeholders are required:
+The three comments say where the parts of the page go:
 
-| Placeholder             | Replaced with                                                    |
-| ----------------------- | ---------------------------------------------------------------- |
-| `<!--pyreon-head-->`    | Collected `<title>`, `<meta>`, `<link>` tags from `@pyreon/head` |
-| `<!--pyreon-app-->`     | Rendered application HTML                                        |
-| `<!--pyreon-scripts-->` | Client entry `<script>` tag + inline loader data                 |
+| Placeholder             | Replaced with                                                    | Its place when the comment is missing                 |
+| ----------------------- | ---------------------------------------------------------------- | ----------------------------------------------------- |
+| `<!--pyreon-head-->`    | Collected `<title>`, `<meta>`, `<link>` tags from `@pyreon/head` | Before `</head>`                                      |
+| `<!--pyreon-app-->`     | Rendered application HTML                                        | Inside the element with `id="app"`, in place of what it holds |
+| `<!--pyreon-scripts-->` | Client entry `<script>` tag + inline loader data                 | Before `</body>`                                      |
+
+Since 0.62 a template may leave them out, in string and in streaming mode. `createHandler` throws when it is called, and names the comment to add, when a part has no place: no `<!--pyreon-app-->` and no element with `id="app"`, or no `<!--pyreon-head-->` and no `</head>` or `<body>` tag in front of the app. The same goes for a comment inside the `<html>` or `<body>` tag; attributes of these tags come from `useHead({ htmlAttrs, bodyAttrs })`.
 
 ### Custom client entry
 
@@ -918,7 +921,7 @@ console.log(DEFAULT_TEMPLATE)
 
 ### `processTemplate`
 
-Replaces the three comment placeholders in an HTML template:
+Replaces the three comment placeholders in an HTML template. One that is missing gets [its place](#custom-template):
 
 ```ts
 import { processTemplate } from '@pyreon/server'
@@ -986,7 +989,7 @@ interface CompiledTemplate {
 
 The four parts correspond to: before `<!--pyreon-head-->`, between head and app, between app and scripts, and after `<!--pyreon-scripts-->`.
 
-Throws if the template does not contain `<!--pyreon-app-->`.
+A missing placeholder gets [its place](#custom-template). `compileTemplate` throws if there is none for the page or for the head tags.
 
 > **Note:** `createHandler` uses `compileTemplate` internally (plus an internal pre-built-entry-tag variant of `buildScripts`). You only need these APIs when building custom rendering pipelines.
 

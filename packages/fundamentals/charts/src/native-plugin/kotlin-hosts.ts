@@ -1,6 +1,6 @@
 import { ACCESSOR_CHART_HOSTS, CHART_HOSTS, CHART_HOST_PALETTE, chartThemeDefaultFields, chartTooltipFields, GRAMMAR_CHART_HOST, GRAMMAR_CONFIG_TAGS, GRAMMAR_FAMILY_TAGS, GRAMMAR_MARK_TAGS, chartChromeUnlowered, chartChromeWarning, chartThemeFields, desugarChartGrammar, UNLOWERED_CHART_HOSTS, chartDouble, chartRichSelectWarning, chartOrientVertical, chartRoamConfig, chartVisualMap, geoProjectionEnum, fmtArg } from './hosts'
 import type { ChartHostArgs } from './hosts'
-import { kotlinStr, substituteIdentifier, type ExprIR } from '@pyreon/native-compiler/plugin-api'
+import { madeIdentifier, kotlinStr, substituteIdentifier, type ExprIR } from '@pyreon/native-compiler/plugin-api'
 import { host } from './kotlin-facade'
 import { KOTLIN_CHART_TARGET, chartStructRefKotlin, kotlinChartAnimating, kotlinChartEntrance, chartAttrExprKotlin, kotlinChartDouble, kotlinChartCanvas, kotlinChartSelectBody, kotlinChartA11y, kotlinRtl, kotlinVisualMapGesture, kotlinVisualMapState, kotlinFrameHostLets, kotlinChartChrome, kotlinFrameHostWithTap, kotlinChartTheme, kotlinChartThemeFields, kotlinChartScheme, kotlinChartThemed } from './kotlin-support'
 import { emitKotlinPlotHost } from './kotlin-plot'
@@ -244,7 +244,7 @@ function kotlinChartAccessor(e: Extract<ExprIR, { kind: 'jsx-element' }>, tag: s
   let body: ExprIR | null = v.body
   const names = ['pyreonD', 'pyreonI']
   for (let i = 0; i < v.params.length && body !== null; i++) {
-    body = substituteIdentifier(body, v.params[i]!, { kind: 'identifier', name: names[i]! })
+    body = substituteIdentifier(body, v.params[i]!, madeIdentifier(names[i]!))
   }
   if (body === null) {
     host.warn(`<${tag} ${prop}>: the accessor shadows its own parameter; emitting an empty Box().`)

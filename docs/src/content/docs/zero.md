@@ -514,6 +514,26 @@ Throw `redirect(url, status?)` from `@pyreon/router` inside a loader to redirect
 
 ## Rendering Modes
 
+### `index.html`
+
+Every page is written into the project's `index.html`. Three comments say where its parts go:
+
+```html title="index.html"
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!--pyreon-head-->
+  </head>
+  <body>
+    <div id="app"><!--pyreon-app--></div>
+    <!--pyreon-scripts-->
+  </body>
+</html>
+```
+
+Since 0.62 dev, the static build and the built server follow one rule for a comment that is missing: the head tags go before `</head>`, the page inside the element with `id="app"` (in place of what it holds), the scripts before `</body>`. When a part has no place, for example with neither `<!--pyreon-app-->` nor an element with `id="app"`, the build stops, and dev answers, with an error that names the comment to add. `mode: 'spa'` needs none of the comments; an `index.html` without `<!--pyreon-scripts-->` holds the script tag of the client entry itself, in every mode.
+
 ### SSR (Server-Side Rendering)
 
 The default mode. Pages are rendered on the server for every request and hydrated on the client. SSR auto-bundles the server handler to `dist/server/entry-server.js` at build time and dispatches to platform adapters (vercel / cloudflare / netlify / node / bun). See the dedicated **[SSR & ISR reference](/docs/ssr)** for the build pipeline, loaders, streaming, runtime caching, the synthetic-vs-user-entry contract, and per-platform deployment.
@@ -639,7 +659,7 @@ The build fails with an error naming each such route. Rename the route, or rende
 
 When no route declares a divergent mode, the pipeline is byte-identical to the app-level mode — existing apps are unaffected.
 
-**`mode: 'auto'` (EXPERIMENTAL) — let zero decide.** Inference follows the conservative "static unless the code says otherwise" model, per route, reading the page together with every `_layout` above it. The first match wins: a `revalidate` export on the page → `isr`; a `guard` or `middleware` on the page or a layout → `ssr` (they run per request); a `getStaticPaths` export → `ssg` (an enumerator is a static-intent signal, even alongside a loader — SSG runs loaders at build); a `loader` on the page or a layout, or a `.server.ts` sibling → `ssr` (work inference can't prove build-safe); otherwise → `ssg`. Explicit `renderMode` exports and `routeRules` always win — inference only fills the undeclared gaps. The app-level pipeline is derived from the result (any server-needing route → server build; else pure static), announced at startup, and the build mode table shows every inferred decision — inference is never invisible. Escape hatch per route: declare `export const renderMode = 'ssg'` on a loader route you know is build-safe.
+**`mode: 'auto'` (EXPERIMENTAL) — let zero decide.** Inference follows the conservative "static unless the code says otherwise" model, per route, reading the page together with every `_layout` above it. The first match wins: a `revalidate` export on the page → `isr`; a `guard` or `middleware` on the page or a layout → `ssr` (they run per request); a `getStaticPaths` export → `ssg` (an enumerator is a static-intent signal, even alongside a loader — SSG runs loaders at build); a `loader` on the page or a layout, or a `.server.ts` sibling → `ssr` (work inference can't prove build-safe); otherwise → `ssg`. Explicit `renderMode` exports and `routeRules` always win — inference only fills the undeclared gaps. The app-level pipeline is derived from the result, announced at startup, and the build mode table shows every inferred decision — inference is never invisible. The app gets a server when a page needs one. Since 0.62 it also gets one when all pages are static but `src/` has something that only a server answers: an API route, a server action or a server island. The announcement names the file. With `adapter: 'static'` only the pages decide, because nothing can answer the rest. Since 0.62 the routes are read below Vite's `root`, so `vite build apps/web` in a monorepo and `vite build` inside `apps/web` give the same result. Escape hatch per route: declare `export const renderMode = 'ssg'` on a loader route you know is build-safe.
 
 **Middleware, guards and prerendered pages.** A prerendered page is served as a file, the same for every visitor. Middleware runs per request, so it does not run when the page is served as a file: neither the `middleware` of the route or a layout, nor the app-wide `middleware` of `src/entry-server.ts`. Such a page gets its headers from the host too: the build gives it the [security headers](#security-headers), with every adapter. The policy of `cspMiddleware()` is not on it, so write the policy of prerendered pages in `security.csp`. A `guard` runs during the build too, without a visitor. When it lets the page through, the page is written with its loader data, for everybody. When it returns `false` or a path, that answer is written for nobody. With a server there is no file, and the server asks the guard for each request. In a static app the file holds the app without the page: the guard runs in the browser, which then shows the page or goes where the guard sends it. Such a file is marked `noindex` and is not in the sitemap, and the build output names it. An islands-only page starts no app that could ask its guard, so it gets no file. For a redirect that is the same for everybody, throw `redirect()` in the loader. A mode you declare always wins, also over a layout with middleware or a guard, so after prerendering the build prints one warning that lists the pages it wrote and the files whose code does not decide about them. App-wide middleware is seen when `src/entry-server.ts` spells out the options of its `createServer` call, there or in a `const` of the file; for options that are imported, spread or computed, the build prints one line that it cannot tell. zero's own middleware that lets every request for a page through (`securityHeaders()`, `sessionMiddleware()`, …) does not count, and `cspMiddleware()` gets a line of its own. For a page that needs that code, declare `'ssr'`, or `'isr'` for middleware (it runs in front of the ISR cache). A `mode: 'ssg'` app has no server, so there the fix is `mode: 'ssr'` for the app.
 
@@ -1783,7 +1803,7 @@ This makes `import hero from './x.jpg?optimize'` resolve to `ProcessedImage` (an
 
 Zero generates the full favicon set from a **single source** (SVG or PNG) and injects every `<head>` tag automatically — no manual `<link>`/`<meta>` wiring. Like `imagePlugin`, it uses [sharp](https://sharp.pixelplumbing.com/) for image generation.
 
-**Zero-config (file convention).** Drop `src/favicon.svg` (or `src/favicon.png`) in your project and the full set is generated with defaults — nothing to configure, like Next's `app/icon.png`. Because you never explicitly asked, a missing `sharp` only warns (it never fails the build); `zero({ favicon: false })` disables detection. `public/favicon.svg` is deliberately **not** detected — Vite copies `public/` verbatim and the generated `favicon.svg` would collide with it.
+**Zero-config (file convention).** Drop `src/favicon.svg` (or `src/favicon.png`) in your project (since 0.62: below Vite's `root`, wherever the command was started) and the full set is generated with defaults — nothing to configure, like Next's `app/icon.png`. Because you never explicitly asked, a missing `sharp` only warns (it never fails the build); `zero({ favicon: false })` disables detection. `public/favicon.svg` is deliberately **not** detected — Vite copies `public/` verbatim and the generated `favicon.svg` would collide with it.
 
 **Explicit config** (dark variants, locales, theme colors) — declare it on `zero()`; with an explicit `source`, a missing `sharp` is a **hard build error** (you clearly wanted favicons):
 

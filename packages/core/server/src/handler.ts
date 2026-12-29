@@ -93,6 +93,8 @@ export interface HandlerOptions {
    *   <!--pyreon-head-->     — head tags (title, meta, link, etc.)
    *   <!--pyreon-app-->      — rendered app HTML
    *   <!--pyreon-scripts-->  — client entry + loader data
+   * One that is missing gets its place: before </head>, inside the element
+   * with id="app", before </body>. No place for the page or the head throws.
    *
    * Defaults to a minimal HTML5 template.
    */

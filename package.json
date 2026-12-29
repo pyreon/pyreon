@@ -140,6 +140,7 @@
     "check-distribution": "bun scripts/check-distribution.ts",
     "check-app-components": "bun scripts/check-app-components.ts",
     "check-declared-imports": "bun scripts/check-declared-imports.ts",
+    "check-field-components": "bun scripts/check-field-components.ts",
     "check-export-entries": "bun scripts/check-export-entries.ts",
     "check-doc-claims": "bun scripts/check-doc-claims.ts",
     "check-leak-ratchet": "bun scripts/check-leak-ratchet.ts",
@@ -332,6 +333,18 @@
         "dep": "@pyreon/ansi",
         "code": "prod-import-of-dev-dep",
         "reason": "Same as @pyreon/cli: private workspace package (the shared CLI theme), inlined at build, absent from the published output as an import."
+      },
+      {
+        "pkg": "@pyreon/document",
+        "dep": "@pyreon/ansi",
+        "code": "prod-import-of-dev-dep",
+        "reason": "Same as @pyreon/cli: private workspace package (its `missing-package` module), inlined at build, absent from the published output as an import."
+      },
+      {
+        "pkg": "@pyreon/mcp",
+        "dep": "@pyreon/ansi",
+        "code": "prod-import-of-dev-dep",
+        "reason": "Same as @pyreon/cli: private workspace package (its `missing-package` module), inlined at build, absent from the published output as an import."
       },
       {
         "pkg": "@pyreon/create-zero",
