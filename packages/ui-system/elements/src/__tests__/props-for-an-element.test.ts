@@ -23,12 +23,16 @@ import { Element, List, Overlay, Text, Util } from '../index'
 type Scope = Record<string, unknown>
 type Written = 'h()' | 'client' | 'server'
 
+/** The imports of compiled code as constants: `import { a as b }` is `const b = a`, any other name is in scope already. */
+const bindImports = (code: string): string =>
+  code.replace(/^import\s(.*)$/gm, (_line, names: string) => [...names.matchAll(/(\w+) as ([\w$]+)/g)].map(([, from, to]) => `const ${to} = ${from};`).join(' '))
+
 /** `const App = …` as it runs: written with `h()`, or compiled for the browser or for the server. */
 const compile = (source: string, scope: Scope, written: Written): ComponentFn => {
   const code =
     written === 'h()'
       ? source
-      : transformJSX(source, 'case.tsx', written === 'server' ? { ssr: true, ssrTemplate: true } : {}).code.replace(/^import\s.*$/gm, '')
+      : bindImports(transformJSX(source, 'case.tsx', written === 'server' ? { ssr: true, ssrTemplate: true } : {}).code)
   const { code: body } = transformSync(code, { loader: 'tsx', jsx: 'transform', jsxFactory: 'h', jsxFragment: 'Fragment' })
   const runtime = { ...reactivity, ...(written === 'server' ? server : dom), ...core, Element, List, Overlay, render, Text, Util, ...scope }
 
