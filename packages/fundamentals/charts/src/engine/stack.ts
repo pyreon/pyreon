@@ -4,7 +4,7 @@
 // a category axis and wrong for a scatter plot — there, x is a measured value
 // like y, and pretending otherwise silently redraws the data.
 
-import { barThickness, isFiniteNumber, xPx, yPx } from './scale'
+import { barThickness, isFiniteNumber, xPx, yPx, zeroLine } from './scale'
 import type { Domain, Double, Pt, Rect } from './types'
 
 /** One band's worth of stacked segments, bottom to top. */
@@ -73,6 +73,7 @@ export function stackLevels(seriesValues: Double[][]): StackLevels {
     bases.push(bRow)
     tops.push(tRow)
   }
+
   return { bases, tops }
 }
 
@@ -88,6 +89,7 @@ export function stackLevelsExtent(levels: StackLevels): Domain {
     }
   }
   if (lo === 0.0 && hi === 0.0) return { min: 0.0, max: 1.0 }
+
   return { min: lo, max: hi }
 }
 
@@ -120,6 +122,7 @@ export function layoutStackLevels(levels: StackLevels, values: Double[][], plot:
     }
     fi = fi + 1.0
   }
+
   return out
 }
 
@@ -152,6 +155,7 @@ export function layoutStackLevelsH(levels: StackLevels, values: Double[][], plot
     }
     fi = fi + 1.0
   }
+
   return out
 }
 
@@ -210,7 +214,7 @@ export function layoutGroupedBarsH(
   const gapH = Math.max(0.0, barGap ?? 0.0)
   const barH = barThickness(band * (1.0 - ratio), countOf(k), gapH, barWidth)
   const pitchH = barH * (1.0 + gapH)
-  const zero = vDomain.min < 0.0 && vDomain.max > 0.0 ? 0.0 : vDomain.min
+  const zero = zeroLine(vDomain)
   const zeroX = xPx(vDomain, plot, zero)
 
   for (let i = 0; i < n; i++) {
@@ -233,6 +237,7 @@ export function layoutGroupedBarsH(
       })
     }
   }
+
   return out
 }
 
@@ -269,7 +274,7 @@ export function layoutGroupedBars(
   const gapW = Math.max(0.0, barGap ?? 0.0)
   const barW = barThickness(band * (1.0 - ratio), countOf(k), gapW, barWidth)
   const pitchW = barW * (1.0 + gapW)
-  const zero = yDomain.min < 0.0 && yDomain.max > 0.0 ? 0.0 : yDomain.min
+  const zero = zeroLine(yDomain)
   const zeroY = yPx(yDomain, plot, zero)
 
   for (let i = 0; i < n; i++) {
@@ -292,6 +297,7 @@ export function layoutGroupedBars(
       })
     }
   }
+
   return out
 }
 
@@ -317,6 +323,7 @@ export function layoutScatter(
       y: yPx(yDomain, plot, ys[i]!),
     })
   }
+
   return out
 }
 
@@ -351,6 +358,7 @@ export function normalizeStack(seriesValues: Double[][]): Double[][] {
     }
     out.push(row)
   }
+
   return out
 }
 
@@ -401,6 +409,7 @@ export function layoutWaterfall(
     })
     acc = end
   }
+
   return out
 }
 
@@ -415,5 +424,6 @@ export function waterfallExtent(values: Double[]): Domain {
     if (acc < lo) lo = acc
     if (acc > hi) hi = acc
   }
+
   return { min: lo, max: hi === lo ? lo + 1.0 : hi }
 }
