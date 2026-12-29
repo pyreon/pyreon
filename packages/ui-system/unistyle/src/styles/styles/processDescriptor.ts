@@ -15,18 +15,9 @@ const toCssDecl = (css: string, v: unknown) => (v == null ? '' : `${css}: ${v};`
 
 const CSS_NAME = /^[\w-]*-[\w-]+$/
 
-/** `{ '--gap': '8px' }` → `--gap: 8px;`. Values stay as given: a number may be a plain number. */
-const namedDecls = (t: InnerTheme): string => {
-  let out = ''
-  for (const key of Object.keys(t)) {
-    const v: unknown = t[key as `--${string}`]
-    if (typeof v !== 'object' && typeof v !== 'function' && CSS_NAME.test(key)) {
-      out += toCssDecl(key, v)
-    }
-  }
-
-  return out
-}
+/** `'--gap', '8px'` → `--gap: 8px;`. The value stays as given: a number may be a plain number. */
+export const namedDeclaration = (key: string, v: unknown): string =>
+  typeof v !== 'object' && typeof v !== 'function' && CSS_NAME.test(key) ? toCssDecl(key, v) : ''
 
 /**
  * Converts a single property descriptor + theme values into a CSS fragment.
@@ -36,7 +27,6 @@ const namedDecls = (t: InnerTheme): string => {
  * - `convert_fallback` — picks first non-null from multiple theme keys, then converts
  * - `edge`    — delegates to the edge shorthand (margin, padding, inset, border-*)
  * - `border_radius` — delegates to the border-radius shorthand
- * - `named`   — every key that is a CSS name already (`--gap`, `-webkit-line-clamp`)
  * - `special` — one-off logic (fullScreen, backgroundImage url wrapping of bare paths, animation combo, etc.)
  *
  * IMPORTANT: special cases MUST return `css` tagged-template results,
@@ -118,9 +108,6 @@ const processDescriptor = (
 
     case 'convert':
       return toCssDecl(d.css, d.unit ? values([t[d.key]], undefined, d.unit) : calc(t[d.key]))
-
-    case 'named':
-      return namedDecls(t)
 
     case 'convert_fallback':
       return toCssDecl(d.css, calc(...d.keys.map((k) => t[k])))

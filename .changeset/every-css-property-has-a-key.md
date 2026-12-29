@@ -18,8 +18,6 @@ A key with a hyphen is a CSS name and is written as it is, so a theme can set a 
 - A look in `.states()`, `.multiple()` or `.params()` in which no key is a CSS property is a type error that names the look.
 - The types accept `var(--x)`, `clamp()`, `min()`, `max()`, `env()`, all units and all colour functions. `order`, `flexGrow` and `flexShrink` accept a variable too.
 
-**Changed:** a specific property wins over its shorthand, whatever the order of the keys. `{ lineHeight: 2, font: '1rem serif' }` now has the line height of 2. Before, the later key won. Where a shorthand should reset a specific property, leave the specific property out, or set it to `undefined`.
+**Changed:** a value that a component keeps in its theme for its own styles is written as CSS too if its name is one of the new keys, for example `offset`, `page`, `mask`, `fill`, `stroke`, `marker` or `zoom`. Use a name of your own, such as `markerColor`.
 
-A value that a component keeps in its theme for its own styles is written as CSS too if its name is one of the new keys, for example `offset`, `page`, `mask`, `fill`, `stroke`, `marker` or `zoom`. Use a name of your own, such as `markerColor`.
-
-Upgrade: manual — where a theme sets a shorthand after one of its specific properties (`borderColor`, then `border`), remove the specific one. Rename a value of your own that has the name of a CSS property.
+Upgrade: manual — rename a value of your own that has the name of a CSS property, if a component keeps it in its theme.

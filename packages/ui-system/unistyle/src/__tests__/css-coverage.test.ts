@@ -16,7 +16,6 @@ const render = (theme: Record<string, unknown>): string =>
 
 const mapKeys = propertyMap.flatMap((d): string[] => {
   if (d.kind === 'simple' || d.kind === 'convert') return [d.key]
-  if (d.kind === 'named') return []
   if (d.kind === 'special') return [d.id, ...(d.keys ?? [])]
 
   return Object.values(d.keys)
@@ -87,7 +86,7 @@ describe('CSS variables', () => {
   it('are set by their name, with the value as given', () => {
     expect(render({ '--gap': '8px', '--columns': 3 })).toBe('--gap: 8px; --columns: 3;')
     expect(render({ '--gap': 'var(--space)', padding: 'var(--gap)' })).toBe(
-      'padding: var(--gap); --gap: var(--space);',
+      '--gap: var(--space); padding: var(--gap);',
     )
   })
 
@@ -98,7 +97,7 @@ describe('CSS variables', () => {
       $x: { '--gap': ['8px', '16px'], color: 'red' },
     } as never)
     const text = (out as unknown[]).map(String).join(' ').replace(/\s+/g, ' ')
-    expect(text).toContain('color: red; --gap: 8px;')
+    expect(text).toContain('--gap: 8px; color: red;')
     expect(text).toMatch(/min-width: 48em\) \{ --gap: 16px;/)
   })
 
@@ -110,17 +109,13 @@ describe('CSS variables', () => {
 describe('a key with a hyphen', () => {
   it('writes a vendor property', () => {
     expect(render({ '-webkit-line-clamp': 3, display: '-webkit-box' })).toBe(
-      'display: -webkit-box; -webkit-line-clamp: 3;',
+      '-webkit-line-clamp: 3; display: -webkit-box;',
     )
   })
 
   it('is only a CSS name, never a selector or more than one declaration', () => {
     expect(render({ 'a-b: c; color': 'red', '&:focus-visible': 'x', '.a-b': 'x' })).toBe('')
     expect(render({ 'data-state': { color: 'red' }, 'on-click': () => 'x' })).toBe('')
-  })
-
-  it('leaves the last word to extendCss', () => {
-    expect(render({ extendCss: '--gap: 2px;', '--gap': '1px' })).toBe('--gap: 1px; --gap: 2px;')
   })
 })
 
@@ -132,18 +127,30 @@ describe('properties Safari knows under the prefixed name', () => {
 })
 
 describe('the order of the declarations', () => {
-  it('does not follow the order of the keys', () => {
-    const expected = 'font: 1rem serif; line-height: 2; font-size: 1.25rem;'
-    expect(render({ font: '1rem serif', lineHeight: 2, fontSize: 20 })).toBe(expected)
-    expect(render({ fontSize: 20, lineHeight: 2, font: '1rem serif' })).toBe(expected)
+  // A variant or a state is merged in after the base look: its keys come later.
+  it('is the order of the keys, so what comes later wins', () => {
+    const base = { backgroundColor: 'red' }
+    expect(render({ ...base, background: 'none' })).toBe('background-color: red; background: none;')
+    expect(render({ background: 'red', backgroundColor: 'transparent' })).toBe(
+      'background: red; background-color: transparent;',
+    )
+  })
+
+  it('a variant replaces what the base look wrote with extendCss, and the other way round', () => {
+    expect(render({ extendCss: 'background: red;', backgroundColor: 'transparent' })).toBe(
+      'background: red; background-color: transparent;',
+    )
+    expect(render({ color: 'red', extendCss: 'color: blue;' })).toBe('color: red; color: blue;')
+  })
+
+  it('keeps a key with a hyphen in its place', () => {
+    expect(render({ mask: 'none', '-webkit-mask-size': '8px', maskSize: '4px', '--gap': 1 })).toBe(
+      'mask: none; -webkit-mask-size: 8px; mask-size: 4px; --gap: 1;',
+    )
   })
 
   it('writes a declaration once, however many keys it reads', () => {
     expect(render({ paddingY: 8, paddingX: 16, padding: 0 })).toBe('padding: 0.5rem 1rem;')
-  })
-
-  it('puts fullScreen after all', () => {
-    expect(render({ fullScreen: true, all: 'unset' })).toMatch(/^all: unset; position: fixed;/)
   })
 })
 

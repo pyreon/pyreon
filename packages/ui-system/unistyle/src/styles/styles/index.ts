@@ -1,7 +1,7 @@
 import { cpseRewrite } from '../../cpse'
 import { values } from '../../units'
 import { borderRadius, edge } from '../shorthands'
-import processDescriptor from './processDescriptor'
+import processDescriptor, { namedDeclaration } from './processDescriptor'
 import propertyMap, { type PropertyDescriptor } from './propertyMap'
 import type { ITheme, InnerTheme, Theme } from './types'
 
@@ -46,15 +46,10 @@ export type Styles = ({
 
 const descriptorKeys = (d: PropertyDescriptor): readonly string[] => {
   if (d.kind === 'simple' || d.kind === 'convert') return [d.key]
-  if (d.kind === 'named') return [NAMED]
   if (d.kind === 'special') return d.keys ? [d.id, ...d.keys] : [d.id]
 
   return Object.values(d.keys)
 }
-
-// The index entry of all keys with a hyphen. A space cannot be in a theme key
-// that names a property, so it meets no real key.
-const NAMED = ' '
 
 let keyToIndices: Map<string, number[]> | undefined
 
@@ -71,15 +66,14 @@ const buildKeyToIndices = (): Map<string, number[]> => {
   return index
 }
 
-const byNumber = (a: number, b: number): number => a - b
-
 /**
  * Turn a theme object (`{ padding: 16, color: 'red' }`) into CSS. Each entry of
  * the property map describes one CSS property: the theme keys it reads, the
  * name it writes and what happens to a plain number.
  *
- * The declarations come out in the order of the property map, not of the
- * theme's keys, so a specific property always wins over its shorthand.
+ * The declarations come out in the order of the theme's keys, as in a
+ * stylesheet: what comes later wins. A variant, a state or `extendCss` is merged
+ * in after the base look, so it can replace any part of it, a shorthand included.
  *
  * Returns a `css` template result, so that makeItResponsive can embed it
  * inside the breakpoint structure. It MUST be wrapped in `css\`...\`` — NOT a
@@ -114,25 +108,33 @@ const styles: Styles = ({ theme: t, css, rootSize, extractVars, breakpoint }) =>
   const borderRadiusFn = _cachedBorderRadius
 
   const index = (keyToIndices ??= buildKeyToIndices())
-  const matched: number[] = []
-  for (const key of Object.keys(t)) {
-    const at = index.get(key) ?? (key.includes('-') ? index.get(NAMED) : undefined)
-    // Any other key is a value of the component itself, read by its own styles.
-    if (at) matched.push(...at)
-  }
-  matched.sort(byNumber)
+  // `padding` and `paddingX` are read by the same descriptor
+  const seen = new Set<number>()
 
   // Per-call fragments array — owned by the returned CSSResult.
   const fragments: unknown[] = []
 
-  for (let i = 0; i < matched.length; i++) {
-    const at = matched[i]!
-    // `padding` and `paddingX` are read by the same descriptor
-    if (at === matched[i - 1]) continue
+  const write = (fragment: ReturnType<typeof processDescriptor>): void => {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('unistyle.descriptor')
-    let frag = processDescriptor(propertyMap[at]!, t, css, calc, shorthand, borderRadiusFn)
-    if (extractVars && typeof frag === 'string') frag = cpseRewrite(frag, extractVars, breakpoint)
-    fragments.push(frag)
+    fragments.push(
+      extractVars && typeof fragment === 'string'
+        ? cpseRewrite(fragment, extractVars, breakpoint)
+        : fragment,
+    )
+  }
+
+  for (const key of Object.keys(t)) {
+    const at = index.get(key)
+    if (!at) {
+      // Any other key is a value of the component itself, read by its own styles.
+      if (key.includes('-')) write(namedDeclaration(key, t[key as `--${string}`]))
+      continue
+    }
+    for (const i of at) {
+      if (seen.has(i)) continue
+      seen.add(i)
+      write(processDescriptor(propertyMap[i]!, t, css, calc, shorthand, borderRadiusFn))
+    }
   }
 
   return css`

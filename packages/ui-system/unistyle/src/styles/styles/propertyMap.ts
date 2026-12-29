@@ -1,4 +1,4 @@
-/* oxlint-disable max-lines-per-function -- one table of CSS properties, in the order they are written */
+/* oxlint-disable max-lines-per-function -- one table of CSS properties */
 import camelToKebab from './camelToKebab'
 import type { ITheme } from './types'
 
@@ -26,8 +26,6 @@ export type PropertyDescriptor =
   | { kind: 'convert_fallback'; css: string; keys: Key[] }
   | { kind: 'edge'; property: EdgeProperty; keys: EdgeKeys }
   | { kind: 'border_radius'; keys: BorderRadiusKeys }
-  /** Every key that is a CSS name already: `--gap`, `-webkit-line-clamp`. */
-  | { kind: 'named' }
   // `keys` lists what a special reads next to the key it is named after. A key
   // that is missing here is not found, and nothing is written for it.
   | { kind: 'special'; id: string; keys?: readonly Key[] }
@@ -72,10 +70,8 @@ const edge = (key: string): PropertyDescriptor => ({
 })
 
 /**
- * Every CSS property with a theme key, in the order the declarations are
- * written. A shorthand resets the properties it stands for, so it comes before
- * them: the more specific key wins, whatever the order of the keys in a theme
- * (`font` before `lineHeight`, `border` before `borderTopWidth`).
+ * Every CSS property with a theme key. The order here has no meaning: the
+ * declarations are written in the order of the keys in the theme.
  *
  * A function, so that a bundle that never calls `styles()` drops the list.
  */
@@ -257,7 +253,6 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   ),
   ...convert('baselineShift x y r cx cy rx ry'),
 
-  { kind: 'named' },
   special('hideEmpty'),
   special('clearFix'),
   special('extendCss'),

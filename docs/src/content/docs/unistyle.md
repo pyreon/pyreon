@@ -245,7 +245,7 @@ styles({
 
 A plain number gets no unit there, because a variable can hold a plain number: write `'8px'`, not `8`.
 
-**A specific property wins over its shorthand,** whatever the order of the keys. `{ lineHeight: 2, font: '1rem serif' }` keeps the line height of 2.
+**The later key wins,** as in a stylesheet. `{ font: '1rem serif', lineHeight: 2 }` has the line height of 2, and the other way round `font` resets it. The keys of a variant or a state come after those of the base look.
 
 Since 0.62. In 0.61 about 200 properties have no key and are left out without a message, a key with a hyphen writes nothing, and of `font` and `lineHeight` the later key wins.
 

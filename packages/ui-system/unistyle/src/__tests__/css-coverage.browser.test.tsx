@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest'
 import styles from '../styles/styles'
 import propertyMap from '../styles/styles/propertyMap'
 
-// The browser is the judge here: which names are properties, and what a
-// shorthand resets. A list in the test would only repeat the list in the code.
+// The browser is the judge here: which names are properties. A list in the test
+// would only repeat the list in the code.
 
 /** Known to WebKit or Firefox, not to Chromium. */
 const OTHER_ENGINES = new Set([
@@ -18,62 +18,32 @@ const OTHER_ENGINES = new Set([
   'text-justify',
 ])
 
-const written = new Map<string, number>()
+const written = new Set(['animation', 'background-image'])
 
-propertyMap.forEach((d, i) => {
-  if (d.kind === 'simple' || d.kind === 'convert' || d.kind === 'convert_fallback') {
-    written.set(d.css, i)
-  } else if (d.kind === 'edge') written.set(d.property, i)
-  else if (d.kind === 'border_radius') written.set('border-radius', i)
-})
-
-written.set(
-  'animation',
-  propertyMap.findIndex((d) => d.kind === 'special' && d.id === 'animation'),
-)
-
-written.set(
-  'background-image',
-  propertyMap.findIndex((d) => d.kind === 'special' && d.id === 'backgroundImage'),
-)
-
-/** The properties that setting `name` sets, by the browser's own account. */
-const longhands = (name: string): string[] => {
-  const { style } = document.createElement('div')
-  style.setProperty(name, 'inherit')
-  return [...style]
+for (const d of propertyMap) {
+  if (d.kind === 'edge') written.add(d.property)
+  else if (d.kind === 'border_radius') written.add('border-radius')
+  else if (d.kind !== 'special') written.add(d.css)
 }
 
 describe('unistyle property list in a real browser', () => {
   it('names real properties only', () => {
-    const unknown = [...written.keys()].filter((name) => !CSS.supports(name, 'inherit'))
+    const unknown = [...written].filter((name) => !CSS.supports(name, 'inherit'))
     expect(unknown.filter((name) => !OTHER_ENGINES.has(name))).toEqual([])
   })
 
-  it('writes a shorthand before everything it resets', () => {
-    const wrong: string[] = []
-    let checked = 0
-    for (const [name, at] of written) {
-      // `all` is first, before `fullScreen`
-      if (name === 'all') continue
-      for (const other of longhands(name)) {
-        const otherAt = written.get(other)
-        if (other === name || otherAt === undefined) continue
-        checked++
-        if (otherAt <= at) wrong.push(`${name} → ${other}`)
-      }
-      // a shorthand inside a shorthand: `border` and `border-top`
-      const mine = new Set(longhands(name))
-      for (const [other, otherAt] of written) {
-        if (other === name || other === 'all') continue
-        const theirs = longhands(other)
-        if (theirs.length < 2 || theirs.length >= mine.size) continue
-        checked++
-        if (theirs.every((p) => mine.has(p)) && otherAt <= at) wrong.push(`${name} → ${other}`)
-      }
-    }
-    expect(checked).toBeGreaterThan(200)
-    expect(wrong).toEqual([])
+  it('a later key wins, whichever of the two is the shorthand', () => {
+    const Box = styled('div')`
+      ${styles({ theme: { backgroundColor: 'rgb(255, 0, 0)', background: 'none' }, css, rootSize: 16 })}
+    `
+    const Dot = styled('div')`
+      ${styles({ theme: { extendCss: 'background: red;', backgroundColor: 'transparent' }, css, rootSize: 16 })}
+    `
+    const { container, unmount } = mountInBrowser(h('div', null, h(Box, null), h(Dot, null)))
+    const [box, dot] = container.firstElementChild!.children
+    expect(getComputedStyle(box!).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+    expect(getComputedStyle(dot!).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+    unmount()
   })
 
   it('a variable from the theme reaches the element and its children', () => {

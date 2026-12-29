@@ -92,7 +92,7 @@ A plain number on a length becomes rem (`margin: 16` → `margin: 1rem`), and px
 styles({ theme: { '--gap': '8px', padding: 'var(--gap)', '-webkit-line-clamp': 3 }, css })
 ```
 
-**A specific property wins over its shorthand,** whatever the order of the keys: `{ lineHeight: 2, font: '1rem serif' }` keeps the line height of 2.
+**The later key wins,** as in a stylesheet: `{ font: '1rem serif', lineHeight: 2 }` has the line height of 2, and the other way round `font` resets it. The keys of a variant or a state come after those of the base look.
 
 **A key that is no CSS property** writes nothing. The console names it in development.
 
