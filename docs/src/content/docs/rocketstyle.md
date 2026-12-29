@@ -463,8 +463,8 @@ Each group becomes a rule for its state:
 | `readOnly` | `[readonly]` |
 | `focus` | `:focus-visible`: when the keyboard moves the focus to a button, and not when somebody clicks it. A text field shows it always. |
 | `active` | `:active` |
-| `disabled` | `:disabled`, also inside a disabled `<fieldset>`, and `[aria-disabled="true"]` for a link or another tag that cannot be disabled |
 | `pressed` | only with the `pressed` prop, or [from a parent](#react-to-a-parent) |
+| `disabled` | `:disabled`, also inside a disabled `<fieldset>`, and `[aria-disabled="true"]` for a link or another tag that cannot be disabled |
 
 When two groups set the same value, the one further down in the table wins.
 
