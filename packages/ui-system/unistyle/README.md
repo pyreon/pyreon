@@ -59,7 +59,7 @@ const Box = styled('div')`
 theme object
    ↓  normalize (fill gaps so every breakpoint has a complete set)
    ↓  transform (property-centric → breakpoint-centric pivot)
-   ↓  optimize (drop declarations that don't change vs previous breakpoint)
+   ↓  optimize (drop declarations that are still in effect from a smaller breakpoint)
    ↓  emit @media rules
 ```
 

@@ -83,7 +83,7 @@ sortBreakpoints({}) // []
 
 ### `createMediaQueries({ breakpoints, rootSize, css })`
 
-Builds one tagged-template helper per breakpoint. Each helper runs your CSS through the `css` function you pass in and wraps it in a mobile-first `min-width` query in `em` units, so the query respects the user's browser font-size setting. A breakpoint whose value is `0` gets no query: its helper returns the CSS unwrapped.
+Builds one tagged-template helper per breakpoint. Each helper runs your CSS through the `css` function you pass in and wraps it in a mobile-first `min-width` query in `em` units, so the query respects the user's browser font-size setting. `rootSize` is the divisor; it is 16 if you leave it out (since 0.62). A breakpoint whose value is `0` gets no query: its helper returns the CSS unwrapped.
 
 ```ts
 import { css } from '@pyreon/styler'
@@ -224,6 +224,16 @@ const Box = styled('div')`
 
 A boolean or enum value that adds CSS only when it is truthy needs an explicit reset in its falsy branch (for example `align-self: ${t.block ? 'stretch' : 'auto'}`). Otherwise the declaration from a smaller breakpoint keeps applying at the larger one, because the delta step only removes repeated declarations and never adds resets.
 
+A breakpoint writes only what changes. A declaration that did not change is written again where a change resets it (since 0.62):
+
+```tsx
+<Box $box={{ background: ['red', 'blue'], backgroundSize: 'cover' }} />
+// xs: background: red; background-size: cover;
+// sm: background: blue; background-size: cover;   ← `background` resets the size
+```
+
+CSS with a function inside (`` css`color: ${(p) => p.theme.colors.primary};` ``) is written in full for every breakpoint: its text is known only with the props of the element.
+
 ### `styles({ theme, css, rootSize })`
 
 Converts a unistyle theme object (camelCase CSS properties plus shorthands such as `paddingX`, `borderRadiusTop` and `fullScreen`) into CSS. Rocketstyle `.theme()` values are rendered by passing it to `makeItResponsive` as the `styles` callback, so it runs once per breakpoint with that breakpoint's values. Numeric lengths go through `value()`, so they become rem.
@@ -266,7 +276,8 @@ Converts a number or string to a CSS value. The return type is `string | number 
 | Input                                | Output      | Rule                                                                   |
 | ------------------------------------ | ----------- | ---------------------------------------------------------------------- |
 | `0`                                  | `0`         | Zero is always unitless                                                |
-| unitless number `n`                  | `'(n/rootSize)rem'` | Divided by `rootSize` (default 16) and emitted in `rem`        |
+| unitless number `n`                  | `'(n/rootSize)rem'` | Divided by `rootSize` (default 16) and emitted in `rem`; the same with `'em'` as `outputUnit` |
+| unitless number `n`, any other `outputUnit` | `'<n><outputUnit>'` | The number is already in that unit                       |
 | `'<n>px'` string                     | `'(n/rootSize)rem'` | A `px` string is converted to rem                             |
 | other-unit string (`'2em'`, `'50%'`) | Passthrough | Returned verbatim                                                      |
 | non-numeric string (`'calc(…)'`, `'var(…)'`, `'auto'`) | Passthrough | Returned verbatim — how `themeToCssVars` var leaves flow through |
@@ -295,6 +306,7 @@ value(-10) // => '-0.625rem'
 // The second parameter is rootSize (the divisor); the third is the output unit
 value(20, 20) // => '1rem'   (20 / rootSize 20)
 value(16, 16, 'px') // => '16px'  (keep a unitless number in px)
+value(50, 16, '%') // => '50%'
 ```
 
 **Design rationale:** authoring in raw pixel numbers (`padding: 16`, `fontSize: 24`) is natural, and `value()` turns every unitless number into a `rootSize`-relative `rem` so a single root-font-size change rescales the whole UI. `0` stays unitless (a bare `0` needs no unit), and any string that already carries a unit — or that isn't a plain `<number><unit>` shape at all (`calc(…)`, `var(…)`, `clamp(…)`) — passes through untouched, which is exactly what lets `themeToCssVars` var leaves survive the value pipeline.

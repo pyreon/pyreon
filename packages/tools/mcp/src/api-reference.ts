@@ -11591,7 +11591,7 @@ breakpoints.rootSize    // 16`,
   },
 
   'unistyle/createMediaQueries': {
-    signature: 'createMediaQueries(options: { breakpoints: Record<string, number>; rootSize: number; css: CssFn }): Record<string, (strings: TemplateStringsArray, ...values: unknown[]) => string>',
+    signature: 'createMediaQueries(options: { breakpoints: Record<string, number>; rootSize?: number; css: CssFn }): Record<string, (strings: TemplateStringsArray, ...values: unknown[]) => string>',
     example: `import { createMediaQueries, breakpoints } from '@pyreon/unistyle'
 import { config } from '@pyreon/ui-core'
 
@@ -11602,7 +11602,7 @@ const queries = createMediaQueries({
 })
 // each value is a tagged-template that wraps CSS in that breakpoint @media block:
 // queries.sm\`color: red\` → '@media only screen and (min-width: 36em) { color: red }'`,
-    notes: 'Build a record of media-query tagged-templates keyed by breakpoint name from a `{ breakpoints, rootSize, css }` options bag (NOT a bare breakpoints argument). Each value is a FUNCTION — a `css` tagged-template that wraps the interpolated CSS in that breakpoint `@media (min-width)` block (the `0` breakpoint passes through unwrapped). Widths convert to `em` via `rootSize`. Used internally by `enrichTheme()` (stored on `theme.__PYREON__.media`); call directly when composing custom CSS-in-JS rules outside the responsive-prop pipeline. See also: breakpoints, makeItResponsive.',
+    notes: 'Build a record of media-query tagged-templates keyed by breakpoint name from a `{ breakpoints, rootSize, css }` options bag (NOT a bare breakpoints argument). Each value is a FUNCTION — a `css` tagged-template that wraps the interpolated CSS in that breakpoint `@media (min-width)` block (the `0` breakpoint passes through unwrapped). Widths convert to `em` via `rootSize` (default 16). Used internally by `enrichTheme()` (stored on `theme.__PYREON__.media`); call directly when composing custom CSS-in-JS rules outside the responsive-prop pipeline. See also: breakpoints, makeItResponsive.',
   },
 
   'unistyle/makeItResponsive': {
@@ -11620,7 +11620,7 @@ const styles: MakeItResponsiveStyles<{ padding?: string }> = ({ theme: t, css: c
 
 const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true })
 // styled('div')\`\${responsive}\` — reads the component theme prop, emits @media queries`,
-    notes: 'Build a styled-component interpolation from a `styles` callback. This is NOT a value resolver — it returns a FUNCTION that, given component props, reads the theme (via `key` or `props.theme`) and emits the mobile-first `@media` cascade. The `styles` callback (a `MakeItResponsiveStyles`) receives the resolved per-breakpoint `{ theme, css, rootSize }` and returns the CSS for that breakpoint; when the theme carries responsive per-breakpoint values, makeItResponsive normalizes then transforms then optimizes them into `@media (min-width)` blocks (mobile-first, only deltas emitted). `key` scopes which prop bag holds the theme; `normalize` toggles the breakpoint normalization; pass the `css` tag from `@pyreon/ui-core` `config`. Drop the returned interpolation into a styled template literal. See also: createMediaQueries, styles.',
+    notes: 'Build a styled-component interpolation from a `styles` callback. This is NOT a value resolver — it returns a FUNCTION that, given component props, reads the theme (via `key` or `props.theme`) and emits the mobile-first `@media` cascade. The `styles` callback (a `MakeItResponsiveStyles`) receives the resolved per-breakpoint `{ theme, css, rootSize }` and returns the CSS for that breakpoint; when the theme carries responsive per-breakpoint values, makeItResponsive normalizes then transforms then optimizes them into `@media (min-width)` blocks (mobile-first). A breakpoint writes only what changes, and what a change resets: with a new `background`, the same `background-size` is written again. CSS with a function inside (`${(p) => p.theme.color}`) is written in full for every breakpoint, because its text is only known with the props of the element. `key` scopes which prop bag holds the theme; `normalize` toggles the breakpoint normalization; pass the `css` tag from `@pyreon/ui-core` `config`. Drop the returned interpolation into a styled template literal. See also: createMediaQueries, styles.',
     mistakes: `- Passing \`{ value, property }\` — makeItResponsive is a styled-component interpolation factory, not a value resolver; provide a \`styles\` callback plus the \`css\` tag from \`@pyreon/ui-core\` config
 - Passing CSS-spec property names (\`borderTopWidth\`) inside the styles callback — unistyle uses property-first naming (\`borderWidthTop\`); the responsive transformer expects the unistyle convention
 - Leaving \`breakpoints\` out of the theme when your app has its own screen sizes — a value per breakpoint is then read with the default set (xs 0, sm 576, md 768, lg 992, xl 1200, xxl 1440), and a warning in development says so
@@ -11651,13 +11651,13 @@ alignContent({ direction: 'inline', alignX: 'spaceBetween', alignY: 'center' })
   },
 
   'unistyle/extendCss': {
-    signature: 'extendCss(styles: ((css: CssFn) => string) | string | null | undefined): string',
+    signature: 'extendCss(styles: ((css: CssFn) => string | CSSResult) | string | null | undefined): string | CSSResult',
     example: `import { extendCss } from '@pyreon/unistyle'
 
 extendCss('color: red;')                    // → 'color: red;'  (string returned as-is)
-extendCss((css) => css\`color: \${'red'};\`)   // → 'color: red;'  (callback invoked)
+extendCss((css) => css\`color: \${'red'};\`)   // → a css result: color: red;
 extendCss(undefined)                         // → ''             (nullish → empty string)`,
-    notes: 'Flatten a CSS definition to a string. Takes a SINGLE argument that is either a css-callback (invoked with a simple `css` tag, its result returned), a raw CSS string (returned as-is), or `null` / `undefined` (returns an empty string). Used by rocketstyle dimension chains + the elements / coolgrid styled helpers to inline a component `extraStyles` / `extendCss` prop. NOT an object deep-merge — it takes ONE argument and never layers a base with an override. See also: styles.',
+    notes: 'Read a CSS definition, for use inside a `css` template. Takes a SINGLE argument that is either a css-callback (called with the `css` tag of `@pyreon/ui-core` `config`, its result returned, so a function inside is called with the props of the element), a raw CSS string (returned as-is), or `null` / `undefined` (returns an empty string). Used by rocketstyle dimension chains + the elements / coolgrid styled helpers to inline a component `extraStyles` / `extendCss` prop. NOT an object deep-merge — it takes ONE argument and never layers a base with an override. See also: styles.',
   },
 
   'unistyle/stripUnit': {
@@ -11682,8 +11682,9 @@ value(0)             // → 0        (always unitless)
 value('16px')        // → '1rem'   (px → rem)
 value('2em')         // → '2em'    (other units pass through)
 value('calc(100% - 8px)') // → 'calc(100% - 8px)'  (verbatim passthrough)
-value(16, 16, 'px')  // → '16px'   (outputUnit override)`,
-    notes: 'Convert ONE numeric/string CSS value to its final unit string. A unitless number is divided by `rootSize` (default 16) and emitted in `outputUnit` (default `rem`): `value(16)` → `"1rem"`, `value(24)` → `"1.5rem"`, `value(8)` → `"0.5rem"`. `0` always stays unitless (`0`). A `px` string is converted to rem (`value("16px")` → `"1rem"`); any other-unit string (`"2em"`, `"50%"`) and any non-numeric string (`"calc(100% - 8px)"`, `"var(--x)"`, `"auto"`) pass through verbatim — this passthrough is what lets `themeToCssVars` var leaves flow untouched. `null`/`undefined`/`""` return `null`. Pass `outputUnit: "px"` to keep a unitless number in pixels (`value(16, 16, "px")` → `"16px"`). The companion `values()` picks the first non-nullish item then applies the same conversion. NOTE: the second parameter is `rootSize` (the px→rem divisor), NOT a fallback. See also: stripUnit, values.',
+value(16, 16, 'px')  // → '16px'   (outputUnit override)
+value(50, 16, '%')   // → '50%'`,
+    notes: 'Convert ONE numeric/string CSS value to its final unit string. A unitless number is divided by `rootSize` (default 16) and emitted in `outputUnit` (default `rem`): `value(16)` → `"1rem"`, `value(24)` → `"1.5rem"`, `value(8)` → `"0.5rem"`. `0` always stays unitless (`0`). A `px` string is converted to rem (`value("16px")` → `"1rem"`); any other-unit string (`"2em"`, `"50%"`) and any non-numeric string (`"calc(100% - 8px)"`, `"var(--x)"`, `"auto"`) pass through verbatim — this passthrough is what lets `themeToCssVars` var leaves flow untouched. `null`/`undefined`/`""` return `null`. `outputUnit: "em"` divides by `rootSize` too. Any other `outputUnit` is written behind the number as it is: `value(16, 16, "px")` → `"16px"`, `value(50, 16, "%")` → `"50%"`. The companion `values()` picks the first non-nullish item then applies the same conversion. NOTE: the second parameter is `rootSize` (the px→rem divisor), NOT a fallback. See also: stripUnit, values.',
   },
 
   'unistyle/themeToCssVars': {

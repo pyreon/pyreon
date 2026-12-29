@@ -1,46 +1,41 @@
+import { canReset } from './resets'
+
 /**
  * Mobile-first cascade optimizer.
  *
  * Given an ordered array of CSS strings (one per breakpoint, smallest first),
- * returns a parallel array where each non-base breakpoint contains only the
- * declarations that DIFFER from the cumulative cascade so far. This relies on
- * mobile-first `@media (min-width: …)` semantics: properties set at smaller
- * breakpoints inherit at larger ones, so re-emitting an unchanged property is
- * pure byte waste.
+ * returns a parallel array where each breakpoint contains only what it changes.
+ * This relies on mobile-first `@media (min-width: …)` semantics: what a smaller
+ * breakpoint sets keeps applying at the larger ones, so repeating it is pure
+ * byte waste.
  *
  * Example:
  *   ["color: red; padding: 0;", "color: red; padding: 1rem;"]
  *   → ["color: red; padding: 0;", "padding: 1rem;"]
  *
- * Top-level declarations are diffed by `prop:value`. Selector blocks
- * (`&:hover { … }`, `@supports { … }`) are treated as opaque and deduped by
+ * An entry is left out only if it still has its effect: it was written before,
+ * and nothing that can reset it was written after it. With `background: red;
+ * background-size: cover;` and then `background: blue; background-size: cover;`
+ * the second `background-size` stays, because `background` resets it.
+ *
+ * Selector blocks (`&:hover { … }`, `@supports { … }`) are compared by their
  * exact text. Anything inside parens or quoted strings is skipped over so
  * `linear-gradient(red 0%, blue 100%)` and `content: ";"` parse correctly.
- *
- * Limitations:
- *  - shorthand/longhand interaction is not modeled. If breakpoint A sets
- *    `padding: 1rem` and breakpoint B sets `padding-top: 0`, both are kept
- *    (they have different `prop` keys). If A sets `padding-top: 1rem` and B
- *    sets `padding: 1rem`, B's `padding` is emitted because the cascade map
- *    has no entry for `padding`. This is correct: B's shorthand RESETS sides
- *    A didn't touch, so dropping it would change behaviour.
- *  - Nested blocks are deduped only by exact textual match. Two equivalent
- *    blocks with different whitespace would both be emitted.
  */
 
-interface DeclEntry {
-  kind: 'decl'
+interface Entry {
+  /** The property of a declaration; empty for a block. */
   prop: string
-  value: string
-  raw: string // canonical "prop: value;" form
+  /** "prop: value;" or the entire "selector { body }". */
+  raw: string
 }
 
-interface BlockEntry {
-  kind: 'block'
-  raw: string // entire "selector { body }" or stray block
-}
+// A `;` or a brace inside a comment must not split a declaration. Strings and
+// `url(…)` are matched first and kept: `url(a/*.png)` holds no comment.
+const COMMENT = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]*\))|\/\*[\s\S]*?(?:\*\/|$)/g
 
-type Entry = DeclEntry | BlockEntry
+const stripComments = (css: string): string =>
+  css.includes('/*') ? css.replace(COMMENT, (_, kept?: string) => kept ?? ' ') : css
 
 /** Parse a CSS string into top-level declarations and opaque blocks. */
 const parse = (css: string): Entry[] => {
@@ -66,22 +61,17 @@ const parse = (css: string): Entry[] => {
     /* v8 ignore next 4 — defensive malformed-declaration fallback */
     if (colonIdx <= 0) {
       // No ":" or starts with ":" → not a parseable declaration; keep raw
-      entries.push({ kind: 'block', raw: `${text};` })
+      entries.push({ prop: '', raw: `${text};` })
       return
     }
     const prop = text.slice(0, colonIdx).trim()
     const value = text.slice(colonIdx + 1).trim()
     /* v8 ignore next 4 — defensive empty-prop-or-value fallback */
     if (!prop || !value) {
-      entries.push({ kind: 'block', raw: `${text};` })
+      entries.push({ prop: '', raw: `${text};` })
       return
     }
-    entries.push({
-      kind: 'decl',
-      prop,
-      value,
-      raw: `${prop}: ${value};`,
-    })
+    entries.push({ prop, raw: `${prop}: ${value};` })
   }
 
   for (let i = 0; i < len; i++) {
@@ -129,7 +119,7 @@ const parse = (css: string): Entry[] => {
         // spans segmentStart..i+1), so it can never trim to empty — the falsy
         // arm is a defensive guard the parser never reaches.
         /* v8 ignore next */
-        if (raw) entries.push({ kind: 'block', raw })
+        if (raw) entries.push({ prop: '', raw })
         segmentStart = i + 1
       }
       continue
@@ -148,7 +138,7 @@ const parse = (css: string): Entry[] => {
     if (trailing) {
       if (depth > 0) {
         // Unbalanced braces — keep the rest as opaque so output isn't lossy
-        entries.push({ kind: 'block', raw: trailing })
+        entries.push({ prop: '', raw: trailing })
       } else {
         pushSegment(trailing)
       }
@@ -159,44 +149,56 @@ const parse = (css: string): Entry[] => {
   return entries
 }
 
+/** Whether `later`, written after `entry`, can take away its effect. */
+const undoes = (later: Entry, entry: Entry): boolean => {
+  if (later.prop && entry.prop) return canReset(later.prop, entry.prop)
+  // Between two cascade layers the order of the layers decides, not the order
+  // of the text: the CSS of an instance (`@layer instance`) always wins.
+  if (later.raw.startsWith('@layer') !== entry.raw.startsWith('@layer')) return false
+  // Two blocks can match the same element with the same strength (`&:hover`,
+  // `&:focus`), and an at-rule has the strength of a plain declaration.
+  return later.prop || entry.prop ? (later.prop ? entry : later).raw.startsWith('@') : true
+}
+
 /**
- * Apply the mobile-first cascade diff. The first entry passes through
- * unchanged; subsequent entries are pruned to the delta vs. the running
- * cascade (declarations by prop, blocks by exact text match).
+ * Apply the mobile-first cascade diff. The first breakpoint keeps everything;
+ * the others are pruned to what they change.
  */
 export const optimizeBreakpointDeltas = (cssStrings: string[]): string[] => {
   if (cssStrings.length <= 1) return cssStrings
 
-  const cascadeDecl = new Map<string, string>()
-  const cascadeBlocks = new Set<string>()
-  const out: string[] = new Array(cssStrings.length)
+  // Everything written so far, in the order it was written last.
+  const written = new Map<string, Entry>()
 
-  for (let i = 0; i < cssStrings.length; i++) {
-    const css = cssStrings[i]
-    if (!css) {
-      out[i] = ''
-      continue
-    }
+  return cssStrings.map((css) => {
+    if (!css) return ''
 
-    const entries = parse(css)
+    const entries = parse(stripComments(css))
+    const position = new Map(entries.map((entry, i) => [entry.raw, i]))
     const kept: string[] = []
 
-    for (const e of entries) {
-      if (e.kind === 'decl') {
-        if (cascadeDecl.get(e.prop) !== e.value) {
-          kept.push(e.raw)
-          cascadeDecl.set(e.prop, e.value)
-        }
-      } else if (!cascadeBlocks.has(e.raw)) {
-        kept.push(e.raw)
-        cascadeBlocks.add(e.raw)
+    const isInEffect = (entry: Entry, at: number): boolean => {
+      if (!written.has(entry.raw)) return false
+      let after = false
+      for (const later of written.values()) {
+        if (later.raw === entry.raw) after = true
+        // What comes again further down in this breakpoint undoes the entry
+        // either way, so it is no reason to repeat it.
+        else if (after && (position.get(later.raw) ?? -1) < at && undoes(later, entry)) return false
       }
+
+      return true
     }
 
-    out[i] = kept.join(' ')
-  }
+    entries.forEach((entry, i) => {
+      if (isInEffect(entry, i)) return
+      kept.push(entry.raw)
+      written.delete(entry.raw)
+      written.set(entry.raw, entry)
+    })
 
-  return out
+    return kept.join(' ')
+  })
 }
 
 export default optimizeBreakpointDeltas
