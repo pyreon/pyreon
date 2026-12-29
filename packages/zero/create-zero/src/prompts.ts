@@ -94,6 +94,11 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
   }
 
   const tmpl = TEMPLATES[template]
+  // `--preset` brings the mode and the target that go with its features. They are defaults: `--mode` and `--adapter`
+  // win, `--features` replaces the whole preset, and a template with a mode of its own keeps that and its target.
+  const isPresetUsed = args.features === undefined && !tmpl.forcesMode
+  const preset = args.preset !== undefined && isPresetUsed ? PRESETS[args.preset] : undefined
+  const defaultMode = preset?.mode ?? tmpl.defaultMode
 
   // ─── Rendering mode (skipped if template forces it) ───────────────────────
   let renderMode: ProjectConfig['renderMode']
@@ -109,7 +114,7 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
   } else if (args.mode) {
     renderMode = args.mode
   } else if (yes) {
-    renderMode = tmpl.defaultMode
+    renderMode = defaultMode
   } else {
     const value = await p.select({
       message: 'Rendering mode',
@@ -132,7 +137,7 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
         },
         { value: 'spa', label: 'SPA', hint: 'client-only, no server rendering' },
       ],
-      initialValue: tmpl.defaultMode,
+      initialValue: defaultMode,
     })
     if (p.isCancel(value)) {
       p.cancel('Cancelled.')
@@ -146,9 +151,8 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
   // neither can deploy to a static host.
   const needsServer = renderMode === 'isr' || renderMode === 'ssr-stream' || renderMode === 'ssr-string'
   const modeAdapters = needsServer ? tmpl.adapters.filter((id) => id !== 'static') : tmpl.adapters
-  const modeDefaultAdapter = modeAdapters.includes(tmpl.defaultAdapter)
-    ? tmpl.defaultAdapter
-    : (modeAdapters[0] as AdapterId)
+  const wantedAdapters: readonly AdapterId[] = [preset?.adapter ?? tmpl.defaultAdapter, tmpl.defaultAdapter]
+  const modeDefaultAdapter = wantedAdapters.find((id) => modeAdapters.includes(id)) ?? (modeAdapters[0] as AdapterId)
   let adapter: AdapterId
   if (args.adapter) {
     if (!modeAdapters.includes(args.adapter)) {
@@ -324,7 +328,7 @@ export async function runPrompts(args: CliArgs): Promise<ProjectConfig> {
     typedRoutes = true
   } else {
     const value = await p.confirm({
-      message: 'Typed routes? (<Link href> autocompletes real paths + rejects typos)',
+      message: 'Typed routes? (<Link to> autocompletes real paths + rejects typos)',
       initialValue: true,
     })
     if (p.isCancel(value)) {

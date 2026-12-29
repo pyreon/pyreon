@@ -15,6 +15,7 @@ vi.mock('@pyreon/core', async (importOriginal) => {
       if (mockUseContext.mock.results.length > 0 || mockUseContext.mock.calls.length > 0) {
         return mockUseContext(ctx)
       }
+
       return original.useContext(ctx)
     },
   }
@@ -66,10 +67,10 @@ describe('Col', () => {
     expect(Col.PYREON__COMPONENT).toBe('@pyreon/coolgrid/Col')
   })
 
-  it('passes $coolgrid prop with grid values', async () => {
+  it('passes $element prop with grid values', async () => {
     const Col = (await import('../Col')).default
     const result = asVNode(Col({ size: 6, children: 'test' }))
-    expect(result.props).toHaveProperty('$coolgrid')
+    expect(result.props).toHaveProperty('$element')
   })
 
   it('does not provide context (Col only reads, never provides)', async () => {
@@ -90,8 +91,8 @@ describe('Col', () => {
       }),
     )
     // context keys should be stripped from the rendered props
-    // but $coolgrid should be present
-    expect(result.props.$coolgrid).toBeDefined()
+    // but $element should be present
+    expect(result.props.$element).toBeDefined()
     expect(result.props['data-testid']).toBe('my-col')
   })
 
@@ -99,13 +100,13 @@ describe('Col', () => {
     const Col = (await import('../Col')).default
     const customCss = 'background: green;'
     const result = asVNode(Col({ css: customCss, children: 'test' }))
-    expect((result.props.$coolgrid as Record<string, unknown>).extraStyles).toBe(customCss)
+    expect((result.props.$element as Record<string, unknown>).extraStyles).toBe(customCss)
   })
 
-  it('includes columns and gap in $coolgrid', async () => {
+  it('includes columns and gap in $element', async () => {
     const Col = (await import('../Col')).default
     const result = asVNode(Col({ columns: 12, gap: 16, size: 6, children: 'test' }))
-    const coolgrid = result.props.$coolgrid as Record<string, unknown>
+    const coolgrid = result.props.$element as Record<string, unknown>
     expect(coolgrid.columns).toBe(12)
     expect(coolgrid.gap).toBe(16)
     expect(coolgrid.size).toBe(6)
@@ -124,10 +125,10 @@ describe('Col', () => {
     expect(result.props.as).toBe(customComponent)
   })
 
-  it('includes padding in $coolgrid', async () => {
+  it('includes padding in $element', async () => {
     const Col = (await import('../Col')).default
     const result = asVNode(Col({ padding: 8, children: 'test' }))
-    expect((result.props.$coolgrid as Record<string, unknown>).padding).toBe(8)
+    expect((result.props.$element as Record<string, unknown>).padding).toBe(8)
   })
 
   it('renders children in VNode', async () => {

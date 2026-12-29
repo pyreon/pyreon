@@ -1,4 +1,4 @@
-import type { VNodeChild } from '@pyreon/core'
+import { createUniqueId, type VNodeChild } from '@pyreon/core'
 import type { BackgroundProps } from '../types'
 
 /**
@@ -32,12 +32,14 @@ export function Background(props: BackgroundProps): VNodeChild {
   // are harsh on a dark canvas. An explicit `color` prop still wins.
   const colorOf = (): string => props.color ?? 'var(--pyreon-flow-bg-pattern, #ddd)'
 
+  // An id counts for the whole document: with a fixed one, a second flow on the page is painted with the pattern of the first.
+  const patternId = `flow-bg-${createUniqueId()}`
+
   return () => {
     const variant = variantOf()
     const gap = gapOf()
     const size = sizeOf()
     const patternColor = colorOf()
-    const patternId = `flow-bg-${variant}`
 
     if (variant === 'dots') {
       return (

@@ -114,6 +114,13 @@ function createSuspenseBoundary(fallback: () => VNodeChild, outer: SuspenseBound
   }
 }
 
+/** A fallback is no content of its boundary: what loads in it is for the boundary around, wherever it is shown from. */
+const Outside = /* @__PURE__ */ nativeCompat((props: { boundary: SuspenseBoundary | null; children?: VNodeChild }): VNodeChild => {
+  provide(SuspenseBoundaryContext, props.boundary)
+
+  return props.children
+})
+
 /**
  * Suspense — shows `fallback` while a lazy child component is still loading.
  *
@@ -141,7 +148,8 @@ function Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode
   }
   // Descendants below the direct child register with this boundary (see
   // `SuspenseBoundary`); the DOM renderer shows the fallback while any is pending.
-  provide(SuspenseBoundaryContext, createSuspenseBoundary(fallback, useContext(SuspenseBoundaryContext)))
+  const outer = useContext(SuspenseBoundaryContext)
+  provide(SuspenseBoundaryContext, createSuspenseBoundary(fallback, outer))
 
   // This boundary's view of the lazy it holds, for as long as it holds it.
   let held: Partial<LazyComponent> | null = null
@@ -173,12 +181,8 @@ function Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode
       view = lazyType?.__view?.()
     }
     const answer = view ? view() : lazyType?.__loading?.()
-    if (answer === true) {
-      const fb = props.fallback
-      return typeof fb === 'function' ? fb() : fb
-    }
 
-    return answer || childNode
+    return answer === true ? h(Outside, { boundary: outer }, fallback()) : answer || childNode
   })
 }
 
