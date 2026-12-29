@@ -3618,8 +3618,8 @@ async function placeInHole(boundary: Omit<LateBoundary, 'id' | 'placedIn'>, cont
   await _bufferFrameAls.run(placedIn, () =>
     streamPlace({ ...boundary, id, placedIn }, write, async (late) => {
       // shell-wait-scan: boundary-only (the content, until it is clear that its place is not sent)
-      const html = await Promise.race([content, over])
-      late(String(html))
+      const inPlace = await Promise.race([content, over])
+      late(String(inPlace))
     }),
   )
 
