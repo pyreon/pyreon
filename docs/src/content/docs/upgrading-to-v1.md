@@ -4973,6 +4973,7 @@ t('hello', { nick: user.nick ?? null })
 ### Smaller changes in 0.62
 
 - **Sortable lists:** an item that is picked up with the keyboard goes back to its place when the focus leaves it, as it does with Escape.
+- **A form in a component of a compat layer** (React, Preact, Vue, Solid, Svelte) lasts as long as the component, and keeps its first `initialValues`. Where they come from a state that changes, give the component a `key`, or call `form.reset(values)`. The edit form of a feature does it by itself.
 - **Tests that compare images of charts** need new images. Bars and areas start at zero, a value stands at the free end of its bar, and the names in a chart are not cut and do not overlap.
 - **`<Container>`, `<Row>` and `<Col>`:** a layout prop that is `undefined` counts as not set, and the value from above is used. To switch a value off, pass one: `gap={0}`.
 - **The pattern of a flow `<Background>`** has an id of its own for each background. If your CSS selects `#flow-bg-dots`, set `gap`, `size` and `color`, or the variable `--pyreon-flow-bg-pattern`.
