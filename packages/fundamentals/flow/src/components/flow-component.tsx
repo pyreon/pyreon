@@ -836,8 +836,8 @@ function NodeLayer(props: {
       for (const commit of commits) commit()
     })
   }
-  // Nodes added to a graph on the page are measured before `addNode()` returns, so
-  // `layout()` or `fitView()` right after it knows their size. Not while each one is
+  // Nodes added to a graph on the page are measured at the end of the update, so before
+  // `addNode()` returns, or before the event handler or batch ends. Not while each one is
   // mounted: the next row changes the page again, so every node would cost a layout of
   // the whole page. The effect runs once the update has inserted all of them.
   const newNodes: Measure[] = []
