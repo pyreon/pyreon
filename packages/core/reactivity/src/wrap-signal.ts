@@ -1,3 +1,4 @@
+import type { Direct } from './direct'
 import type { Signal } from './signal'
 
 export interface WrapSignalOptions<T> {
@@ -40,7 +41,7 @@ export function wrapSignal<T>(base: Signal<T>, options: WrapSignalOptions<T>): S
 
   facade.peek = () => base.peek()
   facade.subscribe = (listener: () => void) => base.subscribe(listener)
-  facade.direct = (updater: () => void) => base.direct(updater)
+  facade.direct = (updater: () => void, isBinding?: true) => (base.direct as Direct)(updater, isBinding)
   facade.debug = () => base.debug()
   // Forward `.trigger()` to the base — subscribers/direct-updaters live on the
   // base (`.subscribe`/`.direct` delegate there), so the base's force-notify is

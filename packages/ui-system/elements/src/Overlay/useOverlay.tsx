@@ -254,6 +254,9 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
 
   const contentRefCallback = (node: HTMLElement | null) => {
     contentEl = node
+    // Out of the flow before it is in the page: otherwise it stands at the end of the page until it has its place, and
+    // content that takes the focus as it mounts scrolls the page there.
+    if (node) node.style.position = readPosition()
     isContentLoaded.set(!!node)
   }
 
@@ -436,8 +439,10 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
   }
 
   const setContentPosition = () => {
-    const currentPosition = calculateContentPosition()
-    assignContentPosition(currentPosition)
+    // Measured as it will stand: with its `position`, without which a block is as wide as the page, and without the
+    // offsets of its last place, which squeeze it where the window has become narrower.
+    assignContentPosition()
+    assignContentPosition(calculateContentPosition())
   }
 
   const isNodeOrChild = (getRef: () => HTMLElement | null) => (e: Event) => {
@@ -486,9 +491,14 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     }, readHoverDelay())
   }
 
+  // After the content is in the page and before the browser paints it. A frame later would show it once without its
+  // place when it opens in a frame callback. `active` and `isContentLoaded` both ask for it: one of them is enough.
+  let willPlace = false
   const repositionOnOpen = () => {
-    if (!active() || !isContentLoaded()) return
-    requestAnimationFrame(() => {
+    if (willPlace || !active() || !isContentLoaded()) return
+    willPlace = true
+    queueMicrotask(() => {
+      willPlace = false
       if (active() && isContentLoaded()) setContentPosition()
     })
   }
@@ -521,9 +531,7 @@ const useOverlay = (props: Partial<UseOverlayProps> = {}) => {
     // dropdown/tooltip rendered at the document origin until the window
     // scrolled or resized. Plain signal subscriptions (not `effect()`): the
     // deps are exactly these two signals, and the disposers ride the same
-    // cleanup path as the listeners. The rAF defers measurement one frame so
-    // layout settles after the Portal mount; the inner re-check guards
-    // against a close (or unmount) racing the frame.
+    // cleanup path as the listeners.
     cleanups.push(active.subscribe(repositionOnOpen))
     cleanups.push(isContentLoaded.subscribe(repositionOnOpen))
     // Content may already be open+mounted when listeners attach late

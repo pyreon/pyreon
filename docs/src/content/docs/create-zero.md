@@ -281,6 +281,8 @@ npm create @pyreon/zero@latest my-app -- --preset standard --yes
 npm create @pyreon/zero@latest my-app -- --preset full --yes
 ```
 
+Since 0.62, `--preset` sets the mode and the adapter too, not only the features. They are defaults: `--mode` and `--adapter` win over them, and a template with a fixed mode (`blog`, `dashboard`) keeps its own mode and adapter. Without the flag, the scaffolder asks for the mode and the adapter first, and a preset picked after that sets the features only.
+
 ### Feature categories
 
 When you pick `Custom`, the multiselect groups features for browsing:
@@ -510,8 +512,8 @@ The generated project is a complete Pyreon Zero app: file-based routing, SSR/SSG
 | Flag | Default (interactive) | Notes |
 | --- | --- | --- |
 | `--template` | prompt (`app` under `--yes`) | Drives mode/adapter/feature defaults |
-| `--mode` | template default | Skipped when the template forces a mode |
-| `--adapter` | template default | Prompt filtered to template-supported adapters |
+| `--mode` | that of `--preset`, else the template's | Skipped when the template forces a mode |
+| `--adapter` | that of `--preset`, else the template's | Prompt filtered to template-supported adapters |
 | `--preset` | prompt (`Custom`) | `minimal` / `standard` / `dashboard` / `full` |
 | `--features` | template default | csv; overrides `--preset`; not validated |
 | `--with-<feature>` | — | composes on top of the base set; errors on unknown |

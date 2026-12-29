@@ -42,8 +42,13 @@ import {
 import { _compatRuns, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
 import { runUntracked, signal } from '@pyreon/reactivity'
 import { _claimContextOwner, _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
+import { trackVisitorChanges } from '@pyreon/runtime-dom'
 
 export { Fragment }
+
+// What a visitor typed before the page was hydrated stays. The compiler writes this call for a module with a field, and
+// it does not see an app in Svelte mode. Here, because every element comes by: also in a Zero app, an island and a built library.
+trackVisitorChanges()
 
 // ─── Render context (used by hooks) ──────────────────────────────────────────
 

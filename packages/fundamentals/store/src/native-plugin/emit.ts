@@ -1,3 +1,4 @@
+import { madeIdentifier } from '@pyreon/native-compiler/plugin-api'
 import type { EmitContext, ExtModuleItem, TypeIR } from '@pyreon/native-compiler/plugin-api'
 import { type StoreComputed, storeOf, storeScope } from './types'
 
@@ -8,7 +9,7 @@ import { type StoreComputed, storeOf, storeScope } from './types'
 function computedType(computed: StoreComputed, ctx: EmitContext): TypeIR {
   if (computed.type !== undefined) return computed.type
   if (computed.expr !== undefined) return ctx.inferType(computed.expr)
-  const type = ctx.inferType({ kind: 'call', callee: { kind: 'identifier', name: computed.name }, args: [] })
+  const type = ctx.inferType({ kind: 'call', callee: madeIdentifier(computed.name), args: [] })
   if (type.kind === 'unknown') {
     ctx.warnOnce(
       `defineStore: the type of block-body computed \`${computed.name}\` could not be inferred from its return — the native getter is typed \`Any\`, which its readers cannot use. Annotate it: \`computed<T>(() => { … })\`.`,

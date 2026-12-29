@@ -2,11 +2,12 @@
 // …; if (c) return <A/>; return <B/> }}` shape), and `narrowViewBlock` rewrites a narrowed optional through it. Both are
 // pure IR decisions; this pins every arm, including the declines the caller turns into a named warning.
 
+import { bindingOf, boundIdentifier, madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { narrowViewBlock, planViewBlock, viewBlockExprs, viewBlockLocals, viewBlockViews } from '../render-slots'
 import type { ExprIR, StatementIR } from '../types'
 
-const id = (name: string): ExprIR => ({ kind: 'identifier', name })
+const id = (name: string): ExprIR => madeIdentifier(name)
 const lit = (value: string | number | boolean | null): ExprIR => ({ kind: 'literal', value })
 const mem = (object: ExprIR, property: string): ExprIR => ({ kind: 'member', object, property })
 const view = (tag: string): ExprIR => ({ kind: 'jsx-element', tag, attrs: [], children: [] }) as unknown as ExprIR
@@ -55,7 +56,9 @@ describe('narrowViewBlock', () => {
 
   it('rewrites every read of the subject to the binder', () => {
     const out = narrowViewBlock(block, subject, 'bb')!
-    expect(viewBlockExprs(out)).toEqual([mem(id('bb'), 'name'), mem(id('bb'), 'on'), view('A')])
+    // It is the subject under another name.
+    const binder = boundIdentifier('bb', bindingOf(subject))
+    expect(viewBlockExprs(out)).toEqual([mem(binder, 'name'), mem(binder, 'on'), view('A')])
   })
 
   it('declines when the block declares the binder name', () => {

@@ -84,7 +84,6 @@ describe('@pyreon/zero internal subpaths', () => {
       'generateAiPluginManifest',
       'generateOpenApiSpec',
       'generatePlaceholder',
-      'hashFontFilename',
       'inferFontMeta',
       'isCompressible',
       'isExcluded',

@@ -24,7 +24,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Caller-chosen values as typed `.params()` — `columns={{ xs: 1, md: 3 }}` from `.params({ columns: (n: number) => ({ … }) })`, responsive forms split by the framework, memoized by value
 - Custom dimensions at factory init — each key becomes a chain method + a typed consumer prop
 - Dark/light via the mode(light, dark) helper in .theme() and dimension callbacks; .config(&#123; inversed &#125;) inverts the mode for that component's OWN styles (use &lt;PyreonUI inversed&gt; for a whole subtree)
-- Nested pseudo-state objects (hover/focus/active/pressed/disabled/readOnly) compile to CSS pseudo-selectors
+- State groups in the theme (hover/focus/active/disabled/readOnly) become rules for &#58;hover, &#58;focus-visible, &#58;active, &#58;disabled and [readonly], without a `.styles()`
 - Parent-child pseudo-state propagation via .config(&#123; provider: true &#125;) + .config(&#123; consumer &#125;)
 - Per-definition WeakMap caches + _rsMemo LRU (128/theme) — identity-stable results let the styler classCache skip resolution
 - Opt-in compile-time collapse (pyreon(&#123; collapse: true &#125;)) flattens literal-prop call sites into one cloneNode (~44x)
@@ -192,7 +192,7 @@ const Card = rs({ name: 'Card', component: Element })
 (opts: { name?; component?; provider?: boolean; consumer?: ConsumerCb; inversed?: boolean; passProps?: string[]; DEBUG?: boolean }) => RocketStyleComponent
 ```
 
-Reconfigure the builder: rename (`name` → `displayName`), swap the base (`component`), wire parent-child pseudo-state context (`provider: true` exposes this component's hover/focus/pressed state to descendants; `consumer` takes the parent provider's pseudo-state and dimension values and returns this component's `state` / `size` / … or `pseudo`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (`inversed: true` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (`passProps`), and toggle dev-only `console.debug` render logging (`DEBUG`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored.
+Reconfigure the builder: rename (`name` → `displayName`), swap the base (`component`), wire parent-child pseudo-state context (`provider: true` exposes this component's hover/focus/pressed state to descendants, and to its own `.styles()` in `$rocketstate.pseudo`, beside the flags from props or its own parent; `consumer` takes the parent provider's pseudo-state and dimension values and returns this component's `state` / `size` / … or `pseudo`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (`inversed: true` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (`passProps`), and toggle dev-only `console.debug` render logging (`DEBUG`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored.
 
 **Example**
 
@@ -267,7 +267,7 @@ const SubmitButton = rs({ name: 'SubmitButton', component: Element })
 (theme: object | ((theme, mode, css) => object)) => RocketStyleComponent
 ```
 
-Always-applied base styles, merged under every dimension slice. The callback receives `(theme, mode, css)`: `theme` is the app theme from context, `mode` is the `mode(light, dark)` HELPER function (returns the value matching the active mode — NOT a string), `css` is the styler helper. Chaining `.theme()` multiple times is additive (results deep-merge in chain order). Pseudo-state styles nest as objects (`hover` / `focus` / `active` / `pressed` / `disabled` / `readOnly`) and compile to CSS pseudo-selectors. Property names follow the unistyle convention.
+Always-applied base styles, merged under every dimension slice. The callback receives `(theme, mode, css)`: `theme` is the app theme from context, `mode` is the `mode(light, dark)` HELPER function (returns the value matching the active mode — NOT a string), `css` is the styler helper. Chaining `.theme()` multiple times is additive (results deep-merge in chain order). State groups nest as objects: in a chain without `.styles()`, `hover` becomes `:hover`, `focus` `:focus-visible`, `active` `:active`, `disabled` `:disabled` and `[aria-disabled=true]`, `readOnly` `[readonly]`; `pressed` has no selector. A boolean prop of the same name (`<Card hover>`) or the parent of a `consumer` turns a group on without the selector. Since 0.62 (in 0.61 the groups need a `.styles()` that writes them). Property names follow the unistyle convention.
 
 **Example**
 
@@ -424,29 +424,34 @@ const Grid = el.config({ name: 'Grid' })
 (cb: (css) => CSSResult) => RocketStyleComponent
 ```
 
-Raw-CSS escape hatch for what the dimension model can't express. The callback receives the styler's tagged-template `css` helper; interpolation functions inside the template receive the component's styled-props, notably `$rocketstyle` (the fully resolved theme — base + active dimension slices merged, identity-cached per dimension-prop combo) and `$rocketstate` (active dimension values + `pseudo: { hover, focus, pressed, active, disabled, readOnly }` flags).
+Raw-CSS escape hatch for what the dimension model can't express. The FIRST `.styles()` of a chain replaces the automatic step that writes `.theme()` and the dimension values with their state groups, so it must write them itself; later ones add CSS. Put it into the base that your components start from. The callback receives the styler's tagged-template `css` helper; interpolation functions inside the template receive the component's styled-props, notably `$rocketstyle` (the fully resolved theme — base + active dimension slices merged, identity-cached per dimension-prop combo) and `$rocketstate` (active dimension values + `pseudo: { hover, focus, pressed, active, disabled, readOnly }` flags).
 
 **Example**
 
 ```tsx
 const Button = rs({ name: 'Button', component: 'button' })
-  .theme((t) => ({ background: '#eee', hover: { background: '#ddd' } }))
+  .theme({ backgroundColor: '#eee', hover: { backgroundColor: '#ddd' } })
   .styles(
     (css) => css`
-      transition: background 0.15s ease;
-      border: none;
-      ${({ $rocketstyle }) => css`
-        background: ${resolveTheme($rocketstyle).background};
-      `}
+      transition: background-color 0.15s ease;
+      ${({ $rocketstyle }) => {
+        const { hover, ...rest } = resolveTheme($rocketstyle)
+
+        return css`
+          ${makeItResponsive({ theme: rest, styles, css })};
+          &:hover { ${makeItResponsive({ theme: hover, styles, css })}; }
+        `
+      }}
     `,
   )
 ```
 
 **Common mistakes**
 
+- Adding a first `.styles()` with only the extra CSS — the values of `.theme()` and the choices disappear, because the automatic step is gone; write them with `makeItResponsive({ theme, styles, css })` from `@pyreon/unistyle`, best once in the shared base
 - Reading `$rocketstyle` as a plain object in interpolations — it may be a function ACCESSOR (reactive) or a plain object depending on the render path; resolve it with `resolveTheme($rocketstyle)` from `@pyreon/rocketstyle`
 - Reaching for `.styles()` for things the dimension model expresses — colors/spacing per state belong in `.states()` / `.theme()` where they get the mode helper, caching, and CSS-variables support; `.styles()` is for selectors and interpolation the object model can't say
-- Driving pseudo-state visuals from `$rocketstate.pseudo` when a CSS pseudo-selector would do — the nested `hover: {...}` theme object already compiles to `:hover`; the JS flags are for components that track interaction state in JavaScript (via `.config({ provider: true })` wiring)
+- Driving pseudo-state visuals from `$rocketstate.pseudo` when a CSS pseudo-selector would do — a `hover: {...}` group is a `:hover` rule in a chain without `.styles()`, and a `&:hover` rule does it in your own; the JS flags are for components that track interaction state in JavaScript (via `.config({ provider: true })` wiring)
 
 **See also:** `resolveTheme` · `.theme()` · `@pyreon/styler`
 

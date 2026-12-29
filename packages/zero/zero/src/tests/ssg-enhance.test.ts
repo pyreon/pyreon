@@ -115,10 +115,10 @@ describe('linkStylerCss', () => {
   const rules = '<style data-pyreon-styler="x">.a{color:red}</style>'
   const rest = '\n<title>t</title>'
 
-  const link = async (head: string) => {
+  const link = async (head: string, keepPlace?: boolean) => {
     const files: string[] = []
 
-    return { head: await linkStylerCss(head, async (css) => `/${files.push(css)}.css`), files }
+    return { head: await linkStylerCss(head, async (css) => `/${files.push(css)}.css`, keepPlace), files }
   }
 
   it('writes the bare CSS, and puts a link in the place of the tag', async () => {
@@ -142,8 +142,15 @@ describe('linkStylerCss', () => {
     })
   })
 
+  it('keeps an empty tag behind the rules, where the client adds its later ones', async () => {
+    expect((await link(vars + rules + rest, true)).head).toBe(
+      `<link rel="stylesheet" data-pyreon-vars href="/1.css"><link rel="stylesheet" href="/2.css"><style data-pyreon-styler=""></style>${rest}`,
+    )
+  })
+
   it.each([
     ['no styler tag', '<title>t</title>'],
+    ['an empty tag', `<style data-pyreon-styler=""></style>${rest}`],
     ['another style tag', '<style>.user{}</style><title>t</title>'],
     ['a tag that is not closed', '<style data-pyreon-styler="">.a{color:red}'],
   ])('leaves a head as it is with %s', async (_, head) => {

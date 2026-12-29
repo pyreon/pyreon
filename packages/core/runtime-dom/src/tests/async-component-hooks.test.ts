@@ -174,10 +174,23 @@ describe('the hooks of an async component on mount', () => {
 
       return h('p', null, 'page')
     }) as unknown as ComponentFn
-    mount(h(ErrorBoundary, { fallback: () => 'failed' }, h(Page, null)), host)
+    mount(h(Page, null), host)
     await settle()
     expect(log).toEqual(['second'])
     expect(host.textContent).toBe('page')
+  })
+
+  it('an onMount that throws in an ErrorBoundary: the boundary shows it', async () => {
+    const Page = (async () => {
+      onMount(() => {
+        throw new Error('boom')
+      })
+
+      return h('p', null, 'page')
+    }) as unknown as ComponentFn
+    mount(h(ErrorBoundary, { fallback: () => 'failed' }, h(Page, null)), host)
+    await settle()
+    expect(host.textContent).toBe('failed')
   })
 
   it('content that unmounts the page while it is built: onUnmount once, no onMount', async () => {

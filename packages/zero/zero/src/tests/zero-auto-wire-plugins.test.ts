@@ -20,12 +20,15 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { colorModeScript } from '../color-mode'
 import { detectConventionFavicon, zeroPlugin } from '../vite-plugin'
 
+/** The names of the plugins that Vite keeps for a build in this folder, which has no `src/favicon.svg`. */
 function pluginNames(plugins: ReturnType<typeof zeroPlugin>): string[] {
-  return plugins.map((p) => p.name)
+  const env = { command: 'build', mode: 'production' } as const
+
+  return plugins.filter(({ apply }) => typeof apply !== 'function' || apply({ root: import.meta.dirname }, env)).map((p) => p.name)
 }
 
 describe('zero({ image, font }) — auto-wire contract', () => {
@@ -183,43 +186,7 @@ describe('favicon file-convention auto-detect', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('zero() auto-wires faviconPlugin when src/favicon.svg exists (convention)', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'zero-favicon-'))
-    mkdirSync(join(dir, 'src'), { recursive: true })
-    writeFileSync(join(dir, 'src', 'favicon.svg'), '<svg/>')
-    const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
-    try {
-      expect(pluginNames(zeroPlugin())).toContain('pyreon-zero-favicon')
-    } finally {
-      spy.mockRestore()
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('zero({ favicon: false }) suppresses the convention detect', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'zero-favicon-'))
-    mkdirSync(join(dir, 'src'), { recursive: true })
-    writeFileSync(join(dir, 'src', 'favicon.svg'), '<svg/>')
-    const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
-    try {
-      expect(pluginNames(zeroPlugin({ favicon: false }))).not.toContain('pyreon-zero-favicon')
-    } finally {
-      spy.mockRestore()
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('no convention file + no config → no favicon plugin (unchanged default)', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'zero-favicon-'))
-    mkdirSync(join(dir, 'src'), { recursive: true })
-    const spy = vi.spyOn(process, 'cwd').mockReturnValue(dir)
-    try {
-      expect(pluginNames(zeroPlugin())).not.toContain('pyreon-zero-favicon')
-    } finally {
-      spy.mockRestore()
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
+  // Which app gets the plugin is Vite's question to `apply`, with the folder: auto-mode.test.ts.
 })
 
 describe('zero({ colorMode: true }) — pre-paint theme script injection', () => {

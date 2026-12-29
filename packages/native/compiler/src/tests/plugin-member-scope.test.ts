@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import { madeIdentifier } from '../binding'
 import { createCompiler } from '../compiler'
 import type { CompilerPlugin } from '../plugin'
 import type { DeclIR, ExprIR } from '../types'
 
-const READ: ExprIR = { kind: 'call', callee: { kind: 'identifier', name: 'amount' }, args: [] }
+const READ: ExprIR = { kind: 'call', callee: madeIdentifier('amount'), args: [] }
+
 const OWNER_READ: ExprIR = {
   kind: 'call',
-  callee: { kind: 'member', object: { kind: 'identifier', name: 'owner' }, property: 'amount' },
+  callee: { kind: 'member', object: madeIdentifier('owner'), property: 'amount' },
   args: [],
 }
 const FIELD: DeclIR = { kind: 'signal', name: 'amount', type: { kind: 'number', float: true }, initial: { kind: 'literal', value: 0.5 } }
@@ -14,7 +16,7 @@ const METHOD: Extract<DeclIR, { kind: 'function' }> = {
   kind: 'function', name: 'calculate',
   params: [{ name: 'value', type: { kind: 'number' } }],
   returnType: { kind: 'number', float: true },
-  body: [{ kind: 'return', expr: { kind: 'binary', op: '+', left: READ, right: { kind: 'identifier', name: 'value' } } }],
+  body: [{ kind: 'return', expr: { kind: 'binary', op: '+', left: READ, right: madeIdentifier('value') } }],
 }
 
 function scopedCompiler(throws: boolean) {
@@ -38,7 +40,7 @@ function scopedCompiler(throws: boolean) {
       expect(ctx.inferType(OWNER_READ)).toEqual({ kind: 'number', float: true })
       expect(ctx.expr(READ)).toBe('amount')
       expect(ctx.expr(OWNER_READ)).toBe('amount')
-      expect(ctx.expr({ kind: 'call', callee: { kind: 'identifier', name: 'calculate' }, args: [{ kind: 'literal', value: 2 }] })).toBe(ctx.target === 'swift' ? 'calculate(2)' : 'calculate(2L)')
+      expect(ctx.expr({ kind: 'call', callee: madeIdentifier('calculate'), args: [{ kind: 'literal', value: 2 }] })).toBe(ctx.target === 'swift' ? 'calculate(2)' : 'calculate(2L)')
       expect(ctx.argument({ kind: 'literal', value: 2 }, { kind: 'number', float: true })).toBe(ctx.target === 'swift' ? 'Double(2)' : '(2L).toDouble()')
       expect(ctx.argument({ kind: 'array', elements: [{ kind: 'literal', value: 2 }] }, { kind: 'array', element: { kind: 'number', float: true } })).toBe(ctx.target === 'swift' ? '([2]).map { Double($0) }' : 'listOf(2.0)')
       const method = ctx.functionDeclaration(METHOD)

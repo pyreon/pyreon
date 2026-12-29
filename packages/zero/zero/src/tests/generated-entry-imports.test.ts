@@ -68,7 +68,7 @@ describe('an app that lists none of the packages behind zero', () => {
 
   const FILES = {
     'package.json': JSON.stringify({ type: 'module', dependencies: Object.fromEntries(['@pyreon/zero', ...LISTED].map((name) => [name, '*'])) }),
-    'index.html': '<div id="app"><!--pyreon-app--></div><script type="module" src="/src/entry-client.ts"></script>',
+    'index.html': '<head></head><div id="app"><!--pyreon-app--></div><script type="module" src="/src/entry-client.ts"></script>',
     'src/entry-client.ts': "import { routes } from 'virtual:zero/routes'\nimport { startClient } from '@pyreon/zero/client'\nstartClient({ routes })\n",
     'src/routes/_layout.tsx': "import { RouterView } from '@pyreon/router'\nexport function layout() { return <main><RouterView /></main> }\n",
     'src/routes/index.tsx': 'export default function Home() { return <h1>home page</h1> }\n',

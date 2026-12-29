@@ -43,6 +43,7 @@ export type { SanitizeFn } from './props'
 // compiled before 0.60 import.
 export { trackInputLimits } from './input-limits'
 export { trackSelectOptions, trackSelectOptions as _selectWait } from './select-wait'
+export { trackVisitorChanges } from './visitor-changes'
 export {
   applyAttrProp as _setAttr,
   applyClassProp as _setClass,

@@ -54,32 +54,19 @@ export const theme = {
 export type Theme = typeof theme
 ```
 
-You write the base once, and every component starts from it. `withTheme<Theme>()` gives your callbacks the type of the theme. `.styles()` says how values become CSS, with hover, keyboard focus and disabled:
+You write the base once, and every component starts from it. `withTheme<Theme>()` gives your callbacks the type of the theme:
 
 ```ts title="src/design/base.ts"
 import { Element } from '@pyreon/elements'
 import { rocketstyle } from '@pyreon/rocketstyle'
-import { makeItResponsive, styles } from '@pyreon/unistyle'
 import type { Theme } from './theme'
 
 const create = rocketstyle().withTheme<Theme>()
 
-export const base = create({ name: 'Base', component: Element }).styles(
-  (css) => css`
-    ${({ $rocketstyle }) => {
-      const { hover, focus, disabled, ...rest } = $rocketstyle
-      const toCss = (theme: Record<string, unknown> = {}) => makeItResponsive({ theme, styles, css })
-
-      return css`
-        ${toCss(rest)};
-        &:hover { ${toCss(hover)}; }
-        &:focus-visible { ${toCss(focus)}; }
-        &:disabled { ${toCss(disabled)}; }
-      `
-    }}
-  `,
-)
+export const base = create({ name: 'Base', component: Element })
 ```
+
+This is enough since 0.62. In 0.61 the `hover`, `focus` and `disabled` groups below give no CSS by themselves, so take the base with [a step of its own](#write-the-step-yourself).
 
 Now a button with two states and two sizes:
 
@@ -153,11 +140,45 @@ Three states, three sizes, two variants and two colour modes make 36 different b
 
 `.theme()`, `.states()` and the others hold values. They do not write CSS. The merged values arrive in `.styles()` as `$rocketstyle`, and `.styles()` writes the CSS.
 
-- **A component without any `.styles()`** gets an automatic step. It writes the plain values and leaves out the `hover`, `focus`, `active` and `disabled` groups.
-- **A component with a `.styles()`** has no automatic step. Your `.styles()` must write the values itself, with `makeItResponsive({ theme, styles, css })` from `@pyreon/unistyle`. Without that call, everything from `.theme()` and `.states()` is missing on the page.
-- **`.styles()` calls add up.** A component that starts from `base` keeps the CSS of `base`, and you can add more to it.
+- **A component without any `.styles()`** gets an automatic step. It writes the plain values, and the groups `hover`, `focus`, `active`, `disabled` and `readOnly` as rules for [their states](#pseudo-states).
+- **A component with a `.styles()`** has no automatic step. Your `.styles()` must write the values and the groups itself. Without that, everything from `.theme()` and `.states()` is missing on the page.
+- **`.styles()` calls add up.** A component that starts from a base with a `.styles()` keeps the CSS of the base, and you can add more to it.
 
-This is why the [quick start](#quick-start) begins with a base.
+Since 0.62. In 0.61 the automatic step leaves the groups out.
+
+### Write the step yourself
+
+You need this as soon as a component has CSS of its own in `.styles()`, or when a state needs another selector. Write the step once, in the base:
+
+```ts title="src/design/base.ts"
+import { Element } from '@pyreon/elements'
+import { rocketstyle } from '@pyreon/rocketstyle'
+import { makeItResponsive, styles } from '@pyreon/unistyle'
+import type { Theme } from './theme'
+
+const create = rocketstyle().withTheme<Theme>()
+
+export const base = create({ name: 'Base', component: Element }).styles(
+  (css) => css`
+    ${({ $rocketstyle }) => {
+      const { hover, focus, active, disabled, ...rest } = $rocketstyle
+      const toCss = (theme: Record<string, unknown> = {}) => makeItResponsive({ theme, styles, css })
+
+      return css`
+        ${toCss(rest)};
+        &:hover { ${toCss(hover)}; }
+        &:focus-visible { ${toCss(focus)}; }
+        &:active { ${toCss(active)}; }
+        &:disabled { ${toCss(disabled)}; }
+      `
+    }}
+  `,
+)
+```
+
+Keep this order. The selectors are equally strong, so the last one that matches wins.
+
+### The property names
 
 The property names come from [unistyle](/docs/unistyle). Most are the CSS names in camel case, and there are short forms such as `paddingX`. The group comes first: `borderWidthTop`, not `borderTopWidth`. A name that unistyle does not know writes no CSS. TypeScript can [find some wrong names](#check-the-property-names).
 
@@ -337,7 +358,7 @@ const Labelled = Button
 
 ### ``.styles(css => css`...`)``: write the CSS yourself
 
-Use `.styles()` for CSS that a value cannot express, such as a `::before` or an animation. A component that starts from [`base`](#quick-start) keeps the CSS of `base`:
+Use `.styles()` for CSS that a value cannot express, such as a `::before` or an animation. Start from a base that [writes the values itself](#write-the-step-yourself), and the component keeps the CSS of the base:
 
 ```ts
 const Quote = base
@@ -357,8 +378,8 @@ The functions inside the template receive two values:
 - `$rocketstyle`: the merged values for this instance. The groups `hover`, `focus`, `active`, `disabled`, `pressed` and `readOnly` are always there, and empty when you did not set them.
 - `$rocketstate`: the active choices, such as `$rocketstate.state`, and `$rocketstate.pseudo` with the flags that came in [as props or from a parent](#react-to-a-parent).
 
-:::warning{title="A first .styles() must write the theme values too"}
-When you do not start from `base`, call `makeItResponsive({ theme: $rocketstyle, styles, css })` in your `.styles()`. See [How values become CSS](#how-values-become-css).
+:::warning{title="The first .styles() replaces the automatic step"}
+With the `base` of the quick start, `Quote` would lose its padding: that base has no `.styles()`, so this one is the first, and it does not write the values. Give your base [a step of its own](#write-the-step-yourself) before you add a `.styles()` to a component.
 :::
 
 ### `.compose(hocs)`: wrap in other components
@@ -434,65 +455,33 @@ const RowButton = base
   }))
 ```
 
-The groups are values like the others. **They produce CSS only when a `.styles()` writes them.** The [`base`](#quick-start) of this page writes `hover`, `focus` and `disabled`. For another group, add a line to your base:
+Each group becomes a rule for its state:
 
-```ts title="src/design/base-with-active.ts"
-import { Element } from '@pyreon/elements'
-import { rocketstyle } from '@pyreon/rocketstyle'
-import { makeItResponsive, styles } from '@pyreon/unistyle'
-import type { Theme } from './theme'
-
-const create = rocketstyle().withTheme<Theme>()
-
-export const base = create({ name: 'Base', component: Element }).styles(
-  (css) => css`
-    ${({ $rocketstyle }) => {
-      const { hover, focus, active, disabled, ...rest } = $rocketstyle
-      const toCss = (theme: Record<string, unknown> = {}) => makeItResponsive({ theme, styles, css })
-
-      return css`
-        ${toCss(rest)};
-        &:hover { ${toCss(hover)}; }
-        &:focus-visible { ${toCss(focus)}; }
-        &:active { ${toCss(active)}; }
-        &:disabled { ${toCss(disabled)}; }
-      `
-    }}
-  `,
-)
-```
-
-Keep this order. The selectors are equally strong, so the last one that matches wins.
-
-| Group | Usual selector |
+| Group | Applies |
 | --- | --- |
-| `hover` | `&:hover` |
-| `focus` | `&:focus-visible` |
-| `active` | `&:active` |
-| `disabled` | `&:disabled` |
-| `readOnly` | `&[readonly]` |
-| `pressed` | none, read `$rocketstate.pseudo.pressed` |
+| `hover` | `:hover`, on every component that has the group. On a touch screen the browser keeps it after a tap, until the next tap elsewhere. |
+| `readOnly` | `[readonly]` |
+| `focus` | `:focus-visible`: when the keyboard moves the focus to a button, and not when somebody clicks it. A text field shows it always. |
+| `active` | `:active` |
+| `disabled` | `:disabled`, also inside a disabled `<fieldset>`, and `[aria-disabled="true"]` for a link or another tag that cannot be disabled |
+| `pressed` | only with the `pressed` prop, or [from a parent](#react-to-a-parent) |
 
-`hover`, `focus`, `active` and `pressed` are also boolean props of every rocketstyle component. They set the flags in `$rocketstate.pseudo` and do not reach the element.
+When two groups set the same value, the one further down in the table wins.
+
+Since 0.62. In 0.61, and in a component with a `.styles()`, a group gives CSS only when [the `.styles()` writes it](#write-the-step-yourself).
+
+Each group is also a boolean prop of every rocketstyle component. `<RowButton hover>` looks as if the mouse was on it, for example in a catalogue of all states. A component with the `disabled` prop leaves `hover`, `active` and `pressed` out. The props `hover`, `focus`, `active` and `pressed` do not reach the element.
 
 ### React to a parent
 
-A component with `provider: true` shares its hover, focus and pressed state with the components inside it. A component with a `consumer` receives that state in `$rocketstate.pseudo`. Here an icon changes its colour when the mouse is over the whole row:
+A component with `provider: true` shares its hover, focus and pressed state with the components inside it. A component with a `consumer` receives that state, and shows its own groups for it. Here an icon changes its colour when the mouse is over the whole row:
 
 ```tsx
-import { makeItResponsive, styles } from '@pyreon/unistyle'
-
 const MenuRow = base.config({ name: 'MenuRow', provider: true })
 
 const MenuIcon = base
   .config({ name: 'MenuIcon', consumer: (ctx) => ctx(({ pseudo }) => ({ pseudo })) })
   .theme((t) => ({ color: 'gray', hover: { color: t.color.accent } }))
-  .styles(
-    (css) => css`
-      ${({ $rocketstyle, $rocketstate }) =>
-        $rocketstate.pseudo.hover && makeItResponsive({ theme: $rocketstyle.hover, styles, css })};
-    `,
-  )
 
 const example = (
   <MenuRow>
@@ -501,9 +490,22 @@ const example = (
 )
 ```
 
+Since 0.62. With a base that [writes the step itself](#write-the-step-yourself), and in 0.61, read the state of the parent in a `.styles()`. It is in `$rocketstate.pseudo`:
+
+```tsx
+import { makeItResponsive, styles } from '@pyreon/unistyle'
+
+const StyledMenuIcon = MenuIcon.styles(
+  (css) => css`
+    ${({ $rocketstyle, $rocketstate }) =>
+      $rocketstate.pseudo.hover && makeItResponsive({ theme: $rocketstyle.hover, styles, css })};
+  `,
+)
+```
+
 A `consumer` can also choose the `state`, `size` or `variant` of its component, for example `consumer: (ctx) => ctx(({ pseudo }) => ({ state: pseudo.hover ? 'active' : 'idle' }))`. The choice follows the parent, and the component's own prop wins over it.
 
-The provider shares the state with its children. For the look of the row itself, use the `hover` group.
+For the look of the row itself, use its `hover`, `focus` and `active` groups. In a `.styles()` of its own, `$rocketstate.pseudo` has its state as well, for what a group cannot say. Since 0.62. In 0.61 a provider does not follow its own mouse there. `pseudo.focus` is also on after a click, so a focus ring belongs into the `focus` group.
 
 ## Dark/Light Mode
 
@@ -726,9 +728,9 @@ This is the `collapse` option of `@pyreon/vite-plugin`. It is off by default. `c
 
 ## Common Mistakes
 
-**No CSS for `hover`, `focus` or `disabled`.** The component has no `.styles()` that writes them. Start from a [base](#quick-start).
+**No CSS for `hover`, `focus` or `disabled`.** The component has a `.styles()` that does not write them, or the app has rocketstyle 0.61, which needs [a base that writes them](#write-the-step-yourself).
 
-**All values disappeared after adding `.styles()`.** The new `.styles()` replaced the automatic step. Start from a base, or call `makeItResponsive` in it. See [How values become CSS](#how-values-become-css).
+**All values disappeared after adding `.styles()`.** The new `.styles()` replaced the automatic step. Start from [a base with a step of its own](#write-the-step-yourself).
 
 **`Property 'color' does not exist on type …` in a theme callback.** The factory does not know your theme. Use [`withTheme<Theme>()`](#type-the-theme).
 
@@ -796,7 +798,7 @@ Every method returns a new `RocketStyleComponent`.
 | `.multiple(cb)` | same as `.states` | Named looks, one or a list. |
 | `.modifiers(cb)` | same as `.states`, values can be functions | Looks that derive from the merged values. |
 | `.params(mappers)` | `({ [name]: (value, theme, mode) => values }) => …` | Values that the caller picks. |
-| `.styles(cb)` | ``((css) => css`…`) => …`` | Writes the CSS. |
+| `.styles(cb)` | ``((css) => css`…`) => …`` | Writes the CSS, instead of the automatic step. |
 | `.compose(hocs)` | `(Record<string, Hoc \| false \| null>) => …` | Wrap in other components. |
 | `.statics(meta)` | `(object) => …` | Attach data, available on `.meta`. |
 

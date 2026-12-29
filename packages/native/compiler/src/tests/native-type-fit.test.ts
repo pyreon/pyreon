@@ -1,6 +1,7 @@
 // Which type several values share, and whether a slot holds a value without a conversion that neither target makes
 // (`type-unify.ts`). Swift and Kotlin convert nothing on their own, so "it does not fit" is what the warnings say.
 
+import { madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { argumentFitWarning, fits, fullyKnown, propertyWriteClashWarning, sameType, typesClash, unifyTypes, widenLiteralForSlot } from '../type-unify'
 import type { ExprIR, TypeIR } from '../types'
@@ -17,7 +18,7 @@ const either = (...branches: TypeIR[]): TypeIR => ({ kind: 'union', branches })
 const named = (name: string, ...args: TypeIR[]): TypeIR => ({ kind: 'typeRef', name, args })
 
 const literal = (value: string | number): ExprIR => ({ kind: 'literal', value })
-const name = (n: string): ExprIR => ({ kind: 'identifier', name: n })
+const name = (n: string): ExprIR => madeIdentifier(n)
 const paren = (inner: ExprIR): ExprIR => ({ kind: 'paren', inner })
 const minus = (argument: ExprIR): ExprIR => ({ kind: 'unary', op: '-', argument })
 const member = (object: ExprIR, property: string): ExprIR => ({ kind: 'member', object, property })

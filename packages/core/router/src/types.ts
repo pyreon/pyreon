@@ -229,7 +229,7 @@ export interface LazyComponent {
   _show: (router: RouterInstance, record: RouteRecord, to: ResolvedRoute) => void
 }
 
-export function isLazy(c: RouteComponent): c is LazyComponent {
+export function isLazy(c: RouteComponent | undefined): c is LazyComponent {
   return typeof c === 'object' && c !== null && (c as LazyComponent)[LAZY_SYMBOL] === true
 }
 
@@ -524,10 +524,15 @@ export type LoaderData<L> = L extends (...args: never[]) => infer R ? Awaited<R>
 
 // ─── Route record ─────────────────────────────────────────────────────────────
 
-export interface RouteRecord<TPath extends string = string> {
+interface RouteFields<TPath extends string> {
   /** Path pattern — supports `:param` segments and `(.*)` wildcard */
   path: TPath
-  component: RouteComponent
+  /**
+   * The page, or the layout around the `children`. A route with `children` and no
+   * component is a group: the child stands in its place, and its guards, loader,
+   * `meta` and error page count for every child. A group's own address is no page.
+   */
+  component?: RouteComponent
   /** Optional route name for named navigation */
   name?: string
   /** Metadata attached to this route */
@@ -550,7 +555,7 @@ export interface RouteRecord<TPath extends string = string> {
    * { path: "/user/:id", alias: ["/profile/:id"], component: UserPage }
    */
   alias?: string | string[]
-  /** Child routes rendered inside this route's component via <RouterView /> */
+  /** Child routes, rendered inside this route's component via `<RouterView />`, or in its place when it has none. */
   children?: RouteRecord[]
   /**
    * Data loader — runs before navigation commits, in parallel with sibling loaders.
@@ -683,6 +688,14 @@ export interface RouteRecord<TPath extends string = string> {
   /** Per-route middleware — runs before guards, can accumulate context data. */
   middleware?: RouteMiddleware | RouteMiddleware[]
 }
+
+/** One route: a page or a layout (`component`), a group of routes (`children` alone), or a `redirect`. */
+export type RouteRecord<TPath extends string = string> = RouteFields<TPath> &
+  (
+    | { component: RouteComponent }
+    | { children: RouteRecord[] }
+    | { redirect: NonNullable<RouteFields<TPath>['redirect']> }
+  )
 
 // ─── Router options ───────────────────────────────────────────────────────────
 
@@ -1105,6 +1118,11 @@ export interface RouterInstance extends Router {
    * `matched[]` to render. Reset to 0 by RouterProvider.
    */
   _viewDepth: number
+  /**
+   * What each RouterView shows, by its route: set by a server that asks for it
+   * before it renders (`_shownRoutes`), absent in a browser.
+   */
+  _views?: Map<RouteRecord, { readonly boundaryErrored: boolean }> | undefined
   /** Why the code of a lazy route did not load (all retries failed). The next visit tries again. */
   _erroredChunks: Map<RouteRecord, unknown>
   /** Loader data keyed by route record — populated before each navigation commits */
