@@ -17,8 +17,12 @@ export type Doubt = (path: string, why: string) => void
 /** A `Doubt` that adds each to `texts`, as the build log names it. */
 export const noteDoubts =
   (root: string, texts: string[]): Doubt =>
-  (path, why) =>
-    void texts.push(`${relative(root, path).replaceAll('\\', '/') || 'the folder of the app'} ${why}`)
+  (path, why) => {
+    const way = relative(root, path)
+    // An installed package has its real path, also when `root` goes through a link (`/tmp` on a Mac).
+    const inProject = way.startsWith('..') ? relative(realpathSync(root), path) : way
+    texts.push(`${inProject.replaceAll('\\', '/') || 'the folder of the app'} ${why}`)
+  }
 
 /**
  * True when a source file under `dir` (a test is none) matches. Every doubt

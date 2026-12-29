@@ -2977,6 +2977,16 @@ const geometry = () => props.shape
     }),
   },
   {
+    // A route record without anything to show (`match.ts` in @pyreon/router).
+    pattern: /The route "([^"]*)" shows nothing\. Give it a `component`/,
+    diagnose: (m) => ({
+      cause: `The route \`${m[1]}\` has no \`component\`, no \`children\` and no \`redirect\`, so its address has nothing to show. The \`component\` may be \`undefined\`: an import with a wrong name, or a file that imports this one.`,
+      fix: 'Give the route a `component`. Leave it out only for a route that groups its `children`, or one that has a `redirect`.',
+      fixCode:
+        "const routes = [\n  { path: '/about', component: About },\n  { path: '/admin', children: [{ path: 'users', component: Users }] },\n  { path: '/old', redirect: '/about' },\n]",
+    }),
+  },
+  {
     // The dev warning for `outerHTML` / `outerText` as a prop.
     pattern: /Refused to write "(\w+)": it replaces the element/,
     diagnose: (m) => ({
@@ -3520,6 +3530,17 @@ export const collections = {
       fix: 'Set the state only when the value differs, or give the effect a dependency list. A value computed from props or other state needs no state: compute it in the body. A new object on every render is never equal to the last one; store its numbers or strings instead.',
       fixCode:
         '// In a layout effect: the same number again renders nothing.\nsetHeight(box.current.offsetHeight)\n\n// In the body: only when it differs.\nif (count !== items.length) setCount(items.length)',
+    }),
+  },
+  {
+    // The dev warning of `Async` (core/src/async.ts).
+    pattern: /<Async> received an error but has no `error` prop/,
+    diagnose: () => ({
+      cause:
+        'The source of an `<Async>` (a query, a resource) has failed, and the `<Async>` has no `error` prop, so it shows nothing. An `<ErrorBoundary>` around it does not show the error either: the source reports it in `error()` and does not throw it.',
+      fix: 'Give the `<Async>` an `error` prop. To let the nearest `<ErrorBoundary>` show it, throw the error there.',
+      fixCode:
+        '<Async of={todos} pending={<Spinner />} error={(e) => <p>{String(e)}</p>}>\n  {(rows) => <List rows={rows()} />}\n</Async>',
     }),
   },
   {

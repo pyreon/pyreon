@@ -27,6 +27,7 @@ import {
   type Warn,
   warnMiddlewareElsewhere,
 } from './config-code'
+import { type DefinesByEnvironment, defineConstants } from './define-constants'
 import { collectFileRouteModes } from './fs-router'
 import { type PageKeeper, secondCacheProblem } from './page-cache-problem'
 import type { ZeroConfig } from './types'
@@ -463,10 +464,10 @@ export async function warnInDev(config: ZeroConfig, root: string, file: string |
  * stands in front of, and `vite build --ssr <entry>`, whose `createServer`
  * compares when it starts.
  */
-export function checkOtherBuild(config: ZeroConfig, build: { build: { ssr?: unknown }; define?: Record<string, unknown> }): void {
+export function checkOtherBuild(config: ZeroConfig, build: DefinesByEnvironment & { build: { ssr?: unknown } }): void {
   const code = configCode(config)
   if (!code) return
   if (build.build.ssr) {
-    if (build.define) build.define.__ZERO_CONFIG_CODE__ = JSON.stringify(code)
+    defineConstants(build, { __ZERO_CONFIG_CODE__: code })
   } else if (isStatic(config)) warnStaticFiles(config, consoleWarn)
 }

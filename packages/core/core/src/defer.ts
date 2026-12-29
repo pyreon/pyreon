@@ -182,8 +182,7 @@ export function Defer<P extends object>(props: DeferProps<P>): VNode {
   // A failed load goes to the enclosing boundary like any other render error
   // (the boundary reports it). Without one it is handled like an uncaught
   // render error: reported to telemetry, logged in development, and the slot
-  // renders nothing. It used to be rethrown from the render accessor, a
-  // reactive re-run no boundary can see.
+  // renders nothing.
   const fail = (err: Error): void => {
     if (unmounted || boundary?.(err)) return
     reportError({ component: 'Defer', phase: 'render', error: err, timestamp: Date.now() })

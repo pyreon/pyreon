@@ -13,7 +13,7 @@ import {
   useContext as coreUseContext,
 } from '@pyreon/core'
 import { _hooksOfRun, type HostVNode, isNativeCompat, shallowEqualProps } from '@pyreon/core/compat'
-import { _createVNode, _isFlowControl, _isVNode, ErrorBoundaryContext } from '@pyreon/core/internal'
+import { _createVNode, _isFlowControl, _isVNode, _takesUpdateErrors, ErrorBoundaryContext } from '@pyreon/core/internal'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { hostVNode } from './compat-dom'
 import {
@@ -684,6 +684,7 @@ export function useErrorsBelow(take: (err: unknown) => void, every?: boolean): v
     const above = (err: unknown, isReported = created.state > 0 && err === created.error): boolean =>
       outer?.(err, isReported) ?? false
     x.above = above
+    _takesUpdateErrors()
     provide(ErrorBoundaryContext, (err, isReported) => {
       // `redirect()` and `notFound()` are not errors.
       if (created.state === RETRIES || _isFlowControl(err)) return above(err, isReported)

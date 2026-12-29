@@ -23,6 +23,7 @@ export { _childText, _isStructuralChild, _resetUnmarkedVNodeWarning } from './ch
 export { _isJsx, _jsxPath, _jsxToJson, _withoutJsx } from './jsx-in-data'
 export { _isNativeItem, _isVNode, _isVNodeLike, NATIVE_MARK, VNODE_MARK } from './vnode-mark'
 export {
+  _keepErrorsIn,
   _runHooked,
   _takeHooks,
   dispatchToErrorBoundary,
@@ -34,6 +35,7 @@ export {
 } from './component'
 export {
   _readServerFallback,
+  _takesUpdateErrors,
   createErrorBoundary,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryOptions,
@@ -73,6 +75,7 @@ export {
   safeDomValue,
 } from './url-guard'
 export {
+  _islandAlone,
   _inStillIsland,
   _IslandIds,
   _nextIslandIdPrefix,

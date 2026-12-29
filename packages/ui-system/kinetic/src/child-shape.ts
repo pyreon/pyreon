@@ -2,6 +2,8 @@ import type { NativeItem, Ref, VNode } from '@pyreon/core'
 import { Fragment, h, onMount } from '@pyreon/core'
 import { _isVNode } from '@pyreon/core/internal'
 import { _declareRootDecoration } from '@pyreon/runtime-dom/internal'
+import { assignStyle } from './css-style'
+import type { CSSProperties } from './types'
 
 type RefLike<T> = ((node: T | null) => void) | Ref<T>
 
@@ -60,15 +62,7 @@ const NativeChild = (props: Record<string, unknown>): VNode => {
     if (typeof cls === 'string') {
       for (const token of cls.split(/\s+/)) if (token) el.classList.add(token)
     }
-    const style = props.style as Record<string, unknown> | undefined
-    if (style) {
-      for (const key in style) {
-        const value = style[key]
-        if (value == null) continue
-        if (key.startsWith('--')) el.style.setProperty(key, String(value))
-        else (el.style as unknown as Record<string, string>)[key] = String(value)
-      }
-    }
+    assignStyle(el, props.style as CSSProperties | undefined)
     const ref = props.ref as RefLike<HTMLElement> | undefined
     setRef(ref, el)
 

@@ -209,14 +209,14 @@ row) or an accessor.
 
 | Mark | Draws |
 | --- | --- |
-| `<Bar y />` | Vertical bars from the zero line. |
+| `<Bar y />` | Vertical bars from the zero line, since 0.62 also when every value is negative. |
 | `<Bar y stack />` / `<Bar y group />` | One stack segment per mark, or side-by-side bars per category; `<Scale normalize>` draws a stack as shares (the 100% stack). |
 | `<Bar y waterfall />` | Floating steps from running total to running total (the bridge chart); `negativeColor` fills the falls, dashed connectors carry the level across. |
 | `<Line y />` | A polyline through the values; `dash={[4, 2]}` draws it dashed (a target or a forecast). |
-| `<Area y />` | A filled area under the line. |
+| `<Area y />` | A filled area between the line and zero, on both sides of it when the values have both signs. Since 0.62; before, it closed to the lowest value of the axis. |
 | `<StackedArea y />` | Shares over time: one filled area per mark, each between the running total below it and its own top, so the topmost outline is the total. |
 | `<Dot y />` / `<Dot y r />` | Discrete points; an `r` channel makes area-mapped bubbles. |
-| `<Band low high />` | A filled REGION between two channels — a confidence interval or a min/max range. Its floor is the data rather than the axis an `<Area>` closes to. `showValues` labels the HIGH edge; the tooltip and the accessible table carry both. |
+| `<Band low high />` | A filled REGION between two channels — a confidence interval or a min/max range. Its floor is the data rather than the zero line an `<Area>` closes to. `showValues` labels the HIGH edge; the tooltip and the accessible table carry both. |
 | `<Histogram x bins />` | Bins the `x` channel (nice-step edges) and draws one bar per bin. It replaces the rows with bins, so it is the whole chart. |
 | `<Rule y />` / `<Label text at />` | A reference line or band, and a datum-anchored label. |
 
@@ -256,8 +256,10 @@ datum, both bounds joining the domain so a whisker never leaves the axis.
 Every mark takes `label` (legend/tooltip/a11y name), `color`, `width` (stroke),
 `radius` (points) and `showValues` (a value label per datum — on every kind,
 not only bars: a line, area or point labels the placed point, a bar labels its
-rect, and a `<Band>` labels its HIGH edge). `curve` takes an imported
-interpolator rather than a string, so an unused curve tree-shakes:
+rect, and a `<Band>` labels its HIGH edge). Since 0.62 the value of a grouped
+bar on a horizontal chart, and of a bar on a reversed axis, stands past the free
+end of its bar. `curve` takes an imported interpolator rather than a string, so
+an unused curve tree-shakes:
 
 ```tsx
 // @check
@@ -377,7 +379,8 @@ iOS and Android as a literal.
   draws every left-axis mark in the log view: decades on the axis (with the
   2× and 5× minors under two decades), non-positive values as gaps, bars
   growing from the axis floor. Tooltip, table and value labels keep the real
-  values — the view is geometry, not a data edit. A right axis stays linear.
+  values (the labels of grouped and stacked marks since 0.62) — the view is
+  geometry, not a data edit. A right axis stays linear.
 - **Grid and minor lines per axis** — `showGrid` has always meant the value-axis
   lines. `<Axis y grid={false}>` hides just those; `<Axis x grid>` adds vertical
   lines at the x ticks (on a horizontal chart, the category rows); `<Axis y minor={4}>`
@@ -389,9 +392,9 @@ iOS and Android as a literal.
 - **Reversed value axis** — `<Axis y inverse>` (and `<Axis y2 inverse>` for the
   right axis, independently) puts the high end at the bottom, the left on a
   horizontal chart: a rank chart reads 1 at the top, a depth profile reads depth
-  going down. Bars and areas hang from the top (their baseline is the axis floor,
-  which is now the top), the rounded ends move to the free end, the ticks run the
-  other way, and it composes with log and time axes, dual axes, a zoom window, the
+  going down. Bars and areas hang from the top (their baseline is zero, which is
+  now at the top; for areas since 0.62), the rounded ends move to the free end, the
+  ticks run the other way, and it composes with log and time axes, dual axes, a zoom window, the
   crosshair, the tooltip and the hit targets. Only the mapping from a value to a
   pixel flips: **the data, the tooltip rows and the accessible table keep their
   order**. Under `rtl` the two commute: RTL mirrors x, a reversed axis flips y.
@@ -423,7 +426,8 @@ iOS and Android as a literal.
   (spaced by the square root, so denser near zero) for sqrt, zero and decades either side of
   it for symlog. Bars on a `sqrt` or `symlog` axis grow from the axis floor or from zero,
   zoom and the brush work in rows (so they are untouched by the scale), the tooltip, the
-  table and the value labels keep the real values, hits and the crosshair find a datum where
+  table and the value labels (of grouped and stacked marks since 0.62) keep the real values,
+  hits and the crosshair find a datum where
   it was drawn, and the spoken description says which scale an axis is on. A time axis stays
   linear (the scale is ignored with `xTime`). On iOS and Android the compiler recognises the
   imported descriptor with its literal `constant` (a non-literal one warns by name) and builds the
@@ -436,7 +440,9 @@ iOS and Android as a literal.
 - **Labels that do not fit** — `xLabels`: `auto` (default) slants overflowing
   category labels 45° and thins numeric ones to every k-th; `rotate` and
   `thin` force one; `all` draws every label upright and lets them collide.
-  The horizontal frame thins its category rows the same way.
+  Since 0.62 the plot moves to the right where the first slanted names would begin
+  outside the chart, and the names of a heatmap do what `auto` does. The horizontal
+  frame thins its category rows the same way.
 - **Locale** — `locale="de-DE"` formats numbers (and, under a time axis, the
   dates) through `Intl` on every surface: `1.234,5`, `12. Mär.`. An explicit
   `format` / `xFormat` wins; `registerLocale` refines what Intl produces.
@@ -661,11 +667,13 @@ const repo: TreeNode[] = [
 <TreeChart data={repo} tree={{ orient: 'LR' }} height={260} />
 ```
 
-Relations use node/link lists: `<SankeyChart nodes links>` lays flows out by longest path with relaxed bands and stacked ribbons, and `<GraphChart nodes links graph={{ layout: 'force' }}>` runs a **seeded, deterministic** force layout (or `circular` / `none` for given coordinates). Every family ships `layoutX` / `renderX` / `hitX` as pure functions and an `xToSvg` for the server, plus `<BoxplotChart>` (five-number summaries from raw samples via `fiveNumber`).
+Relations use node/link lists: `<SankeyChart nodes links>` lays flows out by longest path with relaxed bands and stacked ribbons, and `<GraphChart nodes links graph={{ layout: 'force' }}>` runs a **seeded, deterministic** force layout (or `circular` / `none` for given coordinates). In `graph`, a larger `gravity` draws the nodes together and a larger `repulsion` pushes them apart. Without them the force layout spreads over the chart, whatever its size. Since 0.62. In 0.61 the nodes stay near the middle, so pass `repulsion: 100_000` to start with, and remove it when you upgrade. With `showLabels: true` each node has its name beside it, on the right, or (since 0.62) on the left where the right side has no room.
+
+Every family ships `layoutX` / `renderX` / `hitX` as pure functions and an `xToSvg` for the server, plus `<BoxplotChart>` (five-number summaries from raw samples via `fiveNumber`).
 
 ## Coordinates
 
-Beyond the cartesian grid the engine ships further coordinate systems as families of their own: `<CalendarChart start end values>` (the contribution-graph grid, strict ISO dates), `<ParallelChart axes rows>` (parallel coordinates with category or value axes and highlighted rows), `<PolarChart axes series>` (radial or concentric bars and polar lines), `<RiverChart series>` (a silhouette streamgraph), a single axis (`layoutSingleAxis`), and `<MapChart map values>` over GeoJSON registered with `registerMap`, passed inline, or projected first with `geoShapes(json)` into a `GeoShape[]` (the form that crosses to iOS and Android) — regions filled by value through the same colour ramp the heatmap uses, with `points`, `paths`, `heat` and `pies` on top and `geoToSvg` drawing the same layers on the server. Inner rings (lakes, enclaves such as Lesotho inside South Africa) are cut out of the fill and the hit test; hovering outlines the region, `selectedMode` keeps a selection, and `idProperty` / `tooltipFormatter` join values and read the feature's properties (see the map gallery). **Layers:** `options.sphere` draws the outline of the whole sphere behind the regions and fits the box to it, `options.graticule` (degrees) draws meridians and parallels behind the land; `flows={[{ from, to, value }]}` draws great-circle arcs (`flowOptions.progress` reveals each by arc length on the sphere; an arc crossing the seam is two runs); `sizeLegend` adds a key of nested circles for sized point marks; Point, MultiPoint, LineString and MultiLineString features in the map's own GeoJSON or TopoJSON become point marks and paths; `fitTo="Brazil"` zooms to named regions and `zoomOnClick` zooms to a clicked region (a click on empty ground returns to the whole map). Labels follow the zoom: a name is drawn only where it fits inside its region, so more appear as you zoom in. Rings that cross the seam half a turn from the central meridian (Russia, Fiji, the Aleutians) are cut there for the wrapping projections (Equal Earth, Natural Earth, Albers), whatever the central meridian; what is still NOT handled is a hole that straddles the seam, and clipping of a line (a flow or a path) other than splitting it into runs where it crosses. `sphere`, `graticule` and the Point/Line features lower to iOS and Android; `flows`, `sizeLegend`, `fitTo` and `zoomOnClick` are web-only for now (named warnings). **Data:** `@pyreon/charts-maps/world-110m` and `/us-states` (Puerto Rico is left out: Albers USA has no inset for it), one lazy module each, about 30 KB gzip. **Colour:** a map's default ramp is its own (not the theme's): every stop keeps at least 3:1 against the dark page and the lightest light stop 1.4:1 against white, with contrast rising with the value (a test locks the numbers), so the lowest regions never vanish into the ground. A region with no value is hatched over the neutral fill, and a map with a `visualMap` strip adds a hatched "No data" swatch beside it. **Projections:** `options.projection` takes `equirectangular`, `mercator`, `equalEarth` (Šavrič et al. 2018, equal-area), `naturalEarth1`, `albers` (equal-area conic; `parallel1`, `parallel2`, `centerLon`, `centerLat`) and `albersUsa` (the lower 48 plus Alaska and Hawaii in insets; overlay points project into the right inset). `geoProject(transform, lon, lat)` maps to pixels and `geoUnproject(transform, x, y)` maps a pointer back to lon/lat. Each projects a vertex on its own relative to the central meridian; a shape already cut at the antimeridian (as Natural Earth ships Russia and Fiji) draws whole with a central meridian of 0, but moving the central meridian puts a seam elsewhere that is NOT clipped, so a shape crossing it draws a chord. The projection arithmetic is shared with iOS and Android. **TopoJSON and map defaults:** `map` and `registerMap(name, source, { projection, nameProperty, idProperty, object })` also take TopoJSON (arcs, transform and stitching decoded with no dependency, by `topoToGeo(topology, object)`) and a `MapDefinition` (`{ data, object, projection, nameProperty, idProperty }`) that carries the choices a map was prepared for; `<MapChart options>` overrides them. **Hover emphasis, selection (`selectedMode`, `onSelectionChange`) and `tooltipFormatter` are web-only for now:** on iOS and Android the compiler warns about each by name and the map renders without them (a native map selects through `onSelectIndex`).
+Beyond the cartesian grid the engine ships further coordinate systems as families of their own: `<CalendarChart start end values>` (the contribution-graph grid, strict ISO dates), `<ParallelChart axes rows>` (parallel coordinates with category or value axes and highlighted rows), `<PolarChart axes series>` (radial or concentric bars and polar lines), `<RiverChart series>` (a silhouette streamgraph), a single axis (`layoutSingleAxis`), and `<MapChart map values>` over GeoJSON registered with `registerMap`, passed inline, or projected first with `geoShapes(json)` into a `GeoShape[]` (the form that crosses to iOS and Android) — regions filled by value through the same colour ramp the heatmap uses, with `points`, `paths`, `heat` and `pies` on top and `geoToSvg` drawing the same layers on the server. With `overlayOptions={{ showLabels: true }}` each point has its name beside it, on the right, or (since 0.62) on the left where the right side has no room. Inner rings (lakes, enclaves such as Lesotho inside South Africa) are cut out of the fill and the hit test; hovering outlines the region, `selectedMode` keeps a selection, and `idProperty` / `tooltipFormatter` join values and read the feature's properties (see the map gallery). **Layers:** `options.sphere` draws the outline of the whole sphere behind the regions and fits the box to it, `options.graticule` (degrees) draws meridians and parallels behind the land; `flows={[{ from, to, value }]}` draws great-circle arcs (`flowOptions.progress` reveals each by arc length on the sphere; an arc crossing the seam is two runs); `sizeLegend` adds a key of nested circles for sized point marks; Point, MultiPoint, LineString and MultiLineString features in the map's own GeoJSON or TopoJSON become point marks and paths; `fitTo="Brazil"` zooms to named regions and `zoomOnClick` zooms to a clicked region (a click on empty ground returns to the whole map). Labels follow the zoom: a name is drawn only where it fits inside its region, so more appear as you zoom in. Rings that cross the seam half a turn from the central meridian (Russia, Fiji, the Aleutians) are cut there for the wrapping projections (Equal Earth, Natural Earth, Albers), whatever the central meridian; what is still NOT handled is a hole that straddles the seam, and clipping of a line (a flow or a path) other than splitting it into runs where it crosses. `sphere`, `graticule` and the Point/Line features lower to iOS and Android; `flows`, `sizeLegend`, `fitTo` and `zoomOnClick` are web-only for now (named warnings). **Data:** `@pyreon/charts-maps/world-110m` and `/us-states` (Puerto Rico is left out: Albers USA has no inset for it), one lazy module each, about 30 KB gzip. **Colour:** a map's default ramp is its own (not the theme's): every stop keeps at least 3:1 against the dark page and the lightest light stop 1.4:1 against white, with contrast rising with the value (a test locks the numbers), so the lowest regions never vanish into the ground. A region with no value is hatched over the neutral fill, and a map with a `visualMap` strip adds a hatched "No data" swatch beside it. **Projections:** `options.projection` takes `equirectangular`, `mercator`, `equalEarth` (Šavrič et al. 2018, equal-area), `naturalEarth1`, `albers` (equal-area conic; `parallel1`, `parallel2`, `centerLon`, `centerLat`) and `albersUsa` (the lower 48 plus Alaska and Hawaii in insets; overlay points project into the right inset). `geoProject(transform, lon, lat)` maps to pixels and `geoUnproject(transform, x, y)` maps a pointer back to lon/lat. Each projects a vertex on its own relative to the central meridian; a shape already cut at the antimeridian (as Natural Earth ships Russia and Fiji) draws whole with a central meridian of 0, but moving the central meridian puts a seam elsewhere that is NOT clipped, so a shape crossing it draws a chord. The projection arithmetic is shared with iOS and Android. **TopoJSON and map defaults:** `map` and `registerMap(name, source, { projection, nameProperty, idProperty, object })` also take TopoJSON (arcs, transform and stitching decoded with no dependency, by `topoToGeo(topology, object)`) and a `MapDefinition` (`{ data, object, projection, nameProperty, idProperty }`) that carries the choices a map was prepared for; `<MapChart options>` overrides them. **Hover emphasis, selection (`selectedMode`, `onSelectionChange`) and `tooltipFormatter` are web-only for now:** on iOS and Android the compiler warns about each by name and the map renders without them (a native map selects through `onSelectIndex`).
 
 ## Themes
 
