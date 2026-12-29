@@ -30,22 +30,12 @@ const FIXTURE = resolve(import.meta.dirname, 'fixture-auto-mode')
 const DIST = join(FIXTURE, 'dist')
 
 async function buildFixture(zeroConfig: ZeroUserConfig): Promise<void> {
-  // `mode: 'auto'` resolves the app pipeline from `<cwd>/src/routes` at
-  // plugin-factory time, so the fixture has to be the cwd while the plugin
-  // array is built (vitest workers cannot `process.chdir`).
-  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(FIXTURE)
-  let plugins: ReturnType<typeof zeroPlugin>
-  try {
-    plugins = zeroPlugin(zeroConfig)
-  } finally {
-    cwd.mockRestore()
-  }
   await build({
     cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',
-    plugins,
+    plugins: zeroPlugin(zeroConfig),
     resolve: { conditions: ['bun'] },
     build: { outDir: 'dist', emptyOutDir: true },
   })

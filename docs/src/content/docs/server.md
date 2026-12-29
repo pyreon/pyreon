@@ -120,6 +120,8 @@ interface HandlerOptions {
    *   createHandler({ App, routes, base: '/app/' })
    */
   base?: string
+  /** The stylesheets of the built client, by route — see "Stylesheets of the built client" */
+  clientStyles?: ClientStyles
   /** Forward unexpected server errors to a reporter (Sentry, OpenTelemetry, a log shipper) — see "Error handling" */
   onError?: (error: unknown, info: { request: Request; phase: ServerErrorPhase }) => void | Promise<void>
 }
@@ -195,6 +197,25 @@ const handler = createHandler({
   clientEntry: '/dist/client.js',
 })
 ```
+
+### Stylesheets of the built client
+
+Since 0.62. A built `index.html` links the stylesheet of the client entry. `clientStyles` names the ones that the routes bring, and each page links those of its own layouts and page, at the end of its `<head>`:
+
+```ts
+createHandler({
+  App,
+  routes, // component: lazy(() => import('./routes/about'), { hmrId: '/src/routes/about.tsx' })
+  template,
+  clientEntry: false,
+  clientStyles: {
+    shared: ['/assets/layouts-x1.css'], // on every page
+    routes: { '/src/routes/about.tsx': ['/assets/about-x1.css'] }, // by the route's `hmrId`
+  },
+})
+```
+
+The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
 
 ### Streaming mode
 
@@ -710,6 +731,7 @@ if (result.kind === 'redirect') {
 if (result.kind === 'unmatched') { /* only when bailOnUnmatched: true */ }
 if (result.kind === 'html') {
   // result.appHtml, result.head, result.loaderScript, result.routeModules,
+  // result.stylesheets (addresses for the template's `styles`; needs `clientStyles`),
   // result.status (200, 403, 404, or the status of an error page),
   // result.denied (true: a guard decided the answer, so send `Cache-Control: no-store`),
   // result.showedFallback (true: an error fallback is on the page, do not cache it),
@@ -717,7 +739,7 @@ if (result.kind === 'html') {
 }
 ```
 
-`options` carries `request` (forwarded to loaders — `preloadRoute` runs entirely inside `runWithRequestContext`, so loaders observe the same per-request context/store isolation the production handler gives them), `skipLoaders`, `collectStyles`, `locals` (bridged to `useRequestLocals()`), `bailOnUnmatched` (returns `{ kind: 'unmatched' }` instead of rendering — used by the dev middleware's static-404 fall-through), and `onPreloaded` (called once the preload has settled, before the render — zero's dev SSR uses it to tell a loader failure from a render failure).
+`options` carries `request` (forwarded to loaders — `preloadRoute` runs entirely inside `runWithRequestContext`, so loaders observe the same per-request context/store isolation the production handler gives them), `skipLoaders`, `collectStyles`, `clientStyles` ([as for the handler](#stylesheets-of-the-built-client)), `locals` (bridged to `useRequestLocals()`), `bailOnUnmatched` (returns `{ kind: 'unmatched' }` instead of rendering — used by the dev middleware's static-404 fall-through), and `onPreloaded` (called once the preload has settled, before the render — zero's dev SSR uses it to tell a loader failure from a render failure).
 
 `result.head` already carries the styler `<style>` tag prepended (via `collectStyles`, including the `globalThis.__PYREON_STYLER_COLLECT__` default described under `HandlerOptions.collectStyles` above) when it's non-empty; `result.routeModules` is the matched chain's lazy-component source ids, used by the SSG plugin to emit per-route `<link rel=modulepreload>` — empty for a non-lazy chain.
 
@@ -940,6 +962,7 @@ interface TemplateData {
   head: string
   app: string
   scripts: string
+  styles?: string // <link> tags of the page's stylesheets, for the end of the <head>
   htmlAttrs?: Record<string, string> // renderWithHead().htmlAttrs / renderPage().htmlAttrs
   bodyAttrs?: Record<string, string>
 }

@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   _applyProps, _bindDirect, _bindText, _mountSlot, _textSlot, _setChild, _setChildAt, _mountChild,
   _setHtml, _setAttr, _setClass, _setStyle, _setStyleOnce, _setValue, _tpl, hydrateRoot, mount,
+  trackVisitorChanges,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
 
@@ -43,6 +44,7 @@ afterEach(() => {
 const adopted = () => counts['runtime.tpl.adopt'] ?? 0
 
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl, _bind, _bindText, _bindDirect, _applyProps, _setStyle, _setStyleOnce, _setAttr, _setClass, _mountSlot, _textSlot,
   _setChild, _setChildAt, _mountChild, _setHtml, _setValue, bindPolymorphicText, h, Fragment, For, signal,
 }

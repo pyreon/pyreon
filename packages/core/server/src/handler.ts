@@ -39,6 +39,7 @@ import {
   serializeLoaderData,
 } from '@pyreon/router'
 import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
+import { _noteViews } from '@pyreon/router/internal'
 import { createStreamHead } from '@pyreon/head/ssr'
 import { type RenderToStreamOptions, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
@@ -72,6 +73,7 @@ import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middle
 import { _callOnError as callOnError, _createMiddlewareFront } from './cache-front'
 import { _pageMiddleware } from './canonical-path'
 import { _canonicalBase } from './canonical-pathname'
+import { type ClientStyles, pageStylesheets, stylesheetLinks } from './client-styles'
 import { provideRequestLocals } from './locals'
 import { type NavigationAnswer, navigationAnswer, pageHeaders, pageRenderedWhole, pageStatus } from './page-status'
 import { markGatedPage } from './route-gate'
@@ -202,6 +204,16 @@ export interface HandlerOptions {
    * createHandler({ App, routes, clientPreload: { app: ['/assets/app-x1.js'] } })
    */
   clientPreload?: ClientStartPreload
+  /**
+   * The stylesheets of the built client that `template` does not link, by
+   * route. Every page then links those of its own layouts and page, at the end
+   * of its `<head>`, so it is styled from the first paint and without
+   * JavaScript. `@pyreon/zero` fills this from the client build manifest.
+   *
+   * @example
+   * createHandler({ App, routes, clientStyles: { routes: { '/app/src/routes/about.tsx': ['/assets/about-x1.css'] } } })
+   */
+  clientStyles?: ClientStyles | undefined
 }
 
 /** `HandlerOptions.clientPreload`, rendered to link tags once per handler. */
@@ -337,6 +349,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     suspenseTimeoutMs,
     onError,
     clientPreload,
+    clientStyles,
   } = options
   const base = normalizeHandlerBase(options.base)
 
@@ -442,6 +455,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       // here mirror renderPage's semantics.
       return runWithRequestContext(async () => {
         const router = newRouter()
+        if (clientStyles) _noteViews(router)
         try {
           provideRequestLocals(ctx.locals)
           // Resolve lazy COMPONENTS into the cache AND run loaders before the
@@ -488,6 +502,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             isIslandsOnlyMeta(meta),
             storedQuery === undefined ? preload : { ...preload, app: [storedQueryTag(storedQuery), preload.app].filter(Boolean).join('\n') },
             base,
+            () => stylesheetLinks(pageStylesheets(clientStyles, router), clientStyles?.nonce),
           )
         } catch (err) {
           const info = getRedirectInfo(err)
@@ -515,6 +530,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       const result = await renderPage(App, newRouter as never, appPath, {
         request: req,
         ...(collectStyles ? { collectStyles } : {}),
+        clientStyles,
         locals: ctx.locals,
         stored: storedQuery !== undefined,
       })
@@ -550,6 +566,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
         scripts,
         htmlAttrs: result.htmlAttrs,
         bodyAttrs: result.bodyAttrs,
+        styles: stylesheetLinks(result.stylesheets, clientStyles?.nonce),
       })
 
       // PR-S6: HEAD requests must return the same headers + status as the
@@ -703,13 +720,13 @@ function reportRenderFailure(onError: ServerErrorHandler | undefined, err: unkno
  * request scope, and `renderShell` for `renderToStream`'s `shellPrefix`. The
  * head slot holds the preloads, the styles the render used so far and the page's
  * head tags, as in string mode (a page with none of them keeps the exact bytes it
- * had before), and the
- * `htmlAttrs` / `bodyAttrs` known at the shell are written into its `<html>` /
- * `<body>` tags (`shellDocumentAttrs`). `interleave` delivers later changes.
+ * had before). The `htmlAttrs` / `bodyAttrs` known at the shell are written into
+ * its `<html>` / `<body>` tags, and the links of the page's stylesheets at the end
+ * of its head (`shellDocumentAttrs`). `interleave` delivers later changes.
  */
 function streamShellHead(
   compiled: CompiledTemplate,
-  appPreload: string,
+  page: { preload: string; styles: () => string },
   nonce: string | undefined,
   nonceAttr: string,
   reportStreamError: ((err: unknown) => void) | undefined,
@@ -725,10 +742,11 @@ function streamShellHead(
     },
   })
   provide(HeadContext, head.context)
-  let [p0, p1] = compiled.parts
   const renderShell = (): string => {
+    const own = { styles: page.styles() }
+    let { p0, p1 } = shellDocumentAttrs(compiled, own)
     const tags = head.shell((htmlAttrs, bodyAttrs) => {
-      const shell = shellDocumentAttrs(compiled, htmlAttrs, bodyAttrs)
+      const shell = shellDocumentAttrs(compiled, { ...own, htmlAttrs, bodyAttrs })
       p0 = shell.p0
       p1 = shell.p1
 
@@ -737,7 +755,7 @@ function streamShellHead(
 
     // In the order of a string page, whose app stylesheet comes behind the slot
     // or in front of it: the styles have to win or lose against it the same way.
-    return p0 + [appPreload, _streamHeadStyles(nonceAttr), tags].filter(Boolean).join('\n') + p1
+    return p0 + [page.preload, _streamHeadStyles(nonceAttr), tags].filter(Boolean).join('\n') + p1
   }
 
   return { renderShell, interleave: head.update }
@@ -795,6 +813,9 @@ async function renderStreamResponse(
   preload: PagePreloads = { app: '', islands: '' },
   // The app's base path, for the target of a component's `redirect()`.
   base: string = '',
+  // The links of the page's stylesheets, asked for when the shell goes out: an
+  // error page that rendered by then has its own.
+  styles: () => string = () => '',
 ): Promise<Response> {
   const loaderData = islandsOnly ? null : serializeLoaderData(router as never)
   const scripts = islandsOnly
@@ -809,8 +830,7 @@ async function renderStreamResponse(
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
   const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
   const nonceAttr = safeNonce ? ` nonce="${safeNonce}"` : ''
-  const head = streamShellHead(compiled, islandsOnly ? '' : preload.app, nonce, nonceAttr, reportStreamError)
-  const renderShell = head.renderShell
+  const head = streamShellHead(compiled, { preload: islandsOnly ? '' : preload.app, styles }, nonce, nonceAttr, reportStreamError)
   // Server-to-browser state (store, query) goes out wherever the stream can
   // write a script: after the shell, after each Suspense swap (a store first
   // written inside a late boundary arrives with that boundary's markup), and at
@@ -832,7 +852,7 @@ async function renderStreamResponse(
   // Before the headers go out it is answered with its 3xx, as in string mode;
   // after that with a client-side redirect (`clientRedirectTail`).
   const thrown = watchStreamRedirect()
-  const options = streamRenderOptions({ shellPrefix: renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
+  const options = streamRenderOptions({ shellPrefix: head.renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
   // Strings: the shell, the scripts and a redirect are written around them, and
   // `push` below encodes the whole document once.
   const reader = _renderToTextStream(renderToStream, h(_Page, { islandsOnly }, app), options).getReader()
@@ -855,7 +875,7 @@ async function renderStreamResponse(
       const ensureShell = (): void => {
         if (shellSent) return
         shellSent = true
-        push(renderShell())
+        push(head.renderShell())
       }
 
       // After the headers, a component's `redirect()` leaves the page in the

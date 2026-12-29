@@ -1518,6 +1518,17 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
     const html = transformJSX_JS(`const A = (p) => <div>{p.a}<span>{p.b}</span></div>`, 'test.tsx', { ssr: true, ssrTemplate: true }).code
     expect(html).not.toMatch(/_esc(Sole)?\([^)]*, "/)
   })
+  // Nothing that a stream sends later finds a place in these, so what the hole holds is waited for.
+  test('path on child holes in a <template> or an <iframe>', () => {
+    for (const tag of ['template', 'iframe', 'iFrame']) {
+      const source = `const A = (p) => <div>{p.a}<${tag}>{p.b}<g>{p.c}</g></${tag}><Wrap /></div>`
+      compareSsrTemplate(source)
+      const js = transformJSX_JS(source, 'test.tsx', { ssr: true, ssrTemplate: true }).code
+      expect(js).toContain('_esc(p.b, "c")')
+      expect(js).toContain('_escSole(p.c, "c")')
+      expect(js).not.toMatch(/_esc\(p\.a, "/)
+    }
+  })
   test('conditional between two string literals bakes both attribute renderings', () => {
     compareSsrTemplate(
       `const A = (p) => <a class={p.on ? 'even row' : 'odd row'} style={p.on ? '' : 'color:red'} title={p.on ? 'a "q" <b>' : 'x & y'} href={p.on ? '/one' : '/two'}>x</a>`,

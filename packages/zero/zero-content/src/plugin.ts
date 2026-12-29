@@ -934,7 +934,7 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
       return null
     },
 
-    async load(id) {
+    async load(id, loadOptions) {
       // Dev: a `.cjs` file of the CONFIG's graph (reached from the config
       // file through the importer chain), served as an ES module that
       // `require()`s it, as the build's runner does. App code's `.cjs`
@@ -974,7 +974,7 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
         // re-exported barrel binding, which yields a clearer message
         // than a vanishing virtual module would.
         if (!/^[A-Z][A-Za-z0-9_]*$/.test(name)) return null
-        return renderPerComponentVirtual(name)
+        return renderPerComponentVirtual(name, loadOptions?.ssr)
       }
       if (id === RESOLVED_VIRTUAL_COLLECTIONS_ID) {
         if (loadedConfig === null) {
