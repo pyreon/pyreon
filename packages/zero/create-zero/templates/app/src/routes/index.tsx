@@ -33,7 +33,7 @@ export default function Home() {
             See it in action
           </Link>
           <a
-            href="https://github.com/pyreon/zero"
+            href="https://github.com/pyreon/pyreon"
             class="btn btn-secondary"
             target="_blank"
             rel="noopener noreferrer"

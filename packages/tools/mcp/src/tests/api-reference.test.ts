@@ -134,11 +134,12 @@ describe('api-reference', () => {
       expect(entry!.notes).toBeTruthy()
     })
 
-    it('useQuery carries the enriched options-as-function explanation + 6 mistakes', () => {
+    it('useQuery carries the enriched options-as-function explanation + 7 mistakes', () => {
       const entry = API_REFERENCE['query/useQuery']
       expect(entry?.notes).toContain('FUNCTION')
       expect(entry?.notes).toContain('fine-grained reactive signals')
-      expect(entry?.mistakes?.split('\n').length).toBe(6)
+      expect(entry?.mistakes?.split('\n').length).toBe(7)
+      expect(entry?.mistakes).toContain('throwOnError')
     })
 
     it('useMutation explains the plain-object rationale + 3 mistakes', () => {

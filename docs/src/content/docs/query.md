@@ -238,6 +238,7 @@ const user = useQuery(() => ({
 | `refetchOnReconnect` | `true` | Loads old data again when the network is back |
 | `retry` | `3` | How often a failed request is tried again. Also `false`, or a function |
 | `retryDelay` | 1 s, 2 s, 4 s … up to 30 s | How long to wait before the next try |
+| `throwOnError` | `false` | Since 0.62: `true` gives a failure to the nearest `ErrorBoundary`. Also a function: [Errors for a Boundary](#errors-for-a-boundary) |
 | `select` | | Picks or changes what the component gets |
 | `placeholderData` | | Shown until the data arrives, and not kept in the cache |
 | `initialData` | | Put into the cache as if it had been loaded |
@@ -452,7 +453,7 @@ export function ArchiveButton(props: { postId: number }) {
 }
 ```
 
-`mutate()` never throws an error; read it from `isError()` and `error()`. When your code has to wait for the answer, use `mutateAsync()`. It returns a promise that fails when the request fails:
+`mutate()` never throws an error; read it from `isError()` and `error()`, or since 0.62 let [a boundary](#errors-for-a-boundary) show it. When your code has to wait for the answer, use `mutateAsync()`. It returns a promise that fails when the request fails:
 
 ```ts
 async function archiveAndLeave(id: number) {
@@ -1397,6 +1398,58 @@ export function OrderView(props: { id: string }) {
 }
 ```
 
+### Errors for a Boundary
+
+One `<ErrorBoundary>` can answer for a whole part of the page. With `throwOnError: true` it gets the error of a query, and its `reset` builds the part again, which loads the failed queries again:
+
+```tsx
+import { ErrorBoundary } from '@pyreon/core'
+import { useQuery } from '@pyreon/query'
+
+type Order = { id: string; total: string }
+
+async function fetchOrders(): Promise<Order[]> {
+  const response = await fetch('/api/orders')
+  if (!response.ok) throw new Error(`The server answered ${response.status}`)
+
+  return response.json()
+}
+
+function Orders() {
+  const orders = useQuery(() => ({
+    queryKey: ['orders'],
+    queryFn: fetchOrders,
+    throwOnError: true,
+  }))
+
+  return <p>{orders.data()?.length ?? '…'} orders</p>
+}
+
+export const Account = () => (
+  <ErrorBoundary
+    fallback={(_error, reset) => <button onClick={reset}>Not loaded. Try again</button>}
+  >
+    <Orders />
+  </ErrorBoundary>
+)
+```
+
+Since 0.62. In 0.61 `throwOnError` does nothing, so read `isError()` and `error()` in the component, and load again with `refetch()`.
+
+The boundary gets the error after the last retry. A reload in the background that fails counts too, and the fallback then takes the place of data that was already on the page. A function decides for each error. This one keeps the old data:
+
+```ts
+const orders = useQuery(() => ({
+  queryKey: ['orders'],
+  queryFn: fetchOrders,
+  throwOnError: (_error, query) => query.state.data === undefined,
+}))
+```
+
+- `useInfiniteQuery`, each query of `useQueries` and `useMutation` have the same option. `defaultOptions` of the client sets it for the whole app.
+- `mutateAsync()` still fails as well, so a `try` around it works as before.
+- Without a boundary around the component, the error goes to `setErrorHandler`, and the component keeps its page.
+
 ## On the Server
 
 ### One client per request on the server
@@ -1857,6 +1910,8 @@ const add = useMutation<User>({ ...saveUser.mutation(), invalidates: [['users', 
   Load everything again
 </Button>
 ```
+
+Since 0.62. In 0.61 the native build reports `clear()` as not supported.
 
 Errors and empty answers read as they do on the web: `q.error()?.message` is `@pyreon/http`'s `HttpError` message (`[Pyreon] GET https://api.example.com/users/1 — HTTP 404`, the URL without its query string) for an endpoint query, and a `204` on an endpoint query fails it with TanStack's own error, `["GET","/users/:id",{"params":{"id":"1"}}] data is undefined`. A `204` on a `useMutation` over an endpoint is a success with no data, so read its `onSuccess` value with `?.`.
 

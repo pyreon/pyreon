@@ -2734,7 +2734,7 @@ You rarely need it. In Pyreon, `props.onSave` and a signal always give the curre
 
 ### useIsomorphicLayoutEffect
 
-Another name for [`onMount`](/docs/core#onmount), for code that comes from React. You can measure an element in it, [as in `onMount`](/docs/core#focus-and-measure):
+Another name for [`onMount`](/docs/core#onmount), for code that comes from React. You can measure an element in it, [as in `onMount`](/docs/core#focus-and-measure) (since 0.62; in 0.61 measure in a `queueMicrotask`):
 
 ```tsx
 import { elementRef } from '@pyreon/core'

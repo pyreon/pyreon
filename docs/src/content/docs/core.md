@@ -704,6 +704,7 @@ function Report() {
 - The loading component can be at any depth, and there can be more than one. The nearest `<Suspense>` above waits for all of them.
 - The other content is not created again. A text field in it keeps its text, but it loses the focus, because the content is taken off the page while the fallback shows.
 - The server waits for `lazy` components, so the HTML has the real content and not the fallback.
+- A fallback can load something itself, for example a `lazy` spinner. It waits like content of the `<Suspense>` around this one, which shows its own fallback until the spinner is there.
 
 ### ErrorBoundary
 
@@ -944,6 +945,8 @@ function SearchField() {
   return <input ref={input} type="search" aria-label="Search" />
 }
 ```
+
+Since 0.62. In 0.61 the element may not be in the page yet, so write `queueMicrotask(() => input.current?.focus())`, and measure in the same way.
 
 A component inside `<Suspense>` gets its `onMount` when `<Suspense>` shows the content, not while the fallback is there. Content that is removed before it is shown gets no `onMount`.
 

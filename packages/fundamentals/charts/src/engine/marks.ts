@@ -62,6 +62,7 @@ export function normalizeCorners(radius: Double | Double[] | undefined): Double[
   const b = radius.length > 1 ? radius[1]! : a
   const c = radius.length > 2 ? radius[2]! : a
   const d = radius.length > 3 ? radius[3]! : b
+
   return [a, b, c, d]
 }
 
@@ -233,6 +234,7 @@ function isGapNormal(col: readonly number[]): boolean {
     // NaN is a valid gap; an infinity, a hole (`undefined`) or a non-number is not.
     if (!Number.isFinite(v) && !Number.isNaN(v)) return false
   }
+
   return true
 }
 
@@ -248,6 +250,7 @@ export function columnLength<T>(marks: readonly Mark<T>[]): number {
     const c = m.column
     if (c !== undefined && c.length > n) n = c.length
   }
+
   return n
 }
 
@@ -299,7 +302,7 @@ export function area<T>(y: YChannel<T>, options: ErrorOptions<T> = {}): Mark<T> 
  * A filled REGION between two value channels — a confidence interval, a
  * min/max range, a forecast cone.
  *
- * Distinct from `area`, which closes to the axis floor: a band's two edges
+ * Distinct from `area`, which closes to the zero line: a band's two edges
  * are both data. Distinct from the `errorLow`/`errorHigh` whiskers too —
  * those decorate a value per datum, this IS the mark. Pair it with a `line`
  * over the same rows to get the usual "estimate with its interval" chart.
@@ -386,9 +389,11 @@ function toNumber(v: unknown, label: string): Double {
           `mark "${label}" returned the string "${v}" — coerced to a number. Convert your data to numbers (Number(row.value)) so the accessor returns one.`,
         )
       }
+
       return n
     }
   }
+
   return Number.NaN
 }
 
@@ -452,6 +457,7 @@ function resolveAccessor<T>(data: readonly T[], acc: (d: T, index: number) => un
     const v = acc(data[i]!, i)
     out[i] = typeof v === 'number' ? (Number.isFinite(v) ? v : Number.NaN) : toNumber(v, label)
   }
+
   return out
 }
 
@@ -542,6 +548,7 @@ export function resolveMarks<T>(data: readonly T[], marks: readonly Mark<T>[], p
     } else if (y2Acc !== undefined) {
       values2 = resolveAccessor(data, y2Acc, name)
     }
+
     return {
       kind: m.kind,
       values,
@@ -616,6 +623,7 @@ export function histogram<T>(rows: readonly T[], x: Accessor<T>, options: Histog
   const fmt = options.format ?? groupThousands
   const markOptions: MarkOptions = { label: options.label ?? 'Count' }
   if (options.color !== undefined) markOptions.color = options.color
+
   return {
     data,
     // The DEFAULT label is the engine's `binLabel`, which the native
