@@ -5,9 +5,10 @@
 //
 // A name is read as its words plus the sides it names. Two properties are
 // related when they begin with the same word, the words of one contain the
-// words of the other, and their sides can meet. A wrong "yes" repeats a declaration, a wrong "no" loses one, so
-// the rule leans towards yes. `resets.browser.test.ts` compares it with what
-// Chromium does for every shorthand it knows.
+// words of the other, and their sides can meet. A wrong "yes" repeats a
+// declaration, a wrong "no" loses one, so the rule leans towards yes.
+// `resets.browser.test.ts` compares it with what Chromium does for every
+// shorthand it knows.
 
 const SIDE = /^(?:top|right|bottom|left|x|y|block|inline|start|end)$/
 const LOGICAL = /^(?:block|inline|start|end)$/
