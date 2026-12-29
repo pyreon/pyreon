@@ -381,8 +381,7 @@ scope.dispose()   // tears down all effects in the scope
 count.set(10)  // no log — effect was disposed`,
     notes: `Create an \`EffectScope\` — a container that auto-tracks effects/computeds created inside \`scope.runInScope(fn)\` and disposes them all at once via \`scope.dispose()\`. \`@pyreon/core\`'s \`mountReactive\` uses this internally for component lifetime management. **Always use a scope for effects created outside a component's setup phase** (e.g. in event handlers, route loaders, or async-await chains) — without one, effects leak for the lifetime of the program. See also: effect, getCurrentScope, onScopeDispose.`,
     mistakes: `- Forgetting \`scope.dispose()\` — effects leak for the lifetime of the program; same shape as forgetting \`dispose()\` on a top-level \`effect()\`
-- Creating effects outside \`runInScope(fn)\` and expecting them to be tracked — effects must run during the synchronous body of \`runInScope\` to register with the scope
-- Stopping a scope that has pending updates — in-flight microtasks may still fire \`onUpdate\` hooks; design for idempotency or check \`isActive\` before writes`,
+- Creating effects outside \`runInScope(fn)\` and expecting them to be tracked — effects must run during the synchronous body of \`runInScope\` to register with the scope`,
   },
 
   'reactivity/onScopeDispose': {
@@ -876,7 +875,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
 
   return <div>{count()}</div>
 }`,
-    notes: 'Register a callback that runs once, in the browser. `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. So an element can take the focus there, and it has its size. Inside `<Suspense>` it waits until the content is shown. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements are in the page, and not at all when the component is removed before that. See also: onUnmount, onUpdate.',
+    notes: 'Register a callback that runs once, in the browser. `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. So an element can take the focus there, and it has its size. Inside `<Suspense>` it waits until the content is shown. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements are in the page, and not at all when the component is removed before that. See also: onUnmount.',
     mistakes: `- Forgetting cleanup: \`onMount(() => { const id = setInterval(...) })\` leaks the interval. Return cleanup: \`return () => clearInterval(id)\`
 - Using \`onMount\` + separate \`onUnmount\` for paired setup/teardown — prefer returning cleanup from \`onMount\` instead
 - Calling \`onMount\` inside an \`effect()\` or async callback — it only works during synchronous component setup
@@ -890,23 +889,6 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
   console.log("Component removed from DOM")
 })`,
     notes: 'Register a callback that runs when the component is removed from the DOM. For paired setup/teardown, prefer returning a cleanup function from `onMount` instead — it co-locates the cleanup with the setup. `onUnmount` is useful when cleanup needs to reference state computed separately from the mount callback. See also: onMount.',
-  },
-
-  'core/onUpdate': {
-    signature: 'onUpdate(fn: () => void): void',
-    example: `onUpdate(() => {
-  console.log("Component updated, DOM is current")
-})`,
-    notes: 'Register a callback that runs after the component updates (reactive dependencies change and DOM patches complete). Rarely needed — most update logic belongs in `effect()` or `computed()`. Useful for imperative DOM measurements that need to run after all reactive updates have flushed. See also: onMount, onUnmount.',
-  },
-
-  'core/onErrorCaptured': {
-    signature: 'onErrorCaptured(fn: (error: unknown) => boolean | void): void',
-    example: `onErrorCaptured((error) => {
-  console.error("Caught:", error)
-  return false  // stop propagation
-})`,
-    notes: 'Register an error handler that captures errors thrown by descendant components. Return `false` to prevent the error from propagating further up the tree. Works alongside `ErrorBoundary` for programmatic error handling. See also: ErrorBoundary.',
   },
 
   'core/createContext': {
@@ -1340,7 +1322,7 @@ registerErrorHandler((ctx) => {
     extra: { component: ctx.component, phase: ctx.phase, reactiveTrace: ctx.reactiveTrace },
   })
 })`,
-    notes: `\`registerErrorHandler\` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an \`effect()\` of \`@pyreon/reactivity\` throws, or a computed, a binding or a \`subscribe()\` listener throws in an update, also when an \`<ErrorBoundary>\` takes it (bridged via a \`globalThis.__pyreon_report_error__\` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). \`redirect()\` and \`notFound()\` from \`@pyreon/router\` are answers of a page, not errors: no handler gets them. The \`ErrorContext\` passed to your handler carries \`component\`/\`phase\`/\`error\`/\`timestamp\`/\`props\`, plus (dev-only, tree-shaken in production) \`reactiveTrace\` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. \`reportError\` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see. See also: ErrorBoundary, onErrorCaptured.`,
+    notes: `\`registerErrorHandler\` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an \`effect()\` of \`@pyreon/reactivity\` throws, or a computed, a binding or a \`subscribe()\` listener throws in an update, also when an \`<ErrorBoundary>\` takes it (bridged via a \`globalThis.__pyreon_report_error__\` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). \`redirect()\` and \`notFound()\` from \`@pyreon/router\` are answers of a page, not errors: no handler gets them. The \`ErrorContext\` passed to your handler carries \`component\`/\`phase\`/\`error\`/\`timestamp\`/\`props\`, plus (dev-only, tree-shaken in production) \`reactiveTrace\` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. \`reportError\` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see. See also: ErrorBoundary.`,
     mistakes: `- Registering more than one handler and expecting only the LAST one to run — every registered handler fires for every error; deduplicate reporting inside your own handler if you register from multiple places
 - Expecting \`ctx.reactiveTrace\` to be populated in production — it is dev-only by design (the recorder tree-shakes out of prod bundles for zero cost); do not branch production telemetry logic on its presence
 - Calling \`reportError\` from ordinary application code instead of just throwing — a thrown error inside a component/effect ALREADY reaches every registered handler via the normal mount/effect error paths; \`reportError\` is for framework-adjacent code catching an error OUTSIDE those paths`,
