@@ -12,6 +12,7 @@ import {
   type RequestOptions,
 } from '@pyreon/http'
 import { batch, registerReset, signal, type Signal } from '@pyreon/reactivity'
+import { _lasting, _lastingWith } from '@pyreon/reactivity/internal'
 import type { ColumnDef, SortingState } from '@pyreon/table'
 import { useTable as _useTable } from '@pyreon/table'
 import { createTableComponent } from './table-render'
@@ -369,6 +370,146 @@ export function defineFeature<TValues extends Record<string, unknown>>(
     return { root, item: id === undefined ? root : [...root, id] }
   }
 
+  function makeRecordForm(options: FeatureFormOptions<TValues>, id: string | number | undefined): FeatureFormState<TValues> {
+    const client = useQueryClient()
+    const isEdit = id !== undefined
+    const mergedInitial = { ...initialValues, ...options.initialValues } as TValues
+    const record = {
+      pending: signal(isEdit),
+      error: signal<unknown>(undefined),
+      data: signal<TValues | undefined>(undefined),
+    }
+
+    const form: FormState<TValues> = _useForm<TValues>({
+      initialValues: mergedInitial,
+      ...(validate && { schema: (values: TValues) => (isIdMissing(form, values) ? validateWithoutId : validate)(values) }),
+      validateOn: options.validateOn ?? 'blur',
+      onSubmit: async (submitted) => {
+        // Never write a form that does not hold the record. Pre-fix a failed
+        // edit-mode load left the form enabled with its BLANK defaults, and
+        // submitting PUT those blanks over the real record (data loss). The
+        // same holds while the load is still in flight.
+        if (record.pending.peek()) {
+          throw new Error(
+            `[Pyreon] ${name}.useForm: the record is still loading — submit refused so the ` +
+              `defaults are not written over it.`,
+          )
+        }
+        if (record.error.peek() !== undefined) {
+          throw new Error(
+            `[Pyreon] ${name}.useForm: the record could not be loaded — submit refused so ` +
+              `blank values are not written over it. See form.record.error().`,
+          )
+        }
+        const keys = writeKeys()
+        const values = isIdMissing(form, submitted) ? withoutId(submitted) : submitted
+        try {
+          let result: unknown
+          if (isEdit) {
+            result = await http.update<TValues>(api, id, values)
+            // Invalidate the list AND the per-id query — mirrors
+            // useUpdate()'s mutation behaviour so any list/detail
+            // view auto-refetches after the form's submit succeeds.
+            // The feature root matches the item's key by prefix too.
+            client.invalidateQueries({ queryKey: keys.root })
+          } else {
+            result = await http.create<TValues>(api, values)
+            // Invalidate the list query — without this, the list view
+            // doesn't refetch after the form creates a new item and
+            // the UI silently doesn't show the new entry until reload.
+            // Mirrors useCreate()'s mutation onSuccess behaviour so
+            // feature.useForm has parity with feature.useCreate.
+            client.invalidateQueries({ queryKey: keys.root })
+          }
+          options.onSuccess?.(result)
+        } catch (err) {
+          options.onError?.(err)
+          throw err
+        }
+      },
+    })
+
+    // Auto-fetch in edit mode. The getById promise resolves
+    // asynchronously, so the component can unmount before it settles
+    // (route nav away, list re-render). Without a guard, the late
+    // .then would call setFieldValue / pending.set on a form
+    // whose scope is gone — the stale-promise class (see
+    // .agents/rules/anti-patterns.md "Memory Leak Classes" → F, and
+    // the storage/charts/createResource precedents). onUnmount fires
+    // on the owning component's disposal; the cancelled flag skips
+    // both settle branches after unmount.
+    if (isEdit) {
+      let cancelled = false
+      onUnmount(() => {
+        cancelled = true
+      })
+      onMount(() =>
+        registerReset(() => {
+          cancelled = true
+          forgetRecord(name, form, record)
+        }),
+      )
+      // `pending` keeps `<Submit>` disabled during the load (the
+      // pre-existing contract); `record.pending` names what is actually happening.
+      form.pending.set(true)
+      // Through the query cache under the SAME key `useById(id)` uses, so a
+      // detail view and its edit form share one fetch (in-flight dedup) and
+      // one cache entry. `fetchQuery` does not retry by default, so a failed
+      // load surfaces promptly instead of after three silent retries.
+      client
+        .fetchQuery({
+          queryKey: featureKey(id),
+          queryFn: ({ signal: abortSignal }) => http.getById<TValues>(api, id, abortSignal),
+        })
+        .then(
+          (data) => {
+            if (cancelled) return
+            // Only REGISTERED form fields: a real backend returns server-only
+            // keys (`id`, `createdAt`, relations) that are not schema fields.
+            const loaded: Record<string, unknown> = {}
+            // (`fetchQuery` rejects an undefined result, so `data` is set.)
+            for (const key of Object.keys(data as object)) {
+              if (!(key in mergedInitial)) continue
+              let value = (data as Record<string, unknown>)[key]
+              // JSON has no Date: a `z.date()` field arrives as an ISO string
+              // the schema would reject on the first submit.
+              if (typeof value === 'string' && dateFields.has(key)) {
+                const d = new Date(value)
+                if (!Number.isNaN(d.getTime())) value = d
+              }
+              loaded[key] = value
+            }
+            batch(() => {
+              // RE-BASE, not setFieldValue: the loaded record is the new
+              // baseline. setFieldValue marked every field DIRTY (so "unsaved
+              // changes" fired on an untouched form) and, in change mode,
+              // validated every field before the user did anything.
+              form.setInitialValues(loaded as Partial<TValues>)
+              record.data.set(data)
+              record.pending.set(false)
+              form.pending.set(false)
+            })
+          },
+          (err: unknown) => {
+            if (cancelled) return
+            batch(() => {
+              record.pending.set(false)
+              record.error.set(err)
+              form.error.set(err)
+              // Keep the form disabled: it holds blank defaults, not the
+              // record. The submit guard above is the hard stop; this is the
+              // visible one (a `<Form disabled>` prop still takes over).
+              form.disabled.set(true)
+              form.pending.set(false)
+            })
+            options.onError?.(err)
+          },
+        )
+    }
+
+    return Object.assign(form, { record }) as FeatureFormState<TValues>
+  }
+
   /** The query of `useList()` and, with a `term`, of `useSearch()`: both take every one of the options. */
   function listQuery(options: ListOptions | undefined, term?: string) {
     const page = resolvePageValue(options?.page)
@@ -496,146 +637,11 @@ export function defineFeature<TValues extends Record<string, unknown>>(
 
     // ─── Form ───────────────────────────────────────────────────────
 
-    useForm(options?: FeatureFormOptions<TValues>) {
-      const mode = options?.mode ?? 'create'
-      const client = useQueryClient()
-      const isEdit = mode === 'edit' && options?.id !== undefined
-      const mergedInitial = { ...initialValues, ...options?.initialValues } as TValues
-      const record = {
-        pending: signal(isEdit),
-        error: signal<unknown>(undefined),
-        data: signal<TValues | undefined>(undefined),
-      }
+    useForm(options: FeatureFormOptions<TValues> = {}) {
+      const id = options.mode === 'edit' ? options.id : undefined
 
-      const form: FormState<TValues> = _useForm<TValues>({
-        initialValues: mergedInitial,
-        ...(validate && { schema: (values: TValues) => (isIdMissing(form, values) ? validateWithoutId : validate)(values) }),
-        validateOn: options?.validateOn ?? 'blur',
-        onSubmit: async (submitted) => {
-          // Never write a form that does not hold the record. Pre-fix a failed
-          // edit-mode load left the form enabled with its BLANK defaults, and
-          // submitting PUT those blanks over the real record (data loss). The
-          // same holds while the load is still in flight.
-          if (record.pending.peek()) {
-            throw new Error(
-              `[Pyreon] ${name}.useForm: the record is still loading — submit refused so the ` +
-                `defaults are not written over it.`,
-            )
-          }
-          if (record.error.peek() !== undefined) {
-            throw new Error(
-              `[Pyreon] ${name}.useForm: the record could not be loaded — submit refused so ` +
-                `blank values are not written over it. See form.record.error().`,
-            )
-          }
-          const keys = writeKeys()
-          const values = isIdMissing(form, submitted) ? withoutId(submitted) : submitted
-          try {
-            let result: unknown
-            if (mode === 'edit' && options?.id !== undefined) {
-              result = await http.update<TValues>(api, options.id, values)
-              // Invalidate the list AND the per-id query — mirrors
-              // useUpdate()'s mutation behaviour so any list/detail
-              // view auto-refetches after the form's submit succeeds.
-              // The feature root matches the item's key by prefix too.
-              client.invalidateQueries({ queryKey: keys.root })
-            } else {
-              result = await http.create<TValues>(api, values)
-              // Invalidate the list query — without this, the list view
-              // doesn't refetch after the form creates a new item and
-              // the UI silently doesn't show the new entry until reload.
-              // Mirrors useCreate()'s mutation onSuccess behaviour so
-              // feature.useForm has parity with feature.useCreate.
-              client.invalidateQueries({ queryKey: keys.root })
-            }
-            options?.onSuccess?.(result)
-          } catch (err) {
-            options?.onError?.(err)
-            throw err
-          }
-        },
-      })
-
-      // Auto-fetch in edit mode. The getById promise resolves
-      // asynchronously, so the component can unmount before it settles
-      // (route nav away, list re-render). Without a guard, the late
-      // .then would call setFieldValue / pending.set on a form
-      // whose scope is gone — the stale-promise class (see
-      // .agents/rules/anti-patterns.md "Memory Leak Classes" → F, and
-      // the storage/charts/createResource precedents). onUnmount fires
-      // on the owning component's disposal; the cancelled flag skips
-      // both settle branches after unmount.
-      if (isEdit) {
-        const id = options.id as string | number
-        let cancelled = false
-        onUnmount(() => {
-          cancelled = true
-        })
-        onMount(() =>
-          registerReset(() => {
-            cancelled = true
-            forgetRecord(name, form, record)
-          }),
-        )
-        // `pending` keeps `<Submit>` disabled during the load (the
-        // pre-existing contract); `record.pending` names what is actually happening.
-        form.pending.set(true)
-        // Through the query cache under the SAME key `useById(id)` uses, so a
-        // detail view and its edit form share one fetch (in-flight dedup) and
-        // one cache entry. `fetchQuery` does not retry by default, so a failed
-        // load surfaces promptly instead of after three silent retries.
-        client
-          .fetchQuery({
-            queryKey: featureKey(id),
-            queryFn: ({ signal: abortSignal }) => http.getById<TValues>(api, id, abortSignal),
-          })
-          .then(
-            (data) => {
-              if (cancelled) return
-              // Only REGISTERED form fields: a real backend returns server-only
-              // keys (`id`, `createdAt`, relations) that are not schema fields.
-              const loaded: Record<string, unknown> = {}
-              // (`fetchQuery` rejects an undefined result, so `data` is set.)
-              for (const key of Object.keys(data as object)) {
-                if (!(key in mergedInitial)) continue
-                let value = (data as Record<string, unknown>)[key]
-                // JSON has no Date: a `z.date()` field arrives as an ISO string
-                // the schema would reject on the first submit.
-                if (typeof value === 'string' && dateFields.has(key)) {
-                  const d = new Date(value)
-                  if (!Number.isNaN(d.getTime())) value = d
-                }
-                loaded[key] = value
-              }
-              batch(() => {
-                // RE-BASE, not setFieldValue: the loaded record is the new
-                // baseline. setFieldValue marked every field DIRTY (so "unsaved
-                // changes" fired on an untouched form) and, in change mode,
-                // validated every field before the user did anything.
-                form.setInitialValues(loaded as Partial<TValues>)
-                record.data.set(data)
-                record.pending.set(false)
-                form.pending.set(false)
-              })
-            },
-            (err: unknown) => {
-              if (cancelled) return
-              batch(() => {
-                record.pending.set(false)
-                record.error.set(err)
-                form.error.set(err)
-                // Keep the form disabled: it holds blank defaults, not the
-                // record. The submit guard above is the hard stop; this is the
-                // visible one (a `<Form disabled>` prop still takes over).
-                form.disabled.set(true)
-                form.pending.set(false)
-              })
-              options?.onError?.(err)
-            },
-          )
-      }
-
-      return Object.assign(form, { record }) as FeatureFormState<TValues>
+      // Another record is another form: what was typed for one is never written over the other.
+      return _lastingWith([`${name}.useForm`, id], options, (given) => makeRecordForm(given, id))
     },
 
     // ─── Table ──────────────────────────────────────────────────────
@@ -653,8 +659,10 @@ export function defineFeature<TValues extends Record<string, unknown>>(
         }),
       )
 
-      const sorting = signal<SortingState>([])
-      const globalFilter = signal('')
+      const { sorting, globalFilter } = _lasting(featureTableFeatures, null, () => ({
+        sorting: signal<SortingState>([]),
+        globalFilter: signal(''),
+      }))
 
       // `sorting` and `globalFilter` are CONTROLLED: supplying
       // `onSortingChange` / `onGlobalFilterChange` replaces core's own state

@@ -381,8 +381,7 @@ scope.dispose()   // tears down all effects in the scope
 count.set(10)  // no log — effect was disposed`,
     notes: `Create an \`EffectScope\` — a container that auto-tracks effects/computeds created inside \`scope.runInScope(fn)\` and disposes them all at once via \`scope.dispose()\`. \`@pyreon/core\`'s \`mountReactive\` uses this internally for component lifetime management. **Always use a scope for effects created outside a component's setup phase** (e.g. in event handlers, route loaders, or async-await chains) — without one, effects leak for the lifetime of the program. See also: effect, getCurrentScope, onScopeDispose.`,
     mistakes: `- Forgetting \`scope.dispose()\` — effects leak for the lifetime of the program; same shape as forgetting \`dispose()\` on a top-level \`effect()\`
-- Creating effects outside \`runInScope(fn)\` and expecting them to be tracked — effects must run during the synchronous body of \`runInScope\` to register with the scope
-- Stopping a scope that has pending updates — in-flight microtasks may still fire \`onUpdate\` hooks; design for idempotency or check \`isActive\` before writes`,
+- Creating effects outside \`runInScope(fn)\` and expecting them to be tracked — effects must run during the synchronous body of \`runInScope\` to register with the scope`,
   },
 
   'reactivity/onScopeDispose': {
@@ -876,7 +875,7 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
 
   return <div>{count()}</div>
 }`,
-    notes: 'Register a callback that runs once, in the browser. `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. So an element can take the focus there, and it has its size. Inside `<Suspense>` it waits until the content is shown. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements are in the page, and not at all when the component is removed before that. See also: onUnmount, onUpdate.',
+    notes: 'Register a callback that runs once, in the browser. `onMount` runs when the new content is in the page: first all its components are set up, then it is inserted, then the hooks run, children before their parents. So an element can take the focus there, and it has its size. Inside `<Suspense>` it waits until the content is shown. The callback can optionally return a cleanup function that runs on unmount — this is the idiomatic pattern for event listeners, timers, and subscriptions. Must be called during component setup (the synchronous function body), not inside effects or async callbacks. In an async component, call it before the first `await`: it runs when the promise has answered and the elements are in the page, and not at all when the component is removed before that. See also: onUnmount.',
     mistakes: `- Forgetting cleanup: \`onMount(() => { const id = setInterval(...) })\` leaks the interval. Return cleanup: \`return () => clearInterval(id)\`
 - Using \`onMount\` + separate \`onUnmount\` for paired setup/teardown — prefer returning cleanup from \`onMount\` instead
 - Calling \`onMount\` inside an \`effect()\` or async callback — it only works during synchronous component setup
@@ -890,23 +889,6 @@ h(Fragment, null, h("h1", null, "Title"), h("p", null, "Content"))`,
   console.log("Component removed from DOM")
 })`,
     notes: 'Register a callback that runs when the component is removed from the DOM. For paired setup/teardown, prefer returning a cleanup function from `onMount` instead — it co-locates the cleanup with the setup. `onUnmount` is useful when cleanup needs to reference state computed separately from the mount callback. See also: onMount.',
-  },
-
-  'core/onUpdate': {
-    signature: 'onUpdate(fn: () => void): void',
-    example: `onUpdate(() => {
-  console.log("Component updated, DOM is current")
-})`,
-    notes: 'Register a callback that runs after the component updates (reactive dependencies change and DOM patches complete). Rarely needed — most update logic belongs in `effect()` or `computed()`. Useful for imperative DOM measurements that need to run after all reactive updates have flushed. See also: onMount, onUnmount.',
-  },
-
-  'core/onErrorCaptured': {
-    signature: 'onErrorCaptured(fn: (error: unknown) => boolean | void): void',
-    example: `onErrorCaptured((error) => {
-  console.error("Caught:", error)
-  return false  // stop propagation
-})`,
-    notes: 'Register an error handler that captures errors thrown by descendant components. Return `false` to prevent the error from propagating further up the tree. Works alongside `ErrorBoundary` for programmatic error handling. See also: ErrorBoundary.',
   },
 
   'core/createContext': {
@@ -1340,7 +1322,7 @@ registerErrorHandler((ctx) => {
     extra: { component: ctx.component, phase: ctx.phase, reactiveTrace: ctx.reactiveTrace },
   })
 })`,
-    notes: `\`registerErrorHandler\` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an \`effect()\` of \`@pyreon/reactivity\` throws, or a computed, a binding or a \`subscribe()\` listener throws in an update, also when an \`<ErrorBoundary>\` takes it (bridged via a \`globalThis.__pyreon_report_error__\` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). \`redirect()\` and \`notFound()\` from \`@pyreon/router\` are answers of a page, not errors: no handler gets them. The \`ErrorContext\` passed to your handler carries \`component\`/\`phase\`/\`error\`/\`timestamp\`/\`props\`, plus (dev-only, tree-shaken in production) \`reactiveTrace\` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. \`reportError\` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see. See also: ErrorBoundary, onErrorCaptured.`,
+    notes: `\`registerErrorHandler\` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an \`effect()\` of \`@pyreon/reactivity\` throws, or a computed, a binding or a \`subscribe()\` listener throws in an update, also when an \`<ErrorBoundary>\` takes it (bridged via a \`globalThis.__pyreon_report_error__\` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). \`redirect()\` and \`notFound()\` from \`@pyreon/router\` are answers of a page, not errors: no handler gets them. The \`ErrorContext\` passed to your handler carries \`component\`/\`phase\`/\`error\`/\`timestamp\`/\`props\`, plus (dev-only, tree-shaken in production) \`reactiveTrace\` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. \`reportError\` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see. See also: ErrorBoundary.`,
     mistakes: `- Registering more than one handler and expecting only the LAST one to run — every registered handler fires for every error; deduplicate reporting inside your own handler if you register from multiple places
 - Expecting \`ctx.reactiveTrace\` to be populated in production — it is dev-only by design (the recorder tree-shakes out of prod bundles for zero cost); do not branch production telemetry logic on its presence
 - Calling \`reportError\` from ordinary application code instead of just throwing — a thrown error inside a component/effect ALREADY reaches every registered handler via the normal mount/effect error paths; \`reportError\` is for framework-adjacent code catching an error OUTSIDE those paths`,
@@ -3547,7 +3529,7 @@ export const Bar = () => <CalendarToolbar calendar={calendar} views={['month', '
   },
 
   'calendar/TimedBlock': {
-    signature: 'interface TimedBlock { key; occurrenceKey; top; height; column; columns; span; left; width; startMinute; endMinute; continuesBefore; continuesAfter }',
+    signature: 'interface TimedBlock { key; occurrenceKey; top; height; column; columns; span; left; width; room; startMinute; endMinute; continuesBefore; continuesAfter }',
     example: 'const blocks: TimedBlock[] = []',
     notes: '[EXPERIMENTAL] A block of a time-grid column; `top`, `height`, `left` and `width` are fractions. Added in v0.53.0.',
   },
@@ -6583,8 +6565,10 @@ const user = await api.get('/users/1').json() // decoded body`,
 await getUser({ params: { id: '1' } })
 const options = getUser.query({ params: { id: '1' } })
 console.log(options.queryKey)`,
-    notes: `Declare a reusable endpoint. One declaration yields the callable, a stable structural cache key, and the response type — which is what stops queryKey and URL from drifting apart, the single biggest pain with axios plus TanStack Query. \`params\` is REQUIRED by the type system exactly when the path declares \`:placeholders\`, and its keys are extracted from the path literal, so a typo is a compile error. \`.query(args, { key? })\` emits \`{ queryKey, queryFn }\` with the AbortSignal already forwarded (\`key: (base) => [...base, tenant]\` extends the cache key when headers change the result, so a loader prefetch matches a hook that does the same); \`.mutation({ invalidates? })\` emits \`{ mutationFn, invalidates }\` — on iOS/Android each \`invalidates\` target lowers to a native key root that a successful mutation refetches. \`responseType\` (\`text\` / \`blob\` / \`arrayBuffer\` / \`stream\` / \`void\`) decodes non-JSON bodies and types the result accordingly; \`queryStyle\` states OpenAPI query serialization per key (\`form\` / \`spaceDelimited\` / \`pipeDelimited\` / \`tabDelimited\` / \`deepObject\`, \`explode\` — \`tabDelimited\` is the Swagger 2 \`collectionFormat: tsv\`); \`keyScope\` namespaces the cache key; \`validate\` (\`strict\` / \`warn\` / \`off\`) overrides the client response-validation mode for that one endpoint (a per-request \`validate\` option does the same for a single call). The third generic \`I\` narrows what a call sends (\`api.endpoint<S, typeof Schema, { json: NewPet }>(…)\`) — how a generated client types \`query\` and \`json\` on direct calls. In a path, \`\\\\:\` is a literal colon (\`/v1/:name\\\\:cancel\`).`,
+    notes: `Declare a reusable endpoint. One declaration yields the callable, a stable structural cache key, and the response type — which is what stops queryKey and URL from drifting apart, the single biggest pain with axios plus TanStack Query. \`params\` is REQUIRED by the type system exactly when the path declares \`:placeholders\`, and its keys are extracted from the path literal, so a typo is a compile error. \`.query(args, { key? })\` emits \`{ queryKey, queryFn }\` with the AbortSignal already forwarded (the key is made of the method, the path, \`params\`, \`query\` and the body as it is, so two \`POST /search\` with different bodies are two queries; \`key: (base) => [...base, tenant]\` extends it when headers, a cookie or a file change the result, so a loader prefetch matches a hook that does the same); \`.mutation({ invalidates? })\` emits \`{ mutationFn, invalidates }\` — on iOS/Android each \`invalidates\` target lowers to a native key root that a successful mutation refetches. \`responseType\` (\`text\` / \`blob\` / \`arrayBuffer\` / \`stream\` / \`void\`) decodes non-JSON bodies and types the result accordingly; \`queryStyle\` states OpenAPI query serialization per key (\`form\` / \`spaceDelimited\` / \`pipeDelimited\` / \`tabDelimited\` / \`deepObject\`, \`explode\` — \`tabDelimited\` is the Swagger 2 \`collectionFormat: tsv\`); \`keyScope\` namespaces the cache key; \`validate\` (\`strict\` / \`warn\` / \`off\`) overrides the client response-validation mode for that one endpoint (a per-request \`validate\` option does the same for a single call). The third generic \`I\` narrows what a call sends (\`api.endpoint<S, typeof Schema, { json: NewPet }>(…)\`) — how a generated client types \`query\` and \`json\` on direct calls. In a path, \`\\\\:\` is a literal colon (\`/v1/:name\\\\:cancel\`).`,
     mistakes: `- Hand-writing a \`queryKey\` next to an endpoint call. Use \`endpoint.query(...)\` so the key is derived from the same declaration as the URL.
+- Expecting headers, cookies or an uploaded file to be in the key of \`.query()\`. Two queries that differ only there share one answer: name the difference with \`.query(args, { key: (base) => [...base, { language }] })\`.
+- Sending a value that is new each time (\`Date.now()\`, a random id) in the body of a \`.query()\`. The body is in the key, so no stored answer is ever found. Send it as a header, or give the key: \`.query(args, { key: () => [...search.key.prefix, { text }] })\`.
 - Expecting \`mutationFn\` to receive an AbortSignal. TanStack gives mutations no context at all — pass one in the variables if the mutation must be cancellable.
 - Writing the spec without a method (\`"/users"\`). It must be \`"<METHOD> <path>"\`.
 - Assuming \`invalidates\` takes strings. It takes ENDPOINTS, and resolves each to its key prefix.
@@ -14255,7 +14239,7 @@ const env = validateEnv({
 // env.PORT → number; env.API_KEY → string; env.API_URL → URL
 
 const pub = publicEnv()  // client-safe ZERO_PUBLIC_* subset (secrets excluded by prefix)`,
-    notes: 'Env-variable validation with type coercion. Schema accepts primitives (`String`, `Number`, `Boolean`) for default coercion + `schema()` for custom parsers. `publicEnv()` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes. See also: zero.',
+    notes: `Env-variable validation with type coercion. Schema accepts primitives (\`String\`, \`Number\`, \`Boolean\`) for default coercion + \`schema()\` for custom parsers. \`publicEnv()\` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes. On your machine \`process.env\` has the app's \`.env\` files too (\`zero dev\`, \`zero build\`, \`zero preview\`; a variable of the shell wins); a deployed server has what its host sets. See also: zero.`,
   },
 
   'zero/cspMiddleware': {

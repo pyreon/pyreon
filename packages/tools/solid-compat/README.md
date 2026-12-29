@@ -122,6 +122,7 @@ Several real SolidJS APIs are not implemented. Importing them will fail (they ar
 
 ## Gotchas
 
+- **Pyreon's own hooks work here and last**: a `useForm()` keeps what was typed and a `useQuery()` asks once, with the options of the last run. A bare `signal()` in the body starts over with each run, like a `let`: keep state in `createSignal()`. [More](https://pyreon.dev/docs/solid-compat#pyreons-own-hooks-in-a-component).
 - **A signal, memo or store made outside a component** updates the page only where you read it in a function: `{() => count()}`. `{count()}` shows the first value and never changes.
 - **Solid's babel-plugin-jsx-dom-expressions is NOT used.** This package relies on Pyreon's own JSX compiler. Components re-run on state change (coarse, per-component) rather than Solid's fine-grained per-node updates — output and lifecycle are correct, the codegen + update granularity differ.
 - **An object of a store that changed is a new one**, so `state.users.indexOf(row)` finds only a row that has not changed. Compare a key instead. The [docs](https://pyreon.dev/docs/solid-compat#a-changed-object-is-a-new-one) say what else it means.

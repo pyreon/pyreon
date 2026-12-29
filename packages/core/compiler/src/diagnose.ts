@@ -3400,7 +3400,7 @@ export const collections = {
     }),
   },
   {
-    // @pyreon/runtime-dom `logFailure`: a component failed on mount, and no boundary and no `onErrorCaptured` took the error.
+    // @pyreon/runtime-dom `logFailure`: a component failed on mount, and no boundary took the error.
     pattern: /\[Pyreon\] <([^<>]*)> threw during (?!hydration)([^:]*):/,
     diagnose: (m) => ({
       cause:
