@@ -564,6 +564,8 @@ export interface PyreonHTMLAttributes<E extends Element = HTMLElement> {
   onSuspend?: ((e: TargetedEvent<E>) => void) | undefined
   onStalled?: ((e: TargetedEvent<E>) => void) | undefined
   onEmptied?: ((e: TargetedEvent<E>) => void) | undefined
+  onEncrypted?: ((e: TargetedEvent<E, MediaEncryptedEvent>) => void) | undefined
+  onWaitingForKey?: ((e: TargetedEvent<E>) => void) | undefined
   // data-* and aria-* catch-all (typed attributes above catch typos)
   [key: `data-${string}`]: unknown
   [key: `aria-${string}`]: unknown
