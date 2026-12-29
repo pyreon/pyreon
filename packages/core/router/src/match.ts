@@ -386,11 +386,14 @@ function flattenRoutes(compiled: CompiledRoute[]): FlattenedRoute[] {
 }
 
 /**
- * Development: a `search` the router cannot ask, or one under its old name.
- * Resolving the route of a plain schema throws: a check that is there and does
- * not run must never pass as none.
+ * Development: a route that shows nothing, and a `search` the router cannot
+ * ask, or one under its old name. Resolving the route of a plain schema throws:
+ * a check that is there and does not run must never pass as none.
  */
-function reportPlainSearch(record: RouteRecord): void {
+function reportMistakes(record: RouteRecord): void {
+  if (process.env.NODE_ENV !== 'production' && !record.component && !record.redirect && !record.children?.length) {
+    console.error(`[Pyreon Router] The route "${record.path}" shows nothing. Give it a \`component\`, \`children\` or a \`redirect\`.`)
+  }
   if (process.env.NODE_ENV !== 'production' && 'validateSearch' in record) {
     console.error(
       `[Pyreon Router] The \`validateSearch\` of "${record.path}" is not read: its address goes unchecked. ` +
@@ -414,7 +417,7 @@ function flattenWalk(
   parentMeta: RouteMeta,
 ): void {
   for (const c of routes) {
-    if (process.env.NODE_ENV !== 'production') reportPlainSearch(c.route)
+    if (process.env.NODE_ENV !== 'production') reportMistakes(c.route)
     const chain = [...parentChain, c.route]
     const meta = c.route.meta ? { ...parentMeta, ...c.route.meta } : { ...parentMeta }
     flattenOne(result, c, parentSegments, chain, meta)
@@ -428,8 +431,10 @@ function flattenOne(
   chain: RouteRecord[],
   meta: RouteMeta,
 ): void {
+  // A group (`children`, no component) is no page: its address is the one of a child, or of none.
+  const isPage = c.route.component || c.route.redirect || !c.children?.length
   if (c.isWildcard) {
-    result.push(makeFlatEntry(parentSegments, chain, meta, true))
+    if (isPage) result.push(makeFlatEntry(parentSegments, chain, meta, true))
     if (c.children && c.children.length > 0) {
       flattenWalk(result, c.children, parentSegments, chain, meta)
     }
@@ -449,7 +454,7 @@ function flattenOne(
   if (c.children && c.children.length > 0) {
     flattenWalk(result, c.children, joined, chain, meta)
   }
-  result.push(makeFlatEntry(joined, chain, meta, false))
+  if (isPage) result.push(makeFlatEntry(joined, chain, meta, false))
 }
 
 // ─── Combined index ─────────────────────────────────────────────────────────
