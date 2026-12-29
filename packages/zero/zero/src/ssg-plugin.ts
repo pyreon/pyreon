@@ -1357,6 +1357,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // client build emits hashed files. See `buildInnerBuildOptions`.
   let assetsInlineLimit: BuildOptions['assetsInlineLimit']
   let assetsDir: string | undefined
+  let publicDir: string | undefined
   let cssTarget: BuildOptions['cssTarget']
   let cssMinify: BuildOptions['cssMinify']
   let userCss: UserConfig['css']
@@ -1469,6 +1470,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       isSsrTargetBuild = Boolean(resolved.build.ssr)
       assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
+      publicDir = resolved.publicDir
       cssTarget = resolved.build.cssTarget
       cssMinify = resolved.build.cssMinify
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
@@ -1599,6 +1601,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           userConfig,
           assetsInlineLimit,
           assetsDir,
+          publicDir,
           cssTarget,
           cssMinify,
           css: userCss,

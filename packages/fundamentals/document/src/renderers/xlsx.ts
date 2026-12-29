@@ -1,5 +1,6 @@
 import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getTextContent } from '../nodes'
+import { loadLibrary } from './library'
 
 /**
  * XLSX renderer — lazy-loads ExcelJS on first use.
@@ -321,14 +322,7 @@ function autoFitColumns(ws: {
 
 export const xlsxRenderer: DocumentRenderer = {
   async render(node: DocNode, _options?: RenderOptions): Promise<Uint8Array> {
-    let ExcelJS: any
-    try {
-      ExcelJS = await import('exceljs')
-    } catch {
-      throw new Error(
-        '[@pyreon/document] XLSX renderer requires "exceljs" package. Install it: bun add exceljs (or npm/pnpm/yarn)',
-      )
-    }
+    const ExcelJS: any = await loadLibrary('XLSX', 'exceljs', () => import('exceljs'))
     const workbook = new ExcelJS.default.Workbook()
 
     workbook.creator = (node.props.author as string) ?? ''

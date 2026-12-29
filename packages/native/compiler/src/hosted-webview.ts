@@ -11,18 +11,18 @@
  * Plain one-letter prefixes, not JSON, because the lowered handler has to take the payload apart on BOTH targets with
  * string operations PMTC already lowers. Parsing JSON natively would need a new runtime surface on each target.
  */
+import { madeElement, madeIdentifier } from './binding'
 import type { AttrIR, ChildIR, ExprIR, StatementIR, JsxElementIR } from './types'
 import type { RetagContext } from './element-lowering'
 
 const lit = (value: string): ExprIR => ({ kind: 'literal', value })
-const ident = (name: string): ExprIR => ({ kind: 'identifier', name })
 const member = (object: ExprIR, property: string): ExprIR => ({ kind: 'member', object, property })
 const call = (callee: ExprIR, args: ExprIR[]): ExprIR => ({ kind: 'call', callee, args })
 
 /** `m.startsWith("<prefix>")` */
-const startsWith = (m: string, prefix: string): ExprIR => call(member(ident(m), 'startsWith'), [lit(prefix)])
+const startsWith = (m: string, prefix: string): ExprIR => call(member(madeIdentifier(m), 'startsWith'), [lit(prefix)])
 /** `m.slice(<prefix.length>)` */
-const afterPrefix = (m: string, prefix: string): ExprIR => call(member(ident(m), 'slice'), [{ kind: 'literal', value: prefix.length }])
+const afterPrefix = (m: string, prefix: string): ExprIR => call(member(madeIdentifier(m), 'slice'), [{ kind: 'literal', value: prefix.length }])
 
 /** Unwrap `(expr)` and TS-erased parens — an arrow's object-literal body arrives as `paren(object)`. */
 function unparen(expr: ExprIR): ExprIR {
@@ -121,5 +121,6 @@ export function retagHostedWebView(el: JsxElementIR, ctx: RetagContext, spec: Ho
     out.push({ kind: 'event', name: 'message', handler: messageHandler(spec.editPrefix, onChange, onError) })
   }
   const children: ChildIR[] = []
-  return { kind: 'jsx-element', tag: 'WebView', attrs: out, children }
+
+  return madeElement('WebView', out, children, el)
 }

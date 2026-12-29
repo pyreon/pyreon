@@ -53,6 +53,11 @@
       "import": "./lib/fs-route-convention.js",
       "types": "./lib/types/fs-route-convention.d.ts"
     },
+    "./jsx-auto-imports": {
+      "bun": "./src/jsx-auto-imports.ts",
+      "import": "./lib/jsx-auto-imports.js",
+      "types": "./lib/types/jsx-auto-imports.d.ts"
+    },
     "./build-output": {
       "bun": "./src/build-output.ts",
       "import": "./lib/build-output.js",

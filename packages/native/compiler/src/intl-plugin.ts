@@ -28,6 +28,7 @@
  * NAMED warning.
  */
 
+import { madeIdentifier } from './binding'
 import type { CompilerPlugin } from './plugin'
 import type {
   CallExprRecognizer,
@@ -162,7 +163,7 @@ function dateArgument(node: AnyNode, ctx: ModuleParseContext): ExprIR | 'invalid
   if (args.length === 0) {
     return {
       kind: 'call',
-      callee: { kind: 'member', object: { kind: 'identifier', name: 'Date' }, property: 'now' },
+      callee: { kind: 'member', object: madeIdentifier('Date'), property: 'now' },
       args: [],
     }
   }
@@ -171,7 +172,7 @@ function dateArgument(node: AnyNode, ctx: ModuleParseContext): ExprIR | 'invalid
   if (args.length <= 7) {
     return {
       kind: 'call',
-      callee: { kind: 'identifier', name: 'pyreonDateMake' },
+      callee: madeIdentifier('pyreonDateMake'),
       args: [{ kind: 'literal', value: false }, ...args.map((a) => ctx.expr(a))],
     }
   }

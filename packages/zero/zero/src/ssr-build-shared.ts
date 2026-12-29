@@ -212,6 +212,12 @@ export interface BuildSsrBundleOptions {
   /** The OUTER build's `build.assetsDir` — same URL-consistency rationale. */
   assetsDir?: string | undefined
   /**
+   * The OUTER build's resolved `publicDir` (`''`: none). `import logo from '/logo.svg'` and
+   * `url(/logo.svg)` in a stylesheet name a file of this folder. The sub-build has to find it to
+   * write its address, and does not copy the folder.
+   */
+  publicDir?: string | undefined
+  /**
    * The OUTER build's resolved `build.cssTarget` and `build.cssMinify`, and
    * the user's raw `css` option. A stylesheet imported with `?url` is emitted
    * by BOTH builds and its URL is baked into the server-rendered HTML, so the
@@ -301,6 +307,7 @@ export function buildInnerBuildOptions(options: BuildSsrBundleOptions): BuildOpt
     ssr: options.entryPath,
     outDir: options.outDir,
     emptyOutDir: true,
+    copyPublicDir: false,
     target: 'esnext',
     rollupOptions: {
       input: options.entryPath,
@@ -783,7 +790,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       mode: 'production',
       logLevel: 'error',
       configFile: false,
-      publicDir: false,
+      publicDir: options.publicDir || false,
       // Also pass at top-level for any non-zero consumer that reads
       // `resolvedConfig.base` directly (forwarded plugins, etc.).
       ...(options.base !== undefined ? { base: options.base } : {}),

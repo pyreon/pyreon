@@ -10,6 +10,7 @@
  *   - check-docs-content-drops (a docs page renders with text MISSING)
  *   - check-multiplatform-matrix (matrix headline drifted from its own table)
  *   - gen-native-crossing-table (per-package native crossing table drifted from the coverage registry)
+ *   - gen-package-reexports (a package passes on another set of exports than the native compiler's table says)
  *   - check-changeset-required (no changeset for published-pkg source change)
  *   - check-diagnose-catalog (a new or edited user-visible message no ERROR_PATTERNS entry explains)
  *   - check-no-major-changesets (a `major` bump needs APPROVED_MAJOR in scripts/major-release.ts)
@@ -189,6 +190,8 @@ const GATES: Gate[] = [
   // Σ(weight × fraction) — the page once carried three disagreeing self-ratings.
   { name: 'check-multiplatform-matrix', cmd: 'bun scripts/check-multiplatform-matrix.ts' },
   { name: 'gen-native-crossing-table', cmd: 'bun scripts/gen-native-crossing-table.ts --check' },
+  // Which package declares each export the packages pass on: the native compiler lowers an export by it.
+  { name: 'gen-package-reexports', cmd: 'bun packages/native/compiler/scripts/gen-package-reexports.ts --check' },
   { name: 'check-no-legacy-playground', cmd: 'bun scripts/check-no-legacy-playground.ts' },
   { name: 'check-changeset-required', cmd: 'bun scripts/check-changeset-required.ts' },
   // A new or edited user-visible message in framework source needs a matching
