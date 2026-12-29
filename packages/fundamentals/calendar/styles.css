@@ -458,7 +458,7 @@
   position: absolute;
   z-index: 1;
   display: block;
-  min-block-size: 20px;
+  min-block-size: min(20px, var(--pyreon-calendar-room, 20px)); /* a short event ends where the next one starts */
   padding: 2px 5px;
   font-size: 0.85em;
   line-height: 1.25;
@@ -1008,6 +1008,14 @@
 .pcal-tl-block {
   position: absolute;
   z-index: 1;
+  /* a short event ends where the next one starts, so its padding shrinks with it */
+  min-inline-size: min(52px, var(--pyreon-calendar-room, 52px));
+  padding-inline: min(6px, calc(var(--pyreon-calendar-room, 40px) * 0.15));
+}
+
+.pcal-tl-block:hover,
+.pcal-tl-block:focus-visible {
+  z-index: 5;
   min-inline-size: 52px;
 }
 

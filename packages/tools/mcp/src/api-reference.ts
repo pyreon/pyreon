@@ -3547,7 +3547,7 @@ export const Bar = () => <CalendarToolbar calendar={calendar} views={['month', '
   },
 
   'calendar/TimedBlock': {
-    signature: 'interface TimedBlock { key; occurrenceKey; top; height; column; columns; span; left; width; startMinute; endMinute; continuesBefore; continuesAfter }',
+    signature: 'interface TimedBlock { key; occurrenceKey; top; height; column; columns; span; left; width; room; startMinute; endMinute; continuesBefore; continuesAfter }',
     example: 'const blocks: TimedBlock[] = []',
     notes: '[EXPERIMENTAL] A block of a time-grid column; `top`, `height`, `left` and `width` are fractions. Added in v0.53.0.',
   },
