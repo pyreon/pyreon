@@ -4707,6 +4707,7 @@ Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 | --- | --- | --- |
 | [`onMount` runs when the content is in the page](#onmount-runs-when-the-content-is-in-the-page) | core, runtime-dom | components that read what another one sets in `onMount`; components that start something in their body and end it in the function `onMount` returns |
 | [An error in an update reaches the `<ErrorBoundary>`](#an-error-in-an-update-reaches-the-errorboundary) | core, runtime-dom | apps with an `<ErrorBoundary>` or an `errorComponent`, where a part of the page fails in an update |
+| [`onUpdate()` and `onErrorCaptured()` leave `@pyreon/core`](#onupdate-and-onerrorcaptured-leave-pyreoncore) | core, reactivity | code that uses one of the two: codemod `core-update-hooks` lists each place |
 | [A lazy page and its data arrive together](#a-lazy-page-and-its-data-arrive-together) | router, zero | apps that show something of their own while the place of a page is empty; routers whose `onError` returns `false` |
 | [The state groups of a theme give CSS](#the-state-groups-of-a-theme-give-css) | rocketstyle | components with a `hover`, `focus`, `active`, `disabled` or `readOnly` group and no `.styles()` |
 | [`useUrlState` takes what `defineSearch` made](#useurlstate-takes-what-definesearch-made) | url-state | every `useUrlState(…)` with a schema or a function |
@@ -4787,6 +4788,33 @@ There is no timer in between. The hooks run before the browser paints and before
 ```
 
 The handler of `setErrorHandler()` does not get an error that a boundary shows. `registerErrorHandler()` gets it, with the component `ErrorBoundary` and the phase `render`.
+
+#### `onUpdate()` and `onErrorCaptured()` leave `@pyreon/core`
+
+The codemod `core-update-hooks` lists each use with the file, the line and what takes its place. It rewrites nothing, because only you know what the callback is for. **By hand:**
+
+- **`onUpdate()`** ran after an `effect()` of the component had run again. Do the work in the `effect()` itself. What needs the page as it is after the change waits for `nextTick()` of `@pyreon/reactivity`:
+
+  ```tsx
+  // before
+  effect(() => {
+    messages()
+  })
+  onUpdate(() => list.current?.lastElementChild?.scrollIntoView())
+
+  // after
+  onMount(() => {
+    effect(() => {
+      messages()
+      nextTick().then(() => list.current?.lastElementChild?.scrollIntoView())
+    })
+  })
+  ```
+
+- **`onErrorCaptured()`** heard of errors while a component was created. Put an `<ErrorBoundary>` around the part, which also takes the errors of an update. To report errors and show nothing, use `registerErrorHandler()`.
+- **`addUpdateHook()` and `notifyEffectRan()`** of a scope from `effectScope()` are gone too. Use an `effect()` in the scope. The type check finds these places.
+
+`onUpdated()` and `onErrorCaptured()` of `@pyreon/vue-compat` stay.
 
 ### Routing in 0.62
 
