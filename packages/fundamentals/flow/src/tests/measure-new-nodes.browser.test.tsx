@@ -22,6 +22,7 @@ const show = async () => {
 
   return { flow, count }
 }
+
 const add = (flow: Awaited<ReturnType<typeof show>>['flow'], id: string) =>
   flow.addNode({ id, type: 'wide', position: { x: 300, y: 200 }, data: {} })
 
