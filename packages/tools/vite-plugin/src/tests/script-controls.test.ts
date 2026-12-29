@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import pyreonPlugin, { type PyreonPluginOptions } from '../index'
 
 type Transform = (
-  this: { warn: () => void; resolve: () => Promise<null> },
+  this: { warn: () => void; resolve: () => Promise<object | null> },
   code: string,
   id: string,
   options?: { ssr: boolean },
@@ -16,14 +16,16 @@ interface Setting {
   id?: string
   ssr?: boolean
   options?: PyreonPluginOptions
+  /** Whether the app can import `@pyreon/runtime-dom`. */
+  isInstalled?: boolean
 }
 
 /** What the plugin adds at the end of the script `code`. */
-async function added(code: string, { id = '/app/src/styles.ts', ssr = false, options }: Setting = {}): Promise<string> {
+async function added(code: string, { id = '/app/src/styles.ts', ssr = false, options, isInstalled = true }: Setting = {}): Promise<string> {
   const plugin = pyreonPlugin(options)
   const config = plugin.config as (user: object, env: object) => unknown
   config({ root: '/app' }, { command: 'build' })
-  const out = await (plugin.transform as unknown as Transform).call({ warn() {}, resolve: async () => null }, code, id, { ssr })
+  const out = await (plugin.transform as unknown as Transform).call({ warn() {}, resolve: async () => (isInstalled ? {} : null) }, code, id, { ssr })
   if (!out) return ''
   expect(out.code.startsWith(code)).toBe(true)
 
@@ -74,5 +76,28 @@ describe('nothing is added', () => {
 
   it('to a package of the framework, which is one module', async () => {
     expect(await added(SELECT, { id: '/app/node_modules/@pyreon/elements/lib/index.js' })).toBe('')
+  })
+})
+
+describe('a module of a compat app', () => {
+  const FORM = 'export const Form = () => <form><input name="mail" /></form>\n'
+  const id = '/app/src/form.tsx'
+
+  it.each(['react', 'preact', 'vue', 'solid', 'svelte'] as const)('keeps what a visitor typed before hydration: %s', async (compat) => {
+    expect(await added(FORM, { id, options: { compat } })).toBe(`\n${FIELD}`)
+  })
+
+  it.each(['<textarea />', '<select><option>a</option></select>'])('%s', async (field) => {
+    expect(await added(`export const Form = () => ${field}\n`, { id, options: { compat: 'react' } })).toBe(`\n${FIELD}`)
+  })
+
+  it.each([
+    ['without a field', 'export const Page = () => <p>input</p>\n', { id }],
+    ['with a field in a text only', "export const Page = () => <p>{'<input>'}</p>\n", { id }],
+    ['on the server', FORM, { id, ssr: true }],
+    ['of the framework', FORM, { id: '/app/node_modules/@pyreon/elements/src/form.tsx' }],
+    ['in an app that cannot import the renderer itself', FORM, { id, isInstalled: false }],
+  ])('gets nothing %s', async (_name, code, setting) => {
+    expect(await added(code, { ...setting, options: { compat: 'react' } })).toBe('')
   })
 })

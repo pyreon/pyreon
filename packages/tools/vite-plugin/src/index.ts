@@ -66,7 +66,7 @@ import {
   storeSignals,
 } from './reactive-calls'
 import { answerHydrates } from './hydrates-flag'
-import { scriptControls } from './script-controls'
+import { compatField, scriptControls } from './script-controls'
 import { createAppScriptFilter } from './store-hmr'
 import {
   detectPlain,
@@ -1374,6 +1374,11 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       ) {
         if (compat === 'react' || compat === 'preact') {
           chain.edit(compatAttributeEdits(code, id))
+        }
+        if (transformOptions?.ssr !== true && !isPyreonPackageFile(id, pyreonDirCache)) {
+          const field = compatField(syntax)
+          // A peer of the compat package: not every package manager lets the app itself import it.
+          if (field && (await this.resolve('@pyreon/runtime-dom', id))) chain.append(field)
         }
 
         return output()

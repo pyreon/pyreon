@@ -14,3 +14,19 @@ export function scriptControls(module: ModuleSyntax): string {
 
   return setup && `\n${setup}`
 }
+
+const FIELD_TAG = /<(?:input|textarea|select)\b/
+
+/**
+ * The line for a module of a compat app, which the JSX compile never sees: what a visitor
+ * typed before the page was hydrated is kept. The layers ask for it in their own `hydrate()`,
+ * but a Zero app and an island start with the one of `@pyreon/runtime-dom`.
+ */
+export function compatField(module: ModuleSyntax): string {
+  if (!FIELD_TAG.test(module.code) || !module.program) return ''
+  const call = controlSetup(module.program)
+    .split('\n')
+    .filter((line) => line.includes('trackVisitorChanges'))
+
+  return call.length > 0 ? `\n${call.join('\n')}\n` : ''
+}
