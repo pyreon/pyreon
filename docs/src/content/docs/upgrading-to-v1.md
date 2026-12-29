@@ -4693,3 +4693,221 @@ effect(() => {
 - **Titles:** `useHead()` works below a `<RouterProvider>` without a `<HeadProvider>`. A call that did nothing until now sets the title and its tags, so look at the titles of such pages once. In a test, what a mounted app wrote stays until you unmount it.
 - **Wide tables in Markdown** stand in a `<div class="table-scroll">`. If your stylesheet gives `table` itself `display: block` and `overflow-x: auto`, move the two to that box.
 - **`useInfiniteScroll`** reports a load that fails to `registerErrorHandler`, once, and tries again on the next scroll. Before, the error was lost.
+
+## Upgrading from 0.61 to 0.62
+
+Every step of 0.62 is by hand, and most apps have few. Read what the table says about `onMount`, error boundaries and lazy pages in any case, because many apps have them. The type check finds each `useUrlState` that needs a change. The rest concerns only apps that use what the row names, and the last section names what you can remove.
+
+Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
+
+### 0.62 summary
+
+| Change | Packages | Who has to act |
+| --- | --- | --- |
+| [`onMount` runs when the content is in the page](#onmount-runs-when-the-content-is-in-the-page) | core, runtime-dom | components that read what another one sets in `onMount`; components that start something in their body and end it in the function `onMount` returns |
+| [An error in an update reaches the `<ErrorBoundary>`](#an-error-in-an-update-reaches-the-errorboundary) | core, runtime-dom | apps with an `<ErrorBoundary>` or an `errorComponent`, where a part of the page fails in an update |
+| [A lazy page and its data arrive together](#a-lazy-page-and-its-data-arrive-together) | router, zero | apps that show something of their own while the place of a page is empty; routers whose `onError` returns `false` |
+| [The state groups of a theme give CSS](#the-state-groups-of-a-theme-give-css) | rocketstyle | components with a `hover`, `focus`, `active`, `disabled` or `readOnly` group and no `.styles()` |
+| [`useUrlState` takes what `defineSearch` made](#useurlstate-takes-what-definesearch-made) | url-state | every `useUrlState(…)` with a schema or a function |
+| [`throwOnError` gives the error to a boundary](#throwonerror-gives-the-error-to-a-boundary) | query | apps that set `throwOnError` |
+| [A graph spreads over its chart](#a-graph-spreads-over-its-chart) | charts | apps with a `<GraphChart>` whose `graph` sets `repulsion` or `gravity` |
+| [An app that only mounts takes over no query data](#an-app-that-only-mounts-takes-over-no-query-data) | query, vite-plugin | apps that call `mount()` on pages rendered by `@pyreon/server` in another project |
+| [Libraries with compiled output are built again](#libraries-with-compiled-output-are-built-again) | compiler, runtime-dom | authors of component libraries that publish compiled Pyreon output |
+| [A value in a native text is `null` or `undefined`](#a-value-in-a-native-text-is-null-or-undefined) | i18n, native-compiler | iOS and Android apps that hand `t()` a value which can be both |
+| [Smaller changes](#smaller-changes-in-062) | each line names its own | apps that use what a line names |
+
+### Components in 0.62
+
+#### `onMount` runs when the content is in the page
+
+**What changed.** First all components of the new content are set up, then the content is inserted, then the hooks run, children before their parents. So an element can take the focus in `onMount`, and it has its size:
+
+```tsx
+onMount(() => {
+  input.current?.focus()
+  width.set(box.current!.getBoundingClientRect().width)
+})
+```
+
+There is no timer in between. The hooks run before the browser paints and before `mount()` returns, so tests with fake timers need no change. The hooks of an async component run when it has loaded, and those inside `<Suspense>` when the content is shown. On iOS and Android nothing changes.
+
+**By hand:**
+
+- **A component that reads what another one sets in `onMount`.** The body of every new component runs before the first hook now. Set the value in the body, or keep it in a signal and read that in the JSX:
+
+  ```tsx
+  const names: string[] = []
+
+  function Summary() {
+    return <p>{names.length} fields</p>
+  }
+
+  // before: a Summary behind two fields says "0 fields"
+  function Field(props: { name: string }) {
+    onMount(() => {
+      names.push(props.name)
+    })
+
+    return <input name={props.name} />
+  }
+
+  // after
+  function Field(props: { name: string }) {
+    names.push(props.name)
+
+    return <input name={props.name} />
+  }
+  ```
+
+- **A component that starts something in its body and ends it in the function that `onMount` returns.** Content can be removed before its hooks have run, for example when the hook of a component before it hides it. Then `onMount` does not run, and nothing is returned. `onUnmount` runs in every case:
+
+  ```tsx
+  const feed = openFeed()
+
+  // before
+  onMount(() => () => feed.close())
+
+  // after
+  onUnmount(() => feed.close())
+  ```
+
+#### An error in an update reaches the `<ErrorBoundary>`
+
+**What changed.** An `<ErrorBoundary>` shows its `fallback` also when a text, an attribute, a list or an `effect()` below it fails in a later update, and so does the `errorComponent` of a route. Without a boundary nothing changes.
+
+**By hand:** look at what your error monitoring lists with the phase `effect`. These are the places that show a fallback now. Ask for the value first there, or put a smaller `<ErrorBoundary>` around the part:
+
+```tsx
+// before: after user.set(null) the boundary shows its fallback
+<h1>{user().name}</h1>
+
+// after
+<h1>{user()?.name}</h1>
+```
+
+The handler of `setErrorHandler()` does not get an error that a boundary shows. `registerErrorHandler()` gets it, with the component `ErrorBoundary` and the phase `render`.
+
+### Routing in 0.62
+
+#### A lazy page and its data arrive together
+
+**What changed.** On the first visit to a page made with `lazy()`, its code loads beside its data, and the page you are on stays until both are there. Then the address, the title and the page change together, and `await router.push(…)` resolves.
+
+When the code does not load, the page shows the `error` of `lazy()`, else the nearest `errorComponent`, else a short text.
+
+**By hand,** in two cases:
+
+- **Your app shows something of its own while the place of a page is empty.** Pass it as `loading`, or put it into `_loading.tsx` in a Zero app. The page then opens when its data is there, and `loading` shows until the code arrives:
+
+  ```tsx
+  lazy(() => import('./pages/BookPage'), { loading: Spinner })
+  ```
+
+  Or show in the layout that a page is on its way: [`useTransition()`](/docs/router#route-transitions) is `true` until it is there.
+- **The `onError` of your router returns `false`.** It is called for code that does not load too, and `false` keeps the visitor on the page they are on, as it does for a loader.
+
+### Styles in 0.62
+
+#### The state groups of a theme give CSS
+
+**What changed.** A rocketstyle component without a `.styles()` writes the `hover`, `focus`, `active`, `disabled` and `readOnly` groups of its theme as rules for [these states](/docs/rocketstyle#pseudo-states). A component with a `.styles()` of its own, or on a base with one, keeps the CSS it has.
+
+**By hand:** look for these groups in components without a `.styles()`, and remove a group whose look you do not want. A `.styles()` that you wrote only for the groups can stay: the result looks the same.
+
+### State and data in 0.62
+
+#### `useUrlState` takes what `defineSearch` made
+
+A plain schema or function is a type error now, and an error in development. **By hand:** write `defineSearch(…)` around it. The type check finds every place.
+
+```ts
+// before
+const { q, page } = useUrlState(z.object({ q: z.string().default(''), page: z.coerce.number().default(1) }))
+
+// after
+const search = defineSearch(z.object({ q: z.string().default(''), page: z.coerce.number().default(1) }))
+const { q, page } = useUrlState(search)
+```
+
+`defineSearch` comes from `@pyreon/router`, or from `@pyreon/url-state` in an app without a router. `useUrlState('page', 1)` and `useUrlState({ page: 1 })` stay as they are, and so does a call that already gets the `search` of a route.
+
+#### `throwOnError` gives the error to a boundary
+
+**What changed.** With this option in `useQuery`, `useInfiniteQuery`, `useQueries` or `useMutation`, the nearest `<ErrorBoundary>` shows the error, and its `reset` loads again: [Errors for a Boundary](/docs/query#errors-for-a-boundary).
+
+**By hand:** look for `throwOnError`, also in the `defaultOptions` of your `QueryClient`. Remove it where a component should stay on the page when its request fails. To give up the page only while there is nothing to show, pass a function:
+
+```tsx
+useQuery(() => ({
+  queryKey: ['orders'],
+  queryFn: fetchOrders,
+  throwOnError: (error, query) => query.state.data === undefined,
+}))
+```
+
+### Charts in 0.62
+
+#### A graph spreads over its chart
+
+The nodes of a `<GraphChart>` with the force layout take about half of the chart or more, whatever its size, on the web, iOS and Android.
+
+**By hand,** only if the `graph` of a chart sets `repulsion` or `gravity`:
+
+- If they are there to spread the nodes, remove them.
+- To keep the nodes about as close together as you set them with `repulsion`, set `gravity` too: the value you had, or `0.05` if you had none, times the side of the chart in px, divided by 3,000. `repulsion` keeps its value:
+
+  ```tsx
+  // before, in a chart of 600 × 600 px
+  <GraphChart nodes={nodes} links={links} graph={{ layout: 'force', repulsion: 1_000_000 }} />
+
+  // after
+  <GraphChart nodes={nodes} links={links} graph={{ layout: 'force', repulsion: 1_000_000, gravity: 0.01 }} />
+  ```
+
+### Builds in 0.62
+
+#### An app that only mounts takes over no query data
+
+An app that never calls `hydrateRoot` leaves out the code that takes over the query data of a page from the server. Every app with `@pyreon/server` or `@pyreon/zero` among its dependencies keeps it.
+
+**By hand,** only if your app calls `mount()` on pages that `@pyreon/server` renders in another project: add `@pyreon/server` to the `package.json` of the app, or start it with `hydrateRoot`. Otherwise the page loads its queries again.
+
+#### Libraries with compiled output are built again
+
+This is only for authors of a library that publishes compiled Pyreon output. **By hand:** build it with the `@pyreon/compiler` of this release and publish a new version. A library that publishes its JSX source needs no step.
+
+In an app on 0.62, older output of a component that is a part of a drawing, such as `<g>` or `<path>`, throws "Compiled by an older @pyreon/compiler". If you meet this error in an app, raise the library that the component comes from.
+
+### iOS and Android in 0.62
+
+#### A value in a native text is `null` or `undefined`
+
+`t()` fills a text on iOS and Android as on the web: `null` reads `null`, and a placeholder without a value stays. Swift and Kotlin have one word for both, so a value that can be `null` and `undefined` is a compile error in the native build. **By hand:** give it one of the two.
+
+```tsx
+// before
+t('hello', { nick: user.nick })
+
+// after
+t('hello', { nick: user.nick ?? null })
+```
+
+### Smaller changes in 0.62
+
+- **Sortable lists:** an item that is picked up with the keyboard goes back to its place when the focus leaves it, as it does with Escape.
+- **Tests that compare images of charts** need new images. Bars and areas start at zero, a value stands at the free end of its bar, and the names in a chart are not cut and do not overlap.
+- **`<Container>`, `<Row>` and `<Col>`:** a layout prop that is `undefined` counts as not set, and the value from above is used. To switch a value off, pass one: `gap={0}`.
+- **The pattern of a flow `<Background>`** has an id of its own for each background. If your CSS selects `#flow-bg-dots`, set `gap`, `size` and `color`, or the variable `--pyreon-flow-bg-pattern`.
+- **`useSearch()` of a feature** follows `page`, `pageSize` and `enabled`, as `useList()` does. If you pass one of them, check that its value is the one you want.
+- **A type made from `RouteRecord`:** it is a type alias, and its `component` can be `undefined`, because [a route can be a group](/docs/router#a-group-of-routes). Write `type AdminRoute = RouteRecord & { … }` in place of `interface AdminRoute extends RouteRecord { … }`.
+- **A project made with `create-zero`:** if the "GitHub" button on its start page leads to `github.com/pyreon/zero`, change the link in `src/routes/index.tsx` to `https://github.com/pyreon/pyreon`.
+- **Scripts that call `create-zero` with `--preset`:** the preset sets the mode and the deployment target, too. `--preset minimal` makes a client-only app for a static host. For an app with a server, add `--mode ssr-stream --adapter vercel`.
+- **Numbers in translated texts** on iOS and Android read as on the web: `5 m` for 20 / 4, without `.0`.
+- **Tools that call `migrateToPlain`:** `'forward-reference'` is no longer one of the reasons to leave a signal as it is, so remove a comparison with it. A signal that one function declares twice with `var` is left as it is: give the second one its own name.
+
+### What you can remove in 0.62
+
+Your app works with these lines, and also without them:
+
+- A `queueMicrotask()` in `onMount` that waited until the content was in the page.
+- A function around a `<Row>`, a `<Col>` or the `<Controls>` of a flow that is only there to make a prop follow a signal. `<Col size={wide() ? 12 : 6}>` follows it.
