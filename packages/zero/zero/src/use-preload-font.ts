@@ -43,6 +43,11 @@ import { useHead } from '@pyreon/head'
  * }
  *
  * @example
+ * // A font import: the address and the type come from its descriptor.
+ * import display from './fonts/display-bold.woff2?font'
+ * usePreloadFont(display)
+ *
+ * @example
  * // Variable font with explicit type + same-origin:
  * usePreloadFont('/fonts/inter-var.woff2', { type: 'font/woff2' })
  *
@@ -50,14 +55,17 @@ import { useHead } from '@pyreon/head'
  * // CDN-hosted font (cross-origin still uses crossorigin=anonymous):
  * usePreloadFont('https://cdn.example.com/brand.woff2')
  */
-export function usePreloadFont(href: string, opts?: PreloadFontOptions): void {
+export function usePreloadFont(font: string | { src: string; type: string }, opts?: PreloadFontOptions): void {
+  const href = typeof font === 'string' ? font : font.src
+  const type = opts?.type ?? (typeof font === 'string' ? inferFontMimeType(font) : font.type)
+
   useHead({
     link: [
       {
         rel: 'preload',
         as: 'font',
         href,
-        type: opts?.type ?? inferFontMimeType(href),
+        type,
         crossorigin: opts?.crossorigin ?? 'anonymous',
       },
     ],

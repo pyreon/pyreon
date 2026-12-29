@@ -3,7 +3,8 @@
 import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { SelectOption, SelectProps } from '../types/input'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { controlStyle } from './base-style'
+import { contentOf, draw, valueOf } from './passthrough'
 
 /**
  * `<Select>` — choose one value from a list.
@@ -15,48 +16,13 @@ import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
  * - iOS (via PMTC): a menu-style `Picker` (`PyreonSelect` in the runtime)
  * - Android (via PMTC): a Material 3 `ExposedDropdownMenuBox` (`PyreonSelect`)
  *
- * `value` and `options` are read inside reactive thunks, never at setup — the
- * same reason `<Field>` does (see `Field.tsx`): a compiler-emitted reactive prop
- * is a getter, and reading it once captures the first value.
+ * `value` and `options` are read inside accessors, never at setup: a prop that
+ * reads a signal is a getter, and reading it once captures the first value.
  */
 export const Select = (props: SelectProps): VNode => {
-  const read = <T,>(v: T | (() => T)): T => (typeof v === 'function' ? (v as () => T)() : v)
-  const getValue = (): string => read(props.value)
-  const getOptions = (): readonly SelectOption[] => read(props.options)
+  const getValue = (): string => valueOf(props.value)
+  const getOptions = (): readonly SelectOption[] => valueOf(props.options)
 
-  const onChange = (e: Event) => {
-    props.onChange((e.target as HTMLSelectElement).value)
-  }
-
-  const style: Record<string, string> = {
-    padding: '8px 12px',
-    'border-radius': '6px',
-    'border-width': '1px',
-    'border-style': 'solid',
-    'border-color': '#d1d5db', // gray-300
-    'font-size': '14px',
-    'font-family': 'inherit',
-    'line-height': '1.25',
-    'background-color': 'transparent',
-  }
-  if (props.disabled) {
-    style.opacity = '0.5'
-    style.cursor = 'not-allowed'
-  }
-
-  // The selection is carried by each `<option>`'s `selected`, not by
-  // `select.value`. A `value` binding re-applies only when the VALUE changes, so
-  // options that arrive later (loaded asynchronously, or filtered) would come
-  // up with the browser's first option selected while `value` still names
-  // another. A per-option binding is right whichever of the two changes.
-  const attrs: Record<string, unknown> = {
-    ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-    style: mergePassthroughStyle(style, props),
-    onChange,
-  }
-  if (props.disabled) attrs.disabled = true
-
-  const placeholder = props.placeholder
   // One accessor child: the option list re-renders when `options` changes. A
   // keyed list never re-renders a SURVIVING key, so the key carries everything
   // the option renders — an option whose label changes is remounted rather
@@ -81,7 +47,25 @@ export const Select = (props: SelectProps): VNode => {
       disabled: true,
       selected: () => !getOptions().some((o) => o.value === getValue()),
     }
-    return [h('option', placeholderAttrs, placeholder ?? ''), ...list]
+
+    return [h('option', placeholderAttrs, contentOf(props, 'placeholder') ?? ''), ...list]
   }
-  return h('select', attrs, children)
+
+  // The selection is carried by each `<option>`'s `selected`, not by
+  // `select.value`. A `value` binding re-applies only when the VALUE changes, so
+  // options that arrive later (loaded asynchronously, or filtered) would come
+  // up with the browser's first option selected while `value` still names
+  // another. A per-option binding is right whichever of the two changes.
+  return draw(
+    'select',
+    props,
+    {
+      style: () => ({ ...controlStyle(props), 'background-color': 'transparent' }),
+      attrs: (bind) => ({
+        disabled: bind('disabled', (disabled) => disabled || undefined),
+        onChange: (e: Event) => props.onChange((e.target as HTMLSelectElement).value),
+      }),
+    },
+    children,
+  )
 }

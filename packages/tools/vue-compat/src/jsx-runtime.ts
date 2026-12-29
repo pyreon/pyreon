@@ -20,11 +20,16 @@ import { _compatProps, _compatRuns, _setAppComponent, createRerender, elementRef
 import { _isFlowControl } from '@pyreon/core/internal'
 import { getContextOwner, runUntracked, runWithContextOwner, signal } from '@pyreon/reactivity'
 import { _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
+import { trackVisitorChanges } from '@pyreon/runtime-dom'
 import { capturesErrors, type ErrorCapturedHook, guardedHook, isStopped, raise } from './errors'
 import { Provided, type Provisions } from './provided'
 import type { Home } from './reactive'
 
 export { Fragment }
+
+// What a visitor typed before the page was hydrated stays. The compiler writes this call for a module with a field, and
+// it does not see an app in Vue mode. Here, because every element comes by: also in a Zero app, an island and a built library.
+trackVisitorChanges()
 
 // ─── Render context (used by hooks) ──────────────────────────────────────────
 
@@ -282,6 +287,7 @@ function wrapCompatComponent(vueComponent: Function): ComponentFn {
   _wrapperCache.set(vueComponent, wrapped)
   // A wrapper that comes back (a `lazy()` given to a route) is not wrapped again.
   _wrapperCache.set(wrapped, wrapped)
+
   return wrapped
 }
 
@@ -348,6 +354,7 @@ export function jsx(
     }
     // Wrap Vue-style component for re-render support
     const wrapped = wrapCompatComponent(type)
+
     return h(wrapped, componentProps)
   }
 
@@ -406,6 +413,8 @@ export function createElement(
   const { key, ...rest } = (props ?? {}) as Props & { key?: string | number | null }
   const merged = rest as Props & { children?: VNodeChild | VNodeChild[] }
   if (children.length > 0) merged.children = children.length === 1 ? children[0] : children
+
   return jsx(type, merged, key ?? null)
 }
+
 export const jsxDEV = jsx

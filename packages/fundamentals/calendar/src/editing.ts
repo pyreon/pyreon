@@ -8,6 +8,7 @@ import { resourcesOf } from './timeline'
 import { applyEventChange, fitsWindows, movedResource, moveTarget, nudgeTarget, reposition, resizeTarget } from './edit'
 import type { EditScope, EventChange, Hit, Target } from './edit'
 import type { CalState } from './state'
+import { slotMinutes } from './timegrid'
 import type { EventOccurrence, PlainDate, PlainDateTime } from './types'
 
 export type EditKind = 'move' | 'resize'
@@ -48,7 +49,7 @@ export function overlaid<Meta>(list: EventOccurrence<Meta>[], overlay: ReadonlyM
   })
 }
 
-export const snapOf = <Meta>(s: CalState<Meta>): number => s.options.snap ?? Math.max(1, Math.round(((s.options.slot?.hours ?? 0) * 60 + (s.options.slot?.minutes ?? 0)) || 30))
+export const snapOf = <Meta>(s: CalState<Meta>): number => s.options.snap ?? slotMinutes(s.options)
 export const minOf = <Meta>(s: CalState<Meta>): number => s.options.minDuration ?? snapOf(s)
 
 /** Can this occurrence be moved or resized? An event's own `editable` wins over the calendar's. */

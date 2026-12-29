@@ -1,9 +1,8 @@
 // Web implementation of `<Spacer />` — fills available main-axis space.
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { SpacerProps } from '../types/layout'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { draw } from './passthrough'
 
 /**
  * `<Spacer />` — pushes its siblings to opposite ends of a flex
@@ -19,9 +18,4 @@ import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
  * canonical "flexible gap" idiom and works in both column and row
  * Stacks without the Spacer needing to know its parent's direction.
  */
-export const Spacer = (props: SpacerProps): VNode => {
-  return h('div', {
-    ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-    style: mergePassthroughStyle({ flex: '1 1 auto' }, props),
-  })
-}
+export const Spacer = (props: SpacerProps): VNode => draw('div', props, { style: () => ({ flex: '1 1 auto' }) })

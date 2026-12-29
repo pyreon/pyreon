@@ -1,10 +1,9 @@
 // Web implementation of `<Modal>` — dialog overlay.
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import { renderEffect } from '@pyreon/reactivity'
 import type { ModalProps } from '../types/input'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw, valueOf } from './passthrough'
 
 /**
  * `<Modal>` — dialog overlay built on the native `<dialog>` element.
@@ -41,10 +40,7 @@ import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
 export const Modal = (props: ModalProps): VNode => {
   let dialogEl: HTMLDialogElement | null = null
 
-  const getOpen = (): boolean => {
-    const o = props.open
-    return typeof o === 'function' ? (o as () => boolean)() : (o as boolean)
-  }
+  const getOpen = (): boolean => valueOf(props.open)
 
   const applyOpen = (open: boolean): void => {
     const el = dialogEl
@@ -88,24 +84,14 @@ export const Modal = (props: ModalProps): VNode => {
     if (!inside) props.onClose()
   }
 
-  const style: Record<string, string> = {
+  const style = (): Record<string, string> => ({
     padding: '16px',
     border: 'none',
     'border-radius': '8px',
     'box-shadow': '0 10px 25px rgba(0, 0, 0, 0.15)',
     'max-width': '90vw',
     'max-height': '85vh',
-  }
+  })
 
-  return h(
-    'dialog',
-    {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      ref,
-      onCancel,
-      onClick,
-      style: mergePassthroughStyle(style, props),
-    },
-    props.children,
-  )
+  return draw('dialog', props, { style, attrs: () => ({ ref, onCancel, onClick }) }, contentOf(props, 'children'))
 }

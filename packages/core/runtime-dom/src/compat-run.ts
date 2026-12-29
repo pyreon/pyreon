@@ -297,7 +297,8 @@ function runGiven(x: CompatInstance): Thrown {
   // something up (an effect, a form, a query), it runs once, as Pyreon's own do: a second
   // run would lose that. What it made lives until it goes or its parent renders it anew.
   reads.dispose()
-  const setUp = scope!._effects || frame !== _peekCurrentHooks() || registered !== around?._effects?.length
+  const setUp =
+    scope!._effects || parts!.some((part) => part.whole) || frame !== _peekCurrentHooks() || registered !== around?._effects?.length
   // Its hooks stay with the mount.
   if (parts!.length) onMount(() => startParts(x))
 

@@ -6,6 +6,7 @@ import { computed, signal } from '@pyreon/reactivity'
 import type { AgendaDay } from './agenda'
 import { dayLabel, eventLabel } from './labels'
 import { daySpan } from './lanes'
+import { eventContent, newest, occurrencesByKey } from './live-event'
 import { colorStyle } from './month-view'
 import type { ViewProps } from './month-view'
 import type { EventOccurrence } from './types'
@@ -16,42 +17,41 @@ const HEAD = 40
 const ROW = 44
 const GAP = 8
 
-function AgendaEvent<Meta>(props: { occurrence: EventOccurrence<Meta>; view: ViewProps<Meta>; date: string }): VNodeChild {
-  const o = props.occurrence
+function AgendaEvent<Meta>(props: { first: EventOccurrence<Meta>; find: () => EventOccurrence<Meta> | undefined; view: ViewProps<Meta>; date: string }): VNodeChild {
   const calendar = props.view.calendar
+  const key = props.first.key
+  const event = newest(props)
   // the days it is on (an all-day end and a midnight end are exclusive): it goes on before or after this day only inside them
-  const span = daySpan(o as EventOccurrence)
-  const label = (): string => eventLabel(o as EventOccurrence, calendar.locale(), calendar.messages())
-  const time = (): string => (o.allDay ? calendar.messages().allDay : calendar.messages().range(formatTime(o.start, { locale: calendar.locale(), timeStyle: 'short' }), formatTime(o.end, { locale: calendar.locale(), timeStyle: 'short' })))
+  const before = computed(() => daySpan(event() as EventOccurrence).first < props.date)
+  const after = computed(() => daySpan(event() as EventOccurrence).last > props.date)
+
+  const label = (): string => eventLabel(event() as EventOccurrence, calendar.locale(), calendar.messages())
+  const clock = (at: EventOccurrence['start']): string => formatTime(at, { locale: calendar.locale(), timeStyle: 'short' })
+  const time = (): string => (event().allDay ? calendar.messages().allDay : calendar.messages().range(clock(event().start), clock(event().end)))
+
+  const content = (): VNodeChild => eventContent(props.view.renderEvent, event, label, before, after)
 
   return (
     <li class="pcal-agenda-item">
-      <button
-        type="button"
-        class="pcal-event pcal-agenda-event"
-        style={colorStyle(o.event.color)}
-        data-key={o.key}
-        data-time={() => time()}
-        aria-label={() => label()}
-        onClick={() => calendar.eventClick(o.key)}
-      >
-        {props.view.renderEvent === undefined ? <span class="pcal-event-title">{o.title}</span> : props.view.renderEvent({ occurrence: o, label: label(), continuesBefore: span.first < props.date, continuesAfter: span.last > props.date })}
+      <button type="button" class="pcal-event pcal-agenda-event" style={() => colorStyle(event().event.color)} data-key={key} data-time={() => time()} aria-label={() => label()} onClick={() => calendar.eventClick(key)}>
+        {content}
       </button>
     </li>
   )
 }
 
-function Day<Meta>(props: { day: AgendaDay; view: ViewProps<Meta> }): VNodeChild {
+function Day<Meta>(props: { first: AgendaDay; find: () => AgendaDay | undefined; occurrences: () => Map<string, EventOccurrence<Meta>>; view: ViewProps<Meta> }): VNodeChild {
   const calendar = props.view.calendar
-  const date = props.day.date
+  const date = props.first.date
+  const day = newest(props)
 
   return (
-    <section class="pcal-agenda-day" data-date={date} data-today={() => (calendar.todayDate() === date ? '' : undefined)} style={`block-size:${HEAD + props.day.occurrences.length * ROW + GAP}px`}>
+    <section class="pcal-agenda-day" data-date={date} data-today={() => (calendar.todayDate() === date ? '' : undefined)} style={() => `block-size:${HEAD + day().occurrences.length * ROW + GAP}px`}>
       <h3 class="pcal-agenda-head">{() => `${dayLabel(date, calendar.locale())}${calendar.todayDate() === date ? `, ${calendar.messages().today}` : ''}`}</h3>
       <ul class="pcal-agenda-list">
-        {props.day.occurrences.map((o) => (
-          <AgendaEvent occurrence={o as EventOccurrence<Meta>} view={props.view} date={date} />
-        ))}
+        <For each={() => day().occurrences as readonly EventOccurrence<Meta>[]} by={(o: EventOccurrence<Meta>) => o.key}>
+          {(o: EventOccurrence<Meta>) => <AgendaEvent first={o} find={() => props.occurrences().get(o.key)} view={props.view} date={date} />}
+        </For>
       </ul>
     </section>
   )
@@ -67,6 +67,7 @@ export function AgendaView<Meta = unknown>(props: ViewProps<Meta>): VNodeChild {
   const scroll = signal(0)
   const viewport = signal(640)
   const days = computed(() => calendar.agenda())
+  const occurrences = occurrencesByKey(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   const empty = computed(() => days().length === 0)
   const heights = computed(() => days().map((d) => HEAD + d.occurrences.length * ROW + GAP))
   const window = computed(() => windowRows(heights(), scroll(), viewport(), 2))
@@ -100,7 +101,7 @@ export function AgendaView<Meta = unknown>(props: ViewProps<Meta>): VNodeChild {
           <div class="pcal-agenda-space" style={() => `block-size:${window().total}px`}>
             <div class="pcal-agenda-window" style={() => `transform:translateY(${window().offset}px)`}>
               <For each={() => days().slice(window().start, window().end)} by={(d: AgendaDay) => d.date}>
-                {(day: AgendaDay) => <Day day={day} view={props} />}
+                {(day: AgendaDay) => <Day first={day} find={() => days().find((d) => d.date === day.date)} occurrences={occurrences} view={props} />}
               </For>
             </div>
           </div>

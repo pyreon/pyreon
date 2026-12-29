@@ -34,6 +34,13 @@ describe('layoutTimeline', () => {
     expect(Object.fromEntries(shuffled[0]!.blocks.map((b) => [b.key, b.lane]))).toEqual(Object.fromEntries(rows[0]!.blocks.map((b) => [b.key, b.lane])))
   })
 
+  it('two events at the same time keep their lanes, whichever comes first in the list', () => {
+    const same = [ev('q', '2026-11-16T09:00', '2026-11-16T11:00', { resourceId: 'a' }), ev('p', '2026-11-16T09:00', '2026-11-16T11:00', { resourceId: 'a' })]
+    const lanes = (events: CalendarEvent[]) => layoutTimeline(occ(events), rooms, days, { from: 0, to: 1440 })[0]!.blocks.map((b) => [b.occurrenceKey.split(':')[0], b.lane])
+    expect(lanes(same)).toEqual([['p', 0], ['q', 1]])
+    expect(lanes([...same].reverse())).toEqual([['p', 0], ['q', 1]])
+  })
+
   it('clips to the shown days and the visible hours, marks the cut, and drops what is outside', () => {
     const rows = layoutTimeline(occ([ev('long', '2026-11-10', '2026-11-30', { resourceId: 'a' }), ev('night', '2026-11-16T01:00', '2026-11-16T03:00', { resourceId: 'a' }), ev('away', '2026-11-25T10:00', '2026-11-25T11:00', { resourceId: 'a' })]), rooms, days, { from: 480, to: 1080 })
     const keys = rows[0]!.blocks.map((b) => b.occurrenceKey.split(':')[0])
@@ -67,6 +74,10 @@ describe('layoutTimeline', () => {
           expect(b.left).toBeGreaterThanOrEqual(0)
           expect(b.left + b.width).toBeLessThanOrEqual(1 + 1e-9)
           for (const o of row.blocks) if (o !== b && o.lane === b.lane) expect(o.left >= b.left + b.width - 1e-9 || b.left >= o.left + o.width - 1e-9).toBe(true)
+          // The room of a block ends where the next one of its lane starts, or where the axis ends.
+          const next = row.blocks.filter((o) => o.lane === b.lane && o.left > b.left).map((o) => o.left)
+          expect(b.room).toBeCloseTo(Math.min(1, ...next) - b.left, 9)
+          expect(b.room).toBeGreaterThanOrEqual(b.width - 1e-9)
         }
       }
     }

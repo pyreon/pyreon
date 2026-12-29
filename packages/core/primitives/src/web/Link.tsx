@@ -1,10 +1,9 @@
 // Web implementation of `<Link>` — navigation link (router-agnostic).
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import { getNavigate } from '../config'
 import type { LinkProps } from '../types/interaction'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw } from './passthrough'
 
 /**
  * `<Link>` — navigation link. **Router-agnostic**: this package has no
@@ -32,50 +31,28 @@ import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
  *   reverse-tabnabbing. Never intercepted.
  */
 export const Link = (props: LinkProps): VNode => {
-  const passthrough = collectPassthroughAttrs(props as unknown as Record<string, unknown>)
-
-  if (props.external === true) {
-    return h(
-      'a',
-      {
-        ...passthrough,
-        href: props.to,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        style: mergePassthroughStyle({}, props),
-      },
-      props.children,
-    )
-  }
-
   const onClick = (e: MouseEvent): void => {
     const navigate = getNavigate()
     // No app-configured navigation → let the browser do a normal nav.
-    if (navigate === undefined) return
+    if (props.external === true || navigate === undefined) return
     // Respect the browser's open-in-new-tab/window affordances and any
     // upstream handler that already handled the event.
-    if (
-      e.defaultPrevented ||
-      e.button !== 0 ||
-      e.metaKey ||
-      e.ctrlKey ||
-      e.shiftKey ||
-      e.altKey
-    ) {
-      return
-    }
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     e.preventDefault()
     navigate(props.to)
   }
 
-  return h(
+  return draw(
     'a',
+    props,
     {
-      ...passthrough,
-      href: props.to,
-      onClick,
-      style: mergePassthroughStyle({}, props),
+      attrs: (bind) => ({
+        href: bind('to'),
+        target: bind('external', (external) => (external === true ? '_blank' : undefined)),
+        rel: bind('external', (external) => (external === true ? 'noopener noreferrer' : undefined)),
+        onClick,
+      }),
     },
-    props.children,
+    contentOf(props, 'children'),
   )
 }

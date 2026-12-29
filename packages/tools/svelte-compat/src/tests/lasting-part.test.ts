@@ -7,6 +7,7 @@ import { effect, onScopeDispose, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
+import { lastingOptionsCases } from '@pyreon/test-utils/compat'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { writable } from '../index'
 import { jsx as typedJsx } from '../jsx-runtime'
@@ -191,3 +192,5 @@ describe('the part of a hook that lasts', () => {
     expect(await renderToString(jsx(Page, {}) as never)).toContain('given')
   })
 })
+
+lastingOptionsCases({ jsx, useCount, changes })

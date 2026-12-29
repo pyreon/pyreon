@@ -136,17 +136,22 @@ Real reconciliation, which updates children in place, is planned.
 
 ## Pyreon's own hooks in a component
 
-`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work in a component of this layer. When the state of the component changes, its body runs again and calls them all again. There are two kinds.
+The hooks of Pyreon work in a component of this layer. When the state of the component changes, its body runs again and calls them all again.
 
-**The hooks of `@pyreon/hooks`, and `useSubscription()` and `useSSE()`, last as long as the component calls them.** A timer goes on, a debounced callback keeps its last call, `useToggle()` keeps its state, and a connection stays open. A callback is that of the last run, and a value they start with, such as the one of `useCounter(1)`, counts once. Two calls of the same hook are told apart by their order: do not call one of them in an `if`.
+**What a `use…` of Pyreon makes lasts as long as the component calls it.** A form keeps what was typed, a query asks once, a table keeps its sorting, a debounced callback keeps its last call, and a connection stays open.
+
+- **The options are those of the last run**, so `onSubmit` sees the state on the screen.
+- **What a hook starts with counts once**: the `initialValues`, `schema`, `validateOn` and `debounceMs` of a form, the `features` of a table, the 1 in `useCounter(1)`.
+- **A bare `signal()` in the body starts over with each run**, like a `let`. So does what a `create…` function of Pyreon makes. Keep state in `createSignal()`.
+- Two calls of the same hook are told apart by their order: do not call one of them in an `if`.
+
+This holds since 0.62. Up to 0.61 only the hooks of `@pyreon/hooks`, `useSubscription()` and `useSSE()` lasted: a form started over with each run.
 
 Read what such a hook gives in a function: `{() => size().width}`. The body runs again for the component's own state only, so `{size().width}` keeps the first value.
 
-**`onMount()`, `effect()` and what is made of them (`useHead()`, `useQuery()`, `useStorage()`, `useUpdateEffect()`) belong to one run of the body.** What the last run set up ends, and the new run sets it up anew.
+**`onMount()` and `effect()` of `@pyreon/core` and `@pyreon/reactivity` belong to one run of the body.** What the last run set up ends, and the new run sets it up anew. To load data once, use `useQuery()` or `onMount()` of `solid-js`.
 
-`onMount()` runs again after every run of the body. To load data once, use `onMount()` of `solid-js`. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`.
-
-So a `signal()` or a `useForm()` made in the body starts over when that happens. Keep state that has to last in `createSignal()`. A component marked with [`nativeCompat()`](/docs/native-compat) runs its body once, as in Pyreon, until a component around it renders again. It cannot use the hooks of this layer.
+A component marked with [`nativeCompat()`](/docs/native-compat) runs its body once, as in Pyreon, until a component around it renders again. It cannot use the hooks of this layer.
 
 ## API Reference
 

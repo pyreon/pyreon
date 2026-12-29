@@ -9,6 +9,7 @@
 // (`remember` runs sequentially, so the closure can name the row signal directly).
 
 import {
+  madeIdentifier,
   staticPropKey,
   unwrapTypeLayers,
   type CallRecognizer,
@@ -243,7 +244,7 @@ function arrayText(target: Target, element: TypeIR, value: string, ctx: Emit): B
  */
 function isStringEnum(type: TypeIR, ctx: Emit): boolean {
   if (type.kind !== 'typeRef') return false
-  const probe: ExprIR = { kind: 'identifier', name: '__pyreonEnumProbe' }
+  const probe = madeIdentifier('__pyreonEnumProbe')
 
   return ctx.withBindings([{ name: probe.name, type }], () => ctx.asString(probe) !== ctx.expr(probe))
 }

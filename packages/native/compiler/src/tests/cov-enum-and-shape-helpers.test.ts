@@ -9,6 +9,7 @@
 //   - ts-enum-shape.ts: which `enum` declarations lower (string-literal member names, negative numbers, computed and
 //     mixed members, an empty enum, a string member followed by an auto-increment);
 //   - integer-field-coercion.ts: which values are whole by construction (parens, signs, ternaries, `Date.now()`).
+import { madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { emitEnumAsString, enumRawStringEnv } from '../enum-raw-string'
 import { enumBranchesAsString, enumFromRawValue, knownNonMemberString, nonMemberEnumWarning } from '../enum-string'
@@ -17,7 +18,7 @@ import { isWholeValued } from '../integer-field-coercion'
 import { classify, literalValue, memberName, type AnyNode } from '../ts-enum-shape'
 import type { ExprIR, TypeIR } from '../types'
 
-const id = (name: string): ExprIR => ({ kind: 'identifier', name })
+const id = (name: string): ExprIR => madeIdentifier(name)
 const str = (value: string): ExprIR => ({ kind: 'literal', value })
 const num = (value: number): ExprIR => ({ kind: 'literal', value })
 

@@ -26,6 +26,23 @@ struct Written<'b, 'a> {
 
 const SPREAD: Written<'static, 'static> = Written { name: None, value: Value::Absent };
 
+/// Mirrors `FIELDS`.
+const FIELDS: [&str; 3] = ["select", "input", "textarea"];
+
+/// Mirrors `FIELD_COMPONENTS`.
+fn is_field_component(name: &str) -> bool {
+    matches!(name, "Field" | "Playground" | "Select" | "Toggle")
+}
+
+/// The name in `import { name as other }`, `None` for one in quotes.
+fn plain_name<'b>(name: &'b ModuleExportName) -> Option<&'b str> {
+    match name {
+        ModuleExportName::IdentifierName(n) => Some(n.name.as_str()),
+        ModuleExportName::IdentifierReference(n) => Some(n.name.as_str()),
+        ModuleExportName::StringLiteral(_) => None,
+    }
+}
+
 /// Mirrors `TAKES_TAG`.
 fn takes_tag(name: &str) -> Option<&'static str> {
     ["h", "styled", "kinetic"].into_iter().find(|f| *f == name)
@@ -179,6 +196,7 @@ pub(crate) struct Controls<'a> {
     functions: FxHashMap<&'a str, &'static str>,
     needs_options: bool,
     needs_limits: bool,
+    has_field: bool,
 }
 
 impl<'a> Controls<'a> {
@@ -200,10 +218,14 @@ impl<'a> Controls<'a> {
 
     /// The functions of `@pyreon/runtime-dom` the module has to call.
     pub(crate) fn hooks(&self) -> Vec<&'static str> {
-        [(self.needs_options, "trackSelectOptions"), (self.needs_limits, "trackInputLimits")]
-            .into_iter()
-            .filter_map(|(is_needed, hook)| is_needed.then_some(hook))
-            .collect()
+        [
+            (self.needs_options, "trackSelectOptions"),
+            (self.needs_limits, "trackInputLimits"),
+            (self.has_field, "trackVisitorChanges"),
+        ]
+        .into_iter()
+        .filter_map(|(is_needed, hook)| is_needed.then_some(hook))
+        .collect()
     }
 
     fn function(&self, name: &str) -> Option<&'static str> {
@@ -212,12 +234,14 @@ impl<'a> Controls<'a> {
 
     /// An element or a component with all its props.
     fn element(&mut self, is_tag: impl Fn(&str) -> bool, is_component: bool, props: &[Written]) {
+        self.has_field |= FIELDS.into_iter().any(&is_tag);
         self.needs_options |= is_tag("select") && props.iter().any(|p| matches!(p.name.as_deref(), None | Some("value")));
         self.needs_limits |= (is_tag("input") || (is_component && is_range(props, false))) && has_limits(props);
     }
 
     /// A component that is made from a tag and gets its props, or more of them, later.
     fn component(&mut self, is_tag: impl Fn(&str) -> bool, props: &[Written]) {
+        self.has_field |= FIELDS.into_iter().any(&is_tag);
         self.needs_options |= is_tag("select");
         self.needs_limits |= is_tag("input") && is_range(props, true);
     }
@@ -231,7 +255,22 @@ impl<'a> Visit<'a> for Controls<'a> {
             _ => "",
         };
         self.element(|control| tag == control || holds_tag(&props, control), is_component_name(&it.name), &props);
+        self.has_field |= matches!(&it.name, JSXElementName::MemberExpression(m) if is_field_component(m.property.name.as_str()));
         walk::walk_jsx_opening_element(self, it);
+    }
+
+    fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+        self.has_field |= it.source.value.starts_with("@pyreon/")
+            && it.specifiers.iter().flatten().any(|s| match s {
+                ImportDeclarationSpecifier::ImportSpecifier(s) => plain_name(&s.imported).is_some_and(is_field_component),
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => is_field_component(s.local.name.as_str()),
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => is_field_component(s.local.name.as_str()),
+            });
+    }
+
+    fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+        self.has_field |= it.source.value.starts_with("@pyreon/")
+            && it.specifiers.iter().any(|s| plain_name(&s.local).is_some_and(is_field_component));
     }
 
     fn visit_object_expression(&mut self, it: &ObjectExpression<'a>) {

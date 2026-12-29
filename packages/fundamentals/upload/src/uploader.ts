@@ -1,7 +1,7 @@
 // pyreon-lint-disable-file pyreon/prefer-isserver -- the online and offline listeners live on window, are attached on the first add() and removed by dispose(); tests give a bare window
 // pyreon-lint-disable-file pyreon/no-raw-addeventlistener -- the online and offline listeners live on window, are attached on the first add() and removed by dispose(); tests give a bare window
 import { computed, getCurrentScope } from '@pyreon/reactivity'
-import { _holdsUntil } from '@pyreon/reactivity/internal'
+import { _holdsUntil, _lastingWith } from '@pyreon/reactivity/internal'
 import { sumProgress } from './progress'
 import { admit, cancelItems, clearQ, countAccepted, createQ, disposeQ, goOffline, goOnline, makeItem, metaOf, pauseItems, publish, removeItem, resumeItems, retryItems, settled, startItems } from './queue'
 import type { ResumeStore } from './resume'
@@ -202,5 +202,5 @@ export function createUploader(options: UploaderOptions): Uploader {
  * @example typeof useUploader({ transport: { upload: async () => 'ok' } }).files // => 'function'
  */
 export function useUploader(options: UploaderOptions): Uploader {
-  return createUploader(options)
+  return _lastingWith(useUploader, options, createUploader)
 }

@@ -1,5 +1,5 @@
-import { applyDocumentAttrs } from "@pyreon/head/ssr";
 import { loadOutsideRequest } from "./load-outside-request";
+import { injectIntoTemplate } from "./ssr-build-shared";
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -11,7 +11,7 @@ import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { _privateHeaders, _requestUsedSession, type HandlerScope } from "@pyreon/runtime-server/internal";
-import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
+import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals, _withTemplateSlots } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { pipeline as pipeStreams, Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -20,12 +20,14 @@ import { type IncomingMessage, type ServerResponse, STATUS_CODES } from 'node:ht
 import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
 import { adoptRouteBase } from './adopt-route-base'
+import { type AutoMode, autoModeLine, autoModeOf } from './auto-mode'
 import { stripBase } from './base-path'
 import { isRelativeBase, resolveConfig, viteRouteBase } from './config'
 import { defineConstants } from './define-constants'
 import { checkOtherBuild, findServerEntry, warnInDev } from './entry-source'
 import { staticPreviewPlugin } from './static-preview'
 import { routeServerExportsPlugin } from './route-server-exports'
+import { envFolder, fillFromEnvFiles, isEnvFile } from './env-files'
 import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
 // `redirect()` errors into real HTTP redirects (302/307/308).
@@ -37,6 +39,7 @@ import { hasServer } from './has-server'
 import { type PipelineParts, zeroServerParts } from './server-parts'
 import { resetSsgOutcome } from './ssg-outcome'
 import { writtenOutput } from './written-output'
+import { onlyInFolder, projectFolder } from './project-folder'
 import { setZeroPluginConfig } from './zero-plugin-config'
 import { lastStepsPlugin } from './last-steps'
 import { hostHeadersPlugin } from './host-headers-plugin'
@@ -74,7 +77,6 @@ import {
 	warnGuardedIsr,
 	warnIsrAuthRisk,
 	generateRouteModuleFromRoutes,
-	resolveAutoModeSync,
 	routesDeclareLoadersSync,
 	scanRouteFiles,
 	scanRouteFilesWithExports,
@@ -206,16 +208,6 @@ export function assertSupportedBase(assetBase: string | undefined, mode: string 
  * }
  */
 /**
- * Dev-mode template cache (module-level — shared across plugin instances
- * within the same Node process). `index.html` rarely changes during a dev
- * session, but `renderSsr` re-reads + transforms it per SSR request. Cache
- * the raw file content; `handleHotUpdate` invalidates it on file change.
- * `transformIndexHtml` is NOT cached — its output may carry per-request
- * timestamps / nonces injected by other plugins.
- */
-let _indexHtmlCache: string | null = null;
-
-/**
  * The custom HMR event an islands-only page reloads on (#4371): a module the
  * dev server rendered with changed. Mirrored in `client-marker.ts`.
  */
@@ -229,29 +221,32 @@ export type ZeroUserConfig = Omit<ZeroConfig, 'mode'> & {
 
 export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	validateZeroConfig(userInput);
-	// ── mode: 'auto' (EXPERIMENTAL) — resolve inference ONCE, up front ──
-	// Per-route inference happens at route-module generation (inference-as-
-	// declaration: inferred modes become renderMode literals, so runtime
-	// dispatch / build filtering / mode errors need zero auto-awareness).
-	// The APP-LEVEL pipeline (server vs pure-static) must be decided at
-	// plugin-factory time, before any async hook: scan synchronously.
-	let userConfig: ZeroConfig;
-	if (userInput.mode === 'auto') {
-		const routesDirGuess = `${process.cwd()}/src/routes`;
-		const { mode, pages } = resolveAutoModeSync(routesDirGuess, userInput.routeRules, {
-			existsSync,
-			readdirSync,
-			readFileSync,
-			statSync,
-		});
+	if (userInput.mode !== "auto") return pluginsOf(userInput as ZeroConfig);
+	// `mode: 'auto'` (EXPERIMENTAL): the folder of the app says whether it needs
+	// a server, and here nobody knows that folder yet. So the list has the
+	// plugins of both answers, and Vite takes those of one (`onlyInFolder`).
+	// Which mode a single page has is decided when the route module is generated
+	// (`applyModeInference`): the runtime knows declared modes only.
+	const { mode: _auto, ...config } = userInput;
+	const decided = new Map<string, AutoMode["mode"]>();
+	const modeIn = (root: string): AutoMode["mode"] => {
+		const known = decided.get(root);
+		if (known !== undefined) return known;
+		const auto = autoModeOf(root, config);
 		// oxlint-disable-next-line no-console
-		console.log(
-			`[Pyreon] mode: 'auto' → '${mode}' (${pages} page route(s) scanned; the build mode table shows the per-route inference — explicit renderMode exports and routeRules always win)`,
-		);
-		userConfig = { ...userInput, mode, _autoMode: true };
-	} else {
-		userConfig = userInput as ZeroConfig;
-	}
+		console.log(autoModeLine(auto));
+		decided.set(root, auto.mode);
+
+		return auto.mode;
+	};
+
+	return (["ssr", "ssg"] as const).flatMap((mode) =>
+		pluginsOf({ ...config, mode, _autoMode: true }).map((plugin) => onlyInFolder(plugin, (root) => modeIn(root) === mode)),
+	);
+}
+
+/** The plugins of an app whose mode is known. */
+function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 	const config = resolveConfig(userConfig);
 	let routesDir: string;
 	// Files the current action manifest maps (see action-manifest.ts). The
@@ -267,6 +262,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	// they sit UPSTREAM of the proxy. Any URL owned by a proxy context must
 	// fall through (`next()`) or zero's SSR/404 catch-alls swallow it.
 	let proxyContexts: string[] = [];
+	// Which `.env` files the server's code has its values from; unset in a test
+	// run. Set in config().
+	let readEnvFiles: { dir: string | false; fill: () => Promise<void> } | undefined;
 
 	// The virtual routes module. `ssr` is true for a server module graph (see the
 	// `serverLoaders` and `hmrIds` options below). A helper so `load` stays a
@@ -426,13 +424,6 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 		// `hotUpdate` (not the legacy `handleHotUpdate`: Vite calls only one of
 		// the two per plugin) runs once per environment.
 		hotUpdate(options) {
-			// Invalidate cached index.html when the file itself OR any of its
-			// imported deps change. Vite calls this per-file change; we filter
-			// to just `<root>/index.html`. Cache stays warm across all other
-			// HMR updates (user code, deps, etc.).
-			if (options.file === `${root}/index.html`) {
-				_indexHtmlCache = null;
-			}
 			// Islands-only pages (#4371): the browser never loads the route's
 			// code, so an edit to a module the SERVER rendered with (the route,
 			// its layout, a component) has no client module to hot-swap, and
@@ -457,11 +448,19 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// add/unlink handler above, where route-SET changes actually land.
 		},
 
-		/** The client entry script (see `injectClientEntry`), plus the dev overlay module in dev. */
+		/**
+		 * The client entry script (see `injectClientEntry`), the placeholders that
+		 * index.html does not have, and the dev overlay module in dev.
+		 */
 		transformIndexHtml: {
 			order: 'pre',
 			handler(html, ctx) {
-				const out = injectClientEntry(html, config.entryClient);
+				const withEntry = injectClientEntry(html, config.entryClient);
+				// Here every later step gets a complete template: dev, the static
+				// build, the server bundle and the adapters, which know a page that
+				// is not rendered yet by its placeholder. A template with no place
+				// for the page stops the build, not the deployed server.
+				const out = config.mode === 'spa' ? withEntry : _withTemplateSlots(withEntry);
 				// Dev only: the hydration-mismatch overlay. `ctx.server` is set
 				// only by the dev server, so a build never sees the tag. In head,
 				// so it runs before the entry (module scripts run in document
@@ -963,17 +962,34 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			};
 		},
 
+		// Vite waits for this hook and restarts the server then. The restart
+		// loads vite.config first, and a `loadEnv` in it prefers what is in
+		// `process.env`: the new values have to be there already.
+		async watchChange(file) {
+			if (readEnvFiles && isEnvFile(file, readEnvFiles.dir)) await readEnvFiles.fill()
+		},
+
 		async config(viteUserConfig, configEnv: ConfigEnv) {
 			// Discover all @pyreon/* packages installed in node_modules.
 			// A linked one is read from its TS source — esbuild's dep optimizer
 			// would compile that with the wrong JSX runtime.
-			const cwd = viteUserConfig.root ?? process.cwd()
-			const pyreonExclude = (await import('@pyreon/vite-plugin/internal')).installedPyreonPackages(cwd)
+			const folder = projectFolder(viteUserConfig)
+			const { installedPyreonPackages, isTestRunner } = await import('@pyreon/vite-plugin/internal')
+			const pyreonExclude = installedPyreonPackages(folder)
+
+			const envMode = configEnv?.mode ?? 'production'
+			const envDir = envFolder(viteUserConfig, folder)
+			// Before any server code runs: loaders, API routes, a prerender. A
+			// test gets only what it sets itself, never the keys of a developer.
+			if (configEnv && !isTestRunner(configEnv)) {
+				readEnvFiles = { dir: envDir, fill: () => fillFromEnvFiles(envMode, envDir) }
+				await readEnvFiles.fill()
+			}
 
 			// Snapshot public (ZERO_PUBLIC_*) env for build-time inlining — read
 			// once here from `.env*` + shell env; both client and SSR bundles get
 			// the SAME values so `publicEnv()` is hydration-consistent.
-			const publicEnvVars = await loadPublicEnvVars(configEnv?.mode ?? 'production', cwd)
+			const publicEnvVars = await loadPublicEnvVars(envMode, envDir)
 
 			// Router loader flag (production builds only). `false` compiles the
 			// router's loader engine out of the bundle (~0.9–1 KB gz); `true` folds
@@ -989,7 +1005,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					? {
 							"globalThis.__PYREON_ROUTER_LOADERS__": String(
 								routesDeclareLoadersSync(
-									`${isAbsolute(cwd) ? cwd : join(process.cwd(), cwd)}/src/routes`,
+									join(folder, "src", "routes"),
 									{ existsSync, readdirSync, readFileSync, statSync },
 									hasServer(config),
 								),
@@ -1159,15 +1175,17 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	if (userConfig.pwa) plugins.push(pwaPlugin(userConfig.pwa, userConfig.mode, userConfig.base));
 
 	// Favicon: explicit config wins; `false` opts out entirely; OMITTED falls
-	// back to FILE-CONVENTION auto-detect (`src/favicon.svg` / `src/favicon.png`
-	// → full set with defaults, like Next's `app/icon.png`). The auto-detected
-	// wiring carries `autoDetected: true` so a missing `sharp` soft-degrades to
-	// a build warning instead of a hard error (the user never explicitly asked).
+	// back to the file convention (`src/favicon.svg` / `src/favicon.png` in the
+	// folder of the app → full set with defaults, like Next's `app/icon.png`).
+	// This wiring carries `autoDetected: true` so a missing `sharp` soft-degrades
+	// to a build warning instead of a hard error (the user never explicitly asked).
 	if (userConfig.favicon) {
 		plugins.push(faviconPlugin(userConfig.favicon));
 	} else if (userConfig.favicon !== false) {
-		const detected = detectConventionFavicon();
-		if (detected) plugins.push(faviconPlugin({ source: detected, autoDetected: true }));
+		for (const source of CONVENTION_FAVICONS) {
+			const convention = faviconPlugin({ source, autoDetected: true });
+			plugins.push(onlyInFolder(convention, (folder) => detectConventionFavicon(folder) === source));
+		}
 	}
 
 	// Pre-paint theme script injection (`zero({ colorMode: true })`) — the manual
@@ -1277,26 +1295,18 @@ function buildSummaryPlugin(context: string): Plugin {
 	};
 }
 
+/** The favicon sources found by convention, the preferred one first: one scalable source renders every size. */
+const CONVENTION_FAVICONS = ["src/favicon.svg", "src/favicon.png"] as const;
+
 /**
- * File-convention favicon detection — `src/favicon.svg` (preferred: one
- * scalable source renders every size) or `src/favicon.png`, relative to the
- * project root. `public/favicon.svg` is deliberately NOT detected: Vite
- * copies `public/` verbatim, so the plugin's emitted `favicon.svg` would
- * collide with it.
- *
- * Uses `process.cwd()` by default — vite.config.ts always evaluates with
- * cwd = project root (same assumption every file-convention Vite plugin
- * makes at construction time; the resolved Vite root isn't known until the
- * `config` hook, which is too late to decide the plugin list).
+ * The favicon of the app in `root` by convention, or `null`.
+ * `public/favicon.svg` is deliberately NOT detected: Vite copies `public/`
+ * verbatim, so the plugin's emitted `favicon.svg` would collide with it.
  *
  * @internal exported for testing
  */
-export function detectConventionFavicon(root: string = process.cwd()): string | null {
-	for (const candidate of ["src/favicon.svg", "src/favicon.png"]) {
-		if (existsSync(join(root, candidate))) return candidate;
-	}
-
-	return null;
+export function detectConventionFavicon(root: string): string | null {
+	return CONVENTION_FAVICONS.find((candidate) => existsSync(join(root, candidate))) ?? null;
 }
 
 /**
@@ -2049,14 +2059,9 @@ async function renderSsr(
 	}>;
 
 	// Read + transform index.html (Vite injects the HMR client / JSX prelude).
-	// Cache the raw file content across requests; handleHotUpdate invalidates
-	// on file change. Saves a disk read per SSR request in dev mode.
-	if (_indexHtmlCache === null) {
-		_indexHtmlCache = await readFile(join(root, "index.html"), "utf-8");
-	}
 	const template = await server.transformIndexHtml(
 		originalUrl,
-		_indexHtmlCache,
+		await readFile(join(root, "index.html"), "utf-8"),
 	);
 
 	// Phase 1 (render-pipeline unification): the per-page render sequence is
@@ -2183,9 +2188,7 @@ async function renderSsr(
 		return { kind: "redirect", to: result.to, status: result.status };
 	}
 
-	// FUNCTION replacements — a string replacement interprets `$$` / `$&` /
-	// `$'` / `` $` `` inside the rendered page (see `fillDevTemplate`).
-	const html = fillDevTemplate(template, result);
+	const html = injectIntoTemplate(template, result);
 
 	return {
 		kind: "html",
@@ -2221,33 +2224,6 @@ function endGuardNotFound(res: import("node:http").ServerResponse): void {
 	res.setHeader("Content-Type", "text/plain");
 	res.setHeader("Cache-Control", "private, no-store");
 	res.end("Not Found");
-}
-
-/**
- * Fill the dev SSR template's three Pyreon placeholders with a rendered
- * page. Uses replacer FUNCTIONS, never string replacements: with a string
- * replacement `String.prototype.replace` interprets `$$`, `$&`, `` $` ``,
- * `$'` and `$n` even for a literal search, so a page containing
- * `cost $$5 and $' tail` rendered `$5` plus a copy of the template tail.
- *
- * @internal exported for tests
- */
-export function fillDevTemplate(
-	template: string,
-	result: {
-		head: string;
-		appHtml: string;
-		loaderScript: string;
-		htmlAttrs?: Record<string, string> | undefined;
-		bodyAttrs?: Record<string, string> | undefined;
-	},
-): string {
-	// `useHead({ htmlAttrs, bodyAttrs })` into the template's own tags first,
-	// as production does (`injectIntoTemplate`, `processCompiledTemplate`).
-	return applyDocumentAttrs(template, result.htmlAttrs, result.bodyAttrs)
-		.replace("<!--pyreon-head-->", () => result.head)
-		.replace("<!--pyreon-app-->", () => result.appHtml)
-		.replace("<!--pyreon-scripts-->", () => result.loaderScript);
 }
 
 /**
