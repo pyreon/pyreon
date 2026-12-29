@@ -271,9 +271,10 @@ How navigation maps onto the stacks:
 ## Route Records
 
 ```ts
-interface RouteRecord<TPath extends string = string> {
+// Every route has a `component`, `children` or a `redirect`.
+type RouteRecord<TPath extends string = string> = {
   path: TPath
-  component: RouteComponent
+  component?: RouteComponent
   name?: string
   meta?: RouteMeta
   redirect?: string | ((to: ResolvedRoute) => string)
@@ -301,14 +302,14 @@ interface RouteRecord<TPath extends string = string> {
 | Field | Type | Description |
 | --- | --- | --- |
 | `path` | `string` | Path pattern with `:param` segments |
-| `component` | `ComponentFn \| LazyComponent` | Component to render, or a `lazy()` wrapper |
+| `component` | `ComponentFn \| LazyComponent` | Component to render, or a `lazy()` wrapper. Leave it out for a [group of routes](#a-group-of-routes) or a `redirect` |
 | `name` | `string` | Optional name for named navigation |
 | `meta` | `RouteMeta` | Route metadata (title, auth, scroll, custom fields) |
 | `redirect` | `string \| (to) => string` | Redirect target, evaluated before guards |
 | `beforeEnter` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before entering this route |
 | `beforeLeave` | `NavigationGuard \| NavigationGuard[]` | Guard(s) run before leaving this route |
 | `alias` | `string \| string[]` | Alternative path(s) that render the same component and share guards, loaders, and metadata |
-| `children` | `RouteRecord[]` | Nested child routes |
+| `children` | `RouteRecord[]` | Nested child routes, shown in the component's `<RouterView />`, or in its place when the route has no component |
 | `loader` | `RouteLoaderFn` | Data loader function |
 | `serverLoader` | `RouteLoaderFn` | Server-only data loader — present as a real function ONLY in the SSR module graph (zero's `.server.ts` sibling convention); never ships to the client. A record must not have both `loader` and `serverLoader` |
 | `hasServerLoader` | `boolean` | Serializable marker on client builds that this record has a server loader — triggers the single-fetch to the data endpoint on client navigations |
@@ -316,7 +317,7 @@ interface RouteRecord<TPath extends string = string> {
 | `staleWhileRevalidate` | `boolean` | When true, show cached loader data immediately and revalidate in the background |
 | `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: path + params + the checked `search`; on a route without one, path + params + the whole query; with `createRouter({ loaderKeys: queryReadKeys() })`, path + params + the raw values of the query parameters the loader READ on its last run |
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
-| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches render errors; a server render that shows it answers HTTP 500) |
+| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches errors of the page, while it renders and in later updates; a server render that shows it answers HTTP 500) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
 | `pendingComponent` | `ComponentFn` | Component shown on the first page of an app while its loader is running. See [Pending Components](#pending-components) |
 | `pendingMs` | `number` | Delay in ms before showing `pendingComponent` (default `0`) — prevents flash on fast loaders |
@@ -473,6 +474,26 @@ function AdminLayout() {
   )
 }
 ```
+
+#### A group of routes
+
+Since 0.62, a route with `children` and no `component` is a group: it adds no element, and the child stands in its place. Use one to give several pages the same guard, loader, `meta` or error page without a layout.
+
+```tsx
+{
+  path: '/admin',
+  beforeEnter: () => isAdmin() || '/login',
+  errorComponent: AdminError,
+  children: [
+    { path: 'users', component: AdminUsers }, // /admin/users
+    { path: 'settings', component: AdminSettings }, // /admin/settings
+  ],
+}
+```
+
+- What the group declares counts for every child: its guards run first, `useLoaderData()` in a child without a loader gives the group's data, and its `errorComponent` shows what goes wrong in a child.
+- The group's own address (`/admin` above) is no page: it answers "not found", and none of the group's guards and loaders run. Give it one with a child whose path is empty (`{ path: '', component: AdminStart }`), or with a `redirect`.
+- It works the same on iOS and Android.
 
 **Multi-level nesting:**
 
@@ -2926,7 +2947,7 @@ When navigating to a URL with a hash fragment (e.g., `/docs#installation`), the 
 
 ## Route Error Boundaries
 
-The `errorComponent` on a route record catches render errors (not just loader errors). When a route component throws during rendering, the error component is shown instead:
+The `errorComponent` on a route record catches errors of the page (not just loader errors). When a route component throws, or something on the page fails in a later update, the error component is shown instead:
 
 ```tsx
 {
@@ -3096,7 +3117,7 @@ router.push({ name: 'user', params: { id: '42' } })
 
 <APICard name="RouterOptions" type="type" signature="interface RouterOptions" description="Options for createRouter: routes, mode, base, dataEndpoint (single-fetch data endpoint URL, default `${base}/_pyreon/data`), scrollBehavior, and url (SSR)." />
 
-<APICard name="RouteRecord" type="type" signature="interface RouteRecord" description="Route record with path, component, name, meta, guards, loader, children, and redirect." />
+<APICard name="RouteRecord" type="type" signature="type RouteRecord" description="Route record with path, component, name, meta, guards, loader, children, and redirect." />
 
 <APICard name="RouteComponent" type="type" signature="type RouteComponent = ComponentFn | LazyComponent" description="A route component: either a regular component function or a lazy-loaded component." />
 

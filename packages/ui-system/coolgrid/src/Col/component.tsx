@@ -3,7 +3,7 @@ import { PKG_NAME } from '../constants'
 import { RowContext } from '../context'
 import type { ElementFn } from '../types'
 import useGridContext from '../useContext'
-import { omitCtxKeys } from '../utils'
+import { gridElement, isLive, omitCtxKeys } from '../utils'
 import Styled from './styled'
 
 /**
@@ -30,27 +30,26 @@ const Component: ElementFn<
   ]
 > = (props) => {
   const [own, rest] = splitProps(props, ['children', 'component', 'css'])
-  const parentCtx = useContext(RowContext)
-  const { colCss, colComponent, columns, gap, size, padding } = useGridContext({
-    ...parentCtx,
-    ...rest,
+  const grid = useGridContext(rest, useContext(RowContext))
+  const styles = () => ({
+    columns: grid.columns,
+    gap: grid.gap,
+    size: grid.size,
+    padding: grid.padding,
+    extraStyles: own.css ?? grid.colCss,
   })
-
-  const finalProps = {
-    $coolgrid: {
-      columns,
-      gap,
-      size,
-      padding,
-      extraStyles: own.css ?? colCss,
-    },
-  }
+  const live = isLive(own, 'css') || isLive(grid, 'columns', 'gap', 'size', 'padding', 'colCss')
 
   // `h` with `mergeProps`, not a JSX spread: the spread in the built package
   // copies values, which would freeze every live prop (`class`, `id`, `aria-*`).
   return h(
     Styled,
-    mergeProps(omitCtxKeys(rest), { as: own.component ?? rest.as ?? colComponent, ...finalProps, ...DEV_PROPS, children: own.children }),
+    mergeProps(omitCtxKeys(rest), {
+      as: own.component ?? rest.as ?? grid.colComponent,
+      $element: gridElement(styles, live),
+      ...DEV_PROPS,
+      children: own.children,
+    }),
   )
 }
 

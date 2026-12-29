@@ -9,7 +9,9 @@
  * the sole callable members of the prop unions (verified by reverting the fix:
  * `tsc` reports TS7006 on every `(t)` / `(c)` below).
  */
+import { mount } from '@pyreon/runtime-dom'
 import { Overlay } from '../index'
+import type { ContentProps, TriggerProps } from '../Overlay/component'
 
 describe('Overlay render-prop typing', () => {
   it('types trigger + content render-prop params (no implicit any)', () => {
@@ -26,6 +28,74 @@ describe('Overlay render-prop typing', () => {
     )
     expect(inlineChildren).toBeTruthy()
     expect(propChildren).toBeTruthy()
+  })
+
+  it('names every ARIA prop that Overlay passes', () => {
+    const overlay = (
+      <Overlay
+        type="tooltip"
+        trigger={(t) => (
+          <button
+            ref={t.ref}
+            aria-expanded={() => t['aria-expanded']}
+            aria-haspopup={t['aria-haspopup']}
+            aria-describedby={t['aria-describedby']}
+          />
+        )}
+      >
+        {(c) => <div ref={c.ref} role={c.role} id={c.id} aria-modal={c['aria-modal']} />}
+      </Overlay>
+    )
+    expect(overlay).toBeTruthy()
+  })
+
+  it('passes what the types name, and nothing else', () => {
+    // A name that is missing here or in the types is an error in one of the two halves of this test.
+    const trigger: Record<keyof TriggerProps, true> = {
+      ref: true,
+      active: true,
+      showContent: true,
+      hideContent: true,
+      'aria-expanded': true,
+      'aria-haspopup': true,
+      'aria-describedby': true,
+    }
+    const content: Record<keyof ContentProps, true> = {
+      ref: true,
+      active: true,
+      showContent: true,
+      hideContent: true,
+      align: true,
+      alignX: true,
+      alignY: true,
+      role: true,
+      id: true,
+      'aria-modal': true,
+    }
+    let got: { trigger: string[]; content: string[] } = { trigger: [], content: [] }
+    const root = document.createElement('div')
+    const unmount = mount(
+      <Overlay
+        type="modal"
+        isOpen
+        closeOn="manual"
+        trigger={(t) => {
+          got = { ...got, trigger: Object.keys(t) }
+
+          return <button ref={t.ref} />
+        }}
+      >
+        {(c) => {
+          got = { ...got, content: Object.keys(c) }
+
+          return <div ref={c.ref} />
+        }}
+      </Overlay>,
+      root,
+    )
+    unmount()
+    expect(got.trigger.filter((name) => name !== 'children').sort()).toEqual(Object.keys(trigger).sort())
+    expect(got.content.filter((name) => name !== 'children').sort()).toEqual(Object.keys(content).sort())
   })
 
   it('still accepts components, accessors and static content', () => {

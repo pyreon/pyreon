@@ -1,6 +1,7 @@
 /**
  * A new project's files link to pyreon.dev/docs. Each of these links leads to a
- * page of the docs, and one with a `#` to a heading of that page.
+ * page of the docs, and one with a `#` to a heading of that page. A link to our
+ * GitHub leads to the repository we work in, not to one that is archived.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -32,12 +33,15 @@ function problem(link: string): string | null {
   return id === undefined || headings.includes(id) ? null : 'no such section'
 }
 
-describe('the links to the docs in a new project', () => {
-  const links = ['templates', 'src'].flatMap((dir) =>
+const linksLike = (pattern: RegExp) =>
+  ['templates', 'src'].flatMap((dir) =>
     files(join(PACKAGE, dir)).flatMap((file) =>
-      [...readFileSync(file, 'utf8').matchAll(/https:\/\/pyreon\.dev\/docs[\w/#-]*/g)].map(([link]) => ({ link, file: relative(PACKAGE, file) })),
+      [...readFileSync(file, 'utf8').matchAll(pattern)].map(([link]) => ({ link, file: relative(PACKAGE, file) })),
     ),
   )
+
+describe('the links to the docs in a new project', () => {
+  const links = linksLike(/https:\/\/pyreon\.dev\/docs[\w/#-]*/g)
 
   it('are found', () => {
     expect(links.length).toBeGreaterThan(10)
@@ -45,5 +49,17 @@ describe('the links to the docs in a new project', () => {
 
   it('lead to a page and a section that exist', () => {
     expect(links.flatMap(({ link, file }) => (problem(link) === null ? [] : [`${file}: ${link}: ${problem(link)}`]))).toEqual([])
+  })
+})
+
+describe('the links to our GitHub in a new project', () => {
+  const links = linksLike(/https:\/\/github\.com\/pyreon\/[\w.-]+/g)
+
+  it('are found', () => {
+    expect(links.map(({ file }) => file)).toContain('templates/app/src/routes/index.tsx')
+  })
+
+  it('lead to pyreon/pyreon', () => {
+    expect(links.filter(({ link }) => link !== 'https://github.com/pyreon/pyreon')).toEqual([])
   })
 })

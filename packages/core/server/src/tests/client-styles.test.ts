@@ -72,6 +72,14 @@ const routes = [
           { path: 'broken', ...page('/src/shop/cart.tsx', throws) },
         ],
       },
+      {
+        path: 'team',
+        errorComponent: errorPage,
+        children: [
+          { path: 'people', ...page('/src/about.tsx', text('people')) },
+          { path: 'broken', ...page('/src/about.tsx', throws) },
+        ],
+      },
     ],
   },
 ] as RouteRecord[]
@@ -128,11 +136,13 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
     ['another page, a shared file where its layout put it', '/about', 200, ['card', 'about']],
     ['a page without styles', '/plain', 200, []],
     ['a page inside two layouts', '/shop/cart', 200, ['shop', 'cart']],
+    ['a page in a group, a route without a component', '/team/people', 200, ['card', 'about']],
     ['a page that hydrates only its islands, with what `lazy()` loads', '/islands', 200, ['islands', 'menu', 'quote']],
     ['the error page of a page that hydrates only its islands', '/islands-fail', 500, ['menu']],
     ['the not-found page of an address without a route', '/nope', 404, []],
     ['the not-found page of a loader', '/gone', 404, []],
     ['the error page of a page that threw', '/fails', 500, []],
+    ['the error page of a group, for a page in it', '/team/broken', 500, []],
   ])('%s', async (_what, path, status, own) => {
     const answer = await get(path, { mode })
 

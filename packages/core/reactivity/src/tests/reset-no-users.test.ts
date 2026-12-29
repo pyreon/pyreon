@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, effect, registerReset, resetScope, setErrorHandler, signal } from '../index'
-import { _b, type LazyNotify } from '../batch'
+import { _b } from '../batch'
 import { _claimUserData, _forUser, _held, _holds, _holdsInstance, _holdsUntil, _NO_USERS, _resetState, type WithUsers } from '../internal'
 
 const NO_USERS = expect.stringMatching(/^\[Pyreon\] resetScope\(\) was not found in the app .*Set `users: true` in the options of zero\(\)/) as string
@@ -43,7 +43,7 @@ function register(): number {
 }
 
 /** Puts hooks of its own into the core, lets an effect and a computed throw, and ends an effect and a listener. */
-function askedHooks(): { asked: string[]; told: string[]; eager: boolean } {
+function askedHooks(): { asked: string[]; told: string[] } {
   const asked: string[] = []
   const told: string[] = []
   const { h, t, w } = _b
@@ -63,11 +63,8 @@ function askedHooks(): { asked: string[]; told: string[]; eager: boolean } {
       throw new Error('computed')
     })
     half()
-    const source = signal(0)
-    const same = computed(() => source(), { equals: Object.is })
-    same()
 
-    return { asked, told, eager: (source as unknown as { _s1: LazyNotify })._s1._e !== undefined }
+    return { asked, told }
   } finally {
     Object.assign(_b, { h, t, w })
     setErrorHandler(undefined as never)
@@ -194,7 +191,6 @@ describe('a build without users', () => {
     const hooks = askedHooks()
     expect(hooks.told).toEqual(['effect', 'computed'])
     expect(hooks.asked).toEqual([])
-    expect(hooks.eager).toBe(false)
   })
 
   it('what is stored keeps its note: an app on the same origin may sign the user out', () => {
@@ -215,5 +211,4 @@ it.each([undefined, true])('with %s, as in every other build, everything registe
   const hooks = askedHooks()
   expect(hooks.told).toEqual([])
   expect(new Set(hooks.asked)).toEqual(new Set(['an error', 'a computed that threw', 'a run']))
-  expect(hooks.eager).toBe(true)
 })
