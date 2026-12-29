@@ -4714,6 +4714,7 @@ Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 | [`useUrlState` takes what `defineSearch` made](#useurlstate-takes-what-definesearch-made) | url-state | every `useUrlState(…)` with a schema or a function |
 | [`throwOnError` gives the error to a boundary](#throwonerror-gives-the-error-to-a-boundary) | query | apps that set `throwOnError` |
 | [A graph spreads over its chart](#a-graph-spreads-over-its-chart) | charts | apps with a `<GraphChart>` whose `graph` sets `repulsion` or `gravity` |
+| [Server code has the values of the `.env` files](#server-code-has-the-values-of-the-env-files) | zero, zero-cli | Zero apps with an `.env` file |
 | [An app that only mounts takes over no query data](#an-app-that-only-mounts-takes-over-no-query-data) | query, vite-plugin | apps that call `mount()` on pages rendered by `@pyreon/server` in another project |
 | [Libraries with compiled output are built again](#libraries-with-compiled-output-are-built-again) | compiler, runtime-dom | authors of component libraries that publish compiled Pyreon output |
 | [A value in a native text is `null` or `undefined`](#a-value-in-a-native-text-is-null-or-undefined) | i18n, native-compiler | iOS and Android apps that hand `t()` a value which can be both |
@@ -4943,6 +4944,15 @@ The nodes of a `<GraphChart>` with the force layout take about half of the chart
   ```
 
 ### Builds in 0.62
+
+#### Server code has the values of the `.env` files
+
+**What changed.** On your machine, loaders, API routes, actions, middleware and prerendered pages read the values of `.env`, `.env.local`, `.env.[mode]` and `.env.[mode].local` from `process.env`, with `zero dev`, `zero build`, `zero preview` and `vite`. A variable of your shell wins. A deployed server has what its host sets.
+
+**By hand:**
+
+- Look at what these files set, `.env.production` too: a page that `zero build` prerenders has these values now.
+- If your `vite.config.ts` has the block `Object.assign(process.env, loadEnv(…))`, remove it with its import. With the block, a changed value needs a new start of the dev server.
 
 #### An app that only mounts takes over no query data
 
