@@ -238,6 +238,27 @@ CSS with a function inside (`` css`color: ${(p) => p.theme.colors.primary};` ``)
 
 Converts a unistyle theme object (camelCase CSS properties plus shorthands such as `paddingX`, `borderRadiusTop` and `fullScreen`) into CSS. Rocketstyle `.theme()` values are rendered by passing it to `makeItResponsive` as the `styles` callback, so it runs once per breakpoint with that breakpoint's values. Numeric lengths go through `value()`, so they become rem.
 
+**Every CSS property has a key** in camel case: `scrollMarginTop`, `maskImage`, `strokeWidth`, `anchorName`. The sides of a border have two names, `borderWidthTop` and the CSS one, `borderTopWidth`. In development a key that is no property is named in the console.
+
+**A key with a hyphen is a CSS name already.** It is written as it is, with the value you give. Use it to set a CSS variable, or a property that only one browser has:
+
+```ts
+styles({
+  theme: {
+    '--gap': '8px',
+    padding: 'var(--gap)',
+    '-webkit-line-clamp': 3,
+  },
+  css,
+})
+```
+
+A plain number gets no unit there, because a variable can hold a plain number: write `'8px'`, not `8`.
+
+**The later key wins,** as in a stylesheet. `{ font: '1rem serif', lineHeight: 2 }` has the line height of 2, and the other way round `font` resets it. The keys of a variant or a state come after those of the base look.
+
+Since 0.62. In 0.61 about 200 properties have no key and are left out without a message, a key with a hyphen writes nothing, and of `font` and `lineHeight` the later key wins.
+
 ## Unit Helpers
 
 ### `stripUnit(value, unitReturn?)`

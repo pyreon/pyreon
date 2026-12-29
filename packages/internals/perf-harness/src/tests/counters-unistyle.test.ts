@@ -23,6 +23,7 @@ const css = (strings: TemplateStringsArray, ...values: unknown[]) => {
   for (let i = 0; i < values.length; i++) {
     out += String(values[i]) + (strings[i + 1] ?? '')
   }
+
   return out
 }
 
@@ -53,14 +54,11 @@ describe('unistyle.descriptor', () => {
     expect(count).toBeLessThan(30)
   })
 
-  it('falls back to full scan when no theme key matches propertyMap', async () => {
-    // `xxx` isn't a theme key in propertyMap — lookup produces zero matches,
-    // which tickles the fallback full-scan path.
-    const outcome = await perfHarness.record('fallback', () => {
+  it('touches no descriptor for a key that is not a CSS property', async () => {
+    const outcome = await perfHarness.record('own-key', () => {
       styles({ theme: { xxx: 1 } as never, css })
     })
-    expect(outcome.after['unistyle.descriptor.fallback-scan']).toBe(1)
-    // Full scan visits every descriptor — large count expected.
-    expect(outcome.after['unistyle.descriptor']).toBeGreaterThan(100)
+    expect(outcome.after['unistyle.styles']).toBe(1)
+    expect(outcome.after['unistyle.descriptor']).toBeFalsy()
   })
 })
