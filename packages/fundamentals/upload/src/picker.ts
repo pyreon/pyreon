@@ -2,6 +2,7 @@
 // pyreon-lint-disable-file pyreon/no-raw-addeventlistener -- a detached input is made only when open() runs in the browser; its listeners are removed by dispose()
 // pyreon-lint-disable-file pyreon/prefer-isserver -- a detached input is made only when open() runs in the browser; its listeners are removed by dispose()
 import { getCurrentScope, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 
 export interface FilePickerOptions {
   multiple?: boolean
@@ -36,9 +37,14 @@ export interface FilePicker {
  * @example typeof useFilePicker({ accept: ['image/*'] }).open // => 'function'
  */
 export function useFilePicker(options: FilePickerOptions = {}): FilePicker {
+  return _lastingWith(useFilePicker, options, makeFilePicker)
+}
+
+function makeFilePicker(options: FilePickerOptions): FilePicker {
   const files = signal<File[]>([])
   let input: HTMLInputElement | null = null
   let detached: HTMLInputElement | null = null
+  let made: string | undefined
 
   const onChange = (event: Event): void => {
     const el = event.target as HTMLInputElement
@@ -49,6 +55,9 @@ export function useFilePicker(options: FilePickerOptions = {}): FilePicker {
     options.onPick?.(picked)
   }
   const onCancel = (): void => options.onCancel?.()
+  const ref = (el: HTMLInputElement | null): void => {
+    input = el
+  }
 
   const attrs = (): Record<string, unknown> => ({
     type: 'file',
@@ -86,12 +95,19 @@ export function useFilePicker(options: FilePickerOptions = {}): FilePicker {
   return {
     open() {
       if (typeof document === 'undefined') return
+      const wanted = JSON.stringify(attrs())
+
+      // Another one for other options.
+      if (wanted !== made) dispose()
+      made = wanted
       const el = input ?? (detached ??= makeDetached())
 
       el.click()
     },
     files: () => files(),
-    inputProps: { ...attrs(), onChange, onCancel, ref: (el: HTMLInputElement | null) => { input = el } },
+    get inputProps() {
+      return { ...attrs(), onChange, onCancel, ref }
+    },
     dispose,
   }
 }

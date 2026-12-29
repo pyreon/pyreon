@@ -1,5 +1,6 @@
 import { chartsCompiler, chartsPlugin } from './charts-plugin'
 import { hooksPlugin } from './first-party-plugins'
+import { madeElement } from '../binding'
 import { createCompiler, transform, SUPPORTED_PLUGIN_API_VERSIONS, NATIVE_COMPILER_PLUGIN_API_VERSION, swiftBackend, type CompilerModule, type CompilerPlugin } from '../index'
 import { parsePyreon } from '../parse'
 import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable, validateKotlin, validateSwiftTypecheck, validateSwiftWithStubs } from '../validate'
@@ -17,12 +18,7 @@ const badge: CompilerPlugin<never> = {
     for (const component of module.components) {
       const expr = component.returnExpr
       if (expr.kind === 'jsx-element' && expr.tag === 'ReleaseBadge') {
-        component.returnExpr = {
-          kind: 'jsx-element',
-          tag: 'Text',
-          attrs: [],
-          children: [{ kind: 'text', value: 'Ready for release' }],
-        }
+        component.returnExpr = madeElement('Text', [], [{ kind: 'text', value: 'Ready for release' }], expr)
       }
     }
   },

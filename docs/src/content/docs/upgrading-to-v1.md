@@ -2306,7 +2306,7 @@ With email:
 2. Set `APP_URL` in production to the public address of the app.
 3. If your production app called `/api/email/welcome`, call `sendEmail()` from your server code instead.
 
-With either integration, copy the `loadEnv` import and the block below the imports from `vite.config.ts`. The dev server then gives server code the values in `.env.local`. Only the dev server loads that file.
+With either integration, copy the `loadEnv` import and the block below the imports from `vite.config.ts`. The dev server then gives server code the values in `.env.local`. Only the dev server loads that file. Since 0.62 the block is not needed any more: server code [has the values of the `.env` files](/docs/zero#env-files-processenv-in-server-code) without it.
 
 In every project, add these lines to `.gitignore`. If a file with keys is already in git, run `git rm --cached` on it and replace the keys it holds.
 

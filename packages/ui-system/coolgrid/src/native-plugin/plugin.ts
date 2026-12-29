@@ -30,6 +30,7 @@
 // ============================================================================
 
 import {
+  madeElement,
   type AttrIR,
   type CompilerPlugin,
   type ElementLowering,
@@ -87,7 +88,8 @@ export function coolgridToStack(e: JsxElementIR): JsxElementIR {
     attrs.push(a)
   }
   attrs.push(directionAttr(dir))
-  return { ...e, tag: 'Stack', attrs }
+
+  return madeElement('Stack', attrs, e.children, e)
 }
 
 /** The default coolgrid column count. A `<Col size>` is a span out of this.
@@ -131,7 +133,7 @@ export function colToStack(e: JsxElementIR, dropTestId = false): JsxElementIR {
     (a) => !(a.kind === 'attr' && (STRIP.has(a.name) || (dropTestId && a.name === 'data-testid'))),
   )
   attrs.push(directionAttr('column'))
-  return { ...e, tag: 'Stack', attrs }
+  return madeElement('Stack', attrs, e.children, e)
 }
 
 function warnNonLiteralSize(e: JsxElementIR, ctx: EmitContext): void {

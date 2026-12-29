@@ -35,7 +35,7 @@ import { workspaceResolvePlugin } from '../discover/workspace-packages'
 import { componentKey, type ComponentIntelligence } from '../core'
 import { atlasDevPlugin, builtinMethods, type RpcMethod } from '../dev/plugin'
 import { catalogIds, type CatalogEntrySource } from '../dev/catalog-module'
-import { appDir, loadZeroStack, missingStackMessage, projectDirs, PYREON_OPTIONS, zeroOptions } from '../dev/zero-app'
+import { appDir, loadZeroStack, projectDirs, PYREON_OPTIONS, stackError, zeroOptions } from '../dev/zero-app'
 import { loadProjectViteConfig, projectConfigFields, tailwindSourcePlugin } from '../dev/project-vite'
 import { BAKED_RPC_DIR, bakeRpc, splitBakedRpc } from './bake'
 import { collectEntries } from './entries'
@@ -250,8 +250,8 @@ export async function buildStatic(options: BuildOptions = {}): Promise<BuildResu
   let build: ViteBuild
   try {
     build = ((await import('vite')) as unknown as { build: ViteBuild }).build
-  } catch {
-    throw new Error(missingStackMessage('build', 'Vite'))
+  } catch (error) {
+    throw stackError(error, 'build', 'vite')
   }
   const stack = await loadZeroStack('build')
   const app = appDir()

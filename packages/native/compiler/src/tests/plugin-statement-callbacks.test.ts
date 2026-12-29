@@ -1,4 +1,5 @@
 import { createCompiler } from '../compiler'
+import { madeIdentifier } from '../binding'
 import type { CompilerPlugin } from '../plugin'
 import type { StatementIR, TypeIR } from '../types'
 import { isKotlincAvailable, validateKotlin } from '../validate'
@@ -15,7 +16,7 @@ function compile(fail = false) {
   let after: TypeIR | undefined
   let thrown: string | undefined
   const body: StatementIR[] = [
-    { kind: 'let', name: 'local', expr: { kind: 'identifier', name: 'input' } },
+    { kind: 'let', name: 'local', expr: madeIdentifier('input') },
     ...(fail
       ? [
           {
@@ -32,7 +33,7 @@ function compile(fail = false) {
       : [
           {
             kind: 'if' as const,
-            cond: { kind: 'identifier' as const, name: 'local' },
+            cond: madeIdentifier('local'),
             then: [
               {
                 kind: 'return' as const,
@@ -40,7 +41,7 @@ function compile(fail = false) {
                   kind: 'call' as const,
                   callee: {
                     kind: 'member' as const,
-                    object: { kind: 'identifier' as const, name: 'sink' },
+                    object: madeIdentifier('sink'),
                     property: 'set',
                   },
                   args: [{ kind: 'literal' as const, value: 'ready' }],
@@ -84,7 +85,8 @@ function compile(fail = false) {
             if (!fail) throw error
             thrown = String(error)
           }
-          after = ctx.inferType({ kind: 'identifier', name: 'local' })
+          after = ctx.inferType(madeIdentifier('local'))
+
           return `val callback: (String) -> Unit = acmeDone@ { input ->\n${lines.map((line) => `    ${line}`).join('\n')}\n  }`
         },
       },

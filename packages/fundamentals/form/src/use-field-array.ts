@@ -1,5 +1,6 @@
 import type { Computed, Signal } from '@pyreon/reactivity'
 import { computed, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { startsOver } from './start-over'
 
 export interface FieldArrayItem<T> {
@@ -61,6 +62,10 @@ const backTo =
  * // tags.items() — array of { key, value } for keyed rendering
  */
 export function useFieldArray<T>(initial: T[] = []): UseFieldArrayResult<T> {
+  return _lasting(useFieldArray, null, () => makeFieldArray(initial))
+}
+
+function makeFieldArray<T>(initial: T[]): UseFieldArrayResult<T> {
   const makeItem = itemMaker<T>()
   const items = signal<FieldArrayItem<T>[]>(initial.map(makeItem))
   // The rows are what the user typed: a list that stays on the page starts again at a sign-out.

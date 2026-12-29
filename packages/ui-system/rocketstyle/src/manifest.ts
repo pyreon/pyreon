@@ -141,7 +141,7 @@ const Card = rs({ name: 'Card', component: Element })
       signature:
         '(opts: { name?; component?; provider?: boolean; consumer?: ConsumerCb; inversed?: boolean; passProps?: string[]; DEBUG?: boolean }) => RocketStyleComponent',
       summary:
-        "Reconfigure the builder: rename (`name` → `displayName`), swap the base (`component`), wire parent-child pseudo-state context (`provider: true` exposes this component's hover/focus/pressed state to descendants; `consumer` takes the parent provider's pseudo-state and dimension values and returns this component's `state` / `size` / … or `pseudo`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (`inversed: true` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (`passProps`), and toggle dev-only `console.debug` render logging (`DEBUG`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored.",
+        "Reconfigure the builder: rename (`name` → `displayName`), swap the base (`component`), wire parent-child pseudo-state context (`provider: true` exposes this component's hover/focus/pressed state to descendants, and to its own `.styles()` in `$rocketstate.pseudo`, beside the flags from props or its own parent; `consumer` takes the parent provider's pseudo-state and dimension values and returns this component's `state` / `size` / … or `pseudo`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (`inversed: true` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (`passProps`), and toggle dev-only `console.debug` render logging (`DEBUG`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored.",
       example: `// Parent provides its pseudo-state; child derives its own state from it
 const ButtonGroup = Button.config({ provider: true })
 const ButtonIcon = rs({ name: 'ButtonIcon', component: Element })
@@ -205,14 +205,14 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
     // mode(light, dark) picks per active mode — one definition, both modes
     backgroundColor: mode('#ffffff', '#1a1a1a'),
     color: mode('#1a1a1a', '#e0e0e0'),
-    borderWidthTop: 1,                        // unistyle naming, NOT borderTopWidth
+    borderWidthTop: 1,
+    '--gap': '8px',                           // a CSS variable, under its own name
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },
   }))`,
       mistakes: [
         'Chaining an empty `.theme({})` — a no-op that merges nothing; skip `.theme()` entirely when a component has no base styles',
         'Treating the second callback argument as a string — in `.theme()` and dimension callbacks `mode` is the `mode(light, dark)` HELPER function (`backgroundColor: mode("#fff", "#333")`), not `"light" | "dark"`; the resolved string form lives on `.attrs()` callbacks\' `helpers.mode`',
-        'Using CSS-spec property order — rocketstyle themes use the unistyle convention (`borderWidthTop`, `borderColorLeft`), NOT `borderTopWidth` / `borderLeftColor`',
         'Expecting `:hover` styles to apply only to interactive components — `hover` theme compiles to an UNCONDITIONAL `:hover` rule on every component that defines it; only `cursor: pointer` is gated on `onClick` / `href`',
         'Annotating the callback parameter with a shape the theme does not have — every `.theme()` callback used to silently match the OBJECT arm (`Partial<Record<string, unknown>>` accepts any function), so `(t: Anything) =>` compiled unchecked; callbacks are now checked against the bound theme — bind it with `.withTheme<Tokens>()`',
         'Passing unitless numbers to `mode()` under `init({ cssVariables: true })` — `mode(8, 12)` is emitted verbatim into the CSS var with no unit applied (dev warns); pass unit-complete values (`mode("8px", "12px")`)',
@@ -255,7 +255,7 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
       signature:
         '(values: Record<string, object | ((theme) => object)> | ((theme, mode, css) => Record<string, object>)) => RocketStyleComponent',
       summary:
-        'Multi-value dimension definition methods (from the default dimension map). `.multiple({...})` drives the `multiple` prop, `.modifiers({...})` drives `modifier` — both accept an ARRAY of active values at the call site (`multiple={["rounded", "shadow"]}`), all of which compose onto the theme. `.multiple()` is how a ONE-OFF LOOK is expressed: a named, typed modifier on the component (`Grid.multiple({ threeUp: { gridTemplateColumns: { md: "repeat(3, minmax(0, 1fr))" } } })` → `<Grid multiple="threeUp" />`), never CSS through a prop. A slice takes every value form a `.theme()` value takes (single value, mobile-first array, breakpoint object, `mode()` pair) and the `hover` / `focus` / `active` / `disabled` / `pressed` / `readOnly` groups; with a typed `StylesDefault` its keys are checked. A list may hold falsy entries, which are skipped (`multiple={["threeUp", compact() && "dense"]}`), so the memo and class are those of the list without them; a signal-driven list swaps the class on the same node. Slices merge in list order after state / size / variant, so a modifier beats them and the base theme; a responsive slice wins from its first breakpoint up and keeps the earlier value below it. Under `useBooleans: true` each value is also a boolean prop (`<Grid threeUp />`). `modifiers` is additionally a TRANSFORM dimension: its value functions receive the theme ACCUMULATED from all prior dimensions, so a modifier can derive from the active state (e.g. `outlined` reading the current state\'s `backgroundColor`). Custom dimensions opt into the same behaviors via `{ multi: true }` / `{ transform: true }`.',
+        'Multi-value dimension definition methods (from the default dimension map). `.multiple({...})` drives the `multiple` prop, `.modifiers({...})` drives `modifier` — both accept an ARRAY of active values at the call site (`multiple={["rounded", "shadow"]}`), all of which compose onto the theme. `.multiple()` is how a ONE-OFF LOOK is expressed: a named, typed modifier on the component (`Grid.multiple({ threeUp: { gridTemplateColumns: { md: "repeat(3, minmax(0, 1fr))" } } })` → `<Grid multiple="threeUp" />`), never CSS through a prop. A slice takes every value form a `.theme()` value takes (single value, mobile-first array, breakpoint object, `mode()` pair) and the `hover` / `focus` / `active` / `disabled` / `pressed` / `readOnly` groups; with a typed `StylesDefault`, a slice in which no key is a CSS property is a type error (a value for the component\'s own `.styles()` may stand beside others). A list may hold falsy entries, which are skipped (`multiple={["threeUp", compact() && "dense"]}`), so the memo and class are those of the list without them; a signal-driven list swaps the class on the same node. Slices merge in list order after state / size / variant, so a modifier beats them and the base theme; a responsive slice wins from its first breakpoint up and keeps the earlier value below it. Under `useBooleans: true` each value is also a boolean prop (`<Grid threeUp />`). `modifiers` is additionally a TRANSFORM dimension: its value functions receive the theme ACCUMULATED from all prior dimensions, so a modifier can derive from the active state (e.g. `outlined` reading the current state\'s `backgroundColor`). Custom dimensions opt into the same behaviors via `{ multi: true }` / `{ transform: true }`.',
       example: `const Box = rs({ name: 'Box', component: Element })
   .multiple({
     rounded: { borderRadius: 999 },
@@ -484,7 +484,7 @@ resolveModeVar('#ff0000', 'dark')              // '#ff0000' — passthrough`,
     },
     {
       label: 'Layout vs CSS split',
-      note: 'With Element-based bases, layout props go in `.attrs()` (`tag`, `direction`, `alignX`, `alignY`, `gap`, `block`) and visual CSS goes in `.theme()`. CSS property names follow the unistyle convention (`borderWidthTop`, not `borderTopWidth`).',
+      note: 'With Element-based bases, layout props go in `.attrs()` (`tag`, `direction`, `alignX`, `alignY`, `gap`, `block`) and visual CSS goes in `.theme()`. CSS property names are the CSS names in camel case, plus the short forms of unistyle (`paddingX`, `size`).',
     },
     {
       label: 'Cache keys post-normalization',

@@ -6,14 +6,14 @@ import { _isVNode } from '@pyreon/core/internal'
 import { computed } from '@pyreon/reactivity'
 import type { TabProps, TabsProps } from '../types/navigation'
 import { Icon } from './Icon'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { classAfter, contentOf, draw, isLive, valueOf } from './passthrough'
 
 /**
  * `<Tab>` — one entry of a `<Tabs>`. `<Tabs>` reads its props and children
  * directly and never mounts the `<Tab>` element itself; rendered anywhere else
  * it is a transparent wrapper around its children.
  */
-export const Tab = (props: TabProps): VNode => h(Fragment, null, props.children)
+export const Tab = (props: TabProps): VNode => h(Fragment, null, contentOf(props, 'children'))
 
 /**
  * The breakpoint is `useSizeClass()`'s (600px), the same one the native
@@ -35,26 +35,24 @@ const TABS_CSS =
 
 interface TabEntry {
   value: string
-  label: unknown
-  icon: string | undefined
-  testId: string | undefined
+  /** The `<Tab>`'s own props. A label or an icon can change while the tab stays, so they are read where they are shown. */
+  props: Readonly<Record<string, unknown>>
+  /** It comes out of an accessor, so another `<Tab>` with other props can take its place. */
+  live: boolean
   /** Normalized to an array, which a reactive accessor may return as-is. */
   content: VNodeChild[]
 }
-
-/** A label/icon prop the compiler may have emitted as a reactive thunk. */
-const readProp = (v: unknown): unknown => (typeof v === 'function' ? (v as () => unknown)() : v)
 
 /**
  * The `<Tab>` children, flattened through arrays, fragments and the
  * compiler's accessor-wrapped children. Anything that is not a `<Tab>` is
  * dropped with a dev warning — a stray node in a tab bar has nowhere to go.
  */
-function collectTabs(children: unknown, out: TabEntry[]): TabEntry[] {
+function collectTabs(children: unknown, out: TabEntry[], live: boolean): TabEntry[] {
   if (children === null || children === undefined || typeof children === 'boolean') return out
-  if (typeof children === 'function') return collectTabs((children as () => unknown)(), out)
+  if (typeof children === 'function') return collectTabs((children as () => unknown)(), out, true)
   if (Array.isArray(children)) {
-    for (const c of children) collectTabs(c, out)
+    for (const c of children) collectTabs(c, out, live)
     return out
   }
   if (_isVNode(children)) {
@@ -62,16 +60,16 @@ function collectTabs(children: unknown, out: TabEntry[]): TabEntry[] {
       return collectTabs(
         children.children.length > 0 ? children.children : children.props.children,
         out,
+        live,
       )
     }
     if ((children.type as unknown) === Tab) {
       const p = children.props as Record<string, unknown>
-      const content = children.children.length > 0 ? children.children : p.children
+      const content = children.children.length > 0 ? children.children : contentOf(p, 'children')
       out.push({
-        value: String(readProp(p.value)),
-        label: p.label,
-        icon: typeof p.icon === 'string' ? p.icon : undefined,
-        testId: typeof p['data-testid'] === 'string' ? (p['data-testid'] as string) : undefined,
+        value: String(valueOf(p.value)),
+        props: p,
+        live,
         content: Array.isArray(content) ? (content as VNodeChild[]) : [content as VNodeChild],
       })
 
@@ -106,7 +104,7 @@ function collectTabs(children: unknown, out: TabEntry[]): TabEntry[] {
  * `value`: the others keep their button, their focus and their panel.
  */
 export const Tabs = (props: TabsProps): VNode => {
-  const tabs = computed(() => collectTabs(props.children, []))
+  const tabs = computed(() => collectTabs(props.children, [], isLive(props, 'children')))
   const uid = createUniqueId()
   // By value, not by position: a tab in front of it may come or go. A value
   // itself cannot be part of an id, because a space ends it in `aria-controls`.
@@ -132,8 +130,8 @@ export const Tabs = (props: TabsProps): VNode => {
   // reading it inside each binding is what keeps the selection live.
   const selected = (): string => {
     if (router !== undefined) return String(router.activeTab() ?? '')
-    const v = props.value
-    return String(typeof v === 'function' ? (v as () => string)() : v)
+
+    return String(valueOf(props.value))
   }
 
   const select = (value: string, reselect = false): void => {
@@ -189,7 +187,14 @@ export const Tabs = (props: TabsProps): VNode => {
 
   const button = (t: TabEntry): VNode => {
     const isSelected = (): boolean => selected() === t.value
-    const label = t.label
+    // A list keeps the button of a tab that stays, so the entry of today is looked up: its props can be new ones.
+    const today = (): TabEntry => (t.live ? (tabs().find((tab) => tab.value === t.value) ?? t) : t)
+    const own = (name: string, make: (value: unknown) => VNodeChild): VNodeChild => {
+      const read = (): VNodeChild => make(valueOf(today().props[name]))
+
+      return t.live || isLive(t.props, name) || typeof t.props[name] === 'function' ? read : read()
+    }
+
     return h(
       'button',
       {
@@ -200,13 +205,13 @@ export const Tabs = (props: TabsProps): VNode => {
         'aria-controls': idOf('panel', t.value),
         'aria-selected': () => (isSelected() ? 'true' : 'false'),
         tabindex: () => (isSelected() || isFallback(t) ? 0 : -1),
-        'data-testid': t.testId,
+        'data-testid': own('data-testid', (id) => id as string | undefined),
         // A click on the active tab re-selects it (router tabs pop to root);
         // arrow-key activation never does.
         onClick: () => select(t.value, true),
       },
-      t.icon !== undefined ? h(Icon, { name: t.icon }) : null,
-      h('span', null, typeof label === 'function' ? () => String(readProp(label)) : String(label)),
+      own('icon', (icon) => (typeof icon === 'string' ? h(Icon, { name: icon }) : null)),
+      h('span', null, own('label', String)),
     )
   }
 
@@ -233,19 +238,19 @@ export const Tabs = (props: TabsProps): VNode => {
         'aria-labelledby': idOf('tab', t.value),
         hidden: () => selected() !== t.value,
       },
-      () =>
-        mounted() ? (router !== undefined ? [router.withTab(t.value, () => t.content)] : t.content) : null,
+      () => {
+        if (!mounted()) return null
+
+        return router === undefined ? t.content : [router.withTab(t.value, () => t.content)]
+      },
     )
   }
   const each = (render: (t: TabEntry) => VNode): VNode => h(For<TabEntry>, { each: tabs, by: (t) => t.value, children: render })
 
-  return h(
+  return draw(
     'div',
-    {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      class: props.class === undefined ? 'pyreon-tabs' : `pyreon-tabs ${props.class}`,
-      style: mergePassthroughStyle({}, props),
-    },
+    props,
+    { attrs: (bind) => ({ class: bind('class', classAfter('pyreon-tabs')) }) },
     h('style', null, TABS_CSS),
     h('div', { role: 'tablist', class: 'pyreon-tabs__list', onKeyDown }, each(button)),
     h('div', { class: 'pyreon-tabs__panels' }, each(panel)),
