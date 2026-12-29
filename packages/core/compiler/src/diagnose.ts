@@ -3001,7 +3001,7 @@ const geometry = () => props.shape
     pattern: /What a visitor types into this <\w+> before the page is hydrated is lost/,
     diagnose: () => ({
       cause:
-        'A page of the server can be filled in before its JavaScript has loaded. Hydration keeps that only in an app that has asked for it: the compiler does so when it sees a field in the source, like `<input>`, `h("textarea")`, `<Element tag="select">` or a field of `@pyreon/primitives`. It cannot see a tag that is only known when the app runs.',
+        'A page of the server can be filled in before its JavaScript has loaded. Hydration keeps that only in an app that has asked for it: the compiler does so when it sees a field in the source, like `<input>`, `h("textarea")`, `<Element tag="select">` or a field component of a Pyreon package. It cannot see a tag that is only known when the app runs.',
       fix: 'Call `trackVisitorChanges()` once, before `hydrateRoot()`.',
       fixCode: "import { trackVisitorChanges } from '@pyreon/runtime-dom'\n\ntrackVisitorChanges()",
     }),

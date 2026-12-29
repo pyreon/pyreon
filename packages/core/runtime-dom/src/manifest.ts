@@ -336,7 +336,7 @@ name() // what the visitor had typed by now`,
         'Expecting a `click` handler to run for a box that was ticked before hydration: listen to `change`',
       ],
       seeAlso: ['hydrateRoot', 'trackSelectOptions'],
-      since: '0.62.0',
+      since: 'next',
     },
     {
       name: '__PYREON_DEVTOOLS__',
