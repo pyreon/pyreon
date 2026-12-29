@@ -162,6 +162,11 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'e2e/ssr-node.spec.ts',
     evidence: 'server loader: SSR runs it in-process',
   },
+  'The stylesheets of a page': {
+    kind: 'e2e',
+    spec: 'e2e/zero-page-styles.spec.ts',
+    evidence: 'each page has the styles of its layouts and its own',
+  },
   Link: {
     kind: 'e2e',
     spec: 'e2e/ssr-node.spec.ts',

@@ -534,6 +534,29 @@ Every page is written into the project's `index.html`. Three comments say where 
 
 Since 0.62 dev, the static build and the built server follow one rule for a comment that is missing: the head tags go before `</head>`, the page inside the element with `id="app"` (in place of what it holds), the scripts before `</body>`. When a part has no place, for example with neither `<!--pyreon-app-->` nor an element with `id="app"`, the build stops, and dev answers, with an error that names the comment to add. `mode: 'spa'` needs none of the comments; an `index.html` without `<!--pyreon-scripts-->` holds the script tag of the client entry itself, in every mode.
 
+### The stylesheets of a page
+
+A layout, a page or a component imports a stylesheet, and the HTML of every page that uses it links the file:
+
+```tsx title="src/routes/members/index.tsx"
+import './members.css'
+
+export default function Members() {
+  return <main class="members">…</main>
+}
+```
+
+Since 0.62 a built page links what its layouts and the page itself import, with everything that those import, so it has its styles from the first paint and without JavaScript. That holds for prerendered pages, for server-rendered ones (string, streaming, ISR), for error pages and the not-found page. The stylesheets of other pages are not among them.
+
+- **Order.** The client entry, the layouts, the page. What a file imports comes before its own rules. A click in the app adds the stylesheets of the next page in the same order.
+- **Once.** The app in the browser finds the links of the HTML: it asks for no file twice, and the links stay when the page changes.
+- **Layouts.** The layouts, the error pages and the not-found page load with the list of routes, so their styles are one file, on every page.
+- **On demand.** A stylesheet that only an island or a `lazy()` component imports comes with the script of that component.
+- **Hints.** `ssg: { earlyHints: true }` names the stylesheets of a page as well.
+- **Your own server entry.** `createServer` links the stylesheets. A `src/entry-server.ts` that answers without it gives [`clientStyles`](/docs/server#stylesheets-of-the-built-client) to its own `createHandler`. When every page is islands-only, no script brings the stylesheets either, and the build says so.
+
+A page with `renderMode = 'spa'` links the stylesheet of the client entry, and gets its own with its script. In dev all stylesheets come with the scripts.
+
 ### SSR (Server-Side Rendering)
 
 The default mode. Pages are rendered on the server for every request and hydrated on the client. SSR auto-bundles the server handler to `dist/server/entry-server.js` at build time and dispatches to platform adapters (vercel / cloudflare / netlify / node / bun). See the dedicated **[SSR & ISR reference](/docs/ssr)** for the build pipeline, loaders, streaming, runtime caching, the synthetic-vs-user-entry contract, and per-platform deployment.
@@ -732,7 +755,7 @@ zero({
 
 `hydrate` must be a string literal (`'islands'` or `'app'`, in a rule too), and a page that renders `'spa'` (by its own `renderMode`, a layout, `routeRules` or the app mode) cannot be islands-only: it has no server HTML to keep. Both fail when the routes module loads, naming the file or the rule. A build whose route files and rules never declare `hydrate` compiles this support out of `startClient`.
 
-**When every page is islands-only** (a content site: `export const hydrate = 'islands'` on the root `_layout`, or a `'/**'` rule), no page ever starts the app, and the production client build carries none of it: the client routes module is empty, and `startClientLazy`'s app path, with the router, compiles out. The islands runtime is one chunk. Keep the same entry; nothing changes in the code.
+**When every page is islands-only** (a content site: `export const hydrate = 'islands'` on the root `_layout`, or a `'/**'` rule), no page ever starts the app, and the production client build carries none of it: the client routes module is empty, and `startClientLazy`'s app path, with the router, compiles out. The islands runtime is one chunk. Keep the same entry; nothing changes in the code. The images, fonts and stylesheets that the pages use are in the build output. Import an image in the page itself: one that only a `.server.ts` loader imports, or that the page names with `new URL('./photo.jpg', import.meta.url)`, is not there. Keep what only the server uses in a file of its own: a file from which a page imports counts as a whole.
 
 **Dev.** Islands-only pages render through dev SSR like any page. The browser never loads their route code, so there is nothing to hot-swap when the route, its layout or a component the server rendered changes: the page reloads instead, to get the new server HTML. App pages are unaffected.
 
@@ -809,7 +832,7 @@ zero({
     speculationRules: 'prefetch', // or 'prerender' — Chrome Speculation Rules; near-instant MPA navs
     viewTransitions: true,        // cross-document View Transitions (@view-transition CSS, zero JS)
     cssMode: 'asset',             // styler CSS as content-hashed shared files instead of inlined per page
-    earlyHints: true,             // per-path Link: modulepreload entries in _headers → HTTP 103 on CF/Netlify
+    earlyHints: true,             // per-path Link: preload entries in _headers → HTTP 103 on CF/Netlify
   },
 })
 ```
@@ -817,7 +840,7 @@ zero({
 - `speculationRules` injects a list rule (moderate eagerness) into every prerendered page naming its links to other prerendered pages only, so speculation never reaches a server-rendered route; unsupported browsers ignore it.
 - `viewTransitions` opts prerendered pages into cross-document View Transitions — MPA navigations animate with zero JS in supporting browsers.
 - `cssMode: 'asset'` extracts the styler's per-page inline `<style>` into a content-hashed `assets/pyreon-ssg.<hash>.css` that the page links — one file per distinct rule set, so pages whose render used the same styles share one browser-cached file. With `init({ cssVariables: true })` the variables of the theme are in a second file in front of it. (Each page's CSS is exactly the rules its own render used plus module-level `keyframes`/`createGlobalStyle`; it no longer depends on which pages were prerendered first.) No-op for projects without `@pyreon/styler`.
-- `earlyHints` appends per-path `Link: <chunk>; rel=modulepreload` entries to `_headers` (existing user `_headers` content is preserved); Cloudflare Pages and Netlify turn those into HTTP 103 Early Hints.
+- `earlyHints` appends per-path `Link` entries to `_headers`, `rel=modulepreload` for the scripts of a page and `rel=preload; as=style` for [its stylesheets](#the-stylesheets-of-a-page) (existing user `_headers` content is preserved); Cloudflare Pages and Netlify turn those into HTTP 103 Early Hints.
 
 ### ISR: tag-based invalidation + filesystem store
 
@@ -1941,7 +1964,7 @@ registerServiceWorker({
 ```
 
 - **Manifest** — `manifest.webmanifest` is emitted (defaults: `start_url`/`scope` = the app `base`, `display: 'standalone'`) and linked, with `theme-color`, into every page.
-- **Precache** — `sw.js` is generated **after** the output is final and before the deploy adapter stages it, listing exactly what shipped: every content-hashed file under `<base><assetsDir>/` (minus source maps and route OG images) plus, under `mode: 'ssg'`, every prerendered page. Any change to those files changes the worker bytes, which is what triggers an update.
+- **Precache** — `sw.js` is generated **after** the output is final and before the deploy adapter stages it, listing exactly what shipped: every content-hashed file under `<base><assetsDir>/` (minus source maps and route OG images) plus, under `mode: 'ssg'`, every prerendered page. In an app whose every page is islands-only, the list has the stylesheets of the prerendered pages, and no other files of single pages: the browser keeps those when it visits the page (next point). Any change to the listed files changes the worker bytes, which is what triggers an update.
 - **Runtime strategy** — navigations are **network-first** (fresh HTML online; an explicitly public last-seen page or a precached SSG page offline); same-origin requests under the hashed-asset prefix are **cache-first**; everything else is left to the browser.
 - **Private pages** — navigation responses are retained only with `Cache-Control: public`, no `private`/`no-store`/`no-cache`, and no user-dependent `Vary`. Session and preview responses stay online-only. Updating the worker deletes the older runtime cache that did not enforce this policy.
 - **Updates** — safe by default: a new worker **waits** until the old version's tabs close, so a running page never has its asset set swapped underneath it. `onUpdate(activate)` lets you ask the user; `activate()` activates the waiting worker and reloads once it takes control. `pwa.skipWaiting: true` opts into immediate activation.

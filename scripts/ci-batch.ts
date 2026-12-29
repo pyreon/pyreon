@@ -124,6 +124,8 @@ const WEIGHTS: Record<BatchProfile, Record<string, number>> = {
     'zero-hmr': 7,
     'zero-islands': 7,
     'zero-islands-only': 14,
+    // Measured locally; not yet measured in CI.
+    'zero-page-styles': 9,
   },
   scaffold: {
     'cpa-smoke-app-vercel': 8,

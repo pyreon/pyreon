@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { ComponentFn } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import type { ClientStartPreload, Middleware, ServerErrorHandler } from '@pyreon/server'
+import type { ClientStartPreload, ClientStyles, Middleware, ServerErrorHandler } from '@pyreon/server'
 import { createHandler } from '@pyreon/server'
 import type { CreateActionMiddlewareOptions } from './actions-core'
 import { createActionRerenderMiddleware } from './form-actions-server'
@@ -138,6 +138,13 @@ declare const __ZERO_SERVER_CONFIG__: ZeroConfig | undefined
 declare const __ZERO_CLIENT_PRELOAD__: ClientStartPreload | undefined
 
 /**
+ * The stylesheets that the pages of this app bring, read from the client build
+ * (`page-styles.ts`): the handler links those of the page that it renders.
+ * Undefined when the client entry links them all, and outside a zero build.
+ */
+declare const __ZERO_CLIENT_STYLES__: ClientStyles | undefined
+
+/**
  * The functions of the app's `zero({...})`, by name, when it holds any (see
  * `config-code.ts`). Undefined otherwise and outside a zero build.
  */
@@ -176,13 +183,13 @@ function readBuiltTemplate(): string | undefined {
 }
 
 /**
- * The template, client entry and client-start preloads every page handler of
- * {@link createServer} uses.
+ * The template, the client entry and the files of the built client that every
+ * page handler of {@link createServer} uses.
  */
 function resolveServerTemplate(options: CreateServerOptions): {
   resolvedTemplate: string | undefined
   resolvedClientEntry: string | false | undefined
-  clientPreload: ClientStartPreload | undefined
+  clientFiles: { clientPreload?: ClientStartPreload; clientStyles?: ClientStyles }
 } {
   // Production SSR template resolution (zero-config path): ONLY when the
   // caller customized neither `template` nor `clientEntry` do we auto-load the
@@ -213,15 +220,17 @@ function resolveServerTemplate(options: CreateServerOptions): {
   if (resolvedClientEntry === undefined && autoTemplate) {
     resolvedClientEntry = false
   }
-  // Client-start preloads only make sense for the BUILT client (its template
-  // carries the hashed entry, so `clientEntry` is false); a dev entry has no
-  // chunks to preload.
-  const clientPreload =
-    resolvedClientEntry === false && typeof __ZERO_CLIENT_PRELOAD__ !== 'undefined'
-      ? __ZERO_CLIENT_PRELOAD__
-      : undefined
+  // Its files only make sense for the BUILT client (its template carries the
+  // hashed entry, so `clientEntry` is false); a dev entry has none.
+  const built = resolvedClientEntry === false
+  const clientPreload = built && typeof __ZERO_CLIENT_PRELOAD__ !== 'undefined' ? __ZERO_CLIENT_PRELOAD__ : undefined
+  const clientStyles = built && typeof __ZERO_CLIENT_STYLES__ !== 'undefined' ? __ZERO_CLIENT_STYLES__ : undefined
 
-  return { resolvedTemplate, resolvedClientEntry, clientPreload }
+  return {
+    resolvedTemplate,
+    resolvedClientEntry,
+    clientFiles: { ...(clientPreload ? { clientPreload } : {}), ...(clientStyles ? { clientStyles } : {}) },
+  }
 }
 
 /** What {@link createServer} returns: a request handler with the purges of the pages it keeps. */
@@ -301,7 +310,7 @@ export function createServer(options: CreateServerOptions): ZeroServer {
     ...(config.base && config.base !== '/' ? { base: config.base } : {}),
   })
 
-  const { resolvedTemplate, resolvedClientEntry, clientPreload } = resolveServerTemplate(options)
+  const { resolvedTemplate, resolvedClientEntry, clientFiles } = resolveServerTemplate(options)
 
   // `og:image` injection is NOT applied here: it is per-request (absolute,
   // from the request origin unless `routeOg.siteUrl` is set) and this
@@ -324,7 +333,7 @@ export function createServer(options: CreateServerOptions): ZeroServer {
     ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
     ...(config.base && config.base !== '/' ? { base: config.base } : {}),
     ...(options.onError ? { onError: options.onError } : {}),
-    ...(clientPreload ? { clientPreload } : {}),
+    ...clientFiles,
   })
 
   // A no-JS action post re-renders its page through a handler whose ONLY
@@ -344,7 +353,7 @@ export function createServer(options: CreateServerOptions): ZeroServer {
         ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
         ...(config.base && config.base !== '/' ? { base: config.base } : {}),
         ...(options.onError ? { onError: options.onError } : {}),
-        ...(clientPreload ? { clientPreload } : {}),
+        ...clientFiles,
       }),
       options.routes,
       config.routeOg,
@@ -379,11 +388,11 @@ export function createServer(options: CreateServerOptions): ZeroServer {
         ...(resolvedClientEntry !== undefined ? { clientEntry: resolvedClientEntry } : {}),
         ...(config.base && config.base !== '/' ? { base: config.base } : {}),
         ...(options.onError ? { onError: options.onError } : {}),
-        ...(clientPreload ? { clientPreload } : {}),
+        ...clientFiles,
       }),
     isEndpoint,
     gate,
-    clientPreload,
+    clientFiles.clientPreload,
   )
   const handler = withPageCacheControl(withRouteOgMeta(pages, options.routes, config.routeOg), isEndpoint)
 

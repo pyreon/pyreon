@@ -48,8 +48,10 @@ import {
   serializeLoaderData,
   stringifyLoaderDataForScript,
 } from '@pyreon/router'
+import { _noteViews } from '@pyreon/router/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _requestCaughtError, _requestShowedFallback } from '@pyreon/runtime-server/internal'
+import { type ClientStyles, pageStylesheets } from './client-styles'
 import { provideRequestLocals } from './locals'
 import { navigationAnswer, pageRenderedWhole, pageStatus } from './page-status'
 import { markGatedPage } from './route-gate'
@@ -137,6 +139,8 @@ export interface RenderPageOptions {
    * emitted `<style>` is admitted by a strict `style-src 'nonce-…'` policy.
    */
   collectStyles?: ((nonce?: string) => string) | undefined
+  /** The stylesheets of the built client: the result then names the ones of this page (`stylesheets`). */
+  clientStyles?: ClientStyles | undefined
   /**
    * Middleware locals to bridge into the component tree (runtime SSR —
    * CSP nonce, auth user, etc.). Provided inside the request context so
@@ -236,6 +240,13 @@ export type RenderPageResult =
        */
       routeModules: string[]
       /**
+       * The addresses of the page's own stylesheets, in their order: those in
+       * `clientStyles` of the layouts and the page that rendered. An error page
+       * or a not-found page has its own and not those of the page it stands in
+       * for. Link them behind the client entry's (`TemplateData.styles`).
+       */
+      stylesheets: string[]
+      /**
        * `'islands'` when the matched chain declares `meta.hydrate: 'islands'`:
        * the head carries {@link ISLANDS_ONLY_MARKER}, and neither the loader
        * data nor `routeModules` are emitted. `'app'` otherwise.
@@ -269,6 +280,7 @@ export async function renderPage(
   return runWithRequestContext(async () => {
     const router = typeof routerOrFactory === 'function' ? routerOrFactory() : routerOrFactory
     if (options.locals) provideRequestLocals(options.locals)
+    if (options.clientStyles) _noteViews(router)
 
     try {
       markGatedPage(router)
@@ -359,7 +371,10 @@ export async function renderPage(
       ?? (globalThis as { __PYREON_STYLER_COLLECT__?: (nonce?: string) => string })
         .__PYREON_STYLER_COLLECT__
     const styleTag = collectStyles ? collectStyles(cspNonce) : ''
-    const styleIsEmpty = !styleTag || styleTag.indexOf('></style>') !== -1
+    const stylesheets = pageStylesheets(options.clientStyles, router)
+    // An empty tag keeps the place of the rules that the browser adds later:
+    // in front of the page's stylesheets, as on a page that has rules already.
+    const styleIsEmpty = !styleTag || (stylesheets.length === 0 && styleTag.indexOf('></style>') !== -1)
     const finalHead = styleIsEmpty ? head : `${styleTag}\n${head}`
 
     // The loaders still ran: their output is in `appHtml`. Only the blob a
@@ -403,6 +418,7 @@ export async function renderPage(
       showedFallback: _requestShowedFallback(),
       caughtError: _requestCaughtError() ?? null,
       routeModules,
+      stylesheets,
       hydrate: islandsOnly ? ('islands' as const) : ('app' as const),
     }
   }, { request: options.request })

@@ -29,7 +29,8 @@ import { type AstNode, moduleLang, walk } from './module-ast'
 const ACTIONS_MODULE = '@pyreon/zero/actions'
 /** Where the rewritten calls' helpers come from — internal, not public API. */
 const INTERNAL_MODULE = '@pyreon/zero/internal'
-const SERVER_FN = '__zeroDefineActionWithId'
+/** What the server's code of a module calls with the id and the handler of an action. */
+export const SERVER_FN = '__zeroDefineActionWithId'
 const CLIENT_FN = '__zeroActionStub'
 
 interface Edit {
@@ -100,6 +101,7 @@ function locateActions(
       const prop = callee.property as AstNode
       return obj.type === 'Identifier' && namespaces.has(obj.name as string) && prop.name === 'defineAction'
     }
+
     return false
   }
 
@@ -127,6 +129,7 @@ function locateActions(
     // stripped body (client) or is keyed independently only if reachable.
     return false
   })
+
   return { program, calls }
 }
 
@@ -217,5 +220,6 @@ export function transformServerActions(
   const imported = ssr
     ? `_defineActionWithId as ${SERVER_FN}`
     : `_actionStub as ${CLIENT_FN}`
+
   return `import { ${imported} } from ${JSON.stringify(INTERNAL_MODULE)};${out}`
 }
