@@ -29,6 +29,7 @@
 // persist.
 
 import { isClient } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 
 import { browserOnly } from './browser-only'
 import { createFilePicker } from './file-picker'
@@ -67,6 +68,10 @@ export interface UseImagePickerResult {
  * ```
  */
 export function useImagePicker(): UseImagePickerResult {
+  return _lastingWith(useImagePicker, undefined, makeImagePicker)
+}
+
+function makeImagePicker(): UseImagePickerResult {
   const pick = createFilePicker((input) => {
     input.accept = 'image/*'
   })

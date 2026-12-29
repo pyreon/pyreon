@@ -3,13 +3,12 @@ import {
   defineComponent,
   dispatchToErrorBoundary,
   popErrorBoundary,
-  propagateError,
   pushErrorBoundary,
   runWithHooks,
 } from '../component'
 import { h } from '../h'
-import { onErrorCaptured, onMount, onUnmount, onUpdate } from '../lifecycle'
-import type { ComponentFn, LifecycleHooks, VNode } from '../types'
+import { onMount, onUnmount } from '../lifecycle'
+import type { ComponentFn, VNode } from '../types'
 
 describe('defineComponent', () => {
   test('returns the exact same function (identity)', () => {
@@ -30,14 +29,10 @@ describe('runWithHooks', () => {
   test('captures all lifecycle hook types', () => {
     const mountFn = () => undefined
     const unmountFn = () => {}
-    const updateFn = () => {}
-    const errorFn = () => true
 
     const Comp: ComponentFn = () => {
       onMount(mountFn)
       onUnmount(unmountFn)
-      onUpdate(updateFn)
-      onErrorCaptured(errorFn)
       return h('div', null)
     }
 
@@ -45,8 +40,6 @@ describe('runWithHooks', () => {
     expect(vnode).not.toBeNull()
     expect(hooks.mount).toContain(mountFn)
     expect(hooks.unmount).toContain(unmountFn)
-    expect(hooks.update).toContain(updateFn)
-    expect(hooks.error).toContain(errorFn)
   })
 
   test('returns null vnode for component returning null', () => {
@@ -160,101 +153,6 @@ describe('runWithHooks', () => {
     const { hooks } = runWithHooks(() => h('div', null), {})
     expect(hooks.mount).toBeNull()
     expect(hooks.unmount).toBeNull()
-    expect(hooks.update).toBeNull()
-    expect(hooks.error).toBeNull()
-  })
-})
-
-describe('propagateError', () => {
-  test('returns true when handler returns true', () => {
-    const hooks: LifecycleHooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [() => true],
-    }
-    expect(propagateError(new Error('test'), hooks)).toBe(true)
-  })
-
-  test('returns false when no handlers', () => {
-    const hooks: LifecycleHooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [],
-    }
-    expect(propagateError(new Error('test'), hooks)).toBe(false)
-  })
-
-  test('returns false when handler returns undefined', () => {
-    const hooks: LifecycleHooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [() => undefined],
-    }
-    expect(propagateError(new Error('test'), hooks)).toBe(false)
-  })
-
-  test('stops at first handler returning true', () => {
-    let secondCalled = false
-    const hooks: LifecycleHooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [
-        () => true,
-        () => {
-          secondCalled = true
-          return true
-        },
-      ],
-    }
-    expect(propagateError('err', hooks)).toBe(true)
-    expect(secondCalled).toBe(false)
-  })
-
-  test('continues to next handler when first returns undefined', () => {
-    const calls: number[] = []
-    const hooks: LifecycleHooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [
-        () => {
-          calls.push(1)
-          return undefined
-        },
-        () => {
-          calls.push(2)
-          return true
-        },
-      ],
-    }
-    expect(propagateError('err', hooks)).toBe(true)
-    expect(calls).toEqual([1, 2])
-  })
-
-  test('passes the error to each handler', () => {
-    const errors: unknown[] = []
-    const hooks: LifecycleHooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [
-        (err) => {
-          errors.push(err)
-          return undefined
-        },
-        (err) => {
-          errors.push(err)
-          return true
-        },
-      ],
-    }
-    const testErr = new Error('propagated')
-    propagateError(testErr, hooks)
-    expect(errors).toEqual([testErr, testErr])
   })
 })
 

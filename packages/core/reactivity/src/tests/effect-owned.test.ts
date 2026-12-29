@@ -9,8 +9,8 @@
  * Bisect-verified: building `_effectOwned` as a plain `effect()` (scope
  * registration back, no owner-frame record) fails the first spec with
  * `expected false to be true` and the owner-frame spec with `expected 1 to be
- * +0`; the onUpdate and inner-effect specs stay green, because they pin what
- * it must KEEP doing.
+ * +0`; the inner-effect spec stays green, because it pins what it must KEEP
+ * doing.
  */
 import { effect, effectScope, getCurrentScope, onCleanup, setCurrentScope, setErrorHandler, signal } from '../index'
 import { _abortOwnerFrame, _closeOwnerFrame, _effectOwned, _openOwnerFrame } from '../internal'
@@ -38,27 +38,6 @@ describe('_effectOwned', () => {
     expect(runs).toBe(2)
     e!.dispose()
     expect(subs(x)).toBe(0)
-  })
-
-  test('re-runs notify the creating scope (onUpdate) exactly as effect() does', async () => {
-    const x = signal(0)
-    const scope = effectScope()
-    let updates = 0
-    scope.addUpdateHook(() => updates++)
-    const prev = getCurrentScope()
-    setCurrentScope(scope)
-    let e: { dispose(): void }
-    try {
-      e = _effectOwned(() => {
-        x()
-      })
-    } finally {
-      setCurrentScope(prev)
-    }
-    x.set(1)
-    await Promise.resolve()
-    expect(updates).toBe(1)
-    e!.dispose()
   })
 
   test('an aborted owner frame disposes it; a closed one leaves it to its owner', () => {

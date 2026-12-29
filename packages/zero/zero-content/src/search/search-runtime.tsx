@@ -1,4 +1,5 @@
 import { signal, computed } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { onMount, onUnmount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { Link } from '@pyreon/router'
@@ -327,15 +328,17 @@ export interface UseSearchOptions {
 export function useSearch(
   options: UseSearchOptions = {},
 ): UseSearchResult {
+  // Another index is another search.
+  return _lastingWith([useSearch, options.catalogUrl], options, makeSearch)
+}
+
+function makeSearch(options: UseSearchOptions): UseSearchResult {
   const open = signal(false)
   const query = signal('')
   const _results = signal<SearchResult[]>([])
   const status = signal<SearchStatus>('idle')
 
   const { catalogUrl, fetch: fetchFn } = options
-  const debounceMs = options.debounceMs ?? 150
-  const maxResults = options.maxResults ?? 8
-  const minQueryLength = Math.max(1, options.minQueryLength ?? 2)
 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   // The query of the latest run, and its number. A load that settles writes
@@ -343,7 +346,7 @@ export function useSearch(
   let searched = ''
   let latestRun = 0
 
-  const isTooShort = (q: string): boolean => q.length < minQueryLength
+  const isTooShort = (q: string): boolean => q.length < Math.max(1, options.minQueryLength ?? 2)
 
   const search = (): void => {
     const q = query.peek().trim()
@@ -361,7 +364,7 @@ export function useSearch(
     loadSearchIndex(catalogUrl, { fetch: fetchFn }).then(
       (ms) => {
         if (run !== latestRun) return
-        _results.set(ms.search(q).slice(0, maxResults))
+        _results.set(ms.search(q).slice(0, options.maxResults ?? 8))
         // Mark the search complete LAST — an empty `results` now means a
         // genuine no-match, so the empty state can show without flickering
         // during the in-flight window.
@@ -382,7 +385,7 @@ export function useSearch(
       if (debounceTimer !== null) clearTimeout(debounceTimer)
       // A cleared field drops the results and the running search at once.
       if (isTooShort(query.peek().trim())) search()
-      else debounceTimer = setTimeout(search, debounceMs)
+      else debounceTimer = setTimeout(search, options.debounceMs ?? 150)
     })
 
     const unsubOpen = open.subscribe(() => {

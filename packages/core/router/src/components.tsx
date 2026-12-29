@@ -376,6 +376,8 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
     if (comp) {
       const state = createViewState(router, routeOf, rec, depth, route)
       shown = state
+      router._views?.set(rec, state)
+
       return renderWithLoader(router, rec, comp, liveRouteProps(routeOf, rec, depth, route), state)
     }
 

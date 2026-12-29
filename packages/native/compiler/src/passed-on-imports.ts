@@ -13,7 +13,7 @@ import { applyEdits, type Edit } from './source-trace'
 type Node = any
 
 /** The files as written: the names of a package are the same for every target. */
-const AS_WRITTEN: SourceView = { key: 'as-written', rewrite: (source) => source }
+const AS_WRITTEN: SourceView = { key: 'as-written', rewrite: (source) => source, written: (name) => name }
 
 /** A module without one of these passes nothing on. */
 const PASSES_ON = /\bexport\s*(?:\*|\{|default\b)/
@@ -48,7 +48,7 @@ export function importPassedOnNamesDirectly(source: string, filename: string | u
   for (const stmt of parseModule(filename, source).program.body as Node[]) {
     if (stmt.type !== 'ImportDeclaration' || stmt.importKind === 'type' || !passing.has(stmt.source.value)) continue
     const text = directImport(stmt, source, index, index.resolve(filename, stmt.source.value)!.path)
-    if (text !== undefined) edits.push({ start: stmt.start, end: stmt.end, text })
+    if (text !== undefined) edits.push({ start: stmt.start, end: stmt.end, text, module: stmt.source.value })
   }
 
   return edits.length === 0 ? source : applyEdits(source, edits)

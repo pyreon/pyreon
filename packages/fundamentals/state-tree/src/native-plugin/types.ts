@@ -1,4 +1,4 @@
-import { substituteIdentifier, type DeclIR, type ExprIR, type ExtModuleItem, type MemberEmitScope, type TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { madeIdentifier, substituteIdentifier, type DeclIR, type ExprIR, type ExtModuleItem, type MemberEmitScope, type TypeIR } from '@pyreon/native-compiler/plugin-api'
 export interface ModelIR {
   instanceName: string
   modelId: string
@@ -14,7 +14,7 @@ export function modelScope(item: ExtModuleItem, receiver = 'self'): MemberEmitSc
     declarations: [
       ...model.fields.map(field => ({ kind: 'signal' as const, ...field })),
       ...(model.views ?? []).map(view => ({ kind: 'computed' as const, name: view.name,
-        expr: substituteIdentifier(view.expr, view.selfParam, { kind: 'identifier', name: receiver }) ?? view.expr,
+        expr: substituteIdentifier(view.expr, view.selfParam, madeIdentifier(receiver)) ?? view.expr,
       })),
       ...(model.methods ?? []),
     ],

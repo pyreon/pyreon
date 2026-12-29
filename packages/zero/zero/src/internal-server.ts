@@ -42,7 +42,6 @@ export {
   emitFontDescriptorModule,
   fontFormat,
   fontMimeType,
-  hashFontFilename,
   inferFontMeta,
   parseFontQueryOverrides,
 } from './font-import-helpers'

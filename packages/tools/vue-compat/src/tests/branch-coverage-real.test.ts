@@ -259,11 +259,14 @@ describe('effectScope', () => {
   })
 })
 
-// ─── onUpdated outside ctx fallback (line 819) ──────────────────────────────
+// ─── onUpdated outside a component ──────────────────────────────────────────
 
 describe('onUpdated lifecycle', () => {
-  it('onUpdated outside a component context falls back to onUpdate (no throw)', () => {
+  it('onUpdated outside a component says so, and does nothing', () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(() => onUpdated(() => {})).not.toThrow()
+    expect(warned.mock.calls).toEqual([[expect.stringContaining('[Pyreon] onUpdated() was called outside the setup of a component')]])
+    warned.mockRestore()
   })
 })
 

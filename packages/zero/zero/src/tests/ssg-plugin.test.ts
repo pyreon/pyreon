@@ -704,15 +704,9 @@ describe('ssgPlugin', () => {
       expect(html).toContain('<div id="app"><div>app</div></div>')
     })
 
-    it('falls back to before-</body> for app when no #app and no placeholder', () => {
+    it('stops when the template has no place for the app', () => {
       const tpl = '<html><head></head><body></body></html>'
-      // Head injects first. App has no #app + no placeholder → wraps appHtml
-      // in <div id="app"> before </body>. Script then injects again before
-      // </body>, so the FINAL </body> trails the script — but the app div
-      // is structurally present and its contents preserved.
-      const html = _internal.injectIntoTemplate(tpl, result)
-      expect(html).toContain('<div id="app"><div>app</div></div>')
-      expect(html.indexOf('<div id="app">')).toBeLessThan(html.indexOf('<script>window.D=1</script>'))
+      expect(() => _internal.injectIntoTemplate(tpl, result)).toThrow('has no <!--pyreon-app-->, and no element with id="app"')
     })
 
     it('falls back to before-</body> for loader script when no placeholder', () => {

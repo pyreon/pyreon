@@ -1,9 +1,9 @@
 // Web implementation of `<Audio>` — sound playback.
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { AudioProps } from '../types/content'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { playback } from './media'
+import { draw } from './passthrough'
 
 /**
  * `<Audio>` — sound playback. `src` required.
@@ -20,28 +20,13 @@ import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
  *
  * NON-VISUAL by design — see AudioProps for why there is no `controls`.
  */
-export const Audio = (props: AudioProps): VNode => {
-  const src =
-    /^https?:\/\//.test(props.src) || props.src.includes('/')
-      ? props.src
-      : `/assets/${props.src}`
-  const notify = (status: 'waiting' | 'playing' | 'paused') => () =>
-    props.onStatusChange?.(status)
-  // Clamp rather than throw: a volume outside 0..1 is a caller slip, and
-  // refusing to play is a worse answer than playing at the nearest legal
-  // level. The native runtimes clamp identically.
-  const volume =
-    props.volume === undefined ? undefined : Math.min(1, Math.max(0, props.volume))
-  return h('audio', {
-    ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-    src,
-    autoplay: props.autoPlay ?? false,
-    loop: props.loop ?? false,
-    muted: props.muted ?? false,
-    ...(volume === undefined ? {} : { volume }),
-    onPlaying: notify('playing'),
-    onPause: notify('paused'),
-    onWaiting: notify('waiting'),
-    style: mergePassthroughStyle({}, props),
+export const Audio = (props: AudioProps): VNode =>
+  draw('audio', props, {
+    attrs: (bind) => ({
+      ...playback(props, bind),
+      // Clamp rather than throw: a volume outside 0..1 is a caller slip, and
+      // refusing to play is a worse answer than playing at the nearest legal
+      // level. The native runtimes clamp identically.
+      ...('volume' in props && { volume: bind('volume', (volume) => Math.min(1, Math.max(0, volume ?? 1))) }),
+    }),
   })
-}

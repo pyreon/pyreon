@@ -51,6 +51,7 @@ import {
   type QueryPayload,
 } from '@pyreon/query/native-plugin'
 import {
+  madeIdentifier,
   isNullishLiteral,
   propName,
   staticPropKey,
@@ -241,7 +242,7 @@ function crudCallee(callee: AnyNode, facts: CrudFacts): { feature: string; hook:
 
 const encodeSegment = (id: ExprIR): ExprIR => ({
   kind: 'call',
-  callee: { kind: 'member', object: { kind: 'identifier', name: 'PyreonURL' }, property: 'encodePathParam' },
+  callee: { kind: 'member', object: madeIdentifier('PyreonURL'), property: 'encodePathParam' },
   args: [id],
 })
 

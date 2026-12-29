@@ -51,11 +51,13 @@ describe('render', () => {
     expect(result).toBe(vnode)
   })
 
-  it('should return a VNode object as-is even with props (VNode path does not merge)', () => {
+  it('gives the props to an element, and what the element sets itself stays (#5452)', () => {
     const vnode = h(TestComponent, { label: 'original' })
-    const result = renderFn(vnode as any, { label: 'cloned' })
-    // In Pyreon's render, VNode objects hit the object branch and are returned as-is
-    expect(result).toBe(vnode)
+    const result = renderFn(vnode as any, { label: 'other', title: 'added' }) as VNode
+    expect(result).not.toBe(vnode)
+    expect(result.type).toBe(TestComponent)
+    expect(result.props).toEqual({ label: 'original', title: 'added' })
+    expect(vnode.props).toEqual({ label: 'original' })
   })
 
   it('should return fragment as-is', () => {

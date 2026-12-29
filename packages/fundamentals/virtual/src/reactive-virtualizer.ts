@@ -1,6 +1,6 @@
 import { onMount, onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, signal } from '@pyreon/reactivity'
+import { batch, signal } from '@pyreon/reactivity'
 import { type VirtualItem, Virtualizer, type VirtualizerOptions } from '@tanstack/virtual-core'
 import { deferDetachedMeasurement, guardDetachedSize } from './detached-measure'
 import { createItemRegistry, type VirtualItemMeasurement } from './item-registry'
@@ -83,7 +83,7 @@ export function createReactiveVirtualizer<
   TItemElement extends Element,
 >(
   defaults: Partial<VirtualizerOptions<TScrollElement, TItemElement>>,
-  options: () => Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions,
+  follow: (use: (options: Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions) => void) => void,
   hook: string,
 ): ReactiveVirtualizer<TScrollElement, TItemElement> {
   const virtualItems = signal<VirtualItem[]>([])
@@ -129,8 +129,7 @@ export function createReactiveVirtualizer<
 
   // Track reactive options: when signals inside options() change, update the
   // virtualizer. The first run constructs it.
-  const watch = effect(() => {
-    const user = options()
+  follow((user) => {
     latestUserOpts = user
     if (instance === undefined) {
       instance = new Virtualizer<TScrollElement, TItemElement>(build(user))
@@ -199,7 +198,6 @@ export function createReactiveVirtualizer<
 
   onUnmount(() => {
     unmounted = true
-    watch.dispose()
     more.dispose()
     mountCleanup?.()
   })

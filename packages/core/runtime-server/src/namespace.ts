@@ -39,17 +39,20 @@ const isMathPoint = (tag: string): boolean => /^m[inos]$/i.test(tag)
 export function nsCode(tag: string): string | undefined {
   const n = tag.length
   if (n === 2) return (tag[0] === 'm' || tag[0] === 'M') && isMathPoint(tag) ? 'i' : undefined
-  if (n === 3) return tagIs(tag, 'svg') ? 's' : undefined
+  if (n === 3) return tagIs(tag, 'svg') ? 's' : closedCode(tag)
   if (n === 4) return tagIs(tag, 'math') ? 'm' : tagIs(tag, 'desc') ? 'd' : undefined
-  if (n === 5) return tagIs(tag, 'title') ? 't' : tagIs(tag, 'mtext') ? 'i' : undefined
-  if (n === 8) return tagIs(tag, 'textarea') ? 'a' : undefined
+  if (n === 5) return tagIs(tag, 'title') ? 't' : tagIs(tag, 'mtext') ? 'i' : closedCode(tag)
+  if (n === 8 && tagIs(tag, 'textarea')) return 'a'
+  if (n > 5 && n < 10) return closedCode(tag)
   if (n === 13) return tagIs(tag, 'foreignobject') ? 'f' : undefined
 
   return undefined
 }
 
+/** `c` changes no namespace: it says that nothing late finds a place in there (`CLOSED_ELEMENTS`). */
 export function stepNs(code: string, parent: number): number {
   if (parent === NS_TEXT) return NS_TEXT
+  if (code === 'c') return parent
   if (code === 's') return parent === NS_MATH ? NS_MATH : NS_SVG
   if (code === 'm') return NS_MATH
   if (code === 'i') return parent === NS_MATH ? NS_POINT : parent
@@ -75,3 +78,5 @@ export const isForeign = (ns: number): boolean => ns === NS_SVG || ns === NS_MAT
 export const CLOSED_ELEMENTS: ReadonlySet<string> = new Set([
   'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'style', 'template', 'textarea', 'title', 'xmp',
 ])
+
+const closedCode = (tag: string): string | undefined => (CLOSED_ELEMENTS.has(tag.toLowerCase()) ? 'c' : undefined)
