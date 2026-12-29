@@ -113,22 +113,23 @@ describe('ci-batch — weights', () => {
   })
 
   it('balances the measured full test workload on the existing three runners', () => {
-    // Independent measurement fixture: seconds between category log groups
-    // in run 36423101994. Previously the longest bin held 519s of this work.
+    // Independent measurement fixture: seconds between category log groups in the test jobs of #5768 (2026-12-29).
+    // With the weights of September the longest cell held 767s of this work.
     const measured: Record<string, number> = {
-      core: 129,
-      fundamentals: 164,
-      internals: 59,
-      'native-rest': 48,
-      tools: 302,
-      ui: 29,
-      'ui-system': 41,
-      zero: 126,
+      core: 283,
+      examples: 7,
+      fundamentals: 314,
+      internals: 85,
+      'native-rest': 111,
+      tools: 473,
+      ui: 30,
+      'ui-system': 75,
+      zero: 379,
     }
     const matrix = buildBatchedMatrix(Object.keys(measured), 3, [], 'test')
     expect(matrix).toHaveLength(3)
     const loads = matrix.map((b) => b.members.split(' ').reduce((n, m) => n + measured[m]!, 0))
-    expect(Math.max(...loads)).toBeLessThanOrEqual(320)
+    expect(Math.max(...loads)).toBeLessThanOrEqual(620)
     const members = matrix.flatMap((b) => b.members.split(' '))
     expect(members.sort()).toEqual(Object.keys(measured).sort())
     // A membership-selected native cache still has exactly one writer.
