@@ -1475,6 +1475,27 @@ jobs:
             echo "modules-2: absent"
           fi
 
+      # Gradle remembers for 24 hours that a repository does not have a file, then
+      # asks again. A plugin marker has no jar, so every store older than a day
+      # sent Maven Central one question per build, and a 429 for it failed the job
+      # although the store held every module (job 161820801682, 2026-12-28).
+      # An exact hit was saved by a green job on main for the same Gradle files,
+      # so it holds everything this half resolves: all Gradle calls of the job,
+      # `connectedCheck` included, use the store alone. If something is missing
+      # after all, scripts/native-gradle.sh removes this file and uses the network.
+      - name: Choose between the store alone and the network
+        if: env.ANDROID_APPS != 'none'
+        env:
+          EXACT_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
+        run: |
+          if [ "$EXACT_HIT" = "true" ]; then
+            mkdir -p ~/.gradle/init.d
+            echo 'gradle.startParameter.isOffline = true' > ~/.gradle/init.d/store-only.init.gradle.kts
+            echo "::notice::Gradle modules: from the restored store alone, which main saved for exactly these Gradle files"
+          else
+            echo "::notice::Gradle modules: from the network where the restored store lacks them, because main has saved no store for these Gradle files"
+          fi
+
       # No bun tarball-store restore here, on measurement (2026-09-07, PR #3344):
       # the restore costs ~56 s for the 2 GB store and the download+link phase
       # went 58 s -> 78 s WITH it — the runner's registry fetch is already fast.
