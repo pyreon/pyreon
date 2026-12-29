@@ -14256,7 +14256,7 @@ const env = validateEnv({
 // env.PORT → number; env.API_KEY → string; env.API_URL → URL
 
 const pub = publicEnv()  // client-safe ZERO_PUBLIC_* subset (secrets excluded by prefix)`,
-    notes: 'Env-variable validation with type coercion. Schema accepts primitives (`String`, `Number`, `Boolean`) for default coercion + `schema()` for custom parsers. `publicEnv()` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes. See also: zero.',
+    notes: `Env-variable validation with type coercion. Schema accepts primitives (\`String\`, \`Number\`, \`Boolean\`) for default coercion + \`schema()\` for custom parsers. \`publicEnv()\` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes. On your machine \`process.env\` has the app's \`.env\` files too (\`zero dev\`, \`zero build\`, \`zero preview\`; a variable of the shell wins); a deployed server has what its host sets. See also: zero.`,
   },
 
   'zero/cspMiddleware': {
