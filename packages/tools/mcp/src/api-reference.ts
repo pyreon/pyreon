@@ -16259,7 +16259,7 @@ resolveModeVar('#ff0000', 'dark')              // '#ff0000' — passthrough`,
   // <gen-docs:api-reference:start @pyreon/coolgrid>
 
   'coolgrid/Container': {
-    signature: '(props: { columns?: ValueType; size?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; colCss?: ExtraStyles; colComponent?: ComponentFn; rowCss?: ExtraStyles; rowComponent?: ComponentFn; width?: ContainerWidth; component?: ComponentFn; css?: ExtraStyles }) => VNodeChild',
+    signature: '(props: { columns?: ValueType; size?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; colCss?: ExtraStyles; colComponent?: GridElement; rowCss?: ExtraStyles; rowComponent?: GridElement; width?: ContainerWidth; component?: GridElement; css?: ExtraStyles }) => VNodeChild',
     example: `import { Container, Row, Col } from '@pyreon/coolgrid'
 
 <Container columns={12} gap={16} gutter={24} padding={16} width={{ xs: '100%', lg: 1140 }}>
@@ -16282,7 +16282,7 @@ resolveModeVar('#ff0000', 'dark')              // '#ff0000' — passthrough`,
   },
 
   'coolgrid/Row': {
-    signature: '(props: { size?: ValueType; columns?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; component?: ComponentFn; css?: ExtraStyles }) => VNodeChild',
+    signature: '(props: { size?: ValueType; columns?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; component?: GridElement; css?: ExtraStyles }) => VNodeChild',
     example: `<Row contentAlignX="center" gap={[8, 16, 24]}>
   <Col size={4}>One</Col>
   <Col size={4}>Two</Col>
@@ -16304,7 +16304,7 @@ resolveModeVar('#ff0000', 'dark')              // '#ff0000' — passthrough`,
   },
 
   'coolgrid/Col': {
-    signature: '(props: { size?: ValueType; padding?: ValueType; component?: ComponentFn; css?: ExtraStyles }) => VNodeChild',
+    signature: '(props: { size?: ValueType; padding?: ValueType; component?: GridElement; css?: ExtraStyles }) => VNodeChild',
     example: `<Col size={4}>1/3 width on every breakpoint</Col>
 <Col size={{ xs: 12, sm: 6, lg: 4 }}>Responsive</Col>
 <Col size={[12, 6, 4]}>Mobile-first array</Col>

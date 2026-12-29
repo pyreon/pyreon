@@ -88,7 +88,7 @@ import { Container, Row, Col, theme } from '@pyreon/coolgrid'
 ### `Container` `component`
 
 ```ts
-(props: { columns?: ValueType; size?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; colCss?: ExtraStyles; colComponent?: ComponentFn; rowCss?: ExtraStyles; rowComponent?: ComponentFn; width?: ContainerWidth; component?: ComponentFn; css?: ExtraStyles }) => VNodeChild
+(props: { columns?: ValueType; size?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; colCss?: ExtraStyles; colComponent?: GridElement; rowCss?: ExtraStyles; rowComponent?: GridElement; width?: ContainerWidth; component?: GridElement; css?: ExtraStyles }) => VNodeChild
 ```
 
 Outermost grid boundary. Renders a centered flex column (`width: 100%`, auto horizontal margins) with a responsive `max-width` resolved from the `width` prop → `theme.grid.container` → `theme.coolgrid.container` → the coolgrid default widths (only when the theme has no breakpoints of its own), and provides the grid config (`columns`, `size`, `gap`, `padding`, `gutter`, `colCss`/`colComponent`, `rowCss`/`rowComponent`, `contentAlignX`) to descendant Row / Col via context. `ValueType` = `number | number[] | { [breakpoint]: number }` (responsive); `width` also accepts a function that receives the theme-resolved container-width record and returns the final `ContainerWidth`. `columns` defaults to the theme value, else 12. A theme with no `breakpoints` renders against the coolgrid default xs–xl breakpoints, so `<PyreonUI theme={appTheme}>` works without any grid keys.
@@ -103,7 +103,7 @@ Outermost grid boundary. Renders a centered flex column (`width: 100%`, auto hor
 | `padding?` | `ValueType` | Column inner padding (responsive) — halved per side on each Col. |
 | `contentAlignX?` | `ContentAlignX` | Horizontal alignment of columns within rows: 'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'. |
 | `width?` | `ContainerWidth` | Container max-width override — value, responsive array/object, or a function of the theme-resolved container-width record. |
-| `component?` | `ComponentFn` | A component of your own as the container. For another tag, use `as`: `as="main"`. |
+| `component?` | `HTMLTags \| ComponentFn` | A component of your own or another tag as the container: `component="main"`. Comes before `as`. |
 | `css?` | `ExtraStyles` | Extra CSS merged into the container styles (responsive-capable). |
 
 **Example**
@@ -139,7 +139,7 @@ import { Container, Row, Col } from '@pyreon/coolgrid'
 ### `Row` `component`
 
 ```ts
-(props: { size?: ValueType; columns?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; component?: ComponentFn; css?: ExtraStyles }) => VNodeChild
+(props: { size?: ValueType; columns?: ValueType; gap?: ValueType; gutter?: ValueType; padding?: ValueType; contentAlignX?: ContentAlignX; component?: GridElement; css?: ExtraStyles }) => VNodeChild
 ```
 
 Flex-wrap row. Reads the Container config from context, merges its own props over it, and re-provides the result (`columns`, `gap`, `gutter`, `size`, `padding`, `colCss`, `colComponent`) for Col children. Applies the classic negative-margin gutter technique: horizontal margin `-gap/2` on each side cancels the per-Col gap margins at the row edges; vertical margin is `gutter − gap/2` when `gutter` is set, else `gap/2`. `size` on a Row becomes the DEFAULT span for every Col inside. `contentAlignX` maps to `justify-content`.
@@ -154,7 +154,7 @@ Flex-wrap row. Reads the Container config from context, merges its own props ove
 | `gutter?` | `ValueType` | Vertical inter-row spacing (responsive) — Row vertical margin = gutter − gap/2. |
 | `padding?` | `ValueType` | Default inner padding for Cols inside this Row (responsive). |
 | `contentAlignX?` | `ContentAlignX` | Horizontal alignment (justify-content) of the columns: 'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'. |
-| `component?` | `ComponentFn` | A component of your own as the row. For another tag, use `as`: `as="section"`. Falls back to the Container's `rowComponent`. |
+| `component?` | `HTMLTags \| ComponentFn` | A component of your own or another tag as the row: `component="section"`. Comes before `as`. Falls back to the Container's `rowComponent`. |
 | `css?` | `ExtraStyles` | Extra CSS for this Row. Falls back to the Container's `rowCss`. |
 
 **Example**
@@ -189,7 +189,7 @@ Flex-wrap row. Reads the Container config from context, merges its own props ove
 ### `Col` `component`
 
 ```ts
-(props: { size?: ValueType; padding?: ValueType; component?: ComponentFn; css?: ExtraStyles }) => VNodeChild
+(props: { size?: ValueType; padding?: ValueType; component?: GridElement; css?: ExtraStyles }) => VNodeChild
 ```
 
 Individual column. Reads `columns` / `gap` / default `size` / `padding` from the Row context and computes its width as `calc(size / columns · 100% − gap)` (plain percentage when no gap). Without a `size` it is an auto column (`flex-grow: 1; flex-basis: 0`) sharing the leftover space. `gap` and `padding` are HALVED and applied as per-side margin / padding (the Row's negative margin cancels the outer halves). `size: 0` hides the column at that breakpoint.
@@ -200,7 +200,7 @@ Individual column. Reads `columns` / `gap` / default `size` / `padding` from the
 | --- | --- | --- |
 | `size?` | `ValueType` | Column span as a fraction of the total columns (responsive). 0 hides the column; omitted = auto column. |
 | `padding?` | `ValueType` | Inner padding override (responsive) — halved per side. |
-| `component?` | `ComponentFn` | A component of your own as the column. For another tag, use `as`: `as="article"`. Falls back to the cascade's `colComponent`. |
+| `component?` | `HTMLTags \| ComponentFn` | A component of your own or another tag as the column: `component="article"`. Comes before `as`. Falls back to the cascade's `colComponent`. |
 | `css?` | `ExtraStyles` | Extra CSS for this Col. Falls back to the cascade's `colCss`. |
 
 **Example**

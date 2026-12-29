@@ -39,7 +39,7 @@ export const folder = (
 export const ownEvents = (
   <form onFormData={(e) => e.formData.set('sent', 'now')} onAnimationCancel={(e) => e.animationName}>
     <video onEnterPictureInPicture={(e) => e.pictureInPictureWindow.width} onLeavePictureInPicture={() => {}}>
-      <track onCueChange={(e) => e.currentTarget.track} />
+      <track kind="captions" onCueChange={(e) => e.currentTarget.track} />
     </video>
     <canvas onContextLost={(e) => e.preventDefault()} onContextRestored={(e) => e.currentTarget.getContext('2d')} />
     <slot onSlotChange={(e) => e.currentTarget.assignedElements()} />

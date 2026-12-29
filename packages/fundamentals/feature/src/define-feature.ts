@@ -305,7 +305,7 @@ function currentParams(options: ListOptions | undefined): ListParams | undefined
  * })
  * ```
  */
-export function defineFeature<TValues extends object>(
+export function defineFeature<TValues extends object = Record<string, unknown>>(
   config: FeatureConfig<TValues>,
 ): Feature<TValues> {
   const { name, schema, api } = config
