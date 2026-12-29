@@ -191,6 +191,7 @@ export const optimizeBreakpointDeltas = (cssStrings: string[]): string[] => {
           return false
         }
       }
+
       return false
     }
 

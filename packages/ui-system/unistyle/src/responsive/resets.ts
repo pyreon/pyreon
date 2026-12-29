@@ -55,6 +55,7 @@ const read = (prop: string): PropertyName => {
   for (const part of name.split('-')) {
     if (part) (SIDE.test(part) ? sides : words).push(part)
   }
+
   return { name: prop, words, sides, logical: sides.some((side) => LOGICAL.test(side)) }
 }
 
@@ -64,6 +65,7 @@ export const propertyName = (prop: string): PropertyName => {
     if (names.size >= 2000) names.clear()
     names.set(prop, (name = read(prop)))
   }
+
   return name
 }
 
@@ -84,5 +86,6 @@ export const canReset = (a: PropertyName, b: PropertyName): boolean => {
   // A property and its shorthand begin with the same word: `color` is no part
   // of `background-color`.
   if (first !== second) return first === 'all' || second === 'all'
+
   return (contains(a.words, b.words) || contains(b.words, a.words)) && meet(a, b)
 }
