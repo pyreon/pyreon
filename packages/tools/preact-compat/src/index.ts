@@ -23,7 +23,7 @@ import {
   Suspense as CoreSuspense,
 } from '@pyreon/core'
 import { _isVNode } from '@pyreon/core/internal'
-import { hydrateRoot, mount, trackVisitorChanges } from '@pyreon/runtime-dom'
+import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import {
   cloneElement as sharedCloneElement,
   type ComponentClass,
@@ -62,8 +62,6 @@ export function render(vnode: VNodeChild, container: Element): void {
 
 /** Preact's `hydrate(vnode, container)`: takes over the page the server sent. */
 export function hydrate(vnode: VNodeChild, container: Element): void {
-  // The compiler, which writes this call elsewhere, does not see an app in Preact mode.
-  trackVisitorChanges()
   hydrateInto(container, vnode, () =>
     rootOf((view) => hydrateRoot(container, view), { view: vnode }),
   )
