@@ -1589,7 +1589,8 @@ export function createRouter<TNames extends string = string>(
     if (answer !== null) return answer
     let message = '[Pyreon Router] a guard or middleware returned an unknown value: https://pyreon.dev/docs/router#what-a-guard-returns'
     if (process.env.NODE_ENV !== 'production') {
-      message = warnAnswer(value, fn, isMiddleware ? 'middleware' : 'guard', to, 'so the navigation was cancelled. Return true (or nothing) to continue, false to cancel, or a path to redirect. For a session check: `(await session()) ? true : "/login"`.')
+      const kind = isMiddleware ? 'middleware' : 'guard'
+      message = warnAnswer(value, fn, kind, to, 'so the navigation was cancelled. Return true (or nothing) to continue, false to cancel, or a path to redirect. For a session check: `(await session()) ? true : "/login"`.')
     } else if (!onError) {
       // oxlint-disable-next-line no-console
       console.error(message)
