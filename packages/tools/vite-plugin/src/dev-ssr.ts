@@ -45,7 +45,7 @@ export function _requestUrlFromTarget(target: string | undefined, origin: string
  * before the plugin's middleware and puts the name of a file there
  * (`/index.html`), without the query, and Vite takes its `base` off.
  */
-export function askedAddress(req: IncomingMessage & { originalUrl?: string }): string {
+export function askedAddress(req: IncomingMessage & { originalUrl?: string | undefined }): string {
   return req.originalUrl ?? req.url ?? '/'
 }
 
