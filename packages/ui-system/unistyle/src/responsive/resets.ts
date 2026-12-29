@@ -32,7 +32,9 @@ const RENAMED: [RegExp, string][] = [
   [/^(?:alignment-baseline|baseline-(?:shift|source))$/, 'vertical-align-$&'],
 ]
 
-interface Name {
+/** A property name, read once. The same property gives the same object. */
+export interface PropertyName {
+  name: string
   words: string[]
   sides: string[]
   logical: boolean
@@ -40,11 +42,11 @@ interface Name {
 
 // Names repeat across every themed component, and there are a few hundred of
 // them. The limit is for text that only looks like one.
-const parsed = new Map<string, Name>()
+const names = new Map<string, PropertyName>()
 
-const parseName = (prop: string): Name => {
-  const known = parsed.get(prop)
-  if (known) return known
+const read = (prop: string): PropertyName => {
+  // a custom property is only itself
+  if (prop.startsWith('--')) return { name: prop, words: [prop], sides: [], logical: false }
   let name = prop
   for (const [pattern, to] of RENAMED) name = name.replace(pattern, to)
   const words: string[] = []
@@ -52,31 +54,34 @@ const parseName = (prop: string): Name => {
   for (const part of name.split('-')) {
     if (part) (SIDE.test(part) ? sides : words).push(part)
   }
-  const result = { words, sides, logical: sides.some((side) => LOGICAL.test(side)) }
-  if (parsed.size >= 2000) parsed.clear()
-  parsed.set(prop, result)
-
-  return result
+  return { name: prop, words, sides, logical: sides.some((side) => LOGICAL.test(side)) }
 }
 
-// A property and its shorthand begin with the same word. `color` is no part of
-// `background-color`.
+export const propertyName = (prop: string): PropertyName => {
+  let name = names.get(prop)
+  if (!name) {
+    if (names.size >= 2000) names.clear()
+    names.set(prop, (name = read(prop)))
+  }
+  return name
+}
+
 const contains = (all: string[], some: string[]): boolean =>
-  some[0] === all[0] && some.every((word) => all.includes(word))
+  some.every((word) => all.includes(word))
 
-export const canReset = (a: string, b: string): boolean => {
-  if (a === b || a === 'all' || b === 'all') return true
-  // a custom property is only itself
-  if (a.startsWith('--') || b.startsWith('--')) return false
-  const one = parseName(a)
-  const two = parseName(b)
+const meet = (a: PropertyName, b: PropertyName): boolean =>
+  a.logical ||
+  b.logical ||
+  !a.sides.length ||
+  !b.sides.length ||
+  a.sides.some((side) => b.sides.includes(side))
 
-  return (
-    (contains(one.words, two.words) || contains(two.words, one.words)) &&
-    (one.logical ||
-      two.logical ||
-      !one.sides.length ||
-      !two.sides.length ||
-      one.sides.some((side) => two.sides.includes(side)))
-  )
+export const canReset = (a: PropertyName, b: PropertyName): boolean => {
+  if (a === b) return true
+  const first = a.words[0]
+  const second = b.words[0]
+  // A property and its shorthand begin with the same word: `color` is no part
+  // of `background-color`.
+  if (first !== second) return first === 'all' || second === 'all'
+  return (contains(a.words, b.words) || contains(b.words, a.words)) && meet(a, b)
 }

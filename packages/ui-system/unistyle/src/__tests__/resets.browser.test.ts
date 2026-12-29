@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { optimizeBreakpointDeltas } from '../responsive'
-import { canReset } from '../responsive/resets'
+import { canReset, propertyName } from '../responsive/resets'
+
+const resets = (a: string, b: string): boolean => canReset(propertyName(a), propertyName(b))
 
 // The browser is the judge: it says which properties exist, and which of them
 // setting one property sets.
@@ -39,7 +41,7 @@ describe('what resets what, compared with Chromium', () => {
         if (other === name || other === 'all') continue
         if (!longhands.get(other)!.some((p) => mine.has(p))) continue
         pairs++
-        if (!canReset(name, other) || !canReset(other, name)) missed.push(`${name} ↔ ${other}`)
+        if (!resets(name, other) || !resets(other, name)) missed.push(`${name} ↔ ${other}`)
       }
     }
     expect(names.length).toBeGreaterThan(400)
@@ -50,7 +52,7 @@ describe('what resets what, compared with Chromium', () => {
   it('leaves properties apart that have nothing in common', () => {
     // A wrong "yes" only repeats a declaration, so a few are fine.
     let related = 0
-    for (const a of names) for (const b of names) if (a < b && canReset(a, b)) related++
+    for (const a of names) for (const b of names) if (a < b && resets(a, b)) related++
     expect(related / ((names.length * names.length) / 2)).toBeLessThan(0.02)
   })
 })

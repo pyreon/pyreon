@@ -1,4 +1,4 @@
-import { canReset } from './resets'
+import { canReset, type PropertyName, propertyName } from './resets'
 
 /**
  * Mobile-first cascade optimizer.
@@ -24,11 +24,15 @@ import { canReset } from './resets'
  */
 
 interface Entry {
-  /** The property of a declaration; empty for a block. */
-  prop: string
-  /** "prop: value;" or the entire "selector { body }". */
-  raw: string
+  /** The property of a declaration; `null` for a block. */
+  prop: PropertyName | null
+  /** The value of a declaration, or the entire "selector { body }". */
+  text: string
 }
+
+const isSame = (a: Entry, b: Entry): boolean => a.prop === b.prop && a.text === b.text
+
+const write = ({ prop, text }: Entry): string => (prop ? `${prop.name}: ${text};` : text)
 
 // A `;` or a brace inside a comment must not split a declaration. Strings and
 // `url(…)` are matched first and kept: `url(a/*.png)` holds no comment.
@@ -61,17 +65,17 @@ const parse = (css: string): Entry[] => {
     /* v8 ignore next 4 — defensive malformed-declaration fallback */
     if (colonIdx <= 0) {
       // No ":" or starts with ":" → not a parseable declaration; keep raw
-      entries.push({ prop: '', raw: `${text};` })
+      entries.push({ prop: null, text: `${text};` })
       return
     }
     const prop = text.slice(0, colonIdx).trim()
     const value = text.slice(colonIdx + 1).trim()
     /* v8 ignore next 4 — defensive empty-prop-or-value fallback */
     if (!prop || !value) {
-      entries.push({ prop: '', raw: `${text};` })
+      entries.push({ prop: null, text: `${text};` })
       return
     }
-    entries.push({ prop, raw: `${prop}: ${value};` })
+    entries.push({ prop: propertyName(prop), text: value })
   }
 
   for (let i = 0; i < len; i++) {
@@ -119,7 +123,7 @@ const parse = (css: string): Entry[] => {
         // spans segmentStart..i+1), so it can never trim to empty — the falsy
         // arm is a defensive guard the parser never reaches.
         /* v8 ignore next */
-        if (raw) entries.push({ prop: '', raw })
+        if (raw) entries.push({ prop: null, text: raw })
         segmentStart = i + 1
       }
       continue
@@ -138,7 +142,7 @@ const parse = (css: string): Entry[] => {
     if (trailing) {
       if (depth > 0) {
         // Unbalanced braces — keep the rest as opaque so output isn't lossy
-        entries.push({ prop: '', raw: trailing })
+        entries.push({ prop: null, text: trailing })
       } else {
         pushSegment(trailing)
       }
@@ -154,10 +158,10 @@ const undoes = (later: Entry, entry: Entry): boolean => {
   if (later.prop && entry.prop) return canReset(later.prop, entry.prop)
   // Between two cascade layers the order of the layers decides, not the order
   // of the text: the CSS of an instance (`@layer instance`) always wins.
-  if (later.raw.startsWith('@layer') !== entry.raw.startsWith('@layer')) return false
+  if (later.text.startsWith('@layer') !== entry.text.startsWith('@layer')) return false
   // Two blocks can match the same element with the same strength (`&:hover`,
   // `&:focus`), and an at-rule has the strength of a plain declaration.
-  return later.prop || entry.prop ? (later.prop ? entry : later).raw.startsWith('@') : true
+  return later.prop || entry.prop ? (later.prop ? entry : later).text.startsWith('@') : true
 }
 
 /**
@@ -167,34 +171,33 @@ const undoes = (later: Entry, entry: Entry): boolean => {
 export const optimizeBreakpointDeltas = (cssStrings: string[]): string[] => {
   if (cssStrings.length <= 1) return cssStrings
 
-  // Everything written so far, in the order it was written last.
-  const written = new Map<string, Entry>()
+  // Everything written so far, in the order it was written.
+  const written: Entry[] = []
 
   return cssStrings.map((css) => {
     if (!css) return ''
 
     const entries = parse(stripComments(css))
-    const position = new Map(entries.map((entry, i) => [entry.raw, i]))
     const kept: string[] = []
 
+    // Whether the entry was written before and nothing after that undid it.
+    // What comes again further down in this breakpoint undoes the entry either
+    // way, so it is no reason to repeat it.
     const isInEffect = (entry: Entry, at: number): boolean => {
-      if (!written.has(entry.raw)) return false
-      let after = false
-      for (const later of written.values()) {
-        if (later.raw === entry.raw) after = true
-        // What comes again further down in this breakpoint undoes the entry
-        // either way, so it is no reason to repeat it.
-        else if (after && (position.get(later.raw) ?? -1) < at && undoes(later, entry)) return false
+      for (let i = written.length - 1; i >= 0; i--) {
+        const later = written[i]!
+        if (isSame(later, entry)) return true
+        if (undoes(later, entry) && !entries.some((e, j) => j > at && isSame(e, later))) {
+          return false
+        }
       }
-
-      return true
+      return false
     }
 
     entries.forEach((entry, i) => {
       if (isInEffect(entry, i)) return
-      kept.push(entry.raw)
-      written.delete(entry.raw)
-      written.set(entry.raw, entry)
+      kept.push(write(entry))
+      written.push(entry)
     })
 
     return kept.join(' ')

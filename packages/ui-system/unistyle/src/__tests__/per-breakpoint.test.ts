@@ -2,7 +2,7 @@ import { type CSSResult, css, resolve } from '@pyreon/styler'
 import { describe, expect, it, vi } from 'vitest'
 import { enrichTheme } from '../enrichTheme'
 import { createMediaQueries, makeItResponsive } from '../responsive'
-import { canReset } from '../responsive/resets'
+import { canReset, propertyName } from '../responsive/resets'
 import extendCss from '../styles/extendCss'
 import { value } from '../units'
 
@@ -139,17 +139,19 @@ describe('value() writes the unit it is asked for', () => {
   })
 })
 
+const resets = (a: string, b: string): boolean => canReset(propertyName(a), propertyName(b))
+
 describe('canReset', () => {
   it('answers the same after more names than it remembers', () => {
-    expect(canReset('background', 'background-size')).toBe(true)
-    for (let i = 0; i < 2100; i++) expect(canReset(`made-up${i}`, 'color')).toBe(false)
-    expect(canReset('background', 'background-size')).toBe(true)
-    expect(canReset('color', 'background-color')).toBe(false)
+    expect(resets('background', 'background-size')).toBe(true)
+    for (let i = 0; i < 2100; i++) expect(resets(`made-up${i}`, 'color')).toBe(false)
+    expect(resets('background', 'background-size')).toBe(true)
+    expect(resets('color', 'background-color')).toBe(false)
   })
 
   it('knows that a side can be named in two ways', () => {
-    expect(canReset('margin-inline-start', 'margin-left')).toBe(true)
-    expect(canReset('margin-top', 'margin-left')).toBe(false)
-    expect(canReset('all', 'color')).toBe(true)
+    expect(resets('margin-inline-start', 'margin-left')).toBe(true)
+    expect(resets('margin-top', 'margin-left')).toBe(false)
+    expect(resets('all', 'color')).toBe(true)
   })
 })
