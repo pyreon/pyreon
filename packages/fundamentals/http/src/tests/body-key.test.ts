@@ -169,9 +169,11 @@ describe('two requests that send different texts never have one key', () => {
   }
   class Hidden {
     #q: string
+
     constructor(q: string) {
       this.#q = q
     }
+
     toJSON() {
       return { q: this.#q }
     }

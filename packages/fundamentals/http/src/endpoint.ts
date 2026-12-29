@@ -520,13 +520,12 @@ export function defineEndpoint<
   const bodyOf = (args?: RawArgs) => args && bodyScope({ ...args, formEncoding: options.formEncoding }, jsonEncoders.get(client))
 
   const buildKey = (args: RawArgs | undefined, body = bodyOf(args)): EndpointKey => {
-    const params = args?.params
-    const query = args?.query
-    if (isEmpty(params) && isEmpty(query) && !body) return prefix
+    const { params, query } = args ?? {}
     const scope: Record<string, unknown> = { ...body }
-    if (params !== undefined && !isEmpty(params)) scope.params = keySafeScope(params)
-    if (query !== undefined && !isEmpty(query)) scope.query = keySafeScope(query)
-    return [...prefix, scope]
+    if (params && !isEmpty(params)) scope.params = keySafeScope(params)
+    if (query && !isEmpty(query)) scope.query = keySafeScope(query)
+
+    return isEmpty(scope) ? prefix : [...prefix, scope]
   }
 
   const call = (args?: RawArgs): Promise<unknown> => {

@@ -230,5 +230,6 @@ export function buildBody(
     // caller-set `multipart/form-data` without a boundary breaks the body.
     return encodeMultipart(options.multipart)
   }
+
   return options.body ?? null
 }
