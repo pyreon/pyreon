@@ -1,5 +1,6 @@
 type PropertyValue = string | number | null | undefined
 type Color = string | null | undefined
+type NumberOrText = string | number
 
 export interface ITheme {
   // Special
@@ -13,6 +14,7 @@ export interface ITheme {
   display?: string
   position?: string
   boxSizing?: string
+  boxDecorationBreak?: string
   float?: string
 
   // Inset
@@ -35,16 +37,19 @@ export interface ITheme {
   minSize?: PropertyValue
   maxSize?: PropertyValue
   gap?: PropertyValue
-  aspectRatio?: string
+  aspectRatio?: NumberOrText
   contain?: string
   containerType?: string
   containerName?: string
   container?: string
-  containIntrinsicSize?: string
-  containIntrinsicWidth?: string
-  containIntrinsicHeight?: string
-  containIntrinsicBlockSize?: string
-  containIntrinsicInlineSize?: string
+  containIntrinsicSize?: PropertyValue
+  containIntrinsicWidth?: PropertyValue
+  containIntrinsicHeight?: PropertyValue
+  containIntrinsicBlockSize?: PropertyValue
+  containIntrinsicInlineSize?: PropertyValue
+  fieldSizing?: string
+  interpolateSize?: string
+  zoom?: NumberOrText
   inlineSize?: PropertyValue
   blockSize?: PropertyValue
   minInlineSize?: PropertyValue
@@ -75,6 +80,7 @@ export interface ITheme {
   marginBlock?: PropertyValue
   marginBlockStart?: PropertyValue
   marginBlockEnd?: PropertyValue
+  marginTrim?: string
   paddingInline?: PropertyValue
   paddingInlineStart?: PropertyValue
   paddingInlineEnd?: PropertyValue
@@ -95,11 +101,11 @@ export interface ITheme {
   alignItems?: string
   alignSelf?: string
   flex?: string | number
-  flexBasis?: string | number
+  flexBasis?: PropertyValue
   flexDirection?: string
   flexFlow?: string
-  flexGrow?: number
-  flexShrink?: number
+  flexGrow?: NumberOrText
+  flexShrink?: NumberOrText
   flexWrap?: string
   justifyContent?: string
   justifyItems?: string
@@ -112,18 +118,18 @@ export interface ITheme {
 
   // Grid
   grid?: string
-  gridArea?: string
+  gridArea?: NumberOrText
   gridAutoColumns?: PropertyValue
   gridAutoFlow?: string
   gridAutoRows?: PropertyValue
-  gridColumn?: string
-  gridColumnEnd?: string
+  gridColumn?: NumberOrText
+  gridColumnEnd?: NumberOrText
   gridColumnGap?: PropertyValue
-  gridColumnStart?: PropertyValue
+  gridColumnStart?: NumberOrText
   gridGap?: PropertyValue
-  gridRow?: string
-  gridRowStart?: string
-  gridRowEnd?: string
+  gridRow?: NumberOrText
+  gridRowStart?: NumberOrText
+  gridRowEnd?: NumberOrText
   gridRowGap?: PropertyValue
   gridTemplate?: string
   gridTemplateAreas?: string
@@ -133,7 +139,7 @@ export interface ITheme {
   // Positioning
   objectFit?: string
   objectPosition?: string
-  order?: number
+  order?: NumberOrText
   opacity?: number | string
   resize?: string
   verticalAlign?: string
@@ -143,15 +149,29 @@ export interface ITheme {
   font?: string
   fontFamily?: string
   fontSize?: PropertyValue
-  fontSizeAdjust?: PropertyValue
-  fontStretch?: PropertyValue
+  fontSizeAdjust?: NumberOrText
+  fontStretch?: NumberOrText
+  fontWidth?: string
   fontStyle?: string
   fontVariant?: string
+  fontVariantAlternates?: string
+  fontVariantCaps?: string
+  fontVariantEastAsian?: string
+  fontVariantEmoji?: string
+  fontVariantLigatures?: string
+  fontVariantNumeric?: string
+  fontVariantPosition?: string
   fontWeight?: string | number
   fontKerning?: string
   fontFeatureSettings?: string
+  fontLanguageOverride?: string
   fontVariationSettings?: string
   fontOpticalSizing?: string
+  fontPalette?: string
+  fontSynthesis?: string
+  fontSynthesisWeight?: string
+  fontSynthesisStyle?: string
+  fontSynthesisSmallCaps?: string
   textAlign?: string
   textAlignLast?: string
   textTransform?: string
@@ -159,25 +179,51 @@ export interface ITheme {
   textDecorationColor?: Color
   textDecorationLine?: string
   textDecorationStyle?: string
-  textDecorationThickness?: string
-  textUnderlineOffset?: string
+  textDecorationThickness?: PropertyValue
+  textDecorationSkipInk?: string
+  textDecorationInset?: string
+  textUnderlineOffset?: PropertyValue
+  textUnderlinePosition?: string
   textEmphasis?: string
   textEmphasisColor?: Color
   textEmphasisStyle?: string
-  letterSpacing?: string
-  wordSpacing?: string
-  textIndent?: string
+  textEmphasisPosition?: string
+  letterSpacing?: PropertyValue
+  wordSpacing?: PropertyValue
+  textIndent?: PropertyValue
   textJustify?: string
   textOverflow?: string
   textShadow?: string
   textWrap?: string
+  textWrapMode?: string
+  textWrapStyle?: string
+  textBox?: string
+  textBoxTrim?: string
+  textBoxEdge?: string
+  textAutospace?: string
+  textOrientation?: string
+  textCombineUpright?: string
+  textSizeAdjust?: NumberOrText
   textRendering?: string
   whiteSpace?: string
+  whiteSpaceCollapse?: string
   wordBreak?: string
   wordWrap?: string
+  lineBreak?: string
+  unicodeBidi?: string
+  baselineSource?: string
+  initialLetter?: NumberOrText
+  rubyAlign?: string
+  rubyOverhang?: string
+  rubyPosition?: string
+  mathDepth?: NumberOrText
+  mathShift?: string
+  mathStyle?: string
   writingMode?: string
   direction?: string
   hyphens?: string
+  hyphenateCharacter?: string
+  hyphenateLimitChars?: NumberOrText
 
   // List
   listStyle?: string
@@ -194,6 +240,8 @@ export interface ITheme {
   backgroundClip?: string
   backgroundOrigin?: string
   backgroundPosition?: string
+  backgroundPositionX?: PropertyValue
+  backgroundPositionY?: PropertyValue
   backgroundRepeat?: string
   backgroundSize?: string
 
@@ -207,6 +255,31 @@ export interface ITheme {
   borderRadiusTopRight?: PropertyValue
   borderRadiusBottomLeft?: PropertyValue
   borderRadiusBottomRight?: PropertyValue
+  borderTopLeftRadius?: PropertyValue
+  borderTopRightRadius?: PropertyValue
+  borderBottomRightRadius?: PropertyValue
+  borderBottomLeftRadius?: PropertyValue
+  borderStartStartRadius?: PropertyValue
+  borderStartEndRadius?: PropertyValue
+  borderEndStartRadius?: PropertyValue
+  borderEndEndRadius?: PropertyValue
+  cornerShape?: string
+  cornerTopShape?: string
+  cornerRightShape?: string
+  cornerBottomShape?: string
+  cornerLeftShape?: string
+  cornerBlockStartShape?: string
+  cornerBlockEndShape?: string
+  cornerInlineStartShape?: string
+  cornerInlineEndShape?: string
+  cornerTopLeftShape?: string
+  cornerTopRightShape?: string
+  cornerBottomRightShape?: string
+  cornerBottomLeftShape?: string
+  cornerStartStartShape?: string
+  cornerStartEndShape?: string
+  cornerEndStartShape?: string
+  cornerEndEndShape?: string
   border?: string
   borderTop?: string
   borderBottom?: string
@@ -219,6 +292,10 @@ export interface ITheme {
   borderWidthLeft?: PropertyValue
   borderWidthBottom?: PropertyValue
   borderWidthRight?: PropertyValue
+  borderTopWidth?: PropertyValue
+  borderRightWidth?: PropertyValue
+  borderBottomWidth?: PropertyValue
+  borderLeftWidth?: PropertyValue
   borderStyle?: string
   borderStyleX?: string
   borderStyleY?: string
@@ -226,6 +303,10 @@ export interface ITheme {
   borderStyleLeft?: string
   borderStyleBottom?: string
   borderStyleRight?: string
+  borderTopStyle?: string
+  borderRightStyle?: string
+  borderBottomStyle?: string
+  borderLeftStyle?: string
   borderColor?: Color
   borderColorX?: Color
   borderColorY?: Color
@@ -233,14 +314,17 @@ export interface ITheme {
   borderColorLeft?: Color
   borderColorBottom?: Color
   borderColorRight?: Color
+  borderTopColor?: Color
+  borderRightColor?: Color
+  borderBottomColor?: Color
+  borderLeftColor?: Color
   borderImage?: string
-  borderImageOutset?: string
+  borderImageOutset?: NumberOrText
   borderImageRepeat?: string
-  borderImageSlice?: string
+  borderImageSlice?: NumberOrText
   borderImageSource?: string
-  borderImageWidth?: string
-  borderSpacing?: string
-
+  borderImageWidth?: NumberOrText
+  borderSpacing?: PropertyValue
   borderCollapse?: string
 
   // Logical borders
@@ -250,6 +334,24 @@ export interface ITheme {
   borderInlineEnd?: string
   borderBlockStart?: string
   borderBlockEnd?: string
+  borderInlineWidth?: PropertyValue
+  borderInlineStartWidth?: PropertyValue
+  borderInlineEndWidth?: PropertyValue
+  borderBlockWidth?: PropertyValue
+  borderBlockStartWidth?: PropertyValue
+  borderBlockEndWidth?: PropertyValue
+  borderInlineStyle?: string
+  borderInlineStartStyle?: string
+  borderInlineEndStyle?: string
+  borderBlockStyle?: string
+  borderBlockStartStyle?: string
+  borderBlockEndStyle?: string
+  borderInlineColor?: Color
+  borderInlineStartColor?: Color
+  borderInlineEndColor?: Color
+  borderBlockColor?: Color
+  borderBlockStartColor?: Color
+  borderBlockEndColor?: Color
 
   // Visual effects
   backfaceVisibility?: string
@@ -261,9 +363,9 @@ export interface ITheme {
   isolation?: string
   outline?: string
   outlineColor?: Color
-  outlineOffset?: string
+  outlineOffset?: PropertyValue
   outlineStyle?: string
-  outlineWidth?: string
+  outlineWidth?: PropertyValue
 
   // Animations
   keyframe?: string
@@ -276,31 +378,76 @@ export interface ITheme {
   animationDirection?: string
   animationFillMode?: string
   animationPlayState?: string
+  animationComposition?: string
+  animationTimeline?: string
+  animationRange?: string
+  animationRangeStart?: string
+  animationRangeEnd?: string
+  scrollTimeline?: string
+  scrollTimelineName?: string
+  scrollTimelineAxis?: string
+  viewTimeline?: string
+  viewTimelineName?: string
+  viewTimelineAxis?: string
+  viewTimelineInset?: PropertyValue
+  timelineScope?: string
   transition?: string
   transitionDelay?: string
   transitionDuration?: string
   transitionProperty?: string
   transitionTimingFunction?: string
+  transitionBehavior?: string
+  viewTransitionName?: string
+  viewTransitionClass?: string
 
   // Transform
   transform?: string
   transformOrigin?: string
   transformStyle?: string
+  transformBox?: string
   translate?: string
   rotate?: string
   scale?: string | number
   willChange?: string
+  offset?: string
+  offsetPath?: string
+  offsetDistance?: PropertyValue
+  offsetRotate?: string
+  offsetAnchor?: string
+  offsetPosition?: string
 
   // Scroll
   scrollBehavior?: string
   scrollSnapType?: string
   scrollSnapAlign?: string
   scrollSnapStop?: string
-  scrollMargin?: string
-  scrollPadding?: string
+  scrollMargin?: PropertyValue
+  scrollMarginTop?: PropertyValue
+  scrollMarginRight?: PropertyValue
+  scrollMarginBottom?: PropertyValue
+  scrollMarginLeft?: PropertyValue
+  scrollMarginInline?: PropertyValue
+  scrollMarginInlineStart?: PropertyValue
+  scrollMarginInlineEnd?: PropertyValue
+  scrollMarginBlock?: PropertyValue
+  scrollMarginBlockStart?: PropertyValue
+  scrollMarginBlockEnd?: PropertyValue
+  scrollPadding?: PropertyValue
+  scrollPaddingTop?: PropertyValue
+  scrollPaddingRight?: PropertyValue
+  scrollPaddingBottom?: PropertyValue
+  scrollPaddingLeft?: PropertyValue
+  scrollPaddingInline?: PropertyValue
+  scrollPaddingInlineStart?: PropertyValue
+  scrollPaddingInlineEnd?: PropertyValue
+  scrollPaddingBlock?: PropertyValue
+  scrollPaddingBlockStart?: PropertyValue
+  scrollPaddingBlockEnd?: PropertyValue
   overscrollBehavior?: string
   overscrollBehaviorX?: string
   overscrollBehaviorY?: string
+  overscrollBehaviorInline?: string
+  overscrollBehaviorBlock?: string
 
   // Interaction
   cursor?: string
@@ -313,6 +460,7 @@ export interface ITheme {
   caretColor?: Color
   accentColor?: Color
   colorScheme?: string
+  forcedColorAdjust?: string
 
   // Other
   captionSide?: string
@@ -323,13 +471,18 @@ export interface ITheme {
   contentVisibility?: string
   counterIncrement?: string
   counterReset?: string
+  counterSet?: string
   emptyCells?: string
   zIndex?: number | string
   overflow?: string
   overflowWrap?: string
   overflowX?: string
   overflowY?: string
-  perspective?: string
+  overflowInline?: string
+  overflowBlock?: string
+  overflowAnchor?: string
+  overflowClipMargin?: PropertyValue
+  perspective?: PropertyValue
   perspectiveOrigin?: string
   quotes?: string
   tabSize?: string | number
@@ -337,35 +490,111 @@ export interface ITheme {
   visibility?: string
   appearance?: string
   imageRendering?: string
+  imageOrientation?: string
+  objectViewBox?: string
+  dynamicRangeLimit?: string
 
   // Masks
+  mask?: string
   maskImage?: string
   maskSize?: string
   maskPosition?: string
   maskRepeat?: string
+  maskOrigin?: string
+  maskClip?: string
+  maskComposite?: string
+  maskMode?: string
+  maskType?: string
 
   // Shapes
   shapeOutside?: string
-  shapeMargin?: string
+  shapeMargin?: PropertyValue
   shapeImageThreshold?: string | number
 
   // Columns
   columnCount?: number | string
-  columnWidth?: string
+  columnWidth?: PropertyValue
   columnRule?: string
+  columnRuleWidth?: PropertyValue
+  columnRuleStyle?: string
+  columnRuleColor?: Color
+  columnFill?: string
+  columnSpan?: string
   columns?: string
 
   // Fragmentation
   breakBefore?: string
   breakAfter?: string
   breakInside?: string
-  orphans?: number
-  widows?: number
+  orphans?: NumberOrText
+  widows?: NumberOrText
   printColorAdjust?: string
+  page?: string
+
+  // Anchor positioning
+  anchorName?: string
+  anchorScope?: string
+  positionAnchor?: string
+  positionArea?: string
+  positionTry?: string
+  positionTryOrder?: string
+  positionTryFallbacks?: string
+  positionVisibility?: string
+
+  // SVG
+  fill?: Color
+  fillOpacity?: NumberOrText
+  fillRule?: string
+  stroke?: Color
+  strokeWidth?: NumberOrText
+  strokeOpacity?: NumberOrText
+  strokeDasharray?: NumberOrText
+  strokeDashoffset?: NumberOrText
+  strokeLinecap?: string
+  strokeLinejoin?: string
+  strokeMiterlimit?: NumberOrText
+  paintOrder?: string
+  vectorEffect?: string
+  clipRule?: string
+  shapeRendering?: string
+  stopColor?: Color
+  stopOpacity?: NumberOrText
+  floodColor?: Color
+  floodOpacity?: NumberOrText
+  lightingColor?: Color
+  colorInterpolation?: string
+  colorInterpolationFilters?: string
+  marker?: string
+  markerStart?: string
+  markerMid?: string
+  markerEnd?: string
+  textAnchor?: string
+  dominantBaseline?: string
+  alignmentBaseline?: string
+  d?: string
+  baselineShift?: PropertyValue
+  cx?: PropertyValue
+  cy?: PropertyValue
+  r?: PropertyValue
+  rx?: PropertyValue
+  ry?: PropertyValue
+  x?: PropertyValue
+  y?: PropertyValue
+
+  /**
+   * A key with a hyphen is a CSS name already, and is written as it is with the
+   * value you give: a custom property (`'--gap': '8px'`) or a vendor property
+   * (`'-webkit-line-clamp': 3`).
+   */
+  [name: CssName]: PropertyValue
 }
 
+type CssName = `${string}-${string}`
+
+// `unknown` for the CSS names: a responsive styles callback is handed a theme
+// whose values nobody checked yet (`Record<string, unknown>`).
 export type InnerTheme = {
-  [K in keyof ITheme]?: ITheme[K] | null | undefined
+  [K in keyof ITheme]?: K extends CssName ? unknown : ITheme[K] | null | undefined
 }
 
 export type Theme = {
