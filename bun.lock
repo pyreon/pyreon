@@ -1453,7 +1453,7 @@
       "name": "@pyreon/server",
       "version": "0.59.1",
       "dependencies": {
-        "@pyreon/head": "workspace:^",
+        "@pyreon/head": "workspace:*",
         "@pyreon/router": "workspace:*",
         "@pyreon/runtime-server": "workspace:*",
       },

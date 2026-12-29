@@ -1,5 +1,5 @@
-import { applyDocumentAttrs } from "@pyreon/head/ssr";
 import { loadOutsideRequest } from "./load-outside-request";
+import { injectIntoTemplate } from "./ssr-build-shared";
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -11,7 +11,7 @@ import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { _privateHeaders, _requestUsedSession, type HandlerScope } from "@pyreon/runtime-server/internal";
-import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
+import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals, _withTemplateSlots } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { pipeline as pipeStreams, Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -205,16 +205,6 @@ export function assertSupportedBase(assetBase: string | undefined, mode: string 
  *   plugins: [pyreon(), zero()],
  * }
  */
-/**
- * Dev-mode template cache (module-level — shared across plugin instances
- * within the same Node process). `index.html` rarely changes during a dev
- * session, but `renderSsr` re-reads + transforms it per SSR request. Cache
- * the raw file content; `handleHotUpdate` invalidates it on file change.
- * `transformIndexHtml` is NOT cached — its output may carry per-request
- * timestamps / nonces injected by other plugins.
- */
-let _indexHtmlCache: string | null = null;
-
 /**
  * The custom HMR event an islands-only page reloads on (#4371): a module the
  * dev server rendered with changed. Mirrored in `client-marker.ts`.
@@ -426,13 +416,6 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 		// `hotUpdate` (not the legacy `handleHotUpdate`: Vite calls only one of
 		// the two per plugin) runs once per environment.
 		hotUpdate(options) {
-			// Invalidate cached index.html when the file itself OR any of its
-			// imported deps change. Vite calls this per-file change; we filter
-			// to just `<root>/index.html`. Cache stays warm across all other
-			// HMR updates (user code, deps, etc.).
-			if (options.file === `${root}/index.html`) {
-				_indexHtmlCache = null;
-			}
 			// Islands-only pages (#4371): the browser never loads the route's
 			// code, so an edit to a module the SERVER rendered with (the route,
 			// its layout, a component) has no client module to hot-swap, and
@@ -457,11 +440,19 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// add/unlink handler above, where route-SET changes actually land.
 		},
 
-		/** The client entry script (see `injectClientEntry`), plus the dev overlay module in dev. */
+		/**
+		 * The client entry script (see `injectClientEntry`), the placeholders that
+		 * index.html does not have, and the dev overlay module in dev.
+		 */
 		transformIndexHtml: {
 			order: 'pre',
 			handler(html, ctx) {
-				const out = injectClientEntry(html, config.entryClient);
+				const withEntry = injectClientEntry(html, config.entryClient);
+				// Here every later step gets a complete template: dev, the static
+				// build, the server bundle and the adapters, which know a page that
+				// is not rendered yet by its placeholder. A template with no place
+				// for the page stops the build, not the deployed server.
+				const out = config.mode === 'spa' ? withEntry : _withTemplateSlots(withEntry);
 				// Dev only: the hydration-mismatch overlay. `ctx.server` is set
 				// only by the dev server, so a build never sees the tag. In head,
 				// so it runs before the entry (module scripts run in document
@@ -2049,14 +2040,9 @@ async function renderSsr(
 	}>;
 
 	// Read + transform index.html (Vite injects the HMR client / JSX prelude).
-	// Cache the raw file content across requests; handleHotUpdate invalidates
-	// on file change. Saves a disk read per SSR request in dev mode.
-	if (_indexHtmlCache === null) {
-		_indexHtmlCache = await readFile(join(root, "index.html"), "utf-8");
-	}
 	const template = await server.transformIndexHtml(
 		originalUrl,
-		_indexHtmlCache,
+		await readFile(join(root, "index.html"), "utf-8"),
 	);
 
 	// Phase 1 (render-pipeline unification): the per-page render sequence is
@@ -2183,9 +2169,7 @@ async function renderSsr(
 		return { kind: "redirect", to: result.to, status: result.status };
 	}
 
-	// FUNCTION replacements — a string replacement interprets `$$` / `$&` /
-	// `$'` / `` $` `` inside the rendered page (see `fillDevTemplate`).
-	const html = fillDevTemplate(template, result);
+	const html = injectIntoTemplate(template, result);
 
 	return {
 		kind: "html",
@@ -2221,33 +2205,6 @@ function endGuardNotFound(res: import("node:http").ServerResponse): void {
 	res.setHeader("Content-Type", "text/plain");
 	res.setHeader("Cache-Control", "private, no-store");
 	res.end("Not Found");
-}
-
-/**
- * Fill the dev SSR template's three Pyreon placeholders with a rendered
- * page. Uses replacer FUNCTIONS, never string replacements: with a string
- * replacement `String.prototype.replace` interprets `$$`, `$&`, `` $` ``,
- * `$'` and `$n` even for a literal search, so a page containing
- * `cost $$5 and $' tail` rendered `$5` plus a copy of the template tail.
- *
- * @internal exported for tests
- */
-export function fillDevTemplate(
-	template: string,
-	result: {
-		head: string;
-		appHtml: string;
-		loaderScript: string;
-		htmlAttrs?: Record<string, string> | undefined;
-		bodyAttrs?: Record<string, string> | undefined;
-	},
-): string {
-	// `useHead({ htmlAttrs, bodyAttrs })` into the template's own tags first,
-	// as production does (`injectIntoTemplate`, `processCompiledTemplate`).
-	return applyDocumentAttrs(template, result.htmlAttrs, result.bodyAttrs)
-		.replace("<!--pyreon-head-->", () => result.head)
-		.replace("<!--pyreon-app-->", () => result.appHtml)
-		.replace("<!--pyreon-scripts-->", () => result.loaderScript);
 }
 
 /**
