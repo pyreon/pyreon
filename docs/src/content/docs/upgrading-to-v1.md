@@ -4717,6 +4717,7 @@ Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 | [A graph spreads over its chart](#a-graph-spreads-over-its-chart) | charts | apps with a `<GraphChart>` whose `graph` sets `repulsion` or `gravity` |
 | [Server code has the values of the `.env` files](#server-code-has-the-values-of-the-env-files) | zero, zero-cli | Zero apps with an `.env` file |
 | [An app that only mounts takes over no query data](#an-app-that-only-mounts-takes-over-no-query-data) | query, vite-plugin | apps that call `mount()` on pages rendered by `@pyreon/server` in another project |
+| [Each part of a page needs a place in `index.html`](#each-part-of-a-page-needs-a-place-in-indexhtml) | server, zero | apps whose `index.html` or `template` differs from the default one |
 | [Libraries with compiled output are built again](#libraries-with-compiled-output-are-built-again) | compiler, runtime-dom | authors of component libraries that publish compiled Pyreon output |
 | [A value in a native text is `null` or `undefined`](#a-value-in-a-native-text-is-null-or-undefined) | i18n, native-compiler | iOS and Android apps that hand `t()` a value which can be both |
 | [Smaller changes](#smaller-changes-in-062) | each line names its own | apps that use what a line names |
@@ -4976,6 +4977,17 @@ The nodes of a `<GraphChart>` with the force layout take about half of the chart
 An app that never calls `hydrateRoot` leaves out the code that takes over the query data of a page from the server. Every app with `@pyreon/server` or `@pyreon/zero` among its dependencies keeps it.
 
 **By hand,** only if your app calls `mount()` on pages that `@pyreon/server` renders in another project: add `@pyreon/server` to the `package.json` of the app, or start it with `hydrateRoot`. Otherwise the page loads its queries again.
+
+#### Each part of a page needs a place in `index.html`
+
+**What changed.** Dev, the build and the server follow one rule for a comment of Pyreon that is missing. The head tags go before `</head>`, the page inside the element with `id="app"`, in place of what it holds, and the scripts before `</body>`. When a part has no place, the build or `createHandler` stops with an error that names the comment to add.
+
+**By hand,** only if your `index.html`, or the `template` of `createHandler`, differs from the default one:
+
+- With neither `<!--pyreon-app-->` nor an element with `id="app"`, add `<div id="app"><!--pyreon-app--></div>`.
+- With neither `<!--pyreon-head-->` nor a `<head>` or `<body>` tag, add `<head></head>`.
+- Move a comment inside the `<html>` or `<body>` tag behind the tag. The attributes come from `useHead({ htmlAttrs, bodyAttrs })`.
+- Without `<!--pyreon-app-->`, the page takes the place of a loading text inside `#app`. Only an app with `mode: 'spa'` keeps the text.
 
 #### Libraries with compiled output are built again
 
