@@ -104,6 +104,14 @@ concurrency:
   group: native-device-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # Nothing in this workflow runs the web's JSX compiler: the apps are built
+  # by PMTC, which is TypeScript. Its Rust half is in no cache these jobs
+  # restore, so `scripts/bootstrap.ts` compiled it from nothing in every job:
+  # 98 s in `changes`, 91 s in an Android half and 97-142 s in an iOS half
+  # (run 52322051955).
+  PYREON_BOOTSTRAP_SKIP_NATIVE: '1'
+
 jobs:
   # ── Changes (decide native) + native inputs fingerprint, ONE job ─────
   # Cheap always-on decide job — the required-check-safe replacement for
