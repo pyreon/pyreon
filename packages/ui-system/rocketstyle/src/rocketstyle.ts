@@ -184,7 +184,7 @@ const rocketComponent: RocketComponent = (options) => {
   // because rocketstyle does not depend on unistyle and must keep working
   // without it — with no unistyle in the graph the fallback emits nothing, so a
   // bare-rocketstyle app is exactly as styled as before.
-  const effectiveStyles = styles && styles.length > 0 ? styles : [defaultStyles(options.provider)]
+  const effectiveStyles = styles && styles.length > 0 ? styles : [defaultStyles]
   const STYLED_COMPONENT = component.IS_ROCKETSTYLE
     ? (props: Record<string, unknown>) => _renderAppComponent(component, props)
     : styled(component, { layer: 'rocketstyle' })`

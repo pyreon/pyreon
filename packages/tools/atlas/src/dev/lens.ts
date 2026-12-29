@@ -18,6 +18,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { isAbsolute, resolve, sep } from 'node:path'
+import { isPackageMissing } from '@pyreon/ansi/missing-package'
 import { ambiguousComponentMessage, type ComponentIntelligence, resolveComponent } from '../core'
 import type { RpcMethod } from './plugin'
 
@@ -159,14 +160,16 @@ export function lensMethod(ctx: LensContext): RpcMethod {
         analyzeReactivity: typeof analyze
       }
       analyze = mod.analyzeReactivity
-    } catch {
-      // The compiler is a build-tool dependency a consuming project may not
-      // declare. Say so plainly — the panel renders this as its unavailable
-      // state rather than an empty verdict, which would read as "nothing is
-      // static here" and be exactly backwards.
+    } catch (error) {
+      // The panel renders either error as its unavailable state rather than an
+      // empty verdict, which would read as "nothing is static here" and be
+      // exactly backwards.
+      if (!isPackageMissing(error, '@pyreon/compiler')) throw error
+      // A build-tool dependency a consuming project may not declare.
       throw new Error(
         '[Pyreon] atlas dev: the Reactivity Lens needs @pyreon/compiler (with Bun here; npm, pnpm and yarn work too):\n' +
           '  bun add -D @pyreon/compiler',
+        { cause: error },
       )
     }
 

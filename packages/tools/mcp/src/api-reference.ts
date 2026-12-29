@@ -14662,18 +14662,21 @@ import hero from './images/hero.jpg?optimize'
   },
 
   'zero/usePreloadFont': {
-    signature: 'function usePreloadFont(href: string, opts?: PreloadFontOptions): void',
+    signature: 'function usePreloadFont(font: string | { src: string; type: string }, opts?: PreloadFontOptions): void',
     example: `export default function HeroRoute() {
   usePreloadFont('/fonts/display-bold.woff2')
   return <h1 style="font-family: 'Display Bold'">Hero</h1>
 }
+
+// With a font import (import display from './display-bold.woff2?font'):
+usePreloadFont(display)
 
 // With explicit type override (rare):
 usePreloadFont('https://cdn.example.com/brand.woff2', {
   type: 'font/woff2',
   crossorigin: 'anonymous'
 })`,
-    notes: 'Runtime hook to emit `<link rel="preload" as="font">` tags for fonts not declared in the global config (per-route hero fonts, conditional loads, or CDN-hosted faces). Auto-infers MIME type from file extension and enforces the `crossorigin="anonymous"` attribute required by the CSS Fonts CORS spec — without it, browsers preload then refuse to use the file and re-fetch it, causing a double-fetch penalty. See also: inferFontMimeType, PreloadFontOptions, fontPlugin.',
+    notes: 'Runtime hook to emit `<link rel="preload" as="font">` tags for fonts not declared in the global config (per-route hero fonts, conditional loads, or CDN-hosted faces). Takes an address, or the descriptor of a `?font` import (since 0.62), whose `src` and `type` it uses. Auto-infers MIME type from file extension and enforces the `crossorigin="anonymous"` attribute required by the CSS Fonts CORS spec — without it, browsers preload then refuse to use the file and re-fetch it, causing a double-fetch penalty. See also: inferFontMimeType, PreloadFontOptions, fontPlugin.',
     mistakes: `- Forgetting that \`usePreloadFont\` must be called at component render time (during SSR), not in loaders or global code — it relies on \`@pyreon/head\`'s render-time collection
 - Omitting the MIME type for non-standard extensions (e.g. \`.custom\`) — the auto-infer defaults to \`font/woff2\`, which silently breaks the preload if the extension is actually a different format; pass \`type\` explicitly
 - Thinking the \`crossorigin\` attribute is optional for same-origin fonts — the CSS Fonts spec requires CORS for all font loads, even local files; the default \`'anonymous'\` is required
@@ -14762,12 +14765,12 @@ export default function Hero() {
 // Or with usePreloadFont:
 usePreloadFont(display)
 // Emits preload + uses auto-generated @font-face`,
-    notes: `Vite plugin that transforms \`import x from './path.woff2?font'\` into typed \`FontDescriptor\` modules with auto-generated \`@font-face\` CSS and hashed font URLs. Auto-extracts family/weight/style from the filename (e.g. \`inter-700.woff2\` → family='inter', weight=700), generates the \`@font-face\` rule as a side-effect CSS import, emits the font file with a content-addressed hash to \`/assets/fonts/\` in production, and serves it via \`/@fs/\` in dev. Auto-wired by the zero plugin alongside \`fontPlugin\` unless \`zero({ font: false })\` is set. See also: usePreloadFont, FontDescriptor, fontPlugin.`,
+    notes: `Vite plugin that transforms \`import x from './path.woff2?font'\` into typed \`FontDescriptor\` modules with auto-generated \`@font-face\` CSS and hashed font URLs. Auto-extracts family/weight/style from the filename (e.g. \`inter-700.woff2\` → family='inter', weight=700), puts the \`@font-face\` rule into the CSS of the chunk that imports the font, and lets Vite serve the file: hashed below \`base\` in production, from its source path in dev. A font of the \`public\` folder (\`import x from '/fonts/x.woff2?font'\`) keeps its address. Auto-wired by the zero plugin alongside \`fontPlugin\` unless \`zero({ font: false })\` is set. See also: usePreloadFont, FontDescriptor, fontPlugin.`,
     mistakes: `- Forgetting to include font-types ambient declarations in tsconfig — without \`/// <reference types="@pyreon/zero/font-types" />\` or \`"types": ["@pyreon/zero/font-types"]\`, TypeScript cannot find the module of a \`?font\` import (TS2307)
 - Assuming filename inference applies to all tokens — weight keywords like \`bold\`, \`semibold\`, etc. are recognized, but \`inter-bold-italic.woff2\` extracts \`family='inter'\`, \`weight=700\`, \`style='italic'\`, NOT \`family='inter-bold'\`
 - Overriding \`family\` in the query without matching the CSS rule — the plugin generates \`@font-face { font-family: '...' }\` with the FAMILY from your override, so \`?font&family=Custom\` must match the CSS you reference
-- Using the descriptor's \`src\` directly in custom CSS without the \`?font\` query context — the src changes per mode (dev=\`/@fs/...\`, build=Vite asset placeholder); always use the descriptor object to stay synchronized
-- Stacking multiple query parameters in the wrong order — the plugin parses \`?font&family=X&weight=700\`, so always put \`?font\` first`,
+- Writing the address of the font by hand in custom CSS — it has a hash in the build and another path in dev; read \`src\` from the descriptor
+- Putting an override in front of \`font\` (\`?weight=700&font\`) — the import works, but the type declarations of \`@pyreon/zero/font-types\` end with \`?font\`, so TypeScript does not find the module; write \`?font\` first`,
   },
 
   'zero/FontDescriptor': {
@@ -14779,7 +14782,7 @@ console.log(display.family)    // 'display'
 console.log(display.weight)    // 700
 console.log(display.style)     // 'normal'
 console.log(display.type)      // 'font/woff2'
-console.log(display.src)       // '/assets/fonts/display-abc123.woff2' (build) or '/@fs/...' (dev)
+console.log(display.src)       // '/assets/display-bold-abc123.woff2' (build) or '/src/fonts/display-bold.woff2?no-inline' (dev)
 
 // toString() for interpolation:
 const style = \`font-family: \${display};\` // 'font-family: display;'
@@ -14790,8 +14793,8 @@ usePreloadFont(display)
     notes: `Descriptor object returned by \`import x from './path.woff2?font'\`. Contains the CSS family name, hashed src URL (auto-updated per build), font-weight/style/display values inferred from or overridden via query params, MIME type for preload contracts, and the auto-generated \`@font-face\` CSS rule string. The descriptor's \`toString()\` returns the family name, so it interpolates directly in template literals: \`font-family: \${descriptor}\`. The object is frozen to prevent accidental mutations. See also: fontImportPlugin, usePreloadFont.`,
     mistakes: `- Calling \`JSON.stringify(descriptor)\` and expecting it to be safe — the descriptor contains a \`fontFace\` string with user-facing CSS; for logging, use a property selector instead
 - Attempting to mutate descriptor properties (e.g. \`descriptor.weight = 500\`) — the object is frozen; reassign to a new variable or create a new import with query overrides
-- Assuming \`descriptor.src\` is stable across dev/build — in dev it's \`/@fs/...\`; in build it's a Vite asset hash like \`/assets/fonts/...\`; always reference the descriptor, never hardcode the src
-- Using \`descriptor.fontFace\` directly instead of relying on Vite's CSS pipeline — the \`?font\` import side-effects a CSS module; if you want the rule in a stylesheet, use the descriptor's family/weight/style to build a fresh \`@font-face\``,
+- Assuming \`descriptor.src\` is stable across dev/build — in dev it is the path of the source file; in the build it has a hash, like \`/assets/display-bold-abc123.woff2\`; always reference the descriptor, never hardcode the src
+- Adding \`descriptor.fontFace\` to the page — the \`?font\` import has already put the rule into the app's CSS; \`fontFace\` is for a document that this CSS does not reach (an iframe, a shadow root)`,
   },
 
   'zero/usePreconnect': {
@@ -16012,7 +16015,7 @@ const ButtonIcon = rs({ name: 'ButtonIcon', component: Element })
 
 // Swap the base — resets attrs/compose chains (see mistakes)
 const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '#' })`,
-    notes: `Reconfigure the builder: rename (\`name\` → \`displayName\`), swap the base (\`component\`), wire parent-child pseudo-state context (\`provider: true\` exposes this component's hover/focus/pressed state to descendants; \`consumer\` takes the parent provider's pseudo-state and dimension values and returns this component's \`state\` / \`size\` / … or \`pseudo\`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (\`inversed: true\` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (\`passProps\`), and toggle dev-only \`console.debug\` render logging (\`DEBUG\`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored. See also: rocketstyle, Provider.`,
+    notes: `Reconfigure the builder: rename (\`name\` → \`displayName\`), swap the base (\`component\`), wire parent-child pseudo-state context (\`provider: true\` exposes this component's hover/focus/pressed state to descendants, and to its own \`.styles()\` in \`$rocketstate.pseudo\`, beside the flags from props or its own parent; \`consumer\` takes the parent provider's pseudo-state and dimension values and returns this component's \`state\` / \`size\` / … or \`pseudo\`; it re-runs when they change, and the component's own prop wins), invert dark/light for THIS component's own theme resolution (\`inversed: true\` — descendants still read the surrounding mode), re-forward normally-consumed props to the base (\`passProps\`), and toggle dev-only \`console.debug\` render logging (\`DEBUG\`). Accepted keys are exactly the CONFIG_KEYS set — anything else is ignored. See also: rocketstyle, Provider.`,
     mistakes: `- \`.config({ component: NewBase })\` with a DIFFERENT component RESETS the accumulated \`attrs\` / \`priorityAttrs\` / \`filterAttrs\` / \`compose\` chains — they were tailored to the previous component's prop shape and would leak invalid props to the DOM (e.g. \`disabled\` on an \`<a>\`). \`theme\` / \`styles\` / dimension chains ARE preserved. Re-chain shared attrs explicitly after the swap
 - Expecting \`.config({ inversed: true })\` to set a mode — it INVERTS whatever mode the surrounding provider resolves (light↔dark); it does not force dark
 - Expecting \`.config({ inversed: true })\` to flip the component's CHILDREN — it only changes how THIS component resolves \`mode()\`; nested rocketstyle components still read the surrounding mode. For a dark island in a light page, wrap the subtree in \`<PyreonUI inversed>\`

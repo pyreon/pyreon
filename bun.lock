@@ -1783,6 +1783,7 @@
       "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/ansi": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
@@ -3006,6 +3007,7 @@
       },
       "devDependencies": {
         "@pyreon/ai-guidance": "workspace:*",
+        "@pyreon/ansi": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",

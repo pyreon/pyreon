@@ -25,6 +25,7 @@
 // Every other option is either honoured (`onSuccess` / `onError` / `onSettled`, at both layers) or NAMED.
 
 import {
+  madeName,
   isNullishLiteral,
   propName,
   unwrapTypeLayers,
@@ -371,7 +372,7 @@ function substitute(node: AnyNode, param: string, replacement: AnyNode): AnyNode
   ) {
     return node
   }
-  const out: Record<string, unknown> = {}
+  const out: Record<string, unknown> = { ...node }
   for (const key of Object.keys(node)) {
     const value = node[key]
     if (node.type === 'MemberExpression' && key === 'property' && node.computed !== true) out[key] = value
@@ -434,7 +435,7 @@ export const recognizeMutateCall: MethodCallRecognizer = (site, ctx) => {
     }
     argNode = vars
   } else {
-    const replacement = vars ?? { type: 'Identifier', name: 'undefined' }
+    const replacement = vars ?? madeName('undefined')
     argNode = binding.source.argNode === undefined ? undefined : substitute(binding.source.argNode, binding.source.param, replacement)
   }
   const resolved = ctx.requests.resolve(binding.source.endpoint, argNode, {

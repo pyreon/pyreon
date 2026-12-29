@@ -52,7 +52,7 @@ import {
   COMPAT_ALIASES,
   type CompatFramework,
 } from './compat-aliases'
-import { _handleSsrRequest } from './dev-ssr'
+import { _handleSsrRequest, askedAddress, withoutBase } from './dev-ssr'
 import { _isTruthyEnv } from './env'
 import { clientCommonjs } from './client-commonjs'
 import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
@@ -76,6 +76,7 @@ import {
   transformJSX,
 } from '@pyreon/compiler'
 import { isBuildOutput } from '@pyreon/compiler/build-output'
+import { JSX_AUTO_IMPORTS } from '@pyreon/compiler/jsx-auto-imports'
 import {
   DEV_ERROR_PRINTER_ID,
   DEV_ERROR_PRINTER_IMPORT,
@@ -660,21 +661,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   const jsxAutoImportEnabled = jsxAutoImportOpt !== false
   const jsxAutoImportUserCfg: PyreonJsxAutoImportOptions =
     jsxAutoImportOpt && jsxAutoImportOpt !== true ? jsxAutoImportOpt : {}
-  const defaultMappings = [
-    {
-      source: '@pyreon/primitives',
-      names: ['Stack', 'Inline', 'Text', 'Button', 'Press', 'Field', 'Toggle'],
-    },
-    { source: '@pyreon/core', names: ['For', 'Show'] },
-    // `<TransitionGroup>` (animated keyed list) renders on web via its
-    // @pyreon/runtime-dom component; PMTC lowers the bare tag on native. A
-    // shared multi-platform source must NOT import @pyreon/runtime-dom directly
-    // (PMTC classifies any file importing runtime-dom as web-only and skips its
-    // native emit), so — like For/Show from @pyreon/core — the web value is
-    // auto-injected here instead of imported in source.
-    { source: '@pyreon/runtime-dom', names: ['TransitionGroup'] },
-  ]
-  const primitiveImports = createPrimitiveImports(jsxAutoImportUserCfg.mappings ?? defaultMappings)
+  const primitiveImports = createPrimitiveImports(jsxAutoImportUserCfg.mappings ?? JSX_AUTO_IMPORTS)
   const collapseComponentFilter = collapseUserCfg.components
     ? (n: string) => collapseUserCfg.components!.includes(n)
     : null
@@ -955,6 +942,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
             importSource: jsxSource,
           },
         },
+        // The server entry answers the pages, so Vite's own fallback to index.html stays out of its way.
+        // An app that sets a type keeps it, and `vite preview` serves the files of a build as before.
+        ...(ssrConfig && !isBuild && !env.isPreview && userConfig.appType === undefined ? { appType: 'custom' as const } : {}),
         // In SSR build mode, configure the entry
         ...(env.isSsrBuild && ssrConfig
           ? {
@@ -1699,8 +1689,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       return () => {
         server.middlewares.use(async (req, res, next) => {
           if (req.method !== 'GET') return next()
-          const url = req.url ?? '/'
-          if (isAssetRequest(url)) return next()
+          const url = askedAddress(req)
+          if (isAssetRequest(withoutBase(url, server.config.base))) return next()
 
           try {
             await _handleSsrRequest(server, ssrConfig.entry, url, req, res, next)

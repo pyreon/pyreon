@@ -8,6 +8,7 @@
 // IR shape is intentionally minimal for Phase 0 — only what the seven
 // starter fixtures need. Grows as more constructs land.
 
+import type { Binding, BOUND } from './binding'
 import type { EffectFile } from './effect-names'
 import type { GuardReads } from './guard-reach'
 import type { ModuleIndex } from './module-index'
@@ -647,6 +648,36 @@ export type TypeIR =
   /** `isVoid`: the source says `void`, so there is no value, and not one of a type that is not known. */
   | { kind: 'unknown'; isVoid?: true }
 
+/** A name. What it stands for is on the node too: `bindingOf` (binding.ts). */
+export interface IdentifierIR {
+  kind: 'identifier'
+  name: string
+  readonly [BOUND]: Binding | undefined
+}
+
+/** `object.property` */
+export interface MemberExprIR {
+  kind: 'member'
+  object: ExprIR
+  property: string
+  // Optional member access (`a?.b`). Swift/Kotlin both spell it `?.`.
+  // The emit PROPAGATES `?.` to every access after the first optional
+  // one in the chain (`a?.b.c` → `a?.b?.c`) — required for Kotlin
+  // (a plain `.c` on a nullable is a type error) and valid for Swift.
+  optional?: boolean
+  /** For an export read off a namespace import (`P.Stack`). */
+  readonly [BOUND]?: Binding | undefined
+}
+
+/** An element: what an element lowering claims and rewrites. What its tag stands for is on the node too: `bindingOf` (binding.ts). */
+export interface JsxElementIR {
+  kind: 'jsx-element'
+  tag: string
+  attrs: AttrIR[]
+  children: ChildIR[]
+  readonly [BOUND]: Binding | undefined
+}
+
 export type ExprIR =
   // `float: true` forces a numeric literal to emit as a Double even when
   // its value is integer-valued (`0` → `0.0`). Set by the reduce-seed
@@ -659,7 +690,7 @@ export type ExprIR =
   // schema's `parse({ f: undefined })`, where `undefined` is an absent key and `null` a value). `moduleTag` hashes the
   // node without it, so no synthesized name moves.
   | { kind: 'literal'; value: string | number | boolean | null; float?: boolean; undefined?: true }
-  | { kind: 'identifier'; name: string }
+  | IdentifierIR
   /**
    * `f(args)` — a plain call, OR `f?.(args)` when `optional: true` (the
    * optional-call form: JS short-circuits to undefined if the callee is
@@ -693,16 +724,7 @@ export type ExprIR =
    * (Swift) / `scope.launch { … }` (Kotlin) async scope.
    */
   | { kind: 'await'; expr: ExprIR }
-  | {
-      kind: 'member'
-      object: ExprIR
-      property: string
-      // Optional member access (`a?.b`). Swift/Kotlin both spell it `?.`.
-      // The emit PROPAGATES `?.` to every access after the first optional
-      // one in the chain (`a?.b.c` → `a?.b?.c`) — required for Kotlin
-      // (a plain `.c` on a nullable is a type error) and valid for Swift.
-      optional?: boolean
-    }
+  | MemberExprIR
   /**
    * Computed member access — `xs[i]`, `tasks[tasks.length - 1]`.
    * Swift arrays and Kotlin lists share the `xs[i]` subscript syntax,
@@ -870,7 +892,7 @@ export type ExprIR =
       stmts?: StatementIR[]
       async?: boolean
     }
-  | { kind: 'jsx-element'; tag: string; attrs: AttrIR[]; children: ChildIR[] }
+  | JsxElementIR
   | { kind: 'jsx-fragment'; children: ChildIR[] }
   | { kind: 'array'; elements: ExprIR[]; elementType?: TypeIR }
   /**
@@ -907,8 +929,6 @@ export type ExprIR =
    */
   | { kind: 'spread'; argument: ExprIR }
 
-/** A JSX element expression — the unit an element lowering claims and rewrites. */
-export type JsxElementIR = Extract<ExprIR, { kind: 'jsx-element' }>
 export type JsxFragmentIR = Extract<ExprIR, { kind: 'jsx-fragment' }>
 
 export type AttrIR =

@@ -27,6 +27,7 @@ import { applyEdits } from './source-trace'
 import { SWIFT_RESERVED_NAMES } from './swift-reserved-names'
 import { swiftCode } from './swift-source'
 import { parseModule } from './module-language'
+import { looksLikeAppModule } from './module-resolve'
 
 // The oxc AST is walked loosely, as everywhere else in this package.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -50,16 +51,13 @@ export function isSwiftReservedName(name: string | undefined): boolean {
 /** The Swift spelling of a reserved user name: one more trailing underscore. */
 export const swiftRenamed = (name: string): string => `${name}_`
 
-/**
- * A module the app itself owns, by its spelling alone: relative, or a conventional path alias (`@/`, `~/`, `#…`).
- * Package imports are never renamed.
- */
-const looksLikeAppModule = (spec: string): boolean => /^(?:\.{1,2}(?:\/|$)|@\/|~\/?|#)/.test(spec)
+/** What the author calls the top-level declaration that the renamed source spells `name`: every reserved one has its underscore more. */
+export const swiftWritten = (name: string): string => (name.endsWith('_') && isSwiftReservedName(name) ? name.slice(0, -1) : name)
 
 /**
  * Whether an import names an app module, for the rename in progress: its spelling, or what the app's `tsconfig` path
  * aliases resolve (`renameSwiftReservedNames`'s `isAppImport`, from the module index), so an alias such as `@app/x`
- * is renamed exactly like the relative import of the same file.
+ * is renamed exactly like the relative import of the same file. A package import is never renamed.
  */
 let isAppModule: (spec: string) => boolean = looksLikeAppModule
 

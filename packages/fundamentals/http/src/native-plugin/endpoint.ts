@@ -7,6 +7,7 @@
 // (`requestSources`) that the core's `useFetch` and `@pyreon/query`'s hooks consume.
 
 import {
+  madeIdentifier,
   hasDynamicKey,
   isNullishLiteral,
   literalScalar,
@@ -359,7 +360,7 @@ function readForm(
   return {
     expr: {
       kind: 'call',
-      callee: { kind: 'member', object: { kind: 'identifier', name: 'PyreonURL' }, property: 'query' },
+      callee: { kind: 'member', object: madeIdentifier('PyreonURL'), property: 'query' },
       args,
     },
   }
@@ -411,7 +412,7 @@ function readMultipart(
     }
   }
 
-  return { kind: 'call', callee: { kind: 'identifier', name: MULTIPART_MARKER }, args }
+  return { kind: 'call', callee: madeIdentifier(MULTIPART_MARKER), args }
 }
 
 /**
@@ -780,7 +781,7 @@ function resolveEndpointParts(
       kind: 'call',
       callee: {
         kind: 'member',
-        object: { kind: 'identifier', name: 'PyreonURL' },
+        object: madeIdentifier('PyreonURL'),
         property: 'encodePathParam',
       },
       args: [ctx.expr(node)],
@@ -836,7 +837,7 @@ function resolveEndpointParts(
     }
     exprs.push({
       kind: 'call',
-      callee: { kind: 'member', object: { kind: 'identifier', name: 'PyreonURL' }, property: 'query' },
+      callee: { kind: 'member', object: madeIdentifier('PyreonURL'), property: 'query' },
       args,
     })
     quasis.push('')
@@ -988,7 +989,7 @@ function resolveEndpointParts(
     } else {
       // A string is a text body, a `fileFromUri` file is streamed — decided at
       // emit, where the value's type is known.
-      upload = { kind: 'call', callee: { kind: 'identifier', name: RAW_BODY_MARKER }, args: [ctx.expr(rawNode)] }
+      upload = { kind: 'call', callee: madeIdentifier(RAW_BODY_MARKER), args: [ctx.expr(rawNode)] }
     }
   }
 
