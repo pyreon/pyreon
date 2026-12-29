@@ -386,11 +386,14 @@ function flattenRoutes(compiled: CompiledRoute[]): FlattenedRoute[] {
 }
 
 /**
- * Development: a `search` the router cannot ask, or one under its old name.
- * Resolving the route of a plain schema throws: a check that is there and does
- * not run must never pass as none.
+ * Development: a route that shows nothing, and a `search` the router cannot
+ * ask, or one under its old name. Resolving the route of a plain schema throws:
+ * a check that is there and does not run must never pass as none.
  */
-function reportPlainSearch(record: RouteRecord): void {
+function reportMistakes(record: RouteRecord): void {
+  if (process.env.NODE_ENV !== 'production' && !record.component && !record.redirect && !record.children?.length) {
+    console.error(`[Pyreon Router] The route "${record.path}" shows nothing. Give it a \`component\`, \`children\` or a \`redirect\`.`)
+  }
   if (process.env.NODE_ENV !== 'production' && 'validateSearch' in record) {
     console.error(
       `[Pyreon Router] The \`validateSearch\` of "${record.path}" is not read: its address goes unchecked. ` +
@@ -414,7 +417,7 @@ function flattenWalk(
   parentMeta: RouteMeta,
 ): void {
   for (const c of routes) {
-    if (process.env.NODE_ENV !== 'production') reportPlainSearch(c.route)
+    if (process.env.NODE_ENV !== 'production') reportMistakes(c.route)
     const chain = [...parentChain, c.route]
     const meta = c.route.meta ? { ...parentMeta, ...c.route.meta } : { ...parentMeta }
     flattenOne(result, c, parentSegments, chain, meta)
@@ -428,8 +431,10 @@ function flattenOne(
   chain: RouteRecord[],
   meta: RouteMeta,
 ): void {
+  // A group (`children`, no component) is no page: its address is the one of a child, or of none.
+  const isPage = c.route.component || c.route.redirect || !c.children?.length
   if (c.isWildcard) {
-    result.push(makeFlatEntry(parentSegments, chain, meta, true))
+    if (isPage) result.push(makeFlatEntry(parentSegments, chain, meta, true))
     if (c.children && c.children.length > 0) {
       flattenWalk(result, c.children, parentSegments, chain, meta)
     }
@@ -449,7 +454,7 @@ function flattenOne(
   if (c.children && c.children.length > 0) {
     flattenWalk(result, c.children, joined, chain, meta)
   }
-  result.push(makeFlatEntry(joined, chain, meta, false))
+  if (isPage) result.push(makeFlatEntry(joined, chain, meta, false))
 }
 
 // ─── Combined index ─────────────────────────────────────────────────────────
@@ -1608,6 +1613,42 @@ export function sameMatchedRoute(a: ResolvedRoute, b: ResolvedRoute): boolean {
   }
 
   return sameParams(a.params, b.params)
+}
+
+/** `record`, in its path or an alias, names a path param that differs between `a` and `b`. */
+const ownParamDiffers = (record: RouteRecord, a: ResolvedRoute, b: ResolvedRoute): boolean =>
+  // A plain segment has the name '', which no route has a param for.
+  [record.path, record.alias].flat().join('/').split('/').map(compileSegment).some(({ paramName }) => a.params[paramName] !== b.params[paramName])
+
+/** The key of a record's loader for a route (`_loaderMountKeyOf`), `undefined` without a loader. */
+type MountKeyOf = (record: RouteRecord, route: ResolvedRoute) => string | undefined
+
+/**
+ * Does the view at `depth` keep what it shows of a record that is in both
+ * routes? A page (the last record) stays for the same params, and any record
+ * with a loader for the same key, which the caller compares. Else the view is
+ * built anew.
+ */
+export const staysMounted = (a: ResolvedRoute, b: ResolvedRoute, depth: number): boolean =>
+  depth < b.matched.length - 1 || sameParams(a.params, b.params)
+
+/**
+ * The records that a navigation from `from` to `to` leaves, parent first: the
+ * first one whose view goes (`staysMounted`) or with another value of a param
+ * of its own (`/users/1/edit` to `/users/2/edit`, where a layout can keep its
+ * view), and every record inside it. `there`: the records of `from` that are
+ * on the screen.
+ */
+export function leftRecords(there: RouteRecord[], from: ResolvedRoute, to: ResolvedRoute, keyOf: MountKeyOf): RouteRecord[] {
+  const first = there.findIndex(
+    (record, depth) =>
+      record !== to.matched[depth] ||
+      ownParamDiffers(record, from, to) ||
+      keyOf(record, from) !== keyOf(record, to) ||
+      !staysMounted(from, to, depth),
+  )
+
+  return first < 0 ? [] : there.slice(first)
 }
 
 /**

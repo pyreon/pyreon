@@ -6,8 +6,8 @@
  * content when it actually mounted, so every dropdown/tooltip rendered at the
  * document origin until the window scrolled or resized (the downstream
  * "dropdown at (0, viewportHeight)" bug). The fix subscribes to
- * `active`/`isContentLoaded` inside `setupListeners()` and repositions one
- * rAF after open. Needs a REAL browser: happy-dom has no layout, so
+ * `active`/`isContentLoaded` inside `setupListeners()` and repositions as it
+ * opens. Needs a REAL browser: happy-dom has no layout, so
  * getBoundingClientRect is all zeros and anchoring can't be asserted.
  */
 import { query } from '@pyreon/test-utils'
@@ -20,6 +20,7 @@ const raf = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
 
 function Dropdown() {
   const o = useOverlay({ openOn: 'manual', closeOn: 'manual', type: 'dropdown' })
+
   return (
     <div style="padding-top: 120px; padding-left: 80px;">
       <button ref={o.triggerRef} data-testid="trigger" onClick={() => o.showContent()}>
@@ -55,9 +56,6 @@ describe('Overlay — position on open (real layout)', () => {
     const trigger = query<HTMLButtonElement>(container, '[data-testid=trigger]')
     trigger.click()
     await flush()
-    // Positioning defers one animation frame after the content mounts so
-    // layout settles before measuring — wait two frames to be safe.
-    await raf()
     await raf()
 
     const menu = query<HTMLElement>(document, '[data-testid=menu]')

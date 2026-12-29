@@ -1,6 +1,6 @@
 ---
 title: "One locale matcher for server, web, iOS and Android"
-description: "A reader in Mexico, your app ships es-ES and es-419: which one do they get? Most locale pickers match the exact tag and then the first language prefix, and get this wrong. How the Unicode CLDR rules decide it, a checklist for any app, and how Pyreon 0.56 runs one matcher, tested by one table of 119 cases, on the server, in the browser, on iOS and on Android."
+description: "A reader in Mexico, your app ships es-ES and es-419: which one do they get? Most locale pickers match the exact tag and then the first language prefix, and get this wrong. How the Unicode CLDR rules decide it, a checklist for any app, and how Pyreon runs one matcher, tested by one table of 119 cases, on the server, in the browser, on iOS and on Android."
 date: 2027-01-03
 slug: one-locale-matcher-for-server-web-ios-and-android
 tags: [i18n, javascript, ios, android]
@@ -48,9 +48,9 @@ Whatever framework you use:
 4. **Respect the header's grammar.** `q=0` means "not acceptable". `en_US` is a common spelling of `en-US`. Extensions such as `-u-ca-gregory` and private use such as `x-private` are not a language.
 5. **Make the server and the client agree.** If the server renders in one locale and the client picks another, the user sees the page change language during hydration, or gets a mismatch.
 
-## What Pyreon 0.56 does
+## What Pyreon does
 
-Two functions in `@pyreon/i18n` ([#5001](https://github.com/pyreon/pyreon/pull/5001)):
+Since 0.56 there are two functions for it in `@pyreon/i18n` ([#5001](https://github.com/pyreon/pyreon/pull/5001)):
 
 - `preferredLocales()` returns the user's preferred locales, most preferred first, as normalised BCP 47 tags: `navigator.languages` on the web (in a Web Worker too), `Locale.preferredLanguages` on iOS, `LocaleList.getDefault()` on Android, with a per-app language first on both phones.
 - `matchLocale(requested, supported, defaultLocale)` picks the best supported locale by the CLDR data behind `LocaleMatcher`, as described above.
@@ -84,7 +84,7 @@ Both functions tree-shake away from an app that does not call them.
 
 Here is the part we care most about. The same matcher decides in four places:
 
-- **The server.** Pyreon Zero's locale detection (`zero({ i18n })`) picks a locale from `Accept-Language`, and since 0.56 it delegates that choice to `matchLocale`. Before, it matched the exact tag and then the first configured locale with the same base language. Since 0.57 the detection runs in production as well as in `zero dev`, and 0.60 removed the old `i18nRouting()` plugin, because `zero({ i18n })` does its work.
+- **The server.** With `zero({ i18n })`, Pyreon Zero picks the locale of a first visit to `/`: from the locale cookie if there is one, else from `Accept-Language`, which it gives to the same `matchLocale`. It does so in production and in `zero dev`. Up to 0.55 it took the exact tag, and then the first configured locale with the same base language.
 - **The browser** runs the TypeScript implementation.
 - **iOS and Android.** Both calls compile to a native runtime, `PyreonLocales`, in Swift and Kotlin. Its CLDR tables are generated from the TypeScript source, so they cannot drift by hand.
 
@@ -98,6 +98,6 @@ So in a server-rendered app, keep the locale in the URL (`/es-419/…`) with `ze
 
 ## Upgrading
 
-If you configure several variants of one language (`zh-Hans` and `zh-Hant`, `es-ES` and `es-419`, `en-US` and `en-GB`, `nb` and `no`), 0.56 can send some `Accept-Language` visitors to a different locale than before. That is the point, but check it: the 0.56 changelog on the [releases page](https://github.com/pyreon/pyreon/releases) lists every case that moved, and the [i18n docs](https://pyreon.dev/docs/i18n) show both functions.
+If you come from 0.55 or older and configure several variants of one language (`zh-Hans` and `zh-Hant`, `es-ES` and `es-419`, `en-US` and `en-GB`, `nb` and `no`), some visitors get a different locale than before. That is the point, but check it: the [upgrade guide](https://pyreon.dev/docs/upgrading-to-v1#the-server-detects-the-locale-with-matchlocale) shows which headers are answered differently, and the [i18n docs](https://pyreon.dev/docs/i18n#pick-the-starting-locale) show both functions.
 
 Start an app that speaks your users' language from the first screen: `npm create @pyreon/zero@latest`, or `npm create @pyreon/multiplatform@latest` for iOS and Android (native targets are experimental).

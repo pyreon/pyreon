@@ -13,6 +13,7 @@ import { type ApiEntry, API_REFERENCE } from '../api-reference'
 // adds a field the other lacks.
 type Equal<X, Y> =
   (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false
+
 type Assert<T extends true> = T
 // If the types drift (MCP or manifest adds / removes / renames a
 // field), `Equal<...>` resolves to `false`, `Assert<false>` fails
@@ -133,11 +134,12 @@ describe('api-reference', () => {
       expect(entry!.notes).toBeTruthy()
     })
 
-    it('useQuery carries the enriched options-as-function explanation + 6 mistakes', () => {
+    it('useQuery carries the enriched options-as-function explanation + 7 mistakes', () => {
       const entry = API_REFERENCE['query/useQuery']
       expect(entry?.notes).toContain('FUNCTION')
       expect(entry?.notes).toContain('fine-grained reactive signals')
-      expect(entry?.mistakes?.split('\n').length).toBe(6)
+      expect(entry?.mistakes?.split('\n').length).toBe(7)
+      expect(entry?.mistakes).toContain('throwOnError')
     })
 
     it('useMutation explains the plain-object rationale + 3 mistakes', () => {
@@ -468,11 +470,11 @@ describe('api-reference', () => {
       expect(entry!.notes).toBeTruthy()
     })
 
-    it('createRouter carries 16 mistakes covering hash mode, memory mode, catch-all, tab stacks, initial-navigation guards, guard push loops, loading, guard throws, refused and failed revalidate and the data of the first page', () => {
+    it('createRouter carries 17 mistakes covering hash mode, memory mode, catch-all, tab stacks, initial-navigation guards, the order of guards, guard push loops, loading, guard throws, refused and failed revalidate and the data of the first page', () => {
       const entry = API_REFERENCE['router/createRouter']
       expect(entry?.notes).toContain('routes')
       expect(entry?.notes).toContain('Router')
-      expect(entry?.mistakes?.split('\n').length).toBe(16)
+      expect(entry?.mistakes?.split('\n').length).toBe(17)
       expect(entry?.mistakes).toContain('without handling its rejection')
       expect(entry?.mistakes).toContain('at the start so that the first page gets its loader data')
       expect(entry?.mistakes).toContain('mode: "memory"')
@@ -485,6 +487,7 @@ describe('api-reference', () => {
       expect(entry?.mistakes).toContain('revalidate()')
       expect(entry?.mistakes).toContain('RETURNING the path')
       expect(entry?.mistakes).toContain('useRoute().meta')
+      expect(entry?.mistakes).toContain('beforeEach: [loadSession, checkSession]')
     })
 
     it('useRouter documents the View Transition await semantics', () => {

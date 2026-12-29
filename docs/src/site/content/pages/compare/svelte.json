@@ -41,6 +41,7 @@
       },
       {
         "topic": "Compiled SSR, 10 / 100 / 1,000 rows",
+        "chartTitle": "Compiled SSR, 1,000 rows",
         "pyreon": "1.80 / 11.64 / 109.9 µs",
         "rival": "2.18 / 18.08 / 160.5 µs (one run under Bun, 2026-11-05)",
         "verdict": "pyreon",

@@ -1,5 +1,5 @@
 import { reportError } from '@pyreon/core'
-import { _isFlowControl, type ErrorBoundaryHandler, nearestErrorBoundary } from '@pyreon/core/internal'
+import { _isFlowControl, _takesUpdateErrors, type ErrorBoundaryHandler, nearestErrorBoundary } from '@pyreon/core/internal'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 
 /** A callback of `onErrorCaptured()`. `false` stops the error here. The component it came from is not passed. */
@@ -111,6 +111,7 @@ export function capturing(hooks: ErrorCapturedHook[]): ErrorBoundaryHandler {
   }
   ours.add(handler)
   capturesErrors = true
+  _takesUpdateErrors()
 
   return handler
 }

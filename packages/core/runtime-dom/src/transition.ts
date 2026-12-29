@@ -1,6 +1,6 @@
 import type { NativeItem, VNode, VNodeChild } from '@pyreon/core'
 import { Fragment, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
-import { _createVNode, _isVNode } from '@pyreon/core/internal'
+import { _createVNode, _isVNode, _keepErrorsIn } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
 import { _b } from '@pyreon/reactivity/internal'
 import { runCssPhase, tell } from './css-phase'
@@ -137,6 +137,7 @@ function Transition(props: TransitionProps): VNodeChild {
   }
 
   let shown: boolean | undefined
+  _keepErrorsIn(() => shown === false)
   // Owned by this component; the first run only notes the start value.
   // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
   effect(() => {

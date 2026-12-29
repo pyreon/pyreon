@@ -638,7 +638,7 @@ Each dependency keeps the form it has: `0.59.1` becomes `0.60.0`, `^0.59.1` beco
 
 **In a workspace** the command works on one package: the versions in the `package.json` of the folder you run it in, and the code that belongs to it. Packages below that folder (a `package.json` with a name or dependencies) are left alone. The report names those that need a run of their own, with the command: `not raised` when their versions are below the target, `not read` when they use `@pyreon/*` without a version to start from (`notRaised` and `noVersion` in `--json`). When no `@pyreon/*` dependency of the folder has a version to start from, nothing is changed.
 
-**In a workspace with a version catalog** run it in the root, once: it raises the catalog and migrates the code of every package in the same run.
+**In a workspace with a version catalog** run it in the root, once: it raises the catalog and migrates the code of every package in the same run. Since 0.62. In 0.61 the command raises nothing there and says what to do by hand.
 
 ```text
   packages: this run takes the 12 packages of the workspace that use @pyreon/* to 0.60.0. The codemods start from 0.59.1 in all of them.
@@ -719,6 +719,7 @@ Current codemods:
 | `ui-core-use-color-mode` | 0.60.0 | Rewrites the removed `useMode()` of `@pyreon/ui-core` and `@pyreon/meta` to `useColorMode()()` from `@pyreon/core` where it is directly in a component's body, its JSX or its `effect` and `onMount`. Every other use, and each `export *` of the two packages, is listed by hand. |
 | `native-compiler-validators` | 0.60.0 | Moves imports of the Swift and Kotlin validators (`validateSwift…`, `validateKotlin…`, `is…Available`) from `@pyreon/native-compiler` to `@pyreon/native-compiler/validators` (same bindings). |
 | `one-name-per-concept` | 0.60.0 | Gives options, results, functions, types, import paths and CSS variables the one name each concept has now (`isSubmitting` becomes `pending`, `timeout` becomes `timeoutMs`). It reads the project's types, so the same word of your own code or of another library stays. Run it before you install the new packages: it needs the types of the old ones. |
+| `router-guard-order` | 0.62.0 | Changes nothing and lists places to read, because every navigation now runs the global guards before the `middleware` and `beforeEnter` of the routes: each global guard, each `beforeEnter` of a route above one with a `middleware`, each `beforeLeave` of a route with `children`, each `onBeforeRouteLeave`, a router whose options come from a package or a function, and a second `<RouterView>` in one component, which shows the same page as the first one. |
 
 For every breaking change on the way to 1.0, with the codemod that covers it or the step you take by hand, see [Upgrading to 1.0](/docs/upgrading-to-v1).
 
