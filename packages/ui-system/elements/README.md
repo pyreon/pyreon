@@ -138,7 +138,7 @@ const Grid = BaseGrid.multiple({ threeUp: { gridTemplateColumns: { md: 'repeat(3
 | `component` | `ComponentFn \| HTMLTags` | Renders per item. A tag name makes one element, with the fields as text and attributes: `component="li"`. An item can bring a component (not a tag name) in its own field `component` |
 | `valueName` | `string` | Prop name for scalar values (default `'children'`) |
 | `by` | `string \| (item) => Key` | Key extractor |
-| `itemProps` | `object \| (item, meta) => object` | Extra props injected per item. With a tag name, `innerHTML`, `dangerouslySetInnerHTML` and `srcdoc` come from here, not from the item |
+| `itemProps` | `object \| (item, meta) => object` | Extra props for the `component` of each item. A child that is written out (`<List><li>…</li></List>`) gets none; development builds warn. With a tag name, `innerHTML`, `dangerouslySetInnerHTML` and `srcdoc` come from here, not from the item |
 | `wrapComponent` | `ComponentFn \| HTMLTags` | Wrapper around each item |
 | `rootElement` | `boolean` | Wrap in an `Element` (enables `direction` / `gap` / `align`) |
 
@@ -219,9 +219,16 @@ Creates a per-instance wrapper element (default `<div>`, configurable via `tag`)
 | `DOMLocation` | `document.body` | Destination element (`HTMLElement`) |
 | `tag` | `'div'` | Wrapper HTML tag |
 
-## `Util` — utility wrapper for non-layout primitives
+## `Util` — a class and a style for the child, without an element around it
 
-Reserved escape-hatch for components that need styler integration without Element's layout props (e.g. SVG roots). Same theme/style pipeline, no axis/gap props.
+```tsx
+// <p class="note highlight" style="opacity: 0.5">
+<Util className="highlight" style={{ opacity: 0.5 }}>
+  <p class="note">Saved</p>
+</Util>
+```
+
+The child is an element or a component; in a list or a fragment each one gets them. What the child sets itself stays: the classes are joined, and where both set the same CSS property, the value of the child wins. A component gets `className` and `style` as props and has to put them on its element. `<Show>` and `<For>` take no class: write a condition, or put `Util` inside.
 
 ## Responsive values
 

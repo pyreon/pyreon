@@ -181,7 +181,7 @@ The CSS of these components is in [cascade layers](https://developer.mozilla.org
 
 ## Good to know
 
-- **Property names start with the group:** `borderWidthTop`, not `borderTopWidth`. The other order has no effect.
+- **Property names are the CSS names in camel case:** `scrollMarginTop`, `maskImage`. A CSS variable keeps its own name: `'--gap': '8px'`. In 0.61 a key with a hyphen and some properties have no effect. Write `borderWidthTop` there, not `borderTopWidth`.
 - **Layout goes into `.attrs()`:** `tag`, `direction`, `gap` and alignment are props of `Element`. Colours, spacing and borders go into `.theme()`.
 - **For one special case, add a named choice** with [`.multiple()`](/docs/rocketstyle) instead of passing CSS where the component is used. The name says why it looks different.
 

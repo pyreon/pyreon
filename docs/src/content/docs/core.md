@@ -1008,7 +1008,7 @@ An effect that you create in the body also runs on the server. Create it in `onM
 `nextTick` from `@pyreon/reactivity` waits until the page shows the last change. This list scrolls to a new message:
 
 ```tsx
-import { createRef, For } from '@pyreon/core'
+import { createRef, For, onMount } from '@pyreon/core'
 import { effect, nextTick } from '@pyreon/reactivity'
 
 type Message = { id: number; text: string }
@@ -1016,9 +1016,11 @@ type Message = { id: number; text: string }
 function Messages(props: { messages: Message[] }) {
   const list = createRef<HTMLUListElement>()
 
-  effect(() => {
-    if (props.messages.length === 0) return
-    nextTick().then(() => list.current?.lastElementChild?.scrollIntoView())
+  onMount(() => {
+    effect(() => {
+      if (props.messages.length === 0) return
+      nextTick().then(() => list.current?.lastElementChild?.scrollIntoView())
+    })
   })
 
   return (
@@ -1030,8 +1032,6 @@ function Messages(props: { messages: Message[] }) {
   )
 }
 ```
-
-`onUpdate(callback)` runs after an `effect` that you created in the body of the component has run again. A change that only updates the JSX does not call it.
 
 ## Context
 
@@ -1810,7 +1810,6 @@ The most used exports. The [API reference](/docs/reference/core) has all of them
 
 <APICard name="onCleanup" type="hook" signature={"onCleanup(fn: () => void): void"} description="From @pyreon/reactivity. In an effect, runs before the next run and at the end." />
 
-<APICard name="onUpdate" type="hook" signature={"onUpdate(fn: () => void): void"} description="Runs after an `effect` from the body of the component has run again." />
 
 <APICard name="splitProps" type="function" signature={"splitProps<T extends object, K extends (keyof T)[]>(props: T, keys: K): [Pick<T, K[number]>, Omit<T, K[number]>]"} description="Divides props into the named ones and the rest. Both stay live." />
 
@@ -1839,7 +1838,7 @@ These work in an app for iOS and Android: `Show`, `For`, `Fragment`, `UserScope`
 | `provideColorMode` | `ColorModeProvider` |
 | `createUniqueId` | a fixed id |
 
-Also web only: `Dynamic`, `Portal`, `createRef`, `cx`, `defineCrossModuleState`, `elementRef`, `escapeJsonForScript`, `h`, `isClient`, `isServer`, `isUnsafeUrl`, `isUrlAttr`, `lockScroll`, `makeReactiveProps`, `mapArray`, `nativeCompat`, `normalizeStyleValue`, `onUpdate`, `registerErrorHandler`, `removeUndefinedProps`, `reportError`, `systemColorMode`, `toKebabCase`, `use`, `useControllableState`, `useProvidedColorMode`.
+Also web only: `Dynamic`, `Portal`, `createRef`, `cx`, `defineCrossModuleState`, `elementRef`, `escapeJsonForScript`, `h`, `isClient`, `isServer`, `isUnsafeUrl`, `isUrlAttr`, `lockScroll`, `makeReactiveProps`, `mapArray`, `nativeCompat`, `normalizeStyleValue`, `registerErrorHandler`, `removeUndefinedProps`, `reportError`, `systemColorMode`, `toKebabCase`, `use`, `useControllableState`, `useProvidedColorMode`.
 
 ## Type Exports
 

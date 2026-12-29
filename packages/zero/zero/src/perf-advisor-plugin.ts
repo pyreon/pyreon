@@ -27,10 +27,10 @@ import { existsSync } from 'node:fs'
 import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { Plugin } from 'vite'
+import type { ViteManifest } from './client-files'
 import { runAdvisor } from './perf-advisor/checks'
 import { collectRouteInputsFromManifest } from './perf-advisor/manifest-inputs'
 import { buildAdvisorArtifact, formatAdvisorReport } from './perf-advisor/report'
-import type { ViteManifest } from './ssg-modulepreload'
 import { writtenOutput } from './written-output'
 
 export interface PerfAdvisorConfig {

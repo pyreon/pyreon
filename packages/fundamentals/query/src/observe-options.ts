@@ -1,4 +1,4 @@
-import { effect, untrack } from '@pyreon/reactivity'
+import { untrack } from '@pyreon/reactivity'
 import { _noteHook } from './client'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -7,7 +7,8 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 /**
  * Evaluate a hook's reactive `options()` builder ONCE per run and route it to
  * the observer: the first run CONSTRUCTS the observer from it, every later run
- * (a signal read inside the builder changed) updates it.
+ * (a signal read inside the builder changed) updates it. `follow` comes from
+ * `_lastingOn`, which runs the builder.
  *
  * The previous shape built the observer from one `options()` call and then ran
  * a tracking effect whose first run called `options()` AGAIN just to hand the
@@ -18,14 +19,13 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * options' dependencies, not whatever the observer's constructor touches.
  */
 export function observeOptions<TOptions, TObserver extends object>(
-  read: () => TOptions,
+  follow: (use: (options: TOptions) => void) => void,
   create: (options: TOptions) => TObserver,
   update: (observer: TObserver, options: TOptions) => void,
 ): TObserver {
   let observer: TObserver | undefined
-  effect(() => {
+  follow((options) => {
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.setOptions')
-    const options = read()
     if (observer === undefined) {
       observer = untrack(() => create(options))
       _noteHook(observer)
@@ -33,5 +33,6 @@ export function observeOptions<TOptions, TObserver extends object>(
       update(observer, options)
     }
   })
-  return observer as TObserver
+
+  return observer as unknown as TObserver
 }

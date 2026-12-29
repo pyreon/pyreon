@@ -356,7 +356,7 @@ Two scaffolders that write **plain files into your project** — no Pyreon-side 
 | `supabase` | `src/lib/supabase.server.ts`, `src/lib/visitor-token.ts` (+ `src/lib/auth.ts`, `src/lib/db.ts` on the `dashboard` template) | `@supabase/supabase-js` | `SUPABASE_URL`, `SUPABASE_ANON_KEY` |
 | `email` | `src/lib/email.server.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | `resend`, `@pyreon/document-primitives`, `@pyreon/document`, `@pyreon/connector-document` | `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` |
 
-Each integration appends its env keys to a generated `.env.example`. Copy it to `.env.local` and fill it in. Only the dev server loads that file (through the generated `vite.config.ts`); for a deployed app, set the variables on your host. On the `dashboard` template, Supabase's `auth.ts` / `db.ts` replace the template's in-memory stubs (same contract). Until the Supabase keys are set, nobody can sign in: in development the sign-in page says which keys go into which file, and a deployed app writes it to the server's log.
+Each integration appends its env keys to a generated `.env.example`. Copy it to `.env.local` and fill it in. `dev`, `build` and `preview` [read that file](/docs/zero#env-files-processenv-in-server-code) on your machine; for a deployed app, set the variables on your host. On the `dashboard` template, Supabase's `auth.ts` / `db.ts` replace the template's in-memory stubs (same contract). Until the Supabase keys are set, nobody can sign in: in development the sign-in page says which keys go into which file, and a deployed app writes it to the server's log.
 
 ```bash
 npm create @pyreon/zero@latest my-saas -- --template dashboard --integrations supabase,email --yes

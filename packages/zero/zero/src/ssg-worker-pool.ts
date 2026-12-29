@@ -32,6 +32,7 @@ export type SsgRenderResult =
       head: string
       loaderScript: string
       routeModules?: string[]
+      stylesheets?: string[]
       htmlAttrs?: Record<string, string>
       bodyAttrs?: Record<string, string>
     }

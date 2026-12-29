@@ -64,7 +64,9 @@ type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends (...args: any[]) => any
     ? T[K]
     : NonNullable<T[K]> extends Record<string, any>
-      ? DeepPartial<NonNullable<T[K]>> | ModeAware<DeepPartial<NonNullable<T[K]>>> | Extract<T[K], null>
+      ? | DeepPartial<NonNullable<T[K]>>
+        | ModeAware<DeepPartial<NonNullable<T[K]>>>
+        | Extract<T[K], null>
       : ResponsiveValue<T[K]>
 }
 
@@ -73,19 +75,68 @@ type PseudoGroup = 'hover' | 'focus' | 'active' | 'disabled' | 'pressed' | 'read
 
 /**
  * One dimension value's style object. With a typed `StylesDefault` (an app
- * augments it with unistyle's `ITheme`), the keys are checked, so a misspelt
- * property is an error, and the pseudo groups nest one level. Without one
+ * augments it with unistyle's `ITheme`), the values are checked by their key,
+ * and the pseudo groups nest one level; `CheckedDimension` finds a misspelling.
+ * Without one
  * (`StylesDefault` is `{}`), any object is accepted, as before.
  */
 export type DimensionStyle<CT> = [keyof CT] extends [never]
   ? DeepPartial<CT>
   : DeepPartial<CT> & { [P in Exclude<PseudoGroup, keyof CT>]?: DeepPartial<CT> | undefined }
 
+/** `true` for a style object that has keys, and none of them is in `Known`. */
+type HasNoKeyOf<V, Known> = V extends (...args: any) => any
+  ? never
+  : V extends object
+    ? [keyof V] extends [never]
+      ? never
+      : [Extract<keyof V, Known>] extends [never]
+        ? true
+        : never
+    : never
+
+type IsMisspelt<V, CT> =
+  | HasNoKeyOf<V, keyof CT | PseudoGroup>
+  | { [G in Extract<keyof V, PseudoGroup>]: HasNoKeyOf<V[G], keyof CT> }[Extract<
+      keyof V,
+      PseudoGroup
+    >]
+
+// A record with any name (`Record<string, …>`) says nothing about its values.
+type MisspeltIn<R, CT> = string extends keyof R
+  ? never
+  : { [K in keyof R]: true extends IsMisspelt<R[K], CT> ? K : never }[keyof R]
+
+/**
+ * Refuses a dimension in which a value has no key that is a CSS property: a
+ * misspelling. (A key that the component reads in its own `.styles()` may stand
+ * beside others.) `unknown` if all is well, so `P & CheckedDimension<P, CT>` is
+ * `P`. Nothing is refused while the keys are unknown (`StylesDefault` is `{}`).
+ */
+export type CheckedDimension<P, CT> = [keyof CT] extends [never]
+  ? unknown
+  : [MisspeltIn<P extends (...args: any) => infer R ? R : P, CT>] extends [never]
+    ? unknown
+    : [
+        'No key of this style is a CSS property',
+        MisspeltIn<P extends (...args: any) => infer R ? R : P, CT>,
+      ]
+
+/** The same for what each `.params()` mapper returns. */
+export type CheckedParams<P, CT> = CheckedDimension<
+  { [K in keyof P]: P[K] extends (...args: any) => infer R ? R : never },
+  CT
+>
+
 /**
  * A `.params()` mapper: one caller-chosen value (plus the app theme and the
  * `mode(light, dark)` helper) to a theme slice.
  */
-export type ParamMapper<TH = any, CT = any> = (value: any, theme: TH, mode: ThemeModeCallback) => DimensionStyle<CT>
+export type ParamMapper<TH = any, CT = any> = (
+  value: any,
+  theme: TH,
+  mode: ThemeModeCallback,
+) => DimensionStyle<CT>
 
 /**
  * The prop a `.params()` mapper gets: its value type, or one per breakpoint
@@ -147,14 +198,21 @@ type DimensionTypesHelper<D extends Dimensions, DKP extends TDKP> = {
  * list for any other.
  */
 export type DimensionObjAttrs<D extends Dimensions, DKP extends TDKP> = {
-  -readonly [K in keyof D as DimensionPropWithValues<D[K], DKP>]: ExtractDimensionMulti<D[K]> extends true
+  -readonly [K in keyof D as DimensionPropWithValues<D[K], DKP>]: ExtractDimensionMulti<
+    D[K]
+  > extends true
     ? DimensionKeywords<D[K], DKP> | Array<DimensionKeywords<D[K], DKP>>
     : DimensionKeywords<D[K], DKP>
 }
 
-type DimensionKeywords<V extends DimensionValue, DKP extends TDKP> = keyof DKP[ExtractDimensionKey<V>]
+type DimensionKeywords<
+  V extends DimensionValue,
+  DKP extends TDKP,
+> = keyof DKP[ExtractDimensionKey<V>]
 
-type DimensionPropWithValues<V extends DimensionValue, DKP extends TDKP> = [DimensionKeywords<V, DKP>] extends [never]
+type DimensionPropWithValues<V extends DimensionValue, DKP extends TDKP> = [
+  DimensionKeywords<V, DKP>,
+] extends [never]
   ? never
   : ExtractDimensionKey<V> & keyof DKP
 
@@ -205,10 +263,16 @@ export type ExtractDimensionProps<
 > = UB extends true
   ? Partial<
       WithDimensionAccessor<
-        WithFalsyEntries<ExtractNullableDimensionKeys<DimensionObjAttrs<D, DKP> & DimensionBooleanAttrs<D, DKP>>>
+        WithFalsyEntries<
+          ExtractNullableDimensionKeys<DimensionObjAttrs<D, DKP> & DimensionBooleanAttrs<D, DKP>>
+        >
       >
     >
-  : Partial<WithDimensionAccessor<WithFalsyEntries<ExtractNullableDimensionKeys<DimensionObjAttrs<D, DKP>>>>>
+  : Partial<
+      WithDimensionAccessor<
+        WithFalsyEntries<ExtractNullableDimensionKeys<DimensionObjAttrs<D, DKP>>>
+      >
+    >
 
 export type ExtractDimensions<
   D extends Dimensions,

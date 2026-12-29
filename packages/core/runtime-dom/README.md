@@ -194,7 +194,7 @@ A tree-shake regression test (`src/tests/dev-gate-treeshake.test.ts`) bundles `m
 ## Mount-pipeline optimizations
 
 - **Devtools gated on `__DEV__`** — component-ID generation (`Math.random`), `_mountingStack`, `registerComponent`/`unregisterComponent` all behind `if (__DEV__)`. Zero production cost.
-- **Lazy `LifecycleHooks`** — `mount` / `unmount` / `update` / `error` arrays start as `null`; allocated on first hook. ~80% of components have no hooks → no allocation.
+- **Lazy `LifecycleHooks`** — `mount` / `unmount` arrays start as `null`; allocated on first hook. ~80% of components have no hooks → no allocation.
 - **Lazy `mountCleanups`** — only allocated when an `onMount` callback returns a cleanup.
 - **`makeReactiveProps` scan-first** — checks for `_rp` brands before allocating the result object. Static-only components (60%+) skip the object entirely.
 - **`renderEffect` first-run skip** — empty deps on first run means no cleanup to invoke.

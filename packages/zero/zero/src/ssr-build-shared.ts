@@ -28,7 +28,7 @@ import { mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { _processTemplate } from '@pyreon/server/internal'
 import type { PyreonPluginOptions } from '@pyreon/vite-plugin'
-import type { BuildOptions, Plugin, PluginOption, UserConfig } from 'vite'
+import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { _enterInnerBuild, _exitInnerBuild } from './build-flags'
 import { innerPyreonOptions, outerTold } from './inner-pyreon-options'
 import { isRoutePath } from './route-path'
@@ -208,6 +208,12 @@ export interface BuildSsrBundleOptions {
    * here so both builds agree on the asset prefix.
    */
   base?: string
+  /**
+   * The OUTER build's `mode`, `envDir` and `envPrefix`: which `.env` files
+   * there are and what `import.meta.env` and `publicEnv()` have from them, the
+   * same in the server's bundle as in the browser's.
+   */
+  env?: Pick<ResolvedConfig, 'mode' | 'envDir' | 'envPrefix'> | undefined
   assetsInlineLimit?: BuildOptions['assetsInlineLimit']
   /** The OUTER build's `build.assetsDir` — same URL-consistency rationale. */
   assetsDir?: string | undefined
@@ -278,9 +284,12 @@ export interface BuildSsrBundleOptions {
   /**
    * Extra compile-time constants for the server bundle, merged into its
    * `define`. The SSR post-step passes `__ZERO_CLIENT_PRELOAD__` (the
-   * client-start modulepreload sets read from the client manifest, #4371).
+   * client-start modulepreload sets read from the client manifest, #4371),
+   * and both builds `__ZERO_CLIENT_STYLES__` (`page-styles.ts`).
    */
   define?: Record<string, string>
+  /** Plugins of this build alone. */
+  plugins?: Plugin[]
 }
 
 /**
@@ -782,9 +791,13 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
         ? { ...options.userConfig, base: options.base }
         : options.userConfig
 
+    const { mode = 'production', envDir, envPrefix } = options.env ?? {}
+
     await build({
       root: options.root,
-      mode: 'production',
+      mode,
+      ...(envDir === undefined ? {} : { envDir }),
+      ...(envPrefix === undefined ? {} : { envPrefix }),
       logLevel: 'error',
       configFile: false,
       publicDir: options.publicDir || false,
@@ -800,6 +813,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
       // as a total Record.
       plugins: [
         ...packagePlugins(options),
+        ...(options.plugins ?? []),
         syntheticEntryResolvePlugin(options.entryPath, options.root),
         pyreon(innerPyreonOptions(forwardable)),
         zeroPlugin(innerZeroConfig),
@@ -848,6 +862,9 @@ export function syntheticEntryPath(dir: string, filename: string): string {
   const unique = `${process.pid}-${randomBytes(4).toString('hex')}`
   return join(dir, filename.replace(/\.js$/, `-${unique}.js`))
 }
+
+/** What {@link syntheticEntryPath} makes of a name: another one in every build, so it must not get into the output. */
+export const SYNTHETIC_ENTRY_NAME = /__pyreon-zero-ss[gr]-entry-\d+-[\da-f]{8}/
 
 /**
  * Resolve the synthetic entry's bare imports (`@pyreon/zero/server`,
@@ -944,11 +961,13 @@ export function injectIntoTemplate(
     htmlAttrs?: Record<string, string> | undefined
     /** `useHead({ bodyAttrs })` — written into the template's `<body>` tag. */
     bodyAttrs?: Record<string, string> | undefined
+    /** The links of the page's stylesheets, for the end of the template's `<head>`. */
+    styles?: string | undefined
   },
 ): string {
-  const { appHtml: app, loaderScript: scripts, head, htmlAttrs, bodyAttrs } = result
+  const { appHtml: app, loaderScript: scripts, head, htmlAttrs, bodyAttrs, styles } = result
 
-  return _processTemplate(template, { head, app, scripts, htmlAttrs, bodyAttrs })
+  return _processTemplate(template, { head, app, scripts, htmlAttrs, bodyAttrs, styles })
 }
 
 /**

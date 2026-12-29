@@ -8,9 +8,8 @@
  * through the binder below when it is created (see `_bound` there).
  *
  * - The whole run is in the request of the callback: clean-ups, the function,
- *   the report of an error, `onUpdate`. Of the renders of a request it is in the
- *   one that created it ({@link CallbackPlace}), never in another that is open
- *   too. Once that render has ended, the frames its components provided are
+ *   the report of an error. Of the renders of a request it is in the one that
+ *   created it ({@link CallbackPlace}), never in another that is open too. Once that render has ended, the frames its components provided are
  *   gone: `useContext()` gives what the request provides, or the default.
  * - An error is thrown at whatever called the callback when it was created
  *   outside every request (so a listener of startup can refuse an action) or

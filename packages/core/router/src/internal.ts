@@ -3,7 +3,7 @@
  *
  * What `@pyreon/server` and `@pyreon/zero` need of the router to answer one
  * rendered page for many addresses, to take the `search` a route file exports,
- * to say why an address has no page, to hand a redirect to the browser, to wait
+ * to say why an address has no page, to know which route files a page shows, to hand a redirect to the browser, to wait
  * before they hydrate, and to know that a wait outlived the page.
  * These names can change in any release, including a patch.
  */
@@ -11,4 +11,5 @@ export { _beforeHydration, _lifeOf } from './life'
 export { _searchProblem } from './match'
 export { _redirectForRouter } from './redirect'
 export { _exportedSearch, _lazyExportedSearch } from './search'
+export { _noteViews, _shownRoutes } from './shown-routes'
 export { _hydrateStored, _otherQuery, _storedQuery } from './stored-page'

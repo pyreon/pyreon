@@ -32,6 +32,7 @@ import { pathToFileURL } from 'node:url'
 import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
 import { safeRedirectLocation } from '@pyreon/router'
+import { _stylesheetLinks } from '@pyreon/server/internal'
 import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
@@ -69,9 +70,9 @@ import {
   mkdirOnce,
   writeFileAtomic,
 } from './ssr-build-shared'
+import { type ClientOutput, clientOutput, computeClientStartKeys, fileAddress, readClientManifest } from './client-files'
+import { serverPageStyles } from './page-styles'
 import {
-  type ViteManifest,
-  computeClientStartKeys,
   computeEntryHrefs,
   computeKeysPreloadHrefs,
   computeRoutePreloadHrefs,
@@ -252,6 +253,7 @@ try {
 const __ssgBase = typeof __ZERO_BASE__ !== "undefined" && __ZERO_BASE__ !== "/"
   ? __ZERO_BASE__
   : undefined
+const __clientStyles = typeof __ZERO_CLIENT_STYLES__ !== "undefined" ? __ZERO_CLIENT_STYLES__ : undefined
 
 export default async function renderPath(path, options) {
   const { App, router } = createApp({
@@ -281,6 +283,7 @@ export default async function renderPath(path, options) {
   const result = await renderPage(App, router, path, {
     skipLoaders: options?.isNotFound === true,
     collectStyles: __pyreonGetStylerTag,
+    clientStyles: __clientStyles,
     // Server-island markers on a prerendered page are signed (no expiry)
     // with the shared PYREON_ISLAND_SECRET — see prerenderServerIslandLocals.
     locals: prerenderServerIslandLocals(path, __ssgBase),
@@ -334,6 +337,7 @@ export default async function renderPath(path, options) {
     bodyAttrs: result.bodyAttrs,
     loaderScript: result.loaderScript,
     routeModules: result.routeModules,
+    stylesheets: result.stylesheets,
     hydrate: result.hydrate,
     ogSvg,
   }
@@ -460,6 +464,7 @@ export async function __renderNotFound(locale) {
       htmlAttrs: result.htmlAttrs,
       bodyAttrs: result.bodyAttrs,
       loaderScript: result.loaderScript,
+      stylesheets: result.stylesheets,
     }
   }
 
@@ -479,7 +484,7 @@ export async function __renderNotFound(locale) {
     const isEmpty = !styleTag || styleTag.indexOf("></style>") !== -1
     const finalHead = isEmpty ? head : styleTag + "\\n" + head
 
-    return { appHtml, head: finalHead, htmlAttrs, bodyAttrs, loaderScript: "" }
+    return { appHtml, head: finalHead, htmlAttrs, bodyAttrs, loaderScript: "", stylesheets: __clientStyles?.shared }
   })
 }
 `.trimStart()
@@ -1155,18 +1160,28 @@ export function renderNetlifyRedirects(entries: RedirectEntry[]): string {
   return `${lines.join('\n')}\n`
 }
 
+/** What the browser may start to load before it has the page. */
+export interface EarlyHints {
+  stylesheets: readonly string[]
+  modules: readonly string[]
+}
+
 /**
- * Render the `_headers` section for `ssg.earlyHints`: one block per path, each
- * listing its `Link: <chunk>; rel=modulepreload` entries.
+ * Render the `_headers` section for `ssg.earlyHints`: one block per path with
+ * a `Link` for each stylesheet and each chunk of the page. The `crossorigin` of
+ * a stylesheet is that of its link in the page, or the browser loads it twice.
  *
  * Same line-oriented hazard as `_redirects` (see `oneLine`): a terminator in
  * the path would start a new `_headers` block, which can set or remove
  * per-path response headers (CSP, CORS, framing).
  */
-export function renderEarlyHintHeaders(hrefsByPath: ReadonlyMap<string, readonly string[]>): string {
+export function renderEarlyHintHeaders(hintsByPath: ReadonlyMap<string, EarlyHints>): string {
   const blocks: string[] = []
-  for (const [p, hrefs] of hrefsByPath) {
-    const lines = hrefs.map((h) => `  Link: <${h}>; rel=modulepreload`)
+  for (const [p, { stylesheets, modules }] of hintsByPath) {
+    const lines = [
+      ...stylesheets.map((href) => `  Link: <${href}>; rel=preload; as=style; crossorigin`),
+      ...modules.map((href) => `  Link: <${href}>; rel=modulepreload`),
+    ]
     blocks.push(`${oneLine(p)}\n${lines.join('\n')}`)
   }
 
@@ -1365,6 +1380,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   let resolvedPlugins: readonly Plugin[] = []
   /** This build, as every plugin of it sees it: the key of what it hands to the sitemap plugin. */
   let thisBuild!: ResolvedConfig
+  let ofClient: ClientOutput | undefined
   // The raw `plugins` option, read in `config()`: which of the resolved
   // entries the USER supplied (see `pickUserPlugins`).
   let declaredPlugins: PluginOption | undefined
@@ -1380,10 +1396,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // belt-and-braces layering as ssr-plugin.ts.
   let isSsrTargetBuild = false
   // Whether the USER explicitly enabled Vite's build manifest. When they did,
-  // closeBundle must NOT delete it post-build (it's theirs); when only the
-  // modulepreload feature enabled it, closeBundle cleans it up (internal).
+  // closeBundle must NOT delete it post-build (it's theirs); when only this
+  // plugin enabled it, closeBundle cleans it up (internal).
   let userEnabledManifest = false
-  // True when `config()` turned the manifest on for modulepreload and the
+  // True when `config()` turned the manifest on and the
   // user did not ask for it: then it is an internal artifact this plugin
   // must remove on EVERY closeBundle path (a hybrid SSR/ISR build with no
   // static route returned early and left it in `dist/`, from where the
@@ -1431,19 +1447,19 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       declaredPlugins = userViteConfig.plugins
       userCss = userViteConfig.css
       // Enable Vite's build manifest on the OUTER client build so closeBundle
-      // can map each route → its chunk graph for per-route modulepreload.
+      // can map each route → its chunk graph: the stylesheets that its page
+      // links, and the per-route modulepreload.
       // Skip the inner SSR sub-build (no-op there) and any SSR build. The
       // manifest is read + deleted post-SSG — it's an internal build artifact,
-      // never shipped to the host. Opt out via `zero({ ssg: { modulePreload: false } })`.
+      // never shipped to the host.
       if (isInnerBuild || env.isSsrBuild) return null
-      if (config.ssg?.modulePreload === false) return null
       // If the user already enabled the manifest themselves, it's theirs —
       // don't delete it post-build.
       const m = userViteConfig.build?.manifest
       userEnabledManifest = m === true || typeof m === 'string'
       manifestIsInternal = !userEnabledManifest
 
-      return { build: { manifest: true } }
+      return userEnabledManifest ? null : { build: { manifest: true } }
     },
 
     configResolved(resolved) {
@@ -1470,7 +1486,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       resolvedPlugins = resolved.plugins as readonly Plugin[]
     },
 
-    writeBundle: output.written,
+    writeBundle(_options, bundle) {
+      output.written()
+      ofClient = clientOutput(bundle)
+    },
 
     async closeBundle() {
       if (!output.take()) return
@@ -1561,6 +1580,12 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       const i18nLocales = config.i18n?.locales ?? []
       await materializeEntry(entryPath, renderSsgEntrySource(i18nLocales, config.mode ?? 'ssg', config.routeRules))
 
+      const clientManifest = await readClientManifest(distDir, thisBuild.build.manifest, ofClient?.routeChunks)
+      const address = fileAddress(assetBase, thisBuild.experimental.renderBuiltUrl)
+      const nonce = thisBuild.html?.cspNonce
+      const client = { root, outDir: distDir, files: ofClient?.files, manifest: clientManifest, address, nonce }
+      const { pageFiles, ...pageStyles } = await serverPageStyles(client, config, config.mode ?? 'ssg')
+
       // Inner SSR sub-build via the shared helper. Owns the env-flag
       // set/clear recipe — see `ssr-build-shared.ts:buildSsrBundle`.
       // We add the entry-file cleanup in our own finally because the
@@ -1582,6 +1607,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           css: userCss,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
+          env: thisBuild,
+          ...pageStyles,
         })
       } finally {
         // Remove the synthetic entry file so it never lands in user's
@@ -1634,6 +1661,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               bodyAttrs?: Record<string, string>
               loaderScript: string
               routeModules?: string[]
+              /** The addresses of the stylesheets that the page needs and the template does not link. */
+              stylesheets?: string[]
               /** The HTML is the app's not-found page. */
               notFoundPage?: boolean
               /** `'islands'` for an islands-only page (#4371). Absent from older entries. */
@@ -1668,6 +1697,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           htmlAttrs?: Record<string, string>
           bodyAttrs?: Record<string, string>
           loaderScript: string
+          stylesheets?: string[]
         } | null>
         // Phase 2 — route-level render modes. Both resolved from the REAL
         // route-record tree inside the entry (meta.renderMode, leaf-first
@@ -1721,31 +1751,21 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // We inject the rendered head/body/loader-data into the placeholder
       // comments, as dev and the server do (`injectIntoTemplate`).
       const template = await readFile(indexHtmlPath, 'utf-8')
+      const compose = (page: Parameters<typeof injectIntoTemplate>[1] & { stylesheets?: string[] }): string =>
+        injectIntoTemplate(template, { ...page, styles: _stylesheetLinks(page.stylesheets ?? [], nonce) })
 
-      // Per-route modulepreload: read the client build manifest (enabled via
-      // the `config()` hook) so each route's STATIC chunk closure can be
-      // pre-declared in its <head>. Graceful at every step — a missing or
-      // malformed manifest just disables the feature for this build.
+      // Per-route modulepreload: each route's STATIC chunk closure, from the
+      // client build manifest (enabled via the `config()` hook), can be
+      // pre-declared in its <head>. Without a manifest there is none:
       // `modulepreload` is a non-load-bearing hint, never a correctness dep.
-      const modulePreloadEnabled = config.ssg?.modulePreload !== false
-      let preloadManifest: ViteManifest | null = null
-      let entryPreloadedHrefs: Set<string> = new Set()
-      let clientStartKeys: { app: string[]; islands: string[] } = { app: [], islands: [] }
-      if (modulePreloadEnabled) {
-        try {
-          const manifestRaw = await readFile(join(distDir, '.vite', 'manifest.json'), 'utf-8')
-          preloadManifest = JSON.parse(manifestRaw) as ViteManifest
-          // The entry's static graph + Vite's own modulepreloads are already
-          // in the template — subtract them so each route emits only its delta.
-          entryPreloadedHrefs = new Set([
-            ...computeEntryHrefs(preloadManifest, assetBase),
-            ...parseExistingModulePreloads(template),
-          ])
-          clientStartKeys = computeClientStartKeys(preloadManifest)
-        } catch {
-          preloadManifest = null
-        }
-      }
+      // Opt out via `zero({ ssg: { modulePreload: false } })`.
+      const preloadManifest = config.ssg?.modulePreload === false ? undefined : clientManifest
+      // The entry's static graph + Vite's own modulepreloads are already
+      // in the template — subtract them so each route emits only its delta.
+      const entryPreloadedHrefs = new Set(
+        preloadManifest ? [...computeEntryHrefs(preloadManifest, address), ...parseExistingModulePreloads(template)] : [],
+      )
+      const clientStartKeys = preloadManifest ? computeClientStartKeys(preloadManifest) : { app: [], islands: [] }
 
       // Errors from getStaticPaths run AND per-page render are collected
       // into the same array so the post-render summary catches both. The
@@ -1899,10 +1919,12 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             })()
           : null
 
-      // Phase 6 — per-path modulepreload hrefs for `Link:` headers
-      // (`ssg.earlyHints`). Append-only under the concurrent worker pool
+      // Phase 6 — per-path stylesheets and modulepreload hrefs for `Link:`
+      // headers (`ssg.earlyHints`). Append-only under the concurrent worker pool
       // (single-threaded mutations — same safety rationale as errors[]).
-      const earlyHintHrefs = new Map<string, string[]>()
+      const earlyHints = new Map<string, EarlyHints>()
+      // The stylesheets of the written pages: the service worker keeps a page with them.
+      const linkedStyles = new Set<string>()
 
       const ogWidth = config.routeOg?.width ?? OG_DEFAULT_WIDTH
       const ogHeight = config.routeOg?.height ?? OG_DEFAULT_HEIGHT
@@ -1990,13 +2012,14 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           // graph). Islands-safe: only manifest `imports` are followed, never
           // `dynamicImports`. No-op if the manifest is unavailable or the route
           // has no resolvable modules.
+          let modules: string[] = []
           if (preloadManifest) {
             const routeHrefs = result.routeModules && result.routeModules.length > 0
               ? computeRoutePreloadHrefs({
                   manifest: preloadManifest,
                   routeModules: result.routeModules,
                   root,
-                  base: assetBase,
+                  address,
                   alreadyPreloaded: entryPreloadedHrefs,
                   relativeFn: relative,
                 })
@@ -2006,23 +2029,25 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             // islands-only page that has an island to hydrate. An islands-only
             // page has no `routeModules` (renderPage leaves them out).
             const startKeys = pageStartKeys(result.hydrate, result.appHtml, clientStartKeys)
-            const startHrefs = computeKeysPreloadHrefs(preloadManifest, startKeys, assetBase, entryPreloadedHrefs)
-            const hrefs = startHrefs.length === 0
+            const startHrefs = computeKeysPreloadHrefs(preloadManifest, startKeys, address, entryPreloadedHrefs)
+            modules = startHrefs.length === 0
               ? routeHrefs
               : [...new Set([...routeHrefs, ...startHrefs])].sort()
-            if (hrefs.length > 0) {
-              result.head = `${renderModulePreloadLinks(hrefs)}\n${result.head}`
-              // Phase 6 — collect for the per-path `Link:` headers block
-              // (`ssg.earlyHints`) written after the render loop.
-              if (config.ssg?.earlyHints === true) earlyHintHrefs.set(p, hrefs)
-            }
+            if (modules.length > 0) result.head = `${renderModulePreloadLinks(modules)}\n${result.head}`
+          }
+          const stylesheets = result.stylesheets ?? []
+          for (const href of stylesheets) linkedStyles.add(href)
+          // Phase 6 — collect for the per-path `Link:` headers block
+          // (`ssg.earlyHints`) written after the render loop.
+          if (config.ssg?.earlyHints === true && modules.length + stylesheets.length > 0) {
+            earlyHints.set(p, { stylesheets, modules })
           }
 
           // Phase 6 — cssMode 'asset': the CSS of the styler's tags is written
           // ONCE as content-hashed shared files, linked in the place of the tags.
-          if (cssAsset) result.head = await linkStylerCss(result.head, cssAsset.write)
+          if (cssAsset) result.head = await linkStylerCss(result.head, cssAsset.write, stylesheets.length > 0)
 
-          let html = injectIntoTemplate(template, result)
+          let html = compose(result)
           // Route OG image: rasterize the SVG the entry rendered from the
           // route's `og` export, write it as a content-hashed PNG, and point
           // this page's og:image at it.
@@ -2125,13 +2150,13 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         await pool?.close()
       }
 
-      // Phase 6 — `ssg.earlyHints`: per-path `Link: <chunk>; rel=modulepreload`
-      // entries appended to `_headers`. CF Pages / Netlify convert Link
+      // Phase 6 — `ssg.earlyHints`: per-path `Link` entries appended to
+      // `_headers`. CF Pages / Netlify convert Link
       // headers into HTTP 103 Early Hints, so browsers start fetching the
-      // route's chunk closure before the HTML body lands. Respects an
+      // route's stylesheets and chunk closure before the HTML body lands. Respects an
       // existing user `_headers` (append, never clobber) — same contract
       // as the adapters' writeAssetCacheHeaders.
-      if (config.ssg?.earlyHints === true && earlyHintHrefs.size > 0) {
+      if (config.ssg?.earlyHints === true && earlyHints.size > 0) {
         const headersPath = join(distDir, '_headers')
         let existing = ''
         try {
@@ -2139,7 +2164,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         } catch {
           // no existing _headers — start fresh
         }
-        const section = renderEarlyHintHeaders(earlyHintHrefs)
+        const section = renderEarlyHintHeaders(earlyHints)
         await writeFileAtomic(headersPath, withEarlyHints(existing, section))
       }
 
@@ -2239,7 +2264,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               // passes the HTML through unchanged. Same helper that
               // render404Page uses, so the contract is identical across
               // build-time SSG emit and runtime dev/SSR emit paths.
-              const rendered = ensureNoindexMeta(injectIntoTemplate(template, result))
+              const rendered = ensureNoindexMeta(compose(result))
               // The host reuses this HTML at arbitrary missing URLs. Tell the
               // client it is a fallback, rather than SSR for the requested route.
               const fallbackMeta = '<meta name="pyreon-ssg-fallback" content="404">'
@@ -2357,6 +2382,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           base: config.base,
           assetsDir: assetsDir ?? 'assets',
           includeHtml: true,
+          except: new Set([...pageFiles].filter((file) => !linkedStyles.has(address(file)))),
         })
       }
 

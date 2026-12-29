@@ -1,4 +1,5 @@
 import { onUnmount } from '@pyreon/core'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { bindEditorToSignal } from './bind-signal'
 import type { BindEditorToSignalOptions } from './bind-signal'
 
@@ -34,10 +35,12 @@ import type { BindEditorToSignalOptions } from './bind-signal'
 export function useEditorSignal<T>(
   options: BindEditorToSignalOptions<T>,
 ): void {
-  const binding = bindEditorToSignal(options)
+  // A binding that is made again writes the signal over a text that `parse` does not take yet.
+  _lastingWith([useEditorSignal, options.editor, options.signal], options, bindForComponent)
+}
 
-  // Auto-dispose when the component unmounts
-  onUnmount(() => {
-    binding.dispose()
-  })
+function bindForComponent<T>(options: BindEditorToSignalOptions<T>): void {
+  const binding = bindEditorToSignal({ ...options, onParseError: (error) => options.onParseError?.(error) })
+
+  onUnmount(() => binding.dispose())
 }

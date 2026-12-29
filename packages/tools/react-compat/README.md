@@ -146,6 +146,7 @@ root.unmount()
 
 ## Gotchas
 
+- **Pyreon's own hooks work here and last**: a `useForm()` keeps what was typed and a `useQuery()` asks once, with the options of the last run. A bare `signal()` in the body starts over with each run, like a `let`: keep state in `useState()`. [More](https://pyreon.dev/docs/react-compat#pyreons-own-hooks-in-a-component).
 - **Class components work**, with their whole lifecycle; an app without them does not carry the code. The old context (`getChildContext`) and string refs are not there, as in React 19.
 - **Concurrent-mode APIs defer nothing.** `startTransition` runs its function at once and `useDeferredValue` returns the value as-is. `useTransition` is pending while an async function runs. Pyreon has no concurrent mode.
 - **`Children` API is supported** (`map`, `forEach`, `count`, `toArray`, `only`) but works on Pyreon `VNodeChild` shapes.
