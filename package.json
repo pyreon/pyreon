@@ -241,6 +241,7 @@
   },
   "overrides": {
     "parse5": "^8.1.1",
+    "css-what": "^8.1.0",
     "@codemirror/view": "6.44.2",
     "@tanstack/query-core": "5.108.6",
     "@tanstack/virtual-core": "3.19.17",
