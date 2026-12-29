@@ -166,7 +166,7 @@ describe('GestureTracker', () => {
 
 describe('transform props on the web', () => {
   it('transformCss orders rotate→scale→translate and omits what is absent', () => {
-    expect(transformCss({})).toBeUndefined()
+    expect(transformCss({})).toBe('')
     expect(transformCss({ translateX: 4 })).toBe('translate(4px, 0px)')
     expect(transformCss({ translateY: -2 })).toBe('translate(0px, -2px)')
     expect(transformCss({ translateX: 1, translateY: 2, scale: 3, rotate: 45 })).toBe(

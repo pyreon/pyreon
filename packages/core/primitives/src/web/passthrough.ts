@@ -70,10 +70,9 @@ export function passthrough(props: Attributes): Attributes {
   }
   // A raw `aria-*` is the explicit web spelling, so it wins as long as it has a value.
   const shared = (name: string, from: string, convert: (value: unknown) => string | undefined): void => {
-    if (!(from in props)) return
     const raw = out[name]
     const read = (): unknown => valueOf(raw) ?? convert(props[from])
-    out[name] = isLive(props, from) || typeof raw === 'function' ? read : read()
+    if (from in props) out[name] = isLive(props, from) || typeof raw === 'function' ? read : read()
   }
   shared('aria-label', 'accessibilityLabel', (label) => (typeof label === 'string' ? label : undefined))
   // The STRING "true": a present `aria-hidden=""` is ignored by assistive tech. An absent one means "not hidden".
@@ -144,7 +143,7 @@ export function _resetRegularWidth(): void {
 }
 
 function hasResponsive(style: string | StyleObject): style is StyleObject {
-  return typeof style === 'object' && Object.values(style).some((v) => Array.isArray(v))
+  return typeof style === 'object' && Object.values(style).some(Array.isArray)
 }
 
 /**
@@ -178,12 +177,12 @@ function resolveResponsive(style: StyleObject): Record<string, string> {
 }
 
 /**
- * The CSS `transform` for the {@link TransformProps}, or `undefined` when none
- * is set. Order matches the native lowerings: CSS applies the list right to
+ * The CSS `transform` for the {@link TransformProps}, or an empty string when
+ * none is set. Order matches the native lowerings: CSS applies the list right to
  * left, so `translate() scale() rotate()` rotates, then scales, then
  * translates — a translation is not multiplied by the scale.
  */
-export function transformCss(props: TransformProps): string | undefined {
+export function transformCss(props: TransformProps): string {
   const tx = props.translateX
   const ty = props.translateY
   const s = props.scale
@@ -193,7 +192,7 @@ export function transformCss(props: TransformProps): string | undefined {
   if (s !== undefined) parts.push(`scale(${s})`)
   if (r !== undefined) parts.push(`rotate(${r}deg)`)
 
-  return parts.length === 0 ? undefined : parts.join(' ')
+  return parts.join(' ')
 }
 
 const textOf = (style: string | Styles): string =>
@@ -218,7 +217,7 @@ export function styleOf(props: StyleSourceProps, live: boolean, own: () => Style
     const transform = transformCss(props)
     const app = hasResponsive(style) ? resolveResponsive(style) : (style as string | Styles)
 
-    return [app, transform === undefined ? {} : { transform }, over()].reduce(join, own())
+    return [app, transform ? { transform } : {}, over()].reduce(join, own())
   }
 
   // A `[compact, regular]` pair follows the width of the window, also when no prop can change.
