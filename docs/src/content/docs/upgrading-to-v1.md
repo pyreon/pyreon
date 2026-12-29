@@ -4980,6 +4980,7 @@ t('hello', { nick: user.nick ?? null })
 - **The pattern of a flow `<Background>`** has an id of its own for each background. If your CSS selects `#flow-bg-dots`, set `gap`, `size` and `color`, or the variable `--pyreon-flow-bg-pattern`.
 - **What a visitor typed or chose before the page was hydrated** stays, and the field gets its `input` and `change` events then. The compiler takes care of it. An app without the compiler, or one whose only fields have a tag that is known when it runs, such as `<Dynamic component={kind} />`, calls `trackVisitorChanges()` of `@pyreon/runtime-dom` once before `hydrateRoot()`.
 - **`useSearch()` of a feature** follows `page`, `pageSize` and `enabled`, as `useList()` does. If you pass one of them, check that its value is the one you want.
+- **`columnOverrides` in `useTable()` of a feature:** an option that the table does not know is a type error. Write a `size` for your own markup as `meta: { size: 120 }`, and read `column.columnDef.meta`.
 - **A type made from `RouteRecord`:** it is a type alias, and its `component` can be `undefined`, because [a route can be a group](/docs/router#a-group-of-routes). Write `type AdminRoute = RouteRecord & { … }` in place of `interface AdminRoute extends RouteRecord { … }`.
 - **`useHead()` in a `<Suspense>` that a page hands to its layout:** in stream mode this content is sent later, and so are the head tags it sets after an `await`. Set the title of the page outside the `<Suspense>`.
 - **A project made with `create-zero`:** if the "GitHub" button on its start page leads to `github.com/pyreon/zero`, change the link in `src/routes/index.tsx` to `https://github.com/pyreon/pyreon`.
@@ -4994,3 +4995,4 @@ Your app works with these lines, and also without them:
 - A `queueMicrotask()` in `onMount` that waited until the content was in the page.
 - Styles in the layout that are only there for the time in which the code of a `lazy()` part loads. The part of a page from the server keeps its own.
 - A function around a `<Row>`, a `<Col>` or the `<Controls>` of a flow that is only there to make a prop follow a signal. `<Col size={wide() ? 12 : 6}>` follows it.
+- A cast that you needed because a type is an `interface`, as in `useForm<User>()`, or for `mergeProps(defaults, props)` and `ref={box.set}`.
