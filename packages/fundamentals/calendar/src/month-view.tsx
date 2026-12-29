@@ -186,54 +186,54 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
         const inMonth = computed(() => week().days[column]?.inMonth ?? cell.inMonth)
 
         return (
-        <div
-          class="pcal-day"
-          role="gridcell"
-          data-date={cell.date}
-          data-outside={() => (inMonth() ? undefined : '')}
-          data-weekend={cell.weekend ? '' : undefined}
-          data-today={() => (calendar.todayDate() === cell.date ? '' : undefined)}
-          data-selected={() => {
-            const s = calendar.selection()
+          <div
+            class="pcal-day"
+            role="gridcell"
+            data-date={cell.date}
+            data-outside={() => (inMonth() ? undefined : '')}
+            data-weekend={cell.weekend ? '' : undefined}
+            data-today={() => (calendar.todayDate() === cell.date ? '' : undefined)}
+            data-selected={() => {
+              const s = calendar.selection()
 
-            return s !== null && s.allDay && cell.date >= s.start && cell.date < s.end ? '' : undefined
-          }}
-          aria-current={() => (calendar.todayDate() === cell.date ? 'date' : undefined)}
-          aria-selected={() => {
-            const s = calendar.selection()
+              return s !== null && s.allDay && cell.date >= s.start && cell.date < s.end ? '' : undefined
+            }}
+            aria-current={() => (calendar.todayDate() === cell.date ? 'date' : undefined)}
+            aria-selected={() => {
+              const s = calendar.selection()
 
-            return s !== null && s.allDay && cell.date >= s.start && cell.date < s.end ? 'true' : 'false'
-          }}
-          tabIndex={() => (calendar.cursor().date === cell.date ? 0 : -1)}
-          onClick={() => {
-            calendar.setCursor(cell.date)
-            calendar.selectDay(cell.date)
-          }}
-        >
-          <span class="pcal-sr">{() => `${dayLabel(cell.date, calendar.locale())}${calendar.todayDate() === cell.date ? `, ${calendar.messages().today}` : ''}`}</span>
-          <span class="pcal-day-head" aria-hidden="true">
-            {() => (props.view.renderDay === undefined ? formatDate(cell.date, { locale: calendar.locale(), day: 'numeric' }) : props.view.renderDay({ ...cell, inMonth: inMonth() }))}
-          </span>
-          <For each={() => layout().lanes.flat().filter((s) => s.startColumn === column)} by={(s: EventSegment) => s.key}>
-            {(segment: EventSegment) => <Segment first={segment} find={() => segments().get(segment.key)} occurrences={props.occurrences} view={props.view} />}
-          </For>
-          {() =>
-            (layout().more[column] ?? 0) > 0 ? (
-              <button
-                type="button"
-                class="pcal-more"
-                dir="auto"
-                style={`--pyreon-calendar-lane:${capacity()}`}
-                onClick={(e: MouseEvent) => {
-                  e.stopPropagation()
-                  ;(props.view as ResolvedView<Meta> & MonthViewProps<Meta>).onMore?.(cell.date, e.currentTarget as HTMLElement)
-                }}
-              >
-                {() => (props.view.renderMore === undefined ? calendar.messages().more(layout().more[column] ?? 0) : props.view.renderMore(layout().more[column] ?? 0, cell.date))}
-              </button>
-            ) : null
-          }
-        </div>
+              return s !== null && s.allDay && cell.date >= s.start && cell.date < s.end ? 'true' : 'false'
+            }}
+            tabIndex={() => (calendar.cursor().date === cell.date ? 0 : -1)}
+            onClick={() => {
+              calendar.setCursor(cell.date)
+              calendar.selectDay(cell.date)
+            }}
+          >
+            <span class="pcal-sr">{() => `${dayLabel(cell.date, calendar.locale())}${calendar.todayDate() === cell.date ? `, ${calendar.messages().today}` : ''}`}</span>
+            <span class="pcal-day-head" aria-hidden="true">
+              {() => (props.view.renderDay === undefined ? formatDate(cell.date, { locale: calendar.locale(), day: 'numeric' }) : props.view.renderDay({ ...cell, inMonth: inMonth() }))}
+            </span>
+            <For each={() => layout().lanes.flat().filter((s) => s.startColumn === column)} by={(s: EventSegment) => s.key}>
+              {(segment: EventSegment) => <Segment first={segment} find={() => segments().get(segment.key)} occurrences={props.occurrences} view={props.view} />}
+            </For>
+            {() =>
+              (layout().more[column] ?? 0) > 0 ? (
+                <button
+                  type="button"
+                  class="pcal-more"
+                  dir="auto"
+                  style={`--pyreon-calendar-lane:${capacity()}`}
+                  onClick={(e: MouseEvent) => {
+                    e.stopPropagation()
+                    ;(props.view as ResolvedView<Meta> & MonthViewProps<Meta>).onMore?.(cell.date, e.currentTarget as HTMLElement)
+                  }}
+                >
+                  {() => (props.view.renderMore === undefined ? calendar.messages().more(layout().more[column] ?? 0) : props.view.renderMore(layout().more[column] ?? 0, cell.date))}
+                </button>
+              ) : null
+            }
+          </div>
         )
       })}
     </div>

@@ -15,13 +15,13 @@ import { hoursOf, slotMinutes, visibleMinutes } from './timegrid'
 import { visibleRange } from './views'
 import type { ViewName, VisibleRange } from './views'
 
-/** What every part of the calendar reads. Signals and computeds; the functions in the other files work on it. */
 /** A day, and in a time grid the slot of it (its first minute). */
 export interface GridCell {
   date: PlainDate
   minute: number
 }
 
+/** What every part of the calendar reads. Signals and computeds; the functions in the other files work on it. */
 export interface CalState<Meta> {
   readonly options: CalendarOptions<Meta>
   readonly view: Signal<ViewName>
