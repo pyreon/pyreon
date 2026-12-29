@@ -194,14 +194,9 @@ describe('pointer + paint interactions in real Chromium', () => {
     unmount()
   })
 
-  it('a Controls button resolved from CONTEXT works — the CONTROL for the minimap bug', async () => {
-    // `<Controls />` resolves its instance from FlowContext exactly as
-    // `<MiniMap />` does, and does NOT break: its handlers are created inside
-    // the component's reactive render thunk, and a render effect captures the
-    // context owner at setup and restores it on every re-run — so the inlined
-    // `useContext(FlowContext)` still resolves. MiniMap's handler sits at
-    // component-body scope, outside any such frame, which is why only it went
-    // null. Verified by reverting controls.tsx: this spec still passes.
+  it('a Controls button resolved from CONTEXT works, as the minimap does', async () => {
+    // `<Controls />` resolves its instance from FlowContext exactly as `<MiniMap />` does, into a `let`: a `const` from
+    // props would run `useContext` again in the click handler, where no component is being set up.
     const flow = grid()
     const { container, unmount } = mount(flow, h(Controls, {}))
     await flush()
