@@ -1,4 +1,4 @@
-import type { LazyComponent, Router, RouterInstance } from './types'
+import { isLazy, type Router, type RouterInstance } from './types'
 
 /** Have `router` note what its views show, for {@link _shownRoutes}. Call it before the render. */
 export function _noteViews(router: Router): void {
@@ -17,8 +17,8 @@ export function _shownRoutes(router: Router): string[] {
   const files: string[] = []
   for (const record of currentRoute().matched) {
     if (_views?.get(record)?.boundaryErrored) break
-    const id = (record.component as Partial<LazyComponent>)._hmrId
-    if (id) files.push(id)
+    // A group has no component: its child stands in its place.
+    if (isLazy(record.component) && record.component._hmrId) files.push(record.component._hmrId)
   }
 
   return files
