@@ -4979,6 +4979,7 @@ t('hello', { nick: user.nick ?? null })
 - **The pattern of a flow `<Background>`** has an id of its own for each background. If your CSS selects `#flow-bg-dots`, set `gap`, `size` and `color`, or the variable `--pyreon-flow-bg-pattern`.
 - **`useSearch()` of a feature** follows `page`, `pageSize` and `enabled`, as `useList()` does. If you pass one of them, check that its value is the one you want.
 - **A type made from `RouteRecord`:** it is a type alias, and its `component` can be `undefined`, because [a route can be a group](/docs/router#a-group-of-routes). Write `type AdminRoute = RouteRecord & { … }` in place of `interface AdminRoute extends RouteRecord { … }`.
+- **`useHead()` in a `<Suspense>` that a page hands to its layout:** in stream mode this content is sent later, and so are the head tags it sets after an `await`. Set the title of the page outside the `<Suspense>`.
 - **A project made with `create-zero`:** if the "GitHub" button on its start page leads to `github.com/pyreon/zero`, change the link in `src/routes/index.tsx` to `https://github.com/pyreon/pyreon`.
 - **Scripts that call `create-zero` with `--preset`:** the preset sets the mode and the deployment target, too. `--preset minimal` makes a client-only app for a static host. For an app with a server, add `--mode ssr-stream --adapter vercel`.
 - **Numbers in translated texts** on iOS and Android read as on the web: `5 m` for 20 / 4, without `.0`.
