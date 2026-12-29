@@ -4697,7 +4697,7 @@ effect(() => {
 
 ## Upgrading from 0.61 to 0.62
 
-Every step of 0.62 is by hand, and most apps have few. Read what the table says about `onMount`, error boundaries and lazy pages in any case, because many apps have them. The type check finds each `useUrlState` that needs a change. The rest concerns only apps that use what the row names, and the last section names what you can remove.
+Every step of 0.62 is by hand, and most apps have few. Read what the table says about `onMount`, error boundaries, guards and lazy pages in any case, because many apps have them. The type check finds each `useUrlState` that needs a change. The rest concerns only apps that use what the row names, and the last section names what you can remove.
 
 Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 
@@ -4709,6 +4709,7 @@ Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 | [An error in an update reaches the `<ErrorBoundary>`](#an-error-in-an-update-reaches-the-errorboundary) | core, runtime-dom | apps with an `<ErrorBoundary>` or an `errorComponent`, where a part of the page fails in an update |
 | [`onUpdate()` and `onErrorCaptured()` leave `@pyreon/core`](#onupdate-and-onerrorcaptured-leave-pyreoncore) | core, reactivity | code that uses one of the two: codemod `core-update-hooks` lists each place |
 | [A lazy page and its data arrive together](#a-lazy-page-and-its-data-arrive-together) | router, zero | apps that show something of their own while the place of a page is empty; routers whose `onError` returns `false` |
+| [Guards and middleware run in one order](#guards-and-middleware-run-in-one-order) | router | apps with a global guard and with `middleware` or `beforeEnter` on routes, with `beforeLeave` on a layout, or with two `<RouterView>` in one component: codemod `router-guard-order` lists each place |
 | [The state groups of a theme give CSS](#the-state-groups-of-a-theme-give-css) | rocketstyle | components with a `hover`, `focus`, `active`, `disabled` or `readOnly` group and no `.styles()` |
 | [`useUrlState` takes what `defineSearch` made](#useurlstate-takes-what-definesearch-made) | url-state | every `useUrlState(…)` with a schema or a function |
 | [`throwOnError` gives the error to a boundary](#throwonerror-gives-the-error-to-a-boundary) | query | apps that set `throwOnError` |
@@ -4834,6 +4835,54 @@ When the code does not load, the page shows the `error` of `lazy()`, else the ne
 
   Or show in the layout that a page is on its way: [`useTransition()`](/docs/router#route-transitions) is `true` until it is there.
 - **The `onError` of your router returns `false`.** It is called for code that does not load too, and `false` keeps the visitor on the page they are on, as it does for a loader.
+
+#### Guards and middleware run in one order
+
+**What changed.** Every navigation runs its steps in this order: `beforeLeave` of the routes that are left, the global guards, then each matched route from the parent down, first its `middleware` and then its `beforeEnter`. The first step that refuses ends the navigation. It is the same for a link, Back, the first page and the server, and on iOS and Android.
+
+The codemod `router-guard-order` changes nothing and lists the places to read. **By hand:**
+
+- **A global guard that reads what a step of a route loads.** It finds nothing on the first navigation, so one that refuses only when it finds something lets the visitor through. Load the value in a global guard in front of it. It gets `(to, from)` there, not a context:
+
+  ```ts
+  // before
+  createRouter({
+    routes: [{ path: '/app', component: App, middleware: loadTeam }],
+    beforeEach: [() => (team()?.isLocked ? '/locked' : true)],
+  })
+
+  // after
+  createRouter({
+    routes: [{ path: '/app', component: App }],
+    beforeEach: [loadTeam, () => (team()?.isLocked ? '/locked' : true)],
+  })
+  ```
+
+- **A `beforeEnter` of a parent that checks what a child loads.** Move the check into the child, behind the step that loads: `middleware: [loadTeam, () => !team()?.isLocked]`.
+- **A global guard that counts visits** also runs for a page that the route then refuses. Count in `afterEach`, and count the first page when the app starts, because `afterEach` does not run for it.
+- **`beforeLeave` of a layout, and `onBeforeRouteLeave()` in one,** ask when the layout is left, not for another page inside it. To ask for every page, use a global guard:
+
+  ```ts
+  createRouter({
+    routes,
+    beforeEach: [(to, from) => (from.path.startsWith('/edit') && isDirty() ? confirmLeave() : true)],
+  })
+  ```
+
+- **Two `<RouterView>` in one component** show the same page. To put a list and one of its entries beside each other, give the second view to the component of the list:
+
+  ```tsx
+  // routes: { path: '/mail', component: List, children: [{ path: ':id', component: Message }] }
+
+  // before
+  const App = () => <div class="columns"><RouterView /><RouterView /></div>
+
+  // after
+  const App = () => <RouterView />
+  const List = () => <div class="columns"><MailList /><RouterView /></div>
+  ```
+
+- **A test of `beforeLeave` without a `<RouterView>`** goes to the page first: `await router.push('/form')`.
 
 ### Styles in 0.62
 
