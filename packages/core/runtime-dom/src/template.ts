@@ -2,6 +2,7 @@ import type { NativeItem, VNodeChild } from '@pyreon/core'
 import { _isStructuralChild, NATIVE_MARK } from '@pyreon/core/internal'
 import { getContextOwner } from '@pyreon/reactivity'
 import {
+  _b,
   _contentOwner,
   _directRunner,
   _noopDispose,
@@ -460,7 +461,7 @@ function bindTextTracked(fn: () => unknown, node: Text, ownerAtSetup: ReturnType
 }
 
 export function _bindText(
-  source: { _v?: unknown; direct?: (fn: () => void) => () => void },
+  source: { _v?: unknown; direct?: (fn: () => void, isBinding?: true) => () => void },
   node: Text,
   caller?: () => unknown,
   receiver?: object,
@@ -495,6 +496,7 @@ export function _bindText(
     // mount is the error of a slot that is there, and the next value is mounted.
     let core: PolyTextCore | null = null
     const textUpdate = () => {
+      if (_b.f === 3 && _waits(contentOwner, textUpdate, ownerAtSetup)) return
       if (process.env.NODE_ENV !== 'production') _noteReads()
       const v = source._v
       if (core !== null) {
@@ -539,7 +541,7 @@ export function _bindText(
       const sourceId = _rdNodeId(source)
       if (sourceId !== undefined) _tagTextBinding(node, sourceId)
     }
-    const unsubscribe = source.direct(textUpdate)
+    const unsubscribe = source.direct(textUpdate, true)
     // Dev: name the graph node `direct()` registered for this updater, at the
     // compiled template that emitted the call (skipFrames=1 skips `_bindText`).
     // `null`: the first value was content, which has named it already.
@@ -598,7 +600,7 @@ export function _setText(node: Text, value: unknown): void {
  *   callable (`Date`). Fast path ignores it — see {@link resolveSlowCaller}.
  */
 export function _bindDirect(
-  source: { _v?: unknown; direct?: (fn: () => void) => () => void },
+  source: { _v?: unknown; direct?: (fn: () => void, isBinding?: true) => () => void },
   updater: (value: unknown) => void,
   caller?: () => unknown,
   receiver?: object,
@@ -624,10 +626,11 @@ export function _bindDirect(
     } else updater(source._v)
     // The updater is user code (`v.toFixed(2)`): it waits for the condition around it.
     const owner = _contentOwner()
+    const place = getContextOwner()
     const run = () => {
-      if (!_waits(owner, _directRunner(run))) updater(source._v)
+      if (!_waits(owner, _directRunner(run), place)) updater(source._v)
     }
-    const dispose = source.direct(run)
+    const dispose = source.direct(run, true)
     if (process.env.NODE_ENV !== 'production') _rdLabelDirect(dispose, 1)
 
     return dispose

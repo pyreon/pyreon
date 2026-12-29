@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { layoutGeoShapes } from './geo'
+import { geoToSvg } from './geo-web'
 import { geoOverlayPointRadii, hitGeoOverlayPoint, renderGeoOverlayPaths, renderGeoOverlayPoints } from './geo-overlay'
 
 const layout = layoutGeoShapes(
@@ -25,6 +26,49 @@ describe('native-safe geographic overlays', () => {
     expect(hitGeoOverlayPoint(layout, points, 101, 100)).toBe(0)
     expect(hitGeoOverlayPoint(layout, points, 300, 100)).toBe(1)
     expect(hitGeoOverlayPoint(layout, points, 200, 20)).toBe(-1)
+  })
+})
+
+describe('the names of points', () => {
+  /** 400 px wide, 20 px for a degree: a point at `lon` stands at `lon * 20`, with a radius of 5 and a gap of 3. */
+  const named = (lon: number, map = layout) => {
+    const label = renderGeoOverlayPoints(map, [{ name: 'Port', lon, lat: 5 }], { showLabels: true }, () => 100).find((c) => c.kind === 'text')
+    if (label?.kind !== 'text') throw new Error('no name')
+
+    return { x: label.at.x, align: label.align }
+  }
+
+  it('a name stands on the right where it fits, up to the edge', () => {
+    expect(named(1)).toEqual({ x: 28, align: 'start' })
+    expect(named(14.6)).toEqual({ x: 300, align: 'start' })
+  })
+
+  it('a name that would leave the map on the right stands on the left', () => {
+    expect(named(14.65)).toEqual({ x: 285, align: 'end' })
+    expect(named(20)).toEqual({ x: 392, align: 'end' })
+  })
+
+  it('a name that fits on neither side goes to the side with more room', () => {
+    const narrow = layoutGeoShapes([{ name: 'square', rings: [[{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }]] }], { x: 0, y: 0, w: 100, h: 50 }, { padding: 0 })
+    expect(named(8, narrow).align).toBe('start')
+    expect(named(12, narrow).align).toBe('end')
+  })
+
+  it('a point that is moved out of the map does not leave its name behind', () => {
+    const moved = layoutGeoShapes([{ name: 'square', rings: [[{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 10 }, { x: 0, y: 10 }, { x: 0, y: 0 }]] }], { x: 0, y: 0, w: 400, h: 200 }, { padding: 0, panX: 50 })
+    expect(named(20, moved)).toEqual({ x: 458, align: 'start' })
+  })
+
+  it('without a measure the width is estimated', () => {
+    const label = renderGeoOverlayPoints(layout, [{ name: 'Port of the north', lon: 19, lat: 5 }], { showLabels: true }).find((c) => c.kind === 'text')
+    expect(label).toMatchObject({ align: 'end' })
+  })
+
+  it('the svg of the server uses the measure it is given', () => {
+    const geo = { type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, properties: { name: 'square' }, geometry: { type: 'Polygon' as const, coordinates: [[[0, 0], [20, 0], [20, 10], [0, 10], [0, 0]]] } }] }
+    const svg = (width: number) => geoToSvg({ geo, values: [], points: [{ name: 'Port', lon: 12, lat: 5 }], overlayOptions: { showLabels: true }, width: 400, height: 200, measure: () => width })
+    expect(svg(20)).not.toContain('text-anchor="end"')
+    expect(svg(300)).toContain('text-anchor="end"')
   })
 })
 

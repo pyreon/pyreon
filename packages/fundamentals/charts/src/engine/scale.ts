@@ -16,6 +16,7 @@ export function scaleLinear(d: Domain, r0: Double, r1: Double, v: Double): Doubl
   const span = d.max - d.min
   if (span === 0.0) return (r0 + r1) / 2.0
   if (d.inverse === true) return r1 + ((v - d.min) / span) * (r0 - r1)
+
   return r0 + ((v - d.min) / span) * (r1 - r0)
 }
 
@@ -35,6 +36,19 @@ export function xPx(d: Domain, plot: Rect, v: Double): Double {
 }
 
 /**
+ * The value a bar, a stack or a stacked area starts from: zero, or the end of the axis nearer to it when zero is
+ * outside the domain. Bars of a chart with only negative values hang from it.
+ */
+export function zeroLine(d: Domain): Double {
+  // A domain set by hand can run from its high end to its low one.
+  const low = Math.min(d.min, d.max)
+  const high = Math.max(d.min, d.max)
+  if (low > 0.0) return low
+
+  return high < 0.0 ? high : 0.0
+}
+
+/**
  * Round a raw step up to a "nice" one — 1, 2, 5 or 10 times a power of ten.
  * The standard axis-labelling choice: those are the steps whose multiples read
  * as round numbers to a human.
@@ -47,6 +61,7 @@ export function niceStep(raw: Double): Double {
   if (norm <= 1.0) m = 1.0
   else if (norm <= 2.0) m = 2.0
   else if (norm <= 5.0) m = 5.0
+
   return m * mag
 }
 
@@ -126,6 +141,7 @@ export function makeTicks(
     i = i + 1
   }
   if (fixed > 0.0 && last < d.max - eps) out.push({ value: d.max, pos: scaleLinear(d, r0, r1, d.max), label: fmt(d.max) })
+
   return out
 }
 
@@ -151,6 +167,7 @@ export function formatTickStep(v: Double, step: Double): string {
   const mag = Math.abs(snapped)
   if (mag < step * 0.000001) return '0'
   if (mag < 0.0001) return plain(snapped)
+
   return `${snapped}`
 }
 
@@ -171,6 +188,7 @@ export function extent(values: Double[]): Domain {
     }
   }
   if (!seen) return { min: 0.0, max: 1.0 }
+
   return { min: lo, max: hi }
 }
 
@@ -197,4 +215,9 @@ export function barThickness(slot: Double, k: Double, gap: Double, barWidth?: Do
   const w = barWidth ?? 0.0
 
   return w > 0.0 && w < natural ? w : natural
+}
+
+/** A share, held between 0 and 1. */
+export function clamp01(v: Double): Double {
+  return v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v
 }

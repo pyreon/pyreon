@@ -1,4 +1,4 @@
-import { _b, _ownContent } from './batch'
+import { _alone, _b, _ownContent } from './batch'
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import type { RequestComputeds } from './request-computeds'
 import { _rdSetOwnerReader } from './reactive-devtools'
@@ -67,10 +67,11 @@ export class EffectScope {
   /**
    * Resolve a context id by walking this owner then its ancestors. Returns
    * `found` so the caller can distinguish "provided as undefined" from "not
-   * provided" (and fall back to the context's default value).
+   * provided" (and fall back to the context's default value). `until`: neither
+   * this ancestor nor one above it is asked.
    */
-  lookupContext(id: symbol): { found: boolean; value: unknown } {
-    for (let s: EffectScope | null = this; s !== null; s = s._parent) {
+  lookupContext(id: symbol, until?: unknown): { found: boolean; value: unknown } {
+    for (let s: EffectScope | null = this; s !== null && s !== until; s = s._parent) {
       const c = s._contexts
       if (c !== null && c.has(id)) return { found: true, value: c.get(id) }
     }
@@ -140,9 +141,10 @@ export class EffectScope {
     const token = _enterCleanupFrame()
     // A component's scope has a parent. One without lives on its own (a store, a
     // shared theme): its effects are not content of the boundary that happened to
-    // use it first, neither for the order of a flush nor for the memory they hold.
+    // use it first, neither for the order of a flush, nor for what fails, nor for the
+    // memory they hold.
     const owner = _b.o
-    if (this._parent === null) _b.o = null
+    if (this._parent === null) _b.o = _sc.o && _alone(_sc.o)
     try {
       return fn()
     } finally {

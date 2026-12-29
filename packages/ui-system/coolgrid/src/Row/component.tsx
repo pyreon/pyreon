@@ -3,7 +3,7 @@ import { PKG_NAME } from '../constants'
 import { ContainerContext, RowContext } from '../context'
 import type { ElementFn } from '../types'
 import useGridContext from '../useContext'
-import { omitCtxKeys } from '../utils'
+import { gridElement, isLive, omitCtxKeys } from '../utils'
 import Styled from './styled'
 
 /**
@@ -17,52 +17,28 @@ import Styled from './styled'
 const DEV_PROPS: Record<string, string> = process.env.NODE_ENV !== 'production' ? { 'data-coolgrid': 'row' } : {}
 
 const Component: ElementFn<['containerWidth', 'width', 'rowComponent', 'rowCss']> = (props) => {
-  const [own, rest] = splitProps(props, ['children', 'component', 'css', 'contentAlignX'])
-  const parentCtx = useContext(ContainerContext)
+  const [own, rest] = splitProps(props, ['children', 'component', 'css'])
+  const grid = useGridContext(rest, useContext(ContainerContext))
+  const styles = () => ({
+    contentAlignX: grid.contentAlignX,
+    gap: grid.gap,
+    gutter: grid.gutter,
+    extraStyles: own.css || grid.rowCss,
+  })
+  const live = isLive(own, 'css') || isLive(grid, 'contentAlignX', 'gap', 'gutter', 'rowCss')
 
-  const {
-    columns,
-    gap,
-    gutter,
-    rowComponent,
-    rowCss,
-    contentAlignX,
-    containerWidth,
-    size,
-    padding,
-    colCss,
-    colComponent,
-  } = useGridContext({ ...parentCtx, ...rest })
-
-  const context = {
-    containerWidth,
-    size,
-    padding,
-    colCss,
-    colComponent,
-    columns,
-    gap,
-    gutter,
-  }
-
-  const finalProps = {
-    $coolgrid: {
-      contentAlignX: own.contentAlignX || contentAlignX,
-      columns,
-      gap,
-      gutter,
-      extraStyles: own.css || rowCss,
-    },
-  }
-
-  // Provide row context to Col children
-  provide(RowContext, context)
+  provide(RowContext, grid)
 
   // `h` with `mergeProps`, not a JSX spread: the spread in the built package
   // copies values, which would freeze every live prop (`class`, `id`, `aria-*`).
   return h(
     Styled,
-    mergeProps(omitCtxKeys(rest), { as: own.component || rest.as || rowComponent, ...finalProps, ...DEV_PROPS, children: own.children }),
+    mergeProps(omitCtxKeys(rest), {
+      as: own.component || rest.as || grid.rowComponent,
+      $element: gridElement(styles, live),
+      ...DEV_PROPS,
+      children: own.children,
+    }),
   )
 }
 

@@ -12,6 +12,9 @@
 import { describe, expect, it } from 'vitest'
 import { chartToSvg } from './svg-chart'
 import * as marks from './marks'
+import { defaultTheme, renderChart } from './render'
+import type { ChartSpec } from './render'
+import { log, sqrt, symlog } from './scale-descriptors'
 import type { Mark } from './marks'
 
 interface Row { m: string; v: number; w: number }
@@ -80,9 +83,26 @@ describe('showValues', () => {
     expect(svg, 'the running total must not be printed as a segment label').not.toContain('>8<')
   })
 
-  it('a gap prints nothing', () => {
-    const gapped: Row[] = [{ m: 'a', v: Number.NaN, w: 1 }, { m: 'b', v: 4, w: 1 }]
-    const svg = chartToSvg({ data: gapped, x: (d) => d.m, marks: [marks.line<Row>(y, { showValues: true })], ...SIZE })
-    expect(svg).not.toContain('NaN')
+  it('prints the datum value on every scale, not its place on the axis', () => {
+    const wide: Row[] = [{ m: 'a', v: 10, w: 1000 }, { m: 'b', v: 200, w: 50 }]
+    const scales: Record<string, Partial<ChartSpec>> = { log: { yScale: 'log' }, 'log()': { yView: log() }, 'sqrt()': { yView: sqrt() }, 'symlog()': { yView: symlog() } }
+    for (const [scale, more] of Object.entries(scales)) {
+      for (const [name, mk] of Object.entries(KINDS)) {
+        const spec: ChartSpec = { width: 400, height: 300, series: marks.resolveMarks(wide, mk({ showValues: true })), categories: ['a', 'b'], theme: defaultTheme, showXAxis: false, showYAxis: false, showGrid: false, ...more }
+        const printed = renderChart(spec, () => 10).flatMap((c) => (c.kind === 'text' ? [c.text] : [])).sort()
+        const expected = mk().length === 2 ? ['10', '1000', '200', '50'] : ['10', '200']
+        expect(printed, `${name} on ${scale}`).toEqual(expected)
+      }
+    }
+  })
+
+  it('a gap prints nothing, whatever the mark', () => {
+    const gapped: Row[] = [{ m: 'a', v: Number.NaN, w: 11 }, { m: 'b', v: 43, w: 17 }]
+    for (const [name, mk] of Object.entries(KINDS)) {
+      const svg = chartToSvg({ data: gapped, x: (d) => d.m, marks: mk({ showValues: true }), showXAxis: false, showYAxis: false, showGrid: false, ...SIZE })
+      const printed = [...svg.matchAll(/>([^<>]+)<\/text>/g)].map((m) => m[1])
+      expect(printed.filter((t) => t !== '43' && t !== '17' && t !== '11'), name).toEqual([])
+      expect(printed, name).toContain('43')
+    }
   })
 })
