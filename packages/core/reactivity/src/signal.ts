@@ -229,7 +229,7 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
  * Queue every reader of `sig`. The caller has a batch window open.
  *
  * Kept small, with the loop in a function of its own: V8 inlines this into the
- * write by its size. With the loop in it, 50 writes in one batch took 60 % longer.
+ * write by its size. With the loop in it, a batch of 50 writes was about a fifth slower.
  */
 function enqueueReaders(sig: SignalFn<unknown>): void {
   const d1 = sig._d1
