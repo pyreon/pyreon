@@ -98,6 +98,7 @@ Components are plain functions returning JSX that run on Pyreon's reactive engin
 
 ## Gotchas
 
+- **Pyreon's own hooks work here and last**: a `useForm()` keeps what was typed and a `useQuery()` asks once, with the options of the last run. A bare `signal()` in the body starts over with each run, like a `let`: keep state in `ref()`. [More](https://pyreon.dev/docs/vue-compat#pyreons-own-hooks-in-a-component).
 - **`.value` reads/writes work** because Pyreon signals wrap a value getter/setter to match Vue's ref shape.
 - **`reactive(obj)` returns a Proxy** that delegates to Pyreon signals — mutating `obj.x = 5` triggers subscribers as Vue does.
 - **`watch` deps are tracked automatically** for function sources. For an array of sources, the watcher fires when any one changes.

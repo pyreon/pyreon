@@ -15,6 +15,9 @@ export function _disposeAll(effects: ({ dispose(): void } | (() => void))[]): vo
   }
 }
 
+/** What makes the part of {@link _lastingWith}. */
+type MakeWith<O, T> = (options: O, now: () => O, changed: () => O) => T
+
 export class EffectScope {
   // A registered effect, or a BARE disposer function: render bindings register
   // their dispose function directly instead of wrapping it in `{ dispose }`
@@ -44,6 +47,16 @@ export class EffectScope {
   _pinned = false
   /** @internal Only the scope of a body that runs again has it: see {@link _lasting}. */
   declare _last?: <A, T>(hook: unknown, now: A, make: (now: () => A) => T) => T
+  /** @internal As `_last`: see {@link _lastingWith}. */
+  declare _lastWith?: <O, T>(hook: unknown, options: O, make: MakeWith<O, T>, renews?: boolean) => T
+
+  /** @internal As `_last`: see `_lastingOn`. `start` is the effect that hands the options on. */
+  declare _lastOn?: <O, T>(
+    hook: unknown,
+    options: () => O,
+    make: (follow: (use: (options: O) => void) => void) => T,
+    start: (options: () => O, use: (options: O) => void) => void,
+  ) => T
 
   /** Provide a context value at this owner. */
   provideContext(id: symbol, value: unknown): void {
@@ -265,11 +278,28 @@ export function _currentScope(): EffectScope | null {
  * body again with every state change. Then the part is made in the first run that calls `hook`, every run after it gets the same
  * one, and it ends with the component or with the first run that does not call `hook`. `now()` is what the last run on the page
  * has given to the hook, and tells an effect of the part when that changes. Two calls of one hook are told apart by their order.
+ * `hook` is also a list of the hook and what the part is for (an editor and its signal): another member is another part.
  */
 export function _lasting<A, T>(hook: unknown, now: A, make: (now: () => A) => T): T {
   const scope = _currentScope()
 
   return scope?._last ? scope._last(hook, now, make) : make(() => now)
+}
+
+/**
+ * @internal A hook that is one lasting part as a whole: a form, a query, a table. `make` gets the `options` in such a way that they
+ * are always those of the last run: a function calls the newest one, and an object answers with what is in the newest one. So
+ * `make` reads an option where it uses it, and copies only what it starts with. Such a read is not tracked. `now()` is: an effect
+ * that has to run again with every run calls it, and nothing that a body may call does, or that body never rests. `changed()` is
+ * for that: it is told only when one can see that the options are others, not when they are new objects and functions with the same
+ * in them. With `renews` such a change makes another part.
+ */
+export function _lastingWith<O, T>(hook: unknown, options: O, make: MakeWith<O, T>, renews?: boolean): T {
+  const scope = _currentScope()
+  if (scope?._lastWith) return scope._lastWith(hook, options, make, renews)
+  const now = (): O => options
+
+  return make(options, now, now)
 }
 
 // ─── Lazy context owner ──────────────────────────────────────────────────────
