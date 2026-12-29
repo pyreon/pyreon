@@ -50,6 +50,7 @@ function App() {
 
 const DEPS: Record<string, unknown> = {
   ...runtime,
+  _$trackVisitorChanges: runtime.trackVisitorChanges,
   ...{ _bind, renderEffect, signal, bindPolymorphicText },
   ...{ _fuse, _pk, _pp, _rp, _slot, Async, For, Fragment, h },
 }

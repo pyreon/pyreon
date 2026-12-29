@@ -26,6 +26,7 @@ const RENDERER = [
   'asyncPart',
   'asyncParts',
   'BoundaryAttempt',
+  'boundaryInHole', // a `<Suspense>` in a hole of a template
   'createStreamOutput',
   'markIncomplete', // only sets the mark
   'renderToStream',
