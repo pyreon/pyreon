@@ -254,9 +254,11 @@ describe('a long press', () => {
     const props = Object.defineProperties({}, { onLongPress: { get: onLongPress, enumerable: true }, disabled: { get: disabled, enumerable: true } })
     const root = document.body.appendChild(document.createElement('div'))
     const end = mount(h(P.Press as unknown as ComponentFn, Object.defineProperty(props, 'onPress', { value: noop, enumerable: true })), root)
-    const hold = async (): Promise<string> => {
+    /** What is called during a long press, with `meanwhile` right after its start. */
+    const hold = async (meanwhile: () => void = noop): Promise<string> => {
       heard = []
-      root.firstElementChild?.dispatchEvent(pointer('pointerdown', 1, 1))
+      root.firstElementChild!.dispatchEvent(pointer('pointerdown', 1, 1))
+      meanwhile()
       await held()
 
       return heard.join()
@@ -265,10 +267,9 @@ describe('a long press', () => {
     expect(await hold()).toBe('')
     disabled.set(false)
     expect(await hold()).toBe('late')
-
-    root.firstElementChild!.dispatchEvent(pointer('pointerdown', 1, 1))
-    end()
-    expect(await hold()).toBe('')
+    expect(await hold(() => disabled.set(true))).toBe('')
+    disabled.set(false)
+    expect(await hold(end)).toBe('')
   })
 })
 
@@ -314,6 +315,18 @@ describe('a prop that can change', () => {
   ])('%s: only the attributes made of it follow it', (_name, component, props, live, names) => {
     expect(followed(drawn(component, props, live))).toEqual(names)
   })
+})
+
+it('a <Button> asks `disabled` at the press', () => {
+  const disabled = signal(true)
+  const props = Object.defineProperty({ onPress: says('pressed') }, 'disabled', { get: disabled, enumerable: true })
+  const press = (P.Button(props as unknown as P.ButtonProps) as VNode).props.onClick as () => void
+  heard = []
+  press()
+  expect(heard).toEqual([])
+  disabled.set(false)
+  press()
+  expect(heard).toEqual(['pressed'])
 })
 
 describe('a value that is not there', () => {
