@@ -149,25 +149,4 @@ export const UNDEFINED_DATA_CASES: readonly UndefinedDataCase[] = [
     props: { id: '9', n: 1 },
     message: '["admin","GET","/users/:id",{"params":{"id":"9"}}] data is undefined',
   },
-  {
-    name: 'a json body: the digest of the JSON with its keys sorted',
-    spec: 'POST /search',
-    args: '{ json: { q: props.id, filter: { min: 1, max: props.n } } }',
-    props: { id: 'a"b', n: 2.5 },
-    message: '["POST","/search",{"body":"b0d8964b6e4b51deb6c4b87e5e29c918"}] data is undefined',
-  },
-  {
-    name: 'a json body that is known at build time, and a query',
-    spec: 'POST /search',
-    args: "{ query: { page: props.n }, json: { q: 'a' } }",
-    props: { id: '1', n: 2 },
-    message: '["POST","/search",{"body":"973490cd1223b8f5e00fbb3f394e2de2","query":{"page":2}}] data is undefined',
-  },
-  {
-    name: 'a form body: the digest of its fields in sorted order',
-    spec: 'POST /search',
-    args: '{ form: { b: props.id, a: props.n } }',
-    props: { id: 'x y', n: 2.5 },
-    message: '["POST","/search",{"body":"627e6f7140220937a7fb574585ca4b38"}] data is undefined',
-  },
 ]

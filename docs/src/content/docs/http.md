@@ -211,11 +211,11 @@ const search = api.endpoint('POST /search', { response: Results })
 useQuery(() => search.query({ json: { text: text(), page: page() } }))
 ```
 
-The order of the fields in an object makes no difference. `search.key({ json })` is the key of one search, and `search.key.prefix` matches all of them.
+The order of the fields in a `json` object makes no difference. `search.key({ json })` is the key of one search. `invalidateQueries` with it also reaches searches whose body has more fields, as with `params` and `query`. `search.key.prefix` matches all of them.
 
-The key holds a digest of the body, not the body itself. It is there to tell two requests apart, not to hide anything: whoever can read the key can guess a very short body. Send secrets with a mutation, not with a query.
+The body is in the key as it is, and a key goes where the answer goes: into the devtools, a persisted cache and the HTML of a page from the server. Send secrets with a mutation, not with a query, or give the key yourself. Do the same for a very large body.
 
-A value that is new each time, such as the time or a random id, gives a new key each time, so no stored answer is found and the data of a page from the server is loaded once more in the browser. Send such a value as a header, or give the key yourself:
+A value that is new each time, such as the time or a random id, gives a new key each time. No stored answer is found then, and the data of a page from the server is loaded once more in the browser. Send such a value as a header, or give the key yourself:
 
 ```ts
 useQuery(() =>
@@ -502,7 +502,7 @@ The client itself is web/Node only — the transport and middleware run on `fetc
 Errors and empty answers behave as the client defines them, on both targets:
 
 - **A non-2xx rejects with `HttpError`.** Every lowered request runs through the client's `throwHttpErrors` check as the outermost layer, after any `use` middleware, so `error.message` is the web's `[Pyreon] <METHOD> <url> — HTTP <status>`, the URL redacted (no query string, fragment or userinfo), and the error is named `ClientError` (4xx), `ServerError` (5xx) or `HttpError`.
-- **A query is stored under its method, URL and body.** `useQuery(() => search.query({ json: { text: text() } }))` is sent again when `text` changes, as on the web. A file, a `multipart` form and a `body` that is not a literal are not in the key, and the compiler warns about them in a query.
+- **A query is stored under its method and URL, without its body.** On the web the body is in the key too. So two searches at one URL that differ only in the body share an answer natively, and a body that reads a signal is not sent again when the signal changes.
 - **An answer without JSON is `undefined`.** A `204`, `205` or `304`, or an empty body: `useFetch` settles with no data, a `useMutation` succeeds with none, and a `useQuery` fails with TanStack's `<queryHash> data is undefined`, the hash written from the web key (`["GET","/users/:id",{"params":{"id":"1"}}]`, including a literal `keyScope`).
 
 The client's middleware crosses too, when the `use` array is a literal the compiler can read:

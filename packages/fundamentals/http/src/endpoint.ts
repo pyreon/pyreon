@@ -23,7 +23,7 @@
  */
 
 import type { FormFieldEncoding, FormFields, FormScalar, MultipartFields } from './body'
-import { bodyDigest, jsonEncoders } from './body-key'
+import { bodyScope, jsonEncoders } from './body-key'
 import type { HttpClient } from './client'
 import type { HttpError } from './errors'
 import type {
@@ -397,9 +397,9 @@ export interface Endpoint<
    * all. A file, a stream or bytes, headers and cookies are not in it: when they
    * change the answer, pass `options.key` to `.query()`.
    *
-   * The key holds a digest of the body, not the body itself. It is there to tell
-   * two requests apart, not to hide anything: whoever can read the key can guess
-   * a very short body. Send secrets with a mutation, not with a query.
+   * The body is in the key as it is, and a key goes where the answer goes: into
+   * devtools, a persisted cache and the HTML of a page from the server. Send
+   * secrets with a mutation, or pass `options.key`.
    */
   readonly key: ((...args: CallArgs<I & EndpointCallOptions>) => EndpointKey) & {
     readonly prefix: EndpointKey
@@ -517,16 +517,15 @@ export function defineEndpoint<
   const prefix: EndpointKey =
     options.keyScope === undefined ? [method, path] : [options.keyScope, method, path]
 
-  const digestOf = (args?: RawArgs) => args && bodyDigest(args, options.formEncoding, jsonEncoders.get(client))
+  const bodyOf = (args?: RawArgs) => args && bodyScope({ ...args, formEncoding: options.formEncoding }, jsonEncoders.get(client))
 
-  const buildKey = (args: RawArgs | undefined, body = digestOf(args)): EndpointKey => {
+  const buildKey = (args: RawArgs | undefined, body = bodyOf(args)): EndpointKey => {
     const params = args?.params
     const query = args?.query
     if (isEmpty(params) && isEmpty(query) && !body) return prefix
-    const scope: Record<string, unknown> = {}
+    const scope: Record<string, unknown> = { ...body }
     if (params !== undefined && !isEmpty(params)) scope.params = keySafeScope(params)
     if (query !== undefined && !isEmpty(query)) scope.query = keySafeScope(query)
-    if (body) scope.body = body
     return [...prefix, scope]
   }
 
@@ -576,8 +575,8 @@ export function defineEndpoint<
     errors: options.errors,
     key,
     query: (args?: RawArgs, queryOptions?: EndpointQueryOptions) => {
-      const digest = digestOf(args)
-      if (process.env.NODE_ENV !== 'production' && digest === null && !queryOptions?.key && !warnedBody) {
+      const body = bodyOf(args)
+      if (process.env.NODE_ENV !== 'production' && body === null && !queryOptions?.key && !warnedBody) {
         warnedBody = true
         console.warn(
           `[Pyreon] http: the body of "${method} ${path}" is not in its query key, because a file, a stream or bytes cannot be compared. ` +
@@ -585,7 +584,7 @@ export function defineEndpoint<
             '`endpoint.query(args, { key: (base) => [...base, { file: id }] })`.',
         )
       }
-      const base = buildKey(args, digest)
+      const base = buildKey(args, body)
 
       return {
         queryKey: queryOptions?.key ? queryOptions.key(base) : base,

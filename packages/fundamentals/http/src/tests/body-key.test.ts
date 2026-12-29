@@ -1,9 +1,8 @@
-import { createHash } from 'node:crypto'
 import { h } from '@pyreon/core'
 import { QueryClient, QueryClientProvider, hashKey, useQuery } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { bodyDigest, digestText } from '../body-key'
+import { bodyScope } from '../body-key'
 import { createHttp, defineEndpoint } from '../index'
 import { losslessJson } from '../json'
 import { toHttpResponse } from '../transport'
@@ -77,35 +76,8 @@ describe('useQuery with a body', () => {
   })
 })
 
-describe('the examples that the web, generated clients and the native runtimes share', () => {
-  it.each(vectors.texts)('digest of %j', ({ text, digest }) => {
-    expect(digestText(text)).toBe(digest)
-  })
-
-  it('is the start of the SHA-256, for every length up to three blocks', () => {
-    for (let length = 0; length <= 192; length++) {
-      const text = 'é'.repeat(length % 5) + 'a'.repeat(length)
-      expect(digestText(text)).toBe(createHash('sha256').update(text).digest('hex').slice(0, 32))
-    }
-  })
-
-  // The last bit of `**` may differ between browsers: an error of about 2^-18 here.
-  it('its constants are the same in every browser: no root is near the edge to the next one', () => {
-    const primes = Array.from({ length: 310 }, (_, i) => i + 2).filter((n) => {
-      for (let by = 2; by * by <= n; by++) if (n % by === 0) return false
-
-      return true
-    })
-    const roots = [...primes.slice(0, 8).map((p) => p ** (1 / 2)), ...primes.map((p) => p ** (1 / 3))]
-    const toEdge = roots.map((root) => Math.abs(root * 2 ** 32 - Math.round(root * 2 ** 32)))
-
-    expect(primes).toHaveLength(64)
-    expect(Math.min(...toEdge)).toBeGreaterThan(2 ** -12)
-  })
-
-  it.each(vectors.bodies)('body $name', ({ body, digest }) => {
-    expect(bodyDigest(body)).toBe(digest)
-  })
+it.each(vectors.bodies)('what the key holds of a body: $name', ({ body, scope }) => {
+  expect(bodyScope(body, undefined)).toEqual(scope)
 })
 
 describe('the body in the key', () => {
@@ -132,7 +104,7 @@ describe('the body in the key', () => {
     expect(search.key({ params, json: { q: 'a' } })).toEqual([
       'POST',
       '/search/:in',
-      { params, body: bodyDigest({ json: { q: 'a' } }) },
+      { params, json: { q: 'a' } },
     ])
     expect(search.query({ params, json: { q: 'a' } }).queryKey).toEqual(search.key({ params, json: { q: 'a' } }))
   })
@@ -165,46 +137,110 @@ describe('the body in the key', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('the text of the body is not in the key', () => {
-    const search = echo().api.endpoint('POST /search')
-    const text = 'a phrase that must stay out'
-    for (const args of [{ json: { text } }, { form: { text } }, { multipart: { text } }, { body: text }]) {
-      const hash = hashKey(search.key(args))
-      expect(hash).toMatch(/^\["POST","\/search",\{"body":"[0-9a-f]{32}"\}\]$/)
-      expect(hash).not.toContain('phrase')
-    }
-  })
-
-  it('is made of the text that the client sends', () => {
+  it('is made of what the client sends', () => {
     const plain = echo().api.endpoint('POST /search')
     const lossless = echo({ json: losslessJson }).api.endpoint('POST /search')
     const id = 9007199254740993n
-    expect(lossless.key({ json: { id } })).not.toEqual(lossless.key({ json: { id: id + 1n } }))
-    // The codec writes both as the number 5.
-    expect(lossless.key({ json: { id: 5n } })).toEqual(plain.key({ json: { id: 5 } }))
+    // An own codec: the text that it writes, with every digit.
+    expect(lossless.key({ json: { id } })).toEqual(['POST', '/search', { jsonText: '{"id":9007199254740993}' }])
     const alone = defineEndpoint(createHttp({ json: losslessJson }).extend({ baseUrl: '/v2' }), 'POST /search')
-    expect(alone.key({ json: { id: 5n } })).toEqual(plain.key({ json: { id: 5 } }))
+    expect(alone.key({ json: { id } })).toEqual(lossless.key({ json: { id } }))
 
-    const sets = { parse: JSON.parse, stringify: (v: unknown) => JSON.stringify(v, (_, x: unknown) => (x instanceof Set ? [...x] : x)) }
-    const custom = echo({ json: sets }).api.endpoint('POST /search')
-    expect(custom.key({ json: { tags: new Set(['a']) } })).not.toEqual(custom.key({ json: { tags: new Set(['b']) } }))
+    // The object may change after the request; its key does not.
+    const json = { q: 'a' }
+    const key = plain.key({ json })
+    json.q = 'b'
+    expect(key).toEqual(['POST', '/search', { json: { q: 'a' } }])
   })
 
-  it('tells apart what a sorted copy could lose', () => {
-    const key = (json: unknown) => bodyDigest({ json })
-    expect(key(JSON.parse('{"__proto__":1}'))).not.toBe(key(JSON.parse('{"__proto__":2}')))
-    expect(key([1, 2])).not.toBe(key([2, 1]))
-    expect(key(new Date(0))).not.toBe(key(new Date(1)))
-    expect(key({ a: undefined })).toBe(key({}))
-    expect(key(null)).not.toBe(key({}))
-    expect(bodyDigest({ body: '{}' })).not.toBe(key({}))
-  })
-
-  it('a form follows its encoding, and the order of a repeated field counts', () => {
+  it('a form follows its encoding', () => {
     const search = echo().api.endpoint('POST /search', { formEncoding: { tag: { explode: false } } })
+    expect(search.key({ form: { tag: ['a', 'b'] } })).toEqual(['POST', '/search', { form: 'tag=a%2Cb' }])
     expect(search.key({ form: { tag: ['a', 'b'] } })).toEqual(search.key({ form: { tag: 'a,b' } }))
-    expect(bodyDigest({ form: { tag: ['a', 'b'] } })).not.toBe(bodyDigest({ form: { tag: ['b', 'a'] } }))
-    expect(bodyDigest({ form: { a: 1, b: 2 } })).toBe(bodyDigest({ form: { b: 2, a: 1 } }))
+  })
+})
+
+describe('two requests that send different texts never have one key', () => {
+  class Range {
+    constructor(
+      readonly from: number,
+      readonly to: number,
+    ) {}
+  }
+  class Hidden {
+    #q: string
+    constructor(q: string) {
+      this.#q = q
+    }
+    toJSON() {
+      return { q: this.#q }
+    }
+  }
+  const values: unknown[] = [
+    null, true, false, 0, -0, 1, 1.5, 1e21, Number.NaN, '', 'a', '1', 'null', '{"q":"a"}', '{"__proto__":1}',
+    [], [[]], [[1], 2], [[1, 2]], [1, 2], [2, 1], [1, [2]], [undefined], [null], [''], ['1'],
+    {}, { a: undefined }, { a: null }, { a: {} }, { a: [] }, { a: 1, b: 2 }, { b: 2, a: 1 }, { a: { b: 1 } }, { a: { b: '1' } },
+    new Map([['q', 'a']]), new Map([['q', 'b']]), new Set(['a']), new Set(['b']), { tags: new Set(['a']) }, { tags: new Map() },
+    new Range(1, 2), new Range(2, 1), { from: 1, to: 2 }, new Hidden('a'), new Hidden('b'), { q: 'a' },
+    new Date(0), new Date(1), { at: new Date(0) }, { at: '1970-01-01T00:00:00.000Z' }, Object.create(null),
+    JSON.parse('{"__proto__":1}'), JSON.parse('{"__proto__":2}'), JSON.parse('{"a":{"__proto__":1}}'), Object.assign([1], { extra: 2 }),
+    { json: 'a' }, { jsonText: '{"__proto__":1}' }, new Uint8Array([1]), Object('a'), Object(1),
+  ]
+  const requests = [
+    ...values.map((json) => ({ json })),
+    ...['', 'a=1', 'a=1&b=2', 'null', '{}', '{"q":"a"}', '{"__proto__":1}'].map((body) => ({ body })),
+    ...[{}, { a: 1 }, { a: '1', b: 2 }, { b: 2, a: '1' }, { a: ['1', '2'] }, { a: ['2', '1'] }, { a: { b: 1 } }].map((form) => ({ form })),
+    ...[{ a: 1 }, { a: '1', b: 2 }, { a: ['1', '2'] }, { a: ['2', '1'] }, { a: { b: 1 } }].map((multipart) => ({ multipart })),
+  ]
+  /** The JSON with sorted names: the order of the fields of an object is all that may differ. */
+  const sorted = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(sorted).join()}]`
+    if (value === null || typeof value !== 'object') return JSON.stringify(value)
+
+    return `{${Object.entries(value)
+      .map(([name, v]) => `${JSON.stringify(name)}:${sorted(v)}`)
+      .sort()
+      .join()}}`
+  }
+
+  it('and the same text has the same key', async () => {
+    const { api, sent } = echo()
+    const search = api.endpoint('POST /search')
+    const textOf = new Map<string, string>()
+    const hashOf = new Map<string, string>()
+    for (const args of requests) {
+      await search(args as never)
+      const [kind] = Object.keys(args) as [string]
+      // The boundary of a multipart body is new for each request.
+      const raw = (sent.at(-1) as string).replaceAll(/-{4,}[\w-]+/g, 'boundary')
+      const text = `${kind} ${kind === 'json' ? sorted(JSON.parse(raw)) : raw}`
+      const hash = hashKey(search.key(args as never))
+      expect(textOf.get(hash) ?? text).toBe(text)
+      expect(hashOf.get(text) ?? hash).toBe(hash)
+      textOf.set(hash, text)
+      hashOf.set(text, hash)
+    }
+    expect(textOf.size).toBeGreaterThan(50)
+  })
+})
+
+describe('`invalidateQueries` with the key of a search', () => {
+  it.each([
+    ['json', { json: { q: 'a', at: new Date(0) } }, { json: { q: 'a', at: new Date(1) } }],
+    ['a class in json', { json: { tags: new Set(['a']), page: 1 } }, { json: { tags: new Set(['a']), page: 2 } }],
+    ['a form', { form: { q: 'a' } }, { form: { q: 'b' } }],
+    ['a multipart form', { multipart: { q: 'a' } }, { multipart: { q: 'b' } }],
+    ['a text', { body: 'a' }, { body: 'b' }],
+  ])('finds its query and no other: %s', async (_, args, other) => {
+    const search = echo().api.endpoint('POST /search')
+    const queries = client()
+    await queries.fetchQuery(search.query(args as never))
+    await queries.fetchQuery(search.query(other as never))
+    await queries.invalidateQueries({ queryKey: search.key(args as never) })
+
+    const stale = (key: readonly unknown[]) => queries.getQueryState(key)?.isInvalidated
+    expect(stale(search.key(args as never))).toBe(true)
+    expect(stale(search.key(other as never))).toBe(false)
   })
 })
 
@@ -228,11 +264,5 @@ describe('a body that cannot be compared', () => {
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn.mock.calls[0]?.[0]).toContain('the body of "POST /scan" is not in its query key')
     warn.mockRestore()
-  })
-
-  it('a multipart body of texts is in the key', () => {
-    const digest = bodyDigest({ multipart: { b: '2', a: { x: 1 } } })
-    expect(digest).toBe(bodyDigest({ multipart: { a: { x: 1 }, b: '2' } }))
-    expect(digest).not.toBe(bodyDigest({ multipart: { b: '2', a: { x: 2 } } }))
   })
 })

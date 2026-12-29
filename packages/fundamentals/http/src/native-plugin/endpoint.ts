@@ -27,10 +27,9 @@ import {
 import { middlewareExpr, middlewareNames, NO_MIDDLEWARE, scanClientMiddleware, type ClientMiddleware } from './middleware'
 import { scanCallRoles } from './call'
 import { importSiblingFacts } from './cross-file'
-import { endpointQueryHash, jsonDigest, textDigest } from './query-hash'
+import { endpointQueryHash } from './query-hash'
 import { decideTimeoutMs, readTimeout, type TimeoutSetting } from './timeout'
 import { encodeForm } from '../body'
-import { bodyDigest } from '../body-key'
 // The web's OWN path-segment encoder (`applyPathParams` calls it), imported
 // rather than re-spelled: the native literal path and the web must agree
 // byte-for-byte, because one source file produces both URLs — `'a b'` must be
@@ -324,7 +323,7 @@ function readForm(
   node: AnyNode,
   warn: (message: string) => void,
   ctx: { expr(node: AnyNode): ExprIR },
-): { literal: string; digest: ExprIR } | { expr: ExprIR; digest: ExprIR } | undefined {
+): { literal: string } | { expr: ExprIR } | undefined {
   if (node.type !== 'ObjectExpression') {
     warn('the `form` body must be an object literal to lower — it is sent with NO body on iOS and Android.')
     return undefined
@@ -349,22 +348,21 @@ function readForm(
   if (allLiteral) {
     const fields: Record<string, unknown> = {}
     for (const [k, v] of entries) fields[k] = isNullishLiteral(v) ? null : formLiteral(v)
-
-    return {
-      literal: encodeForm(fields as never).toString(),
-      digest: { kind: 'literal', value: bodyDigest({ form: fields as never }) as string },
-    }
+    return { literal: encodeForm(fields as never).toString() }
   }
-  const values = entries.map(([k, v]) => [k, ctx.expr(v)] as const)
-  const encode = (fields: typeof values): ExprIR => ({
-    kind: 'call',
-    callee: { kind: 'member', object: { kind: 'identifier', name: 'PyreonURL' }, property: 'query' },
-    args: [{ kind: 'literal', value: '' }, ...fields.flatMap(([k, v]): ExprIR[] => [{ kind: 'literal', value: k }, v])],
-  })
-  // The key is made of the fields in sorted order, as `URLSearchParams.sort()` puts them on the web.
-  const sorted = [...values].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const args: ExprIR[] = [{ kind: 'literal', value: '' }]
+  for (const [k, v] of entries) {
+    args.push({ kind: 'literal', value: k })
+    args.push(ctx.expr(v))
+  }
 
-  return { expr: encode(values), digest: textDigest(['form:', encode(sorted)]) }
+  return {
+    expr: {
+      kind: 'call',
+      callee: { kind: 'member', object: { kind: 'identifier', name: 'PyreonURL' }, property: 'query' },
+      args,
+    },
+  }
 }
 
 /**
@@ -643,8 +641,6 @@ function resolveEndpointParts(
   allowMiddleware = false,
   /** The caller reads only the method and URL and sends nothing (see `RequestOptions.identityOnly`). */
   identityOnly = false,
-  /** The caller keys a cache by the request (see `RequestOptions.keyed`). */
-  keyed = false,
 ): ResolvedRequest | null {
   const def = facts.endpoints.get(endpointName)
   if (!def) return null
@@ -908,8 +904,6 @@ function resolveEndpointParts(
   const jsonNode = readObjectProp(arg, 'json')
   let body: string | undefined
   let bodyExpr: ExprIR | undefined
-  /** What a query's key holds for the body — see `ResolvedRequest.bodyDigest`. */
-  let digest: ExprIR | undefined
   if (jsonNode !== undefined && !isNullishLiteral(jsonNode)) {
     const literal = readJsonLiteral(jsonNode)
     const arith = unwrapTypeLayers(jsonNode) as AnyNode
@@ -917,7 +911,6 @@ function resolveEndpointParts(
       arith?.type === 'UnaryExpression' && typeof literalScalar(arith.argument as AnyNode) === 'string'
     if (literal !== undefined) {
       body = JSON.stringify(literal.value)
-      digest = { kind: 'literal', value: bodyDigest({ json: literal.value }) as string }
     } else if (nanLiteral) {
       // `-'a'` is NaN on the web — `JSON.stringify` writes `null` — and is not a value the native serializer accepts.
       warn('the `json` body is a unary operator over a string, which is NaN on the web — write the value you mean to send. The request is sent with NO body on iOS and Android.')
@@ -928,7 +921,6 @@ function resolveEndpointParts(
       // ECMAScript number and string formatting), so the bytes on the wire
       // match the web's `JSON.stringify(json)`.
       bodyExpr = { kind: 'json-stringify', arg: ctx.expr(jsonNode) }
-      if (keyed) digest = jsonDigest(jsonNode, ctx)
     } else {
       warn(
         'the `json` body is a runtime value, and this hook bakes its request at compile time — the request is sent with NO body on iOS and Android. Pass a literal, or make the request from `useQuery` / `useMutation`, which serialize the body when they run.',
@@ -961,7 +953,6 @@ function resolveEndpointParts(
   if (formNode !== undefined && !isNullishLiteral(formNode)) {
     const form = readForm(formNode, warn, ctx)
     if (form !== undefined) {
-      digest = form.digest
       if ('literal' in form) body = form.literal
       else if (runtimeValues) bodyExpr = form.expr
       else {
@@ -989,10 +980,7 @@ function resolveEndpointParts(
   const rawNode = readObjectProp(arg, 'body')
   if (rawNode !== undefined && !isNullishLiteral(rawNode)) {
     const literal = literalScalar(rawNode)
-    if (typeof literal === 'string') {
-      body = literal
-      digest = { kind: 'literal', value: bodyDigest({ body: literal }) as string }
-    }
+    if (typeof literal === 'string') body = literal
     else if (!runtimeValues) {
       warn(
         'a runtime `body` is read when the request is sent, and this hook bakes its request at compile time — the request is sent with NO body on iOS and Android. Send it from an event handler or `useMutation`.',
@@ -1048,7 +1036,7 @@ function resolveEndpointParts(
   if (allowMiddleware && !identityOnly) extras.middleware = middlewareExpr(mw ?? NO_MIDDLEWARE, baseUrl, ctx)
   // `.json()` (the default `responseType`) resolves a bodyless / empty answer as `undefined`.
   const json = def.responseType === undefined || def.responseType === 'json'
-  const queryHash = json ? endpointQueryHash(def, facts.keyScopes.get(def.clientName), arg, digest, ctx) : undefined
+  const queryHash = json ? endpointQueryHash(def, facts.keyScopes.get(def.clientName), arg, ctx) : undefined
   if (Object.keys(headers).length > 0) extras.headers = headers
   if (Object.keys(headerExprs).length > 0) extras.headerExprs = headerExprs
   if (body !== undefined) extras.body = body
@@ -1072,7 +1060,6 @@ function resolveEndpointParts(
     ...(def.responseSchema !== undefined ? { response: def.responseSchema } : {}),
     ...(json ? { emptyAsUndefined: true } : {}),
     ...(queryHash !== undefined ? { queryHash } : {}),
-    ...(keyed && digest !== undefined ? { bodyDigest: digest } : {}),
   }
 }
 
@@ -1138,7 +1125,6 @@ export const httpRequestSource = {
       runtimeValues?: boolean | undefined
       middleware?: boolean | undefined
       identityOnly?: boolean | undefined
-      keyed?: boolean | undefined
     },
     ctx: ParseContext,
   ): ResolvedRequest | null =>
@@ -1152,6 +1138,5 @@ export const httpRequestSource = {
       options.runtimeValues === true,
       options.middleware === true,
       options.identityOnly === true,
-      options.keyed === true,
     ),
 }

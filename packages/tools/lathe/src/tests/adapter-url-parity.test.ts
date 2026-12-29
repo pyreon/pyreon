@@ -271,9 +271,8 @@ describe('adapter body encoders are byte-identical to @pyreon/http', () => {
 })
 
 describe('a body is in the key of every adapter as it is in @pyreon/http', () => {
-  type Args = { query?: Record<string, QueryValue>; json?: unknown; multipart?: Record<string, Blob> }
+  type Args = { query?: Record<string, QueryValue>; json?: unknown; form?: Record<string, unknown>; multipart?: Record<string, Blob> }
   interface BodyKeys {
-    digestText: (text: string) => string
     api: { endpoint: (spec: string) => { key: (args?: Args) => unknown; query: (args?: Args) => { queryKey: unknown } } }
   }
   const each = (check: (mod: BodyKeys, client: string) => void) => {
@@ -282,22 +281,22 @@ describe('a body is in the key of every adapter as it is in @pyreon/http', () =>
 
   it('the shared examples', () => {
     each((mod, client) => {
-      for (const { text, digest } of vectors.texts) expect(mod.digestText(text), client).toBe(digest)
-      for (const { name, body, digest } of vectors.bodies) {
-        const [, , , scope] = mod.api.endpoint('POST /search').key(body as Args) as [string, string, string, { body: string }?]
-        expect(scope?.body, `${client}: ${name}`).toBe(digest)
+      for (const { name, body, scope } of vectors.bodies) {
+        const [, , , got] = mod.api.endpoint('POST /search').key(body as Args) as unknown[]
+        expect(got, `${client}: ${name}`).toEqual(scope)
       }
     })
   })
 
   it('the whole key, and a file asks for one', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const args: Args = { query: { page: 1 }, json: { q: 'a' } }
+    const args: Args = { query: { page: 1 }, json: { q: 'a', at: new Date(0), tags: new Set(['a']) } }
+    const named: Args = { json: JSON.parse('{"__proto__":1}') as unknown }
     each((mod, client) => {
       const scope = (modules.get(client) as ClientModule).KEY_SCOPE
       const oracle = createHttp({ keyScope: scope }).endpoint('POST /search')
       const search = mod.api.endpoint('POST /search')
-      expect(search.query(args).queryKey, client).toEqual(oracle.query(args).queryKey)
+      for (const a of [args, named, { form: { t: ['b', 'a'] } }]) expect(search.query(a).queryKey, client).toEqual(oracle.query(a as never).queryKey)
       expect(warn, client).not.toHaveBeenCalled()
       expect(search.query({ multipart: { file: new Blob(['x']) } }).queryKey, client).toEqual([scope, 'POST', '/search'])
       expect(warn.mock.calls.splice(0), client).toEqual([[expect.stringContaining('the body of "POST /search" is not in its query key')]])

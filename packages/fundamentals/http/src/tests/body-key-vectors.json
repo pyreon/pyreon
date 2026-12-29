@@ -1,58 +1,4 @@
 {
-  "texts": [
-    {
-      "text": "",
-      "digest": "e3b0c44298fc1c149afbf4c8996fb924"
-    },
-    {
-      "text": "a",
-      "digest": "ca978112ca1bbdcafac231b39a23dc4d"
-    },
-    {
-      "text": "b",
-      "digest": "3e23e8160039594a33894f6564e1b134"
-    },
-    {
-      "text": "json:{}",
-      "digest": "62565c703ffefe54c575f50705c6243b"
-    },
-    {
-      "text": "json:{\"q\":\"a\"}",
-      "digest": "973490cd1223b8f5e00fbb3f394e2de2"
-    },
-    {
-      "text": "json:{\"q\":\"b\"}",
-      "digest": "5141ab114ee9c1de92e9fca53ffb8825"
-    },
-    {
-      "text": "Příliš žluťoučký kůň",
-      "digest": "c138196469ecb343ba5d804e06a0d6e3"
-    },
-    {
-      "text": "日本語",
-      "digest": "77710aedc74ecfa33685e33a6c7df5cc"
-    },
-    {
-      "text": "a🙂b",
-      "digest": "ff39f0ecaa28603997510830e3bcd195"
-    },
-    {
-      "text": "line\nbreak\ttab \"quoted\" \\",
-      "digest": "e86d60c4e27216505e71d2dd471d6197"
-    },
-    {
-      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-      "digest": "d5e285683cd4efc02d021a5c62014694"
-    },
-    {
-      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-      "digest": "04c26261370ee7541549d16dee320c72"
-    },
-    {
-      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-      "digest": "44f8354494a5ba03ba1792a8d3e9c534"
-    }
-  ],
   "bodies": [
     {
       "name": "json object",
@@ -62,17 +8,12 @@
           "page": 1
         }
       },
-      "digest": "b91566c8fc2560f810e55fae90fcfaf8"
-    },
-    {
-      "name": "json object, other order",
-      "body": {
+      "scope": {
         "json": {
-          "page": 1,
-          "q": "a"
+          "q": "a",
+          "page": 1
         }
-      },
-      "digest": "b91566c8fc2560f810e55fae90fcfaf8"
+      }
     },
     {
       "name": "json nested",
@@ -90,21 +31,38 @@
           "none": null
         }
       },
-      "digest": "6b6dca3ddb1aa7eb49d4c80e47e38a26"
+      "scope": {
+        "json": {
+          "filter": {
+            "to": 9.5,
+            "from": -1
+          },
+          "tags": [
+            "b",
+            "a"
+          ],
+          "all": true,
+          "none": null
+        }
+      }
     },
     {
       "name": "json text",
       "body": {
         "json": "a"
       },
-      "digest": "d6078f5a860c7d1399a6b0cfc93c71f4"
+      "scope": {
+        "json": "a"
+      }
     },
     {
       "name": "json null",
       "body": {
         "json": null
       },
-      "digest": "47ae1fc702976ed32c35f337b5efb684"
+      "scope": {
+        "json": null
+      }
     },
     {
       "name": "json array",
@@ -116,18 +74,14 @@
           }
         ]
       },
-      "digest": "fbee3b2ff8ce45a0e0b9d72072c1e8f7"
-    },
-    {
-      "name": "json with number names",
-      "body": {
-        "json": {
-          "9": "y",
-          "10": "x",
-          "a": "z"
-        }
-      },
-      "digest": "f390063e3ab85f8f85ebcc850aa9ca5b"
+      "scope": {
+        "json": [
+          {
+            "b": 1,
+            "a": 2
+          }
+        ]
+      }
     },
     {
       "name": "form",
@@ -137,7 +91,9 @@
           "a": 1
         }
       },
-      "digest": "d2314315fbcc3c4dfaaa061a64e50505"
+      "scope": {
+        "form": "b=x+y&a=1"
+      }
     },
     {
       "name": "form with a list",
@@ -149,7 +105,9 @@
           ]
         }
       },
-      "digest": "bfe0ff26091466b77e1617f46e072e9a"
+      "scope": {
+        "form": "t=b&t=a"
+      }
     },
     {
       "name": "multipart of texts",
@@ -159,14 +117,27 @@
           "a": "1"
         }
       },
-      "digest": "043064d43cf183f0bfc655d773959051"
+      "scope": {
+        "multipart": [
+          [
+            "b",
+            "2"
+          ],
+          [
+            "a",
+            "1"
+          ]
+        ]
+      }
     },
     {
       "name": "text",
       "body": {
         "body": "plain"
       },
-      "digest": "80a475aab2414ba9113d4139462857be"
+      "scope": {
+        "body": "plain"
+      }
     },
     {
       "name": "none",

@@ -199,7 +199,7 @@ their own request. Body-bearing requests are shared only with an explicit
 key. Keys remain private to the in-flight map and are never logged.
 
 Endpoint `.key()` / `.query()` cache keys include the endpoint scope, method,
-path, params, query and a digest of the body, so two searches with different
+path, params, query and the body, so two searches with different
 bodies are two queries. They do not include headers, cookies, or a body that
 cannot be compared (a file, a stream, bytes; development warns about it). When
 one of these alters the result, extend the key with a non-secret discriminator

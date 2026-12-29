@@ -15,6 +15,8 @@
  * `application/x-www-form-urlencoded`.
  */
 
+import type { RequestOptions } from './types'
+
 /**
  * A scalar a form field or cookie can carry. `null`/`undefined` are omitted;
  * a `bigint` (an int64 id) is written as its exact digits.
@@ -189,4 +191,44 @@ export function encodeCookies(cookies: Readonly<Record<string, FormScalar>>): st
     if (v !== undefined) parts.push(`${key}=${encodeURIComponent(v)}`)
   }
   return parts.join('; ')
+}
+
+/** Encode the body and set `Content-Type` when the caller has not. */
+export function buildBody(
+  options: RequestOptions,
+  headers: Headers,
+  stringifyJson: ((value: unknown) => string) | undefined,
+): BodyInit | null {
+  // Count the body kinds with plain booleans: the "more than one" check runs
+  // on every request, and the message array is only worth building to throw.
+  const hasJson = options.json !== undefined
+  const hasForm = options.form !== undefined
+  const hasMultipart = options.multipart !== undefined
+  const hasBody = options.body !== undefined && options.body !== null
+  if (+hasJson + +hasForm + +hasMultipart + +hasBody > 1) {
+    const given = [hasJson && 'json', hasForm && 'form', hasMultipart && 'multipart', hasBody && 'body'].filter(
+      (k): k is string => k !== false,
+    )
+    throw new Error(
+      `[Pyreon] http: pass ONE of \`json\`, \`form\`, \`multipart\` or \`body\` — got ${given.map((k) => `\`${k}\``).join(' and ')}. Each is a different encoding of the same body.`,
+    )
+  }
+  if (options.cookies) {
+    const cookie = encodeCookies(options.cookies)
+    if (cookie) headers.set('cookie', headers.has('cookie') ? `${headers.get('cookie')}; ${cookie}` : cookie)
+  }
+  if (options.json !== undefined) {
+    if (!headers.has('content-type')) headers.set('content-type', 'application/json')
+    return stringifyJson ? stringifyJson(options.json) : JSON.stringify(options.json)
+  }
+  if (options.form !== undefined) {
+    if (!headers.has('content-type')) headers.set('content-type', 'application/x-www-form-urlencoded')
+    return encodeForm(options.form, options.formEncoding).toString()
+  }
+  if (options.multipart !== undefined) {
+    // No Content-Type: the platform writes it WITH the boundary it chose. A
+    // caller-set `multipart/form-data` without a boundary breaks the body.
+    return encodeMultipart(options.multipart)
+  }
+  return options.body ?? null
 }

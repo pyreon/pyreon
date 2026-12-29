@@ -22,7 +22,7 @@
 
 import { canRunKotlin, kotlinToolchain } from './differential-harness'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -417,15 +417,6 @@ function emittedHash(c: UndefinedDataCase, target: 'swift' | 'kotlin'): string {
   return (m as RegExpExecArray)[1] as string
 }
 
-/** `PyreonURL`, which a form body is written with: the last declaration of the shipped http file, on its own. */
-const pyreonUrl = (path: string, opener: string): string => {
-  const src = readFileSync(path, 'utf8')
-  const at = src.indexOf(opener)
-  expect(at, `${opener} not found in ${path}`).toBeGreaterThan(-1)
-
-  return src.slice(at)
-}
-
 describe('a 204 fails an endpoint query with the web\'s `<queryHash> data is undefined` — the emitted hash, executed', () => {
   it.skipIf(!isSwiftcAvailable())('Swift: every corpus key hashes as TanStack hashes it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-query-hash-swift-'))
@@ -437,9 +428,7 @@ describe('a 204 fails an endpoint query with the web\'s `<queryHash> data is und
         join(dir, 'main.swift'),
         `import Foundation\nfunc PyreonQueryDataUndefinedMessage(_ hash: String) -> String { "\\(hash) data is undefined" }\n${blocks.join('\n')}\n`,
       )
-      writeFileSync(join(dir, 'PyreonURL.swift'), `import Foundation\n${pyreonUrl(join(SWIFT_RUNTIME, 'PyreonHttp.swift'), 'public enum PyreonURL {')}`)
-      const runtime = ['PyreonJSON.swift', 'PyreonDigest.swift'].map((f) => join(SWIFT_RUNTIME, f))
-      execFileSync('swiftc', [...runtime, join(dir, 'PyreonURL.swift'), join(dir, 'main.swift'), '-o', join(dir, 'run')], { stdio: 'pipe' })
+      execFileSync('swiftc', [join(SWIFT_RUNTIME, 'PyreonJSON.swift'), join(dir, 'main.swift'), '-o', join(dir, 'run')], { stdio: 'pipe' })
       const out = execFileSync(join(dir, 'run'), { encoding: 'utf8' }).split('\n').slice(0, -1).map(unb64)
       expect(out).toEqual(UNDEFINED_DATA_CASES.map((c) => c.message))
     } finally {
@@ -455,11 +444,9 @@ describe('a 204 fails an endpoint query with the web\'s `<queryHash> data is und
         (c) => `    run {\n        val id: String = ${JSON.stringify(c.props.id).replace(/\$/g, '\\$')}\n        val n: Double = ${Number.isInteger(c.props.n) ? `${c.props.n}.0` : c.props.n}\n        println(java.util.Base64.getEncoder().encodeToString((${emittedHash(c, 'kotlin')} + " data is undefined").toByteArray(Charsets.UTF_8)))\n    }`,
       )
       writeFileSync(join(dir, 'Main.kt'), `import com.pyreon.runtime.*\n\nfun main() {\n${blocks.join('\n')}\n}\n`)
-      writeFileSync(join(dir, 'PyreonURL.kt'), `package com.pyreon.runtime\n\n${pyreonUrl(join(KOTLIN_RUNTIME, 'PyreonHttp.kt'), 'object PyreonURL {')}`)
-      const runtime = ['PyreonJson.kt', 'PyreonDigest.kt'].map((f) => join(KOTLIN_RUNTIME, f))
       execFileSync(
         'kotlinc',
-        ['-nowarn', `-Xplugin=${tc.plugin}`, '-cp', tc.classpath, ...runtime, join(dir, 'PyreonURL.kt'), join(dir, 'Main.kt'), '-d', join(dir, 'out')],
+        ['-nowarn', `-Xplugin=${tc.plugin}`, '-cp', tc.classpath, join(KOTLIN_RUNTIME, 'PyreonJson.kt'), join(dir, 'Main.kt'), '-d', join(dir, 'out')],
         { stdio: 'pipe' },
       )
       const out = execFileSync(jvmPath() as string, ['-cp', `${join(dir, 'out')}:${tc.classpath}:${kotlinStdlib()}`, 'MainKt'])

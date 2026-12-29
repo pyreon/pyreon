@@ -1906,8 +1906,6 @@ public enum PyreonURL {
   public static func encodePathParam(_ value: Double) -> String { "" }
   public static func query(_ joiner: String, _ pairs: Any?...) -> String { "" }
 }
-// pyreonDigest — what the key of a query holds for the body it sends (PyreonDigest.swift).
-public func pyreonDigest(_ text: String) -> String { text }
 // pyreonNumberString — JS \`String(number)\`, which every Double-typed
 // template interpoland lowers through. Mirrors the real overload pair.
 public func pyreonNumberString(_ v: Double) -> String { "" }

@@ -3,11 +3,10 @@ import { h } from '@pyreon/core'
 import { QueryClient, QueryClientProvider, useQuery } from '@pyreon/query'
 import { RouterView } from '@pyreon/router'
 import { createHandler } from '@pyreon/server'
-import { bodyDigest } from '../body-key'
 import { createHttp } from '../client'
 import { toHttpResponse } from '../transport'
 
-it.each(['string', 'stream'] as const)('a page that the server renders (%s) holds the digest of a body, not its text', async (mode) => {
+it.each(['string', 'stream'] as const)('a page that the server renders (%s) holds the answer under the body of its request', async (mode) => {
   const bodies: string[] = []
   const api = createHttp({
     baseUrl: 'https://api.test',
@@ -18,7 +17,7 @@ it.each(['string', 'stream'] as const)('a page that the server renders (%s) hold
     },
   })
   const search = api.endpoint('POST /search')
-  const args = { json: { text: 'a phrase that must stay out' } }
+  const args = { json: { text: 'cats </script><script>alert(1)</script>' } }
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } })
   const Page = () => {
     const found = useQuery(() => search.query(args))
@@ -38,9 +37,10 @@ it.each(['string', 'stream'] as const)('a page that the server renders (%s) hold
   })
 
   const html = await (await handler(new Request('http://x/'))).text()
-  expect(bodies).toEqual(['{"text":"a phrase that must stay out"}'])
+  expect(bodies).toEqual([JSON.stringify(args.json)])
   expect(html).toContain('count')
-  // The answer travels with the page, under the key of the search.
-  expect(html).toContain(bodyDigest(args))
-  expect(html).not.toContain('phrase')
+  // The answer travels with the page, under the key of the search, and a text in the key cannot end the script.
+  expect(html).toContain('cats ')
+  expect(html).not.toContain('alert(1)</script>')
+  expect(html).not.toContain('<script>alert')
 })

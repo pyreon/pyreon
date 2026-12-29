@@ -48,7 +48,7 @@ describe('request-error parity corpus — the web behaviour', () => {
 
   for (const c of UNDEFINED_DATA_CASES) {
     it(`a 204 fails the query as TanStack does: ${c.name}`, async () => {
-      const mock = createMock([{ method: c.spec.split(' ')[0] as 'GET', path: /.*/, status: 204 }])
+      const mock = createMock([{ path: /.*/, status: 204 }])
       const api = createHttp({
         baseUrl: 'https://api.example.com',
         use: [mock.middleware],

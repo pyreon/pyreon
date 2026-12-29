@@ -1516,8 +1516,6 @@ object PyreonURL {
   @JvmStatic fun query(joiner: String, vararg pairs: Any?): String = ""
   @JvmStatic fun formEncode(text: String): String = text
 }
-// pyreonDigest — what the key of a query holds for the body it sends (PyreonDigest.kt).
-fun pyreonDigest(text: String): String = text
 // pyreonNumberString — JS \`String(number)\`, which every Double-typed
 // template interpoland lowers through. Mirrors the real signature.
 fun pyreonNumberString(value: Number): String = ""
