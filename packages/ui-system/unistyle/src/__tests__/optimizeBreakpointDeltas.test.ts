@@ -264,10 +264,22 @@ describe('optimizeBreakpointDeltas', () => {
       expect(optimizeBreakpointDeltas(['color: red; /* top: 0;', ''])[0]).toBe('color: red;')
     })
 
-    it('closes the text of the only breakpoint that has one, and leaves it as it is', () => {
-      const css = 'color:red;\n  &:hover { top: 0 }'
-      expect(optimizeBreakpointDeltas(['', css, ''])).toEqual(['', css, ''])
-      expect(optimizeBreakpointDeltas([' color: red ', ''])).toEqual(['color: red;', ''])
+    it('writes the text of the only breakpoint that has one like the first of several', () => {
+      const alone = (css: string) => optimizeBreakpointDeltas(['', css, ''])[1]
+      // The second text shares nothing with the first, so the first is written by the parser.
+      const parsed = (css: string) => optimizeBreakpointDeltas([css, 'zoom: 1;'])[0]
+      const parts = [
+        'color: red;', 'color:red;', 'padding: 1rem 2px;', 'top : 0;', 'top: 0', ';', ' ', '\n  ', '\t', 'COLOR: Red;', '--Own: 1;', 'font-family: Arial, sans-serif;',
+        'font-family: "a;b";', "content: ';';", 'background: url(a;b);', 'background: url(data:image/png;base64,x);', '&:hover { top: 0; left: 0 }', '@media print { top: 0; }',
+        '/* a: b; */', 'width: calc(1px + 2px);', 'color: var(--a);', 'margin: 0 !important;', 'grid-area: a / b;', '\\', 'loose', 'transition: top 1s,left 1s;',
+      ]
+      let seed = 11
+      const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+      for (let i = 0; i < 4000; i++) {
+        const css = Array.from({ length: 1 + next(5) }, () => parts[next(parts.length)]).join('')
+        expect(alone(css), JSON.stringify(css)).toBe(parsed(css))
+      }
+      expect(alone('color: red;padding: 1rem;')).toBe('color: red; padding: 1rem;')
       expect(optimizeBreakpointDeltas(['', ''])).toEqual(['', ''])
     })
 

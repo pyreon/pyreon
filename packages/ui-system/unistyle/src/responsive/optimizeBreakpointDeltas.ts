@@ -164,11 +164,20 @@ const undoes = (later: Entry, entry: Entry): boolean => {
   return later.prop || entry.prop ? (later.prop ? entry : later).text.startsWith('@') : true
 }
 
-/** A text that nothing is compared with: closed, so that what follows it is read as before. */
-const closed = (css: string): string => {
-  const text = stripComments(css).trim()
+/**
+ * What makes `parse` and `write` change more in a text than the space after a `;`:
+ * blocks, quotes, addresses, other spaces than a single one, an empty declaration,
+ * a name in capitals.
+ */
+const UNUSUAL = /[{}"'\\\n\r\t\f]|url\(|:(?! )|\s[\s:;]|;;|^;|[A-Z][\w-]*:/
 
-  return !text || text.endsWith(';') || text.endsWith('}') ? text : `${text};`
+/** A text that nothing is compared with, as `parse` and `write` would leave it. */
+const tidy = (css: string): string => {
+  const text = stripComments(css).trim()
+  if (UNUSUAL.test(text)) return parse(text).map(write).join(' ')
+  const spaced = text.replace(/;(?=\S)/g, '; ')
+
+  return !spaced || spaced.endsWith(';') ? spaced : `${spaced};`
 }
 
 /**
@@ -178,7 +187,7 @@ const closed = (css: string): string => {
 export const optimizeBreakpointDeltas = (cssStrings: string[]): string[] => {
   if (cssStrings.length <= 1) return cssStrings
   // Values without breakpoints, the common case: one text, and nothing to compare it with.
-  if (cssStrings.findIndex(Boolean) === cssStrings.findLastIndex(Boolean)) return cssStrings.map(closed)
+  if (cssStrings.findIndex(Boolean) === cssStrings.findLastIndex(Boolean)) return cssStrings.map(tidy)
 
   // Everything written so far, in the order it was written.
   const written: Entry[] = []
