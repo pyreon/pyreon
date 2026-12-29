@@ -202,7 +202,7 @@ declare const todos: AsyncLike<{ id: number; title: string }[]>
 
 - `of={[a, b]}` shows several sources together and hands the content one accessor each.
 - Without `empty`, an empty array goes to the content, so a list can render its own empty state.
-- Pass `error`: `<ErrorBoundary>` does not catch a request that fails after the mount. Without it, a failure shows nothing and warns once in development.
+- Pass `error`: the source reports its error and does not throw it, so an `<ErrorBoundary>` does not show it. Without `error`, a failure shows nothing and warns once in development.
 
 ## Props utilities
 

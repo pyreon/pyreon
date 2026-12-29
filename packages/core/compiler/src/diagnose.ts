@@ -3533,6 +3533,17 @@ export const collections = {
     }),
   },
   {
+    // The dev warning of `Async` (core/src/async.ts).
+    pattern: /<Async> received an error but has no `error` prop/,
+    diagnose: () => ({
+      cause:
+        'The source of an `<Async>` (a query, a resource) has failed, and the `<Async>` has no `error` prop, so it shows nothing. An `<ErrorBoundary>` around it does not show the error either: the source reports it in `error()` and does not throw it.',
+      fix: 'Give the `<Async>` an `error` prop. To let the nearest `<ErrorBoundary>` show it, throw the error there.',
+      fixCode:
+        '<Async of={todos} pending={<Spinner />} error={(e) => <p>{String(e)}</p>}>\n  {(rows) => <List rows={rows()} />}\n</Async>',
+    }),
+  },
+  {
     // The dev warning of `Switch` (core/src/show.ts).
     pattern: /\[Pyreon\] <Switch> found no <Match> that applies, and it does not look into <([^>]*)>/,
     diagnose: (m) => ({
