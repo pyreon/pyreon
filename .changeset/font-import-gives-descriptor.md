@@ -6,4 +6,4 @@
 
 `usePreloadFont` takes the descriptor: `usePreloadFont(display)` uses its address and its type.
 
-Upgrade: manual. Code that reads the import itself as an address (`url(${display})`) has to read `display.src`: as text, the descriptor is the name of the font family. A `@font-face` rule that the app wrote for this file can go.
+Upgrade: manual — Code that reads the import itself as an address (`url(${display})`) has to read `display.src`: as text, the descriptor is the name of the font family. A `@font-face` rule that the app wrote for this file can go.
