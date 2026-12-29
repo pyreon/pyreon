@@ -67,7 +67,7 @@ describe('a write costs what it changed, not what the graph holds', () => {
     ['one edge changes', (flow: ReturnType<typeof line>) => flow.updateEdge('e3', { label: 'new' })],
   ])('%s', (_, write) => {
     const small = work(10, write)
-    expect(small['reactivity.effectRun']).toBeGreaterThan(0)
+    expect(small['reactivity.computedRecompute']).toBeGreaterThan(0)
     expect(work(100, write)).toEqual(small)
   })
 })
