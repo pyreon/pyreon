@@ -67,6 +67,10 @@ describe('layoutTimeline', () => {
           expect(b.left).toBeGreaterThanOrEqual(0)
           expect(b.left + b.width).toBeLessThanOrEqual(1 + 1e-9)
           for (const o of row.blocks) if (o !== b && o.lane === b.lane) expect(o.left >= b.left + b.width - 1e-9 || b.left >= o.left + o.width - 1e-9).toBe(true)
+          // The room of a block ends where the next one of its lane starts, or where the axis ends.
+          const next = row.blocks.filter((o) => o.lane === b.lane && o.left > b.left).map((o) => o.left)
+          expect(b.room).toBeCloseTo(Math.min(1, ...next) - b.left, 9)
+          expect(b.room).toBeGreaterThanOrEqual(b.width - 1e-9)
         }
       }
     }

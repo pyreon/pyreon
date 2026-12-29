@@ -11,10 +11,17 @@ import { defaultMessages, hasAllDay, language } from './messages'
 import type { CalendarMessages } from './messages'
 import { daySpan } from './lanes'
 import type { EventOccurrence, PlainDate, TimeZone, Weekday } from './types'
+import { hoursOf, slotMinutes, visibleMinutes } from './timegrid'
 import { visibleRange } from './views'
 import type { ViewName, VisibleRange } from './views'
 
 /** What every part of the calendar reads. Signals and computeds; the functions in the other files work on it. */
+/** A day, and in a time grid the slot of it (its first minute). */
+export interface GridCell {
+  date: PlainDate
+  minute: number
+}
+
 export interface CalState<Meta> {
   readonly options: CalendarOptions<Meta>
   readonly view: Signal<ViewName>
@@ -29,10 +36,13 @@ export interface CalState<Meta> {
   readonly occurrences: Computed<EventOccurrence<Meta>[]>
   /** The occurrences that touch each shown date. */
   readonly byDay: Computed<Map<PlainDate, EventOccurrence<Meta>[]>>
-  readonly cursor: Signal<{ date: PlainDate; minute: number }>
+  /** The cell that the keyboard is on: always one that is on show. */
+  readonly cursor: Computed<GridCell>
+  /** The cell that a key or a click moved to last. */
+  readonly movedTo: Signal<GridCell>
   readonly selection: Signal<Selection | null>
   /** Where a keyboard selection started. */
-  anchor: { date: PlainDate; minute: number } | null
+  anchor: GridCell | null
   readonly announcement: Signal<string>
   readonly messages: Computed<CalendarMessages>
   readonly edit: EditState
@@ -67,6 +77,18 @@ function warnAllDay(locale: string, warned: Set<string>): void {
     warned.add(lang)
     console.warn(`[Pyreon] @pyreon/calendar: there is no built-in "all day" text for "${lang}", so the English one is used. Pass messages: { allDay: '...' } (and allDayRow) to createCalendar.`)
   }
+}
+
+/** The views whose cells are slots of a day. */
+const TIMED = { week: true, workWeek: true, day: true, days: true }
+
+/** The slot of the visible hours that a minute is in, or the nearest one. */
+function nearestSlot<Meta>(options: CalendarOptions<Meta>, minute: number): number {
+  const { from, to } = visibleMinutes(hoursOf(options))
+  const slot = slotMinutes(options)
+  const last = Math.ceil((to - from) / slot) - 1
+
+  return from + Math.min(last, Math.max(0, Math.floor((minute - from) / slot))) * slot
 }
 
 export function createState<Meta>(options: CalendarOptions<Meta>): CalState<Meta> {
@@ -104,6 +126,15 @@ export function createState<Meta>(options: CalendarOptions<Meta>): CalState<Meta
     return { ...base, ...mine, views: { ...base.views, ...mine?.views }, recurringScope: { ...base.recurringScope, ...mine?.recurringScope } }
   })
   const byDay = computed(() => bucket(occurrences(), shown().dates))
+  const movedTo = signal<GridCell>({ date: date.peek(), minute: 0 })
+  // The one cell in the tab order. After a move to other dates the last cell is not on show, and a grid that opens at 08:00 has none at midnight.
+  const cursor = computed(() => {
+    const { dates } = shown()
+    const last = movedTo()
+    const day = dates.length === 0 || dates.includes(last.date) ? last.date : dates.includes(date()) ? date() : (dates[0] as PlainDate)
+
+    return { date: day, minute: shown().view in TIMED ? nearestSlot(options, last.minute) : last.minute }
+  })
 
   return {
     options,
@@ -118,7 +149,8 @@ export function createState<Meta>(options: CalendarOptions<Meta>): CalState<Meta
     shown,
     occurrences,
     byDay,
-    cursor: signal({ date: date.peek(), minute: 0 }),
+    cursor,
+    movedTo,
     selection: signal<Selection | null>(null),
     anchor: null,
     announcement: signal(''),

@@ -3,7 +3,9 @@ import { For, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed, effect } from '@pyreon/reactivity'
 import type { Calendar, DayCell, MonthWeek } from './calendar-types'
-import { dayLabel, eventLabel } from './labels'
+import { dayLabel } from './labels'
+import { newest, occurrencesByKey, placedEvent } from './live-event'
+import type { PlacedProps } from './live-event'
 import type { EventOccurrence, EventSegment, PlainDate } from './types'
 import { formatDate } from '@pyreon/format'
 import { attachPointer } from './pointer'
@@ -110,26 +112,14 @@ export function followCursor(root: () => HTMLElement | null, cellOf: () => strin
   })
 }
 
-/** The state of an event in the markup: editable, being dragged or grabbed, waiting for the app. Each one is its own computed, so a drag re-runs only the dragged event's bindings. */
-export function editState<Meta>(calendar: Calendar<Meta>, key: string): { editable: () => string | undefined; dragging: () => string | undefined; pending: () => string | undefined } {
-  const editing = computed(() => calendar.isEditing(key))
-
-  return {
-    editable: () => (calendar.canEdit(key, 'move') ? '' : undefined),
-    dragging: () => (editing() ? '' : undefined),
-    pending: () => (calendar.isPending(key) ? '' : undefined),
-  }
-}
-
 /** The edge handles of an event that can be resized: `start` and `end` (logical, so they swap in right-to-left text). */
-export function Handles<Meta>(props: { calendar: Calendar<Meta>; occurrenceKey: string; startEdge: boolean; endEdge: boolean }): VNodeChild {
-  return () =>
-    props.calendar.canEdit(props.occurrenceKey, 'resize') ? (
-      <>
-        {props.startEdge ? <span class="pcal-handle" data-edge="start" aria-hidden="true" /> : null}
-        {props.endEdge ? <span class="pcal-handle" data-edge="end" aria-hidden="true" /> : null}
-      </>
-    ) : null
+export function Handles(props: { start: () => boolean; end: () => boolean }): VNodeChild {
+  return (
+    <>
+      {() => (props.start() ? <span class="pcal-handle" data-edge="start" aria-hidden="true" /> : null)}
+      {() => (props.end() ? <span class="pcal-handle" data-edge="end" aria-hidden="true" /> : null)}
+    </>
+  )
 }
 
 const SAFE_COLOR = /^[#\w(),.%\s-]{1,64}$/
@@ -139,64 +129,68 @@ export function colorStyle(color: string | undefined): string {
   return color !== undefined && SAFE_COLOR.test(color) ? `;--pyreon-calendar-event:${color}` : ''
 }
 
-function segmentStyle(segment: EventSegment, color: string | undefined): string {
+/** The place of an event in a row of days (a month week, the all-day row), with its colour. */
+export function segmentStyle(segment: EventSegment, color: string | undefined): string {
   const span = segment.endColumn - segment.startColumn + 1
 
   return `--pyreon-calendar-span:${span};--pyreon-calendar-lane:${segment.lane}${colorStyle(color)}`
 }
 
 /** One event segment of a month week, inside the cell it starts in. */
-function Segment<Meta>(props: { segment: EventSegment; occurrences: () => Map<string, EventOccurrence<Meta>>; view: ResolvedView<Meta> }): VNodeChild {
-  const o = props.occurrences().get(props.segment.occurrenceKey)
-  if (o === undefined) return null
-  const state = editState(props.view.calendar, o.key)
-  // a timed event inside one day is moved in the month, not resized (a day is too coarse for it)
-  const resizable = o.allDay || o.start.slice(0, 10) !== o.end.slice(0, 10)
+function Segment<Meta>(props: PlacedProps<Meta, EventSegment>): VNodeChild {
+  const placed = placedEvent(props)
+  if (placed === null) return null
+  const { key, place, event } = placed
 
-  const label = (): string => eventLabel(o as EventOccurrence, props.view.calendar.locale(), props.view.calendar.messages())
-  const slot = props.view.renderEvent
+  // a timed event inside one day is moved in the month, not resized (a day is too coarse for it)
+  const wholeDays = (): boolean => event().allDay || event().start.slice(0, 10) !== event().end.slice(0, 10)
 
   return (
     <button
       type="button"
       class="pcal-event"
-      style={segmentStyle(props.segment, o.event.color)}
-      data-all-day={o.allDay ? '' : undefined}
-      data-editable={state.editable}
-      data-dragging={state.dragging}
-      data-pending={state.pending}
-      data-recurring={o.recurring ? '' : undefined}
-      data-continues-before={props.segment.continuesBefore ? '' : undefined}
-      data-continues-after={props.segment.continuesAfter ? '' : undefined}
-      data-key={o.key}
-      aria-label={() => label()}
+      style={() => segmentStyle(place(), event().event.color)}
+      data-all-day={() => (event().allDay ? '' : undefined)}
+      data-editable={placed.editable}
+      data-dragging={placed.dragging}
+      data-pending={placed.pending}
+      data-recurring={() => (event().recurring ? '' : undefined)}
+      data-continues-before={placed.before}
+      data-continues-after={placed.after}
+      data-key={key}
+      aria-label={placed.label}
       onClick={(e: MouseEvent) => {
         e.stopPropagation()
-        props.view.calendar.eventClick(o.key)
+        props.view.calendar.eventClick(key)
       }}
     >
-      {slot === undefined ? <span class="pcal-event-title">{o.title}</span> : slot({ occurrence: o, label: label(), continuesBefore: props.segment.continuesBefore, continuesAfter: props.segment.continuesAfter })}
-      <Handles calendar={props.view.calendar} occurrenceKey={o.key} startEdge={resizable && !props.segment.continuesBefore} endEdge={resizable && !props.segment.continuesAfter} />
+      {placed.content}
+      <Handles start={() => wholeDays() && placed.startEdge()} end={() => wholeDays() && placed.endEdge()} />
     </button>
   )
 }
 
-function WeekRow<Meta>(props: { week: MonthWeek; view: ResolvedView<Meta>; occurrences: () => Map<string, EventOccurrence<Meta>> }): VNodeChild {
+function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefined; view: ResolvedView<Meta>; occurrences: () => Map<string, EventOccurrence<Meta>> }): VNodeChild {
   const calendar = props.view.calendar
-  const week = props.week
-  const layout = computed(() => week.layout())
+  // a week belongs to two months where they meet: its days are the same, which of them are in the month is not
+  const week = newest(props)
+  const layout = computed(() => week().layout())
+  const segments = computed(() => new Map(layout().lanes.flat().map((s) => [s.key, s])))
 
   const lanesCount = (): number => layout().lanes.length + (layout().more.some((n) => n > 0) ? 1 : 0)
   const capacity = (): number => layout().lanes.length
 
   return (
     <div class="pcal-week" role="row" style={() => `--pyreon-calendar-lanes:${lanesCount()}`}>
-      {week.days.map((cell, column) => (
+      {props.first.days.map((cell, column) => {
+        const inMonth = computed(() => week().days[column]?.inMonth ?? cell.inMonth)
+
+        return (
         <div
           class="pcal-day"
           role="gridcell"
           data-date={cell.date}
-          data-outside={cell.inMonth ? undefined : ''}
+          data-outside={() => (inMonth() ? undefined : '')}
           data-weekend={cell.weekend ? '' : undefined}
           data-today={() => (calendar.todayDate() === cell.date ? '' : undefined)}
           data-selected={() => {
@@ -218,10 +212,10 @@ function WeekRow<Meta>(props: { week: MonthWeek; view: ResolvedView<Meta>; occur
         >
           <span class="pcal-sr">{() => `${dayLabel(cell.date, calendar.locale())}${calendar.todayDate() === cell.date ? `, ${calendar.messages().today}` : ''}`}</span>
           <span class="pcal-day-head" aria-hidden="true">
-            {props.view.renderDay === undefined ? formatDate(cell.date, { locale: calendar.locale(), day: 'numeric' }) : props.view.renderDay(cell)}
+            {() => (props.view.renderDay === undefined ? formatDate(cell.date, { locale: calendar.locale(), day: 'numeric' }) : props.view.renderDay({ ...cell, inMonth: inMonth() }))}
           </span>
           <For each={() => layout().lanes.flat().filter((s) => s.startColumn === column)} by={(s: EventSegment) => s.key}>
-            {(segment: EventSegment) => <Segment segment={segment} occurrences={props.occurrences} view={props.view} />}
+            {(segment: EventSegment) => <Segment first={segment} find={() => segments().get(segment.key)} occurrences={props.occurrences} view={props.view} />}
           </For>
           {() =>
             (layout().more[column] ?? 0) > 0 ? (
@@ -235,12 +229,13 @@ function WeekRow<Meta>(props: { week: MonthWeek; view: ResolvedView<Meta>; occur
                   ;(props.view as ResolvedView<Meta> & MonthViewProps<Meta>).onMore?.(cell.date, e.currentTarget as HTMLElement)
                 }}
               >
-                {props.view.renderMore === undefined ? calendar.messages().more(layout().more[column] ?? 0) : props.view.renderMore(layout().more[column] ?? 0, cell.date)}
+                {() => (props.view.renderMore === undefined ? calendar.messages().more(layout().more[column] ?? 0) : props.view.renderMore(layout().more[column] ?? 0, cell.date))}
               </button>
             ) : null
           }
         </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
@@ -255,7 +250,7 @@ export function MonthView<Meta = unknown>(props: MonthViewProps<Meta>): VNodeChi
   const view = props
   const calendar = props.calendar
   let root: HTMLElement | null = null
-  const occurrences = computed(() => new Map(calendar.occurrences().map((o) => [o.key, o as EventOccurrence<Meta>])))
+  const occurrences = occurrencesByKey(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   followCursor(
     () => root,
     () => `[data-date="${calendar.cursor().date}"]`,
@@ -299,7 +294,7 @@ export function MonthView<Meta = unknown>(props: MonthViewProps<Meta>): VNodeChi
         }
       </div>
       <For each={() => calendar.month().weeks} by={(w: MonthWeek) => w.key}>
-        {(week: MonthWeek) => <WeekRow week={week} view={view} occurrences={() => occurrences()} />}
+        {(week: MonthWeek) => <WeekRow first={week} find={() => calendar.month().weeks.find((w) => w.key === week.key)} view={view} occurrences={() => occurrences()} />}
       </For>
     </div>
   )
