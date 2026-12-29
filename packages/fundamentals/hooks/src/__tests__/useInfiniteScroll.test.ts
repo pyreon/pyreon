@@ -64,6 +64,7 @@ describe('useInfiniteScroll', () => {
       constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
         captured = cb
       }
+
       observe() {}
       unobserve() {}
       disconnect() {}
@@ -98,6 +99,7 @@ describe('useInfiniteScroll', () => {
       constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
         captured = cb
       }
+
       observe() {}
       unobserve() {}
       disconnect() {}
@@ -127,26 +129,53 @@ describe('useInfiniteScroll when a load fails', () => {
   let report: () => void
   let errors: unknown[]
   let unregister: () => void
-  const settle = () => new Promise((done) => setTimeout(done, 5))
+  /** The reports that are on their way. */
+  let waiting: Set<ReturnType<typeof setTimeout>>
+
+  /** Until no report is on its way, however busy the machine is. The limit ends a hook that asks again and again. */
+  async function settle() {
+    for (let turn = 0; turn < 20; turn++) {
+      await new Promise((done) => setTimeout(done))
+      if (waiting.size === 0) return
+    }
+  }
 
   beforeEach(() => {
     isInView = true
     errors = []
+    waiting = new Set()
     unregister = registerErrorHandler(({ error }) => void errors.push(error))
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.stubGlobal(
       'IntersectionObserver',
       class {
+        private readonly report: () => void
+        private readonly own = new Set<ReturnType<typeof setTimeout>>()
+
         constructor(tell: (entries: { isIntersecting: boolean }[]) => void) {
-          report = () => tell([{ isIntersecting: isInView }])
+          this.report = () => tell([{ isIntersecting: isInView }])
+          report = this.report
         }
 
         observe() {
-          setTimeout(report)
+          const id = setTimeout(() => {
+            waiting.delete(id)
+            this.report()
+          })
+          waiting.add(id)
+          this.own.add(id)
         }
 
         unobserve() {}
-        disconnect() {}
+
+        // Nothing arrives after the end, as in Chromium, Firefox and WebKit. A late report would load a page of a
+        // list that is gone, and count its error in the next test.
+        disconnect() {
+          for (const id of this.own) {
+            clearTimeout(id)
+            waiting.delete(id)
+          }
+        }
       },
     )
   })

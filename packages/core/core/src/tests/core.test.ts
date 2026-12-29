@@ -598,7 +598,8 @@ describe('Suspense', () => {
 
     const node = Suspense({ fallback, children: child })
     const getter = node.children[0] as () => VNodeChild
-    expect(getter()).toBe(fallback)
+    // In a component of its own, which takes the fallback out of this boundary.
+    expect((getter() as VNode).children).toEqual([fallback])
   })
 
   test('renders children when __loading returns false', () => {
@@ -1239,7 +1240,7 @@ describe('Suspense — advanced', () => {
 
     const node = Suspense({ fallback: () => fallbackVNode, children: child })
     const getter = node.children[0] as () => VNodeChild
-    expect(getter()).toBe(fallbackVNode)
+    expect((getter() as VNode).children).toEqual([fallbackVNode])
   })
 
   test('handles null children', () => {

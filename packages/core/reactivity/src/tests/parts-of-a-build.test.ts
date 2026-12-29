@@ -8,6 +8,7 @@ import {
   _closeOwnerFrame,
   _dropRun,
   _leaveOwnerFrame,
+  _newRun,
   _of,
   _openOwnerFrame,
   _ownEnd,
@@ -86,7 +87,7 @@ describe('_dropRun', () => {
 
     const outer = effect(() => {
       outside()
-      const run = { inner: null, cleanups: null }
+      const run = _newRun()
       _captureRun(() => {
         effect(() => inside(source()))
         onCleanup(ended)
@@ -103,7 +104,7 @@ describe('_dropRun', () => {
   })
 
   it('takes a run that recorded nothing', () => {
-    const run = { inner: null, cleanups: null }
+    const run = _newRun()
     _captureRun(() => 1, run)
 
     expect(() => _dropRun(run)).not.toThrow()

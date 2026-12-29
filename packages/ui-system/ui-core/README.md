@@ -48,7 +48,7 @@ Single provider that replaces the previous trio of theme / mode / config provide
 
 - `mode="system"` — auto-detects OS dark mode via `matchMedia('(prefers-color-scheme: dark)')` and updates reactively when the user changes their OS preference.
 - `inversed` — flips the resolved mode for the subtree (e.g. a dark hero on a light page).
-- `mode` accepts a signal accessor — `<PyreonUI mode={() => userPref()}>` re-renders the entire subtree's CSS on change WITHOUT remounting (the theme is wrapped in `computed()`).
+- `mode` accepts a signal accessor — `<PyreonUI mode={() => userPref()}>` gives the rocketstyle components below it the styles of the new mode, without a remount.
 - `PyreonUI` calls `init()` internally — you don't normally need to call it yourself.
 
 `PyreonUI` is marked `nativeCompat` so it works correctly inside compat-mode apps (`@pyreon/{react,preact,vue,solid,svelte}-compat`) — its `provide()` calls land in Pyreon's setup frame, not inside the compat wrapper.
