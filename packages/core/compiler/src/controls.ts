@@ -241,6 +241,18 @@ export function hookCall(hook: string): string {
   return `import { ${hook} as _$${hook} } from "@pyreon/runtime-dom";\n_$${hook}();\n`
 }
 
+const NAMES_CONTROL = new RegExp(`['"\`.](?:${FIELDS.join('|')})\\b`)
+const OUR_IMPORT = /\}\s*from\s*['"]@pyreon\//
+const NAMES_COMPONENT = new RegExp(`\\b(?:${[...FIELD_COMPONENTS].join('|')})\\b`)
+
+/**
+ * Whether `controlSetup` can have lines for this source: it names a control (`'select'`,
+ * `styled.textarea`), or one of the components of our packages that are a field. Most
+ * scripts do neither, and are not parsed for it.
+ */
+export const mayHaveControls = (source: string): boolean =>
+  NAMES_CONTROL.test(source) || (NAMES_COMPONENT.test(source) && OUR_IMPORT.test(source))
+
 /**
  * The lines a script needs for its controls, `''` for most. The JSX transform writes
  * them into every module it compiles, and a script without JSX is none of them:

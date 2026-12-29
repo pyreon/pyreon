@@ -53,6 +53,7 @@ import {
   _setStyleOnce,
   _tpl,
   hydrateRoot,
+  trackVisitorChanges,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
 import { type DeferredNativeItem, _setHydrationActive, _setTplAdoptTarget } from '../template-adopt'
@@ -81,6 +82,7 @@ const tplAdopted = () => counts['runtime.tpl.adopt'] ?? 0
 
 // ─── Real-transform harness (same shape as hydrate-component-tpl-adoption) ───
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl,
   _bind,
   renderEffect,
