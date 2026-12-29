@@ -129,7 +129,7 @@ describe('a group of the theme is a rule of its state', () => {
 describe('what does not change', () => {
   it('a theme without a group, or with an empty one, has the CSS of its values only', () => {
     const plain = css(chain().theme({ color: 'red', padding: 8 }))
-    expect(plain).toMatch(/^;?color:red;padding:[\w.]+;$/)
+    expect(plain).toMatch(/^;?padding:[\w.]+;color:red;$/)
     expect(css(chain().theme({ color: 'red', padding: 8, hover: {} }))).toBe(plain)
   })
 

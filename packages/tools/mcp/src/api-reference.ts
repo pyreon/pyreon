@@ -11622,7 +11622,6 @@ const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true 
 // styled('div')\`\${responsive}\` — reads the component theme prop, emits @media queries`,
     notes: 'Build a styled-component interpolation from a `styles` callback. This is NOT a value resolver — it returns a FUNCTION that, given component props, reads the theme (via `key` or `props.theme`) and emits the mobile-first `@media` cascade. The `styles` callback (a `MakeItResponsiveStyles`) receives the resolved per-breakpoint `{ theme, css, rootSize }` and returns the CSS for that breakpoint; when the theme carries responsive per-breakpoint values, makeItResponsive normalizes then transforms then optimizes them into `@media (min-width)` blocks (mobile-first, only deltas emitted). `key` scopes which prop bag holds the theme; `normalize` toggles the breakpoint normalization; pass the `css` tag from `@pyreon/ui-core` `config`. Drop the returned interpolation into a styled template literal. See also: createMediaQueries, styles.',
     mistakes: `- Passing \`{ value, property }\` — makeItResponsive is a styled-component interpolation factory, not a value resolver; provide a \`styles\` callback plus the \`css\` tag from \`@pyreon/ui-core\` config
-- Passing CSS-spec property names (\`borderTopWidth\`) inside the styles callback — unistyle uses property-first naming (\`borderWidthTop\`); the responsive transformer expects the unistyle convention
 - Leaving \`breakpoints\` out of the theme when your app has its own screen sizes — a value per breakpoint is then read with the default set (xs 0, sm 576, md 768, lg 992, xl 1200, xxl 1440), and a warning in development says so
 - Expecting a \`null\` slot in a mobile-first array to fill from the LAST element — a \`null\`/\`undefined\` slot is a SKIP that inherits the PREVIOUS breakpoint (\`["red", null, "blue"]\` = xs red, sm inherits red, md blue), identical to a breakpoint object with a missing key`,
   },
@@ -11633,9 +11632,11 @@ const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true 
 import { config } from '@pyreon/ui-core'
 
 const { css } = config
-const rules = styles({ theme: { padding: '8px', color: '#222' }, css })
-// → the resolved CSS declarations for the given theme`,
-    notes: 'Generate the CSS for a flat theme object — box-model, typography, spacing, border, and layout declarations resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Used to produce the declarations that back every styled component. Most consumers do not call this directly; the `PyreonUI` provider invokes it internally on theme mount. See also: enrichTheme, extendCss.',
+const rules = styles({ theme: { '--gap': '8px', padding: 'var(--gap)', color: '#222' }, css })
+// → padding: var(--gap); color: #222; --gap: 8px;`,
+    notes: 'Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Every CSS property has a camelCase key (`scrollMarginTop`, `maskImage`, `strokeWidth`), next to the short forms (`paddingX`, `size`, `borderRadiusTop`). A key with a hyphen is a CSS name already and is written as it is, with the value as given: a CSS variable (`"--gap": "8px"`) or a vendor property (`"-webkit-line-clamp": 3`). A plain number on a length becomes rem (px for the width of a border, an outline or a column rule). Declarations come out in a fixed order, so a specific property wins over its shorthand whatever the order of the keys. Used to produce the declarations that back every styled component. Most consumers do not call this directly. See also: enrichTheme, extendCss.',
+    mistakes: `- Giving a CSS variable a plain number and expecting a length — \`"--gap": 8\` writes \`--gap: 8\`, because a variable can hold a plain number; write \`"8px"\`
+- Misspelling a key — nothing is written for a key that is no CSS property; the console names it in development, and \`ITheme\` refuses it`,
   },
 
   'unistyle/alignContent': {
@@ -11764,7 +11765,7 @@ const Box = cpseStyled('div')
 
 <Box styles={() => ({ gap: signal() })} />  // dynamic — updates the inline var only`,
     notes: 'The complete, opt-in CPSE-backed styled primitive — pass a `styles` prop (static object, or `() => object` for signal-driven dynamic values) instead of a template literal. Per-definition, styling cost is FLAT in style-VALUE cardinality: the emitted class depends only on the declaration SHAPE (which properties, at which breakpoints), so N instances with N distinct values share ONE class and pay ONE resolve — the values themselves travel as per-instance inline custom properties. Supports responsive values as a mobile-first array (`padding={[8, 16]}`) or a breakpoint object (`padding={{ sm: 16 }}`), each breakpoint emitting its own suffixed var wrapped in a `@media` block. A dynamic (function) `styles` prop updates the inline vars via a `renderEffect` — the class itself never re-resolves. See also: cpseRewrite / cpseVarName / extractStyleVar.',
-    mistakes: `- Expecting \`styles\` to accept the same shorthand as a \`styled\` template literal — it takes unistyle-convention property keys (\`borderWidthTop\`, not \`borderTopWidth\`) in a flat object, not arbitrary CSS text
+    mistakes: `- Expecting \`styles\` to accept the same shorthand as a \`styled\` template literal — it takes property keys (\`paddingX\`, \`scrollMarginTop\`, \`"--gap"\`) in a flat object, not arbitrary CSS text
 - Mounting many DIFFERENT shapes (different property SETS) expecting the flat-cost guarantee — the win is per-SHAPE; a component whose author varies which properties are set per instance still resolves once per distinct shape`,
   },
   // <gen-docs:api-reference:end @pyreon/unistyle>
@@ -16054,14 +16055,14 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
     // mode(light, dark) picks per active mode — one definition, both modes
     backgroundColor: mode('#ffffff', '#1a1a1a'),
     color: mode('#1a1a1a', '#e0e0e0'),
-    borderWidthTop: 1,                        // unistyle naming, NOT borderTopWidth
+    borderWidthTop: 1,
+    '--gap': '8px',                           // a CSS variable, under its own name
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },
   }))`,
     notes: 'Always-applied base styles, merged under every dimension slice. The callback receives `(theme, mode, css)`: `theme` is the app theme from context, `mode` is the `mode(light, dark)` HELPER function (returns the value matching the active mode — NOT a string), `css` is the styler helper. Chaining `.theme()` multiple times is additive (results deep-merge in chain order). State groups nest as objects: in a chain without `.styles()`, `hover` becomes `:hover`, `focus` `:focus-visible`, `active` `:active`, `disabled` `:disabled` and `[aria-disabled=true]`, `readOnly` `[readonly]`; `pressed` has no selector. A boolean prop of the same name (`<Card hover>`) or the parent of a `consumer` turns a group on without the selector. Since 0.62 (in 0.61 the groups need a `.styles()` that writes them). Property names follow the unistyle convention. See also: .states() / .sizes() / .variants(), .styles(), resolveModeVar.',
     mistakes: `- Chaining an empty \`.theme({})\` — a no-op that merges nothing; skip \`.theme()\` entirely when a component has no base styles
 - Treating the second callback argument as a string — in \`.theme()\` and dimension callbacks \`mode\` is the \`mode(light, dark)\` HELPER function (\`backgroundColor: mode("#fff", "#333")\`), not \`"light" | "dark"\`; the resolved string form lives on \`.attrs()\` callbacks' \`helpers.mode\`
-- Using CSS-spec property order — rocketstyle themes use the unistyle convention (\`borderWidthTop\`, \`borderColorLeft\`), NOT \`borderTopWidth\` / \`borderLeftColor\`
 - Expecting \`:hover\` styles to apply only to interactive components — \`hover\` theme compiles to an UNCONDITIONAL \`:hover\` rule on every component that defines it; only \`cursor: pointer\` is gated on \`onClick\` / \`href\`
 - Annotating the callback parameter with a shape the theme does not have — every \`.theme()\` callback used to silently match the OBJECT arm (\`Partial<Record<string, unknown>>\` accepts any function), so \`(t: Anything) =>\` compiled unchecked; callbacks are now checked against the bound theme — bind it with \`.withTheme<Tokens>()\`
 - Passing unitless numbers to \`mode()\` under \`init({ cssVariables: true })\` — \`mode(8, 12)\` is emitted verbatim into the CSS var with no unit applied (dev warns); pass unit-complete values (\`mode("8px", "12px")\`)

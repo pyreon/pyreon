@@ -205,14 +205,14 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
     // mode(light, dark) picks per active mode — one definition, both modes
     backgroundColor: mode('#ffffff', '#1a1a1a'),
     color: mode('#1a1a1a', '#e0e0e0'),
-    borderWidthTop: 1,                        // unistyle naming, NOT borderTopWidth
+    borderWidthTop: 1,
+    '--gap': '8px',                           // a CSS variable, under its own name
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },
   }))`,
       mistakes: [
         'Chaining an empty `.theme({})` — a no-op that merges nothing; skip `.theme()` entirely when a component has no base styles',
         'Treating the second callback argument as a string — in `.theme()` and dimension callbacks `mode` is the `mode(light, dark)` HELPER function (`backgroundColor: mode("#fff", "#333")`), not `"light" | "dark"`; the resolved string form lives on `.attrs()` callbacks\' `helpers.mode`',
-        'Using CSS-spec property order — rocketstyle themes use the unistyle convention (`borderWidthTop`, `borderColorLeft`), NOT `borderTopWidth` / `borderLeftColor`',
         'Expecting `:hover` styles to apply only to interactive components — `hover` theme compiles to an UNCONDITIONAL `:hover` rule on every component that defines it; only `cursor: pointer` is gated on `onClick` / `href`',
         'Annotating the callback parameter with a shape the theme does not have — every `.theme()` callback used to silently match the OBJECT arm (`Partial<Record<string, unknown>>` accepts any function), so `(t: Anything) =>` compiled unchecked; callbacks are now checked against the bound theme — bind it with `.withTheme<Tokens>()`',
         'Passing unitless numbers to `mode()` under `init({ cssVariables: true })` — `mode(8, 12)` is emitted verbatim into the CSS var with no unit applied (dev warns); pass unit-complete values (`mode("8px", "12px")`)',
@@ -484,7 +484,7 @@ resolveModeVar('#ff0000', 'dark')              // '#ff0000' — passthrough`,
     },
     {
       label: 'Layout vs CSS split',
-      note: 'With Element-based bases, layout props go in `.attrs()` (`tag`, `direction`, `alignX`, `alignY`, `gap`, `block`) and visual CSS goes in `.theme()`. CSS property names follow the unistyle convention (`borderWidthTop`, not `borderTopWidth`).',
+      note: 'With Element-based bases, layout props go in `.attrs()` (`tag`, `direction`, `alignX`, `alignY`, `gap`, `block`) and visual CSS goes in `.theme()`. CSS property names are the CSS names in camel case, plus the short forms of unistyle (`paddingX`, `size`).',
     },
     {
       label: 'Cache keys post-normalization',

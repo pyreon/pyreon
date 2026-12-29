@@ -278,7 +278,8 @@ const Card = rs({ name: 'Card', component: 'div' })
     // mode(light, dark) picks per active mode — one definition, both modes
     backgroundColor: mode('#ffffff', '#1a1a1a'),
     color: mode('#1a1a1a', '#e0e0e0'),
-    borderWidthTop: 1,                        // unistyle naming, NOT borderTopWidth
+    borderWidthTop: 1,
+    '--gap': '8px',                           // a CSS variable, under its own name
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },
   }))
@@ -288,7 +289,6 @@ const Card = rs({ name: 'Card', component: 'div' })
 
 - Chaining an empty `.theme({})` — a no-op that merges nothing; skip `.theme()` entirely when a component has no base styles
 - Treating the second callback argument as a string — in `.theme()` and dimension callbacks `mode` is the `mode(light, dark)` HELPER function (`backgroundColor: mode("#fff", "#333")`), not `"light" | "dark"`; the resolved string form lives on `.attrs()` callbacks' `helpers.mode`
-- Using CSS-spec property order — rocketstyle themes use the unistyle convention (`borderWidthTop`, `borderColorLeft`), NOT `borderTopWidth` / `borderLeftColor`
 - Expecting `:hover` styles to apply only to interactive components — `hover` theme compiles to an UNCONDITIONAL `:hover` rule on every component that defines it; only `cursor: pointer` is gated on `onClick` / `href`
 - Annotating the callback parameter with a shape the theme does not have — every `.theme()` callback used to silently match the OBJECT arm (`Partial<Record<string, unknown>>` accepts any function), so `(t: Anything) =>` compiled unchecked; callbacks are now checked against the bound theme — bind it with `.withTheme<Tokens>()`
 - Passing unitless numbers to `mode()` under `init({ cssVariables: true })` — `mode(8, 12)` is emitted verbatim into the CSS var with no unit applied (dev warns); pass unit-complete values (`mode("8px", "12px")`)
@@ -664,7 +664,7 @@ resolveModeVar('#ff0000', 'dark')              // '#ff0000' — passthrough
 
 > **No styles through props: a one-off look is a .multiple() modifier:** A look for some instances is a named, typed modifier (`.multiple({ threeUp: { … } })`, applied as `multiple="threeUp"` or `multiple={["threeUp", compact() && "dense"]}`); it is a theme slice, so it is type-checked, composes, and always beats `.theme()` and state / size / variant. A responsive slice wins from its first breakpoint up and keeps the earlier value below it (`mergeTheme` in utils/theme.ts; a mobile-first array survives the light/dark walk). A caller-chosen value is a `.params()` param (`columns={{ xs: 1, md: 3 }}`, typed from its mapper, after variants and before `multiple`); a product-wide look is a variant. The `css` prop of the Element underneath remains the escape hatch for a selector or an at-rule (tagged template or callback, no raw string), rendered into `@layer instance` after `@layer rocketstyle`: `@layer elements, rocketstyle, instance;`.
 
-> **Layout vs CSS split:** With Element-based bases, layout props go in `.attrs()` (`tag`, `direction`, `alignX`, `alignY`, `gap`, `block`) and visual CSS goes in `.theme()`. CSS property names follow the unistyle convention (`borderWidthTop`, not `borderTopWidth`).
+> **Layout vs CSS split:** With Element-based bases, layout props go in `.attrs()` (`tag`, `direction`, `alignX`, `alignY`, `gap`, `block`) and visual CSS goes in `.theme()`. CSS property names are the CSS names in camel case, plus the short forms of unistyle (`paddingX`, `size`).
 
 > **Cache keys post-normalization:** The `_rsMemo` dimension-prop memo keys on RESOLVED dimension values (after boolean-shorthand normalization), not raw props — under `useBooleans: true`, keying on raw props would collide every boolean variant onto the first cached entry (a real shipped bug, since fixed). Cache capacity is LRU 128 entries per theme; real apps need ONE shared `<PyreonUI>` for the memo to span instances.
 
