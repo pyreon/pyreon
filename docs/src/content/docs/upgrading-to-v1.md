@@ -4988,4 +4988,5 @@ t('hello', { nick: user.nick ?? null })
 Your app works with these lines, and also without them:
 
 - A `queueMicrotask()` in `onMount` that waited until the content was in the page.
+- Styles in the layout that are only there for the time in which the code of a `lazy()` part loads. The part of a page from the server keeps its own.
 - A function around a `<Row>`, a `<Col>` or the `<Controls>` of a flow that is only there to make a prop follow a signal. `<Col size={wide() ? 12 : 6}>` follows it.
