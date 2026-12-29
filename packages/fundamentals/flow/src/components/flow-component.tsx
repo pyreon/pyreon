@@ -1,8 +1,8 @@
 import { autoPanVelocity } from '../auto-pan'
 import { flowNodeZ, orderEdges } from '../z-order'
-import { For, createUniqueId, isClient, nativeCompat, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
+import { For, createUniqueId, isClient, nativeCompat, onMount, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
-import { batch, computed, effect, isServer, signal } from '@pyreon/reactivity'
+import { batch, computed, effect, isServer, signal, untrack } from '@pyreon/reactivity'
 import {
   getEdgePath,
   getEffectiveDimensions,
@@ -811,23 +811,41 @@ function NodeLayer(props: {
   // read forced a synchronous layout per node (each write re-rendered edge
   // paths before the next `offsetWidth`), and each unbatched write was its own
   // notify pass.
-  const measureCallbacks = new Map<Element, () => (() => void) | null>()
+  type Measure = () => (() => void) | null
+  const measureCallbacks = new Map<Element, Measure>()
+  const measureAll = (measures: Iterable<Measure | undefined>): void => {
+    const commits: Array<() => void> = []
+    for (const measure of measures) {
+      const commit = measure?.()
+      if (commit) commits.push(commit)
+    }
+    if (commits.length === 0) return
+    batch(() => {
+      for (const commit of commits) commit()
+    })
+  }
+  // Nodes added to a graph on the page are measured before `addNode()` returns, so
+  // `layout()` or `fitView()` right after it knows their size. Not while each one is
+  // mounted: the next row changes the page again, so every node would cost a layout of
+  // the whole page. The effect runs once the update has inserted all of them.
+  const newNodes: Measure[] = []
+  const nodesAdded = signal(0)
+  let isOnPage = false
+  onMount(() => {
+    isOnPage = true
+  })
+  effect(() => {
+    nodesAdded()
+    untrack(() => measureAll(newNodes.splice(0)))
+  })
   // Dev-only: unknown `nodeTypes` keys already warned for, per <Flow> mount.
   const warnedNodeTypes = new Set<string>()
-  const observeNode = (el: Element, measure: () => (() => void) | null): void => {
+  const observeNode = (el: Element, measure: Measure): void => {
     if (typeof ResizeObserver === 'function') {
       measureCallbacks.set(el, measure)
       if (!sharedResizeObserver) {
         sharedResizeObserver = new ResizeObserver((entries) => {
-          const commits: Array<() => void> = []
-          for (const entry of entries) {
-            const commit = measureCallbacks.get(entry.target)?.()
-            if (commit) commits.push(commit)
-          }
-          if (commits.length === 0) return
-          batch(() => {
-            for (const commit of commits) commit()
-          })
+          measureAll(entries.map((entry) => measureCallbacks.get(entry.target)))
         })
       }
       sharedResizeObserver.observe(el)
@@ -927,7 +945,7 @@ function NodeLayer(props: {
             instance._clearNodeMeasurement(id)
             return
           }
-          const readMeasure = (): (() => void) | null => {
+          const readMeasure: Measure = () => {
             const wrapper = el as HTMLElement
             // Late RO tick after unmount: skip — a stale measure here would
             // RE-ADD the measurement `_clearNodeMeasurement` just removed
@@ -966,7 +984,10 @@ function NodeLayer(props: {
             }
             return () => instance._setNodeMeasurement(id, w, h, handles)
           }
-          readMeasure()?.()
+          if (isOnPage) {
+            newNodes.push(readMeasure)
+            nodesAdded.update((n) => n + 1)
+          }
           observedEl = el
           observeNode(el, readMeasure)
         }
