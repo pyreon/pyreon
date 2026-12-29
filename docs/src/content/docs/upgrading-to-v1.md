@@ -4712,6 +4712,7 @@ Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 | [Guards and middleware run in one order](#guards-and-middleware-run-in-one-order) | router | apps with a global guard and with `middleware` or `beforeEnter` on routes, with `beforeLeave` on a layout, or with two `<RouterView>` in one component: codemod `router-guard-order` lists each place |
 | [The state groups of a theme give CSS](#the-state-groups-of-a-theme-give-css) | rocketstyle | components with a `hover`, `focus`, `active`, `disabled` or `readOnly` group and no `.styles()` |
 | [`useUrlState` takes what `defineSearch` made](#useurlstate-takes-what-definesearch-made) | url-state | every `useUrlState(…)` with a schema or a function |
+| [The key of a query has the body in it](#the-key-of-a-query-has-the-body-in-it) | http, lathe | `.query()` and `.key()` with a body; clients that Lathe generated |
 | [`throwOnError` gives the error to a boundary](#throwonerror-gives-the-error-to-a-boundary) | query | apps that set `throwOnError` |
 | [A graph spreads over its chart](#a-graph-spreads-over-its-chart) | charts | apps with a `<GraphChart>` whose `graph` sets `repulsion` or `gravity` |
 | [Server code has the values of the `.env` files](#server-code-has-the-values-of-the-env-files) | zero, zero-cli | Zero apps with an `.env` file |
@@ -4909,6 +4910,22 @@ const { q, page } = useUrlState(search)
 ```
 
 `defineSearch` comes from `@pyreon/router`, or from `@pyreon/url-state` in an app without a router. `useUrlState('page', 1)` and `useUrlState({ page: 1 })` stay as they are, and so does a call that already gets the `search` of a route.
+
+#### The key of a query has the body in it
+
+**What changed.** Two `.query()` calls of `@pyreon/http` that send different bodies each keep their own answer, and a search whose body reads a signal is sent again when the signal changes. On iOS and Android the key is the method and the URL.
+
+**By hand,** only if you use `.query()` or `.key()` with `json`, `form`, `multipart` or a text as `body`:
+
+- **A value that is new each time,** such as `Date.now()`, gives a new key each time, and no stored answer is found. Send it as a header, or give the key yourself:
+
+  ```ts
+  search.query({ json: { text, sentAt: Date.now() } }, { key: () => [...search.key.prefix, { text }] })
+  ```
+
+- **A secret or a very large body:** the key goes where the answer goes, into the devtools, a persisted cache and the HTML of a page from the server. Send it with a mutation, or give the key yourself.
+- **A key that you write or compare by hand:** use `search.key({ json })`. `search.key.prefix` still matches every search.
+- **A client that Lathe generated:** run `lathe generate` again.
 
 #### `throwOnError` gives the error to a boundary
 
