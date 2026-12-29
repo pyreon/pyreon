@@ -3,7 +3,7 @@
  * value, after a mount and after hydration. The tables are typed by the props, so a new prop needs a sample.
  */
 import { h, type ComponentFn, type VNode, type VNodeChild } from '@pyreon/core'
-import { batch, signal } from '@pyreon/reactivity'
+import { signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { follows, pageOf, summary, type Sample, type Samples } from '@pyreon/test-utils/follows'
@@ -324,9 +324,13 @@ describe('a value that is not there', () => {
     return root.firstElementChild as HTMLElement
   }
 
-  it.each(['Image', 'Video', 'Audio'] as const)('<%s> has no `src` until there is one', (name) => {
+  it.each<[string, unknown]>([
+    ['Image', P.Image],
+    ['Video', P.Video],
+    ['Audio', P.Audio],
+  ])('<%s> has no `src` until there is one', (_name, component) => {
     const src = signal<string | undefined>(undefined)
-    const element = page(P[name], { alt: 'a' }, 'src', src)
+    const element = page(component, { alt: 'a' }, 'src', src)
     expect(element.hasAttribute('src')).toBe(false)
     src.set('a.mp4')
     expect(element.getAttribute('src')).toBe('/assets/a.mp4')

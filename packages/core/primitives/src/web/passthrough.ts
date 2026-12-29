@@ -13,7 +13,7 @@ type Attributes = Record<string, unknown>
 type Styles = Record<string, string>
 
 /** Whether a prop can still change. */
-export const isLive = (props: object, name: string): boolean => Object.getOwnPropertyDescriptor(props, name)?.get !== undefined
+export const isLive = (props: object, name: string): boolean => !!Object.getOwnPropertyDescriptor(props, name)?.get
 
 /** A value that may be given as an accessor. */
 export const valueOf = <T,>(value: T | (() => T)): T => (typeof value === 'function' ? (value as () => T)() : value)
@@ -101,6 +101,7 @@ export function draw<Props extends object>(tag: string, props: Props, { style = 
   // Any prop, not a list of the ones the style is made of: it would go stale. The children bind themselves.
   const live = Object.keys(props).some((name) => name !== 'children' && isLive(props, name))
 
+  // door: `tag` is a tag name
   return h(tag, { ...through, style: styleOf(props, live, style, over), ...attrs?.(binderOf(props), through) }, ...children)
 }
 
