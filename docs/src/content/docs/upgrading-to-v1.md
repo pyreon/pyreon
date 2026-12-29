@@ -5061,6 +5061,7 @@ t('hello', { nick: user.nick ?? null })
 Parts of a project that are not needed any more:
 
 - A layout that only returns `<RouterView />`, there to give several pages one guard, loader or error page. A route with `children` [needs no `component`](/docs/router#a-group-of-routes).
+- An import of the stylesheet of a page in the client entry, there to style the page from the first paint. Import it in the page or its layout: the HTML of a page links what they import.
 - A `useHead()` in an island that only repeats the description or a link of the page around it. An island changes only the tags that it sets itself.
 
 Your app works with these lines, and also without them:
