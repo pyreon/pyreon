@@ -1871,7 +1871,7 @@ export function renderChartIn(raw: ChartSpec, measure: MeasureText, l: PlotLayou
   for (const tick of l.y2Ticks) {
     out.push({ kind: 'text', text: tick.label, at: { x: plot.x + plot.w + 6.0, y: tick.pos }, fill: t.label, size: t.fontSize, align: 'start', baseline: 'middle' })
   }
-  for (const c of labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, xAxisY + 6.0, t.label, t.fontSize)) out.push(c)
+  for (const c of labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, xAxisY + 6.0, t)) out.push(c)
 
   // Axis titles sit in the line the layout reserved outside the tick
   // labels: the x title centred under the plot, the y titles rotated to run

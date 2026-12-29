@@ -86,7 +86,7 @@ export function renderCandlestickChart(
       baseline: 'middle',
     })
   }
-  for (const c of labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, l.plot.y + l.plot.h + 6.0, theme.label, theme.fontSize)) cmds.push(c)
+  for (const c of labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, l.plot.y + l.plot.h + 6.0, theme)) cmds.push(c)
   // Up/down are SEMANTIC, and the constants they used to fall back to were
   // tuned on a white page — `#b42318` reads 2.70:1 on the dark ground.
   //

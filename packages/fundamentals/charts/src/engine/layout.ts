@@ -3,6 +3,7 @@
 import { barThickness, isFiniteNumber, makeTicks, xPx, yPx, zeroLine } from './scale'
 import { logViewTicks, timeTicks } from './scale-extra'
 import type { Formatter } from './format'
+import type { ChartTheme } from './render'
 import type { Domain, DrawCmd, MeasureText, Pt, Rect, Tick, Double } from './types'
 
 /** How much room the axes need around the plot. */
@@ -209,10 +210,7 @@ export function fitNames(row: NameRow, measure: MeasureText): NameFit {
   const sample = labelSample(row.names, row.fontSize, measure)
   if ((row.mode === 'rotate' && n > 0) || (row.mode === 'auto' && !standUpright(row, sample))) return slantNames(row, sample.widest, measure)
   let every = 1
-  if (row.mode === 'thin') {
-    if (n > SAMPLED_FROM) every = ceilRatio((sample.widest + LABEL_GAP) * Number(n), row.room)
-    while (every < n && !standApart(row, sample, every)) every = every + 1
-  }
+  while (row.mode === 'thin' && every < n && !standApart(row, sample, every)) every = every + 1
 
   return { rotate: 0.0, every, slantH: 0.0, left: row.left, longest: 0.0 }
 }
@@ -224,7 +222,7 @@ export function fitNames(row: NameRow, measure: MeasureText): NameFit {
  */
 function standApart(row: NameRow, sample: LabelSample, every: number): boolean {
   const n = row.names.length
-  const step = (row.room / Number(Math.max(1, n))) * Number(every)
+  const step = (row.room / Number(n)) * Number(every)
   if (n > SAMPLED_FROM) return sample.widest + LABEL_GAP <= step
   let i = 0
   while (i + every < n) {
@@ -241,11 +239,9 @@ function standApart(row: NameRow, sample: LabelSample, every: number): boolean {
 function standUpright(row: NameRow, sample: LabelSample): boolean {
   const n = row.names.length
   if (n < 2) return true
-  if (!standApart(row, sample, 1)) return false
-  if (n > SAMPLED_FROM) return true
   const band = row.room / Number(n)
 
-  return sample.widths[0]! <= band + row.left * 2.0 && sample.widths[n - 1]! <= band + row.right * 2.0
+  return standApart(row, sample, 1) && sample.widths[0]! <= band + row.left * 2.0 && sample.widths[sample.widths.length - 1]! <= band + row.right * 2.0
 }
 
 /**
@@ -260,14 +256,14 @@ function slantNames(row: NameRow, widest: Double, measure: MeasureText): NameFit
   const limit = row.at.length > 0 ? widest : Math.max(1.0, (row.height * NAMES_SHARE) / 0.7071 - row.fontSize)
   // A label slanted 45° spans (w + fontSize) * sin 45° below the axis.
   const slantH = Math.max(0.0, (Math.min(widest, limit) + row.fontSize) * 0.7071 - row.fontSize)
-  let longest = widest > limit ? limit : 0.0
-  if (row.room <= 0.0) return { rotate: -45.0, every: 1, slantH, left: row.left, longest }
+  if (row.room <= 0.0) return { rotate: -45.0, every: 1, slantH, left: row.left, longest: 0.0 }
   const end = row.left + row.room
   // Even slanted, a label needs about a line of horizontal room.
   const everyIn = (room: Double): number => ceilRatio(row.fontSize * 1.3 * Number(n), room)
   let every = 0
   let next = everyIn(row.room)
   let left = row.left
+  let longest = 0.0
   // A narrower plot has room for fewer names, so the names that are drawn are looked at again.
   while (next > every) {
     every = next
@@ -328,14 +324,14 @@ export function shortNames(names: string[], every: number, longest: Double, font
  * The labels under a plot, for every chart that has some: upright in the middle
  * of their places, or slanted, with their end there and the text down to the left.
  */
-export function labelsBelow(ticks: Tick[], every: number, rotate: Double, y: Double, fill: string, size: Double): DrawCmd[] {
+export function labelsBelow(ticks: Tick[], every: number, rotate: Double, y: Double, theme: ChartTheme): DrawCmd[] {
   const out: DrawCmd[] = []
   for (let i = 0; i < ticks.length; i++) {
     if (i % every !== 0) continue
     const tick = ticks[i]!
     const at: Pt = { x: tick.pos, y }
-    if (rotate !== 0.0) out.push({ kind: 'text', text: tick.label, at, fill, size, align: 'end', baseline: 'middle', rotate })
-    else out.push({ kind: 'text', text: tick.label, at, fill, size, align: 'middle', baseline: 'top' })
+    if (rotate !== 0.0) out.push({ kind: 'text', text: tick.label, at, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle', rotate })
+    else out.push({ kind: 'text', text: tick.label, at, fill: theme.label, size: theme.fontSize, align: 'middle', baseline: 'top' })
   }
 
   return out

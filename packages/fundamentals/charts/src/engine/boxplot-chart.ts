@@ -55,7 +55,7 @@ export function renderBoxplotChart(rows: readonly FiveNumber[], width: Double, h
     out.push({ kind: 'line', from: { x: l.plot.x, y: tick.pos }, to: { x: l.plot.x + l.plot.w, y: tick.pos }, stroke: theme.grid, width: 1.0 })
     out.push({ kind: 'text', text: tick.label, at: { x: l.plot.x - 6.0, y: tick.pos }, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle' })
   }
-  for (const c of labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, l.plot.y + l.plot.h + 6.0, theme.label, theme.fontSize)) out.push(c)
+  for (const c of labelsBelow(l.xTicks, l.xLabelEvery, l.xLabelRotate, l.plot.y + l.plot.h + 6.0, theme)) out.push(c)
   const p = progress ?? options.progress
   const opts: BoxplotOptions = { fill: options.fill, stroke: options.stroke, widthRatio: options.widthRatio, outlierRadius: options.outlierRadius, progress: p }
   for (const c of renderBoxplot(rows, l.plot, f.domain, opts)) out.push(c)

@@ -127,7 +127,7 @@ export function renderHeatChart(
     cmds.push({ kind: 'text', text: rowNames[i]!, at: { x: plot.x - 4.0, y: plot.y + rowStep * (Number(i) + 0.5) }, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle' })
   }
   const ticks = bandTicks(shortNames(grid.cols, colNames.every, colNames.longest, theme.fontSize, measure), plot)
-  for (const c of labelsBelow(ticks, colNames.every, colNames.rotate, plot.y + plot.h + 4.0, theme.label, theme.fontSize)) cmds.push(c)
+  for (const c of labelsBelow(ticks, colNames.every, colNames.rotate, plot.y + plot.h + 4.0, theme)) cmds.push(c)
 
   return cmds
 }
