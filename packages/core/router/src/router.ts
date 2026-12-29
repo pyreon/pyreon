@@ -2360,7 +2360,9 @@ export function createRouter<TNames extends string = string>(
       // middleware data is per-navigation). See useMiddlewareData.
       router._committedMiddlewareData = to._middlewareData ?? {}
       // And what the loaders came to.
-      for (const [record, answer] of to._loaded ?? []) storeAnswer(router, record, answer)
+      if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false) {
+        for (const [record, answer] of to._loaded ?? []) storeAnswer(router, record, answer)
+      }
       to._loaded = undefined
       // A loader of THIS navigation threw `notFound()` → the not-found state
       // for its path; otherwise clear any previous one. Written in the same
