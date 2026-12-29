@@ -4988,6 +4988,7 @@ t('hello', { nick: user.nick ?? null })
 - **Scripts that call `create-zero` with `--preset`:** the preset sets the mode and the deployment target, too. `--preset minimal` makes a client-only app for a static host. For an app with a server, add `--mode ssr-stream --adapter vercel`.
 - **`mode: 'auto'`** builds a server when something in `src/` needs one: an API route, a server action or a server island. To get files only, write `mode: 'ssg'`.
 - **Numbers in translated texts** on iOS and Android read as on the web: `5 m` for 20 / 4, without `.0`.
+- **A server entry of your own, `pyreon({ ssr: { entry } })`, in an app with a Vite `base`:** in dev the URL of a request starts with the base, as in production. Give the handler the same one: `createHandler({ base: '/app' })`. `appType: 'custom'` in the Vite config can go.
 - **Tools that call `migrateToPlain`:** `'forward-reference'` is no longer one of the reasons to leave a signal as it is, so remove a comparison with it. A signal that one function declares twice with `var` is left as it is: give the second one its own name.
 
 ### What you can remove in 0.62
