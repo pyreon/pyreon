@@ -98,6 +98,10 @@ Component libraries in `packages/ui/` (private):
 - `OverlayProvider` coordination props (`blocked` / `setBlocked` / `setUnblocked`) are optional; the default context is a working no-op.
 - A nested overlay holds at most ONE block on its parent while open, released on hide or when it unmounts open (`Overlay-nested-unmount-block.browser.test.tsx`).
 
+### Props for content that is there already
+
+A child or a slot can be an element that somebody else has made: a VNode of `h()`, a compiled item (`_tpl(…, 1)`, no props to change) or the HTML of the server. Give it props only through `@pyreon/ui-core/internal`: `renderChild(content, { attach, component, element })` for `children`, with `attach: withProps` for any props or `attach: withAttributes` for a ref and attributes (smaller: `Overlay` uses it). Both keep what the element sets itself, on the server and after hydration too. `renderPlain` is for a component that gives elements nothing (`List`); it must say so in development. Public `render()` is `withProps`.
+
 ## @pyreon/ui-core — `<PyreonUI>`
 
 Single provider for theme, mode and config. Props: `theme`, `mode` (`"light" | "dark" | "system"`; `system` follows `prefers-color-scheme`), `inversed`. It provides core's color mode, so `useColorMode()` (`@pyreon/core`) is the one hook that reads it. `init()` configures custom environments. Theme enrichment comes from the engine unistyle registers.

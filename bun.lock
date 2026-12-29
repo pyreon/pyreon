@@ -3323,7 +3323,7 @@
       "version": "0.59.1",
       "dependencies": {
         "@pyreon/sized-map": "workspace:*",
-        "@pyreon/ui-core": "workspace:^",
+        "@pyreon/ui-core": "workspace:*",
         "@pyreon/unistyle": "workspace:^",
       },
       "devDependencies": {
@@ -3478,6 +3478,7 @@
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:*",
+        "@pyreon/runtime-dom": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
