@@ -44,6 +44,39 @@ function previous(template: string, data: Parameters<typeof processTemplate>[1])
   return q0 + data.head + q1 + data.app + q2 + data.scripts + q3
 }
 
+/**
+ * How much text `run` hands to the methods that read a string from end to end.
+ * A count and not a time: the same on every machine, however busy it is.
+ */
+function charsRead(run: () => unknown): number {
+  let chars = 0
+  const text = String.prototype as unknown as Record<string, (...args: unknown[]) => unknown>
+  const spies = ['indexOf', 'lastIndexOf', 'includes', 'split', 'replace', 'replaceAll', 'search', 'match', 'matchAll', 'toLowerCase', 'toUpperCase', 'trim'].map((name) => {
+    const method = text[name] as (...args: unknown[]) => unknown
+
+    return vi.spyOn(text, name).mockImplementation(function count(this: unknown, ...args: unknown[]) {
+      chars += String(this).length
+
+      return method.apply(this, args)
+    })
+  })
+  const { exec } = RegExp.prototype
+  spies.push(
+    vi.spyOn(RegExp.prototype, 'exec').mockImplementation(function count(this: RegExp, input: string) {
+      chars += input.length
+
+      return exec.call(this, input)
+    }) as never,
+  )
+  try {
+    run()
+  } finally {
+    for (const spy of spies) spy.mockRestore()
+  }
+
+  return chars
+}
+
 const TEMPLATES = [
   '<!DOCTYPE html>\n<html lang="en" class="dark">\n<head><!--pyreon-head--></head>\n<body class="page"><div id="app"><!--pyreon-app--></div><!--pyreon-scripts--></body>\n</html>',
   // <body> in a later part than <html>, both bare
@@ -99,22 +132,17 @@ describe('processCompiledTemplate with htmlAttrs / bodyAttrs', () => {
     expect(calls.prepare).toBe(1)
   })
 
-  test('per-request cost does not grow with the template size', () => {
-    // A relative check, not a benchmark: before, every request re-tokenized
-    // the template, so a 200 KB template cost ~35x a 2.5 KB one. Now both
-    // render two start tags and concatenate. 4x leaves room for the larger
-    // final concatenation and timer noise on a loaded machine.
-    const small = compileTemplate(TEMPLATES[0] as string)
-    const big = compileTemplate((TEMPLATES[0] as string).replace('</head>', `<style>${'p{color:red}'.repeat(17000)}</style></head>`))
+  test('a request reads no more text of a big template than of a small one', () => {
+    const template = TEMPLATES[0] as string
+    const big = template.replace('</head>', `<style>${'p{color:red}'.repeat(17000)}</style></head>`)
     const data = { head: '', app: '<p></p>', scripts: '', htmlAttrs: { lang: 'cs' } }
-    const time = (c: ReturnType<typeof compileTemplate>): number => {
-      for (let i = 0; i < 200; i++) processCompiledTemplate(c, data)
-      const t0 = performance.now()
-      for (let i = 0; i < 2000; i++) processCompiledTemplate(c, data)
+    const perRequest = (source: string): number => {
+      const compiled = compileTemplate(source)
 
-      return performance.now() - t0
+      return charsRead(() => processCompiledTemplate(compiled, data))
     }
-    const ratio = time(big) / Math.max(time(small), 0.01)
-    expect(ratio).toBeLessThan(4)
+    expect(perRequest(big)).toBe(perRequest(template))
+    // The count sees the work: the previous rule read the whole template.
+    expect(charsRead(() => previous(big, data))).toBeGreaterThan(big.length)
   })
 })

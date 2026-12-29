@@ -54,14 +54,20 @@ describe.each([
   })
 })
 
-it('an ordinary error of the same place is reported', () => {
+it('an ordinary error of the same place reaches the <ErrorBoundary>; without one it is reported', () => {
   const gone = signal(false)
   const error = new Error('x')
-  show(() => {
+  const child = (): string => {
     if (gone()) throw error
 
     return 'fine'
-  })
+  }
+  const host = show(child)
+  gone.set(true)
+  expect(host.textContent).toBe('sorry')
+  expect(reported).toEqual([])
+  gone.set(false)
+  open.push(mount(h('p', null, child), document.createElement('div')))
   gone.set(true)
   expect(reported).toEqual([error])
 })

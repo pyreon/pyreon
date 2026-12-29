@@ -21,7 +21,7 @@ const MODE_MAP: Record<ProjectConfig['renderMode'], string> = {
 
 export function generateViteConfig(config: ProjectConfig): string {
   const pyreonOpts = config.compat !== 'none' ? `{ compat: '${config.compat}' }` : ''
-  // Typed routes — `<Link href>` autocomplete + typo rejection. The
+  // Typed routes — `<Link to>` autocomplete + typo rejection. The
   // generated `src/pyreon-routes.d.ts` is gitignored by the template.
   const typedRoutesLine = config.typedRoutes ? `\n      typedRoutes: true,` : ''
 

@@ -144,6 +144,22 @@ function useHead(input: UseHeadInput | (() => UseHeadInput)): void
 
 In the browser `useHead` needs a `RouterProvider` or a `HeadProvider` above it. On the server `createHandler()` and `renderWithHead()` collect the tags. Anywhere else, for example in an island on a static page, the call does nothing. It does not throw.
 
+### Islands on a Static Page
+
+An island that sets tags on a page without an app brings a `HeadProvider` of its own:
+
+```tsx
+function Newsletter() {
+  return (
+    <HeadProvider>
+      <NewsletterForm /> {/* calls useHead() */}
+    </HeadProvider>
+  )
+}
+```
+
+Since 0.62 the island adds, changes and removes only the tags, the attributes of `<html>` and `<body>`, and the class names that it sets itself. Everything else the server wrote for the page stays, also when the island goes. A tag that the page and the island both set belongs to the island: its value shows, and the tag goes with it.
+
 ### Streaming SSR
 
 With `mode: 'stream'` in `@pyreon/server` (zero: `ssr: { mode: 'stream' }`), a page is sent in parts. `<head>` is in the first part, and the server cannot change it after that. So one rule matters:

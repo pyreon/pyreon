@@ -57,52 +57,30 @@ describe('useGridContext', () => {
     expect(result.columns).toBe(16)
   })
 
-  it('returns empty context when no theme or props', async () => {
+  it('uses 12 columns without a theme or props', async () => {
     mockUseContext.mockReturnValue(() => ({ theme: {} }))
     const useGridContext = (await import('../useContext')).default
-    const result = useGridContext({})
-    expect(result).toBeDefined()
+    expect(useGridContext({}).columns).toBe(12)
+  })
+
+  it('takes a value of the parent where its own is undefined', async () => {
+    const useGridContext = (await import('../useContext')).default
+    const parent = { gap: 8, padding: 4, columns: 6 }
+    expect(useGridContext({ gap: undefined, padding: 2 }, parent)).toMatchObject({ gap: 8, padding: 2, columns: 6 })
   })
 })
 
-describe('getGridContext', () => {
-  it('resolves columns from props first', async () => {
-    const { getGridContext } = await import('../useContext')
-    const result = getGridContext({ columns: 24 }, { grid: { columns: 12 } })
-    expect(result.columns).toBe(24)
-  })
-
-  it('resolves columns from theme.grid', async () => {
-    const { getGridContext } = await import('../useContext')
-    const result = getGridContext({}, { grid: { columns: 12 } })
-    expect(result.columns).toBe(12)
-  })
-
-  it('resolves columns from theme.coolgrid', async () => {
-    const { getGridContext } = await import('../useContext')
-    const result = getGridContext({}, { coolgrid: { columns: 16 } })
-    expect(result.columns).toBe(16)
-  })
-
-  it('resolves containerWidth from theme.grid.container', async () => {
-    const { getGridContext } = await import('../useContext')
-    const result = getGridContext({}, { grid: { container: { xs: '100%' } } })
-    expect(result.containerWidth).toEqual({ xs: '100%' })
+describe('getThemeColumns', () => {
+  it('takes theme.grid first, then theme.coolgrid', async () => {
+    const { getThemeColumns } = await import('../useContext')
+    expect(getThemeColumns({ grid: { columns: 10 }, coolgrid: { columns: 16 } })).toBe(10)
+    expect(getThemeColumns({ coolgrid: { columns: 16 } })).toBe(16)
   })
 
   // #4314: a theme without grid keys falls back to coolgrid's defaults
-  it('defaults columns to 12 and the container to the default widths', async () => {
-    const { getGridContext } = await import('../useContext')
-    const { defaultContainerWidths } = await import('../theme')
-    const result = getGridContext({}, {})
-    expect(result.columns).toBe(12)
-    expect(result.containerWidth).toEqual(defaultContainerWidths)
-  })
-
-  it('keeps the container unset when the theme has its own breakpoints', async () => {
-    const { getGridContext } = await import('../useContext')
-    const result = getGridContext({}, { breakpoints: { phone: 0, tablet: 600 } })
-    expect(result.columns).toBe(12)
-    expect(result.containerWidth).toBeUndefined()
+  it('is 12 for a theme without grid keys', async () => {
+    const { getThemeColumns } = await import('../useContext')
+    expect(getThemeColumns({})).toBe(12)
+    expect(getThemeColumns(undefined)).toBe(12)
   })
 })

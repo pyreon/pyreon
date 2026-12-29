@@ -106,7 +106,7 @@ export interface FeatureErrorResponse {
 }
 
 /**
- * Query options for useList.
+ * Query options for useList and useSearch.
  */
 export interface ListOptions {
   /** Additional query parameters appended to the URL. */

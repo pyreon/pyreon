@@ -3,10 +3,10 @@
  * that throws because nobody is signed in goes on showing what it showed, so the
  * reset fails, as with any other part of the page.
  */
-import { h, type VNodeChild } from '@pyreon/core'
-import { resetScope, setErrorHandler, signal } from '@pyreon/reactivity'
+import { ErrorBoundary, h, type VNodeChild } from '@pyreon/core'
+import { effect, registerReset, resetScope, setErrorHandler, signal } from '@pyreon/reactivity'
 import { _resetState } from '@pyreon/reactivity/internal'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KeepAlive, mount, Transition, TransitionGroup } from '../index'
 
 const undo: (() => void)[] = []
@@ -44,4 +44,37 @@ it.each(Object.keys(parts))('%s: long broken, and broken by the reset itself', a
   expect(el.textContent).toBe('inbox of ada') // That is why.
   user.set({ name: 'ada' })
   await expect(resetScope('user')).resolves.toBeUndefined()
+})
+
+/** A part of a page with an `<ErrorBoundary>` around it, which fails without a user. */
+const inBoundary: Record<string, (user: () => User) => VNodeChild> = {
+  'a text': (user) => h('b', null, () => user()!.name),
+  'an effect': (user) =>
+    h(() => {
+      effect(() => void user()!.name)
+
+      return h('b', null, 'ada')
+    }, null),
+}
+
+describe.each(Object.keys(inBoundary))('%s in an <ErrorBoundary>', (part) => {
+  const user = signal<User>(null)
+  const el = document.createElement('div')
+
+  beforeEach(() => {
+    user.set({ name: 'ada' })
+    undo.push(mount(h(ErrorBoundary, { fallback: () => 'failed' }, inBoundary[part]!(user)), el))
+  })
+
+  it('broken by the reset: the reset fails, whatever the boundary could show', async () => {
+    undo.push(registerReset(() => user.set(null)))
+    await expect(resetScope('user')).rejects.toThrow('1 of the resets failed')
+  })
+
+  it('broken before: the boundary has replaced it, so nothing is broken any more', async () => {
+    expect(el.textContent).toBe('ada')
+    user.set(null)
+    expect(el.textContent).toBe('failed')
+    await expect(resetScope('user')).resolves.toBeUndefined()
+  })
 })

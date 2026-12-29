@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { getContainerWidth } from '../Container/utils'
 import { defaultContainerWidths } from '../theme'
-import { hasValue, hasWidth, isCssVarValue, isNumber, isVisible, omitCtxKeys } from '../utils'
+import { gridElement, hasValue, hasWidth, isCssVarValue, isNumber, isVisible, omitCtxKeys } from '../utils'
 
 describe('isNumber', () => {
   it('returns true for finite numbers', () => {
@@ -168,5 +168,43 @@ describe('getContainerWidth', () => {
   it('falls back to the default widths when the theme has no breakpoints (#4314)', () => {
     const result = getContainerWidth({}, {})
     expect(result).toEqual(defaultContainerWidths)
+  })
+})
+
+describe('gridElement', () => {
+  const element = (styles: Record<string, unknown>) => gridElement(() => styles, false)
+
+  it('gives equal styles as one object, so their class is worked out once', () => {
+    expect(element({ size: 6, gap: [8, 16] })).toBe(element({ size: 6, gap: [8, 16] }))
+    expect(element({ size: 6, extraStyles: 'color: red;' })).toBe(element({ size: 6, extraStyles: 'color: red;' }))
+  })
+
+  it('keeps styles apart that differ in a value or in their css', () => {
+    const one = () => 'color: red;'
+    const two = () => 'color: blue;'
+    const all = [
+      element({ size: 6 }),
+      element({ size: '6' }),
+      element({ size: { xs: 6 } }),
+      element({ size: 6, extraStyles: 'color: red;' }),
+      element({ size: 6, extraStyles: 'color: blue;' }),
+      element({ size: 6, extraStyles: one }),
+      element({ size: 6, extraStyles: two }),
+      element({ size: 3, extraStyles: two }),
+    ]
+    expect(new Set(all).size).toBe(all.length)
+    expect(element({ size: 6, extraStyles: one })).toBe(all[5])
+  })
+
+  it('forgets old styles, so it does not grow with the number of values', () => {
+    const first = element({ size: 6, padding: -1 })
+    for (let padding = 0; padding < 300; padding++) element({ padding })
+    expect(element({ size: 6, padding: -1 })).not.toBe(first)
+    expect(element({ size: 6, padding: -1 })).toEqual(first)
+  })
+
+  it('is the function itself for styles that can change', () => {
+    const styles = () => ({ size: 6 })
+    expect(gridElement(styles, true)).toBe(styles)
   })
 })

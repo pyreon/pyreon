@@ -7,7 +7,7 @@
 import { HEAT_RAMP, rampColor, visualOutside } from './heat'
 import { approxTextWidth } from './treemap'
 import type { ChartPattern, Domain, Double, DrawCmd, MeasureText, Pt, Rect } from './types'
-import { isFiniteNumber } from './scale'
+import { clamp01, isFiniteNumber } from './scale'
 import { geoProjectionParams, geoSphereRing, projectLonLatWith, unprojectLonLatWith } from './geo-projection'
 import type { GeoProjectionParams } from './geo-projection'
 
@@ -131,6 +131,8 @@ export interface GeoLayout {
   regions: GeoRegion[]
   /** Pixel transform used, so overlays (scatter on geo) can reuse it. */
   transform: GeoTransform
+  /** The box of the map: the names of overlay points stay inside it. */
+  box: Rect
 }
 
 /** The `layout.project(lon, lat)` closure, as a free function over the data. */
@@ -341,7 +343,7 @@ export function layoutGeoShapes(shapes: readonly GeoShape[], box: Rect, options?
     return { name: r.name, label: r.label ?? r.name, rings, holes, holeHost: host, fills, centroid, bbox }
   })
 
-  return { regions, transform: { minX, maxY, scale, ox, oy, projection, params: geoOptionParams(projection, options) } }
+  return { regions, transform: { minX, maxY, scale, ox, oy, projection, params: geoOptionParams(projection, options) }, box }
 }
 
 /** A roam view: the zoom and pan a host keeps between frames. */
@@ -416,8 +418,7 @@ export function renderGeoAligned(layout: GeoLayout, aligned: readonly Double[], 
   const lo = dom.min
   const hi = dom.max
   const span = hi - lo
-  const rawP = options?.progress ?? 1.0
-  const progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+  const progress = clamp01(options?.progress ?? 1.0)
   const fontSize = options?.fontSize ?? 10.0
   const labelColor = options?.labelColor ?? '#1e293b'
   const m: MeasureText = measure ?? approxTextWidth
@@ -430,7 +431,7 @@ export function renderGeoAligned(layout: GeoLayout, aligned: readonly Double[], 
     const t = !has ? 0.0 : span <= 0.0 ? 1.0 : ((v - lo) / span) * progress
     // Hatched only when SOME region has a value: a map with no data at all is not a map of missing data.
     const hatched = !has && anyValue && (options?.hatchColor ?? '') !== ''
-    const fill = !has ? emptyColor : visualOutside(v, options?.inRange, options?.outBands) ? options?.outColor ?? '#cccccc' : rampColor(stops, t < 0.0 ? 0.0 : t > 1.0 ? 1.0 : t)
+    const fill = !has ? emptyColor : visualOutside(v, options?.inRange, options?.outBands) ? options?.outColor ?? '#cccccc' : rampColor(stops, clamp01(t))
     const hatch: ChartPattern | undefined = hatched ? { kind: 'diagonal', color: options?.hatchColor ?? '#64748b', spacing: 5.0, width: 1.0 } : undefined
     for (const ring of r.fills) out.push({ kind: 'polygon', points: ring, fill, pattern: hatch })
   }

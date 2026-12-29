@@ -7,8 +7,10 @@
 // element), the hit test answers an INDEX (the nullable node lives in
 // graph-hit.ts) and the svg half in family-svg.ts.
 
-import type { Double, DrawCmd, Pt, Rect } from './types'
+import type { Double, DrawCmd, MeasureText, Pt, Rect } from './types'
 import { DEFAULT_PALETTE, paletteAt } from './palette'
+import { nameOffset } from './frame'
+import { approxTextWidth } from './treemap'
 
 const GRAPH_TAU = Math.PI * 2.0
 /** Park–Miller modulus (2^31 − 1); state × 16807 stays exact in a Double. */
@@ -86,6 +88,7 @@ export interface GraphOptions {
    */
   gravity?: Double | undefined
   seed?: Double | undefined
+  /** Write each node's name beside it: on the right, or on the left where the right side has no room for it. Default false. */
   showLabels?: boolean | undefined
   labelColor?: string | undefined
   fontSize?: Double | undefined
@@ -295,7 +298,7 @@ function graphAt(n: GraphLayoutNode, cx: Double, cy: Double, progress: Double): 
 }
 
 /** Render links, then symbols, then labels. */
-export function renderGraph(layout: GraphLayout, box: Rect, options?: GraphOptions): DrawCmd[] {
+export function renderGraph(layout: GraphLayout, box: Rect, options?: GraphOptions, measure?: MeasureText): DrawCmd[] {
   const out: DrawCmd[] = []
   const rawP = options?.progress ?? 1.0
   const progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
@@ -305,6 +308,7 @@ export function renderGraph(layout: GraphLayout, box: Rect, options?: GraphOptio
   const showLabels = options?.showLabels ?? false
   const fontSize = options?.fontSize ?? 11.0
   const labelColor = options?.labelColor ?? '#334155'
+  const m: MeasureText = measure ?? approxTextWidth
   let maxLink = 0.0
   for (const l of layout.links) {
     const v = l.value ?? -1.0
@@ -318,7 +322,8 @@ export function renderGraph(layout: GraphLayout, box: Rect, options?: GraphOptio
   for (const nd of layout.nodes) {
     out.push({ kind: 'circle', center: graphAt(nd, cx, cy, progress), radius: nd.radius, fill: nd.color })
     if (!showLabels || progress < 1.0) continue
-    out.push({ kind: 'text', text: nd.name, at: { x: nd.at.x + nd.radius + 3.0, y: nd.at.y }, fill: labelColor, size: fontSize, align: 'start', baseline: 'middle' })
+    const dx = nameOffset(m(nd.name, fontSize), nd.at.x, nd.radius + 3.0, box)
+    out.push({ kind: 'text', text: nd.name, at: { x: nd.at.x + dx, y: nd.at.y }, fill: labelColor, size: fontSize, align: dx < 0.0 ? 'end' : 'start', baseline: 'middle' })
   }
 
   return out
