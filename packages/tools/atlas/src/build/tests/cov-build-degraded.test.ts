@@ -97,7 +97,7 @@ describe('a panel that could not be baked', () => {
     // nothing to say. The answer is stored as an ERROR and the failure is
     // reported, per component and per method.
     vi.doMock('@pyreon/compiler/analyze', () => {
-      throw new Error('Cannot find package')
+      throw new Error("Cannot find package '@pyreon/compiler' imported from /app/a.js")
     })
     const logs: string[] = []
     const result = await buildStatic({ cwd: root, out: 'dist', onLog: (m) => logs.push(m) })
@@ -127,7 +127,7 @@ describe('the plugin factory', () => {
 describe('when the tools are not installed', () => {
   it('names Vite, and says the scan does not need it', async () => {
     vi.doMock('vite', () => {
-      throw new Error('Cannot find package')
+      throw new Error("Cannot find package 'vite' imported from /app/a.js")
     })
     await expect(buildStatic({ cwd: root, out: 'dist' })).rejects.toThrow(
       /atlas build needs Vite[\s\S]*bun add -D vite @pyreon\/vite-plugin @pyreon\/zero/,
@@ -136,7 +136,7 @@ describe('when the tools are not installed', () => {
 
   it('names the JSX plugin when THAT is what is missing', async () => {
     vi.doMock('@pyreon/vite-plugin', () => {
-      throw new Error('Cannot find package')
+      throw new Error("Cannot find package '@pyreon/vite-plugin' imported from /app/a.js")
     })
     await expect(buildStatic({ cwd: root, out: 'dist' })).rejects.toThrow(
       /atlas build needs @pyreon\/vite-plugin, which is not installed/,
@@ -145,10 +145,27 @@ describe('when the tools are not installed', () => {
 
   it('names zero when THAT is what is missing', async () => {
     vi.doMock('@pyreon/zero/server', () => {
-      throw new Error('Cannot find package')
+      throw new Error("Cannot find package '@pyreon/zero' imported from /app/a.js")
     })
     await expect(buildStatic({ cwd: root, out: 'dist' })).rejects.toThrow(
       /atlas build needs @pyreon\/zero, which is not installed/,
     )
   }, 300_000)
+
+  it.each(['vite', '@pyreon/vite-plugin', '@pyreon/zero/server'])(
+    'shows the real error when %s is installed and does not load',
+    async (name) => {
+      const real = new Error(`Cannot find package 'needed-by-it' imported from /app/node_modules/${name}/index.js`)
+      vi.doMock(name, () => {
+        throw real
+      })
+      const error = await buildStatic({ cwd: root, out: 'dist' }).then(
+        () => expect.unreachable('started'),
+        (reason: Error) => reason,
+      )
+      expect(error.message).not.toContain('not installed')
+      expect(error.cause).toBe(real)
+    },
+    300_000,
+  )
 })
