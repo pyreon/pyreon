@@ -12,10 +12,11 @@
 
 ## Reactivity
 
-- Each node mounts once. Per-node/per-edge thunks subscribe to per-id gates `computed(() => nodeMap().get(id), { equals: Object.is })` (`instance._nodeById`/`_edgeById` in `src/flow.ts`). Every write preserves untouched objects' identity, so a single-node drag re-runs only that node and its touching edges' geometry.
-- Selection uses the same per-id gates (`_nodeSelected`/`_edgeSelected`, public `isNodeSelected`/`isEdgeSelected`, bulk `selectNodes`). A rubber-band commit is one Set write.
+- Each node mounts once. What a graph knows by id (nodes, edges, selection, measured sizes) is one signal per id, written by the write itself (`src/by-id.ts`: `nodes` and `edges` are signals whose `set` compares the new list with the last one). So a step of a drag costs the moved node and its edges, however large the graph is, and a read in the middle of a batch is up to date. Never go back to a `computed` per id over the whole list: it asks every id at every write. Locked by `src/tests/by-id.test.tsx`, which counts evaluations for 10 and 100 nodes.
+- `<For>` over the nodes follows `_nodeRows()`: it runs when a node came, went, moved in the list, or changed `hidden` or `parentId`, and not when one was dragged. A new field that decides which rows are shown or their order belongs into the `isSameRow` of `listById` in `src/flow.ts`.
+- Selection: public `isNodeSelected`/`isEdgeSelected`, bulk `selectNodes`. A rubber-band commit is one Set write.
 - Edge geometry is memoized per edge (`_edgeGeometry`; compute fn in `src/edge-geometry.ts`).
-- Per-id computeds are cached on the instance, created detached from any scope, swept when their id leaves the map, and disposed in `instance.dispose()`. Locked by `src/tests/drag-fanout.test.tsx`.
+- The computeds per id (edge geometry, absolute position) are cached on the instance, created detached from any scope, disposed when their id leaves the graph and in `instance.dispose()`. Locked by `src/tests/drag-fanout.test.tsx`.
 - History snapshots are shallow array copies (`structuredClone` throws on function-valued `data`).
 - MiniMap, Controls, selection box and helper lines mount once and patch in place. Node measurement shares one ResizeObserver.
 
