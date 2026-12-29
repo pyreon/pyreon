@@ -204,7 +204,7 @@ const Component: PyreonComponent<Props> = (props) => {
     ...(passHandlers() ? { showContent, hideContent } : {}),
   }
 
-  const renderContent = () => {
+  const getContent = () => {
     // Inside the accessor this re-reads `overlayProps` per open/close cycle:
     // live for getter-shaped config props.
     const attributes = contentAttributes()
@@ -278,7 +278,7 @@ const Component: PyreonComponent<Props> = (props) => {
         isClient && active() ? (
           <Portal target={own.DOMLocation ?? document.body}>
             <Provider {...ctx}>
-              {renderContent()}
+              {getContent()}
             </Provider>
           </Portal>
         ) : null
