@@ -58,6 +58,7 @@ type SpacingStyles = (
   param?: number | string,
   rootSize?: number,
 ) => CssOutput
+
 /** Applies half of the given value as either margin or padding (used for gap and padding distribution). */
 const spacingStyles: SpacingStyles = (type, param, rootSize) => {
   if (isCssVarValue(param)) {
@@ -118,7 +119,7 @@ export default styled(component, { layer: 'elements' })`
   flex-direction: column;
 
   ${makeGridResponsive({
-    key: '$coolgrid',
+    key: '$element',
     styles,
     css,
     normalize: true,

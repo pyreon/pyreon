@@ -12,7 +12,7 @@
  * `_bind` is compiler ABI (compiled code imports it) and stays on the main
  * `@pyreon/reactivity` entry.
  */
-export type { KeepingEffect } from './effect'
+export type { KeepingEffect, PagePart } from './effect'
 export { _isFlowControl, _markFlowControl } from './flow-control'
 export {
   _abortOwnerFrame,
@@ -88,8 +88,13 @@ export {
   _muteRunner,
   _openBatch,
   _ownContent,
+  _placeOf,
+  _readers,
   _restoreRunner,
   _waits,
+  type Answer,
+  type LazyNotify,
+  type LazyTarget,
   type QueuedEffect,
 } from './batch'
 export {

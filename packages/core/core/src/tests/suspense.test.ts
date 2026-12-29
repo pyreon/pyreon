@@ -2,7 +2,10 @@ import { effectScope, runWithContextOwner } from '@pyreon/reactivity'
 import { useContext } from '../context'
 import { Fragment, h } from '../h'
 import { _setSuspenseHydrating, Suspense, type SuspenseBoundary, SuspenseBoundaryContext } from '../suspense'
-import type { ComponentFn, VNodeChild } from '../types'
+import type { ComponentFn, VNode, VNodeChild } from '../types'
+
+/** The fallback in what `<Suspense>` renders: it stands in a component that gives it the boundary around. */
+const fallbackIn = (shown: VNodeChild): VNodeChild => (shown as VNode).children[0]
 
 /**
  * `Suspense({...})` provides `SuspenseBoundaryContext` onto the ACTIVE owner
@@ -21,6 +24,7 @@ function renderWithBoundary(props: {
     const node = Suspense(props)
     const boundary = useContext(SuspenseBoundaryContext)
     if (boundary === null) throw new Error('Suspense did not provide a boundary')
+
     return { node, boundary }
   })
 }
@@ -74,7 +78,7 @@ describe('Suspense', () => {
 
     const node = Suspense({ fallback, children: child })
     const getter = node.children[0] as () => VNodeChild
-    expect(getter()).toBe(fallback)
+    expect(fallbackIn(getter())).toBe(fallback)
   })
 
   test('renders children when __loading() is false', () => {
@@ -110,7 +114,7 @@ describe('Suspense', () => {
 
     const node = Suspense({ fallback: () => fbNode, children: child })
     const getter = node.children[0] as () => VNodeChild
-    expect(getter()).toBe(fbNode)
+    expect(fallbackIn(getter())).toBe(fbNode)
   })
 
   test('handles null/undefined children', () => {
@@ -155,7 +159,7 @@ describe('Suspense', () => {
     const node = Suspense({ fallback, children: child })
     const getter = node.children[0] as () => VNodeChild
 
-    expect(getter()).toBe(fallback)
+    expect(fallbackIn(getter())).toBe(fallback)
     isLoading = false
     expect(getter()).toBe(child)
   })
@@ -238,7 +242,7 @@ describe('SuspenseBoundary (registration + hydration awareness)', () => {
 
     const node = Suspense({ fallback, children: child })
     const getter = node.children[0] as () => VNodeChild
-    expect(getter()).toBe(fallback)
+    expect(fallbackIn(getter())).toBe(fallback)
   })
 
   test('hydrating but the child is not a lazy (no __load): falls through to the __loading check', () => {
@@ -252,6 +256,6 @@ describe('SuspenseBoundary (registration + hydration awareness)', () => {
     _setSuspenseHydrating(true)
     const node = Suspense({ fallback, children: child })
     const getter = node.children[0] as () => VNodeChild
-    expect(getter()).toBe(fallback)
+    expect(fallbackIn(getter())).toBe(fallback)
   })
 })

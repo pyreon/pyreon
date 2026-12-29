@@ -322,15 +322,8 @@ describe.each(['compiled', 'h()'] as const)('an error in content that is built l
     return text
   }
   for (const [name, content] of cases) {
-    // Until #5496 hands the error of a reader to the boundary above it, these miss it. Then: always `it`.
-    if (path === 'h()' || name === 'a fallback that throws') {
-      it.fails(`${name} (not yet: #5496)`, () => {
-        expect(shown(content)).toBe('failed')
-      })
-    } else {
-      it(name, () => {
-        expect(shown(content)).toBe('failed')
-      })
-    }
+    it(name, () => {
+      expect(shown(content)).toBe('failed')
+    })
   }
 })

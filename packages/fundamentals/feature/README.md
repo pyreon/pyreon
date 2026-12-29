@@ -119,7 +119,7 @@ const page = signal(1)
 const { data, isPending } = users.useList({ page, pageSize: 10 })
 ```
 
-`ListOptions`:
+`useList()` and `useSearch()` both take `ListOptions`:
 
 | Field         | Type                                          | Description                                       |
 | ------------- | --------------------------------------------- | ------------------------------------------------- |
