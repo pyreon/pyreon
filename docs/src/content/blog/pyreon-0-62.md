@@ -175,6 +175,18 @@ export const Account = () => (
 
 The button builds this part again, and that loads the orders again. The option was in our types before, and it did nothing, which is worse than not having it. Now it works in `useQuery`, `useInfiniteQuery`, `useQueries` and `useMutation`, and it can be a function: with `(_error, query) => query.state.data === undefined`, a reload that fails leaves the old orders on the page.
 
+## What people typed before your script arrived
+
+On a slow connection a page from the server can be filled in before your JavaScript is there. Until now hydration put a field with a `value` from your app back to that value, and the text was gone. In 0.62 the field keeps what somebody typed, ticked or chose, and your app hears of it through its own `onInput` and `onChange`. A compiled app has nothing to add. Only an app that hydrates and has a form field carries the code, about 0.5 KB, gzipped.
+
+## Pyreon hooks in an app from React
+
+If you brought your app over from React or Preact, its components run again with every state change, as they always did. A Pyreon hook in such a component started over each time: a form lost what was typed, and a component that read `data()` of a `useQuery` asked the server again and again. Now these hooks last as long as their component, as the hooks of React do. If you have such an app, update.
+
+## Your `.env` files, on the server too
+
+`zero dev`, `zero build` and `zero preview` give the values of your `.env` files to the code that runs on the server. `process.env.DATABASE_URL` is there in a loader or an API route, without a line in your `vite.config.ts`. A variable of your shell wins, and a deployed server has what its host sets.
+
 ## A styled select keeps its value
 
 A country field, with the countries from your server:
@@ -240,14 +252,21 @@ A schema without `defineSearch` around it is a type error, so TypeScript finds e
 
 - **A grid that follows your signals.** `<Col size={isWide() ? 12 : 6}>` changes its size, and what is in the column stays. The same goes for `gap`, `padding`, `columns` and the other layout props of `Container`, `Row` and `Col`.
 - **Styles for hover and focus.** A `hover`, `focus`, `active` or `disabled` group in the theme of a rocketstyle component works by itself. You no longer write a `.styles()` for it.
+- **Components that pass their state on.** A rocketstyle component with `provider: true` follows its own mouse and focus in its `.styles()`.
 - **Menus and dialogs.** A layer of `Overlay` without a width of its own stands in its place from the first frame, and a field in it that takes the focus no longer scrolls the page.
 - **Animations.** `enterToStyle={{ width: 200 }}`, custom properties and `!important` work in the browser as they do on the server.
 - **Lists you can sort with the keyboard.** An item that is picked up goes back to its place when the focus leaves it. It used to stay picked up, and the arrow keys on another item moved it.
 - **Charts.** Bars and areas start at zero, also when all values are negative. Names are no longer cut or drawn on top of each other. The nodes of a `<GraphChart>` spread over the chart; in a large one they were bunched in the middle. And stacked bars stand in the right place while the chart appears.
 - **Flow diagrams.** Two diagrams on one page each keep their own background, and `<Controls>` follows its props.
+- **Large flow diagrams.** Adding 50 nodes to a diagram of 500 takes 4.7 ms instead of 13.6, in our own test in Chromium on an M3 Max.
+- **Many writes at once.** Writing 50 signals in one `batch` takes about a fifth less time on V8, the engine of Chrome and Node. It had become slower in 0.60.
 - **Islands.** An island that sets a title of its own leaves the description, the canonical link and everything else in the head of a static page as it was.
 - **An app in a folder.** An app that sets `base` only in its Vite config keeps its page when the script starts.
+- **Fonts.** `import display from './display-bold.woff2?font'` brings its `@font-face` rule along, and `usePreloadFont(display)` takes it as it is.
+- **`mode: 'auto'`** builds a server when something in `src/` needs one, such as an API route, also when every page is static.
+- **A plain `index.html`.** You can leave out the comments that mark where the page goes. It goes into the element with `id="app"`.
 - **Searches.** In `@pyreon/feature`, two searches for the same text with different `params` each keep their own result.
+- **Requests with a body.** Two queries of `@pyreon/http` that send different bodies to one address each keep their own answer.
 - **Long lists.** `useVirtualizer` asks again for a scroll element that is not there yet, and only warns when it does not come.
 - **New projects.** `npm create @pyreon/zero@latest my-app -- --preset minimal` makes the client-only app that its documentation promises.
 - **Plain Mode**, still experimental: `pyreon plain --write` converts a signal that is used above its declaration.
@@ -256,6 +275,8 @@ A schema without `defineSearch` around it is a type error, so TypeScript finds e
 ## iOS and Android
 
 Our native output is still marked experimental. A translated text is filled there as on the web: `{{ name }}` with spaces works, and 20 meters divided by 4 reads `5 m`, not `5.0 m`. `client.clear()` empties the query cache on a phone, too. Bars, areas and the names in a chart are drawn as on the web, and Xcode and Gradle no longer warn about a default for a value that is always there.
+
+On the web, every prop of the shared components in `@pyreon/primitives` follows its signal now: `<Button disabled={busy()}>` is disabled as soon as `busy()` says so, and it stays the element it was, with its focus.
 
 ## What it costs, and what it saves
 
@@ -287,12 +308,21 @@ What most apps should look at:
 3. **`throwOnError` in your queries.** It had no effect until now. Remove it where a component should keep its page when a request fails.
 4. **`useUrlState` with a schema** gets `defineSearch(…)` around it.
 5. **Something of your own in the empty page.** If your app showed a spinner while the page had no content yet, pass it to `lazy()` as `loading`, or use `useTransition()`.
+6. **`onUpdate` and `onErrorCaptured`** are no longer in `@pyreon/core`. An `effect` and an `<ErrorBoundary>` do what they were for, and `pyreon upgrade` lists every place.
 
 And only if you use it:
 
 - **Rocketstyle:** a `hover`, `focus`, `active`, `disabled` or `readOnly` group in a component without a `.styles()` shows now. Remove the ones you do not want to see.
+- **Rocketstyle, `provider: true`:** CSS that reads `$rocketstate.pseudo.hover`, `focus` or `pressed` in a `.styles()` shows now. `focus` is on after a click, too.
 - **Coolgrid:** `gap={undefined}` no longer switches off the gap from above. Write `gap={0}`.
 - **Router:** `RouteRecord` is a type alias now, so `interface AdminRoute extends RouteRecord { … }` becomes `type AdminRoute = RouteRecord & { … }`.
+- **Pyreon hooks in React or Preact mode:** a form keeps its first `initialValues`. Give the component a `key`, or call `form.reset(values)`.
+- **`.env` files:** a prerendered page has the values of `.env.production` now, so look at what it sets. A `loadEnv` block in your `vite.config.ts` can go.
+- **Font imports:** code that used the import itself as an address reads `display.src`.
+- **`mode: 'auto'`** with static pages and an API route is built with a server now. Write `mode: 'ssg'` to keep the static files.
+- **An `index.html` of your own** with neither the comment for the page nor an element with `id="app"` needs one of them. The build stops and names it.
+- **Requests with a body:** the body is part of the key now. If it holds a value that is new each time, such as `Date.now()`, give the query a `key` of its own.
+- **`<Button onPress>`** of `@pyreon/primitives` gets no event, as its type always said.
 - **Charts:** a `repulsion` or `gravity` that was there to spread the nodes of a `<GraphChart>` can go. If your tests compare pictures of charts, take new ones.
 - **A component library that publishes compiled output** is built again with 0.62.
 
