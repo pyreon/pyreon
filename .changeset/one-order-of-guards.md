@@ -33,7 +33,7 @@ createRouter({
 const routes = [{ path: '/app', component: App, middleware: [loadSession, refuseSuspended], children }]
 ```
 
-In a global guard `loadSession` gets `(to, from)` instead of a context, and returns nothing to go on. This is about any shared state, not only about `ctx`: a store, a signal, a module variable.
+In a global guard `loadSession` gets `(to, from)` instead of a context, and returns nothing to go on (`NavigationGuardResult` now allows that for a declared function too). This is about any shared state, not only about `ctx`: a store, a signal, a module variable.
 
 **A parent's `beforeEnter` runs before its child's `middleware`.** If it checks what the child loads, move the check into the child, behind the step that loads it:
 

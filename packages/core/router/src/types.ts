@@ -295,10 +295,10 @@ export const _pendingSearches = (matched: readonly RouteRecord[]): RouteRecord[]
 
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
-export type NavigationGuardResult = boolean | string | undefined
+export type NavigationGuardResult = boolean | string | undefined | void
 
 /**
- * A route guard (`beforeEnter`, `beforeEach`). Returns `true` / `undefined`
+ * A route guard (`beforeEnter`, `beforeEach`). Returns `true` or nothing
  * to allow, `false` to cancel, or a path to redirect. Any other value (`null`,
  * an object) cancels and is reported through `onError`, with a warning in
  * development. A leave guard (`beforeLeave`, `onBeforeRouteLeave`) decides
