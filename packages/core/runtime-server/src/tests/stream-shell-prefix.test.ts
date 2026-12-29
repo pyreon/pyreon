@@ -14,6 +14,7 @@
 import { type ComponentFn, ErrorBoundary, For, h, Suspense } from '@pyreon/core'
 import { vi } from 'vitest'
 import { _ssr, _ssrDeferred, _ssrNode, renderToStream } from '../index'
+import { backends, pageOf } from './stream-page'
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void
@@ -237,6 +238,55 @@ describe('renderToStream beforePart', () => {
 
     expect(html).toContain('[1]<template id="pyreon-t-0">')
     expect(html).not.toContain('[2]')
+  })
+
+  describe.each(backends)('a `<Suspense>` that a compiled layout gets as its children (%s)', (_, compile) => {
+    const Layout = pageOf('export const Page = (props) => <main><section>{props.children}</section></main>', compile)
+    /** What stands behind each call of the hook. The layout is a part of its own while something in it waits. */
+    const behind = (html: string): string[] => [...html.matchAll(/\[\d\](<[^>]*>)/g)].map((match) => match[1]!)
+
+    it('is written in front of the swap, once, and not for the waits inside it', async () => {
+      const content = h('div', null, h(Late, { text: 'one' }), h(Late, { text: 'two' }))
+      const html = await read(h(Layout, { children: h(Suspense, { fallback: 'wait' }, content) }))
+
+      expect(behind(html)).toEqual(['<main>', '<template id="pyreon-t-0">'])
+      expect(html).toContain('<p>two</p>')
+    })
+
+    it('is written in front of each swap of two', async () => {
+      const part = (text: string) => h(Suspense, { fallback: 'wait' }, h(Late, { text }))
+      const html = await read(h(Layout, { children: [part('one'), part('two')] }))
+
+      expect(behind(html)).toEqual(['<main>', '<template id="pyreon-t-0">', '<template id="pyreon-t-1">'])
+    })
+
+    it('is written in front of the layout for a fallback that waits', async () => {
+      const html = await read(h(Layout, { children: h(Suspense, { fallback: h(Late, { text: 'wait' }) }, h(Late, { text: 'one' })) }))
+
+      expect(html).toContain('<p>wait</p>')
+      expect(behind(html)).toEqual(['<main>', '<template id="pyreon-t-0">'])
+    })
+
+    it('is not written for content that is there at once', async () => {
+      const html = await read(h(Layout, { children: h(Suspense, { fallback: 'wait' }, h('p', null, 'one')) }))
+
+      expect(html).toContain('<p>one</p>')
+      expect(behind(html)).toEqual([])
+    })
+
+    it('is not written for content whose place an `<ErrorBoundary>` took out', async () => {
+      const Fails = (() => {
+        throw new Error('no data')
+      }) as ComponentFn
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const held = h(ErrorBoundary, { fallback: () => 'failed' }, h(Suspense, { fallback: 'wait' }, h(Late, { text: 'one' })), h(Fails, null))
+      const html = await read(h(Layout, { children: held }))
+      error.mockRestore()
+
+      expect(html).toContain('failed')
+      expect(html).not.toContain('one')
+      expect(behind(html)).toEqual(['<main>'])
+    })
   })
 
   it('waits for the prefix', async () => {

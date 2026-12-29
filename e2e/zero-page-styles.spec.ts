@@ -28,6 +28,7 @@ const ISLANDS: Record<string, [element: string, order: string][]> = {
     ['.panel .counter', '9'],
     // Pages use it too: the browser loads it with this island, the server build has it as a file of its own.
     ['.panel .card', '10'],
+    ['.hint', '17'],
   ],
 }
 
@@ -168,6 +169,7 @@ test.describe('an island that a stream sends after its head', () => {
   const LATE: [what: string, path: string, element: string, file: RegExp, order: string][] = [
     ['in the page', '/live', '.footer', /\/Footer-[^/]*\.css$/, '12'],
     ['in a <Suspense>', '/article', '.panel', /\/Panel-[^/]*\.css$/, '11'],
+    ['in a <Suspense> that a component gets as its children', '/article', '.hint', /\/Hint-[^/]*\.css$/, '17'],
   ]
 
   for (const [what, path, element, file, order] of LATE) {

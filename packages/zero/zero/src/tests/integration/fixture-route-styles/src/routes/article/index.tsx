@@ -1,5 +1,6 @@
 import { Suspense, lazy } from '@pyreon/core'
-import { Panel } from '../../islands'
+import { Hint, Panel } from '../../islands'
+import { Frame } from '../../parts/Frame'
 import '../../styles/article.css'
 
 export const hydrate = 'islands'
@@ -12,6 +13,12 @@ async function LatePanel() {
   return <Panel />
 }
 
+async function LateHint() {
+  await new Promise((done) => setTimeout(done, 20))
+
+  return <Hint />
+}
+
 export default function Article() {
   return (
     <main class="article">
@@ -21,6 +28,11 @@ export default function Article() {
       <Suspense fallback={<p>…</p>}>
         <LatePanel />
       </Suspense>
+      <Frame>
+        <Suspense fallback={<p>…</p>}>
+          <LateHint />
+        </Suspense>
+      </Frame>
     </main>
   )
 }

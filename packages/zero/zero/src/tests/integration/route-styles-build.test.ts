@@ -3,6 +3,7 @@
  * islands that it shows, and no other page's: in the static files and in the answers of the built server.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +13,7 @@ import type { UserConfig } from 'vite'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { ZeroServer } from '../../entry-server'
 import type { ZeroConfig } from '../../types'
+import type { ZeroUserConfig } from '../../vite-plugin'
 import { buildRouteStylesFixture } from './fixture-route-styles/build'
 
 const TIMEOUT_MS = 180_000
@@ -25,13 +27,20 @@ afterEach(() => void vi.unstubAllGlobals())
 
 type Page = (path: string) => Promise<string>
 
-/** Builds the fixture, and answers with the HTML of a path: the file of a static build, else what the server says. */
-async function buildApp(zero: ZeroConfig, vite?: UserConfig, root?: string): Promise<{ dist: string; page: Page }> {
+/** Builds the fixture, and says where it is. */
+async function buildDist(zero: ZeroUserConfig, vite?: UserConfig, root?: string): Promise<string> {
   const dist = mkdtempSync(join(scratch, 'dist-'))
   // This process has loaded @pyreon/* from src; what a build renders with brings its own copy.
   vi.stubEnv('PYREON_SINGLE_INSTANCE', 'silent')
   allowSecondCopyOfRegistered({ rebind: true })
   await buildRouteStylesFixture(dist, zero, vite, root)
+
+  return dist
+}
+
+/** Builds the fixture, and answers with the HTML of a path: the file of a static build, else what the server says. */
+async function buildApp(zero: ZeroConfig, vite?: UserConfig, root?: string): Promise<{ dist: string; page: Page }> {
+  const dist = await buildDist(zero, vite, root)
   if (zero.mode === 'ssg') {
     return { dist, page: async (path) => readFileSync(join(dist, path === '/404' ? '404.html' : join(path, 'index.html')), 'utf8') }
   }
@@ -60,24 +69,38 @@ const stylesOf = (dist: string, html: string, base = '/'): string[] =>
 /**
  * What each page needs, besides the entry's `body` rule and the layouts that come with the routes: what the page
  * imports, in this order, then its islands. The root layout shows the island `Footer`, which loads `Map` with `lazy()`
- * and never runs in the browser, `Panel` shows `Counter`, and the only stylesheet of the island on `/team` is the
- * entry's, which is linked already.
+ * and never runs in the browser, `Panel` shows `Counter`, `Hint` comes late in the children of a component, and the only
+ * stylesheet of the island on `/team` is the entry's, which is linked already.
  */
 const PAGES: [path: string, own: string[], islands: string[]][] = [
   ['/', ['card', 'home'], ['footer', 'map']],
   ['/about', ['card', 'about'], ['footer', 'map']],
   ['/plain', [], ['footer', 'map']],
   ['/live', ['live'], ['counter', 'footer', 'map']],
-  ['/article', ['article'], ['card', 'panel', 'counter', 'footer', 'map']],
+  ['/article', ['article'], ['card', 'panel', 'counter', 'hint', 'footer', 'map']],
   ['/team', ['members'], ['footer', 'map']],
   ['/404', [], ['footer', 'map']],
 ]
 
 /** What an islands-only page needs besides: the layout around `/article` loads `Side` with `lazy()`, the page loads `Quote`. */
-const lazyOf = (path: string, zero: ZeroConfig): string[] => {
+const lazyOf = (path: string, zero: ZeroUserConfig): string[] => {
   if (path === '/article') return ['side', 'quote']
 
-  return zero.routeRules ? ['side'] : []
+  return zero.routeRules?.['/**'] ? ['side'] : []
+}
+
+/** Expects that `html`, the page of a row of `PAGES`, links what it needs, each once: outermost first, its islands last. */
+function expectStyles(dist: string, html: string, [path, ofPage, islands]: (typeof PAGES)[number], zero: ZeroUserConfig): void {
+  const own = [...ofPage, ...lazyOf(path, zero)]
+  const styles = stylesOf(dist, html)
+
+  expect(new Set(styles.slice(0, 4)), path).toEqual(new Set(['entry', 'shell', 'team', 'missing']))
+  expect(styles.slice(4, 4 + own.length), path).toEqual(own)
+  expect(styles.slice(4 + own.length).sort(), path).toEqual([...islands].sort())
+  // A stream sends its head before the last islands render: their links stand in front of them.
+  const late = html.slice(html.indexOf('</head>')).match(/<link rel="stylesheet"[^>]*>/g) ?? []
+  if (zero.ssr?.mode === 'stream') expect(late.every((link) => link.includes(' data-pyreon-late')), path).toBe(true)
+  else expect(late, path).toEqual([])
 }
 
 describe.each<[name: string, zero: ZeroConfig]>([
@@ -93,19 +116,7 @@ describe.each<[name: string, zero: ZeroConfig]>([
 ])('%s', (_name, zero) => {
   it('links the stylesheets of the page, outermost first, then those of its islands, each once', { timeout: TIMEOUT_MS }, async () => {
     const { dist, page } = await buildApp(zero)
-    for (const [path, ofPage, islands] of PAGES) {
-      const own = [...ofPage, ...lazyOf(path, zero)]
-      const html = await page(path)
-      const styles = stylesOf(dist, html)
-
-      expect(new Set(styles.slice(0, 4)), path).toEqual(new Set(['entry', 'shell', 'team', 'missing']))
-      expect(styles.slice(4, 4 + own.length), path).toEqual(own)
-      expect(styles.slice(4 + own.length).sort(), path).toEqual([...islands].sort())
-      // A stream sends its head before the last islands render: their links stand in front of them.
-      const late = html.slice(html.indexOf('</head>')).match(/<link rel="stylesheet"[^>]*>/g) ?? []
-      if (zero.ssr?.mode === 'stream') expect(late.every((link) => link.includes(' data-pyreon-late')), path).toBe(true)
-      else expect(late, path).toEqual([])
-    }
+    for (const row of PAGES) expectStyles(dist, await page(row[0]), row, zero)
     // The pages' images and the files that their stylesheets name are there as well.
     const [picture] = /\/assets\/picture-[\w-]+\.svg/.exec(await page('/')) ?? []
     expect(existsSync(join(dist, picture!))).toBe(true)
@@ -115,6 +126,40 @@ describe.each<[name: string, zero: ZeroConfig]>([
     expect(readdirSync(join(dist, 'assets')).filter((file) => file.startsWith('mail-logo'))).toEqual([])
     // The manifest is this build's own, and the app did not ask for it.
     expect(existsSync(join(dist, '.vite'))).toBe(false)
+  })
+})
+
+describe("`mode: 'auto'`, where the app's API route needs a server", { timeout: TIMEOUT_MS }, () => {
+  /** What the built server answers, in a process of its own: this one has drawn the static pages with the same bundle. */
+  function answersOf(dist: string): Record<string, string> {
+    const script = join(dist, 'ask.mjs')
+    writeFileSync(
+      script,
+      `const { default: server } = await import(${JSON.stringify(pathToFileURL(join(dist, 'server/entry-server.js')).href)})
+const answers = {}
+for (const path of ${JSON.stringify(PAGES.map(([path]) => path))}) answers[path] = await (await server(new Request('http://site.test' + path))).text()
+process.stdout.write(JSON.stringify(answers), () => process.exit(0))`,
+    )
+    const run = spawnSync('node', [script], { encoding: 'utf8', timeout: 20_000, env: { PATH: process.env.PATH, NODE_ENV: 'production' } })
+    expect(run.status, run.stderr).toBe(0)
+
+    return JSON.parse(run.stdout) as Record<string, string>
+  }
+
+  it.each<[name: string, zero: ZeroUserConfig, ofServer: string[]]>([
+    ['every page', { mode: 'auto' }, ['/404']],
+    ['every page, islands-only', { mode: 'auto', ...ISLANDS }, ['/404']],
+    ['a page that only the server renders among them', { mode: 'auto', routeRules: { '/live': { renderMode: 'ssr' } } }, ['/live', '/404']],
+  ])('%s: the file and the answer of the server link the same stylesheets', async (_name, zero, ofServer) => {
+    const dist = await buildDist(zero)
+    const answers = answersOf(dist)
+    for (const row of PAGES) {
+      const [path] = row
+      const file = join(dist, path, 'index.html')
+      expect(existsSync(file), path).toBe(!ofServer.includes(path))
+      expectStyles(dist, answers[path]!, row, zero)
+      if (existsSync(file)) expectStyles(dist, readFileSync(file, 'utf8'), row, zero)
+    }
   })
 })
 
@@ -294,7 +339,7 @@ describe('addresses', { timeout: TIMEOUT_MS }, () => {
     const groups = [{ name: 'pages', test: /src\/routes\/(?:about|live|article\/index)/ }]
     const { dist, page } = await buildApp({ mode: 'ssg' }, { build: { rolldownOptions: { output: { codeSplitting: { groups } } } } })
     const joined = ['about', 'article', 'card', 'footer', 'live', 'map']
-    for (const [path, more] of [['/about', []], ['/live', ['counter']], ['/article', ['counter', 'panel', 'quote', 'side']]] as const) {
+    for (const [path, more] of [['/about', []], ['/live', ['counter']], ['/article', ['counter', 'hint', 'panel', 'quote', 'side']]] as const) {
       expect(stylesOf(dist, await page(path)).slice(4).sort(), path).toEqual([...joined, ...more].sort())
     }
     expect(stylesOf(dist, await page('/plain')).slice(4)).toEqual(['footer', 'map'])
