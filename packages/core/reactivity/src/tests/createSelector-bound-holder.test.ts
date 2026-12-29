@@ -26,6 +26,8 @@
 import { expectCleanUpdate } from '@pyreon/test-utils'
 import { describe, expect, it } from 'vitest'
 import { createSelector } from '../createSelector'
+import { setErrorHandler } from '../effect'
+import { effectScope, setContextOwner } from '../scope'
 import { signal } from '../signal'
 
 /**
@@ -40,6 +42,7 @@ async function countCollected(refs: WeakRef<object>[]): Promise<number> {
     gc()
     await new Promise((r) => setTimeout(r, 0))
   }
+
   return refs.reduce((n, r) => n + (r.deref() === undefined ? 1 : 0), 0)
 }
 
@@ -49,6 +52,7 @@ function makeHeavyUpdater(): (m: boolean) => void {
   const fn = (m: boolean): void => {
     if (m) payload[0] = 1
   }
+
   return fn
 }
 
@@ -238,5 +242,87 @@ describe('createSelector().subscribe() — holder teardown', () => {
       selected.set(11)
       expect(calls).toEqual([])
     }
+  })
+
+  it('RELEASES the place of an updater that has ended, while another key lives on', async () => {
+    const isSelected = createSelector(signal<number | null>(null))
+    const keepAlive = isSelected.subscribe(-1, () => {})
+    const refs: WeakRef<object>[] = []
+    for (let i = 0; i < 300; i++) {
+      const place = effectScope()
+      refs.push(new WeakRef(place))
+      const before = setContextOwner(place)
+      isSelected.subscribe(i, () => {})()
+      setContextOwner(before)
+    }
+    expect(await countCollected(refs)).toBeGreaterThan(290)
+    keepAlive()
+  })
+
+  it('an updater whose first call throws is not subscribed', () => {
+    const selected = signal(0)
+    const isSelected = createSelector(selected)
+    let calls = 0
+    expect(() =>
+      isSelected.subscribe(1, () => {
+        calls++
+        throw new Error('first call')
+      }),
+    ).toThrow('first call')
+    selected.set(1)
+    selected.set(0)
+    expect(calls).toBe(1)
+  })
+
+  it('an updater that selects its own key in the first call hears of it', () => {
+    const selected = signal(0)
+    const isSelected = createSelector(selected)
+    const seen: boolean[] = []
+    isSelected.subscribe(1, (is) => {
+      seen.push(is)
+      if (!is) selected.set(1)
+    })
+    expect(seen).toEqual([false, true])
+  })
+
+  it.each([1, 2])('an updater that throws stops no other one, and only the one that is still there is told (%d for the key)', (count) => {
+    const told: string[] = []
+    setErrorHandler((err) => told.push((err as Error).message))
+    const selected = signal(0)
+    const isSelected = createSelector(selected)
+    const failsLater = (name: string) => (is: boolean) => {
+      if (is) throw new Error(name)
+    }
+    for (let i = 0; i < count; i++) isSelected.subscribe(1, failsLater(`first ${i}`))
+    isSelected.subscribe(2, failsLater('second'))
+    selected.set(1)
+    expect(told).toEqual(count === 1 ? ['first 0'] : ['first 0', 'first 1'])
+
+    // Ended in the update in which it throws: nobody is told.
+    const end = isSelected.subscribe(3, (is) => {
+      if (is) end()
+      if (is) throw new Error('gone')
+    })
+    told.length = 0
+    selected.set(3)
+    expect(told).toEqual([])
+    selected.set(2)
+    expect(told).toEqual(['second'])
+    setErrorHandler(undefined as never)
+  })
+
+  it('an updater that throws for false does not take the news from the key that is selected', () => {
+    const told: string[] = []
+    setErrorHandler((err) => told.push((err as Error).message))
+    const selected = signal(1)
+    const isSelected = createSelector(selected)
+    const seen: boolean[] = []
+    isSelected.subscribe(1, (is) => {
+      if (!is) throw new Error('left')
+    })
+    isSelected.subscribe(2, (is) => void seen.push(is))
+    selected.set(2)
+    expect([seen, told]).toEqual([[false, true], ['left']])
+    setErrorHandler(undefined as never)
   })
 })

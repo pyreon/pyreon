@@ -423,6 +423,36 @@ public struct LayoutConfig {
   }
 }
 
+public struct NameRow: Codable {
+  public var names: [String]
+  public var at: [Double]
+  public var left: Double
+  public var room: Double
+  public var fontSize: Double
+  public var mode: String
+  public init(names: [String], at: [Double], left: Double, room: Double, fontSize: Double, mode: String) {
+    self.names = names
+    self.at = at
+    self.left = left
+    self.room = room
+    self.fontSize = fontSize
+    self.mode = mode
+  }
+}
+
+public struct NameFit: Codable {
+  public var rotate: Double
+  public var every: Int
+  public var slantH: Double
+  public var left: Double
+  public init(rotate: Double, every: Int, slantH: Double, left: Double) {
+    self.rotate = rotate
+    self.every = every
+    self.slantH = slantH
+    self.left = left
+  }
+}
+
 public struct LabelSample: Codable {
   public var widest: Double
   public var need: Double
@@ -2103,9 +2133,11 @@ public struct GeoTransform: Codable {
 public struct GeoLayout: Codable {
   public var regions: [GeoRegion]
   public var transform: GeoTransform
-  public init(regions: [GeoRegion], transform: GeoTransform) {
+  public var box: PyreonChartRect
+  public init(regions: [GeoRegion], transform: GeoTransform, box: PyreonChartRect) {
     self.regions = regions
     self.transform = transform
+    self.box = box
   }
 }
 
@@ -2737,6 +2769,15 @@ public struct BoxplotFrame: Codable {
   public init(domain: Domain, layout: PlotLayout) {
     self.domain = domain
     self.layout = layout
+  }
+}
+
+public struct HeatFrame: Codable {
+  public var plot: PyreonChartRect
+  public var colNames: NameFit
+  public init(plot: PyreonChartRect, colNames: NameFit) {
+    self.plot = plot
+    self.colNames = colNames
   }
 }
 
@@ -3425,6 +3466,8 @@ private let Y_TICK_SPACING = 40.0
 
 private let X_TICK_SPACING = 80.0
 
+private let LABEL_GAP = 6.0
+
 private let POLYGON_CIRCLE_SIDES = 24
 
 private let AREA_MARK_OPACITY = 0.3
@@ -3552,6 +3595,11 @@ public func frameView(_ spec: FrameSpec, _ width: Double, _ height: Double) -> P
     let w = hasW ? w0 : max(0.0, width - x - right)
     let h = hasH ? h0 : max(0.0, height - y - bottom)
     return PyreonChartRect(x: x, y: y, w: max(0.0, w), h: max(0.0, h))
+  }
+
+public func nameOffset(_ width: Double, _ x: Double, _ offset: Double, _ box: PyreonChartRect) -> Double {
+    let right = box.x + box.w - x
+    return right >= 0.0 && width + offset > right && x - box.x > right ? -offset : offset
   }
 
 public func rotated(_ center: PyreonChartPt, _ x: Double, _ y: Double, _ cosA: Double, _ sinA: Double) -> PyreonChartPt { PyreonChartPt(x: center.x + x * cosA - y * sinA, y: center.y + x * sinA + y * cosA) }
@@ -4069,6 +4117,15 @@ public func yPx(_ d: Domain, _ plot: PyreonChartRect, _ v: Double) -> Double { s
 
 public func xPx(_ d: Domain, _ plot: PyreonChartRect, _ v: Double) -> Double { scaleLinear(d, plot.x, plot.x + plot.w, v) }
 
+public func zeroLine(_ d: Domain) -> Double {
+    let low = min(d.min, d.max)
+    let high = max(d.min, d.max)
+    if low > 0.0 {
+      return low
+    }
+    return high < 0.0 ? high : 0.0
+  }
+
 public func niceStep(_ raw: Double) -> Double {
     if raw <= 0.0 {
       return 1.0
@@ -4203,6 +4260,8 @@ public func barThickness(_ slot: Double, _ k: Double, _ gap: Double, _ barWidth:
     let w = (barWidth ?? 0.0)
     return w > 0.0 && w < natural ? w : natural
   }
+
+public func clamp01(_ v: Double) -> Double { v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v }
 
 public func barBand(_ spec: ChartSpec) -> Double {
     let xs = (spec.xValues ?? [])
@@ -5305,13 +5364,60 @@ public func valueTickTarget(_ width: Double, _ height: Double, _ fontSize: Doubl
     return autoTickCount(height - 8.0 - (fontSize + 10.0), Y_TICK_SPACING)
   }
 
+public func fitNames(_ row: NameRow, _ measure: @escaping (String, Double) -> Double) -> NameFit {
+    let n = row.names.count
+    let sample = labelSample(row.names, row.fontSize, LABEL_GAP, measure)
+    let overflow = sample.need > row.room && n > 1
+    if (row.mode == "rotate" && n > 0) || (row.mode == "auto" && overflow) {
+      return slantNames(row, sample.widest, measure)
+    }
+    return NameFit(rotate: 0.0, every: row.mode == "thin" && overflow ? ceilRatio(sample.need, row.room) : 1, slantH: 0.0, left: row.left)
+  }
+
+public func slantNames(_ row: NameRow, _ widest: Double, _ measure: (String, Double) -> Double) -> NameFit {
+    let n = row.names.count
+    let slantH = max(0.0, (widest + row.fontSize) * 0.7071 - row.fontSize)
+    if row.room <= 0.0 {
+      return NameFit(rotate: -45.0, every: 1, slantH: slantH, left: row.left)
+    }
+    let end = row.left + row.room
+    let everyIn = { (room: Double) -> Int in ceilRatio(row.fontSize * 1.3 * Double(n), room) }
+    var every = 0
+    var next = everyIn(row.room)
+    var left = row.left
+    while next > every {
+      every = next
+      left = row.left
+      var i = 0
+      while i < n {
+        let share = i < row.at.count ? row.at[i] : (Double(i) + 0.5) / Double(n)
+        let reach = (measure(row.names[i], row.fontSize) + row.fontSize / 2.0) * 0.7071
+        if share < 1.0 {
+          left = max(left, (reach - end * share) / (1.0 - share))
+        }
+        i = pyreonAdd(i, every)
+      }
+      left = min(left, row.left + row.room / 2.0)
+      next = everyIn(end - left)
+    }
+    return NameFit(rotate: -45.0, every: every, slantH: slantH, left: left)
+  }
+
+public func fitRows(_ count: Int, _ height: Double, _ fontSize: Double) -> Int {
+    if count < 1 || height <= 0.0 {
+      return 1
+    }
+    let bandH = height / Double(count)
+    let perLabel = fontSize + 2.0
+    return bandH < perLabel ? ceilRatio(perLabel, bandH) : 1
+  }
+
 public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Double) -> Double) -> PlotLayout {
     let padTop = 8.0
     let padRight = 12.0
-    let labelGap = 6.0
     let tickLen = 4.0
     let yCount = cfg.yTickCount > 0.0 ? cfg.yTickCount : valueTickTarget(cfg.width, cfg.height, cfg.fontSize, cfg.horizontal == true)
-    let titleH = cfg.fontSize + labelGap
+    let titleH = cfg.fontSize + LABEL_GAP
     let isLog = cfg.yLog == true
     let hasViewY = cfg.yViewTicks != nil
     let hasViewX = cfg.xViewTicks != nil
@@ -5325,7 +5431,7 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     let yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
     let widest = yProvisional.widest
     let yTitleH = (cfg.yTitle.map { yTitle in yTitle != "" && cfg.showYAxis ? titleH : 0.0 } ?? 0.0)
-    let yBand = (cfg.showYAxis ? widest + labelGap + tickLen : 0.0) + yTitleH
+    let yBand = (cfg.showYAxis ? widest + LABEL_GAP + tickLen : 0.0) + yTitleH
     let xTitleH = (cfg.xTitle.map { xTitle in xTitle != "" && cfg.showXAxis ? titleH : 0.0 } ?? 0.0)
     let y2dom = (cfg.y2Domain ?? Domain(min: 0.0, max: 1.0))
     let hasY2 = cfg.y2Domain != nil && cfg.horizontal != true && cfg.showYAxis
@@ -5340,45 +5446,21 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     }
     let y2TitleH = hasY2 && (cfg.y2Title.map { y2Title in y2Title != "" } ?? false) ? titleH : 0.0
     let left = yBand
-    let right = (hasY2 ? widest2 + labelGap + tickLen : padRight) + y2TitleH + ((cfg.rightReserve ?? 0.0))
+    let right = (hasY2 ? widest2 + LABEL_GAP + tickLen : padRight) + y2TitleH + ((cfg.rightReserve ?? 0.0))
     let provisionalW = max(0.0, cfg.width - left - right)
     let xCount = cfg.xTickCount > 0.0 ? cfg.xTickCount : autoTickCount(provisionalW, X_TICK_SPACING)
+    let hasNames = cfg.showXAxis && cfg.horizontal != true
+    let xNumbers = hasNames && cfg.categories.count == 0 ? numericXTicks(0.0, provisionalW, xCount) : []
     let mode = (cfg.xLabels ?? "auto")
-    var rotate = 0.0
-    var every = 1
-    var slantH = 0.0
-    if cfg.showXAxis && cfg.horizontal != true {
-      let xLabels = cfg.categories.count > 0 ? cfg.categories : numericXTicks(0.0, provisionalW, xCount).map({ t in t.label })
-      let xSample = labelSample(xLabels, cfg.fontSize, labelGap, measure)
-      let need = xSample.need
-      let widestX = xSample.widest
-      let overflow = need > provisionalW && xLabels.count > 1
-      let wantRotate = mode == "rotate" || (mode == "auto" && overflow && cfg.categories.count > 0)
-      if wantRotate && xLabels.count > 0 {
-        rotate = -45.0
-        slantH = (widestX + cfg.fontSize) * 0.7071 - cfg.fontSize
-        if slantH < 0.0 {
-          slantH = 0.0
-        }
-        let bandW = provisionalW / Double(xLabels.count)
-        let perLabel = cfg.fontSize * 1.3
-        if bandW < perLabel && bandW > 0.0 {
-          every = ceilRatio(perLabel, bandW)
-        }
-      } else {
-        if mode != "all" && overflow && (mode == "thin" || mode == "auto") {
-          every = ceilRatio(need, provisionalW)
-        }
-      }
-    }
+    let fit = fitNames(NameRow(names: hasNames && cfg.categories.count > 0 ? cfg.categories : xNumbers.map({ t in t.label }), at: xNumbers.map({ t in t.pos / provisionalW }), left: left, room: provisionalW, fontSize: cfg.fontSize, mode: mode == "auto" && cfg.categories.count == 0 ? "thin" : mode), measure)
     var edgeLeft = 0.0
     var edgeRight = 0.0
-    if cfg.showXAxis && rotate == 0.0 && (cfg.horizontal == true || cfg.categories.count == 0) {
-      let edgeTicks = cfg.horizontal == true ? makeTicks(cfg.yDomain, 0.0, provisionalW, yCount, cfg.yFormat) : numericXTicks(0.0, provisionalW, xCount)
+    if cfg.showXAxis && fit.rotate == 0.0 && (cfg.horizontal == true || cfg.categories.count == 0) {
+      let edgeTicks = cfg.horizontal == true ? makeTicks(cfg.yDomain, 0.0, provisionalW, yCount, cfg.yFormat) : xNumbers
       for tick in edgeTicks {
         let half = measure(tick.label, cfg.fontSize) / 2.0
-        let overLeft = half - tick.pos + labelGap
-        let overRight = tick.pos + half - provisionalW + labelGap
+        let overLeft = half - tick.pos + LABEL_GAP
+        let overRight = tick.pos + half - provisionalW + LABEL_GAP
         if half > tick.pos && overLeft > edgeLeft {
           edgeLeft = overLeft
         }
@@ -5387,30 +5469,22 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
         }
       }
     }
-    let leftG = max(left, edgeLeft)
+    let leftG = max(fit.left, edgeLeft)
     let rightG = max(right, edgeRight)
-    let bottom = (cfg.showXAxis ? cfg.fontSize + labelGap + slantH + tickLen : 0.0) + xTitleH
+    let bottom = (cfg.showXAxis ? cfg.fontSize + LABEL_GAP + fit.slantH + tickLen : 0.0) + xTitleH
     let gutters = Gutters(left: leftG, right: rightG, top: padTop, bottom: bottom)
     let plot = PyreonChartRect(x: leftG, y: padTop, w: max(0.0, cfg.width - leftG - rightG), h: max(0.0, cfg.height - padTop - bottom))
     if cfg.horizontal == true {
       let bandY = numericY ? numericXTicks(plot.y, plot.y + plot.h, autoTickCount(plot.h, Y_TICK_SPACING)) : bandTicksY(cfg.categories, plot)
       let yTicks = cfg.showYAxis ? bandY : []
       let xTicks = cfg.showXAxis ? makeTicks(cfg.yDomain, plot.x, plot.x + plot.w, yCount, cfg.yFormat) : []
-      var yEvery = 1
-      let nCat = cfg.categories.count
-      if nCat > 0 && plot.h > 0.0 {
-        let bandH = plot.h / Double(nCat)
-        let perLabel = cfg.fontSize + 2.0
-        if bandH < perLabel {
-          yEvery = ceilRatio(perLabel, bandH)
-        }
-      }
+      let yEvery = fitRows(cfg.categories.count, plot.h, cfg.fontSize)
       return PlotLayout(plot: plot, xTicks: xTicks, yTicks: yTicks, y2Ticks: [], xDomainUsed: cfg.xDomain, xLabelRotate: 0.0, xLabelEvery: 1, yLabelEvery: yEvery, gutters: gutters)
     }
     let yTicks = cfg.showYAxis ? valueTicksY(plot.y + plot.h, plot.y) : []
     let xTicks = cfg.showXAxis ? cfg.categories.count > 0 ? bandTicks(cfg.categories, plot) : numericXTicks(plot.x, plot.x + plot.w, xCount) : []
     let y2Ticks = hasY2 ? makeTicks(y2dom, plot.y + plot.h, plot.y, yCount, cfg.y2Format) : []
-    return PlotLayout(plot: plot, xTicks: xTicks, yTicks: yTicks, y2Ticks: y2Ticks, xDomainUsed: cfg.xDomain, xLabelRotate: rotate, xLabelEvery: every, yLabelEvery: 1, gutters: gutters)
+    return PlotLayout(plot: plot, xTicks: xTicks, yTicks: yTicks, y2Ticks: y2Ticks, xDomainUsed: cfg.xDomain, xLabelRotate: fit.rotate, xLabelEvery: fit.every, yLabelEvery: 1, gutters: gutters)
   }
 
 public func labelSample(_ labels: [String], _ fontSize: Double, _ gap: Double, _ measure: (String, Double) -> Double) -> LabelSample {
@@ -5511,7 +5585,7 @@ public func layoutBars(_ values: [Double], _ plot: PyreonChartRect, _ yDomain: D
     let ratio = gapRatio < 0.0 ? 0.0 : gapRatio > 0.9 ? 0.9 : gapRatio
     let band = plot.w / Double(n)
     let bw = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
-    let zero = yDomain.min < 0.0 && yDomain.max > 0.0 ? 0.0 : yDomain.min
+    let zero = zeroLine(yDomain)
     let zeroY = yPx(yDomain, plot, zero)
     for i in 0..<n {
       let raw = values[i]
@@ -5584,7 +5658,7 @@ public func layoutBarsH(_ values: [Double], _ plot: PyreonChartRect, _ vDomain: 
     let ratio = gapRatio < 0.0 ? 0.0 : gapRatio > 0.9 ? 0.9 : gapRatio
     let band = plot.h / Double(n)
     let bh = barThickness(band * (1.0 - ratio), 1.0, 0.0, barWidth)
-    let zero = vDomain.min < 0.0 && vDomain.max > 0.0 ? 0.0 : vDomain.min
+    let zero = zeroLine(vDomain)
     let zeroX = xPx(vDomain, plot, zero)
     for i in 0..<n {
       let raw = values[i]
@@ -5786,7 +5860,7 @@ public func layoutGroupedBarsH(_ seriesValues: [[Double]], _ plot: PyreonChartRe
     let gapH = max(0.0, (barGap ?? 0.0))
     let barH = barThickness(band * (1.0 - ratio), countOf(k), gapH, barWidth)
     let pitchH = barH * (1.0 + gapH)
-    let zero = vDomain.min < 0.0 && vDomain.max > 0.0 ? 0.0 : vDomain.min
+    let zero = zeroLine(vDomain)
     let zeroX = xPx(vDomain, plot, zero)
     for i in 0..<n {
       let gy = plot.y + band * Double(i) + (band - (barH + pitchH * (countOf(k) - 1.0))) / 2.0
@@ -5833,7 +5907,7 @@ public func layoutGroupedBars(_ seriesValues: [[Double]], _ plot: PyreonChartRec
     let gapW = max(0.0, (barGap ?? 0.0))
     let barW = barThickness(band * (1.0 - ratio), countOf(k), gapW, barWidth)
     let pitchW = barW * (1.0 + gapW)
-    let zero = yDomain.min < 0.0 && yDomain.max > 0.0 ? 0.0 : yDomain.min
+    let zero = zeroLine(yDomain)
     let zeroY = yPx(yDomain, plot, zero)
     for i in 0..<n {
       let gx = plot.x + band * Double(i) + (band - (barW + pitchW * (countOf(k) - 1.0))) / 2.0
@@ -6324,6 +6398,13 @@ public func themeCorners(_ radius: Double, _ positive: Bool, _ horizontal: Bool)
 
 public func valueLabel(_ text: String, _ at: PyreonChartPt, _ align: String, _ baseline: String, _ t: ChartTheme) -> PyreonDrawCmd { PyreonDrawCmd(kind: "text", fill: t.label, text: text, at: at, size: t.fontSize, align: align, baseline: baseline) }
 
+public func barLabel(_ text: String, _ r: PyreonChartRect, _ positive: Bool, _ horizontal: Bool, _ t: ChartTheme) -> PyreonDrawCmd {
+    if horizontal {
+      return valueLabel(text, PyreonChartPt(x: positive ? r.x + r.w + 4.0 : r.x - 4.0, y: r.y + r.h / 2.0), positive ? "start" : "end", "middle", t)
+    }
+    return valueLabel(text, PyreonChartPt(x: r.x + r.w / 2.0, y: positive ? r.y - 4.0 : r.y + r.h + 4.0), "middle", positive ? "bottom" : "top", t)
+  }
+
 public func keyedLabel(_ key: String, _ cmd: PyreonDrawCmd) -> PyreonDrawCmd {
     switch cmd.kind {
       case "text":
@@ -6753,12 +6834,8 @@ public func waterfallLaid(_ spec: ChartSpec, _ values: [Double], _ plot: PyreonC
     return layoutWaterfall(values, bf.frame, dom, (spec.barCategoryGap ?? 0.25), spec.barWidth).map({ st in ({ var c = st; c.rect = shiftRect(st.rect, bf.shifts, st.datumIndex, false); return c }()) })
   }
 
-public func stackGrowLine(_ dom: Domain) -> Double { dom.min <= 0.0 && dom.max >= 0.0 ? 0.0 : dom.min > 0.0 ? dom.min : dom.max }
-
-public func barGrowLine(_ dom: Domain) -> Double { dom.min < 0.0 && dom.max > 0.0 ? 0.0 : dom.min }
-
 public func growEdgeRect(_ r: PyreonChartRect, _ dom: Domain, _ plot: PyreonChartRect, _ horizontal: Bool) -> PyreonChartRect {
-    let zero = stackGrowLine(dom)
+    let zero = zeroLine(dom)
     if horizontal {
       let zx = xPx(dom, plot, zero)
       let ex = r.x >= zx - 0.5 ? r.x : r.x + r.w
@@ -6783,7 +6860,7 @@ public func renderChart(_ spec: ChartSpec, _ measure: @escaping (String, Double)
 
 public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Double, _ l: PlotLayout) -> [PyreonDrawCmd] {
     let spec = geometrySpec(raw)
-    let printed = { (k: Int, i: Int) -> Double in raw.series[k].values[i] }
+    let printed = { (k: Int, i: Int) -> Double in i < raw.series[k].values.count ? raw.series[k].values[i] : Double.nan }
     let yDomain = resolveYDomain(spec)
     let useY2 = hasRightAxis(spec)
     let y2Domain = useY2 ? resolveY2Domain(spec) : yDomain
@@ -6922,12 +6999,13 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         }
       }
     }
-    let stackedSeries = spec.series.filter({ s in s.kind == "stacked" })
+    let stackedAt = indicesOf(spec, "stacked")
+    let stackedSeries = stackedAt.map({ k in spec.series[k] })
     if stackedSeries.count > 0 {
       let stackSegs = spec.horizontal == true ? setLaidH(spec, "stacked", plot, yDomain) : setLaid(spec, "stacked", plot, yDomain)
       let fmtS = (spec.yFormat ?? plain)
       for seg in stackSegs {
-        let rS = growSegment(seg.rect, stackGrowLine(yDomain))
+        let rS = growSegment(seg.rect, zeroLine(yDomain))
         let gS = seriesGradient(stackedSeries[seg.seriesIndex].gradient, plot)
         let cmdS = rectCmd(rS, stateFill(stackedSeries[seg.seriesIndex], seg.datumIndex, stackedSeries[seg.seriesIndex].color), stackedSeries[seg.seriesIndex].corners, gS.stops.count == 0 ? nil : gS, stackedSeries[seg.seriesIndex].pattern)
         out.append(seg.datumIndex < rowKeys.count ? keyedBar(rowKeys[seg.datumIndex], growEdgeRect(seg.rect, yDomain, plot, spec.horizontal == true), cmdS) : cmdS)
@@ -6935,18 +7013,20 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         if lvlS > 0 {
           out.append(emphasisOutline(rS, lvlS, t.label))
         }
-        if stackedSeries[seg.seriesIndex].showValues == true && progress >= 1.0 {
-          let labS = valueLabel(fmtS(seg.value), PyreonChartPt(x: rS.x + rS.w / 2.0, y: rS.y + rS.h / 2.0), "middle", "middle", t)
+        let vS = raw.stackNormalize == true ? seg.value : printed(stackedAt[seg.seriesIndex], seg.datumIndex)
+        if stackedSeries[seg.seriesIndex].showValues == true && progress >= 1.0 && isFiniteValue(vS) {
+          let labS = valueLabel(fmtS(vS), PyreonChartPt(x: rS.x + rS.w / 2.0, y: rS.y + rS.h / 2.0), "middle", "middle", t)
           out.append(seg.datumIndex < rowKeys.count ? keyedLabel(rowKeys[seg.datumIndex], labS) : labS)
         }
       }
     }
-    let groupedSeries = spec.series.filter({ s in s.kind == "grouped" })
+    let groupedAt = indicesOf(spec, "grouped")
+    let groupedSeries = groupedAt.map({ k in spec.series[k] })
     if groupedSeries.count > 0 {
       let groupSegs = spec.horizontal == true ? setLaidH(spec, "grouped", plot, yDomain) : setLaid(spec, "grouped", plot, yDomain)
       let fmtG = (spec.yFormat ?? plain)
       for seg in groupSegs {
-        let rG = growSegment(seg.rect, barGrowLine(yDomain))
+        let rG = growSegment(seg.rect, zeroLine(yDomain))
         let gG = seriesGradient(groupedSeries[seg.seriesIndex].gradient, plot)
         let cmdG = rectCmd(rG, stateFill(groupedSeries[seg.seriesIndex], seg.datumIndex, groupedSeries[seg.seriesIndex].color), groupedSeries[seg.seriesIndex].corners, gG.stops.count == 0 ? nil : gG, groupedSeries[seg.seriesIndex].pattern)
         out.append(seg.datumIndex < rowKeys.count ? keyedBar(rowKeys[seg.datumIndex], growEdgeRect(seg.rect, yDomain, plot, spec.horizontal == true), cmdG) : cmdG)
@@ -6954,16 +7034,18 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         if lvlG > 0 {
           out.append(emphasisOutline(rG, lvlG, t.label))
         }
-        if groupedSeries[seg.seriesIndex].showValues == true && progress >= 1.0 {
-          let labG = valueLabel(fmtG(seg.value), PyreonChartPt(x: rG.x + rG.w / 2.0, y: seg.value < 0.0 ? rG.y + rG.h + 4.0 : rG.y - 4.0), "middle", seg.value < 0.0 ? "top" : "bottom", t)
+        let vG = printed(groupedAt[seg.seriesIndex], seg.datumIndex)
+        if groupedSeries[seg.seriesIndex].showValues == true && progress >= 1.0 && isFiniteValue(vG) {
+          let labG = barLabel(fmtG(vG), rG, growsToward(spec, groupedSeries[seg.seriesIndex], vG), spec.horizontal == true, t)
           out.append(seg.datumIndex < rowKeys.count ? keyedLabel(rowKeys[seg.datumIndex], labG) : labG)
         }
       }
     }
-    let areaStack = spec.horizontal == true ? [] : spec.series.filter({ s in s.kind == "stackedArea" })
+    let areaAt = spec.horizontal == true ? [] : indicesOf(spec, "stackedArea")
+    let areaStack = areaAt.map({ k in spec.series[k] })
     if areaStack.count > 0 {
       let levels = levelsOf(areaStack)
-      let origin = yDomain.min > 0.0 ? yDomain.min : yDomain.max < 0.0 ? yDomain.max : 0.0
+      let origin = zeroLine(yDomain)
       for k in 0..<areaStack.count {
         let sA = areaStack[k]
         let top = levels.tops[k]
@@ -6990,7 +7072,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
           if sA.showValues == true && progress >= 1.0 {
             let fmtA = (spec.yFormat ?? plain)
             for i in 0..<upper.count {
-              let v = i < sA.values.count ? sA.values[i] : Double.nan
+              let v = printed(areaAt[k], i)
               if !isFiniteValue(v) {
                 continue
               }
@@ -7022,7 +7104,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         let rects = barsLaidH(spec, sIdx, plot, yDomain)
         for ri in 0..<rects.count {
           let r = rects[ri]
-          let grown = growRectH(r, barGrowLine(yDomain))
+          let grown = growRectH(r, zeroLine(yDomain))
           let fillH = stateFill(s, ri, s.color)
           if s.symbol == nil {
             let cmdH = rectCmd(grown, fillH, (s.corners ?? themeCorners(spec.theme.radius, growsToward(spec, s, ((s.values.indices.contains(ri) ? s.values[ri] : nil) ?? 0.0)), true)), sGrad, s.pattern)
@@ -7036,7 +7118,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         for i in 0..<rects.count {
           let lvl = seriesEmphasisLevel(spec, s, i)
           if lvl > 0 {
-            out.append(emphasisOutline(growRectH(rects[i], barGrowLine(yDomain)), lvl, t.label))
+            out.append(emphasisOutline(growRectH(rects[i], zeroLine(yDomain)), lvl, t.label))
           }
         }
         if s.showValues == true && progress >= 1.0 {
@@ -7047,7 +7129,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             if !isFiniteValue(v) {
               continue
             }
-            let labH = valueLabel(fmt(v), PyreonChartPt(x: v < 0.0 ? r.x - 4.0 : r.x + r.w + 4.0, y: r.y + r.h / 2.0), v < 0.0 ? "end" : "start", "middle", t)
+            let labH = barLabel(fmt(v), r, growsToward(spec, s, v), true, t)
             out.append(i < rowKeys.count ? keyedLabel(rowKeys[i], labH) : labH)
           }
         }
@@ -7057,7 +7139,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         let rects = barsLaid(spec, sIdx, plot, sDomain)
         for ri in 0..<rects.count {
           let r = rects[ri]
-          let grown = growRect(r, sDomain, barGrowLine(sDomain))
+          let grown = growRect(r, sDomain, zeroLine(sDomain))
           let fillV = stateFill(s, ri, s.color)
           if s.symbol == nil {
             let cmdV = rectCmd(grown, fillV, (s.corners ?? themeCorners(spec.theme.radius, growsToward(spec, s, ((s.values.indices.contains(ri) ? s.values[ri] : nil) ?? 0.0)), false)), sGrad, s.pattern)
@@ -7071,7 +7153,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
         for i in 0..<rects.count {
           let lvl = seriesEmphasisLevel(spec, s, i)
           if lvl > 0 {
-            out.append(emphasisOutline(growRect(rects[i], sDomain, barGrowLine(sDomain)), lvl, t.label))
+            out.append(emphasisOutline(growRect(rects[i], sDomain, zeroLine(sDomain)), lvl, t.label))
           }
         }
         if s.showValues == true && progress >= 1.0 {
@@ -7082,7 +7164,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             if !isFiniteValue(v) {
               continue
             }
-            let labV = valueLabel(fmt(v), PyreonChartPt(x: r.x + r.w / 2.0, y: v < 0.0 ? r.y + r.h + 4.0 : r.y - 4.0), "middle", v < 0.0 ? "top" : "bottom", t)
+            let labV = barLabel(fmt(v), r, growsToward(spec, s, v), false, t)
             out.append(i < rowKeys.count ? keyedLabel(rowKeys[i], labV) : labV)
           }
         }
@@ -7108,7 +7190,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
             if s.showValues == true && progress >= 1.0 {
               let fmt = (spec.yFormat ?? plain)
               let v = printed(sIdx, st.datumIndex)
-              let labW = valueLabel(fmt(v), PyreonChartPt(x: st.rect.x + st.rect.w / 2.0, y: v < 0.0 ? st.rect.y + st.rect.h + 4.0 : st.rect.y - 4.0), "middle", v < 0.0 ? "top" : "bottom", t)
+              let labW = barLabel(fmt(v), st.rect, growsToward(spec, s, v), false, t)
               out.append(st.datumIndex < rowKeys.count ? keyedLabel(rowKeys[st.datumIndex], labW) : labW)
             }
           }
@@ -7189,7 +7271,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
                     for p in pts {
                       poly.append(p)
                     }
-                    let baseY = yPx(sDomain, plot, sDomain.min)
+                    let baseY = yPx(sDomain, plot, zeroLine(sDomain))
                     poly.append(PyreonChartPt(x: pts[pyreonSub(pts.count, 1)].x, y: baseY))
                     poly.append(PyreonChartPt(x: pts[0].x, y: baseY))
                     out.append(polygonCmd(poly, withAlpha(s.color, (s.areaOpacity ?? AREA_MARK_OPACITY)), sGrad, s.pattern))
@@ -10619,7 +10701,7 @@ public func layoutGraph(_ nodes: [GraphNode], _ links: [GraphLink], _ box: Pyreo
 
 public func graphAt(_ n: GraphLayoutNode, _ cx: Double, _ cy: Double, _ progress: Double) -> PyreonChartPt { PyreonChartPt(x: cx + (n.at.x - cx) * progress, y: cy + (n.at.y - cy) * progress) }
 
-public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options: GraphOptions? = nil) -> [PyreonDrawCmd] {
+public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options: GraphOptions? = nil, _ measure: ((String, Double) -> Double)? = nil) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
     let rawP = (options?.progress ?? 1.0)
     let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
@@ -10629,6 +10711,7 @@ public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options
     let showLabels = (options?.showLabels ?? false)
     let fontSize = (options?.fontSize ?? 11.0)
     let labelColor = (options?.labelColor ?? "#334155")
+    let m = (measure ?? approxTextWidth)
     var maxLink = 0.0
     for l in layout.links {
       let v = (l.value ?? -1.0)
@@ -10646,7 +10729,8 @@ public func renderGraph(_ layout: GraphLayout, _ box: PyreonChartRect, _ options
       if !showLabels || progress < 1.0 {
         continue
       }
-      out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: nd.name, at: PyreonChartPt(x: nd.at.x + nd.radius + 3.0, y: nd.at.y), size: fontSize, align: "start", baseline: "middle"))
+      let dx = nameOffset(m(nd.name, fontSize), nd.at.x, nd.radius + 3.0, box)
+      out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: nd.name, at: PyreonChartPt(x: nd.at.x + dx, y: nd.at.y), size: fontSize, align: dx < 0.0 ? "end" : "start", baseline: "middle"))
     }
     return out
   }
@@ -11104,7 +11188,7 @@ public func layoutGeoShapes(_ shapes: [GeoShape], _ box: PyreonChartRect, _ opti
       let fills = rings.enumerated().map({ (ri, ring) in bridgeHoles(ring, holes.enumerated().filter({ (k, _h) in k < host.count && host[k] == ri }).map({ $0.element })) })
       return GeoRegion(name: r.name, label: (r.label ?? r.name), rings: rings, holes: holes, fills: fills, holeHost: host, centroid: centroid, bbox: bbox)
     })
-    return GeoLayout(regions: regions, transform: GeoTransform(minX: minX, maxY: maxY, scale: scale, ox: ox, oy: oy, projection: projection, params: geoOptionParams(projection, options)))
+    return GeoLayout(regions: regions, transform: GeoTransform(minX: minX, maxY: maxY, scale: scale, ox: ox, oy: oy, projection: projection, params: geoOptionParams(projection, options)), box: box)
   }
 
 public func geoRoamZoom(_ view: GeoView, _ factor: Double, _ px: Double, _ py: Double, _ box: PyreonChartRect, _ minZoom: Double, _ maxZoom: Double) -> GeoView {
@@ -11159,8 +11243,7 @@ public func renderGeoAligned(_ layout: GeoLayout, _ aligned: [Double], _ options
     let lo = dom.min
     let hi = dom.max
     let span = hi - lo
-    let rawP = (options?.progress ?? 1.0)
-    let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+    let progress = clamp01((options?.progress ?? 1.0))
     let fontSize = (options?.fontSize ?? 10.0)
     let labelColor = (options?.labelColor ?? "#1e293b")
     let m = (measure ?? approxTextWidth)
@@ -11176,7 +11259,7 @@ public func renderGeoAligned(_ layout: GeoLayout, _ aligned: [Double], _ options
       let has = isFiniteNumber(v) && progress > 0.0
       let t = !has ? 0.0 : span <= 0.0 ? 1.0 : ((v - lo) / span) * progress
       let hatched = !has && anyValue && ((options?.hatchColor ?? "")) != ""
-      let fill = !has ? emptyColor : visualOutside(v, options?.inRange, options?.outBands) ? (options?.outColor ?? "#cccccc") : rampColor(stops, t < 0.0 ? 0.0 : t > 1.0 ? 1.0 : t)
+      let fill = !has ? emptyColor : visualOutside(v, options?.inRange, options?.outBands) ? (options?.outColor ?? "#cccccc") : rampColor(stops, clamp01(t))
       let hatch = hatched ? PyreonChartPattern(kind: "diagonal", color: (options?.hatchColor ?? "#64748b"), spacing: 5.0, width: 1.0) : nil
       for ring in r.fills {
         out.append(PyreonDrawCmd(kind: "polygon", fill: fill, pattern: hatch, points: ring))
@@ -11701,8 +11784,7 @@ public func greatCircleDegrees(_ a: GeoCoordinate, _ b: GeoCoordinate) -> Double
 
 public func renderGeoFlows(_ layout: GeoLayout, _ flows: [GeoFlow], _ options: GeoFlowOptions? = nil) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
-    let rawP = (options?.progress ?? 1.0)
-    let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+    let progress = clamp01((options?.progress ?? 1.0))
     if progress <= 0.0 {
       return out
     }
@@ -11918,14 +12000,14 @@ public func geoOverlayPointRadii(_ points: [GeoOverlayPoint], _ base: Double) ->
     return out
   }
 
-public func renderGeoOverlayPoints(_ layout: GeoLayout, _ points: [GeoOverlayPoint], _ options: GeoOverlayOptions? = nil) -> [PyreonDrawCmd] {
+public func renderGeoOverlayPoints(_ layout: GeoLayout, _ points: [GeoOverlayPoint], _ options: GeoOverlayOptions? = nil, _ measure: ((String, Double) -> Double)? = nil) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
     let base = (options?.radius ?? 5.0)
     let color = (options?.color ?? "#b42318")
-    let rawP = (options?.progress ?? 1.0)
-    let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+    let progress = clamp01((options?.progress ?? 1.0))
     let fontSize = (options?.fontSize ?? 10.0)
     let labelColor = (options?.labelColor ?? "#1e293b")
+    let m = (measure ?? approxTextWidth)
     let radii = geoOverlayPointRadii(points, base)
     for i in 0..<points.count {
       let p = points[i]
@@ -11938,7 +12020,8 @@ public func renderGeoOverlayPoints(_ layout: GeoLayout, _ points: [GeoOverlayPoi
       }
       out.append(PyreonDrawCmd(kind: "circle", fill: fill, center: at, radius: r))
       if options?.showLabels == true && progress >= 1.0 && p.name != nil {
-        out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: p.name, at: PyreonChartPt(x: at.x + r + 3.0, y: at.y), size: fontSize, align: "start", baseline: "middle"))
+        let dx = nameOffset(m((p.name ?? ""), fontSize), at.x, r + 3.0, layout.box)
+        out.append(PyreonDrawCmd(kind: "text", fill: labelColor, text: p.name, at: PyreonChartPt(x: at.x + dx, y: at.y), size: fontSize, align: dx < 0.0 ? "end" : "start", baseline: "middle"))
       }
     }
     return out
@@ -11947,8 +12030,7 @@ public func renderGeoOverlayPoints(_ layout: GeoLayout, _ points: [GeoOverlayPoi
 public func renderGeoOverlayPaths(_ layout: GeoLayout, _ paths: [GeoOverlayPath], _ options: GeoOverlayOptions? = nil) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
     let color = (options?.color ?? "#b42318")
-    let rawP = (options?.progress ?? 1.0)
-    let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+    let progress = clamp01((options?.progress ?? 1.0))
     for path in paths {
       let pts = path.coords.map({ c in geoProject(layout.transform, c.lon, c.lat) })
       if pts.count < 2 || progress <= 0.0 {
@@ -12003,7 +12085,7 @@ public func renderGeoHeat(_ layout: GeoLayout, _ points: [GeoHeatPoint], _ stops
       seen = pyreonAdd(seen, 1)
     }
     let span = hi - lo
-    let alpha = progress < 0.0 ? 0.0 : progress > 1.0 ? 1.0 : progress
+    let alpha = clamp01(progress)
     let ramp = stops.count > 0 ? stops : ["#3b82f6", "#facc15", "#ef4444"]
     for p in points {
       let at = geoProject(layout.transform, p.lon, p.lat)
@@ -12023,7 +12105,7 @@ public func geoHeatStops(_ stops: [String], _ fallback: [String]?) -> [String] {
 
 public func renderGeoPies(_ layout: GeoLayout, _ pies: [GeoPie], _ progress: Double) -> [PyreonDrawCmd] {
     var out: [PyreonDrawCmd] = []
-    let t = progress < 0.0 ? 0.0 : progress > 1.0 ? 1.0 : progress
+    let t = clamp01(progress)
     for pie in pies {
       let at = geoProject(layout.transform, pie.lon, pie.lat)
       let inner = pie.radius * (pie.innerRadius < 0.0 ? 0.0 : pie.innerRadius > 0.95 ? 0.95 : pie.innerRadius)
@@ -12042,7 +12124,7 @@ public func renderGeoTrails(_ layout: GeoLayout, _ paths: [GeoOverlayPath], _ tr
     let period = trail.period > 0.0 ? trail.period : 4.0
     let cycles = time / period
     let phase = cycles - floor(Double(cycles))
-    let share = trail.trailLength < 0.0 ? 0.0 : trail.trailLength > 1.0 ? 1.0 : trail.trailLength
+    let share = clamp01(trail.trailLength)
     for path in paths {
       let pts = path.coords.map({ c in geoProject(layout.transform, c.lon, c.lat) })
       if pts.count < 2 {
@@ -13032,7 +13114,7 @@ public func heatGridFrom(_ xs: [String], _ ys: [String], _ values: [Double]) -> 
     return buildHeatGrid(cols, rows, colOf, rowOf, vals)
   }
 
-public func heatPlotFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: Double, _ measure: (String, Double) -> Double) -> PyreonChartRect {
+public func heatFrameFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: Double, _ measure: @escaping (String, Double) -> Double) -> HeatFrame {
     var widest = 0.0
     for r in grid.rows {
       let lw = measure(r, fontSize)
@@ -13040,13 +13122,19 @@ public func heatPlotFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: 
         widest = lw
       }
     }
-    let left = widest + 8.0
-    let bottom = fontSize + 8.0
-    return PyreonChartRect(x: left, y: 4.0, w: max(0.0, w - left - 4.0), h: max(0.0, h - 4.0 - bottom))
+    let rowsW = widest + 8.0
+    let colNames = fitNames(NameRow(names: grid.cols, at: [], left: rowsW, room: max(0.0, w - rowsW - 4.0), fontSize: fontSize, mode: "auto"), measure)
+    let left = colNames.left
+    let bottom = fontSize + 8.0 + colNames.slantH
+    return HeatFrame(plot: PyreonChartRect(x: left, y: 4.0, w: max(0.0, w - left - 4.0), h: max(0.0, h - 4.0 - bottom)), colNames: colNames)
   }
 
+public func heatPlotFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: Double, _ measure: @escaping (String, Double) -> Double) -> PyreonChartRect { heatFrameFor(grid, w, h, fontSize, measure).plot }
+
 public func renderHeatChart(_ grid: HeatGrid, _ w: Double, _ h: Double, _ theme: ChartTheme, _ stops: [String], _ gap: Double, _ measure: @escaping (String, Double) -> Double, _ progress: Double? = nil, _ selection: HeatSelection? = nil) -> [PyreonDrawCmd] {
-    let plot = heatPlotFor(grid, w, h, theme.fontSize, measure)
+    let frame = heatFrameFor(grid, w, h, theme.fontSize, measure)
+    let plot = frame.plot
+    let colNames = frame.colNames
     var cmds: [PyreonDrawCmd] = []
     let cells = renderHeat(HeatmapOptions(grid: grid, plot: plot, stops: stops, gap: gap, progress: (progress ?? 1.0), inRange: selection?.inRange, outBands: selection?.outBands, outColor: selection?.outColor, domain: selection?.domain))
     for c in cells {
@@ -13062,15 +13150,23 @@ public func renderHeatChart(_ grid: HeatGrid, _ w: Double, _ h: Double, _ theme:
     }
     let rowStep = plot.h / max(1.0, nrF)
     let colStep = plot.w / max(1.0, ncF)
-    var rf = 0.0
-    for r in grid.rows {
-      cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: r, at: PyreonChartPt(x: plot.x - 4.0, y: plot.y + rowStep * (rf + 0.5)), size: theme.fontSize, align: "end", baseline: "middle"))
-      rf += 1.0
+    let everyRow = fitRows(grid.rows.count, plot.h, theme.fontSize)
+    for i in 0..<grid.rows.count {
+      if pyreonRem(i, everyRow) != 0 {
+        continue
+      }
+      cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: grid.rows[i], at: PyreonChartPt(x: plot.x - 4.0, y: plot.y + rowStep * (Double(i) + 0.5)), size: theme.fontSize, align: "end", baseline: "middle"))
     }
-    var cf = 0.0
-    for c in grid.cols {
-      cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: c, at: PyreonChartPt(x: plot.x + colStep * (cf + 0.5), y: plot.y + plot.h + 4.0), size: theme.fontSize, align: "middle", baseline: "top"))
-      cf += 1.0
+    for i in 0..<grid.cols.count {
+      if pyreonRem(i, colNames.every) != 0 {
+        continue
+      }
+      let at = PyreonChartPt(x: plot.x + colStep * (Double(i) + 0.5), y: plot.y + plot.h + 4.0)
+      if colNames.rotate != 0.0 {
+        cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: grid.cols[i], at: at, size: theme.fontSize, align: "end", baseline: "middle", rotate: colNames.rotate))
+      } else {
+        cmds.append(PyreonDrawCmd(kind: "text", fill: theme.label, text: grid.cols[i], at: at, size: theme.fontSize, align: "middle", baseline: "top"))
+      }
     }
     return cmds
   }

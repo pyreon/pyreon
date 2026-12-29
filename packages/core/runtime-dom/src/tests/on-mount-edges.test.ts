@@ -410,8 +410,7 @@ describe('a hook that throws', () => {
       return h('b', null, 'broken')
     }
     const el = host()
-    const page = h(ErrorBoundary, { fallback: () => 'failed' }, h('main', null, h(Broken, null), h(Probe, { name: 'next' })))
-    ends.push(mount(page, el))
+    ends.push(mount(h('main', null, h(Broken, null), h(Probe, { name: 'next' })), el))
     expect(got).toEqual(['Broken mount no width'])
     expect(console.error).toHaveBeenCalledWith('[Pyreon] Error in onMount hook of <Broken>:', expect.any(Error))
     expect(el.textContent).toBe('brokennext')
