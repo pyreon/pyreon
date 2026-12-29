@@ -16055,7 +16055,7 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },
   }))`,
-    notes: 'Always-applied base styles, merged under every dimension slice. The callback receives `(theme, mode, css)`: `theme` is the app theme from context, `mode` is the `mode(light, dark)` HELPER function (returns the value matching the active mode — NOT a string), `css` is the styler helper. Chaining `.theme()` multiple times is additive (results deep-merge in chain order). Pseudo-state styles nest as objects (`hover` / `focus` / `active` / `pressed` / `disabled` / `readOnly`) and compile to CSS pseudo-selectors. Property names follow the unistyle convention. See also: .states() / .sizes() / .variants(), .styles(), resolveModeVar.',
+    notes: 'Always-applied base styles, merged under every dimension slice. The callback receives `(theme, mode, css)`: `theme` is the app theme from context, `mode` is the `mode(light, dark)` HELPER function (returns the value matching the active mode — NOT a string), `css` is the styler helper. Chaining `.theme()` multiple times is additive (results deep-merge in chain order). State groups nest as objects: in a chain without `.styles()`, `hover` becomes `:hover`, `focus` `:focus-visible`, `active` `:active`, `disabled` `:disabled` and `[aria-disabled=true]`, `readOnly` `[readonly]`; `pressed` has no selector. A boolean prop of the same name (`<Card hover>`) or the parent of a `consumer` turns a group on without the selector. Since 0.62 (in 0.61 the groups need a `.styles()` that writes them). Property names follow the unistyle convention. See also: .states() / .sizes() / .variants(), .styles(), resolveModeVar.',
     mistakes: `- Chaining an empty \`.theme({})\` — a no-op that merges nothing; skip \`.theme()\` entirely when a component has no base styles
 - Treating the second callback argument as a string — in \`.theme()\` and dimension callbacks \`mode\` is the \`mode(light, dark)\` HELPER function (\`backgroundColor: mode("#fff", "#333")\`), not \`"light" | "dark"\`; the resolved string form lives on \`.attrs()\` callbacks' \`helpers.mode\`
 - Using CSS-spec property order — rocketstyle themes use the unistyle convention (\`borderWidthTop\`, \`borderColorLeft\`), NOT \`borderTopWidth\` / \`borderLeftColor\`
@@ -16143,20 +16143,25 @@ const Button2 = rs({ name: 'Button2', component: Element })
   'rocketstyle/.styles()': {
     signature: '(cb: (css) => CSSResult) => RocketStyleComponent',
     example: `const Button = rs({ name: 'Button', component: 'button' })
-  .theme((t) => ({ background: '#eee', hover: { background: '#ddd' } }))
+  .theme({ backgroundColor: '#eee', hover: { backgroundColor: '#ddd' } })
   .styles(
     (css) => css\`
-      transition: background 0.15s ease;
-      border: none;
-      \${({ $rocketstyle }) => css\`
-        background: \${resolveTheme($rocketstyle).background};
-      \`}
+      transition: background-color 0.15s ease;
+      \${({ $rocketstyle }) => {
+        const { hover, ...rest } = resolveTheme($rocketstyle)
+
+        return css\`
+          \${makeItResponsive({ theme: rest, styles, css })};
+          &:hover { \${makeItResponsive({ theme: hover, styles, css })}; }
+        \`
+      }}
     \`,
   )`,
-    notes: `Raw-CSS escape hatch for what the dimension model can't express. The callback receives the styler's tagged-template \`css\` helper; interpolation functions inside the template receive the component's styled-props, notably \`$rocketstyle\` (the fully resolved theme — base + active dimension slices merged, identity-cached per dimension-prop combo) and \`$rocketstate\` (active dimension values + \`pseudo: { hover, focus, pressed, active, disabled, readOnly }\` flags). See also: resolveTheme, .theme(), @pyreon/styler.`,
-    mistakes: `- Reading \`$rocketstyle\` as a plain object in interpolations — it may be a function ACCESSOR (reactive) or a plain object depending on the render path; resolve it with \`resolveTheme($rocketstyle)\` from \`@pyreon/rocketstyle\`
+    notes: `Raw-CSS escape hatch for what the dimension model can't express. The FIRST \`.styles()\` of a chain replaces the automatic step that writes \`.theme()\` and the dimension values with their state groups, so it must write them itself; later ones add CSS. Put it into the base that your components start from. The callback receives the styler's tagged-template \`css\` helper; interpolation functions inside the template receive the component's styled-props, notably \`$rocketstyle\` (the fully resolved theme — base + active dimension slices merged, identity-cached per dimension-prop combo) and \`$rocketstate\` (active dimension values + \`pseudo: { hover, focus, pressed, active, disabled, readOnly }\` flags). See also: resolveTheme, .theme(), @pyreon/styler.`,
+    mistakes: `- Adding a first \`.styles()\` with only the extra CSS — the values of \`.theme()\` and the choices disappear, because the automatic step is gone; write them with \`makeItResponsive({ theme, styles, css })\` from \`@pyreon/unistyle\`, best once in the shared base
+- Reading \`$rocketstyle\` as a plain object in interpolations — it may be a function ACCESSOR (reactive) or a plain object depending on the render path; resolve it with \`resolveTheme($rocketstyle)\` from \`@pyreon/rocketstyle\`
 - Reaching for \`.styles()\` for things the dimension model expresses — colors/spacing per state belong in \`.states()\` / \`.theme()\` where they get the mode helper, caching, and CSS-variables support; \`.styles()\` is for selectors and interpolation the object model can't say
-- Driving pseudo-state visuals from \`$rocketstate.pseudo\` when a CSS pseudo-selector would do — the nested \`hover: {...}\` theme object already compiles to \`:hover\`; the JS flags are for components that track interaction state in JavaScript (via \`.config({ provider: true })\` wiring)`,
+- Driving pseudo-state visuals from \`$rocketstate.pseudo\` when a CSS pseudo-selector would do — a \`hover: {...}\` group is a \`:hover\` rule in a chain without \`.styles()\`, and a \`&:hover\` rule does it in your own; the JS flags are for components that track interaction state in JavaScript (via \`.config({ provider: true })\` wiring)`,
   },
 
   'rocketstyle/.compose()': {

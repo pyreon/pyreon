@@ -55,34 +55,19 @@ export type Theme = typeof theme
 
 ## 2. A base for all components
 
-This file is written once, and every component starts from it. It tells rocketstyle the type of your theme, and it says how the values become CSS, with hover, keyboard focus and disabled:
+This file is written once, and every component starts from it. It tells rocketstyle the type of your theme:
 
 ```ts title="src/design/base.ts"
 import { Element } from '@pyreon/elements'
 import { rocketstyle } from '@pyreon/rocketstyle'
-import { makeItResponsive, styles } from '@pyreon/unistyle'
 import type { Theme } from './theme'
 
 const create = rocketstyle().withTheme<Theme>()
 
-export const base = create({ name: 'Base', component: Element }).styles(
-  (css) => css`
-    ${({ $rocketstyle }) => {
-      const { hover, focus, disabled, ...rest } = $rocketstyle
-      const toCss = (theme: Record<string, unknown> = {}) => makeItResponsive({ theme, styles, css })
-
-      return css`
-        ${toCss(rest)};
-        &:hover { ${toCss(hover)}; }
-        &:focus-visible { ${toCss(focus)}; }
-        &:disabled { ${toCss(disabled)}; }
-      `
-    }}
-  `,
-)
+export const base = create({ name: 'Base', component: Element })
 ```
 
-`$rocketstyle` holds the values that apply to one button, after its state and size are merged in. Without this file, the `hover`, `focus` and `disabled` groups below would not produce any CSS.
+Rocketstyle writes the CSS from the values of a component, and rules for the mouse, the keyboard focus and a disabled button from its `hover`, `focus` and `disabled` groups. Since 0.62. In 0.61 the groups give no CSS by themselves, so take [the base that writes them](/docs/rocketstyle#write-the-step-yourself). You also need that one when a component gets CSS of its own with `.styles()`.
 
 ## 3. The button
 

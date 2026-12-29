@@ -11,7 +11,6 @@ import {
   render,
   resolveCssVariables,
 } from '@pyreon/ui-core'
-import { getThemeEngine } from '@pyreon/ui-core/internal'
 import { LocalThemeManager } from './cache'
 import { CONFIG_KEYS, PSEUDO_AND_META_KEYS, PSEUDO_KEYS, STYLING_KEYS } from './constants'
 import createLocalProvider from './context/createLocalProvider'
@@ -25,6 +24,7 @@ import type { ComponentFn } from './types/utils'
 import { calculateChainOptions, calculateStylingAttrs, pickStyledAttrs } from './utils/attrs'
 import { chainOptions, chainOrOptions, chainReservedKeyOptions } from './utils/chaining'
 import { calculateHocsFuncs } from './utils/compose'
+import { defaultStyles } from './utils/defaultStyles'
 import { getDimensionsMap } from './utils/dimensions'
 import { createStaticsChainingEnhancers, createStaticsEnhancers } from './utils/statics'
 import { calculateStyles } from './utils/styles'
@@ -89,39 +89,6 @@ const cloneAndEnhance: CloneAndEnhance = (defaultOpts, opts) => {
 }
 
 // --------------------------------------------------------
-/**
- * Default `.styles()` for a chain that declared none — renders `$rocketstyle`
- * (the resolved theme for this instance's dimensions) through unistyle's
- * responsive engine.
- *
- * The pseudo-state groups are stripped: they are nested theme objects, not CSS
- * declarations, and emitting them at the top level would produce garbage
- * properties. Handling them properly is what an explicit `.styles()` chain is
- * for — this default covers the base declarations, which is what a `.theme()`
- * with no styles is asking for.
- */
-// COVERAGE: the interpolated callback below runs only when the styler RESOLVES
-// the rule, i.e. during a real render. Every rendering test in this package is
-// a `*.browser.test.tsx` -- the node tests here are structural (chaining,
-// attrs, compose) -- so the node coverage run cannot reach it by construction.
-// It IS covered, in real Chromium, by `theme-only-chain-styles.browser.test.tsx`,
-// which asserts that a `.theme()`-only chain renders its values as CSS and that
-// an explicit `.styles()` chain does not double-apply. Deleting that test
-// removes this code's only cover.
-/* v8 ignore start */
-const defaultThemeBridge = (css: any) => css`
-  ${(props: Record<string, any>) => {
-    const rocketstyle = props.$rocketstyle
-    if (!rocketstyle) return ''
-    // Discarded on purpose — see the doc comment: these are nested theme
-    // OBJECTS, not declarations, so they must not reach the base emit.
-    const { hover: _h, focus: _f, active: _a, disabled: _d, ...base } = rocketstyle
-    const rendered = getThemeEngine().responsiveStyles(base, css)
-    return typeof rendered === 'function' ? rendered(props) : (rendered ?? '')
-  }}
-`
-/* v8 ignore stop */
-
 /** A pseudo-state prop. `readonly` is the HTML spelling of `readOnly`. */
 const readPseudoProp = (props: Record<string, unknown>, key: string): unknown => {
   const value = props[key]
@@ -217,7 +184,7 @@ const rocketComponent: RocketComponent = (options) => {
   // because rocketstyle does not depend on unistyle and must keep working
   // without it — with no unistyle in the graph the fallback emits nothing, so a
   // bare-rocketstyle app is exactly as styled as before.
-  const effectiveStyles = styles && styles.length > 0 ? styles : [defaultThemeBridge]
+  const effectiveStyles = styles && styles.length > 0 ? styles : [defaultStyles(options.provider)]
   const STYLED_COMPONENT = component.IS_ROCKETSTYLE
     ? (props: Record<string, unknown>) => _renderAppComponent(component, props)
     : styled(component, { layer: 'rocketstyle' })`
