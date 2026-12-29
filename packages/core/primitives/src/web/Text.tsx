@@ -1,9 +1,8 @@
 // Web implementation of `<Text>` — inline text content.
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { TextProps } from '../types/content'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw } from './passthrough'
 import { resolveColor } from './tokens'
 
 const SIZE_PX: Record<string, string> = {
@@ -29,30 +28,20 @@ const WEIGHT: Record<string, string> = {
  * - Android (via PMTC): `Text(text=..., color=..., ...)`
  */
 export const Text = (props: TextProps): VNode => {
-  const style: Record<string, string> = {}
-  if (props.color !== undefined) style.color = resolveColor(props.color)
-  if (props.size !== undefined) {
-    const px = SIZE_PX[props.size]
-    if (px !== undefined) style['font-size'] = px
+  const style = (): Record<string, string> => {
+    const own: Record<string, string> = {}
+    if (props.color !== undefined) own.color = resolveColor(props.color)
+    const size = SIZE_PX[props.size as string]
+    if (size !== undefined) own['font-size'] = size
+    const weight = WEIGHT[props.weight as string]
+    if (weight !== undefined) own['font-weight'] = weight
+    // Custom font family — the materialized @font-face the host CSS
+    // declares (font name === the bundled fonts/<name> basename).
+    if (props.font !== undefined) own['font-family'] = props.font
+    if (props.truncate) Object.assign(own, { overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' })
+
+    return own
   }
-  if (props.weight !== undefined) {
-    const w = WEIGHT[props.weight]
-    if (w !== undefined) style['font-weight'] = w
-  }
-  // Custom font family — the materialized @font-face the host CSS
-  // declares (font name === the bundled fonts/<name> basename).
-  if (props.font !== undefined) style['font-family'] = props.font
-  if (props.truncate) {
-    style.overflow = 'hidden'
-    style['text-overflow'] = 'ellipsis'
-    style['white-space'] = 'nowrap'
-  }
-  return h(
-    'span',
-    {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      style: mergePassthroughStyle(style, props),
-    },
-    props.children,
-  )
+
+  return draw('span', props, { style }, contentOf(props, 'children'))
 }

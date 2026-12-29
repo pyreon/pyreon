@@ -67,7 +67,7 @@ cp .env.example .env.local
 # then fill in the real values
 ```
 
-Only `bun run dev` loads this file (through `vite.config.ts`); restart it after a change. `build` does not load it, and `preview` needs the variables in your shell. For a deployed app, set them on your host.
+`bun run dev`, `bun run build` and `bun run preview` read this file, and the dev server restarts by itself when you change it. For a deployed app, set the variables on your host.
 
 ## Deploying
 

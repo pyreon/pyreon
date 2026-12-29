@@ -1351,6 +1351,7 @@
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/router": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/runtime-server": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
@@ -1696,7 +1697,7 @@
         "@codemirror/legacy-modes": "^6.5.3",
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
         "@replit/codemirror-vim": ">=6.0.0",
       },
@@ -1772,7 +1773,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1835,7 +1836,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1861,7 +1862,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
         "@pyreon/runtime-dom": "workspace:^",
       },
       "optionalPeers": [
@@ -1973,7 +1974,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -1995,6 +1996,7 @@
         "@pyreon/router": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
         "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/server": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/typescript": "workspace:^",
         "@pyreon/validate": "workspace:^",
@@ -2382,7 +2384,7 @@
       "peerDependencies": {
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2576,7 +2578,7 @@
       },
       "peerDependencies": {
         "@pyreon/core": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
     },
     "packages/internals/ai-guidance": {
@@ -3049,14 +3051,29 @@
       "version": "0.59.1",
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@pyreon/a11y": "workspace:^",
         "@pyreon/attrs": "workspace:^",
+        "@pyreon/auth": "workspace:^",
+        "@pyreon/code": "workspace:^",
+        "@pyreon/command": "workspace:^",
+        "@pyreon/dnd": "workspace:^",
+        "@pyreon/feature": "workspace:^",
+        "@pyreon/flow": "workspace:^",
+        "@pyreon/form": "workspace:^",
+        "@pyreon/hooks": "workspace:^",
+        "@pyreon/hotkeys": "workspace:^",
+        "@pyreon/query": "workspace:^",
         "@pyreon/rocketstyle": "workspace:^",
         "@pyreon/router": "workspace:^",
         "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/storage": "workspace:^",
         "@pyreon/styler": "workspace:^",
+        "@pyreon/table": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/ui-core": "workspace:^",
+        "@pyreon/upload": "workspace:^",
+        "@pyreon/virtual": "workspace:^",
         "@pyreon/vitest-config": "workspace:*",
         "@vitest/browser-playwright": "^5.1.0",
         "happy-dom": "^21.0.4",
@@ -3322,7 +3339,7 @@
       "version": "0.59.1",
       "dependencies": {
         "@pyreon/sized-map": "workspace:*",
-        "@pyreon/ui-core": "workspace:^",
+        "@pyreon/ui-core": "workspace:*",
         "@pyreon/unistyle": "workspace:^",
       },
       "devDependencies": {
@@ -3477,6 +3494,7 @@
         "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:*",
+        "@pyreon/runtime-dom": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -3699,6 +3717,7 @@
         "@pyreon/form": "workspace:*",
         "@pyreon/format": "workspace:^",
         "@pyreon/manifest": "workspace:*",
+        "@pyreon/react-compat": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
@@ -3739,6 +3758,7 @@
       },
       "devDependencies": {
         "@pyreon/manifest": "workspace:*",
+        "@pyreon/react-compat": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",

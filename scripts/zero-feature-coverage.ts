@@ -267,6 +267,11 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'e2e/ssr-showcase.spec.ts',
     evidence: 'two usePreloadFont calls with the same href emit ONE preload',
   },
+  'Env files — `process.env` in server code': {
+    kind: 'e2e',
+    spec: 'e2e/public-env.spec.ts',
+    evidence: 'server code has the values of the env files in process.env',
+  },
   'Public env — `publicEnv()` (works in the browser)': {
     kind: 'e2e',
     spec: 'e2e/public-env.spec.ts',

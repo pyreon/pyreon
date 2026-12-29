@@ -7,7 +7,7 @@ import type { CalState } from './state'
 import { assignToRows, layoutTimelineRow } from './timeline'
 import type { Resource, TimelineRow } from './timeline'
 import { Memo, businessFor, memoLayout, signatureOf } from './models'
-import { nowOffset, visibleMinutes } from './timegrid'
+import { hoursOf, nowOffset, visibleMinutes } from './timegrid'
 import type { EventOccurrence, PlainDate } from './types'
 
 /** A month of the year view: its first day and its weeks (`null` for the leading and trailing days of other months). */
@@ -61,7 +61,7 @@ export const UNASSIGNED = '\u0000unassigned'
 export function createTimelineModel<Meta>(s: CalState<Meta>, resources: () => readonly Resource[]): Computed<TimelineModel> {
   const memo = new Memo<Computed<TimelineRow>>()
   const unassigned = (): Resource => ({ id: UNASSIGNED, title: s.messages().unassigned })
-  const window = (): { from: number; to: number } => visibleMinutes({ ...(s.options.dayStart === undefined ? {} : { dayStart: s.options.dayStart }), ...(s.options.dayEnd === undefined ? {} : { dayEnd: s.options.dayEnd }) })
+  const window = (): { from: number; to: number } => visibleMinutes(hoursOf(s.options))
   const assigned = computed(() => assignToRows(s.occurrences(), resources(), unassigned()))
 
   // everything a row's layout depends on is read inside its own computed, so a row made for one window is right for the next
@@ -97,7 +97,7 @@ export function createTimelineModel<Meta>(s: CalState<Meta>, resources: () => re
     let now: number | null = null
     const at = s.now()
     dates.forEach((d, i) => {
-      const offset = nowOffset(d, at, s.zone(), { ...(s.options.dayStart === undefined ? {} : { dayStart: s.options.dayStart }), ...(s.options.dayEnd === undefined ? {} : { dayEnd: s.options.dayEnd }) })
+      const offset = nowOffset(d, at, s.zone(), hoursOf(s.options))
       if (offset !== null) now = (i + offset) / dates.length
     })
 

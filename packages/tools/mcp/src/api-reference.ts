@@ -3547,7 +3547,7 @@ export const Bar = () => <CalendarToolbar calendar={calendar} views={['month', '
   },
 
   'calendar/TimedBlock': {
-    signature: 'interface TimedBlock { key; occurrenceKey; top; height; column; columns; span; left; width; startMinute; endMinute; continuesBefore; continuesAfter }',
+    signature: 'interface TimedBlock { key; occurrenceKey; top; height; column; columns; span; left; width; room; startMinute; endMinute; continuesBefore; continuesAfter }',
     example: 'const blocks: TimedBlock[] = []',
     notes: '[EXPERIMENTAL] A block of a time-grid column; `top`, `height`, `left` and `width` are fractions. Added in v0.53.0.',
   },
@@ -6583,8 +6583,10 @@ const user = await api.get('/users/1').json() // decoded body`,
 await getUser({ params: { id: '1' } })
 const options = getUser.query({ params: { id: '1' } })
 console.log(options.queryKey)`,
-    notes: `Declare a reusable endpoint. One declaration yields the callable, a stable structural cache key, and the response type — which is what stops queryKey and URL from drifting apart, the single biggest pain with axios plus TanStack Query. \`params\` is REQUIRED by the type system exactly when the path declares \`:placeholders\`, and its keys are extracted from the path literal, so a typo is a compile error. \`.query(args, { key? })\` emits \`{ queryKey, queryFn }\` with the AbortSignal already forwarded (\`key: (base) => [...base, tenant]\` extends the cache key when headers change the result, so a loader prefetch matches a hook that does the same); \`.mutation({ invalidates? })\` emits \`{ mutationFn, invalidates }\` — on iOS/Android each \`invalidates\` target lowers to a native key root that a successful mutation refetches. \`responseType\` (\`text\` / \`blob\` / \`arrayBuffer\` / \`stream\` / \`void\`) decodes non-JSON bodies and types the result accordingly; \`queryStyle\` states OpenAPI query serialization per key (\`form\` / \`spaceDelimited\` / \`pipeDelimited\` / \`tabDelimited\` / \`deepObject\`, \`explode\` — \`tabDelimited\` is the Swagger 2 \`collectionFormat: tsv\`); \`keyScope\` namespaces the cache key; \`validate\` (\`strict\` / \`warn\` / \`off\`) overrides the client response-validation mode for that one endpoint (a per-request \`validate\` option does the same for a single call). The third generic \`I\` narrows what a call sends (\`api.endpoint<S, typeof Schema, { json: NewPet }>(…)\`) — how a generated client types \`query\` and \`json\` on direct calls. In a path, \`\\\\:\` is a literal colon (\`/v1/:name\\\\:cancel\`).`,
+    notes: `Declare a reusable endpoint. One declaration yields the callable, a stable structural cache key, and the response type — which is what stops queryKey and URL from drifting apart, the single biggest pain with axios plus TanStack Query. \`params\` is REQUIRED by the type system exactly when the path declares \`:placeholders\`, and its keys are extracted from the path literal, so a typo is a compile error. \`.query(args, { key? })\` emits \`{ queryKey, queryFn }\` with the AbortSignal already forwarded (the key is made of the method, the path, \`params\`, \`query\` and the body as it is, so two \`POST /search\` with different bodies are two queries; \`key: (base) => [...base, tenant]\` extends it when headers, a cookie or a file change the result, so a loader prefetch matches a hook that does the same); \`.mutation({ invalidates? })\` emits \`{ mutationFn, invalidates }\` — on iOS/Android each \`invalidates\` target lowers to a native key root that a successful mutation refetches. \`responseType\` (\`text\` / \`blob\` / \`arrayBuffer\` / \`stream\` / \`void\`) decodes non-JSON bodies and types the result accordingly; \`queryStyle\` states OpenAPI query serialization per key (\`form\` / \`spaceDelimited\` / \`pipeDelimited\` / \`tabDelimited\` / \`deepObject\`, \`explode\` — \`tabDelimited\` is the Swagger 2 \`collectionFormat: tsv\`); \`keyScope\` namespaces the cache key; \`validate\` (\`strict\` / \`warn\` / \`off\`) overrides the client response-validation mode for that one endpoint (a per-request \`validate\` option does the same for a single call). The third generic \`I\` narrows what a call sends (\`api.endpoint<S, typeof Schema, { json: NewPet }>(…)\`) — how a generated client types \`query\` and \`json\` on direct calls. In a path, \`\\\\:\` is a literal colon (\`/v1/:name\\\\:cancel\`).`,
     mistakes: `- Hand-writing a \`queryKey\` next to an endpoint call. Use \`endpoint.query(...)\` so the key is derived from the same declaration as the URL.
+- Expecting headers, cookies or an uploaded file to be in the key of \`.query()\`. Two queries that differ only there share one answer: name the difference with \`.query(args, { key: (base) => [...base, { language }] })\`.
+- Sending a value that is new each time (\`Date.now()\`, a random id) in the body of a \`.query()\`. The body is in the key, so no stored answer is ever found. Send it as a header, or give the key: \`.query(args, { key: () => [...search.key.prefix, { text }] })\`.
 - Expecting \`mutationFn\` to receive an AbortSignal. TanStack gives mutations no context at all — pass one in the variables if the mutation must be cancellable.
 - Writing the spec without a method (\`"/users"\`). It must be \`"<METHOD> <path>"\`.
 - Assuming \`invalidates\` takes strings. It takes ENDPOINTS, and resolves each to its key prefix.
@@ -11533,8 +11535,9 @@ isPyreonComponent(rocketstyle(Element))  // true — IS_ROCKETSTYLE marker`,
 const SaveIcon = (props: { size: number }) => <svg width={props.size} />
 
 render('Save') // text and arrays pass through
-render(SaveIcon, { size: 16 }) // a component gets the props`,
-    notes: `A flexible one-shot renderer used internally by the ui-system's content/slot props: primitives (string/number/boolean) and arrays pass through unchanged, a component function is mounted via \`h(content, attachProps)\`, a render-prop function is called with \`attachProps\`, and an already-built VNode passes through. \`key\` is stripped out of \`attachProps\` before mounting (it's a VNode reconciliation concept, not a component prop, and passing it through triggers a JSX runtime warning). See also: resolveSlot.`,
+render(SaveIcon, { size: 16 }) // a component gets the props
+render(<b class="own">x</b>, { class: 'hot' }) // <b class="own hot">x</b>`,
+    notes: `A flexible one-shot renderer for content props: text, numbers, arrays and fragments pass through unchanged, a component function is mounted via \`h(content, attachProps)\`, a render-prop function is called with \`attachProps\`, and an element gets \`attachProps\` as well. What the element sets itself stays: the classes are joined, the styles are merged with its own value on top, and both refs and both handlers of an event are called, its own first. That holds for an element of \`h()\`, for a compiled one, and on the server. \`null\`, \`undefined\`, \`false\` and \`''\` give \`null\`. \`key\` is stripped out of \`attachProps\` before mounting (it's a VNode reconciliation concept, not a component prop, and passing it through triggers a JSX runtime warning). See also: resolveSlot.`,
     mistakes: '- Calling it directly for a content prop that should be LIVE (reactive) — `render()` is a one-shot resolve; wrap the call in `() => render(...)` inside a reactive accessor, or prefer `resolveSlot()` which is built for exactly this',
   },
 
@@ -11641,7 +11644,6 @@ const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true 
 // styled('div')\`\${responsive}\` — reads the component theme prop, emits @media queries`,
     notes: 'Build a styled-component interpolation from a `styles` callback. This is NOT a value resolver — it returns a FUNCTION that, given component props, reads the theme (via `key` or `props.theme`) and emits the mobile-first `@media` cascade. The `styles` callback (a `MakeItResponsiveStyles`) receives the resolved per-breakpoint `{ theme, css, rootSize }` and returns the CSS for that breakpoint; when the theme carries responsive per-breakpoint values, makeItResponsive normalizes then transforms then optimizes them into `@media (min-width)` blocks (mobile-first, only deltas emitted). `key` scopes which prop bag holds the theme; `normalize` toggles the breakpoint normalization; pass the `css` tag from `@pyreon/ui-core` `config`. Drop the returned interpolation into a styled template literal. See also: createMediaQueries, styles.',
     mistakes: `- Passing \`{ value, property }\` — makeItResponsive is a styled-component interpolation factory, not a value resolver; provide a \`styles\` callback plus the \`css\` tag from \`@pyreon/ui-core\` config
-- Passing CSS-spec property names (\`borderTopWidth\`) inside the styles callback — unistyle uses property-first naming (\`borderWidthTop\`); the responsive transformer expects the unistyle convention
 - Leaving \`breakpoints\` out of the theme when your app has its own screen sizes — a value per breakpoint is then read with the default set (xs 0, sm 576, md 768, lg 992, xl 1200, xxl 1440), and a warning in development says so
 - Expecting a \`null\` slot in a mobile-first array to fill from the LAST element — a \`null\`/\`undefined\` slot is a SKIP that inherits the PREVIOUS breakpoint (\`["red", null, "blue"]\` = xs red, sm inherits red, md blue), identical to a breakpoint object with a missing key`,
   },
@@ -11652,9 +11654,11 @@ const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true 
 import { config } from '@pyreon/ui-core'
 
 const { css } = config
-const rules = styles({ theme: { padding: '8px', color: '#222' }, css })
-// → the resolved CSS declarations for the given theme`,
-    notes: 'Generate the CSS for a flat theme object — box-model, typography, spacing, border, and layout declarations resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Used to produce the declarations that back every styled component. Most consumers do not call this directly; the `PyreonUI` provider invokes it internally on theme mount. See also: enrichTheme, extendCss.',
+const rules = styles({ theme: { '--gap': '8px', padding: 'var(--gap)', color: '#222' }, css })
+// → padding: var(--gap); color: #222; --gap: 8px;`,
+    notes: 'Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Every CSS property has a camelCase key (`scrollMarginTop`, `maskImage`, `strokeWidth`), next to the short forms (`paddingX`, `size`, `borderRadiusTop`). A key with a hyphen is a CSS name already and is written as it is, with the value as given: a CSS variable (`"--gap": "8px"`) or a vendor property (`"-webkit-line-clamp": 3`). A plain number on a length becomes rem (px for the width of a border, an outline or a column rule). Declarations come out in the order of the keys, so the later key wins, as in a stylesheet. Used to produce the declarations that back every styled component. Most consumers do not call this directly. See also: enrichTheme, extendCss.',
+    mistakes: `- Giving a CSS variable a plain number and expecting a length — \`"--gap": 8\` writes \`--gap: 8\`, because a variable can hold a plain number; write \`"8px"\`
+- Misspelling a key — nothing is written for a key that is no CSS property; the console names it in development, and \`ITheme\` refuses it`,
   },
 
   'unistyle/alignContent': {
@@ -11783,7 +11787,7 @@ const Box = cpseStyled('div')
 
 <Box styles={() => ({ gap: signal() })} />  // dynamic — updates the inline var only`,
     notes: 'The complete, opt-in CPSE-backed styled primitive — pass a `styles` prop (static object, or `() => object` for signal-driven dynamic values) instead of a template literal. Per-definition, styling cost is FLAT in style-VALUE cardinality: the emitted class depends only on the declaration SHAPE (which properties, at which breakpoints), so N instances with N distinct values share ONE class and pay ONE resolve — the values themselves travel as per-instance inline custom properties. Supports responsive values as a mobile-first array (`padding={[8, 16]}`) or a breakpoint object (`padding={{ sm: 16 }}`), each breakpoint emitting its own suffixed var wrapped in a `@media` block. A dynamic (function) `styles` prop updates the inline vars via a `renderEffect` — the class itself never re-resolves. See also: cpseRewrite / cpseVarName / extractStyleVar.',
-    mistakes: `- Expecting \`styles\` to accept the same shorthand as a \`styled\` template literal — it takes unistyle-convention property keys (\`borderWidthTop\`, not \`borderTopWidth\`) in a flat object, not arbitrary CSS text
+    mistakes: `- Expecting \`styles\` to accept the same shorthand as a \`styled\` template literal — it takes property keys (\`paddingX\`, \`scrollMarginTop\`, \`"--gap"\`) in a flat object, not arbitrary CSS text
 - Mounting many DIFFERENT shapes (different property SETS) expecting the flat-cost guarantee — the win is per-SHAPE; a component whose author varies which properties are set per instance still resolves once per distinct shape`,
   },
   // <gen-docs:api-reference:end @pyreon/unistyle>
@@ -12084,6 +12088,7 @@ const items = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
     mistakes: `- Mixing primitive and object entries in \`data\` (\`[1, {id:1}, null]\`) — primitive arrays and object arrays are mutually exclusive iteration modes; the typed overloads reject the mix for direct callers
 - Passing \`valueName\` with an object-array \`data\` — \`valueName\` is a Simple-mode (primitive) prop only
 - Passing \`children\` AND \`data\`/\`component\` — Children mode and Object mode are distinct overloads; pick one
+- Passing \`itemProps\` with children that are written out (\`<List itemProps={…}><li>…</li></List>\`) — such a child is made before the list sees it and gets none of them; development builds warn. Pass the items as \`data\` with a \`component\`, or write the props on the child
 - Setting \`tag="ul"\` (or layout props) without \`rootElement\` — List then renders a fragment and drops them silently; add \`rootElement\` to get the container`,
   },
 
@@ -12108,7 +12113,7 @@ const items = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
 - Forgetting to attach the \`ref\` the trigger / content render props receive — without it the hook cannot measure, position, wire click-outside, or restore focus (the layer renders at the document origin)
 - Reading the rendered overlay as \`document.body.firstChild\` — it renders through \`Portal\` into a per-instance wrapper; traverse the wrapper, not body’s direct child
 - Calling \`t.showContent()\` from the trigger with the default \`openOn="click"\` — the handlers are only passed in manual / \`clickOutsideContent\` configurations; the default click/hover wiring is automatic
-- Dropping the ARIA props the render props carry — a trigger that renders only \`ref\` loses \`aria-expanded\` / \`aria-haspopup\`, so assistive tech never hears the popup open`,
+- Dropping the ARIA props the render props carry — a trigger that renders only \`ref\` loses \`aria-expanded\` / \`aria-haspopup\`, so assistive tech never hears the popup open. A trigger or content that is a plain element (\`trigger={<button>Open</button>}\`) gets the \`ref\` and the ARIA attributes by itself`,
   },
 
   'elements/useOverlay': {
@@ -12170,12 +12175,13 @@ const users = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
     signature: 'Util(props: { children: VNodeChild; className?: ClassValue | (() => ClassValue); style?: object }): VNodeChild',
     example: `import { Util } from "@pyreon/elements"
 
-// No wrapper div — the child gets the class/style merged in:
+// <p class="note highlight" style="opacity: 0.5">, no element around it
 <Util className="highlight" style={{ opacity: 0.5 }}>
-  <SomeChild />
+  <p class="note">Saved</p>
 </Util>`,
-    notes: 'Injects a `className` and/or inline `style` into its CHILD, adding NO DOM node of its own — it CLONES the child (via core `render`) with the merged props. Use it to stamp a class or inline style onto a child you do not otherwise control (a component that forwards to a single DOM node) without introducing an extra wrapper element. Reactive: `className={cls()}` and `style={css()}` follow; the child itself is read once. It is NOT an Element-family layout node — it has no `tag` / `direction` / `alignX` / `alignY` / `gap`. See also: Element.',
-    mistakes: `- Expecting Util to render its own wrapper element (a \`<div>\`) — it adds NO DOM node; it CLONES its child and merges \`className\`/\`style\` onto it. There is no \`tag\`.
+    notes: 'Adds a `className` and an inline `style` to its child, with NO DOM node of its own. The child is an element or a component, also one that a condition shows; in a list or a fragment each child gets them. What the child sets itself stays: the classes are joined, and where both set the same CSS property, the value of the child wins. A component gets `className` and `style` as props and has to put them on its element. Reactive: `className={cls()}` and `style={css()}` follow. An element keeps its state when they change; a component is made again with the new values, and so is what stands beside it. It is NOT an Element-family layout node — it has no `tag` / `direction` / `alignX` / `alignY` / `gap`. See also: Element.',
+    mistakes: `- Expecting Util to render its own wrapper element (a \`<div>\`) — it adds NO DOM node; the child gets the class and the style. There is no \`tag\`.
+- Putting \`<Show>\` or \`<For>\` directly into Util — it is a component that takes no class. Write a condition, \`{open() ? <A /> : <B />}\`, or put Util inside
 - Passing layout props (\`direction\` / \`alignX\` / \`gap\`) — Util only accepts \`children\` / \`className\` / \`style\`; layout props are ignored. Use \`Element\` for layout.`,
   },
   // <gen-docs:api-reference:end @pyreon/elements>
@@ -14250,7 +14256,7 @@ const env = validateEnv({
 // env.PORT → number; env.API_KEY → string; env.API_URL → URL
 
 const pub = publicEnv()  // client-safe ZERO_PUBLIC_* subset (secrets excluded by prefix)`,
-    notes: 'Env-variable validation with type coercion. Schema accepts primitives (`String`, `Number`, `Boolean`) for default coercion + `schema()` for custom parsers. `publicEnv()` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes. See also: zero.',
+    notes: `Env-variable validation with type coercion. Schema accepts primitives (\`String\`, \`Number\`, \`Boolean\`) for default coercion + \`schema()\` for custom parsers. \`publicEnv()\` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes. On your machine \`process.env\` has the app's \`.env\` files too (\`zero dev\`, \`zero build\`, \`zero preview\`; a variable of the shell wins); a deployed server has what its host sets. See also: zero.`,
   },
 
   'zero/cspMiddleware': {
@@ -16073,14 +16079,14 @@ const Anchor = Button.config({ component: 'a', name: 'Anchor' }).attrs({ href: '
     // mode(light, dark) picks per active mode — one definition, both modes
     backgroundColor: mode('#ffffff', '#1a1a1a'),
     color: mode('#1a1a1a', '#e0e0e0'),
-    borderWidthTop: 1,                        // unistyle naming, NOT borderTopWidth
+    borderWidthTop: 1,
+    '--gap': '8px',                           // a CSS variable, under its own name
     hover: { boxShadow: mode('0 2px 8px rgba(0,0,0,0.1)', '0 2px 8px rgba(0,0,0,0.6)') },
     disabled: { opacity: 0.5 },
   }))`,
     notes: 'Always-applied base styles, merged under every dimension slice. The callback receives `(theme, mode, css)`: `theme` is the app theme from context, `mode` is the `mode(light, dark)` HELPER function (returns the value matching the active mode — NOT a string), `css` is the styler helper. Chaining `.theme()` multiple times is additive (results deep-merge in chain order). State groups nest as objects: in a chain without `.styles()`, `hover` becomes `:hover`, `focus` `:focus-visible`, `active` `:active`, `disabled` `:disabled` and `[aria-disabled=true]`, `readOnly` `[readonly]`; `pressed` has no selector. A boolean prop of the same name (`<Card hover>`) or the parent of a `consumer` turns a group on without the selector. Since 0.62 (in 0.61 the groups need a `.styles()` that writes them). Property names follow the unistyle convention. See also: .states() / .sizes() / .variants(), .styles(), resolveModeVar.',
     mistakes: `- Chaining an empty \`.theme({})\` — a no-op that merges nothing; skip \`.theme()\` entirely when a component has no base styles
 - Treating the second callback argument as a string — in \`.theme()\` and dimension callbacks \`mode\` is the \`mode(light, dark)\` HELPER function (\`backgroundColor: mode("#fff", "#333")\`), not \`"light" | "dark"\`; the resolved string form lives on \`.attrs()\` callbacks' \`helpers.mode\`
-- Using CSS-spec property order — rocketstyle themes use the unistyle convention (\`borderWidthTop\`, \`borderColorLeft\`), NOT \`borderTopWidth\` / \`borderLeftColor\`
 - Expecting \`:hover\` styles to apply only to interactive components — \`hover\` theme compiles to an UNCONDITIONAL \`:hover\` rule on every component that defines it; only \`cursor: pointer\` is gated on \`onClick\` / \`href\`
 - Annotating the callback parameter with a shape the theme does not have — every \`.theme()\` callback used to silently match the OBJECT arm (\`Partial<Record<string, unknown>>\` accepts any function), so \`(t: Anything) =>\` compiled unchecked; callbacks are now checked against the bound theme — bind it with \`.withTheme<Tokens>()\`
 - Passing unitless numbers to \`mode()\` under \`init({ cssVariables: true })\` — \`mode(8, 12)\` is emitted verbatim into the CSS var with no unit applied (dev warns); pass unit-complete values (\`mode("8px", "12px")\`)
@@ -16135,7 +16141,7 @@ const Button2 = rs({ name: 'Button2', component: Element })
     outlined: (t) => ({ color: t.backgroundColor, backgroundColor: 'transparent' }),
   })
 <Button2 state="danger" modifier="outlined" />  // outlined sees danger's red`,
-    notes: `Multi-value dimension definition methods (from the default dimension map). \`.multiple({...})\` drives the \`multiple\` prop, \`.modifiers({...})\` drives \`modifier\` — both accept an ARRAY of active values at the call site (\`multiple={["rounded", "shadow"]}\`), all of which compose onto the theme. \`.multiple()\` is how a ONE-OFF LOOK is expressed: a named, typed modifier on the component (\`Grid.multiple({ threeUp: { gridTemplateColumns: { md: "repeat(3, minmax(0, 1fr))" } } })\` → \`<Grid multiple="threeUp" />\`), never CSS through a prop. A slice takes every value form a \`.theme()\` value takes (single value, mobile-first array, breakpoint object, \`mode()\` pair) and the \`hover\` / \`focus\` / \`active\` / \`disabled\` / \`pressed\` / \`readOnly\` groups; with a typed \`StylesDefault\` its keys are checked. A list may hold falsy entries, which are skipped (\`multiple={["threeUp", compact() && "dense"]}\`), so the memo and class are those of the list without them; a signal-driven list swaps the class on the same node. Slices merge in list order after state / size / variant, so a modifier beats them and the base theme; a responsive slice wins from its first breakpoint up and keeps the earlier value below it. Under \`useBooleans: true\` each value is also a boolean prop (\`<Grid threeUp />\`). \`modifiers\` is additionally a TRANSFORM dimension: its value functions receive the theme ACCUMULATED from all prior dimensions, so a modifier can derive from the active state (e.g. \`outlined\` reading the current state's \`backgroundColor\`). Custom dimensions opt into the same behaviors via \`{ multi: true }\` / \`{ transform: true }\`. See also: .states() / .sizes() / .variants(), rocketstyle.`,
+    notes: `Multi-value dimension definition methods (from the default dimension map). \`.multiple({...})\` drives the \`multiple\` prop, \`.modifiers({...})\` drives \`modifier\` — both accept an ARRAY of active values at the call site (\`multiple={["rounded", "shadow"]}\`), all of which compose onto the theme. \`.multiple()\` is how a ONE-OFF LOOK is expressed: a named, typed modifier on the component (\`Grid.multiple({ threeUp: { gridTemplateColumns: { md: "repeat(3, minmax(0, 1fr))" } } })\` → \`<Grid multiple="threeUp" />\`), never CSS through a prop. A slice takes every value form a \`.theme()\` value takes (single value, mobile-first array, breakpoint object, \`mode()\` pair) and the \`hover\` / \`focus\` / \`active\` / \`disabled\` / \`pressed\` / \`readOnly\` groups; with a typed \`StylesDefault\`, a slice in which no key is a CSS property is a type error (a value for the component's own \`.styles()\` may stand beside others). A list may hold falsy entries, which are skipped (\`multiple={["threeUp", compact() && "dense"]}\`), so the memo and class are those of the list without them; a signal-driven list swaps the class on the same node. Slices merge in list order after state / size / variant, so a modifier beats them and the base theme; a responsive slice wins from its first breakpoint up and keeps the earlier value below it. Under \`useBooleans: true\` each value is also a boolean prop (\`<Grid threeUp />\`). \`modifiers\` is additionally a TRANSFORM dimension: its value functions receive the theme ACCUMULATED from all prior dimensions, so a modifier can derive from the active state (e.g. \`outlined\` reading the current state's \`backgroundColor\`). Custom dimensions opt into the same behaviors via \`{ multi: true }\` / \`{ transform: true }\`. See also: .states() / .sizes() / .variants(), rocketstyle.`,
     mistakes: `- Passing a single string to a multi dimension and expecting array semantics — \`multiple="rounded"\` and \`multiple={["rounded"]}\` both work, but composing several values requires the array form
 - Expecting a transform value fn to see the raw app theme — transform-dimension value functions receive the theme accumulated from PRIOR dimensions (base + active state/size/variant), which is the whole point; read app-theme tokens in a dimension-level callback instead
 - Passing CSS to one instance (\`css="…"\`, \`style={{ padding: 4 }}\`) for a one-off look — add a named \`.multiple()\` modifier to the component and apply it by name. A caller-chosen VALUE is a \`.params()\` param; a product-wide look is a variant

@@ -3,6 +3,8 @@ import type { AttrsHelpers } from './attrs'
 import type { ConfigAttrs } from './config'
 import type { DefaultProps } from './configuration'
 import type {
+  CheckedDimension,
+  CheckedParams,
   DimensionCallbackParam,
   DimensionProps,
   Dimensions,
@@ -52,7 +54,7 @@ export type RocketStyleComponent<
       Styles<CSS>
     >,
   >(
-    param: P,
+    param: P & CheckedDimension<P, Styles<CSS>>,
   ) => P extends DimensionCallbackParam<Theme<T>, Styles<CSS>>
     ? RocketStyleComponent<OA, EA, T, CSS, S, HOC, D, UB, DimensionProps<K, D, P, DKP>>
     : RocketStyleComponent<OA, EA, T, CSS, S, HOC, D, UB, DKP>
@@ -219,7 +221,7 @@ export interface IRocketStyleComponent<
   // Each key becomes an optional prop typed from the mapper's first
   // parameter, widened to the responsive forms.
   params: <P extends Record<string, ParamMapper<Theme<T>, Styles<CSS>>>>(
-    param: P,
+    param: P & CheckedParams<P, Styles<CSS>>,
   ) => RocketStyleComponent<OA, MergeTypes<[EA, ParamProps<P>]>, T, CSS, S, HOC, D, UB, DKP>
 
   // STYLES chaining method

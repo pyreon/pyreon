@@ -24,6 +24,7 @@
 import { h, Fragment } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { EscapeHatchProps } from '../types/escape-hatch'
+import { contentOf } from './passthrough'
 
 /**
  * `<Web>` — renders its children on the web target only. On iOS/Android
@@ -32,7 +33,7 @@ import type { EscapeHatchProps } from '../types/escape-hatch'
  * wrapper element.
  */
 export function Web(props: EscapeHatchProps): VNodeChild {
-  return h(Fragment, null, props.children)
+  return h(Fragment, null, contentOf(props, 'children'))
 }
 
 /**

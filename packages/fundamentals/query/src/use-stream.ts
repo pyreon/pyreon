@@ -1,7 +1,7 @@
 import { onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, isServer, signal } from '@pyreon/reactivity'
-import { _holdsUntil } from '@pyreon/reactivity/internal'
+import { batch, computed, effect, isServer, runUntracked, signal } from '@pyreon/reactivity'
+import { _holdsUntil, _lasting } from '@pyreon/reactivity/internal'
 import type { QueryClient } from './client'
 import { useQueryClient } from './query-client'
 
@@ -92,12 +92,16 @@ export function useStream<T>(
   source: StreamSource<T>,
   options: UseStreamOptions<T> = {},
 ): UseStreamResult<T> {
+  return _lasting(useStream, { source, options }, makeStream<T>)
+}
+
+function makeStream<T>(now: () => { source: StreamSource<T>; options: UseStreamOptions<T> }): UseStreamResult<T> {
+  const given = () => runUntracked(now)
   const queryClient = useQueryClient()
   const events: Signal<readonly T[]> = signal<readonly T[]>([])
   const latest = signal<T | undefined>(undefined)
   const status = signal<StreamState>('idle')
   const error = signal<unknown>(undefined)
-  const max = options.maxEvents ?? 1000
 
   let controller: AbortController | null = null
   // A newer run supersedes an older one, whose late events must not land
@@ -121,16 +125,22 @@ export function useStream<T>(
     })
   }
 
-  function isEnabled(): boolean {
-    if (options.enabled === undefined) return true
-    return typeof options.enabled === 'function' ? options.enabled() : options.enabled
-  }
+  // Gated: the next run of a React component brings other options, often for the same stream.
+  const isEnabled = computed(
+    () => {
+      const { enabled = true } = now().options
+
+      return typeof enabled === 'function' ? enabled() : enabled
+    },
+    { equals: Object.is },
+  )
 
   async function consume(iterable: AsyncIterable<T>, gen: number): Promise<void> {
     const live = (): boolean => gen === generation
     try {
       for await (const event of iterable) {
         if (!live()) return
+        const { maxEvents: max = 1000, onEvent } = given().options
         batch(() => {
           const prev = events.peek()
           const next =
@@ -139,7 +149,7 @@ export function useStream<T>(
           latest.set(event)
           if (status.peek() !== 'open') status.set('open')
         })
-        options.onEvent?.(event, queryClient)
+        onEvent?.(event, queryClient)
       }
       if (live()) status.set('closed')
     } catch (e) {
@@ -199,6 +209,7 @@ export function useStream<T>(
       },
     }
     // The source call is TRACKED: its signal reads are this stream's inputs.
+    const { source } = given()
     start(() => source(ctx), gen)
   })
 

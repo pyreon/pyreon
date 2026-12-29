@@ -1607,6 +1607,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           css: userCss,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
+          env: thisBuild,
           ...pageStyles,
         })
       } finally {

@@ -35,4 +35,5 @@ export {
 export { dependencyMatches, noteDoubts, treeMatches } from './project-files'
 export { isPyreonPackageFile } from './pyreon-package-file'
 export { ModuleSyntax } from './module-syntax'
+export { isTestRunner } from './server-condition'
 export { type KnownUsers, USERS_FLAG } from './users-flag'

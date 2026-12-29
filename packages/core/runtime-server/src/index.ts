@@ -174,8 +174,8 @@ class RawHtml {
   ) {}
 
   /** See `decorateRootTag`. A multi-node value is returned unchanged. */
-  withRootAttrs(extra: Record<string, unknown>): RawHtml {
-    return this.el ? new RawHtml(decorateRootTag(this.value, extra), true) : this
+  withRootAttrs(extra: Record<string, unknown>, ownStay?: boolean): RawHtml {
+    return this.el ? new RawHtml(decorateRootTag(this.value, extra, ownStay), true) : this
   }
 
   /** JSX is not data: in JSON (state or loader data that holds some) it is `null`. */
@@ -205,11 +205,14 @@ class RawHtml {
  * element. `ref`, `key`, `children` and event handlers render nothing on the
  * server, as on the h() path.
  *
+ * `ownStay`: what the element sets itself stays, for a component that only adds
+ * what is missing (`withProps` of `@pyreon/ui-core`).
+ *
  * Exact, not heuristic: every attribute value in serialized output is escaped
  * (`escapeHtml` escapes `>` and both quotes), so the root's opening tag ends at
  * the first `>` and every value is double-quoted.
  */
-function decorateRootTag(html: string, extra: Record<string, unknown>): string {
+function decorateRootTag(html: string, extra: Record<string, unknown>, ownStay = false): string {
   const close = html.indexOf('>')
   const selfClosing = html.charCodeAt(close - 1) === 47
   let open = html.slice(0, selfClosing ? close - 1 : close).trimEnd()
@@ -225,11 +228,14 @@ function decorateRootTag(html: string, extra: Record<string, unknown>): string {
       open += ` ${attr}`
       continue
     }
-    let next = attr
     const own = at[2] ?? ''
-    if (own !== '' && (name === 'class' || name === 'style')) {
+    const merged = name === 'class' || name === 'style'
+    if (ownStay && !merged) continue
+    let next = attr
+    if (own !== '' && merged) {
       const added = attr.slice(eq + 2, -1)
-      next = name === 'class' ? `class="${own} ${added}"` : `style="${own.replace(/;\s*$/, '')}; ${added}"`
+      const [first, last] = ownStay ? [added, own] : [own, added]
+      next = name === 'class' ? `class="${own} ${added}"` : `style="${first.replace(/;\s*$/, '')}; ${last}"`
     }
     open = `${open.slice(0, at.index)} ${next}${open.slice(at.index + at[0].length)}`
   }
@@ -300,11 +306,11 @@ class DeferredHtml {
   constructor(readonly render: () => RawHtml | Promise<RawHtml>) {}
 
   /** See `decorateRootTag`. The thunk stays deferred; its result is decorated. */
-  withRootAttrs(extra: Record<string, unknown>): DeferredHtml {
+  withRootAttrs(extra: Record<string, unknown>, ownStay?: boolean): DeferredHtml {
     return new DeferredHtml(() => {
       const r = this.render() as RawHtml | Promise<RawHtml> | StreamParts
-      if (r instanceof Promise) return r.then((x) => x.withRootAttrs(extra))
-      return r.withRootAttrs(extra) as RawHtml
+      if (r instanceof Promise) return r.then((x) => x.withRootAttrs(extra, ownStay))
+      return r.withRootAttrs(extra, ownStay) as RawHtml
     })
   }
 
@@ -353,14 +359,14 @@ class StreamParts {
    * parts (a dynamic attribute is a string hole between statics); a component
    * hole cannot sit inside a tag, so the join below always reaches the `>`.
    */
-  withRootAttrs(extra: Record<string, unknown>): StreamParts {
+  withRootAttrs(extra: Record<string, unknown>, ownStay?: boolean): StreamParts {
     const [root, ...rest] = this.parts
-    if (root instanceof StreamParts) return new StreamParts([root.withRootAttrs(extra), ...rest])
+    if (root instanceof StreamParts) return new StreamParts([root.withRootAttrs(extra, ownStay), ...rest])
     let head = root as string
     let i = 1
     while (!head.includes('>')) head += this.parts[i++] as string
 
-    return new StreamParts([decorateRootTag(head, extra), ...this.parts.slice(i)], this.whole)
+    return new StreamParts([decorateRootTag(head, extra, ownStay), ...this.parts.slice(i)], this.whole)
   }
 }
 

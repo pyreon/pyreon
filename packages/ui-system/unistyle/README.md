@@ -74,7 +74,7 @@ theme object
 
 ## `styles` — data-driven CSS processor
 
-Reads a theme object and outputs CSS for 170+ recognized properties — layout, spacing, typography, borders, backgrounds, transforms, special keys (`fullScreen`, `clearFix`, `extendCss`, `backgroundImage`, `animation`). Used internally by `makeItResponsive`; callable directly when you have a non-responsive theme.
+Reads a theme object and outputs CSS. Every CSS property has a camelCase key, next to short forms (`paddingX`, `size`, `borderRadiusTop`) and special keys (`fullScreen`, `clearFix`, `hideEmpty`, `extendCss`). Used internally by `makeItResponsive`; callable directly when you have a non-responsive theme.
 
 `backgroundImage` wraps only a bare path or URL in `url()` (`'/img/a.png'` → `url(/img/a.png)`). A value that is already a CSS image passes through verbatim: gradients (including `repeating-*` and `conic-gradient`), `url()`, `image-set()`, `cross-fade()`, `element()`, `var()` / `env()`, `none` and the CSS-wide keywords. In a comma-separated layer list each layer is handled on its own (`'linear-gradient(…), /img/a.png'` → `linear-gradient(…), url(/img/a.png)`).
 
@@ -84,7 +84,17 @@ import { styles } from '@pyreon/unistyle'
 const cssResult = styles({ theme, css, rootSize: 16 })
 ```
 
-Supports shorthand expansion (`margin: 16` → `margin: 1rem`; `padding: '12 16'` → top/bottom/left/right), property-first naming (`borderWidthTop`, not CSS-spec `borderTopWidth`), and numeric→rem auto-conversion.
+A plain number on a length becomes rem (`margin: 16` → `margin: 1rem`), and px for the width of a border, an outline or a column rule.
+
+**A key with a hyphen is a CSS name already.** It is written as it is, with the value as given:
+
+```ts
+styles({ theme: { '--gap': '8px', padding: 'var(--gap)', '-webkit-line-clamp': 3 }, css })
+```
+
+**The later key wins,** as in a stylesheet: `{ font: '1rem serif', lineHeight: 2 }` has the line height of 2, and the other way round `font` resets it. The keys of a variant or a state come after those of the base look.
+
+**A key that is no CSS property** writes nothing. The console names it in development.
 
 ## Responsive value formats
 

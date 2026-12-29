@@ -74,7 +74,7 @@ const width = `calc(${vars.spacing.small} * ${vars.ratio.medium})` // proportion
 | [`breakpoints`](#breakpoints-constant) | constant | The default breakpoint configuration — a constant `{ rootSize, breakpoints }` object, NOT a function. |
 | [`createMediaQueries`](#createmediaqueries-function) | function | Build a record of media-query tagged-templates keyed by breakpoint name from a `{ breakpoints, rootSize, css }` options… |
 | [`makeItResponsive`](#makeitresponsive-function) | function | Build a styled-component interpolation from a `styles` callback. |
-| [`styles`](#styles-function) | function | Generate the CSS for a flat theme object — box-model, typography, spacing, border, and layout declarations resolved from… |
+| [`styles`](#styles-function) | function | Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). |
 | [`alignContent`](#aligncontent-function) | function | Resolve `direction` / `alignX` / `alignY` shorthand to the matching flex CSS (`flex-direction`, `align-items`,… |
 | [`extendCss`](#extendcss-function) | function | Flatten a CSS definition to a string. |
 | [`stripUnit`](#stripunit-function) | function | Strip the unit suffix from a CSS value and return the numeric part (`"16px"` → `16`, `"1.5rem"` → `1.5`). |
@@ -196,7 +196,6 @@ const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true 
 **Common mistakes**
 
 - Passing `{ value, property }` — makeItResponsive is a styled-component interpolation factory, not a value resolver; provide a `styles` callback plus the `css` tag from `@pyreon/ui-core` config
-- Passing CSS-spec property names (`borderTopWidth`) inside the styles callback — unistyle uses property-first naming (`borderWidthTop`); the responsive transformer expects the unistyle convention
 - Leaving `breakpoints` out of the theme when your app has its own screen sizes — a value per breakpoint is then read with the default set (xs 0, sm 576, md 768, lg 992, xl 1200, xxl 1440), and a warning in development says so
 - Expecting a `null` slot in a mobile-first array to fill from the LAST element — a `null`/`undefined` slot is a SKIP that inherits the PREVIOUS breakpoint (`["red", null, "blue"]` = xs red, sm inherits red, md blue), identical to a breakpoint object with a missing key
 
@@ -210,7 +209,7 @@ const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true 
 styles(options: { theme: InnerTheme; css: CssFn; rootSize?: number; globalTheme?: object }): CSSResult
 ```
 
-Generate the CSS for a flat theme object — box-model, typography, spacing, border, and layout declarations resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Used to produce the declarations that back every styled component. Most consumers do not call this directly; the `PyreonUI` provider invokes it internally on theme mount.
+Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Every CSS property has a camelCase key (`scrollMarginTop`, `maskImage`, `strokeWidth`), next to the short forms (`paddingX`, `size`, `borderRadiusTop`). A key with a hyphen is a CSS name already and is written as it is, with the value as given: a CSS variable (`"--gap": "8px"`) or a vendor property (`"-webkit-line-clamp": 3`). A plain number on a length becomes rem (px for the width of a border, an outline or a column rule). Declarations come out in the order of the keys, so the later key wins, as in a stylesheet. Used to produce the declarations that back every styled component. Most consumers do not call this directly.
 
 **Example**
 
@@ -219,9 +218,14 @@ import { styles } from '@pyreon/unistyle'
 import { config } from '@pyreon/ui-core'
 
 const { css } = config
-const rules = styles({ theme: { padding: '8px', color: '#222' }, css })
-// → the resolved CSS declarations for the given theme
+const rules = styles({ theme: { '--gap': '8px', padding: 'var(--gap)', color: '#222' }, css })
+// → padding: var(--gap); color: #222; --gap: 8px;
 ```
+
+**Common mistakes**
+
+- Giving a CSS variable a plain number and expecting a length — `"--gap": 8` writes `--gap: 8`, because a variable can hold a plain number; write `"8px"`
+- Misspelling a key — nothing is written for a key that is no CSS property; the console names it in development, and `ITheme` refuses it
 
 **See also:** `enrichTheme` · `extendCss`
 
@@ -473,7 +477,7 @@ const Box = cpseStyled('div')
 
 **Common mistakes**
 
-- Expecting `styles` to accept the same shorthand as a `styled` template literal — it takes unistyle-convention property keys (`borderWidthTop`, not `borderTopWidth`) in a flat object, not arbitrary CSS text
+- Expecting `styles` to accept the same shorthand as a `styled` template literal — it takes property keys (`paddingX`, `scrollMarginTop`, `"--gap"`) in a flat object, not arbitrary CSS text
 - Mounting many DIFFERENT shapes (different property SETS) expecting the flat-cost guarantee — the win is per-SHAPE; a component whose author varies which properties are set per instance still resolves once per distinct shape
 
 **See also:** `cpseRewrite / cpseVarName / extractStyleVar`
@@ -484,7 +488,7 @@ const Box = cpseStyled('div')
 
 > **Single source for responsive semantics:** Every visual package (`elements`, `rocketstyle`, `coolgrid`, `kinetic`) reads breakpoints / spacing / unit conventions from this package. Override defaults via `enrichTheme()` once at the app root rather than per-component.
 
-> **CSS property naming:** Unistyle uses property-first naming (`borderWidthTop`, `borderColorLeft`) rather than CSS-spec order (`borderTopWidth`, `borderLeftColor`). Stick to the unistyle convention when authoring components — the responsive transformer expects it.
+> **CSS property naming:** Keys are the CSS names in camel case. The sides of a border, and the corners of a radius, have two names: the group first (`borderWidthTop`, `borderRadiusTopLeft`) or the CSS order (`borderTopWidth`, `borderTopLeftRadius`). Use one of them in a component: where both are set, the CSS name wins.
 
 > **No provider here — use PyreonUI:** Unistyle has no provider component. `<PyreonUI theme={theme}>` from `@pyreon/ui-core` enriches the theme through unistyle (registered at module load) and provides it to styler, ui-core and the mode context. The `context` export is a re-export of `@pyreon/ui-core`'s internal context.
 
