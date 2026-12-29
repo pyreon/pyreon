@@ -281,6 +281,12 @@ function Team(props: { params: { org: string; team: string } }) { return <><Text
     paths: ['/admin/users', '/'],
     answers: ['- Home', 'Admin Home', '- Home', '- -'],
   },
+  'groups in each other: a child stands in their place, and their own address is no page': {
+    app: app("{ path: '/admin', beforeEnter: () => authed(), children: [{ path: 'team', children: [{ path: 'users', component: Admin }] }] }"),
+    states: AUTHED,
+    paths: ['/admin/team/users', '/admin/team', '/admin'],
+    answers: ['- none none', 'Admin none none'],
+  },
   'a guard that throws': {
     app: guard('strict', { pre: "function strict(to: { path: string }): boolean { if (!authed()) throw new Error('no'); return to.path === '/admin' }" }),
     states: AUTHED,
