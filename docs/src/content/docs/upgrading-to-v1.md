@@ -5058,6 +5058,11 @@ t('hello', { nick: user.nick ?? null })
 
 ### What you can remove in 0.62
 
+Parts of a project that are not needed any more:
+
+- A layout that only returns `<RouterView />`, there to give several pages one guard, loader or error page. A route with `children` [needs no `component`](/docs/router#a-group-of-routes).
+- A `useHead()` in an island that only repeats the description or a link of the page around it. An island changes only the tags that it sets itself.
+
 Your app works with these lines, and also without them:
 
 - A function as the `trigger` of an `<Overlay>` that only hands its props to a button. `trigger={<button>Open</button>}` gets them, too.
