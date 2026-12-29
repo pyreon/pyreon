@@ -19,6 +19,7 @@
  * errorComponent branch, so the two gates cannot drift apart again.
  */
 import { h } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { createRouter, RouterProvider, RouterView, useLoaderData } from '../index'
 import { setActiveRouter } from '../router'
@@ -107,5 +108,28 @@ describe('errorComponent + loader data', () => {
   test('and a data-less route without an errorComponent renders plainly too', () => {
     const { text } = render({ path: '/x', component: ShowsData })
     expect(text).toContain('NO-DATA')
+  })
+})
+
+describe('errorComponent and an update of the page', () => {
+  test('a text that fails in an update shows the error page, and reset() the page again', () => {
+    const user = signal<{ name: string } | null>({ name: 'Ann' })
+    let reset = (): void => {}
+    const { text } = render({
+      path: '/x',
+      component: () => h('p', null, () => user()!.name),
+      errorComponent: ((props: { error: Error; reset: () => void }) => {
+        reset = props.reset
+
+        return h('div', { id: 'err' }, props.error.message)
+      }) as unknown as NonNullable<RouteRecord['errorComponent']>,
+    })
+    expect(text).toBe('Ann')
+    user.set(null)
+    expect(document.querySelector('p')).toBeNull()
+    expect(document.querySelector('#err')?.textContent).toContain("reading 'name'")
+    user.set({ name: 'Bob' })
+    reset()
+    expect(document.querySelector('p')?.textContent).toBe('Bob')
   })
 })

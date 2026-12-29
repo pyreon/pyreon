@@ -41,7 +41,6 @@ import {
   type EffectScope,
   effectScope,
   getContextOwner,
-  type RunCapture,
   type SubscriberHost,
   setContextOwner,
   setCurrentScope,
@@ -49,6 +48,7 @@ import {
 import {
   _b,
   _captureRun,
+  _newRun,
   _captureOwners,
   _releaseRun,
   _replayReads,
@@ -57,6 +57,7 @@ import {
   _devOwner,
   _swapPendingOwner,
   _closeOwnerFrame,
+  _disposeAll,
   _leaveOwnerFrame,
   _of,
   _openOwnerFrame,
@@ -385,6 +386,7 @@ interface Later {
   at: number
   outer: Later | null
 }
+
 let later: Later | null = null
 
 /** The names no element has from the cursor on (`<li><b>`): a long list of other elements is searched once, not once for each. */
@@ -576,7 +578,7 @@ function soleAccessorChild(children: VNodeChild[] | undefined): (() => VNodeChil
 function primeAccessor<T, R>(child: () => T, parent: Node, adopt: (acc: () => T, initial: T) => R): R {
   const before = _b.u
   const reads: SubscriberHost[] = []
-  const run: RunCapture = { inner: null, cleanups: null }
+  const run = _newRun()
   let initial: T
   try {
     initial = _call(_at(parent), () => _captureRun(() => _sampleReads(child, reads), run))
@@ -921,29 +923,22 @@ function hydrateReactiveChild(
       : null
   let end = open && findRangeClose(open)
   const first = open?.nextSibling
-  if (open && isUnsent(first)) {
-    if (!end) {
-      // Rows written straight into a <table>: the parser put them in a <tbody>
-      // of its own, and the end of the range with them. The tree has none.
-      const added = first.nextSibling as Element | null
-      added?.replaceWith(...added.childNodes)
-      end = findRangeClose(open)
-    }
-    // Nothing to adopt, and no mismatch: the boundary mounts as on a new page,
-    // with its own fallback while it loads.
-    const hydrating = setHydrating(false)
-    try {
-      while (end && open.nextSibling !== end) open.nextSibling!.remove()
-      if (end) return leaveRange(open, end, mountOwned(source, parent, open))
-    } finally {
-      setHydrating(hydrating)
-    }
+  const isEmpty = isUnsent(first)
+  if (isEmpty && !end) {
+    // Rows written straight into a <table>: the parser put them in a <tbody>
+    // of its own, and the end of the range with them. The tree has none.
+    const added = first.nextSibling as Element | null
+    added?.replaceWith(...added.childNodes)
+    end = findRangeClose(open!)
   }
   const boundary = (source as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
-  if (boundary !== undefined) adoptServerFallback(boundary, open)
+  if (boundary) adoptServerFallback(boundary, open)
   if (!open || !end) return hydrateUnmarked(source, domNode, parent, anchor, path)
-
-  return primeAccessor(source, parent, (child, initial) => {
+  const shown = (): unknown => boundary?.error.peek()
+  const before = shown()
+  // Its run after the error comes before the walk is back here. It shows nothing yet: the fallback is mounted once, below.
+  const walked = boundary ? () => (open.parentNode && shown() !== before ? null : source()) : source
+  let cleanup = isEmpty ? noop : primeAccessor(walked, parent, (child, initial) => {
     // Range-marked accessor output: the SSR renderer wraps every function child's
     // output in `<!--$-->…<!--/$-->`, giving this accessor's EXACT DOM extent —
     // zero nodes (empty/null initial), one, or many (fragment / <For> / component
@@ -957,10 +952,10 @@ function hydrateReactiveChild(
     // still adopts the SAME text node and the renderEffect writes the client
     // value on its first run, so recovery is in-place rather than a
     // double-mount. Only the value is corrected; the mismatch is reported.
-    const only = open.nextSibling
+    // Never `null`: at least `end` stands behind `open`.
+    const only = open.nextSibling as ChildNode
     if (
       (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
-      only &&
       only.nodeType === Node.TEXT_NODE &&
       only.nextSibling === end
     ) {
@@ -972,7 +967,7 @@ function hydrateReactiveChild(
       // Polymorphic binding: the accessor may later yield a VNode
       // (`() => loading() ? 'Loading…' : <Table/>`) — the shared helper
       // upgrades the adopted text node to a subtree mount when it does.
-      return leaveRange(open, end, bindOwnedText(child, bound, parent))
+      return bindOwnedText(child, bound, parent)
     }
     // An EMPTY range (initial rendered nothing) or a multi-node range falls
     // through to the general case below. An empty/null initial does NOT imply a
@@ -997,18 +992,29 @@ function hydrateReactiveChild(
     // Any structural divergence inside the walk is handled by the same
     // recovery `hydrateChild` uses everywhere (warn + repair in place), so a
     // mismatch degrades to the pre-existing correctness, never past it.
-    const rangeFirst = open.nextSibling
-    if (rangeFirst !== null && rangeFirst !== end) {
-      return leaveRange(open, end, adoptReactiveRange(child, initial, parent, rangeFirst, end, `${path} > reactive`))
-    }
+    if (only !== end) return adoptReactiveRange(child, initial, parent, only, end, `${path} > reactive`)
 
     // General case — mount the live binding at the range position, then remove
     // the two markers. Reached with an EMPTY range, so any content the client
     // renders is a divergence (`mountOverEmpty`).
     const marker = insertMarker(parent, open, 'pyreon')
 
-    return leaveRange(open, end, mountOverEmpty(child, parent, marker, path))
+    return mountOverEmpty(child, parent, marker, path)
   })
+  // A `<Suspense>` that was not sent: nothing to adopt, and no mismatch. It mounts as on a new page, with its own fallback while it
+  // loads. So does an error boundary in which something failed: its fallback takes the place of all that the server wrote for it.
+  if (isEmpty || shown() !== before) {
+    cleanup()
+    const hydrating = setHydrating(false)
+    try {
+      while (open.nextSibling !== end) open.nextSibling!.remove()
+      cleanup = mountOwned(source, parent, open)
+    } finally {
+      setHydrating(hydrating)
+    }
+  }
+
+  return leaveRange(open, end, cleanup)
 }
 
 /**
@@ -1916,6 +1922,7 @@ function hydrateRegion(
   missing = ''
   kept = later = null
   atRoot = isRoot
+  const mark = _of.l.length
   try {
     const start = firstReal(first)
     const [cleanup, rest] = hydrateChild(value, start === end ? null : start, parent, end, path)
@@ -1928,6 +1935,13 @@ function hydrateRegion(
     const isUntouched = isRoot && rest === start && rest !== refused
 
     return closeRegion(cleanup, rest === end || isUntouched ? null : rest, parent, boundary ?? end, path)
+  } catch (err) {
+    // Only for a function child: its update would tell the boundary, and what is bound already would have no owner. Else the
+    // component around it catches the error, and tells who failed.
+    if (!boundary || !dispatchToErrorBoundary(err)) throw err
+    _disposeAll(_of.l.splice(mark))
+
+    return noop
   } finally {
     // The component around it catches what throws in it, and the walk goes on behind that one.
     loose = wasLoose
@@ -2139,6 +2153,7 @@ function setHydrating(v: boolean, expected = _expected.on): boolean {
   missing = ''
   _expected.on = expected
   _setSuspenseHydrating(v)
+
   return _setHydrationActive(v)
 }
 

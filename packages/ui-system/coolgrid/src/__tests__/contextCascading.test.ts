@@ -79,7 +79,7 @@ describe('Context cascading: Container -> Row -> Col', () => {
     expect(rowConfig.gap).toBe(32)
   })
 
-  it('Col reads Row context and passes $coolgrid', async () => {
+  it('Col reads Row context and passes $element', async () => {
     const Col = (await import('../Col')).default
 
     // Col calls useContext twice:
@@ -87,8 +87,8 @@ describe('Context cascading: Container -> Row -> Col', () => {
     mockUseContext.mockReturnValueOnce({ columns: 12, gap: 20 }).mockReturnValueOnce(() => ({ theme: {} }))
 
     const result = asVNode(Col({ size: 4, children: 'test' }))
-    expect(result.props.$coolgrid).toBeDefined()
-    expect((result.props.$coolgrid as Record<string, unknown>).size).toBe(4)
+    expect(result.props.$element).toBeDefined()
+    expect((result.props.$element as Record<string, unknown>).size).toBe(4)
   })
 
   it('Col does not provide context', async () => {

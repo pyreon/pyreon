@@ -35,7 +35,7 @@ describe('gen-docs — router snapshot', () => {
               { path: "users", component: AdminUsers },
               { path: "settings", component: AdminSettings },
             ] },
-          { path: "/settings", redirect: "/admin/settings", component: AdminSettings },
+          { path: "/settings", redirect: "/admin/settings" },
           { path: "(.*)", component: NotFound },
         ],
       })

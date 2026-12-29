@@ -1,7 +1,10 @@
 import type { ClassValue } from '@pyreon/core'
-import { cx, normalizeStyleValue, toKebabCase } from '@pyreon/core'
+import { cx } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
+import { _setDeclaration } from '@pyreon/runtime-dom/internal'
+import { assignStyle } from './css-style'
 import type { DecorationKey } from './live-decoration'
+import type { CSSProperties } from './types'
 import type { Layers } from './utils'
 
 /**
@@ -9,17 +12,16 @@ import type { Layers } from './utils'
  * detached element of the same document does the parsing.
  */
 export const parsed = (el: HTMLElement, value: unknown): CSSStyleDeclaration => {
-  const { style } = el.ownerDocument.createElement('i')
-  if (typeof value === 'string') style.cssText = value
-  else if (value && typeof value === 'object') {
-    // An object goes through the renderer's own key and value rules.
-    for (const [k, v] of Object.entries(value)) {
-      if (v != null && v !== '') style.setProperty(k.startsWith('--') ? k : toKebabCase(k), normalizeStyleValue(k, v))
-    }
-  }
+  const reader = el.ownerDocument.createElement('i')
+  if (typeof value === 'string') reader.style.cssText = value
+  else assignStyle(reader, value as CSSProperties | undefined)
 
-  return style
+  return reader.style
 }
+
+/** The value of a property, with its `!important`. */
+const declared = (style: CSSStyleDeclaration, name: string): string =>
+  style.getPropertyValue(name) + (style.getPropertyPriority(name) && ' !important')
 
 /**
  * The diff behind `decoratedProps` (#5197), attached when a kinetic element's
@@ -39,7 +41,7 @@ const entries = (el: HTMLElement, key: DecorationKey, value: unknown): Map<strin
   const scratch = parsed(el, value)
   for (let i = 0; i < scratch.length; i++) {
     const name = scratch[i] as string
-    out.set(name, scratch.getPropertyValue(name))
+    out.set(name, declared(scratch, name))
   }
 
   return out
@@ -64,7 +66,7 @@ const trackKey = (el: HTMLElement, holder: object, key: DecorationKey, layer: La
   const isClass = key === 'class'
   let prev = entries(el, key, baseline)
   let first = isClass
-  const mine = (name: string): boolean => el.style.getPropertyValue(name) === (prev.get(name) ?? '')
+  const mine = (name: string): boolean => declared(el.style, name) === (prev.get(name) ?? '')
   const e = effect(() => {
     const raw = (holder as Record<string, unknown>)[key]
     const next = entries(el, key, typeof raw === 'function' ? (raw as () => unknown)() : raw)
@@ -81,7 +83,7 @@ const trackKey = (el: HTMLElement, holder: object, key: DecorationKey, layer: La
     for (const [name, value] of next) {
       if (!first && prev.get(name) === value) continue
       if (isClass) el.classList.add(name)
-      else if (mine(name)) el.style.setProperty(name, value)
+      else if (mine(name)) _setDeclaration(el.style, name, value)
     }
     first = false
     prev = next

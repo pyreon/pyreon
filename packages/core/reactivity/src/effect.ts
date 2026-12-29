@@ -1,4 +1,4 @@
-import { _b, _reportLater, _waits, type QueuedEffect } from './batch'
+import { type Answer, _b, _reportLater, _waits, type OwnerToBe, type QueuedEffect } from './batch'
 import { isServer } from './environment'
 import { _isFlowControl } from './flow-control'
 import {
@@ -227,7 +227,8 @@ export type ErrorListener = (err: unknown, part?: PagePart, pass?: number) => bo
 
 let _userErrorHandler: ((err: unknown) => void) | undefined
 
-export const _errorHandler: (...error: Parameters<ErrorListener>) => void = (err, part, pass) => {
+/** `at`: where a computed was read that has no reader (see `_b.x`). */
+export const _errorHandler: (...error: [...Parameters<ErrorListener>, at?: Answer]) => void = (err, part, pass, at) => {
   // Outside the run that failed: a handler that reads a signal (an
   // error-state signal, a logger's config) must not link that read to the
   // failing run or to whoever was reading the failing computed, an effect it
@@ -247,11 +248,14 @@ export const _errorHandler: (...error: Parameters<ErrorListener>) => void = (err
   _c.o = false
   _c.c = null
   try {
-    if ((globalThis as WithUsers).__PYREON_USERS__ !== false && part && !_b.h) _b.e = true
-    // 1. User-set or default direct handler.
+    // 1. A `resetScope()` that is running: whatever fails then makes it fail.
     const isTaken = (globalThis as WithUsers).__PYREON_USERS__ !== false && _b.h?.(err, part, pass)
+    // 2. The error boundary around it, which reports what it takes.
+    if (!isTaken && part && _b.x?.(err, part, at)) return
+    if ((globalThis as WithUsers).__PYREON_USERS__ !== false && part && !_b.h) _b.e = true
+    // 3. User-set or default direct handler.
     if (!isTaken) (_userErrorHandler ?? _defaultErrorHandler)(err)
-    // 2. Global telemetry bridge (installed by @pyreon/core's
+    // 4. Global telemetry bridge (installed by @pyreon/core's
     //    registerErrorHandler). Forwards effect errors into reportError so
     //    Sentry/Datadog wiring captures them alongside component errors.
     // `typeof`: page markup (`id="__pyreon_report_error__"`) is a truthy named
@@ -368,13 +372,13 @@ export function effect(
   // oxlint-disable-next-line complexity -- the body of every effect run: a split would add a call to each run, or a closure to each effect
   const body = () => {
     if (disposed) return
-    if (mode & 1) {
+    if (mode & 1 && _b.f !== 3) {
       if (mode & 4) {
         mode |= 8
         return
       }
       mode |= 4
-    } else if (_waits((run as QueuedEffect)._o, run)) return
+    } else if (_waits((run as QueuedEffect)._o, run, snapshot)) return
     // Most effects hold nothing to tear down between runs; skip the call.
     if (mode === 0 && (innerEffects || cleanups || cleanup)) {
       runCleanup()
@@ -416,7 +420,11 @@ export function effect(
     } catch (err) {
       // Kept content that was not finished is never shown: end it below.
       end = (mode & 2) !== 0
-      _errorHandler(err, run, disposed ? undefined : (run as QueuedEffect)._vg)
+      const pass = (run as QueuedEffect)._vg
+      const tell = () => _errorHandler(err, run, disposed ? undefined : pass)
+      // A boundary shows it only when the effect is still there after the update.
+      if (_b.x) _reportLater(tell)
+      else tell()
     } finally {
       _b.o = owner
       // What this run registered is APPENDED, never assigned: an effect that
@@ -601,12 +609,18 @@ function registerEffectHere(e: Effect, owned = false): void {
 
 /**
  * What a run captured with `_captureRun`: the effects it created and the
- * `onCleanup` callbacks it registered (`null` = none).
+ * `onCleanup` callbacks it registered (`null` = none). It is also the owner of the
+ * content that run built: it stands for the run that will take the content over.
  * @internal
  */
-export interface RunCapture {
+export interface RunCapture extends OwnerToBe {
   inner: Effect[] | null
   cleanups: (() => void)[] | null
+}
+
+/** @internal All fields at once: one shape, and no second allocation. */
+export function _newRun(): RunCapture {
+  return { inner: null, cleanups: null, _eq: 0, _o: _b.o }
 }
 
 /**
@@ -622,9 +636,12 @@ export function _captureRun<T>(fn: () => T, out: RunCapture): T {
   const outerCollector = getInnerEffectCollector()
   setInnerEffectCollector(LAZY_INNER)
   const token = _enterCleanupFrame()
+  const owner = _b.o
+  _b.o = out
   try {
     return fn()
   } finally {
+    _b.o = owner
     out.cleanups = _exitCleanupFrame(token)
     const mine = getInnerEffectCollector()
     out.inner = mine !== LAZY_INNER && mine !== null ? (mine as Effect[]) : null
@@ -634,14 +651,43 @@ export function _captureRun<T>(fn: () => T, out: RunCapture): T {
 
 /**
  * Register what `_captureRun` recorded with the CURRENT frame, in creation
- * order, as if it had been created here.
+ * order, as if it had been created here. From now on its content waits for what
+ * is running here ("Content waits for its owner" in batch.ts): without that,
+ * content built for a slot ran once more before the slot that removes it.
  * @internal
  */
 export function _releaseRun(cap: RunCapture): void {
-  if (cap.inner !== null) for (const e of cap.inner) registerEffectHere(e)
+  cap._o = _b.o
+  cap._eq = 0
+  if (cap.inner !== null) {
+    _b.p |= 8
+    for (const e of cap.inner) registerEffectHere(e)
+  }
   if (cap.cleanups !== null) for (const c of cap.cleanups) onCleanup(c)
   cap.inner = null
   cap.cleanups = null
+}
+
+/**
+ * `call(at, read)`, the value of a text slot, called in the run of its binding: what
+ * `read` builds is content of that slot and waits for it. The link from there to the
+ * slot's own owner costs a binding memory, so a slot gets it only once `read` built
+ * something. Almost every slot only ever reads text.
+ * @internal
+ */
+export function _slotValue<A, R>(call: (at: A, read: () => R) => R, at: A, read: () => R): R {
+  const slot = _t.e as QueuedEffect
+  const owner = _b.o
+  const did = _b.p
+  _b.o = slot
+  _b.p = 0
+  try {
+    return call(at, read)
+  } finally {
+    if (_b.p & 8 && slot._o === undefined) slot._o = owner
+    _b.p |= did
+    _b.o = owner
+  }
 }
 
 /** @internal End what `_captureRun` recorded: nobody uses what that run returned. */
@@ -742,6 +788,7 @@ export function _ownEnd<T extends () => void>(mark: number, end: T): T {
     _of.l.length = mark
     _of.l.push(end)
   }
+
   return end
 }
 
@@ -763,6 +810,7 @@ const enum BIND {
   Again = 2,
   Disposed = 3,
 }
+
 type BindState = BIND
 
 /**
@@ -792,14 +840,15 @@ export function _bind(fn: () => void): () => void {
   const run: QueuedEffect = _bound((): void => {
     // Not live: a sibling disposed it during the flush that queued it, or its
     // first run is still going on (see `runAgain`).
-    if (state !== BIND.Live) {
+    if (state !== BIND.Live && _b.f !== 3) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true
       }
+
       return
     }
-    if (_waits(owner, run)) return
+    if (_waits(owner, run, snapshot)) return
     if (process.env.NODE_ENV !== 'production') _rdRecordFire(run)
     try {
       _inContext(snapshot, fn)
@@ -927,14 +976,15 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
 
   const body = () => {
     // Not live: see `_bind`.
-    if (state !== BIND.Live) {
+    if (state !== BIND.Live && _b.f !== 3) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true
       }
+
       return
     }
-    if (_waits(owner, run)) return
+    if (_waits(owner, run, snapshot)) return
     // What this run creates is content of the same owner.
     const outer = _b.o
     _b.o = owner
@@ -996,6 +1046,8 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
     if (state === BIND.Disposed) return
     state = BIND.Disposed
     owner = null
+    // Only a slot that built something has it.
+    if (run._o) run._o = null
     if (deps.length === 1) {
       removeSubscriber(deps[0] as SubscriberHost, run)
       deps.pop()

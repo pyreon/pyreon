@@ -171,9 +171,24 @@ jobs:
       browser-engines: ${{ steps.engines.outputs.list }}
       browser-engines-has: ${{ steps.engines.outputs.has }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Every other job waits for this one, so a checkout that hangs must not use
+      # up the job's time: `git fetch` once printed nothing for 15 minutes and
+      # the whole run was cancelled. It takes 24 s (median) and took 37 s at most
+      # over 170 runs (2026-12), so after 3 minutes it is stopped and tried once
+      # more. Both steps need the same inputs (`check-ci-fail-fast`).
+      - name: Checkout
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the decide steps diff against the base ref
+      - name: Checkout, second try
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version

@@ -351,4 +351,20 @@ describe('MapChart states (real browser)', () => {
     expect(await count(1)).toBeGreaterThan(0)
     expect(await count(8)).toBeGreaterThan(0)
   })
+
+  it('the name of a point takes the side where the font of the page says it fits', async () => {
+    // The point stands at x 333 and has 59 px on its right. Eight letters W are 42 px by the estimate without a font, and wider than 59 px in a real one.
+    const m = mountInBrowser(() => MapChart({ animate: false, map: WORLD, values: {}, points: [{ name: 'WWWWWWWW', lon: 16.79, lat: 5 }], overlayOptions: { showLabels: true, labelColor: '#ff0000', color: '#0000ff' }, width: 400, height: 300 }))
+    await flush()
+    const c = m.container.querySelector('canvas')!
+    const scale = c.width / 400
+    const redIn = (x: number, w: number): boolean => {
+      const { data } = c.getContext('2d')!.getImageData(x * scale, 0, w * scale, c.height)
+
+      return data.some((v, i) => i % 4 === 0 && v > 200 && data[i + 1]! < 60 && data[i + 2]! < 60)
+    }
+    expect(redIn(260, 64), 'left of the point').toBe(true)
+    expect(redIn(341, 59), 'right of the point').toBe(false)
+    m.unmount()
+  })
 })

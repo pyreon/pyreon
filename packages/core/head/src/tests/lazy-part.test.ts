@@ -136,6 +136,31 @@ describe.each(['lazy', 'async'] as const)('a part with %s code', (kind) => {
     expect(sent.map((el) => el.isConnected)).toEqual([true, true, true, true])
   })
 
+  it('has its own value of an attribute that the page sets, changes and gives up in the meantime', async () => {
+    const a = createPart(kind, 'a')
+    const shown = signal(true)
+    const lang = signal<string | undefined>('en')
+    await open(() =>
+      h(Page, {
+        parts: () => () => (shown() ? a.view() : null),
+        head: () => ({ title: 'Page', ...(lang() && { htmlAttrs: { lang: lang() as string } }) }),
+      }),
+    )
+    const seen = [htmlAttrs()]
+    lang.set('de')
+    seen.push(htmlAttrs())
+    lang.set(undefined)
+    seen.push(htmlAttrs())
+    a.load()
+    await settle()
+    seen.push(htmlAttrs())
+    shown.set(false)
+    seen.push(htmlAttrs())
+    // The page wrote over the value that the server had for the part, so there is none until its code is there.
+    expect(seen).toEqual([['a', 'en'], ['a', 'de'], ['a', ''], ['a', 'cs'], ['', '']])
+    expect(document.documentElement.attributes).toHaveLength(0)
+  })
+
   it('that goes before its code is there takes its tags with it, and the page keeps its own', async () => {
     const a = createPart(kind, 'a')
     const shown = signal(true)

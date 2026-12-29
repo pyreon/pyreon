@@ -1175,6 +1175,7 @@ export interface ControlsProps {
   /**
    * Flow instance to control when `<Controls>` is rendered outside `<Flow>`.
    * Inside a flow host this is optional because the instance comes from context.
+   * It is taken once: `<Controls>` stays with the flow that it was made with.
    */
   instance?: FlowInstance<any>
   showZoomIn?: boolean
