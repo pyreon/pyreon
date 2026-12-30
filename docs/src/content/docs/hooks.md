@@ -204,7 +204,7 @@ A Zero app lets its own pages use the camera, the microphone and the location, s
 
 ## Options in an app for iOS or Android
 
-`useClipboard`, `useDatabase`, `useGeolocation`, `useMap` and `useWebSocket` take the same options in a native app as in a browser. The native build has to know a value before the screen exists:
+Since 0.63, `useClipboard`, `useDatabase`, `useGeolocation`, `useMap` and `useWebSocket` take the same options in a native app as in a browser. The native build has to know a value before the screen exists:
 
 - Write the options in the call: `useWebSocket(url, { maxMessages: 200 })`. A value can be a constant of the file or a prop.
 - The `camera` and the `markers` of `useMap` are written out in the call, or are a constant of the file. Add markers from your data with `addMarker` in `onMount`.
