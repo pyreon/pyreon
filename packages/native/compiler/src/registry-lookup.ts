@@ -79,6 +79,9 @@ export function hookClaimsSource(hook: string, source: string): boolean {
   return modules?.some((m) => source === m || source.startsWith(`${m}/`)) ?? (registered && source.startsWith('@pyreon/'))
 }
 
+/** Whether the plugin of the package that `module` is of is loaded. */
+export const hasPlugin = (module: string): boolean => [...activeRegistries().loadedModules].some((owned) => module === owned || module.startsWith(`${owned}/`))
+
 /** The element lowering that claims `el`, or `undefined`. */
 export const findElementLowering = (el: JsxElementIR): ElementLowering | undefined => activeRegistries().elements.find(el)
 

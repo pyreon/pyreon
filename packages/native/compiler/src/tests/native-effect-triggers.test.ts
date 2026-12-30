@@ -91,7 +91,7 @@ async function runsAgainOnTheWeb(shape: Shape): Promise<boolean> {
   const App = load('App.tsx', sourceOf(shape)).App as (props: object) => void
   const given = shape.props === undefined ? undefined : made(1)
   // A prop the parent feeds from a signal is a getter, as the compiler writes it.
-  App({ get n() { return given!() }, get items() { return [given!()] }, get name() { return `${given!()}` }, get open() { return given!() }, get: () => given!(), start() {}, run: (f: () => number) => f(), all: (list: (() => number)[]) => list.map((f) => f()) })
+  App({ get n() { return given!() }, get count() { return given!() }, get items() { return [given!()] }, get name() { return `${given!()}` }, get open() { return given!() }, get: () => given!(), start() {}, run: (f: () => number) => f(), all: (list: (() => number)[]) => list.map((f) => f()) })
   await sleep(5)
   const before = runs
   if (mounts.length > 0) for (const run of mounts) run()
@@ -351,6 +351,10 @@ const DOES_NOT: Record<string, Shape> = {
   'a parameter with the same name': { before: 'const f = (n: number): number => n + 1', effect: 'log.set(f(2))' },
   'a local with the same name': { effect: 'const n = () => 2; log.set(n())' },
   'a prop kept in a const': { props: 'props: { n: number }', before: 'const first = props.n', effect: 'log.set(first)' },
+  'a prop taken apart in the parameter': { props: '{ n }: { n: number }', effect: 'log.set(n)' },
+  'one with the name of a function of a package': { props: '{ count }: { count: number }', effect: 'log.set(count)' },
+  'one under another name': { props: '{ n: size }: { n: number }', effect: 'log.set(size)' },
+  'one with a default': { props: '{ n = 3 }: { n?: number }', effect: 'log.set(n)' },
 }
 
 /**
