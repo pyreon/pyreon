@@ -10,6 +10,7 @@
  * the error state of a refused page does (#5495), and the failure is reported once.
  */
 import { h } from '@pyreon/core'
+import { resetScope } from '@pyreon/reactivity'
 import { notFound, type RouteRecord, RouterView } from '@pyreon/router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -120,6 +121,19 @@ export function refusedFirstLoadSuite(entry: string, start: (routes: RouteRecord
       expect(lines).toHaveLength(1)
       expect(reload).not.toHaveBeenCalled()
       expect(ran).not.toContain('page')
+    })
+
+    it('a page that must not stay goes at the start, also when its guard says false', async () => {
+      window.history.replaceState(null, '', '/private')
+      document.body.innerHTML = '<div id="app"><main><div data-pyreon-router-view><p>the page before</p></div></main></div>'
+      await resetScope('user', { tabs: false })
+      const page = { path: '/private', beforeEnter: () => false, component: () => h('p', null, 'the refused page') }
+      stop = start([page])
+      const app = document.getElementById('app')!
+      expect(app.textContent).toBe('')
+      await tick()
+      expect(app.textContent).toBe('This page could not be loaded. Reload the page to try again.')
+      await resetScope('test')
     })
   })
 }

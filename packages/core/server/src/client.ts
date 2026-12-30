@@ -270,8 +270,9 @@ export function startClient(options: StartClientOptions): () => void {
   // The router loads what the first page came without (#5466).
   const mountFresh = (): (() => void) => mount(app, el as HTMLElement)
 
-  // Mount fresh when the container has no server markup.
-  if (el.childNodes.length === 0) return mountFresh()
+  // Mount fresh when the container has no server markup, or markup of a page
+  // that was reset before the start.
+  if (el.childNodes.length === 0 || _resetState().stale) return mountFresh()
 
   // Hydrate once the route's components are loaded, the initial navigation's
   // guards have decided and its data is there, as `@pyreon/zero`'s client does:

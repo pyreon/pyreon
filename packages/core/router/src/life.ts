@@ -1,3 +1,4 @@
+import { lacksData } from './loader-data-store'
 import type { NavigationGuard, Router, RouterInstance } from './types'
 
 /**
@@ -39,7 +40,8 @@ export function _askAgain(router: Pick<Router, 'beforeEach'>, guard: NavigationG
  *
  * A navigation away that starts meanwhile and comes to nothing leaves the page
  * where it was, so the router asks for it again (`endNavigation`), and it is
- * hydrated then.
+ * hydrated then. While it decides, the page waits for its data as well, because
+ * that navigation goes first.
  *
  * `false`: the markup is not the page's any more, because the visitor signed
  * out or went elsewhere, or the app is gone. Mount afresh.
@@ -48,8 +50,9 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
   const { _currentPath: path, _initialGate: gate, _initialError: failure } = router
   const isAlive = _lifeOf(router)
   const at = path.peek()
-  // Refused (`null`: or a navigation is still on its way, or out of this document).
-  const isHeld = (): boolean => isAlive() && gate.peek() && (failure.peek()?.isRefused ?? failure.peek() === null)
+  // Refused (`null`: or a navigation is still on its way, or out of this document), or the data comes after a navigation.
+  const isHeld = (): boolean =>
+    isAlive() && (gate.peek() ? (failure.peek()?.isRefused ?? failure.peek() === null) : !hasData && router._busy() > 0 && lacksData(router))
   // Nothing is on the screen when the markup is not of a page: a text that says that the app loads.
   // pyreon-lint-disable-next-line pyreon/no-dom-in-setup, pyreon/no-window-in-ssr -- called by a client entry, never during a render
   const isDrawn = document.querySelector('[data-pyreon-router-view]:not(:empty)') !== null
@@ -64,6 +67,7 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
         // The signals are the router's own, so this ends with it.
         gate.subscribe(look)
         failure.subscribe(look)
+        router._loadingSignal.subscribe(look)
       })
     }
     // It is still the page of the server, unless its own steps refused it, or another one has come.

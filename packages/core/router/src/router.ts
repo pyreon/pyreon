@@ -22,7 +22,7 @@ import {
 } from './match'
 import { addressOf, loaderContext, type LoaderSource } from './loader-context'
 import { callLoader } from './run-loader'
-import { hasLoader, setLoaderData, storeAnswer } from './loader-data-store'
+import { hasLoader, lacksData, setLoaderData, storeAnswer } from './loader-data-store'
 import { _lifeOf } from './life'
 import { isStaleChunk, loadWithRetry } from './stale-chunk'
 import { encodeQueryKeys } from './query-keys'
@@ -1177,14 +1177,14 @@ export function createRouter<TNames extends string = string>(
 
   /**
    * A navigation failed and is cancelled: reported once. Nothing approved is
-   * on screen yet (the initial gate is shut, nothing committed): this
-   * navigation IS the first one (zero's cold-start replay of the URL on
-   * screen supersedes the router's own initial pipeline), so the error state
-   * shows too. Not for one that leaves the page the server drew: that page is
-   * there to stay on, and is asked for again (`endNavigation`).
+   * on screen yet (the initial gate is shut, nothing committed): when it is
+   * the first one (zero's cold-start replay of the URL on screen supersedes
+   * the router's own initial pipeline), or the first one has failed as well,
+   * the error state shows too. Not while the first page is still undecided:
+   * that page is asked for again (`endNavigation`).
    */
   function navigationFailed(error: unknown, path: string, coldStart: boolean, kind: FailureKind): 'cancelled' {
-    if (isClient && _commitCount === 0 && initialGate.peek() && (coldStart || router._shows !== 'drawn')) firstNavigationFailed(error, path, coldStart, kind)
+    if (isClient && _commitCount === 0 && initialGate.peek() && (coldStart || initialError.peek())) firstNavigationFailed(error, path, coldStart, kind)
     else reportNavigationFailure(error, path, kind)
 
     return 'cancelled'
@@ -2263,7 +2263,7 @@ export function createRouter<TNames extends string = string>(
         !initialGate.peek() &&
         _navGen === _idleGen &&
         _navGen !== firstGen &&
-        untrack(routeAtPath).matched.some((record) => hasLoader(record) && !router._loaderDataKeys.has(record))
+        lacksData(router)
       ) {
         firstGen = _navGen
         loadingSignal.update((n) => n + 1)
@@ -2756,8 +2756,10 @@ export function createRouter<TNames extends string = string>(
     if (gen !== _navGen) return
     // Whoever waits for the end loads a page itself.
     if (router._onIdle) router._onIdle()
-    else if (router._shows === 'drawn' && gen !== firstGen && initialGate.peek() && !initialError.peek() && !isLeaving && firstRuns++ < 10) {
-      // Nobody left the page that the server drew, before its steps had answered: they are asked again.
+    else if (isClient && gen !== firstGen && initialGate.peek() && !initialError.peek() && !isLeaving && firstRuns++ < 10) {
+      // Nobody left the first page, before its steps had answered: they are asked again.
+      // Whoever waits for the first time does not wait for a redirect of it that is still on its way.
+      _answerInitial?.({ kind: 'superseded' })
       _initialNav = router._lastNavPath = null
       startInitialNavigation().catch(() => {})
     } else endFirst(failed)
@@ -3150,7 +3152,6 @@ export function createRouter<TNames extends string = string>(
       _initialNav = Promise.resolve({ kind: 'continue' })
       return _initialNav
     }
-    const commitsBefore = _commitCount
     loadingSignal.update((n) => n + 1)
     const gen = ++_navGen
     const ended: Promise<InitialNavigationOutcome> = runInitialPipeline(to, gen).then(async (outcome) => {
@@ -3159,8 +3160,6 @@ export function createRouter<TNames extends string = string>(
       if (outcome.kind === 'redirect' && isClient) {
         // The browser is AT the guarded URL — replace it, never push.
         await applyRedirect(outcome.target, true, 1, true)
-        // A redirect that itself got cancelled leaves nothing approved.
-        if (_commitCount === commitsBefore) initialGate.set(true)
       } else if (outcome.kind === 'superseded') {
         // A newer navigation took over; it clears the gate when it commits.
         // If it has already committed, the gate is already clear.

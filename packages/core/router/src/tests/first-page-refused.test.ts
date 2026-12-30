@@ -214,6 +214,59 @@ describe('what comes after', () => {
   })
 })
 
+describe('a navigation that starts while the first page is undecided, with nothing on the screen', () => {
+  const failure = new Error('stock is down')
+  const further: RouteRecord[] = [
+    { path: '/stock', component: () => 'STOCK', beforeEnter: thrower(() => failure), errorComponent: () => 'ERROR OF STOCK' },
+    { path: '/slow', component: () => 'SLOW', beforeEnter: async () => (await settle(30), true) },
+  ]
+
+  it.each([
+    ['is refused', '/admin', 0],
+    ['fails', '/stock', 1],
+  ])('%s: the first page is asked for again, and shows', async (_name, address, errors) => {
+    const guard = vi.fn(async () => (await settle(5), true))
+    const page = open({ beforeEnter: guard }, { routes: further })
+    page.show()
+    await settle(1)
+    expect(await page.router.push(address)).toBe('cancelled')
+    expect(page.text()).toBe('')
+    await settle(20)
+    expect(page.text()).toBe('ORDERS')
+    expect(window.location.pathname).toBe('/orders')
+    expect(guard).toHaveBeenCalledTimes(2)
+    expect(page.onError).toHaveBeenCalledTimes(errors)
+    expect(refusals()).toEqual([])
+    // Shown, and the page that the loader ran for.
+    expect(ran).toEqual(['loader', 'component'])
+  })
+
+  it('is refused, and the first page fails then: its own error', async () => {
+    const guard = vi.fn(async () => (await settle(5), thrower(() => failure)()))
+    const page = open({ beforeEnter: guard, errorComponent: (props) => `ERROR ${(props.error as Error).message}` })
+    page.show()
+    await settle(1)
+    expect(await page.router.push('/admin')).toBe('cancelled')
+    await settle(20)
+    expect(page.text()).toBe('ERROR stock is down')
+    expect(page.onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('a redirect of the first page that is over leaves the page alone that shows since', async () => {
+    let asked = 0
+    const page = open({ beforeEnter: () => ++asked > 1 || '/slow' }, { routes: further })
+    page.show()
+    await settle(1)
+    // `/slow` is still thinking.
+    expect(await page.router.push('/admin')).toBe('cancelled')
+    await settle(5)
+    expect(page.text()).toBe('ORDERS')
+    await settle(50)
+    expect(page.text()).toBe('ORDERS')
+    expect(page.router._initialGate.peek()).toBe(false)
+  })
+})
+
 describe('a step that sends the document elsewhere', () => {
   const leaves = () => vi.spyOn(window.location, 'replace').mockImplementation(() => {})
 
