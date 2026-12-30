@@ -143,8 +143,10 @@ public final class InMemoryDatabaseBackend: PyreonDatabaseBackend {
 /// next write that works saves it too, because it writes the whole collection.
 /// A file that cannot be READ is not written over: it may be locked (the device
 /// was not unlocked since it started) and still hold everything, so it is tried
-/// again at the next call. A corrupt one is an empty collection. A database that
-/// CRASHES the app when the disk is full is worse than one that says so.
+/// again at the next call. What is inserted meanwhile waits for it; a `delete`
+/// does not, because nobody knows the record. A corrupt file is an empty
+/// collection, and so is one that the app has deleted. A database that CRASHES
+/// the app when the disk is full is worse than one that says so.
 ///
 /// One per directory: two of them do not see each other's changes, and the last
 /// one to write would drop those of the other. Every backend over the default
@@ -155,14 +157,16 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     private let onError: ((String, Error) -> Void)?
     private let known: Known
 
-    /// The collections as they are in memory. Reads never hit the disk twice,
-    /// and `all()` keeps insertion order because `order` IS the order.
+    /// The collections as they are in memory. No file is read twice, and `all()`
+    /// keeps insertion order because `order` IS the order.
     private final class Known: @unchecked Sendable {
         /// Guards the rest: a background task may insert while a screen reads.
         /// Recursive, so `onError` may ask the database something.
         let lock = NSRecursiveLock()
         /// Read from the disk, or not there yet.
         var loaded: Set<String> = []
+        /// Those that have a file, as far as this app knows.
+        var saved: Set<String> = []
         var order: [String: [String]] = [:]
         var store: [String: [String: PyreonRecord]] = [:]
 
@@ -241,11 +245,14 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
     /// there is a file that cannot be read; then only what was inserted since the
     /// launch is known, and it goes on top of the file once that can be read.
     private func load(_ collection: String) -> Bool {
+        let url = fileURL(collection)
+        // The app has deleted the file, so nothing of the collection comes back.
+        if known.saved.contains(collection), !fileManager.fileExists(atPath: url.path) { forget(collection) }
         if known.loaded.contains(collection) { return true }
         var ids: [String] = []
         var records: [String: PyreonRecord] = [:]
-        let url = fileURL(collection)
-        if fileManager.fileExists(atPath: url.path) {
+        let isSaved = fileManager.fileExists(atPath: url.path)
+        if isSaved {
             let data: Data
             do {
                 data = try Data(contentsOf: url)
@@ -271,7 +278,15 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         known.order[collection] = ids
         known.store[collection] = records
         known.loaded.insert(collection)
+        if isSaved { known.saved.insert(collection) }
         return true
+    }
+
+    private func forget(_ collection: String) {
+        known.loaded.remove(collection)
+        known.saved.remove(collection)
+        known.order[collection] = nil
+        known.store[collection] = nil
     }
 
     /// Write the collection as it is in memory. Returns whether it is on the disk.
@@ -281,7 +296,10 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
             // `.sortedKeys` makes the bytes deterministic, which is what lets
             // the cross-language format test assert on them.
             let data = try JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys])
+            // The app may have deleted it.
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: fileURL(collection), options: .atomic)
+            known.saved.insert(collection)
             return true
         } catch {
             onError?("flush:\(collection)", error)

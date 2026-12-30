@@ -262,6 +262,32 @@ fun testScreensOfAnAppDoNotDropEachOthersRecords() {
     }
 }
 
+fun testAFileThatIsGoneIsAnEmptyCollection() {
+    // An app that empties its database deletes the files, or the directory.
+    val dir = tempDbDir("gone")
+    val place = File(dir, "db")
+    try {
+        val list = PyreonDatabase(FileDatabaseBackend.sharedOver(place, null))
+        val editor = PyreonDatabase(FileDatabaseBackend.sharedOver(place, null))
+        list.insert("notes", PyreonRecord("1"))
+        list.insert("cities", PyreonRecord("1"))
+        check(File(place, "notes.json").delete()) { "setup" }
+        check(editor.all("notes").isEmpty()) { "nothing is read" }
+        check(list.get("notes", "1") == null) { "on no screen" }
+        check(list.count("cities") == 1L) { "another collection stays" }
+        check(editor.insert("notes", PyreonRecord("2"))) { "saved" }
+        check(FileDatabaseBackend(place).all("notes").map { it.id } == listOf("2")) { "only what is new is written" }
+
+        check(place.deleteRecursively()) { "setup" }
+        check(!list.delete("notes", "2")) { "there is none" }
+        check(list.insert("notes", PyreonRecord("3"))) { "the directory is made again" }
+        check(list.count("cities") == 0L) { "every collection is empty" }
+        check(FileDatabaseBackend(place).all("notes").map { it.id } == listOf("3")) { "only what is new is written" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
 fun testFileBackendRejectsPathTraversal() {
     // A collection name is app data. "../escape" must land inside the
     // backend's own directory, not walk out of it.
@@ -351,6 +377,7 @@ fun main() {
     testFileBackendKeepsTheFileWhenAWriteFails()
     testFileBackendDoesNotWriteOverAFileItCannotRead()
     testScreensOfAnAppDoNotDropEachOthersRecords()
+    testAFileThatIsGoneIsAnEmptyCollection()
     testFileBackendRejectsPathTraversal()
     testFileBackendSurvivesCorruptFile()
     testOnDiskFormatMatchesSwiftBytes()

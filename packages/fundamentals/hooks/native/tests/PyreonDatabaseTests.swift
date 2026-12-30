@@ -20,6 +20,7 @@ enum PyreonDatabaseTests {
         doesNotWriteOverAFileItCannotRead()
         survivesACorruptFile()
         screensDoNotDropEachOthersRecords()
+        aFileThatIsGoneIsAnEmptyCollection()
         onDiskFormatMatchesKotlinBytes()
         print("[PyreonDatabaseTests] all assertions passed")
     }
@@ -143,6 +144,30 @@ enum PyreonDatabaseTests {
             expect(ids(list) == ["1", "2", "3"], "every screen has all of them")
             let onDisk = FileDatabaseBackend(directory: list.directoryURL)
             expect(ids(onDisk) == ["1", "2", "3"], "saved means still there after a relaunch")
+        }
+    }
+
+    // An app that empties its database deletes the files, or the directory.
+    static func aFileThatIsGoneIsAnEmptyCollection() {
+        withDirectory { dir in
+            let home = HomeInADirectory(dir)
+            let list = FileDatabaseBackend(fileManager: home)
+            let editor = FileDatabaseBackend(fileManager: home)
+            let place = list.directoryURL
+            list.insert("notes", PyreonRecord(id: "1"))
+            list.insert("cities", PyreonRecord(id: "1"))
+            try? FileManager.default.removeItem(at: place.appendingPathComponent("notes.json"))
+            expect(ids(editor) == [], "nothing is read")
+            expect(list.get("notes", id: "1") == nil, "on no screen")
+            expect(list.all("cities").count == 1, "another collection stays")
+            expect(editor.insert("notes", PyreonRecord(id: "2")), "saved")
+            expect(ids(FileDatabaseBackend(directory: place)) == ["2"], "only what is new is written")
+
+            try? FileManager.default.removeItem(at: place)
+            expect(!list.delete("notes", id: "2"), "there is none")
+            expect(list.insert("notes", PyreonRecord(id: "3")), "the directory is made again")
+            expect(list.all("cities").isEmpty, "every collection is empty")
+            expect(ids(FileDatabaseBackend(directory: place)) == ["3"], "only what is new is written")
         }
     }
 

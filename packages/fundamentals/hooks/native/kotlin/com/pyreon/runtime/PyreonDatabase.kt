@@ -281,9 +281,10 @@ internal object PyreonRecordJson {
  * return false and [onError] is called; the change stays in memory, and the
  * next write that works saves it too, because it writes the whole collection.
  * A file that cannot be READ is not written over: it may still hold everything,
- * so it is tried again at the next call. A corrupt one is an empty collection. A
- * database that CRASHES the app when the disk is full is worse than one that
- * says so.
+ * so it is tried again at the next call. What is inserted meanwhile waits for it;
+ * a [delete] does not, because nobody knows the record. A corrupt file is an empty
+ * collection, and so is one that the app has deleted. A database that CRASHES the
+ * app when the disk is full is worse than one that says so.
  *
  * One per directory: two of them do not see each other's changes, and the last
  * one to write would drop those of the other. `PyreonDatabase(context)` shares
@@ -300,6 +301,8 @@ public class FileDatabaseBackend private constructor(
     private class Known {
         /** Read from the disk, or not there yet. */
         val loaded = mutableSetOf<String>()
+        /** Those that have a file, as far as this app knows. */
+        val saved = mutableSetOf<String>()
         val order = mutableMapOf<String, MutableList<String>>()
         val store = mutableMapOf<String, MutableMap<String, PyreonRecord>>()
     }
@@ -341,6 +344,9 @@ public class FileDatabaseBackend private constructor(
      * there is a file that cannot be read; then only what was inserted since the
      * launch is known, and it goes on top of the file once that can be read. */
     private fun load(collection: String): Boolean {
+        val file = fileFor(collection)
+        // The app has deleted the file, so nothing of the collection comes back.
+        if (collection in known.saved && !file.exists()) forget(collection)
         if (collection in known.loaded) return true
         val ids = mutableListOf<String>()
         val records = mutableMapOf<String, PyreonRecord>()
@@ -348,8 +354,8 @@ public class FileDatabaseBackend private constructor(
             if (record.id !in records) ids.add(record.id)
             records[record.id] = record
         }
-        val file = fileFor(collection)
-        if (file.exists()) {
+        val isSaved = file.exists()
+        if (isSaved) {
             val text = try {
                 file.readText()
             } catch (t: Throwable) {
@@ -365,7 +371,15 @@ public class FileDatabaseBackend private constructor(
         known.order[collection] = ids
         known.store[collection] = records
         known.loaded.add(collection)
+        if (isSaved) known.saved.add(collection)
         return true
+    }
+
+    private fun forget(collection: String) {
+        known.loaded.remove(collection)
+        known.saved.remove(collection)
+        known.order.remove(collection)
+        known.store.remove(collection)
     }
 
     /** Write the collection as it is in memory. Returns whether it is on the disk. */
@@ -373,11 +387,14 @@ public class FileDatabaseBackend private constructor(
         val target = fileFor(collection)
         val tmp = File(directory, target.name + ".tmp")
         return try {
+            // The app may have deleted it.
+            directory.mkdirs()
             // Write-then-rename: what is on the disk stays intact when the write
             // fails or the app ends in the middle of it. Swift gets this from
             // `Data.write(options: .atomic)`.
             tmp.writeText(PyreonRecordJson.encode(recordsOf(collection)))
             if (!tmp.renameTo(target)) throw IllegalStateException("rename failed")
+            known.saved.add(collection)
             true
         } catch (t: Throwable) {
             // On a full disk the half-written file takes the last of the room.
