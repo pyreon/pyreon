@@ -41,6 +41,7 @@ import {
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
+import { swiftCountRange } from './swift-range'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
@@ -4956,9 +4957,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           ? `stride(from: ${from}, ${s.inclusive === true ? 'through' : 'to'}: ${to}, by: ${s.step !== undefined ? `-${emitSwiftExpr(s.step, indent)}` : '-1'})`
           : s.step !== undefined
             ? `stride(from: ${from}, ${s.inclusive === true ? 'through' : 'to'}: ${to}, by: ${emitSwiftExpr(s.step, indent)})`
-            : s.inclusive === true
-              ? `${from}...${to}`
-              : `${from}..<${to}`
+            : swiftCountRange({ expr: s.from, text: from }, { expr: s.to, text: to }, s.inclusive === true)
 
       return `for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
     }
@@ -6188,7 +6187,13 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             const prev = _exprInferCtx.locals.get(range.indexParam)
             _exprInferCtx.locals.set(range.indexParam, { kind: 'number' })
             try {
-              return `(0..<${emitSwiftExpr(range.lenExpr, indent)}).map({ ${swiftIdent(range.indexParam)} in ${emitSwiftExpr(range.body, indent)} })`
+              const turns = swiftCountRange(
+                { expr: { kind: 'literal', value: 0 }, text: '0' },
+                { expr: range.lenExpr, text: emitSwiftExpr(range.lenExpr, indent) },
+                false,
+              )
+
+              return `(${turns}).map({ ${swiftIdent(range.indexParam)} in ${emitSwiftExpr(range.body, indent)} })`
             } finally {
               if (had) _exprInferCtx.locals.set(range.indexParam, prev!)
               else _exprInferCtx.locals.delete(range.indexParam)

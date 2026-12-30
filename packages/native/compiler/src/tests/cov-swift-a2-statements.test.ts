@@ -212,8 +212,8 @@ describe('for-range bounds that are FLOAT-typed are coerced to Int', () => {
     for (let k = props.f; k >= 0; k--) { s += k }
     n.set(s)`, 'props: { f: Float; d: Double }')
     // JS `i < n` trips ceil(n) times for a fractional n
-    expect(code).toContain('for i in 0..<Int(ceil(Double(f))) {')
-    expect(code).toContain('for j in 0..<Int(ceil(Double(d))) {')
+    expect(code).toContain('for i in 0..<Swift.max(0, Int(ceil(Double(f)))) {')
+    expect(code).toContain('for j in 0..<Swift.max(0, Int(ceil(Double(d)))) {')
     // descending starts at floor(f)
     expect(code).toContain('for k in stride(from: Int(floor(Double(f))), through: 0, by: -1) {')
   })
