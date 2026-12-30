@@ -36,7 +36,7 @@ afterEach(() => {
 type Look = Omit<CommandPaletteProps, keyof PaletteOptions>
 
 const samples: Samples<Look> = {
-  palette: 'the state of one palette: chosen once',
+  palette: 'read once: the test below',
   class: ['one', 'two'],
   panelClass: ['one', 'two'],
   virtualizeAfter: [10, 100],
@@ -47,6 +47,12 @@ const samples: Samples<Look> = {
 
 it('an open <CommandPalette> follows every prop of its look', async () => {
   expect(summary(await follows<Look>(CommandPalette, samples, { props: { palette } }))).toEqual([])
+})
+
+it('a <CommandPalette> belongs to one palette: it stays open when the prop gives one that is closed', async () => {
+  const closed = createPalette({ commands, hotkey: false })
+  expect(summary(await follows<Look>(CommandPalette, { palette: { once: [palette, closed] } }))).toEqual([])
+  closed.dispose()
 })
 
 it('a <CommandList> of a layout of your own follows its props', async () => {

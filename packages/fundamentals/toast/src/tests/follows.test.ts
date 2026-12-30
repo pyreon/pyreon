@@ -5,6 +5,7 @@
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { type Act, follows, followsActs, type Samples, summary } from '@pyreon/test-utils/follows'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { _reset, toast } from '../toast'
@@ -47,7 +48,16 @@ const samples: Samples<ToasterProps> = {
   },
   label: { values: ['Messages', 'News'], probe: three },
   dismissLabel: { values: ['Close', 'Remove'], probe: three },
-  nonce: 'checked by the browser when the style element is added, which happens once',
+  nonce: {
+    // The browser asks for it when the style element is added.
+    once: ['one', 'two'],
+    probe: () => {
+      const style = query(document, 'style[data-pyreon-toast]')
+      style.remove()
+
+      return style.getAttribute('nonce')
+    },
+  },
   injectStyles: 'the styles of a page are added once and stay: the test below',
 }
 
