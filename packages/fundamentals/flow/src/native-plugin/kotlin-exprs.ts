@@ -3,10 +3,11 @@
  * (`getBezierPath`, `computeLayout`, …), calls and member reads rooted at a flow binding,
  * and `MarkerType.*`. Moved verbatim from the compiler's Kotlin expression emitter.
  */
-import { madeIdentifier, type CallExprIR, type ExprIR, type MemberExprIR, kotlinIdent, kotlinStr, substituteIdentifier } from '@pyreon/native-compiler/plugin-api'
+import { inSourceOrder, madeIdentifier, type CallExprIR, type ExprIR, type MemberExprIR, kotlinIdent, kotlinStr, substituteIdentifier } from '@pyreon/native-compiler/plugin-api'
+import { fieldValues } from './call-values'
 import { host } from './kotlin-facade'
 import { isFlowHandlePosition } from './collect'
-import { FLOW_PATH_HELPERS_KOTLIN, FLOW_SET_CENTER_KEYS, kotlinFlowConnectionLiteral, kotlinFlowData, kotlinFlowDurationOption, kotlinFlowEdgeListLiteral, kotlinFlowEdgeLiteral, kotlinFlowExtentLiteral, kotlinFlowGeometryLiteral, kotlinFlowHandlesLiteral, kotlinFlowLayoutOptions, kotlinFlowMarkerLiteral, kotlinFlowNodeExtentArgs, kotlinFlowNodeListLiteral, kotlinFlowNodeLiteral, kotlinFlowPathHelper, kotlinFlowPositionExpr, kotlinFlowPositionLiteral, kotlinFlowPositionsLiteral, kotlinFlowReconnectLiteral, kotlinFlowViewportLiteral, ktChartDouble, resolveKotlinStaticFlowValue, warnDroppedFlowFieldsKt } from './kotlin-literals'
+import { FLOW_PATH_HELPERS_KOTLIN, FLOW_SET_CENTER_KEYS, kotlinFlowConnectionLiteral, kotlinFlowData, kotlinFlowDurationOption, kotlinFlowEdgeListLiteral, kotlinFlowEdgeLiteral, kotlinFlowExtentLiteral, kotlinFlowGeometryLiteral, kotlinFlowHandlesLiteral, kotlinFlowLayoutOptions, kotlinFlowMarkerLiteral, kotlinFlowNodeExtentArgs, kotlinFlowNodeListLiteral, kotlinFlowNodeLiteral, kotlinFlowPathHelper, kotlinFlowPositionExpr, kotlinFlowPositionLiteral, kotlinFlowPositionsLiteral, kotlinFlowReconnectLiteral, kotlinFlowRecord, kotlinFlowViewportLiteral, ktChartDouble, resolveKotlinStaticFlowValue, warnDroppedFlowFieldsKt } from './kotlin-literals'
 import { FLOW_LAYOUT_OPTION_KEYS, FLOW_MARKER_LITERAL_SHAPE, HANDLED_FLOW_EDGE_FIELDS, HANDLED_FLOW_NODE_FIELDS, LOWERED_FLOW_CONFIG_PROPERTIES, LOWERED_FLOW_METHODS, LOWERED_FLOW_PROPERTY_READS, droppedFlowEdgePatchWarning, flowLayoutOptionsDroppedWarning, flowRectLiteralFields, flowSignalWriteWarning, unloweredFlowLiteralWarning, unloweredFlowMemberWarning, unsupportedFlowOptionsWarning } from './lowering'
 
 const KOTLIN_FUNCTION_ARMS: Record<string, (e: CallExprIR, indent: number) => string | undefined> = {}
@@ -304,7 +305,10 @@ export function lowerKotlinFlowCall(e: CallExprIR, indent: number): string | und
           const target = (arg: ExprIR) => {
             const rect = flowRectLiteralFields(arg)
             if (!rect) return host.expr(arg, indent)
-            return `PyreonFlowRect(${rect.map((v) => (v.kind === 'literal' && typeof v.value === 'number' ? ktChartDouble(String(v.value)) : `(${host.expr(v, indent)}).toDouble()`)).join(', ')})`
+            const values = inSourceOrder('kotlin', arg.kind === 'object' ? fieldValues(arg) : [])
+            const sides = rect.map((v, i) => values.of(['x', 'y', 'width', 'height'][i]!, v.kind === 'literal' && typeof v.value === 'number' ? ktChartDouble(String(v.value)) : `(${host.expr(v, indent)}).toDouble()`))
+
+            return values.call(`PyreonFlowRect(${sides.join(', ')})`)
           }
           const rest = member === 'isNodeIntersecting' ? [target(e.args[0]!), target(e.args[1]!)] : [target(e.args[0]!)]
           const flag = e.args[member === 'isNodeIntersecting' ? 2 : 1]
@@ -468,16 +472,14 @@ export function lowerKotlinFlowCall(e: CallExprIR, indent: number): string | und
           const names = property === 'viewport' ? ['x', 'y', 'zoom'] : ['width', 'height']
           const arg = resolveKotlinStaticFlowValue(e.args[0]!)
           if (e.callee.property === 'set' && arg.kind === 'object' && (arg.spreads?.length ?? 0) === 0) {
-            const values = new Map(arg.fields.map((field) => [field.name, field.value]))
-            if (names.every((name) => values.has(name))) {
-              return `${kotlinIdent(flowName)}.${method}(${typeName}(${names.map((name) => `${name} = ${ktChartDouble(host.expr(values.get(name)!, indent))}`).join(', ')}))`
-            }
+            const record = kotlinFlowRecord(typeName, names, arg.fields, indent)
+            if (record !== null) return `${kotlinIdent(flowName)}.${method}(${record})`
           }
           const body = arg.kind === 'arrow' ? (arg.body.kind === 'paren' ? arg.body.inner : arg.body) : undefined
           if (e.callee.property === 'update' && arg.kind === 'arrow' && arg.params.length === 1 && body?.kind === 'object' && (body.spreads ?? []).every((spread) => spread.kind === 'identifier' && spread.name === arg.params[0])) {
-            const values = new Map(body.fields.map((field) => [field.name, field.value]))
             const param = kotlinIdent(arg.params[0]!)
-            if (names.every((name) => values.has(name) || (body.spreads?.length ?? 0) > 0)) return `${kotlinIdent(flowName)}.${method} { ${param} -> ${typeName}(${names.map((name) => `${name} = ${values.has(name) ? ktChartDouble(host.expr(values.get(name)!, indent)) : `${param}.${name}`}`).join(', ')}) }`
+            const record = kotlinFlowRecord(typeName, names, body.fields, indent, (body.spreads?.length ?? 0) > 0 ? param : undefined)
+            if (record !== null) return `${kotlinIdent(flowName)}.${method} { ${param} -> ${record} }`
           }
         }
         if (property === 'measurements' && e.args.length === 1) {

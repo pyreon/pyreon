@@ -2,7 +2,8 @@
  * Literal helpers for the Kotlin flow lowering: node / edge / marker / handle / position
  * literals and the path-helper calls, moved verbatim from the compiler's Kotlin emitter.
  */
-import { type ExprIR, isNumericLiteralOrNegation, kotlinStr } from '@pyreon/native-compiler/plugin-api'
+import { type ExprIR, inSourceOrder, isNumericLiteralOrNegation, kotlinStr, type OrderedValues } from '@pyreon/native-compiler/plugin-api'
+import { DOUBLE_FIELDS, edgeValues, fieldValues, type ObjectField } from './call-values'
 import { isFlowHandlePosition, type StaticFlowHandle } from './collect'
 import { host } from './kotlin-facade'
 import { HANDLED_FLOW_EDGE_FIELDS, HANDLED_FLOW_NODE_FIELDS, addEdgeDropWarnings, droppedFlowFieldsWarning } from './lowering'
@@ -25,10 +26,10 @@ export function kotlinFlowMarkerLiteral(expr: ExprIR): string | null {
   const type = field('type')
   const typeName = type?.kind === 'literal' && typeof type.value === 'string' ? type.value.toLowerCase() : type?.kind === 'member' ? type.property.toLowerCase() : null
   if (typeName !== 'arrow' && typeName !== 'arrowclosed') return null
-  const args = [kotlinStr(typeName)]
-  const color = field('color'); if (color) args.push(`color = ${host.expr(color, 0)}`)
-  for (const name of ['width', 'height', 'strokeWidth'] as const) { const value = field(name); if (value) args.push(`${name} = ${ktChartDouble(host.expr(value, 0))}`) }
-  return `PyreonFlowMarker(${args.join(', ')})`
+  const values = inSourceOrder('kotlin', fieldValues(expr))
+  const args = [kotlinStr(typeName), ...['color', 'width', 'height', 'strokeWidth'].flatMap((name) => kotlinFlowArgument(values, field(name), name))]
+
+  return values.call(`PyreonFlowMarker(${args.join(', ')})`)
 }
 
 export function kotlinFlowHandlesLiteral(arg: ExprIR): string | null {
@@ -96,40 +97,37 @@ export function kotlinFlowNodeLiteral(arg: ExprIR, flowName: string): string | n
   if (arg.kind !== 'object') return null
   warnDroppedFlowFieldsKt(`createFlow binding \`${flowName}\` addNode(...)`, 'node', arg)
   const field = (n: string): ExprIR | undefined => arg.fields.find((f) => f.name === n)?.value
-  const idExpr = field('id')
   const posExpr = field('position')
-  const dataExpr = field('data')
-  if (!idExpr || !posExpr || posExpr.kind !== 'object' || !dataExpr) return null
-  const posX = posExpr.fields.find((f) => f.name === 'x')?.value
-  const posY = posExpr.fields.find((f) => f.name === 'y')?.value
-  if (!posX || !posY) return null
-  const typeExpr = field('type')
-  const widthExpr = field('width')
-  const heightExpr = field('height')
-  const sourceHandlesExpr = field('sourceHandles')
-  const targetHandlesExpr = field('targetHandles')
+  const position = posExpr === undefined ? null : kotlinFlowPositionLiteral(posExpr)
+  if (!field('id') || position === null || !field('data')) return null
   const extentExpr = field('extent')
   const extent = extentExpr ? kotlinFlowNodeExtentArgs(extentExpr) : null
   if (extentExpr && !extent) host.warn(`createFlow binding \`${flowName}\` addNode(...): node field \`extent\` must be \`'parent'\` or a static [[minX, minY], [maxX, maxY]] tuple on native targets.`)
-  const optionalFields = ['draggable', 'selectable', 'connectable', 'focusable', 'ariaLabel', 'hidden', 'deletable', 'style', 'parentId', 'expandParent', 'group'] as const
+  const values = inSourceOrder('kotlin', fieldValues(arg))
+  const argument = (name: string, label = name, text?: (value: ExprIR) => string): string[] => kotlinFlowArgument(values, field(name), name, label, text)
+  const handles = (value: ExprIR): string => kotlinFlowHandlesLiteral(value) ?? host.expr(value, 0)
   const parts = [
-    `id = ${host.expr(idExpr, 0)}`,
-    ...(typeExpr ? [`type = ${host.expr(typeExpr, 0)}`] : []),
-    `position = PyreonXYPosition(${kotlinFlowCoord(posX)}, ${kotlinFlowCoord(posY)})`,
-    `data = ${host.expr(dataExpr, 0)}`,
-    ...(widthExpr ? [`width = ${ktChartDouble(host.expr(widthExpr, 0))}`] : []),
-    ...(heightExpr ? [`height = ${ktChartDouble(host.expr(heightExpr, 0))}`] : []),
-    ...(field('zIndex') ? [`zIndex = ${ktChartDouble(host.expr(field('zIndex')!, 0))}`] : []),
+    ...['id', 'type'].flatMap((name) => argument(name)),
+    ...argument('position', 'position', () => position),
+    ...['data', 'width', 'height'].flatMap((name) => argument(name)),
+    ...argument('zIndex', 'zIndex', (value) => ktChartDouble(host.expr(value, 0))),
     ...(extent ? extent : []),
-    ...optionalFields.flatMap((name) => {
-      const value = field(name)
-      return value ? [`${name} = ${host.expr(value, 0)}`] : []
-    }),
-    ...(field('class') ? [`className = ${host.expr(field('class')!, 0)}`] : []),
-    ...(sourceHandlesExpr ? [`sourceHandles = ${kotlinFlowHandlesLiteral(sourceHandlesExpr) ?? host.expr(sourceHandlesExpr, 0)}`] : []),
-    ...(targetHandlesExpr ? [`targetHandles = ${kotlinFlowHandlesLiteral(targetHandlesExpr) ?? host.expr(targetHandlesExpr, 0)}`] : []),
+    ...['draggable', 'selectable', 'connectable', 'focusable', 'ariaLabel', 'hidden', 'deletable', 'style', 'parentId', 'expandParent', 'group'].flatMap((name) => argument(name)),
+    ...argument('class', 'className'),
+    ...argument('sourceHandles', 'sourceHandles', handles),
+    ...argument('targetHandles', 'targetHandles', handles),
   ]
-  return `PyreonFlowNode(${parts.join(', ')})`
+
+  return values.call(`PyreonFlowNode(${parts.join(', ')})`)
+}
+
+/** `label = value` for a field the literal has, its value marked for the call's evaluation order. */
+function kotlinFlowArgument(values: OrderedValues, value: ExprIR | undefined, key: string, label = key, text?: (value: ExprIR) => string): string[] {
+  if (value === undefined) return []
+  const emitted = text === undefined ? host.expr(value, 0) : text(value)
+  const isDouble = text === undefined && DOUBLE_FIELDS.has(key.slice(key.lastIndexOf('.') + 1))
+
+  return [`${label} = ${values.of(key, isDouble ? ktChartDouble(emitted) : emitted)}`]
 }
 
 export function kotlinFlowNodeExtentArgs(expr: ExprIR): string[] | null {
@@ -148,50 +146,41 @@ export function kotlinFlowEdgeLiteral(arg: ExprIR, flowName: string): string | n
   if (arg.kind !== 'object') return null
   warnDroppedFlowFieldsKt(`createFlow binding \`${flowName}\` addEdge(...)`, 'edge', arg)
   const field = (n: string): ExprIR | undefined => arg.fields.find((f) => f.name === n)?.value
-  const sourceExpr = field('source')
-  const targetExpr = field('target')
-  if (!sourceExpr || !targetExpr) return null
-  const idExpr = field('id')
-  const typeExpr = field('type')
-  const labelExpr = field('label')
-  const animatedExpr = field('animated')
+  if (!field('source') || !field('target')) return null
   const pathOptionsExpr = field('pathOptions')
   const markerStartExpr = field('markerStart')
   const markerEndExpr = field('markerEnd')
-  const waypointsExpr = field('waypoints')
   const dataExpr = field('data')
   for (const w of addEdgeDropWarnings(flowName, { pathOptions: pathOptionsExpr, markerStart: markerStartExpr, markerEnd: markerEndExpr }, (m) => kotlinFlowMarkerLiteral(m) !== null)) host.warn(w)
   const portableData = dataExpr ? kotlinFlowData(dataExpr) : null
   if (dataExpr && portableData === null) host.warn(`createFlow binding \`${flowName}\` addEdge(...): edge \`data\` must be a static JSON-compatible object to lower natively.`)
-  const optionalFields = ['sourceHandle', 'targetHandle', 'focusable', 'ariaLabel', 'hidden', 'deletable', 'reconnectable', 'style'] as const
-  const interactionWidthExpr = field('interactionWidth')
+  const values = inSourceOrder('kotlin', edgeValues(arg))
+  const argument = (name: string, label = name, text?: (value: ExprIR) => string): string[] => kotlinFlowArgument(values, field(name), name, label, text)
+  const ends = ['source', 'target'].flatMap((name) => argument(name))
+  const handles = ['sourceHandle', 'targetHandle'].flatMap((name) => argument(name))
+  const markerStart = markerStartExpr ? kotlinFlowMarkerLiteral(markerStartExpr) : null
+  const markerEnd = markerEndExpr ? kotlinFlowMarkerLiteral(markerEndExpr) : null
   const parts = [
-    `id = ${idExpr ? host.expr(idExpr, 0) : `pyreonFlowEdgeId(source = ${host.expr(sourceExpr, 0)}, target = ${host.expr(targetExpr, 0)}${field('sourceHandle') ? `, sourceHandle = ${host.expr(field('sourceHandle')!, 0)}` : ''}${field('targetHandle') ? `, targetHandle = ${host.expr(field('targetHandle')!, 0)}` : ''})`}`,
-    `source = ${host.expr(sourceExpr, 0)}`,
-    `target = ${host.expr(targetExpr, 0)}`,
-    ...(typeExpr ? [`type = ${host.expr(typeExpr, 0)}`] : []),
-    ...(labelExpr ? [`label = ${host.expr(labelExpr, 0)}`] : []),
-    ...(animatedExpr ? [`animated = ${host.expr(animatedExpr, 0)}`] : []),
-    ...(field('zIndex') ? [`zIndex = ${ktChartDouble(host.expr(field('zIndex')!, 0))}`] : []),
+    ...(field('id') ? argument('id') : [`id = pyreonFlowEdgeId(${[...ends, ...handles].join(', ')})`]),
+    ...ends,
+    ...['type', 'label', 'animated'].flatMap((name) => argument(name)),
+    ...argument('zIndex', 'zIndex', (value) => ktChartDouble(host.expr(value, 0))),
     ...(portableData ? [`data = ${portableData}`] : []),
-    ...(pathOptionsExpr?.kind === 'object' ? pathOptionsExpr.fields.flatMap(({ name, value }) => {
-      const nativeName = name === 'offset' ? 'pathOffset' : name
-      return ['curvature', 'borderRadius', 'pathOffset'].includes(nativeName) ? [`${nativeName} = ${ktChartDouble(host.expr(value, 0))}`] : []
-    }) : []),
-    ...(markerStartExpr ? (() => { const marker = kotlinFlowMarkerLiteral(markerStartExpr); return marker && marker !== 'null' ? [`markerStart = ${marker}`] : [] })() : []),
-    ...(markerEndExpr ? (() => { const marker = kotlinFlowMarkerLiteral(markerEndExpr); return marker ? [`markerEnd = ${marker}`, 'markerEndSpecified = true'] : [] })() : []),
-    ...optionalFields.flatMap((name) => {
-      const value = field(name)
-      return value ? [`${name} = ${host.expr(value, 0)}`] : []
-    }),
-    ...(field('class') ? [`className = ${host.expr(field('class')!, 0)}`] : []),
-    ...(interactionWidthExpr ? [`interactionWidth = ${ktChartDouble(host.expr(interactionWidthExpr, 0))}`] : []),
-    ...(waypointsExpr ? (() => {
-      const value = kotlinFlowPositionsLiteral(waypointsExpr)
-      return [`waypoints = ${value ?? host.expr(waypointsExpr, 0)}`]
-    })() : []),
+    ...(pathOptionsExpr?.kind === 'object'
+      ? pathOptionsExpr.fields
+          .filter(({ name }) => ['curvature', 'borderRadius', 'offset'].includes(name))
+          .flatMap(({ name, value }) => kotlinFlowArgument(values, value, `pathOptions.${name}`, name === 'offset' ? 'pathOffset' : name))
+      : []),
+    ...(markerStart !== null && markerStart !== 'null' ? argument('markerStart', 'markerStart', () => markerStart) : []),
+    ...(markerEnd !== null ? [...argument('markerEnd', 'markerEnd', () => markerEnd), 'markerEndSpecified = true'] : []),
+    ...handles,
+    ...['focusable', 'ariaLabel', 'hidden', 'deletable', 'reconnectable', 'style'].flatMap((name) => argument(name)),
+    ...argument('class', 'className'),
+    ...argument('interactionWidth'),
+    ...argument('waypoints', 'waypoints', (value) => kotlinFlowPositionsLiteral(value) ?? host.expr(value, 0)),
   ]
-  return `PyreonFlowEdge(${parts.join(', ')})`
+
+  return values.call(`PyreonFlowEdge(${parts.join(', ')})`)
 }
 
 export function kotlinFlowNodeListLiteral(arg: ExprIR, flowName: string): string | null {
@@ -229,8 +218,10 @@ export function kotlinFlowConnectionLiteral(arg: ExprIR): string | null {
   const field = (name: string): ExprIR | undefined => arg.fields.find((f) => f.name === name)?.value
   const source = field('source'), target = field('target')
   if (source === undefined || target === undefined) return null
-  const sourceHandle = field('sourceHandle'), targetHandle = field('targetHandle')
-  return `PyreonFlowConnection(source = ${host.expr(source, 0)}, target = ${host.expr(target, 0)}${sourceHandle ? `, sourceHandle = ${host.expr(sourceHandle, 0)}` : ''}${targetHandle ? `, targetHandle = ${host.expr(targetHandle, 0)}` : ''})`
+  const values = inSourceOrder('kotlin', fieldValues(arg))
+  const parts = ['source', 'target', 'sourceHandle', 'targetHandle'].flatMap((name) => kotlinFlowArgument(values, field(name), name))
+
+  return values.call(`PyreonFlowConnection(${parts.join(', ')})`)
 }
 
 export const FLOW_VIEWPORT_KEYS: readonly string[] = ['x', 'y', 'zoom', 'duration']
@@ -293,9 +284,24 @@ export function kotlinFlowPositionExpr(value: ExprIR): string | null {
 
 export function kotlinFlowGeometryLiteral(arg: ExprIR, fields: readonly string[], typeName: string, indent: number): string | null {
   if (arg.kind !== 'object' || (arg.spreads?.length ?? 0) > 0 || arg.fields.length !== fields.length) return null
-  const values = new Map(arg.fields.map((field) => [field.name, field.value]))
-  if (fields.some((field) => !values.has(field))) return null
-  return `${typeName}(${fields.map((field) => ktChartDouble(host.expr(values.get(field)!, indent))).join(', ')})`
+  const given = new Map(arg.fields.map((field) => [field.name, field.value]))
+  if (fields.some((field) => !given.has(field))) return null
+  const values = inSourceOrder('kotlin', fieldValues(arg))
+
+  return values.call(`${typeName}(${fields.map((field) => values.of(field, ktChartDouble(host.expr(given.get(field)!, indent)))).join(', ')})`)
+}
+
+/** `typeName(names…)` from the fields, a missing one read from `rest` (the value the literal spreads); else `null`. */
+export function kotlinFlowRecord(typeName: string, names: readonly string[], fields: ObjectField[], indent: number, rest?: string): string | null {
+  const values = inSourceOrder('kotlin', fieldValues({ kind: 'object', fields }))
+  const parts = names.map((name) => {
+    const field = fields.find((f) => f.name === name)
+    if (field !== undefined) return `${name} = ${values.of(name, ktChartDouble(host.expr(field.value, indent)))}`
+
+    return rest === undefined ? null : `${name} = ${rest}.${name}`
+  })
+
+  return parts.includes(null) ? null : values.call(`${typeName}(${parts.join(', ')})`)
 }
 
 export function kotlinFlowPathHelper(name: string, arg: ExprIR | undefined, indent: number): string | null {
@@ -309,15 +315,18 @@ export function kotlinFlowPathHelper(name: string, arg: ExprIR | undefined, inde
     : ['sourcePosition', 'targetPosition', 'offset']
   const allowed = new Set([...commonFields, ...optionalFields])
   if (arg.fields.some((field) => !allowed.has(field.name))) return null
-  const required = (key: string): string | null => fields.has(key) ? ktChartDouble(host.expr(fields.get(key)!, indent)) : null
+  const values = inSourceOrder('kotlin', fieldValues(arg))
+  const required = (key: string): string | null => (fields.has(key) ? values.of(key, ktChartDouble(host.expr(fields.get(key)!, indent))) : null)
   const sx = required('sourceX'), sy = required('sourceY'), tx = required('targetX'), ty = required('targetY')
   if (sx === null || sy === null || tx === null || ty === null) return null
   const position = (key: string, fallback: string): string | null => {
     const value = fields.get(key)
     if (value === undefined) return fallback
-    return kotlinFlowPositionExpr(value)
+    const text = kotlinFlowPositionExpr(value)
+
+    return text === null ? null : values.of(key, text)
   }
-  if (name === 'getStraightPath') return `pyreonStraightPath(${sx}, ${sy}, ${tx}, ${ty})`
+  if (name === 'getStraightPath') return values.call(`pyreonStraightPath(${sx}, ${sy}, ${tx}, ${ty})`)
   if (name === 'getWaypointPath') {
     const waypoints = fields.get('waypoints')
     if (waypoints?.kind !== 'array') return null
@@ -325,20 +334,22 @@ export function kotlinFlowPathHelper(name: string, arg: ExprIR | undefined, inde
       if (point.kind !== 'object') return null
       const x = point.fields.find((field) => field.name === 'x')?.value
       const y = point.fields.find((field) => field.name === 'y')?.value
-      return x && y ? `PyreonFlowPathPoint(${ktChartDouble(host.expr(x, indent))}, ${ktChartDouble(host.expr(y, indent))})` : null
+      if (!x || !y) return null
+      const coordinates = inSourceOrder('kotlin', fieldValues(point))
+
+      return coordinates.call(`PyreonFlowPathPoint(${coordinates.of('x', ktChartDouble(host.expr(x, indent)))}, ${coordinates.of('y', ktChartDouble(host.expr(y, indent)))})`)
     })
     if (points.some((point) => point === null)) return null
-    return `pyreonWaypointPath(${sx}, ${sy}, ${tx}, ${ty}, listOf(${points.join(', ')}))`
+    return values.call(`pyreonWaypointPath(${sx}, ${sy}, ${tx}, ${ty}, ${values.of('waypoints', `listOf(${points.join(', ')})`)})`)
   }
   const sourcePosition = position('sourcePosition', 'PyreonFlowPosition.Bottom'), targetPosition = position('targetPosition', 'PyreonFlowPosition.Top')
   if (sourcePosition === null || targetPosition === null) return null
   const common = `${sx}, ${sy}, ${sourcePosition}, ${tx}, ${ty}, ${targetPosition}`
-  if (name === 'getBezierPath') return `pyreonBezierPath(${common}${fields.has('curvature') ? `, curvature = ${ktChartDouble(host.expr(fields.get('curvature')!, indent))}` : ''})`
-  const extra = [
-    ...(name === 'getSmoothStepPath' && fields.has('borderRadius') ? [`borderRadius = ${ktChartDouble(host.expr(fields.get('borderRadius')!, indent))}`] : []),
-    ...(fields.has('offset') ? [`offset = ${ktChartDouble(host.expr(fields.get('offset')!, indent))}`] : []),
-  ]
-  return `${name === 'getStepPath' ? 'pyreonStepPath' : 'pyreonSmoothStepPath'}(${common}${extra.length ? `, ${extra.join(', ')}` : ''})`
+  // The keys the helper accepts besides these are refused above (`allowed`).
+  const extra = ['curvature', 'borderRadius', 'offset'].flatMap((key) => kotlinFlowArgument(values, fields.get(key), key))
+  const helper = name === 'getBezierPath' ? 'pyreonBezierPath' : name === 'getStepPath' ? 'pyreonStepPath' : 'pyreonSmoothStepPath'
+
+  return values.call(`${helper}(${[common, ...extra].join(', ')})`)
 }
 
 export function kotlinFlowExtentLiteral(arg: ExprIR): string | null {
@@ -354,7 +365,9 @@ export function kotlinFlowPositionLiteral(arg: ExprIR): string | null {
   const x = arg.fields.find((f) => f.name === 'x')?.value
   const y = arg.fields.find((f) => f.name === 'y')?.value
   if (!x || !y) return null
-  return `PyreonXYPosition(${kotlinFlowCoord(x)}, ${kotlinFlowCoord(y)})`
+  const values = inSourceOrder('kotlin', fieldValues(arg))
+
+  return values.call(`PyreonXYPosition(${values.of('x', kotlinFlowCoord(x))}, ${values.of('y', kotlinFlowCoord(y))})`)
 }
 
 /** Kotlin refuses Int literals for Double params — `height={200}` must emit `200.0`. */
