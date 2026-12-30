@@ -214,31 +214,39 @@ class Program {
     return kids
   }
 
+  private element(read: () => Read, kids: () => View[]): View {
+    const { r } = this
+
+    return {
+      is: 'element',
+      tag: r.pick(['p', 'b']),
+      ...(r.chance(0.2) ? { key: this.key(read()) } : {}),
+      ...(r.chance(0.4) ? { title: read() } : {}),
+      ...(r.chance(0.2) ? { watched: this.refs++ } : {}),
+      kids: kids(),
+    }
+  }
+
+  private child(at: number, read: () => Read, kids: () => View[]): View {
+    const { r } = this
+
+    return {
+      is: 'component',
+      at: at + 1 + r.int(COMPONENTS - at - 1),
+      ...(r.chance(0.2) ? { key: this.key(read()) } : {}),
+      props: { ...(r.chance(0.6) ? { a: read() } : {}), ...(r.chance(0.4) ? { b: read() } : {}) },
+      ...(!this.inSlot && r.chance(0.35) ? { kids: this.slot(kids) } : {}),
+    }
+  }
+
   private view(at: number, own: [own: number, computed: number], depth: number, row: boolean): View {
     const { r } = this
     const read = (): Read => this.read(...own, at > 0, row)
     const kids = (): View[] => r.times(2, () => this.view(at, own, depth - 1, row))
     const turn = r.next()
     if (depth === 0 || turn < 0.2) return { is: 'text', read: read() }
-    if (turn < 0.4) {
-      return {
-        is: 'element',
-        tag: r.pick(['p', 'b']),
-        ...(r.chance(0.2) ? { key: this.key(read()) } : {}),
-        ...(r.chance(0.4) ? { title: read() } : {}),
-        ...(r.chance(0.2) ? { watched: this.refs++ } : {}),
-        kids: kids(),
-      }
-    }
-    if (turn < 0.65 && at + 1 < COMPONENTS) {
-      return {
-        is: 'component',
-        at: at + 1 + r.int(COMPONENTS - at - 1),
-        ...(r.chance(0.2) ? { key: this.key(read()) } : {}),
-        props: { ...(r.chance(0.6) ? { a: read() } : {}), ...(r.chance(0.4) ? { b: read() } : {}) },
-        ...(!this.inSlot && r.chance(0.35) ? { kids: this.slot(kids) } : {}),
-      }
-    }
+    if (turn < 0.4) return this.element(read, kids)
+    if (turn < 0.65 && at + 1 < COMPONENTS) return this.child(at, read, kids)
     if (turn < 0.78) {
       return {
         is: 'if',
