@@ -436,7 +436,8 @@ describe('api-reference', () => {
       const entry = API_REFERENCE['runtime-dom/Transition']
       expect(entry?.notes).toContain('has finished')
       expect(entry?.notes).toContain('ends in the next frame')
-      expect(entry?.mistakes?.split('\n').length).toBe(4)
+      expect(entry?.mistakes?.split('\n').length).toBe(5)
+      expect(entry?.mistakes).toContain('the child rests while it leaves')
     })
   })
 

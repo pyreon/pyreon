@@ -507,7 +507,9 @@ describe('a sign-out in another tab', () => {
 })
 
 describe('a navigation after a sign-out zero did not send itself', () => {
-  it('is watched for by the started app', async () => {
+  // `false`: the build found no loader, and left out what loads data.
+  it.each([undefined, false])('is watched for by the started app (loaders in the build: %s)', async (loaders) => {
+    vi.stubGlobal('__PYREON_ROUTER_LOADERS__', loaders)
     start([
       { path: '/', component: page('home') },
       { path: '/login', component: page('login') },
