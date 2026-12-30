@@ -4,13 +4,14 @@
  * server wrote; an island owns only its part of the page, so it adds and removes its own tags and no other one.
  */
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { h, lazy, Suspense } from '@pyreon/core'
 import { createHeadContext, HeadProvider, useHead, type UseHeadInput } from '@pyreon/head'
 import { applyDocumentAttrs, renderWithHead } from '@pyreon/head/ssr'
 import { signal } from '@pyreon/reactivity'
 import { createRouter, RouterProvider } from '@pyreon/router'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
-import { afterEach, describe, expect, it } from 'vitest'
+import { renderToString } from '@pyreon/runtime-server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { hydrateIslands } from '../client'
 
 const PAGE: UseHeadInput = {
@@ -206,5 +207,65 @@ describe('the app that owns the page', () => {
       class: 'base news',
       page: null,
     })
+  })
+})
+
+/** Parts of a page whose code still loads (#5555) beside islands: whose tags wait, and whose stay for good. */
+describe('while a part waits for its code', () => {
+  const PART: UseHeadInput = { meta: [{ name: 'keywords', content: 'part' }], htmlAttrs: { dir: 'ltr' } }
+
+  /** A part with its code on the server; in the browser it waits. */
+  const createPart = () => {
+    let load = (_part: ComponentFn) => {}
+    let fail = () => {}
+    const Part: ComponentFn = () => h('b', null, h(Fixed, { head: PART }))
+    const code = new Promise<{ default: ComponentFn }>((resolve, reject) => {
+      load = (part) => resolve({ default: part })
+      fail = () => reject(new Error('no code'))
+    })
+    code.catch(() => {})
+    const view = (Side: ComponentFn) => h('div', null, h(Suspense, { fallback: h('i', null) }, h(Side, null)))
+
+    return {
+      html: () => renderToString(view(lazy(async () => ({ default: Part })))),
+      view: () => view(lazy(() => code)),
+      load: () => load(Part),
+      fail: () => fail(),
+    }
+  }
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 5))
+
+  it('of an island, the page keeps its tags, also after the code is there', async () => {
+    const part = createPart()
+    await open([PAGE, PART], ['News'])
+    document.querySelector('pyreon-island')!.innerHTML = await part.html()
+    const now = signal<UseHeadInput>({})
+    await start({ News: () => h(HeadProvider, null, h(Sets, { head: now }), part.view()) })
+    expect(head()).toEqual({ ...SENT, keywords: 'part' })
+    now.set({ bodyAttrs: { 'data-page': 'news' } })
+    expect(head()).toEqual({ ...SENT, keywords: 'part', page: 'news' })
+    part.load()
+    await settle()
+    expect(head()).toEqual({ ...SENT, keywords: 'part', page: 'news' })
+  })
+
+  it('of the app, an island that changes its head meanwhile does not keep the app from cleaning up', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const part = createPart()
+    const own: UseHeadInput = { title: 'Shop' }
+    await open([PAGE, PART], ['News'])
+    const root = document.body.appendChild(document.createElement('div'))
+    root.innerHTML = await part.html()
+    ends.push(hydrateRoot(root, h(HeadProvider, null, h(Fixed, { head: own }), part.view())))
+    const now = signal<UseHeadInput>({})
+    await start({ News: () => h(HeadProvider, null, h(Sets, { head: now })) })
+    now.set({ meta: [{ name: 'author', content: 'Ada' }] })
+    now.set({})
+    // Nothing of the server's head has gone yet: any of it may belong to the part.
+    expect(head()).toEqual({ ...SENT, keywords: 'part' })
+    part.fail()
+    await settle()
+    expect(head()).toEqual({ ...SENT, description: null, canonical: null, keywords: null, lang: null, class: 'base', page: null })
+    error.mockRestore()
   })
 })
