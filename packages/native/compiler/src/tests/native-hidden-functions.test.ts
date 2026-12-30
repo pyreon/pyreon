@@ -149,6 +149,20 @@ export function App() { return <Bar text="abc" run={${given}} /> }
     expect(emit(source('(text: string) => void', '(text) => console.log(text)'), 'kotlin')).toContain('run { val __pyRecv = text;')
   })
 
+  it('counts the block after the arguments of a call for Android', () => {
+    const source = (remember: string, given: string): string => `export function Bar(props: { remember: ${remember} }) {
+  const seen = new Map<string, number>()
+  const known = computed(() => seen.has('a'))
+  return <Text>{known() ? 'a' : 'b'}</Text>
+}
+export function App() { return <Bar remember={${given}} /> }
+`
+    expect(() => emit(source('(key: string, make: () => void) => void', '(key) => console.log(key)'), 'kotlin')).toThrow('The prop `remember` of `Bar` hides the function `remember` that it uses')
+    for (const [remember, given] of [['(key: string) => void', '(key) => console.log(key)'], ['(key: string, times: number) => void', '(key, times) => console.log(key)']] as const) {
+      expect(emit(source(remember, given), 'kotlin')).toContain('by remember(seen) { derivedStateOf {')
+    }
+  })
+
   it.skipIf(!canTypecheck)('compiles beside the runtime for iOS', () => {
     for (const source of [PROPS, STORE, MODEL]) expect(typecheckAgainstRealRuntime([{ name: 'App.swift', code: emit(source, 'swift') }])).toBeNull()
   }, 300_000)

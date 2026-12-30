@@ -70,10 +70,10 @@ export function scopeInReach<T>(code: T, { name, declarations }: MemberEmitScope
   const members = declarations.flatMap((d): Member[] => {
     if (!('name' in d) || typeof d.name !== 'string') return []
 
-    const name = authorsNames(d.name)
-    if (d.kind === 'function') return [{ name, params: d.params.map(({ type }) => type), isFunction: true }]
+    const own = authorsNames(d.name)
+    if (d.kind === 'function') return [{ name: own, params: d.params.map(({ type }) => type), isFunction: true }]
 
-    return [{ name, params: d.kind === 'signal' ? paramsOf(d.type) : undefined }]
+    return [{ name: own, params: d.kind === 'signal' ? paramsOf(d.type) : undefined }]
   })
   const owner: Owner = { kind: 'class', name: name.replace(/^Pyreon[A-Z]\w*?_/, '') }
 
