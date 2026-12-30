@@ -109,8 +109,8 @@ export function createFlow<TData = Record<string, unknown>>(
     // What follows others goes first, so nobody follows those any more.
     forget(edgeGeometryCache, edgeItems.index)
     forget(absPosCache, nodeItems.index)
-    for (const known of [nodeItems, measured, selectedNodeSet]) known.forget(nodeItems.index)
-    for (const known of [edgeItems, selectedEdgeSet]) known.forget(edgeItems.index)
+    for (const known of [nodeItems, measured, nodeSelection]) known.forget(nodeItems.index)
+    for (const known of [edgeItems, edgeSelection]) known.forget(edgeItems.index)
   })
   const nodeItems = listById<FlowNode<TData>>(
     [...initialNodes],
@@ -156,10 +156,10 @@ export function createFlow<TData = Record<string, unknown>>(
   }
 
   // Track selected state separately for O(1) lookups
-  const selectedNodeSet = idSet()
-  const selectedEdgeSet = idSet()
-  const { ids: selectedNodeIds, has: isNodeSelected } = selectedNodeSet
-  const { ids: selectedEdgeIds, has: isEdgeSelected } = selectedEdgeSet
+  const nodeSelection = idSet()
+  const edgeSelection = idSet()
+  const { ids: selectedNodeIds, has: isNodeSelected } = nodeSelection
+  const { ids: selectedEdgeIds, has: isEdgeSelected } = edgeSelection
 
   // ── Computed ─────────────────────────────────────────────────────────────
 
