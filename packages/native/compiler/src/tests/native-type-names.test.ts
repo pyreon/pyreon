@@ -112,6 +112,19 @@ export function App() { return <Text>{titleOf({ title: Row })}</Text> }`,
     },
     types: both({ 'types.tsx': ['Row'], 'App.tsx': [] }),
   },
+  'a type and a constant that are the default of their files': {
+    files: {
+      'size.tsx': `type Gap = { width: number }
+const Gap: Gap = { width: 4 }
+export default Gap`,
+      'row.tsx': `export default interface Row$ { title: string }`,
+      'App.tsx': `${HEAD}import Gap from './size'
+import Entry from './row'
+const title = (row: Entry): string => row.title
+export function App() { return <Text>{title({ title: 'x' })}{Gap.width}</Text> }`,
+    },
+    types: both({ 'size.tsx': ['Gap'], 'row.tsx': ['Row_'], 'App.tsx': [] }),
+  },
   'a type under other names, through a barrel and in an import': {
     files: {
       'types.ts': `export interface Row { title: string }
