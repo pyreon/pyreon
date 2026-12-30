@@ -35,7 +35,7 @@ const look = (page: Page) =>
 interface Options {
   /** The `Content-Security-Policy` of the page. */
   policy?: string
-  /** The nonce that the server gives to the mark for the rules of the browser. */
+  /** The nonce of the request, on the mark for the rules of the browser. A file has none, so it is written here, as a server does. */
   nonce?: string
   /** What happens to the file with the variables. */
   variables?: 'missing' | 'unreachable'
@@ -60,7 +60,7 @@ const open = async (page: Page, path: string, { policy, nonce, variables }: Opti
       file = /<link rel="stylesheet" data-pyreon-vars href="[^"]*(\/assets\/[^"]+)"/.exec(await response.text())?.[1]
       if (policy) Object.assign(headers, { 'content-security-policy': policy })
       if (nonce) {
-        const body = (await response.text()).replace('<meta name="pyreon-styler" content="rules"', (mark) => `${mark} nonce="${nonce}"`)
+        const body = (await response.text()).replace('</head>', `<meta name="pyreon-styler" content="rules" nonce="${nonce}"></head>`)
 
         return route.fulfill({ response, headers, body })
       }
