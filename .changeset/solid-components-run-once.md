@@ -30,12 +30,39 @@ const label = () => `${count()} items`
 return <p>{label()}</p>
 ```
 
-An early `return` that depends on a signal becomes `<Show>` or a condition in the JSX, and `function Row({ name })` becomes `function Row(props)` with `props.name`. Code that was written for Solid has these forms already.
+An early `return` that depends on a signal becomes `<Show>`, and a row takes `props` as a whole. Code that was written for Solid has these forms already.
+
+```tsx
+// before
+function Row({ name }) {
+  if (loading()) return <Spinner />
+  return <li>{name}</li>
+}
+// after
+function Row(props) {
+  return (
+    <Show when={!loading()} fallback={<Spinner />}>
+      <li>{props.name}</li>
+    </Show>
+  )
+}
+```
 
 In a store, three things are as in Solid now:
 
-- The store writes into the object you give it. Pass a copy when you need the old one: `createStore(structuredClone(defaults))`.
+- The store writes into the object you give it. Pass a copy when you need the old one.
 - `unwrap(state)` is the data itself, not a copy.
 - A function in `setState` returns the new value. One that writes into its argument goes into `produce()`.
+
+```tsx
+// before
+const [state, setState] = createStore(defaults)
+const saved = unwrap(state)
+setState((draft) => { draft.name = 'Ann' })
+// after
+const [state, setState] = createStore(structuredClone(defaults))
+const saved = structuredClone(unwrap(state))
+setState(produce((draft) => { draft.name = 'Ann' }))
+```
 
 With TypeScript, set `"jsxImportSource": "@pyreon/solid-compat"`, if `tsconfig.json` does not have it.

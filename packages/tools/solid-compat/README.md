@@ -4,6 +4,8 @@
 
 SolidJS-compatible API shim — write Solid-style code that runs on Pyreon's reactive engine.
 
+The layer follows **Solid 1**. Solid 2 has other names and rules and is not covered.
+
 `@pyreon/solid-compat` provides the SolidJS surface (`createSignal`, `createEffect`, `createMemo`, `createComputed`, `createRenderEffect`, `createResource`, `createSelector`, `createRoot`, `createStore`, `createContext`/`useContext`, `mergeProps`, `splitProps`, `untrack`, `batch`, lifecycle hooks `onMount` / `onCleanup`, control-flow components `<For>` / `<Show>` / `<Switch>` / `<Match>` / `<Index>` / `<Dynamic>` / `<Portal>` / `<ErrorBoundary>` / `<Suspense>`, transitions, observables, `reconcile` / `unwrap` / `produce`) all on Pyreon's reactive engine. **A component runs once, and each place on the page follows the signals it reads**, as in Solid: the elements around it stay, with their focus and what is typed into them. Some SolidJS APIs are not implemented — see [Not supported](#not-supported).
 
 ## Install

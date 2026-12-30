@@ -12,7 +12,8 @@ it.each([
 ] as const)('what a visitor typed before %s starts stays, and the app has it', async (_name, start) => {
   const el = document.body.appendChild(document.createElement('div'))
   el.innerHTML = '<!--$--><div><input value="a" /><p>a</p></div><!--/$-->'
-  await userEvent.click(el.querySelector('input')!)
+  const field = el.querySelector('input')!
+  await userEvent.click(field)
   await userEvent.keyboard('b')
   function Name() {
     const [name, setName] = createSignal('a')
@@ -26,8 +27,7 @@ it.each([
   }
   const end = start(el, jsx(Name, {}))
   await expect.poll(() => el.querySelector('p')!.textContent).toBe('ab')
-  // Not the field of the server: this layer makes the elements of a component again when its state changes.
-  expect(el.querySelector('input')!.value).toBe('ab')
+  expect([el.querySelector('input') === field, field.value, document.activeElement === field]).toEqual([true, 'ab', true])
   end()
   el.remove()
 })
