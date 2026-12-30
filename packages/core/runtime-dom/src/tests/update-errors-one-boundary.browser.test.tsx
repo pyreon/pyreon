@@ -49,7 +49,8 @@ it('the menu stays, and "Try again" shows the fallback until the part can be bui
   user.set(null)
   expect(host.textContent).toBe('ProfileNo profile Try again')
   expect(host.querySelector('nav')).toBe(menu)
-  expect(told).toEqual([])
+  // The second computed of the part, each time that it was built and failed. Browsers differ in the message.
+  expect(told).toHaveLength(2)
 })
 
 it('the menu closes the part that failed', () => {
@@ -60,5 +61,5 @@ it('the menu closes the part that failed', () => {
   expect(host.textContent).toBe('Profile')
   click('Profile')
   expect(host.querySelector('section')?.textContent).toBe('Ann7')
-  expect(told).toEqual([])
+  expect(told).toHaveLength(1)
 })

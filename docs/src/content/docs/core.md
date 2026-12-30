@@ -743,9 +743,9 @@ function Widget(props: { children: VNodeChild }) {
 
 **What it does not catch.** An error in an event handler, in a `subscribe()` listener, in `onUnmount` or another cleanup, and in an `effect` that no component made, such as one in a store. Use `try`/`catch` there. [`registerErrorHandler`](#registererrorhandler) reports all of these but the event handlers.
 
-**Several errors at once.** When several parts fail in the same update, for example after `user.set(null)`, `fallback` gets the first error, and that one is reported.
+**Several errors at once.** When several parts fail in the same update, for example after `user.set(null)`, `fallback` gets the first error, that one is reported, and the page around the boundary stays. A further error of a `computed` goes to the error handler; only when nothing reads that `computed` any more, it can stay silent.
 
-**Boundaries inside boundaries.** The nearest one takes the error. If its `fallback` fails too, the error goes to the next one outside.
+**Boundaries inside boundaries.** The nearest one takes the error. If its `fallback` fails too, the error goes to the next one outside. A `computed` that has already failed in the children can give the `fallback` its last value instead. When it runs again for the `fallback`, and fails, that is an error of the `fallback`.
 
 **Content that is out of view.** Content that a `<KeepAlive>` hides still follows its signals. An error in there is reported and does not replace the page. A boundary inside that content takes it as usual, so its `fallback` is there when the content is shown again. Content that a `<Transition>` animates out [rests](/docs/runtime-dom#content-that-leaves-rests): nothing in it runs, so nothing in it fails.
 

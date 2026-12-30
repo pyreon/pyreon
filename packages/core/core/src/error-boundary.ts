@@ -172,7 +172,7 @@ const showError: NonNullable<typeof _b.x> = (err, part, read) => {
     const handler = (place as EffectScope | null)?.lookupContext(ErrorBoundaryContext.id, owner?._at).value as ErrorBoundaryHandler | undefined
     if (!handler || asked.has(handler)) return
     asked.add(handler)
-    if (handler(err, taken > 0, read?.[2])) taken++
+    if (handler(err, taken > 0, read?.[2], '_dirty' in part)) taken++
   }
   const ask = (at: PagePart | LazyTarget): void => {
     if (asked.has(at)) return
@@ -235,14 +235,15 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   // shown (`_b.k`). Between the error and that run the content is still being built, and more
   // of it can fail: it all goes, so the boundary has taken those errors too. So it is with an
   // error of that content which is told later: one update can have several, and the first one
-  // shows the fallback. Only an error of the fallback itself goes outside. One of that content
-  // which this boundary does not take is for the error handler.
+  // shows the fallback. Only an error of the fallback itself goes outside. For the error handler
+  // is one of that content which this boundary does not take, and one of a computed: the fallback
+  // can read that computed as well, and shows its last value then, so somebody has to hear of it.
   let shownAs = 0
 
-  const handler = (err: unknown, isReported?: boolean, failedAt?: number): boolean => {
+  const handler = (err: unknown, isReported?: boolean, failedAt?: number, isOfComputed?: boolean): boolean => {
     const isShown = shownAs > 0 && error.peek() !== null
-    if (isShown && (failedAt as number) < shownAs) return rules.accepts(err)
-    if (isShown || !rules.accepts(err)) return outer ? outer(err, isReported, failedAt) : false
+    if (isShown && (failedAt as number) < shownAs) return !isOfComputed && rules.accepts(err)
+    if (isShown || !rules.accepts(err)) return outer ? outer(err, isReported, failedAt, isOfComputed) : false
     // Synchronous signal write. The handler fires from inside
     // mountComponent's catch, itself inside the boundary's own mountReactive
     // effect run (the run that mounted the throwing child), or later from a

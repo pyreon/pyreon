@@ -102,9 +102,10 @@ export function _takeHooks(): LifecycleHooks {
 
 /**
  * A boundary's handler: returns true when it took the error. `isReported`: the error handlers of the app have heard of it.
- * `failedAt`: when it failed in an update (`_b.k` in @pyreon/reactivity). A handler that passes an error on passes it too.
+ * `failedAt`: when it failed in an update (`_b.k` in @pyreon/reactivity). `isOfComputed`: a computed failed, and this
+ * boundary is around something that reads it. A handler that passes an error on passes them too.
  */
-export type ErrorBoundaryHandler = (err: unknown, isReported?: boolean, failedAt?: number) => boolean
+export type ErrorBoundaryHandler = (err: unknown, isReported?: boolean, failedAt?: number, isOfComputed?: boolean) => boolean
 
 /** @internal The nearest enclosing `<ErrorBoundary>`'s handler (owner-chain scoped). */
 export const ErrorBoundaryContext = createContext<ErrorBoundaryHandler | null>(null)
