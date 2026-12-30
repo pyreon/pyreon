@@ -2072,7 +2072,7 @@ A chain with a `hasServerMiddleware` record and no server loader makes the same 
 
 ### Compiling loaders out
 
-Defining `globalThis.__PYREON_ROUTER_LOADERS__` as `false` at build time removes the loader engine (cache, in-flight dedup, stale-while-revalidate, server-loader single-fetch) and the loader render path (pending components, link prefetch) from the bundle, about 0.9–1 KB gz. Leave it undefined and nothing changes. [@pyreon/zero](/docs/zero#router-loaders-are-compiled-out-when-unused) sets it automatically in production builds; any other Vite app can set it in `define` when none of its routes has a loader. With the flag `false`, loaders are skipped — define it only when you have none.
+Defining `globalThis.__PYREON_ROUTER_LOADERS__` as `false` at build time removes the loader engine (cache, in-flight dedup, stale-while-revalidate, server-loader single-fetch) and the loader render path (pending components, link prefetch) from the bundle, about 3.2 KB gz. Leave it undefined and nothing changes. [@pyreon/zero](/docs/zero#router-loaders-are-compiled-out-when-unused) sets it automatically in production builds; any other Vite app can set it in `define` when none of its routes has a loader. With the flag `false`, loaders are skipped — define it only when you have none.
 
 ### redirect() — control-flow from inside a loader
 

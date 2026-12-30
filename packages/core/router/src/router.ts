@@ -913,7 +913,7 @@ const resetRouter: Holder<RouterInstance> = (kit, router) => kit.router(router)
 // Compile-time feature flag `globalThis.__PYREON_ROUTER_LOADERS__`: defining
 // it `false` compiles the loader engine (cache, in-flight dedup, SWR, the
 // server-loader single-fetch) OUT of the bundle, and components.tsx drops the loader
-// render path (PendingLoader, the data provider, link prefetch) — ~0.9–1 KB gz. Unset means ON,
+// render path (PendingLoader, the data provider, link prefetch) — about 3.2 KB gz. Unset means ON,
 // so an app that never defines it behaves exactly as before. @pyreon/zero
 // defines it in production builds from its route scan (true or false — either
 // value folds the guards away).
@@ -1887,10 +1887,10 @@ export function createRouter<TNames extends string = string>(
    * `createRouter({ loaderKeys: queryReadKeys() })` keys on the parameters
    * each loader read; without it, on the whole query.
    */
-  const keying: LoaderKeying = opts.loaderKeys?._create({
+  const keying: LoaderKeying = ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false && opts.loaderKeys?._create({
     base: recordKey,
     drop: (record, key) => router._loaderCache.delete(storeKeyOf(record, key)),
-  }) ?? {
+  })) || {
     keyOf: exactKeyOf,
     run: async (record, ctx, route) => ({ data: await callLoader(record, ctx), key: exactKeyOf(record, route) }),
   }
@@ -2386,7 +2386,9 @@ export function createRouter<TNames extends string = string>(
       // middleware data is per-navigation). See useMiddlewareData.
       router._committedMiddlewareData = to._middlewareData ?? {}
       // And what the loaders came to.
-      for (const [record, answer] of to._loaded ?? []) storeAnswer(router, record, answer)
+      if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false) {
+        for (const [record, answer] of to._loaded ?? []) storeAnswer(router, record, answer)
+      }
       to._loaded = undefined
       // A loader of THIS navigation threw `notFound()` → the not-found state
       // for its path; otherwise clear any previous one. Written in the same
@@ -3218,7 +3220,7 @@ export function createRouter<TNames extends string = string>(
     _loaderCache: new SizedMap({ maxEntries: maxCacheSize }),
     _loaderInflight: new Map(),
     _executeLoader: (record, ctx, route) => executeLoader(record, ctx, route),
-    _loaderKeyOf: (record, route) => exactKeyOf(record, route),
+    _loaderKeyOf: (record, route) => ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false ? '' : exactKeyOf(record, route)),
     _loaderMountKeyOf: getMountKey,
     _loadSearches: (matched) => loadSearches(matched),
     _reloadForStaleChunk: (path) => reloadForStaleChunk(path),
@@ -3366,6 +3368,7 @@ export function createRouter<TNames extends string = string>(
       // `router.beforeEach()`, so no loader runs ahead of them. Not awaited: a
       // guard may itself wait for this call.
       void startInitialNavigation()
+      if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return
       // The route at the path, not `currentRoute()`: after a refusal the
       // initial gate hides the chain (#5108), and a revalidate is what asks
       // the server again (its guards decide; data clears the refusal).
@@ -3410,6 +3413,7 @@ export function createRouter<TNames extends string = string>(
     _tabRoute: (name: string) => tabCtl?.route(name) ?? currentRoute(),
 
     invalidateLoader(keyOrPredicate?: string | ((key: string) => boolean)) {
+      if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return
       if (!keyOrPredicate) {
         // Invalidate all
         router._loaderCache.clear()
