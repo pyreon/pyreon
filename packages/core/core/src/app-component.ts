@@ -77,6 +77,7 @@ export const _AppChild = ({ read, show }: AppChildProps): VNodeChild => show(rea
 
 /** @internal {@link _AppChild} for `read`, wrapped by the layer. Null in an app without one, which then does not carry it. */
 export const _childInLayer = (read: AppChildProps['read'], show: AppChildProps['show']): VNodeChild =>
+  // door: the wrapper of the layer itself
   adapt && h(adapt(_AppChild as never) as ComponentFn<AppChildProps>, { read, show })
 
 /** @internal For a layer: run the `body` of `component`. The signals it reads are not followed, but those of {@link _AppChild}. */
