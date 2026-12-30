@@ -58,19 +58,24 @@ const SPEC = JSON.stringify({
 interface Pet {
   name: string
 }
+
 type Children<T> = (data: T | undefined, error: Error | undefined, refetch: () => void) => VNodeChild
 type DataComponent = (props: { id: string; children: Children<Pet> }) => VNodeChild
+
 interface Filter {
   q?: string | undefined
   limit?: number | undefined
   open?: boolean | undefined
 }
+
 type ListComponent = (props: Filter & { children: Children<Pet[]> }) => VNodeChild
 
 const realFetch = globalThis.fetch
+
 afterEach(() => {
   globalThis.fetch = realFetch
 })
+
 afterAll(() => cleanEmitted('native-data-web'))
 
 const settle = async (): Promise<void> => {

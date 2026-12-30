@@ -86,8 +86,10 @@ describe('a GET with query parameters', () => {
 const op = (more: Partial<Record<'path' | 'query' | 'header' | 'cookie', IrParam[]>>): IrOperation => ({
   id: 'find', method: 'GET', path: '/find', tags: [], pathParams: more.path ?? [], queryParams: more.query ?? [], headerParams: more.header ?? [], cookieParams: more.cookie ?? [], response: { kind: 'unknown' },
 }) as unknown as IrOperation
+
 const param = (name: string, type: IrType, required = false): IrParam => ({ name, type, required })
 const text: IrType = { kind: 'string' }
+
 const models = new Map<string, IrType>([
   ['State', { kind: 'enum', values: ['open', 'done'] }],
   ['Range', { kind: 'object', fields: [] }],
