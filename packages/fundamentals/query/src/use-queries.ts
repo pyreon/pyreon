@@ -1,5 +1,6 @@
 import type { Signal } from '@pyreon/reactivity'
 import { computed, signal } from '@pyreon/reactivity'
+import { _lastingOn } from '@pyreon/reactivity/internal'
 import type {
   DefaultError,
   QueryKey,
@@ -94,11 +95,17 @@ export interface UseQueriesResult<T extends readonly unknown[]> extends Signal<Q
 export function useQueries<const T extends readonly UseQueriesInput[]>(
   queries: () => T,
 ): UseQueriesResult<T> {
+  return _lastingOn(useQueries, queries, makeQueries<T>)
+}
+
+function makeQueries<const T extends readonly UseQueriesInput[]>(
+  follow: (use: (queries: T) => void) => void,
+): UseQueriesResult<T> {
   const client = _useHookClient()
   // The per-entry types exist for the CALLER; the observer is untyped by
   // design (TanStack's QueriesObserver takes a homogeneous options array).
   const observer = observeOptions(
-    () => queries() as readonly UseQueriesInput[] as UseQueriesOptions[],
+    follow as unknown as (use: (queries: UseQueriesOptions[]) => void) => void,
     (q) => new QueriesObserver(client, q),
     (obs, q) => obs.setQueries(q),
   )

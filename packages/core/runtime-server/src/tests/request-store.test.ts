@@ -26,12 +26,14 @@ const RENDERER = [
   'asyncPart',
   'asyncParts',
   'BoundaryAttempt',
+  'boundaryInHole', // a `<Suspense>` in a hole of a template
   'createStreamOutput',
   'markIncomplete', // only sets the mark
   'renderToStream',
   'reportStreamContained',
   'streamErrorBoundary',
   'streamSuspenseBoundary',
+  'writeBeforePart', // only asks whether a late boundary is rendered
 ]
 
 const dir = new URL('../', import.meta.url)

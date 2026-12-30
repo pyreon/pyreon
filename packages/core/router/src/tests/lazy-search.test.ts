@@ -457,7 +457,7 @@ describe('lazySearch', () => {
   })
 
 
-  it('order: blockers → validator load → middleware → beforeEnter → beforeEach → loader → commit (push, replace, popstate)', async () => {
+  it('order: blockers → validator load → beforeEach → middleware → beforeEnter → loader → commit (push, replace, popstate)', async () => {
     const log: string[] = []
     const validator = lazySearch(async () => {
       log.push('validator')
@@ -486,16 +486,16 @@ describe('lazySearch', () => {
     })
     ;(router as RouterInstance)._blockers.add((to) => (to.path === '/s' && log.push('blocker'), false))
     await router.push('/s?page=1')
-    expect(log).toEqual(['blocker', 'validator', 'middleware', 'beforeEnter', 'beforeEach', 'loader', 'commit'])
+    expect(log).toEqual(['blocker', 'validator', 'beforeEach', 'middleware', 'beforeEnter', 'loader', 'commit'])
     log.length = 0
     await router.replace('/s?page=2')
-    expect(log).toEqual(['blocker', 'middleware', 'beforeEnter', 'beforeEach', 'loader', 'commit'])
+    expect(log).toEqual(['blocker', 'beforeEach', 'middleware', 'beforeEnter', 'loader', 'commit'])
     await router.push('/')
     log.length = 0
     window.history.replaceState(null, '', '/s?page=3')
     window.dispatchEvent(new PopStateEvent('popstate'))
     await settle(10)
-    expect(log).toEqual(['blocker', 'middleware', 'beforeEnter', 'beforeEach', 'loader', 'commit'])
+    expect(log).toEqual(['blocker', 'beforeEach', 'middleware', 'beforeEnter', 'loader', 'commit'])
   })
 
   it('a blocker that refuses stops the navigation before the validator loads', async () => {
@@ -553,7 +553,7 @@ describe('lazySearch', () => {
 
       return { seen: seen.filter((l) => !l.endsWith('{}')), final }
     }
-    const expected = ['mw {"page":2}', 'enter {"page":2}', 'each {"page":2}']
+    const expected = ['each {"page":2}', 'mw {"page":2}', 'enter {"page":2}']
     for (const how of ['ssr', 'hydrate', 'push'] as const) {
       const res = await run(how)
       expect(res.seen, how).toEqual(expected)

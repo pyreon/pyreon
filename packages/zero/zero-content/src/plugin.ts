@@ -56,7 +56,7 @@ import {
   validateAgainstSchema,
 } from './schema-validate'
 import type { Heading } from './types'
-import { COMPILE_CACHE, setCompileCacheEntry, setResolvedRootForPaths } from './plugin-state'
+import { COMPILE_CACHE, type CompiledCacheEntry, setCompileCacheEntry, setResolvedRootForPaths } from './plugin-state'
 import {
   buildPageSearchEntry,
   collectUnpublishedFiles,
@@ -425,6 +425,33 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
       entryMeta.set(collection, m)
     }
     m.set(slug, meta)
+  }
+  /** Put a page into the search index, with what the feeds read of it. */
+  const indexPage = (
+    collectionName: string,
+    slug: string,
+    { frontmatter, headings, source }: Pick<CompiledCacheEntry, 'frontmatter' | 'headings' | 'source'>,
+  ): void => {
+    stashEntryMeta(collectionName, slug, { frontmatter, source })
+    let pages = searchEntries.get(collectionName)
+    if (!pages) searchEntries.set(collectionName, (pages = new Map()))
+    // One search document per page, with its heading anchors stored for
+    // query-time deep-linking. The body is truncated to ~searchBodyMax chars at
+    // a word boundary: most hits land in title / headings / description
+    // (boosted at query time), and the full body of a large docs site would
+    // blow the index threshold.
+    pages.set(
+      slug,
+      buildPageSearchEntry({
+        collectionName,
+        pageSlug: slug,
+        title: String(frontmatter.title ?? slug),
+        description: typeof frontmatter.description === 'string' ? frontmatter.description : undefined,
+        source,
+        headings: headings as Heading[],
+        bodyMax: options.searchBodyMax ?? 1500,
+      }),
+    )
   }
   // The instant this build decides publish state at — fixed once per
   // build (buildStart) so the bundle, search index and feeds agree.
@@ -907,7 +934,7 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
       return null
     },
 
-    async load(id) {
+    async load(id, loadOptions) {
       // Dev: a `.cjs` file of the CONFIG's graph (reached from the config
       // file through the importer chain), served as an ES module that
       // `require()`s it, as the build's runner does. App code's `.cjs`
@@ -947,7 +974,7 @@ Until this file exists, getCollection() / getEntry() will throw "No content coll
         // re-exported barrel binding, which yields a clearer message
         // than a vanishing virtual module would.
         if (!/^[A-Z][A-Za-z0-9_]*$/.test(name)) return null
-        return renderPerComponentVirtual(name)
+        return renderPerComponentVirtual(name, loadOptions?.ssr)
       }
       if (id === RESOLVED_VIRTUAL_COLLECTIONS_ID) {
         if (loadedConfig === null) {
@@ -1046,57 +1073,19 @@ export {}
         const cacheKey = computeCompileCacheKey(id, code, opts, compileJsxEnabled, owningCollection)
         const cached = COMPILE_CACHE.get(cacheKey)
 
-        // Cache HIT — pre-pulled `code` for the inner SSR sub-build,
-        // OR a repeated transform of an unchanged file. Skip remark +
-        // Shiki + the JSX pass entirely. We still need to keep the search-
-        // index population path consistent for the OUTER client build,
-        // but the inner SSR build's `searchEntries` map is discarded
-        // (only the outer's `closeBundle` writes the index), so on the
-        // cache-hit path we ONLY populate when no entry exists yet for
-        // this collection+slug.
+        // Cache HIT: the inner SSR sub-build, a repeated transform of an
+        // unchanged file, or a dev server that was started again in the same
+        // process. Skip remark + Shiki + the JSX pass, but not the search
+        // index, which belongs to this plugin instance. In a build a page that
+        // is in it stays: the text cannot have changed. A dev server puts it in
+        // again, because the file may be back at a text it had before.
         if (cached !== undefined) {
-          // Re-run the search-index stash for the outer build's first
-          // pass IF it wasn't already populated. Cheap structural work
-          // — no remark/Shiki.
-          if (resolvedConfig?.command === 'build') {
-            const collectionName = findCollectionForFile(id)
-            if (collectionName !== null && loadedConfig) {
-              const collMap = searchEntries.get(collectionName)
-              // PERF — reuse the slug we already computed at first-
-              // compile time (stored on the cache entry). Pre-fix this
-              // path re-ran `path.relative + .replace + .split.join`
-              // on every cache-hit, doing O(path-length) work per
-              // file × N hits per build for zero new information.
-              const slug = cached.slug
-              if (!collMap || !collMap.has(slug)) {
-                let m = collMap
-                if (!m) {
-                  m = new Map<string, CollectionEntryForIndex>()
-                  searchEntries.set(collectionName, m)
-                }
-                const fm = cached.frontmatter
-                stashEntryMeta(collectionName, slug, {
-                  frontmatter: fm as Record<string, unknown>,
-                  source: cached.source,
-                })
-                m.set(
-                  slug,
-                  buildPageSearchEntry({
-                    collectionName,
-                    pageSlug: slug,
-                    title: String(fm.title ?? slug),
-                    description:
-                      typeof fm.description === 'string'
-                        ? fm.description
-                        : undefined,
-                    source: cached.source,
-                    headings: (cached.headings ?? []) as Heading[],
-                    bodyMax: options.searchBodyMax ?? 1500,
-                  }),
-                )
-              }
-            }
-          }
+          const isIndexed =
+            owningCollection === null ||
+            (resolvedConfig?.command === 'build' && searchEntries.get(owningCollection)?.has(cached.slug) === true)
+          // The slug the first compile used: another one would list the page twice (`collectionSlugFor`).
+          if (!isIndexed) indexPage(owningCollection, cached.slug, cached)
+
           return { code: cached.code, map: null }
         }
 
@@ -1172,36 +1161,7 @@ export {}
             // `has(slug)` guard can match. Storing anything else here
             // duplicates every page — see `collectionSlugFor`.
             indexedSlug = slug
-            const frontmatter = result.frontmatter as Record<string, unknown>
-            const title = String(frontmatter.title ?? slug)
-            const description =
-              typeof frontmatter.description === 'string'
-                ? frontmatter.description
-                : undefined
-            // One search document per page, with its heading anchors stored
-            // for query-time deep-linking (the runtime jumps a result to the
-            // heading that best matches the query). The body is truncated to
-            // ~searchBodyMax chars at a word boundary — most hits land in
-            // title / headings / description (boosted at query time), and the
-            // full body for a large docs site would blow the index threshold.
-            let collMap = searchEntries.get(collectionName)
-            if (!collMap) {
-              collMap = new Map<string, CollectionEntryForIndex>()
-              searchEntries.set(collectionName, collMap)
-            }
-            stashEntryMeta(collectionName, slug, { frontmatter, source: code })
-            collMap.set(
-              slug,
-              buildPageSearchEntry({
-                collectionName,
-                pageSlug: slug,
-                title,
-                description,
-                source: code,
-                headings: (result.headings ?? []) as Heading[],
-                bodyMax: options.searchBodyMax ?? 1500,
-              }),
-            )
+            indexPage(collectionName, slug, { frontmatter: result.frontmatter, headings: result.headings, source: code })
           }
         }
 

@@ -51,8 +51,8 @@ export function supabaseProblem(): string | undefined {
 
   return (
     'Supabase is not set up. It needs SUPABASE_URL (the https:// address of your project) and ' +
-    'SUPABASE_ANON_KEY. In development, copy .env.example to .env.local, fill in both and restart ' +
-    'the dev server. For a deployed app, set them on your host.'
+    'SUPABASE_ANON_KEY. In development, copy .env.example to .env.local and fill in both. For ' +
+    'a deployed app, set them on your host.'
   )
 }
 

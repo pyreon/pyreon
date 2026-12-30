@@ -665,7 +665,6 @@ count.set(10)  // no log — effect was disposed`,
       mistakes: [
         'Forgetting `scope.dispose()` — effects leak for the lifetime of the program; same shape as forgetting `dispose()` on a top-level `effect()`',
         'Creating effects outside `runInScope(fn)` and expecting them to be tracked — effects must run during the synchronous body of `runInScope` to register with the scope',
-        'Stopping a scope that has pending updates — in-flight microtasks may still fire `onUpdate` hooks; design for idempotency or check `isActive` before writes',
       ],
       seeAlso: ['effect', 'getCurrentScope', 'onScopeDispose'],
     },
@@ -814,7 +813,7 @@ clearReactiveTrace()  // → []`,
       kind: 'function',
       signature: '(fn: (err: unknown) => void) => void',
       summary:
-        'Register a global handler for the errors of everything that reads signals: `effect()`, `computed()`, DOM bindings, `renderEffect()` and `subscribe()` listeners. Without a handler a browser reports them as uncaught errors (`reportError()`: `window.onerror`, error monitoring) and a server logs them to `console.error`, in production too. Either way the update goes on: one failing reader does not stop the others, and the code that wrote the signal does not get the error. Only the body of a `batch()` and a handler that throws itself throw there. An error of a binding that the same update removed is dropped; an error of an `effect()` is always reported. Errors the page throws while `resetScope()` clears reject its promise instead. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.**',
+        'Register a global handler for the errors of everything that reads signals: `effect()`, `computed()`, DOM bindings, `renderEffect()` and `subscribe()` listeners. Without a handler a browser reports them as uncaught errors (`reportError()`: `window.onerror`, error monitoring) and a server logs them to `console.error`, in production too. On a page, the nearest `<ErrorBoundary>` around the failing part takes the error first, and the handler does not get it (not for a `subscribe()` listener or an `effect()` that no component made). Either way the update goes on: one failing reader does not stop the others, and the code that wrote the signal does not get the error. Only the body of a `batch()` and a handler that throws itself throw there. An error of a binding that the same update removed is dropped; an error of an `effect()` is always reported. Errors the page throws while `resetScope()` clears reject its promise instead. Use for telemetry / error-boundary integration. **One handler only — calling twice replaces the first.**',
       example: `setErrorHandler(err => {
   reportToSentry(err)
   toast.error('Something went wrong')

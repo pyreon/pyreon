@@ -11,7 +11,7 @@ import { h } from '@pyreon/core'
 import { registerReset, signal } from '@pyreon/reactivity'
 import { _resetState } from '@pyreon/reactivity/internal'
 import type { ResolvedRoute, Router, RouteRecord } from '@pyreon/router'
-import { getActiveRouter, RouterProvider, setActiveRouter } from '@pyreon/router'
+import { getActiveRouter, notFound, RouterProvider, setActiveRouter } from '@pyreon/router'
 import { renderToString } from '@pyreon/runtime-server'
 import { ISLANDS_ONLY_MARKER } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -507,7 +507,9 @@ describe('a sign-out in another tab', () => {
 })
 
 describe('a navigation after a sign-out zero did not send itself', () => {
-  it('is watched for by the started app', async () => {
+  // `false`: the build found no loader, and left out what loads data.
+  it.each([undefined, false])('is watched for by the started app (loaders in the build: %s)', async (loaders) => {
+    vi.stubGlobal('__PYREON_ROUTER_LOADERS__', loaders)
     start([
       { path: '/', component: page('home') },
       { path: '/login', component: page('login') },
@@ -518,6 +520,33 @@ describe('a navigation after a sign-out zero did not send itself', () => {
     await getActiveRouter()!.push('/login')
 
     expect(assign).toHaveBeenCalledWith('/login')
+    expect(log).toEqual(['home for A'])
+  })
+
+  it.each<[step: string, record: Partial<RouteRecord>]>([
+    ['the `middleware` of the route', { middleware: () => void (document.cookie = MARK) }],
+    ['its `beforeEnter`', { beforeEnter: () => void (document.cookie = MARK) }],
+    [
+      'its `beforeEnter`, which finds nothing,',
+      {
+        beforeEnter: () => {
+          document.cookie = MARK
+          notFound()
+        },
+      },
+    ],
+  ])('loads the document when %s ended the session', async (_step, record) => {
+    const loader = vi.fn(async () => 1)
+    start([
+      { path: '/', component: page('home'), notFoundComponent: page('not found') },
+      { path: '/account', component: page('account'), loader, ...record },
+    ])
+    await logged('home for A')
+    const assign = vi.spyOn(location, 'assign').mockImplementation(() => {})
+    await getActiveRouter()!.push('/account')
+
+    expect(assign.mock.calls).toEqual([['/account']])
+    expect(loader).not.toHaveBeenCalled()
     expect(log).toEqual(['home for A'])
   })
 

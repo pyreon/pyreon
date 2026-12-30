@@ -3,7 +3,7 @@
  * scope of its own, so it ends with the run. What makes a value that the layer keeps (the first state, a memo, the object of a
  * class) sets up for as long as that value lives.
  */
-import { Dynamic, onMount, onUnmount, onUpdate, type VNodeChild } from '@pyreon/core'
+import { Dynamic, onMount, onUnmount, type VNodeChild } from '@pyreon/core'
 import { computed, effect, effectScope, getCurrentScope, onScopeDispose, runUntracked, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
@@ -162,26 +162,6 @@ describe('what a body adds to the current scope', () => {
     expect([root.textContent, ...open]).toEqual(['data 1', 'run 1'])
     stop()
     expect(open).toEqual([])
-  })
-
-  it('runs onUpdate() for the effects of the last run', async () => {
-    const outside = signal(0)
-    const seen: number[] = []
-    const Updates = (): VNodeChild => {
-      const n = useCount()
-      onUpdate(() => {
-        seen.push(n)
-      })
-      effect(() => void outside())
-
-      return jsx('p', { children: String(n) })
-    }
-    const stop = mount(jsx(Updates, {}), root)
-    await changes(2)
-    outside.set(1)
-    await wait()
-    expect(seen).toEqual([2])
-    stop()
   })
 
   it('does not stop the page from rendering on a server, which has no such scope', async () => {

@@ -35,10 +35,7 @@ export function MiniMap(props: MiniMapProps & { instance?: FlowInstance }): VNod
   // `Cannot read properties of null` and the panel silently did nothing in any
   // real (vite-plugin-compiled) app. `let` bindings are skipped by the inliner.
   // Found by a real-Chromium test; the happy-dom suites use a different JSX
-  // transform and cannot see it. `<Controls>` has the SAME context-resolution
-  // shape and is fine, because its handlers are created inside its reactive
-  // render thunk (a render effect captures and restores the context owner) —
-  // the hazard is a handler at component-BODY scope. See anti-patterns
+  // transform and cannot see it. `<Controls>` does the same. See anti-patterns
   // "reactive-props inlining of a stateful factory".
   // oxlint-disable-next-line prefer-const
   let instance = props.instance ?? useContext(FlowContext)

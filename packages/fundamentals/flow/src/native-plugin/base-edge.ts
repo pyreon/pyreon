@@ -33,7 +33,7 @@ export function planBaseEdge(e: JsxElement): BaseEdgePlan {
   const path = attr(e, 'path')
   if (path === undefined) warnings.push('A native Flow <BaseEdge> needs a `path`; without one there is nothing to draw.')
   const style = attr(e, 'style')
-  const styled: JsxElement = { kind: 'jsx-element', tag: 'BaseEdge', attrs: style ? [{ kind: 'attr', name: 'style', value: style }] : [], children: [] }
+  const styled: JsxElement = { ...e, attrs: style ? [{ kind: 'attr', name: 'style', value: style }] : [], children: [] }
   // The web applies `style` INSTEAD of its default declaration, so a style that
   // sets no stroke leaves SVG's initial values (no stroke, width 1) — only an
   // absent style gets the palette stroke at 1.5.

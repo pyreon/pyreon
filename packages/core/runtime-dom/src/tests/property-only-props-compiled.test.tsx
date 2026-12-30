@@ -13,9 +13,9 @@ import { signal } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from 'vitest'
 import { renderToString } from '@pyreon/runtime-server'
-import { _bindDirect, _setAttr, _tpl, hydrateRoot, mount, setSanitizer } from '../index'
+import { _bindDirect, _setAttr, _tpl, hydrateRoot, mount, setSanitizer, trackVisitorChanges } from '../index'
 
-const RUNTIME_DEPS = { _tpl, _bindDirect, _setAttr, _rp, h, Fragment, signal }
+const RUNTIME_DEPS = { _tpl, _bindDirect, _setAttr, _rp, h, Fragment, signal, _$trackVisitorChanges: trackVisitorChanges }
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)
 const DEP_VALUES = Object.values(RUNTIME_DEPS)
 

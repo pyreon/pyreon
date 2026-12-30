@@ -59,7 +59,7 @@ const GroupRenderer = (props: GroupRendererProps): VNode | null => {
     props.htmlProps,
     h(For as never, {
       each: entries,
-      by: (entry: PresenceEntry) => entry.key,
+      by: (entry: PresenceEntry) => entry,
       children: (entry: PresenceEntry) => (
         <TransitionItem
           show={() => entry.show()}

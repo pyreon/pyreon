@@ -37,6 +37,7 @@ import { declareDevParity } from '../dev-parity'
 import type { Plugin } from 'vite'
 
 import { type Certificate, resolveCertificate } from './cert'
+import { projectFolder } from '../project-folder'
 import { hostsFileHint, type LanAddress, resolveHosts } from './hosts'
 
 export type { Certificate, CertTier } from './cert'
@@ -101,13 +102,14 @@ export function https(options: HttpsOptions = {}): Plugin {
 
       certificate = resolveCertificate({
         hosts: resolved.all,
-        root: config.root ?? process.cwd(),
+        root: projectFolder(config),
         ...(options.cert !== undefined ? { certFile: options.cert } : {}),
         ...(options.key !== undefined ? { keyFile: options.key } : {}),
         ...(options.selfSigned === true ? { preferSelfSigned: true } : {}),
       })
 
       const tls = { cert: certificate.cert, key: certificate.key }
+
       return {
         server: {
           https: tls,
@@ -176,6 +178,7 @@ export function unreachableCertifiedIps(hosts: string[], resolvedHost: unknown):
     const kind = isIP(host)
     if (kind === 0) return false
     if (kind === 4) return !host.startsWith('127.')
+
     return host !== '::1' && host !== '0:0:0:0:0:0:0:1'
   })
 }
@@ -227,5 +230,6 @@ export function bannerLines(
   }
 
   out.push('')
+
   return out
 }

@@ -5,7 +5,7 @@
 // nothing here outlives a compile.
 //
 // A plugin pass runs on a `structuredClone` of the module, and a clone is a NEW set of nodes: a fact keyed by the
-// original is not found for its copy. `carryIrSideTables` maps every registered table entry by entry onto the clone
+// original is not found for its copy. `cloneIr` maps every registered table entry by entry onto the clone
 // (a value that holds nodes of the module is mapped to their copies). A node a pass rebuilds has no entry: the
 // location warning then names the function alone, and a parse fact reads as not settled.
 
@@ -35,7 +35,7 @@ export function recordSourceLocation(node: object, loc: string): void {
   locations.set(node, loc)
 }
 
-/** The `line:col` `node` was parsed from, when it is the parsed node or a clone `carryIrSideTables` mapped. */
+/** The `line:col` `node` was parsed from, when it is the parsed node or a copy `cloneIr` made. */
 export function sourceLocationOf(node: object): string | undefined {
   return locations.get(node)
 }
@@ -75,8 +75,19 @@ export function errorLocation(cause: unknown, module: object): string | undefine
   return offset === undefined || text === undefined ? undefined : writtenLocation(text, offset)
 }
 
-/** Give each node of `to`, a structural clone of `from` (`structuredClone`), every side-table entry of its original. */
-export function carryIrSideTables(from: unknown, to: unknown): void {
+/**
+ * A copy of IR, or of parsed nodes, that shares nothing with it: the one way the compiler copies them. `structuredClone`
+ * alone leaves out what stands under a symbol key (`binding.ts`) and in the side tables.
+ */
+export function cloneIr<T>(value: T): T {
+  const copy = structuredClone(value)
+  carryIrSideTables(value, copy)
+
+  return copy
+}
+
+/** Give each node of `to`, a structural clone of `from` (`structuredClone`), every side-table entry and symbol key of its original. */
+function carryIrSideTables(from: unknown, to: unknown): void {
   const copies = new Map<object, object>()
   const walk = (a: unknown, b: unknown): void => {
     if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null || copies.has(a)) return
@@ -92,6 +103,8 @@ export function carryIrSideTables(from: unknown, to: unknown): void {
       return
     }
     for (const k of Object.keys(a)) walk((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
+    // They hold no nodes, so the copy can have the same value.
+    for (const k of Object.getOwnPropertySymbols(a)) (b as Record<symbol, unknown>)[k] = (a as Record<symbol, unknown>)[k]
   }
   walk(from, to)
   // A value that is (or lists) nodes of the module names their copies on the clone; anything else is kept as is.

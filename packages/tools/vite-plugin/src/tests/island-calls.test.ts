@@ -56,6 +56,7 @@ const FORMS: Record<string, string> = {
   'a loader with a body': "export const X = island(() => {\n  return import('./Counter')\n})",
   'a function as the loader': "export const X = island(function () { return import('./Counter') })",
   'a second variable in the statement': `export const n = 1, X = island(${LOADER})`,
+  'another name for the function': `import { island as isle } from '@pyreon/server/client'\nexport const X = isle(${LOADER})`,
   'options from another object': `const late = { hydrate: 'idle' } as const\nexport const X = island(${LOADER}, { ...late })`,
 }
 

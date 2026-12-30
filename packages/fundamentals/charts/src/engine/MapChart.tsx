@@ -300,7 +300,7 @@ export function MapChart(props: MapChartProps): VNode {
       ...renderGeoFlows(layout, props.flows ?? [], { ...props.flowOptions, progress }),
       ...renderGeoPies(layout, props.pies ?? [], progress),
       ...(props.trail === undefined ? [] : renderGeoTrails(layout, allPaths(), props.trail, time, props.overlayOptions?.color ?? '#b42318')),
-      ...renderGeoOverlayPoints(layout, allPoints(), { labelColor: theme.label, ...props.overlayOptions, progress }),
+      ...renderGeoOverlayPoints(layout, allPoints(), { labelColor: theme.label, ...props.overlayOptions, progress }, measure),
       ...sizeKey(theme.label),
       ...vm.cmds(outer),
       ...noDataKey(vm.current(), outer, aligned().some((v) => !Number.isFinite(v)), theme, chartMessagesFor(props.locale, props.messages)?.noDataLabel ?? 'No data'),
@@ -350,6 +350,7 @@ export function MapChart(props: MapChartProps): VNode {
       const values = aligned()
       const dom = geoDomainAligned(values)
       const fmt = num ?? String
+
       return {
         title: props.title,
         categories: layout.regions.map((r) => r.label),

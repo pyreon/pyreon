@@ -4,6 +4,7 @@ import { autoScrollForElements } from '@atlaskit/pragmatic-drag-and-drop-auto-sc
 import { attachClosestEdge, extractClosestEdge } from './closest-edge'
 import { announce } from '@pyreon/a11y'
 import { batch, createSelector, effect, isServer, onCleanup, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import type { Effect } from '@pyreon/reactivity'
 import type { DropEdge, SortableMessages, UseSortableOptions, UseSortableResult } from './types'
 
@@ -94,13 +95,7 @@ function mountInstructions(id: string, text: string | (() => string)): () => voi
 // Module-level registry of live sortable instances — used to dispatch
 // cross-list drop notifications from the destination back to the source
 // (W18). Keyed by sortableId.
-const _sortableRegistry = new Map<
-  string,
-  {
-    groupId: string | undefined
-    onCrossListDrop: ((item: unknown) => void) | undefined
-  }
->()
+const _sortableRegistry = new Map<string, Pick<UseSortableOptions<unknown>, 'onCrossListDrop'>>()
 
 /**
  * Cancels the pickup by keyboard that is going on. There is one at most on a page, as one
@@ -162,6 +157,10 @@ let _cancelPickup: (() => void) | undefined
  * only the two affected rows (O(2), `createSelector` semantics).
  */
 export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResult {
+  return _lastingWith(useSortable, options, makeSortable<T>)
+}
+
+function makeSortable<T>(options: UseSortableOptions<T>): UseSortableResult {
   if (isServer) {
     const noop = (_el: HTMLElement | null) => {}
     return {
@@ -187,8 +186,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
   // the two affected keys (deselected + newly selected) — O(2).
   const isActiveSelector = createSelector<string | number | null>(activeId)
   const isOverSelector = createSelector<string | number | null>(overId)
-  const axis = options.axis ?? 'vertical'
-  const groupId = options.groupId
+  const isVertical = (): boolean => (options.axis ?? 'vertical') === 'vertical'
   const isDisabled = (): boolean => {
     const d = options.disabled
     return typeof d === 'function' ? d() : !!d
@@ -212,10 +210,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
 
   // Register so siblings in the same group can call our onCrossListDrop
   // when they receive one of our items.
-  _sortableRegistry.set(sortableId, {
-    groupId,
-    onCrossListDrop: options.onCrossListDrop as ((item: unknown) => void) | undefined,
-  })
+  _sortableRegistry.set(sortableId, options as Pick<UseSortableOptions<unknown>, 'onCrossListDrop'>)
 
   // Container-level pdnd teardown (auto-scroll + reorder drop-target + the
   // keydown listener). A SINGLE disposer, replaced on re-register and cleared
@@ -290,7 +285,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
    *  in the same `groupId`. */
   function acceptsSource(source: { data: Record<string, unknown> }): boolean {
     if (source.data[SORT_ID] === sortableId) return true
-    if (groupId && source.data[SORT_GROUP] === groupId) return true
+    if (options.groupId && source.data[SORT_GROUP] === options.groupId) return true
     return false
   }
 
@@ -336,7 +331,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     containerCleanups.push(
       dropTargetForElements({
         element: el,
-        getData: () => ({ [SORT_ID]: sortableId, [SORT_GROUP]: groupId }),
+        getData: () => ({ [SORT_ID]: sortableId, [SORT_GROUP]: options.groupId }),
         canDrop: ({ source }) => acceptsSource(source),
         onDrop: ({ source }) => {
           // Item-level dropTarget for cross-list drops marks the source
@@ -347,8 +342,8 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
             performReorder()
           } else if (
             !handled &&
-            groupId &&
-            source.data[SORT_GROUP] === groupId &&
+            options.groupId &&
+            source.data[SORT_GROUP] === options.groupId &&
             options.onCrossListReceive
           ) {
             // Cross-list drop on the container itself (not on an item) →
@@ -483,8 +478,8 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
       if (!focusedKey || focused !== rowOf(focusedKey)) return
 
       const isSpaceOrEnter = e.key === ' ' || e.key === 'Enter'
-      const isUp = axis === 'vertical' ? e.key === 'ArrowUp' : e.key === 'ArrowLeft'
-      const isDown = axis === 'vertical' ? e.key === 'ArrowDown' : e.key === 'ArrowRight'
+      const isUp = isVertical() ? e.key === 'ArrowUp' : e.key === 'ArrowLeft'
+      const isDown = isVertical() ? e.key === 'ArrowDown' : e.key === 'ArrowRight'
 
       if (picked) {
         if (isUp || isDown) {
@@ -661,7 +656,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
       el.setAttribute('aria-describedby', instructionsId)
     }
 
-    const allowedEdges: DropEdge[] = axis === 'vertical' ? ['top', 'bottom'] : ['left', 'right']
+    const allowedEdges: DropEdge[] = isVertical() ? ['top', 'bottom'] : ['left', 'right']
     const handle = itemHandles.get(key)
 
     const cleanup = combine(
@@ -678,12 +673,12 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           return {
             [SORT_KEY]: key,
             [SORT_ID]: sortableId,
-            [SORT_GROUP]: groupId,
+            [SORT_GROUP]: options.groupId,
             // Carry the actual item value when groupId is set so a
             // sibling sortable's onDrop can receive it without a
             // separate registry lookup. Plain reference (pdnd doesn't
             // serialize) — safe within a single document.
-            [SORT_PAYLOAD]: groupId ? item : undefined,
+            [SORT_PAYLOAD]: options.groupId ? item : undefined,
           }
         },
         onDragStart: () => {
@@ -714,7 +709,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
         element: el,
         getData: ({ input, element }) =>
           attachClosestEdge(
-            { [SORT_KEY]: key, [SORT_ID]: sortableId, [SORT_GROUP]: groupId },
+            { [SORT_KEY]: key, [SORT_ID]: sortableId, [SORT_GROUP]: options.groupId },
             element,
             input,
             allowedEdges,
@@ -745,7 +740,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           // shapes — insert at THIS item's index, then propagate to
           // the source to remove.
           if (source.data[SORT_ID] === sortableId) return
-          if (!groupId || source.data[SORT_GROUP] !== groupId || !options.onCrossListReceive) {
+          if (!options.groupId || source.data[SORT_GROUP] !== options.groupId || !options.onCrossListReceive) {
             return
           }
           const item = source.data[SORT_PAYLOAD] as T

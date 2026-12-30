@@ -36,7 +36,7 @@ export type SchemaParseResult<T> = ParseResult<T>
  * schema — no `zodSchema()` adapter, no cast:
  * `useForm({ schema: myZodSchema })`.
  */
-export function standardSchemaToValidator<TValues extends Record<string, unknown>>(
+export function standardSchemaToValidator<TValues extends object>(
   schema: StandardSchemaV1,
 ): SchemaValidateFn<TValues> {
   type Errors = Partial<Record<keyof TValues, FieldError>>
@@ -62,7 +62,7 @@ export function standardSchemaToValidator<TValues extends Record<string, unknown
  * is the brand; `parse` is the sync entry point schema-driven consumers
  * (store, state-tree) need.
  */
-export interface PyreonAdapterShape<T extends Record<string, unknown>> {
+export interface PyreonAdapterShape<T extends object> {
   readonly _infer: T
   readonly parse?: (value: unknown) => SchemaParseResult<T>
 }
@@ -179,7 +179,7 @@ export function isStandardSchema(
  * For advanced consumers who construct their own Standard-Schema-derived
  * parsers. Most users go through `extractParseFn`.
  */
-export function wrapStandardSchema<T extends Record<string, unknown>>(
+export function wrapStandardSchema<T extends object>(
   schema: StandardSchemaV1,
 ): (value: unknown) => SchemaParseResult<T> {
   return (value: unknown) => {
@@ -245,7 +245,7 @@ export function wrapStandardSchema<T extends Record<string, unknown>>(
  * const value = result.value  // parsed + coerced
  * ```
  */
-export function extractParseFn<T extends Record<string, unknown>>(
+export function extractParseFn<T extends object>(
   schema: unknown,
 ): (value: unknown) => SchemaParseResult<T> {
   if (isPyreonAdapter(schema)) {

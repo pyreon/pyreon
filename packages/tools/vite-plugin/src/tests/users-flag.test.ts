@@ -265,6 +265,14 @@ describe('what mayHaveUsers could not tell', () => {
     ])
   })
 
+  it('names the file of a dependency from the project folder, also when that is reached through a link', () => {
+    const root = withDeps({ kit: { pkg: { dependencies: { '@pyreon/core': '*' } }, files: { 'lib/index.js': 'export const load = (name) => import(name)\n' } } })
+    const link = join(project(), 'link')
+    symlinkSync(root, link, 'dir')
+
+    expect(doubtsOf(link)).toEqual(['node_modules/kit/lib/index.js loads a module whose name is only known when it runs'])
+  })
+
   it('is nothing when another file, or the same one, signs a user out for certain', () => {
     const loads = 'export const load = (name) => import(name)\n'
     const signsOut = "import { resetScope } from '@pyreon/reactivity'\nexport const out = () => resetScope('user')\n"

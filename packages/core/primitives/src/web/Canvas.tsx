@@ -13,7 +13,7 @@ import type {
   ShapePaintProps,
 } from '../types/canvas'
 import type { ColorToken } from '../types/shared'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw } from './passthrough'
 import { resolveColor } from './tokens'
 
 /** A token resolves through the theme; a `#hex` literal is used as written. */
@@ -80,24 +80,16 @@ function paintAttrs(props: ShapePaintProps): Record<string, () => string | numbe
  * - Android (via PMTC): `PyreonCanvas(width = …, height = …) { … }`
  */
 export const Canvas = (props: CanvasProps): VNode => {
-  const style: Record<string, string> = {
+  const style = (): Record<string, string> => ({
     position: 'relative',
     overflow: 'hidden',
     flex: '0 0 auto',
-  }
-  return h(
-    'div',
-    {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      style: () => {
-        const base: Record<string, string> = { ...style, width: `${props.width}px`, height: `${props.height}px` }
-        if (props.background !== undefined) base.background = resolveColor(props.background)
-        const merged = mergePassthroughStyle(base, props)
-        return typeof merged === 'function' ? merged() : merged
-      },
-    },
-    props.children,
-  )
+    width: `${props.width}px`,
+    height: `${props.height}px`,
+    ...(props.background !== undefined && { background: resolveColor(props.background) }),
+  })
+
+  return draw('div', props, { style }, contentOf(props, 'children'))
 }
 
 export const CanvasRect = (props: CanvasRectProps): VNode =>
@@ -141,7 +133,7 @@ export const CanvasText = (props: CanvasTextProps): VNode =>
         'font-size': () => props.size ?? 14,
         fill: () => shapeColor(props.fill ?? 'text'),
       },
-      props.children,
+      contentOf(props, 'children'),
     ),
     false,
   )

@@ -271,6 +271,7 @@
     "@pyreon/form": "workspace:*",
     "@pyreon/format": "workspace:^",
     "@pyreon/manifest": "workspace:*",
+    "@pyreon/react-compat": "workspace:^",
     "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",

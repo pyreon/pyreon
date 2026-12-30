@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { madeIdentifier } from '../binding'
 import { createCompiler } from '../compiler'
 import type { CompilerPlugin } from '../plugin'
 import type { AstNode } from '../call-lowering'
@@ -35,7 +36,7 @@ function moduleCompiler() {
           scopes: (item) => [declarationScope(item)],
           type(item, expr, infer) {
             if (expr.kind === 'call' && expr.callee.kind === 'member' && expr.callee.property === 'apply') return (item.payload.method as unknown as FunctionDecl).returnType
-            if (expr.kind === 'member' && expr.property === 'total') return infer({ kind: 'call', callee: { kind: 'identifier', name: 'total' }, args: [] }, declarationScope(item))
+            if (expr.kind === 'member' && expr.property === 'total') return infer({ kind: 'call', callee: madeIdentifier('total'), args: [] }, declarationScope(item))
             return undefined
           },
         },

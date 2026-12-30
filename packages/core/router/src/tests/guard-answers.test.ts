@@ -253,6 +253,19 @@ describe('the known answers', () => {
     router.destroy()
   })
 
+  it('one declared function that returns nothing is a global guard, a `beforeEnter` and a middleware', async () => {
+    const load = vi.fn<() => Promise<void>>(async () => {})
+    const router = await ready({ routes: routes({ beforeEnter: load, middleware: load }), beforeEach: [load] })
+    load.mockClear()
+    expect(await router.push('/admin')).toBe('committed')
+    expect(load).toHaveBeenCalledTimes(3)
+    expect(warn).not.toHaveBeenCalled()
+    router.destroy()
+    // @ts-expect-error `null` is no answer: a check that finds nobody must say `false`
+    const refused: NavigationGuard = () => null
+    expect(refused).toBeTypeOf('function')
+  })
+
   it('false cancels, without a warning', async () => {
     const router = await ready({ routes: routes({ beforeEnter: () => false }) })
     expect(await router.push('/admin')).toBe('cancelled')

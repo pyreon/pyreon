@@ -2977,6 +2977,16 @@ const geometry = () => props.shape
     }),
   },
   {
+    // A route record without anything to show (`match.ts` in @pyreon/router).
+    pattern: /The route "([^"]*)" shows nothing\. Give it a `component`/,
+    diagnose: (m) => ({
+      cause: `The route \`${m[1]}\` has no \`component\`, no \`children\` and no \`redirect\`, so its address has nothing to show. The \`component\` may be \`undefined\`: an import with a wrong name, or a file that imports this one.`,
+      fix: 'Give the route a `component`. Leave it out only for a route that groups its `children`, or one that has a `redirect`.',
+      fixCode:
+        "const routes = [\n  { path: '/about', component: About },\n  { path: '/admin', children: [{ path: 'users', component: Users }] },\n  { path: '/old', redirect: '/about' },\n]",
+    }),
+  },
+  {
     // The dev warning for `outerHTML` / `outerText` as a prop.
     pattern: /Refused to write "(\w+)": it replaces the element/,
     diagnose: (m) => ({
@@ -2994,6 +3004,16 @@ const geometry = () => props.shape
       fix: 'Write `type="range"` on the `<input>` itself, next to the spread. For a field that the compiler does not see, call `trackInputLimits()` once when the app starts.',
       fixCode:
         "<input type=\"range\" {...field} max={max()} />\n\n// in an app that is not compiled or uses a compat package, once at the start\nimport { trackInputLimits } from '@pyreon/runtime-dom'\ntrackInputLimits()",
+    }),
+  },
+  {
+    // The dev hint of `hintUntrackedField` in @pyreon/runtime-dom's visitor-changes.ts.
+    pattern: /What a visitor types into this <\w+> before the page is hydrated is lost/,
+    diagnose: () => ({
+      cause:
+        'A page of the server can be filled in before its JavaScript has loaded. Hydration keeps that only in an app that has asked for it: the compiler does so when it sees a field in the source, like `<input>`, `h("textarea")`, `<Element tag="select">` or a field component of a Pyreon package. It cannot see a tag that is only known when the app runs.',
+      fix: 'Call `trackVisitorChanges()` once, before `hydrateRoot()`.',
+      fixCode: "import { trackVisitorChanges } from '@pyreon/runtime-dom'\n\ntrackVisitorChanges()",
     }),
   },
   {
@@ -3285,10 +3305,10 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
-    pattern: /notFound\(\) refused "([^"\n]*)" after (?:a step of the matched route|another global guard)/,
+    pattern: /notFound\(\) refused "([^"\n]*)" after [^\n]* had run, so the answer is a bare 404/,
     diagnose: (m) => ({
-      cause: `A guard refused ${m[1] || 'the route'} with notFound(), but something else had already run: another global guard, or a middleware or beforeEnter of a matched route that is not a layout of the not-found page. What that step loaded could be in the not-found page, so the answer is a bare 404 (in the browser, a cancelled navigation).`,
-      fix: "Load data in the route's loader, which never runs for a refused route. If an approved layout between the not-found page and the refusing route has steps of its own, give that layout its own notFoundComponent, so the page renders inside it. Refuse in the first step that runs: the middleware of all matched routes, then their beforeEnter, then the global guards.",
+      cause: `A guard refused ${m[1] || 'the route'} with notFound(), but something else had already run: an earlier step of the same route, a global guard before the one that refused, or a middleware or beforeEnter of a matched route that is not a layout of the not-found page. What that step loaded could be in the not-found page, so the answer is a bare 404 (in the browser, a cancelled navigation).`,
+      fix: "Load data in the route's loader, which never runs for a refused route. If an approved layout between the not-found page and the refusing route has steps of its own, give that layout its own notFoundComponent, so the page renders inside it. Refuse in the route's first step: its middleware runs before its beforeEnter.",
       fixCode: "{ path: 'doc/:id', component: Doc, beforeEnter: requireOwner, loader: loadDoc }",
     }),
   },
@@ -3380,7 +3400,7 @@ export const collections = {
     }),
   },
   {
-    // @pyreon/runtime-dom `logFailure`: a component failed on mount, and no boundary and no `onErrorCaptured` took the error.
+    // @pyreon/runtime-dom `logFailure`: a component failed on mount, and no boundary took the error.
     pattern: /\[Pyreon\] <([^<>]*)> threw during (?!hydration)([^:]*):/,
     diagnose: (m) => ({
       cause:
@@ -3520,6 +3540,17 @@ export const collections = {
       fix: 'Set the state only when the value differs, or give the effect a dependency list. A value computed from props or other state needs no state: compute it in the body. A new object on every render is never equal to the last one; store its numbers or strings instead.',
       fixCode:
         '// In a layout effect: the same number again renders nothing.\nsetHeight(box.current.offsetHeight)\n\n// In the body: only when it differs.\nif (count !== items.length) setCount(items.length)',
+    }),
+  },
+  {
+    // The dev warning of `Async` (core/src/async.ts).
+    pattern: /<Async> received an error but has no `error` prop/,
+    diagnose: () => ({
+      cause:
+        'The source of an `<Async>` (a query, a resource) has failed, and the `<Async>` has no `error` prop, so it shows nothing. An `<ErrorBoundary>` around it does not show the error either: the source reports it in `error()` and does not throw it.',
+      fix: 'Give the `<Async>` an `error` prop. To let the nearest `<ErrorBoundary>` show it, throw the error there.',
+      fixCode:
+        '<Async of={todos} pending={<Spinner />} error={(e) => <p>{String(e)}</p>}>\n  {(rows) => <List rows={rows()} />}\n</Async>',
     }),
   },
   {

@@ -1,9 +1,8 @@
 /**
  * #5002 — `useHead({ htmlAttrs, bodyAttrs })` in zero's other render paths:
  * an ISR cache HIT serves the document its MISS rendered (attributes
- * included), and the dev SSR template fill and the SSG template injection
- * write them into the template's own tags (SSG end to end:
- * `integration/ssg-html-attrs.test.ts`).
+ * included), and the static build and dev write them into the template's own
+ * tags (SSG end to end: `integration/ssg-html-attrs.test.ts`).
  */
 import { h } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
@@ -12,7 +11,6 @@ import { createHandler } from '@pyreon/server'
 import { describe, expect, it } from 'vitest'
 import { createISRHandler } from '../isr'
 import { injectIntoTemplate } from '../ssr-build-shared'
-import { fillDevTemplate } from '../vite-plugin'
 
 const TEMPLATE =
   '<!doctype html><html class="dark"><head><!--pyreon-head--></head>' +
@@ -50,11 +48,10 @@ describe('template fills', () => {
     bodyAttrs: { 'data-page': 'p' },
   }
 
-  it('dev SSR (fillDevTemplate) and SSG (injectIntoTemplate) write the same document', () => {
-    const dev = fillDevTemplate(TEMPLATE, result)
-    expect(dev).toContain('<html class="dark" lang="cs" data-pyreon-head-attrs="lang">')
-    expect(dev).toContain('<body data-page="p" data-pyreon-head-attrs="data-page">')
-    expect(injectIntoTemplate(TEMPLATE, result)).toBe(dev)
+  it('dev and the static build write them into the tags of the template', () => {
+    const page = injectIntoTemplate(TEMPLATE, result)
+    expect(page).toContain('<html class="dark" lang="cs" data-pyreon-head-attrs="lang">')
+    expect(page).toContain('<body data-page="p" data-pyreon-head-attrs="data-page">')
   })
 
   it('a template without placeholders still gets the attributes', () => {
@@ -67,7 +64,7 @@ describe('template fills', () => {
 
   it('a result without attributes leaves the template as it was', () => {
     const plain = { head: '', appHtml: '', loaderScript: '' }
-    expect(fillDevTemplate(TEMPLATE, plain)).toBe(
+    expect(injectIntoTemplate(TEMPLATE, plain)).toBe(
       TEMPLATE.replace('<!--pyreon-head-->', '').replace('<!--pyreon-app-->', '').replace('<!--pyreon-scripts-->', ''),
     )
   })

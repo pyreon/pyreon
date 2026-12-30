@@ -127,8 +127,6 @@ const Card = () => {
 | [`Fragment`](#fragment-constant) | constant | Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. |
 | [`onMount`](#onmount-function) | function | Register a callback that runs once, in the browser. |
 | [`onUnmount`](#onunmount-function) | function | Register a callback that runs when the component is removed from the DOM. |
-| [`onUpdate`](#onupdate-function) | function | Register a callback that runs after the component updates (reactive dependencies change and DOM patches complete). |
-| [`onErrorCaptured`](#onerrorcaptured-function) | function | Register an error handler that captures errors thrown by descendant components. |
 | [`createContext`](#createcontext-function) | function | Create a static context. |
 | [`createReactiveContext`](#createreactivecontext-function) | function | Create a reactive context. |
 | [`provide`](#provide-function) | function | Push a context value for all descendant components. |
@@ -140,7 +138,7 @@ const Card = () => {
 | [`Match`](#match-component) | component | A branch inside a `<Switch>`. |
 | [`For`](#for-component) | component | Keyed reactive list rendering. |
 | [`Suspense`](#suspense-component) | component | Async boundary that shows `fallback` while any `lazy()` component or async component inside is loading — at ANY depth: a… |
-| [`ErrorBoundary`](#errorboundary-component) | component | Catches render errors thrown by descendant components — the boundary that ENCLOSES the component in the tree (resolved… |
+| [`ErrorBoundary`](#errorboundary-component) | component | Catches errors of what it encloses in the tree (never of a sibling): what a component throws while it is created, now or… |
 | [`lazy`](#lazy-function) | function | Wrap a dynamic import for code splitting. |
 | [`Dynamic`](#dynamic-component) | component | Renders a component by reference or string tag name. |
 | [`cx`](#cx-function) | function | Combine a class value into a single string. |
@@ -263,7 +261,7 @@ const Timer = () => {
 - Focusing or measuring in a `ref` callback: the element exists, but it may not be in the page yet, so `focus()` does nothing and its size is 0. Do it in `onMount`: `onMount(() => ref.current?.focus())`
 - Reading in the body of a parent or a sibling what a child sets in its `onMount`: all components are set up before the first hook runs. Read it in `onMount`, or as a signal in the JSX
 
-**See also:** `onUnmount` · `onUpdate`
+**See also:** `onUnmount`
 
 ---
 
@@ -284,47 +282,6 @@ onUnmount(() => {
 ```
 
 **See also:** `onMount`
-
----
-
-### `onUpdate` `function`
-
-```ts
-onUpdate(fn: () => void): void
-```
-
-Register a callback that runs after the component updates (reactive dependencies change and DOM patches complete). Rarely needed — most update logic belongs in `effect()` or `computed()`. Useful for imperative DOM measurements that need to run after all reactive updates have flushed.
-
-**Example**
-
-```tsx
-onUpdate(() => {
-  console.log("Component updated, DOM is current")
-})
-```
-
-**See also:** `onMount` · `onUnmount`
-
----
-
-### `onErrorCaptured` `function`
-
-```ts
-onErrorCaptured(fn: (error: unknown) => boolean | void): void
-```
-
-Register an error handler that captures errors thrown by descendant components. Return `false` to prevent the error from propagating further up the tree. Works alongside `ErrorBoundary` for programmatic error handling.
-
-**Example**
-
-```tsx
-onErrorCaptured((error) => {
-  console.error("Caught:", error)
-  return false  // stop propagation
-})
-```
-
-**See also:** `ErrorBoundary`
 
 ---
 
@@ -505,7 +462,7 @@ declare const user: AsyncLike<{ name: string }>
 - Reading the accessor OUTSIDE the JSX of the content: `{(rows) => rows().length > 3 ? <A /> : <B />}` and `{(rows) => { const first = rows()[0]; … }}` run the whole function again on new data and rebuild the content, as any `{() => …}` does. Read it inside the JSX (`<p>{rows().length}</p>`, `<For each={rows} …>`) and only that place updates
 - `rows.map(…)` or `{user.name}`: the parameter is an accessor. Call it (`user().name`), or hand it to `<For each={rows}>` as it is
 - `of={todos.data()}`: `of` takes the source itself, `of={todos}`; development throws and says so
-- Omitting `error`: a failed first load then shows nothing and warns ONCE in development. `<ErrorBoundary>` does not catch it, because the request fails after the mount. Pass `error={(e) => …}`
+- Omitting `error`: a failed first load then shows nothing and warns ONCE in development. An `<ErrorBoundary>` does not show it: the source reports the error and does not throw it. Pass `error={(e) => …}`
 - Passing `empty` and expecting it for `0`, `false`, `""`, an array of empty arrays (a week without events, `useQueries` over empty lists) or an object with an empty list inside (`{ pages: [] }` of `useInfiniteQuery`): those are data. Put a `<Show>` with a `fallback` into the content
 - A query with `enabled: false` in `of`: it is pending until it is switched on, so `pending` stays on screen. Wrap it: `<Show when={() => userId() !== null} fallback="Choose a user."><Async …></Show>`
 - Expecting a default for `pending`: it renders nothing, so the framework never puts English into your UI
@@ -658,7 +615,7 @@ const LazyPage = lazy(() => import("./HeavyPage"))
 <ErrorBoundary fallback={(err, reset) => VNodeChild}>{children}</ErrorBoundary>
 ```
 
-Catches render errors thrown by descendant components — the boundary that ENCLOSES the component in the tree (resolved through the context owner chain), never a sibling. Also receives a `<Defer>` chunk that fails to load and an async component that rejects, whenever that happens. An error thrown while the boundary already shows its fallback (the fallback threw) goes to the next boundary out. `redirect()` and `notFound()` from `@pyreon/router` are flow control and pass through to the boundary outside (`NotFoundBoundary` takes `notFound()`). It also works during a SERVER render (string and stream): the fallback renders in the failed part's place, the rest of the page is unchanged, the error is reported once per request (`registerErrorHandler`, the handler's `onError`, the server log), and nothing the failed children rendered or registered (`useHead`, `provide`) is kept. Status: a route's own error page (`errorComponent`) answers 500, a `NotFoundBoundary` 404, any other boundary keeps the page's status. A stream holds a boundary's children back only until the shell's next real wait (an awaited async child); after that release a failure leaves the component out in place until the children finish, then an inline script swaps the boundary's whole range for the fallback (the document ends as string mode renders it, and hydration adopts the fallback). Such a page is never kept as the page: it answers `Cache-Control: no-store` when the fallback showed before its headers (string mode always; stream mode before the first chunk), zero's ISR does not store it and prerendering fails that path. In production the server fallback receives a generic `Error`, never the thrown one, so no detail reaches the HTML. Hydration adopts the server fallback (the boundary starts in its error state, no mismatch, the failed children are not re-run) and `reset()` renders the children in the browser. The `fallback` receives the caught error (typed `unknown`) and a `reset()` function — calling `reset()` clears the error and re-renders children. Without an ErrorBoundary, uncaught errors propagate to the nearest `registerErrorHandler` or crash the app. There is no `onCatch` prop — for logging/telemetry, log inside `fallback` or use `registerErrorHandler`.
+Catches errors of what it encloses in the tree (never of a sibling): what a component throws while it is created, now or later; what fails in a later update (an expression in JSX, an attribute, a `<Show>` condition, a list, an `effect` of a component, a `computed`, for which every boundary around a reader shows its fallback); and what an `onMount` hook throws. NOT an event handler, a `subscribe()` listener, `onUnmount` or another cleanup, or an `effect` made outside a component. Several parts that fail in one update give one fallback and one report, with the first error. What fails in content that is out of view (a `<Transition>` that leaves, a hidden `<KeepAlive>`) is reported and does not replace the page. Also receives a `<Defer>` chunk that fails to load and an async component that rejects, whenever that happens. An error thrown while the boundary already shows its fallback (the fallback threw) goes to the next boundary out. `redirect()` and `notFound()` from `@pyreon/router` are flow control and pass through to the boundary outside (`NotFoundBoundary` takes `notFound()`). It also works during a SERVER render (string and stream): the fallback renders in the failed part's place, the rest of the page is unchanged, the error is reported once per request (`registerErrorHandler`, the handler's `onError`, the server log), and nothing the failed children rendered or registered (`useHead`, `provide`) is kept. Status: a route's own error page (`errorComponent`) answers 500, a `NotFoundBoundary` 404, any other boundary keeps the page's status. A stream holds a boundary's children back only until the shell's next real wait (an awaited async child); after that release a failure leaves the component out in place until the children finish, then an inline script swaps the boundary's whole range for the fallback (the document ends as string mode renders it, and hydration adopts the fallback). Such a page is never kept as the page: it answers `Cache-Control: no-store` when the fallback showed before its headers (string mode always; stream mode before the first chunk), zero's ISR does not store it and prerendering fails that path. In production the server fallback receives a generic `Error`, never the thrown one, so no detail reaches the HTML. Hydration adopts the server fallback (the boundary starts in its error state, no mismatch, the failed children are not re-run) and `reset()` renders the children in the browser. The `fallback` receives the caught error (typed `unknown`) and a `reset()` function — calling `reset()` clears the error and re-renders children. Without an ErrorBoundary, uncaught errors propagate to the nearest `registerErrorHandler` or crash the app. There is no `onCatch` prop — for logging/telemetry, log inside `fallback` or use `registerErrorHandler`.
 
 **Example**
 
@@ -1169,7 +1126,7 @@ Client-side lazy-load a chunk on ONE of three triggers (exactly one is provided)
 registerErrorHandler(handler: (ctx: ErrorContext) => void) => () => void · reportError(ctx: ErrorContext) => void
 ```
 
-`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` of `@pyreon/reactivity` throws, or a computed, a binding or a `subscribe()` listener throws in an update (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). `redirect()` and `notFound()` from `@pyreon/router` are answers of a page, not errors: no handler gets them. The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see.
+`registerErrorHandler` is the telemetry hook for Sentry/Datadog/custom error reporting — called whenever a component throws in ANY lifecycle phase (setup/render/mount/unmount) OR an `effect()` of `@pyreon/reactivity` throws, or a computed, a binding or a `subscribe()` listener throws in an update, also when an `<ErrorBoundary>` takes it (bridged via a `globalThis.__pyreon_report_error__` sink, since reactivity can't depend on core). Returns an unregister function; multiple handlers can be registered simultaneously (all fire). `redirect()` and `notFound()` from `@pyreon/router` are answers of a page, not errors: no handler gets them. The `ErrorContext` passed to your handler carries `component`/`phase`/`error`/`timestamp`/`props`, plus (dev-only, tree-shaken in production) `reactiveTrace` — the last ~50 signal writes leading up to the error, answering "what reactive state changed in the run-up?" for free. `reportError` is the lower-level function the RUNTIME calls to dispatch a caught error through the registered handlers — call it directly only from custom framework-adjacent code (a hand-rolled error boundary, a compat-layer bridge) that catches an error the normal mount pipeline won't see.
 
 **Example**
 
@@ -1190,7 +1147,7 @@ registerErrorHandler((ctx) => {
 - Expecting `ctx.reactiveTrace` to be populated in production — it is dev-only by design (the recorder tree-shakes out of prod bundles for zero cost); do not branch production telemetry logic on its presence
 - Calling `reportError` from ordinary application code instead of just throwing — a thrown error inside a component/effect ALREADY reaches every registered handler via the normal mount/effect error paths; `reportError` is for framework-adjacent code catching an error OUTSIDE those paths
 
-**See also:** `ErrorBoundary` · `onErrorCaptured`
+**See also:** `ErrorBoundary`
 
 ---
 

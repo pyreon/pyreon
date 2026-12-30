@@ -903,6 +903,14 @@ export default function HeroRoute() {
 - MIME type is **auto-inferred** from the file extension (`.woff2` → `font/woff2`, etc.). For unknown extensions, it defaults to `font/woff2`; pass `type` explicitly if that's wrong.
 - **Deduplication:** Multiple calls with the same href emit ONE preload (handled by `@pyreon/head`'s href-based keying).
 
+The descriptor of a [`?font` import](#import-time-font-files-with-font) works in place of the address:
+
+```tsx
+import display from './fonts/display-bold.woff2?font'
+
+usePreloadFont(display)
+```
+
 Example with overrides:
 
 ```tsx
@@ -930,11 +938,16 @@ export default function Page() {
 }
 ```
 
-**What happens at build time:**
-1. The file is hashed (`display-abc123de.woff2`) and emitted to `/assets/fonts/`.
-2. A `@font-face` CSS rule is auto-generated and bundled.
-3. The import returns a typed `FontDescriptor` with properties: `family`, `src` (the hashed URL), `weight`, `style`, `display`, `type`, and `fontFace` (the CSS rule string).
-4. In dev, `src` points to `/@fs/...`; in build, it's the final asset hash.
+**What the import does:**
+1. It gives a typed `FontDescriptor` with the properties `family`, `src` (the address of the file), `weight`, `style`, `display`, `type`, and `fontFace` (the CSS rule as a string).
+2. The `@font-face` rule goes into the CSS of the chunk that imports the font, so the browser loads it together with the page that uses it.
+3. Vite serves the file. In the build it gets a hash (`/assets/display-bold-abc123de.woff2`), in dev its address is the path of the source file. Both start with the app's `base`. The file is always written, however small it is, so a preload link has a file to name.
+
+A font in the `public` folder works too, and keeps its address: `import inter from '/fonts/inter-400.woff2?font'`.
+
+Two imports of one file with different overrides give two rules and one file.
+
+*Since 0.62* the rule is part of the app's CSS in the build and in dev, for every `base`, and `usePreloadFont` takes the descriptor.
 
 **Filename inference:**
 
@@ -1018,6 +1031,7 @@ export default defineConfig({
 })
 
 // Route-specific hero font:
+import { usePreloadFont } from '@pyreon/zero'
 import display from './fonts/display-bold.woff2?font'
 
 export default function HeroRoute() {

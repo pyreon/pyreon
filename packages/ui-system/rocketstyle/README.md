@@ -81,7 +81,9 @@ Boolean shorthand (`<Button primary lg>Save</Button>`) is opt-in via `rocketstyl
 })
 ```
 
-Pseudo-state keys nest directly. Bases (`@pyreon/elements`) generate `:hover` / `:focus-visible` / `:active` / `:disabled` CSS from the nested objects. `:hover` is unconditional — applied to EVERY component with hover theme; only `cursor: pointer` is gated on `onClick` / `href`.
+The state groups nest directly. A component without `.styles()` writes them as `:hover`, `:focus-visible`, `:active`, `:disabled` (and `[aria-disabled="true"]`) and `[readonly]`; `pressed` has no selector and follows the `pressed` prop or a parent. `:hover` is unconditional: it applies to EVERY component with a `hover` group. Since 0.62; in 0.61 the groups need a `.styles()` that writes them.
+
+The first `.styles()` of a component replaces this step, so it must write the values and the groups itself: [Write the step yourself](https://pyreon.dev/docs/rocketstyle#write-the-step-yourself).
 
 ### Styles callback
 
@@ -176,7 +178,7 @@ Define per-dimension values.
 
 ### `.styles(callback)`
 
-CSS template using `@pyreon/styler`'s `css` tagged template.
+CSS template using `@pyreon/styler`'s `css` tagged template. The first one replaces the automatic step that writes the theme, see [Theme + pseudo-states](#theme--pseudo-states). Later ones add to it.
 
 ### `.config(options)`
 

@@ -1,8 +1,8 @@
 import { autoPanVelocity } from '../auto-pan'
 import { flowNodeZ, orderEdges } from '../z-order'
-import { For, createUniqueId, isClient, nativeCompat, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
+import { For, createUniqueId, isClient, nativeCompat, onMount, onUnmount, provide, useProvidedColorMode, type VNodeChild, cx } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
-import { batch, computed, effect, isServer, signal } from '@pyreon/reactivity'
+import { batch, computed, effect, isServer, signal, untrack } from '@pyreon/reactivity'
 import {
   getEdgePath,
   getEffectiveDimensions,
@@ -91,6 +91,7 @@ function MarkerGlyph(props: { marker: EdgeMarker, pts: string }): VNodeChild {
   if (m.type === MarkerType.ArrowClosed) {
     return <polygon points={props.pts} style={`fill: ${color};`} />
   }
+
   return (
     <polyline
       points={props.pts}
@@ -106,6 +107,7 @@ function MarkerDef(props: { id: string, marker: EdgeMarker }): VNodeChild {
   const w = m.width ?? 10
   const h = m.height ?? 7
   const pts = `0 0, ${w} ${h / 2}, 0 ${h}`
+
   return (
     <marker
       id={props.id}
@@ -151,6 +153,7 @@ function nodeInViewport<T>(
   const p = n.parentId ? instance.getAbsolutePosition(n.id) : n.position
   const sx = p.x * v.zoom + v.x
   const sy = p.y * v.zoom + v.y
+
   return (
     sx + w > -VIRTUAL_MARGIN
     && sx < cw + VIRTUAL_MARGIN
@@ -175,8 +178,10 @@ function parentsFirst<T>(list: FlowNode<T>[]): FlowNode<T>[] {
     const parent = n.parentId ? byId.get(n.parentId) : undefined
     const d = parent && parent !== n ? depthOf(parent) + 1 : 0
     depth.set(n.id, d)
+
     return d
   }
+
   return list
     .map((n, i) => ({ n, i, d: depthOf(n) }))
     .sort((a, b) => a.d - b.d || a.i - b.i)
@@ -195,6 +200,7 @@ function visibleNodeList<T>(instance: FlowInstance<T>): FlowNode<T>[] {
   // Pre-measurement (0×0) → render all, else everything would be hidden.
   if (!width || !height) return all
   const measured = instance.measurements()
+
   return all.filter((n) => nodeInViewport(instance, n, v, width, height, measured))
 }
 
@@ -221,6 +227,7 @@ function visibleEdgeListUnordered<T>(instance: FlowInstance<T>): FlowEdge[] {
   const { width, height } = instance.containerSize()
   if (!width || !height) return all
   const measured = instance.measurements()
+
   return all.filter((e) => {
     const s = nm.get(e.source)
     const t = nm.get(e.target)
@@ -281,6 +288,7 @@ function nearestHandle<T>(
       }
     }
   }
+
   return best
 }
 
@@ -504,6 +512,7 @@ function EdgeLayer(props: {
           onPointerDown={(e: PointerEvent) => onReconnectStart(e, liveEdge(), end, g)}
         />
       )
+
       return [updater('source', g.sourceX, g.sourceY), updater('target', g.targetX, g.targetY)]
     },
   ]
@@ -663,6 +672,7 @@ function EdgeLayer(props: {
                 const e = liveEdge()
                 const g = geometry()
                 if (!e.label || !g) return null
+
                 return (
                   <text
                     x={String(g.labelX)}
@@ -711,6 +721,7 @@ function EdgeLayer(props: {
             />
           )
         }
+
         return (
           <path
             class="pyreon-flow-connection-line"
@@ -780,6 +791,7 @@ function NodeLayer(props: {
       if (n.selectable === false || instance.config.nodesSelectable === false) return
       e.preventDefault()
       instance.selectNode(id, e.shiftKey)
+
       return
     }
     const step = ARROW[e.key]
@@ -814,23 +826,43 @@ function NodeLayer(props: {
   // read forced a synchronous layout per node (each write re-rendered edge
   // paths before the next `offsetWidth`), and each unbatched write was its own
   // notify pass.
-  const measureCallbacks = new Map<Element, () => (() => void) | null>()
+  type Measure = () => (() => void) | null
+  const measureCallbacks = new Map<Element, Measure>()
+  const measureAll = (measures: Iterable<Measure | undefined>): void => {
+    const commits: Array<() => void> = []
+    for (const measure of measures) {
+      const commit = measure?.()
+      if (commit) commits.push(commit)
+    }
+    if (commits.length === 0) return
+    batch(() => {
+      for (const commit of commits) commit()
+    })
+  }
+  // Nodes added to a graph on the page are measured at the end of the update, so before
+  // `addNode()` returns, or before the event handler or batch ends. Not while each one is
+  // mounted: the next row changes the page again, so every node would cost a layout of
+  // the whole page. The effect runs once the update has inserted all of them.
+  const newNodes: Measure[] = []
+
+  const nodesAdded = signal(0)
+  let isOnPage = false
+
+  onMount(() => {
+    isOnPage = true
+  })
+  effect(() => {
+    nodesAdded()
+    untrack(() => measureAll(newNodes.splice(0)))
+  })
   // Dev-only: unknown `nodeTypes` keys already warned for, per <Flow> mount.
   const warnedNodeTypes = new Set<string>()
-  const observeNode = (el: Element, measure: () => (() => void) | null): void => {
+  const observeNode = (el: Element, measure: Measure): void => {
     if (typeof ResizeObserver === 'function') {
       measureCallbacks.set(el, measure)
       if (!sharedResizeObserver) {
         sharedResizeObserver = new ResizeObserver((entries) => {
-          const commits: Array<() => void> = []
-          for (const entry of entries) {
-            const commit = measureCallbacks.get(entry.target)?.()
-            if (commit) commits.push(commit)
-          }
-          if (commits.length === 0) return
-          batch(() => {
-            for (const commit of commits) commit()
-          })
+          measureAll(entries.map((entry) => measureCallbacks.get(entry.target)))
         })
       }
       sharedResizeObserver.observe(el)
@@ -930,7 +962,7 @@ function NodeLayer(props: {
             instance._clearNodeMeasurement(id)
             return
           }
-          const readMeasure = (): (() => void) | null => {
+          const readMeasure: Measure = () => {
             const wrapper = el as HTMLElement
             // Late RO tick after unmount: skip — a stale measure here would
             // RE-ADD the measurement `_clearNodeMeasurement` just removed
@@ -967,9 +999,13 @@ function NodeLayer(props: {
               }
               if (handles.length === 0) handles = undefined
             }
+
             return () => instance._setNodeMeasurement(id, w, h, handles)
           }
-          readMeasure()?.()
+          if (isOnPage) {
+            newNodes.push(readMeasure)
+            nodesAdded.update((n) => n + 1)
+          }
           observedEl = el
           observeNode(el, readMeasure)
         }
@@ -1058,6 +1094,7 @@ function NodeLayer(props: {
                     (handle.getAttribute('data-handleposition') as Position) ?? Position.Right
                   onHandlePointerDown(e, id, hType, hId, hPos)
                 }
+
                 return
               }
               // Otherwise start dragging node — read live state
@@ -1430,6 +1467,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
       const dy = e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY
       const vp = instance.viewport.peek()
       instance.viewport.set({ ...vp, x: vp.x - dx * speed, y: vp.y - dy * speed })
+
       return
     }
     if (cfg.zoomable === false || cfg.zoomOnScroll === false) return
@@ -1547,6 +1585,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
       })
       activePointerId = e.pointerId
       container.setPointerCapture(e.pointerId)
+
       return
     }
     if (!buttonPans) return
@@ -1622,6 +1661,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
       const flowX = (e.clientX - rect.left - vp.x) / vp.zoom
       const flowY = (e.clientY - rect.top - vp.y) / vp.zoom
       selectionBox.set({ ...sel, currentX: flowX, currentY: flowY })
+
       return
     }
 
@@ -1701,14 +1741,17 @@ export function Flow(props: FlowComponentProps): VNodeChild {
               g.h = Math.max(g.h, pos.y + own.height)
               grow.set(parent.id, g)
             }
+
             return { ...n, position: pos }
           })
           if (grow.size === 0) return next
+
           return next.map((n) => {
             const g = grow.get(n.id)
             if (!g) return n
             const pd = getEffectiveDimensions(n, measured.get(n.id))
             if (g.w === pd.width && g.h === pd.height) return n
+
             return { ...n, width: g.w, height: g.h }
           })
         })
@@ -1717,6 +1760,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
       // LIVE state, after the batched write above landed.
       const dragged = instance.getNode(drag.nodeId)
       if (dragged) instance._emit.nodeDrag(dragged)
+
       return
     }
 
@@ -1733,6 +1777,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
         currentX: flowX,
         currentY: flowY,
       })
+
       return
     }
 
@@ -1794,6 +1839,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
         instance.selectNodes(hitIds)
 
         selectionBox.set({ ...emptySelectionBox })
+
         return
       }
 
@@ -2119,11 +2165,13 @@ export function Flow(props: FlowComponentProps): VNodeChild {
   const a11yId = createUniqueId()
   const nodeDescId = `${a11yId}-node-desc`
   const edgeDescId = `${a11yId}-edge-desc`
+
   // Live region text. An identical message is dropped: `selectNode` writes
   // two selection signals un-batched, so the effect below runs twice per
   // call with the same result, and a repeated announcement is noise for the
   // screen-reader user anyway.
   const liveText = signal('')
+
   const announce = (message: string) => {
     if (message === liveText.peek()) return
     liveText.set(message)
@@ -2151,6 +2199,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
       const message = pendingMove
       pendingMove = null
       announce(message)
+
       return
     }
     if (nodeCount === 0 && edgeCount === 0) {
@@ -2284,6 +2333,7 @@ export function Flow(props: FlowComponentProps): VNodeChild {
                 const y = Math.min(sel.startY, sel.currentY)
                 const w = Math.abs(sel.currentX - sel.startX)
                 const h = Math.abs(sel.currentY - sel.startY)
+
                 return `position: absolute; left: ${x}px; top: ${y}px; width: ${w}px; height: ${h}px; border: 1px dashed var(--pyreon-flow-accent, var(--pyreon-accent, #3b82f6)); background: var(--pyreon-flow-accent-bg, rgba(59, 130, 246, 0.08)); pointer-events: none; z-index: 10;`
               }}
             />
