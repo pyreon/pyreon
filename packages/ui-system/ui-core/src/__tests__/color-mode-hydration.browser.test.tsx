@@ -46,10 +46,13 @@ function frames(look: () => string): { seen: string[]; stop: () => Promise<strin
   const seen: string[] = []
   let on = true
   const next = (): void => {
+    if (!on) return
     seen.push(look())
-    if (on) requestAnimationFrame(next)
+    requestAnimationFrame(next)
   }
   requestAnimationFrame(next)
+  // Also after a test that fails.
+  hosts.push(() => void (on = false))
 
   return {
     seen,
