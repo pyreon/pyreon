@@ -2,8 +2,7 @@
 import { h } from '@pyreon/core'
 import { follows, summary } from '@pyreon/test-utils/follows'
 import { expect, it } from 'vitest'
-import type { ChartProps } from './Chart'
-import { Bar, Chart } from './grammar'
+import { Bar, Chart, type ChartProps } from './grammar'
 
 interface Day {
   day: string
