@@ -39,6 +39,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { LINKED_IN_THE_STUB_LANE } from '../validate'
 import { nativeRuntimeExists } from './native-runtime-locations'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -138,7 +139,7 @@ describe('type-gate stub coverage', () => {
   it('every emitted framework type is stubbed on BOTH platforms, except the known gaps', () => {
     const uncovered: string[] = []
     for (const name of frameworkTypes) {
-      if (!swiftStubs.includes(name) && KNOWN_UNCOVERED[name] !== 'swift') {
+      if (!swiftStubs.includes(name) && !LINKED_IN_THE_STUB_LANE.includes(`${name}.swift`) && KNOWN_UNCOVERED[name] !== 'swift') {
         uncovered.push(`${name} (missing: swift)`)
       }
       if (!kotlinStubs.includes(name) && KNOWN_UNCOVERED[name] !== 'kotlin') {

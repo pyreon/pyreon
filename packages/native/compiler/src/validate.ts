@@ -500,7 +500,8 @@ function swiftCollectionsRuntime(): string {
   return texts.map((text) => `\n${text.replace(/^import (?:Foundation|SwiftUI)\n/m, '')}\n`).join('')
 }
 
-const LINKED_IN_THE_STUB_LANE: readonly string[] = ['PyreonCollections.swift', 'PyreonKept.swift']
+/** Runtime files that the stub lane checks an app against as they are, so no stub can drift from them. */
+export const LINKED_IN_THE_STUB_LANE: readonly string[] = ['PyreonCollections.swift', 'PyreonKept.swift']
 
 /** Does `source` name a runtime helper (`PyreonMap<…>`, `pyreonSlice(…)`, `@PyreonISODate var …`) without declaring it? */
 function namesRuntimeHelper(source: string, name: string): boolean {

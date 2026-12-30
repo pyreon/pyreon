@@ -174,7 +174,7 @@ type Numbers = { items: number[] }
 export function AListOfAnObjectThatMayBeMissing() {
   let box: Numbers | null = { items: [3, 1, 2] }
   const rank = (n: number): number => (box === null ? 0 : n * box.items.length)
-  return <Button onPress={() => { box?.items.sort((a, b) => rank(a) - rank(b)); console.log(box?.items.join(',') ?? 'none'); if (rank(1) > 3) box = null }}>x</Button>
+  return <Button onPress={() => { box?.items.sort((a, b) => rank(a) - rank(b)); console.log(box === null ? 'none' : box.items.join(',')); if (rank(1) > 3) box = null }}>x</Button>
 }
 `
 
