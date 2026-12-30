@@ -1813,10 +1813,18 @@ export function createRouter<TNames extends string = string>(
     _ownHref = window.location.href
   }
 
+  /** Where the `redirect` of the page leads. One that throws `redirect()` says so, too; on a server that keeps its status. */
   function resolveRedirect(to: ResolvedRoute): string | null {
     const leaf = to.matched[to.matched.length - 1]
     if (!leaf?.redirect) return null
-    return sanitizePath(typeof leaf.redirect === 'function' ? leaf.redirect(to) : leaf.redirect)
+    try {
+      return sanitizePath(typeof leaf.redirect === 'function' ? leaf.redirect(to) : leaf.redirect)
+    } catch (error) {
+      const info = isClient && getRedirectInfo(error)
+      if (!info) throw error
+
+      return info.url
+    }
   }
 
   /**
@@ -2843,7 +2851,7 @@ export function createRouter<TNames extends string = string>(
       _stepGen = gen
       const redirectTarget = callStep(() => resolveRedirect(to), process.env.NODE_ENV !== 'production' && `redirect (${to.path})`)
       _stepGen = -1
-      if (redirectTarget !== null) return navigate(redirectTarget, replace, redirectDepth + 1, { coldStart })
+      if (redirectTarget !== null) return applyRedirect(redirectTarget, replace, redirectDepth + 1, coldStart)
 
       const blockerResult = await checkBlockers(to, from, gen)
       if (blockerResult !== 'continue') {

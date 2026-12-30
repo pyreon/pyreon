@@ -181,6 +181,48 @@ describe.each(STEPS)('%s', (_name, step) => {
   })
 })
 
+describe("the route's own `redirect`", () => {
+  it.each(['push', 'replace'] as const)('on %s', async (how) => {
+    const end = await both(async (say) => {
+      const page = open('/', { redirect: () => say('/login?next=/orders#form') })
+      await settle()
+
+      return { result: await page.router[how]('/orders'), ...page.stands() }
+    })
+    expect(end).toMatchObject({ result: 'committed', shows: 'LOGIN', at: '/login?next=/orders#form', entries: how === 'push' ? 1 : 0, errors: [] })
+  })
+
+  it('on the first page', async () => {
+    const end = await both(async (say) => {
+      const page = open('/orders', { redirect: () => say('/login') })
+      await settle()
+
+      return page.stands()
+    })
+    expect(end).toMatchObject({ shows: 'LOGIN', at: '/login', entries: 0, errors: [], failure: undefined })
+  })
+
+  it('to another site: as `redirect()` does everywhere', async () => {
+    const assigned = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    const page = open('/', { redirect: () => redirect('https://login.example.com/') })
+    await settle()
+    await page.router.push('/orders')
+    expect(assigned.mock.calls).toEqual([['https://login.example.com/']])
+  })
+
+  it('that throws anything else fails the navigation, as before', async () => {
+    const failure = new Error('no such tenant')
+    const page = open('/', {
+      redirect: () => {
+        throw failure
+      },
+    })
+    await settle()
+    await expect(page.router.push('/orders')).rejects.toBe(failure)
+    expect(page.stands()).toMatchObject({ shows: 'HOME', at: '/' })
+  })
+})
+
 it('beforeLeave', async () => {
   const end = await both(async (say) => {
     let asked = 0
