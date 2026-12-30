@@ -547,21 +547,29 @@ interface TakenFiles extends PastedPaths {
  * rule of `/docs/:a`. So the files that a printed rule takes with it need one of their own below, each from the key for its
  * page. Where the last rule alone counts, the paths do not have them.
  */
-function filesTaken({ plan, file, kinds }: Paste, scopes: readonly Scope[], printed: readonly (PastedPaths & PastedRules)[]): TakenFiles[] {
+function filesTaken({ plan, file }: Paste, scopes: readonly Scope[], printed: readonly (PastedPaths & PastedRules)[]): TakenFiles[] {
   if (!file.fileNames || file.lastWins === true) return []
-  const names = kinds.filter((url) => url.endsWith('/index.html'))
-  const isTaking = (path: string, glob: string): boolean => {
-    const on = file.pattern(path)
-
-    return /\/(?::\w+|\*)$/.test(path) && names.some((url) => on.test(url) && !isUnder(plan, glob, url))
+  const globs = scopes.flatMap(({ glob }) => globParts(`${plan.readableBase}${glob}`, true))
+  const taken = new Map<string, readonly { url: string; owner: Scope | undefined }[]>()
+  for (const { scope, rules } of printed) {
+    for (const { path } of rules) {
+      if (!/\/(?::\w+|\*)$/.test(path)) continue
+      const { path: name, parts, on } = readPath(file, path.replace(/[^/]+$/, 'index.html'))
+      const urls = urlKinds([...parts, ...globs])?.filter((url) => on.test(url))
+      // Too many to look at: a rule of every key then.
+      if (urls === undefined) taken.set(name, scopes.map((owner) => ({ url: '', owner })))
+      // The last key that is for a page decides there.
+      else if (!urls.every((url) => isUnder(plan, scope.glob, url))) {
+        taken.set(name, urls.map((url) => ({ url, owner: scopes.findLast(({ glob }) => isUnder(plan, glob, url)) })))
+      }
+    }
   }
-  const taken = printed.flatMap(({ scope, rules }) => rules.filter(({ path }) => isTaking(path, scope.glob)).map(({ path }) => path.replace(/[^/]+$/, 'index.html')))
 
   return scopes.flatMap((scope) => {
-    const paths = [...new Set(taken)].filter((path) => scope.urls.some((url) => file.pattern(path).test(url)))
-    const urls = scope.urls.filter((url) => paths.some((path) => file.pattern(path).test(url)))
+    const its = [...taken].flatMap(([path, all]) => all.filter(({ owner }) => owner === scope).map(({ url }) => ({ path, url })))
+    const urls = its.map(({ url }) => url)
 
-    return paths.length === 0 ? [] : [{ scope: { ...scope, urls, open: urls }, isWhole: true, paths }]
+    return its.length === 0 ? [] : [{ scope: { ...scope, urls, open: urls }, isWhole: true, paths: [...new Set(its.map(({ path }) => path))] }]
   })
 }
 
@@ -643,10 +651,10 @@ function withShared(file: OwnHostFile, from: Iterable<string>): { paths: ReadPat
 /** The paths of rules for what two paths share. */
 function sharedPaths(file: OwnHostFile, one: ReadPath, other: ReadPath): ReadPath[] {
   const both = one.parts.flatMap((a) => other.parts.map((b) => commonPaths(a, globOf(b), file.fileNames)))
-  const paths = both.flatMap(({ globs, paths }) => [...globs.flatMap((glob) => globParts(glob, file.fileNames)), ...paths]).flatMap(file.exact)
+  const all = both.flatMap(({ globs, paths }) => [...globs.flatMap((glob) => globParts(glob, file.fileNames)), ...paths]).flatMap(file.exact)
 
   // Some are for a little more.
-  return paths.map((path) => readPath(file, path)).filter((path) => isInside(path, one) && isInside(path, other))
+  return all.map((path) => readPath(file, path)).filter((path) => isInside(path, one) && isInside(path, other))
 }
 
 /** Say which headers the app's files set for some paths only, on a host where the other paths cannot get ours. */
