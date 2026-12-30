@@ -1,4 +1,4 @@
-import { cx, For, Show } from '@pyreon/core'
+import { cx, Show } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { Link } from '@pyreon/router'
 import { trimEndChars } from '../_shared/trim-chars'
@@ -13,8 +13,9 @@ import type { BlogAuthor, BlogCover, BlogPost, BlogTag, BlogTagCount } from './p
 // site restyles them with ordinary rules — or replaces any of them, since
 // the routes only compose these from the queries.
 //
-// They render static data (a post does not change while its page is up),
-// so props are read directly; conditional parts use `<Show>` with an
+// They follow their props like any component. A list is a plain `.map()` that
+// is drawn again when it changes: in a `<For>` a post with the same slug and a
+// new title would keep its old card. Conditional parts use `<Show>` with an
 // accessor child so an absent value is never dereferenced.
 
 /** Intrinsic size of cover images — sets `width`/`height` to avoid layout shift. */
@@ -75,18 +76,16 @@ export function TagList(props: TagListProps): VNodeChild {
     <Show when={props.tags.length > 0}>
       {() => (
         <ul class={props.class ?? 'pyreon-blog-tags'} aria-label={props.label ?? 'Tags'}>
-          <For each={[...props.tags]} by={(tag) => tag.slug}>
-            {(tag) => (
-              <li class="pyreon-blog-tags__item">
-                <Link to={tag.url} class="pyreon-blog-tag" rel="tag">
-                  <span class="pyreon-blog-tag__name">#{tag.name}</span>
-                  <Show when={'count' in tag}>
-                    {() => <span class="pyreon-blog-tag__count">{(tag as BlogTagCount).count}</span>}
-                  </Show>
-                </Link>
-              </li>
-            )}
-          </For>
+          {props.tags.map((tag) => (
+            <li class="pyreon-blog-tags__item">
+              <Link to={tag.url} class="pyreon-blog-tag" rel="tag">
+                <span class="pyreon-blog-tag__name">#{tag.name}</span>
+                <Show when={'count' in tag}>
+                  {() => <span class="pyreon-blog-tag__count">{(tag as BlogTagCount).count}</span>}
+                </Show>
+              </Link>
+            </li>
+          ))}
         </ul>
       )}
     </Show>
@@ -101,19 +100,17 @@ export interface BylineProps {
 export function Byline(props: BylineProps): VNodeChild {
   return (
     <span class="pyreon-blog-byline">
-      <For each={[...props.authors]} by={(author) => author.name}>
-        {(author) => (
-          <span class="pyreon-blog-byline__author">
-            <Show when={author.url !== undefined} fallback={author.name}>
-              {() => (
-                <Link to={author.url ?? '/'} rel="author">
-                  {author.name}
-                </Link>
-              )}
-            </Show>
-          </span>
-        )}
-      </For>
+      {props.authors.map((author) => (
+        <span class="pyreon-blog-byline__author">
+          <Show when={author.url !== undefined} fallback={author.name}>
+            {() => (
+              <Link to={author.url ?? '/'} rel="author">
+                {author.name}
+              </Link>
+            )}
+          </Show>
+        </span>
+      ))}
     </span>
   )
 }
@@ -195,13 +192,11 @@ export function PostList(props: PostListProps): VNodeChild {
     >
       {() => (
         <ol class="pyreon-blog-list">
-          <For each={[...props.posts]} by={(post) => post.slug}>
-            {(post) => (
-              <li class="pyreon-blog-list__item">
-                <PostCard post={post} locale={props.locale} coverSize={props.coverSize} />
-              </li>
-            )}
-          </For>
+          {props.posts.map((post) => (
+            <li class="pyreon-blog-list__item">
+              <PostCard post={post} locale={props.locale} coverSize={props.coverSize} />
+            </li>
+          ))}
         </ol>
       )}
     </Show>
@@ -338,18 +333,16 @@ export function RelatedPosts(props: RelatedPostsProps): VNodeChild {
         <section class="pyreon-blog-related" aria-label={props.heading ?? 'Related posts'}>
           <h2 class="pyreon-blog-related__heading">{props.heading ?? 'Related posts'}</h2>
           <ul class="pyreon-blog-related__list">
-            <For each={[...props.posts]} by={(post) => post.slug}>
-              {(post) => (
-                <li class="pyreon-blog-related__item">
-                  <Link to={post.url} class="pyreon-blog-related__link">
-                    {post.title}
-                  </Link>
-                  <span class="pyreon-blog-related__date">
-                    <PostDate date={post.date} locale={props.locale} />
-                  </span>
-                </li>
-              )}
-            </For>
+            {props.posts.map((post) => (
+              <li class="pyreon-blog-related__item">
+                <Link to={post.url} class="pyreon-blog-related__link">
+                  {post.title}
+                </Link>
+                <span class="pyreon-blog-related__date">
+                  <PostDate date={post.date} locale={props.locale} />
+                </span>
+              </li>
+            ))}
           </ul>
         </section>
       )}
@@ -402,18 +395,16 @@ export function ShareLinks(props: ShareLinksProps): VNodeChild {
   return (
     <p class="pyreon-blog-share">
       <span class="pyreon-blog-share__label">{props.label ?? 'Share:'}</span>
-      <For each={targets} by={(target) => target.network}>
-        {(target) => (
-          <a
-            class={cx(['pyreon-blog-share__link', `pyreon-blog-share__link--${target.network}`])}
-            href={target.href}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {target.label}
-          </a>
-        )}
-      </For>
+      {targets.map((target) => (
+        <a
+          class={cx(['pyreon-blog-share__link', `pyreon-blog-share__link--${target.network}`])}
+          href={target.href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {target.label}
+        </a>
+      ))}
     </p>
   )
 }
@@ -451,9 +442,7 @@ export function NewsletterForm(props: NewsletterFormProps): VNodeChild {
           <Show when={props.description !== undefined}>
             {() => <p class="pyreon-blog-newsletter__description">{props.description}</p>}
           </Show>
-          <For each={hidden} by={(field) => field[0]}>
-            {(field) => <input type="hidden" name={field[0]} value={field[1]} />}
-          </For>
+          {hidden.map((field) => <input type="hidden" name={field[0]} value={field[1]} />)}
           <span class="pyreon-blog-newsletter__row">
             <input
               class="pyreon-blog-newsletter__email"
@@ -504,13 +493,11 @@ export function CallToAction(props: CallToActionProps): VNodeChild {
       <Show when={(props.links ?? []).length > 0}>
         {() => (
           <p class="pyreon-blog-cta__links">
-            <For each={[...(props.links ?? [])]} by={(link) => link.href}>
-              {(link) => (
-                <Link to={link.href} class="pyreon-blog-cta__link">
-                  {link.label}
-                </Link>
-              )}
-            </For>
+            {(props.links ?? []).map((link) => (
+              <Link to={link.href} class="pyreon-blog-cta__link">
+                {link.label}
+              </Link>
+            ))}
           </p>
         )}
       </Show>
