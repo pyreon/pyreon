@@ -32,7 +32,7 @@ import { INSERTION, isPlainFunction } from '@pyreon/runtime-dom/compat'
 import { currentInstance } from './current'
 import { capturesErrors, guarded, guardedHook } from './errors'
 import { wrapComponent } from './instance'
-import { isRef, type Ref } from './reactive'
+import { isProxy, isRef, type Ref } from './reactive'
 
 export { Fragment }
 
@@ -208,14 +208,16 @@ const isObject = (value: unknown): value is object => typeof value === 'object' 
 
 /**
  * A class and a style can be objects, and lists of them. As in Vue they are read where the element is made: the render follows
- * what it reads there, and an object that changes in place is another value at the next one.
+ * what it reads there, and an object that changes in place is another value at the next one. A plain `style` object goes on as
+ * it is, so the same one is the same prop in every render of the parent.
  */
 function withLooks(props: Props): Props {
   const { class: names, style } = props
-  if (!isObject(names) && !isObject(style)) return props
+  const isRead = Array.isArray(style) || isProxy(style)
+  if (!isObject(names) && !isRead) return props
   const own = { ...props }
   if (isObject(names)) own.class = cx(names as ClassValue)
-  if (isObject(style)) own.style = styleOf(style)
+  if (isRead) own.style = styleOf(style)
 
   return own
 }

@@ -104,6 +104,53 @@ const pages: Record<string, (page: Element) => Page> = {
       () => void (names.a = false),
     ]
   },
+  'a child gets a style object as it is': () => ({ make, ref, h, say, watch }) => {
+    class Look {
+      color = 'red'
+      darker = (): string => 'black'
+      name(): string {
+        return 'look'
+      }
+    }
+    const [n, late, big] = [ref(0), ref<unknown>({ color: 'blue' }), new Look()]
+    const plain: Props = { color: 'red' }
+    const Child = make(['style'], (props) => {
+      watch(() => props.style, () => say('another style'))
+
+      return () => {
+        const { style } = props
+        say(`render ${style === plain} ${style instanceof Look && style.name()}`)
+
+        return h('i', { style: style === big ? { color: big.darker() } : style })
+      }
+    })
+
+    return [
+      make([], () => () => h('p', { title: String(n.value) }, [h(Child, { style: plain }), h(Child, { style: big }), h(Child, { style: late.value })])),
+      () => void n.value++,
+      () => {
+        plain.color = 'green'
+        n.value++
+      },
+      () => void (late.value = plain),
+      () => void (late.value = 'color: gray'),
+      () => void (late.value = null),
+    ]
+  },
+  'an element without a class has no such attribute': () => ({ make, ref, h }) => {
+    const name = ref<unknown>(undefined)
+    const Child = make(['class'], (props) => () => h('b', { class: props.class }))
+
+    return [
+      make([], () => () =>
+        h('p', { class: name.value }, [h('i', name.value == null ? {} : { class: name.value }), h('u', { class: [name.value] }), h(Child, { class: name.value })])),
+      () => void (name.value = 'a'),
+      () => void (name.value = null),
+      () => void (name.value = ''),
+      () => void (name.value = { a: true }),
+      () => void (name.value = undefined),
+    ]
+  },
   'a list without keys goes on by its places': (page) => (kit) => {
     const { make, ref, h } = kit
     const Counter = counter(kit)

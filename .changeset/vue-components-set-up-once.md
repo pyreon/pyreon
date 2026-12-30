@@ -29,7 +29,7 @@ const Counter = defineComponent({
 - New: `app.unmount()`.
 - A component that asks for a render in every render is stopped after 100, and the message names it.
 
-In React and Preact mode a ref and a layout effect now find their element in the document also when the component stands inside an element of a Pyreon component, and an error in a ref function goes to the error boundary around the element. `memo()` answers before its component runs, so a parent with many children that stay the same renders faster.
+In React and Preact mode a ref and a layout effect now find their element in the document also when the component stands inside an element of a Pyreon component, and an error in a ref function goes to the error boundary around the element. `memo()` answers before its component runs, so a parent with many children that stay the same renders faster. An element whose class is `undefined` or `null` has no `class` attribute, as in React, Preact and Vue; it had an empty one.
 
 The layer is compared with Vue 3.5 by pages that run in both. It is made for moving an app over step by step and does not save bytes: a page with one counter is about 30 KB (gzip) with it, 22 KB with Vue and 17 KB written in Pyreon.
 

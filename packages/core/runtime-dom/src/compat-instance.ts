@@ -50,7 +50,7 @@ import {
 } from '@pyreon/reactivity/internal'
 import { isCapture, startSelect } from './compat-dom'
 import { type CompatEffect, endEffect, fail, INSERTION, LAYOUT, PASSIVE, queues, runQueue } from './compat-effects'
-import { type Field, keepDefault, keepField, shows, writeProp } from './compat-field'
+import { type Field, isNoClass, keepDefault, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
 import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
 import { endHooks, endRun, forgetRenders, isEndless, run, startHooks } from './compat-run'
@@ -664,7 +664,10 @@ function fillHost(s: Slot, vnode: VNode, parent: Node, anchor: Node | null): voi
     },
   }
   const given = (s.p = _hostVNode(vnode).props)
-  for (const key in given) if (key !== 'ref' && !isCapture(key)) props[key] = wire(s, key, raw(given, key))
+  for (const key in given) {
+    const value = raw(given, key)
+    if (key !== 'ref' && !isCapture(key) && !isNoClass(key, value)) props[key] = wire(s, key, value)
+  }
   if (vnode.type === 'select') startSelect(props)
   for (const c of vnode.children) kid(s, c)
   s.c = make(_createVNode(vnode.type, props, s.k as unknown as VNodeChild[], null), parent, anchor)

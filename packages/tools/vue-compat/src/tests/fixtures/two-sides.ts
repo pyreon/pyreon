@@ -136,8 +136,11 @@ export async function compare(open: (side: Side) => Steps, differences: readonly
     const step = async (what: string, act: () => unknown): Promise<void> => {
       act()
       await side.settle()
-      // An async component comes with a task of its own.
-      await new Promise((resolve) => setTimeout(resolve))
+      // An async component comes with a task of its own. And the clock has to go on: Vue ignores a click that bubbles to a
+      // handler which came in the same millisecond, and a timer can end a little early.
+      const now = Date.now()
+      do await new Promise((resolve) => setTimeout(resolve))
+      while (Date.now() === now)
       await side.settle()
       steps.push(`${what}: ${side.shown()}`, ...side.logged())
     }
