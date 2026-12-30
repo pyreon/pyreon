@@ -7,13 +7,12 @@ import { resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { type UserConfig, build } from 'vite'
 import { testCacheDir } from '../../vite-test-cache'
-import type { ZeroConfig } from '../../../types'
-import { zeroPlugin } from '../../../vite-plugin'
+import { type ZeroUserConfig, zeroPlugin } from '../../../vite-plugin'
 
 const FIXTURE = import.meta.dirname
 
 /** `zero` is the app's `zero({ … })`, `vite` what its Vite config adds, `root` another app than this one. */
-export async function buildRouteStylesFixture(outDir: string, zero: ZeroConfig, vite: Omit<UserConfig, 'cacheDir'> = {}, root = FIXTURE): Promise<void> {
+export async function buildRouteStylesFixture(outDir: string, zero: ZeroUserConfig, vite: Omit<UserConfig, 'cacheDir'> = {}, root = FIXTURE): Promise<void> {
   await build({
     cacheDir: testCacheDir(),
     ...vite,
@@ -29,5 +28,5 @@ export async function buildRouteStylesFixture(outDir: string, zero: ZeroConfig, 
 
 if (import.meta.main) {
   const [outDir, zero, vite] = process.argv.slice(2)
-  await buildRouteStylesFixture(resolve(outDir ?? 'dist'), JSON.parse(zero ?? '{}') as ZeroConfig, JSON.parse(vite ?? '{}') as UserConfig)
+  await buildRouteStylesFixture(resolve(outDir ?? 'dist'), JSON.parse(zero ?? '{}') as ZeroUserConfig, JSON.parse(vite ?? '{}') as UserConfig)
 }

@@ -54,7 +54,7 @@ describe('<select value> — static bake is skipped (dead content attribute)', (
     }
   })
 
-  it('plain string values are serialized quote/backslash-safe (escapeJsString)', () => {
+  it('plain string values are serialized quote/backslash-safe (jsStringLiteral)', () => {
     // Single-quoted JSX attr whose value CONTAINS a double quote — the
     // JSON-style serializer escapes it regardless of the JSX quote style.
     const code = compile(`<select value='a"b'><option/></select>`)

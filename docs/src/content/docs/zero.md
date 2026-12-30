@@ -548,12 +548,14 @@ export default function Members() {
 }
 ```
 
-Since 0.62 a built page links what its layouts and the page itself import, with everything that those import, so it has its styles from the first paint and without JavaScript. That holds for prerendered pages, for server-rendered ones (string, streaming, ISR), for error pages and the not-found page. The stylesheets of other pages are not among them.
+Since 0.62 a built page links what its layouts and the page itself import, with everything that those import, and the stylesheets of the islands that it shows, so it has its styles from the first paint and without JavaScript. That holds for prerendered pages, for server-rendered ones (string, streaming, ISR), for error pages and the not-found page. The stylesheets of other pages are not among them.
 
-- **Order.** The client entry, the layouts, the page. What a file imports comes before its own rules. A click in the app adds the stylesheets of the next page in the same order.
+- **Order.** The client entry, the layouts, the page, its islands. What a file imports comes before its own rules. A click in the app adds the stylesheets of the next page in the same order. When every page is islands-only and a page imports the same stylesheet as one of its islands, those rules come again with the island, after the page's own: import the stylesheet in the page only, or give the page's rule more weight (`main .card`).
 - **Once.** The app in the browser finds the links of the HTML: it asks for no file twice, and the links stay when the page changes.
 - **Layouts.** The layouts, the error pages and the not-found page load with the list of routes, so their styles are one file, on every page.
-- **On demand.** A stylesheet that only an island or a `lazy()` component imports comes with the script of that component.
+- **Islands.** A page links the stylesheets of the islands that are in its HTML, also of one with `hydrate: 'never'`, and of no others that its code only imports. In a stream, the link of an island that renders after the head went out stands in front of the island, and the browser shows the island when its stylesheet has loaded.
+- **`lazy()` components.** A stylesheet that only a `lazy()` component imports comes with the script of that component. Where the script may never load, the HTML links it as well: anywhere on a page with `hydrate = 'islands'`, in its layouts too, and in an island that waits for an interaction or a media query, or never starts.
+- **Loaders.** Write the import into the call, `lazy(() => import('./Map'))` and `island(() => import('./Counter'))`. The build does not follow a loader that a variable holds.
 - **Hints.** `ssg: { earlyHints: true }` names the stylesheets of a page as well.
 - **Your own server entry.** `createServer` links the stylesheets. A `src/entry-server.ts` that answers without it gives [`clientStyles`](/docs/server#stylesheets-of-the-built-client) to its own `createHandler`. When every page is islands-only, no script brings the stylesheets either, and the build says so.
 

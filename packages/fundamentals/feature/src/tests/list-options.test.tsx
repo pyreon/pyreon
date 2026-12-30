@@ -107,6 +107,19 @@ describe('each option, for a list and for a search', () => {
       unmount()
     })
 
+    it('params as a function load again when a signal in it changes', async () => {
+      const { urls, users } = makeUsers()
+      const role = signal('admin')
+      const { result, unmount } = mountWith(() => use(users, { params: () => ({ role: role() }) }))
+      await tick()
+      role.set('guest')
+      await tick()
+
+      expect(urls).toEqual([address('role=admin', text), address('role=guest', text)])
+      expect(answers([result])).toEqual([urls[1]])
+      unmount()
+    })
+
     it.each([
       [60_000, 1],
       [0, 2],
@@ -129,6 +142,19 @@ describe('each option, for a list and for a search', () => {
       expect(urls).toHaveLength(requests)
       unmount()
     })
+  })
+
+  it('a function that reads a signal is the text of a search', async () => {
+    const { urls, users } = makeUsers()
+    const text = signal('')
+    const { unmount } = mountWith(() => users.useSearch(() => text().trim()))
+    await tick()
+    expect(urls).toEqual([])
+    text.set(' ada ')
+    await tick()
+
+    expect(urls).toEqual(['/api/users?q=ada'])
+    unmount()
   })
 
   it('an empty text is not sent, whatever `enabled` says', async () => {

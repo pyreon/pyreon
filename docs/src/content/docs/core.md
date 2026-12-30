@@ -1489,7 +1489,7 @@ The spread is last, so a prop of the caller wins over the same attribute here. A
 
 ### mergeProps
 
-Merges props objects. A later one wins, unless its value is `undefined`, so you can use it for defaults. Reading the result is a plain property read, so write a function in JSX. Declare the props as a `type`; TypeScript does not accept an `interface` here:
+Merges props objects. A later one wins, unless its value is `undefined`, so you can use it for defaults. Reading the result is a plain property read, so write a function in JSX. In the result, a prop with a default is always there:
 
 ```tsx
 import { mergeProps } from '@pyreon/core'
@@ -1813,7 +1813,7 @@ The most used exports. The [API reference](/docs/reference/core) has all of them
 
 <APICard name="splitProps" type="function" signature={"splitProps<T extends object, K extends (keyof T)[]>(props: T, keys: K): [Pick<T, K[number]>, Omit<T, K[number]>]"} description="Divides props into the named ones and the rest. Both stay live." />
 
-<APICard name="mergeProps" type="function" signature={"mergeProps<T extends Record<string, unknown>>(...sources: T[]): T"} description="Merges props objects and keeps them live. A later one wins, unless its value is undefined." />
+<APICard name="mergeProps" type="function" signature={"mergeProps<S extends object[]>(...sources: S): MergedProps<S>"} description="Merges props objects and keeps them live. A later one wins, unless its value is undefined." />
 
 <APICard name="createUniqueId" type="function" signature="createUniqueId(): string" description="Returns an id that is the same on the server and in the browser." />
 

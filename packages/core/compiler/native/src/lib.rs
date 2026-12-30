@@ -599,24 +599,14 @@ fn push_attr_char(out: &mut String, ch: char) {
     }
 }
 
-/// Serialize a string as a double-quoted JS string literal — mirrors the JS
-/// backend's `escapeJsString` (= `JSON.stringify(s)`) byte-for-byte: `"`/`\`
-/// escaped, named C0 escapes for \b \t \n \f \r, other control chars as
-/// lowercase `\u00XX`, non-ASCII passed through raw (JSON.stringify does not
-/// unicode-escape). Used to emit a parsed JSX attribute string value into a
-/// bind line independent of the JSX quote style — today only the
-/// `<select value="…">` deferred property set (PZ-09). The
-/// native-equivalence suite is the parity oracle.
-
 /// One static HTML run as a JS string literal for the emitted module.
 ///
 /// Mirrors `ssrStaticLit` in `jsx.ts` EXACTLY — see the doc comment there for
 /// why `</script` and U+2028/U+2029 are escaped on top of ordinary JS string
 /// quoting. Both backends must agree byte-for-byte, so this is deliberately a
-/// thin wrapper over the SAME `escape_js_string` the other statics sites use
-/// rather than a second quoting implementation.
+/// thin wrapper over `json_string` rather than a second quoting implementation.
 fn ssr_static_lit(s: &str) -> String {
-    let quoted = escape_js_string(s);
+    let quoted = json_string(s);
     let mut out = String::with_capacity(quoted.len());
     let mut rest = quoted.as_str();
     loop {
@@ -644,24 +634,15 @@ fn ssr_static_lit(s: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+/// A string as the text of a double-quoted JS string. Mirrors `jsStringLiteral` in
+/// `code-text.ts` byte for byte: what `JSON.stringify` writes, with `<`, `>`, U+2028
+/// and U+2029 as escapes. The native-equivalence suite compares the two.
 fn escape_js_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\u{c}' => out.push_str("\\f"),
-            '\r' => out.push_str("\\r"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    json_string(s)
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
 }
 
 // Mirrors the JS `escapeHtmlText` entity-validity rule EXACTLY (jsx.ts):

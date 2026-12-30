@@ -175,7 +175,7 @@ All numeric props accept the responsive shapes (single value / array / object).
 | `contentAlignX` | `'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'` | -- | Default horizontal alignment of columns within every Row (maps to `justify-content`).                                  |
 | `width`         | value \| responsive \| `(widths) => value`                       | `theme.grid.container`      | Container max-width. Also accepts a function receiving the theme-resolved container-width record.                      |
 | `as`            | tag string                                                       | `'div'`                     | The tag of the container (e.g. `'main'`).                                                                              |
-| `component`     | `ComponentFn`                                                    | --                          | A component of your own as the container. Comes before `as`.                                                           |
+| `component`     | `HTMLTags \| ComponentFn`                                      | --                          | A component of your own or another tag as the container. Comes before `as`.                                                           |
 | `css`           | string \| `` (css) => css`...` `` (responsive)                    | --                          | Extra CSS merged into the container styles.                                                                            |
 | `rowCss` / `rowComponent` | same as `css` / `component`                             | --                          | Defaults applied to every nested Row (each Row can override).                                                           |
 | `colCss` / `colComponent` | same as `css` / `component`                             | --                          | Defaults applied to every nested Col (each Col can override).                                                           |
@@ -255,7 +255,7 @@ import { Row, Col } from '@pyreon/coolgrid'
 | `padding`       | `number` (responsive)                                            | inherited                  | Default inner padding for Cols inside this Row.                                                     |
 | `contentAlignX` | `'center' \| 'left' \| 'right' \| 'spaceAround' \| 'spaceBetween' \| 'spaceEvenly'` | inherited | Horizontal alignment of the columns (maps to `justify-content`).                                    |
 | `as`            | tag string                                                       | `'div'`                    | The tag of the row (e.g. `'section'`). Comes before the Container's `rowComponent`.                 |
-| `component`     | `ComponentFn`                                                    | Container's `rowComponent` | A component of your own as the row. Comes before `as`.                                              |
+| `component`     | `HTMLTags \| ComponentFn`                                      | Container's `rowComponent` | A component of your own or another tag as the row. Comes before `as`.                                              |
 | `css`           | string \| `` (css) => css`...` `` (responsive)                    | Container's `rowCss`       | Extra CSS for this Row.                                                                             |
 | `children`      | `VNodeChild`                                                      | --                         | Content, typically one or more Col components.                                                      |
 
@@ -347,7 +347,7 @@ import { Col } from '@pyreon/coolgrid'
 | `size`      | `number` (responsive)                         | Row's `size`, else auto | Column span as a fraction of the total columns. `0` hides the column; omitted = auto column.      |
 | `padding`   | `number` (responsive)                         | inherited              | Inner padding override — halved per side (`padding={16}` renders `padding: 8px`).                 |
 | `as`        | tag string                                    | `'div'`                  | The tag of the column (e.g. `'li'`). Comes before the cascade's `colComponent`.                  |
-| `component` | `ComponentFn`                                 | cascade's `colComponent` | A component of your own as the column. Comes before `as`.                                        |
+| `component` | `HTMLTags \| ComponentFn`                   | cascade's `colComponent` | A component of your own or another tag as the column. Comes before `as`.                                        |
 | `css`       | string \| `` (css) => css`...` `` (responsive) | cascade's `colCss`     | Extra CSS for this Col.                                                                            |
 | `children`  | `VNodeChild`                                   | --                     | Column content.                                                                                    |
 

@@ -203,13 +203,24 @@ describe('phases that start in one frame start together', () => {
     await send('Animation.setPlaybackRate', { playbackRate: 0.2 })
     try {
       const open = signal(true)
-      const animations = watchAnimations()
-      const ends: AnimationsOf[] = []
-      const host = show(box('many', () => open(), { onAfterLeave: (el: HTMLElement) => ends.push(animations.of(el)) }))
+      // DevTools slows down the clock of the page, which its animations run by. `finished` is no measure: the
+      // browser announces an end with the frame after it.
+      const now = (): number => Number(document.timeline.currentTime)
+      const ends: number[] = []
+      const host = show(box('many', () => open(), { onAfterLeave: () => ends.push(now()) }))
       await wait(50)
       open.set(false)
+      const fade = await vi.waitFor(() => {
+        const [running] = query(host, '.box').getAnimations()
+        expect(running).toBeDefined()
+
+        return running!
+      }, { interval: 5 })
+      await fade.ready
+      const start = Number(fade.startTime)
       await vi.waitFor(() => expect(host.querySelector('.box')).toBeNull(), { timeout: 5000, interval: 10 })
-      expect(ends.map(({ finished, open: running }) => [finished.length, running.length])).toEqual([[1, 0]])
+      expect(ends).toHaveLength(1)
+      expect(ends[0]! - start).toBeGreaterThan(99.9)
     } finally {
       await send('Animation.setPlaybackRate', { playbackRate: 1 })
       await send('Animation.disable')

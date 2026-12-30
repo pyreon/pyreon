@@ -196,8 +196,8 @@ const list = tasks.useList({ params: { status: 'todo', sort: 'title' } })
 
 | Option      | Type                                          | Description                                                       |
 | ----------- | --------------------------------------------- | ----------------------------------------------------------------- |
-| `params`    | `Record<string, string \| number \| boolean>` | Added to the address                                              |
-| `page`      | `number \| Signal<number>`                    | Adds `page` and `pageSize` to the address                         |
+| `params`    | `ListParams \| (() => ListParams)`            | Added to the address. Each value is a string, a number or a boolean |
+| `page`      | `number \| (() => number)`                    | Adds `page` and `pageSize` to the address                         |
 | `pageSize`  | `number`                                      | Records on a page. `20` if you give only `page`                   |
 | `staleTime` | `number`                                      | How long loaded data counts as fresh, in milliseconds             |
 | `enabled`   | `boolean`                                     | With `false` nothing is loaded                                    |
@@ -237,17 +237,13 @@ Each page is stored on its own. `data()` is `undefined` while a page loads for t
 
 #### Filters
 
-`params` is an object, not a signal. Write it as a getter, and the list follows the signals that you read in it:
+Give `params` as a function, and the list follows the signals that you read in it:
 
 ```tsx
 function FilteredTasks() {
   const status = signal<Task['status']>('todo')
 
-  const list = tasks.useList({
-    get params() {
-      return { status: status() }
-    },
-  })
+  const list = tasks.useList({ params: () => ({ status: status() }) })
 
   return (
     <div>
@@ -290,7 +286,7 @@ Pass a function or a signal, as here, and another record is loaded when the id c
 
 ### `useSearch`
 
-`tasks.useSearch(term)` takes a signal with the search text and sends it as `q`:
+`tasks.useSearch(term)` takes the search text as a signal, or as a function that reads one, and sends it as `q`:
 
 ```tsx
 function TaskSearch() {
@@ -316,17 +312,13 @@ function TaskSearch() {
 
 With an empty text nothing is sent. `isPending()` is `true` then, because there is no data, so use `isLoading()` for the "Searching…" text. The second argument takes the same options as `useList`: `params`, `page`, `pageSize`, `staleTime` and `enabled`.
 
-Each key press sends a request. To wait until the reader stops typing, keep the text of the input in a signal of its own and copy it to `term` with a delay:
+Each key press sends a request. To wait until the reader stops typing, search for the text with a delay:
 
 ```tsx
 import { useDebouncedValue } from '@pyreon/hooks'
 
 const text = signal('') // bind the input to this one
-const term = signal('')
-const settled = useDebouncedValue(text, 300)
-effect(() => term.set(settled()))
-
-const found = tasks.useSearch(term)
+const found = tasks.useSearch(useDebouncedValue(text, 300))
 ```
 
 ### Selecting a record from a list
@@ -916,7 +908,7 @@ const users = defineFeature<User>({
 })
 ```
 
-Write the type with `type`, not with `interface`. For a table, use [`useTable`](/docs/table#basic-usage) of `@pyreon/table` with your own columns.
+For a table, use [`useTable`](/docs/table#basic-usage) of `@pyreon/table` with your own columns.
 
 ### `extractFields`
 
@@ -994,7 +986,7 @@ Takes a [`FeatureConfig`](#featureconfig) and returns a [`Feature`](#return-valu
 | ----------- | ------------------------------------------------------------------- | --------------------------------------------- |
 | `useList`   | `(options?: ListOptions) => UseQueryResult<TValues[]>`              | [Loads the list](#uselist)                    |
 | `useById`   | `(id) => UseQueryResult<TValues>`                                   | [Loads one record](#usebyid). `id` is a string, a number, or a function that returns one, `null` or `undefined` |
-| `useSearch` | `(term: Signal<string>, options?: ListOptions) => UseQueryResult<TValues[]>` | [Searches](#usesearch)               |
+| `useSearch` | `(term: () => string, options?: ListOptions) => UseQueryResult<TValues[]>` | [Searches](#usesearch)                   |
 | `useCreate` | `() => UseMutationResult<TValues, unknown, Partial<TValues>>`       | [Creates a record](#usecreate)                |
 | `useUpdate` | `() => UseMutationResult<TValues, unknown, { id, data }>`           | [Changes a record](#useupdate)                |
 | `useDelete` | `() => UseMutationResult<void, unknown, string \| number>`          | [Deletes a record](#usedelete)                |
