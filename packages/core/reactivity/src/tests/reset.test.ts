@@ -912,6 +912,52 @@ describe('a part of the page that is still broken when the reset is over', () =>
       name.set('written again')
       expect(name()).toBe('written again')
     })
+
+    const sources: Record<string, (user: Signal<User>) => () => User | string> = {
+      'a signal': (user) => user,
+      'a computed': (user) => computed(() => user()?.name ?? ''),
+      'a computed that throws': (user) => computed(() => user()!.name),
+      'a function': (user) => () => user(),
+    }
+
+    it.each(Object.keys(sources).flatMap((kind) => [[kind, 'shown'], [kind, 'read'], [kind, 'not read']] as const))('compute gets no previous value: %s, %s', async (kind, use) => {
+      const user = signal<User>({ name: 'start' })
+      const previous: (string | undefined)[] = []
+      const choice = linked(sources[kind]!(user), (_source, prev: { value: string } | undefined) => {
+        previous.push(prev?.value)
+
+        return 'computed'
+      })
+      on(registerReset(() => user.set(null)))
+      if (use === 'shown') on(renderEffect(() => void choice()))
+      choice.set('written')
+      if (use !== 'not read') expect(choice()).toBe('written')
+      previous.length = 0
+      // A part that is shown and has no value then is still broken, which the reset reports.
+      expect(await errorsOf(resetScope('user'))).toHaveLength(kind === 'a computed that throws' && use === 'shown' ? 1 : 0)
+      choice()
+      user.set({ name: 'start' })
+      choice()
+      expect(previous[0]).toBeUndefined()
+      expect(previous).not.toContain('written')
+      choice.set('written again')
+      user.set({ name: 'next' })
+      expect(choice()).toBe('computed')
+      expect(previous.at(-1)).toBe('written again')
+    })
+
+    it('a source that stays keeps the value, and the next compute gets no previous one', async () => {
+      const list = signal(['a', 'b'])
+      const choice = linked(list, (all, prev: { value: string } | undefined) => (prev && all.includes(prev.value) ? prev.value : all[0]!))
+      choice.set('b')
+      await resetScope('user')
+      expect(choice()).toBe('b')
+      list.set(['a', 'b', 'c'])
+      expect(choice()).toBe('a')
+      choice.set('c')
+      list.set(['b', 'c'])
+      expect(choice()).toBe('c')
+    })
   })
 
   it('in a long session the parts that are gone do not pile up', async () => {
