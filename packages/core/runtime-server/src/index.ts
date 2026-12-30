@@ -38,6 +38,7 @@ import {
   _isFlowControl,
   booleanAttr,
   _jsxToJson,
+  _logFailure,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
   isElementReplacingProp,
@@ -67,7 +68,7 @@ import { asyncStart, behind, entersComponents, isBlank, isThenable, LOST, type P
 import { _setRenderPositionReader } from './render-position'
 import { callbackBinder, type CallbackHome, type CallbackPlace, endCallbackHome } from './request-callbacks'
 import { RequestStore } from './request-store'
-import { type AwaitedRender, type HandlerScope, _noteReported, _privateResponse, _setRequestScopeImpl } from './request-scope'
+import { type AwaitedRender, type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
 import { _sessionAnswer } from './session-answer'
 import { type ChunkWriter, chunkWriter } from './stream-chunk'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
@@ -2897,8 +2898,7 @@ function reportCaught(mark: VisitorMark | undefined, err: unknown): void {
   // A `notFound()` a `NotFoundBoundary` took (or a `redirect()`) is flow
   // control, not a failure: nothing to report, nothing to log.
   if (_isFlowControl(err) || !firstReport(mark, err)) return
-  _noteReported(err)
-  console.error('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
+  _logFailure('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
   reportContained(mark, err, 'ErrorBoundary')
 }
 
@@ -2931,8 +2931,7 @@ function hostTakesFlowControl(err: unknown): boolean {
 function logStreamComponentError(vnode: VNode, err: unknown): void {
   if (hostTakesFlowControl(err)) return
   const name = (vnode.type as ComponentFn).name || 'Anonymous'
-  _noteReported(err)
-  console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
+  _logFailure(`[Pyreon SSR] Error rendering <${name}>:`, err)
 }
 
 /**

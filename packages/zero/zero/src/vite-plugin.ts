@@ -9,8 +9,9 @@ import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
+import { _noteReported } from "@pyreon/core/internal";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
-import { _noteReported, _privateHeaders, _requestUsedSession, type HandlerScope } from "@pyreon/runtime-server/internal";
+import { _privateHeaders, _requestUsedSession, type HandlerScope } from "@pyreon/runtime-server/internal";
 import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals, _withTemplateSlots } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { pipeline as pipeStreams, Readable } from 'node:stream'

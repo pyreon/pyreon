@@ -2,6 +2,7 @@
 // `actions.ts` re-exports the public names; the `_`-prefixed internals
 // (plugin-generated-code helpers, the action registry, test resets) are
 // reachable only through `@pyreon/zero/internal`.
+import { _logFailure } from '@pyreon/core/internal'
 import { isServer } from '@pyreon/reactivity'
 import { getActiveRouter, getRedirectInfo, redirect } from '@pyreon/router'
 import { _redirectForRouter } from '@pyreon/router/internal'
@@ -973,7 +974,7 @@ export async function runActionHandler(
     const info = getRedirectInfo(thrown)
     if (info) return { kind: 'redirect', status: info.status, to: info.url, invalidate: finish() }
     const err = thrown instanceof Response ? responseMisuse('threw') : thrown
-    console.error('[Pyreon Action] handler failed:', err)
+    _logFailure('[Pyreon Action] handler failed:', err)
     // The server's `onError` hook (createServer / createHandler) — the error
     // is caught here, so the handler's own catch never sees it.
     ctx?.reportError?.(err, 'action')
@@ -1169,7 +1170,7 @@ export async function _resolveAction(id: string): Promise<RegisteredAction | und
   try {
     await loadOutsideRequest(load)
   } catch (err) {
-    console.error(`[Pyreon Action] failed to load the module defining ${id}:`, err)
+    _logFailure(`[Pyreon Action] failed to load the module defining ${id}:`, err)
     return undefined
   }
 

@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _defineActionWithId, _resetActions } from '../internal'
 import { createServer } from '../entry-server'
 import { createISRHandler } from '../isr'
+import { loggerMiddleware } from '../logger'
 import { zeroServerParts } from '../server-parts'
+
+const REPORTED: unique symbol = Symbol.for('pyreon.reportedErrors') as never
 
 // `createServer({ onError })` reaches every server error site zero owns:
 // API routes / middleware, the SSR render, and server actions — which catch
@@ -80,6 +83,47 @@ describe('createServer — onError', () => {
     const res = await server(seen)(new Request('http://localhost/'))
     expect(res.status).toBe(200)
     expect(seen).toEqual([])
+  })
+})
+
+// The runners look into this set before they report an error in a promise that nothing waits for (`unheard-errors.ts`).
+describe('createServer without onError: an error is noted when the log has it, and only then', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    _resetActions()
+  })
+
+  const failure = (): Error => new Error('it failed')
+  const isNoted = (error: Error): boolean => (globalThis as { [REPORTED]?: WeakSet<Error> })[REPORTED]?.has(error) === true
+  const post = () => new Request('http://localhost/_zero/actions/action_noted', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+
+  it('a failed action has its line', async () => {
+    const error = failure()
+    _defineActionWithId('action_noted', () => Promise.reject(error))
+    expect((await createServer({ routes: [] })(post())).status).toBe(500)
+    expect(isNoted(error)).toBe(true)
+  })
+
+  it.each([
+    ['nothing writes it', [], false],
+    ['the request logger writes it', [loggerMiddleware()], true],
+    ['the request logger leaves it out', [loggerMiddleware({ format: () => null })], false],
+  ])('ctx.reportError: %s', async (_, logger, noted) => {
+    const error = failure()
+    const server = createServer({
+      routes: [],
+      middleware: [...logger, (ctx) => {
+        ctx.reportError?.(error, 'reported')
+
+        return new Response('busy', { status: 503 })
+      }],
+    })
+    expect((await server(new Request('http://localhost/'))).status).toBe(503)
+    expect(isNoted(error)).toBe(noted)
   })
 })
 

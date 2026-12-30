@@ -6,6 +6,8 @@ import { createHandler, type HandlerOptions } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
 import { _serverParts, wrapServer } from '../server-parts'
 
+const REPORTED: unique symbol = Symbol.for('pyreon.reportedErrors') as never
+
 // `createHandler({ onError })` — the one place an app can forward server
 // errors to Sentry / OpenTelemetry. Before it, every server error went only to
 // `console.error`, so there was nothing to plug a reporter into.
@@ -23,6 +25,9 @@ describe('createHandler — onError', () => {
   const fail = (): never => {
     throw failure
   }
+
+  const isNoted = (error: Error): boolean =>
+    (globalThis as { [REPORTED]?: WeakSet<Error> })[REPORTED]?.has(error) === true
 
   let errorSpy: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
@@ -183,17 +188,24 @@ describe('createHandler — onError', () => {
   // the same error can be in the log for its request already.
   test.each<[from: string, page: ComponentFn, options: Partial<HandlerOptions>]>([
     ['a middleware', Home, { middleware: [() => fail()] }],
-    ['ctx.reportError', Home, { middleware: [(ctx) => ctx.reportError?.(failure, 'reported')] }],
+    ['ctx.reportError, with an onError', Home, { onError: () => {}, middleware: [(ctx) => ctx.reportError?.(failure, 'reported')] }],
     ['a render', () => fail(), {}],
     ['a streamed render', () => fail(), { mode: 'stream' }],
     ['a component that a boundary replaces', () => h(ErrorBoundary, { fallback: () => 'instead' }, h(() => fail(), null)), {}],
     ['a streamed head', () => (useHead({ title: 'T', titleTemplate: () => fail() }), 'page'), { mode: 'stream' }],
-  ])('an error that is in the log is noted: %s', async (_, page, options) => {
+  ])('an error that is in the log or that onError got is noted: %s', async (_, page, options) => {
     failure = new Error('noted')
     const handler = createHandler({ App, routes: [{ path: '/', component: page }], ...options })
     await (await handler(new Request('http://localhost/'))).text()
-    const noted = (globalThis as Record<symbol, unknown>)[Symbol.for('pyreon.reportedErrors')] as WeakSet<Error>
-    expect(noted.has(failure)).toBe(true)
+    expect(isNoted(failure)).toBe(true)
+  })
+
+  test('ctx.reportError without an onError: nobody has the error, so it is not noted', async () => {
+    failure = new Error('nobody has it')
+    const handler = createHandler({ App, routes, middleware: [(ctx) => ctx.reportError?.(failure, 'reported')] })
+    expect((await handler(new Request('http://localhost/'))).status).toBe(200)
+    expect(errorSpy).not.toHaveBeenCalled()
+    expect(isNoted(failure)).toBe(false)
   })
 
   test('an error that belongs to no request is reported with phase "unhandled"', async () => {

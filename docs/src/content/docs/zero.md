@@ -2130,7 +2130,7 @@ export default createServer({
 
 - The error goes to the log with its stack, and to `onError` with the phase `'unhandled'` and no `request`. It is reported after a second, or before the process ends (on Deno not when a stop signal ends it), and not at all if some code has waited for the promise by then.
 - Each error is reported once, also when several promises fail with it (`promise.finally(…)` beside `await promise`). When a request has failed with it, the log has it for that request.
-- Until the server of a build listens, such an error ends the process with code 1, so whatever started the server can start it again. `void connect()` in `src/entry-server.ts` that fails later is reported and the server goes on: write `await connect()` when the server cannot work without it.
+- A connection that is started with `void connect()` in `src/entry-server.ts` fails after the server listens: the error is reported and the server goes on without it. Write `await connect()` if it cannot work without it, then the failure ends the process with code 1. Until the server of a build listens, a few milliseconds after that file has run, any of these errors does.
 - `onError` hears at most 100 of them a minute; the log has them all.
 - A listener of your own comes first: with `process.on('unhandledRejection', …)`, also one that a monitoring library adds, zero does nothing. Without one, a listener for `uncaughtException` gets the error, as from Node itself.
 - An uncaught exception still ends the process.

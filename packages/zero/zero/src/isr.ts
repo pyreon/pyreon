@@ -1,3 +1,4 @@
+import { _logFailure } from '@pyreon/core/internal'
 import { SizedMap } from '@pyreon/sized-map'
 import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
@@ -431,8 +432,7 @@ export function _createISRHandler(
     try {
       await ticket.write
     } catch (err) {
-      // oxlint-disable-next-line no-console
-      console.error(`[Pyreon ISR] The store failed while saving ${ticket.key}; the page is not cached:`, err)
+      _logFailure(`[Pyreon ISR] The store failed while saving ${ticket.key}; the page is not cached:`, err)
 
       return false
     }
@@ -966,8 +966,7 @@ export function _createISRHandler(
     } catch (err) {
       // An operator must be able to see a page that can no longer be
       // re-rendered: it keeps serving stale content indefinitely otherwise.
-      // oxlint-disable-next-line no-console
-      console.error(`[Pyreon ISR] Revalidation of ${key} failed; serving the stale entry:`, err)
+      _logFailure(`[Pyreon ISR] Revalidation of ${key} failed; serving the stale entry:`, err)
       // Revalidation failed / timed out — stale cache entry remains valid,
       // UNLESS the user opted into expire-on-timeout: then a TIMED-OUT
       // entry is dropped so the next request is a fresh miss instead of

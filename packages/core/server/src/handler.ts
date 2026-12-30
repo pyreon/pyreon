@@ -26,7 +26,7 @@
 
 import type { ComponentFn } from '@pyreon/core'
 import { h, provide } from '@pyreon/core'
-import { _appComponent, _Page } from '@pyreon/core/internal'
+import { _appComponent, _logFailure, _Page } from '@pyreon/core/internal'
 import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
@@ -44,7 +44,6 @@ import { createStreamHead } from '@pyreon/head/ssr'
 import { type RenderToStreamOptions, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
   _holdResponseBody,
-  _noteReported,
   _onRequestCaughtError,
   _renderPosition,
   _renderSignal,
@@ -302,11 +301,9 @@ export function holdUntilBodyEnds(response: Response, request?: Request): Respon
  * only ever sees a generic body.
  */
 function logServerError(what: string, path: string, err: unknown): void {
-  _noteReported(err)
   // A constant format string: `path` comes from the request, so a `%o` or a
   // newline in it must not shape the log line.
-  // oxlint-disable-next-line no-console
-  console.error('[Pyreon] %s%s:', what, path ? ` for ${_logSafe(path)}` : '', err)
+  _logFailure('[Pyreon] %s%s:', what, path ? ` for ${_logSafe(path)}` : '', err)
 }
 
 /**

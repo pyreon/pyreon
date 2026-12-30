@@ -14,8 +14,9 @@
  * restores it instead of running the chain again (middleware runs once per
  * request).
  */
+import { _logFailure, _noteReported } from '@pyreon/core/internal'
 import type { RouteRecord } from '@pyreon/router'
-import { _contextOfRequest, _holdEventStream, _markPerVisitor, _noteReported } from '@pyreon/runtime-server/internal'
+import { _contextOfRequest, _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
 import { _localsCarryVisitorData, _newLocals } from './locals'
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorInfo } from './middleware'
 import { _isRefusedAnswer, _logRefusedAnswer, _noteRefusedAnswer } from './middleware-answer'
@@ -90,11 +91,10 @@ export function _callOnError(
   err: unknown,
   info: ServerErrorInfo,
 ): void {
-  _noteReported(err)
   if (!onError) return
+  _noteReported(err)
   const report = (hookErr: unknown): void => {
-    // oxlint-disable-next-line no-console
-    console.error('[Pyreon] The onError hook itself failed:', hookErr)
+    _logFailure('[Pyreon] The onError hook itself failed:', hookErr)
   }
   try {
     const result = onError(err, info)
@@ -178,8 +178,7 @@ export function _createMiddlewareFront(
         _noteRefusedAnswer(req, err)
         _logRefusedAnswer(err)
       } else {
-        // oxlint-disable-next-line no-console
-        console.error('[Pyreon] Middleware failed for %s:', ctx.path, err)
+        _logFailure('[Pyreon] Middleware failed for %s:', ctx.path, err)
       }
       recordResponseError(req, err)
       _callOnError(onError, err, { request: req, phase: 'middleware' })

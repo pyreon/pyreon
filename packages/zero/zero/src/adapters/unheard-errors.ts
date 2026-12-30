@@ -9,9 +9,10 @@
  *   again. In dev from the beginning, because a restart has a moment without a
  *   listening server.
  * - **Once per error.** One error can fail several promises (`p.finally(…)`
- *   beside `await p`) and the request itself. Whoever writes an error to the log
- *   notes it in one set (`_noteReported` of `@pyreon/runtime-server`,
- *   `__pyreonLogFailure` in the runners), and what is in there is not reported again.
+ *   beside `await p`) and the request itself. The function that writes an error of
+ *   a request to the log notes it in one set (`_logFailure` of `@pyreon/core/internal`,
+ *   `__pyreonLogFailure` in the runners), an error that `onError` gets is in there
+ *   too, and none of them is reported again.
  * - **After a second.** A promise can fail before the code that waits for it gets
  *   there (`const user = load(); await other(); await user`); the runtime says so
  *   later with `rejectionHandled`, and then there is nothing to report. One that
