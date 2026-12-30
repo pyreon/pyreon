@@ -80,13 +80,15 @@ describe('the calendar on a small screen', () => {
   it.each(['week', 'day'] as const)('%s: the first hour stands under its line, and that line is drawn once', (view) => {
     const root = show(view)
     const allDay = find(root, '.pcal-allday').getBoundingClientRect()
-    const [first, second] = root.querySelectorAll('.pcal-gutter-cell[data-hour] span')
-    expect(first?.textContent).toMatch(/^12:00\sAM$/)
-    expect(textOf(first as Element).top).toBeGreaterThanOrEqual(allDay.bottom)
+    const first = find(root, '.pcal-row:first-child .pcal-gutter-cell[data-hour] span')
+    expect(first.textContent).toMatch(/^12:00\sAM$/)
+    expect(textOf(first).top).toBeGreaterThanOrEqual(allDay.bottom)
     // The next hours stay at the line that they name.
-    const line = (second?.closest('.pcal-row') as HTMLElement).getBoundingClientRect().top
-    expect(textOf(second as Element).top).toBeLessThan(line)
-    expect(textOf(second as Element).bottom).toBeGreaterThan(line)
+    const next = find(root, '.pcal-row:nth-child(2 of :has([data-hour]))')
+    const name = textOf(find(next, '.pcal-gutter-cell span'))
+    const line = next.getBoundingClientRect().top
+    expect(name.top).toBeLessThan(line)
+    expect(name.bottom).toBeGreaterThan(line)
 
     const borders = [find(root, '.pcal-allday'), find(root, '.pcal-body .pcal-slot')].map((e, i) => getComputedStyle(e)[i === 0 ? 'borderBottomWidth' : 'borderTopWidth'])
     expect(borders).toEqual(['1px', '0px'])
