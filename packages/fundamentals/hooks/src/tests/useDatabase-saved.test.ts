@@ -140,6 +140,46 @@ describe.each(HANDLES)('a full storage, records of %s', (_whose, options) => {
     expect(saved()).toEqual(['1:theirs', '4:four', '3:mine', '5:five'])
   })
 
+  it('a newer record that another tab saved counts, not the change that was refused', () => {
+    const db = useDatabase(options)
+    for (const [id, text] of [['1', 'one'], ['2', 'two'], ['3', 'three']] as const) db.insert(notes, note(id, text))
+
+    storage = 'full'
+    db.insert(notes, note('1', 'mine'))
+    db.delete(notes, '2')
+    db.insert(notes, note('3', 'mine'))
+    db.insert(notes, note('4', 'mine'))
+    expect(texts(db.all(notes))).toEqual(['1:mine', '3:mine', '4:mine'])
+
+    // It saves 1, 2 and 4, and deletes 3.
+    otherTabWrites(note('1', 'theirs'), note('2', 'theirs'), note('4', 'theirs'))
+    expect(texts(db.all(notes))).toEqual(['1:theirs', '2:theirs', '4:theirs'])
+
+    storage = 'works'
+    expect(db.insert(notes, note('5', 'five'))).toBe(true)
+    expect(saved()).toEqual(['1:theirs', '2:theirs', '4:theirs', '5:five'])
+  })
+
+  it('also when the next change comes before the next read, and when the storage has the first record again later', () => {
+    const db = useDatabase(options)
+    db.insert(notes, note('1', 'one'))
+    storage = 'full'
+    db.insert(notes, note('1', 'mine'))
+    otherTabWrites(note('1', 'theirs'))
+    expect(db.insert(notes, note('2', 'two'))).toBe(false)
+    otherTabWrites(note('1', 'one'))
+    expect(texts(db.all(notes))).toEqual(['1:one', '2:two'])
+
+    // A change of the newer record is refused over that one.
+    otherTabWrites(note('1', 'theirs'))
+    db.insert(notes, note('1', 'mine again'))
+    expect(texts(db.all(notes))).toEqual(['1:mine again', '2:two'])
+
+    storage = 'works'
+    expect(db.insert(notes, note('3', 'three'))).toBe(true)
+    expect(saved()).toEqual(['1:mine again', '2:two', '3:three'])
+  })
+
   it('has the same order as a storage with room', () => {
     const steps = (collection: string): string[] => {
       const db = useDatabase(options)
@@ -211,6 +251,21 @@ describe('a storage that is blocked', () => {
     expect(texts(db.all(notes))).toEqual(['1:one', '2:two'])
     expect(db.insert(notes, note('3', 'three'))).toBe(true)
     expect(saved()).toEqual(['1:one', '2:two', '3:three'])
+  })
+
+  it('what another tab saved meanwhile counts once it can be read again', () => {
+    const db = useDatabase()
+    db.insert(notes, note('1', 'one'))
+    db.insert(notes, note('2', 'two'))
+    storage = 'blocked'
+    db.insert(notes, note('1', 'mine'))
+    db.insert(notes, note('1', 'mine again'))
+    db.insert(notes, note('2', 'mine'))
+    otherTabWrites(note('1', 'theirs'), note('2', 'two'))
+    expect(texts(db.all(notes))).toEqual(['1:mine again', '2:mine'])
+
+    storage = 'works'
+    expect(texts(db.all(notes))).toEqual(['1:theirs', '2:mine'])
   })
 })
 

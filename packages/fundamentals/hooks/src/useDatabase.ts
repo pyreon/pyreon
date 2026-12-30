@@ -52,7 +52,8 @@ export interface UseDatabaseResult {
    * Insert or replace by `id`. `true`: the record is saved. `false`: it is not,
    * because the storage is full or blocked. It can still be read until the page
    * is reloaded or the app is closed, and the next change of the collection that
-   * can be saved saves it too.
+   * can be saved saves it too. If another tab saves the same record first, that
+   * one counts.
    */
   insert(collection: string, record: PyreonRecord): boolean
   /** Fetch by id, or `null` when absent (native returns an Optional). */
@@ -75,14 +76,22 @@ export interface UseDatabaseResult {
 /** Namespaced so a collection cannot collide with unrelated app keys. */
 const KEY_PREFIX = 'pyreon:db:'
 
+/** A change that the storage did not take. */
+interface Refused {
+  /** The record as JSON, so that it reads like one that is saved: a copy, not the object of the caller. `null`: it is deleted. */
+  readonly text: string | null
+  /** It was deleted before it was inserted, so its place is at the end. */
+  readonly isLast: boolean
+  /** What the storage held for this id at that moment, as JSON, or `null`. The change counts for as long as it still does. */
+  readonly over: string | null
+}
+
 /** What this page remembers of a collection it has changed. */
 interface Held extends UseDatabaseOptions {
   /** The collection after the last change, as JSON: the answer when the storage cannot be read any more. */
   readonly text: string
-  /** The changes that are not saved, on top of what the storage holds. Both are empty once a write worked. */
-  readonly deleted: ReadonlySet<string>
-  /** By id, as JSON, so that a record that is not saved reads like one that is: a copy, not the object of the caller. */
-  readonly inserted: ReadonlyMap<string, string>
+  /** By id, on top of what the storage holds. Empty once a write worked. */
+  readonly refused: Map<string, Refused>
 }
 
 /**
@@ -133,13 +142,38 @@ function readCollection(key: string, options: UseDatabaseOptions): PyreonRecord[
     // It cannot be read, or not as JSON.
     return parseCollection(held?.text)
   }
-  if (held === undefined || held.deleted.size + held.inserted.size === 0) return records
+  if (held === undefined || held.refused.size === 0) return records
   // Another tab may have written in between, so the changes go on top one by one.
   const byId = new Map(records.map((r) => [r.id, r]))
-  for (const id of held.deleted) byId.delete(id)
-  for (const [id, text] of held.inserted) byId.set(id, JSON.parse(text) as PyreonRecord)
+  for (const [id, { text, isLast, over }] of held.refused) {
+    // What another tab saved since for the same record is newer.
+    if (over !== textOf(records, id)) {
+      held.refused.delete(id)
+      continue
+    }
+    if (text === null || isLast) byId.delete(id)
+    if (text !== null) byId.set(id, JSON.parse(text) as PyreonRecord)
+  }
 
   return [...byId.values()]
+}
+
+/** A record as JSON, or `null` when there is none. */
+function textOf(records: readonly PyreonRecord[], id: string): string | null {
+  const record = records.find((r) => r.id === id)
+
+  return record === undefined ? null : JSON.stringify(record)
+}
+
+/** What the storage holds for `id`. When it cannot be read: what this page knew of it. */
+function storedText(key: string, id: string, held: Held | undefined): string | null {
+  try {
+    return textOf(parseCollection(globalThis.localStorage.getItem(key)), id)
+  } catch {
+    const earlier = held?.refused.get(id)
+
+    return earlier === undefined ? textOf(parseCollection(held?.text), id) : earlier.over
+  }
 }
 
 /** Store `records`, in which `record` is new or changed, or the one with this `id` is gone. The answer: is it saved? */
@@ -157,20 +191,21 @@ function writeCollection(key: string, records: PyreonRecord[], id: string, recor
     // Another tab signed the user of this page out: this page is about to start over.
     else if (!_claimUserData(store, _localStorage(), ['key', key], () => _removeUserKey(store, key), write)) return false
     // `records` was read with the earlier changes on top, so those are saved too.
-    memory.set(key, { text, deleted: new Set(), inserted: new Map(), perUser })
+    memory.set(key, { text, refused: new Map(), perUser })
 
     return true
   } catch {
     // Full, blocked, or there is none. It costs the change its place in the storage, never the page.
-    const before = memory.get(key)
-    const deleted = new Set(before?.deleted)
-    const inserted = new Map(before?.inserted)
-    if (record !== null) inserted.set(id, JSON.stringify(record))
-    else {
-      inserted.delete(id)
-      deleted.add(id)
-    }
-    memory.set(key, { text, deleted, inserted, perUser })
+    const held = memory.get(key)
+    const refused = new Map(held?.refused)
+    const earlier = refused.get(id)
+    const over = storedText(key, id, held)
+    const wasDeleted = earlier?.text === null
+    // Its place in the map is the order in which it is put on top.
+    if (record === null || wasDeleted) refused.delete(id)
+    if (record === null) refused.set(id, { text: null, isLast: false, over })
+    else refused.set(id, { text: JSON.stringify(record), isLast: wasDeleted || earlier?.isLast === true, over })
+    memory.set(key, { text, refused, perUser })
 
     return false
   }
