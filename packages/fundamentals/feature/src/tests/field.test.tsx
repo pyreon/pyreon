@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { h } from '@pyreon/core'
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { z } from 'zod'
 import { defineFeature } from '../define-feature'
 
@@ -86,7 +87,7 @@ describe('feature.Field', () => {
       form = F.useForm()
       return h('form', null, h(F.Field, { form, name: 'title' }))
     })
-    const input = host.querySelector('[data-field=title] input') as HTMLInputElement
+    const input = query<HTMLInputElement>(host, '[data-field=title] input')
     input.value = 'hello'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     expect(form.values().title).toBe('hello')
@@ -102,7 +103,7 @@ describe('feature.Field', () => {
     const err = host.querySelector('[data-field=title] span')!
     expect(err.textContent).toBe('')
 
-    const input = host.querySelector('[data-field=title] input') as HTMLInputElement
+    const input = query<HTMLInputElement>(host, '[data-field=title] input')
     input.value = 'ab'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     input.dispatchEvent(new Event('blur', { bubbles: true }))

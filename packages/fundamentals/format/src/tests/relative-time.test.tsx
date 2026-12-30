@@ -7,6 +7,7 @@ import type { VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { _tickerStats } from '@pyreon/ambient/internal'
 import { resetClockState } from '@pyreon/ambient/testing'
 import { RelativeTime } from '../components'
@@ -293,7 +294,7 @@ describe('timers', () => {
 describe('<RelativeTime>', () => {
   it('renders <time> with datetime, an exact title and the relative text; a title you pass wins', () => {
     const { root, done } = render(h(RelativeTime, { value: T0 - 3 * MIN, locale: 'en-US', timeZone: 'UTC' }))
-    const el = root.querySelector('time') as HTMLTimeElement
+    const el = query(root, 'time')
 
     expect(el.textContent).toBe('3 minutes ago')
     expect(el.getAttribute('datetime')).toBe(new Date(T0 - 3 * MIN).toISOString())
@@ -320,7 +321,7 @@ describe('<RelativeTime>', () => {
         timeZone: 'UTC',
       }),
     )
-    const el = root.querySelector('time') as HTMLTimeElement
+    const el = query(root, 'time')
 
     vi.advanceTimersByTime(35 * SEC)
     expect(el.textContent).toBe('1 minute ago')
