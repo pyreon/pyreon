@@ -214,15 +214,21 @@ fun pyreonToNumber(text: String): Double {
 /**
  * JavaScript's text for a value that may be absent: the value as the web prints it, or [absent] (`"undefined"` /
  * `"null"`, the spelling its TypeScript type names). Kotlin's `"${x}"` prints `null` for every absence, where the web
- * prints `undefined` for an optional field, `.find`, `.at`, `map.get` and `?.`. A Double prints through
- * [pyreonNumberString] (`7`, not `7.0`).
+ * prints `undefined` for an optional field, `.find`, `.at`, `map.get` and `?.`. A number prints through
+ * [pyreonNumberString] (`7`, not `7.0`), and a list as its elements joined by ",", where an absent one is "".
  */
 fun pyreonOptionalText(value: Any?, absent: String): String = when (value) {
     null -> absent
-    is Double -> pyreonNumberString(value)
-    is Float -> pyreonNumberString(value)
+    is Number -> pyreonNumberString(value)
+    is List<*> -> value.joinToString(",") { pyreonOptionalText(it, "") }
     else -> value.toString()
 }
+
+/**
+ * The text of a child of an element, `<Text>{value}</Text>`, for a value whose kind is known only when the program runs.
+ * As on the web a boolean shows nothing, and so does an absent value.
+ */
+fun pyreonChildText(value: Any?): String = if (value is Boolean) "" else pyreonOptionalText(value, "")
 
 /**
  * Whether [value] is absent, for a value the compiler types `Nothing?` (a helper whose every return is `null` /
@@ -363,6 +369,38 @@ fun pyreonTruthy(value: Double?): Boolean {
     // A non-null `Double` compares by IEEE 754 (`-0.0 == 0.0`); a boxed `Double?` would compare by `equals`.
     val d: Double = value
     return d != 0.0 && !d.isNaN()
+}
+
+/** The same for a value whose kind is known only when the program runs, as an element of `[1, "a", true]` is. */
+fun pyreonTruthy(value: Any?): Boolean = when (value) {
+    null -> false
+    is Boolean -> value
+    is Number -> pyreonTruthy(value.toDouble())
+    is Enum<*> -> value.toString().isNotEmpty()
+    is CharSequence -> value.isNotEmpty()
+    else -> true
+}
+
+/**
+ * JavaScript's `a === b` for values whose kind is known only when the program runs: numbers by value (`1` and `1.0` are
+ * one number, and `NaN` is none), a case of a string union by its string, and an absent value only with another.
+ */
+fun pyreonSame(a: Any?, b: Any?): Boolean {
+    if (a is Number && b is Number) return a.toDouble() == b.toDouble()
+    if (a is Enum<*> || b is Enum<*>) return a != null && b != null && a.toString() == b.toString()
+    return a == b
+}
+
+/**
+ * The key of a `<For>` row by such a value, which Compose keeps in a `Bundle` and takes no null for: numbers by value, a
+ * case of a string union by its string. An absent value has a key of its own.
+ */
+fun pyreonKey(value: Any?): Any = when (value) {
+    null -> "\u0000"
+    // `+ 0.0` makes one key of 0 and -0.
+    is Number -> value.toDouble() + 0.0
+    is Enum<*> -> value.toString()
+    else -> value
 }
 
 /**

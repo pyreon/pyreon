@@ -12,6 +12,7 @@ import { swiftIdent } from './identifier-safety'
 import { irSideTable } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
 import { ROUTE_PARAMS } from './route-ir-helpers'
+import { isAny } from './type-unify'
 import type { AttrIR, ChildIR, DeclIR, ExprIR, ParseResult, StatementIR, StructIR, TypeIR } from './types'
 
 /**
@@ -1549,7 +1550,7 @@ export function resolveForElementKey(
       return fields.has('id') ? { kind: 'id' } : { kind: 'no-id', what: `\`${elem.name}\`, which has no \`id\` field` }
     }
     default:
-      return { kind: 'unknown' }
+      return { kind: isAny(elem) ? 'self' : 'unknown' }
   }
 }
 

@@ -61,4 +61,39 @@ final class PyreonNumberTests: XCTestCase {
         XCTAssertEqual(plain(7.0), "7")
         XCTAssertEqual(formatDate(1709802304000.0, "D MMM YYYY [at] HH:mm"), "7 Mar 2024 at 09:05")
     }
+
+    // A value whose kind is known only when the program runs reads as on the web.
+    private enum Tone: String { case calm, none = "" }
+    private let kinds: [Any?] = [1, 2.0, 0.5, "a", true, Tone.calm, nil]
+
+    func testTextOfSeveralKinds() {
+        XCTAssertEqual(kinds.map { pyreonOptionalText($0, "undefined") }, ["1", "2", "0.5", "a", "true", "calm", "undefined"])
+        XCTAssertEqual(pyreonOptionalText([1, nil, [2.0, "b"] as [Any?]] as [Any?], "null"), "1,,2,b")
+        // A boolean child shows nothing.
+        XCTAssertEqual(kinds.map { pyreonChildText($0) }, ["1", "2", "0.5", "a", "", "calm", ""])
+        // An optional in an optional, as a read of a map of such values gives.
+        let cells: [String: Any?] = ["none": nil, "two": 2.0]
+        XCTAssertEqual(["none", "two", "other"].map { pyreonChildText(cells[$0] as Any?) }, ["", "2", ""])
+    }
+
+    func testTruthOfSeveralKinds() {
+        XCTAssertTrue(kinds.dropLast().allSatisfy { pyreonTruthy($0) })
+        let falsy: [Any?] = [0, 0.0, -0.0, Double.nan, "", false, Tone.none, nil]
+        XCTAssertFalse(falsy.contains { pyreonTruthy($0) })
+        XCTAssertTrue(pyreonTruthy([Int]() as Any?))
+    }
+
+    func testEqualityAndKeysOfSeveralKinds() {
+        let same: [(Any?, Any?)] = [(1, 1.0), ("calm", Tone.calm), (Tone.calm, Tone.calm), (nil, nil), (true, true)]
+        for (a, b) in same {
+            XCTAssertTrue(pyreonSame(a, b))
+            XCTAssertEqual(a.pyreonKey, b.pyreonKey)
+        }
+        let different: [(Any?, Any?)] = [(1, "1"), (1, true), (0, nil), ("", nil), (Tone.calm, Tone.none)]
+        for (a, b) in different {
+            XCTAssertFalse(pyreonSame(a, b))
+            XCTAssertNotEqual(a.pyreonKey, b.pyreonKey)
+        }
+        XCTAssertFalse(pyreonSame(Double.nan, Double.nan))
+    }
 }

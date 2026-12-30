@@ -39,14 +39,14 @@ describe('Inferred array element types', () => {
     expect(t('heterogeneous')).toEqual({ kind: 'unknown' }) // mixed → Any
   })
 
-  it('Swift: typed arrays; Double promotes whole numbers (15 → 15.0); mixed → Any', () => {
+  it('Swift: typed arrays; Double promotes whole numbers (15 → 15.0); mixed → a list of any value', () => {
     const out = transform(SRC, { target: 'swift' }).code
     expect(out).toContain('var ints: [Int] = [1, 2, 3]')
     expect(out).toContain('var rates: [Double] = [12.5, 8.3]')
     expect(out).toContain('var mixed_nums: [Double] = [12.5, 8.3, 15.0]')
     expect(out).toContain('var names: [String] = ["x", "y"]')
     expect(out).toContain('var flags: [Bool] = [true, false]')
-    expect(out).toContain('var heterogeneous: Any = [1, "x"]')
+    expect(out).toContain('var heterogeneous: [Any?] = ([1, "x"] as [Any?])')
   })
 
   it('Kotlin: typed lists; Double promotes whole numbers (15 → 15.0)', () => {

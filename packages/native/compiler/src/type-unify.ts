@@ -18,17 +18,15 @@ export function unifyTypes(types: readonly TypeIR[]): TypeIR | undefined {
   const values: TypeIR[] = []
   const nils: TypeIR[] = []
   for (const t of types) split(t, values, nils)
-  let value = values[0]
-  if (value === undefined) return undefined
-  for (const v of values.slice(1)) {
-    value = unifyValues(value, v)
-    if (value === undefined) return undefined
-  }
-  if (nils.length === 0) return value
+  const value = types.some(isAny) ? anyOf(values) : values.reduce<TypeIR | undefined>((all, v) => (all === undefined ? undefined : unifyValues(all, v)), values[0])
+  if (value === undefined || nils.length === 0) return value
   const nilKinds = [...new Map(nils.map((n) => [n.kind, n])).values()]
 
-  return { kind: 'union', branches: [value, ...nilKinds] }
+  return { kind: 'union', branches: [...(value.kind === 'union' ? value.branches : [value]), ...nilKinds] }
 }
+
+/** The type of `values` where one of them is of several kinds already: any value goes there, but one nobody can type. */
+const anyOf = (values: readonly TypeIR[]): TypeIR | undefined => (values.every((v) => v.kind !== 'unknown' || isAny(v)) ? ANY : undefined)
 
 function split(t: TypeIR, values: TypeIR[], nils: TypeIR[]): void {
   if (t.kind === 'union') {
@@ -78,11 +76,13 @@ const PRIMITIVES = new Set(['string', 'number', 'boolean'])
  * conversion the emitters do not make: the same type; an integer LITERAL into a `Double` (the emitters widen
  * literals, not expressions: `return n` beside `return 0.5` is an `Int` expression in a `Double` function); a nil
  * into an optional; an array whose elements fit (an empty literal fits any typed array); a string literal into a
- * string enum (out-of-union values have their own warning). An unknown type fits nothing.
+ * string enum (out-of-union values have their own warning); anything into a slot of several kinds. An unknown type fits
+ * nothing.
  */
 export function fits(valueIn: TypeIR, slotIn: TypeIR, expr?: ExprIR): boolean {
   const value = nativePrimitive(valueIn)
   const slot = nativePrimitive(slotIn)
+  if (isAny(slot)) return (value.kind === 'union' ? value.branches : [value]).every((v) => (isNil(v) ? takesNil(slot) : v.kind !== 'unknown' || isAny(v)))
   let e = expr
   while (e?.kind === 'paren') e = e.inner
   // `[]` infers no element; it is a new empty list of whatever typed array takes it.
@@ -101,6 +101,9 @@ export function fits(valueIn: TypeIR, slotIn: TypeIR, expr?: ExprIR): boolean {
 function isNil(t: TypeIR): boolean {
   return t.kind === 'null' || t.kind === 'undefined'
 }
+
+/** Whether `null` and `undefined` go into a slot of type `t`: it says so, or it is `unknown`. */
+const takesNil = (t: TypeIR): boolean => (t.kind === 'union' ? t.branches.some(takesNil) : isNil(t) || t.kind === 'unknown')
 
 /** A value into an optional or a union slot: a nil needs a nil branch, anything else some value branch. */
 function fitsUnionSlot(value: TypeIR, slot: Extract<TypeIR, { kind: 'union' }>, e: ExprIR | undefined): boolean {
@@ -281,4 +284,35 @@ export function widenLiteralForSlot(value: ExprIR, slot: TypeIR): void {
   while (x.kind === 'paren') x = x.inner
   if (x.kind === 'unary' && x.op === '-') x = x.argument
   if (x.kind === 'literal' && typeof x.value === 'number') x.float = true
+}
+
+const SCALARS: ReadonlySet<string> = new Set(['boolean', 'number', 'string'])
+
+/** The type of a value of several kinds. */
+export const ANY: TypeIR = { kind: 'union', branches: [{ kind: 'string' }, { kind: 'number' }, { kind: 'boolean' }] }
+
+/**
+ * Whether a value of type `t` can be of several kinds: the source says so (`unknown`), or it is a number, a string or a
+ * boolean by turns (`string | number`, `number | false | null`). No native type is that, so it is `Any?` on both platforms.
+ */
+export function isAny(t: TypeIR): boolean {
+  if (t.kind !== 'union') return t.kind === 'unknown' && t.isAny === true
+  const values = t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+
+  return values.some(isAny) || (values.every((b) => SCALARS.has(b.kind)) && new Set(values.map((b) => b.kind)).size > 1)
+}
+
+/**
+ * The type of a value that is one of `types` when they have no common native type: `string | number | null` for a text,
+ * a number and a `null`. Undefined when one of them is more than a text, a number, a boolean or a nil.
+ */
+export function severalKinds(types: readonly TypeIR[]): TypeIR | undefined {
+  const values: TypeIR[] = []
+  const nils: TypeIR[] = []
+  for (const t of types) split(t, values, nils)
+  if (!values.every((v) => SCALARS.has(v.kind) || isAny(v))) return undefined
+  const kinds = values.some(isAny) ? [ANY] : [...SCALARS].flatMap((kind) => unifyTypes(values.filter((v) => v.kind === kind)) ?? [])
+  const missing = [...new Map(nils.map((n) => [n.kind, n])).values()]
+
+  return { kind: 'union', branches: [...kinds.flatMap((t) => (t.kind === 'union' ? t.branches : [t])), ...missing] }
 }

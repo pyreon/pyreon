@@ -172,7 +172,7 @@ describe('emit-time warning de-duplication and the guards that suppress it', () 
 import { signal, computed } from '@pyreon/reactivity'
 export function App() {
   const n = signal(0)
-  const s = signal('x')
+  const s = signal({ v: 'x' })
   const a = computed(() => n() && s())
   const b = computed(() => n() && s())
   return (<Stack><Text>{() => \`\${String(a())}\${String(b())}\`}</Text></Stack>)

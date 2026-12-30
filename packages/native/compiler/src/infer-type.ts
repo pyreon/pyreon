@@ -21,9 +21,10 @@
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
-import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
+import { ANY, fits, fullyKnown, isAny, sameType, typesClash, unifyTypes } from './type-unify'
 import { functionTypes, holdsFunctions } from './function-types'
-import { logicalValueType } from './logical-value'
+import { choiceOfKinds, logicalValueType } from './logical-value'
+import { isMixed, listOfSeveralKinds } from './mixed-text'
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
@@ -1047,7 +1048,7 @@ export const functionPathIn = (t: TypeIR, structs: readonly StructIR[]): string 
 
 /** Where a type holds a value that can be of several kinds (`cells: (string | number)[]`, `note: unknown`), as `functionPathIn`. */
 export const severalKindsPathIn = (t: TypeIR, structs: readonly StructIR[]): string | undefined =>
-  pathIn(t, structs, (x) => (x.kind === 'unknown' && x.isAny === true) || unionOfSeveralKinds(x))
+  pathIn(t, structs, (x) => isAny(x) || unionOfSeveralKinds(x))
 
 const unionOfSeveralKinds = (t: TypeIR): boolean => t.kind === 'union' && t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined').length > 1
 
@@ -1167,6 +1168,8 @@ export function typeIsOptional(t: TypeIR): boolean {
 export function unwrapOptionalType(t: TypeIR): TypeIR {
   if (t.kind !== 'union') return t
   const nonNull = t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined')
+  if (nonNull.length > 1 && isAny(t)) return { kind: 'union', branches: nonNull }
+
   return nonNull.length === 1 ? nonNull[0]! : t
 }
 
@@ -1576,16 +1579,36 @@ function changesLocal(stmts: readonly StatementIR[], name: string): boolean {
  * as TypeScript narrows it.
  */
 export function keepsWrittenOptional(s: Extract<StatementIR, { kind: 'let' }>, initial: TypeIR, ctx: InferenceCtx): boolean {
-  if (s.declaredType === undefined || s.mutable !== true || !typeIsOptional(s.declaredType) || typeIsOptional(initial)) return false
+  if (s.declaredType === undefined || s.mutable !== true) return false
+  // `let v: string | number = 1`, which a later write makes a string.
+  if (isAny(s.declaredType)) return true
+  if (!typeIsOptional(s.declaredType) || typeIsOptional(initial)) return false
 
   return (nilLocalWrites.get(s) ?? []).some((v) => isNilLiteral(v) || typeIsOptional(inferType(v, ctx)))
+}
+
+/** `const xs: (string | number)[] = [1]`, which takes a string later. */
+const isListOfAny = (t: TypeIR): boolean => t.kind === 'array' && isAny(t.element)
+
+/**
+ * The types of an arrow's parameters while its body is emitted. One that nothing types is still a name of its own: a
+ * signal of the component by the same name is not what it reads.
+ */
+export function arrowParamTypes(e: Extract<ExprIR, { kind: 'arrow' }>, ctx: InferenceCtx): readonly (readonly [string, TypeIR])[] {
+  return e.params.flatMap((name, i) => {
+    const type = e.paramTypes?.[i]
+    if (type !== undefined && (type.kind !== 'unknown' || isAny(type))) return [[name, type] as const]
+    const hides = !ctx.locals.has(name) && (ctx.signals.has(name) || ctx.computeds.has(name))
+
+    return hides ? [[name, { kind: 'unknown' }] as const] : []
+  })
 }
 
 /** The type a `let` binds: its value's (`initial`), or its annotation's where the value has none or a write needs it. */
 export function localBindingType(s: Extract<StatementIR, { kind: 'let' }>, initial: TypeIR, ctx: InferenceCtx): TypeIR {
   if (s.declaredType === undefined) return initial
   // Functions written one by one have the declared type together, whatever each of them names its parameters.
-  if (holdsFunctions(s.declaredType)) return s.declaredType
+  if (holdsFunctions(s.declaredType) || isListOfAny(s.declaredType)) return s.declaredType
 
   return initial.kind === 'unknown' || keepsWrittenOptional(s, initial, ctx) ? annotatedBindingType(s.declaredType, ctx.enums) : initial
 }
@@ -2123,7 +2146,7 @@ export function mapFromPairsTypeProblem(t: TypeIR): string | null {
  * The type a method is looked up on. In a chain (`text()?.trim()`, `a?.b.slice(0)`) the method runs on a value that is
  * there: the `undefined` of the receiver ends the chain, and `inferType` adds it to the result.
  */
-function methodReceiverType(callee: Extract<ExprIR, { kind: 'member' }>, ctx: InferenceCtx): TypeIR {
+export function methodReceiverType(callee: Extract<ExprIR, { kind: 'member' }>, ctx: InferenceCtx): TypeIR {
   const type = inferType(callee.object, ctx)
 
   return callee.optional === true || exprHasOptionalLink(callee.object) ? unwrapOptionalType(type) : type
@@ -2353,7 +2376,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // Zero-arg call on a bare identifier is the canonical signal /
       // computed read shape: `count()` reads signal `count`. Walk the
       // callee identifier and look up the type.
-      if (expr.callee.kind === 'identifier' && expr.args.length === 0) {
+      if (expr.callee.kind === 'identifier' && expr.args.length === 0 && functionTypes(ctx.locals.get(expr.callee.name)).length === 0) {
         const sig = ctx.signals.get(expr.callee.name)
         if (sig) return sig
         const cmp = ctx.computeds.get(expr.callee.name)
@@ -2580,7 +2603,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
                 } else {
                   bodyType = inferType(cb.body, scratch)
                 }
-                if (bodyType.kind !== 'unknown') return { kind: 'array', element: bodyType }
+                if (bodyType.kind !== 'unknown' || isAny(bodyType)) return { kind: 'array', element: bodyType }
               }
 
               return { kind: 'array', element: { kind: 'unknown' } }
@@ -3024,16 +3047,20 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         // ("value of optional type 'Int?' must be unwrapped"). This affects the
         // whole idiomatic optional-consumption family: `.at()`, `.find()`,
         // `.findLast()`, `fetch.data() ?? []`, a store/optional read `?? def`.)
-        const unwrapped = unwrapOptionalType(inferType(expr.left, ctx))
+        const left = inferType(expr.left, ctx)
+        const unwrapped = unwrapOptionalType(left)
         // When the left resolves to a concrete non-optional type, that's the
         // result. Otherwise the fallback (right) carries the type — the more
         // literal side (`quotes.data() ?? []` → the `[]` array type).
         // `a ?? null` (the web's undefined → null) is still optional: the fallback IS the absence. `a ?? undefined`
         // (null → undefined) is too, with the nil the source wrote.
-        if (expr.right.kind === 'literal' && expr.right.value === null && unwrapped.kind !== 'unknown') {
+        if (expr.right.kind === 'literal' && expr.right.value === null && unwrapped.kind !== 'unknown' && !isAny(unwrapped)) {
           return { kind: 'union', branches: [unwrapped, expr.right.undefined === true ? { kind: 'undefined' } : { kind: 'null' }] }
         }
         const fallback = inferType(expr.right, ctx)
+        if (isAny(unwrapped)) return withNils(ANY, nilKindsOf(fallback))
+        const either = typeIsOptional(left) ? choiceOfKinds(unwrapped, fallback, ctx) : undefined
+        if (either !== undefined) return either
         if (unwrapped.kind !== 'unknown' && !typeIsOptional(unwrapped)) {
           // `s ?? maybe(1)`: a fallback that may be a nil leaves the result one, with the fallback's nils.
           const nils = nilKindsOf(fallback)
@@ -3093,6 +3120,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // const holding it lost its optionality (a schema read its nil as neither).
       const withNil = ternaryWithNil(expr.then, t, expr.otherwise, o)
       if (withNil !== undefined) return withNil
+      if (isAny(t) || isAny(o)) return unifyTypes([t, o]) ?? { kind: 'unknown' }
       if (t.kind === o.kind) {
         // Mixed Int/Double numeric branches — `cond ? 1 : 2.5` unifies to
         // Double in JS (and Swift, which types both integer + float LITERAL
@@ -3126,7 +3154,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       if (isLiteralOfStruct(t, expr.otherwise, ctx)) return t
       if (isLiteralOfStruct(o, expr.then, ctx)) return o
 
-      return { kind: 'unknown' }
+      return choiceOfKinds(t, o, ctx) ?? { kind: 'unknown' }
     }
     case 'update':
       // `x++` / `x--` — operates on numbers in valid JS; result is
@@ -3183,6 +3211,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           ? { kind: 'array', element: expr.elementType }
           : { kind: 'unknown' }
       }
+      if (els.some((el) => isMixed(el, ctx))) return listOfSeveralKinds(els, ctx)
       let elemType: TypeIR | undefined
       // The nils an element can only be (`[u(1), 'x']`, a nil-only helper's result beside a string): the array is
       // of the others' type made optional (`(string | undefined)[]`), as the web's is.
@@ -3213,14 +3242,14 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         const own = nilKindsOf(t)
         if (own.null) nils.add('null')
         if (own.undefined) nils.add('undefined')
-        t = unwrapOptionalType(t)
-        if (t.kind === 'unknown') return { kind: 'unknown' }
+        t = normalizeNumericAlias(unwrapOptionalType(t))
+        if (t.kind === 'unknown') return listOfSeveralKinds(els, ctx)
         if (elemType === undefined) elemType = t
         // An integer beside a fractional number (`[0.5, 2]`) is one JS number: the array is fractional (#5199).
         else if (elemType.kind === 'number' && t.kind === 'number') elemType = elemType.float === true || t.float === true ? { kind: 'number', float: true } : elemType
         else if (JSON.stringify(elemType) !== JSON.stringify(t)) {
           // Two functions that differ in their parameters or result are both something to call.
-          if (elemType.kind !== 'function' || t.kind !== 'function') return { kind: 'unknown' }
+          if (elemType.kind !== 'function' || t.kind !== 'function') return listOfSeveralKinds(els, ctx)
           elemType = ANY_FUNCTION
         }
       }

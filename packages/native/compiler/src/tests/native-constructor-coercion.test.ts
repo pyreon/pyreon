@@ -105,7 +105,7 @@ export function App(){
   // Guard — an unresolvable arg type must WARN + keep the raw emit (loud
   // build failure), never silently drop or guess.
   it('warns + keeps the raw emit when the arg type cannot be inferred', () => {
-    const src = N(`  const out = computed(() => Boolean(n() > 2 ? "a" : 0))`)
+    const src = N(`  const out = computed(() => Boolean(n() > 2 ? { a: 1 } : 0))`)
     const rs = transform(src, { target: 'swift' })
     expect(rs.warnings.some((w) => w.includes('Boolean('))).toBe(true)
     expect(rs.code).toContain('Boolean(')

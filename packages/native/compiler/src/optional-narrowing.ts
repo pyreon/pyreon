@@ -30,10 +30,11 @@ import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
 import { cloneIr } from './source-location'
 import { forEachNestedStatement } from './statement-lists'
+import { isAny } from './type-unify'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /** The extra JS-falsy test a TRUTHINESS check needs beyond `!= nil`. */
-export type TruthExtra = 'string' | 'number' | 'boolean' | null
+export type TruthExtra = 'any' | 'string' | 'number' | 'boolean' | null
 
 export interface Narrowing {
   /** The optional expression as written (`books`, `sel()`, `b.tags`). */
@@ -94,7 +95,7 @@ function truthOf(t: TypeIR): TruthExtra {
   if (t.kind === 'number') return 'number'
   if (t.kind === 'boolean') return 'boolean'
 
-  return null
+  return isAny(t) ? 'any' : null
 }
 
 /**

@@ -46,7 +46,7 @@ describe('new Map(pairs): what is not the pairs idiom is named', () => {
 
 describe('new Map<K, V>() with a value that has no native type names it', () => {
   it.each([
-    ['an array of a union', 'const m = new Map<string, (string | number)[]>()', '`new Map<K, a union[]>()`'],
+    ['an array of a union', 'const m = new Map<string, (string[] | number)[]>()', '`new Map<K, a union[]>()`'],
     ['an optional', 'const m = new Map<string, boolean | null>()', '`new Map<K, a union>()`'],
   ])('%s', (_label, stmt, text) => {
     expect(transform(body(stmt), { target: 'swift' }).warnings.join('\n')).toContain(text)

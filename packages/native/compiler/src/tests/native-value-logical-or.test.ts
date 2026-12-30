@@ -6,8 +6,8 @@
 //
 // The left operand is evaluated ONCE (a call is bound first; a signal is read where it stands) and the right only when
 // the left is falsy, exactly as JS does. Falsy is `""` for a string, `0` for an int, `0` or NaN for a double. A text
-// child asks for a text, so there `&&` between two kinds gives one; as a value of its own it has no native type and
-// keeps the named warning.
+// child asks for a text, so there `&&` between two kinds gives one; as a value of its own it is `Any?`. A text beside
+// an object has no native value and keeps the named warning.
 import { describe, expect, it } from 'vitest'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
@@ -34,10 +34,10 @@ const STILL_WARNS = [
   "import { Text } from '@pyreon/primitives'",
   "import { computed, signal } from '@pyreon/reactivity'",
   'export function App() {',
-  "  const name = signal('')",
+  "  const row = signal({ name: 'a' })",
   '  const count = signal(0)',
-  '  const both = computed(() => count() && name())',
-  '  return <Text>{both()}</Text>',
+  '  const both = computed(() => count() && row())',
+  '  return <Text>{String(both())}</Text>',
   '}',
 ].join('\n')
 
@@ -58,7 +58,7 @@ describe('Swift', () => {
     expect(r.ok, r.ok ? '' : String(r.error)).toBe(true)
   })
 
-  it('&& over a non-boolean still warns by name', () => {
+  it('&& between a number and an object warns by name', () => {
     expect(transform(STILL_WARNS, { target: 'swift' }).warnings.join('\n')).toContain('`&&` with a non-boolean')
   })
 })
@@ -78,7 +78,7 @@ describe('Kotlin', () => {
     expect(r.ok, r.ok ? '' : String(r.error)).toBe(true)
   }, 180_000)
 
-  it('&& over a non-boolean still warns by name', () => {
+  it('&& between a number and an object warns by name', () => {
     expect(transform(STILL_WARNS, { target: 'kotlin' }).warnings.join('\n')).toContain('`&&` with a non-boolean')
   })
 })

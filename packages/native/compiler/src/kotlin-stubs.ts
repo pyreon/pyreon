@@ -1522,6 +1522,10 @@ fun pyreonNumberString(value: Number): String = ""
 // pyreonTruthy — JS truthiness of a fractional number: 0, NaN and null are falsy (PyreonNumber.kt).
 // Mirrors the real signature.
 fun pyreonTruthy(value: Double?): Boolean = false
+fun pyreonTruthy(value: Any?): Boolean = false
+fun pyreonSame(a: Any?, b: Any?): Boolean = false
+fun pyreonChildText(value: Any?): String = ""
+fun pyreonKey(value: Any?): Any = ""
 // pyreonNumIndexOf / pyreonNumLastIndexOf / pyreonNumIncludes — a numeric list search by value (PyreonNumber.kt).
 @Suppress("UNUSED_PARAMETER") fun pyreonNumIndexOf(xs: List<Number>, v: Number, from: Number = 0L): Long = -1L
 @Suppress("UNUSED_PARAMETER") fun pyreonNumLastIndexOf(xs: List<Number>, v: Number, from: Number? = null): Long = -1L

@@ -20,7 +20,7 @@ import { dateFieldWarning, kotlinDateSerializer } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { looseNilComparison, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
-import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
+import { absentSpelling, asReceiver, childTextCall, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
 import { type ComponentScopes, resolveComponentScopes, resolveModuleScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
@@ -73,10 +73,11 @@ import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
-import { anyType, givesFunctions, holdsFunctions } from './function-types'
+import { anyType, givesFunctions, holdsFunctions, listElementType } from './function-types'
 import { logicalValue, type LogicalValue } from './logical-value'
-import { mixedText } from './mixed-text'
+import { mixedValue, type MixedPlace } from './mixed-text'
 import { resolveFieldShape } from './field-shape'
+import { comparesAny, searchOfAny } from './same-value'
 import { resolveSelectOptions } from './select-shape'
 import {
   bindServices,
@@ -175,6 +176,7 @@ import {
 } from './expr-utils'
 import { guardedName } from './guard-reach'
 import {
+  arrowParamTypes,
   nilCoalesceTernary,
   buildArraySpreadConcat,
   buildInferenceCtx,
@@ -188,6 +190,7 @@ import {
   inferMapFromPairsType,
   inferReturnType,
   inferType,
+  methodReceiverType,
   mapFromPairsTypeProblem,
   normalizeNumericAlias,
   objectLengthRangeForm,
@@ -253,7 +256,7 @@ import {
 } from './integer-field-coercion'
 import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { argumentFitWarning, isAny, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -276,6 +279,7 @@ import {
   styleUsesPressedState,
 } from './style-to-native'
 import { recordEmptyValue } from './record-dot-read'
+import { keyOfRowIsAny } from './row-key'
 import {
   deniedShowsFallback,
   type FlatRouteEntry,
@@ -411,7 +415,8 @@ function kotlinElementText(t: TypeIR, v: string, depth: number): string | undefi
   if (n.kind === 'number' && n.float === true) return `pyreonNumberString(${v})`
   if (n.kind === 'array') return kotlinArrayText(n, v, '","', '.', depth + 1)
 
-  return undefined
+  // A string, a whole number, a boolean and a string union print as on the web by themselves.
+  return n.kind === 'unknown' || n.kind === 'union' ? `pyreonOptionalText(${v}, "")` : undefined
 }
 
 /** The web's text of an array (`String(xs)`, `${xs}`, `'a' + xs`, `xs.toString()`, `xs.join(sep)`). */
@@ -2618,7 +2623,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf<${nullableType}>(null) }`
     }
 
-    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf${givesFunctions(d.type) ? `<${typeStr}>` : ''}(${initial}) }`
+    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf${givesFunctions(d.type) || typeStr === 'Any?' ? `<${typeStr}>` : ''}(${initial}) }`
   }
   if (d.kind === 'function') {
     return emitKotlinFunction(d, ctx)
@@ -2817,9 +2822,16 @@ function kotlinExprIsAssignment(expr: string): boolean {
   return false
 }
 
+/** `<Any?>` for a list literal of several kinds: a list that is written later takes any value, as on the web. */
+function kotlinAnyElement(list: ExprIR): string {
+  const type = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin : inferType(list, _kotlinExprInferCtx)
+
+  return type.kind === 'array' && isAny(type.element) ? '<Any?>' : ''
+}
+
 /** Mirror of emit-swift's `swiftMixedText`. */
-function kotlinMixedText(e: ExprIR, indent: number, place: 'string' | 'child' = 'string'): string | undefined {
-  const mixed = mixedText(e, _kotlinExprInferCtx, place)
+function kotlinMixedText(e: ExprIR, indent: number, place: MixedPlace = 'string'): string | undefined {
+  const mixed = mixedValue(e, _kotlinExprInferCtx, place)
 
   return mixed === null ? undefined : emitKotlinLogicalValue(mixed, indent)
 }
@@ -2911,6 +2923,7 @@ function kotlinBoundSubject(n: Narrowing, indent: number): string {
   if (n.truth === 'string') return `${subj}?.takeIf { it.isNotEmpty() }`
   if (n.truth === 'number') return `${subj}?.takeIf { it.toDouble() != 0.0 }`
   if (n.truth === 'boolean') return `${subj}?.takeIf { it }`
+  if (n.truth === 'any') return `${subj}?.takeIf { pyreonTruthy(it) }`
 
   return subj
 }
@@ -3673,9 +3686,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         const kw = kotlinListKeyword(s)
         // A spread is not an element: the list it builds, made mutable.
         if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `${kw} ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
-        const els = s.expr.elements.map((el2) => emitKotlinExpr(el2, indent)).join(', ')
+        const els = s.expr.elements.map((el2) => kotlinMixedText(el2, indent, 'value') ?? emitKotlinExpr(el2, indent)).join(', ')
 
-        return `${kw} ${kotlinIdent(s.name)} = mutableListOf(${els})`
+        return `${kw} ${kotlinIdent(s.name)} = mutableListOf${withExpectedTypeKotlin(s.declaredType, () => kotlinAnyElement(s.expr))}(${els})`
       }
       // A NEW array from a call (`s.split(',')`, `xs.filter(f)`, `xs.map(f)`) that is then mutated: Kotlin's are
       // read-only `List`s with no `add`. Nothing else holds it, so a mutable copy is the same value.
@@ -3700,7 +3713,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
             : ''
       // (Its value is an optional string now that `flag ? undefined : 'off'` is typed, so it is kept for the enum too.)
       const ann =
-        (emptyLiteral || holdsFunctions(s.declaredType) || keepsOptional || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
+        (emptyLiteral || holdsFunctions(s.declaredType) || keepsOptional || (s.mutable === true && s.declaredType !== undefined && isAny(s.declaredType)) || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
           ? `: ${annType}`
           : ''
       const prevTyped = _typedLambdaLet
@@ -4101,7 +4114,7 @@ export function kotlinType(t: TypeIR, ctx?: KotlinCtx, signalName?: string): str
     case 'set':
       return `MutableSet<${kotlinType(t.element, ctx)}>`
     case 'array':
-      return `List<${kotlinType(t.element, ctx, signalName)}>`
+      return `List<${listElementType(t.element, kotlinType(t.element, ctx, signalName))}>`
     case 'object': {
       // Anonymous object types are synthesized as named data classes per
       // component. Class name derives from the component + signal name:
@@ -4221,7 +4234,7 @@ function kotlinUnionType(
   // Only nils (a helper that returns only `null` / `undefined`): `Nothing?`, which every nullable type accepts.
   if (nonNullBranches.length === 0) return 'Nothing?'
 
-  return hasNullish ? 'Any?' : 'Any'
+  return hasNullish || isAny({ kind: 'union', branches }) ? 'Any?' : 'Any'
 }
 
 function synthesizeDataClassName(componentName: string, signalName?: string): string {
@@ -4542,7 +4555,7 @@ function kotlinCallbackParamBindings(e: ExprIR): [string, TypeIR][] {
   const prop = e.callee.property
   if (KOTLIN_ELEMENT_FIRST_CALLBACK_METHODS.has(prop) && cb.params.length >= 1) {
     const recvT = unwrapOptionalType(inferType(e.callee.object, _kotlinExprInferCtx))
-    if (recvT.kind !== 'array' || recvT.element.kind === 'unknown') return []
+    if (recvT.kind !== 'array' || (recvT.element.kind === 'unknown' && !isAny(recvT.element))) return []
     // The second param is the INDEX — bound too, or an outer binding of the same name (`const k = s.trim()`)
     // would type it, now that the element beside it is typed.
     const out: [string, TypeIR][] = [[cb.params[0]!, recvT.element]]
@@ -4776,6 +4789,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
     case 'call': {
       // What a call gives may be written for a union; its arguments are written for its parameters.
       if (_activeEnumType !== undefined) return withoutEnumContext(() => emitKotlinExpr(e, indent))
+      const search = searchOfAny(e, _kotlinExprInferCtx)
+      if (search !== null) return emitKotlinExpr(search, indent)
       if (isTypedArrow(e.callee)) return emitKotlinCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       if (_kotlinThrowCtx !== 'none' && !_kotlinRethrowingCalls.has(e)) {
         const throwingCallbacks = rethrowingCallbackArgs(e, _kotlinThrowingFns)
@@ -5742,7 +5757,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             if (e.args.length <= 1) {
               const sep = e.args.length === 1 ? argExprs[0]! : '","'
               // A number prints as JavaScript prints it: `2.0.toString()` is "2.0" where the web gives "2" (#5199).
-              const jt = inferType(e.callee.object, _kotlinExprInferCtx)
+              const jt = methodReceiverType(e.callee, _kotlinExprInferCtx)
               // Each element as the web's `String(x)` gives it: an absent one as "" (`[undefined, 'x'].join('-')` is
               // "-x"; Kotlin's is "null"), a Double as JavaScript prints it, a nested array as its elements joined by ",".
               if (jt.kind === 'array') return kotlinArrayText(jt, obj, sep, objDot)
@@ -6293,6 +6308,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // Through `pyreonIsAbsent`, which kotlinc cannot fold into an "always true" warning (`kotlinAbsentTest`).
       const nilCmp = strictNilComparison(e, (x) => inferType(x, _kotlinExprInferCtx)) ?? looseNilComparison(e, (x) => inferType(x, _kotlinExprInferCtx))
       if (nilCmp !== undefined) return `(${(e.op === '==') === nilCmp.sameKind ? '' : '!'}pyreonIsAbsent(${emitKotlinExpr(nilCmp.value, indent)}))`
+      if (comparesAny(e, _kotlinExprInferCtx)) return withoutEnumContext(() => `${e.op === '==' ? '' : '!'}pyreonSame(${emitKotlinExpr(e.left, indent)}, ${emitKotlinExpr(e.right, indent)})`)
       // Pyreon `===` / `!==` already coalesced to `==` / `!=` at parse;
       // Kotlin's `==` is structural-equality (matches what Pyreon source
       // expects). `!=` is the negation.
@@ -6560,7 +6576,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             .map(([k, v]) => `${emitKotlinExpr(k, indent)} to ${emitKotlinAgainst(_expectedTypeKotlin?.kind === 'map' ? _expectedTypeKotlin.value : undefined, v, indent)}`)
             .join(', ')
 
-          return `mutableMapOf(${body})`
+          return `mutableMapOf${e.valueType !== undefined && isAny(e.valueType) ? `<${kotlinType(e.keyType!)}, Any?>` : ''}(${body})`
         }
 
         return `mutableMapOf<${kotlinType(e.keyType!)}, ${kotlinType(e.valueType!)}>()`
@@ -6619,7 +6635,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
 
       // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an
       // enum-typed element goes through the String → enum funnel.
-      return `listOf(${e.elements.map((el) => emitKotlinAgainst(elT, asFloatLiteral(el, elT), indent)).join(', ')})`
+      return `listOf${kotlinAnyElement(e)}(${e.elements.map((el) => kotlinMixedText(el, indent, 'value') ?? emitKotlinAgainst(elT, asFloatLiteral(el, elT), indent)).join(', ')})`
     }
     case 'spread':
       // A bare spread node reaching the expr emitter is a CALL-ARGUMENT
@@ -6652,7 +6668,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         if (e.fields.length === 0) return `mutableMapOf<${kotlinType(mt.key)}, ${kotlinType(mt.value)}>()`
         const entries = e.fields.map((f) => kotlinMapEntry(f.name, f.value, mt, indent)).map(([k, v]) => `${k} to ${v}`)
 
-        return `mutableMapOf(${entries.join(', ')})`
+        return `mutableMapOf${isAny(mt.value) ? `<${kotlinType(mt.key)}, Any?>` : ''}(${entries.join(', ')})`
       }
       // Swift twin: a literal typed as a service's runtime struct is built by the service-argument funnel (#5105).
       const runtimeStruct = runtimeStructNamed(_expectedTypeKotlin)
@@ -7475,7 +7491,7 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   // An absent JSX text child renders nothing on the web; a present Double prints `7`, not `7.0` (the old `?: ""`
   // printed `7.0`). An optional — an optional chain, or a read the inference cannot type (a plugin's `q.data`) —
   // goes through `pyreonOptionalText`; a bare `${q.data}` printed `null` (optional-text.ts).
-  if (typeIsOptional(t) || isUntypedTextChild(t) || hasOptionalChain(expr)) return `\${${optionalTextCall(emitted, '')}}`
+  if (typeIsOptional(t) || isUntypedTextChild(t) || hasOptionalChain(expr)) return `\${${childTextCall(emitted, t)}}`
   // A Double prints as JavaScript does (`7`, not `7.0`) — see kotlinTemplatePart.
   if (t.kind === 'number' && t.float === true) return `\${pyreonNumberString(${emitted})}`
 
@@ -7965,7 +7981,10 @@ function emitKotlinFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
     else if (verdict.kind === 'no-id')
       _emitWarnings.push(forMissingByWarning(verdict.what, 'kotlin'))
   }
-  const idPath = kotlinKey
+  const rowT = each ? inferType(unwrapAccessorArrow(each.value), _kotlinExprInferCtx) : undefined
+  const rowElem = rowT?.kind === 'array' ? rowT.element : undefined
+  const keyIsAny = keyOfRowIsAny(rowElem, by?.value, _kotlinExprInferCtx)
+  const idPath = keyIsAny ? `pyreonKey(${kotlinKey})` : kotlinKey
 
   if (!renderArrow || renderArrow.expr.kind !== 'arrow') {
     return `LazyColumn {\n${' '.repeat(indent + 2)}items(${items}, key = { ${idPath} }) {}\n${' '.repeat(indent)}}`
@@ -7980,8 +7999,6 @@ function emitKotlinFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   // rationale (an unknown row type silently mis-lowers `.length` there).
   // Kotlin's own emit is unaffected today, but the two inference ctxs must
   // stay in step or the next type-dependent lowering diverges by target.
-  const rowT = each ? inferType(unwrapAccessorArrow(each.value), _kotlinExprInferCtx) : undefined
-  const rowElem = rowT?.kind === 'array' ? rowT.element : undefined
   const hadRow = _kotlinExprInferCtx.locals.has(param)
   const prevRow = _kotlinExprInferCtx.locals.get(param)
   if (rowElem !== undefined) _kotlinExprInferCtx.locals.set(param, rowElem)
@@ -8011,7 +8028,8 @@ function emitKotlinFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   // updates, as `items(key = …)` does for the lazy form.
   if (e.attrs.some((a) => a.kind === 'attr' && a.name === FOR_EAGER_ATTR)) {
     const rowName = kotlinIdent(param)
-    const keyExpr = idPath === 'it' ? rowName : idPath.startsWith('it.') ? `${rowName}.${idPath.slice(3)}` : rowName
+    const rowKey = kotlinKey.startsWith('it.') ? `${rowName}.${kotlinKey.slice(3)}` : rowName
+    const keyExpr = keyIsAny ? `pyreonKey(${rowKey})` : rowKey
     return (
       `for (${rowName} in ${items}) {\n` +
       `${' '.repeat(indent + 2)}key(${keyExpr}) {\n` +
@@ -12088,9 +12106,7 @@ function withKotlinArrowTypes(e: Extract<ExprIR, { kind: 'arrow' }>, result: Typ
   // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded, `n`
   // inferred unknown and every numeric use converted it again (`n.toDouble()` on a Double — kotlinc's "redundant call of
   // conversion method").
-  const seeded = (e.paramTypes ?? []).flatMap((t, i) =>
-    t !== undefined && t.kind !== 'unknown' && e.params[i] !== undefined ? [[e.params[i]!, t] as const] : [],
-  )
+  const seeded = arrowParamTypes(e, _kotlinExprInferCtx)
   const paramCtx = _kotlinExprInferCtx
   const restore = seeded.map(([n]) => [n, paramCtx.locals.has(n), paramCtx.locals.get(n)] as const)
   for (const [n, t] of seeded) paramCtx.locals.set(n, t)

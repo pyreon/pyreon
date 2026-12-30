@@ -21,7 +21,7 @@ import { callbackProp } from './handler-call'
 import { inferType, localBindingType, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { unparenExpr } from './render-slots'
 import { effectsOf } from './statement-operators'
-import { fullyKnown } from './type-unify'
+import { fullyKnown, isAny } from './type-unify'
 import type { AttrIR, ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR, TypeIR } from './types'
 
 type Arrow = Extract<ExprIR, { kind: 'arrow' }>
@@ -69,7 +69,7 @@ function asCondition(e: ExprIR, ctx: InferenceCtx): ExprIR {
   if (e.kind === 'ternary') return { ...e, then: asCondition(e.then, ctx), otherwise: asCondition(e.otherwise, ctx) }
   if (e.kind === 'logical' && e.op !== '??') return { ...e, left: asCondition(e.left, ctx), right: asCondition(e.right, ctx) }
   const type = inferType(e, ctx)
-  if (!isKnown(type) || type.kind === 'boolean') return e
+  if (type.kind === 'boolean' || (type.kind === 'unknown' && !isAny(type))) return e
   // The emitters see less of an object without a declared type than this pass does.
   if (!optionalLiteralCasts.has(e)) optionalLiteralCasts.set(e, type)
 

@@ -181,11 +181,9 @@ ${body}
     expect(warningsOf('export function f(v: any, b: boolean) { return Opt.parse({ id: "i", extra: b ? v : undefined }) }')).toEqual([])
   })
 
-  it('warns by name for `a && b` with a non-boolean `b` (no native lowering), not for a boolean one', () => {
-    // The compiler's own `&&` warning names every non-boolean operand, plain or optional (the plugin adds none).
+  it('takes `a && b` as the value it is on the web: the string or `false`', () => {
     for (const t of ['string', 'string | undefined', 'string | null']) {
-      const ws = warningsOf(`export function f(v: ${t}, b: boolean) { return Opt.parse({ id: "i", tag: b && v }) }`)
-      expect(ws.filter((w) => w.includes('non-boolean'))).toHaveLength(1)
+      expect(warningsOf(`export function f(v: ${t}, b: boolean) { return Opt.parse({ id: "i", tag: b && v }) }`), t).toEqual([])
     }
     const Bool = 'export const B = zodSchema(z.object({ ok: z.boolean() }))\n'
     expect(warningsOf(`${Bool}export function f(a: boolean, b: boolean) { return B.parse({ ok: a && b }) }`)).toEqual([])

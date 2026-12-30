@@ -8,7 +8,7 @@ import { basename } from 'node:path'
 import { refuseDefaultsDroppedByFunctionValue } from './function-value-defaults'
 import { eitherNilTest, markNilOnlyHelperType } from './nil-only'
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
-import { computedReturnsDisagreeWarning } from './type-unify'
+import { computedReturnsDisagreeWarning, isAny } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
 import { aliasedValueLocalWarnings, describeAccess, freshArrayCall, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
@@ -8756,6 +8756,7 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
       }
       if (unique.length === 1) return unique[0]!
 
+
       return { kind: 'union', branches: unique }
     }
     case 'TSTypeReference': {
@@ -9030,7 +9031,7 @@ function tryParseMapFromPairs(
 }
 
 function isNativeMapValueType(t: TypeIR, ctx: ParseCtx): boolean {
-  if (t.kind === 'number' || t.kind === 'string' || t.kind === 'boolean') return true
+  if (t.kind === 'number' || t.kind === 'string' || t.kind === 'boolean' || isAny(t)) return true
   if (t.kind === 'array') return isNativeMapValueType(t.element, ctx)
   if (t.kind === 'typeRef' && t.args.length === 0) {
     return ctx.objectTypeAliases.has(t.name) || ctx.enumTypeNames.has(t.name)
@@ -9980,8 +9981,10 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         }
         if (shapeOk && entries.length > 0) {
           const keyType = inferTypeFromInitial(entries[0]![0])
-          const valueType = inferTypeFromInitial(entries[0]![1])
-          if (isNativeScalarType(keyType) && isNativeScalarType(valueType)) {
+          const written = typeArgs.length === 2 ? parseTypeAnnotation(typeArgs[1]!, ctx) : undefined
+          // `new Map<string, string | number>([['a', 1]])` takes a string later: the first entry says nothing of that.
+          const valueType = written !== undefined && isAny(written) ? written : inferTypeFromInitial(entries[0]![1])
+          if (isNativeScalarType(keyType) && (isNativeScalarType(valueType) || isAny(valueType))) {
             return { kind: 'new-collection', collection: 'map', keyType, valueType, entries }
           }
         }

@@ -1,0 +1,101 @@
+// One module of pure logic, run three ways by native-text-of-several-kinds.test.ts: on the web, in Swift, in Kotlin.
+// A case is a function `c_…` that gives a text; its helpers stand above it.
+
+// The text of a list: nested, with missing elements, of several kinds.
+export function c_list_text(): string { const xs = [1, 2]; return `${xs}` + '|' + String(xs) + '|' + 'a' + xs }
+export function c_nested_join(): string { return [[1, 2], [3]].join(';') + '|' + String([[1, 2.5], [3]]) }
+export function c_optional_join(): string { const xs: (string | undefined)[] = ['a', undefined, 'c']; return xs.join('-') }
+function f(xs: number[]): string { return xs.join(';') }
+export function c_mixed_param(): string { return f([0.5, 2]) }
+export function c_mixed_literal(): string { const n = 2; const b = n > 1; return [n, b, 'x'].join(',') }
+export function c_mixed_literal_nils(): string { const xs = [1, 2]; return [xs.indexOf(1), xs.includes(2), undefined, null, 2.5, 'q'].join(',') }
+export function c_mixed_text(): string { const xs = [1, 'a', true]; return String(xs) + '|' + `${xs}` }
+function show(v: unknown): string { return `${v}` }
+function two(): number[] { return [1, 2] }
+export function c_unknown_list(): string { return show(two()) + '|' + show([0.5, 1]) + '|' + show(['a', 'b']) }
+export function c_array_text(): string { const xs = [1, 2]; const s = ['a', 'b']; return `${xs}|${s}|` + String(xs) + '|' + xs + '|' + xs.toString() + '|' + [true, false] }
+export function c_nested(): string { const xs = [[1, 2], [3]]; return xs.join(';') + '|' + String(xs) + '|' + [[[1], [2]], [[3]]].join('-') + '|' + [['a', 'b'], []].join('+') }
+function num(n: number): number | undefined { return n > 5 ? n : undefined }
+export function c_optional_elements(): string { const xs = [num(1), num(7)]; const t = [1, undefined, 3]; const u = ['a', null, 'c']; return xs.join(',') + '|' + String(xs) + '|' + t.join('-') + '|' + u.join('-') + `|${xs}` }
+export function c_mixed(): string { const n = 2; const b = n > 1; return [n, b, 'x'].join(',') + '|' + String([1, 'a', true]) + '|' + `${['z', 0.5, false]}` + '|' + ['s', 1].join('') }
+export function c_mixed_absent(): string { const a = num(1); const b = num(7); return [a, 'x', b].join(',') + '|' + ['x', null, 2, undefined].join('-') + '|' + [a, b].join() }
+export function c_mixed_nested(): string { return [1, ['a', 2], [true, [3, 'b']]].join('-') }
+function half(xs: number[]): string { return xs.join('/') }
+export function c_half(): string { return half([0.5, 2]) + '|' + half([1, 2]) + '|' + [0.5, 2].join(',') + '|' + [1, 2.5] }
+function list(n: number): number[] | undefined { return n > 1 ? [n, n + 1] : undefined }
+export function c_optional_list(): string { return String(list(1)) + '|' + String(list(2)) + `|${list(2)}|${list(0)}|` + 'x' + list(2) }
+export function c_chain(): string { return String(list(2)?.map((n) => n * 2).join('-')) + '|' + (list(0)?.map((n) => n * 2).join('-') ?? 'none') + '|' + (list(2)?.join('+') ?? 'none') }
+type K = 'a-b' | 'c'
+function kinds(): K[] { return ['a-b', 'c'] }
+export function c_enums(): string { const ks = kinds(); return ks.join(',') + `|${ks}|` + String(ks) + '|' + [ks[0], 'z'].join(',') }
+export function c_mixed_const(): string { const parts = ['a', 1, true]; parts.push('b'); return parts.join(' ') + parts.length + parts.map((p) => String(p)).join('') }
+export function c_typed_mixed(): string { const parts: (string | number)[] = ['a', 1]; parts.push(2.5); parts.push('b'); return parts.join(' ') + '|' + parts.length + '|' + String(parts) }
+function line(parts: (string | number | undefined)[]): string { return parts.join('_') + '.' }
+export function c_mixed_param2(): string { return line(['a', 1, undefined]) + line([]) }
+export function c_filter_boolean(): string { const on = num(7) !== undefined; return ['a', on && 'b', !on && 'c', num(1) && 'd'].filter(Boolean).join(' ') }
+export function c_map_mixed(): string { return [1, 2, 3].map((n) => (n > 1 ? n : 'one')).join(',') + '|' + [1, 2].map((n) => [n, 'x']).join(';') }
+
+// A value of several kinds that the source declares: its text, its truth, what it equals.
+type Cell = string | number
+function text(v: Cell): string { return `<${v}>` + String(v) + v }
+export function c_param_text(): string { return text('a') + text(1) + text(2.5) }
+function texts(vs: Cell[]): string { return vs.map((c) => String(c)).join(',') + '|' + vs.map((c) => `<${c}>`).join('') + '|' + vs[0] + '|' + vs.join('-') }
+export function c_list_param(): string { return texts(['a', 1, 2.5]) + texts([]) }
+type Row = { cell: Cell; more: Cell[]; note?: Cell | null }
+function row(r: Row): string { return `${r.cell} ${r.more.length} ${r.note ?? '-'};` }
+export function c_field(): string { return row({ cell: 1, more: ['a', 2] }) + row({ cell: 'b', more: [], note: null }) + row({ cell: 'c', more: [], note: 3 }) }
+export function c_local(): string { let y: Cell = 1; const a = `${y}`; y = 'c'; let z: unknown; const b = `${z}`; z = 'a'; let w: Cell | null = null; const c = `${w}`; w = 3; return `${a}${b}${c}${y}${z}${w}` }
+export function c_list_local(): string { const xs: Cell[] = [1]; xs.push('a'); const ys: Cell[] = []; ys.push(2); let zs: unknown[] = ['q']; zs = [...zs, 4]; return `${xs.join('-')}|${ys.join('-')}|${zs.join('-')}|${xs}` }
+export function c_list_methods(): string { const cells: Cell[] = ['a', 1, 2]; const [a, b] = cells; return [...cells].reverse().join() + '|' + cells.concat([1]).join() + '|' + cells.slice(1).join() + '|' + cells.at(-1) + cells[0] + a + b }
+export function c_record(): string { const r: Record<string, Cell> = { a: 1 }; r['b'] = 'x'; return `${r['a']}|${r['b']}|${r['c']}|${Object.values(r).join('-')}|${Object.keys(r)}|${r['c'] ? 'there' : 'none'}|${r['a'] ? 'there' : 'none'}` }
+export function c_map(): string { const m = new Map<string, Cell>([['a', 1]]); m.set('b', 'x'); const n = new Map<string, Cell>(); n.set('z', 0); return `${m.get('a')}|${m.get('b')}|${m.get('z')}|${n.get('z')}|${m.size}` }
+function same(a: Cell, b: Cell): boolean { return a === b }
+function kind(v: Cell): string { return v === 'x' ? 'text' : v === 1 ? 'one' : v !== 2 ? 'other' : 'two' }
+export function c_equal(): string { return [same('x', 'x'), same('1', 1), same(1, 1), same(2, 1), same(0.5, 0.5), kind('x'), kind(1), kind('1'), kind(2)].join() }
+function is(v: unknown): string { return `${v === 0}${v === ''}${v === false}${v !== true}${v === null || v === undefined}` }
+export function c_equal_unknown(): string { return [is(null), is(undefined), is(0), is(''), is(false), is(true), is('a')].join() }
+function at(v: string | number): string { const n = 1; const s = 'a'; const h = 2.5; return `${v === n}${s === v}${v === h}` }
+export function c_equal_typed(): string { return [1, 'a', 2.5].map((v) => at(v)).join() }
+function find(vs: Cell[], v: Cell): string { return `${vs.includes(v)}${vs.indexOf(v)}${vs.filter((x) => x === v).length}${vs.some((x) => x === 'a')}` }
+export function c_search(): string { return [find(['a', 1, 'a'], 'a'), find(['a', 1], 1), find([], 1), find(['1'], 1)].join(' ') + ['x', 2].includes('x') + ['x', 2].indexOf(2) }
+function pick(v: Cell): string { switch (v) { case 'x': case 'y': return 'letter'; case 1: return 'one'; case 2: return 'two'; default: return 'more' } }
+export function c_switch(): string { return ['x', 'y', 1, 2, 3].map((v) => pick(v)).join() }
+function truth(v?: Cell): string { if (!v) return 'no'; return v ? `yes ${v}` : 'never' }
+export function c_truth(): string { return [truth('a'), truth(''), truth(0), truth(1), truth(undefined)].join() }
+function there(v: Cell | null | undefined): string { return v == null ? 'none' : v === 'x' ? 'X' : String(v) }
+export function c_nil_tests(): string { return [there(1), there('x'), there(null), there(undefined)].join() }
+function or(v: Cell): string { return `${v || 'none'}` }
+function nn(v?: Cell): string { return `${v ?? 'none'}` }
+function and(v: Cell): string { return `${v && 'set'}` }
+export function c_operators(): string { return [or('a'), or(0), or(''), or(2), nn('b'), nn(), nn(0), and('q'), and(0)].join() }
+function one(on: boolean): Cell { return on ? 1 : 'x' }
+function first(vs: Cell[]): Cell | null { return vs.length > 0 ? vs[0]! : null }
+function other(v: Cell) { return v || 'x' }
+export function c_result(): string { return `${one(true)}|${one(false)}|${first(['a', 1])}|${first([])}|${other('q')}|${other(0)}` }
+function use(f: (v: Cell) => string): string { return f('a') + f(1) }
+function make(f: () => Cell): string { const v = f(); return v ? `${v}` : 'none' }
+export function c_callback(): string { return use((v) => `${v}!`) + use((v) => 'x') + make(() => 2) + make(() => 'm') }
+function flag(v: string | number | boolean): string { return v === true ? 'yes' : v === false ? 'no' : `${v}` }
+export function c_boolean(): string { return `${flag(true)}${flag(false)}${flag('a')}${flag(1)}` }
+function size(v: number | 'auto'): string { return v === 'auto' ? 'grow' : `${v}px` }
+export function c_literal_union(): string { return [size('auto'), size(10)].join() }
+function held(n: number): string { const some = n && 'rows'; const none = n || 'none'; const few = n > 2 ? n : 'few'; return `${some},${none},${few},${some ? 'yes' : 'no'},${none === 'none'},${few === 3}` }
+export function c_choice_held(): string { return [held(0), held(1), held(3)].join(' ') }
+function absent(a?: string, b?: number): string { const x = b ?? 'none'; const y = a ?? b; const z = b && a; const w = (a ?? b) || 'last'; return `${x},${y},${z},${w},${y ? 'yes' : 'no'}` }
+export function c_choice_absent(): string { return [absent(), absent('a'), absent(undefined, 2)].join(' ') }
+let left = 0
+function step(): number { left += 1; return left > 1 ? left : 0 }
+function pick2(): string { const v = step() || 'first'; return `${v};` }
+export function c_choice_once(): string { const text = pick2() + pick2() + pick2(); return text + left }
+function orText(n: number) { return n || 'zero' }
+function andText(n: number) { return n && 'two' }
+export function c_choice_result(): string { return `${orText(0)}|${orText(2)}|${andText(2)}|${andText(0)}|${andText(2) === 'two'}|${orText(0) || 'x'}` }
+type Side = 'left' | 'far-right'
+function side(n: number): Side { return n > 1 ? 'far-right' : 'left' }
+function sizeOf(n: number): string { const v = n > 1 ? side(n) : n; const w2 = side(n) || n; return `${v}${v === 'far-right'}${w2}${w2 === 'left'}` }
+export function c_choice_union(): string { return [sizeOf(0), sizeOf(2)].join() }
+function cond(n: number, v?: string): string { let r = ''; if (n && v) r += 'both '; if (n || v) r += 'one '; const b = n > 0 && v; if (b) r = r + b; if (!(n && v)) r += 'not'; return r }
+export function c_choice_condition(): string { return [cond(0), cond(1), cond(1, 'a'), cond(1, '')].join() }
+export function c_choice_list(): string { return [2, 0, 5].map((n) => n && 'q').join('-') + '|' + [2, 0].map((n) => (n > 1 ? n : 'few')).join('-') }
+function show2(v: unknown): string { return `<${v}>` }
+export function c_choice_argument(): string { return show2(1 > 0 && 'x') + show2(0 || 2) + show2(null ?? 'n') + show2([1].length && 'len') }

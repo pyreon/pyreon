@@ -1914,6 +1914,13 @@ public func pyreonNumberString(_ v: Int) -> String { "" }
 // Mirrors the real overload pair.
 public func pyreonTruthy(_ v: Double) -> Bool { false }
 public func pyreonTruthy(_ v: Double?) -> Bool { false }
+public func pyreonTruthy(_ v: Any?) -> Bool { false }
+// pyreonSame — JS \`===\` for values whose kind is known only when the program runs (PyreonNumber.swift).
+public func pyreonSame(_ a: Any?, _ b: Any?) -> Bool { false }
+// pyreonChildText — the text of a child of such a value (PyreonNumber.swift).
+public func pyreonChildText(_ v: Any?) -> String { "" }
+// pyreonKey — the key of a row by such a value (PyreonNumber.swift).
+extension Optional where Wrapped == Any { public var pyreonKey: AnyHashable { "" } }
 // pyreonNumIndexOf / pyreonNumLastIndexOf / pyreonNumIncludes — a numeric array search by value (PyreonNumber.swift).
 public func pyreonNumIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Int { -1 }
 public func pyreonNumIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Int { -1 }

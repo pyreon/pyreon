@@ -44,7 +44,7 @@ describe('P1 — ternary empty-array branch unification', () => {
   it('Swift: `cond ? [1, 2] : []` infers [Int], not Any', () => {
     const code = sw(A(`  const out = computed(() => nums().length > 1 ? [1, 2] : [])`))
     expect(code).toContain('var out: [Int] {')
-    expect(code).not.toContain('var out: Any {')
+    expect(code).not.toContain('var out: Any')
   })
   it('Swift: the mirrored `cond ? [] : [9]` unifies too', () => {
     expect(sw(A(`  const out = computed(() => nums().length > 1 ? [] : [9])`))).toContain(
@@ -63,12 +63,12 @@ describe('P1 — ternary empty-array branch unification', () => {
   })
 
   // Controls — the unification is scoped to empty-array LITERAL branches.
-  it('control: same-kind branches unchanged; mixed scalar branches stay Any', () => {
+  it('control: same-kind branches unchanged; mixed scalar branches are a value of several kinds', () => {
     expect(sw(A(`  const out = computed(() => nums().length > 1 ? 1 : 2)`, 'String(out())'))).toContain(
       'var out: Int {',
     )
     expect(sw(A(`  const out = computed(() => nums().length > 1 ? 1 : "x")`, 'out()'))).toContain(
-      'var out: Any {',
+      'var out: Any? {',
     )
   })
   it('control: a TYPED empty branch (`[] as number[]`) keeps its own path', () => {

@@ -7,6 +7,7 @@
 // `pyreonOptionalText(value, absent)`, which prints the present value as the web does (a Double through
 // `pyreonNumberString`) and the absent one with the spelling the TypeScript type names.
 import { refuseEitherNilRead } from './nil-only'
+import { isAny } from './type-unify'
 import type { ExprIR, TypeIR } from './types'
 
 /**
@@ -42,7 +43,7 @@ export function interpolandAbsentSpelling(
   const own = absentSpelling(t)
   if (own !== null) return own
   // A value of any type (`v: unknown`) may be none.
-  if (t.kind === 'unknown' && t.isAny === true) return 'undefined'
+  if (isAny(t)) return 'undefined'
   // `a?.b.c` / `a?.m()` is absent whenever `a` is, whatever the inference says about `c`.
   if (hasOptionalChain(expr)) return 'undefined'
   if (
@@ -62,7 +63,6 @@ export function interpolandAbsentSpelling(
 export function optionalTextCall(emitted: string, spelling: 'undefined' | 'null' | ''): string {
   return `pyreonOptionalText(${emitted}, "${spelling}")`
 }
-
 
 /** Whether `expr` reads through an optional chain (`a?.b`, `a?.m()`) anywhere along its receiver path. */
 export function hasOptionalChain(expr: ExprIR): boolean {
@@ -91,7 +91,12 @@ export function hasOptionalChain(expr: ExprIR): boolean {
  * typecheck gate names any optional left.
  */
 export function isUntypedTextChild(t: TypeIR): boolean {
-  return t.kind === 'unknown' || t.kind === 'typeRef' || t.kind === 'object'
+  return t.kind === 'unknown' || t.kind === 'typeRef' || t.kind === 'object' || isAny(t)
+}
+
+/** The text of a JSX child of type `t` that may be absent, or a boolean where it can be of several kinds: neither shows. */
+export function childTextCall(emitted: string, t: TypeIR): string {
+  return isAny(t) ? `pyreonChildText(${emitted})` : optionalTextCall(emitted, '')
 }
 
 /** `text`, the emit of `expr`, as the receiver of a member call: an operator form (a ternary, `a ?? b`) in parentheses. */

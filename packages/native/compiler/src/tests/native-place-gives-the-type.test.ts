@@ -229,9 +229,9 @@ describe('a place without one type', () => {
     }
   })
 
-  it('an operator whose value has no single type natively is named', () => {
+  it('an operator whose value no native type holds is named', () => {
     for (const target of TARGETS) {
-      expect(warningsOf('export function A() { const on = signal(true); const n = signal(1); const x = (on() && n()) || \'end\'; return <Text>{x}</Text> }', target).join('\n'), target).toMatch(/does NOT lower to iOS or Android/)
+      expect(warningsOf('export function A() { const on = signal(true); const row = signal({ n: 1 }); const x = on() && row(); return <Text>{String(x)}</Text> }', target).join('\n'), target).toMatch(/does NOT lower to iOS or Android/)
     }
   })
 })

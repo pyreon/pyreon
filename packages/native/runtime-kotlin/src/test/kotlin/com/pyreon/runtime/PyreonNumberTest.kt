@@ -32,5 +32,39 @@ fun main() {
     check(pyreonRound(Double.NaN).isNaN()) { "round(NaN)" }
     check(pyreonRound(Double.POSITIVE_INFINITY) == Double.POSITIVE_INFINITY) { "round(Infinity)" }
     check((pyreonRound(Double.NaN) + 1.0).toLong() == 0L) { "round(NaN) + 1 stored" }
+    severalKinds()
     println("[PyreonNumberTest] all smoke tests passed")
+}
+
+private enum class Tone(val rawValue: String) {
+    Calm("calm"),
+    None("");
+
+    override fun toString(): String = rawValue
+}
+
+private fun expectTexts(got: List<String>, vararg want: String) {
+    check(got == want.toList()) { "should be ${want.toList()}, got=$got" }
+}
+
+/** A value whose kind is known only when the program runs reads as on the web. */
+private fun severalKinds() {
+    val kinds = listOf<Any?>(1L, 2.0, 0.5, "a", true, Tone.Calm, null)
+    expectTexts(kinds.map { pyreonOptionalText(it, "undefined") }, "1", "2", "0.5", "a", "true", "calm", "undefined")
+    expectTexts(listOf(pyreonOptionalText(listOf(1L, null, listOf(2.0, "b")), "null")), "1,,2,b")
+    // A boolean child shows nothing.
+    expectTexts(kinds.map { pyreonChildText(it) }, "1", "2", "0.5", "a", "", "calm", "")
+
+    for (value in kinds.dropLast(1) + listOf(emptyList<Long>())) check(pyreonTruthy(value)) { "$value is truthy" }
+    for (value in listOf<Any?>(0L, 0.0, -0.0, Double.NaN, "", false, Tone.None, null)) check(!pyreonTruthy(value)) { "$value is falsy" }
+
+    for ((a, b) in listOf<Pair<Any?, Any?>>(1L to 1.0, "calm" to Tone.Calm, Tone.Calm to Tone.Calm, null to null, true to true)) {
+        check(pyreonSame(a, b)) { "$a === $b" }
+        check(pyreonKey(a) == pyreonKey(b)) { "$a and $b are one key" }
+    }
+    for ((a, b) in listOf<Pair<Any?, Any?>>(1L to "1", 1L to true, 0L to null, "" to null, Tone.Calm to Tone.None)) {
+        check(!pyreonSame(a, b)) { "$a !== $b" }
+        check(pyreonKey(a) != pyreonKey(b)) { "$a and $b are two keys" }
+    }
+    check(!pyreonSame(Double.NaN, Double.NaN)) { "NaN !== NaN" }
 }

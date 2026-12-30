@@ -5,8 +5,9 @@
  * (`optional-narrowing.ts`).
  *
  * The value has one native type or none: what is left of `a` when the test fails (`''`, `0`, `undefined`), or when it
- * holds (`string | undefined` is a string), beside the type of `b`. Two booleans stay the operator. Operands without a
- * common type (`false | string`) have no native value: the emitters name them (`nonBooleanLogicalWarning`).
+ * holds (`string | undefined` is a string), beside the type of `b`. Two booleans stay the operator. Operands of two kinds
+ * (`false | string`) are a value of several kinds (`severalKinds`). An object beside a text or a boolean has no native
+ * value: the emitters name it (`nonBooleanLogicalWarning`).
  */
 
 import { madeIdentifier } from './binding'
@@ -15,7 +16,7 @@ import { nilKindsOf, nilLiteralKind, nilOnlyKind } from './nil-only'
 import { isNarrowablePath } from './optional-narrowing'
 import { unparenExpr } from './render-slots'
 import { truthTest } from './truthiness'
-import { unifyTypes } from './type-unify'
+import { ANY, isAny, severalKinds, unifyTypes } from './type-unify'
 import type { ExprIR, TypeIR } from './types'
 
 type Logical = Extract<ExprIR, { kind: 'logical' }>
@@ -38,6 +39,7 @@ function firstOperandFirst(e: Logical): Logical {
 
 /** The values of `t` that are falsy, by type: a string can be `''` and an object cannot. Undefined for a type nobody knows. */
 function falsyPart(t: TypeIR): readonly TypeIR[] | undefined {
+  if (isAny(t)) return [t]
   switch (t.kind) {
     case 'unknown':
       return undefined
@@ -59,6 +61,7 @@ function falsyPart(t: TypeIR): readonly TypeIR[] | undefined {
 
 /** The values of `t` that are truthy, by type. */
 function truthyPart(t: TypeIR): readonly TypeIR[] {
+  if (isAny(t)) return [ANY]
   if (t.kind === 'union') return t.branches.flatMap(truthyPart)
 
   return t.kind === 'null' || t.kind === 'undefined' ? [] : [t]
@@ -71,7 +74,7 @@ function literalTruth(left: ExprIR): boolean | undefined {
   return x.kind === 'literal' ? Boolean(x.value) : undefined
 }
 
-/** The type of `a && b` or `a || b`, or undefined for two booleans and for operands that have no common native type. */
+/** The type of `a && b` or `a || b`, or undefined for two booleans and for operands that no native type holds. */
 export function logicalValueType(logical: Logical, ctx: InferenceCtx): TypeIR | undefined {
   const e = firstOperandFirst(logical)
   if (e.op === '??') return undefined
@@ -89,7 +92,23 @@ export function logicalValueType(logical: Logical, ctx: InferenceCtx): TypeIR | 
   const slot = unifyTypes(kept)
   if (slot !== undefined && isWrittenFor(slot, e.right, ctx)) return slot
 
-  return unifyTypes([...kept, right])
+  const types = [...kept, right]
+
+  return unifyTypes(types) ?? severalKinds(types.map((t) => plainType(t, ctx)))
+}
+
+/** `t` by its plain names: a case of a string union is the string it is, and `Double` a number. */
+export function plainType(t: TypeIR, ctx: InferenceCtx): TypeIR {
+  if (namedEnum(t, ctx.enums) !== undefined) return typeIsOptional(t) ? { kind: 'union', branches: [{ kind: 'string' }, { kind: 'undefined' }] } : { kind: 'string' }
+
+  return t.kind === 'union' ? { kind: 'union', branches: t.branches.map(normalizeNumericAlias) } : normalizeNumericAlias(t)
+}
+
+/** The type of a value that is an `a` or a `b` of another kind (`n > 1 ? n : 'few'`), or undefined when one native type holds both. */
+export function choiceOfKinds(a: TypeIR, b: TypeIR, ctx: InferenceCtx): TypeIR | undefined {
+  const types = [a, b].map((t) => plainType(t, ctx))
+
+  return unifyTypes(types) === undefined ? severalKinds(types) : undefined
 }
 
 /** Whether `value` is a literal written for `slot`: a case of its string union, an object of its struct. */

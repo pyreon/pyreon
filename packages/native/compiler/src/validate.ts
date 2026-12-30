@@ -389,6 +389,9 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'pyreonNumberString', file: 'PyreonNumber.swift' },
   // `!x` / `Boolean(x)` / a condition on a fractional number (truthiness.ts).
   { name: 'pyreonTruthy', file: 'PyreonNumber.swift' },
+  { name: 'pyreonSame', file: 'PyreonNumber.swift' },
+  { name: 'pyreonChildText', file: 'PyreonNumber.swift' },
+  { name: 'pyreonKey', file: 'PyreonNumber.swift' },
   { name: 'pyreonNumIndexOf', file: 'PyreonNumber.swift' },
   { name: 'pyreonNumLastIndexOf', file: 'PyreonNumber.swift' },
   { name: 'pyreonNumIncludes', file: 'PyreonNumber.swift' },

@@ -6,6 +6,7 @@
  * optional string or boolean tested presence only (`!''` and `!false` gave `false`), `Boolean(v)` on an optional
  * boolean likewise, and no form saw `NaN`.
  */
+import { isAny } from './type-unify'
 import type { ExprIR, TypeIR } from './types'
 import { inferType, namedEnum, normalizeNumericAlias, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { isNarrowablePath } from './optional-narrowing'
@@ -13,9 +14,9 @@ import { unparenExpr } from './render-slots'
 
 /**
  * How a value's truthiness is tested: by its own value (`int`, `double`, `string`, `boolean`), by presence, or not at
- * all (`constant`: a literal, folded at compile time).
+ * all (`constant`: a literal, folded at compile time). `any`: the value says itself what it is when the program runs.
  */
-export type TruthKind = 'boolean' | 'int' | 'double' | 'string' | 'presence' | 'constant'
+export type TruthKind = 'any' | 'boolean' | 'int' | 'double' | 'string' | 'presence' | 'constant'
 
 export interface TruthTest {
   /** The value tested, with every leading `!` stripped. */
@@ -101,6 +102,7 @@ function literalTruth(e: ExprIR, ctx: InferenceCtx): boolean | undefined {
 }
 
 function truthKindOf(t: TypeIR, optional: boolean): TruthKind | null {
+  if (isAny(t)) return 'any'
   if (t.kind === 'boolean') return 'boolean'
   if (t.kind === 'string') return 'string'
   // A native integer is never NaN; a `Double` may be.
@@ -131,6 +133,7 @@ export function swiftTruth(t: TruthTest, s: TruthSubject): string {
     case 'int':
       if (t.optional) return yes ? `(${p} ?? 0) != 0` : `(${p} ?? 0) == 0`
       return yes ? `${p} != 0` : `${p} == 0`
+    case 'any':
     case 'double':
       // `pyreonTruthy` (PyreonNumber.swift) reads 0, NaN and nil as falsy, evaluating its argument once.
       return yes ? `pyreonTruthy(${s.raw})` : `!pyreonTruthy(${s.raw})`
@@ -162,9 +165,10 @@ export function kotlinTruth(t: TruthTest, s: TruthSubject & { stable: boolean; z
       return yes ? s.raw : `!${p}`
     case 'int':
       return kotlinIntTruth(t, p, s)
+    case 'any':
     case 'double':
       // `pyreonTruthy` (PyreonNumber.kt) reads 0, NaN and null as falsy.
-      if (t.optional && s.stable) return yes ? `${p} != null && pyreonTruthy(${p})` : `${p} == null || !pyreonTruthy(${p})`
+      if (t.kind === 'double' && t.optional && s.stable) return yes ? `${p} != null && pyreonTruthy(${p})` : `${p} == null || !pyreonTruthy(${p})`
       return yes ? `pyreonTruthy(${s.raw})` : `!pyreonTruthy(${s.raw})`
     case 'string':
       return kotlinStringTruth(t, p, s)

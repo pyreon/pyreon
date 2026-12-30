@@ -202,8 +202,8 @@ describe('parse.ts — type-alias residuals', () => {
 
   it('keeps a MULTI-branch core union type as-is when merging object branches', () => {
     const r = swift(`export type S = { a: string | number } | { a: string | number }` + APP)
-    expect(r.code).toContain('struct S: Codable {')
-    expect(r.code).toContain('var a: Any')
+    // A value of several kinds has no decoder of its own, so the struct stays out of JSON.
+    expect(r.code).toContain('struct S {\n  var a: Any?\n}')
   })
 })
 

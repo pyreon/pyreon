@@ -23,7 +23,7 @@ import { dateFieldWarning, swiftDateWrapper } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
-import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
+import { absentSpelling, asReceiver, childTextCall, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { callableNames, functionNames, namesDeclared, isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
 import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
@@ -45,10 +45,11 @@ import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
-import { anyType, holdsFunctions } from './function-types'
+import { anyType, holdsFunctions, listElementType } from './function-types'
 import { logicalValue, type LogicalValue } from './logical-value'
-import { mixedText } from './mixed-text'
+import { mixedValue, type MixedPlace } from './mixed-text'
 import { resolveFieldShape } from './field-shape'
+import { comparesAny, keyOfSeveralKindsWarning, searchOfAny } from './same-value'
 import { resolveSelectOptions } from './select-shape'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
 import { NO_FILE, type EffectFile } from './effect-names'
@@ -199,6 +200,7 @@ import {
   inferMapFromPairsType,
   inferReturnType,
   inferType,
+  methodReceiverType,
   mapFromPairsTypeProblem,
   normalizeNumericAlias,
   inferTypeValue,
@@ -223,6 +225,7 @@ import {
   isValueAccessorForFunction,
   enumTyping,
   annotatedBindingType,
+  arrowParamTypes,
   keepsWrittenOptional,
   localBindingType,
   mapAnnotation,
@@ -267,7 +270,7 @@ import {
 } from './integer-field-coercion'
 import { planMapSpread } from './map-spread'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { ANY, argumentFitWarning, fullyKnown, isAny, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -291,6 +294,7 @@ import {
   swiftTextTypographyModifiers,
 } from './style-to-native'
 import { recordEmptyValue } from './record-dot-read'
+import { keyOfRowIsAny } from './row-key'
 import {
   deniedShowsFallback,
   type FlatRouteEntry,
@@ -1736,13 +1740,14 @@ export function _peekSwiftEmitWarnings(): string[] {
   return [..._emitWarnings]
 }
 
-/** A computed property's Swift type text, warned when it still contains `Any` (#5212). */
+/** A computed property's Swift type text, warned when it still contains `Any` (#5212) for a value nobody could type. */
 function untypedComputedCheck(
   d: { name: string; type?: TypeIR | undefined; expr?: ExprIR | undefined; body?: readonly StatementIR[] | undefined },
   annotation: string,
   ctx: InferenceCtx,
+  type: TypeIR,
 ): string {
-  if (swiftAnnotationIsUntyped(annotation)) {
+  if (swiftAnnotationIsUntyped(annotation) && !isAny(type) && !fullyKnown(type)) {
     const w = untypedComputedWarning(d.name, d.type, annotation, declaredTypeCanFill(d, ctx))
     if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
   }
@@ -2213,7 +2218,7 @@ function emitSwiftModuleState(state: DeclIR[]): string {
       // struct its value emit used, as a component computed does. `Any` (or a tuple) failed the first field read.
       const annotated =
         t.kind === 'unknown' || isInlineObjectAnnotation(t) ? annotateComputedLiteral(d.name, d.expr, _activeInferCtx) : null
-      lines.push(`    var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftType(t), _activeInferCtx)} { ${value} }`)
+      lines.push(`    var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftType(t), _activeInferCtx, t)} { ${value} }`)
     }
   }
   lines.push('    private init() {}', '}')
@@ -3460,8 +3465,9 @@ function swiftElementText(t: TypeIR, v: string): string {
   if (n.kind === 'string') return v
   if (n.kind === 'number' && n.float === true) return `pyreonNumberString(${v})`
   if (n.kind === 'array') return swiftArrayText(n, v)
+  if (namedEnum(n, _enumTyping) !== undefined) return enumRawValue(v, false)
 
-  return `String(${v})`
+  return n.kind === 'number' || n.kind === 'boolean' ? `String(${v})` : `pyreonOptionalText(${v}, "")`
 }
 
 /** The web's text of an array (`String(xs)`, `${xs}`, `'a' + xs`, `xs.toString()`, `xs.join(sep)`). */
@@ -3856,7 +3862,7 @@ function emitSwiftDecl(
         ? annotateComputedLiteral(d.name, last.expr, inferCtx)
         : null
 
-    return [`private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx)} {`, bodyLines, `  }`].join('\n')
+    return [`private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx, inferred)} {`, bodyLines, `  }`].join('\n')
   }
   // Legacy single-expression shape — same pre-computed lookup. Inline any
   // referenced value-consts (body-local `let`s the struct-level computed
@@ -3870,7 +3876,7 @@ function emitSwiftDecl(
   const annotated = inferred.kind === 'unknown' ? annotateComputedLiteral(d.name, d.expr!, inferCtx) : null
   if (annotated === null && inferred.kind !== 'unknown') inferCtx.computeds.set(d.name, inferred)
 
-  return `private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx)} { ${value} }`
+  return `private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx, inferred)} { ${value} }`
 }
 
 /**
@@ -3903,10 +3909,19 @@ function annotateComputedLiteral(
 }
 
 /** The text of a value of two kinds (mixed-text.ts), or undefined for any other value. */
-function swiftMixedText(e: ExprIR, indent: number, place: 'string' | 'child' = 'string'): string | undefined {
-  const mixed = mixedText(e, _activeInferCtx, place)
+function swiftMixedText(e: ExprIR, indent: number, place: MixedPlace = 'string'): string | undefined {
+  const mixed = mixedValue(e, _activeInferCtx, place)
 
   return mixed === null ? undefined : emitSwiftLogicalValue(mixed, indent)
+}
+
+/** A choice between two kinds as a value (`Any?`), which Swift has to be told where the place does not say it. */
+function swiftMixedValue(e: Extract<ExprIR, { kind: 'logical' | 'ternary' }>, indent: number): string | undefined {
+  const isTold = _expectedType !== undefined && isAny(_expectedType)
+  if (isTold && e.kind === 'ternary') return undefined
+  const value = swiftMixedText(e, indent, 'value')
+
+  return value === undefined || isTold || value.startsWith('{') ? value : `(${value} as Any?)`
 }
 
 /** `a && b` / `a || b` as the operand it gives (logical-value.ts). */
@@ -3960,22 +3975,22 @@ function withSwiftLocals<T>(
 // a nil test, so every branch that TypeScript narrowed reads an unwrapped
 // BINDING here instead.
 
+/** The truth of the bound value `b`, by its kind. */
+const isTruthy = {
+  any: (b: string) => `pyreonTruthy(${b})`,
+  boolean: (b: string) => b,
+  number: (b: string) => `${b} != 0`,
+  string: (b: string) => `!${b}.isEmpty`,
+} as const
+
 /** The binding clause of an `if let` / `guard let`: `let x` / `let x = a.b`, plus the JS-truthiness check a string / number / boolean needs. */
 function swiftBindClause(n: Narrowing, binder: string, indent: number): string {
   const subj = emitSwiftExpr(n.subject, indent)
   if (n.truth !== null) noteTruthTest(n.subject, !n.presentWhenTrue, false)
   const b = swiftIdent(binder)
   const head = subj === b ? `let ${b}` : `let ${b} = ${subj}`
-  const extra =
-    n.truth === 'string'
-      ? `, !${b}.isEmpty`
-      : n.truth === 'number'
-        ? `, ${b} != 0`
-        : n.truth === 'boolean'
-          ? `, ${b}`
-          : ''
 
-  return head + extra
+  return n.truth === null ? head : `${head}, ${isTruthy[n.truth](b)}`
 }
 
 /** Name an optional that is re-read but is not a path (see `unnarrowableSubject`). */
@@ -3990,6 +4005,14 @@ function warnUnnarrowable(n: Narrowing, indent: number): void {
   const w = unnarrowableWarning(emitSwiftExpr(n.subject, indent), 'swift')
   if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
+
+/** What a truthiness test adds to the test for presence, by the kind of the value. */
+const KEEPS_TRUTHY = {
+  any: '.flatMap { pyreonTruthy($0) ? $0 : nil }',
+  boolean: '.flatMap { $0 ? true : nil }',
+  number: '.flatMap { $0 == 0 ? nil : $0 }',
+  string: '.flatMap { $0.isEmpty ? nil : $0 }',
+} as const
 
 /**
  * A VALUE ternary that narrows: `books === undefined ? 0 : books.length` →
@@ -4015,14 +4038,7 @@ function emitSwiftNarrowedTernary(
     warnUnnarrowable(n, indent)
     return null
   }
-  const filter =
-    n.truth === 'string'
-      ? '.flatMap { $0.isEmpty ? nil : $0 }'
-      : n.truth === 'number'
-        ? '.flatMap { $0 == 0 ? nil : $0 }'
-        : n.truth === 'boolean'
-          ? '.flatMap { $0 ? true : nil }'
-          : ''
+  const filter = n.truth === null ? '' : KEEPS_TRUTHY[n.truth]
   if (n.truth !== null) noteTruthTest(n.subject, !n.presentWhenTrue, false)
   const b = swiftIdent(binder)
   // An optional chain (`o?.items`) is parenthesized: `o?.items.map { … }` would chain `.map` onto the ARRAY.
@@ -5027,7 +5043,13 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           // the subject then, since the items of one case must bind the same names.
           const writes = c.tests.some((t) => expressionWrites(t).length > 0)
           const labels = c.tests
-            .map((t) => (writes ? `let __subject where __subject == ${emitSwiftExpr(t, indent)}` : emitSwiftExpr(t, indent)))
+            .map((t) =>
+              isAny(discT)
+                ? `let __subject where pyreonSame(__subject, ${emitSwiftExpr(t, indent)})`
+                : writes
+                  ? `let __subject where __subject == ${emitSwiftExpr(t, indent)}`
+                  : emitSwiftExpr(t, indent),
+            )
             .join(', ')
           _activeEnumType = prevEnum
 
@@ -5404,11 +5426,15 @@ export function swiftType(t: TypeIR, synth?: SwiftSynthCtx, declName?: string): 
     // follows a per-process-seeded hash). The ordered runtime twins keep the same spelling (literals, subscripts,
     // `insert` / `contains` / `removeValue`), so only the order changes — see `PyreonCollections.swift`.
     case 'map':
+      if (isAny(t.key)) pushEmitWarning(keyOfSeveralKindsWarning('Map'))
+
       return `PyreonMap<${swiftType(t.key, synth)}, ${swiftType(t.value, synth)}>`
     case 'set':
+      if (isAny(t.element)) pushEmitWarning(keyOfSeveralKindsWarning('Set'))
+
       return `PyreonSet<${swiftType(t.element, synth)}>`
     case 'array':
-      return `[${swiftType(t.element, synth, declName)}]`
+      return `[${listElementType(t.element, swiftType(t.element, synth, declName))}]`
     case 'object': {
       // Structural match against a DECLARED struct first (same lookup
       // the object-literal expression emit uses) so a prop typed
@@ -5530,7 +5556,7 @@ function swiftUnionType(branches: TypeIR[], synth?: SwiftSynthCtx, declName?: st
   // into an optional of whatever type the position needs.
   if (nonNullBranches.length === 0) return 'Never?'
   // Mixed-type union — Swift can't express it structurally; degrade.
-  return hasNullish ? 'Any?' : 'Any'
+  return hasNullish || isAny({ kind: 'union', branches }) ? 'Any?' : 'Any'
 }
 
 /**
@@ -5873,6 +5899,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
     case 'call': {
       // What a call gives may be written for a union; its arguments are written for its parameters.
       if (_activeEnumType !== undefined) return withoutEnumContext(() => emitSwiftExpr(e, indent))
+      const search = searchOfAny(e, _activeInferCtx)
+      if (search !== null) return emitSwiftExpr(search, indent)
       if (isTypedArrow(e.callee)) return emitSwiftCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       // `xs.map(s => { if (!s) throw new Error('bad'); return s.length })` inside a `throws` helper or a `do` body:
       // the error propagates out of the call, as it does on the web and in Kotlin. Before this, the closure was its
@@ -6945,13 +6973,12 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               // through `String.init` first (the emit's own long-documented
               // gap: it compiled clean in tests with String arrays and
               // failed SILENT on [Int] — caught by the idiom-sweep canary).
-              const jt = inferType(e.callee.object, _activeInferCtx)
+              const jt = methodReceiverType(e.callee, _activeInferCtx)
               // Each element as the web's `String(x)` gives it: an absent one as "" (`[undefined, 'x'].join('-')` is
               // "-x"), a Double as JavaScript prints it (`String(2.0)` is "2.0" in Swift, #5199), a nested array as its
-              // elements joined by ",". NOT `objDot`: a `?.` here would leave the chain optional and the trailing
-              // `.joined` would not type-check.
+              // elements joined by ",". After `?.` the whole chain runs on the list that is there.
               if (jt.kind === 'array' && (normalizeNumericAlias(jt.element).kind !== 'string' || absentSpelling(jt.element) !== null)) {
-                return swiftArrayText(jt, obj, sep)
+                return swiftArrayText(jt, `${obj}${objDot === '?.' ? '?' : ''}`, sep)
               }
 
               return `${obj}${objDot}joined(separator: ${sep})`
@@ -7701,6 +7728,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // When the kinds match it is `== nil` (true), else `!= nil` (false); the call still runs (nil-only.ts).
       const nilCmp = strictNilComparison(e, (x) => inferType(x, _activeInferCtx))
       if (nilCmp !== undefined) return `(${emitSwiftExpr(nilCmp.value, indent)} ${(e.op === '==') === nilCmp.sameKind ? '==' : '!='} nil)`
+      if (comparesAny(e, _activeInferCtx)) return withoutEnumContext(() => `${e.op === '==' ? '' : '!'}pyreonSame(${emitSwiftExpr(e.left, indent)}, ${emitSwiftExpr(e.right, indent)})`)
       // Pyreon `===` / `!==` already coalesced to `==` / `!=` at parse;
       // Swift takes them verbatim.
       //
@@ -7825,7 +7853,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
 
       return `${e.op}${emitSwiftExpr(e.argument, indent)}`
     }
-    case 'logical':
+    case 'logical': {
+      const mixed = swiftMixedValue(e, indent)
+      if (mixed !== undefined) return mixed
       // Parser-C: short-circuit logical. Swift `&&` / `||` semantics
       // match JS for the value types Pyreon signals carry. `??` is
       // Swift's own nil-coalescing, which binds TIGHTER than comparison,
@@ -7870,7 +7900,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       warnNonBooleanLogical(e.op, e.left, e.right, (x) => inferType(x, _activeInferCtx))
 
       return `${emitSwiftExpr(e.left, indent)} ${e.op} ${emitSwiftExpr(e.right, indent)}`
+    }
     case 'ternary': {
+      const mixed = swiftMixedValue(e, indent)
+      if (mixed !== undefined) return mixed
       {
         // `a !== undefined && b !== undefined ? a > b : false`: one nested ternary per test, each narrowing what follows (#5078).
         const nested = narrowingTernary(e, _activeInferCtx, _activePropsParamName)
@@ -8009,7 +8042,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // pins its type (an unannotated local, a chained read) Swift makes it a `Dictionary`, whose order is a
         // per-process hash (see `swiftMapLiteral`).
         if (e.entries && e.entries.length > 0) {
-          const mt = _expectedType?.kind === 'map' ? _expectedType : undefined
+          const ofAny = e.valueType !== undefined && isAny(e.valueType) ? { kind: 'map' as const, key: e.keyType!, value: e.valueType } : undefined
+          const mt = _expectedType?.kind === 'map' ? _expectedType : ofAny
           return swiftMapLiteral(
             e.entries.map(([k, v]) => [
               withExpectedType(mt?.key, () => emitSwiftExpr(k, indent)),
@@ -8021,7 +8055,12 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
 
         return `PyreonMap<${swiftType(e.keyType!)}, ${swiftType(e.valueType!)}>()`
       }
-      if (e.seed !== undefined) return `PyreonSet(${emitSwiftExpr(e.seed, indent)})`
+      if (e.seed !== undefined) {
+        const seed = inferType(e.seed, _activeInferCtx)
+        if (seed.kind === 'array' && isAny(seed.element)) pushEmitWarning(keyOfSeveralKindsWarning('Set'))
+
+        return `PyreonSet(${emitSwiftExpr(e.seed, indent)})`
+      }
       return `PyreonSet<${swiftType(e.elementType!)}>()`
     }
     case 'jsx-element':
@@ -8067,6 +8106,13 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // An always-absent element (`[u(1), 'x']`) is an optional of the others' type (nil-only.ts).
       const own = inferType(e, _activeInferCtx)
       const absentAs = own.kind === 'array' && nilOnlyKind(own.element) === undefined && absentSpelling(own.element) !== null
+
+      if (own.kind === 'array' && isAny(elT ?? own.element)) {
+        // Several kinds are a list of `Any?`: swiftc wants that written where no type is expected.
+        const values = e.elements.map((el) => swiftMixedText(el, indent, 'value') ?? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)))
+
+        return elT === undefined || listElementType(elT, swiftType(elT)) === 'Any?' ? `([${values.join(', ')}] as [Any?])` : `[${values.join(', ')}]`
+      }
 
       return `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
     }
@@ -8874,7 +8920,7 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   // cannot type (a plugin's `q.data`, which is optional until the query resolves) — goes through
   // `pyreonOptionalText`, which also prints a present Double as the web does; the old `.map { "\\($0)" }` printed
   // `7.0`, and a bare `"\\(q.data)"` printed `Optional(…)` / `nil` (optional-text.ts).
-  if (typeIsOptional(t) || isUntypedTextChild(t) || hasOptionalChain(expr)) return `\\(${optionalTextCall(emitted, '')})`
+  if (typeIsOptional(t) || isUntypedTextChild(t) || hasOptionalChain(expr)) return `\\(${childTextCall(emitted, t)})`
   // A Double prints as JavaScript does (`7`, not `7.0`) — see swiftTemplatePart.
   if (t.kind === 'number' && t.float === true) return `\\(pyreonNumberString(${emitted}))`
 
@@ -9534,7 +9580,9 @@ function emitSwiftFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numbe
     else if (verdict.kind === 'no-id')
       _emitWarnings.push(forMissingByWarning(verdict.what, 'swift'))
   }
-  const idPath = idKey
+  const rowT = each ? inferType(unwrapAccessorArrow(each.value), _activeInferCtx) : undefined
+  const rowElem = rowT?.kind === 'array' ? rowT.element : undefined
+  const idPath = keyOfRowIsAny(rowElem, by?.value, _activeInferCtx) ? `${idKey}.pyreonKey` : idKey
 
   if (!renderArrow || renderArrow.expr.kind !== 'arrow') {
     return `ForEach(${items}, id: \\.${idPath}) { _ in EmptyView() }`
@@ -9549,8 +9597,6 @@ function emitSwiftFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numbe
   // (UTF-16 units), so `<For each={names}>{(v) => v.length}` over a
   // `string[]` answered 3 on iOS where web and Android answer 4. Same
   // save/restore idiom as the `Array.from({length})` index-param seeding.
-  const rowT = each ? inferType(unwrapAccessorArrow(each.value), _activeInferCtx) : undefined
-  const rowElem = rowT?.kind === 'array' ? rowT.element : undefined
   const hadRow = _activeInferCtx.locals.has(param)
   const prevRow = _activeInferCtx.locals.get(param)
   if (rowElem !== undefined) _activeInferCtx.locals.set(param, rowElem)
@@ -13654,9 +13700,7 @@ function withSwiftArrowTypes(e: Extract<ExprIR, { kind: 'arrow' }>, result: Type
   // expression one): `(v: Double | undefined) => v === undefined ? v : f(v)` narrows `v` only when the inference knows
   // it is optional — unseeded, the else branch passed a `Double?` where a `Double` is required.
   const seedCtxs = _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
-  const seeded = (e.paramTypes ?? []).flatMap((t, i) =>
-    t !== undefined && t.kind !== 'unknown' && e.params[i] !== undefined ? [[e.params[i]!, t] as const] : [],
-  )
+  const seeded = arrowParamTypes(e, _activeInferCtx)
   const restore = seedCtxs.flatMap((c) => seeded.map(([n]) => [c, n, c.locals.has(n), c.locals.get(n)] as const))
   for (const c of seedCtxs) for (const [n, t] of seeded) c.locals.set(n, t)
   const outer = [_returnsFromTypedFunction, _currentReturnType] as const
@@ -13758,7 +13802,8 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
       }
       if (e.params.length === 0) return `{ ${typedNoParams() ?? ''}${swiftClosureResult(e.body, indent)} }`
 
-      const body = _returnsFromTypedFunction ? swiftTypedArgument(e.body, _currentReturnType, indent) : emitSwiftExpr(e.body, indent)
+      const mixed = standaloneClosure ? undefined : swiftMixedText(e.body, indent, 'value')
+      if (mixed !== undefined) return `{ ${swiftClosureParams()} -> ${swiftType(ANY)} in ${mixed} }`
 
       return `{ ${swiftClosureParams()} in ${swiftClosureResult(e.body, indent)} }`
     },
