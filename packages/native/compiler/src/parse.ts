@@ -2866,6 +2866,8 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
   const scratch: ParseCtx = {
     warnings: [],
     names: ctx.names,
+    importedItems: ctx.importedItems,
+    ownNames: ctx.ownNames,
     source: ctx.source,
     // Shared, not copied: this scratch ctx exists only to keep the alias pass's
     // warnings from double-firing, and the consts are read-only lookup either way.

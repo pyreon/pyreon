@@ -11,7 +11,7 @@
 //   - the module's own value exports (`exportedValueNames`): `export default <identifier>`, `export default function`,
 //     `export { a }`, and a re-export `export { b } from`, which declares nothing here.
 import { describe, expect, it } from 'vitest'
-import { compareBuildPaths, createModuleIndex, exportedValueNames } from '../module-index'
+import { AS_WRITTEN, compareBuildPaths, createModuleIndex, exportedValueNames } from '../module-index'
 import { parseSync } from 'oxc-parser'
 import { transformOrRefusal } from './first-party-plugins'
 
@@ -200,16 +200,15 @@ describe('compareBuildPaths', () => {
 describe('the module index itself', () => {
   it('a sibling whose parse throws is simply not known (and is not parsed twice)', () => {
     const index = createModuleIndex({ readModule: (p) => (p === '/x.tsx' ? 'export const a = 1' : undefined) })
-    const view = { key: 'v', rewrite: (t: string) => t, written: (name: string) => name, spelled: (name: string) => name }
     let calls = 0
     const parse = () => {
       calls++
       throw new Error('boom')
     }
-    expect(index.program('/x.tsx', view, parse)).toBeUndefined()
-    expect(index.program('/x.tsx', view, parse)).toBeUndefined()
+    expect(index.program('/x.tsx', AS_WRITTEN, parse)).toBeUndefined()
+    expect(index.program('/x.tsx', AS_WRITTEN, parse)).toBeUndefined()
     expect(calls).toBe(1)
-    expect(index.program('/missing.tsx', view, parse)).toBeUndefined()
+    expect(index.program('/missing.tsx', AS_WRITTEN, parse)).toBeUndefined()
     expect(calls).toBe(1)
   })
 })
