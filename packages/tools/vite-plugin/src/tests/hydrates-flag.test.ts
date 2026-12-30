@@ -12,6 +12,7 @@ import { build, type InlineConfig, type Plugin, type Rolldown } from 'vite'
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { HYDRATES_FLAG, mayHydrate } from '../hydrates-flag'
 import pyreon from '../index'
+import { packageNameOf } from '../pyreon-package-file'
 
 const WORKSPACE = resolve(import.meta.dirname, '../../../..')
 const PUBLISHED = ['core/core', 'core/reactivity', 'core/runtime-dom', 'core/server', 'core/router', 'core/head', 'core/runtime-server', 'core/sized-map', 'fundamentals/query']
@@ -238,6 +239,11 @@ describe('in doubt it stays in', () => {
     // A copy of Pyreon that was bundled before, with names of its own.
     expect(mayHydrate(chunks({ '/app/vendor/pyreon.js': { renderedExports: ['a', 'mount'] } }))).toBe(true)
   })
+})
+
+it('a module without a file belongs to no package, wherever the build runs', () => {
+  expect(packageNameOf(import.meta.filename)).toBe('@pyreon/vite-plugin')
+  expect(packageNameOf('\0virtual:start')).toBe('')
 })
 
 describe('where the app is not known the name stays, and all works as before', () => {
