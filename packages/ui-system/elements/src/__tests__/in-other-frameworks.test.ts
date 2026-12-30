@@ -7,11 +7,14 @@ import { h, type VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
+import { query } from '@pyreon/test-utils'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { compile, type Scope } from './_compiled-app'
 
 /** The state `a` of a component, as an app of the framework writes it. `change` gives it another value. */
 interface Layer {
+  /** Makes an element, as the JSX of the app does. */
+  jsx: (type: string, props: Record<string, unknown>) => VNodeChild
   state: () => string
   change: (next: string) => void
 }
@@ -20,20 +23,21 @@ interface Layer {
 const LAYERS: Record<string, () => Promise<Layer>> = {
   React: async () => {
     const { useState } = await import('@pyreon/react-compat')
+    const { jsx } = await import('@pyreon/react-compat/jsx-runtime')
 
-    return withSetter(() => useState('a'))
+    return withSetter(jsx, () => useState('a'))
   },
   Preact: async () => {
-    await import('@pyreon/preact-compat')
     const { useState } = await import('@pyreon/preact-compat/hooks')
+    const { jsx } = await import('@pyreon/preact-compat/jsx-runtime')
 
-    return withSetter(() => useState('a'))
+    return withSetter(jsx, () => useState('a'))
   },
   Vue: async () => {
     const { ref } = await import('@pyreon/vue-compat')
-    await import('@pyreon/vue-compat/jsx-runtime')
+    const { jsx } = await import('@pyreon/vue-compat/jsx-runtime')
 
-    return withSetter(() => {
+    return withSetter(jsx, () => {
       const state = ref('a')
 
       return [state.value, (next) => (state.value = next)]
@@ -41,9 +45,9 @@ const LAYERS: Record<string, () => Promise<Layer>> = {
   },
   Solid: async () => {
     const { createSignal } = await import('@pyreon/solid-compat')
-    await import('@pyreon/solid-compat/jsx-runtime')
+    const { jsx } = await import('@pyreon/solid-compat/jsx-runtime')
 
-    return withSetter(() => {
+    return withSetter(jsx, () => {
       const [state, set] = createSignal('a')
 
       return [state(), set]
@@ -51,10 +55,11 @@ const LAYERS: Record<string, () => Promise<Layer>> = {
   },
 }
 
-function withSetter(use: () => readonly [string, (next: string) => unknown]): Layer {
+function withSetter(jsx: Layer['jsx'], use: () => readonly [string, (next: string) => unknown]): Layer {
   let last: ((next: string) => unknown) | undefined
 
   return {
+    jsx,
     state: () => {
       const [now, set] = use()
       last = set
@@ -113,7 +118,7 @@ describe.each(Object.entries(LAYERS))('in an app of %s', (_name, load) => {
     const Panel = (): VNodeChild => {
       seen.push(turn())
 
-      return h('b', null, layer.state())
+      return layer.jsx('b', { children: layer.state() })
     }
     const root = await show(source, { Panel })
     expect(html(root)).toBe(page('a'))
@@ -146,6 +151,19 @@ describe.each(Object.entries(LAYERS))('in an app of %s', (_name, load) => {
     expect(html(root)).toBe(yes)
     expect(errors).not.toHaveBeenCalled()
   })
+})
+
+it.each(['React', 'Preact'])('an element of %s in <Util> keeps its own names for props and events', async (name) => {
+  const { jsx } = await LAYERS[name]!()
+  const typed: string[] = []
+  const field = jsx('input', { className: 'own', onChange: (event: Event) => typed.push((event.target as HTMLInputElement).value) })
+  const label = jsx('label', { htmlFor: 'a', children: 'text' })
+  const root = await show('<><Util className="hot">{field}</Util><Util className="hot">{label}</Util></>', { field, label })
+  expect(html(root)).toBe('<input class="own hot"><label class="hot" for="a">text</label>')
+  const input = query<HTMLInputElement>(root, 'input')
+  input.value = 'x'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(typed).toEqual(['x'])
 })
 
 /** The page of the server. */

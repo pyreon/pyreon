@@ -17,7 +17,7 @@ A child of `List` or `Iterator` means the same wherever it stands: alone, in an 
 - The hooks of a component without parameters run, also when it is the only child.
 - The number `0` is shown.
 
-In an app that is written for React, Preact, Vue or Solid, a component without parameters as the child of `List`, `Util` or `Overlay` has its hooks and keeps its state: `<List>{Panel}</List>` failed with "Hook called outside of a component render" in React.
+In an app that is written for React, Preact, Vue or Solid, a component without parameters as the child of `List`, `Util` or `Overlay` has its hooks and keeps its state: `<List>{Panel}</List>` failed with "Hook called outside of a component render" in React. An element of React or Preact in `Util` or `Overlay` keeps its own names for props and events: `onChange` runs with each key again.
 
 Write `<Panel />` for a component. `{Panel}` without parameters is a function that is read, so the panel is made again when a signal changes that it reads in its setup. Its effects and `onCleanup` callbacks of the time before end then.
 
