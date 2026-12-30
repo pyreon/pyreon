@@ -251,6 +251,12 @@ export interface DeclLifecycle {
   readonly earlyOrder?: number | undefined
   /** Swift modifier lines (`.onDisappear { x.dispose() }`) appended after the component's view body. */
   swift?(decl: ExtDecl, ctx: EmitContext): readonly string[]
+  /**
+   * Swift statements at the top of the component's `body`, in the order of the source. They run each time the body does,
+   * so a closure they hand over sees the props of that run; a stored property's initializer sees none. On Compose the
+   * declaration itself stands in the body.
+   */
+  swiftBody?(decl: ExtDecl, ctx: EmitContext): readonly string[]
   /** Compose effect lines (`DisposableEffect(x) { … }`) appended to the component body, after mount effects. */
   kotlin?(decl: ExtDecl, ctx: KotlinEmitContext): readonly string[]
 }

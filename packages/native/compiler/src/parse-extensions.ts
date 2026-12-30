@@ -9,12 +9,22 @@ import type { ComponentIR, DeclIR, ExprIR, TypeIR } from './types'
  */
 export interface ParseRefinementTarget {
   readonly components: ComponentIR[]
+  /** The structs of the file. An `external` one says the fields of a type of the plugin's own runtime. */
+  readonly structs: StructIR[]
   readonly helperFns: Extract<DeclIR, { kind: 'function' }>[]
   /**
    * For a place where the plugin's runtime calls a function with a value of its own type: `e` as an arrow, which takes
    * that type, when it names a function that `component` sees. `e` itself when it names none.
    */
   readonly arrowOf: (e: ExprIR, component: ComponentIR) => ExprIR
+  /**
+   * For an option that the plugin reads at compile time: the value that `e` stands for where `component` reads it, behind
+   * a constant, a field, a spread or a function of the file (`WrittenValues.valueOf`), and `e` itself when the source does
+   * not say more. A declaration that only such options read is left out afterwards. `bound` are the names that `e` gets
+   * from an arrow around it.
+   * @example valueOf(columns, component) // COLUMNS gives [{ id: 'name' }]
+   */
+  readonly valueOf: (e: ExprIR, component: ComponentIR, bound?: readonly string[]) => ExprIR
 }
 
 /**

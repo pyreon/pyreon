@@ -5,7 +5,8 @@
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
 import { madeElement, madeIdentifier } from './binding'
-import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
+import { calledFunction } from './called-function'
+import { componentReads, componentScope, followedValues, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { describeAccess, freshArrayCall } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
@@ -7024,6 +7025,7 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
       rowType: resolveKotlinRowTypeName,
       rowFields: resolveKotlinStructFields,
       inferType: (e) => inferType(e, _kotlinExprInferCtx),
+      called: (fn, args) => calledFunction(fn, args, kotlinHandlerScope(), _kotlinExprInferCtx),
       localLiteral: (name) => localObjectLiteral(name, _kotlinExprInferCtx),
       localShadowed: (name) => localShadowed(name, _kotlinExprInferCtx),
       helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name), (e, locals) => inferType(e, { ..._kotlinExprInferCtx, locals })),
@@ -7065,6 +7067,7 @@ const kotlinComponentInfo: ComponentInfo = {
   },
   isDeclared: (tag) => _componentNames.has(tag),
   reads: (body, params) => componentReads(body, params, _componentScope),
+  follows: (body, params) => followedValues(body, params, _componentScope),
 }
 
 /** The file's struct registry, as a plugin reads it. */

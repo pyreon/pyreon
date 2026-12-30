@@ -113,7 +113,7 @@ function webLines(): string[] {
     const d = new Date(m)
     const g = [d.getFullYear(), d.getMonth(), d.getDate(), d.getDay(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()]
     const u = [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCDay(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds()]
-    out.push(`get ${m} ${g.join(',')} ${u.join(',')} ${d.getTimezoneOffset()} ${d.toISOString()}`)
+    out.push(`get ${m} ${g.join(',')} ${u.join(',')} ${d.getTimezoneOffset()} ${d.toISOString()} ${String(d)}`)
   }
   return out
 }
@@ -137,7 +137,7 @@ function swiftMain(): string {
   }
   for (const m of MS) {
     lines.push(
-      `print("get ${m} " + (0..<8).map { show(pyreonDateGet(${m}.0, $0, false)) }.joined(separator: ",") + " " + (0..<8).map { show(pyreonDateGet(${m}.0, $0, true)) }.joined(separator: ",") + " " + show(pyreonDateTimezoneOffset(${m}.0)) + " " + pyreonDateISO(${m}.0))`,
+      `print("get ${m} " + (0..<8).map { show(pyreonDateGet(${m}.0, $0, false)) }.joined(separator: ",") + " " + (0..<8).map { show(pyreonDateGet(${m}.0, $0, true)) }.joined(separator: ",") + " " + show(pyreonDateTimezoneOffset(${m}.0)) + " " + pyreonDateISO(${m}.0) + " " + pyreonDateText(${m}.0))`,
     )
   }
   return lines.join('\n')
@@ -152,7 +152,7 @@ function kotlinMain(): string {
   }
   for (const m of MS) {
     lines.push(
-      `  println("get ${m} " + (0 until 8).joinToString(",") { show(pyreonDateGet(${m}.0, it, false)) } + " " + (0 until 8).joinToString(",") { show(pyreonDateGet(${m}.0, it, true)) } + " " + show(pyreonDateTimezoneOffset(${m}.0)) + " " + pyreonDateISO(${m}.0))`,
+      `  println("get ${m} " + (0 until 8).joinToString(",") { show(pyreonDateGet(${m}.0, it, false)) } + " " + (0 until 8).joinToString(",") { show(pyreonDateGet(${m}.0, it, true)) } + " " + show(pyreonDateTimezoneOffset(${m}.0)) + " " + pyreonDateISO(${m}.0) + " " + pyreonDateText(${m}.0))`,
     )
   }
   lines.push('}')

@@ -24,12 +24,22 @@ import type { ComponentIR, DeclIR, ExprIR, StatementIR } from './types'
  */
 export type ComponentReadOwner = 'prop' | 'snapshot' | 'derived' | 'local' | 'hidden'
 
+type Root = ExprIR | readonly StatementIR[]
+
+/** Code, and the names its parameters bind. */
+interface Code {
+  readonly root: Root
+  readonly params: readonly string[]
+}
+
 export interface ComponentScope {
   readonly propsParamName: string | undefined
   readonly owners: ReadonlyMap<string, ComponentReadOwner>
+  /** What each `derived` declaration is made of. */
+  readonly derived: ReadonlyMap<string, Code>
 }
 
-export const NO_COMPONENT_SCOPE: ComponentScope = { propsParamName: undefined, owners: new Map() }
+export const NO_COMPONENT_SCOPE: ComponentScope = { propsParamName: undefined, owners: new Map(), derived: new Map() }
 
 /** The names a declaration's pattern binds (`const { id } = useParams()`), where the declaration has none of its own. */
 const _patternNames = irSideTable(new WeakMap<object, readonly string[]>())
@@ -54,17 +64,12 @@ function rootOf(e: ExprIR): ExprIR {
   return e.kind === 'call' ? rootOf(e.callee) : e
 }
 
-/** The component values `root` reads, by the name the author wrote (`props.category`, `query`), with their owner. */
-export function componentReads(
-  root: ExprIR | readonly StatementIR[],
-  params: readonly string[],
-  scope: ComponentScope,
-): ReadonlyMap<string, ComponentReadOwner> {
-  const out = new Map<string, ComponentReadOwner>()
+/** Calls `visit` for each component value that `root` reads: the name the author wrote, its owner, and the read. */
+function eachRead(root: Root, params: readonly string[], scope: ComponentScope, visit: (name: string, owner: ComponentReadOwner, read: ExprIR) => void): void {
   walkScoped(root, params, (e, isBound) => {
     const { propsParamName: props, owners } = scope
     if (e.kind === 'member' && e.object.kind === 'identifier' && e.object.name === props && !isBound(props)) {
-      out.set(`${props}.${e.property}`, 'prop')
+      visit(`${props}.${e.property}`, 'prop', e)
 
       return true
     }
@@ -72,16 +77,42 @@ export function componentReads(
     const read = written === undefined ? e : rootOf(e)
     if (read.kind !== 'identifier') return false
     const owner = isBound(read.name) ? undefined : owners.get(read.name)
-    if (owner !== undefined) out.set(written ?? read.name, owner)
+    if (owner !== undefined) visit(written ?? read.name, owner, e)
 
     return written !== undefined
   })
+}
+
+/** The component values `root` reads, by the name the author wrote (`props.category`, `query`), with their owner. */
+export function componentReads(root: Root, params: readonly string[], scope: ComponentScope): ReadonlyMap<string, ComponentReadOwner> {
+  const out = new Map<string, ComponentReadOwner>()
+  eachRead(root, params, scope, (name, owner) => out.set(name, owner))
 
   return out
 }
 
+/**
+ * The props and the values of one run that `root` reads, directly or through a computed, a function or a `const`: each
+ * once, as the expression that reads it.
+ */
+export function followedValues(root: Root, params: readonly string[], scope: ComponentScope): readonly ExprIR[] {
+  const out = new Map<string, ExprIR>()
+  const seen = new Set<string>()
+  const collect = (from: Root, bound: readonly string[]): void =>
+    eachRead(from, bound, scope, (name, owner, read) => {
+      if (owner === 'prop' || owner === 'snapshot') out.set(name, read)
+      const through = owner === 'derived' && !seen.has(name) ? scope.derived.get(name) : undefined
+      if (through === undefined) return
+      seen.add(name)
+      collect(through.root, through.params)
+    })
+  collect(root, params)
+
+  return [...out.values()]
+}
+
 /** What a declaration's value is made of, when that value follows what it reads (a signal's initial value does not). */
-function followed(d: DeclIR): { root: ExprIR | readonly StatementIR[]; params: readonly string[] } | undefined {
+function followed(d: DeclIR): Code | undefined {
   if (d.kind === 'function') return { root: d.body, params: d.params.map((p) => p.name) }
   if (d.kind === 'value') return { root: d.expr, params: [] }
   if (d.kind === 'computed') return { root: d.expr ?? d.body ?? [], params: [] }
@@ -102,7 +133,8 @@ export function componentScope(c: ComponentIR, isSnapshot: (d: DeclIR) => boolea
   for (const p of c.props) owners.set(p.name, c.propsParamName === undefined ? 'prop' : 'hidden')
   if (c.propsParamName !== undefined) owners.set(c.propsParamName, 'prop')
   for (const d of c.decls) for (const name of namesOf(d)) owners.set(name, isSnapshot(d) ? 'snapshot' : 'local')
-  const scope: ComponentScope = { propsParamName: c.propsParamName, owners }
+  const derived = new Map<string, Code>()
+  const scope: ComponentScope = { propsParamName: c.propsParamName, owners, derived }
   // To a fixed point: a computed over a computed over a prop follows the prop, in whatever order they are written.
   for (let changed = true; changed; ) {
     changed = false
@@ -113,6 +145,7 @@ export function componentScope(c: ComponentIR, isSnapshot: (d: DeclIR) => boolea
       if (owners.get(name) !== 'local') continue
       if ([...componentReads(value.root, value.params, scope).values()].every((o) => o === 'local')) continue
       owners.set(name, 'derived')
+      derived.set(name, value)
       changed = true
     }
   }

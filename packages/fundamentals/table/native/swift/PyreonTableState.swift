@@ -6,46 +6,74 @@
 //
 // Values flow through a typed `PyreonCell` (the native analogue of the TS
 // `unknown` accessor return) so comparison is total + well-typed on Swift:
-// numbers compare numerically, everything else as a case-insensitive string
-// (matching the TS engine + its case-insensitive filter). Pure logic, no
+// numbers compare numerically, dates by time, everything else as a
+// case-insensitive string (matching the TS engine + its case-insensitive
+// filter). Pure logic, no
 // SwiftUI import, so it compiles + unit-tests headlessly; the `@Observable`
 // binding layers on top.
 
 import Foundation
 import Observation
+import PyreonRuntime
 
 /// A sortable/filterable cell value — the typed analogue of the TS `unknown`.
 public enum PyreonCell: Equatable {
     case string(String)
     case number(Double)
+    /// A JavaScript `Date` in epoch milliseconds: ordered by time, searched by its text.
+    case date(Double)
     case none
 
-    /// The lowercased string form used for filtering + string comparison.
-    var text: String {
+    /// What JavaScript's `String(value)` gives, and nothing for an absent value.
+    public var jsText: String? {
         switch self {
-        case .string(let s): return s.lowercased()
-        case .number(let n): return PyreonCell.numberText(n)
-        case .none: return ""
+        case .string(let s): return s
+        case .number(let n): return pyreonNumberString(n)
+        case .date(let ms): return pyreonDateText(ms)
+        case .none: return nil
         }
     }
 
-    static func numberText(_ n: Double) -> String {
-        n == n.rounded() && abs(n) < 1e15 ? String(Int64(n)) : String(n)
-    }
-}
+    /// The lowercased string form used for filtering + string comparison.
+    var text: String { (jsText ?? "").lowercased() }
 
-public enum PyreonSortDirection: Equatable {
-    case asc
-    case desc
+    /// The cell of a value whose type the compiler does not know: `string | number`, a field of data without a type.
+    public static func of(_ value: Any?) -> PyreonCell {
+        guard let value else { return .none }
+        let mirror = Mirror(reflecting: value)
+        if mirror.displayStyle == .optional { return of(mirror.children.first?.value) }
+        switch value {
+        case let cell as PyreonCell: return cell
+        case let text as String: return .string(text)
+        case let flag as Bool: return .string(String(flag))
+        case let number as Double: return .number(number)
+        case let number as any BinaryInteger: return .number(Double(number))
+        case let number as any BinaryFloatingPoint: return .number(Double(number))
+        case let named as any RawRepresentable: return of(named.rawValue)
+        case let list as [Any]: return .string(list.map { of($0).jsText ?? "" }.joined(separator: ","))
+        default: return .string("[object Object]")
+        }
+    }
 }
 
 /// A column: an id + how to read its cell value from a row.
 public struct PyreonTableColumn<T> {
     public let id: String
-    public let accessor: (T) -> PyreonCell
-    public init(id: String, accessor: @escaping (T) -> PyreonCell) {
+    /// Without one the column shows the row's field called `id`.
+    public let accessor: ((T) -> PyreonCell)?
+    public init(id: String, accessor: ((T) -> PyreonCell)? = nil) {
         self.id = id
         self.accessor = accessor
+    }
+}
+
+/// A column as the app's own `filterFn` gets it: what its `accessor` gives, as text.
+public struct PyreonFilterColumn<T> {
+    public let id: String
+    public let accessor: ((T) -> String?)?
+    public init(_ column: PyreonTableColumn<T>) {
+        id = column.id
+        accessor = column.accessor.map { read in { row in read(row).jsText } }
     }
 }
 
@@ -60,13 +88,19 @@ public struct PyreonTableColumn<T> {
 @Observable
 public final class PyreonTableState<T> {
     private var dataProvider: () -> [T]
-    private let columns: [PyreonTableColumn<T>]
-    private let pageSize: Int
-    private let rowIdOf: (T, Int) -> String
-    private let filterFn: (T, String, [PyreonTableColumn<T>]) -> Bool
+    // What `follow` gives again in each run of a view's `body`. A view must not change what it observes there, so none
+    // of these is observed: the view that hands them over reads them in the same run.
+    @ObservationIgnored private var followed: (() -> [T])?
+    @ObservationIgnored private var isSetUp = false
+    @ObservationIgnored private var columns: [PyreonTableColumn<T>]
+    @ObservationIgnored private var pageSize: Int
+    @ObservationIgnored private var rowIdOf: (T, Int) -> String
+    @ObservationIgnored private var filterFn: ((T, String, [PyreonTableColumn<T>]) -> Bool)?
+    @ObservationIgnored private let field: (T, String) -> PyreonCell
 
     public private(set) var sortColumn: String?
-    public private(set) var sortDirection: PyreonSortDirection = .asc
+    /// `asc` or `desc`, as on the web.
+    public private(set) var sortDirection: String = "asc"
     public private(set) var filterValue: String = ""
     private var rawPage: Int = 0
 
@@ -88,28 +122,53 @@ public final class PyreonTableState<T> {
         columns: [PyreonTableColumn<T>] = [],
         pageSize: Int = 0,
         rowId: ((T, Int) -> String)? = nil,
-        filterFn: ((T, String, [PyreonTableColumn<T>]) -> Bool)? = nil
+        filterFn: ((T, String, [PyreonTableColumn<T>]) -> Bool)? = nil,
+        field: @escaping (T, String) -> PyreonCell = { _, _ in .none }
     ) {
         self.dataProvider = data ?? { [] }
         self.columns = columns
         self.pageSize = pageSize
         self.rowIdOf = rowId ?? { _, index in String(index) }
-        self.filterFn = filterFn ?? PyreonTableState.defaultFilter
+        self.filterFn = filterFn
+        self.field = field
+    }
+
+    /// The options of a table whose functions read the view that makes it (`{ row in row.category == category }`): at the
+    /// top of the view's `body`, so that each run of it gives functions that see its current values. How many rows a page
+    /// has and which columns there are is settled by the first call, as `createTableState` reads them once.
+    public func follow(
+        data: @escaping () -> [T],
+        columns: @autoclosure () -> [PyreonTableColumn<T>] = [],
+        pageSize: @autoclosure () -> Int = 0,
+        rowId: ((T, Int) -> String)? = nil,
+        filterFn: ((T, String, [PyreonTableColumn<T>]) -> Bool)? = nil
+    ) {
+        followed = data
+        if let rowId { rowIdOf = rowId }
+        self.filterFn = filterFn
+        let current = columns()
+        if isSetUp {
+            self.columns = self.columns.map { column in current.first { $0.id == column.id } ?? column }
+            return
+        }
+        isSetUp = true
+        self.columns = current
+        self.pageSize = pageSize()
     }
 
     /// Wire the reactive data source AFTER init (SwiftUI `.onAppear`), so the
     /// closure can capture the view's @State — a @State initializer cannot.
     public func setData(_ data: @escaping () -> [T]) { self.dataProvider = data }
 
+    /// What `column` shows for `row`: its accessor's value, or the row's field of that name.
+    private func value(_ row: T, _ column: PyreonTableColumn<T>) -> PyreonCell {
+        column.accessor?(row) ?? field(row, column.id)
+    }
+
     // ── default filter: case-insensitive substring across every column ────────
-    private static func defaultFilter(
-        _ row: T, _ query: String, _ columns: [PyreonTableColumn<T>]
-    ) -> Bool {
+    private func defaultFilter(_ row: T, _ query: String) -> Bool {
         let q = query.lowercased()
-        for column in columns where column.accessor(row).text.contains(q) {
-            return true
-        }
-        return false
+        return columns.contains { value(row, $0).text.contains(q) }
     }
 
     // ── total comparison: numeric for numbers, else case-insensitive string ───
@@ -119,6 +178,9 @@ public final class PyreonTableState<T> {
         if case .none = b { return 1 }
         if case .number(let an) = a, case .number(let bn) = b {
             return an < bn ? -1 : an > bn ? 1 : 0
+        }
+        if case .date(let at) = a, case .date(let bt) = b {
+            return at < bt ? -1 : at > bt ? 1 : 0
         }
         let at = a.text
         let bt = b.text
@@ -130,9 +192,9 @@ public final class PyreonTableState<T> {
     public func toggleSort(_ columnId: String) {
         if sortColumn != columnId {
             sortColumn = columnId
-            sortDirection = .asc
-        } else if sortDirection == .asc {
-            sortDirection = .desc
+            sortDirection = "asc"
+        } else if sortDirection == "asc" {
+            sortDirection = "desc"
         } else {
             sortColumn = nil
         }
@@ -173,17 +235,16 @@ public final class PyreonTableState<T> {
 
     // ── derived ────────────────────────────────────────────────────────────────
     private func filtered() -> [T] {
-        let all = dataProvider()
+        let all = (followed ?? dataProvider)()
         if filterValue.isEmpty { return all }
-        return all.filter { filterFn($0, filterValue, columns) }
+        return all.filter { filterFn?($0, filterValue, columns) ?? defaultFilter($0, filterValue) }
     }
     private func sorted() -> [T] {
         guard let col = sortColumn else { return filtered() }
-        let column = columns.first(where: { $0.id == col })
-            ?? PyreonTableColumn<T>(id: col, accessor: { _ in .none })
-        let dir = sortDirection == .asc ? 1 : -1
+        let column = columns.first(where: { $0.id == col }) ?? PyreonTableColumn<T>(id: col)
+        let dir = sortDirection == "asc" ? 1 : -1
         return filtered().sorted {
-            PyreonTableState.compare(column.accessor($0), column.accessor($1)) * dir < 0
+            PyreonTableState.compare(value($0, column), value($1, column)) * dir < 0
         }
     }
     /// The rows for the current view: filtered → sorted → paginated.

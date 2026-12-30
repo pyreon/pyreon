@@ -87,7 +87,7 @@ import {
   unwrapOptionalType,
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
-import { importedBindings, importedItems } from './module-index'
+import { exportedValueNames, importedBindings, type ImportedDeclarations, importedItems } from './module-index'
 import { namedCallbacks } from './named-callbacks'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
@@ -97,6 +97,7 @@ import type { Unknown } from './route-follow'
 import { appOf, declaredAt, factsOf, importsUnknown, placeOf, plainParameter, plainValue, readName, routeSource, textOf, type RouteSource } from './route-source'
 import { exportWithRole, packageOf, valueOf } from './route-value'
 import { TOP_LEVEL_STATEMENTS, writtenAtLoad } from './route-writes'
+import { recordPartial, writtenValues } from './written-values'
 import { desugarTsEnums } from './ts-enum-desugar'
 import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
 import type { ImportResolution } from './module-index'
@@ -373,8 +374,8 @@ export interface ParseOptions {
    * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
    */
   readonly importedElsewhere?: ReadonlySet<string> | undefined
-  /** The functions that sibling files export and this one imports. */
-  readonly importedFunctions?: readonly Extract<DeclIR, { kind: 'function' }>[] | undefined
+  /** The functions and constants that sibling files export and this one imports. */
+  readonly imported?: Pick<ImportedDeclarations, 'helperFns' | 'moduleDecls'> | undefined
   /** This is a compile's own parse: read the build's decodes of its types (`decode-evidence.ts`). */
   readonly collectDecodeEvidence?: boolean | undefined
   /** What a route guard in another file reads from this one: it must lower completely (`guard-reach.ts`). */
@@ -392,7 +393,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'importedFunctions' | 'collectDecodeEvidence' | 'guardRoots'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'imported' | 'collectDecodeEvidence' | 'guardRoots'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -875,10 +876,13 @@ function parsePyreonClassic(
   // before refineHelperReturns, because a helper's return type is inferred over
   // its (possibly widened) parameter; a post-parse `transformIR` pass would see
   // the return already inferred over the Int one.
-  const callbacks = namedCallbacks({ helperFns: ctx.helperFns, components, module: [moduleDecls, moduleItems], imported: reader.importedFunctions ?? [], warnings: ctx.warnings })
+  const siblings = reader.imported ?? { helperFns: [], moduleDecls: [] }
+  const callbacks = namedCallbacks({ helperFns: ctx.helperFns, components, module: [moduleDecls, moduleItems], imported: siblings.helperFns, warnings: ctx.warnings })
+  const values = writtenValues({ components, helperFns: ctx.helperFns, moduleDecls, others: moduleItems, imported: siblings, exported: exportedValueNames(ast.program as AnyNode) })
   for (const { refine } of activeRegistries().parseRefinements)
-    refine({ components, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf })
+    refine({ components, structs, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf, valueOf: values.valueOf })
   callbacks.settle()
+  values.settle()
 
   const defaultCtx = buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts)
   // Before return inference: a parameter a caller feeds a Double must be Double, and the return re-infers over it.
@@ -1841,6 +1845,11 @@ function staticStringArg(node: AnyNode | null | undefined, ctx: ParseCtx): strin
   }
 
   return null
+}
+
+/** The text of a computed key that the source gives: `['pageSize']`, or `[KEY]` with a constant of the file. */
+function staticKeyOf(key: AnyNode, ctx: ParseCtx): string | null {
+  return key.type === 'Identifier' && parsedBinding(key)?.kind !== 'app' ? null : staticStringArg(key, ctx)
 }
 
 /** Tiny initial-value type inference for signal seeds.
@@ -9646,6 +9655,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
       const properties = node.properties as AnyNode[]
       const fields: { name: string; value: ExprIR; afterSpreads?: number }[] = []
       const spreads: ExprIR[] = []
+      let isWhole = true
       for (const p of properties) {
         // A getter or setter is a Property whose value is a FunctionExpression, like a method. Natively the field is a
         // stored value, so the function became the field itself (`total: { … }` in a number field). Named instead.
@@ -9656,6 +9666,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
               ? `[${locOf(p, ctx)}] A getter in an object literal (\`get ${key}() { … }\`) is not supported in native (PMTC): a native field holds a value and runs no code when it is read, so the field was left out. Write the value (\`${key}: …\`), or a function its readers call (\`${key}: () => …\`).`
               : `[${locOf(p, ctx)}] A setter in an object literal (\`set ${key}(v) { … }\`) is not supported in native (PMTC): assigning a native field runs no code, so the setter was left out. Write a function its writers call (\`set${key.charAt(0).toUpperCase()}${key.slice(1)}: (v) => { … }\`).`,
           )
+          isWhole = false
           continue
         }
         // A COMPUTED key (`{ [k]: v }`) has `computed: true`; its `key` is the
@@ -9666,10 +9677,12 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // read misses). A native struct/data-class needs static field names, so
         // a computed key has no faithful lowering → a NAMED warning (never the
         // silent wrong field).
-        if (p.type === 'Property' && p.computed === true) {
+        const staticKey = p.type === 'Property' && p.computed === true ? staticKeyOf(p.key as AnyNode, ctx) : null
+        if (p.type === 'Property' && p.computed === true && staticKey === null) {
           ctx.warnings.push(
             `[${locOf(p, ctx)}] Computed object keys (\`{ [expr]: … }\`) aren't supported in native (PMTC) — a struct/data-class needs static field names. Use static keys, or build a dictionary with \`new Map()\`.`,
           )
+          isWhole = false
           continue
         }
         // A STRING-LITERAL key (`{ 'posts.*': true }`) is ordinary TS and was
@@ -9678,9 +9691,9 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // name check the name themselves (a permission map, for instance, is
         // read as data and never becomes a struct).
         const literalKey =
-          p.type === 'Property' && p.key?.type === 'Literal' && typeof p.key.value === 'string'
+          staticKey ?? (p.type === 'Property' && p.key?.type === 'Literal' && typeof p.key.value === 'string'
             ? (p.key.value as string)
-            : undefined
+            : undefined)
         if (p.type === 'Property' && (p.key?.name || literalKey !== undefined)) {
           _objectLiteralDepth++
           let parsedValue: ExprIR
@@ -9690,7 +9703,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
             _objectLiteralDepth--
           }
           fields.push({
-            name: (p.key.name as string | undefined) ?? literalKey!,
+            name: staticKey ?? (p.key.name as string | undefined) ?? literalKey!,
             value: parsedValue,
             // Source ORDER against the spreads — the half the IR dropped.
             afterSpreads: spreads.length,
@@ -9708,6 +9721,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
           // What is left is a NUMERIC-literal key (`{ 1: 'a' }`) — neither an
           // identifier nor a string. It was dropped with no signal, the same
           // silent-drop the string-literal key above used to be.
+          isWhole = false
           ctx.warnings.push(
             `[${locOf(p, ctx)}] A numeric object key (\`{ 1: … }\`) is not supported in native (PMTC) — a struct/data-class field needs an identifier name, so the entry was dropped. Use a named key, or build a dictionary with \`new Map()\`.`,
           )
@@ -9748,6 +9762,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
       const literal: ExprIR = spreads.length > 0 ? { kind: 'object', fields, spreads } : { kind: 'object', fields }
       recordSourceLocation(literal, locOf(node, ctx))
       recordSourceLocation(fields, locOf(node, ctx))
+      if (!isWhole) recordPartial(literal)
 
       return literal
     }

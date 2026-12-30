@@ -73,11 +73,11 @@ export interface HandlerScope {
   readonly warn: (message: string) => void
 }
 
-/** The function a handler gives, without parentheses and `!`, which change nothing at run time. */
-function plain(e: ExprIR): ExprIR {
+/** The function that `e` gives, without parentheses and `!`, which change nothing at run time. */
+export function plainFunction(e: ExprIR): ExprIR {
   const x = unparenExpr(e)
 
-  return x.kind === 'unary' && x.op === 'non-null' ? plain(x.argument) : x
+  return x.kind === 'unary' && x.op === 'non-null' ? plainFunction(x.argument) : x
 }
 
 /** A handler that does nothing: `undefined`, `null`, `false`. */
@@ -92,10 +92,10 @@ const isSetter = (e: ExprIR, scope: HandlerScope): boolean =>
   e.kind === 'member' && e.property === 'set' && e.object.kind === 'identifier' && scope.isState(e.object.name)
 
 /** How many of `available` arguments `fn` takes; all of them when its type is not known. */
-function argumentsTaken(fn: ExprIR, available: number, scope: HandlerScope): number {
+export function argumentsTaken(fn: ExprIR, available: number, scope: HandlerScope): number {
   const named = fn.kind === 'identifier' ? scope.arity(fn) : scope.arity(propOf(fn, scope) ?? '')
   const type = named === undefined && !isSetter(fn, scope) ? unwrapOptionalType(scope.infer(fn)) : undefined
-  if (fn.kind === 'logical') return Math.max(argumentsTaken(plain(fn.left), available, scope), argumentsTaken(plain(fn.right), available, scope))
+  if (fn.kind === 'logical') return Math.max(argumentsTaken(plainFunction(fn.left), available, scope), argumentsTaken(plainFunction(fn.right), available, scope))
 
   return Math.min(available, named ?? (type?.kind === 'function' ? type.params.length : available))
 }
@@ -114,7 +114,7 @@ function stateRead(e: ExprIR, scope: HandlerScope): string | undefined {
 
 /** `handler` as the emitters write it: an arrow, or the name of a function that is called without arguments. */
 export function calledHandler(handler: ExprIR, slot: HandlerSlot, scope: HandlerScope, valueName = VALUE_PARAM): ExprIR {
-  const fn = plain(handler)
+  const fn = plainFunction(handler)
   if (fn.kind === 'arrow') return fn
   const isName = fn.kind === 'identifier' ? scope.arity(fn) !== undefined : propOf(fn, scope) !== undefined && scope.arity(propOf(fn, scope)!) !== undefined
   if (isName && !typeIsOptional(scope.infer(fn)) && argumentsTaken(fn, slot.length, scope) === 0) return fn
@@ -129,7 +129,7 @@ export function calledHandler(handler: ExprIR, slot: HandlerSlot, scope: Handler
     return [{ kind: 'expr', expr: { kind: 'call', callee, args, ...(typeIsOptional(scope.infer(callee)) ? { optional: true } : {}) } }]
   }
   const run = (e: ExprIR): StatementIR[] => {
-    const f = plain(e)
+    const f = plainFunction(e)
     if (isNothing(f)) return []
     if (f.kind === 'arrow') {
       isAsync ||= f.async === true
@@ -143,7 +143,7 @@ export function calledHandler(handler: ExprIR, slot: HandlerSlot, scope: Handler
       return [{ kind: 'if', cond, then, ...(otherwise.length > 0 ? { elseBody: otherwise } : {}) }]
     }
     // A function is only ever falsy by being absent, so `||` between functions is `??`.
-    if (f.kind === 'logical' && typeIsFunctionOrOptionalFunction(scope.infer(f.left))) return call(isNothing(plain(f.right)) ? f.left : { ...f, op: '??' })
+    if (f.kind === 'logical' && typeIsFunctionOrOptionalFunction(scope.infer(f.left))) return call(isNothing(plainFunction(f.right)) ? f.left : { ...f, op: '??' })
 
     return call(f)
   }
@@ -235,7 +235,7 @@ export function closureOf(fn: ExprIR, count: number, taken = count, types?: read
  */
 export function calledWithItems(e: Extract<ExprIR, { kind: 'call' }>, scope: HandlerScope): typeof e {
   if (e.callee.kind !== 'member' || !CALLED_WITH_ITEMS.has(e.callee.property) || e.args.length === 0) return e
-  const fn = plain(e.args[0]!)
+  const fn = plainFunction(e.args[0]!)
   if (fn.kind !== 'identifier' && fn.kind !== 'member') return e
   const type = unwrapOptionalType(scope.infer(fn))
   // A method of a hook names no type; it takes the element.

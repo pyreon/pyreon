@@ -653,6 +653,11 @@ export function swiftLifecycleLines(d: ExtDecl, ctx: EmitContext): readonly stri
   return extDeclLifecycle(d)?.swift?.(d, ctx) ?? []
 }
 
+/** The Swift statements the declaration `d` runs at the top of its component's `body`. */
+export function swiftBodyLines(d: DeclIR, ctx: EmitContext): readonly string[] {
+  return d.kind === 'ext' ? (extDeclLifecycle(d)?.swiftBody?.(d, ctx) ?? []) : []
+}
+
 /** The Compose effect lines the `ext` declaration `d` contributes to its component's lifecycle. */
 export function kotlinLifecycleLines(d: ExtDecl, ctx: KotlinEmitContext): readonly string[] {
   return extDeclLifecycle(d)?.kotlin?.(d, ctx) ?? []

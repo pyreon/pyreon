@@ -17,6 +17,7 @@
  * "Element lowering plugins" table in `.agents/guides/multiplatform/README.md`.
  */
 
+import type { CalledFunction, TypedName } from './called-function'
 import type { ComponentReadOwner } from './component-reads'
 import type { PluginScope } from './plugin-scope'
 import type { ChildIR, DeclIR, ExprIR, ExtDecl, JsxElementIR, StatementIR, TypeIR } from './types'
@@ -68,6 +69,12 @@ export interface ComponentInfo {
    * same name is not what native code reads anywhere in the component.
    */
   reads(body: ExprIR, params: readonly string[]): ReadonlyMap<string, ComponentReadOwner>
+  /**
+   * The props, route params and other values of one run that `body` reads, directly or through a computed, a function or
+   * a `const`: the expressions to compare between two runs of a Compose body, where such a value is a plain parameter or
+   * `val`. A signal is not among them: Compose follows its read.
+   */
+  follows(body: ExprIR, params: readonly string[]): readonly ExprIR[]
 }
 
 /** See `EmitContext.helperLiteral`. */
@@ -181,6 +188,8 @@ export interface EmitContextBackendExtras {
   rowFields(element: TypeIR): readonly { name: string; type: TypeIR }[]
   /** The emitter's expression-type inference over the active component. */
   inferType(e: ExprIR): TypeIR
+  /** See {@link EmitContext.called}. */
+  called(fn: ExprIR, args: readonly TypedName[]): CalledFunction
   /** The spread-free object literal the body-local `name` was initialized with, in the scope being emitted. */
   localLiteral(name: string): Extract<ExprIR, { kind: 'object' }> | undefined
   /** Whether the body-local `name` is declared more than once in the body being emitted. */
@@ -391,6 +400,14 @@ export interface EmitContext {
   /** The type the emitter infers for `e` in the active component. */
   inferType(e: ExprIR): TypeIR
   /**
+   * The call of `fn` with `args`, names that the plugin binds, and the type of its result: what a closure around a
+   * function of the app is made of. `fn` is an arrow (also one with statements) or anything that gives a function
+   * (`byName`, `props.format`); it gets as many arguments as it takes. A result nobody knows the type of may be anything,
+   * or nothing.
+   * @example called(accessor, [{ name: 'row', type: element }])
+   */
+  called(fn: ExprIR, args: readonly TypedName[]): CalledFunction
+  /**
    * The object literal a body-local `const` / `let` (`name`) was initialized with, when it is one with no spreads, in
    * the function or handler being emitted (`undefined` otherwise). The literal says which struct the local was emitted
    * as (`structs.forLiteralFields`) where the type inference names none (a struct picked by subset, or synthesized).
@@ -558,6 +575,7 @@ export function createEmitContext(
     rowType: (element) => (backend.rowType ?? (() => missing('rowType')))(element),
     rowFields: (element) => (backend.rowFields ?? (() => missing('rowFields')))(element),
     inferType: (e) => (backend.inferType ?? (() => missing('inferType')))(e),
+    called: (fn, args) => (backend.called ?? (() => missing('called')))(fn, args),
     localLiteral: (name) => backend.localLiteral?.(name),
     localShadowed: (name) => backend.localShadowed?.(name) ?? false,
     helperLiteral: (name) => backend.helperLiteral?.(name),

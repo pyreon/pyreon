@@ -6,6 +6,8 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 // JavaScript's `Date`, for emitted code — the mirror of the Swift runtime's `PyreonDate.swift`. A date IS its epoch
 // milliseconds (a Double, NaN when invalid); the getters read the device time zone (the web's local time) or UTC with
@@ -65,6 +67,16 @@ fun pyreonDateISO(ms: Number): String {
         pyreonDateGet(m, 6, true).toInt(),
         pyreonDateGet(m, 7, true).toInt(),
     )
+}
+
+/** `String(d)`: `Wed Dec 30 2026 12:53:33 GMT+0100 (Central European Standard Time)`, in English on every device. */
+fun pyreonDateText(ms: Number): String {
+    val m = ms.toDouble()
+    if (!m.isFinite()) return "Invalid Date"
+    val at = Instant.ofEpochSecond(Math.floor(m / 1000).toLong()).atZone(ZoneId.systemDefault())
+    val year = (if (at.year < 0) "-" else "") + String.format(Locale.US, "%04d", Math.abs(at.year))
+    val day = at.format(DateTimeFormatter.ofPattern("EEE MMM dd", Locale.US))
+    return "$day $year ${at.format(DateTimeFormatter.ofPattern("HH:mm:ss 'GMT'xx (zzzz)", Locale.US))}"
 }
 
 /** `new Date(y, m, d, h, mi, s, ms)` (local) / `Date.UTC(…)`: parts roll over, and a year 0…99 means 1900…1999. */

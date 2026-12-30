@@ -3,6 +3,7 @@
 // An arrow takes the type of its parameter from the place it stands in. A declared function has one of its own, and on
 // Swift and Kotlin that is not the type of the runtime. In such a place the name stands for the arrow that says the same.
 
+import { walkScoped } from './scope-resolve'
 import { cloneIr, thrownIn } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
@@ -16,7 +17,7 @@ export interface NamedCallbacks {
 }
 
 /** The first identifier called `name` in `root`, whatever holds it. */
-function namedIn(root: unknown, name: string): object | undefined {
+export function namedIn(root: unknown, name: string): object | undefined {
   if (root === null || typeof root !== 'object') return undefined
   const node = root as { kind?: string; name?: string }
   if (node.kind === 'identifier') return node.name === name ? node : undefined
@@ -28,18 +29,20 @@ function namedIn(root: unknown, name: string): object | undefined {
   return undefined
 }
 
-/** Every name that `stmts` reads. A name that it declares itself is among them, which only makes the check stricter. */
-function namesRead(stmts: readonly StatementIR[]): Set<string> {
-  const names = new Set<string>()
-  const walk = (n: unknown): void => {
-    if (n === null || typeof n !== 'object') return
-    const node = n as { kind?: string; name?: string }
-    if (node.kind === 'identifier') names.add(node.name!)
-    else Object.values(n).forEach(walk)
-  }
-  walk(stmts)
+/**
+ * The name of the file that `root` reads and that `component` has another one of, so that `root` written into the component
+ * would read that one. `own` are the names that `root` gets as parameters.
+ */
+export function hiddenName(root: ExprIR | readonly StatementIR[], component: ComponentIR, own: readonly string[]): string | undefined {
+  const names = new Set([...component.props, ...component.decls].flatMap((d) => ('name' in d ? [d.name as string] : [])))
+  let hidden: string | undefined
+  walkScoped(root, own, (e, isBound) => {
+    if (e.kind === 'identifier' && names.has(e.name) && !isBound(e.name)) hidden ??= e.name
 
-  return names
+    return false
+  })
+
+  return hidden
 }
 
 function parameterTypes(fn: DeclIR): readonly (TypeIR | undefined)[] {
@@ -85,9 +88,12 @@ export function namedCallbacks({ helperFns, components, module, imported, warnin
     if (fn?.kind !== 'function' || fn.params.length === 0) return e
     if (fn.params.some((p) => p.defaultValue !== undefined)) refuse(e, e.name, 'one of its parameters has a default value')
     if (own === undefined) {
-      const read = namesRead(fn.body)
-      const hidden = [...component.props, ...component.decls].find((d) => 'name' in d && read.has(d.name as string) && !fn.params.some((p) => p.name === d.name))
-      if (hidden !== undefined) refuse(e, e.name, `it reads \`${(hidden as { name: string }).name}\` of the file, which \`${component.name}\` has another one of`)
+      const hidden = hiddenName(
+        fn.body,
+        component,
+        fn.params.map((p) => p.name),
+      )
+      if (hidden !== undefined) refuse(e, e.name, `it reads \`${hidden}\` of the file, which \`${component.name}\` has another one of`)
     }
     written.set(fn, own === undefined ? helperFns : component.decls)
     const body = cloneIr(fn.body)

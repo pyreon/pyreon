@@ -9,7 +9,8 @@
 // computed properties. Phase 1 grows a real inference pass.
 
 import { madeElement, madeIdentifier } from './binding'
-import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
+import { calledFunction } from './called-function'
+import { componentReads, componentScope, followedValues, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
@@ -84,6 +85,7 @@ import {
   lowerPluginRefModifiers,
   pluginAsyncState,
   tailLifecycleDecls,
+  swiftBodyLines,
   swiftLifecycleLines,
   persistenceFor,
   pluginDeclIsCallable,
@@ -2968,6 +2970,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     if (d.kind === 'value') {
       lines.push(`    ${emitSwiftValueLet(d, 4)}`)
     }
+    for (const line of swiftBodyLines(d, swiftEmitContext(4))) lines.push(`    ${line}`)
   }
   // While emitting a layout's body, its `<RouterView />` emits `content()`.
   _emittingLayoutComponentSwift = isLayout
@@ -8470,6 +8473,7 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       rowType: (element) => swiftType(element, _activeSynth),
       rowFields: (element) => resolveSwiftStructFields(element, _activeSynth),
       inferType: (e) => inferType(e, _activeInferCtx),
+      called: (fn, args) => calledFunction(fn, args, swiftHandlerScope(), _activeInferCtx),
       localLiteral: (name) => localObjectLiteral(name, _activeInferCtx),
       localShadowed: (name) => localShadowed(name, _activeInferCtx),
       helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name), (e, locals) => inferType(e, { ..._activeInferCtx, locals })),
@@ -8527,6 +8531,7 @@ const swiftComponentInfo: ComponentInfo = {
   },
   isDeclared: (tag) => _componentNames.has(tag),
   reads: (body, params) => componentReads(body, params, _componentScope),
+  follows: (body, params) => followedValues(body, params, _componentScope),
 }
 
 /** The file's struct registry, as a plugin reads it. */
