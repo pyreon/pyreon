@@ -4232,13 +4232,13 @@
       "warnings": 7
     },
     "golden-fixture:permissions-04.tsx|swift": {
-      "sha": "39b2321f7bf71fd8c58f236d5e23ecee2a5f367d54ff39e6a3b16ba6254beff7",
-      "bytes": 460,
+      "sha": "05abf80fd1c47f15fa6e3c820b3dcf5dc094d499a6fe4f45971e07f08229719a",
+      "bytes": 409,
       "warnings": 2
     },
     "golden-fixture:permissions-04.tsx|kotlin": {
-      "sha": "b1b3a8e4408dab67cba684cc14051092829c0291078ad08e13a3445083b193f7",
-      "bytes": 549,
+      "sha": "f5f5eda1540ff052c3b242e66537bc03d539b193793e0f3db38746dfd686ca54",
+      "bytes": 492,
       "warnings": 2
     },
     "golden-fixture:permissions-05.tsx|swift": {
