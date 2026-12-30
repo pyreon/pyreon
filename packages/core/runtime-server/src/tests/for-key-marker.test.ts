@@ -136,7 +136,7 @@ describe('For SSR — key marker safety', () => {
 
     it('waits for the rows that load', async () => {
       const Late = async (props: { n: number }) => {
-        await null
+        await Promise.resolve()
 
         return h('li', null, props.n)
       }
