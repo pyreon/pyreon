@@ -5,12 +5,14 @@ import { expect, it } from 'vitest'
 import { RichText } from '../components/rich-text'
 import type { RichTextProps } from '../types'
 
+/** An editor that writes its text into the element it is mounted into. */
+const editor = (text: string) => ({ _mount: async (el: HTMLElement) => el.append(text) })
+
 it('<RichText>', async () => {
   const samples: Samples<RichTextProps> = {
-    instance: 'the editor that it shows, mounted once',
+    instance: { once: [editor('one'), editor('two')] },
     class: ['one', 'two'],
     style: ['color: red', 'color: blue'],
   }
-  const instance = { _mount: () => Promise.resolve() }
-  expect(summary(await follows<RichTextProps>(RichText as unknown as ComponentFn, samples, { props: { instance } }))).toEqual([])
+  expect(summary(await follows<RichTextProps>(RichText as unknown as ComponentFn, samples, { props: { instance: editor('one') } }))).toEqual([])
 })

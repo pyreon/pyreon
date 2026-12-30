@@ -5,7 +5,7 @@
 import { h } from '@pyreon/core'
 import { queryAll } from '@pyreon/test-utils'
 import { follows, followsActs, type Samples, summary } from '@pyreon/test-utils/follows'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { APICard, type APICardProps } from '../components/APICard'
 import { Breadcrumbs, type BreadcrumbsProps } from '../components/Breadcrumbs'
 import { Callout, type CalloutProps } from '../components/Callout'
@@ -14,12 +14,14 @@ import { CodeGroup, type CodeGroupProps } from '../components/CodeGroup'
 import { CompatMatrix, type CompatMatrixProps } from '../components/CompatMatrix'
 import { Details, type DetailsProps } from '../components/Details'
 import { Example, type ExampleProps } from '../components/Example'
+import { registerExamples } from '../components/example-registry'
 import { Math as Formula, type MathProps } from '../components/Math'
 import { Mermaid, type MermaidProps } from '../components/Mermaid'
 import { PackageBadge, type PackageBadgeProps } from '../components/PackageBadge'
 import { Playground, type PlaygroundProps } from '../components/Playground'
 import { PrevNext, type PrevNextProps } from '../components/PrevNext'
 import { PropTable, type PropTableProps } from '../components/PropTable'
+import { getOrCreateSharedSignal } from '../components/shared-signal-registry'
 import { Sidebar, type SidebarProps } from '../components/Sidebar'
 import { Tabs, type TabsProps } from '../components/Tabs'
 import { Toc, type TocProps } from '../components/Toc'
@@ -122,14 +124,19 @@ it('<CompatMatrix> and <PropTable>', async () => {
 it('<Details>, <Example>, <Tabs> and <Toc>', async () => {
   const details: Samples<DetailsProps> = { summary: names, open: [true, false], class: names, children: names }
   expect(await sweep(Details, details)).toEqual([])
+  // Without one, an example loads at once.
+  vi.stubGlobal('IntersectionObserver', undefined)
+  registerExamples({ './shown.tsx': async () => ({ default: (props: { shared: () => string }) => h('b', null, props.shared) }) })
+  for (const name of names) getOrCreateSharedSignal(name, name)
   const example: Samples<ExampleProps> = {
     file: { values: names, optional: false },
-    share: 'the signal that it shares, taken once',
+    share: { once: names, with: { file: './shown' } },
     shareInitial: 'the value that this signal starts with',
     class: names,
     title: names,
   }
   expect(await sweep(Example, example, { file: 'one' })).toEqual([])
+  vi.unstubAllGlobals()
   const tabs: Samples<TabsProps> = {
     labels: { values: [names, ['three', 'four']], with: { children: names } },
     children: { values: [names, ['three', 'four']], with: { labels: names } },

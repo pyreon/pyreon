@@ -19,10 +19,7 @@ import type { RichTextProps } from '../types'
  * ```
  */
 export function RichText(props: RichTextProps): VNodeChild {
-  // Read through `props` rather than destructuring: the editor instance is a
-  // stable reference today, but capturing it at setup would silently pin the
-  // component to the first one if a caller ever swaps it.
-
+  // The element gets its editor when it is mounted, and keeps it: `instance` is read once.
   const containerRef = (el: Element | null): void => {
     if (!el) return
     void props.instance._mount(el as HTMLElement)
