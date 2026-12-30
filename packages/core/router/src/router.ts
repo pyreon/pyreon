@@ -121,6 +121,8 @@ interface Step {
   pos?: number
   nth?: number
   isMiddleware?: boolean
+  /** A step of a matched record, not of a global guard. */
+  isOfRecord?: boolean
 }
 
 /** What the steps of one navigation share. */
@@ -1678,15 +1680,15 @@ export function createRouter<TNames extends string = string>(
     const ctx: RouteMiddlewareContext = { to, from, data: (to._middlewareData = {}) }
     for (const [pos, record] of to.matched.entries()) {
       let nth = 0
-      for (const fn of listOf(record.middleware)) yield { fn, call: () => fn(ctx), pos, nth: nth++, isMiddleware: true }
-      if (!hydrates) for (const fn of listOf(record.beforeEnter)) yield { fn, call: () => fn(to, from), pos, nth: nth++ }
+      for (const fn of listOf(record.middleware)) yield { fn, call: () => fn(ctx), pos, nth: nth++, isMiddleware: true, isOfRecord: true }
+      if (!hydrates) for (const fn of listOf(record.beforeEnter)) yield { fn, call: () => fn(to, from), pos, nth: nth++, isOfRecord: true }
     }
   }
 
   /** Runs `steps` one after the other. The first that refuses ends it, and no later one runs. */
   async function runSteps(steps: Iterable<Step>, to: ResolvedRoute, { gen, from }: Walk): Promise<GuardOutcome> {
     try {
-      for (const { fn, call, pos, nth, isMiddleware } of steps) {
+      for (const { fn, call, pos, nth, isMiddleware, isOfRecord } of steps) {
         if (gen !== _navGen) return { action: 'cancel' }
         let value: unknown
         try {
@@ -1696,8 +1698,10 @@ export function createRouter<TNames extends string = string>(
           return gen === _navGen ? { action: 'threw', error, pos, nth, isMiddleware } : { action: 'cancel' }
         }
         const answer = judge(gen, pos === undefined ? leaveAnswer(value, fn, 'beforeLeave', from) : value, fn, to, isMiddleware)
-        if (process.env.NODE_ENV !== 'production' && answer.action === 'cancel') {
-          return { ...answer, by: isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}` }
+        if (answer.action === 'cancel') {
+          const by = process.env.NODE_ENV === 'production' ? undefined : isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}`
+
+          return { action: 'cancel', by, pos: isOfRecord ? pos : undefined }
         }
         if (answer.action !== 'continue') return answer
       }
@@ -2977,8 +2981,8 @@ export function createRouter<TNames extends string = string>(
    * not when the not-found page (or its chunk) is there. The gate stays shut
    * until then.
    */
-  function answerRefused(error: unknown): void {
-    if (isClient && isNotFoundError(error)) _answerInitial?.({ kind: 'cancel' })
+  function answerRefused(gate: GuardOutcome): void {
+    if (isClient && (gate.action !== 'threw' || isNotFoundError(gate.error))) _answerInitial?.({ kind: 'cancel' })
   }
 
   /**
@@ -3058,9 +3062,11 @@ export function createRouter<TNames extends string = string>(
     let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, walk) : recordSteps(route, from, true), route, walk)
     // With the `guardNotFound` option, a `notFound()` approves the not-found
     // page above the record that denied (#5114). A navigation that started
-    // while the page (or its chunk) loaded wins.
-    if (gate.action === 'threw' && route === to && opts.guardNotFound && gen === _navGen) {
-      answerRefused(gate.error)
+    // while the page (or its chunk) loaded wins. In the browser so does a
+    // `false` of a layout around the not-found page of an address without a
+    // page: there is no page to stay on. The server says 403, as for any page.
+    if ((gate.action === 'threw' || (gate.action === 'cancel' && isClient && to.isNotFound)) && route === to && opts.guardNotFound && gen === _navGen) {
+      answerRefused(gate)
       gate = refusal(gate, await opts.guardNotFound(pageHost(initialPath, walk), to, from, gate), { gen, href: initialPath, isFirst: true })
       if (isOver(gen, gate)) return { kind: 'superseded' }
     }

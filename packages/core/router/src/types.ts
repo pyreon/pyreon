@@ -152,12 +152,13 @@ export interface LoaderAnswer {
  * `notFound()` page is looked up above that one (#5114): `i` for a step of record
  * i, 0 for a global guard; none for a `beforeLeave`. `threw.nth`: its place among
  * the steps of its record, or among the global guards, so above 0 an earlier one
- * of them ran.
+ * of them ran. `cancel.pos` is `i` for a step of record i that said `false`,
+ * and none for any other.
  */
 export type GuardStepOutcome =
   | { action: 'continue' }
   /** `by`: the guard that returned `false`, for messages. */
-  | { action: 'cancel'; by?: string | undefined }
+  | { action: 'cancel'; by?: string | undefined; pos?: number | undefined }
   | { action: 'redirect'; target: string }
   | { action: 'threw'; error: unknown; pos?: number | undefined; nth?: number | undefined; isMiddleware?: boolean | undefined }
 
@@ -176,6 +177,12 @@ export interface GuardNotFoundHost {
 }
 
 /**
+ * @internal A step that threw, or one of a layout around the not-found page of
+ * an address without a page that said `false` (the browser's first page only).
+ */
+export type Refusal = Extract<GuardStepOutcome, { action: 'threw' | 'cancel' }>
+
+/**
  * The router's `guardNotFound` option, from `guardNotFoundPages()` (#5114):
  * the not-found page for a navigation whose guard or route middleware threw
  * `notFound()` (its guards approved), or how its guards ended instead.
@@ -184,13 +191,13 @@ export type GuardNotFoundPages = (
   host: GuardNotFoundHost,
   to: ResolvedRoute,
   from: ResolvedRoute,
-  threw: Extract<GuardStepOutcome, { action: 'threw' }>,
+  refusal: Refusal,
 ) => Promise<ResolvedRoute | Exclude<GuardStepOutcome, { action: 'continue' }>>
 
 /** See `RouterInstance._guardNotFound`. */
 export interface GuardNotFoundState {
   readonly path: string
-  /** The path the not-found page is looked up for (`resolveLoaderNotFound`'s `at`). */
+  /** The path the not-found page is looked up for (`resolveLoaderNotFound`'s `at`). `/#1` is the second closest above `/`. */
   readonly at: string
 }
 
@@ -688,6 +695,8 @@ interface RouteFields<TPath extends string> {
    * layouts, as `meta` of a page is.
    */
   notFoundMeta?: RouteMeta
+  /** @internal On the record that shows a `notFoundComponent`: the record that has it, with its parents, outermost first. */
+  _notFoundOf?: readonly RouteRecord[]
   /**
    * Component rendered while this route's loader is running.
    * Only shown after `pendingMs` (default: 0) to avoid flash on fast loads.

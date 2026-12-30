@@ -313,6 +313,8 @@ authenticated `(app)` shell and a public `(marketing)` shell without `/app/` or
 `/marketing/` URL prefixes. Sibling groups are fully isolated — each group's
 specials apply only to its own subtree.
 
+An address without a page belongs to no group. So when a group has a `_404.tsx`, that page shows for every such address, in the layout of the group. When the guard of the group refuses the visitor, [the `_404.tsx` above it shows](/docs/router#the-_404tsx-convention-no-route-matched) (since 0.63).
+
 ### Virtual Modules
 
 The plugin generates three virtual modules you import in your entry files:

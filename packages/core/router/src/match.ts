@@ -537,8 +537,8 @@ const startsOf = (prefix: string): string[] =>
     .map((_, i, parts) => `${parts.slice(0, i + 1).join('/')}/`)
 
 interface NotFoundIndex {
-  /** The best record with a `notFoundComponent` of each path. */
-  best: ReadonlyMap<string, PlacedRecord>
+  /** The records with a `notFoundComponent` of each path. More than one where a route group stands. */
+  pages: ReadonlyMap<string, readonly PlacedRecord[]>
   /** Every path that a route goes through. */
   known: ReadonlySet<string>
   /** Of a path, the ones that go on with a parameter: `/shop/` has `/shop/:id/`. */
@@ -558,10 +558,15 @@ function notFoundIndexOf(routes: RouteRecord[]): NotFoundIndex {
     const at = path.lastIndexOf('/', path.length - 2) + 1
     if (path[at] === ':') open.set(path.slice(0, at), (open.get(path.slice(0, at)) ?? new Set()).add(path))
   }
-  // The best one last, because the last one of a path stays. Of two equal ones that is the first of `routes`.
-  const pages = records.filter(({ chain }) => typeof chain.at(-1)!.notFoundComponent === 'function').sort(byRank).reverse()
+  const pages = new Map<string, PlacedRecord[]>()
+  for (const record of records) {
+    if (typeof record.chain.at(-1)!.notFoundComponent !== 'function') continue
+    const there = pages.get(record.prefix)
+    if (there) there.push(record)
+    else pages.set(record.prefix, [record])
+  }
 
-  return (index.notFound = { best: new Map(pages.map((page) => [page.prefix, page])), known, open })
+  return (index.notFound = { pages, known, open })
 }
 
 /**
@@ -1439,9 +1444,10 @@ export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteReco
  * a parent `notFoundComponent` is the closest fallback for the URL. */
 const SYNTHETIC_NOT_FOUND_PATH = '__pyreon_not_found_leaf__'
 
-const notFoundLeaf = ({ notFoundComponent, notFoundMeta }: RouteRecord): RouteRecord => ({
+const notFoundLeaf = ({ notFoundComponent, notFoundMeta }: RouteRecord, chain: RouteRecord[]): RouteRecord => ({
   path: SYNTHETIC_NOT_FOUND_PATH,
   component: notFoundComponent as RouteComponent,
+  _notFoundOf: chain,
   ...(notFoundMeta && { meta: notFoundMeta }),
 })
 
@@ -1452,14 +1458,19 @@ const notFoundLeaf = ({ notFoundComponent, notFoundMeta }: RouteRecord): RouteRe
  *
  * One at `/de` is for `/de` and `/de/unknown`, and not for `/desk`. One at
  * `/:lang` is for `/fr/unknown`. One at `/` is for every address.
+ *
+ * `/de#1` asks for the second closest one above `/de`, `/de#2` for the third,
+ * and a number that is too high for the last one.
  */
 function notFoundPage(routes: RouteRecord[], path: string): { matched: RouteRecord[]; params: Record<string, string> } | null {
   const index = notFoundIndexOf(routes)
-  const parts = splitPath(path)
-  const [found] = goDown(index, parts)
+  const [place = '', nth = 0] = path.split('#')
+  const parts = splitPath(place)
+  const pages = goDown(index, parts)
     .flatMap(startsOf)
-    .flatMap((start) => index.best.get(start) ?? [])
+    .flatMap((start) => index.pages.get(start) ?? [])
     .sort(byRank)
+  const found = pages[+nth] ?? pages.at(-1)
   if (!found) return null
   const { chain, prefix, isLayout } = found
   const params: Record<string, string> = {}
@@ -1467,7 +1478,7 @@ function notFoundPage(routes: RouteRecord[], path: string): { matched: RouteReco
     const part = parts[i]
     if (isParam && part !== undefined) params[paramName] = isSplat ? captureSplat(parts, i, parts.length) : decodeSafe(part)
   }
-  const leaf = notFoundLeaf(chain.at(-1)!)
+  const leaf = notFoundLeaf(chain.at(-1)!, chain)
   // fs-router gives the component to the layout and to every page under it. In a layout it shows in the layout's `<RouterView />`.
   if (isLayout) return { matched: [...chain, leaf], params }
 

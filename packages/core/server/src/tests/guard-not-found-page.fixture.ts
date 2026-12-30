@@ -77,6 +77,16 @@ export const routes: RouteRecord[] = [
   },
 ]
 
+/** The root layout with a pathless group that has a not-found page of its own > /board, and refuses it. */
+export const teamRoutes: RouteRecord[] = [
+  {
+    ...routes[1]!,
+    children: [
+      { path: '/', component: layout('team'), notFoundComponent: notFoundPage('team-nf'), beforeEnter: deny, children: [{ path: 'board', component: page('board') }] },
+    ],
+  },
+]
+
 /** The router the app runs on (the browser test navigates it). */
 export let appRouter: Router | undefined
 
@@ -91,6 +101,11 @@ export const SERVER = {
   dash: {
     html: "<div data-pyreon-router-view><div id=\"root\"><div data-pyreon-router-view><div id=\"root-nf\"><input id=\"root-nf-q\" /><p>not found</p></div></div></div></div>",
     blob: {"__pyreonNotFound": "/", "/": "R"} as Record<string, unknown>,
+  },
+  /** /board and /unknown of `teamRoutes`: the page of the root layout, the second closest at `/`. */
+  board: {
+    html: "<div data-pyreon-router-view><div id=\"root\"><div data-pyreon-router-view><div id=\"root-nf\"><input id=\"root-nf-q\" /><p>not found</p></div></div></div></div>",
+    blob: {"__pyreonNotFound": "/#1", "/": "R"} as Record<string, unknown>,
   },
   /** /shop/item, denied: /shop's not-found page, inside /shop. */
   shopItem: {

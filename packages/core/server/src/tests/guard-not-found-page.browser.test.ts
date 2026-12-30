@@ -3,7 +3,7 @@ import { createRouter, hydrateLoaderData, RouterProvider } from '@pyreon/router'
 import { hydrateRoot, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startClient } from '../client'
-import { App, appRouter, denyOnlyInBrowser, ran, routes, SERVER } from './guard-not-found-page.fixture'
+import { App, appRouter, denyOnlyInBrowser, ran, routes, SERVER, teamRoutes } from './guard-not-found-page.fixture'
 
 /**
  * #5114, real Chromium: the page the server answered for a guard's
@@ -68,7 +68,7 @@ function historyWrites(): { pushes: () => number; replacedPaths: () => string[] 
 }
 
 /** Land on `url` as the server answered it, type into `inputId`, start the client. */
-async function land(url: string, answer: { html: string; blob: Record<string, unknown> }, inputId?: string) {
+async function land(url: string, answer: { html: string; blob: Record<string, unknown> }, inputId?: string, of = routes) {
   window.history.replaceState(null, '', url)
   const writes = historyWrites()
   host.innerHTML = answer.html
@@ -80,7 +80,7 @@ async function land(url: string, answer: { html: string; blob: Record<string, un
   win.__PYREON_LOADER_DATA__ = answer.blob
   const mismatches: unknown[] = []
   const off = onHydrationMismatch((ctx) => mismatches.push(ctx))
-  dispose = startClient({ App, routes, container: host })
+  dispose = startClient({ App, routes: of, container: host })
   await settle()
   off()
 
@@ -109,6 +109,15 @@ describe("hydrating a guard's not-found page (real Chromium)", () => {
     expect(mismatches).toEqual([])
     expect(ran).not.toContain('item')
     expect(window.location.pathname).toBe('/shop/item')
+  })
+
+  it.each(['/board', '/unknown'])("a group with its own not-found page refused %s: the root layout's page is adopted", async (url) => {
+    const { mismatches, input } = await land(url, SERVER.board, 'root-nf-q', teamRoutes)
+    expect(markup(host)).toBe(asParsed(SERVER.board.html))
+    expect(mismatches).toEqual([])
+    expect([input?.isConnected, input?.value]).toEqual([true, 'typed'])
+    expect(ran).not.toContain('team')
+    expect(errorSpy).not.toHaveBeenCalled()
   })
 
   it("denied only in the browser: the browser's guard decides, as on a navigation (its not-found page), no document load", async () => {
