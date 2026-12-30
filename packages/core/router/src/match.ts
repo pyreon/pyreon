@@ -1,3 +1,4 @@
+import { isClient } from '@pyreon/reactivity'
 import { type GuardNotFoundState, isRouteSearch, type ResolvedRoute, type RouteComponent, type RouteMeta, type RouteRecord } from './types'
 
 // ─── Default chrome layout registration ──────────────────────────────────────
@@ -386,9 +387,10 @@ function flattenRoutes(compiled: CompiledRoute[]): FlattenedRoute[] {
 }
 
 /**
- * Development: a route that shows nothing, and a `search` the router cannot
- * ask, or one under its old name. Resolving the route of a plain schema throws:
- * a check that is there and does not run must never pass as none.
+ * Development: a route that shows nothing, a `search` the router cannot ask, or
+ * one under its old name, and in the browser a `serverLoader`, which only a
+ * server runs. Resolving the route of a plain schema throws: a check that is
+ * there and does not run must never pass as none.
  */
 function reportMistakes(record: RouteRecord): void {
   if (process.env.NODE_ENV !== 'production' && !record.component && !record.redirect && !record.children?.length) {
@@ -405,6 +407,12 @@ function reportMistakes(record: RouteRecord): void {
       `[Pyreon Router] The \`search\` of "${record.path}" is a plain schema or function. ` +
         'Write `search: defineSearch(schema)`, with `defineSearch` from "@pyreon/router"; ' +
         'for a schema in a module of its own, `search: lazySearch(() => import(…))`.',
+    )
+  }
+  if (process.env.NODE_ENV !== 'production' && isClient && record.serverLoader && !record.loader) {
+    console.error(
+      `[Pyreon Router] The \`serverLoader\` of "${record.path}" does not run in the browser, so a click opens the page without it. ` +
+        'Write `loader`. With zero, export `serverLoader` from a `.server.ts` file next to the page.',
     )
   }
 }
