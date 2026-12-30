@@ -13,6 +13,7 @@ import type { RouteRecord, RouterInstance, RouterOptions } from '../types'
 const Page = () => null
 const NFD = 'café'.normalize('NFD')
 const pages = (...paths: string[]): RouteRecord[] => paths.map((path) => ({ path, component: Page }))
+
 /** The path of the record that answers `address`, and its params. */
 const at = (address: string, routes: RouteRecord[]): [string | undefined, Record<string, string>] => {
   const { matched, params } = resolveRoute(address, routes)
