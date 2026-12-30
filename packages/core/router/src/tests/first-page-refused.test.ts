@@ -254,6 +254,16 @@ describe('a navigation that starts while the first page is undecided, with nothi
     expect(ran).toEqual(['loader', 'component'])
   })
 
+  it('fails for its caller (a `redirect` function that throws): the first page shows, and nothing is reported', async () => {
+    const page = open({ beforeEnter: async () => (await settle(5), true) }, { routes: [{ path: '/tenant', component: () => 'TENANT', redirect: thrower(() => failure) as () => string }] })
+    page.show()
+    await settle(1)
+    await expect(page.router.push('/tenant')).rejects.toBe(failure)
+    await settle(20)
+    expect(page.text()).toBe('ORDERS')
+    expect(page.onError).not.toHaveBeenCalled()
+  })
+
   it('is refused, and the first page fails then: its own error', async () => {
     const guard = vi.fn(async () => (await settle(5), thrower(() => failure)()))
     const page = open({ beforeEnter: guard, errorComponent: (props) => `ERROR ${(props.error as Error).message}` })
@@ -296,6 +306,38 @@ describe('a navigation that starts while the first page is undecided, with nothi
       expect(page.text()).toBe(shown)
       expect(page.first).not.toHaveBeenCalled()
       expect(page.guard).toHaveBeenCalledTimes(2)
+    })
+
+    it('is refused, 14 times in one session: the page shows each time', async () => {
+      const page = await away()
+      await page.router.push('/account')
+      for (let round = 0; round < 14; round++) {
+        page.leave()
+        page.show()
+        await settle(1)
+        await page.router.push('/admin')
+        await settle(15)
+        expect([round, page.text()]).toEqual([round, 'ACCOUNT'])
+      }
+    })
+
+    it('is refused, each time from the guard of the page: that has an end, also when a page was shown before', async () => {
+      const page = await away()
+      await page.router.push('/account')
+      page.leave()
+      page.guard.mockClear()
+      page.guard.mockImplementation(async () => {
+        await settle(0)
+        void page.router.push('/admin')
+
+        return true
+      })
+      page.show()
+      await settle(150)
+      expect(page.text()).toBe(BUILT_IN)
+      // Once for the provider, and ten times after a refused click.
+      expect(page.guard).toHaveBeenCalledTimes(11)
+      expect(page.router._loadingSignal.peek()).toBe(0)
     })
 
     it('is refused: a page that was not found is looked for again', async () => {
