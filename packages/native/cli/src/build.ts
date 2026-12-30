@@ -577,6 +577,13 @@ export function conditionalKotlinImports(emitted: string): string {
   if (emitted.includes('TextAlign.')) {
     imports.push('import androidx.compose.ui.text.style.TextAlign')
   }
+  // A `<Text>` inside a text: the string is built from styled runs.
+  if (emitted.includes('buildAnnotatedString {')) {
+    imports.push('import androidx.compose.ui.text.buildAnnotatedString')
+  }
+  if (emitted.includes('SpanStyle(')) {
+    imports.push('import androidx.compose.ui.text.SpanStyle')
+  }
   // Modal emit (<Modal>): Dialog is androidx.compose.ui.window — not in
   // the star-imported ui.* (single-package).
   if (emitted.includes('Dialog(')) {
