@@ -154,7 +154,7 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
   })
 
   it.skipIf(missing)('until the server listens, the error ends the process with code 1', async () => {
-    await expect(app({ FAILS_AT_START: '1' })).rejects.toThrow(/runner exited \(1\) before listening:[^]*at the start/)
+    await expect(app({ FAILS_AT_START: '1' })).rejects.toThrow(/runner exited \(1\) before [^]*at the start/)
   })
 
   it.skipIf(missing || kind === 'deno').each(['SIGTERM', 'SIGINT'] as const)('writes what still waits when %s ends the process', async (signal) => {

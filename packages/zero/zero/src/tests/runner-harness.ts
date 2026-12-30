@@ -38,7 +38,7 @@ const LISTENING = /(?:running|Listening) on http:\/\/[\w.[\]:]+?:(\d+)/
  * reproduced). So readiness also asks `127.0.0.1:<port>` for a per-run token
  * file placed in the runner's client dir (`<entry dir>/client`); only this
  * runner returns it. On a mismatch the runner is stopped and started again on
- * a fresh port. Rejects (with the runner's output) if it exits first or
+ * a fresh port. Rejects (with the runner's output) if it exits by itself or
  * prints nothing for 10 s. Stopped by PID, never pkill.
  *
  * `base`: the runner's base path without its trailing slash; static files
@@ -66,6 +66,9 @@ export async function startRunner(
       if (answer === token) return runner
       attempts.push(`port ${runner.port}: ${answer.slice(0, 80)}`)
       await runner.stop()
+      // Bun ends a process for an error of its start only when the whole start has run, so it has said that it listens.
+      const code = await runner.ended
+      if (code) throw new Error(`runner exited (${code}) before it answered:\n${runner.log()}`)
     }
     throw new Error(
       `[harness] another process answered on every port the runner got:\n${attempts.join('\n')}`,
@@ -79,6 +82,8 @@ export async function startRunner(
 export interface Runner {
   port: number
   stop: () => Promise<void>
+  /** The exit code, once the process has ended and the log is complete; `null` when a signal ended it. */
+  ended: Promise<number | null>
   /** Send `signal` and wait for the end: the exit code, or the signal that ended the process. The log is complete then. */
   end: (signal: 'SIGTERM' | 'SIGINT') => Promise<number | string | null>
   log: () => string
@@ -89,6 +94,7 @@ async function spawnRunner(bin: string, args: string[], env: Record<string, stri
     env: { ...process.env, NODE_ENV: 'production', PORT: '0', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  const ended = new Promise<number | null>((resolve) => proc.once('close', resolve))
   let log = ''
   let startTimer: ReturnType<typeof setTimeout> | undefined
   let onExit: (() => void) | undefined
@@ -142,7 +148,7 @@ async function spawnRunner(bin: string, args: string[], env: Record<string, stri
       proc.kill(signal)
     })
 
-  return { port, stop, end, log: () => log }
+  return { port, stop, ended, end, log: () => log }
 }
 
 /**
