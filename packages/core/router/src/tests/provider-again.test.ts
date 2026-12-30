@@ -531,13 +531,14 @@ describe('a guard that goes to a refused page and says no', () => {
     expect(asked.mock.calls.length).toBeLessThanOrEqual(11)
   })
 
-  it('and after a reset, with no provider at all', async () => {
+  it("and after `resetScope('test')`, with no provider at all", async () => {
     const { router, asked } = restless()
     await settle()
-    await resetScope('user')
+    await resetScope('test')
     asked.mockClear()
     await router.push('/no')
     await settle()
+    expect(asked.mock.calls.length).toBeGreaterThan(0)
     expect(asked.mock.calls.length).toBeLessThanOrEqual(11)
   })
 })
