@@ -46,6 +46,12 @@ describe('server-side stores do not cross request boundaries', () => {
     expect(useSecureStorage().write('k', 'v')).toBe(false)
   })
 
+  it('useDatabase.insert and delete report that they stored nothing', () => {
+    const db = useDatabase()
+    expect(db.insert('notes', { id: 'n1', fields: {} })).toBe(false)
+    expect(db.delete('notes', 'n1')).toBe(false)
+  })
+
   it('reads are consistent within one render — every caller sees empty', () => {
     // The alternative to a shared map is a PER-CALL one, which would make two
     // components in the same render disagree. An inert store is consistent for
