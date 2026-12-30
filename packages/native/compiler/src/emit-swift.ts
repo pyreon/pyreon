@@ -1640,7 +1640,7 @@ function warnSwiftCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarded
   if ((prop !== 'reverse' && prop !== 'sort' && prop !== 'fill') || !copyingShape(e, prop)) return
   if (discarded && prop === 'sort') return
   // A default sort over elements with no text key does not lower at all: its own arm names it.
-  if (prop === 'sort' && e.args.length === 0 && swiftDefaultSortKey(e.callee.object) === undefined) return
+  if (prop === 'sort' && e.args.length === 0 && swiftDefaultSortOrder(e.callee.object) === undefined) return
   const root = receiverRootName(e.callee.object)
   if (root === undefined) return
   const w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Swift', { statement: discarded, isProp: root === _activePropsParamName, bare: e.args.length === 0 })

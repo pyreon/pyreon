@@ -12644,7 +12644,7 @@ function warnKotlinCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarde
   let w: string | undefined
   if (prop === 'push' || prop === 'unshift') {
     if (!discarded && (inPlaceLocals.get(e)?.length ?? 0) > 0) w = pushValueWarning(prop, describeAccess(e.callee.object))
-  } else if (prop === 'sort' && e.args.length === 0 && kotlinDefaultSortKey(e.callee.object) === undefined) {
+  } else if (prop === 'sort' && e.args.length === 0 && kotlinDefaultSortOrder(e.callee.object) === undefined) {
     // A default sort over elements with no text key does not lower at all: its own arm names it.
   } else if (namedCopyingCall(e, prop, discarded)) {
     // A local that is not a `MutableList` (`const b = a`) is named by the ownership pass (value-alias.ts) instead.
