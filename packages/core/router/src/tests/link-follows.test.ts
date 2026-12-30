@@ -135,7 +135,8 @@ interface Forwarded {
 
 type Named<Props> = { [Name in keyof Props as string extends Name ? never : Name]: Props[Name] }
 
-const link: Samples<Named<LinkProps> & Forwarded> = {
+// `ref` is not here: like that of an element it is read once (`link-dx.test.ts`).
+const link: Samples<Omit<Named<LinkProps>, 'ref'> & Forwarded> = {
   to: { values: ['/a', '/b'], optional: false },
   replace: { values: [false, true], probe: click },
   scroll: { values: [true, false], probe: click },

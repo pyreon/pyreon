@@ -1,4 +1,4 @@
-import type { ClassValue, Props, VNodeChild } from '@pyreon/core'
+import type { ClassValue, Props, RefProp, VNodeChild } from '@pyreon/core'
 import { cx, h, mergeProps, nativeCompat, splitProps } from '@pyreon/core'
 import type { Effect } from '@pyreon/reactivity'
 import { effect, isClient } from '@pyreon/reactivity'
@@ -55,6 +55,8 @@ export interface LinkProps<T extends string = string> extends Props {
   /** Override the anchor `rel` (auto: `noopener noreferrer` for `_blank`). */
   rel?: string | undefined
   class?: ClassValue | (() => ClassValue)
+  /** Gets the link's `<a>`. */
+  ref?: RefProp<HTMLAnchorElement> | undefined
   /** Runs before the navigation; `e.preventDefault()` cancels it. */
   onClick?: ((e: MouseEvent) => void) | undefined
   children?: VNodeChild | null
@@ -80,7 +82,7 @@ export interface UseLinkReturn {
   navigate: (e: MouseEvent) => void
   /** Prefetch now (attach to hover, focus and touch start). Does nothing with `prefetch="none"`. */
   prefetch: () => void
-  /** Put it on the root element: `prefetch="viewport"` watches that element. */
+  /** Put it on the root element: `props.ref` gets that element, and `prefetch="viewport"` watches it. */
   ref: (el: Element | null) => void
 }
 
@@ -231,10 +233,14 @@ function linkOf<const T extends string = string>(props: LinkProps<T>) {
   const mayWatch =
     router && typeof IntersectionObserver !== 'undefined' && (props.prefetch === 'viewport' || isLive(props, 'prefetch'))
   let watch: Effect | undefined
+  // Read once: the ref that got the element is the one that hears of its end.
+  const given = props.ref as RefProp<Element> | undefined
 
   return {
     // Set on mount, `null` on unmount: so the observer starts and stops here.
     ref: (el: Element | null) => {
+      if (typeof given === 'function') given(el)
+      else if (given) given.current = el
       watch?.dispose()
       watch = el && mayWatch
         ? effect(() => {
