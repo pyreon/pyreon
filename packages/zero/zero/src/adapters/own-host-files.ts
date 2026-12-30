@@ -18,7 +18,7 @@ import type { FrameHeaders, SecurityPlan } from '../security-headers'
 import { frameAncestorsIn, frameOf } from '../security-headers'
 import { HostConfigError } from './host-config-error'
 import type { Parts } from './host-paths'
-import { cloudflareForms, commonPaths, decodedPath, decodedSource, globOf, globParts, globTail, isEverything, splatParts, splatPaths, splatPattern, splatsOf, sourceOfParts, startOf, urlKinds, vercelParts, vercelPattern, writtenForms } from './host-paths'
+import { cloudflareForms, commonPaths, globOf, globParts, globTail, isEverything, splatParts, splatPaths, splatPattern, splatsOf, sourceOfParts, startOf, urlKinds, vercelParts, vercelPattern, writtenForms } from './host-paths'
 
 /** The two headers `frame` decides, the only ones that differ between paths. */
 export const FRAMING = ['X-Frame-Options', 'Content-Security-Policy'] as const
@@ -107,8 +107,6 @@ export function declaredInVercelJson(text: string): DeclaredHeader[] {
 export interface OwnHostFile {
   name: string
   declared: readonly DeclaredHeader[]
-  /** A path of the file with its names as a person reads them, for the two below. */
-  decoded: (path: string) => string
   pattern: (path: string) => RegExp
   /** The same path as parts, for {@link urlKinds}. `null`: it has an expression zero does not read. */
   parts: (path: string) => readonly Parts[] | null
@@ -148,7 +146,6 @@ const readSplat = (path: string): readonly Parts[] | null => {
 export const headersFile = (text: string, dialect: 'cloudflare' | 'portable'): OwnHostFile => ({
   name: '_headers',
   declared: declaredInHeadersFile(text),
-  decoded: decodedPath,
   pattern: splatPattern,
   parts: readSplat,
   fileNames: dialect === 'portable',
@@ -164,7 +161,6 @@ export const headersFile = (text: string, dialect: 'cloudflare' | 'portable'): O
 export const netlifyTomlFile = (text: string): OwnHostFile => ({
   name: 'netlify.toml',
   declared: declaredInNetlifyToml(text),
-  decoded: decodedPath,
   pattern: splatPattern,
   parts: readSplat,
   fileNames: true,
@@ -179,7 +175,6 @@ export const netlifyTomlFile = (text: string): OwnHostFile => ({
 export const vercelJsonFile = (text: string): OwnHostFile => ({
   name: 'vercel.json',
   declared: declaredInVercelJson(text),
-  decoded: decodedSource,
   pattern: vercelPattern,
   parts: vercelParts,
   fileNames: true,
@@ -253,10 +248,10 @@ function combine(hostFiles: readonly OwnHostFile[], ours: ReadonlySet<string>, k
           ...(conditional === true ? { conditional } : {}),
           name: line.name.toLowerCase(),
           file,
-          on: file.pattern(file.decoded(path)),
+          on: file.pattern(path),
         }
         // A known one is made of our globs, which are told apart anyway.
-        const parts = file.parts(file.decoded(path)) ?? (known.has(path) ? [] : null)
+        const parts = file.parts(path) ?? (known.has(path) ? [] : null)
 
         return parts === null ? { ...read, ...startOf(path) } : { ...read, parts }
       }),
@@ -297,7 +292,7 @@ export const NO_OWN_HEADERS: OwnHeaders = combine([], new Set())
 
 /** Whether `url` is a page of `glob`, which has no base. */
 const isUnder = (plan: SecurityPlan, glob: string, url: string): boolean =>
-  (url === plan.base || url.startsWith(`${plan.base}/`)) && matchesServedPath(glob, url.slice(plan.base.length))
+  (url === plan.readableBase || url.startsWith(`${plan.readableBase}/`)) && matchesServedPath(glob, url.slice(plan.readableBase.length))
 
 export interface OwnFilesOptions {
   /** The host can give a header to every path or to none, so one the app sets for some is left to it on all. */
@@ -315,16 +310,16 @@ export function readOwnHeaders(plan: SecurityPlan, hostFiles: readonly OwnHostFi
   if (framing.length === 0) return own
   const fileNames = framing.some(({ file }) => file.fileNames)
   const kinds = urlKinds([
-    ...['/**', ...plan.rules.map(({ glob }) => glob)].flatMap((glob) => globParts(`${plan.base}${glob}`, fileNames)),
+    ...['/**', ...plan.rules.map(({ glob }) => glob)].flatMap((glob) => globParts(`${plan.readableBase}${glob}`, fileNames)),
     ...framing.flatMap(({ parts }) => parts),
   ])
   // Least specific first, as the files read them.
   const scopes = [
     { glob: '/**', frame: plan.frame, key: '`security.frame`' },
-    ...plan.rules.map((rule) => ({ ...rule, key: `\`routeRules[${JSON.stringify(rule.glob)}].frame\`` })).reverse(),
+    ...plan.rules.map((rule) => ({ ...rule, key: `\`routeRules[${JSON.stringify(rule.key)}].frame\`` })).reverse(),
   ]
   const under = scopes.map((scope): Scope => {
-    const urls = (kinds ?? []).filter((url) => isUnder(plan, scope.glob, url) && frameOf(plan, url.slice(plan.base.length)) === scope.frame)
+    const urls = (kinds ?? []).filter((url) => isUnder(plan, scope.glob, url) && frameOf(plan, url.slice(plan.readableBase.length)) === scope.frame)
     const isOpen = (url: string): boolean => {
       const now = own.framing(url, true)
 
@@ -468,7 +463,7 @@ interface PastedRules {
  */
 function pastedRules(plan: SecurityPlan, own: OwnHeaders, file: OwnHostFile, kinds: readonly string[], { scope, isWhole }: PastedPaths): PastedRules {
   const { glob, frame, open } = scope
-  const whole = `${plan.base}${glob}`
+  const whole = `${plan.readableBase}${glob}`
   const written = new Map<string, string[]>()
   const lines = own.lines.filter((line) => line.name === CSP && isCertain(line))
   // A path of the file stays as it is there.
@@ -536,7 +531,7 @@ const MOST_SHARED = 50
  * one for both. Where that would be too many, `crossing` says which paths they come from.
  */
 function withShared(file: OwnHostFile, from: Iterable<string>): { paths: ReadPath[]; crossing: string[] } {
-  const read = (path: string): ReadPath => ({ path, parts: file.parts(file.decoded(path)) ?? [], on: file.pattern(file.decoded(path)) })
+  const read = (path: string): ReadPath => ({ path, parts: file.parts(path) ?? [], on: file.pattern(path) })
   const given = [...from].map(read)
   const paths = [...given]
   // It grows on the way: a shared one can cross others.

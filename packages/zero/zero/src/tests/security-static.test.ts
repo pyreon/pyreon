@@ -29,7 +29,7 @@ import {
   writeSecurityHeadersFile,
 } from '../adapters/host-headers'
 import type { Parts } from '../adapters/host-paths'
-import { decodedSource, globParts, globTail, isEverything, sourceOfParts, splatParts, splatPattern, startOf, urlKinds, vercelParts, vercelPattern } from '../adapters/host-paths'
+import { cloudflareForms, globOf, globParts, globTail, isEverything, sourceOfParts, splatParts, splatPattern, startOf, urlKinds, vercelParts, vercelPattern } from '../adapters/host-paths'
 import { netlifyAdapter } from '../adapters/netlify'
 import { nodeAdapter } from '../adapters/node'
 import { declaredInHeadersFile, declaredInNetlifyToml, declaredInVercelJson, headersFile, NO_OWN_HEADERS, readOwnHeaders } from '../adapters/own-host-files'
@@ -285,14 +285,18 @@ describe('names with signs that a URL has encoded', () => {
   it('zero reads its own expressions back', () => {
     for (const name of NAMES) {
       for (const glob of [`/${name}`, `/${name}/**`, `/*/${name}`, `/**/${name}/*`]) {
-        const source = decodedSource(`/(${globTail('', glob)})`)
+        const source = `/(${globTail('', glob)})`
         expect([source, vercelParts(source)]).toEqual([source, globParts(glob, true)])
         const parts = globParts(glob, false)[0] as Parts
-        expect([glob, vercelParts(decodedSource(sourceOfParts(parts)))]).toEqual([glob, [parts]])
+        expect([glob, vercelParts(sourceOfParts(parts))]).toEqual([glob, [parts]])
+        // The same in the paths of `_headers`, where Cloudflare has a `:` only as `%3A`.
+        for (const path of cloudflareForms(globOf(parts))) if (!glob.includes('**')) expect([path, splatParts(path)]).toEqual([path, parts.map((part) => (part === '/one' ? '/rest' : part))])
       }
     }
     // One of two names is still an expression of the app.
-    expect(vercelParts(decodedSource('/(café|cafe)'))).toBeNull()
+    expect(vercelParts('/(café|cafe)')).toBeNull()
+    // The text a path starts with that cannot be read.
+    expect([startOf('/caf%C3%A9/*.html').start, startOf('^/caf%C3%A9/(a|b)$').start, startOf('/caf%C3%A9/(a|b)').start]).toEqual(['/café/', '', '/café/'])
   })
 })
 

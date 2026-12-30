@@ -151,6 +151,15 @@ export interface FrameHeaders {
   ancestors: string | null
 }
 
+/** The `frame` of a key of `routeRules`. */
+export interface FrameRule {
+  /** The key as {@link pagePath} writes it, for every comparison and for the files of the hosts. */
+  glob: string
+  /** The key as the app wrote it, for messages. */
+  key: string
+  frame: FrameHeaders
+}
+
 export interface SecurityPlan {
   /** Sent on every path. */
   common: readonly (readonly [name: string, value: string])[]
@@ -160,7 +169,7 @@ export interface SecurityPlan {
   cspReportOnly: string
   frame: FrameHeaders
   /** `routeRules` with a `frame`, most specific first. */
-  rules: readonly { glob: string; frame: FrameHeaders }[]
+  rules: readonly FrameRule[]
   /** `Strict-Transport-Security` (`null`: not sent). */
   hsts: string | null
   /** The route base without its trailing slash (`''` at the root). */
@@ -202,7 +211,8 @@ export function resolveSecurity(input: SecurityInput): SecurityPlan | null {
     ...resolveCsp(config.csp),
     frame: resolveFrame(config.frame ?? 'deny', 'security.frame'),
     rules: rules.map(({ glob, value }) => ({
-      glob,
+      glob: pagePath(glob),
+      key: glob,
       frame: resolveFrame(value, `routeRules[${JSON.stringify(glob)}].frame`),
     })),
     hsts: resolveHsts(config.hsts),

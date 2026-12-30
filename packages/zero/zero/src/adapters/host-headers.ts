@@ -19,7 +19,7 @@
  * The app's own host file wins, path by path (`own-host-files.ts`): where it
  * sets a header, that is the only one; everywhere else it is ours.
  */
-import { keySegments } from '../route-globs'
+import { globSegments } from '../route-globs'
 import type { FrameHeaders, SecurityPlan } from '../security-headers'
 import { frameOf, missingHeaders, resolveSecurity } from '../security-headers'
 import type { ZeroConfig } from '../types'
@@ -81,7 +81,7 @@ const headerLines = (headers: HeaderList): string[] => headers.map(([name, value
 
 /** {@link splatPaths} for Cloudflare Pages, where a rule takes one `*`. */
 export function cloudflarePaths(base: string, glob: string): string[] {
-  if (keySegments(glob).filter((segment) => segment === '**').length > 1) {
+  if (globSegments(glob).filter((segment) => segment === '**').length > 1) {
     throw new HostConfigError(
       `[Pyreon] routeRules[${JSON.stringify(glob)}].frame cannot be written for Cloudflare Pages: a rule there takes one \`**\`. Split it into several globs.`,
     )
@@ -224,7 +224,7 @@ async function headersFileRules(plan: SecurityPlan, options: HeadersFileOptions,
   if (options.singlePage === true && portable && plan.rules.length > 0) {
     // oxlint-disable-next-line no-console
     console.warn(
-      `[Pyreon] routeRules[${JSON.stringify(plan.rules[0]?.glob)}].frame does not reach this mode: 'spa' build: its host's ` +
+      `[Pyreon] routeRules[${JSON.stringify(plan.rules[0]?.key)}].frame does not reach this mode: 'spa' build: its host's ` +
         '`_headers` cannot give one path of a single page other headers. Every path gets `security.frame`; set that, or ' +
         'configure the path at your host.',
     )

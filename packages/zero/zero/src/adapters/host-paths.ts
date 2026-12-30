@@ -3,7 +3,7 @@
  * read back: `_headers` and `netlify.toml` (`*`, `:name`), `vercel.json`
  * (`path-to-regexp`) and Vercel's `routes` (regular expressions).
  */
-import { escapeRegExp, globSegments, keySegments, readableName } from '../route-globs'
+import { escapeRegExp, globSegments, readableName } from '../route-globs'
 import { requestedPath } from './static-files'
 
 // ─── Written ────────────────────────────────────────────────────────────────
@@ -32,9 +32,12 @@ export const writtenForms = (path: string): string[] => [
   ...new Set([withNames(path, (name) => name), withNames(path, (name) => encodedNames(name)[0] as string)]),
 ]
 
+/** `text` for a regular expression, also for one in a `source` of `vercel.json`, where a `:` starts a parameter. */
+const literal = (text: string): string => escapeRegExp(text).replaceAll(':', '\\:')
+
 /** A name as part of a regular expression: each form a host may have it in. One rule is for all, so nothing is sent twice. */
 function nameSource(name: string): string {
-  const forms = [...new Set([name, ...encodedNames(name)])].map(escapeRegExp)
+  const forms = [...new Set([name, ...encodedNames(name)])].map(literal)
 
   return forms.length === 1 ? (forms[0] as string) : `(?:${forms.join('|')})`
 }
@@ -45,7 +48,7 @@ function nameSource(name: string): string {
  * person reads them: {@link cloudflareForms} and {@link writtenForms} encode them.
  */
 export function splatPaths(base: string, glob: string): string[] {
-  const segments = keySegments(glob)
+  const segments = globSegments(glob)
   const path = (parts: readonly string[]): string =>
     `${base}${parts.map((s, i) => `/${s === '**' ? '*' : s === '*' ? `:s${i}` : s}`).join('')}`
   const out = new Set<string>()
@@ -64,7 +67,7 @@ export function splatPaths(base: string, glob: string): string[] {
  * `vercel.json`, which takes an expression in parentheses only.
  */
 export function globTail(base: string, glob: string): string {
-  const segments = [...globSegments(base).map(readableName), ...keySegments(glob)]
+  const segments = [...globSegments(base).map(readableName), ...globSegments(glob)]
   if (segments.length === 0) return '(?:index\\.html)?'
   const named = segments.findIndex((segment) => segment !== '**')
   if (named === -1) return '.*'
@@ -80,11 +83,22 @@ export function globTail(base: string, glob: string): string {
 
 const NEVER = /(?!)/
 
+/** The names in a part of a path as a person writes them, as in the globs. */
+const decodedPath = (path: string): string => path.split('/').map(readableName).join('/')
+
+/** The same for a path of `vercel.json`, where a sign that was encoded is no part of an expression. */
+const decodedSource = (source: string): string =>
+  source.replace(/(?:%[\da-f]{2})+/gi, (encoded) => {
+    const text = readableName(encoded)
+
+    return text === encoded ? text : literal(text)
+  })
+
 /** A path of `_headers` or `netlify.toml`. */
 export function splatPattern(path: string): RegExp {
   const parts = path.split(/(\*|:\w+)/)
 
-  return new RegExp(`^${parts.map((part, i) => (i % 2 === 0 ? escapeRegExp(part) : part === '*' ? '.*' : '[^/]+')).join('')}$`)
+  return new RegExp(`^${parts.map((part, i) => (i % 2 === 0 ? escapeRegExp(decodedPath(part)) : part === '*' ? '.*' : '[^/]+')).join('')}$`)
 }
 
 /** The index of the `)` that closes the `(` at `open`, or -1. */
@@ -103,7 +117,8 @@ function closing(source: string, open: number): number {
  * A `source` of `vercel.json`, or a `src` of its `routes`, which starts with
  * `^`. One this cannot read matches nothing.
  */
-export function vercelPattern(source: string): RegExp {
+export function vercelPattern(written: string): RegExp {
+  const source = decodedSource(written)
   let out = ''
   for (let i = 0; i < source.length && !source.startsWith('^'); ) {
     const slash = source[i] === '/' ? '/' : ''
@@ -149,17 +164,6 @@ const NAMES = '/names'
 /** Any text: one name or more, or only the `/` before it. */
 const REST = '/rest'
 
-/** A path of `_headers` or `netlify.toml` with its names as a person writes them, as in the globs. */
-export const decodedPath = (path: string): string => path.split('/').map(readableName).join('/')
-
-/** The same for a path of `vercel.json`, where a sign that was encoded is no part of an expression. */
-export const decodedSource = (source: string): string =>
-  source.replace(/(?:%[\da-f]{2})+/gi, (encoded) => {
-    const text = readableName(encoded)
-
-    return text === encoded ? text : escapeRegExp(text)
-  })
-
 /** `path` split at each `/`, each part read by `read`; `null` when one cannot be. */
 function readParts(path: string, read: (part: string) => string | null): Parts | null {
   if (!path.startsWith('/')) return null
@@ -170,10 +174,10 @@ function readParts(path: string, read: (part: string) => string | null): Parts |
 
 /** A path of `_headers` or `netlify.toml`; `null` for one with a wildcard inside a name. */
 export const splatParts = (path: string): Parts | null =>
-  readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : part))
+  readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : readableName(part)))
 
 /** The forms of one name ({@link nameSource}), decoded. */
-const SAME_NAMES = /\((?:\?:)?((?:[^()|\\]|\\.)+)(?:\|\1)+\)/g
+const SAME_NAMES = String.raw`\((?:\?:)?((?:[^.*+?^${}()|[\]\\]|\\.)+)(?:\|\1)+\)`
 
 /** The glob {@link globTail} wrote `tail` for, which is decoded. */
 function globOfTail(tail: string): string | null {
@@ -181,7 +185,7 @@ function globOfTail(tail: string): string | null {
     .replace(/^\/\(\?:\[\^\/\]\+\/\)\*/, '/**/')
     .replaceAll('(?:/[^/]+)*', '/**')
     .replaceAll('[^/]+', '*')
-    .replace(SAME_NAMES, '$1')
+    .replace(new RegExp(SAME_NAMES, 'g'), '$1')
     .replace(/\\(.)/g, '$1')
 
   return decodedSource(globTail('', glob)) === tail ? glob : null
@@ -192,13 +196,14 @@ function readSourcePart(part: string): string | null {
   if (/^(?::\w+)?\(\.\*\)$/.test(part)) return REST
   if (/^:\w+$/.test(part)) return ONE
   if (/^:\w+\*$/.test(part)) return NAMES
-  const name = part.replace(SAME_NAMES, '$1')
+  const name = new RegExp(`^${SAME_NAMES}$`).exec(part)?.[1] ?? (/^(?:[^(){}:*+?\\]|\\.)*$/.test(part) ? part : null)
 
-  return /^(?:[^(){}:*+?\\]|\\.)*$/.test(name) ? name.replace(/\\(.)/g, '$1') : null
+  return name?.replace(/\\(.)/g, '$1') ?? null
 }
 
-/** A `source` of `vercel.json` or a `src` of its `routes`, decoded; `null` for one with an expression of its own. */
-export function vercelParts(source: string): readonly Parts[] | null {
+/** A `source` of `vercel.json` or a `src` of its `routes`; `null` for one with an expression of its own. */
+export function vercelParts(written: string): readonly Parts[] | null {
+  const source = decodedSource(written)
   const src = /^\^(\/.*)\$$/.exec(source)?.[1]
   const parts =
     src === undefined
@@ -216,7 +221,7 @@ export function vercelParts(source: string): readonly Parts[] | null {
  * too, as `/a/index.html` and `/a.html`.
  */
 export function globParts(glob: string, file: boolean): readonly Parts[] {
-  const parts = keySegments(glob).map((segment) => (segment === '**' ? NAMES : segment === '*' ? ONE : segment))
+  const parts = globSegments(glob).map((segment) => (segment === '**' ? NAMES : segment === '*' ? ONE : segment))
   const named = [...parts]
   while (named.at(-1) === NAMES) named.pop()
   const page = named.pop()
@@ -250,7 +255,7 @@ export function startOf(path: string): { start: string; parts: readonly Parts[] 
   // What `?`, `{0,1}` and, in a regular expression, `*` stand behind may be missing. In a
   // `source` the `/` in front of a group is missing with it: `/a/:b?` is for `/a` too.
   const isOptional = next === '?' || next === '{' || (isRegExp ? next === '*' : text.endsWith('/') && hasOptionalGroup(path, text.length))
-  const start = isRegExp && path.includes('|') ? '' : isOptional ? text.slice(0, -1) : text
+  const start = decodedPath(isRegExp && path.includes('|') ? '' : isOptional ? text.slice(0, -1) : text)
   const names = start.split('/').slice(1)
   const last = names.pop() ?? ''
   const cut = `${last}${ANY_SEGMENT}`
