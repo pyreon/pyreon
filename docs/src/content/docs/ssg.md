@@ -380,7 +380,7 @@ Content-Security-Policy: style-src 'self'
 
 Everything works as without a policy: the prerendered page, a change of the theme with `init({ cssVariables: true })`, and a component that was not on the prerendered page. If the files come from another origin (`base: 'https://cdn.example.com/'`), name that origin in place of `'self'`.
 
-To add rules, the styler creates an empty `<style>`. This policy refuses it. The styler then adds them to the linked file, or, if that comes from another origin, to [a sheet without an element](/docs/styler#without-a-nonce-style-src-self) (since 0.63). The browser reports the refused element once in the console. To avoid that message, add the hash of an empty text, which no `<style>` with content has:
+To add rules, the styler creates an empty `<style>`. This policy refuses it. The styler then adds them to the linked file with its rules. If the page has none, or it comes from another origin, they go to [a sheet without an element](/docs/styler#without-a-nonce-style-src-self) (since 0.63). The browser reports the refused element once in the console. To avoid that message, add the hash of an empty text, which no `<style>` with content has:
 
 ```http
 Content-Security-Policy: style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='
