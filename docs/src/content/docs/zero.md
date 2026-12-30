@@ -704,6 +704,8 @@ zero({
 
 Two patterns can share pages while each has some of its own: `'/embed/*'` and `'/**/admin/**'` are both for `/embed/admin`. Since 0.63, when two such keys have a different `frame`, the build and `zero dev` stop and name the key to add for the pages they share. For `renderMode` and `hydrate` they print a warning that names the key that decides.
 
+A key is made of names, `*` and `**`. Write a name as you read it, `'/café'` or `'/a b'`: a browser sends it encoded, and zero compares both in one form. Since 0.63, a key with a route parameter, `'/shop/:id'` or `'/shop/[id]'`, or with a `*` inside a name, `'/docs-*'`, stops the build and `zero dev`. They name the key to write, `'/shop/*'`.
+
 Precedence is always: route-file `export const renderMode` (closest to the code) > `routeRules` > app `mode`. Rule-sourced modes appear in the build mode table and count as declarations for the impossible-combo build errors (the error names the offending rule).
 
 **You can always SEE the resolved modes.** Every production build prints a per-route mode table — `○ ssg`, `λ ssr`, `⟳ isr`, `⚡ spa`, with `(declared)` marking per-route overrides — and `zero dev`'s banner shows the app mode plus any hybrid overrides (`Mode  ssr (hybrid: 2 ssg, 1 isr)`); `zero dev --routes` lists each route with its true resolved mode. Apps above 40 routes collapse the build table to the counts line.
