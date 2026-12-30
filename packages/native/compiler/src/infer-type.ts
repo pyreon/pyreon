@@ -2790,7 +2790,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         ctx.props !== undefined &&
         ctx.propsParamName !== undefined &&
         expr.object.kind === 'identifier' &&
-        expr.object.name === ctx.propsParamName
+        expr.object.name === ctx.propsParamName &&
+        !isNearerName(expr.object, ctx)
       ) {
         const pt = ctx.props.get(expr.property)
         if (pt) return pt

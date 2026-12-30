@@ -10,9 +10,9 @@
  *
  * `resolveComponentScopes` walks a component's IR once, keeping a chain of scopes (the component body; each function,
  * arrow and handler; each block; loop variables; `catch` parameters), and records the binding of every reference, keyed
- * by the identifier node. The emitters copy IR around (value-const inlining, substitutions) but never a leaf
- * identifier, so the node is found again wherever its expression is re-emitted. A reference the walk never saw (a node
- * built during emit) resolves in the component's own scope.
+ * by the identifier node. The emitters use an expression again (value-const inlining, substitutions) with the same
+ * identifiers, and a copy (`cloneIr`, `{ ...node }`) keeps the place of its original, so a reference is found wherever it
+ * is emitted. One the walk never saw (a node built during emit) resolves in the component's own scope.
  *
  * Names an inlined hook introduces are ordinary component declarations by the time the IR exists (hook inlining is a
  * source pass), and destructured props are either a destructured parameter (the props are then bindings of the
@@ -87,6 +87,34 @@ const STATEMENT_KINDS: ReadonlySet<string> = new Set([
 
 const ownCallableIf = (callable: boolean): ScopeBinding => (callable ? OWN_CALLABLE : OWN_VALUE)
 const callableIf = (callable: boolean): ScopeBinding => (callable ? LOCAL_CALLABLE : LOCAL_VALUE)
+
+/** Whether the value of a declaration is a function, as an emitter knows it from the types. */
+interface Held {
+  isFunction: boolean
+}
+
+/** Where a declaration keeps its `Held`. The key is a symbol, so `{ ...node }` and `cloneIr` give a rewritten or copied one the same. */
+const HELD = Symbol('held')
+
+type Declaration = (StatementIR | DeclIR) & { [HELD]?: Held }
+
+/** The binding of a declaration that holds a value: a function when it is written as one, or when `markFunction` says so. */
+function valueBinding(declaration: Declaration, isOwn: boolean, isWrittenAsFunction: boolean): ScopeBinding {
+  const held = (declaration[HELD] ??= { isFunction: false })
+
+  return {
+    kind: 'local',
+    get callable() {
+      return isWrittenAsFunction || held.isFunction
+    },
+    ...(isOwn ? { own: true as const } : {}),
+  }
+}
+
+/** Say that the value of `declaration` is a function: `const save = props.save`. */
+export function markFunction(declaration: Declaration): void {
+  if (declaration[HELD] !== undefined) declaration[HELD].isFunction = true
+}
 
 /** Resolve every reference in `c`; `isCallableDecl` says whether a plugin declaration binds something callable (`useNavigate()`). */
 export function resolveComponentScopes(c: ComponentIR, isCallableDecl: (d: DeclIR) => boolean): ComponentScopes {
@@ -164,15 +192,28 @@ function memberFrame(payload: ExtModuleItem['payload']): Frame {
   return new Map(named.map((m) => [m.name, ownCallableIf(m.kind === 'function')]))
 }
 
+/** Where a reference stands, and how many arguments the call it is the callee of passes. */
+interface Place {
+  readonly chain: readonly Frame[]
+  readonly arity: number | undefined
+}
+
+/** Where a reference that a walk has reached keeps its place, for the copies that the emitters make after the walk (`HELD`). */
+const PLACE = Symbol('place')
+
+type Placed = IdentifierIR & { [PLACE]?: Place }
+
 /** Walk code in the scope `outer`, and keep what each reference is bound to. */
 function resolvedIn(outer: Frame, walk: (walker: ScopeWalker, chain: readonly Frame[]) => void): ComponentScopes {
-  const chains = new WeakMap<IdentifierIR, readonly Frame[]>()
+  const reached = new WeakMap<IdentifierIR, Place>()
   const arities = new WeakMap<object, number>()
   const read = new Set<string>()
   const scopes = new Set<readonly Frame[]>()
   const walker = new ScopeWalker((e, chain) => {
     if (e.kind === 'identifier') {
-      chains.set(e, chain)
+      const place: Place = { chain, arity: arities.get(e) }
+      reached.set(e, place)
+      ;(e as Placed)[PLACE] = place
       read.add(e.name)
       scopes.add(chain)
     }
@@ -182,17 +223,19 @@ function resolvedIn(outer: Frame, walk: (walker: ScopeWalker, chain: readonly Fr
   })
   walk(walker, [outer])
 
+  // The walk's own places come first: a constant's value is a part of each component that reads it.
+  const placeOf = (ref: Placed): Place | undefined => reached.get(ref) ?? ref[PLACE]
   const at: ComponentScopes['at'] = (name, ref) => {
-    const chain = chains.get(ref)
+    const place = placeOf(ref)
 
-    return chain && lookup(name, chain)
+    return place && lookup(name, place.chain)
   }
 
   return {
     find: (ref) => at(ref.name, ref),
     at,
     resolve: (name, ref) => (ref && at(name, ref)) ?? outer.get(name) ?? MODULE,
-    arity: (ref) => arities.get(ref),
+    arity: (ref) => placeOf(ref)?.arity,
     uses: (name) => read.has(name) || outer.has(name) || [...scopes].some((chain) => chain.some((frame) => frame.has(name))),
   }
 }
@@ -206,7 +249,7 @@ function componentFrame(c: ComponentIR, isCallableDecl: (d: DeclIR) => boolean):
   }
   for (const d of c.decls) {
     const name = (d as { name?: unknown }).name
-    if (typeof name === 'string') frame.set(name, d.kind === 'function' ? OWN_FUNCTION : ownCallableIf(isCallableDecl(d)))
+    if (typeof name === 'string') frame.set(name, d.kind === 'function' ? OWN_FUNCTION : valueBinding(d, true, isCallableDecl(d)))
   }
 
   return frame
@@ -290,7 +333,7 @@ class ScopeWalker {
     for (const s of stmts) {
       // A function type may be optional (`let g: (() => string) | undefined`), as the emitters' `bindsFunction` reads it.
       if (s.kind === 'let') {
-        frame.set(s.name, callableIf(unparenExpr(s.expr).kind === 'arrow' || typeIsFunctionOrOptionalFunction(s.declaredType)))
+        frame.set(s.name, valueBinding(s, false, unparenExpr(s.expr).kind === 'arrow' || typeIsFunctionOrOptionalFunction(s.declaredType)))
       } else if (s.kind === 'declare') frame.set(s.name, callableIf(typeIsFunctionOrOptionalFunction(s.declaredType)))
     }
     const inner = [...chain, frame]

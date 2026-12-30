@@ -6,7 +6,7 @@ import { canRunKotlinLite, canRunSwift } from './differential-harness'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 const CASES = `import { computed, signal } from '@pyreon/reactivity'
-import { For } from '@pyreon/core'
+import { For, type VNodeChild } from '@pyreon/core'
 import { Button, Stack, Text } from '@pyreon/primitives'
 
 interface Row { id: number; name: string }
@@ -136,7 +136,44 @@ export function CaseThrowing() {
   const half = (x: number): number => x + 1
 
   return <Stack><Text>{out()}</Text><Button onPress={() => { out.set(String(half(50))) }}>x</Button></Stack>
-}`
+}
+
+// A prop beside a name that is taken apart, one of a function inside the handler, of a block, of a \`catch\` and of a row.
+function Shelf(props: { id: number; mark: (n: number) => VNodeChild }) {
+  const items = signal<{ id: number }[]>([{ id: 1 }, { id: 2 }])
+  const out = signal('')
+  const press = (): void => {
+    const before = props.id
+    const { id } = items()[0]!
+    const next = (k: number): number => { const id = k * 10; return id + props.id }
+    let text = String(before) + ' ' + String(id) + ' ' + String(next(1))
+    if (id > 0) {
+      const id = 'in'
+      text += ' ' + id + String(props.id)
+    }
+    try {
+      throw new Error('bad')
+    } catch (id) {
+      text += ' ' + (id as Error).message + String(props.id)
+    }
+    out.set(text + ' ' + String(id + props.id))
+  }
+
+  return <Stack><Text>{out()}</Text><For each={items()} by={(id) => id.id}>{(id) => <Text>{id.id + props.id}</Text>}</For><For each={[3, 4]} by={(mark) => mark}>{(mark) => <Stack><Text>{mark}</Text>{props.mark(mark)}</Stack>}</For><Button onPress={press}>x</Button></Stack>
+}
+export function CaseNearer() { return <Shelf id={50} mark={(n) => <Text>{n * 2}</Text>} /> }
+
+// A prop beside a parameter that a condition of two parts makes certain.
+function Sure(props: { name: string }) {
+  const long = (name: string | undefined, k: number): number => {
+    if (name !== undefined && k > 1) return name.length * 10 + props.name.length
+
+    return 0
+  }
+
+  return <Text>{String(long('ab', 2)) + ' ' + String(long(undefined, 2))}</Text>
+}
+export function CaseCertain() { return <Sure name="four" /> }`
 
 const web = runWebComponents(CASES)
 
@@ -154,6 +191,8 @@ describe('a name means the nearest binding on every target', () => {
       CaseTypes: ['8|3module|1,2', '8|4module|1,2,3'],
       CaseMarked: ['1006', '1007'],
       CaseThrowing: ['', '51'],
+      CaseNearer: ['|51|52|3|6|4|8', '50 1 60 in50 bad50 51|51|52|3|6|4|8'],
+      CaseCertain: ['24 0'],
     })
   })
   it.skipIf(!canRunSwift())('on iOS', () => {

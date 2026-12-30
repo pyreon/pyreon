@@ -24,7 +24,7 @@ import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNi
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { callableNames, functionNames, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
-import { bindingAt, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
+import { bindingAt, markFunction, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
@@ -339,14 +339,15 @@ import {
   optionalSlotSwiftWarning,
   mapViewBlock,
   planViewBlock,
-  propRefName,
   slotPropsOf,
   viewBlockExprs,
   type ViewBlock,
   unlowerableRenderValueWarning,
   viewHelperFromDecl,
   viewHelperFromModuleDecl,
+  slotUse,
   type SlotProp,
+  type SlotUse,
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
@@ -1018,6 +1019,9 @@ function isNestedName(ref: IdentifierIR): boolean {
 
   return binding?.kind === 'local' && binding.own !== true
 }
+
+/** Whether `ref` is the parameter that holds the component's props: a nearer binding may have its name. */
+const isPropsRef = (ref: ExprIR): boolean => ref.kind === 'identifier' && _activePropsParamName !== undefined && ref.name === _activePropsParamName && !isNestedName(ref)
 
 /** The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value. */
 const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && !isNestedName(ref)
@@ -2753,7 +2757,11 @@ function emitSwiftComponent(c: ComponentIR): string {
   }
   // A component value bound to a function (`const h = go`, `const pick = c ? f : g`) is CALLED (`h()`, and `{ h() }` as
   // a handler), never read bare: after the loop, so a function declared below the value is known.
-  for (const d of c.decls) if (d.kind === 'value' && bindsCallableHere(d.expr)) _functionNames.add(d.name)
+  for (const d of c.decls) {
+    if (d.kind !== 'value' || !bindsCallableHere(d.expr)) continue
+    _functionNames.add(d.name)
+    markFunction(d)
+  }
   const lines: string[] = []
   // `swiftIdent` backtick-escapes Swift-reserved keywords. Pyreon
   // user code commonly exports functions named `guard` (route guard
@@ -3861,10 +3869,8 @@ function emitSwiftDecl(
     const inlinedStmts = inlineValueConstsInStmts(d.body)
     const bodyLines = withBodyLocals(inlinedStmts, () => emitSwiftStmtLines(inlinedStmts, 4).join('\n'))
     const last = inlinedStmts[inlinedStmts.length - 1]
-    const annotated =
-      inferred.kind === 'unknown' && last?.kind === 'return' && last.expr !== undefined
-        ? annotateComputedLiteral(d.name, last.expr, inferCtx)
-        : null
+    const returned = inferred.kind === 'unknown' && last?.kind === 'return' ? last.expr : undefined
+    const annotated = returned === undefined ? null : withBodyLocals(inlinedStmts, () => annotateComputedLiteral(d.name, returned, inferCtx))
 
     return [`private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType, inferCtx)} {`, bodyLines, `  }`].join('\n')
   }
@@ -4337,10 +4343,7 @@ function emitSwiftOptionalSlotInits(
 }
 
 /** The slot of the component being emitted that `e` references, if any. */
-function activeSlotRef(e: ExprIR): SlotProp | undefined {
-  const name = propRefName(e, _activePropsParamName)
-  return name === null ? undefined : _activeSlots.get(name)
-}
+const activeSlotRef = (e: ExprIR): SlotUse | undefined => slotUse(e, _activeSlots, { isProps: isPropsRef, isNested: isNestedName, owned: swiftOwnedRead, ident: swiftIdent })
 
 /** Is `e` a call to something that renders — a render prop of this component, or a view helper? */
 function swiftCallRendersView(e: ExprIR): boolean {
@@ -4357,9 +4360,9 @@ function swiftCallRendersView(e: ExprIR): boolean {
  * `render(item)`, with each argument emitted against the declared parameter
  * type so an object literal constructs the parameter's struct.
  */
-function emitSwiftSlotInvocation(slot: SlotProp, args: readonly ExprIR[], indent: number): string {
+function emitSwiftSlotInvocation(slot: SlotUse, args: readonly ExprIR[], indent: number): string {
   const parts = args.map((a, i) => emitSwiftAgainst(slot.params[i], a, indent))
-  return `${swiftIdent(slot.name)}${swiftSlotCallMark(slot)}(${parts.join(', ')})`
+  return `${slot.written}${swiftSlotCallMark(slot)}(${parts.join(', ')})`
 }
 
 /**
@@ -4417,7 +4420,7 @@ function emitSwiftSlotArg(
   }
   // Forwarding the enclosing component's own render prop: same closure type.
   const forwarded = activeSlotRef(x)
-  if (forwarded !== undefined) return swiftIdent(forwarded.name)
+  if (forwarded !== undefined) return forwarded.written
   if (isViewHelperRefSwift(x)) {
     const h = _viewHelpersSwift.get(x.name)!
     // The closure must name every parameter the SLOT passes, even when the
@@ -4686,7 +4689,10 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
 
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
-      if (bindsFunction(s)) _functionNames.add(s.name)
+      if (bindsFunction(s)) {
+        _functionNames.add(s.name)
+        markFunction(s)
+      }
       if (s.declaredType === undefined && s.expr.kind === 'literal' && s.expr.value === null) _emitWarnings.push(untypedNilLocalWarning(s.name))
     // `var` when a later `assign` reassigns this local (markReassigned-
     // LocalsMutable), else immutable `let`.
@@ -7504,13 +7510,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // Swift (`let title: String`), so the user-source-level
       // `props.title` becomes a bare `title` reference at the
       // SwiftUI View body.
-      if (
-        _activePropsParamName !== undefined &&
-        e.object.kind === 'identifier' &&
-        e.object.name === _activePropsParamName
-      ) {
-        return swiftOwnedRead(e.object, e.property)
-      }
+      if (e.object.kind === 'identifier' && isPropsRef(e.object)) return swiftOwnedRead(e.object, e.property)
       // TS-method translation (property side). `.length` doesn't exist
       // on Swift String / Array — both use `.count` for the size
       // property. Phase 2 follow-up. Closes TodoMVC's
@@ -7718,7 +7718,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // can only ever land on the literal side.
       const left = e.left
       let enumType: string | undefined
-      if (left.kind === 'call' && left.callee.kind === 'identifier' && left.args.length === 0) {
+      if (left.kind === 'call' && left.callee.kind === 'identifier' && left.args.length === 0 && isStateRef(left.callee)) {
         enumType = _signalEnumTypes.get(left.callee.name)
       }
       enumType ??= enumTypeOfExpr(e.left) ?? enumTypeOfExpr(e.right)
@@ -9340,7 +9340,7 @@ const swiftHandlerScope = (): HandlerScope => ({
     return isFunctionInScope(name, typeof ref === 'string' ? undefined : ref) ? _fnArities.get(name) : undefined
   },
   isState: isStateRef,
-  propsParam: _activePropsParamName,
+  isProps: isPropsRef,
   infer: (e) => inferType(e, _exprInferCtx),
   warn: (message) => void (_emitWarnings.includes(message) || _emitWarnings.push(message)),
 })
@@ -9512,9 +9512,8 @@ function resolveFunctionHandler(handler: ExprIR): string | undefined {
   }
   if (
     handler.kind === 'member' &&
-    _activePropsParamName !== undefined &&
     handler.object.kind === 'identifier' &&
-    handler.object.name === _activePropsParamName &&
+    isPropsRef(handler.object) &&
     isFunctionInScope(handler.property)
   ) {
     return handler.property
@@ -13418,7 +13417,7 @@ function emitSwiftSlotUse(e: ExprIR, indent: number): string | null {
   const x = e.kind === 'paren' ? e.inner : e
   const bare = activeSlotRef(x)
   if (bare !== undefined)
-    return bare.bare ? `${swiftIdent(bare.name)}${swiftSlotCallMark(bare)}()` : null
+    return bare.bare ? `${bare.written}${swiftSlotCallMark(bare)}()` : null
   if (x.kind !== 'call') return null
   const slot = activeSlotRef(x.callee)
   if (slot === undefined || slot.bare) return null
@@ -13431,9 +13430,9 @@ function emitSwiftSlotUse(e: ExprIR, indent: number): string | null {
  * itself a View, so an absent slot renders nothing), empty when a narrowing
  * has rebound the name to its unwrapped value (`if let render { render(1) }`).
  */
-function swiftSlotCallMark(slot: SlotProp): string {
+function swiftSlotCallMark(slot: SlotUse): string {
   if (!slot.optional || _optionalSlotsAsRequired.has(slot.name)) return ''
-  return _exprInferCtx.locals.has(slot.name) ? '' : '?'
+  return slot.written === swiftIdent(slot.name) && _exprInferCtx.locals.has(slot.name) ? '' : '?'
 }
 
 /**

@@ -68,7 +68,7 @@ function unparen(e: ExprIR): ExprIR {
  */
 export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined, ctx?: InferenceCtx): boolean {
   const x = unparen(e)
-  if (x.kind === 'identifier') return x.name !== 'undefined' && x.name !== propsParamName
+  if (x.kind === 'identifier') return x.name !== 'undefined' && (x.name !== propsParamName || (ctx !== undefined && isNearerName(x, ctx)))
   if (x.kind === 'call') {
     if (x.args.length !== 0 || x.callee.kind !== 'identifier') return false
 

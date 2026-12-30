@@ -29,7 +29,7 @@
 import { exprContainsJsx } from './expr-utils'
 import { liftInlineObjectStructs } from './inline-object-structs'
 import { exits, narrowExpr } from './optional-narrowing'
-import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, IdentifierIR, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
 
 /**
  * Type names that mean "a view". `VNodeChild` is Pyreon's; the others are
@@ -85,19 +85,36 @@ const unparen = unparenExpr
  * `render` (the emitters rewrite `props.x` to `x`, so a component body whose
  * prop was already rewritten reads it bare).
  */
-export function propRefName(e: ExprIR, propsParamName: string | undefined): string | null {
+export function propRefName(e: ExprIR, isProps: (ref: ExprIR) => boolean): string | null {
   const x = unparen(e)
   if (x.kind === 'identifier') return x.name
-  if (
-    x.kind === 'member' &&
-    propsParamName !== undefined &&
-    x.object.kind === 'identifier' &&
-    x.object.name === propsParamName
-  ) {
-    return x.property
-  }
-  return null
+
+  return x.kind === 'member' && isProps(x.object) ? x.property : null
 }
+
+/** A slot of the component being emitted, and how it is `written` where the body uses it. */
+export type SlotUse = SlotProp & { readonly written: string }
+
+/**
+ * The slot that `e` names: `props.render`, spelled by `owned` (a nearer binding may have the slot's name), or a bare
+ * `render` that `isNested` does not claim.
+ */
+export function slotUse(
+  e: ExprIR,
+  slots: ReadonlyMap<string, SlotProp>,
+  by: { isProps(ref: ExprIR): boolean; isNested(ref: IdentifierIR): boolean; owned(owner: IdentifierIR, name: string): string; ident(name: string): string },
+): SlotUse | undefined {
+  if (slots.size === 0) return undefined
+  const x = unparen(e)
+  const slot = slots.get(propRefName(x, by.isProps) ?? '')
+  if (slot === undefined) return undefined
+  if (x.kind === 'identifier') return by.isNested(x) ? undefined : { ...slot, written: by.ident(slot.name) }
+
+  return x.kind === 'member' && x.object.kind === 'identifier' ? { ...slot, written: by.owned(x.object, slot.name) } : undefined
+}
+
+/** Whether an expression is the name `name`. */
+export const isNamed = (name: string | undefined) => (ref: ExprIR): boolean => name !== undefined && ref.kind === 'identifier' && ref.name === name
 
 /**
  * Names of props the body INVOKES in view position — the component's return
@@ -111,7 +128,7 @@ function viewInvokedProps(c: ComponentIR): Set<string> {
     const x = unparen(e)
     switch (x.kind) {
       case 'call': {
-        const name = propRefName(x.callee, c.propsParamName)
+        const name = propRefName(x.callee, isNamed(c.propsParamName))
         if (name !== null) out.add(name)
         return
       }

@@ -21,7 +21,7 @@ import { looseNilComparison, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDep
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { callableNames, functionNames, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
-import { bindingAt, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
+import { bindingAt, markFunction, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
 import { NO_FILE, type EffectFile } from './effect-names'
@@ -321,6 +321,7 @@ import {
   forBlockBodyWarning,
   narrowViewBlock,
   planViewBlock,
+  isNamed,
   propRefName,
   slotPropsOf,
   unlowerableRenderValueWarning,
@@ -328,7 +329,9 @@ import {
   type ViewBlock,
   viewHelperFromDecl,
   viewHelperFromModuleDecl,
+  slotUse,
   type SlotProp,
+  type SlotUse,
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
@@ -1059,7 +1062,7 @@ function computedRemember(body: unknown): string {
       return
     }
     const e = n as ExprIR
-    if (e.kind === 'member' && e.object.kind === 'identifier' && e.object.name === _activePropsParamName) {
+    if (e.kind === 'member' && isPropsRef(e.object)) {
       keys.add(kotlinIdent(e.property))
       return
     }
@@ -1124,6 +1127,9 @@ function isNestedName(ref: IdentifierIR): boolean {
 
   return binding?.kind === 'local' && binding.own !== true
 }
+
+/** Whether `ref` is the parameter that holds the component's props: a nearer binding may have its name. */
+const isPropsRef = (ref: ExprIR): boolean => ref.kind === 'identifier' && _activePropsParamName !== undefined && ref.name === _activePropsParamName && !isNestedName(ref)
 
 /** The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value. */
 const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && !isNestedName(ref)
@@ -2234,7 +2240,11 @@ function emitKotlinComponent(c: ComponentIR): string {
   _kotlinExprInferCtx = inferCtx
   // A component value bound to a function (`const h = go`, `const pick = c ? f : g`) is CALLED (`h()`, and `{ h() }`
   // as a handler), never read bare.
-  for (const d of c.decls) if (d.kind === 'value' && bindsCallableHere(d.expr)) _functionNames.add(d.name)
+  for (const d of c.decls) {
+    if (d.kind !== 'value' || !bindsCallableHere(d.expr)) continue
+    _functionNames.add(d.name)
+    markFunction(d)
+  }
   // Pass 1: walk decls — emits decl bodies AND discovers synthesized
   // types from decl annotations. The actual decl text is buffered into
   // `declTexts` so it can be emitted later inside the function body
@@ -2917,12 +2927,7 @@ function kotlinSmartCasts(n: Narrowing): boolean {
   if (x.kind === 'identifier') return !isStateRef(x)
   if (n.truth !== null) return false
   // `props.maybe` is the composable's own PARAMETER after the props rewrite.
-  return (
-    x.kind === 'member' &&
-    x.optional !== true &&
-    x.object.kind === 'identifier' &&
-    x.object.name === _activePropsParamName
-  )
+  return x.kind === 'member' && x.optional !== true && isPropsRef(x.object)
 }
 
 /** The bound subject, carrying JS truthiness for a string / number / boolean. */
@@ -3249,10 +3254,7 @@ function kotlinAccessorViewBlock(e: ExprIR): ViewBlock | null {
   return planViewBlock(x.stmts)
 }
 
-function activeSlotRefKotlin(e: ExprIR): SlotProp | undefined {
-  const name = propRefName(e, _activePropsParamName)
-  return name === null ? undefined : _activeSlotsKotlin.get(name)
-}
+const activeSlotRefKotlin = (e: ExprIR): SlotUse | undefined => slotUse(e, _activeSlotsKotlin, { isProps: isPropsRef, isNested: isNestedName, owned: kotlinOwnedRead, ident: kotlinIdent })
 
 function kotlinCallRendersView(e: ExprIR): boolean {
   const x = e.kind === 'paren' ? e.inner : e
@@ -3273,7 +3275,7 @@ function emitKotlinSlotUse(e: ExprIR, indent: number): string | null {
   const bare = activeSlotRefKotlin(x)
   if (bare !== undefined) {
     if (!bare.bare) return null
-    return bare.optional ? `${kotlinIdent(bare.name)}?.invoke()` : `${kotlinIdent(bare.name)}()`
+    return bare.optional ? `${bare.written}?.invoke()` : `${bare.written}()`
   }
   if (x.kind !== 'call') return null
   const slot = activeSlotRefKotlin(x.callee)
@@ -3283,8 +3285,8 @@ function emitKotlinSlotUse(e: ExprIR, indent: number): string | null {
     .join(', ')
 
   return slot.optional
-    ? `${kotlinIdent(slot.name)}?.invoke(${args})`
-    : `${kotlinIdent(slot.name)}(${args})`
+    ? `${slot.written}?.invoke(${args})`
+    : `${slot.written}(${args})`
 }
 
 /** A render-prop VALUE at a call site — twin of emit-swift's `emitSwiftSlotArg`. */
@@ -3321,7 +3323,7 @@ function emitKotlinSlotArg(
     return `${head}\n${pad}${body}\n${base}}`
   }
   const forwarded = activeSlotRefKotlin(x)
-  if (forwarded !== undefined) return kotlinIdent(forwarded.name)
+  if (forwarded !== undefined) return forwarded.written
   if (isViewHelperRefKotlin(x)) {
     // Passed by reference (`render={rowsView}`), the helper renders where the slot does: checked here, inside the
     // frames the component puts around that slot (`withSlotScrollFrames`).
@@ -3628,6 +3630,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         _emitWarnings.push(untypedNilLocalWarning(s.name))
       }
       if (bindsFunction(s)) {
+        markFunction(s)
         _functionNames.add(s.name)
         // A function's value: `::go` for a `fun`. An OPTIONAL annotation is kept (`var cb: (() -> String)? = ::go`), so a
         // later `cb = undefined` has a nullable binding to write; otherwise the reference types itself.
@@ -6149,13 +6152,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // props-param binding is exposed as direct function parameters
       // in the Composable signature, so the user-source `props.title`
       // becomes a bare `title` reference in the function body.
-      if (
-        _activePropsParamName !== undefined &&
-        e.object.kind === 'identifier' &&
-        e.object.name === _activePropsParamName
-      ) {
-        return kotlinOwnedRead(e.object, e.property)
-      }
+      if (e.object.kind === 'identifier' && isPropsRef(e.object)) return kotlinOwnedRead(e.object, e.property)
       // Phase 5: native data/services hooks. Each container's reactive fields
       // are Compose `MutableState` (read `.value`); Bool getters
       // (isTracking/isOpen/isAuthenticated/isSigningIn/isRegistered/
@@ -6324,7 +6321,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // 'Position' and 'String'". Either side may be the enum.
       const left = e.left
       let enumType: string | undefined
-      if (left.kind === 'call' && left.callee.kind === 'identifier' && left.args.length === 0) {
+      if (left.kind === 'call' && left.callee.kind === 'identifier' && left.args.length === 0 && isStateRef(left.callee)) {
         enumType = _signalEnumTypes.get(left.callee.name)
       }
       enumType ??= enumTypeOfExpr(e.left) ?? enumTypeOfExpr(e.right)
@@ -7721,7 +7718,7 @@ const kotlinHandlerScope = (): HandlerScope => ({
     return isFunctionInScope(name, typeof ref === 'string' ? undefined : ref) ? _fnArities.get(name) : undefined
   },
   isState: isStateRef,
-  propsParam: _activePropsParamName,
+  isProps: isPropsRef,
   infer: (e) => inferType(e, _kotlinExprInferCtx),
   warn: (message) => void (_emitWarnings.includes(message) || _emitWarnings.push(message)),
 })
@@ -7841,9 +7838,8 @@ function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): s
   }
   if (
     handler.kind === 'member' &&
-    _activePropsParamName !== undefined &&
     handler.object.kind === 'identifier' &&
-    handler.object.name === _activePropsParamName &&
+    isPropsRef(handler.object) &&
     isFunctionInScope(handler.property)
   ) {
     return `{ ${kotlinOwnedRead(handler.object, handler.property)}() }`
@@ -8142,7 +8138,7 @@ function kotlinClosureSmartCasts(subject: ExprIR): boolean {
   const x = unparenExpr(subject)
   if (x.kind === 'identifier') return !isStateRef(x) && !_kotlinVarNames.has(x.name)
   // `props.maybe` is the composable's own parameter after the props rewrite.
-  return x.kind === 'member' && x.optional !== true && x.object.kind === 'identifier' && x.object.name === _activePropsParamName
+  return x.kind === 'member' && x.optional !== true && isPropsRef(x.object)
 }
 
 /** A tag the user (or a styled/rocketstyle/attrs factory) defined — its view-typed props lower as slot parameters. */
@@ -10170,7 +10166,7 @@ function exposeScrollers(exposed: ExposedScrollers, frames: SlotFrames, w: Scrol
 function recordSlotUse(n: ExprIR, frames: SlotFrames, w: ScrollWalk): boolean {
   const use = w.slotUse
   if (use === undefined || (n.kind !== 'identifier' && n.kind !== 'member')) return false
-  const name = propRefName(n, use.propsParamName)
+  const name = propRefName(n, isNamed(use.propsParamName))
   if (name === null || !use.names.has(name)) return false
   const seen = use.slots.get(name)
   use.slots.set(name, seen === undefined ? frames : mergeSlotFrames(seen, frames))

@@ -66,8 +66,8 @@ export interface HandlerScope {
   readonly arity: (ref: Identifier | string) => number | undefined
   /** A signal or computed in scope. */
   readonly isState: (ref: Identifier) => boolean
-  /** The component's props binding (`props`), when it has one. */
-  readonly propsParam: string | undefined
+  /** Whether an expression is the component's props binding (`props`). */
+  readonly isProps: (ref: ExprIR) => boolean
   readonly infer: (e: ExprIR) => TypeIR
   readonly warn: (message: string) => void
 }
@@ -84,7 +84,7 @@ const isNothing = (e: ExprIR): boolean => (e.kind === 'identifier' && e.name ===
 
 /** The prop `e` reads (`props.save`), when it reads one. */
 const propOf = (e: ExprIR, scope: HandlerScope): string | undefined =>
-  e.kind === 'member' && e.object.kind === 'identifier' && e.object.name === scope.propsParam ? e.property : undefined
+  e.kind === 'member' && scope.isProps(e.object) ? e.property : undefined
 
 /** `draft.set`, the setter of a signal, which takes the value. */
 const isSetter = (e: ExprIR, scope: HandlerScope): boolean =>

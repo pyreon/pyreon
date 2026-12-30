@@ -61,16 +61,21 @@ const firstOf = (is: readonly string[], should: readonly string[], fits: (is: st
 const COMPONENT_IMPORTS = `import { computed, effect, signal } from '@pyreon/reactivity'
 import { For, onMount } from '@pyreon/core'
 import { useStorage } from '@pyreon/storage'
-import { useOnline, useToggle } from '@pyreon/hooks'
+import { useClipboard, useCounter, useOnline, useToggle } from '@pyreon/hooks'
 import { createMachine } from '@pyreon/machine'
 import { useForm } from '@pyreon/form'
 import { useQuery } from '@pyreon/query'
-import { useRouter } from '@pyreon/router'
-import { Button, Stack, Text } from '@pyreon/primitives'
+import { useNavigate, useParams, useRouter } from '@pyreon/router'
+import { defineStore } from '@pyreon/store'
+import { model } from '@pyreon/state-tree'
+import { Button, Image, Stack, Text } from '@pyreon/primitives'
 interface Row { a: number; t: string }
+type Mood = 'calm' | 'loud'
 const out = signal(0)
 const say = signal('')
 const rows = signal<Row[]>([{ a: 1, t: 'x' }])
+function three(): number { return 3 }
+const useBag = defineStore('bag', () => { const n = signal(1); const add = (): void => { n.set(2) }; return { n, add } })
 `
 
 /** By kind: what the module declares, what the component declares, and how it is read. */
@@ -85,6 +90,14 @@ const OUTER: Record<string, readonly [module: string, component: string, read: s
   machine: ['', `const OUTER = createMachine({ initial: 'a', states: { a: { on: { GO: 'b' } }, b: {} } })`, 'OUTER()'],
   form: ['', `const OUTER = useForm({ initialValues: { a: 'x' }, onSubmit: async () => {} })`, 'OUTER.values().a'],
   query: ['', `const OUTER = useQuery(() => ({ queryKey: ['a'], queryFn: async () => { const r = await fetch('https://e.x/a'); return (await r.json()) as Row } }))`, `OUTER.isPending() ? 'y' : 'n'`],
+  propsParameter: ['', '', 'OUTER.n'],
+  clipboard: ['', 'const OUTER = useClipboard()', `OUTER.copied() ? 'y' : 'n'`],
+  counter: ['', 'const OUTER = useCounter(1)', 'OUTER.count()'],
+  parameters: ['', 'const OUTER = useParams<{ id: string }>()', 'OUTER.id'],
+  navigate: ['', 'const OUTER = useNavigate()', `<Button onPress={() => { OUTER('/a') }}>go</Button>`],
+  storeOfTheApp: ['', 'const OUTER = useBag()', 'OUTER.store.n()'],
+  storeItself: [`const OUTER = defineStore('box', () => { const n = signal(1); return { n } })`, '', 'OUTER().store.n()'],
+  modelInstance: ['const OUTER = model({ state: { n: 1 } }).actions((self) => ({ add: (): void => { self.n.set(2) } })).create()', '', 'OUTER.n()'],
   router: ['', 'const OUTER = useRouter()', `String(OUTER.currentRoute().path)`],
   moduleNumber: ['const OUTER = 100', '', 'OUTER'],
   moduleString: [`const OUTER = 'm'`, '', 'OUTER'],
@@ -114,9 +127,15 @@ const OUTER: Record<string, readonly [module: string, component: string, read: s
   fn: ['', 'function OUTER(): number { return 100 }', 'OUTER()'],
   arrow: ['', 'const OUTER = (): number => 100', 'OUTER()'],
   arrow1: ['', 'const OUTER = (x: number): number => x + 100', 'OUTER(1)'],
+  functionByName: ['', 'const OUTER = three', 'OUTER()'],
+  signalOfWords: ['', `const OUTER = signal<Mood>('calm')`, `OUTER() === 'calm' ? 'y' : 'n'`],
+  elementHelper: ['', 'const OUTER = (r: Row) => <Text>{r.t}</Text>', `<>{OUTER({ a: 1, t: 'x' })}</>`],
+  moduleElementHelper: ['const OUTER = (r: Row) => <Text>{r.t}</Text>', '', `<>{OUTER({ a: 1, t: 'x' })}</>`],
 }
 
 const TEXT = (element: string): string => `return <Stack><Text>{READ}</Text>${element}</Stack>`
+/** An element does not stand in a text. */
+const placed = (body: string, read: string): string => (read.startsWith('<') ? body.replaceAll('<Text>{READ}</Text>', 'READ') : body)
 const PRESS = (body: string): string => TEXT(`<Button onPress={() => { ${body} }}>x</Button>`)
 
 /** By kind: the rest of the component, with the nearer binding. */
@@ -162,6 +181,9 @@ const INNER: Record<string, string> = {
   handlerRow: PRESS(`const INNER = { a: 5, t: 'q' }; rows.set([INNER]); out.set(INNER.a)`),
   handlerShort: PRESS(`const a = 5; const INNER = 'q'; rows.set([{ a, t: INNER }])`),
   handlerFn: PRESS(`const INNER = (x: number): number => x + 5; out.set(INNER(2))`),
+  handlerFnByName: PRESS('const INNER = three; out.set(INNER())'),
+  handlerFnOfTwo: PRESS('const INNER = out() > 1 ? three : () => 4; out.set(INNER())'),
+  handlerFnOfWord: PRESS(`const INNER = (): string => 'calm'; out.set(INNER() === 'calm' ? 1 : 2)`),
   handlerFn0: PRESS(`const INNER = (): number => 5; out.set(INNER())`),
   handlerIf: PRESS('const INNER = out(); if (INNER > 1) { out.set(INNER) } else { out.set(0) }'),
   handlerList: PRESS('const INNER = [1, 2]; out.set(INNER.length)'),
@@ -170,6 +192,13 @@ const INNER: Record<string, string> = {
   loopRange: PRESS('for (let INNER = 0; INNER < 3; INNER++) { out.set(INNER) }'),
   whileLoop: PRESS('let INNER = 0; while (INNER < 3) { INNER++; out.set(INNER) }'),
   switchOn: PRESS(`const INNER = say(); switch (INNER) { case 'a': out.set(1); break; default: out.set(2) }`),
+  caught: PRESS(`try { if (out() > 3) throw new Error('n'); out.set(1) } catch (INNER) { say.set((INNER as Error).message) }`),
+  takenApart: PRESS('const { a: INNER, t } = rows()[0]!; out.set(INNER); say.set(t)'),
+  takenApartList: PRESS('const [INNER, k] = [1, 2]; out.set(INNER! + k!)'),
+  functionInside: PRESS('const f = (k: number): number => { const INNER = k * 2; return INNER + 1 }; out.set(f(2))'),
+  blockInside: PRESS('out.set(1); if (out() > 0) { const INNER = 5; out.set(INNER) } out.set(2)'),
+  optionalAnd: `const f = (INNER: string | undefined, k: number): number => { if (INNER !== undefined && k > 1) return INNER.length; return 0 }\n  ${TEXT(`<Text>{f('q', 2)}</Text>`)}`,
+  imageOfARow: TEXT(`<For each={['a.png']} by={(x) => x}>{(INNER) => <Image src={INNER} alt="a" />}</For>`),
   fnParam: `const f = (INNER: number): number => INNER + 1\n  ${TEXT('<Text>{f(2)}</Text>')}`,
   fnParamText: `const f = (INNER: string): string => INNER + '!'\n  ${TEXT(`<Text>{f('q')}</Text>`)}`,
   fnLocal: `function f(x: number): number { const INNER = x * 3; return INNER + 1 }\n  ${TEXT('<Text>{f(2)}</Text>')}`,
@@ -185,7 +214,7 @@ const INNER: Record<string, string> = {
 
 const HELPER = 'function helper(INNER: number): number { return INNER + 1 }'
 
-const isDeclaration = (line: string): boolean => /^(private|fun|func|let|var|val|\s*(private )?(let|var|val|func|fun|@State private var|override)) /.test(line)
+const isDeclaration = (line: string): boolean => /^(@ViewBuilder )?(private|fun|func|let|var|val|\s*(private )?(let|var|val|func|fun|@State private var|override)) /.test(line)
 
 /** An accessor of a property that is read through a second name stands on lines of its own. */
 const withoutAccessors = (text: string): string[] => text.split('\n').filter((line) => line.trim() !== '' && !/^\s+(get\(\)|set\()/.test(line))
@@ -212,14 +241,31 @@ export function componentPairs(name: string): Pair[] {
           COMPONENT_IMPORTS,
           rest.includes('helper(') ? word(HELPER, 'INNER', name) : '',
           word(module, 'OUTER', outer),
-          'export function App(props: { n: number }) {',
+          `export function App(${outerKind === 'propsParameter' ? outer : 'props'}: { n: number }) {`,
           word(component, 'OUTER', outer),
-          word(word(rest, 'READ', word(read, 'OUTER', outer)), 'INNER', name),
+          word(word(placed(rest, read), 'READ', word(read, 'OUTER', outer)), 'INNER', name),
           '}',
         ].join('\n'),
       compare: (same, other) => compareWithSecondName(name, same, other),
     })),
   )
+}
+
+const HANDLER = /onPress=\{\(\) => \{ (.*?) \}\}/
+
+/**
+ * The same with the handler's body in a guard that asks two questions. Natively that is an `if` for each question, so
+ * the second one has a copy of the body.
+ */
+export function copiedPairs(name: string): Pair[] {
+  const guarded = (source: string): string =>
+    source
+      .replace('{ n: number }', '{ n: number; tag?: string }')
+      .replace(HANDLER, (_, body: string) => `onPress={() => { if (props.tag === undefined) return; if (out() > 1 || props.tag === undefined) { ${body}; return } say.set(props.tag) }}`)
+
+  return componentPairs(name)
+    .filter((pair) => !pair.id.startsWith('propsParameter') && HANDLER.test(pair.write(OTHER)))
+    .map((pair) => ({ ...pair, id: `copied: ${pair.id}`, write: (outer) => guarded(pair.write(outer)) }))
 }
 
 // ---------------------------------------------------------------------------
@@ -440,6 +486,8 @@ const PROP: Readonly<Record<string, readonly [type: string, read: string]>> = {
   row: ['Row', 'props.OUTER.a'],
   fn: ['(x: number) => number', 'props.OUTER(1)'],
   fn0: ['() => number', 'props.OUTER()'],
+  element: ['VNodeChild', 'props.OUTER'],
+  render: ['(x: number) => VNodeChild', 'props.OUTER(1)'],
 }
 
 /** By kind: the body of the component. */
@@ -449,10 +497,16 @@ const BESIDE_A_PROP: Readonly<Record<string, string>> = {
   callbackBlock: `return <Text>{[1, 2].map((INNER) => { const k = INNER + READ; return k }).join(',')}</Text>`,
   nested: `return <Text>{[1, 2].map((INNER) => [3].map((k) => k + INNER + READ).join('')).join(',')}</Text>`,
   forChild: 'return <For each={[1, 2]} by={(x) => x}>{(INNER) => <Text>{INNER + READ}</Text>}</For>',
+  forStack: 'return <For each={[1, 2]} by={(x) => x}>{(INNER) => <Stack><Text>{INNER}</Text>{READ}</Stack>}</For>',
   forPress: 'return <For each={[1, 2]} by={(x) => x}>{(INNER) => <Button onPress={() => { out.set(INNER + READ) }}>x</Button>}</For>',
   handler: 'return <Button onPress={() => { const INNER = 5; out.set(INNER + READ) }}>x</Button>',
   handlerEach: 'return <Button onPress={() => { [1].forEach((INNER) => { out.set(INNER + READ) }) }}>x</Button>',
+  handlerBefore: 'return <Button onPress={() => { const k = READ; const INNER = 5; out.set(INNER + k) }}>x</Button>',
+  handlerBlock: 'return <Button onPress={() => { out.set(OUTSIDE + READ); if (out() > 0) { const INNER = 5; out.set(INNER + READ) } out.set(OUTSIDE - READ) }}>x</Button>',
+  caught: `return <Button onPress={() => { try { throw new Error('n') } catch (INNER) { out.set((INNER as Error).message.length + READ) } }}>x</Button>`,
+  takenApart: 'return <Button onPress={() => { const { a: INNER } = rows()[0]!; out.set(INNER + READ) }}>x</Button>',
   loop: 'return <Button onPress={() => { for (const INNER of [1, 2]) { out.set(INNER + READ) } }}>x</Button>',
+  optionalAnd: 'const f = (INNER: number | undefined): number => { if (INNER !== undefined && out() > 1) return INNER + READ; return 0 }\n  return <Text>{f(2)}</Text>',
   fnParam: 'const f = (INNER: number): number => INNER + READ\n  return <Text>{f(2)}</Text>',
   fnLocal: 'function f(x: number): number { const INNER = x * 3; return INNER + READ }\n  return <Text>{f(2)}</Text>',
   computedLocal: 'const f = computed(() => { const INNER = out() * 2; return INNER + READ })\n  return <Text>{f()}</Text>',
@@ -462,15 +516,18 @@ const BESIDE_A_PROP: Readonly<Record<string, string>> = {
   ownConstIn: 'const INNER = READ * 2\n  return <Text>{[1].map((k) => k + INNER + READ).join(",")}</Text>',
 }
 
-/** Lines that stand outside the nearer binding: declarations, and what an effect reads, which is listed beside it. */
-const OUTSIDE = /^\s*(let|fun App|\.onChange\(of: |DisposableEffect\()|__pyEffect\d+Read\b.* = /
+/** Lines that stand outside the nearer binding: declarations, what an effect reads, which is listed beside it, and those with the number that `OUTSIDE` stands for. */
+const OUTSIDE = /^\s*((@ViewBuilder )?let|fun App|\.onChange\(of: |DisposableEffect\()|__pyEffect\d+Read\b.* = |\b7000L?\b/
 
 /** The prop is `self.size` on iOS and has a second name on Android where a nearer binding has its name. */
 function compareProp(name: string, useKind: string, same: string, other: string): readonly [string, string] | undefined {
   const second = `__pyreonProp_${name}`
+  // The type of an element is a parameter of the view: `IdContent`.
+  const elementOf = (prop: string): string => `${prop.charAt(0).toUpperCase()}${prop.slice(1)}Content`
 
   return firstOf(
     same
+      .replaceAll(elementOf(name), elementOf(OTHER))
       .replace(/\n {2}val __pyreonProp_\w+ = \w+/g, '')
       .replaceAll(`self.${name}`, OTHER)
       .replaceAll(second, OTHER)
@@ -485,7 +542,7 @@ export function propPairs(name: string): Pair[] {
   return Object.entries(PROP).flatMap(([propKind, [type, read]]) =>
     Object.entries(BESIDE_A_PROP).map(([useKind, body]) => ({
       id: `props.${propKind} × ${useKind}`,
-      write: (outer) => `${PROP_IMPORTS}export function App(props: { ${outer}: ${type} }) {\n  ${word(word(word(body, 'INNER', name), 'READ', read), 'OUTER', outer)}\n}`,
+      write: (outer) => `${PROP_IMPORTS}export function App(props: { ${outer}: ${type} }) {\n  ${word(word(word(body.replaceAll('OUTSIDE', '7000'), 'INNER', name), 'READ', read), 'OUTER', outer)}\n}`,
       compare: (same, other) => compareProp(name, useKind, same, other),
     })),
   )

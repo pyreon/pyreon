@@ -4,7 +4,7 @@
 // A run takes every seventh pair for each of two names: each outer and each nearer binding has its turn.
 // `PYREON_ALL_PAIRS=1` takes them all, which is what a change to the emitters' lookups needs.
 import { describe, expect, it } from 'vitest'
-import { bodyPairs, componentPairs, differencesOf, propPairs, type Pair } from './nearest-binding-pairs'
+import { bodyPairs, componentPairs, copiedPairs, differencesOf, propPairs, type Pair } from './nearest-binding-pairs'
 
 const STEP = process.env.PYREON_ALL_PAIRS === '1' ? 1 : 7
 
@@ -12,9 +12,10 @@ const STEP = process.env.PYREON_ALL_PAIRS === '1' ? 1 : 7
 const NAMES = ['id', 'size'] as const
 
 const KINDS: readonly (readonly [what: string, pairs: (name: string) => Pair[], count: number])[] = [
-  ['a binding of the module or the component', componentPairs, 2340],
-  ['the body of a store, a model and a function of the file', bodyPairs, 1010],
-  ['a prop read as `props.id`', propPairs, 96],
+  ['a binding of the module or the component', componentPairs, 2680],
+  ['the same in code that is copied', copiedPairs, 1287],
+  ['the body of a store, a model and a function of the file', bodyPairs, 1042],
+  ['a prop read as `props.id`', propPairs, 176],
 ]
 
 describe('another name for the outer binding changes nothing but that name', () => {
