@@ -9,7 +9,8 @@
  * - Netlify and any other host that reads `_headers`: what happens when two
  *   rules set one header is not documented, so no URL ever matches two of our
  *   blocks that set the same name. With `routeRules` frames, the framing
- *   headers are written per file.
+ *   headers are written per file. A URL with signs that browsers encode has two
+ *   blocks, one for each form a host may compare: see `isHarmedTwice`.
  * - Vercel: `routes` of the Build Output API, one matching route per path.
  *
  * HSTS is in none of them: these files cannot tell an https request from an
@@ -18,12 +19,12 @@
  * The app's own host file wins, path by path (`own-host-files.ts`): where it
  * sets a header, that is the only one; everywhere else it is ours.
  */
-import { globSegments } from '../route-globs'
+import { keySegments } from '../route-globs'
 import type { FrameHeaders, SecurityPlan } from '../security-headers'
 import { frameOf, missingHeaders, resolveSecurity } from '../security-headers'
 import type { ZeroConfig } from '../types'
 import { HostConfigError } from './host-config-error'
-import { globTail, splatPaths } from './host-paths'
+import { cloudflareForms, globTail, splatPaths, writtenForms } from './host-paths'
 import type { OwnHeaders } from './own-host-files'
 import { declaredInVercelJson, FRAMING, headersFile, netlifyTomlFile, NO_OWN_HEADERS, readOwnHeaders, vercelJsonFile } from './own-host-files'
 import { listStaticFiles } from './static-files'
@@ -80,13 +81,13 @@ const headerLines = (headers: HeaderList): string[] => headers.map(([name, value
 
 /** {@link splatPaths} for Cloudflare Pages, where a rule takes one `*`. */
 export function cloudflarePaths(base: string, glob: string): string[] {
-  if (globSegments(glob).filter((segment) => segment === '**').length > 1) {
+  if (keySegments(glob).filter((segment) => segment === '**').length > 1) {
     throw new HostConfigError(
       `[Pyreon] routeRules[${JSON.stringify(glob)}].frame cannot be written for Cloudflare Pages: a rule there takes one \`**\`. Split it into several globs.`,
     )
   }
 
-  return splatPaths(base, glob)
+  return splatPaths(base, glob).flatMap(cloudflareForms)
 }
 
 /** The `_headers` rules for Cloudflare Pages. */
@@ -129,6 +130,20 @@ const fileUrls = (plan: SecurityPlan, files: readonly string[]): { url: string; 
   [...new Set(files.flatMap(urlsOf))].map((path) => ({ url: `${plan.base}${path}`, frame: frameOf(plan, path) }))
 
 /**
+ * Whether a header says nothing any more when a host sends the same value twice, which makes a list of it. Browsers read
+ * two equal values of all our others like one: `X-Frame-Options`, the two of the CSP, `X-Content-Type-Options`,
+ * `Referrer-Policy` and `Permissions-Policy`.
+ */
+const isHarmedTwice = (name: string): boolean => name.startsWith('Cross-Origin-')
+
+/** The rules for `url`: for the path as it is written and as it is requested, where these differ. */
+function urlBlocks(url: string, headers: HeaderList): string[] {
+  const forms = writtenForms(url)
+
+  return forms.map((form, i) => block(form, headerLines(i === forms.length - 1 ? headers : headers.filter(([name]) => !isHarmedTwice(name)))))
+}
+
+/**
  * The `_headers` rules for a host whose rule for overlapping paths is unknown.
  * A header is written for `/*` when every file gets the same and the app has no
  * rule for it, and for each URL otherwise; a URL that is no file (the host's
@@ -147,7 +162,7 @@ export function portableHeaders(plan: SecurityPlan, own: OwnHeaders, files: read
 
   return [
     block('/*', headerLines(shared)),
-    ...urls.map(({ url, headers }) => block(url, headerLines(headers.filter(([name]) => !shared.some((h) => h[0] === name))))),
+    ...urls.flatMap(({ url, headers }) => urlBlocks(url, headers.filter(([name]) => !shared.some((h) => h[0] === name)))),
   ].join('')
 }
 

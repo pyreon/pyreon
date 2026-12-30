@@ -23,6 +23,7 @@ import { oncePerRequest } from '@pyreon/server/internal-shared'
 import { requestUrl } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 import { onResponse } from './response-hooks'
+import { readablePath } from './route-globs'
 import { _doesNotProtect } from './shared-cache-gate'
 
 export interface LoggerConfig {
@@ -208,7 +209,8 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
     // request, an action) shows middleware that page in `ctx.url`, but it is
     // logged as what it is.
     const sent = requestUrl(ctx)
-    if (skip.some((p) => sent.pathname.startsWith(p))) return
+    const path = readablePath(sent.pathname)
+    if (skip.some((p) => path.startsWith(readablePath(p)))) return
 
     const start = performance.now()
     const entry: LogEntry = {

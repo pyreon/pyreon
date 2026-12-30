@@ -3,7 +3,7 @@
  * and the platform wrappers answer some requests themselves (a static file, a
  * bad request, a crashed handler), outside the request pipeline.
  */
-import { globSegments } from '../route-globs'
+import { keySegments } from '../route-globs'
 import { frameStrictness, LOCAL_HOST, resolveSecurity, staticSecurityHeaders } from '../security-headers'
 import type { FrameHeaders, SecurityInput } from '../security-headers'
 
@@ -45,7 +45,7 @@ function __pyreonFrameHeaders(pathname) {
     } catch {
       return segment
     }
-  }).join("/")
+  }).join("/").replace(/\\/index\\.html$/, "") || "/"
   if (__PYREON_SECURITY_BASE !== "" && path === __PYREON_SECURITY_BASE) path = "/"
   else if (__PYREON_SECURITY_BASE !== "" && path.startsWith(__PYREON_SECURITY_BASE + "/")) path = path.slice(__PYREON_SECURITY_BASE.length)
   const rule = __pyreonFrameRule(path)
@@ -69,7 +69,7 @@ export function securityRuntime(input: SecurityInput): string {
 
     return Object.fromEntries(pairs)
   }
-  const rule = (glob: string, frame: FrameHeaders): string => JSON.stringify([globSegments(glob), lower(frame), frameStrictness(frame)])
+  const rule = (glob: string, frame: FrameHeaders): string => JSON.stringify([keySegments(glob), lower(frame), frameStrictness(frame)])
   const ruled = plan.rules.length > 0
 
   return `// The security headers of the answers built here (\`zero({ security })\`).

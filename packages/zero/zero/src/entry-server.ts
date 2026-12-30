@@ -13,6 +13,7 @@ import { _createISRHandler, _purgesOf, type PagePurges } from './isr'
 import type { PipelineGate } from './isr-gate'
 import { createPipelineGate } from './isr-gate'
 import { createRequestPipeline, matchPattern } from './pipeline'
+import { ruleKeyProblems } from './route-globs'
 import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
 import { pageWindow } from './route-revalidate'
@@ -268,6 +269,9 @@ export function createServer(options: CreateServerOptions): ZeroServer {
     typeof __ZERO_SERVER_CONFIG__ !== 'undefined' ? __ZERO_SERVER_CONFIG__ : undefined,
     options.config,
   )
+  // The build has checked its own; the ones of the server entry are seen here first.
+  const [problem] = ruleKeyProblems(merged.routeRules)
+  if (problem !== undefined) throw new Error(`[Pyreon] ${problem}`)
   // Every request path is compared with `base` as text, in canonical form.
   const config = merged.base === undefined ? merged : { ...merged, base: _canonicalBase(merged.base) }
 

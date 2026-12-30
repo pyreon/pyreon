@@ -24,7 +24,7 @@ import { _markConfigOwned, _takeOver } from './config-owned'
 import type { CspDirectives } from './csp-header'
 import { assertCspDirective, buildCspHeader } from './csp-header'
 import { onResponse } from './response-hooks'
-import { matchesServedPath, rulesWithKey } from './route-globs'
+import { matchesServedPath, pagePath, readablePath, rulesWithKey } from './route-globs'
 import type { RouteRules } from './route-modes'
 import type { HeaderOnlyMiddleware } from './shared-cache-gate'
 import { _headerOnly } from './shared-cache-gate'
@@ -315,26 +315,6 @@ export function frameOf(plan: SecurityPlan, path: string): FrameHeaders {
   return plan.rules.find((rule) => matchesServedPath(rule.glob, path))?.frame ?? plan.frame
 }
 
-/**
- * `pathname` as a person writes it in a glob: the canonical path, each segment
- * decoded. One that does not decode stays as it is, as the router leaves it. An
- * encoded `/` stays encoded: it is no segment boundary.
- */
-function readablePath(pathname: string): string {
-  if (!pathname.includes('%')) return _canonicalPathname(pathname)
-
-  return _canonicalPathname(pathname)
-    .split('/')
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment.replaceAll('%2F', '%252F'))
-      } catch {
-        return segment
-      }
-    })
-    .join('/')
-}
-
 /** How much a policy forbids. */
 export function frameStrictness(frame: FrameHeaders): number {
   if (frame.xfo === 'DENY') return 3
@@ -353,7 +333,7 @@ export function frameStrictness(frame: FrameHeaders): number {
  */
 export function frameAt(plan: SecurityPlan, pathname: string): FrameHeaders {
   if (plan.rules.length === 0) return plan.frame
-  let path = readablePath(pathname)
+  let path = pagePath(pathname)
   const base = plan.readableBase
   if (base !== '' && path === base) path = '/'
   else if (base !== '' && path.startsWith(`${base}/`)) path = path.slice(base.length)

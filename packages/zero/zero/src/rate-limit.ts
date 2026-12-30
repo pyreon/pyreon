@@ -4,6 +4,7 @@ import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
 import { exemptPathnames, requestPathnames } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
+import { readablePath } from './route-globs'
 
 // ─── Rate limiting middleware ───────────────────────────────────────────────
 
@@ -163,7 +164,7 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     // action) is a request for that page AND for its endpoint: an `include`
     // rule on either path applies (#5084).
     const hits = (patterns: string[], pathnames: string[]): boolean =>
-      patterns.some((p) => pathnames.some((n) => matchSimpleGlob(p, n)))
+      patterns.some((p) => pathnames.some((n) => matchSimpleGlob(readablePath(p), readablePath(n))))
     // One request counts once, however many pages it acts for.
     if (counted.has(ctx)) return
     if (include && !hits(include, requestPathnames(ctx))) return

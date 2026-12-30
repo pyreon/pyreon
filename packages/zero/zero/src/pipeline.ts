@@ -64,6 +64,7 @@ import {
   hasSharedIslandSecret,
 } from './server-island-token'
 import { onDemandLookup } from './route-revalidate'
+import { readableName } from './route-globs'
 import type { RouteMiddlewareEntry, ZeroConfig } from './types'
 
 export const DATA_ENDPOINT = '/_pyreon/data'
@@ -860,7 +861,7 @@ export function matchPattern(pattern: string, path: string): boolean {
     if (pp.startsWith(':')) continue
 
     // Static segment must match exactly
-    if (pp !== pathParts[i]) return false
+    if (readableName(pp) !== readableName(pathParts[i]!)) return false
   }
 
   // All pattern parts consumed — path must also be fully consumed

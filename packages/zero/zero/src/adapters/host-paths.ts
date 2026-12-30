@@ -3,16 +3,49 @@
  * read back: `_headers` and `netlify.toml` (`*`, `:name`), `vercel.json`
  * (`path-to-regexp`) and Vercel's `routes` (regular expressions).
  */
-import { escapeRegExp, globSegments } from '../route-globs'
+import { escapeRegExp, globSegments, keySegments, readableName } from '../route-globs'
+import { requestedPath } from './static-files'
 
 // ─── Written ────────────────────────────────────────────────────────────────
 
+/** `name`, which has no `/`, as browsers send it in a path, and with every sign encoded: `@a` and `%40a`. */
+const encodedNames = (name: string): string[] =>
+  [requestedPath(`/${name}`).slice(1), encodeURIComponent(name)].map((form) => form.replaceAll('%252F', '%2F'))
+
+/** `path` of `_headers` with `write` for each name in it. */
+const withNames = (path: string, write: (name: string) => string): string =>
+  path
+    .split('/')
+    .map((part) => (part === '' || part === '*' || part.startsWith(':') ? part : write(readableName(part))))
+    .join('/')
+
+/**
+ * A path of {@link splatPaths} as Cloudflare compares it. It reads the path of a rule as a URL, and asks for a file by the
+ * address with every sign of its name encoded: `/@a` is at `/%40a`.
+ */
+export const cloudflareForms = (path: string): string[] => [
+  ...new Set([0, 1].map((form) => withNames(path, (name) => encodedNames(name)[form] as string))),
+]
+
+/** `path` as it is written and as it is requested, for a host that does not say which one it compares. */
+export const writtenForms = (path: string): string[] => [
+  ...new Set([withNames(path, (name) => name), withNames(path, (name) => encodedNames(name)[0] as string)]),
+]
+
+/** A name as part of a regular expression: each form a host may have it in. One rule is for all, so nothing is sent twice. */
+function nameSource(name: string): string {
+  const forms = [...new Set([name, ...encodedNames(name)])].map(escapeRegExp)
+
+  return forms.length === 1 ? (forms[0] as string) : `(?:${forms.join('|')})`
+}
+
 /**
  * A glob as `_headers` paths: `*` is a `:placeholder` (one segment), `**` is
- * any text, and nothing at all, which is a path of its own.
+ * any text, and nothing at all, which is a path of its own. The names are as a
+ * person reads them: {@link cloudflareForms} and {@link writtenForms} encode them.
  */
 export function splatPaths(base: string, glob: string): string[] {
-  const segments = globSegments(glob)
+  const segments = keySegments(glob)
   const path = (parts: readonly string[]): string =>
     `${base}${parts.map((s, i) => `/${s === '**' ? '*' : s === '*' ? `:s${i}` : s}`).join('')}`
   const out = new Set<string>()
@@ -31,13 +64,13 @@ export function splatPaths(base: string, glob: string): string[] {
  * `vercel.json`, which takes an expression in parentheses only.
  */
 export function globTail(base: string, glob: string): string {
-  const segments = [...globSegments(base), ...globSegments(glob)]
+  const segments = [...globSegments(base).map(readableName), ...keySegments(glob)]
   if (segments.length === 0) return '(?:index\\.html)?'
   const named = segments.findIndex((segment) => segment !== '**')
   if (named === -1) return '.*'
   const rest = segments
     .slice(named)
-    .map((segment) => (segment === '**' ? '(?:/[^/]+)*' : segment === '*' ? '/[^/]+' : `/${escapeRegExp(segment)}`))
+    .map((segment) => (segment === '**' ? '(?:/[^/]+)*' : segment === '*' ? '/[^/]+' : `/${nameSource(segment)}`))
     .join('')
 
   return `${named === 0 ? '' : '(?:[^/]+/)*'}${rest.slice(1)}(?:/(?:index\\.html)?|\\.html)?`
@@ -116,16 +149,15 @@ const NAMES = '/names'
 /** Any text: one name or more, or only the `/` before it. */
 const REST = '/rest'
 
-/** `path` with its encoded names as a person writes them, as in the globs. */
-export const decodedPath = (path: string): string =>
-  path.replace(/[^/]*%[^/]*/g, (name) => {
-    try {
-      const text = decodeURIComponent(name)
+/** A path of `_headers` or `netlify.toml` with its names as a person writes them, as in the globs. */
+export const decodedPath = (path: string): string => path.split('/').map(readableName).join('/')
 
-      return text.includes('/') ? name : text
-    } catch {
-      return name
-    }
+/** The same for a path of `vercel.json`, where a sign that was encoded is no part of an expression. */
+export const decodedSource = (source: string): string =>
+  source.replace(/(?:%[\da-f]{2})+/gi, (encoded) => {
+    const text = readableName(encoded)
+
+    return text === encoded ? text : escapeRegExp(text)
   })
 
 /** `path` split at each `/`, each part read by `read`; `null` when one cannot be. */
@@ -140,15 +172,19 @@ function readParts(path: string, read: (part: string) => string | null): Parts |
 export const splatParts = (path: string): Parts | null =>
   readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : part))
 
-/** The glob {@link globTail} wrote `tail` for. */
+/** The forms of one name ({@link nameSource}), decoded. */
+const SAME_NAMES = /\((?:\?:)?((?:[^()|\\]|\\.)+)(?:\|\1)+\)/g
+
+/** The glob {@link globTail} wrote `tail` for, which is decoded. */
 function globOfTail(tail: string): string | null {
   const glob = `/${tail === '.*' ? '**' : tail.replace(/\(\?:(?:index\\\.html\)|\/\(\?:index\\\.html\)\?\|\\\.html\))\?$/, '')}`
     .replace(/^\/\(\?:\[\^\/\]\+\/\)\*/, '/**/')
     .replaceAll('(?:/[^/]+)*', '/**')
     .replaceAll('[^/]+', '*')
+    .replace(SAME_NAMES, '$1')
     .replace(/\\(.)/g, '$1')
 
-  return globTail('', glob) === tail ? glob : null
+  return decodedSource(globTail('', glob)) === tail ? glob : null
 }
 
 /** One part of a `source` of `vercel.json`. */
@@ -156,11 +192,12 @@ function readSourcePart(part: string): string | null {
   if (/^(?::\w+)?\(\.\*\)$/.test(part)) return REST
   if (/^:\w+$/.test(part)) return ONE
   if (/^:\w+\*$/.test(part)) return NAMES
+  const name = part.replace(SAME_NAMES, '$1')
 
-  return /^(?:[^(){}:*+?\\]|\\.)*$/.test(part) ? part.replace(/\\(.)/g, '$1') : null
+  return /^(?:[^(){}:*+?\\]|\\.)*$/.test(name) ? name.replace(/\\(.)/g, '$1') : null
 }
 
-/** A `source` of `vercel.json` or a `src` of its `routes`; `null` for one with an expression of its own. */
+/** A `source` of `vercel.json` or a `src` of its `routes`, decoded; `null` for one with an expression of its own. */
 export function vercelParts(source: string): readonly Parts[] | null {
   const src = /^\^(\/.*)\$$/.exec(source)?.[1]
   const parts =
@@ -179,7 +216,7 @@ export function vercelParts(source: string): readonly Parts[] | null {
  * too, as `/a/index.html` and `/a.html`.
  */
 export function globParts(glob: string, file: boolean): readonly Parts[] {
-  const parts = globSegments(glob).map((segment) => (segment === '**' ? NAMES : segment === '*' ? ONE : segment))
+  const parts = keySegments(glob).map((segment) => (segment === '**' ? NAMES : segment === '*' ? ONE : segment))
   const named = [...parts]
   while (named.at(-1) === NAMES) named.pop()
   const page = named.pop()
@@ -309,6 +346,13 @@ export function splatsOf(parts: Parts): string[] {
   return paths.filter((path) => path !== '')
 }
 
+/** A name in a `source` of `vercel.json`, in each form a host may have it in. */
+function nameOfSource(name: string): string {
+  const source = nameSource(name)
+
+  return source.startsWith('(?:') ? `(${source.slice(3)}` : name.replace(/[(){}:*+?\\]/g, '\\$&')
+}
+
 /** `parts` as a `source` of `vercel.json`. */
 export const sourceOfParts = (parts: Parts): string =>
-  `/${parts.map((part, i) => (part === ONE ? `:s${i}` : part === NAMES ? `:s${i}*` : part.replace(/[(){}:*+?\\]/g, '\\$&'))).join('/')}`
+  `/${parts.map((part, i) => (part === ONE ? `:s${i}` : part === NAMES ? `:s${i}*` : nameOfSource(part))).join('/')}`
