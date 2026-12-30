@@ -23,6 +23,7 @@ import { renderToString } from '@pyreon/runtime-server'
 import { describe, expect, it } from 'vitest'
 import { spyOnErrors } from '../reported-errors'
 import type { CompatLayer } from './layer'
+import { compiled } from './compiled'
 import { areSame, broken, type Setter, stage } from './stage'
 
 /** What a layer has besides {@link CompatLayer} that the original does not make of the same parts. */
@@ -241,6 +242,45 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
       expect(areSame(nodes as Element[], [nodes[0]!, nodes[0]!, nodes[0]!])).toBe(true)
     })
 
+    describe('a function as its children is the one of the last render', () => {
+      let made = 0
+      const count = () => ++made
+      const live = (read: () => unknown) => read as unknown as VNodeChild
+      const set = (view: (props: { children?: VNodeChild }) => VNodeChild): ComponentFn =>
+        once((p) => {
+          count()
+
+          return view(p)
+        })
+
+      it.each<[string, ComponentFn, number]>([
+        // Its template follows them.
+        ['in an element that the compiler wrote', compiled('(props) => (count(), <div>{props.children}</div>)', { count }), 1],
+        ['in an element of h()', set((p) => coreH('div', null, p.children)), 3],
+        ['in <Show>', set((p) => coreH(Show, { when: true }, p.children)), 3],
+        ['by a component that follows them', set((p) => coreH('div', null, live(() => p.children))), 1],
+        ['by one that also looked at them once', set((p) => coreH('div', { title: typeof p.children }, live(() => p.children))), 3],
+        ['in <Show>, by a component that follows them', set((p) => coreH(Show, { when: true }, live(() => p.children))), 1],
+      ])('shown %s', async (_what, Shows, setups) => {
+        made = 0
+        const seen: (string | null)[] = []
+        // Marked, so that it reads them where it is written, whatever its layer does with a component of an app.
+        await show([0, 1, 2].map((n) => () => div(h(nativeCompat(Shows), { children: live(() => `now ${n}`) }))), () =>
+          seen.push(page.el.textContent))
+        expect(seen).toEqual(['now 0', 'now 1', 'now 2'])
+        expect(made).toBe(setups)
+      })
+    })
+
+    it('is the same one when a prop that it follows goes and comes back', async () => {
+      const Label = nativeCompat(((props: { title?: string; children?: VNodeChild }) =>
+        h('b', null, (() => props.title ?? 'none') as unknown as VNodeChild, props.children)) as unknown as ComponentFn)
+      const seen: (string | null)[] = []
+      await show([{ title: 'x' }, {}, { title: 'y' }].map((props) => () => div(h(Label, { ...props, children: a() }))), () =>
+        seen.push(page.el.textContent))
+      expect(seen).toEqual(['xa1', 'nonea1', 'ya1'])
+    })
+
     it('new props reach it', async () => {
       const Label = nativeCompat(((props: { text: string }) =>
         h('b', null, (() => props.text) as unknown as VNodeChild)) as unknown as ComponentFn)
@@ -250,6 +290,27 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
       })
       expect(page.el.querySelector('b')).toBe(node)
       expect(node.textContent).toBe('two')
+    })
+
+    it('<Transition> finds its element', async () => {
+      const Box = nativeCompat(((props: { children?: VNodeChild }) => coreH('b', null, props.children)) as unknown as ComponentFn)
+      const view = (open: boolean) => () => div(h(Transition, { name: 'fade', show: open, children: h(Box, {}, 'x') }))
+      await show([view(true), view(false)])
+      expect(page.el.querySelector('b')!.className).toMatch(/^fade-leave/)
+    })
+
+    it('its element goes to the ref of the last render', async () => {
+      const Field = nativeCompat(((props: { ref?: unknown }) => coreH('b', { ref: props.ref as never })) as unknown as ComponentFn)
+      const [one, two] = [{ current: null as Element | null }, { current: null as Element | null }]
+      const say = (name: string) => (el: Element | null) => page.log.push(`${name} ${el ? 'on' : 'off'}`)
+      const view = (ref: unknown) => () => div(h(Field, { ref }))
+      const seen: string[] = []
+      await show([view(undefined), view(one), view(two), view(say('x')), view(say('y')), () => div('gone')], () => {
+        const b = page.el.querySelector('b')
+        seen.push([one, two].map((ref) => (ref.current ? ref.current === b : '-')).join(' '))
+      })
+      expect(seen).toEqual(['- -', 'true -', '- true', '- -', '- -', '- -'])
+      expect(page.log.filter((text) => text !== '|')).toEqual(['x on', 'x off', 'y on', 'y off'])
     })
 
     it('can read its props and call its handlers while it ends', async () => {

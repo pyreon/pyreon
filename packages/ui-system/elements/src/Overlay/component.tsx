@@ -23,6 +23,7 @@ import {
   Portal,
   splitProps,
 } from '@pyreon/core'
+import { _slotInLayer } from '@pyreon/core/internal'
 import { signal } from '@pyreon/reactivity'
 import { renderChild, renderPlain, withAttributes } from '@pyreon/ui-core/internal'
 import { PKG_NAME } from '../constants'
@@ -88,6 +89,12 @@ export type Props = {
   triggerRefName?: string
   contentRefName?: string
 } & UseOverlayProps
+
+/**
+ * What stands in `trigger` or in the content. This component is set up once, and a React or Preact app gives it new
+ * elements with every render: there the layer shows them, so what is in them stays, with its state.
+ */
+const inSlot = (read: () => unknown, put: (content: unknown) => VNodeChild): VNodeChild => _slotInLayer(read, put) ?? put(read())
 
 /** What the trigger and the content say to a screen reader about each other. */
 const useRoles = (
@@ -217,7 +224,7 @@ const Component: PyreonComponent<Props> = (props) => {
     // live for getter-shaped config props.
     const attributes = contentAttributes()
 
-    return renderChild(own.children, {
+    return inSlot(() => own.children, (content) => renderChild(content, {
       attach: withAttributes,
       component: {
         [contentRefName]: contentIsHere,
@@ -251,7 +258,7 @@ const Component: PyreonComponent<Props> = (props) => {
         ...(passHandlers() ? { showContent, hideContent } : {}),
       },
       element: { ref: contentIsHere, ...attributes },
-    })
+    }))
   }
 
   return (
@@ -273,13 +280,17 @@ const Component: PyreonComponent<Props> = (props) => {
         //
         // An element takes the ref and the attributes; the other props are for
         // a component or a function.
-        typeof own.trigger === 'function'
-          ? renderPlain(own.trigger, triggerProps)
-          : renderChild(own.trigger, {
-              attach: withAttributes,
-              component: triggerProps,
-              element: { ref: triggerRef, ...triggerAttributes },
-            })
+        inSlot(
+          () => own.trigger,
+          (trigger) =>
+            typeof trigger === 'function'
+              ? renderPlain(trigger, triggerProps)
+              : renderChild(trigger, {
+                  attach: withAttributes,
+                  component: triggerProps,
+                  element: { ref: triggerRef, ...triggerAttributes },
+                }),
+        )
       }
 
       {() =>

@@ -7,6 +7,7 @@
  */
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { h, mergeProps, splitProps } from '@pyreon/core'
+import { _appComponent } from '@pyreon/core/internal'
 import { omit, pick } from '@pyreon/ui-core'
 import { PKG_NAME } from '../constants'
 import type { ElementProps } from '../Element'
@@ -82,8 +83,11 @@ const Component = (allProps: IteratorLooseProps & ListExtras) => {
   // Children go into the mergeProps override (not h's third arg) so mount's
   // children-merge step short-circuits — one descriptor-copy hop, mirroring
   // Element's four return paths.
+  //
+  // A React or Preact app runs the body of Iterator again with its next children, as it does with this one. So an item
+  // that stays keeps its state.
   const renderedList = h(
-    LooseIterator as ComponentFn,
+    _appComponent(LooseIterator as ComponentFn),
     pick(props, Iterator.RESERVED_PROPS) as Record<string, unknown>,
   )
 

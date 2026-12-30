@@ -532,7 +532,9 @@ export class Hole extends Live {
 
   /** The first element shown, for a component that animates its child. */
   get el(): Node | null {
-    for (const s of this.live) return first(s)
+    // What a Pyreon component shows begins with a comment, and the content of this position ends with one.
+    for (const s of this.live) for (let n = first(s); n && n !== s.e; n = n.nextSibling) if (n.nodeType === 1) return n
+
     return null
   }
 
@@ -751,7 +753,8 @@ function layout(fn: () => void, owner: CompatInstance | null = null): void {
 }
 
 function detach(s: Slot): void {
-  const e = s.w?.ref as CompatEffect | undefined
+  // `w` of a Pyreon component has the ref of the app.
+  const e = s.h ? null : (s.w?.ref as CompatEffect | undefined)
   if (!e) return
   delete s.w!.ref
   e.fn = () => undefined
@@ -819,6 +822,8 @@ function returning(s: Slot, type: ComponentFn): ComponentFn {
   return new Proxy(type, {
     apply(target, self, args) {
       const holes = s.h!
+      // The renderer has looked at every prop before.
+      holes.unfollowed = false
       const out: unknown = Reflect.apply(target, self, args)
       const { value, get } = Object.getOwnPropertyDescriptor(s.w!, 'children')!
       if (get || Array.isArray(out) || !(out === value || (out == null && value == null))) return out
@@ -830,13 +835,23 @@ function returning(s: Slot, type: ComponentFn): ComponentFn {
   })
 }
 
+const giveRef = (ref: Ref, el: Node | null): void => {
+  if (typeof ref === 'function') ref(el)
+  else if (ref) ref.current = el
+}
+
 /** The vnode of a Pyreon component, with props that follow the renders. */
 function foreign(s: Slot, vnode: VNode): VNode {
-  const live = {}
+  const live: Props = {}
   const holes = (s.h = new Holes())
   const props = look(s, vnode.type, componentProps(vnode))
   for (const key in props) {
     const v = raw(props, key)
+    if (key === 'ref' && v) {
+      // It asks for its ref once, and the one of the last render gets the element.
+      live.ref = (el: Node | null) => giveRef(s.w?.ref as Ref, (holes.el = el))
+      continue
+    }
     Object.defineProperty(live, key, {
       enumerable: true,
       configurable: true,
@@ -847,6 +862,7 @@ function foreign(s: Slot, vnode: VNode): VNode {
               const value: unknown = s.w?.[key]
               holes.follow(key)
               if (_peekCurrentHooks()) holes.setup.add(key)
+              if (key === 'children' && !_t.e) holes.unfollowed = true
 
               // An effect runs again with the next one. Anybody else gets the same function every time, so a listener can go.
               return !_t.e && isPlain(key, value) ? (holes.calls[key] ??= newest(s, key, value)) : value
@@ -862,9 +878,10 @@ function foreign(s: Slot, vnode: VNode): VNode {
 
 /** Whether a prop needs another setup: it has changed, and the page shows what the last setup read. */
 function needsSetup(holes: Holes, key: string, was: Props, props: Props): boolean {
-  if (key === 'ref' || !(holes.stays(key) || (key === 'children' && holes.once))) return false
   const old = raw(was, key)
   const now = raw(props, key)
+  if (key === 'ref') return !old && !!now
+  if (!(holes.stays(key) || (key === 'children' && holes.once))) return false
   // A live position shows other elements by itself.
   if (old instanceof Hole) return old.v !== now && (old.taken || !(Array.isArray(now) || _isVNodeLike(now)))
   if (old === now) return false
@@ -882,11 +899,21 @@ function patchForeign(s: Slot, vnode: VNode): boolean {
   for (const key in props) if (!(key in was)) return false
   const holes = s.h!
   const { children } = props
-  if (!holes.own && typeof children === 'function' && children !== was.children) return false
+  // Each function of a render is another value. Who follows the children reads the new one, anybody else has the old one.
+  if (!holes.own && holes.unfollowed && typeof children === 'function' && children !== was.children) return false
   for (const key in was) if (!(holes.own && key === 'children') && needsSetup(holes, key, was, props)) return false
   s.v = vnode
   const now = look(s, type, props)
+  const { el } = holes
+  if (el && now.ref !== was.ref) {
+    layout(() => {
+      giveRef(was.ref as Ref, null)
+      giveRef(now.ref as Ref, el)
+    })
+  }
   for (const key in was) {
+    // One that has gone is there without a value, or the component would start again when it comes back.
+    if (!(key in now)) now[key] = undefined
     const v = raw(now, key)
     const old = raw(was, key)
     if (v === old || (EVENT_RE.test(key) && typeof v === 'function')) continue

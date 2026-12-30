@@ -103,6 +103,17 @@ Component libraries in `packages/ui/` (private):
 
 A child or a slot can be an element that somebody else has made: a VNode of `h()`, a compiled item (`_tpl(…, 1)`, no props to change) or the HTML of the server. Give it props only through `@pyreon/ui-core/internal`: `renderChild(content, { attach, component, element })` for `children`, with `attach: withProps` for any props or `attach: withAttributes` for a ref and attributes (smaller: `Overlay` uses it). Both keep what the element sets itself, on the server and after hydration too. `renderPlain` is for a component that gives elements nothing (`List`); it must say so in development. A function without parameters among the children (`isBare`) is a value, because the compiler makes one of `{open() ? … : …}`: show it through `follow(content, put)`, never by a call or as a component of its own. `renderChild` does. Public `render()` is `withProps`.
 
+### Content of a React or Preact app keeps its state
+
+Those layers run the body of a component without `nativeCompat` again with each render of the app. What it hands down must be the same place then, or everything in it starts new: state, typed text, focus, effects.
+
+- It puts its content into an element or a portal of its own (`Element`, `Text`, `Portal`, `Col`): mark it with `nativeCompat`. Run again, it would give the content in a new function.
+- It only arranges its children (`List`, `Iterator`, `Util`): no mark, and each element it makes for an item has the key of that item.
+- It is marked and gives the content props (`Overlay`): show it with `_slotInLayer` of `@pyreon/core/internal`.
+- Signals that such a component makes in its body, as the hover flags of rocketstyle, come from `_lasting`.
+
+A new component gets its row in `packages/ui/components/src/tests/state-in-compat-apps.test.ts`; the test fails without one.
+
 ## @pyreon/ui-core — `<PyreonUI>`
 
 Single provider for theme, mode and config. Props: `theme`, `mode` (`"light" | "dark" | "system"`; `system` follows `prefers-color-scheme`), `inversed`. It provides core's color mode, so `useColorMode()` (`@pyreon/core`) is the one hook that reads it. `init()` configures custom environments. Theme enrichment comes from the engine unistyle registers.

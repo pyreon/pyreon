@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect, signal } from '@pyreon/reactivity'
-import { _AppChild, _appComponent, _childInLayer, _renderAppComponent, _runBody, _setAppComponent } from '../app-component'
+import { _AppChild, _appComponent, _childInLayer, _renderAppComponent, _runBody, _setAppComponent, _slotInLayer } from '../app-component'
 import { nativeCompat } from '../compat-marker'
 import { h } from '../h'
 import type { VNode } from '../types'
@@ -70,6 +70,39 @@ describe('_childInLayer', () => {
     const out = _childInLayer(read, show) as VNode
     expect(out.type).toBe(wrapped)
     expect(_AppChild(out.props as never)).toEqual(h('p', null, 'value'))
+  })
+})
+
+describe('_slotInLayer', () => {
+  /** What the layer gets for each content of the slot, one after the other. */
+  const seen = (contents: unknown[]): unknown[] => {
+    _setAppComponent('test', (component) => component)
+    const got: unknown[] = []
+    let now: unknown
+    const { props } = _slotInLayer(() => now, (content) => (got.push(content), null)) as VNode
+    for (now of contents) _AppChild(props as never)
+
+    return got
+  }
+
+  it('is nothing in an app without a layer', () => {
+    expect(_slotInLayer(() => 'x', () => null)).toBeNull()
+  })
+
+  it('one component for a function of the same code, and it calls the last one', () => {
+    const at = (n: number) => (props: { ref?: unknown }) => h('p', { ref: props.ref as never }, String(n))
+    const [one, two] = seen([at(1), at(2)])
+    expect(one).toBe(two)
+    expect((two as (props: object) => VNode)({}).children).toEqual(['2'])
+  })
+
+  it('another one for another code, and everything else as it is', () => {
+    const [one, two] = seen([(props: object) => [props, 1], (props: object) => [props, 2]])
+    expect(one).not.toBe(two)
+    const Marked = Object.assign((_props: object) => null, { displayName: 'Marked' })
+    const element = h('p', null)
+    const bare = () => null
+    expect(seen([Marked, element, bare, null])).toEqual([Marked, element, bare, null])
   })
 })
 

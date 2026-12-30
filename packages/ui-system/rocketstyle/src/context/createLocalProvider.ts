@@ -1,5 +1,6 @@
 import { mergeProps, provide } from '@pyreon/core'
 import { batch, signal } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { omit } from '@pyreon/ui-core'
 import type { PseudoProps } from '../types/pseudo'
 import type { ComponentFn } from '../types/utils'
@@ -21,6 +22,9 @@ const HOC_OWN_KEYS = new Set([
 ])
 
 type State = Record<string, any>
+
+/** The flags of the events. A React or Preact app runs the body below with every render, and they stay as they are. */
+const makeFlags = () => ({ hover: signal(false), focus: signal(false), pressed: signal(false) })
 
 /**
  * Higher-order component that wraps a component with a LocalProvider,
@@ -58,9 +62,7 @@ type State = Record<string, any>
  */
 const createLocalProvider = (WrappedComponent: ComponentFn<any>) => {
   const HOCComponent: ComponentFn<Props> = (props) => {
-    const hover = signal(false)
-    const focus = signal(false)
-    const pressed = signal(false)
+    const { hover, focus, pressed } = _lasting(createLocalProvider, null, makeFlags)
 
     // The handler of the user is read when the event comes, never at setup: it may be a getter.
     const on = (name: string, change: () => void) => (e: Event) => {

@@ -80,6 +80,33 @@ export const _childInLayer = (read: AppChildProps['read'], show: AppChildProps['
   // door: the wrapper of the layer itself
   adapt && h(adapt(_AppChild as never) as ComponentFn<AppChildProps>, { read, show })
 
+/**
+ * @internal What the app hands to a slot of a component that is set up once, as `trigger` of an `<Overlay>`: `show` puts it
+ * on the page, and the layer asks for it again when the app has rendered. Null in an app without a layer.
+ *
+ * A render function that stands in the JSX, `{(p) => <div ref={p.ref} />}`, is a new one in each render. As long as its code
+ * is the same, it is one component for the layer, so what it shows stays.
+ */
+export const _slotInLayer = (read: () => unknown, show: (content: unknown) => VNodeChild): VNodeChild => {
+  if (!adapt) return null
+  let code: string | undefined
+  let now: (props: Props) => VNodeChild
+  let one: ComponentFn | undefined
+  const lasting = (content: unknown): unknown => {
+    // With more on it than a name and a length it is a component with marks of its own, or a `function` that is not new.
+    if (typeof content !== 'function' || !content.length || Reflect.ownKeys(content).length > 2) return content
+    now = content as typeof now
+    if (code !== String(content)) {
+      code = String(content)
+      one = (props) => now(props)
+    }
+
+    return one
+  }
+
+  return _childInLayer(read, (content) => show(lasting(content)))
+}
+
 /** @internal For a layer: run the `body` of `component`. The signals it reads are not followed, but those of {@link _AppChild}. */
 export const _runBody = <T>(component: unknown, body: () => T): T => (component === _AppChild ? body() : runUntracked(body))
 

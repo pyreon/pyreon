@@ -7,9 +7,10 @@
  * skipping children or switching sub-tags accordingly.
  */
 
-import { h, onMount } from '@pyreon/core'
+import { h, nativeCompat, onMount } from '@pyreon/core'
 import { _mergePropsExcept, _pickProps } from '@pyreon/core/internal'
 import type { ComponentFn, VNodeChildAtom } from '@pyreon/core'
+import { computed } from '@pyreon/reactivity'
 import { resolveSlot } from '@pyreon/ui-core'
 import { PKG_NAME } from '../constants'
 import { Content, Wrapper } from '../helpers'
@@ -125,6 +126,7 @@ const Component: PyreonElement = (props) => {
   //    EXISTENCE selects the render STRUCTURE (simple vs compound), so the
   //    whole body runs inside a reactive accessor — a flip re-selects the
   //    branch (structural re-mount, unavoidable when the DOM shape changes).
+  //    Only the flip: another value in a slot is shown in its place.
   //  - `layoutReactive` (any layout/css key getter-shaped): the render
   //    structure stays static; layout values are threaded as ACCESSORS into
   //    the styled layer (`$element` accessor / getter-shaped Wrapper +
@@ -218,7 +220,7 @@ const Component: PyreonElement = (props) => {
     })
   }
 
-  const buildBody = (): VNodeChildAtom => {
+  const buildBody = (hasBefore: boolean, hasAfter: boolean): VNodeChildAtom => {
     // --------------------------------------------------------
     // check if should render only single element
     // --------------------------------------------------------
@@ -228,8 +230,10 @@ const Component: PyreonElement = (props) => {
     // if not single element, calculate values
     // --------------------------------------------------------
     // Under `slotsReactive` this body re-runs per slot flip, so the branch
-    // selection below is re-evaluated with fresh slot reads.
-    const isSimpleElement = !hasSlotContent(own.beforeContent) && !hasSlotContent(own.afterContent)
+    // selection below is re-evaluated. What it reads besides makes it run
+    // again too, and the content would start new: layout and slot values are
+    // read in the accessors below.
+    const isSimpleElement = !hasBefore && !hasAfter
 
     // --------------------------------------------------------
     // common wrapper props (LAZY)
@@ -247,7 +251,6 @@ const Component: PyreonElement = (props) => {
     // Wrapper's descriptor-preserving pipeline keep them live down to the
     // styler's class computed. Static case: the exact old plain object.
     const buildWrapperProps = (): Record<string, unknown> => {
-      const wrapperLayout = computeWrapperLayout(isSimpleElement)
       return layoutReactive
         ? definePropsFromAccessors(
             {
@@ -272,9 +275,7 @@ const Component: PyreonElement = (props) => {
             extendCss: own.css,
             tag: own.tag,
             block: own.block,
-            direction: wrapperLayout.direction,
-            alignX: wrapperLayout.alignX,
-            alignY: wrapperLayout.alignY,
+            ...computeWrapperLayout(isSimpleElement),
             gap: isSimpleElement ? own.gap : undefined,
             as: undefined, // reset styled-components `as` prop
           }
@@ -394,7 +395,7 @@ const Component: PyreonElement = (props) => {
     }
 
     const compoundChildren: VNodeChildAtom[] = []
-    if (hasSlotContent(own.beforeContent)) {
+    if (hasBefore) {
       compoundChildren.push(
         contentVNode(
           'before',
@@ -421,7 +422,7 @@ const Component: PyreonElement = (props) => {
         () => resolveSlot(getChildren()),
       ),
     )
-    if (hasSlotContent(own.afterContent)) {
+    if (hasAfter) {
       compoundChildren.push(
         contentVNode(
           'after',
@@ -455,7 +456,13 @@ const Component: PyreonElement = (props) => {
   // getter-shaped, the whole body is a reactive accessor so a flip
   // re-selects the simple/compound branch. Otherwise the body runs once
   // (the old one-shot shape, byte-equivalent for static props).
-  return slotsReactive ? () => buildBody() : buildBody()
+  const hasBefore = () => hasSlotContent(own.beforeContent)
+  const hasAfter = () => hasSlotContent(own.afterContent)
+  if (!slotsReactive) return buildBody(hasBefore(), hasAfter())
+  const before = computed(hasBefore)
+  const after = computed(hasAfter)
+
+  return () => buildBody(before(), after())
 }
 
 const name = `${PKG_NAME}/Element` as const
@@ -468,10 +475,15 @@ const name = `${PKG_NAME}/Element` as const
 // took Portal-only to 2.36KB). `Object.assign` returns the SAME function
 // (identity, call sites, stack traces unchanged); the PURE marker makes the
 // branding droppable exactly when this component is unused.
-export default /* @__PURE__ */ Object.assign(Component, {
-  displayName: name,
-  pkgName: PKG_NAME,
-  PYREON__COMPONENT: name,
-  // `class` and `ref` go to the same tag as they are (see `passesClass` in the styler).
-  passesClass: true,
-})
+//
+// `nativeCompat`: in an app for React or Preact the body runs once and reads the props where they are used. Run again, it
+// would hand down a new function for the content, and with it all that stands inside would start new.
+export default /* @__PURE__ */ nativeCompat(
+  /* @__PURE__ */ Object.assign(Component, {
+    displayName: name,
+    pkgName: PKG_NAME,
+    PYREON__COMPONENT: name,
+    // `class` and `ref` go to the same tag as they are (see `passesClass` in the styler).
+    passesClass: true,
+  }),
+)

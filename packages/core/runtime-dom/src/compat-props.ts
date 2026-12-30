@@ -21,6 +21,10 @@ export class Holes {
   own: Hole | null = null
   /** Whether it returned its children, and is no provider. */
   once = false
+  /** Somebody read the children and does not follow them: the body, the template that it returned, a callback. */
+  unfollowed = false
+  /** What the component gave to its `ref`. */
+  el: Node | null = null
   /** The props a setup read. A callback reads anew the next time. */
   setup: Set<string> = new Set()
   /** Per prop, who reads it in an effect. */

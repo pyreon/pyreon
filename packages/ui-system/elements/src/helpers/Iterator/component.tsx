@@ -14,7 +14,7 @@
  * - Everything else, an element or text, is on the page as it is.
  */
 
-import type { VNodeChild } from '@pyreon/core'
+import type { VNode, VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { _appComponent, _isVNode } from '@pyreon/core/internal'
 import { isEmpty, omit } from '@pyreon/ui-core'
@@ -93,7 +93,7 @@ const attachItemProps: AttachItemProps = ({ i, length }: { i: number; length: nu
 /** One item: `component`, or the element of that name. To `renderPlain` a string is text, as it is among the children. */
 const renderItemAs = (component: ElementType | undefined, props: Record<string, unknown>): VNodeChild => {
   if (typeof component !== 'string') return renderPlain(component, props)
-  // No `key` on the element, see renderChild.
+  // The `key` of an item is no attribute, see `keyed`.
   const { key: _key, children, ...attributes } = props
 
   // door: `component` is a tag name
@@ -146,9 +146,21 @@ const Component = (props: LooseProps) => {
   // signals (`follow`).
   //
   // Re-render semantics are WHOLE-LIST REPLACEMENT (Iterator items carry no
-  // vnode keys — see the renderChild note below): correct, never-stale; for
+  // vnode keys there — see `keyed`): correct, never-stale; for
   // large lists with surgical keyed reconciliation use `<For by={...}>`.
   const reactive = hasGetterProps(props, RESERVED_PROPS)
+
+  /**
+   * An item with its key. A React or Preact app runs this body again, and finds by the key which item stays.
+   *
+   * None on the reactive path: a list in which every item has a key goes to `mountKeyedList`, which never renders an item
+   * again whose key stays, and the props of an item here are plain values. So a list that follows its data is replaced.
+   */
+  const keyed = (item: VNodeChild, key: unknown): VNodeChild => {
+    if (!reactive && _isVNode(item)) item.key = (key ?? null) as VNode['key']
+
+    return item
+  }
 
   const renderBody = (): VNodeChild => {
     const {
@@ -194,14 +206,10 @@ const Component = (props: LooseProps) => {
       const content = renderContent(child, itemProps ? injectItemProps({}, extendedProps) : undefined)
       if (!Wrapper) return content
 
-      // NO `key` on the wrapper vnode (removed alongside the reactive-body
-      // fix): a fully-keyed array returned from the reactive accessor routes
-      // to `mountKeyedList`, which NEVER re-renders an entry whose key
-      // survives — with the old index keys a data flip left every row
-      // FROZEN. Iterator rows bake plain props (no per-row signals), so
-      // whole-list replacement is the only correct reactive semantic. The
-      // static path never used the keys (`mountChildren` is positional).
-      return <Wrapper {...(wrapProps ? injectWrapItemProps({}, extendedProps) : {})}>{content}</Wrapper>
+      return keyed(
+        <Wrapper {...(wrapProps ? injectWrapItemProps({}, extendedProps) : {})}>{content}</Wrapper>,
+        _isVNode(child) ? child.key : null,
+      )
     }
 
     const renderChildren = (list: unknown): VNodeChild => {
@@ -243,12 +251,10 @@ const Component = (props: LooseProps) => {
             ? injectWrapItemProps({ [keyName]: item }, extendedProps)
             : {}
 
-          // No vnode `key` — see renderChild's note (keyed reuse = frozen rows
-          // under the reactive path; whole-list replacement is correct).
-          return <Wrapper {...finalWrapProps}>{renderItemAs(component, finalItemProps)}</Wrapper>
+          return keyed(<Wrapper {...finalWrapProps}>{renderItemAs(component, finalItemProps)}</Wrapper>, key)
         }
 
-        return renderItemAs(component, { key, ...finalItemProps })
+        return keyed(renderItemAs(component, finalItemProps), key)
       })
     }
 
@@ -292,12 +298,10 @@ const Component = (props: LooseProps) => {
         if (Wrapper && !itemComponent) {
           const finalWrapProps = wrapProps ? injectWrapItemProps(item, extendedProps) : {}
 
-          // No vnode `key` — see renderChild's note (keyed reuse = frozen rows
-          // under the reactive path; whole-list replacement is correct).
-          return <Wrapper {...finalWrapProps}>{renderItemAs(renderItem, finalItemProps)}</Wrapper>
+          return keyed(<Wrapper {...finalWrapProps}>{renderItemAs(renderItem, finalItemProps)}</Wrapper>, key)
         }
 
-        return renderItemAs(renderItem, { key, ...finalItemProps })
+        return keyed(renderItemAs(renderItem, finalItemProps), key)
       })
     }
 

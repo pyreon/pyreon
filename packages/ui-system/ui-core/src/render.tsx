@@ -126,7 +126,11 @@ export const renderChild = (content: unknown, given: Given): VNodeChild => {
   // props from `h()`, where a value that changes becomes a getter.
   if (isBare(content)) return follow(content, (child) => renderChild(child, given))
   if (_isVNode(content)) {
-    if (content.type === Fragment && given.each) return h(Fragment, null, ...each(content.children))
+    if (content.type === Fragment) {
+      if (given.each) return h(Fragment, null, ...each(content.children))
+      // What a React or Preact app has put into a prop of ours: a position that follows it, and what stands there gets the props.
+      if ('_mount' in content && content.children.length === 1) return renderChild(content.children[0], given)
+    }
 
     return show(content, typeof content.type === 'function' ? given.component : given.element, given.attach)
   }
