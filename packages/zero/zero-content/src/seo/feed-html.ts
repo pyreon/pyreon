@@ -1,12 +1,11 @@
-import type { Element, Nodes as HastNodes, Root as HastRoot } from 'hast'
+import type { Element, ElementContent, Nodes as HastNodes, Root as HastRoot } from 'hast'
 import { toHtml } from 'hast-util-to-html'
 import type { Root } from 'mdast'
-import { toHast } from 'mdast-util-to-hast'
-import remarkDirective from 'remark-directive'
-import remarkFrontmatter from 'remark-frontmatter'
-import remarkGfm from 'remark-gfm'
-import remarkParse from 'remark-parse'
-import { unified } from 'unified'
+import type { ContainerDirective } from 'mdast-util-directive'
+import { defaultHandlers, type Handler, type State, toHast } from 'mdast-util-to-hast'
+import { parseFrontmatter } from '../pipeline/frontmatter'
+import { grammar, normalizeDirectiveFences } from '../pipeline/grammar'
+import { extractDirectiveSource } from '../pipeline/remark-plugins/math-mermaid-details'
 
 // ─── Markdown → standalone HTML for feed bodies ───────────────────────────
 //
@@ -16,19 +15,66 @@ import { unified } from 'unified'
 // CommonMark + GFM document — headings, lists, tables, code blocks (without
 // syntax colouring), links and images — and makes every URL absolute.
 //
-// Site-only constructs degrade to their content: a `:::tip` container
-// becomes a `<div>` around its body, and raw HTML in the source (comments
-// included) is dropped rather than passed through to someone else's page.
+// Site-only constructs degrade to their content: a `:::tip` container or a
+// component becomes what is written inside it, a formula or a diagram its
+// source. The text is read as the page reads it (`grammar`), so what is no text
+// there (an import, a comment in braces) is none here.
 
-let _processor: ReturnType<typeof buildProcessor> | null = null
+let _processor: ReturnType<typeof grammar> | null = null
 
-function buildProcessor() {
-  return unified()
-    .use(remarkParse)
-    .use(remarkFrontmatter, ['yaml'])
-    .use(remarkGfm)
-    .use(remarkDirective)
+const text = (value: string): ElementContent => ({ type: 'text', value })
+
+const element = (tagName: string, children: ElementContent[], properties: Element['properties'] = {}): Element => ({
+  type: 'element',
+  tagName,
+  properties,
+  children,
+})
+
+/** `test:e2e` or `10:30` in a sentence is read as a directive named `e2e` or `30`: write it as it stands. */
+const asWritten = (state: State, node: { type: string; name: string; children: [] }): ElementContent[] => {
+  const label = state.all(node as never)
+
+  return [
+    text(`${node.type === 'leafDirective' ? '::' : ':'}${node.name}`),
+    ...(label.length > 0 ? [text('['), ...label, text(']')] : []),
+  ]
 }
+
+/** What is inside a component or a tag, without it. */
+const inside: Handler = (state, node: { name: string | null }) =>
+  node.name === 'script' || node.name === 'style' ? undefined : state.all(node as never)
+
+/** `{'<'}` is how a page writes a character that starts a tag. Any other expression needs the page. */
+const literal: Handler = (_state, node: { data?: { estree?: { body: Array<{ expression?: { value?: unknown } }> } } }) => {
+  const value = node.data?.estree?.body[0]?.expression?.value
+
+  return typeof value === 'string' || typeof value === 'number' ? text(String(value)) : undefined
+}
+
+const handlersFor = (source: string): Record<string, Handler> => ({
+  // Without the component that stood alone in it, a paragraph is empty.
+  paragraph: (state, node) => {
+    const p = defaultHandlers.paragraph(state, node)
+
+    return p.children.length > 0 ? p : undefined
+  },
+  textDirective: asWritten,
+  leafDirective: (state, node) => element('p', asWritten(state, node)),
+  containerDirective: (state, node: ContainerDirective) => {
+    const isSource = node.name === 'math' || node.name === 'mermaid'
+    const code = isSource ? extractDirectiveSource(node, source) : null
+
+    return code === null
+      ? element('div', state.all(node))
+      : element('pre', [element('code', [text(code)], { className: [`language-${node.name}`] })])
+  },
+  mdxJsxFlowElement: inside,
+  mdxJsxTextElement: inside,
+  mdxFlowExpression: literal,
+  mdxTextExpression: literal,
+  mdxjsEsm: () => undefined,
+})
 
 /** Resolve a link or image URL against the page it appears on. Anchors stay
  *  page-relative to the item; `mailto:` and other schemes pass through. */
@@ -62,12 +108,11 @@ function rewriteUrls(node: HastNodes, pageUrl: string): void {
  * @internal exported for the SEO emitter + tests
  */
 export function markdownToFeedHtml(source: string, pageUrl: string): string {
-  _processor ??= buildProcessor()
-  const mdast = _processor.runSync(_processor.parse(source)) as Root
-  // Directive nodes (`:::tip`, `::name`) have no hast handler. `toHast`
-  // renders an unknown node with children as a `<div>` around them, which
-  // is the degradation we want; frontmatter (`yaml`) renders as nothing.
-  const hast = toHast(mdast) as HastRoot
+  _processor ??= grammar(true)
+  const body = normalizeDirectiveFences(parseFrontmatter(source).content)
+  const mdast = _processor.runSync(_processor.parse(body)) as Root
+  const hast = toHast(mdast, { handlers: handlersFor(body) }) as HastRoot
   rewriteUrls(hast, pageUrl)
+
   return toHtml(hast)
 }
