@@ -53,6 +53,7 @@ import {
 } from './registry-lookup'
 import { createImportReferenceQuery } from './import-reference'
 import { childStatementLists, rewriteCaughtMessage } from './throw-lowering'
+import { knownKey } from './known-keys'
 import { followGuard, recordUnlowered, type GuardRead, type GuardReads } from './guard-reach'
 import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, untypedJsonParse, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
 import type { UnloweredModule } from './unlowered-modules'
@@ -342,16 +343,6 @@ interface ParseCtx {
   /** Whether anything the file can run ends with `redirect()` or `notFound()`. */
   leavesPages?: boolean
 }
-
-/**
- * Nesting depth while parsing an object literal's field VALUES. Used only to
- * keep the empty-`{}` diagnostic on the shape it describes — a `{}` that
- * becomes a value — and off nested ones, which are ordinary data (see the
- * comment at the warning site). Balanced with try/finally so a parse throw
- * cannot strand it above zero and silence the diagnostic for the rest of the
- * process.
- */
-let _objectLiteralDepth = 0
 
 /** Options for {@link parsePyreon}. */
 export interface ParseOptions {
@@ -5350,7 +5341,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   if (calleeName === 'signal') {
     const generic = parseGenericTypeArg(init, ctx)
     const initialArg = init.arguments?.[0]
-    const initial: ExprIR = initialArg ? parseInitialOf(generic, initialArg, ctx) : { kind: 'literal', value: 0 }
+    const initial: ExprIR = initialArg ? parseExpr(initialArg, ctx) : { kind: 'literal', value: 0 }
     // Un-annotated `signal('')` / `signal(0)` / `signal(false)` infers
     // its type from the initial literal — same contract the store-setup
     // path applies (and what inferTypeFromInitial's own docstring
@@ -5630,7 +5621,7 @@ function declOfSpec(owner: string, name: string, spec: DeclVerdict, call: AnyNod
   const { initial: initialArg, persistKey } = spec.signal
   const hasGeneric = ((call.typeArguments?.params as AnyNode[] | undefined)?.length ?? 0) > 0
   const declared: TypeIR = hasGeneric ? parseGenericTypeArg(call, ctx) : { kind: 'unknown' }
-  const initial: ExprIR = initialArg ? parseInitialOf(declared, initialArg as AnyNode, ctx) : { kind: 'literal', value: 0 }
+  const initial: ExprIR = initialArg ? parseExpr(initialArg as AnyNode, ctx) : { kind: 'literal', value: 0 }
   const type = hasGeneric ? declared : inferTypeFromInitial(initial)
 
   return persistKey === undefined
@@ -7249,26 +7240,6 @@ function tryFunctionDeclBody(
   }
 }
 
-/** A top-level `{}` that becomes a value: it has no native lowering (see its push site in `parseExpr`). */
-const EMPTY_OBJECT_LITERAL_WARNING =
-  'An EMPTY object literal `{}` has no native lowering — it emits `()` (Void on Swift), so the value is not an object on either target. Give the literal its fields (`{ name: "" }`), or model the state as separate signals.'
-
-/**
- * The value a binding of type `type` starts with. `{}` for a record (`const r: Record<string, V> = {}`,
- * `signal<Record<string, V>>({})`) is an empty MAP on both targets, typed by the binding, not the Void value the
- * EMPTY-object warning is about, so that warning does not apply to it (#5022).
- */
-function parseInitialOf(type: TypeIR, node: AnyNode, ctx: ParseCtx): ExprIR {
-  const mark = ctx.warnings.length
-  const init = parseExpr(node, ctx)
-  if (unwrapOptionalType(type).kind === 'map' && init.kind === 'object' && init.fields.length === 0) {
-    const at = ctx.warnings.indexOf(EMPTY_OBJECT_LITERAL_WARNING, mark)
-    if (at !== -1) ctx.warnings.splice(at, 1)
-  }
-
-  return init
-}
-
 /**
  * An un-annotated `let u = undefined` (or `= null`) has no type of its own: Swift's bare `nil` needs a contextual
  * type and Kotlin types `null` as `Nothing?`, so `var u = nil` / `var u = null` did not compile, with no warning
@@ -7983,9 +7954,8 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         return { kind: 'declare', name: declName, declaredType }
       }
       if (declaredType === undefined) return { kind: 'let', name: declName, expr: parseExpr(d.init, ctx) }
-      const init = parseInitialOf(declaredType, d.init as AnyNode, ctx)
 
-      return { kind: 'let', name: declName, expr: typeJsonParse(init, declaredType), declaredType }
+      return { kind: 'let', name: declName, expr: typeJsonParse(parseExpr(d.init, ctx), declaredType), declaredType }
     }
     case 'IfStatement': {
       const cond = parseExpr(node.test, ctx)
@@ -9234,9 +9204,10 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
       if (node.computed === true) {
         // `a?.[i]` — the optional COMPUTED link carries the flag; the emit
         // lowers it to the guarded safe-index idiom (see the index IR doc).
-        return node.optional === true
-          ? { kind: 'index', object, index: parseExpr(node.property, ctx), optional: true }
-          : { kind: 'index', object, index: parseExpr(node.property, ctx) }
+        const key = knownKey(node.property, ctx.programAst)
+        const read: ExprIR = { kind: 'index', object, index: parseExpr(node.property, ctx), ...(key === undefined ? {} : { key }) }
+
+        return node.optional === true ? { ...read, optional: true } : read
       }
       const property = node.property?.name as string
       // `node.optional` is set for the `a?.b` link of an optional chain
@@ -9677,28 +9648,14 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
             ? (p.key.value as string)
             : undefined
         if (p.type === 'Property' && (p.key?.name || literalKey !== undefined)) {
-          _objectLiteralDepth++
-          let parsedValue: ExprIR
-          try {
-            parsedValue = parseExpr(p.value, ctx)
-          } finally {
-            _objectLiteralDepth--
-          }
           fields.push({
             name: (p.key.name as string | undefined) ?? literalKey!,
-            value: parsedValue,
+            value: parseExpr(p.value, ctx),
             // Source ORDER against the spreads — the half the IR dropped.
             afterSpreads: spreads.length,
           })
         } else if (p.type === 'SpreadElement') {
-          // A spread's operand is part of the enclosing literal, never a value of its own: an empty `{}` in it
-          // (`...(c ? { tag: null } : {})`) contributes nothing, which the spread lowerings write as such.
-          _objectLiteralDepth++
-          try {
-            spreads.push(parseExpr(p.argument, ctx))
-          } finally {
-            _objectLiteralDepth--
-          }
+          spreads.push(parseExpr(p.argument, ctx))
         } else {
           // What is left is a NUMERIC-literal key (`{ 1: 'a' }`) — neither an
           // identifier nor a string. It was dropped with no signal, the same
@@ -9707,37 +9664,6 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
             `[${locOf(p, ctx)}] A numeric object key (\`{ 1: … }\`) is not supported in native (PMTC) — a struct/data-class field needs an identifier name, so the entry was dropped. Use a named key, or build a dictionary with \`new Map()\`.`,
           )
         }
-      }
-      // An EMPTY object literal has no native lowering and produced no
-      // warning. Both emitters render a fieldless object as `()` — Swift's
-      // empty TUPLE, i.e. Void — so:
-      //
-      //   signal({})                    Swift: `@State private var u: Any = ()`
-      //                                 compiles, but the value is Void, not an
-      //                                 object. SILENT semantic break.
-      //                                 Kotlin: fails to infer T.
-      //   signal<{ name?: string }>({}) `@State private var u: CU = ()`
-      //                                 fails on BOTH targets.
-      //
-      // Warned rather than lowered. Emitting an empty struct would fix the
-      // first shape but NOT the second: there the literal is empty while the
-      // TYPE ANNOTATION carries the fields, so a struct synthesized from the
-      // literal would drop `name` and the later `u().name` would fail anyway.
-      // Synthesizing from the annotation is a real feature; a warning that
-      // names the shape and the fix is the honest thing to ship today.
-      //
-      // NESTED `{}` is excluded, and that exclusion is load-bearing rather than
-      // tidy. The problem described above is about a `{}` that becomes a VALUE:
-      // a Void state variable, or a `T` Kotlin cannot infer. A `{}` sitting
-      // inside a larger literal is not that — `{ xAxis: {…}, yAxis: {}, series:
-      // […] }` is an ordinary ECharts option object, valid JSON, and it lowers
-      // correctly through the JSON path that `<WebView data=>` now takes. The
-      // separate problem such a literal used to have — no synthesizable struct
-      // — is diagnosed properly at the emitters' bail site, which can name the
-      // field and the reason. Warning here as well would report an unrelated
-      // cause for a shape that now works.
-      if (fields.length === 0 && spreads.length === 0 && _objectLiteralDepth === 0) {
-        ctx.warnings.push(EMPTY_OBJECT_LITERAL_WARNING)
       }
 
       const literal: ExprIR = spreads.length > 0 ? { kind: 'object', fields, spreads } : { kind: 'object', fields }

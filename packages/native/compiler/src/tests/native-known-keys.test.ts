@@ -1,0 +1,110 @@
+// `r['name']` and `r[KEY]` are `r.name` on the web. A native type has fixed fields and no subscript, so a key that is known
+// when the code is compiled is written as the field (known-keys.ts); any other key is reported. Beside it: `{}` where a type
+// says what it is, and a literal that is given to a `Record`.
+
+import { describe, expect, it } from 'vitest'
+import { canRunKotlinLite, canRunSwift, caseNames, mismatches, runKotlinLite, runSwift, runWeb } from './differential-harness'
+import { transform } from './first-party-plugins'
+
+const TARGETS = ['swift', 'kotlin'] as const
+const REQUIRED = process.env.PYREON_REQUIRE_NATIVE_VALIDATE === '1'
+
+const KEYS = `
+type R = { name: string; age: number; nick?: string }
+const NAME = 'name'
+const AGE = 'age' as const
+const FIELDS = { first: 'name', second: 'age' } as const
+const make = (n: number): R => ({ name: 'n' + String(n), age: n })
+function maybe(n: number): R | undefined { return n > 0 ? make(n) : undefined }
+export function c_a_text(): string { const r = make(1); return r['name'] + String(r['age']) + (r['nick'] ?? 'none') }
+export function c_a_constant(): string { const r = make(2); return r[NAME] + String(r[AGE] + 1) }
+export function c_a_constant_of_the_function(): string { const key = 'name'; const r = make(3); return r[key] }
+export function c_a_constant_in_an_object(): string { const r = make(4); return r[FIELDS.first] + String(r[FIELDS.second] * 2) }
+export function c_a_name_twice(): string { const NAME = 'age'; const r = make(5); return String(r[NAME]) }
+export function c_a_missing_value(): string { return (maybe(0)?.['name'] ?? 'none') + (maybe(6)?.[NAME] ?? 'none') }
+export function c_a_missing_field(): string { const r = make(7); return r['nick'] === undefined ? 'none' : r['nick'] }
+export function c_a_write(): string { const r: R = { name: 'n', age: 8 }; r['age'] = 2; r[AGE] += 3; r['age']++; r[NAME] = 'x'; r['nick'] = 'y'; return r.name + String(r.age) + (r.nick ?? 'none') }
+export function c_a_row(): string { const rs = [make(3), make(1), make(2)]; return rs.map((r) => r['name']).join() + rs[0]!['name'] + String(rs.filter((r) => r[AGE] > 1).length) }
+export function c_a_sort(): string { const rs = [make(3), make(1), make(2)]; return [...rs].sort((a, b) => a['age'] - b[AGE]).map((r) => r.name).join() }
+export function c_a_field_in_a_field(): string { const o: { r: R } = { r: { name: 'n', age: 9 } }; o.r[AGE] = 4; return o['r']['name'] + String(o.r['age']) }
+export function c_a_name_that_is_no_name(): string { const h: { 'content-type': string } = { 'content-type': 'text' }; return h['content-type'] }
+export function c_a_record_keeps_its_key(): string { const m: Record<string, number> = { name: 1 }; m[AGE] = 2; return String(m['name'] ?? 0) + String(m[NAME] ?? 0) + String(m['age'] ?? 0) + String(m['no'] ?? 9) }
+export function c_a_list_keeps_its_index(): string { const xs = [1, 2]; return String(xs[1]) + String(xs['length']) }
+`
+
+const EMPTY = `
+type O = { a?: number; b?: string }
+function first(o: O): number { return o.a ?? 9 }
+function given(o: O = {}): string { return o.b ?? 'none' }
+function nothing(): O { return {} }
+export function c_a_value(): string { const o: O = {}; const before = o.a ?? 9; o.a = 2; return String(before) + String(first(o)) }
+export function c_a_second_value(): string { let o: O = { a: 1 }; o = {}; return String(first(o)) }
+export function c_an_argument(): string { return String(first({})) + given() + given({ b: 'x' }) }
+export function c_a_result(): string { return String(first(nothing())) }
+export function c_a_default(): string { const none: O | undefined = [1].length > 3 ? { a: 1 } : undefined; return String(first(none ?? {})) }
+export function c_an_element(): string { const os: O[] = [{}, { a: 1 }]; os.push({}); return String(os.length) + String(os.map(first).join()) }
+export function c_a_record(): string { let r: Record<string, number> = { a: 1 }; r = {}; r['b'] = 2; return Object.keys(r).join() }
+export function c_a_record_with_entries(): string { let r: Record<string, number> = {}; r = { a: 1, b: 2 }; return Object.keys(r).join() + String(r['b'] ?? 0) }
+export function c_a_default_record(): string { const q: Record<string, number> | undefined = [1].length > 3 ? { a: 1 } : undefined; const r = q ?? {}; return String(Object.keys(r).length) }
+`
+
+const CORPORA = { KEYS, EMPTY }
+const swift = canRunSwift()
+const kotlin = canRunKotlinLite()
+
+describe.each(Object.entries(CORPORA))('the web and native agree: %s', (_name, source) => {
+  const names = caseNames(source)
+  const web = runWeb(source)
+
+  it.each(TARGETS)('%s: nothing is reported', (target) => {
+    expect(transform(source, { target }).warnings).toEqual([])
+  })
+
+  it.runIf(swift || REQUIRED)('Swift', () => {
+    expect(mismatches(names, web, runSwift(source))).toEqual([])
+  }, 300_000)
+
+  it.runIf(kotlin || REQUIRED)('Kotlin', () => {
+    expect(mismatches(names, web, runKotlinLite(source))).toEqual([])
+  }, 300_000)
+})
+
+describe.each(TARGETS)('a key and an empty object: %s', (target) => {
+  const emit = (source: string) => transform(source, { target, filename: 'input.tsx' })
+  const app = (view: string, more = '') => `import { signal } from '@pyreon/reactivity'
+import { Stack, Text } from '@pyreon/primitives'
+type R = { name: string; age: number }
+const KEY = 'name'
+export function App(props: { row: R${more} }) { const r = signal<R>({ name: 'a', age: 1 }); return <Stack>${view}</Stack> }`
+
+  it('the field of a signal and of a prop', () => {
+    const { code, warnings } = emit(app("<Text>{r()[KEY]}</Text><Text>{r()['name']}</Text><Text>{props.row[KEY]}</Text><Text>{props['row'].name}</Text>"))
+    expect(warnings).toEqual([])
+    expect(code).not.toContain('[')
+  })
+
+  it.each([
+    ['a union', "k: 'name' | 'age'"],
+    ['a text', 'k: string'],
+  ])('%s as the key is reported once', (_name, key) => {
+    const { warnings } = emit(`type R = { name: string; age: number }\nexport function f(r: R, ${key}): string { return String(r[k]) + String(r[k]) }`)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain("with a key that is only known when the app runs (`r[key]`)")
+    expect(warnings[0]).toContain('Name the field')
+  })
+
+  it('a key that is written again is not known', () => {
+    const { warnings } = emit("type R = { name: string; age: number }\nexport function f(r: R): string { let k: 'name' | 'age' = 'name'; k = 'age'; return String(r[k]) }")
+    expect(warnings).toHaveLength(1)
+  })
+
+  it('a key that no field has is named', () => {
+    const { warnings } = emit("type R = { name: string }\nexport function f(r: R): string { return String((r as any)['nope']) }")
+    expect(warnings.join()).toContain("with 'nope', a key its type does not have")
+  })
+
+  it('`{}` with nothing that says what it is keeps its message, once', () => {
+    const { warnings } = emit('export function f(): number { const a = {}; const b = {}; return a === b ? 1 : 0 }')
+    expect(warnings.filter((w) => w.includes('EMPTY object literal'))).toHaveLength(1)
+  })
+})

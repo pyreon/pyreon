@@ -31,6 +31,7 @@ import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, Modul
 import { rootReceiverName } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
+import { keyedField } from './known-keys'
 import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, pluginDeclIsCallable, pluginValueType, pluginExprMemberType, pluginMemberReadType, pluginMethodReturnType, pluginExprSeedsModuleConst, pluginExprType, pluginResultTypeMember, pluginItemStructs } from './registry-lookup'
 
 export interface InferenceCtx {
@@ -2693,6 +2694,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // `xs[i]` on an array-typed object → the element type. The OPTIONAL
       // form (`xs?.[i]`, the safe-index lowering) → `element | undefined` so
       // a chained `?? fallback` collapses to the non-optional type (#1957).
+      const field = keyedField(expr, ctx)
+      if (field !== undefined) return field.type
       const idxObj = inferType(expr.object, ctx)
       if (idxObj.kind === 'array') {
         if (indexReadsOptionally(expr, idxObj)) {

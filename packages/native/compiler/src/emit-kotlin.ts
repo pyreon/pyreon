@@ -43,6 +43,8 @@ import {
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
+import { fieldWrite, keyedField, keyedRowType, reportUnknownKey } from './known-keys'
+import { EMPTY_OBJECT_LITERAL_WARNING, recordTypeAt } from './record-literal'
 import {
   lowerWebViewBackNavigation,
   lowerWebViewDomStorage,
@@ -1015,6 +1017,20 @@ function withEnumReturnCtxKotlin<T>(fn: () => T): T {
   } finally {
     _activeEnumType = prev
   }
+}
+
+/** Mirror of emit-swift's `emitSwiftInto`. */
+function emitKotlinInto(place: TypeIR, value: ExprIR, indent: number): string {
+  const record = recordTypeAt(place, value)
+
+  return record === undefined ? emitKotlinExpr(value, indent) : withExpectedTypeKotlin(record, () => emitKotlinExpr(value, indent))
+}
+
+/** Mirror of emit-swift's `withKeyedRows`. */
+function withKeyedRows(rows: ExprIR, compare: Extract<ExprIR, { kind: 'arrow' }>, write: () => string): string {
+  const row = keyedRowType(rows, compare, _kotlinExprInferCtx)
+
+  return row === undefined ? write() : withKotlinLocals(compare.params.map((name) => [name, row]), write)
 }
 
 function withExpectedTypeKotlin<T>(t: TypeIR | undefined, fn: () => T): T {
@@ -3688,8 +3704,10 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       }
     }
     case 'assign': {
+      const write = fieldWrite(s, _kotlinExprInferCtx)
+      if (write !== undefined) return emitKotlinStatement(write, indent, ctx)
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
-      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
+      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinInto(inferType(s.target, _kotlinExprInferCtx), s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
       const coerced =
@@ -6019,6 +6037,10 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           _activeEnumType = prevEnum
         }
       }
+      // `r['name']`, `r[KEY]` on a type with fields (known-keys.ts).
+      const field = keyedField(e, _kotlinExprInferCtx)
+      if (field !== undefined) return emitKotlinExpr(field.read, indent)
+      reportUnknownKey(e, _kotlinExprInferCtx, _emitWarnings)
       // `xs[i]` — Kotlin lists share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -6371,7 +6393,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${kotlinElvisOperand(emitKotlinExpr(e.left, indent), 'left')} ?: ${kotlinElvisOperand(emitKotlinExpr(e.right, indent), 'right')})`
+          return `(${kotlinElvisOperand(emitKotlinExpr(e.left, indent), 'left')} ?: ${kotlinElvisOperand(emitKotlinInto(inferType(e.left, _kotlinExprInferCtx), e.right, indent), 'right')})`
         } finally {
           _activeEnumType = prev
         }
@@ -6844,6 +6866,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
  * targets emit a real struct), and a spec asserts it still does.
  */
 function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]): void {
+  if (fields.length === 0 && !_emitWarnings.includes(EMPTY_OBJECT_LITERAL_WARNING)) _emitWarnings.push(EMPTY_OBJECT_LITERAL_WARNING)
   const causes: string[] = []
   for (const f of fields) {
     const why = untypeableFieldReason(
@@ -12347,7 +12370,7 @@ function isStructFieldOfLocal(e: ExprIR): boolean {
  */
 function kotlinSortComparator(receiver: ExprIR, cmp: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
   const ps = cmp.params.map((p) => kotlinIdent(p)).join(', ')
-  const body = emitKotlinExpr(cmp.body, indent)
+  const body = withKeyedRows(receiver, cmp, () => emitKotlinExpr(cmp.body, indent))
   // A JS comparator returns any NUMBER — only its sign matters.
   // Kotlin's `Comparator.compare` must return Int, so the natural
   // `(a, b) => a.price - b.price` over a DOUBLE column emitted a

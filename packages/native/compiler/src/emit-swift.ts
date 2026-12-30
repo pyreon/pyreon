@@ -40,6 +40,8 @@ import {
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
+import { fieldWrite, keyedField, keyedRowType, reportUnknownKey } from './known-keys'
+import { EMPTY_OBJECT_LITERAL_WARNING, recordTypeAt } from './record-literal'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
@@ -928,6 +930,20 @@ function expectedStructFor(fields: readonly { name: string }[]): string | null {
   for (const f of st.fields) if (!given.has(f.name) && !typeAdmitsAbsent(f.type)) return null
 
   return st.name
+}
+
+/** `value` where a place of type `place` takes it: a literal is written as the record that the place is. */
+function emitSwiftInto(place: TypeIR, value: ExprIR, indent: number): string {
+  const record = recordTypeAt(place, value)
+
+  return record === undefined ? emitSwiftExpr(value, indent) : withExpectedType(record, () => emitSwiftExpr(value, indent))
+}
+
+/** What a comparator writes when it reads its rows by a key (`a['age'] - b['age']`): the rows have a type then. */
+function withKeyedRows(rows: ExprIR, compare: Extract<ExprIR, { kind: 'arrow' }>, write: () => string): string {
+  const row = keyedRowType(rows, compare, _activeInferCtx)
+
+  return row === undefined ? write() : withSwiftLocals(compare.params.map((name) => [name, row]), write)
 }
 
 function withExpectedType<T>(t: TypeIR | undefined, fn: () => T): T {
@@ -4740,8 +4756,10 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       }
     }
     case 'assign': {
+      const write = fieldWrite(s, _activeInferCtx)
+      if (write !== undefined) return emitSwiftStatement(write, indent)
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
-      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
+      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftInto(inferType(s.target, _activeInferCtx), s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
       const spelled = lowerPluginAssignValue(
@@ -7291,7 +7309,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 break
               }
               const ps = cmp!.params.map((p) => swiftIdent(p)).join(', ')
-              return `${obj}${objDot}sorted(by: { ${ps} in (${emitSwiftExpr(cmp!.body, indent)}) < 0 })`
+              return `${obj}${objDot}sorted(by: { ${ps} in (${withKeyedRows(e.callee.object, cmp!, () => emitSwiftExpr(cmp!.body, indent))}) < 0 })`
             }
             // Every OTHER shape — `sort()` with no comparator above all —
             // used to break out silently into the verbatim re-emit. `sort` is
@@ -7378,6 +7396,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           _activeEnumType = prevEnum
         }
       }
+      // `r['name']`, `r[KEY]` on a type with fields (known-keys.ts).
+      const field = keyedField(e, _activeInferCtx)
+      if (field !== undefined) return emitSwiftExpr(field.read, indent)
+      reportUnknownKey(e, _activeInferCtx, _emitWarnings)
       // `xs[i]` — Swift arrays share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)
@@ -7815,7 +7837,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${swiftCoalesceOperand(swiftAbsentAs(e.left, emitSwiftExpr(e.left, indent)))} ?? ${swiftCoalesceOperand(swiftAbsentAs(e.right, emitSwiftExpr(e.right, indent)))})`
+          return `(${swiftCoalesceOperand(swiftAbsentAs(e.left, emitSwiftExpr(e.left, indent)))} ?? ${swiftCoalesceOperand(swiftAbsentAs(e.right, emitSwiftInto(inferType(e.left, _activeInferCtx), e.right, indent)))})`
         } finally {
           _activeEnumType = prev
         }
@@ -8280,6 +8302,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
  * models), and the bail site already knows which field defeated it.
  */
 function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]): void {
+  if (fields.length === 0 && !_emitWarnings.includes(EMPTY_OBJECT_LITERAL_WARNING)) _emitWarnings.push(EMPTY_OBJECT_LITERAL_WARNING)
   const causes: string[] = []
   for (const f of fields) {
     const why = untypeableFieldReason(

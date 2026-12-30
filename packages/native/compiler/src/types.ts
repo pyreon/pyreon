@@ -745,6 +745,8 @@ export type ExprIR =
       object: ExprIR
       index: ExprIR
       optional?: boolean
+      /** The text of the index, when it is known as the code is compiled (`r['name']`, `r[KEY]`): see `known-keys.ts`. */
+      key?: string
       /** An array-destructured element (`const [a] = xs`) — see `destructure-absence.ts`. */
       destructured?: boolean
       /**
