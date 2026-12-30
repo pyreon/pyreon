@@ -62,6 +62,26 @@ function safeDecodeURIComponent(raw: string): string {
 }
 
 /**
+ * `path`, or one segment of a path, as names are compared: `/caf%c3%a9` is
+ * `/café`. Inside a segment `/` and `%` stay escapes, so `a%2Fb` is one name
+ * and never two. A segment that does not decode counts as it is written.
+ *
+ * `isName`: the path of a route or a rule, not an address. An accent can be a
+ * character of its own there, as in the names of files on a Mac: it is brought
+ * into the form that addresses have (NFC). An address is read as it came.
+ *
+ * @internal
+ */
+export const _readPath = (path: string, isName = false): string =>
+  isName || path.includes('%')
+    ? path.replace(/[^/]+/g, (segment) => {
+        const text = safeDecodeURIComponent(segment)
+
+        return (isName ? text.normalize('NFC') : text).replace(/[%/]/g, encodeURIComponent)
+      })
+    : path
+
+/**
  * Decode a query component: `+` → space (per application/x-www-form-urlencoded),
  * then URI-decode. A malformed escape reads as `URLSearchParams` reads it, so
  * `to.query`, a loader's `request.url` and a URL cell agree on every address.
