@@ -30,8 +30,11 @@ export interface OrderedValues {
    * value that takes its type from there: Swift reads `ready() ? 1 : 2` as a `Double` in the call, and as an `Int` alone.
    */
   of(key: string, text: string, type?: string): string
-  /** The finished call. Everything marked with `of` goes through it. */
-  call(text: string): string
+  /**
+   * The finished call. Everything marked with `of` goes through it. `type` is what the call makes, for Swift: it cannot
+   * tell the type of a closure with several statements where nothing else says it, as in `getBezierPath(…).path`.
+   */
+  call(text: string, type?: string): string
 }
 
 /**
@@ -40,8 +43,25 @@ export interface OrderedValues {
  */
 const MARK = '\u0001'
 
-/** A signal or a variable reads as a bare name (`count`, `row.title`, `count.value`): reading it has no effect. */
-const isPlainRead = (text: string): boolean => /^[\w.]+$/.test(text)
+/** The conversions the emitters write around a value. They read what they are given and nothing else. */
+const CONVERSION =
+  /^(?:PyreonURL\.\w+|PyreonJ(?:SON|son)\.stringify|(?:.*\.)?(?:to(?:String|Double|Long)|trim|trimmingCharacters|(?:upper|lower)cased?)|String|Double|Int|mapOf|listOf|PyreonMultipartBody|pyreon(?:Add|Sub|Mul|NumberString))$/
+
+/** `Item(id: name)`, `Item(id = name)`: a plain value being made. Its first argument has a label, which a function's has not. */
+const CONSTRUCTOR = /^_*[A-Z]\w*$/
+
+/**
+ * Whether a value only reads. A signal reads as a bare name (`count`, `count.value`), so a value without a call has no
+ * effect, and neither has one whose calls all convert or make a plain value (`String(count)`, `Item(id: name)`). A
+ * closure may do anything.
+ */
+function onlyReads(text: string): boolean {
+  if (/(?<!\$)\{/.test(text)) return false
+
+  return [...text.matchAll(/([A-Za-z_][\w.]*|\))\((\w+(?::| =) )?/g)].every(
+    ([, callee, label]) => CONVERSION.test(callee!) || (label !== undefined && CONSTRUCTOR.test(callee!)),
+  )
+}
 
 /** `source` lists the values in the order the source evaluates them. */
 export function inSourceOrder(target: 'swift' | 'kotlin', source: readonly SourceValue[]): OrderedValues {
@@ -55,13 +75,13 @@ export function inSourceOrder(target: 'swift' | 'kotlin', source: readonly Sourc
 
       return `${MARK}${key}${MARK}`
     },
-    call(text) {
+    call(text, type) {
       // What another value's effect could change: calls, and reads of a signal among them.
       const observed = source.filter((s) => texts.has(s.key) && mayHaveEffect(s.value)).map((s) => s.key)
       // Every second part is a key.
       const parts = text.split(MARK)
       const written = parts.filter((part, i) => i % 2 === 1 && observed.includes(part))
-      const keep = observed.every((key) => isPlainRead(texts.get(key)!)) || observed.join(MARK) === written.join(MARK)
+      const keep = observed.every((key) => onlyReads(texts.get(key)!)) || observed.join(MARK) === written.join(MARK)
       const local = new Map(keep ? [] : observed.map((key, i) => [key, `__arg${i}`]))
       const call = parts.map((part, i) => (i % 2 === 0 ? part : (local.get(part) ?? texts.get(part)!))).join('')
       if (keep) return call
@@ -71,7 +91,9 @@ export function inSourceOrder(target: 'swift' | 'kotlin', source: readonly Sourc
       // A closure that waits or throws inside says so where it is called.
       const marks = `${/\btry\b/.test(binds) ? 'try ' : ''}${/\bawait\b/.test(binds) ? 'await ' : ''}`
 
-      return `${marks}({ ${binds}; return ${call} }())`
+      const head = type === undefined ? '' : `() -> ${type} in `
+
+      return `${marks}({ ${head}${binds}; return ${call} }())`
     },
   }
 }

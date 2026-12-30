@@ -8,7 +8,7 @@ import { FLOW_LAYOUT_OPTION_KEYS, FLOW_MARKER_LITERAL_SHAPE, HANDLED_FLOW_EDGE_F
 import { argumentValues, fieldValues } from './call-values'
 import { host } from './swift-facade'
 import { isFlowHandlePosition } from './collect'
-import { FLOW_PATH_HELPERS, FLOW_SET_CENTER_KEYS, FLOW_VIEWPORT_KEYS, isNilArg, resolveSwiftStaticFlowValue, swiftFlowConnectionLiteral, swiftFlowData, swiftFlowDurationOption, swiftFlowEdgeListLiteral, swiftFlowEdgeLiteral, swiftFlowExtentLiteral, swiftFlowGeometryLiteral, swiftFlowHandlesLiteral, swiftFlowLayoutOptions, swiftFlowMarkerLiteral, swiftFlowNodeExtentArgs, swiftFlowNodeListLiteral, swiftFlowNodeLiteral, swiftFlowOptionArgs, swiftFlowPathHelper, swiftFlowPositionExpr, swiftFlowPositionLiteral, swiftFlowPositionsLiteral, swiftFlowRecord, warnDroppedFlowFields } from './swift-literals'
+import { FLOW_PATH_HELPERS, FLOW_SET_CENTER_KEYS, FLOW_VIEWPORT_KEYS, PATH_RESULT, isNilArg, resolveSwiftStaticFlowValue, swiftFlowConnectionLiteral, swiftFlowData, swiftFlowDurationOption, swiftFlowEdgeListLiteral, swiftFlowEdgeLiteral, swiftFlowExtentLiteral, swiftFlowGeometryLiteral, swiftFlowHandlesLiteral, swiftFlowLayoutOptions, swiftFlowMarkerLiteral, swiftFlowNodeExtentArgs, swiftFlowNodeListLiteral, swiftFlowNodeLiteral, swiftFlowOptionArgs, swiftFlowPathHelper, swiftFlowPositionExpr, swiftFlowPositionLiteral, swiftFlowPositionsLiteral, swiftFlowRecord, warnDroppedFlowFields } from './swift-literals'
 
 const SWIFT_FUNCTION_ARMS: Record<string, (e: CallExprIR, indent: number) => string | undefined> = {}
 const defineSwiftFunction = (names: readonly string[], arm: (e: CallExprIR, indent: number) => string | undefined): void => {
@@ -102,7 +102,7 @@ defineSwiftFunction(["getEdgePath"], (e: CallExprIR, indent: number): string | u
                 ...(options === undefined ? [] : swiftFlowOptionArgs(values, options, 7, ['curvature', 'borderRadius', 'offset'])!),
               ]
 
-              return values.call(`pyreonEdgePath(${parts.join(', ')})`)
+              return values.call(`pyreonEdgePath(${parts.join(', ')})`, PATH_RESULT)
             }
             host.warn('getEdgePath requires literal Position values and a supported object-literal options parameter to lower natively.')
           }

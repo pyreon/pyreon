@@ -143,18 +143,11 @@ function mayBeMissing(e: ExprIR): boolean {
   return (type.kind === 'union' ? type.branches : [type]).some((t) => t.kind === 'null' || t.kind === 'undefined')
 }
 
-/** The lists a node or an edge holds. A list bound on its own says what is in it; Swift would take one of closures as `[Any]`. */
-const LIST_FIELDS: Readonly<Record<string, string>> = {
-  waypoints: '[PyreonXYPosition]',
-  sourceHandles: '[PyreonFlowHandleConfig]',
-  targetHandles: '[PyreonFlowHandleConfig]',
-}
-
 /** The type of a field's value, where Swift cannot tell it from the value alone. */
 function swiftFieldType(name: string, value: ExprIR): string | undefined {
-  const type = DOUBLE_FIELDS.has(name) ? 'Double' : LIST_FIELDS[name]
+  if (!DOUBLE_FIELDS.has(name)) return undefined
 
-  return type !== undefined && mayBeMissing(value) ? `${type}?` : type
+  return mayBeMissing(value) ? 'Double?' : 'Double'
 }
 
 /** `label: value` for a field the literal has, its value marked for the call's evaluation order. */
@@ -292,6 +285,9 @@ export function swiftFlowLayoutOptions(arg: ExprIR | undefined, indent: number):
   return values.call(`PyreonFlowLayoutOptions(${fields.join(', ')})`)
 }
 
+/** What every path helper of the Swift runtime returns. */
+export const PATH_RESULT = 'PyreonFlowPathResult'
+
 export const FLOW_PATH_HELPERS = new Set(['getBezierPath', 'getSmoothStepPath', 'getStepPath', 'getStraightPath', 'getWaypointPath'])
 
 export function swiftFlowPositionExpr(value: ExprIR): string | null {
@@ -345,13 +341,13 @@ export function swiftFlowPathHelper(name: string, arg: ExprIR | undefined, inden
 
     return text === null ? null : values.of(key, text)
   }
-  if (name === 'getStraightPath') return values.call(`pyreonStraightPath(sourceX: ${sx}, sourceY: ${sy}, targetX: ${tx}, targetY: ${ty})`)
+  if (name === 'getStraightPath') return values.call(`pyreonStraightPath(sourceX: ${sx}, sourceY: ${sy}, targetX: ${tx}, targetY: ${ty})`, PATH_RESULT)
   if (name === 'getWaypointPath') {
     const waypoints = fields.get('waypoints')
     if (waypoints?.kind !== 'array') return null
     const points = waypoints.elements.map((point) => swiftFlowPositionLiteral(point, indent))
     if (points.some((point) => point === null)) return null
-    return values.call(`pyreonWaypointPath(sourceX: ${sx}, sourceY: ${sy}, targetX: ${tx}, targetY: ${ty}, waypoints: ${values.of('waypoints', `[${points.join(', ')}]`, LIST_FIELDS.waypoints)})`)
+    return values.call(`pyreonWaypointPath(sourceX: ${sx}, sourceY: ${sy}, targetX: ${tx}, targetY: ${ty}, waypoints: ${values.of('waypoints', `[${points.join(', ')}]`)})`, PATH_RESULT)
   }
   const sourcePosition = position('sourcePosition', '.bottom'), targetPosition = position('targetPosition', '.top')
   if (sourcePosition === null || targetPosition === null) return null
@@ -360,7 +356,7 @@ export function swiftFlowPathHelper(name: string, arg: ExprIR | undefined, inden
   const extra = ['curvature', 'borderRadius', 'offset'].flatMap((key) => swiftFlowArgument(values, fields.get(key), key, key, (v) => host.expr(v, indent)))
   const helper = name === 'getBezierPath' ? 'pyreonBezierPath' : name === 'getStepPath' ? 'pyreonStepPath' : 'pyreonSmoothStepPath'
 
-  return values.call(`${helper}(${[common, ...extra].join(', ')})`)
+  return values.call(`${helper}(${[common, ...extra].join(', ')})`, PATH_RESULT)
 }
 
 export function swiftFlowExtentLiteral(arg: ExprIR): string | null {
@@ -378,7 +374,7 @@ export function swiftFlowPositionLiteral(arg: ExprIR, indent = 0): string | null
   if (!x || !y) return null
   const values = inSourceOrder('swift', fieldValues(arg))
 
-  return values.call(`PyreonXYPosition(x: ${values.of('x', swiftFlowCoord(x, indent))}, y: ${values.of('y', swiftFlowCoord(y, indent))})`)
+  return values.call(`PyreonXYPosition(x: ${values.of('x', swiftFlowCoord(x, indent))}, y: ${values.of('y', swiftFlowCoord(y, indent))})`, 'PyreonXYPosition')
 }
 
 /**

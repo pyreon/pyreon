@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest'
 import { inSourceOrder } from '../evaluation-order'
 import { madeIdentifier } from '../binding'
 import type { ExprIR } from '../types'
-import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable, validateKotlin } from '../validate'
-import { transform, validateSwiftWithStubs } from './first-party-plugins'
+import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable } from '../validate'
+import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { runtimeSwiftSources, swiftErrorLines, typecheckAgainstRealRuntime } from './real-runtime-swift'
 
 const TOP = `import { signal } from '@pyreon/reactivity'
@@ -31,6 +31,7 @@ function place(): Place | undefined { console.log('place'); return PLACES[0] }
 
 /** The functions print their name and are called once each: their order in the call is the order in which they run. */
 type Row = readonly [name: string, call: string]
+
 const FLOW: readonly Row[] = [
   ['a node', "flow.addNode({ data: { label: s1() }, position: { y: n1(), x: n2() }, id: s2() })"],
   ['a node with a size', "flow.addNode({ height: n1(), width: n2(), id: s1(), position: { x: 0, y: 0 }, data: { label: 'A' } })"],
@@ -62,6 +63,7 @@ const FLOW: readonly Row[] = [
   ['a callback in a number', "flow.addNode({ height: PLACES.filter((p) => p.tag !== s1()).length + 0.5, id: s2(), position: { x: 0, y: 0 }, data: { label: 'A' } })"],
   ['a path with waypoints', 'console.log(getWaypointPath({ waypoints: [{ y: n1(), x: n2() }], sourceX: n3(), sourceY: 0, targetX: 5, targetY: 5 }).path)'],
 ]
+
 const HOOKS: readonly Row[] = [
   ['a map marker', "map.addMarker({ title: s1(), longitude: n1(), latitude: n2(), id: s2() })"],
   ['a list of map markers', "map.setMarkers([{ longitude: n1(), latitude: n2(), id: 'a' }])"],
@@ -71,16 +73,20 @@ const HOOKS: readonly Row[] = [
   ['a map marker whose title may be missing', 'map.addMarker({ title: place()?.name, longitude: n1(), latitude: n2(), id: s1() })'],
   ['a record whose fields come first', "db.insert('notes', { fields: { title: s1(), body: s2() }, id: s3() })"],
 ]
+
 const CHARTS: readonly Row[] = [
   ['a chart action', "chart.dispatch({ type: 'dataZoom', end: n1(), start: n2() })"],
   ['a chart action whose series comes first', "chart.dispatch({ series: n1(), index: n2(), type: 'select' })"],
 ]
 
 const press = (calls: readonly Row[]): string => calls.map(([, call]) => `    <Button onPress={() => { ${call} }}>x</Button>`).join('\n')
+
 const flowPanel = (calls: readonly Row[], at = 0): string =>
   `export function Board${at}() {\n  const flow = createFlow({ nodes: [{ id: '1', position: { x: 0, y: 0 }, data: { label: 'A' } }], edges: [] })\n  return <Stack>\n${press(calls)}\n  </Stack>\n}\n`
+
 const hooksPanel = (calls: readonly Row[], at = 0): string =>
   `export function Places${at}() {\n  const map = useMap()\n  const db = useDatabase()\n  return <Stack>\n${press(calls)}\n  </Stack>\n}\n`
+
 const chartsPanel = (calls: readonly Row[], at = 0): string =>
   `export function Sales${at}() {\n  const chart = createChartHandle()\n  return <Stack>\n${press(calls)}\n  </Stack>\n}\n`
 
@@ -115,7 +121,12 @@ describe('a call whose order makes no difference is written as before', () => {
   const flow = createFlow({ nodes: [], edges: [] })
   const left = signal(1)
   const top = signal(2)
-  return <Button onPress={() => { flow.panTo({ y: top(), x: left() }) }}>x</Button>
+  const name = signal('a')
+  return <Button onPress={() => {
+    flow.panTo({ y: top(), x: left() })
+    flow.addEdge({ label: \`\${name()} \${top()}\`, target: String(top()), source: name().trim() })
+    flow.addEdge({ interactionWidth: top() + 1, target: name() + '!', source: top() > 1 ? 'a' : name() })
+  }}>x</Button>
 }`
     for (const target of TARGETS) expect(transform(source, { target }).code).not.toContain('__arg')
   })
@@ -135,6 +146,30 @@ describe('inSourceOrder', () => {
   it('marks a closure that waits or throws', () => {
     const values = inSourceOrder('swift', source)
     expect(values.call(`Point(a: ${values.of('a', 'try await g()')}, b: ${values.of('b', 'f()')})`)).toMatch(/^try await \(\{ let __arg0/)
+  })
+
+  it('binds a value that reads when another one has an effect, which could change what it reads', () => {
+    const values = inSourceOrder('kotlin', source)
+    expect(values.call(`Point(a = ${values.of('a', 'count.value')}, b = ${values.of('b', 'f()')})`)).toBe(
+      'run { val __arg0 = f(); val __arg1 = count.value; Point(a = __arg1, b = __arg0) }',
+    )
+  })
+
+  it.each(['"\\(count) \\(name)"', 'String(count)', '(count.value).toString()', '"${name}"', 'PyreonURL.encodePathParam(id)', 'if (n > 1L) "a" else "b"', 'PyreonJSON.stringify(Item(id: name))', 'Item(id = name.value)'])('%s only reads', (text) => {
+    const values = inSourceOrder('swift', source)
+    expect(values.call(`Point(a: ${values.of('a', text)}, b: ${values.of('b', text)})`)).not.toContain('__arg')
+  })
+
+  it.each(['next()', 'rows.filter { it.on }', '"\\(next())"', '"${next()}"', 'String(next())', 'make()()', 'Next()', 'Item(id: next())'])('%s may have an effect', (text) => {
+    const values = inSourceOrder('swift', source)
+    expect(values.call(`Point(a: ${values.of('a', text)}, b: ${values.of('b', text)})`)).toContain('__arg')
+  })
+
+  it('says what the closure makes when the plugin does', () => {
+    const values = inSourceOrder('swift', source)
+    expect(values.call(`path(a: ${values.of('a', 'g()')}, b: ${values.of('b', 'f()')})`, 'Path')).toBe(
+      '({ () -> Path in let __arg0 = f(); let __arg1 = g(); return path(a: __arg1, b: __arg0) }())',
+    )
   })
 
   it('leaves the text alone when a value is not in the source', () => {
