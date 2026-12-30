@@ -160,7 +160,9 @@ describe.each(TARGETS)('%s: a component made by a factory, with the name of the 
       ['rocketstyle', FACTORIES.rocketstyle('Tile', 'Button'), `rocketstyle(...)({ component: Button }) on 'Tile'`],
       ['styled', 'const Tile = styled(Button)`padding: 8px;`', `styled(Button) on 'Tile'`],
     ] as const) {
-      const { code, warnings } = transform(`import { Text } from '@pyreon/primitives'\nimport { ${factory} } from '@pyreon/${factory === 'styled' ? 'styler' : factory}'\n${button}\n${made}\nexport function App() { return <Tile><Text>a</Text></Tile> }`, {
+      const source = `import { Text } from '@pyreon/primitives'\nimport { ${factory} } from '@pyreon/${factory === 'styled' ? 'styler' : factory}'\n${button}\n${made}\nexport function App() { return <Tile><Text>a</Text></Tile> }`
+      writeFileSync(join(dir, 'tile.tsx'), source)
+      const { code, warnings } = transform(source, {
         target,
         filename: join(dir, 'tile.tsx'),
         compiledModules: [join(dir, 'tile.tsx'), ...(file === undefined ? [] : [join(dir, file)])],
