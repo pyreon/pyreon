@@ -3533,7 +3533,7 @@ export const collections = {
   {
     // @pyreon/runtime-dom `flushCompat` and @pyreon/core `compat-run.ts`: a component
     // of a compat layer that asks for a render in every render (#5249).
-    pattern: /\[Pyreon\] Stopped (?:a component|<[^>]*>) after \d+ renders in a row/,
+    pattern: /\[Pyreon\] Stopped .+ after .+ renders in a row/,
     diagnose: () => ({
       cause:
         'A component of a compat layer (`@pyreon/react-compat`, `@pyreon/vue-compat` and the others) set state every time it rendered: in its body, in a `ref` callback, in a layout effect without a dependency list, or in `onUpdated`. Each render asked for the next one, so it never settled, and Pyreon stopped it. What the page shows is the last render.',

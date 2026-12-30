@@ -4,7 +4,6 @@
  * must show the same. `vue-parity-fuzz.test.ts` compares the objects alone.
  */
 import type { ComponentFn } from '@pyreon/core'
-import { renderToString } from '@pyreon/runtime-server'
 import { settle } from '@pyreon/test-utils/render-counter'
 import * as Vue from 'vue'
 import * as Layer from '../index'

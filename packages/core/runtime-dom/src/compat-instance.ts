@@ -45,16 +45,15 @@ import {
 } from '@pyreon/reactivity'
 import {
   _disposeAll,
-  _errorHandler,
   _requestOwner,
   _t,
 } from '@pyreon/reactivity/internal'
 import { isCapture, startSelect } from './compat-dom'
 import { type CompatEffect, endEffect, fail, INSERTION, LAYOUT, PASSIVE, queues, runQueue } from './compat-effects'
-import { type Field, keepField, shows, writeProp } from './compat-field'
+import { type Field, keepDefault, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
 import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
-import { endHooks, endRun, nameOf, run, startHooks } from './compat-run'
+import { endHooks, endRun, isEndless, renders, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
 import { whenBuilt } from './on-mount'
@@ -115,7 +114,7 @@ function commit(): void {
 }
 
 /** Run `fn` as part of one pass; the outermost pass commits its effects and refs. `when`: a mount below a Pyreon element waits for that. */
-function pass<T>(fn: () => T, when: (commit: () => void) => void = (run) => run()): T {
+function pass<T>(fn: () => T, when: (done: () => void) => void = (done) => done()): T {
   depth++
   try {
     return runUntracked(fn)
@@ -139,8 +138,6 @@ let queued = false
 let dirty = new Set<Turn>()
 /** Those who asked since `dirty` was put in order. */
 const added = new Set<Turn>()
-/** How often each of them has rendered by itself since the flush began. */
-const renders = new Map<Turn, number>()
 /** Asked by a state while a pass was rendering: their turn is after its commit. */
 const later = new Set<CompatInstance>()
 
@@ -292,24 +289,6 @@ function flush(): void {
       } while (hasGrown())
     }),
   )
-}
-
-/** Whether `x` asked for a render so often that it will not come to rest. */
-function isEndless(x: CompatInstance): boolean {
-  // Vue has the higher limit.
-  const most = x.turn ? 100 : 50
-  const count = (renders.get(x) ?? 0) + 1
-  renders.set(x, count)
-  if (count <= most) return false
-  const who = process.env.NODE_ENV === 'production' ? 'a component' : `<${nameOf(x)}>`
-  const why =
-    process.env.NODE_ENV === 'production'
-      ? ''
-      : ' It sets state every time it renders (in its body, a ref or a layout effect), so it never settles. ' +
-        'Set the state only when the value differs.'
-  _errorHandler(new Error(`[Pyreon] Stopped ${who} after ${most} renders in a row.${why}`))
-
-  return true
 }
 
 /** Render everything that is waiting, now, and what its layout effects and refs ask for. */
@@ -983,12 +962,6 @@ function patch(s: Slot, v: VNodeChild, parent: Node, anchor: Node | null): void 
   }
   remove(s)
   fill(s, v, parent, anchor)
-}
-
-/** A form that is reset shows the last render, as in React. A number that is being typed is left alone. */
-function keepDefault(field: Field, value: unknown): void {
-  if (value == null || !('defaultValue' in field) || field.defaultValue === field.value) return
-  if (field.type !== 'number' || field !== document.activeElement) field.defaultValue = field.value
 }
 
 function patchHost(s: Slot, vnode: VNode): void {

@@ -30,7 +30,7 @@ import {
   watchEffect,
 } from '../index'
 import { jsx, jsxDEV, jsxs } from '../jsx-runtime'
-import { createHookRunner, withHookCtx } from './fixtures/hook-runner'
+import { createHookRunner } from './fixtures/hook-runner'
 
 // ─── Test helpers ──────────────────────────────────────────────────────────────
 

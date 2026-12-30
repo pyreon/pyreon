@@ -13,6 +13,7 @@ import {
   _currentScope,
   _dropRun,
   _effectOwned,
+  _errorHandler,
   _newRun,
   _releaseRun,
   _requestOwner,
@@ -424,4 +425,25 @@ export function runAgain(x: CompatInstance): VNodeChild {
   if (x.waits) endRun(x, hooks)
 
   return out
+}
+
+/** How often each component has rendered by itself since the flush began. */
+export const renders = new Map<CompatInstance, number>()
+
+/** Whether `x` asked for a render so often that it will not come to rest. */
+export function isEndless(x: CompatInstance): boolean {
+  // Vue has the higher limit.
+  const most = x.turn ? 100 : 50
+  const count = (renders.get(x) ?? 0) + 1
+  renders.set(x, count)
+  if (count <= most) return false
+  const who = process.env.NODE_ENV === 'production' ? 'a component' : `<${nameOf(x)}>`
+  const why =
+    process.env.NODE_ENV === 'production'
+      ? ''
+      : ' It sets state every time it renders (in its body, a ref or a layout effect), so it never settles. ' +
+        'Set the state only when the value differs.'
+  _errorHandler(new Error(`[Pyreon] Stopped ${who} after ${most} renders in a row.${why}`))
+
+  return true
 }
