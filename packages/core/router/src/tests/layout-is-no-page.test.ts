@@ -49,6 +49,14 @@ describe('the address of a layout', () => {
     expect(at('/docs', own)).toBe(at('/docs/unknown', own))
   })
 
+  it('is not found inside of it, also when the not-found page is all that it has', () => {
+    quiet()
+    const routes = [layout('/', 'Root', [layout('/docs', 'Docs', [], { notFoundComponent: page('Nothing in docs') })])]
+
+    expect(at('/docs', routes)).toBe('not found: Root > Docs > Nothing in docs')
+    expect(at('/docs/unknown', routes)).toBe('not found: Root > Docs > Nothing in docs')
+  })
+
   it('without a not-found page anywhere is not found, and nothing stands there', () => {
     quiet()
 
