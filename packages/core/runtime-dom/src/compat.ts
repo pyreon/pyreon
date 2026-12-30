@@ -39,16 +39,12 @@ export {
   useSyncExternalStore,
   wrapComponent,
 } from './compat-hooks'
+export { type CompatEffect, endEffect, INSERTION, LAYOUT, PASSIVE } from './compat-effects'
 export {
   compatComponent,
-  type CompatEffect,
   CompatInstance,
   type CompatState,
-  endEffect,
   flushCompat,
-  INSERTION,
-  LAYOUT,
-  PASSIVE,
   queueEffect,
   takeTurn,
   type Turn,

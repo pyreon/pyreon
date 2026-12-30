@@ -32,7 +32,6 @@ import {
   _isVNode,
   _isVNodeLike,
   _peekCurrentHooks,
-  dispatchToErrorBoundary,
 } from '@pyreon/core/internal'
 import {
   batch,
@@ -51,6 +50,7 @@ import {
   _t,
 } from '@pyreon/reactivity/internal'
 import { isCapture, startSelect } from './compat-dom'
+import { type CompatEffect, endEffect, fail, INSERTION, LAYOUT, PASSIVE, queues, runQueue } from './compat-effects'
 import { type Field, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
 import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
@@ -79,60 +79,9 @@ function make(child: VNodeChild, parent: Node, anchor: Node | null): Cleanup {
   return cleanup
 }
 
-// ─── Effects and refs: run once the DOM of the whole pass is in place ────────
+// ─── Passes: effects and refs run once the DOM of the whole pass is in place ──
 
-/** When an effect runs: before the layout effects, after the DOM, or after paint. */
-export const INSERTION = 0
-export const LAYOUT = 1
-export const PASSIVE = 2
-
-export interface CompatEffect {
-  when: 0 | 1 | 2
-  fn: () => unknown
-  /** What the last body that asked for it gave: the same again asks for nothing. */
-  deps?: readonly unknown[] | undefined
-  cleanup?: EffectCleanup | undefined
-  /** The component that owns it: a throw goes to that component's error boundary. */
-  owner: CompatInstance | null
-}
-
-/** `last`: it is not called before the effect runs again, only when the effect goes. */
-type EffectCleanup = Cleanup & { last?: true }
-
-const queues: [CompatEffect[], CompatEffect[], CompatEffect[]] = [[], [], []]
 let depth = 0
-
-function fail(x: CompatInstance | null, err: unknown): void {
-  const dispatch = (): boolean => dispatchToErrorBoundary(err)
-  // A boundary reports what it takes; the rest goes where uncaught errors go.
-  if (!x || !(x.above ? x.above(err) : runWithContextOwner(x.slot.o, dispatch))) _errorHandler(err)
-}
-
-/** Every cleanup first, then every effect: children before parents, as queued. */
-function runQueue(when: 0 | 1 | 2): void {
-  const list = queues[when].splice(0)
-  for (const e of list) if (!e.cleanup?.last) endEffect(e)
-  for (const e of list) {
-    if (e.owner?.dead) continue
-    try {
-      const cleanup = e.fn()
-      e.cleanup = typeof cleanup === 'function' ? (cleanup as Cleanup) : undefined
-    } catch (err) {
-      fail(e.owner, err)
-    }
-  }
-}
-
-/** Run an effect's cleanup, once. */
-export function endEffect(e: CompatEffect): void {
-  const { cleanup } = e
-  e.cleanup = undefined
-  try {
-    cleanup?.()
-  } catch (err) {
-    fail(e.owner, err)
-  }
-}
 
 /** How often in a row passive effects asked for another render. */
 let turns = 0

@@ -17,7 +17,8 @@ import {
   useErrorsBelow,
   useImperativeHandle,
 } from './compat-hooks'
-import { type CompatEffect, type CompatInstance, endEffect, LAYOUT } from './compat-instance'
+import { type CompatEffect, endEffect, LAYOUT } from './compat-effects'
+import type { CompatInstance } from './compat-instance'
 import { keep } from './compat-run'
 import { noop } from './mount'
 

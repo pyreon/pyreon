@@ -111,9 +111,9 @@ export function keep<T>(x: CompatInstance, keeper: Keeper, make: () => T): T {
  */
 export function setUp<T>(x: CompatInstance, body: () => T): T {
   if (_requestOwner()) return body()
-  const run = _currentScope() as BodyScope
+  const thisRun = _currentScope() as BodyScope
   const { value, scope } = outlive(x, () => {
-    const { _last, _lastWith, _lastOn } = run
+    const { _last, _lastWith, _lastOn } = thisRun
     Object.assign(_currentScope()!, { _last, _lastWith, _lastOn })
 
     return body()
@@ -123,7 +123,7 @@ export function setUp<T>(x: CompatInstance, body: () => T): T {
     const parts = x.lent.splice(0)
     scope.add(() => _endParts(parts))
     ;(x.keeps ??= []).push(end)
-  } else run.add(end)
+  } else thisRun.add(end)
 
   return value
 }
@@ -322,12 +322,12 @@ function runGiven(x: CompatInstance): Thrown {
   // something up (an effect, a form, a query), it runs once, as Pyreon's own do: a second
   // run would lose that. What it made lives until it goes or its parent renders it anew.
   reads.dispose()
-  const setUp =
+  const isSetUp =
     scope!._effects || parts!.some((part) => part.whole) || frame !== _peekCurrentHooks() || registered !== around?._effects?.length
   // Its hooks stay with the mount.
   if (parts!.length) onMount(() => startParts(x))
 
-  return hold(x, { ...ran, reads: setUp ? reads : follow(x, own) })
+  return hold(x, { ...ran, reads: isSetUp ? reads : follow(x, own) })
 }
 
 /** Run the body: `x.out` is what it gave. Gives back what it threw. */

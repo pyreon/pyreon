@@ -16,17 +16,8 @@ import { _hooksOfRun, type HostVNode, isNativeCompat, shallowEqualProps } from '
 import { _createVNode, _isFlowControl, _isVNode, _takesUpdateErrors, ErrorBoundaryContext } from '@pyreon/core/internal'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { hostVNode } from './compat-dom'
-import {
-  ANSWER,
-  compatComponent,
-  type CompatEffect,
-  type CompatInstance,
-  type CompatState,
-  endEffect,
-  INSERTION,
-  LAYOUT,
-  PASSIVE,
-} from './compat-instance'
+import { type CompatEffect, endEffect, INSERTION, LAYOUT, PASSIVE } from './compat-effects'
+import { ANSWER, compatComponent, type CompatInstance, type CompatState } from './compat-instance'
 import { rootKids } from './compat-kind'
 import { endRun, keep, type Keeper } from './compat-run'
 import type {
