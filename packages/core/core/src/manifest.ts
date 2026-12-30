@@ -528,7 +528,7 @@ const close = () => { release?.(); release = null }`,
       signature:
         "useColorMode(): () => 'light' | 'dark'  // + provideColorMode(mode), <ColorModeProvider mode>, systemColorMode()",
       summary:
-        "The framework-wide light/dark mode, as an accessor — the ONE source every package reads, so `<PyreonUI>`, charts, flow and the code editor agree. Resolution, nearest first: a `<ColorModeProvider mode>` / `provideColorMode(mode)` above the component (`<PyreonUI mode>` calls it), else the page's scheme (the CSS `color-scheme` `<html>` declares, when it names exactly one — a site's own theme toggle), else `prefers-color-scheme`; light on the server. `mode` is `'light'`, `'dark'` or `'system'`, or an accessor over one. `systemColorMode()` is the page/OS half alone, a document-lifetime singleton. On native a literal `mode` is a compile-time scope; a reactive one follows the platform scheme.",
+        "The framework-wide light/dark mode, as an accessor — the ONE source every package reads, so `<PyreonUI>`, charts, flow and the code editor agree. Resolution, nearest first: a `<ColorModeProvider mode>` / `provideColorMode(mode)` above the component (`<PyreonUI mode>` calls it), else the page's scheme (the CSS `color-scheme` `<html>` declares, when it names exactly one — a site's own theme toggle), else `prefers-color-scheme`; light on the server (zero: the theme of the request). While server HTML hydrates, a read in JSX, an effect or a computed gives the server's mode and the browser's before the next paint, also in a part that hydrates later. `mode` is `'light'`, `'dark'` or `'system'`, or an accessor over one. `systemColorMode()` is the page/OS half alone, a document-lifetime singleton. On native a literal `mode` is a compile-time scope; a reactive one follows the platform scheme.",
       example: `import { ColorModeProvider, useColorMode } from '@pyreon/core'
 
 const Badge = () => {
@@ -540,7 +540,7 @@ const Badge = () => {
   <Badge />
 </ColorModeProvider>`,
       mistakes: [
-        'Calling `useColorMode()()` once at setup — it returns an ACCESSOR; read it inside JSX, an effect or a computed so a flip re-renders',
+        'Calling `useColorMode()()` once at setup — it returns an ACCESSOR; read it inside JSX, an effect or a computed so a flip re-renders. A read at setup has the mode of the browser at once and can differ from the HTML of the server',
         'Adding a separate mode prop to each library component — `<PyreonUI mode>` or `<ColorModeProvider mode>` sets it for everything below; a component that takes its own mode prop should treat it as an override of `useColorMode()`, not the source',
         "Reading `matchMedia('(prefers-color-scheme: dark)')` directly — it ignores both an app's pinned mode and the page's declared `color-scheme`",
         "Calling it in an event handler, a timer or after an `await` — no component is active there, so it returns the mode of the page and the system, not a provider's (dev warns once); call it in setup and call the accessor in the handler",

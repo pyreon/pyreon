@@ -105,7 +105,7 @@ A child or a slot can be an element that somebody else has made: a VNode of `h()
 
 ## @pyreon/ui-core — `<PyreonUI>`
 
-Single provider for theme, mode and config. Props: `theme`, `mode` (`"light" | "dark" | "system"`; `system` follows `prefers-color-scheme`), `inversed`. It provides core's color mode, so `useColorMode()` (`@pyreon/core`) is the one hook that reads it. `init()` configures custom environments. Theme enrichment comes from the engine unistyle registers.
+Single provider for theme, mode and config. Props: `theme`, `mode` (`"light" | "dark" | "system"`; `system` follows `prefers-color-scheme`), `inversed`. It provides core's color mode, so `useColorMode()` (`@pyreon/core`) is the one hook that reads it. Every accessor over the mode goes through core's `_hydratesAsServed`: during a hydration walk a tracked read answers the mode of the server (`<meta name="pyreon-color-mode">`, else light) and runs again in a microtask with the one of the browser. `<html>` never gets the server's mode. `init()` configures custom environments. Theme enrichment comes from the engine unistyle registers.
 
 ### CSS-variables theming — `init({ cssVariables: true | { prefix, attribute } })`
 

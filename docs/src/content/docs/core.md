@@ -1170,9 +1170,15 @@ The mode comes from the first of these that is there:
 
 1. A `<ColorModeProvider mode>` or a call of `provideColorMode(mode)` above the component. `<PyreonUI mode>` does this for you.
 2. The page: the CSS `color-scheme` of `<html>`, if it names exactly one. A site with its own theme switch sets it there.
-3. The setting of the operating system, and the mode follows when it changes. On the server the mode is light.
+3. The setting of the operating system, and the mode follows when it changes. On the server the mode is light. In a zero app the server uses the theme of the request.
 
 Call `useColorMode()` once in the component, and the function it returns where you need the mode. In an event handler, in a timer or after an `await` no component is active. `useColorMode()` finds no provider there and gives the mode of the page and the system. Development warns about that, once.
+
+While a page from a server hydrates, the mode is the one the server used, so the first render in the browser agrees with the HTML. The mode of the browser follows before the next paint, as an ordinary change. The same holds for a part that hydrates later, for example an island.
+
+A component reads the mode where it can follow it: in JSX, an effect or a `computed`. A plain read in the body of the component runs once, so it gets the mode of the browser at once and can differ from the server's HTML: write `const icon = () => (mode() === 'dark' ? 'moon' : 'sun')`, not `const icon = mode() === 'dark' ? 'moon' : 'sun'`.
+
+Since 0.63. In 0.62 the first render in the browser has the mode of the browser.
 
 `mode` takes `'light'`, `'dark'` or `'system'`, or a function that returns one of them. `systemColorMode()` returns a function with the mode of points 2 and 3.
 
