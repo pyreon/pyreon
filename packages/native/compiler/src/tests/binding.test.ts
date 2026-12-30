@@ -177,8 +177,9 @@ export function App() { return <Stack><Text>{first(Money)}</Text><Text>{first(St
     // The name of a function of the framework, which is another one in the parsed file.
     const named = bindings({ 'App.tsx': `${UI}import { useOnline } from './api'\nconst load = useOnline\n${read(['load'])}`, 'api.ts': api.replaceAll('getUser', 'useOnline') })
     expect(named.of('load')).toEqual({ kind: 'app', file: join(named.dir, 'api.ts'), name: 'useOnline', is: 'endpoint', from: './api', written: 'load' })
-    // No call of these two is lowered as a request.
-    for (const name of ['fetchUser', 'net.getUser']) expect(there.of(name)).toMatchObject({ kind: 'app', is: 'value' })
+    expect(there.of('fetchUser')).toEqual({ kind: 'app', file: join(there.dir, 'api.ts'), name: 'fetchUser', is: 'endpoint', from: './api', written: 'fetchUser' })
+    // No call of this one is lowered as a request.
+    expect(there.of('net.getUser')).toMatchObject({ kind: 'app', is: 'value' })
   })
 
   it('a function of the app with the name of one of the framework: the name its file has, in that file and in another one', () => {
