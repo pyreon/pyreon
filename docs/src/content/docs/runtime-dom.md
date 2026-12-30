@@ -1174,11 +1174,37 @@ Override individual class names for integration with CSS utility frameworks:
 
 If `show` flips back to `true` during a leave animation, Transition cancels the leave and immediately starts an enter animation. This prevents visual glitches when users rapidly toggle visibility.
 
+### Content That Leaves Rests
+
+An element that leaves stays on the page until its animation ends. Until then nothing in it runs: no text, no attribute, no list, no `effect()`. So it keeps showing what it showed, also when the value that it reads is gone:
+
+```tsx
+<Transition name="fade" show={() => user() !== null}>
+  <div class="card">{user().name}</div>
+</Transition>
+```
+
+After `user.set(null)` the card fades out with the name on it.
+
+- **The leave is cancelled:** everything in the content that has missed a change runs once, with the values of that moment.
+- **The leave ends:** the content is unmounted and its cleanups run. What it has missed never runs.
+- The class and the style of the element rest as well. Event handlers in the content still work, and the rest of the page follows its signals as always.
+
+The class names of the animation are read when an enter or a leave starts. So what the animation depends on, such as a direction, belongs in `name` and not in a class on the content. It may change together with `show`:
+
+```tsx
+<Transition name={isForward() ? 'slide-left' : 'slide-right'} show={() => isOpen()}>
+  <div class="panel">…</div>
+</Transition>
+```
+
+In a `<TransitionGroup>` the same holds for each item that leaves. The other items go on.
+
 ### TransitionProps
 
 | Prop            | Type                        | Default                         | Description                             |
 | --------------- | --------------------------- | ------------------------------- | --------------------------------------- |
-| `name`          | `string`                    | `"pyreon"`                      | CSS class name prefix                   |
+| `name`          | `string`                    | `"pyreon"`                      | CSS class name prefix, read when an enter or a leave starts |
 | `show`          | `() => boolean`             | required                        | Reactive boolean controlling visibility |
 | `appear`        | `boolean`                   | `false`                         | Run enter animation on initial mount (not for a server-rendered element) |
 | `enterFrom`     | `string`                    | `{name}-enter-from`   | Override enter-from class               |
@@ -1363,7 +1389,7 @@ function AnimatedTodoList() {
 | Prop            | Type                                           | Default                         | Description                         |
 | --------------- | ---------------------------------------------- | ------------------------------- | ----------------------------------- |
 | `tag`           | `string`                                       | `"div"`                         | Wrapper element tag                 |
-| `name`          | `string`                                       | `"pyreon"`                      | CSS class prefix                    |
+| `name`          | `string`                                       | `"pyreon"`                      | CSS class prefix, read when an enter, a leave or a move starts |
 | `appear`        | `boolean`                                      | `false`                         | Animate items on initial mount      |
 | `items`         | `() => T[]`                                    | required                        | Reactive list source                |
 | `by`         | `(item: T, index: number) => string \| number` | required                        | Stable key extractor                |

@@ -1125,7 +1125,7 @@ const CardLink = (props: LinkProps) => {
 | `isInternal()`, `isActive()`, `isExactActive()` | does the router handle the link, and is the current page at or below it / exactly it |
 | `navigate(e)` | click handler: runs `props.onClick`, then navigates unless the browser should |
 | `prefetch()` | prefetches now; does nothing with `prefetch="none"` |
-| `ref` | put it on the root element: `prefetch="viewport"` watches that element |
+| `ref` | put it on the root element: `prefetch="viewport"` watches that element, and `props.ref` gets it (since 0.62) |
 
 Pass `props` itself, not a copy: a reactive `to` is read on every use.
 
