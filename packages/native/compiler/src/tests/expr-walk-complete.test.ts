@@ -2,17 +2,18 @@
 // `await`, JSON arguments and `new Map` / `new Set` arguments, so a check walking with it missed a call, a read or a
 // write there (#5200's narrowing check narrowed past a writer inside a template). One sample per kind, keyed by the
 // kind, so adding a kind to `ExprIR` without a sample here fails to compile.
+import { madeElement, madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { forEachExpr } from '../expr-walk'
 import { transform } from './first-party-plugins'
 import type { ExprIR } from '../types'
 
-const id = (name: string): ExprIR => ({ kind: 'identifier', name })
+const id = (name: string): ExprIR => madeIdentifier(name)
 
 /** Every kind, each holding the marker `m` in its sub-expression slots (none for a leaf). */
 const SAMPLES: { [K in ExprIR['kind']]: { expr: Extract<ExprIR, { kind: K }>; markers: number } } = {
   literal: { expr: { kind: 'literal', value: 1 }, markers: 0 },
-  identifier: { expr: { kind: 'identifier', name: 'x' }, markers: 0 },
+  identifier: { expr: madeIdentifier('x'), markers: 0 },
   call: { expr: { kind: 'call', callee: id('m'), args: [id('m')] }, markers: 2 },
   member: { expr: { kind: 'member', object: id('m'), property: 'p' }, markers: 1 },
   index: { expr: { kind: 'index', object: id('m'), index: id('m') }, markers: 2 },
@@ -25,12 +26,7 @@ const SAMPLES: { [K in ExprIR['kind']]: { expr: Extract<ExprIR, { kind: K }>; ma
   arrow: { expr: { kind: 'arrow', params: [], body: id('m') }, markers: 1 },
   'ext-expr': { expr: { kind: 'ext-expr', plugin: 'p', type: 'n', payload: {}, args: [id('m')] }, markers: 1 },
   'jsx-element': {
-    expr: {
-      kind: 'jsx-element',
-      tag: 'Text',
-      attrs: [{ kind: 'attr', name: 'a', value: id('m') }],
-      children: [{ kind: 'expr', expr: id('m') }],
-    },
+    expr: madeElement('Text', [{ kind: 'attr', name: 'a', value: id('m') }], [{ kind: 'expr', expr: id('m') }]),
     markers: 2,
   },
   'jsx-fragment': { expr: { kind: 'jsx-fragment', children: [{ kind: 'expr', expr: id('m') }] }, markers: 1 },

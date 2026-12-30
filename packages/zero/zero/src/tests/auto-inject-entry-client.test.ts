@@ -38,7 +38,7 @@ describe('W19 — auto-inject entry-client script', () => {
   it('respects custom entryClient path', () => {
     const [mainPlugin] = zeroPlugin({ entryClient: '/src/main.ts' })
     const transform = getTransform(mainPlugin!)
-    const html = '<html><body><!--pyreon-scripts--></body></html>'
+    const html = '<html><body><div id="app"></div><!--pyreon-scripts--></body></html>'
     const result = transform(html, undefined)
     expect(result).toContain('<script type="module" src="/src/main.ts">')
   })
@@ -46,7 +46,7 @@ describe('W19 — auto-inject entry-client script', () => {
   it('skips when entryClient is false (explicit opt-out)', () => {
     const [mainPlugin] = zeroPlugin({ entryClient: false })
     const transform = getTransform(mainPlugin!)
-    const html = '<html><body><!--pyreon-scripts--></body></html>'
+    const html = '<html><body><div id="app"></div><!--pyreon-scripts--></body></html>'
     const result = transform(html, undefined)
     expect(result).not.toContain('<script type="module"')
   })
@@ -55,7 +55,7 @@ describe('W19 — auto-inject entry-client script', () => {
     const [mainPlugin] = zeroPlugin({})
     const transform = getTransform(mainPlugin!)
     const html =
-      '<html><body><script type="module" src="/src/entry-client.ts"></script><!--pyreon-scripts--></body></html>'
+      '<html><body><div id="app"></div><script type="module" src="/src/entry-client.ts"></script><!--pyreon-scripts--></body></html>'
     const result = transform(html, undefined)
     // Only one script tag — no duplicate injection
     const matches = (result as string).match(
@@ -64,17 +64,18 @@ describe('W19 — auto-inject entry-client script', () => {
     expect(matches?.length).toBe(1)
   })
 
-  it('no-op when the html has no <!--pyreon-scripts--> placeholder', () => {
+  it('leaves the entry to the page when the html has no <!--pyreon-scripts-->', () => {
     const [mainPlugin] = zeroPlugin({})
     const transform = getTransform(mainPlugin!)
-    const html = '<html><body>nothing pyreon-shaped</body></html>'
-    const result = transform(html, undefined)
-    expect(result).toBe(html)
+    const result = transform('<html><head></head><body><div id="app"></div></body></html>', undefined)
+    expect(result).not.toContain('src="/src/entry-client.ts"')
+    // The page and its data have their places.
+    expect(result).toBe('<html><head><!--pyreon-head--></head><body><div id="app"><!--pyreon-app--></div><!--pyreon-scripts--></body></html>')
   })
 })
 
 describe('dev error overlay module injection', () => {
-  const html = '<html><head></head><body><!--pyreon-scripts--></body></html>'
+  const html = '<html><head></head><body><div id="app"></div><!--pyreon-scripts--></body></html>'
   const devCtx = { server: {}, path: '/', filename: 'index.html' }
 
   it('the dev server gets the overlay module in <head>, before the entry', () => {

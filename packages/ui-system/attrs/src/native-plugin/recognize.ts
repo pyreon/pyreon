@@ -19,6 +19,7 @@
 // ============================================================================
 
 import {
+  namedTag,
   isCanonicalPrimitive,
   isStyleBasePrimitive,
   resolveThemeToken,
@@ -53,7 +54,7 @@ function unwrap(node: AnyNode | undefined): AnyNode | undefined {
 
 /** Extract the `component:` field (a primitive identifier / string) from the
  *  head `attrs({ name, component })` config object. */
-function readComponentField(cfg: AnyNode, name: string, warnings: string[]): string | null {
+function readComponentField(cfg: AnyNode, name: string, warnings: string[]): ReturnType<typeof namedTag> | null {
   // `attrs(Text)` — a BARE component — is NOT a form `@pyreon/attrs` accepts.
   // The runtime signature is `attrs({ name, component })`, it validates its
   // params, and the bare call throws at mount:
@@ -89,9 +90,8 @@ function readComponentField(cfg: AnyNode, name: string, warnings: string[]): str
     if (p.type !== 'Property' && p.type !== 'ObjectProperty') continue
     // A COMPUTED key (`{ [component]: X }`) names whatever `component` holds at runtime, not "component".
     if ((!p.computed && p.key?.name === 'component') || p.key?.value === 'component') {
-      const v = unwrap(p.value)
-      if (v?.type === 'Identifier') return v.name as string
-      if (v?.type === 'Literal' && typeof v.value === 'string') return v.value as string
+      const named = namedTag(unwrap(p.value))
+      if (named !== undefined) return named
     }
   }
   return null
@@ -127,8 +127,9 @@ export function parseAttrsDefn(
   }
   if (!head) return null
 
-  const base = readComponentField(unwrap((head.arguments as AnyNode[])?.[0]), name, warnings)
-  if (base === null) return null
+  const component = readComponentField(unwrap((head.arguments as AnyNode[])?.[0]), name, warnings)
+  if (!component) return null
+  const base = component.tag
   if (!isCanonicalPrimitive(base) && !isStyleBasePrimitive(base)) {
     warnings.push(
       `attrs(${base}) on '${name}': only a CANONICAL @pyreon/primitives base ` +
@@ -182,7 +183,7 @@ export function parseAttrsDefn(
 
   return {
     name,
-    tag: base,
+    ...component,
     defaultAttrs: [...merged.entries()].map(([n, value]) => ({ name: n, value })),
   }
 }

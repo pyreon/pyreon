@@ -4,6 +4,7 @@
 //
 // The rule: the value of the web, or the build stops and says what to write instead. Nothing is left out.
 
+import { madeName } from './parsed-binding'
 import { COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
 
 // oxlint-disable-next-line typescript/no-explicit-any -- ESTree nodes are read structurally, as in the parser.
@@ -148,6 +149,10 @@ function namesIn(pattern: AnyNode): string[] {
   return []
 }
 
+/** The place in `declaration` (`let i = 0, n = 1`) that declares `name`. */
+const declaredName = (declaration: AnyNode, name: string): AnyNode =>
+  (declaration.declarations as AnyNode[]).find((d) => d.id.name === name)?.id ?? nameNode(declaration, name)
+
 /** The names that `statement` declares in the block it stands in. */
 function declaredBy(statement: AnyNode): string[] {
   if (statement.type === 'VariableDeclaration') return (statement.declarations as AnyNode[]).flatMap((d) => namesIn(d.id))
@@ -187,7 +192,8 @@ const statementsOf = (body: AnyNode): AnyNode[] => (body.type === 'BlockStatemen
 
 /** A node in the place of `at`, so that a message about it names the author's line. */
 const node = (at: AnyNode, type: string, fields: Record<string, unknown>): AnyNode => ({ type, start: at.start, end: at.end, ...fields })
-const nameNode = (at: AnyNode, name: string): AnyNode => node(at, 'Identifier', { name })
+/** A name of the compiler's own. One of the app stays the node it is: what it stands for is kept there. */
+const nameNode = (at: AnyNode, name: string): AnyNode => ({ ...madeName(name), start: at.start, end: at.end })
 const block = (at: AnyNode, body: readonly AnyNode[]): AnyNode => node(at, 'BlockStatement', { body })
 const statement = (at: AnyNode, expression: AnyNode): AnyNode => node(at, 'ExpressionStatement', { expression })
 const declare = (at: AnyNode, kind: string, id: AnyNode, init: AnyNode): AnyNode =>
@@ -378,7 +384,7 @@ function anyFor(loop: AnyNode, label: string | undefined, place: StatementPlace)
       return { stop: `a function in the body of a \`for\` loop keeps \`${name}\`, which the body changes as well. Copy it for the function: \`const now = ${name}\`.`, at: loop }
     }
     const now = place.fresh()
-    turn.push(declare(loop, 'const', nameNode(loop, now), nameNode(loop, name)))
+    turn.push(declare(loop, 'const', nameNode(loop, now), declaredName(init, name)))
     body = renamed(body, name, now)
   }
   const step = update == null ? undefined : statement(update, update)
@@ -391,7 +397,7 @@ function anyFor(loop: AnyNode, label: string | undefined, place: StatementPlace)
 }
 
 const labelled = (loop: AnyNode, label: string | undefined): AnyNode =>
-  label === undefined ? loop : node(loop, 'LabeledStatement', { label: nameNode(loop, label), body: loop })
+  label === undefined ? loop : node(loop, 'LabeledStatement', { label: node(loop, 'Identifier', { name: label }), body: loop })
 
 // ---- `for … of` and `for … in` --------------------------------------------------------------------------------------------
 
@@ -486,7 +492,7 @@ export function withFunctionsFirst(statements: readonly AnyNode[]): readonly (An
         ? { stop: `\`${name}\` is called before \`${later}\` is declared, and reads it. Declare \`${later}\` first.`, at: f }
         : f.generator === true
           ? { stop: `\`${name}\` is a generator, which has no form there. Return a list.`, at: f }
-          : declare(f, 'const', nameNode(f.id, name), { ...f, type: 'ArrowFunctionExpression', id: null, expression: false }),
+          : declare(f, 'const', f.id, { ...f, type: 'ArrowFunctionExpression', id: null, expression: false }),
     )
   }
   for (const s of statements) {

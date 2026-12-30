@@ -1,10 +1,10 @@
 // Web implementation of `<Split>` — adaptive list/detail layout.
 
 import { h } from '@pyreon/core'
-import type { VNode } from '@pyreon/core'
+import type { VNode, VNodeChild } from '@pyreon/core'
 import { renderEffect } from '@pyreon/reactivity'
 import type { SplitProps } from '../types/navigation'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { binderOf, classAfter, contentOf, draw, valueOf } from './passthrough'
 
 /**
  * Same 600px breakpoint as `useSizeClass()` and the native targets. Below it
@@ -42,10 +42,7 @@ const SPLIT_CSS =
  * rebuild of the list.
  */
 export const Split = (props: SplitProps): VNode => {
-  const showDetail = (): boolean => {
-    const v = props.showDetail
-    return typeof v === 'function' ? (v as () => boolean)() : (v as boolean)
-  }
+  const showDetail = (): boolean => valueOf(props.showDetail)
 
   // Moving into the detail on a narrow window hides the element that had
   // focus (the list row the user activated). Native platforms move focus to
@@ -66,16 +63,17 @@ export const Split = (props: SplitProps): VNode => {
     queueMicrotask(() => el.focus())
   })
 
-  return h(
+  return draw(
     'div',
+    props,
     {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      class: props.class === undefined ? 'pyreon-split' : `pyreon-split ${props.class}`,
-      'data-split-pane': () => (showDetail() ? 'detail' : 'sidebar'),
-      style: mergePassthroughStyle({}, props),
+      attrs: (bind) => ({
+        class: bind('class', classAfter('pyreon-split')),
+        'data-split-pane': () => (showDetail() ? 'detail' : 'sidebar'),
+      }),
     },
     h('style', null, SPLIT_CSS),
-    h('div', { class: 'pyreon-split__sidebar' }, props.sidebar),
+    h('div', { class: 'pyreon-split__sidebar' }, contentOf(props, 'sidebar')),
     h(
       'div',
       { class: 'pyreon-split__detail' },
@@ -89,9 +87,9 @@ export const Split = (props: SplitProps): VNode => {
           },
           onClick: () => props.onBack(),
         },
-        props.backLabel ?? 'Back',
+        binderOf(props)('backLabel', (label) => label ?? 'Back') as VNodeChild,
       ),
-      props.children,
+      contentOf(props, 'children'),
     ),
   )
 }

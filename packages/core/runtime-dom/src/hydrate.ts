@@ -26,7 +26,6 @@ import {
   _entered,
   dispatchToErrorBoundary,
   type ErrorBoundaryRender,
-  propagateError,
   _hostVNode,
   _isFlowControl,
   _isNativeItem,
@@ -57,6 +56,7 @@ import {
   _devOwner,
   _swapPendingOwner,
   _closeOwnerFrame,
+  _disposeAll,
   _leaveOwnerFrame,
   _of,
   _openOwnerFrame,
@@ -115,7 +115,7 @@ import {
 import { keepsContent } from './regions'
 import { _park, _takeParked } from './parked-text'
 import {
-  _holdTplDeferral,
+  _holdServerPart,
   _installAdoption,
   _setHydrationActive,
   _setTplAdoptTarget,
@@ -125,6 +125,7 @@ import type { DeferredNativeItem } from './template-adopt'
 import { _takeParkedRange } from './slot-brands'
 import { _take } from './late'
 import { _markAdoptedHtmlEl, _noteServerStyles, applyProps, applySelectValueProp } from './props'
+import { hintUntrackedField, withVisitorChanges } from './visitor-changes'
 
 type Cleanup = () => void
 
@@ -922,29 +923,22 @@ function hydrateReactiveChild(
       : null
   let end = open && findRangeClose(open)
   const first = open?.nextSibling
-  if (open && isUnsent(first)) {
-    if (!end) {
-      // Rows written straight into a <table>: the parser put them in a <tbody>
-      // of its own, and the end of the range with them. The tree has none.
-      const added = first.nextSibling as Element | null
-      added?.replaceWith(...added.childNodes)
-      end = findRangeClose(open)
-    }
-    // Nothing to adopt, and no mismatch: the boundary mounts as on a new page,
-    // with its own fallback while it loads.
-    const hydrating = setHydrating(false)
-    try {
-      while (end && open.nextSibling !== end) open.nextSibling!.remove()
-      if (end) return leaveRange(open, end, mountOwned(source, parent, open))
-    } finally {
-      setHydrating(hydrating)
-    }
+  const isEmpty = isUnsent(first)
+  if (isEmpty && !end) {
+    // Rows written straight into a <table>: the parser put them in a <tbody>
+    // of its own, and the end of the range with them. The tree has none.
+    const added = first.nextSibling as Element | null
+    added?.replaceWith(...added.childNodes)
+    end = findRangeClose(open!)
   }
   const boundary = (source as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
-  if (boundary !== undefined) adoptServerFallback(boundary, open)
+  if (boundary) adoptServerFallback(boundary, open)
   if (!open || !end) return hydrateUnmarked(source, domNode, parent, anchor, path)
-
-  return primeAccessor(source, parent, (child, initial) => {
+  const shown = (): unknown => boundary?.error.peek()
+  const before = shown()
+  // Its run after the error comes before the walk is back here. It shows nothing yet: the fallback is mounted once, below.
+  const walked = boundary ? () => (open.parentNode && shown() !== before ? null : source()) : source
+  let cleanup = isEmpty ? noop : primeAccessor(walked, parent, (child, initial) => {
     // Range-marked accessor output: the SSR renderer wraps every function child's
     // output in `<!--$-->…<!--/$-->`, giving this accessor's EXACT DOM extent —
     // zero nodes (empty/null initial), one, or many (fragment / <For> / component
@@ -958,10 +952,10 @@ function hydrateReactiveChild(
     // still adopts the SAME text node and the renderEffect writes the client
     // value on its first run, so recovery is in-place rather than a
     // double-mount. Only the value is corrected; the mismatch is reported.
-    const only = open.nextSibling
+    // Never `null`: at least `end` stands behind `open`.
+    const only = open.nextSibling as ChildNode
     if (
       (typeof initial === 'string' || typeof initial === 'number' || typeof initial === 'boolean') &&
-      only &&
       only.nodeType === Node.TEXT_NODE &&
       only.nextSibling === end
     ) {
@@ -973,7 +967,7 @@ function hydrateReactiveChild(
       // Polymorphic binding: the accessor may later yield a VNode
       // (`() => loading() ? 'Loading…' : <Table/>`) — the shared helper
       // upgrades the adopted text node to a subtree mount when it does.
-      return leaveRange(open, end, bindOwnedText(child, bound, parent))
+      return bindOwnedText(child, bound, parent)
     }
     // An EMPTY range (initial rendered nothing) or a multi-node range falls
     // through to the general case below. An empty/null initial does NOT imply a
@@ -998,18 +992,29 @@ function hydrateReactiveChild(
     // Any structural divergence inside the walk is handled by the same
     // recovery `hydrateChild` uses everywhere (warn + repair in place), so a
     // mismatch degrades to the pre-existing correctness, never past it.
-    const rangeFirst = open.nextSibling
-    if (rangeFirst !== null && rangeFirst !== end) {
-      return leaveRange(open, end, adoptReactiveRange(child, initial, parent, rangeFirst, end, `${path} > reactive`))
-    }
+    if (only !== end) return adoptReactiveRange(child, initial, parent, only, end, `${path} > reactive`)
 
     // General case — mount the live binding at the range position, then remove
     // the two markers. Reached with an EMPTY range, so any content the client
     // renders is a divergence (`mountOverEmpty`).
     const marker = insertMarker(parent, open, 'pyreon')
 
-    return leaveRange(open, end, mountOverEmpty(child, parent, marker, path))
+    return mountOverEmpty(child, parent, marker, path)
   })
+  // A `<Suspense>` that was not sent: nothing to adopt, and no mismatch. It mounts as on a new page, with its own fallback while it
+  // loads. So does an error boundary in which something failed: its fallback takes the place of all that the server wrote for it.
+  if (isEmpty || shown() !== before) {
+    cleanup()
+    const hydrating = setHydrating(false)
+    try {
+      while (open.nextSibling !== end) open.nextSibling!.remove()
+      cleanup = mountOwned(source, parent, open)
+    } finally {
+      setHydrating(hydrating)
+    }
+  }
+
+  return leaveRange(open, end, cleanup)
 }
 
 /**
@@ -1917,6 +1922,7 @@ function hydrateRegion(
   missing = ''
   kept = later = null
   atRoot = isRoot
+  const mark = _of.l.length
   try {
     const start = firstReal(first)
     const [cleanup, rest] = hydrateChild(value, start === end ? null : start, parent, end, path)
@@ -1929,6 +1935,13 @@ function hydrateRegion(
     const isUntouched = isRoot && rest === start && rest !== refused
 
     return closeRegion(cleanup, rest === end || isUntouched ? null : rest, parent, boundary ?? end, path)
+  } catch (err) {
+    // Only for a function child: its update would tell the boundary, and what is bound already would have no owner. Else the
+    // component around it catches the error, and tells who failed.
+    if (!boundary || !dispatchToErrorBoundary(err)) throw err
+    _disposeAll(_of.l.splice(mark))
+
+    return noop
   } finally {
     // The component around it catches what throws in it, and the walk goes on behind that one.
     loose = wasLoose
@@ -1981,6 +1994,7 @@ function hydrateElement(
     (domNode as Element).localName === vnode.type
   ) {
     const el = domNode as Element
+    if (process.env.NODE_ENV !== 'production') hintUntrackedField(el)
 
     // Attach props (events + reactive effects); static attrs are already in the
     // SSR DOM. `<select value>` is deferred until after children hydrate (PZ-09):
@@ -2239,9 +2253,11 @@ function hydrateDeferredLazy(
   // The walk needs the range: unmounted by what it builds, the end waits for it.
   let walking = false
   const expected = _expected.on
-  settled.then(() => runMount(null, () => {
+  // The head keeps the tags of the part until then.
+  const release = _holdServerPart(0)
+  settled.then(() => withVisitorChanges(open.parentNode, () => runMount(null, () => {
     const parent = open.parentNode
-    if (underOwners === null || parent === null) return
+    if (underOwners === null || parent === null) return release()
     const outside = _expected.on
     const prev = setHydrating(true, expected)
     walking = true
@@ -2261,13 +2277,14 @@ function hydrateDeferredLazy(
       walking = false
       // Unmounted while it was built: nobody else will end it.
       if (underOwners === null) inner?.()
+      release()
     }
     // A successful adoption consumes both markers; one still standing means
     // the render did not claim the range. Drop it rather than leave server
     // nodes with no bindings behind. No teardown is running here, and the range
     // may be parked by a `<Suspense>`: `detachNode` leaves that alone.
     removeRange(open, close, (n) => n.remove())
-  }))
+  }), [open, close]))
   const after = close.nextSibling
 
   return [
@@ -2277,6 +2294,7 @@ function hydrateDeferredLazy(
       if (walking) return
       inner?.()
       removeRange(open, close)
+      release()
     },
     after ? firstReal(after) : null,
   ]
@@ -2448,11 +2466,6 @@ function hydrateComponent(
 
   try {
 
-  // Register onUpdate hooks with the scope
-  if (hooks.update) {
-    for (const fn of hooks.update) scope.addUpdateHook(fn)
-  }
-
   // A throw while hydrating the subtree is contained exactly as
   // `mountComponent` contains one while mounting it: this component's scope
   // stops, the owner is restored, the error goes to the nearest boundary (or
@@ -2491,19 +2504,19 @@ function hydrateComponent(
 
       // The body's code after an `await` builds its templates once the walk
       // has ended; keep `_tpl` deferring until the `.then` below has hydrated
-      // them against the range (#4353). Released on every settle path and on
-      // unmount.
-      const releaseDeferral = _holdTplDeferral()
+      // them against the range (#4353), and the head the tags of the server.
+      // Released on every settle path and on unmount.
+      const release = _holdServerPart(1)
 
       output
-        .then((resolved) => runMount(null, () => {
+        .then((resolved) => withVisitorChanges(endMarker.parentNode, () => runMount(null, () => {
           const owners = underOwners
           if (owners === null) return
           phase = 'render'
           // Where the range is now: an enclosing `<Suspense>` may have parked it.
           const live = endMarker.parentNode
           if (!live) {
-            releaseDeferral()
+            release()
             return
           }
           // Hydrate the resolved subtree against the SSR DOM range.
@@ -2532,19 +2545,19 @@ function hydrateComponent(
             )
           } finally {
             setHydrating(prev, outside)
-            releaseDeferral()
             walking = false
             // Unmounted while it was built: nobody else will end it.
             if (underOwners === null) {
               resolvedCleanup()
               removeRange(startMarker, endMarker, (n) => n.remove())
             }
+            release()
           }
           owners(() => enqueue(mounted))
-        }))
+        }), [startMarker, endMarker]))
         .catch((error) => {
-          releaseDeferral()
-          if (underOwners) asyncFailed({ component: componentName, phase, error, props: vnode.props }, hooks, underOwners)
+          release()
+          if (underOwners) asyncFailed({ component: componentName, phase, error, props: vnode.props }, underOwners)
         })
 
       if (process.env.NODE_ENV !== 'production') {
@@ -2553,10 +2566,10 @@ function hydrateComponent(
 
       subtreeCleanup = () => {
         underOwners = null
-        releaseDeferral()
         if (!walking) {
           resolvedCleanup()
           removeRange(startMarker, endMarker)
+          release()
         }
         endMounted(mounted)
         // So that the promise can let go of them.
@@ -2623,7 +2636,7 @@ function hydrateComponent(
     scope.dispose()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
-    const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
+    const handled = dispatchToErrorBoundary(err)
     if (!handled) {
       report(componentName, 'render', err, vnode.props)
       console.error(`[Pyreon] <${componentName}> threw during hydration:`, err)
@@ -2704,7 +2717,7 @@ export function hydrateRoot(container: Element | ShadowRoot, vnode: VNodeChild):
 
   // An operation of its own: `onMount` hooks run when the walk is over and its
   // flags are restored, so a hook that mounts something mounts it normally.
-  return runMount(null, hydrateWalk, container, vnode)
+  return withVisitorChanges(container, () => runMount(null, hydrateWalk, container, vnode))
 }
 
 function hydrateWalk(container: Element | ShadowRoot, vnode: VNodeChild): () => void {

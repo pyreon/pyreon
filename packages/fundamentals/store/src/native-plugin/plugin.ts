@@ -1,4 +1,4 @@
-import { type CompilerPlugin, type ExtPayload, type ModuleItemEmitter, type ModuleScanner, type AstNode, type ModuleParseContext } from '@pyreon/native-compiler/plugin-api'
+import { madeIdentifier, type CompilerPlugin, type ExtPayload, type ModuleItemEmitter, type ModuleScanner, type AstNode, type ModuleParseContext } from '@pyreon/native-compiler/plugin-api'
 import { recognizeStore } from './recognize'
 import { emitKotlinStore, emitSwiftStore } from './emit'
 import { fieldOf as storeFieldOf, storeReceivers } from './receivers'
@@ -13,7 +13,7 @@ const scanModule: ModuleScanner = (scan) => {
   // A store imported from the file that defines it binds exactly as it does there (#4953).
   for (const item of scan.importedItems ?? []) {
     if (item.plugin !== '@pyreon/store' || item.type !== 'store') continue
-    scan.aliasFactory(item.name, { kind: 'call', callee: { kind: 'identifier', name: item.name }, args: [] }, destructureAdvice(item.name))
+    scan.aliasFactory(item.name, { kind: 'call', callee: scan.identifier(item.name), args: [] }, destructureAdvice(item.name))
   }
   for (const node of scan.body) {
     // biome-ignore lint/suspicious/noExplicitAny: ESTree declarations are read structurally.
@@ -24,7 +24,7 @@ const scanModule: ModuleScanner = (scan) => {
       if (binding.id?.type !== 'Identifier' || binding.init?.type !== 'CallExpression' ||
         binding.init.callee?.type !== 'Identifier' || binding.init.callee.name !== 'defineStore') continue
       const hook = binding.id.name as string
-      scan.aliasFactory(hook, { kind: 'call', callee: { kind: 'identifier', name: hook }, args: [] }, destructureAdvice(hook))
+      scan.aliasFactory(hook, { kind: 'call', callee: scan.identifier(hook), args: [] }, destructureAdvice(hook))
     }
   }
 }
@@ -53,7 +53,7 @@ const storeItem: ModuleItemEmitter = {
       const computed = store.computeds?.find(candidate => candidate.name === member.property)
       if (computed?.type !== undefined) return computed.type
       if (computed !== undefined) {
-        return infer({ kind: 'call', callee: { kind: 'identifier', name: member.property }, args: [] }, storeScope(item))
+        return infer({ kind: 'call', callee: madeIdentifier(member.property), args: [] }, storeScope(item))
       }
       return undefined
     },

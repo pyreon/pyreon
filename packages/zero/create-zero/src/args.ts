@@ -292,7 +292,7 @@ Other:
   --packages <id>          meta | individual
   --lint / --no-lint       toggle @pyreon/lint
   --typed-routes / --no-typed-routes
-                           toggle typed routes (<Link href> autocomplete; default on)
+                           toggle typed routes (<Link to> autocomplete; default on)
   --yes                    skip prompts, accept defaults
   --help, -h               show this help
 

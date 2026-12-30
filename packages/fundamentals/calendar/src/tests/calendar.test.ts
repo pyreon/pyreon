@@ -48,6 +48,26 @@ describe('createCalendar', () => {
     expect(date()).toBe('2026-11-20')
   })
 
+  it('cursor: the cell for the keyboard is always one that is on show', () => {
+    const cal = createCalendar({ events: () => [], view: 'week', date: '2026-11-18', now: () => noon, dayStart: '08:00', dayEnd: '17:15', hiddenDays: [7] })
+    expect(cal.cursor()).toEqual({ date: '2026-11-18', minute: 480 })
+    cal.setCursor('2026-11-19', 600)
+    expect(cal.cursor()).toEqual({ date: '2026-11-19', minute: 600 })
+    // the same dates: it stays where the keyboard was
+    cal.goTo('2026-11-20')
+    expect(cal.cursor()).toEqual({ date: '2026-11-19', minute: 600 })
+    // other dates: the new one, at the same time; a day that is hidden has no cell, so the first that is shown
+    cal.goTo('2026-11-25')
+    expect(cal.cursor()).toEqual({ date: '2026-11-25', minute: 600 })
+    cal.goTo('2026-12-06')
+    expect(cal.cursor()).toEqual({ date: '2026-11-30', minute: 600 })
+    // a time after the last slot, and one inside a slot
+    cal.setCursor('2026-12-01', 1200)
+    expect(cal.cursor().minute).toBe(1020)
+    cal.setCursor('2026-12-01', 615)
+    expect(cal.cursor().minute).toBe(600)
+  })
+
   it('calls onRangeChange with the window at the start and when it moves, and not for a change of an event', () => {
     const onRangeChange = vi.fn()
     const events = signal<CalendarEvent[]>([])

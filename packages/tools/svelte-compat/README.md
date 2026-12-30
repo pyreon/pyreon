@@ -105,6 +105,7 @@ This is a **runtime-import shim, not a `.svelte` compiler**. The store contract 
 
 ## Gotchas
 
+- **Pyreon's own hooks work here and last**: a `useForm()` keeps what was typed and a `useQuery()` asks once, with the options of the last run. A bare `signal()` in the body starts over with each run, like a `let`: keep state in a store outside the component. [More](https://pyreon.dev/docs/svelte-compat#pyreons-own-hooks-in-a-component).
 - **`onDestroy` and an `onMount`-returned cleanup run once, when the component is removed.** A parent re-render that keeps the child rebuilds its DOM but runs neither. The component body runs again on every re-render of the component, so each render registers its `onDestroy` again: the latest render's closure runs once on removal, and one registered in a branch that no longer runs is kept and runs on removal too. Create a resource in `onMount` (and release it in the cleanup it returns), not in the body.
 - **Compat-layer stores must NOT be backed by Pyreon signals.** The compat-mode component wrapper disposes inner effects on the next re-render — a signal-backed store would freeze after first write. This is implemented internally; you only need to know the consequence: store APIs work as documented even under multi-render-cycle compat-mode components.
 - **`createEventDispatcher` returns a callable**, mirroring Svelte. The dispatched event passes through Pyreon's standard handler invocation — the parent component sees `(e: CustomEvent<TDetail>) => …` shapes.

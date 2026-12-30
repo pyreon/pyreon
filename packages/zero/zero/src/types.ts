@@ -344,7 +344,7 @@ export interface ZeroConfig {
   /**
    * Typed route paths (opt-in). When `true`, the plugin scans your routes and
    * generates `src/pyreon-routes.d.ts` (regenerated on route add/remove), which
-   * augments `RegisteredRoutes` so `<Link href>` / navigation autocomplete your
+   * augments `RegisteredRoutes` so `<Link to>` / navigation autocomplete your
    * real route paths and `RouteParams<P>` is typed. Add the generated file to
    * `.gitignore`. Off by default.
    */
@@ -590,10 +590,10 @@ export interface ZeroConfig {
      */
     cssMode?: 'inline' | 'asset'
     /**
-     * Phase 6 — emit per-path `Link: <chunk>; rel=modulepreload` entries
-     * into `_headers` for every prerendered page's route-chunk closure
-     * (the same per-route delta the `<link rel=modulepreload>` head tags
-     * carry). Cloudflare Pages and Netlify turn `Link` headers into HTTP
+     * Phase 6 — emit per-path `Link` entries into `_headers` for every
+     * prerendered page: `rel=preload; as=style` for the stylesheets of its
+     * layouts and its route, `rel=modulepreload` for its route-chunk closure
+     * (the same per-route delta the head tags carry). Cloudflare Pages and Netlify turn `Link` headers into HTTP
      * 103 Early Hints — the browser starts fetching route chunks before
      * the HTML arrives. Default: off.
      */

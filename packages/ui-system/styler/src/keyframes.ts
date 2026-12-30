@@ -13,8 +13,11 @@ import { hash } from './hash'
 import { type Interpolation, normalizeCSS, resolve } from './resolve'
 import { KEYFRAMES, sheet } from './sheet'
 
-class KeyframesResult {
+/** What `keyframes` returns. Write it into the `animation` of a component. */
+export class KeyframesResult {
   readonly name: string
+  // Only for TypeScript: every function has a `name` too, and is no animation.
+  declare protected readonly animation: true
 
   constructor(strings: TemplateStringsArray, values: Interpolation[]) {
     const body = normalizeCSS(resolve(strings, values, {}))

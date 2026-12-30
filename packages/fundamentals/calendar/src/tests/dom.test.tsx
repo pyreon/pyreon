@@ -821,3 +821,57 @@ describe('the calendar state', () => {
     expect(grid.days[0]!.blocks().map((b) => [b.occurrenceKey.split(':')[0], b.startMinute, b.continuesBefore])).toEqual([['timed', 0, true]])
   })
 })
+
+describe('what is drawn follows the events (the full comparison with a fresh view runs in Chromium: `follows.browser.test.tsx`)', () => {
+  const guest = (name: string, extra: Partial<CalendarEvent> = {}): CalendarEvent => ev('table', '2026-11-18T09:00', '2026-11-18T10:00', { title: name, meta: { name }, ...extra })
+  const button = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>('[data-key^="table:"]')!
+
+  it.each(['month', 'week', 'agenda', 'timeline'] as const)('%s: the same element shows the new title, colour and rights', async (view) => {
+    const events = signal([guest('Ada')])
+    const { root } = make({ events: () => events(), view, editable: true })
+    const before = button(root)
+    events.set([guest('Grace', { color: '#ff0000', editable: false })])
+    await flush()
+    expect(button(root)).toBe(before)
+    expect(before.textContent).toContain('Grace')
+    expect(before.getAttribute('aria-label')).toMatch(/^Grace, /)
+    expect(css(before, '--pyreon-calendar-event')).toBe('#ff0000')
+    expect(before.dataset.editable).toBeUndefined()
+    expect(before.querySelectorAll('.pcal-handle')).toHaveLength(0)
+  })
+
+  it('a list that is loaded again with the same values draws nothing again; new data of the app does', async () => {
+    const meta = { name: 'Ada' }
+    const load = (more: Partial<CalendarEvent> = {}): CalendarEvent[] => [guest('Ada', { meta, ...more })]
+    const events = signal(load())
+    const renderEvent = vi.fn((c: { occurrence: { event: CalendarEvent } }) => (c.occurrence.event.meta as { name: string }).name)
+    const { root } = make({ events: () => events(), view: 'week' }, { renderEvent })
+    renderEvent.mockClear()
+    events.set(load())
+    await flush()
+    expect(renderEvent).not.toHaveBeenCalled()
+    events.set(load({ meta: { name: 'Grace' } }))
+    await flush()
+    expect(renderEvent).toHaveBeenCalledTimes(1)
+    expect(button(root).textContent).toContain('Grace')
+    events.set(load({ meta: { name: 'Grace' }, color: 'red' }))
+    await flush()
+    expect(renderEvent).toHaveBeenCalledTimes(2)
+  })
+
+  it('an event cannot be moved while the app decides, and can be moved again afterwards', async () => {
+    let answer = (_ok: boolean): void => {}
+    const events = signal([guest('Ada')])
+    const { root, calendar } = make({ events: () => events(), view: 'week', editable: true, onEventChange: () => new Promise((r) => (answer = r as never)) })
+    // a later end: the event stays in its slot, so its element stays too
+    const el = button(root)
+    const done = calendar.propose(el.dataset.key!, { start: '2026-11-18T09:00' as never, end: '2026-11-18T12:00' as never, allDay: false })
+    await flush()
+    expect(button(root)).toBe(el)
+    expect([el.dataset.pending, el.dataset.editable]).toEqual(['', undefined])
+    answer(false)
+    await done
+    await flush()
+    expect([button(root).dataset.pending, button(root).dataset.editable]).toEqual([undefined, ''])
+  })
+})

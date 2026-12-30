@@ -1,4 +1,4 @@
-import { _errorHandler, _of, type ErrorListener } from './effect'
+import { _errorHandler, _of, type ErrorListener, type PagePart } from './effect'
 import type { WithUsers } from './reset-registry'
 import { _t } from './tracking'
 
@@ -69,17 +69,32 @@ interface BatchState {
   /** Hears every error first, and says whether it takes it. The other two only in a browser. */
   h: ErrorListener | null
   /** Handles a computed that threw (`evalThrew` in ./computed). Says whether its last value is dropped. */
-  t: ((c: LazyTarget, err: unknown) => boolean) | null
+  t: ((c: LazyTarget, err: unknown, at: Answer) => boolean) | null
   /**
    * Told of an effect or a listener that is over, or that runs without being queued (what is queued has `_vg`): it may be
    * one that threw. There only while something has.
    */
   w: ((run: (() => unknown) | null, other?: (() => unknown) | null) => void) | null
+  /**
+   * There only while content leaves (./rest). Does this run rest? Without an owner it is asked about something that failed:
+   * does nobody need it now? And for the moment in which a run is called only to answer (`_placeOf`).
+   */
+  l: ((run: QueuedEffect | LazyTarget | undefined, owner?: Owner | null, place?: unknown) => boolean) | null
   /** How often something was read that the server cannot know (./browser-signal). Only compared: did this content read one? */
   u: number
   /** Something threw while nobody heard it: `resetScope()` may be loaded long after, and cannot ask what is broken. */
   e: boolean
+  /**
+   * Put here by the first error boundary (error-boundary.ts in @pyreon/core): shows what `part` threw in the nearest
+   * one. `at` is where a computed without a reader was read. Says whether a boundary took it.
+   */
+  x: ((err: unknown, part: PagePart, at?: Answer) => boolean) | null
+  /** Not `null` while a run is called only to answer: what it has answered (`_placeOf`). */
+  q: Answer | null
 }
+
+/** What a run answers when it is asked where it belongs: the owner of its content, and the context it was made in. */
+export type Answer = readonly [owner?: Owner | null | undefined, place?: unknown]
 
 export const _b: BatchState = {
   d: 0,
@@ -96,8 +111,11 @@ export const _b: BatchState = {
   h: null,
   t: null,
   w: null,
+  l: null,
   u: 0,
   e: false,
+  x: null,
+  q: null,
 }
 
 // Tier-1 entries clear their flag BEFORE running (the array analogue of
@@ -137,24 +155,31 @@ const enum EQ {
   Gone = 3,
 }
 
-/** Stands for an owner that is not there yet (`RunCapture`). It is never queued. */
+/** Stands for an owner that is not there yet (`RunCapture`), or for none ({@link _alone}). It is never queued. */
 export interface OwnerToBe {
   _eq: number
   _o: Owner | null
+  /** Only {@link _alone}: the context of the code that this content does not belong to. */
+  _at?: unknown
 }
 
 /** What content belongs to. */
 export type Owner = QueuedEffect | OwnerToBe
+
 export interface QueuedEffect {
   (): void
   _eq?: number
   _vg?: number
   /** The owner of an owner: what was running when it was created. */
   _o?: Owner | null
+  /** Only an {@link OwnerToBe} has it. */
+  _at?: undefined
   /** The pass in which it runs whatever its owners do: it has waited one pass. */
   _w?: number
   /** A binding that was asked for another run in its first one (`askedBinding` in effect.ts). */
   _ag?: boolean
+  /** A listener that the application gave to `subscribe()` or `direct()`. Its own code decides what a call does. */
+  _l?: true
   /** Dev only: its name or place, for the warning about an endless loop. */
   _label?: string
 }
@@ -251,8 +276,8 @@ export interface LazyNotify {
 export function _markRecompute(fn: () => void, target?: LazyTarget, eager?: boolean): void {
   ;(fn as LazyNotify)._rc = true
   if (target === undefined) return
-  if (!eager) (fn as LazyNotify)._c = target
-  else if ((globalThis as WithUsers).__PYREON_USERS__ !== false) (fn as LazyNotify)._e = target
+  if (eager) (fn as LazyNotify)._e = target
+  else (fn as LazyNotify)._c = target
 }
 
 /**
@@ -342,10 +367,11 @@ export function enqueueEagerRefresh(refresh: () => void): void {
 
 /**
  * Did `run` have to wait for an owner? Then it has been taken care of (run after
- * its owners, or queued for the next pass) and the caller returns.
+ * its owners, queued for the next pass, or kept because its content rests) and the caller returns. The same when it
+ * is only asked where it belongs (`_placeOf`).
  */
-export function _waits(owner: Owner | null | undefined, run: QueuedEffect): boolean {
-  return _b.f !== 0 && !!owner && owner._eq !== _b.v && runOwners(owner, run)
+export function _waits(owner: Owner | null | undefined, run: QueuedEffect, place?: unknown): boolean {
+  return (_b.f !== 0 && !!owner && owner._eq !== _b.v && runOwners(owner, run)) || (_b.l !== null && _b.l(run, owner, place))
 }
 
 function runOwners(owner: Owner, run: QueuedEffect): boolean {
@@ -455,8 +481,11 @@ export function _ownContent<T>(slot: Owner | null, mount: () => T): T {
 //
 // Reported at the end, because only then is it known whether the reader that
 // failed still exists: an error of a binding that the same flush removed is not an
-// error of the page. An `effect` is not part of the page: its error goes to the
-// handler at once, removed or not.
+// error of the page. An `effect` does more than write to the page: its error goes to
+// the handler removed or not, and at once unless an error boundary can take it.
+//
+// In a page with an error boundary, what failed asks for the nearest one first, as a
+// component that throws does (`_b.x`).
 
 /** Each reports its error, or nothing when the reader that failed is gone. */
 const failed: (() => void)[] = []
@@ -489,6 +518,43 @@ function readerFailed(run: QueuedEffect, err: unknown): void {
     if (run._eq !== EQ.Gone) _errorHandler(err, run, pass)
   })
 }
+
+/**
+ * @internal Where a binding or an effect was made: its owner, and its context. The error boundary around it is found
+ * there. Empty for one that is over.
+ *
+ * A run keeps its context in its closure, because a field on each binding would cost an allocation. So it is called
+ * here, in a state in which it does nothing but answer. Never for a listener of the application (`_l`), and only when
+ * no update is running.
+ */
+export function _placeOf(run: QueuedEffect): Answer {
+  const rests = _b.l
+  let answer: Answer = (_b.q = [])
+  _b.l = answers
+  try {
+    run()
+    answer = _b.q
+  } catch {
+    // It ran instead of answering. The state goes back all the same: no binding of the page runs in this one.
+  }
+  _b.l = rests
+  _b.q = null
+
+  return answer
+}
+
+const answers: NonNullable<BatchState['l']> = (_run, owner, place) => {
+  _b.q = [owner, place]
+
+  return true
+}
+
+/**
+ * The owner of what a scope that lives on its own creates (a store, a shared theme): nothing, and it never runs. It says
+ * what is around that scope: the context `at` of the code that used it first. An error in the scope is not one of the
+ * boundaries there. A boundary in an app that the scope mounts is further in, and takes it.
+ */
+export const _alone = (at: unknown): OwnerToBe => ({ _eq: EQ.Idle, _o: null, _at: at })
 
 /** Is it a binding or a listener? A computed goes before its readers, and an `effect()` or a slot before its content. */
 export function ownsNothing(run: QueuedEffect): boolean {

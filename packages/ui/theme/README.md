@@ -133,7 +133,7 @@ declare module '@pyreon/rocketstyle' {
 ```
 
 - `ThemeDefault` — the type of `t` in `.theme()` / `.states()` / `.sizes()` / `.variants()` callbacks.
-- `StylesDefault` — the type of CSS property names (from `@pyreon/unistyle`'s `ITheme`), so `borderWidthTop` typechecks and `borderTopWidth` doesn't.
+- `StylesDefault` — the type of CSS property names (from `@pyreon/unistyle`'s `ITheme`), so `borderTopWidth` typechecks and a misspelt `borderTopWdith` doesn't.
 
 **Consumer apps MUST NOT re-augment these interfaces.** Re-declaring `ThemeDefault` in your app's `pyreon.d.ts` triggers `TS2320: Interface incorrectly extends...`. The library handles it once; the app inherits it.
 
@@ -184,7 +184,7 @@ const myTheme: Theme = {
 
 - **No `createTheme`. No `defaultTheme`.** Earlier docs referenced these; they don't exist. Build a theme by spreading `theme` (see Custom themes) or start from `brandTheme`.
 - **Don't re-augment `ThemeDefault` / `StylesDefault` in your app.** This package owns the augmentation. Re-declaring them in a consumer `pyreon.d.ts` triggers `TS2320`.
-- **CSS property naming follows `@pyreon/unistyle`** — `borderWidthTop` not `borderTopWidth`. Property-first.
+- **CSS property names are `@pyreon/unistyle`'s**: the CSS names in camel case, plus its short forms (`paddingX`, `borderWidthTop`).
 - **`Theme` is the shape, not the values.** `theme` is declared `as const`, and `Theme` widens its leaves to `string` / `number`, so a custom theme must keep every key but may change any value. A custom tone must keep `contrast`, `hover`, `text` and `textDark` passing 4.5:1 against its fills, tints and both pages; run the pairs through `src/tests/contrast.test.ts`.
 
 ## License

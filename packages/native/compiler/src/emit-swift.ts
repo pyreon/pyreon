@@ -8,6 +8,7 @@
 // Type inference is deliberately naive — numeric assumption for
 // computed properties. Phase 1 grows a real inference pass.
 
+import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
@@ -6673,7 +6674,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           // value — a date's milliseconds, a number, a string — so it needs no type.
           if (e.args.length === 0 && e.callee.optional !== true) {
             if (prop === 'toJSON' && (recvT.kind === 'number' || (recvT.kind === 'unknown' && !rootedAtExtDecl(e.callee.object, _activeInferCtx)))) {
-              return emitSwiftExpr({ kind: 'call', callee: { kind: 'identifier', name: 'pyreonDateISO' }, args: [e.callee.object] }, indent)
+              return emitSwiftExpr({ kind: 'call', callee: madeIdentifier('pyreonDateISO'), args: [e.callee.object] }, indent)
             }
             if (prop === 'valueOf') return `(${obj})`
           }
@@ -9174,7 +9175,7 @@ function emitSwiftButton(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
   } else if (buttonLabelIsTextOnly(e.children)) {
     // A mixed text label (`Tapped {n}`): one fused Text, built exactly as
     // `<Text>` builds it.
-    const label = emitSwiftText({ kind: 'jsx-element', tag: 'Text', attrs: [], children: e.children }, indent + 2)
+    const label = emitSwiftText(madeElement('Text', [], e.children, e), indent + 2)
     result = `Button(action: ${action}) {\n${' '.repeat(indent + 2)}${label}\n${' '.repeat(indent)}}`
   } else {
     // Complex content; emit Button { action } label: { content }.
@@ -12083,7 +12084,7 @@ function emitSwiftCanvasShape(e: Extract<ExprIR, { kind: 'jsx-element' }>): stri
  * `dominant-baseline="hanging"`.
  */
 function emitSwiftCanvasText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  const text = emitSwiftText({ kind: 'jsx-element', tag: 'Text', attrs: [], children: e.children }, indent + 2)
+  const text = emitSwiftText(madeElement('Text', [], e.children, e), indent + 2)
   const color = swiftShapeColor(e, 'fill') ?? resolveColor('text', 'swift')
   const head = `PyreonCanvasText(x: ${swiftCanvasNumber(e, 'x', undefined)}, y: ${swiftCanvasNumber(e, 'y', undefined)}, size: ${swiftCanvasNumber(e, 'size', 14)}, color: ${color})`
 

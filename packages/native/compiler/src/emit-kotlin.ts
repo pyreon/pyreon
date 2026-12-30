@@ -4,6 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { describeAccess, freshArrayCall } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
@@ -5507,7 +5508,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           // value — a date's milliseconds, a number, a string — so it needs no type.
           if (e.args.length === 0 && e.callee.optional !== true) {
             if (prop === 'toJSON' && (recvT.kind === 'number' || (recvT.kind === 'unknown' && !rootedAtExtDecl(e.callee.object, _kotlinExprInferCtx)))) {
-              return emitKotlinExpr({ kind: 'call', callee: { kind: 'identifier', name: 'pyreonDateISO' }, args: [e.callee.object] }, indent)
+              return emitKotlinExpr({ kind: 'call', callee: madeIdentifier('pyreonDateISO'), args: [e.callee.object] }, indent)
             }
             if (prop === 'valueOf') return `(${obj})`
           }
@@ -7596,7 +7597,7 @@ function emitKotlinButton(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
   } else if (buttonLabelIsTextOnly(e.children)) {
     // A mixed text label (`Tapped {n}`): one fused Text, built exactly as
     // `<Text>` builds it.
-    const label = emitKotlinText({ kind: 'jsx-element', tag: 'Text', attrs: [], children: e.children }, inner + 2)
+    const label = emitKotlinText(madeElement('Text', [], e.children, e), inner + 2)
     body = `${variant.composable}(${buttonArgs}) {\n${pad}${label}\n${' '.repeat(inner)}}`
   } else {
     body = `${variant.composable}(${buttonArgs}) {\n${e.children.map((c) => pad + emitKotlinChild(c, inner + 2)).join('\n')}\n${' '.repeat(inner)}}`
@@ -10782,7 +10783,7 @@ function emitKotlinCanvasShape(e: Extract<ExprIR, { kind: 'jsx-element' }>): str
 
 /** `<CanvasText x y size fill>` → `PyreonCanvasText(x =, y =, size =, color =) { Text(…) }`. */
 function emitKotlinCanvasText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
-  const text = emitKotlinText({ kind: 'jsx-element', tag: 'Text', attrs: [], children: e.children }, indent + 2)
+  const text = emitKotlinText(madeElement('Text', [], e.children, e), indent + 2)
   const color = kotlinShapeColor(e, 'fill') ?? resolveColor('text', 'kotlin')
   const head = `PyreonCanvasText(x = ${kotlinCanvasNumber(e, 'x', undefined)}, y = ${kotlinCanvasNumber(e, 'y', undefined)}, size = ${kotlinCanvasNumber(e, 'size', 14)}, color = ${color})`
 

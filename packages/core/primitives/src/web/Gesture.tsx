@@ -1,11 +1,10 @@
 // Web implementation of `<Gesture>` — continuous pan / pinch / rotate.
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { GestureProps } from '../types/gesture'
 import { GestureTracker } from './gesture-tracker'
 import type { GesturePoint } from './gesture-tracker'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw } from './passthrough'
 
 /**
  * `<Gesture>` — reports continuous pan / pinch / rotate gestures.
@@ -71,22 +70,24 @@ export const Gesture = (props: GestureProps): VNode => {
     feed(e)
   }
 
-  return h(
+  return draw(
     'div',
+    props,
     {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      style: mergePassthroughStyle({ 'touch-action': 'none' }, props),
-      onPointerDown,
-      onPointerMove,
-      onPointerUp: onPointerEnd,
-      onPointerCancel: onPointerEnd,
-      // Before the gesture is claimed there is no capture, so a pointer that
-      // leaves the region is never released here — drop it, or it would sit in
-      // `pointers` and skew every later centroid.
-      onPointerLeave: (e: PointerEvent) => {
-        if (!tracker.claimed) onPointerEnd(e)
-      },
+      style: () => ({ 'touch-action': 'none' }),
+      attrs: () => ({
+        onPointerDown,
+        onPointerMove,
+        onPointerUp: onPointerEnd,
+        onPointerCancel: onPointerEnd,
+        // Before the gesture is claimed there is no capture, so a pointer that
+        // leaves the region is never released here — drop it, or it would sit in
+        // `pointers` and skew every later centroid.
+        onPointerLeave: (e: PointerEvent) => {
+          if (!tracker.claimed) onPointerEnd(e)
+        },
+      }),
     },
-    props.children,
+    contentOf(props, 'children'),
   )
 }

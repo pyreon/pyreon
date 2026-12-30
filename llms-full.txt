@@ -820,12 +820,12 @@ const router = createRouter({
       meta: { title: "User Profile" } },
     { path: "/admin", component: AdminLayout,
       beforeEnter: (to, from) => isAdmin() || "/login",
-      middleware: [authMiddleware, loggerMiddleware], // per-route middleware — runs before guards
+      middleware: [authMiddleware, loggerMiddleware], // per-route middleware, runs before the route's beforeEnter
       children: [
         { path: "users", component: AdminUsers },
         { path: "settings", component: AdminSettings },
       ] },
-    { path: "/settings", redirect: "/admin/settings", component: AdminSettings },
+    { path: "/settings", redirect: "/admin/settings" },
     { path: "(.*)", component: NotFound },
   ],
 })
@@ -3745,7 +3745,7 @@ const width = `calc(${vars.spacing.small} * ${vars.ratio.medium})` // proportion
 
 > **Single source for responsive semantics**: Every visual package (`elements`, `rocketstyle`, `coolgrid`, `kinetic`) reads breakpoints / spacing / unit conventions from this package. Override defaults via `enrichTheme()` once at the app root rather than per-component.
 >
-> **CSS property naming**: Unistyle uses property-first naming (`borderWidthTop`, `borderColorLeft`) rather than CSS-spec order (`borderTopWidth`, `borderLeftColor`). Stick to the unistyle convention when authoring components — the responsive transformer expects it.
+> **CSS property naming**: Keys are the CSS names in camel case. The sides of a border, and the corners of a radius, have two names: the group first (`borderWidthTop`, `borderRadiusTopLeft`) or the CSS order (`borderTopWidth`, `borderTopLeftRadius`). Use one of them in a component: where both are set, the CSS name wins.
 >
 > **No provider here — use PyreonUI**: Unistyle has no provider component. `<PyreonUI theme={theme}>` from `@pyreon/ui-core` enriches the theme through unistyle (registered at module load) and provides it to styler, ui-core and the mode context. The `context` export is a re-export of `@pyreon/ui-core`'s internal context.
 >
@@ -3826,9 +3826,9 @@ const users = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
 
 import { Util } from "@pyreon/elements"
 
-// No wrapper div — the child gets the class/style merged in:
+// <p class="note highlight" style="opacity: 0.5">, no element around it
 <Util className="highlight" style={{ opacity: 0.5 }}>
-  <SomeChild />
+  <p class="note">Saved</p>
 </Util>
 ```
 
@@ -4454,7 +4454,7 @@ const Badge = rsBadge({ name: 'Badge', component: 'span' })
 >
 > **No styles through props: a one-off look is a .multiple() modifier**: A look for some instances is a named, typed modifier (`.multiple({ threeUp: { … } })`, applied as `multiple="threeUp"` or `multiple={["threeUp", compact() && "dense"]}`); it is a theme slice, so it is type-checked, composes, and always beats `.theme()` and state / size / variant. A responsive slice wins from its first breakpoint up and keeps the earlier value below it (`mergeTheme` in utils/theme.ts; a mobile-first array survives the light/dark walk). A caller-chosen value is a `.params()` param (`columns={{ xs: 1, md: 3 }}`, typed from its mapper, after variants and before `multiple`); a product-wide look is a variant. The `css` prop of the Element underneath remains the escape hatch for a selector or an at-rule (tagged template or callback, no raw string), rendered into `@layer instance` after `@layer rocketstyle`: `@layer elements, rocketstyle, instance;`.
 >
-> **Layout vs CSS split**: With Element-based bases, layout props go in `.attrs()` (`tag`, `direction`, `alignX`, `alignY`, `gap`, `block`) and visual CSS goes in `.theme()`. CSS property names follow the unistyle convention (`borderWidthTop`, not `borderTopWidth`).
+> **Layout vs CSS split**: With Element-based bases, layout props go in `.attrs()` (`tag`, `direction`, `alignX`, `alignY`, `gap`, `block`) and visual CSS goes in `.theme()`. CSS property names are the CSS names in camel case, plus the short forms of unistyle (`paddingX`, `size`).
 >
 > **Cache keys post-normalization**: The `_rsMemo` dimension-prop memo keys on RESOLVED dimension values (after boolean-shorthand normalization), not raw props — under `useBooleans: true`, keying on raw props would collide every boolean variant onto the first cached entry (a real shipped bug, since fixed). Cache capacity is LRU 128 entries per theme; real apps need ONE shared `<PyreonUI>` for the memo to span instances.
 >

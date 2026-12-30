@@ -7,6 +7,7 @@
 // the emitted path data, the paint, the lifted struct, or the named warning.
 // Each spec pairs the shape that takes an arm with the neighbour that must not.
 
+import { madeElement, madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import {
   classifyNonBooleanLogicalOperand,
@@ -40,13 +41,11 @@ import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StructIR, TypeIR } from
 
 type El = Extract<ExprIR, { kind: 'jsx-element' }>
 const lit = (value: string | number | boolean | null): ExprIR => ({ kind: 'literal', value })
-const id = (name: string): ExprIR => ({ kind: 'identifier', name })
-const el = (tag: string, attrs: Record<string, ExprIR> = {}, children: El['children'] = []): El => ({
-  kind: 'jsx-element',
-  tag,
-  attrs: Object.entries(attrs).map(([name, value]) => ({ kind: 'attr' as const, name, value })),
-  children,
-})
+const id = (name: string): ExprIR => madeIdentifier(name)
+
+const el = (tag: string, attrs: Record<string, ExprIR> = {}, children: El['children'] = []): El =>
+  madeElement(tag, Object.entries(attrs).map(([name, value]) => ({ kind: 'attr' as const, name, value })), children)
+
 const child = (e: ExprIR): El['children'][number] => ({ kind: 'expr', expr: e })
 const svg = (attrs: Record<string, ExprIR>, ...kids: ExprIR[]): El => el('svg', { width: lit(24), height: lit(24), ...attrs }, kids.map(child))
 const pathText = (e: ExprIR | undefined): string =>
@@ -224,18 +223,17 @@ describe('flow-lowering — renderer maps', () => {
   })
 
   it('collects edgeTypes + connectionLine renderers, skipping events and unresolvable maps', () => {
-    const flow: ExprIR = {
-      kind: 'jsx-element',
-      tag: 'Flow',
-      attrs: [
+    const flow = madeElement(
+      'Flow',
+      [
         { kind: 'event', name: 'Click', handler: id('h') },
         { kind: 'attr', name: 'edgeTypes', value: obj({ e: id('EdgeR') }) },
         { kind: 'attr', name: 'nodeTypes', value: id('unknownMap') },
         { kind: 'attr', name: 'connectionLine', value: id('Line') },
         { kind: 'attr', name: 'connectionLine', value: lit('x') },
       ],
-      children: [],
-    }
+      [],
+    )
     expect([...collectFlowRendererComponents([flow], () => undefined)].sort()).toEqual(['EdgeR', 'Line'])
   })
 })
@@ -359,7 +357,7 @@ describe('render-slots — lifting slot parameter structs', () => {
 })
 
 describe('render-slots — view helper recognition', () => {
-  const jsx: ExprIR = { kind: 'jsx-element', tag: 'Text', attrs: [], children: [] }
+  const jsx: ExprIR = madeElement('Text', [], [])
   const fn = (body: Extract<DeclIR, { kind: 'function' }>['body']): DeclIR => ({
     kind: 'function',
     name: 'renderRow',
@@ -400,7 +398,8 @@ describe('render-slots — view helper recognition', () => {
 // recursing (or stopped propagating a bail) fails by NAME.
 
 type Wrap = (hole: ExprIR) => ExprIR
-const jsxEl = (attrs: El['attrs'], children: El['children'] = []): ExprIR => ({ kind: 'jsx-element', tag: 'View', attrs, children })
+const jsxEl = (attrs: El['attrs'], children: El['children'] = []): ExprIR => madeElement('View', attrs, children)
+
 const WRAPS: Record<string, Wrap> = {
   'new-collection seed': (h) => ({ kind: 'new-collection', collection: 'set', seed: h }),
   'new-collection entry key': (h) => ({ kind: 'new-collection', collection: 'map', entries: [[h, lit(1)]] }),

@@ -29,10 +29,14 @@ describe('chart engine — the changed functions run the same on the web, Swift 
   const web = runWeb(CORPUS)
 
   it('the web results are real answers (no case threw)', () => {
-    expect(names.length).toBe(30)
+    expect(names.length).toBe(37)
     for (const [i, w] of web.entries()) expect(w, names[i]).not.toMatch(/^<THROW/)
     expect(web[names.indexOf('c_count_to_double')]).toBe('-3,0,5')
     expect(web[names.indexOf('c_count_of')]).toBe('0,0,3')
+    // Only negative values: each bar hangs from zero, at the top of a vertical and on the right of a horizontal chart.
+    expect(web[names.indexOf('c_negative_bars')]).toBe(
+      '24.25,8,145.5,292 218.25,8,145.5,146|0,26.25,388,109.5 194,172.25,194,109.5|24.25,8,145.5,292 218.25,8,145.5,146|0,26.25,388,109.5 194,172.25,194,109.5',
+    )
     // Bars in the middle of their entrance: a segment stays on the one before it, a horizontal bar grows sideways.
     expect(web[names.indexOf('c_stacked_half_grown')]).toBe(
       '48.5,227,291,73 48.5,154,291,73|0,44.5,97,219 97,44.5,97,219|194,44.5,97,219 135.8,44.5,58.2,219',

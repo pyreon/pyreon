@@ -385,6 +385,46 @@ Once the async children resolve, their HTML is buffered and then emitted as a `<
 
 The browser executes the swap script immediately, replacing the fallback with the real content. The page is then the one that `string` mode sends. No client-side JavaScript framework is needed for this swap -- it is pure DOM manipulation. Inside an `<svg>` or a `<math>` the content comes in an element of that name, which the script takes off.
 
+### Suspense Through a Layout
+
+A page can hand a boundary to its layout, as children or in another prop. It streams like one that is written inside the layout (since 0.62; before, the layout waited for the content):
+
+```tsx
+import { Suspense } from '@pyreon/core'
+import type { VNodeChild } from '@pyreon/core'
+
+function Layout(props: { children?: VNodeChild; sidebar?: VNodeChild }) {
+  return (
+    <main>
+      <h1>Orders</h1>
+      <section>{props.children}</section>
+      <aside>{props.sidebar}</aside>
+    </main>
+  )
+}
+
+function Page() {
+  return (
+    <Layout sidebar={<p>Help</p>}>
+      <Suspense fallback={<p>Loading orders...</p>}>
+        <Orders />
+      </Suspense>
+    </Layout>
+  )
+}
+
+async function Orders() {
+  const orders = await loadOrders()
+  return <p>{orders.length} orders</p>
+}
+```
+
+- The heading, the fallback and the sidebar go out first, the orders follow.
+- If the orders fail or take longer than `suspenseTimeoutMs`, the layout stays and shows the fallback.
+- Content that waits for nothing is written in its place, without the fallback.
+- A `redirect()` or `notFound()` in another prop of the layout, also behind the children, still decides the status of the page. If the layout is not sent, the content is not sent either.
+- A `redirect()`, a `notFound()` or a `useHead()` that the content comes to after an `await` is too late for the status and for the first `<head>`. Put such a check in a loader or a guard, and the page's title outside of the boundary.
+
 ### Suspense in a Title, a Textarea or a Template
 
 Some elements hold only text for the browser (`<title>`, `<textarea>`, `<iframe>`, `<noscript>`), and the content of a `<template>` is not part of the page. Nothing that arrives later could find its place in there. So the stream waits at a boundary in such an element and sends the element complete, as in `string` mode. If the content fails or takes longer than `suspenseTimeoutMs`, the fallback is sent instead.

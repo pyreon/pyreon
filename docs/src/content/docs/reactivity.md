@@ -537,13 +537,15 @@ setErrorHandler((err) => {
 })
 ```
 
+On a page, the nearest [`<ErrorBoundary>`](/docs/core#errorboundary) around the failing part comes first: it shows its `fallback`, and the handler does not get the error. This holds for effects that a component made, for bindings, and for a `computed()` that something in the boundary reads. A `subscribe()` listener has no boundary, and neither has anything that an `effectScope()` or a store made, whichever part of the page used it first.
+
 Without a handler of yours, an error is reported like any uncaught error of the page: the browser prints it and calls `window.onerror`, so error monitoring sees it. On a server, and in a browser without `reportError()`, it goes to `console.error`. An error is never silently swallowed.
 
 Your handler also gets a `redirect()` or a `notFound()` from `@pyreon/router` that nothing took, although it is not an error: without a handler it is only printed.
 
 One failing reader does not stop the others: every reader of an update runs. No error is lost, and none reaches the code that wrote the signal, so `count.set(1)` returns:
 
-- An error inside `effect()` goes to the error handler at once.
+- An error inside `effect()` goes to the error handler at once. On a page with an `<ErrorBoundary>` it is told when the update is over.
 - An error inside `computed()`, a DOM binding, a `renderEffect()` or a `subscribe()` listener goes to the error handler when the update is over. Code that reads the failed `computed()` gets its last value. After a [`resetScope()`](#signing-out-resetscope) that value could be the old user's, so the first time it is `undefined`.
 - The code inside a `batch()` is not a reader. If it throws, the caller of `batch()` gets that error, after the readers have run.
 - An error in the first run of a binding is thrown where the binding is made, so a component that cannot render fails in its mount.
@@ -619,7 +621,7 @@ const message = computed(() => (id() in users ? '' : `No user ${id()}`))
 
 ### renderEffect
 
-A lightweight effect variant designed for DOM render bindings. It skips `EffectScope` registration and `onUpdate` notification. An error in a later run goes to the error handler, as in `effect()`. Returns a dispose function directly (not an Effect object, saving one allocation):
+A lightweight effect variant designed for DOM render bindings. It skips `EffectScope` registration. An error in a later run goes to the error handler, as in `effect()`. Returns a dispose function directly (not an Effect object, saving one allocation):
 
 ```ts
 import { renderEffect } from '@pyreon/reactivity'
@@ -1477,11 +1479,7 @@ class EffectScope {
   add(e: { dispose(): void }): void
   /** Run a function within this scope (effects auto-tracked). */
   runInScope<T>(fn: () => T): T
-  /** Register a callback to run after any reactive update in this scope. */
-  addUpdateHook(fn: () => void): void
-  /** Called by effects after non-initial re-runs to schedule update hooks. */
-  notifyEffectRan(): void
-  /** Dispose all tracked effects and hooks. */
+  /** Dispose all tracked effects. */
   dispose(): void
 }
 ```
@@ -1566,26 +1564,6 @@ function startTracking() {
 function stopTracking() {
   scope.dispose() // all effects disposed + listeners removed via onCleanup
 }
-```
-
-### Update Hooks
-
-Scopes can notify registered update hooks after reactive effects re-run. The notification happens via microtask so all synchronous effects settle first:
-
-```ts
-const scope = effectScope()
-
-scope.addUpdateHook(() => {
-  console.log('A reactive update occurred in this scope')
-})
-
-scope.runInScope(() => {
-  const count = signal(0)
-  effect(() => void count()) // reads count
-
-  count.set(1) // triggers the effect, which triggers notifyEffectRan,
-  // which schedules the update hook via microtask
-})
 ```
 
 ## runUntracked / untrack

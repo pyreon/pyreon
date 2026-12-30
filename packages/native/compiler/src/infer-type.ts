@@ -18,6 +18,7 @@
 // that would require a real type checker. It covers the shapes the
 // emitter actually emits, which is a fixed-and-growing surface.
 
+import { madeIdentifier } from './binding'
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
@@ -3473,7 +3474,7 @@ export function walkedPairs(iterable: ExprIR, ctx: InferenceCtx): WalkedPairs | 
 function entriesOf(of: ExprIR, ctx: InferenceCtx): WalkedPairs | undefined {
   const t = inferType(of, ctx)
   if (t.kind === 'map') return t.key.kind === 'string' ? { from: 'record', of, pair: pairType(t.key, t.value) } : undefined
-  const listed = (method: string): ExprIR => ({ kind: 'call', callee: { kind: 'member', object: { kind: 'identifier', name: 'Object' }, property: method }, args: [of] })
+  const listed = (method: string): ExprIR => ({ kind: 'call', callee: { kind: 'member', object: madeIdentifier('Object'), property: method }, args: [of] })
   const keys = rewriteObjectKeys(listed('keys'), ctx)
   const values = rewriteObjectValues(listed('values'), ctx)
   const element = values === null ? undefined : inferType(values, ctx)
@@ -3521,7 +3522,7 @@ export function rewriteObjectIs(e: ExprIR, ctx: InferenceCtx): ExprIR | 'numbers
   const [left, right] = [called.args[0]!, called.args[1]!]
   const isNaNName = (x: ExprIR): boolean => (x.kind === 'identifier' && x.name === 'NaN') || (x.kind === 'member' && x.property === 'NaN' && x.object.kind === 'identifier' && x.object.name === 'Number')
   if (isNaNName(left) || isNaNName(right)) {
-    return { kind: 'call', callee: { kind: 'member', object: { kind: 'identifier', name: 'Number' }, property: 'isNaN' }, args: [isNaNName(left) ? right : left] }
+    return { kind: 'call', callee: { kind: 'member', object: madeIdentifier('Number'), property: 'isNaN' }, args: [isNaNName(left) ? right : left] }
   }
   const known = (x: ExprIR): boolean => {
     if (x.kind === 'unary' && x.op === '-') return known(x.argument) && x.argument.kind === 'literal'
