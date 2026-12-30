@@ -9,6 +9,7 @@
 import { madeIdentifier } from './binding'
 import { mentions } from './expr-walk'
 import { swiftIdent } from './identifier-safety'
+import { authorsNames } from './own-names'
 import { irSideTable } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
 import { ROUTE_PARAMS } from './route-ir-helpers'
@@ -393,9 +394,10 @@ export function moduleTag(parsed: ParseResult): string {
     ],
     hashServiceDeclsAsLegacy,
   )
+  const text = authorsNames(key)
   let h = 0x811c9dc5
-  for (let i = 0; i < key.length; i++) {
-    h ^= key.charCodeAt(i)
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
     h = Math.imul(h, 0x01000193) >>> 0
   }
 

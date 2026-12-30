@@ -173,7 +173,15 @@ function Sure(props: { name: string }) {
 
   return <Text>{String(long('ab', 2)) + ' ' + String(long(undefined, 2))}</Text>
 }
-export function CaseCertain() { return <Sure name="four" /> }`
+export function CaseCertain() { return <Sure name="four" /> }
+
+// Props and parameters with the names of a function of the runtimes and of an export of the framework.
+function Named(props: { compact: number; effect: number }) {
+  const all = (compact: number, effect: number): number => compact * 100 + props.compact * 10 + effect + props.effect
+
+  return <Stack><Text>{all(3, 4)}</Text><Text>{[1].map((effect) => effect + props.effect).join(',')}</Text></Stack>
+}
+export function CaseNamed() { return <Named compact={1} effect={2} /> }`
 
 const web = runWebComponents(CASES)
 
@@ -193,6 +201,7 @@ describe('a name means the nearest binding on every target', () => {
       CaseThrowing: ['', '51'],
       CaseNearer: ['|51|52|3|6|4|8', '50 1 60 in50 bad50 51|51|52|3|6|4|8'],
       CaseCertain: ['24 0'],
+      CaseNamed: ['316|3'],
     })
   })
   it.skipIf(!canRunSwift())('on iOS', () => {

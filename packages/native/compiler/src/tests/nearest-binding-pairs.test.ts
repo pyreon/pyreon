@@ -8,12 +8,16 @@ import { bodyPairs, componentPairs, copiedPairs, differencesOf, propPairs, type 
 
 const STEP = process.env.PYREON_ALL_PAIRS === '1' ? 1 : 7
 
-/** `id` is a member of every SwiftUI view, so a module binding of that name has a second name on iOS; `size` is not one. */
-const NAMES = ['id', 'size'] as const
+/**
+ * `id` is a member of every SwiftUI view, so a module binding of that name has a second name on iOS; `size` is not one.
+ * `signal` is an export of the framework, and a runtime has a function `compact`: while a file is compiled, a binding has
+ * another name than a prop with the same one (`own-names.ts`).
+ */
+const NAMES = ['id', 'size', 'signal', 'compact'] as const
 
 const KINDS: readonly (readonly [what: string, pairs: (name: string) => Pair[], count: number])[] = [
-  ['a binding of the module or the component', componentPairs, 2680],
-  ['the same in code that is copied', copiedPairs, 1287],
+  ['a binding of the module or the component', componentPairs, 3570],
+  ['the same in code that is copied', copiedPairs, 1834],
   ['the body of a store, a model and a function of the file', bodyPairs, 1042],
   ['a prop read as `props.id`', propPairs, 176],
 ]

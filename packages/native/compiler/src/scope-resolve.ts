@@ -137,16 +137,22 @@ export function bindingAt(
   return written ?? scopes?.resolve(name) ?? MODULE
 }
 
+/** Who declares a name: the module, the component (or the store) itself, or a scope nested in it. */
+export type Owner = 'module' | 'own' | 'nested'
+
 /**
  * Whose name `name` is where `ref` stands: the module's, the component's `own` (a declaration, a destructured prop), or
  * one of a `nested` scope.
  */
-export function ownerOfName(...asked: Parameters<typeof bindingAt>): 'module' | 'own' | 'nested' {
+export function ownerOfName(...asked: Parameters<typeof bindingAt>): Owner {
   const binding = bindingAt(...asked)
   if (binding.kind === 'module') return 'module'
 
   return binding.own === true ? 'own' : 'nested'
 }
+
+/** Of the owners of several names, the one whose scope is the innermost. */
+export const nearestOwner = (owners: readonly Owner[]): Owner => (['nested', 'own'] as const).find((one) => owners.includes(one)) ?? 'module'
 
 /** The component's own names that its functions and computeds write (`size = 1`, `size++`). */
 export function writtenOwnNames(decls: readonly DeclIR[], scopes: ComponentScopes): Set<string> {

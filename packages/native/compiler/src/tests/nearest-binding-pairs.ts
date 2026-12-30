@@ -1,7 +1,9 @@
 // Two bindings of one name, an outer one and a nearer one, in every combination of the tables below. Giving the OUTER one
 // another name must change nothing in the output but that name: whatever else changes was looked up by its text.
 //
-// The words `OUTER`, `INNER` and `READ` stand for the two names and for the place where the outer one is read.
+// The words `OUTER`, `INNER` and `READ` stand for the two names and for the place where the outer one is read. `signal`
+// has another name in the programs, so that it can be the name that is tested.
+import { isRuntimeName } from '../own-names'
 import { transform } from './first-party-plugins'
 
 type Target = 'swift' | 'kotlin'
@@ -17,6 +19,9 @@ export interface Pair {
 /** The other name of the outer binding: one that nothing else in the programs has. */
 const OTHER = 'outer9'
 
+/** A message says `signal` as the file imports it, which is `cell`; a prop with that name gets it too. */
+const inPackageNames = (message: string): string => message.replace(/\bcell\b/g, 'signal')
+
 /**
  * The output, and its warnings in a line each, or why the compile stops. What a file's tag decides (the name of its
  * state, of an object's shape) is left out.
@@ -25,7 +30,7 @@ function compile(source: string, target: Target): { code: string; warnings: stri
   try {
     const { code, warnings } = transform(source, { target, filename: 'app.tsx' })
 
-    return { code: code.replace(/PyreonModuleState_\w+/g, 'STATE').replace(/__Obj(\d+)_\w+/g, '__Obj$1'), warnings: warnings.join('\n') }
+    return { code: code.replace(/PyreonModuleState_\w+/g, 'STATE').replace(/__Obj(\d+)_\w+/g, '__Obj$1'), warnings: warnings.map(inPackageNames).join('\n') }
   } catch (error) {
     return { code: '', warnings: (error as Error).message }
   }
@@ -58,7 +63,7 @@ const firstOf = (is: readonly string[], should: readonly string[], fits: (is: st
 // ---------------------------------------------------------------------------
 // A component: a binding of the module or of the component beside one of a callback, a function, a handler or a loop.
 
-const COMPONENT_IMPORTS = `import { computed, effect, signal } from '@pyreon/reactivity'
+const COMPONENT_IMPORTS = `import { computed, effect, signal as cell } from '@pyreon/reactivity'
 import { For, onMount } from '@pyreon/core'
 import { useStorage } from '@pyreon/storage'
 import { useClipboard, useCounter, useOnline, useToggle } from '@pyreon/hooks'
@@ -71,11 +76,11 @@ import { model } from '@pyreon/state-tree'
 import { Button, Image, Stack, Text } from '@pyreon/primitives'
 interface Row { a: number; t: string }
 type Mood = 'calm' | 'loud'
-const out = signal(0)
-const say = signal('')
-const rows = signal<Row[]>([{ a: 1, t: 'x' }])
+const out = cell(0)
+const say = cell('')
+const rows = cell<Row[]>([{ a: 1, t: 'x' }])
 function three(): number { return 3 }
-const useBag = defineStore('bag', () => { const n = signal(1); const add = (): void => { n.set(2) }; return { n, add } })
+const useBag = defineStore('bag', () => { const n = cell(1); const add = (): void => { n.set(2) }; return { n, add } })
 `
 
 /** By kind: what the module declares, what the component declares, and how it is read. */
@@ -96,7 +101,7 @@ const OUTER: Record<string, readonly [module: string, component: string, read: s
   parameters: ['', 'const OUTER = useParams<{ id: string }>()', 'OUTER.id'],
   navigate: ['', 'const OUTER = useNavigate()', `<Button onPress={() => { OUTER('/a') }}>go</Button>`],
   storeOfTheApp: ['', 'const OUTER = useBag()', 'OUTER.store.n()'],
-  storeItself: [`const OUTER = defineStore('box', () => { const n = signal(1); return { n } })`, '', 'OUTER().store.n()'],
+  storeItself: [`const OUTER = defineStore('box', () => { const n = cell(1); return { n } })`, '', 'OUTER().store.n()'],
   modelInstance: ['const OUTER = model({ state: { n: 1 } }).actions((self) => ({ add: (): void => { self.n.set(2) } })).create()', '', 'OUTER.n()'],
   router: ['', 'const OUTER = useRouter()', `String(OUTER.currentRoute().path)`],
   moduleNumber: ['const OUTER = 100', '', 'OUTER'],
@@ -109,9 +114,9 @@ const OUTER: Record<string, readonly [module: string, component: string, read: s
   moduleFn1: ['function OUTER(x: number): number { return x + 100 }', '', 'OUTER(1)'],
   moduleArrow: ['const OUTER = (): number => 100', '', 'OUTER()'],
   moduleArrow1: ['const OUTER = (x: number): number => x + 100', '', 'OUTER(1)'],
-  moduleSignal: ['const OUTER = signal(100)', '', 'OUTER()'],
-  moduleSignalText: [`const OUTER = signal('m')`, '', 'OUTER()'],
-  moduleSignalList: ['const OUTER = signal<number[]>([100])', '', 'OUTER().length'],
+  moduleSignal: ['const OUTER = cell(100)', '', 'OUTER()'],
+  moduleSignalText: [`const OUTER = cell('m')`, '', 'OUTER()'],
+  moduleSignalList: ['const OUTER = cell<number[]>([100])', '', 'OUTER().length'],
   moduleComputed: ['const OUTER = computed(() => out() + 100)', '', 'OUTER()'],
   constNumber: ['', 'const OUTER = 100', 'OUTER'],
   constString: ['', `const OUTER = 'c'`, 'OUTER'],
@@ -119,16 +124,16 @@ const OUTER: Record<string, readonly [module: string, component: string, read: s
   constObject: ['', 'const OUTER = { a: 100, z: 2 }', 'OUTER.a'],
   constList: ['', 'const OUTER = [100, 200]', 'OUTER.length'],
   constLet: ['', 'let OUTER = 100', 'OUTER'],
-  signal: ['', 'const OUTER = signal(100)', 'OUTER()'],
-  signalText: ['', `const OUTER = signal('c')`, 'OUTER()'],
-  signalList: ['', 'const OUTER = signal<number[]>([100])', 'OUTER().length'],
-  signalRow: ['', `const OUTER = signal<Row>({ a: 1, t: 'x' })`, 'OUTER().a'],
+  signal: ['', 'const OUTER = cell(100)', 'OUTER()'],
+  signalText: ['', `const OUTER = cell('c')`, 'OUTER()'],
+  signalList: ['', 'const OUTER = cell<number[]>([100])', 'OUTER().length'],
+  signalRow: ['', `const OUTER = cell<Row>({ a: 1, t: 'x' })`, 'OUTER().a'],
   computed: ['', 'const OUTER = computed(() => out() + 100)', 'OUTER()'],
   fn: ['', 'function OUTER(): number { return 100 }', 'OUTER()'],
   arrow: ['', 'const OUTER = (): number => 100', 'OUTER()'],
   arrow1: ['', 'const OUTER = (x: number): number => x + 100', 'OUTER(1)'],
   functionByName: ['', 'const OUTER = three', 'OUTER()'],
-  signalOfWords: ['', `const OUTER = signal<Mood>('calm')`, `OUTER() === 'calm' ? 'y' : 'n'`],
+  signalOfWords: ['', `const OUTER = cell<Mood>('calm')`, `OUTER() === 'calm' ? 'y' : 'n'`],
   elementHelper: ['', 'const OUTER = (r: Row) => <Text>{r.t}</Text>', `<>{OUTER({ a: 1, t: 'x' })}</>`],
   moduleElementHelper: ['const OUTER = (r: Row) => <Text>{r.t}</Text>', '', `<>{OUTER({ a: 1, t: 'x' })}</>`],
 }
@@ -214,13 +219,17 @@ const INNER: Record<string, string> = {
 
 const HELPER = 'function helper(INNER: number): number { return INNER + 1 }'
 
+/** The name of a binding in native code: a runtime's name is another one there (`compact_`). A key keeps it. */
+const bindingName = (name: string): string => (isRuntimeName(name) ? `${name}_` : name)
+
 const isDeclaration = (line: string): boolean => /^(@ViewBuilder )?(private|fun|func|let|var|val|\s*(private )?(let|var|val|func|fun|@State private var|override)) /.test(line)
 
 /** An accessor of a property that is read through a second name stands on lines of its own. */
 const withoutAccessors = (text: string): string[] => text.split('\n').filter((line) => line.trim() !== '' && !/^\s+(get\(\)|set\()/.test(line))
 
 /** What the module declares is reached through a second name (`__pyreonFn_size`) where the native scope hides it. */
-function compareWithSecondName(name: string, same: string, other: string): readonly [string, string] | undefined {
+function compareWithSecondName(written: string, same: string, other: string): readonly [string, string] | undefined {
+  const name = bindingName(written)
   const second = `__pyreonFn_${name}`
   if (!same.includes(second)) return firstOf(withoutAccessors(same), withoutAccessors(other.replaceAll(OTHER, name)), () => false)
   const declared = new RegExp(`\\n[^\\n]*(?:private (?:let|var|val|func|fun) )${second}[\\s\\S]*?(?=\\n\\S|$)`, 'g')
@@ -246,7 +255,8 @@ export function componentPairs(name: string): Pair[] {
           word(word(placed(rest, read), 'READ', word(read, 'OUTER', outer)), 'INNER', name),
           '}',
         ].join('\n'),
-      compare: (same, other) => compareWithSecondName(name, same, other),
+      // A type has its own name in native code, as a key has.
+      compare: (same, other) => (outerKind === 'enumeration' && bindingName(name) !== name ? compareKey(name, same, other) : compareWithSecondName(name, same, other)),
     })),
   )
 }
@@ -271,12 +281,12 @@ export function copiedPairs(name: string): Pair[] {
 // ---------------------------------------------------------------------------
 // The body of a store's action, of a model's action and of a function of the file.
 
-const BODY_IMPORTS = `import { computed, signal } from '@pyreon/reactivity'
+const BODY_IMPORTS = `import { computed, signal as cell } from '@pyreon/reactivity'
 import { defineStore } from '@pyreon/store'
 import { model } from '@pyreon/state-tree'
 import { Text } from '@pyreon/primitives'
 interface Row { a: number; t: string }
-const rows = signal<Row[]>([{ a: 1, t: 'x' }])
+const rows = cell<Row[]>([{ a: 1, t: 'x' }])
 `
 
 type Outer = Readonly<Record<string, readonly [declaration: string, read: string]>>
@@ -290,16 +300,16 @@ const OF_THE_MODULE: Outer = {
   moduleMap: ['const OUTER = new Map<string, number>()', 'OUTER.size'],
   moduleFn: ['function OUTER(): number { return 100 }', 'OUTER()'],
   moduleArrow1: ['const OUTER = (x: number): number => x + 100', 'OUTER(1)'],
-  moduleSignal: ['const OUTER = signal(100)', 'OUTER()'],
-  moduleSignalText: [`const OUTER = signal('m')`, 'OUTER().length'],
+  moduleSignal: ['const OUTER = cell(100)', 'OUTER()'],
+  moduleSignalText: [`const OUTER = cell('m')`, 'OUTER().length'],
   moduleComputed: ['const OUTER = computed(() => rows().length + 100)', 'OUTER()'],
 }
 
 const OF_THE_STORE: Outer = {
-  signal: ['const OUTER = signal(100)', 'OUTER()'],
-  signalText: [`const OUTER = signal('m')`, 'OUTER().length'],
-  signalList: ['const OUTER = signal<number[]>([100])', 'OUTER().length'],
-  signalRow: [`const OUTER = signal<Row>({ a: 1, t: 'x' })`, 'OUTER().a'],
+  signal: ['const OUTER = cell(100)', 'OUTER()'],
+  signalText: [`const OUTER = cell('m')`, 'OUTER().length'],
+  signalList: ['const OUTER = cell<number[]>([100])', 'OUTER().length'],
+  signalRow: [`const OUTER = cell<Row>({ a: 1, t: 'x' })`, 'OUTER().a'],
   computed: ['const OUTER = computed(() => out() + 100)', 'OUTER()'],
   fn: ['const OUTER = (): number => 100', 'OUTER()'],
   fn1: ['const OUTER = (x: number): number => x + 100', 'OUTER(1)'],
@@ -394,7 +404,7 @@ function fileWithActions({ name, isMember }: Place, { module, member, parameter,
   if (name === 'store') {
     return `${BODY_IMPORTS}${module}
 const useBag = defineStore('bag', () => {
-  const out = signal(0)
+  const out = cell(0)
   ${member}
   const act = (${parameter}): void => { ${first} }
   const act2 = (): void => { ${second} }
@@ -410,18 +420,22 @@ const bag = model({ state: { out: 0${isMember ? `, ${member}` : ''} } })
 export function App() { return <Text>{bag.out()}</Text> }`
   }
 
-  return `${BODY_IMPORTS}const out = signal(0)
+  return `${BODY_IMPORTS}const out = cell(0)
 ${module}
 function act(${parameter}): void { ${first} }
 function act2(): void { ${second} }
 export function App() { return <Text>{out()}</Text> }`
 }
 
+/** A key that no binding can hide: only a key has this name in native code. */
+const compareKey = (name: string, same: string, other: string): readonly [string, string] | undefined => firstOf(word(same, name, OTHER).split('\n'), other.split('\n'), () => false)
+
 /**
  * A field of a model is read as `self.size` on iOS and as `this@Bag.size` on Android where a nearer binding has its
  * name, and by its bare name elsewhere.
  */
 function compareField(name: string, isHidden: boolean, same: string, other: string): readonly [string, string] | undefined {
+  if (bindingName(name) !== name) return compareKey(name, same, other)
   const should = other.split('\n')
   const second = should.findIndex((line) => line.includes('act2('))
 
@@ -460,7 +474,7 @@ export function bodyPairs(name: string): Pair[] {
               })
             },
             compare: (same, other) =>
-              isField ? compareField(name, parameter !== '' || bodyKind.startsWith('within'), same, other) : firstOf(same.split('\n'), other.replaceAll(OTHER, name).split('\n'), () => false),
+              place.isMember && bindingName(name) !== name ? compareKey(name, same, other) : isField ? compareField(name, parameter !== '' || bodyKind.startsWith('within'), same, other) : firstOf(same.split('\n'), other.replaceAll(OTHER, bindingName(name)).split('\n'), () => false),
           },
         ]
       }),
@@ -471,12 +485,12 @@ export function bodyPairs(name: string): Pair[] {
 // ---------------------------------------------------------------------------
 // A prop read as `props.size`, which binds nothing in the source, beside a binding of its name.
 
-const PROP_IMPORTS = `import { computed, effect, signal } from '@pyreon/reactivity'
+const PROP_IMPORTS = `import { computed, effect, signal as cell } from '@pyreon/reactivity'
 import { For, onMount } from '@pyreon/core'
 import { Button, Stack, Text } from '@pyreon/primitives'
 interface Row { a: number; t: string }
-const out = signal(0)
-const rows = signal<Row[]>([{ a: 1, t: 'x' }])
+const out = cell(0)
+const rows = cell<Row[]>([{ a: 1, t: 'x' }])
 `
 
 const PROP: Readonly<Record<string, readonly [type: string, read: string]>> = {
@@ -524,6 +538,7 @@ function compareProp(name: string, useKind: string, same: string, other: string)
   const second = `__pyreonProp_${name}`
   // The type of an element is a parameter of the view: `IdContent`.
   const elementOf = (prop: string): string => `${prop.charAt(0).toUpperCase()}${prop.slice(1)}Content`
+  if (bindingName(name) !== name) return compareKey(name, same.replaceAll(elementOf(name), elementOf(OTHER)), other)
 
   return firstOf(
     same
