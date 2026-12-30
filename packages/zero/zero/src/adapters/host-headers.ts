@@ -80,7 +80,7 @@ const framesFor = (plan: SecurityPlan, path: string): FrameHeaders[] => [
  * 3. The last list that a stopped build printed.
  *
  * A printed line repeats a policy that stands above it, with a list of `frames`. A line of the app that does the same counts
- * as printed: nothing tells the two apart.
+ * as printed, also with the `'none'` of `security` at `…/index.html`: nothing tells the two apart.
  */
 function policyOfForm(values: readonly string[], frame: FrameHeaders, frames: readonly FrameHeaders[]): string {
   const policies = values.flatMap((value) => value.split(',')).map((policy) => {
