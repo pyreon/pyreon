@@ -1,6 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
-import { getSpan, isCallTo, isCallToAny } from '../../utils/ast'
-import { browserCalls } from '../../utils/browser-calls'
+import { getSpan, isCallToAny } from '../../utils/ast'
+import { browserCalls, waitingCallback } from '../../utils/browser-calls'
 import { compatLayerOf } from '../../utils/compat-layer'
 import { collectEventOnlyFunctions } from '../../utils/deferred-callbacks'
 import { isTestFile } from '../../utils/file-roles'
@@ -88,7 +88,6 @@ export const noDomInSetup: Rule = {
     // Per-function depth bumps from early-return guards — popped on exit.
     const earlyReturnStack: number[] = []
     let eventOnly: WeakSet<object> | undefined
-    // The second argument of `watch(source, callback)`. The source is read in the setup.
     const watchCallbacks = new WeakSet<object>()
     function pushFunctionScope(node: any) {
       const body = node?.body
@@ -120,7 +119,8 @@ export const noDomInSetup: Rule = {
       'ArrowFunctionExpression:exit': popFunctionScope,
       CallExpression(node: any) {
         if (isCallToAny(node, RUNS_LATER)) safeDepth++
-        if (isCallTo(node, 'watch') && node.arguments[1]) watchCallbacks.add(node.arguments[1])
+        const callback = waitingCallback(node)
+        if (callback) watchCallbacks.add(callback)
 
         if (safeDepth > 0) return
 

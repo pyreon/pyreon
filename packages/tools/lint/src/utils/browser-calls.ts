@@ -8,6 +8,7 @@
  * `createComputed` and `createMemo`, Svelte's `onDestroy` and React's `useMemo`
  * and `useState`.
  */
+import { isCallTo } from './ast'
 import { type CompatLayer, isLayerImport } from './compat-layer'
 import { unwrapExpression } from './padding'
 
@@ -58,6 +59,31 @@ function hasOption(options: any, key: string, value: string): boolean {
   const { properties = [] } = unwrapExpression(options) ?? {}
 
   return properties.some((p: any) => (p.key?.name ?? p.key?.value) === key && unwrapExpression(p.value).value === value)
+}
+
+/** Does this object of options say `immediate`? What cannot be read may say it, and the last word counts. */
+function isImmediate(options: any): boolean {
+  if (options === undefined) return false
+  const object = unwrapExpression(options)
+  if (object.type !== 'ObjectExpression') return true
+  let found = false
+  for (const property of object.properties) {
+    if (property.type !== 'Property' || property.computed) found = true
+    else if ((property.key.name ?? property.key.value) === 'immediate') found = unwrapExpression(property.value).value !== false
+  }
+
+  return found
+}
+
+/**
+ * The callback of `watch(source, callback)`, which waits for a change. The source is read in the setup, and with
+ * `{ immediate: true }` the callback runs there too: `undefined` then.
+ */
+export function waitingCallback(node: any): any {
+  if (!isCallTo(node, 'watch')) return undefined
+  const [, callback, options] = node.arguments
+
+  return isImmediate(options) ? undefined : callback
 }
 
 /** The calls of this file that name browser-only code. `layer` is the compat layer that runs the file. */

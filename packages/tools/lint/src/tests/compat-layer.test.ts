@@ -99,11 +99,13 @@ describe('the layer of a project', () => {
     expect(projectLayers(project({ vite: configWith("{ compat: 'react' }"), files, file: 'packages/ui/src/Button.tsx' }))).toEqual([])
   })
 
+  // Without the Vue layer: beside that one the types of Pyreon do not count.
+  const two = ['react', 'preact'] as const
   const types = (source: string, more = ''): string => `{ "compilerOptions": { "jsxImportSource": "${source}" }${more} }`
   it.each([
     ['Pyreon in tsconfig.json', { 'tsconfig.json': types('@pyreon/core') }, []],
     ['a layer in tsconfig.json', { 'tsconfig.json': types('@pyreon/vue-compat') }, ['vue']],
-    ['React itself, which does not name the layer', { 'tsconfig.json': types('react') }, both],
+    ['React itself, which does not name the layer', { 'tsconfig.json': types('react') }, two],
     ['comments and commas at the end', { 'tsconfig.json': `// types\n{ "compilerOptions": { /* ours */ "jsxImportSource": "@pyreon/core", }, }` }, []],
     ['a config that it extends', { 'tsconfig.json': '{ "extends": "./base" }', 'base.json': types('@pyreon/core') }, []],
     ['the last of two that it extends', { 'tsconfig.json': '{ "extends": ["./a.json", "./b.json"] }', 'a.json': types('react'), 'b.json': types('@pyreon/core') }, []],
@@ -112,21 +114,35 @@ describe('the layer of a project', () => {
       { 'tsconfig.json': '{ "extends": "@acme/types/app" }', 'node_modules/@acme/types/package.json': '{ "exports": { "./app": "./app.json" } }', 'node_modules/@acme/types/app.json': types('@pyreon/core') },
       [],
     ],
-    ['a package that is not installed', { 'tsconfig.json': '{ "extends": "@acme/none" }' }, both],
-    ['two that extend each other', { 'tsconfig.json': '{ "extends": "./a.json" }', 'a.json': '{ "extends": "./tsconfig.json" }' }, both],
+    ['a package that is not installed', { 'tsconfig.json': '{ "extends": "@acme/none" }' }, two],
+    ['two that extend each other', { 'tsconfig.json': '{ "extends": "./a.json" }', 'a.json': '{ "extends": "./tsconfig.json" }' }, two],
     [
       'the config of the app beside it, as in the templates of Vite',
       { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.app.json" }] }', 'tsconfig.node.json': '{}', 'tsconfig.app.json': types('@pyreon/core') },
       [],
     ],
-    ['another package that it refers to', { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./core" }] }', 'core/tsconfig.json': types('@pyreon/core') }, both],
+    ['another package that it refers to', { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./core" }] }', 'core/tsconfig.json': types('@pyreon/core') }, two],
     ['the nearest of two', { 'tsconfig.json': types('@pyreon/core'), 'src/tsconfig.json': types('@pyreon/react-compat') }, ['react']],
-    ['a file that is no JSON', { 'tsconfig.json': 'compilerOptions:' }, both],
-    ['nothing in it', { 'tsconfig.json': '' }, both],
-    ['values that no tsconfig has', { 'tsconfig.json': '{ "extends": [1, null], "files": [], "references": [null, "a", { "path": 2 }] }' }, both],
-    ['null', { 'tsconfig.json': 'null' }, both],
+    ['a file that is no JSON', { 'tsconfig.json': 'compilerOptions:' }, two],
+    ['nothing in it', { 'tsconfig.json': '' }, two],
+    ['values that no tsconfig has', { 'tsconfig.json': '{ "extends": [1, null], "files": [], "references": [null, "a", { "path": 2 }] }' }, two],
+    ['null', { 'tsconfig.json': 'null' }, two],
   ] as const)('without a Vite config, it is by %s', (_name, files, expected) => {
-    expect(projectLayers(project({ dependencies: both, files }))).toEqual(expected)
+    expect(projectLayers(project({ dependencies: two, files }))).toEqual(expected)
+  })
+
+  it('is by package.json where Vue code has the types of Pyreon', () => {
+    const files = { 'tsconfig.json': types('@pyreon/core') }
+    const inVue = project({ dependencies: ['vue'], files })
+    expect(projectLayers(inVue)).toEqual(['vue'])
+    expect(compatLayerOf(inVue, '')).toBe('vue')
+    expect(compatLayerOf(inVue, '/** @jsxImportSource @pyreon/core */\n')).toBeNull()
+    expect(projectLayers(project({ dependencies: ['vue'], files, vite: configWith('') }))).toEqual([])
+    const nearer = { 'tsconfig.json': types('@pyreon/react-compat'), 'src/tsconfig.json': types('@pyreon/core') }
+    expect(projectLayers(project({ dependencies: ['vue'], files: nearer }))).toEqual(['vue'])
+    const several = project({ dependencies: both, files })
+    expect(compatLayerOf(several, "import { ref } from 'vue'")).toBe('vue')
+    expect(compatLayerOf(several, "import { signal } from '@pyreon/reactivity'")).toBeNull()
   })
 
   it('is what the Vite config says before the types', () => {

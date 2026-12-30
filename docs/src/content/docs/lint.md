@@ -379,7 +379,7 @@ With `pyreon({ compat: 'react' })` in the Vite config the app is React code, and
 | `no-onchange` | Silent with every layer. React and Preact call `onChange` on each keystroke, and in Vue, Solid and Svelte it is the browser's own change event. |
 | `no-map-in-jsx`, `no-ternary-conditional`, `no-and-conditional`, `prefer-show-over-display` | Silent with every layer except `solid`, which has a `<For>` and a `<Show>` too. |
 | `no-props-destructure` | Silent with every layer except `solid`. A component that [`nativeCompat()`](/docs/native-compat) gets is still checked: it runs once and cannot use the hooks of the layer. |
-| `no-window-in-ssr`, `no-dom-in-setup` | `useEffect` and its relatives, Vue's `onMounted`, Solid's `createEffect` and Svelte's `afterUpdate` are safe, like `onMount`. |
+| `no-window-in-ssr`, `no-dom-in-setup` | `useEffect` and its relatives, Vue's `onMounted`, Solid's `createEffect` and Svelte's `afterUpdate` are safe, like `onMount`. So is the callback of `watch`, but not with `{ immediate: true }`, which runs it in the setup, or with options that the linter cannot read. |
 | `no-missing-cleanup`, `require-abort-on-unmount` | Solid's `onCleanup` and Svelte's `onDestroy` count as the cleanup, in `onMount` or beside it. In Solid the advice is `onCleanup`, because `onMount` takes no cleanup there. |
 | `no-raw-addeventlistener`, `no-raw-localstorage` | Silent with every layer. `useEventListener` and `useStorage` work there too, [once for each run of the body](/docs/native-compat#without-nativecompat), but what the framework has for this is right. |
 | `no-raw-setinterval` | Silent with every layer except `svelte`. |
@@ -392,10 +392,10 @@ A name that comes from a file of your own does not say whose it is. With `import
 
 The linter reads the Vite config and does not run it. Where that does not say which layer it is, the types of the JSX do, and then `package.json`. This is the case for a package of components beside the app, which has no Vite config, and for an option that the config computes, as in `compat: process.env.LAYER`:
 
-1. `jsxImportSource` in `tsconfig.json`, also in one that it extends: `@pyreon/core` is Pyreon, `@pyreon/react-compat` is React.
+1. `jsxImportSource` in `tsconfig.json`, also in one that it extends: `@pyreon/core` is Pyreon, `@pyreon/react-compat` is React. Vue code works with the types of `@pyreon/core` too, so with `@pyreon/vue-compat` in `package.json` they do not count and the next step decides.
 2. The compat package in `package.json`, also in `devDependencies`: with `@pyreon/react-compat` there the code counts as React. When there are several, a file goes by the framework that it imports.
 
-If the linter takes a package for React that you wrote for Pyreon, set `"jsxImportSource": "@pyreon/core"` in its `tsconfig.json`. [Atlas](/docs/atlas#a-project-with-a-compat-layer) runs the Vite config, so it always has the real option. The two can differ only where the option is computed.
+If the linter takes a package for React that you wrote for Pyreon, set `"jsxImportSource": "@pyreon/core"` in its `tsconfig.json`. If it takes one for Vue, begin its files with the comment below. [Atlas](/docs/atlas#a-project-with-a-compat-layer) runs the Vite config, so it always has the real option. The two can differ only where the option is computed.
 
 What you set by its id wins: `"pyreon/no-onchange": "error"` under `rules` turns the rule on in a project on a layer too. A preset or a group does not.
 

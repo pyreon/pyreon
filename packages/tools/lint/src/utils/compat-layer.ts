@@ -12,7 +12,7 @@
  * does. Without that it is the layer that `package.json` names, and the
  * framework that the file imports when it names several.
  */
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { SizedMap } from '@pyreon/sized-map'
 import { parseSync } from 'oxc-parser'
 import type { RuleMeta } from '../types'
@@ -98,12 +98,22 @@ function nearest<T>(folder: string, top: string, read: (folder: string) => T | u
 /** folder → what the configs from there up to the folder of its package say. */
 const configured = aboutProjects(new SizedMap<string, CompatLayer | null | undefined>({ maxEntries: 500 }))
 
+/**
+ * What the types of the JSX in `folder` say. Those of `@pyreon/core` fit Vue code as well, and a package without a Vite
+ * config has nothing else to go by, so beside the Vue layer in `package.json` they do not say whose code it is.
+ */
+function layerOfTypes(folder: string, top: string): CompatLayer | null | undefined {
+  const layer = nearest(folder, top, (at) => layerOfJsxSource(tsconfigJsxSource(at)))
+
+  return layer === null && isProjectDependency(join(top, 'package.json'), '@pyreon/vue-compat') ? undefined : layer
+}
+
 /** One package can hold several apps, `apps/shop/vite.config.ts` and `apps/admin/vite.config.ts`: the nearest config counts. */
 function configuredLayer(folder: string, top: string): CompatLayer | null | undefined {
   if (configured.has(folder)) return configured.get(folder)
   const config = nearest(folder, top, viteConfig)
   const said = config && readLayer(config.file, config.source)
-  const layer = said === undefined ? nearest(folder, top, (at) => layerOfJsxSource(tsconfigJsxSource(at))) : said
+  const layer = said === undefined ? layerOfTypes(folder, top) : said
   configured.set(folder, layer)
 
   return layer

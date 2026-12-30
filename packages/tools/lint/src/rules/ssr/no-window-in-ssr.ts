@@ -1,6 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isCallTo } from '../../utils/ast'
-import { browserCalls } from '../../utils/browser-calls'
+import { browserCalls, waitingCallback } from '../../utils/browser-calls'
 import { isClientOnlyPath, isTestFile } from '../../utils/file-roles'
 import { compatLayerOf } from '../../utils/compat-layer'
 import { collectEventOnlyFunctions } from '../../utils/deferred-callbacks'
@@ -599,18 +599,10 @@ export const noWindowInSsr: Rule = {
         // `watch(source, cb)` — the SOURCE arg is evaluated synchronously
         // at setup time (to track signals) so browser-global access inside
         // it is NOT safe. Only the CALLBACK arg fires deferred. Pre-mark
-        // the second arg so the ArrowFn/FunctionExpression visitor bumps
+        // it so the ArrowFn/FunctionExpression visitor bumps
         // safeDepth only there — not across the whole CallExpression.
-        if (isCallTo(node, 'watch')) {
-          const cb = node.arguments?.[1]
-          if (
-            cb?.type === 'ArrowFunctionExpression' ||
-            cb?.type === 'FunctionExpression' ||
-            cb?.type === 'FunctionDeclaration'
-          ) {
-            watchCallbackNodes.add(cb)
-          }
-        }
+        const callback = waitingCallback(node)
+        if (callback) watchCallbackNodes.add(callback)
       },
       'CallExpression:exit'(node: any) {
         if (

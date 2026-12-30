@@ -371,6 +371,27 @@ describe('a browser global', () => {
     expect(rules('watch', 'watch(() => {\n    …\n  }, () => {})')).toEqual(RULES)
   })
 
+  it.each([
+    ['{ immediate: true }', RULES],
+    ["{ flush: 'post', 'immediate': true as const }", RULES],
+    ['{ immediate }', RULES],
+    ['{ immediate: props.open }', RULES],
+    ['{ [name]: true }', RULES],
+    ['{ immediate: false, ...options }', RULES],
+    ['options', RULES],
+    ['...options', RULES],
+    ['{}', []],
+    ['{ deep: true }', []],
+    ['{ immediate: false }', []],
+    ['{ ...options, immediate: false as const }', []],
+  ])('runs in the setup when the options of a watcher say immediate, or may say it: %s', (options, expected) => {
+    const call = `watch(() => props.open, () => {\n    …\n  }, ${options})`
+    expect(rulesOf(inLayer('vue'), inWatcher('watch', call), ANY)).toEqual(expected)
+    // Pyreon's own `watch` has the option too.
+    const inPyreon = inWatcher('watch', call).replace("'vue'", "'@pyreon/reactivity'")
+    expect(rulesOf(project({}), inPyreon, ANY).filter((rule) => RULES.includes(rule))).toEqual(expected)
+  })
+
   it('is on the page after nextTick, which a server runs too', () => {
     expect(rulesOf(inLayer('vue'), useIn('nextTick', 'vue'), ANY)).toEqual(['no-window-in-ssr'])
   })
