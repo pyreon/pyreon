@@ -9,8 +9,8 @@ import type { Samples } from '@pyreon/test-utils/follows'
 import { follows, summary } from '@pyreon/test-utils/follows'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createCommands } from '../commands'
-import type { CommandPaletteProps } from '../components'
-import { CommandList, CommandPalette } from '../components'
+import type { CommandItemProps, CommandPaletteProps } from '../components'
+import { CommandItem, CommandList, CommandPalette } from '../components'
 import { createPalette } from '../palette'
 import type { Palette, PaletteOptions } from '../palette-types'
 import type { Commands } from '../types'
@@ -53,6 +53,19 @@ it('a <CommandList> of a layout of your own follows its props', async () => {
   const { class: look, virtualizeAfter, rowHeight } = samples
   const around = (list: unknown) => h(CommandPalette, { palette }, list as never)
   expect(summary(await follows<Look>(CommandList, { class: look, virtualizeAfter, rowHeight }, { around }))).toEqual([])
+})
+
+it('a <CommandItem> of a layout of your own follows its props, and has its own class name without one', async () => {
+  const item = palette.results()[0]!
+  const around = (row: unknown) => h(CommandPalette, { palette }, row as never)
+  const row: Samples<CommandItemProps> = { item: 'the row it is', class: ['one', 'two'], style: ['color: red', 'color: blue'], children: ['one', 'two'] }
+  expect(summary(await follows<CommandItemProps>(CommandItem, row, { around, props: { item } }))).toEqual([])
+
+  const root = document.body.appendChild(document.createElement('div'))
+  const end = mount(around(h(CommandItem, { item, class: undefined } as never)), root)
+  expect(document.querySelector('[role=option]')!.className).toBe('pcmd-item')
+  end()
+  root.remove()
 })
 
 it.each([
