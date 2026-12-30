@@ -93,6 +93,14 @@ describe('cpseStyled in real Chromium', () => {
     expect(getComputedStyle(inner).paddingTop).toBe('8px')
   })
 
+  it('RESPONSIVE: a side stays on top of a whole that changes at the next breakpoint', () => {
+    const Box = cpseStyled('div')
+    const el = mount(h(Box, { styles: { padding: [8, 16], paddingTop: 2 }, breakpoints: { base: 0, wide: 1 } })).firstElementChild as HTMLElement
+    const { paddingTop, paddingLeft } = getComputedStyle(el)
+
+    expect([paddingTop, paddingLeft]).toEqual(['2px', '16px'])
+  })
+
   it('DYNAMIC: signal value updates computed style with ZERO extra styler.resolve', () => {
     const Box = cpseStyled('div')
     const pad = signal(8)

@@ -73,8 +73,10 @@ const isResponsiveTheme = (t: ResponsiveStyleTheme): boolean => {
 }
 
 /** Expand a responsive theme into per-breakpoint flat themes (only the
- * breakpoints that actually carry a value). Mobile-first arrays map index→
- * sorted-breakpoint; breakpoint objects map by key; scalars land on the base. */
+ * breakpoints that change a value). Mobile-first arrays map index→
+ * sorted-breakpoint; breakpoint objects map by key; scalars land on the base.
+ * Each one has the last value of every key, as in `makeItResponsive`: its rules
+ * come later in the CSS, so a whole alone would win over a side from before. */
 function expandResponsive(
   t: ResponsiveStyleTheme,
   sorted: string[],
@@ -103,6 +105,11 @@ function expandResponsive(
     } else {
       put(sorted[0]!, prop, v) // scalar inside a responsive theme → base breakpoint
     }
+  }
+  let last: Record<string, unknown> = {}
+  for (const bp of sorted) {
+    const own = perBp.get(bp)
+    if (own) perBp.set(bp, (last = Object.assign({}, last, own)))
   }
 
   return perBp
