@@ -6,4 +6,4 @@
 
 An icon from raw markup that also has children keeps its glyph when a page from the server starts in the browser. Before, only the children were left.
 
-Upgrade: an icon prop that is `undefined` counts as not given, as in other components. Before, `style={undefined}` and `fill={undefined}` took the icon's default away. A component that hands its own props on, `<CheckIcon class={props.class} style={props.style} />`, now shows an icon that fills its container when it gets no `style`. Write `style={props.style ?? null}` there to leave the default style out, and `fill={props.fill ?? null}` for the fill.
+Upgrade: manual — an icon prop that is `undefined` counts as not given, as in other components. Before, `style={undefined}` and `fill={undefined}` took the icon's default away. A component that hands its own props on, `<CheckIcon class={props.class} style={props.style} />`, now shows an icon that fills its container when it gets no `style`. Write `style={props.style ?? null}` there to leave the default style out, and `fill={props.fill ?? null}` for the fill.
