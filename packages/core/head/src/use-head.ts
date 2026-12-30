@@ -4,7 +4,7 @@ import { effect, getContextOwner, isClient, onScopeDispose } from '@pyreon/react
 import { _address, _currentScope, _lasting } from '@pyreon/reactivity/internal'
 import type { HeadContextValue, HeadEntry, HeadTag, UseHeadInput } from './context'
 import { createHeadContext, HeadContext } from './context'
-import { syncDom } from './dom'
+import { enter, syncDom } from './dom'
 
 /**
  * Cast a strict tag interface to the internal props format, stripping
@@ -184,9 +184,6 @@ function appHead(): HeadContextValue | undefined {
   return ctx
 }
 
-/** The heads that said something so far. */
-let count = 0
-
 /**
  * Register head tags (title, meta, link, script, style, noscript, base, jsonLd)
  * for the current component.
@@ -203,8 +200,10 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
   const ctx = useContext(HeadContext) ?? appHead()
   if (!ctx) return
 
-  // Not the order of the writes: below a component that says something too, a nested head writes first.
-  ctx.since ??= count++
+  // A render to a string has no scope, also where a test gives it a document.
+  const scoped = isClient && _currentScope()
+  // Not at the write: below a component that says something too, a nested head writes first.
+  if (scoped) enter(ctx)
   const id = Symbol()
   const place = _lasting(useHead, input, () => ({}))
 
@@ -228,9 +227,8 @@ export function useHead(input: UseHeadInput | (() => UseHeadInput)): void {
     })
   }
 
-  // Not `onUnmount`, which a component whose setup throws after this call never reaches. A render to a string has no scope,
-  // also where a test gives it a document.
-  if (isClient && _currentScope()) {
+  // Not `onUnmount`, which a component whose setup throws after this call never reaches.
+  if (scoped) {
     onScopeDispose(() => {
       ctx.remove(id, place)
       syncDom(ctx)

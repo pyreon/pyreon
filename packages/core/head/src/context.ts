@@ -277,8 +277,8 @@ export interface HeadEntry {
 export interface HeadContextValue {
   /** @internal The page is still being hydrated: the tags of the server stay as they are. A write that came meanwhile is kept here. */
   waits?: true | (() => void) | undefined
-  /** @internal Its place among the heads of the document: the number of its first `useHead()`. */
-  since?: number | undefined
+  /** @internal The title it asked for last, with its `titleTemplate`. */
+  title?: string | undefined
   /** @internal Only the head of an island on a static page has it. */
   island?: string | undefined
   /**
@@ -346,6 +346,7 @@ export function createHeadContext(): HeadContextValue {
 
   function rebuild(): void {
     if (!dirty) return
+    dirty = false
 
     const keyed = new Map<string, HeadTag>()
     const unkeyed: HeadTag[] = []
@@ -367,7 +368,6 @@ export function createHeadContext(): HeadContextValue {
     cachedTitleTemplate = titleTemplate
     cachedHtmlAttrs = htmlAttrs
     cachedBodyAttrs = bodyAttrs
-    dirty = false
   }
 
   return {

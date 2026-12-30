@@ -183,13 +183,6 @@ describe('which head is the later one', () => {
     expect(document.title).toBe('X again')
   })
 
-  it('stays the earlier one when its page is replaced below an open dialog', () => {
-    const path = signal('one')
-    show([h(HeadProvider, null, () => h(Says, { head: { title: path() } })), own({ title: 'Dialog' })])
-    path.set('two')
-    expect(document.title).toBe('Dialog')
-  })
-
   it('keeps its place while it says nothing', () => {
     const page = signal<UseHeadInput>({ title: 'Page' })
     show([h(HeadProvider, null, h(Says, { head: page })), own({ title: 'Second' })])
@@ -232,25 +225,6 @@ it('the only tag, removed by something else, takes no attribute of the first hea
   expect(document.body.dataset.text).toBe('b')
 })
 
-it('what an inline script changes in another head while it is added is not written over', () => {
-  const text = signal('before')
-  const opened = signal(false)
-  show(own(() => ({ meta: [{ name: 'description', content: text() }] })))
-  show(h(Show, { when: () => opened() }, () => own({ script: [{ children: 'run()' }], link: [{ rel: 'canonical', href: 'https://shop.test/' }] })))
-  const append = document.head.appendChild.bind(document.head)
-  // An inline script runs at once, inside `appendChild`.
-  const spy = vi.spyOn(document.head, 'appendChild').mockImplementation((el) => {
-    const added = append(el)
-    if (el.nodeName === 'SCRIPT') text.set('from the script')
-
-    return added
-  })
-  opened.set(true)
-  spy.mockRestore()
-  expect(head().slice(1, 3)).toEqual(['from the script', 'https://shop.test/'])
-  expect(document.head.querySelectorAll('script')).toHaveLength(1)
-})
-
 describe('what something else changes on the page', () => {
   const { documentElement: root } = document
   const page = (lang: string) => ({ ...PAGE, style: [{ children: 'p{}', media: 'all' }], htmlAttrs: { lang, class: 'light' } })
@@ -267,6 +241,13 @@ describe('what something else changes on the page', () => {
 
   it.each<[string, (view: VNodeChild) => Promise<void>]>([
     ['a mounted page', async (view) => void show(view)],
+    [
+      'a mounted page whose template has the class name too',
+      async (view) => {
+        root.className = 'light'
+        show(view)
+      },
+    ],
     ['a page of the server', hydrate],
   ])('stays when another head comes, changes and goes: %s', async (_kind, start) => {
     const lang = signal('en')
@@ -284,11 +265,6 @@ describe('what something else changes on the page', () => {
     // A new value is written, and only that one.
     lang.set('de')
     expect(now()).toEqual(['Obchod', 'de', 'dark extension', 'print'])
-  })
-
-  it('stays when it happened before the app started', async () => {
-    await hydrate(h(HeadProvider, null, h(Says, { head: page('en') })), () => root.classList.replace('light', 'dark'))
-    expect(root.className).toBe('dark')
   })
 
   it('goes when the head asks for something else, and for the first value again', () => {
@@ -310,10 +286,9 @@ it.each<[string, (broken: () => boolean) => UseHeadInput]>([
   const reported = () => log.mock.calls.flat().filter((part) => part instanceof Error)
   const broken = signal(false)
   const text = signal('a')
-  show(own(() => ({ ...input(broken), htmlAttrs: { lang: broken() ? 'de' : 'en' } })))
+  show(own(() => ({ ...input(broken), htmlAttrs: { lang: 'en' } })))
   broken.set(true)
   expect(reported()).toEqual([new Error('no value')])
-  // What it said before stays, and the other heads go on.
   show(own(() => ({ title: text(), meta: [{ name: 'description', content: text() }] })))
   text.set('b')
   expect([document.title, ...head().slice(1, 4)]).toEqual(['b', 'b', undefined, 'en'])

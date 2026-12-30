@@ -2,7 +2,6 @@ import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { nativeCompat, onMount, provide, useContext } from '@pyreon/core'
 import { _countServerPart, _islandAlone, _notCounted, _placeCount, _showsChildren } from '@pyreon/core/internal'
 import { effect, isClient, onScopeDispose } from '@pyreon/reactivity'
-import { _currentScope } from '@pyreon/reactivity/internal'
 import type { HeadContextValue } from './context'
 import { createHeadContext, HEAD_ATTR, HeadContext } from './context'
 
@@ -22,8 +21,6 @@ export function provideHead(context?: HeadContextValue): HeadContextValue {
   // and `provide()` re-pushes the same ctx for the subtree (harmless: the
   // descendant `useContext` walk finds it identically via either frame).
   const given = context ?? useContext(HeadContext)
-  // Opened again after it was closed: it comes after the heads that are there.
-  if (context?.empty?.()) context.since = undefined
   const ctx = given ?? createHeadContext()
   ctx.island ??= _islandAlone()
   provide(HeadContext, ctx)
@@ -32,7 +29,7 @@ export function provideHead(context?: HeadContextValue): HeadContextValue {
   // then a tag of a later component looks stale, is removed and written again, and an
   // inline script runs twice.
   // pyreon-lint-disable-next-line pyreon/no-dom-in-setup -- in the browser only, and the tags are there before the app starts
-  if (!given && isClient && _currentScope() && document.querySelector(`[${HEAD_ATTR}]`)) {
+  if (!given && isClient && document.querySelector(`[${HEAD_ATTR}]`)) {
     ctx.waits = true
     // Another head of the page may write first: it leaves the tags of this one.
     _countServerPart(1)
