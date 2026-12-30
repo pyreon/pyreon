@@ -44,15 +44,18 @@ interface LinkedFn<T> extends LinkedSignal<T> {
 function peek<T>(this: LinkedFn<T>): T {
   return runUntracked(this._c)
 }
+
 function set<T>(this: LinkedFn<T>, value: T): void {
   // Settle the source first: a pending source change must not later discard
   // this write, which is the newer of the two.
   runUntracked(this._c)
   this._m.set({ v: value })
 }
+
 function update<T>(this: LinkedFn<T>, fn: (current: T) => T): void {
   this.set(fn(runUntracked(this._c)))
 }
+
 function dispose<T>(this: LinkedFn<T>): void {
   this._c.dispose()
   this._f?.dispose()
@@ -151,5 +154,6 @@ export function linked<S, T>(
   read.set = set
   read.update = update
   read.dispose = dispose
+
   return read
 }
