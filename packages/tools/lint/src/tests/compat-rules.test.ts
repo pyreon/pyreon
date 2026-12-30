@@ -335,6 +335,8 @@ describe('a browser global', () => {
     ['vue', 'vue', 'watchPostEffect'],
     ['vue', 'vue', 'onBeforeUnmount'],
     ['vue', 'vue', 'onUnmounted'],
+    ['vue', 'vue', 'onActivated'],
+    ['vue', 'vue', 'onDeactivated'],
     ['solid', 'solid-js', 'createEffect'],
     ['solid', 'solid-js', 'onMount as whenShown', 'whenShown'],
     ['svelte', 'svelte', 'onMount as whenShown', 'whenShown'],
@@ -354,6 +356,31 @@ describe('a browser global', () => {
     ['react', './my-hooks', 'useEffect'],
   ] as const)('is reported where a server runs it: %s, %s, %s', (layer, from, hook) => {
     expect(rulesOf(inLayer(layer), useIn(hook, from), ANY)).toEqual(RULES)
+  })
+
+  const inWatcher = (vue: string, call: string): string =>
+    `import { ${vue} } from 'vue'\nexport function Page(props) {\n  ${call.replace('…', "document.title = 'x'\n    document.querySelector('p')")}\n  return <p>text</p>\n}\n`
+
+  it('is safe in a watcher that Vue calls when the page has changed', () => {
+    const rules = (vue: string, call: string) => rulesOf(inLayer('vue'), inWatcher(vue, call), ANY)
+    expect(rules('watchEffect', "watchEffect(() => {\n    …\n  }, { flush: 'post' })")).toEqual([])
+    expect(rules('watchEffect', "watchEffect(() => {\n    …\n  }, { 'flush': 'post' as const })")).toEqual([])
+    expect(rules('watchEffect', "watchEffect(() => {\n    …\n  }, { flush: 'pre' })")).toEqual(RULES)
+    expect(rules('watchEffect', 'watchEffect(() => {\n    …\n  }, options)')).toEqual(RULES)
+    expect(rules('watch', 'watch(() => props.open, () => {\n    …\n  })')).toEqual([])
+    expect(rules('watch', 'watch(() => {\n    …\n  }, () => {})')).toEqual(RULES)
+  })
+
+  it('is on the page after nextTick, which a server runs too', () => {
+    expect(rulesOf(inLayer('vue'), useIn('nextTick', 'vue'), ANY)).toEqual(['no-window-in-ssr'])
+  })
+
+  it('is safe in what Solid’s on() gives to an effect', () => {
+    const rules = (call: string, body = "document.title = 'x'\n    document.querySelector('p')") =>
+      rulesOf(inLayer('solid'), `import { createEffect, createMemo, on } from 'solid-js'\nexport function Page(props) {\n  ${call.replace('…', body)}\n  return <p>text</p>\n}\n`, ANY)
+    expect(rules('createEffect(on(() => props.open, () => {\n    …\n  }))')).toEqual([])
+    expect(rules('createEffect(on([() => props.open, () => props.id], () => {\n    …\n  }, { defer: true }))')).toEqual([])
+    expect(rules('const title = createMemo(on(() => props.open, () => {\n    …\n  }))')).toEqual(RULES)
   })
 
   it('is safe under another name of the hook', () => {
@@ -395,6 +422,57 @@ describe('a browser global', () => {
     expect(findings(inLayer('react'), source)).toEqual(['no-window-in-ssr:7'])
     // To Vue it is a method like any other.
     expect(findings(inLayer('vue'), source)).toEqual(['no-window-in-ssr:4', 'no-window-in-ssr:7'])
+  })
+})
+
+describe('a listener in onMount', () => {
+  const ANY = ['error', 'warn']
+  const component = (imports: string, mount: string, beside = ''): string =>
+    `import { ${imports} } from '${imports.includes('Destroy') ? 'svelte' : 'solid-js'}'\nexport function Panel(props) {\n  onMount(() => {\n    props.target.addEventListener('resize', props.onResize)\n    ${mount}\n  })\n  ${beside}\n  return <p>text</p>\n}\n`
+  const remove = "() => props.target.removeEventListener('resize', props.onResize)"
+
+  it('is right with the cleanup of Solid, in it or beside it', () => {
+    expect(rulesOf(inLayer('solid'), component('onCleanup, onMount', `onCleanup(${remove})`), ANY)).toEqual([])
+    expect(rulesOf(inLayer('solid'), component('onCleanup, onMount', '', `onCleanup(${remove})`), ANY)).toEqual([])
+  })
+
+  it('is right with onDestroy of Svelte beside it', () => {
+    expect(rulesOf(inLayer('svelte'), component('onDestroy, onMount', '', `onDestroy(${remove})`), ANY)).toEqual([])
+    expect(rulesOf(inLayer('svelte'), component('onDestroy, onMount', `return ${remove}`), ANY)).toEqual([])
+  })
+
+  it('is right with onUnmount of Pyreon beside it', () => {
+    const source = component('onMount, onUnmount', '', `onUnmount(${remove})`).replace('solid-js', '@pyreon/core')
+    expect(rulesOf(project({}), source, ANY)).toEqual([])
+  })
+
+  it('is reported without one, also when another component has it', () => {
+    const other = `export function Other() {\n  onCleanup(() => {})\n  return <p>other</p>\n}\n`
+    expect(rulesOf(inLayer('solid'), component('onCleanup, onMount', '') + other, ANY)).toEqual(['no-missing-cleanup'])
+    expect(rulesOf(inLayer('svelte'), component('onDestroy, onMount', ''), ANY)).toEqual(['no-missing-cleanup'])
+    expect(rulesOf(project({}), component('onCleanup, onMount', '', `onCleanup(${remove})`).replace('solid-js', '@pyreon/core'), ANY)).toEqual(['no-missing-cleanup'])
+  })
+})
+
+describe('the advice about a cleanup', () => {
+  const source = (from: string): string =>
+    `import { onMount } from '${from}'\nexport function Page() {\n  onMount(() => {\n    fetch('/api')\n    addEventListener('scroll', save)\n  })\n  return <p>text</p>\n}\n`
+  const advice = (file: string, from: string): string =>
+    lintFile(file, source(from), allRules, { rules: { 'pyreon/no-missing-cleanup': 'warn', 'pyreon/require-abort-on-unmount': 'warn' } })
+      .diagnostics.map((d) => d.message)
+      .join('\n')
+
+  it('names onCleanup in Solid, whose onMount takes no cleanup', () => {
+    const text = advice(inLayer('solid'), 'solid-js')
+    expect(text).toContain('the component has no `onCleanup`')
+    expect(text).toContain('call `onCleanup(() => ac.abort())`')
+    expect(text).not.toMatch(/return/)
+  })
+
+  it.each([['Svelte', inLayer('svelte'), 'svelte'], ['Pyreon', project({}), '@pyreon/core']])('is to return it in %s', (_name, file, from) => {
+    const text = advice(file, from)
+    expect(text).toContain('without returning a cleanup function')
+    expect(text).toContain('`return () => ac.abort()`')
   })
 })
 

@@ -371,7 +371,7 @@ Library-scoped opt-in rules — every rule in `query`, `rx`, `i18n`, `storage`, 
 
 #### Projects on a compat layer
 
-With `pyreon({ compat: 'react' })` in the Vite config the app is React code, and React's own way is right in it. The linter reads that option, and these rules follow it:
+With `pyreon({ compat: 'react' })` in the Vite config the app is React code, and React's own way is right in it. The linter reads that option in the nearest Vite config, up to the folder of the package, and these rules follow it:
 
 | Rule | In a project on a layer |
 | --- | --- |
@@ -380,6 +380,7 @@ With `pyreon({ compat: 'react' })` in the Vite config the app is React code, and
 | `no-map-in-jsx`, `no-ternary-conditional`, `no-and-conditional`, `prefer-show-over-display` | Silent with every layer except `solid`, which has a `<For>` and a `<Show>` too. |
 | `no-props-destructure` | Silent with every layer except `solid`. A component that [`nativeCompat()`](/docs/native-compat) gets is still checked: it runs once and cannot use the hooks of the layer. |
 | `no-window-in-ssr`, `no-dom-in-setup` | `useEffect` and its relatives, Vue's `onMounted`, Solid's `createEffect` and Svelte's `afterUpdate` are safe, like `onMount`. |
+| `no-missing-cleanup`, `require-abort-on-unmount` | Solid's `onCleanup` and Svelte's `onDestroy` count as the cleanup, in `onMount` or beside it. In Solid the advice is `onCleanup`, because `onMount` takes no cleanup there. |
 | `no-raw-addeventlistener`, `no-raw-localstorage` | Silent with every layer. `useEventListener` and `useStorage` work there too, [once for each run of the body](/docs/native-compat#without-nativecompat), but what the framework has for this is right. |
 | `no-raw-setinterval` | Silent with every layer except `svelte`. |
 | `prefer-isserver`, `prefer-cx`, `prefer-style-modifier`, `prefer-use-is-active`, `no-inline-style-object`, `no-raw-css-string` | Silent with every layer: they suggest functions of Pyreon. |
@@ -389,13 +390,16 @@ With `pyreon({ compat: 'react' })` in the Vite config the app is React code, and
 
 A name that comes from a file of your own does not say whose it is. With `import { effect } from './state'`, rules such as `no-async-effect`, `no-imperative-effect-on-create` and `no-unbatched-updates` are silent in a project on a layer. Import it from the package of Pyreon, or set the rule by its id.
 
-A package without a Vite config, such as one of components beside the app, goes by its `package.json`: with `@pyreon/react-compat` there, also in `devDependencies`, its code counts as React. If you wrote the package for Pyreon and have the compat package only for a test, give it a `vite.config.ts` with `pyreon()` and no `compat`, or begin its files with `/** @jsxImportSource @pyreon/core */`.
+The linter reads the Vite config and does not run it. Where that does not say which layer it is, the types of the JSX do, and then `package.json`. This is the case for a package of components beside the app, which has no Vite config, and for an option that the config computes, as in `compat: process.env.LAYER`:
+
+1. `jsxImportSource` in `tsconfig.json`, also in one that it extends: `@pyreon/core` is Pyreon, `@pyreon/react-compat` is React.
+2. The compat package in `package.json`, also in `devDependencies`: with `@pyreon/react-compat` there the code counts as React. When there are several, a file goes by the framework that it imports.
+
+If the linter takes a package for React that you wrote for Pyreon, set `"jsxImportSource": "@pyreon/core"` in its `tsconfig.json`. [Atlas](/docs/atlas#a-project-with-a-compat-layer) runs the Vite config, so it always has the real option. The two can differ only where the option is computed.
 
 What you set by its id wins: `"pyreon/no-onchange": "error"` under `rules` turns the rule on in a project on a layer too. A preset or a group does not.
 
-A file that begins with `/** @jsxImportSource @pyreon/core */` is [written for Pyreon](/docs/native-compat), so every rule checks it as in any Pyreon app. A file that names a layer there, as in `/** @jsxImportSource @pyreon/react-compat */`, is on that layer in any project.
-
-A package without a Vite config, such as a package of components in a workspace, is on the layer that its `package.json` names. So is a project whose config computes the option.
+A file that begins with `/** @jsxImportSource @pyreon/core */` is [written for Pyreon](/docs/native-compat), so every rule checks it as in any Pyreon app. A file that names a layer there, as in `/** @jsxImportSource @pyreon/react-compat */`, counts as React code for the linter in any project. The comment does not put the file on the layer: only the option of the plugin does.
 
 ## Rules
 
@@ -627,7 +631,7 @@ Opt-in (`ᵒ`) rules below are off in `recommended`/`strict`/`app`/`lib` — ena
 
 | Rule                                    | Severity | Description                                                                       |
 | --------------------------------------- | -------- | ----------------------------------------------------------------------------------- |
-| `pyreon/no-missing-cleanup`             | warn     | `onMount` with timer/listener but no cleanup return                               |
+| `pyreon/no-missing-cleanup`             | warn     | `onMount` with timer/listener, and neither a cleanup that it returns nor an `onUnmount` |
 | `pyreon/no-mount-in-effect`             | warn     | `onMount()` inside `effect()` runs every re-execution                             |
 | `pyreon/no-effect-in-mount`             | info     | A pure reactive `effect()` inside `onMount()` belongs at setup                    |
 | `pyreon/no-dom-in-setup`                | warn     | DOM access in component setup — use `onMount`                                     |

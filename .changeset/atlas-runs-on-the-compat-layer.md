@@ -10,4 +10,4 @@ atlas verify
 # before: Cannot read properties of null (reading 'useState')
 ```
 
-`scan` and `verify` say when the Vite config of a project does not load, and what is then missing: its aliases and its layer.
+`scan` and `verify` say when the Vite config of a project does not load, and what is then missing: its aliases and its layer. In a workspace they also name the packages with another layer than the run: one run has one layer, so run `atlas verify` in each of them.

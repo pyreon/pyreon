@@ -176,6 +176,9 @@ rather than producing a catalog from nowhere.
 the Atlas config. A vite config that cannot be loaded is reported as a warning,
 and the components then run without the layer.
 
+One run has one layer: the one of the folder that it starts in. In a workspace a
+warning names the packages that have another one. Run `atlas verify` in each of them.
+
 ### Render extensions — what a scenario needs to render like your app
 
 A single `wrapper` holds one provider. Extensions COMPOSE, so packages can ship

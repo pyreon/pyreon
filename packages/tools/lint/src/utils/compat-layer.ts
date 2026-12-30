@@ -7,11 +7,12 @@
  * React to it, is wrong there. This module reads that option, so our tools go by
  * what the build does.
  *
- * A package without a Vite config that says it (a package of components beside
- * the app, or a config that computes the option) is taken by the layer that its
- * `package.json` names, and by the framework that the file imports when it
- * names several.
+ * Where no Vite config says it (a package of components beside the app, or a
+ * config that computes the option), `jsxImportSource` of the `tsconfig.json`
+ * does. Without that it is the layer that `package.json` names, and the
+ * framework that the file imports when it names several.
  */
+import { dirname, resolve } from 'node:path'
 import { SizedMap } from '@pyreon/sized-map'
 import { parseSync } from 'oxc-parser'
 import type { RuleMeta } from '../types'
@@ -20,6 +21,7 @@ import { importsOneOf } from './fix'
 import { nativeComponents } from './native-components'
 import { unwrapExpression } from './padding'
 import { aboutProjects, getNearestPackageName, isProjectDependency, packageFolder, viteConfig } from './project-deps'
+import { tsconfigJsxSource } from './tsconfig'
 
 export const COMPAT_LAYERS = ['react', 'preact', 'vue', 'solid', 'svelte'] as const
 
@@ -80,13 +82,28 @@ function readLayer(file: string, source: string): CompatLayer | null | undefined
   return said.size === 1 ? [...said][0] : undefined
 }
 
-/** package folder → what its Vite config says. */
+/** The layer whose JSX types `source` has, `null` for Pyreon's own, `undefined` when it says neither. */
+function layerOfJsxSource(source: string | undefined): CompatLayer | null | undefined {
+  return source === '@pyreon/core' ? null : COMPAT_LAYERS.find((layer) => source === `@pyreon/${layer}-compat`)
+}
+
+/** What `read` finds in `folder` or in the nearest folder above it, up to `top`. */
+function nearest<T>(folder: string, top: string, read: (folder: string) => T | undefined): T | undefined {
+  for (let at = folder; ; at = dirname(at)) {
+    const found = read(at)
+    if (found !== undefined || at === top || at === dirname(at)) return found
+  }
+}
+
+/** folder → what the configs from there up to the folder of its package say. */
 const configured = aboutProjects(new SizedMap<string, CompatLayer | null | undefined>({ maxEntries: 500 }))
 
-function configuredLayer(folder: string): CompatLayer | null | undefined {
+/** One package can hold several apps, `apps/shop/vite.config.ts` and `apps/admin/vite.config.ts`: the nearest config counts. */
+function configuredLayer(folder: string, top: string): CompatLayer | null | undefined {
   if (configured.has(folder)) return configured.get(folder)
-  const config = viteConfig(folder)
-  const layer = config && readLayer(config.file, config.source)
+  const config = nearest(folder, top, viteConfig)
+  const said = config && readLayer(config.file, config.source)
+  const layer = said === undefined ? nearest(folder, top, (at) => layerOfJsxSource(tsconfigJsxSource(at))) : said
   configured.set(folder, layer)
 
   return layer
@@ -95,32 +112,48 @@ function configuredLayer(folder: string): CompatLayer | null | undefined {
 /** The layers that may run the code of the package that `filePath` is in. Empty for a plain Pyreon project. */
 export function projectLayers(filePath: string): readonly CompatLayer[] {
   const folder = packageFolder(filePath)
-  const layer = folder === null ? undefined : configuredLayer(folder)
+  const layer = folder === null ? undefined : configuredLayer(dirname(resolve(filePath)), folder)
   if (layer !== undefined) return layer === null ? [] : [layer]
 
   return COMPAT_LAYERS.filter((name) => isProjectDependency(filePath, `@pyreon/${name}-compat`))
 }
 
-/** Comments and directives before the first statement. The JSX transform reads its pragma there and nowhere else. */
-const BEFORE_CODE = /^(?:\s|#!.*|\/\/.*|\/\*[\s\S]*?\*\/|'use \w+';?|"use \w+";?)*/
+/** What may stand above the first statement, apart from a block comment. */
+const ABOVE_CODE = /\s+|\/\/.*|#!.*|(['"])use \w+\1;?/y
+
+/** Where the first statement begins. The JSX transform reads its pragma in a comment above it and nowhere else. */
+function codeStart(source: string): number {
+  let at = 0
+  for (;;) {
+    ABOVE_CODE.lastIndex = at
+    if (ABOVE_CODE.test(source)) {
+      at = ABOVE_CODE.lastIndex
+      continue
+    }
+    const end = source.startsWith('/*', at) ? source.indexOf('*/', at + 2) : -1
+    if (end === -1) return at
+    at = end + 2
+  }
+}
 
 /** The package after `@jsxImportSource`, which says whom a single file is written for. `undefined` without one. */
 export function jsxSourceOf(source: string): string | undefined {
-  return /@jsxImportSource\s+([^\s*]+)/.exec(BEFORE_CODE.exec(source)?.[0] ?? '')?.[1]
+  return /@jsxImportSource\s+([^\s*]+)/.exec(source.slice(0, codeStart(source)))?.[1]
 }
 
 const IMPORTS = /\bfrom\s*['"]([^'"\n]+)['"]/g
 
 /**
  * The layer whose framework this file is written for, `null` for a file written for Pyreon. Its first comment can say it:
- * `@pyreon/core` in a compat app (docs, "Pyreon components in compat apps"), or a layer in any project.
+ * `@pyreon/core` in a compat app (docs, "Pyreon components in compat apps"), or the layer whose framework its author has
+ * in mind. That comment does not put a file on a layer, only the option of the plugin does.
  */
 export function compatLayerOf(filePath: string, source: string): CompatLayer | null {
   const jsxSource = jsxSourceOf(source)
-  const named = COMPAT_LAYERS.find((layer) => jsxSource === `@pyreon/${layer}-compat`)
-  if (named) return named
+  const named = layerOfJsxSource(jsxSource)
+  if (named !== undefined) return named
   const layers = projectLayers(filePath)
-  if (layers.length === 0 || jsxSource === '@pyreon/core') return null
+  if (layers.length === 0) return null
   // The plugin leaves the JSX of Pyreon's own packages alone. The example apps in this repo are not among them.
   if (/^@pyreon\/(?!example-)/.test(getNearestPackageName(filePath) ?? '')) return null
   if (layers.length === 1) return layers[0] ?? null

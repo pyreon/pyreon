@@ -5,7 +5,7 @@
 import { writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { COMPAT_LAYERS, compatLayerOf, projectLayers } from '../utils/compat-layer'
+import { COMPAT_LAYERS, compatLayerOf, jsxSourceOf, projectLayers } from '../utils/compat-layer'
 import { isCompiledByPyreon } from '../utils/compiled-by-pyreon'
 import { _resetProjectDepsCache } from '../utils/project-deps'
 import { configWith, project } from './compat-project'
@@ -77,6 +77,64 @@ describe('the layer of a project', () => {
     expect(projectLayers(file)).toEqual(['vue'])
   })
 
+  it('is that of the nearest Vite config, in a repository with one package.json', () => {
+    const files = {
+      'apps/shop/vite.config.ts': configWith("{ compat: 'react' }"),
+      'apps/admin/vite.config.ts': configWith(''),
+      'apps/help/vite.config.ts': configWith("{ compat: 'vue' }"),
+    }
+    const layersOf = (file: string, vite?: string) =>
+      projectLayers(project({ dependencies: both, files, file, ...(vite === undefined ? {} : { vite }) }))
+    expect(layersOf('apps/shop/src/pages/Cart.tsx')).toEqual(['react'])
+    expect(layersOf('apps/admin/src/Users.tsx')).toEqual([])
+    expect(layersOf('apps/help/Page.tsx')).toEqual(['vue'])
+    expect(layersOf('shared/Button.tsx')).toEqual(both)
+    // The one at the top is for what has none of its own.
+    expect(layersOf('shared/Button.tsx', configWith("{ compat: 'solid' }"))).toEqual(['solid'])
+    expect(layersOf('apps/admin/src/Users.tsx', configWith("{ compat: 'solid' }"))).toEqual([])
+  })
+
+  it('is not that of a config above the package', () => {
+    const files = { 'packages/ui/package.json': '{ "name": "ui" }' }
+    expect(projectLayers(project({ vite: configWith("{ compat: 'react' }"), files, file: 'packages/ui/src/Button.tsx' }))).toEqual([])
+  })
+
+  const types = (source: string, more = ''): string => `{ "compilerOptions": { "jsxImportSource": "${source}" }${more} }`
+  it.each([
+    ['Pyreon in tsconfig.json', { 'tsconfig.json': types('@pyreon/core') }, []],
+    ['a layer in tsconfig.json', { 'tsconfig.json': types('@pyreon/vue-compat') }, ['vue']],
+    ['React itself, which does not name the layer', { 'tsconfig.json': types('react') }, both],
+    ['comments and commas at the end', { 'tsconfig.json': `// types\n{ "compilerOptions": { /* ours */ "jsxImportSource": "@pyreon/core", }, }` }, []],
+    ['a config that it extends', { 'tsconfig.json': '{ "extends": "./base" }', 'base.json': types('@pyreon/core') }, []],
+    ['the last of two that it extends', { 'tsconfig.json': '{ "extends": ["./a.json", "./b.json"] }', 'a.json': types('react'), 'b.json': types('@pyreon/core') }, []],
+    [
+      'a package that it extends',
+      { 'tsconfig.json': '{ "extends": "@acme/types/app" }', 'node_modules/@acme/types/package.json': '{ "exports": { "./app": "./app.json" } }', 'node_modules/@acme/types/app.json': types('@pyreon/core') },
+      [],
+    ],
+    ['a package that is not installed', { 'tsconfig.json': '{ "extends": "@acme/none" }' }, both],
+    ['two that extend each other', { 'tsconfig.json': '{ "extends": "./a.json" }', 'a.json': '{ "extends": "./tsconfig.json" }' }, both],
+    [
+      'the config of the app beside it, as in the templates of Vite',
+      { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.app.json" }] }', 'tsconfig.node.json': '{}', 'tsconfig.app.json': types('@pyreon/core') },
+      [],
+    ],
+    ['another package that it refers to', { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./core" }] }', 'core/tsconfig.json': types('@pyreon/core') }, both],
+    ['the nearest of two', { 'tsconfig.json': types('@pyreon/core'), 'src/tsconfig.json': types('@pyreon/react-compat') }, ['react']],
+    ['a file that is no JSON', { 'tsconfig.json': 'compilerOptions:' }, both],
+    ['nothing in it', { 'tsconfig.json': '' }, both],
+    ['values that no tsconfig has', { 'tsconfig.json': '{ "extends": [1, null], "files": [], "references": [null, "a", { "path": 2 }] }' }, both],
+    ['null', { 'tsconfig.json': 'null' }, both],
+  ] as const)('without a Vite config, it is by %s', (_name, files, expected) => {
+    expect(projectLayers(project({ dependencies: both, files }))).toEqual(expected)
+  })
+
+  it('is what the Vite config says before the types', () => {
+    const files = { 'tsconfig.json': types('@pyreon/core') }
+    expect(projectLayers(project({ vite: configWith("{ compat: 'react' }"), files }))).toEqual(['react'])
+    expect(projectLayers(project({ vite: configWith('{ compat: mode }'), dependencies: ['react'], files }))).toEqual([])
+  })
+
   it('is what a relative path has', () => {
     expect(projectLayers(relative(process.cwd(), project({ vite: configWith("{ compat: 'vue' }") })))).toEqual(['vue'])
   })
@@ -111,5 +169,16 @@ describe('a file that says itself whom it is written for', () => {
   ])('is not Pyreon’s by %s', (_how, source) => {
     expect(compatLayerOf(inReact, source)).toBe('react')
     expect(compatLayerOf(plain, source)).toBeNull()
+  })
+
+  it.each([
+    ['comments that never end', '/*' + ' /*'.repeat(50_000), undefined],
+    ['many comments', `${'/**/ '.repeat(50_000)}// @jsxImportSource react`, 'react'],
+    ['many comments above one that never ends', `${'/**/ '.repeat(50_000)}/* @jsxImportSource react`, undefined],
+    ['a directive that never ends', `'use ${'a'.repeat(100_000)}`, undefined],
+  ])('is read in a moment with %s', (_what, source, expected) => {
+    const start = performance.now()
+    expect(jsxSourceOf(source)).toBe(expected)
+    expect(performance.now() - start).toBeLessThan(200)
   })
 })

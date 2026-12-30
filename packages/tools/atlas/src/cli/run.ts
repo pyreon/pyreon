@@ -68,6 +68,7 @@ import {
   workspacePackageDirs,
   mergeAlias,
   normalizeAlias,
+  otherLayersWarning,
   projectAlias,
   classifyLoadErrors,
   formatBrokenImports,
@@ -130,6 +131,8 @@ export interface ScanResult {
   alias?: readonly { find: string | RegExp; replacement: string }[]
   /** Set when the project's vite config exists but could not be read, so its aliases and its compat layer are not known. */
   aliasWarning?: string
+  /** Set when components of packages with another compat layer than this run ran in it: see `otherLayersWarning`. */
+  layerWarning?: string
   /** scenarios nothing examined. Not a pass; most scenarios are here today. */
   unverified: number
   guide: string
@@ -566,6 +569,9 @@ async function scanProject(
       readSource: (file) => readFileSync(file, 'utf8'),
     }).map((entry) => ({ ...entry, file: relative(cwd, entry.file) }))
 
+    // A scan that mounts nothing says nothing that a layer changes.
+    const layerWarning = mount ? await otherLayersWarning(resolve(cwd), producing, discoveredAlias.compat) : undefined
+
     const result: ScanResult = {
       components: graph.size(),
       scenarios: scenarios.length,
@@ -617,6 +623,7 @@ async function scanProject(
       ...(focusNote ? { focusNote } : {}),
       ...(alias.length > 0 ? { alias } : {}),
       ...(discoveredAlias.warning ? { aliasWarning: discoveredAlias.warning } : {}),
+      ...(layerWarning ? { layerWarning } : {}),
     }
 
     if (options.write !== false && graph.size() > 0) {
@@ -1174,6 +1181,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     // reading it after the counts is reading it too late.
     if (result.configError) problem('error', result.configError)
     if (result.aliasWarning) problem('warning', result.aliasWarning)
+    if (result.layerWarning) problem('warning', result.layerWarning)
     if (result.runtimeError) err(`${result.runtimeError}\n`)
     if (result.frameworkWarnings) err(`${noticeLines(et, formatFrameworkWarnings(result.frameworkWarnings)).join('\n')}\n`)
     reportSuppressedRequests(result)
@@ -1357,6 +1365,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       write: false,
     })
     if (result.aliasWarning) problem('warning', result.aliasWarning)
+    if (result.layerWarning) problem('warning', result.layerWarning)
 
     // A name that matched nothing is the failure this command most has to get
     // right: the counts for "your typo matched no components" and "everything

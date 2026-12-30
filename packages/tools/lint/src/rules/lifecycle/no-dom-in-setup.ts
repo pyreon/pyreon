@@ -36,12 +36,15 @@ export const noDomInSetup: Rule = {
       // the DOM exists. `renderEffect` is the signal-system equivalent of
       // `effect`. `requestAnimationFrame` only schedules its callback
       // inside a browser frame, so its body is always post-setup execution.
+      // `nextTick` calls back when the component is on the page. A server runs
+      // it as well: `no-window-in-ssr` reports that in a project with one.
       return (
         isCallTo(node, 'onMount') ||
         isCallTo(node, 'onUnmount') ||
         isCallTo(node, 'onCleanup') ||
         isCallTo(node, 'effect') ||
         isCallTo(node, 'renderEffect') ||
+        isCallTo(node, 'nextTick') ||
         isCallTo(node, 'requestAnimationFrame')
       )
     }
@@ -96,13 +99,15 @@ export const noDomInSetup: Rule = {
     // Per-function depth bumps from early-return guards — popped on exit.
     const earlyReturnStack: number[] = []
     let eventOnly: WeakSet<object> | undefined
+    // The second argument of `watch(source, callback)`. The source is read in the setup.
+    const watchCallbacks = new WeakSet<object>()
     function pushFunctionScope(node: any) {
       const body = node?.body
       const stmts = body?.type === 'BlockStatement' ? body.body : null
       let bumps = 0
       // The browser alone calls these: an event handler, a `ref`, a Portal's
       // `target` function (see `collectEventOnlyFunctions`).
-      if (eventOnly?.has(node) || (stmts && stmts.length > 0 && isEarlyReturnDocumentGuard(stmts[0]))) {
+      if (eventOnly?.has(node) || watchCallbacks.has(node) || (stmts && stmts.length > 0 && isEarlyReturnDocumentGuard(stmts[0]))) {
         bumps = 1
         safeDepth++
       }
@@ -126,6 +131,7 @@ export const noDomInSetup: Rule = {
       'ArrowFunctionExpression:exit': popFunctionScope,
       CallExpression(node: any) {
         if (isSafeContextCall(node)) safeDepth++
+        if (isCallTo(node, 'watch') && node.arguments[1]) watchCallbacks.add(node.arguments[1])
 
         if (safeDepth > 0) return
 

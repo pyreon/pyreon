@@ -1,5 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan } from '../../utils/ast'
+import { compatLayerOf } from '../../utils/compat-layer'
 
 /**
  * A `fetch` started in `onMount` with no `AbortController`.
@@ -17,6 +18,8 @@ import { getSpan } from '../../utils/ast'
  *     fetch(url, { signal: ac.signal }).then(...)
  *     return () => ac.abort()
  *   })
+ *
+ * Solid's `onMount` takes no cleanup: there it is `onCleanup(() => ac.abort())`.
  *
  * Only `fetch` directly inside an `onMount` callback is reported, and only
  * when neither a signal nor an abort appears in that callback.
@@ -43,6 +46,7 @@ export const requireAbortOnUnmount: Rule = {
           for (const c of v) if (mentions(c, want, depth + 1)) return true
         } else if (v && typeof v === 'object' && mentions(v, want, depth + 1)) return true
       }
+
       return false
     }
 
@@ -64,13 +68,18 @@ export const requireAbortOnUnmount: Rule = {
         if (!cb || (cb.type !== 'ArrowFunctionExpression' && cb.type !== 'FunctionExpression')) return
         if (!mentions(cb.body, isFetch)) return
         if (mentions(cb.body, isAbortish)) return
+        const isSolid = compatLayerOf(context.getFilePath(), context.getSourceText()) === 'solid'
+        const advice = isSolid
+          ? 'Create an `AbortController`, pass `{ signal }`, and call `onCleanup(() => ac.abort())`.'
+          : '`onMount` returns its cleanup — create an `AbortController`, pass `{ signal }`, and `return () => ac.abort()`.'
         context.report({
           message:
-            'This `fetch` runs in `onMount` with no AbortController, so an unmount before the response lands does not stop it: the `.then` still runs and writes into a disposed scope, and the whole component stays reachable until the request settles. `onMount` returns its cleanup — create an `AbortController`, pass `{ signal }`, and `return () => ac.abort()`.',
+            'This `fetch` runs in `onMount` with no AbortController, so an unmount before the response lands does not stop it: the `.then` still runs and writes into a disposed scope, and the whole component stays reachable until the request settles. ' + advice,
           span: getSpan(node),
         })
       },
     }
+
     return callbacks
   },
 }

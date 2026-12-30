@@ -3,11 +3,13 @@
  * only. A server render calls the component and none of these functions, in the
  * layer as in the original framework, so `document` is safe in them.
  *
- * Not in the list, because a server does run them: Vue's `watchEffect`, Solid's
- * `createRenderEffect`, `createComputed` and `createMemo`, Svelte's `onDestroy`
- * and React's `useMemo` and `useState`.
+ * Not in the list, because a server does run them: Vue's `watchEffect` (but for
+ * one with `flush: 'post'`) and `nextTick`, Solid's `createRenderEffect`,
+ * `createComputed` and `createMemo`, Svelte's `onDestroy` and React's `useMemo`
+ * and `useState`.
  */
 import { type CompatLayer, isLayerImport } from './compat-layer'
+import { unwrapExpression } from './padding'
 
 const REACT = ['useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useImperativeHandle']
 
@@ -21,6 +23,8 @@ const LAYER_HOOKS: Record<CompatLayer, readonly string[]> = {
     'onUpdated',
     'onBeforeUnmount',
     'onUnmounted',
+    'onActivated',
+    'onDeactivated',
     'watchPostEffect',
   ],
   solid: ['createEffect', 'onMount'],
@@ -47,6 +51,13 @@ function importedNames(program: any): Map<string, { module: string; name: string
   }
 
   return names
+}
+
+/** Does `{ flush: 'post' }` or another object of options say `value` for `key`? */
+function hasOption(options: any, key: string, value: string): boolean {
+  const { properties = [] } = unwrapExpression(options) ?? {}
+
+  return properties.some((p: any) => (p.key?.name ?? p.key?.value) === key && unwrapExpression(p.value).value === value)
 }
 
 /** The calls of this file that name browser-only code. `layer` is the compat layer that runs the file. */
@@ -76,7 +87,9 @@ export function browserCalls(program: any, layer: CompatLayer): BrowserCalls {
     browserOnly(node) {
       if (isReact && node.type === 'MethodDefinition' && LAYER_METHODS.has(node.key.name)) return [node.value]
       const hook = layerHook(node)
-      if (LAYER_HOOKS[layer].includes(hook)) return node.arguments
+      // Solid's usual form is `createEffect(on(count, fn))`: the effect alone calls what `on` gets.
+      if (LAYER_HOOKS[layer].includes(hook)) return node.arguments.flatMap((value: any) => (layerHook(value) === 'on' ? value.arguments : [value]))
+      if (hook === 'watchEffect' && hasOption(node.arguments[1], 'flush', 'post')) return node.arguments.slice(0, 1)
       // A server asks for the third argument, the snapshot for servers. Without one it asks for the second.
       if (hook === 'useSyncExternalStore') return node.arguments.slice(0, node.arguments.length > 2 ? 2 : 1)
 

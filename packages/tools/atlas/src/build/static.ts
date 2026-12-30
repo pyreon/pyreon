@@ -178,6 +178,7 @@ export async function buildStatic(options: BuildOptions = {}): Promise<BuildResu
     configPath = scan.configPath
     presets = scan.presets
     configTitle = scan.title
+    if (scan.layerWarning) process.stderr.write(`atlas: ${scan.layerWarning}\n`)
     // A config that was found and could not be used explains the absence of
     // everything it would have configured; silence here reads as "my config
     // does nothing" with no way to find out why.

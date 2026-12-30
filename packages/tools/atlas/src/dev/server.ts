@@ -128,6 +128,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
     // consequence (aliased imports fail) shows up as a broken component, and
     // pointing at the cause beats leaving that to be guessed.
     if (scan.aliasWarning) process.stderr.write(`atlas: ${scan.aliasWarning}\n`)
+    if (scan.layerWarning) process.stderr.write(`atlas: ${scan.layerWarning}\n`)
     // A config that was found and could not be used explains the absence of
     // everything it would have configured; silence here reads as "my config
     // does nothing" with no way to find out why.
