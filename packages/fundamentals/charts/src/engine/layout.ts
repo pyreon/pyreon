@@ -327,7 +327,7 @@ export function fitLine(names: string[], every: number, room: Double, fontSize: 
   }
   if (widest <= room) return { names, widths, room: widest }
   // How much of each name others share that look the same: nothing yet.
-  let shared = drawn.map(() => 0)
+  let shared = drawn.map((_) => 0)
   let alike = shared
   let line = drawn
   let length = room

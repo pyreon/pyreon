@@ -5474,7 +5474,7 @@ public func fitLine(_ names: [String], _ every: Int, _ room: Double, _ fontSize:
     if widest <= room {
       return NameLine(names: names, widths: widths, room: widest)
     }
-    var shared = drawn.map({ 0 })
+    var shared = drawn.map({ _ in 0 })
     var alike = shared
     var line = drawn
     var length = room

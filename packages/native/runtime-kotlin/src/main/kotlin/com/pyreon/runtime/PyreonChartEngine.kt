@@ -2432,7 +2432,7 @@ fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, me
     if (widest <= room) {
       return NameLine(names = names, widths = widths, room = widest)
     }
-    var shared = drawn.map({ 0L })
+    var shared = drawn.map({ _ -> 0L })
     var alike = shared
     var line = drawn
     var length = room
