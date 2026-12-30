@@ -177,7 +177,7 @@ export const splatParts = (path: string): Parts | null =>
   readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : readableName(part)))
 
 /** The forms of one name ({@link nameSource}), decoded. */
-const SAME_NAMES = String.raw`\((?:\?:)?((?:[^.*+?^${}()|[\]\\]|\\.)+)(?:\|\1)+\)`
+const SAME_NAMES = String.raw`\((?:\?:)?((?:[^.*+?^{}$()|[\]\\]|\\.)+)(?:\|\1)+\)`
 
 /** The glob {@link globTail} wrote `tail` for, which is decoded. */
 function globOfTail(tail: string): string | null {
