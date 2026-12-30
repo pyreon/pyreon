@@ -398,6 +398,12 @@ export type RouteMiddleware = (
  */
 export type BlockerFn = (to: ResolvedRoute, from: ResolvedRoute) => boolean | Promise<boolean>
 
+/** A blocker as the router holds it. @internal */
+export interface HeldBlocker extends BlockerFn {
+  /** Called by `destroy()`: the browser does not ask it any more when the page is left. */
+  _end?: () => void
+}
+
 export interface Blocker {
   /** Unregister this blocker so future navigations proceed freely. Idempotent. */
   dispose(): void
@@ -1171,7 +1177,7 @@ export interface RouterInstance extends Router {
   /** AbortController for the loaders of the page, also of its refreshes — aborted when a newer navigation reaches its own */
   _abortController: AbortController | null
   /** Registered navigation blockers */
-  _blockers: Set<BlockerFn>
+  _blockers: Set<HeldBlocker>
   /** The global guard that is asked behind the steps of the records, too (`_askAgain`). */
   _askAgain?: NavigationGuard
   /**

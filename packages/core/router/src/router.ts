@@ -38,6 +38,7 @@ import {
   type AfterEachHook,
   type Blocker,
   type BlockerFn,
+  type HeldBlocker,
   type BlockerOptions,
   type ComponentFn,
   type GuardNotFoundHost,
@@ -706,12 +707,6 @@ function removeUnloadBlocker(entry: UnloadBlocker): void {
   }
 }
 
-function removeRouterUnloadBlockers(router: RouterInstance): void {
-  for (const entry of _unloadBlockers) {
-    if (entry.router === router) removeUnloadBlocker(entry)
-  }
-}
-
 export function useBlocker(fn: BlockerFn, options?: BlockerOptions): Blocker {
   return _lastingWith(useBlocker, { fn, options }, makeBlocker)
 }
@@ -723,7 +718,9 @@ function makeBlocker(given: { fn: BlockerFn; options: BlockerOptions | undefined
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
   // Its own function: two that got the same one are two blockers, and the end of one leaves the other.
-  const own: BlockerFn = (to, from) => given.fn(to, from)
+  const own: HeldBlocker = (to, from) => given.fn(to, from)
+  // The router only knows this name, so an app without a blocker does not carry what listens to the end of the page.
+  own._end = () => removeUnloadBlocker(entry)
   router._blockers.add(own)
   const entry: UnloadBlocker = {
     fn: own,
@@ -3445,7 +3442,7 @@ export function createRouter<TNames extends string = string>(
       memEntries.length = 0
       // The guards and hooks of the app stay: the next provider that shows this router must not show a page unguarded.
       // Release beforeunload for any remaining blockers
-      removeRouterUnloadBlockers(router)
+      for (const blocker of router._blockers) blocker._end?.()
       router._blockers.clear()
       componentCache.clear()
       router._loaderData.clear()
