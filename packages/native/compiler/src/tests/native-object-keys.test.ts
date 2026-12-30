@@ -25,6 +25,7 @@
 // Bisect-load-bearing: revert the lowering and `Object.keys({...})` emits the
 // invalid `Object.keys(...)` → the swiftc-typecheck + kotlinc gates fail.
 
+import { madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
 import { emptyInferenceCtx, rewriteObjectKeys } from '../infer-type'
@@ -87,8 +88,8 @@ describe('Object.keys on native — lowering + degrade-and-warn', () => {
     // Object.keys(cfg())
     const expr: ExprIR = {
       kind: 'call',
-      callee: { kind: 'member', object: { kind: 'identifier', name: 'Object' }, property: 'keys' },
-      args: [{ kind: 'call', callee: { kind: 'identifier', name: 'cfg' }, args: [] }],
+      callee: { kind: 'member', object: madeIdentifier('Object'), property: 'keys' },
+      args: [{ kind: 'call', callee: madeIdentifier('cfg'), args: [] }],
     }
     const rw = rewriteObjectKeys(expr, ctx)
     expect(rw).toEqual({
@@ -105,19 +106,19 @@ describe('Object.keys on native — lowering + degrade-and-warn', () => {
     const objArg: ExprIR = { kind: 'object', fields: [{ name: 'a', value: { kind: 'literal', value: 1 } }] }
     const values: ExprIR = {
       kind: 'call',
-      callee: { kind: 'member', object: { kind: 'identifier', name: 'Object' }, property: 'values' },
+      callee: { kind: 'member', object: madeIdentifier('Object'), property: 'values' },
       args: [objArg],
     }
     expect(rewriteObjectKeys(values, ctx)).toBeNull()
     const notObject: ExprIR = {
       kind: 'call',
-      callee: { kind: 'member', object: { kind: 'identifier', name: 'Foo' }, property: 'keys' },
+      callee: { kind: 'member', object: madeIdentifier('Foo'), property: 'keys' },
       args: [objArg],
     }
     expect(rewriteObjectKeys(notObject, ctx)).toBeNull()
     const wrongArity: ExprIR = {
       kind: 'call',
-      callee: { kind: 'member', object: { kind: 'identifier', name: 'Object' }, property: 'keys' },
+      callee: { kind: 'member', object: madeIdentifier('Object'), property: 'keys' },
       args: [],
     }
     expect(rewriteObjectKeys(wrongArity, ctx)).toBeNull()

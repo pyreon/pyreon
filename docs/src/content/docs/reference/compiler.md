@@ -17,7 +17,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 
 ## Features
 
-- Lean main entry — `@pyreon/compiler` is TypeScript-free (transformJSX, plain pre-pass, defer-inline, fs-route convention, island naming). The `typescript`-backed surface is behind subpaths: `/analyze` (detectors, migrators, Reactivity Lens), `/audits` (pyreon doctor audits + generateContext), `/validate` (@pyreon/validate analyzer/emitter); `/diagnose` + `/plain` + `/fs-route-convention` are TS-free too
+- Lean main entry — `@pyreon/compiler` is TypeScript-free (transformJSX, plain pre-pass, defer-inline, fs-route convention, island naming). The `typescript`-backed surface is behind subpaths: `/analyze` (detectors, migrators, Reactivity Lens), `/audits` (pyreon doctor audits + generateContext), `/validate` (@pyreon/validate analyzer/emitter); `/diagnose` + `/plain` + `/fs-route-convention` + `/jsx-auto-imports` (the elements a `.tsx` file uses without an import) are TS-free too
 - Dual-backend transformJSX — Rust native (napi-rs) with automatic per-call JS fallback, byte-identical output
 - Reactivity-Lens: analyzeReactivity / formatReactivityLens surface the compiler’s per-expression reactive-vs-static verdict (live/static/hoisted), served as editor inlay hints via `@pyreon/lint --lsp`
 - Scope-aware signal auto-call: bare &#123;count&#125; → &#123;() =&gt; count()&#125;, shadowing-correct, knownSignals seeds cross-module

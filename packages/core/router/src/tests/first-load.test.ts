@@ -611,13 +611,23 @@ const stale = async () => {
   throw new TypeError('Failed to fetch dynamically imported module')
 }
 
-/** As zero starts an app without the page of a server: it mounts, and replaces the address by itself, with its fragment. */
-describe.each(['/a', '/a#x'])('the first load, at %s', (address) => {
+/**
+ * As zero starts an app without the page of a server: it mounts, and replaces the address by itself, with its fragment.
+ * `html`: what the container has in it, a text that says that the app loads or the page of another address. Then the client waits
+ * as for a page that it hydrates, and mounts all the same.
+ */
+describe.each(['', 'Loading…', '<div data-pyreon-router-view><p>another page</p></div>'].flatMap((html) => ['/a', '/a#x'].map((address) => [address, html] as const)))('the first load, at %s, in a container with "%s"', (address, html) => {
   /** A new document. */
   async function load(record: Partial<RouteRecord>, { isReady = false, ...extra }: Partial<RouterOptions> & { isReady?: boolean } = {}) {
     for (const c of cleanups.splice(0)) c()
     window.history.replaceState(null, '', address)
     const made = create(record, { mode: 'history', ...extra })
+    if (html) {
+      const container = document.body.appendChild(document.createElement('div'))
+      container.innerHTML = html
+      await _beforeHydration(made.router, true)
+      container.remove()
+    }
     const shows = show(made.router)
     if (isReady) await made.router.isReady()
     const result = await made.router.replace(address, { scroll: false })
@@ -646,7 +656,8 @@ describe.each(['/a', '/a#x'])('the first load, at %s', (address) => {
     const beforeEnter = vi.fn(async () => false as const)
     const { result, shows, onError } = await load({ loader, beforeEnter })
     expect([result, shows()]).toEqual(['cancelled', 'ERROR'])
-    expect([beforeEnter.mock.calls.length, loader.mock.calls.length, onError.mock.calls.length]).toEqual([1, 0, 0])
+    // The navigation asks again after a wait that has ended with the first no.
+    expect([beforeEnter.mock.calls.length, loader.mock.calls.length, onError.mock.calls.length]).toEqual([html ? 2 : 1, 0, 0])
   })
 
   it('its guard has thrown before the address is replaced: one report, and the guard does not run again', async () => {
@@ -683,14 +694,26 @@ it.each(['/a', '/a#x'])('the link of the page that is shown is no first load, al
   expect(shows()).toBe('PAGE 1')
 })
 
-it.each(['/a', '/a#x'])('a page that replaces its own address (%s) on every start, with code that is gone: one reload in a minute, then a report', async (address) => {
-  const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+it.each([
+  ['/a', '/a', ''],
+  ['/a#x', '/a#x', ''],
+  ['/a/', '/a', ''],
+  ['/a/', '/a', '', 'ignore' as const],
+  ['/a?q=1', '/a/?q=1', ''],
+  ['/app/a/', '/a', '/app'],
+  ['/app', '/', '/app'],
+  ['/app/', '/', '/app'],
+])('the page of %s replaces its own address, written as %s (base "%s"), on every start, and its code is gone: one reload in a minute, then a report', async (at, address, base, trailingSlash: RouterOptions['trailingSlash'] = 'strip') => {
+  const reload = vi.fn()
+  vi.spyOn(window.location, 'reload').mockImplementation(reload)
+  vi.spyOn(window.location, 'replace').mockImplementation(reload)
   /** A new document, whose page is shown before its address is replaced. */
   const start = async () => {
     for (const c of cleanups.splice(0)) c()
-    window.history.replaceState(null, '', address)
+    window.history.replaceState(null, '', at)
     let runs = 0
-    const { router, onError } = create({ gcTime: 0, loader: async () => (runs++ === 0 ? 1 : stale()) }, { mode: 'history' })
+    const routes = [{ path: address.split(/\/?[?#]/)[0] || '/', component: page, gcTime: 0, loader: async () => (runs++ === 0 ? 1 : stale()) }]
+    const { router, onError } = create({}, { mode: 'history', url: '', base, trailingSlash, routes })
     const shows = show(router)
     await router.isReady()
     await settle()

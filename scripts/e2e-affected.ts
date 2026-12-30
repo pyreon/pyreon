@@ -67,6 +67,7 @@ const ROUTER_CORE = [
   'packages/core/runtime-server/',
   'packages/zero/',
 ]
+
 const RENDER_CORE = [
   'packages/core/reactivity/',
   'packages/core/core/',
@@ -386,6 +387,19 @@ const SUITES: Suite[] = [
     ],
   },
   {
+    // The stylesheets that a page links (static files, a streaming server
+    // below a base path, islands-only pages): styled without JavaScript, each
+    // asked for once. Built from zero's SOURCE by the fixture's build.ts.
+    name: 'zero-page-styles',
+    script: 'test:e2e:zero-page-styles',
+    triggers: [
+      ...ROUTER_CORE,
+      'packages/tools/vite-plugin/',
+      'e2e/zero-page-styles.spec.ts',
+      'e2e-configs/zero-page-styles.config.ts',
+    ],
+  },
+  {
     // `https()` in a real browser. The node-side suites prove the certificate
     // parses and Vite applies it; only a browser can say whether the page is a
     // secure context and the gated APIs are consequently DEFINED.
@@ -700,6 +714,7 @@ export function forcesFullRun(path: string, e2eScripts?: ReadonlySet<string>): b
   if (path.startsWith('packages/core/runtime-dom/')) return true
   if (path.startsWith('packages/core/compiler/')) return true
   if (path.startsWith('packages/tools/vite-plugin/')) return true
+
   return false
 }
 
@@ -722,6 +737,7 @@ export function selectSuites(
   if (changed === null) return SUITES // diff failed → safe full run
   if (changed.length === 0) return [] // nothing changed → green skip
   if (changed.some((f) => forcesFullRun(f, opts.e2eScripts))) return SUITES
+
   return SUITES.filter((s) =>
     changed.some((f) => s.triggers.some((t) => f.startsWith(t))),
   )
@@ -818,6 +834,7 @@ export function e2eReachableScripts(repoRoot: string): ReadonlySet<string> {
         const files: string[] = []
         walk(c, files)
         for (const f of files) enqueue(f)
+
         return
       }
       if (exists(c)) {
@@ -841,6 +858,7 @@ export function e2eReachableScripts(repoRoot: string): ReadonlySet<string> {
     const f = queue.shift()!
     if (/\.(ts|mts|mjs|js|sh)$/.test(f)) scan(read(f), f)
   }
+
   return found
 }
 
@@ -872,6 +890,7 @@ function main(): void {
       process.exit(1)
     }
     console.log(wanted.map((n) => byName.get(n)!).join('\n'))
+
     return
   }
 

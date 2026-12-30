@@ -7769,6 +7769,8 @@ fn ssr_ns_code(tag: &str) -> &'static str {
         "d"
     } else if tag.eq_ignore_ascii_case("title") || tag.eq_ignore_ascii_case("textarea") {
         "t"
+    } else if tag.eq_ignore_ascii_case("template") || tag.eq_ignore_ascii_case("iframe") {
+        "c"
     } else {
         ""
     }

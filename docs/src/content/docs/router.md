@@ -317,7 +317,7 @@ type RouteRecord<TPath extends string = string> = {
 | `staleWhileRevalidate` | `boolean` | When true, show cached loader data immediately and revalidate in the background |
 | `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: path + params + the checked `search`; on a route without one, path + params + the whole query; with `createRouter({ loaderKeys: queryReadKeys() })`, path + params + the raw values of the query parameters the loader READ on its last run |
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
-| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches render errors; a server render that shows it answers HTTP 500) |
+| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches errors of the page, while it renders and in later updates; a server render that shows it answers HTTP 500) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
 | `pendingComponent` | `ComponentFn` | Component shown on the first page of an app while its loader is running. See [Pending Components](#pending-components) |
 | `pendingMs` | `number` | Delay in ms before showing `pendingComponent` (default `0`) — prevents flash on fast loaders |
@@ -1436,6 +1436,8 @@ function EditorPage() {
 
 Returns an unregister function. Automatically cleaned up on component unmount.
 
+A navigation asks every call of `onBeforeRouteLeave` on the page once. Since 0.62 that also holds in a component of a compat layer (React, Preact, Vue, Solid, Svelte) whose body runs again meanwhile: the guard stays registered, and the function of the last run is asked. A call that is new in that run is asked, too.
+
 ### onBeforeRouteUpdate
 
 In-component guard called when the route changes but the component is reused (e.g., `/user/1` to `/user/2`):
@@ -1812,7 +1814,7 @@ router.beforeEach(async (to, from) => {
 #### Navigation Guard Types
 
 ```ts
-type NavigationGuardResult = boolean | string | undefined
+type NavigationGuardResult = boolean | string | undefined | void
 
 type NavigationGuard = (
   to: ResolvedRoute,
@@ -3028,7 +3030,7 @@ When navigating to a URL with a hash fragment (e.g., `/docs#installation`), the 
 
 ## Route Error Boundaries
 
-The `errorComponent` on a route record catches render errors (not just loader errors). When a route component throws during rendering, the error component is shown instead:
+The `errorComponent` on a route record catches errors of the page (not just loader errors). When a route component throws, or something on the page fails in a later update, the error component is shown instead:
 
 ```tsx
 {
@@ -3210,7 +3212,7 @@ router.push({ name: 'user', params: { id: '42' } })
 
 <APICard name="NavigationGuard" type="type" signature={"type NavigationGuard = (to: ResolvedRoute, from: ResolvedRoute) => NavigationGuardResult | Promise<NavigationGuardResult>"} description="Guard function called before navigation commits." />
 
-<APICard name="NavigationGuardResult" type="type" signature="type NavigationGuardResult = boolean | string | undefined" description="Guard return type: true/undefined to allow, false to cancel, string to redirect." />
+<APICard name="NavigationGuardResult" type="type" signature="type NavigationGuardResult = boolean | string | undefined | void" description="Guard return type: true or nothing to allow, false to cancel, string to redirect." />
 
 <APICard name="RoutePath / ExternalHref / LinkKind" type="type" signature={"type RoutePath; type ExternalHref; type LinkKind = 'internal' | 'external' | 'hash' | 'protocol' | 'unsafe'"} description="RoutePath is the union of registered route paths (string when RegisteredRoutes is not augmented); ExternalHref is the template-literal type of hrefs Link treats as external (scheme://…, mailto:, tel:, …); LinkKind is the result of classifyHref." />
 

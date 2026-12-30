@@ -1061,7 +1061,11 @@ jobs:
     #
     # `native-rest` (every other packages/native/* package) stays here: small
     # (~1-6 min) and independent of the compile-verdict store.
-    timeout-minutes: ${{ contains(matrix.members, 'native-rest') && 25 || 20 }}
+    #
+    # The limit is a sum of measured parts: an even cell holds 11 min of tests
+    # (scripts/ci-batch.ts), the slowest machine needs 1.6 times that (17 min),
+    # plus 2 min of setup, plus half of it as margin.
+    timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:

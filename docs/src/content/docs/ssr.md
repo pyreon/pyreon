@@ -660,7 +660,7 @@ export default function ProductPage(props: { product: { name: string; summary: s
 
 Give each inline script in the head its own `key` (`script: [{ key: 'consent', children: '…' }]`), so that a late one is added and does not replace the first. Do not set the title in a Suspense fallback. All rules, also for CSP nonces and for content that fails: [Head → Streaming SSR](/docs/head#streaming-ssr).
 
-The stylesheets and preloads of your template are in the first part too. They leave when the loaders of the route are done and about 4 KB of HTML, or less, is rendered.
+The stylesheets and preloads of your template, and those of the page, are in the first part too. They leave when the loaders of the route are done and about 4 KB of HTML, or less, is rendered.
 
 :::note{title="ISR stays buffered regardless"}
 The SWR cache stores complete response bodies, so caching a stream would either drain it (defeating streaming) or store nothing (defeating caching). `mode: 'isr'` therefore always renders in buffered mode — including per-route `renderMode: 'isr'` routes inside an otherwise-streaming app, which transparently use a separate buffered handler.

@@ -1,9 +1,11 @@
-import { h, mergeProps, nativeCompat, provide, splitProps } from '@pyreon/core'
+import { h, mergeProps, nativeCompat, provide, splitProps, useContext } from '@pyreon/core'
+import { context } from '@pyreon/unistyle'
 import { PKG_NAME } from '../constants'
 import ContainerContext from '../context/ContainerContext'
 import type { ElementFn } from '../types'
 import useGridContext from '../useContext'
-import { omitCtxKeys } from '../utils'
+import { gridElement, isLive, omitCtxKeys } from '../utils'
+import { getContainerWidth } from './utils'
 import Styled from './styled'
 
 /**
@@ -18,54 +20,31 @@ const DEV_PROPS: Record<string, string> = process.env.NODE_ENV !== 'production' 
 
 const Component: ElementFn<['containerWidth']> = (props) => {
   const [own, rest] = splitProps(props, ['children', 'component', 'css', 'width'])
-  const {
-    containerWidth,
-    columns,
-    size,
-    gap,
-    padding,
-    gutter,
-    colCss,
-    colComponent,
-    rowCss,
-    rowComponent,
-    contentAlignX,
-  } = useGridContext(rest)
+  const getTheme = useContext(context)
+  const styles = () => {
+    const { width } = own
+    const widths = getContainerWidth({}, getTheme().theme)
 
-  const context = {
-    columns,
-    size,
-    gap,
-    padding,
-    gutter,
-    colCss,
-    colComponent,
-    rowCss,
-    rowComponent,
-    contentAlignX,
-  }
-
-  const finalWidth = (() => {
-    if (!own.width) return containerWidth
-    if (typeof own.width === 'function') return own.width(containerWidth as Record<string, any>)
-    return own.width
-  })()
-
-  const finalProps = {
-    $coolgrid: {
-      width: finalWidth,
+    return {
+      width: typeof width === 'function' ? width(widths as Record<string, any>) : width || widths,
       extraStyles: own.css,
-    },
+    }
   }
+  // A function may read a signal too.
+  const live = isLive(own, 'css', 'width') || typeof own.width === 'function'
 
-  // Provide container context to descendant Row/Col components
-  provide(ContainerContext, context)
+  provide(ContainerContext, useGridContext(rest))
 
   // `h` with `mergeProps`, not a JSX spread: the spread in the built package
   // copies values, which would freeze every live prop (`class`, `id`, `aria-*`).
   return h(
     Styled,
-    mergeProps(omitCtxKeys(rest), { as: own.component, ...finalProps, ...DEV_PROPS, children: own.children }),
+    mergeProps(omitCtxKeys(rest), {
+      as: own.component,
+      $element: gridElement(styles, live),
+      ...DEV_PROPS,
+      children: own.children,
+    }),
   )
 }
 

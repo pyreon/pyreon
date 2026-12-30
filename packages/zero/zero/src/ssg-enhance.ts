@@ -142,31 +142,37 @@ export function injectViewTransitions(html: string): string {
  * marker of the first one, also on a link, to replace the variables when the
  * theme changes.
  */
+const RULES_TAG = '<style data-pyreon-styler'
+
 const STYLER_TAGS = [
   ['<style data-pyreon-vars', '<link rel="stylesheet" data-pyreon-vars'],
-  ['<style data-pyreon-styler', '<link rel="stylesheet"'],
+  [RULES_TAG, '<link rel="stylesheet"'],
 ] as const
 
 /**
  * Move the CSS of the styler's `<style>` tags out of a rendered head string:
  * `write` stores the bare CSS text and returns the URL, and a link takes the
  * place of the tag. The head stays as it is where there is no such tag (no
- * styler in the project, or an empty sheet — `renderPage` already skips empty
- * tags).
+ * styler in the project, or a page without rules) and where the tag is empty.
+ *
+ * `keepPlace`: an empty tag stays behind the link of the rules. The client adds
+ * its later rules to that tag; without it they would come at the end of the
+ * head, behind the stylesheets that the page links for its route.
  *
  * Linear `indexOf` scanning, NOT a regex — the CSS body is arbitrary user
  * content (the polynomial-ReDoS class CodeQL flags on `<style>[\s\S]*?<`
  * shapes; same rationale as `splitSubsetBlocks` in font.ts).
  */
-export async function linkStylerCss(head: string, write: (css: string) => Promise<string>): Promise<string> {
+export async function linkStylerCss(head: string, write: (css: string) => Promise<string>, keepPlace = false): Promise<string> {
   let linked = head
   for (const [tag, link] of STYLER_TAGS) {
     const start = linked.indexOf(tag)
     const open = start < 0 ? -1 : linked.indexOf('>', start)
     const close = open < 0 ? -1 : linked.indexOf('</style>', open)
-    if (close < 0) continue
+    if (close < 0 || close === open + 1) continue
     const href = await write(linked.slice(open + 1, close))
-    linked = `${linked.slice(0, start)}${link} href="${href}">${linked.slice(close + '</style>'.length)}`
+    const place = keepPlace && tag === RULES_TAG ? `${RULES_TAG}=""></style>` : ''
+    linked = `${linked.slice(0, start)}${link} href="${href}">${place}${linked.slice(close + '</style>'.length)}`
   }
 
   return linked

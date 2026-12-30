@@ -1,6 +1,6 @@
 import { CHART_MESSAGES_TYPE, describeInput, plotFillAccessor, plotFillSpec, CHART_HOST_PALETTE, CHART_THEME_DEFAULT, CHART_THEME_FIELDS, chartDefaultLabel, chartEnterMs, chartHostAnimates, chartThemeFields, PLOT_MARK_OPTION_FIELDS, chartDouble, chartStaticFlag } from './hosts'
 import type { ChartHostTarget, ChartThemeText } from './hosts'
-import { accessorBody, substituteIdentifier, swiftIdent, swiftStr, type ExprIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { madeIdentifier, accessorBody, substituteIdentifier, swiftIdent, swiftStr, type ExprIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
 import { host } from './swift-facade'
 
 // ---------------------------------------------------------------------------
@@ -152,7 +152,7 @@ export function swiftChartAccessor(e: Extract<ExprIR, { kind: 'jsx-element' }>, 
   let body: ExprIR | null = v.body
   const names = ['pyreonD', 'pyreonI']
   for (let i = 0; i < v.params.length && body !== null; i++) {
-    body = substituteIdentifier(body, v.params[i]!, { kind: 'identifier', name: names[i]! })
+    body = substituteIdentifier(body, v.params[i]!, madeIdentifier(names[i]!))
   }
   if (body === null) {
     host.warn(`<${tag} ${prop}>: the accessor shadows its own parameter; emitting an EmptyView().`)
@@ -291,7 +291,7 @@ export function swiftAccessorExpr(v: ExprIR, tag: string, what: string, indent: 
   let body: ExprIR | null = v.body
   const names = ['pyreonD', 'pyreonI']
   for (let i = 0; i < v.params.length && body !== null; i++) {
-    body = substituteIdentifier(body, v.params[i]!, { kind: 'identifier', name: names[i]! })
+    body = substituteIdentifier(body, v.params[i]!, madeIdentifier(names[i]!))
   }
   if (body === null) {
     host.warn(`<${tag}> ${what}: the accessor shadows its own parameter; emitting an EmptyView().`)

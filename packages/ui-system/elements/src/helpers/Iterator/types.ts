@@ -77,8 +77,8 @@ export type ObjectProps<T extends ObjectValue> = {
 }
 
 /**
- * Iterator over `children` — no `data`/`component`. Each child gets
- * positional metadata via `itemProps` and an optional `wrapComponent`.
+ * Iterator over `children` — no `data`/`component`. `wrapComponent` puts an
+ * element around each child, and `wrapProps` can depend on its position.
  */
 export type ChildrenProps = {
   children: VNodeChild
@@ -87,6 +87,11 @@ export type ChildrenProps = {
   valueName?: never
   by?: never
   wrapComponent?: ElementType
+  /**
+   * Only for a child that is a component, not made yet: `{[Row, Row]}`. A child that is written out, such as
+   * `<li>…</li>`, is made before the list sees it and gets none of them. Pass the items as `data` with a `component`,
+   * or write the props on the child.
+   */
   itemProps?: TObj | ((_: Record<string, never>, ext: ExtendedProps) => TObj)
   wrapProps?: TObj | ((_: Record<string, never>, ext: ExtendedProps) => TObj)
 }

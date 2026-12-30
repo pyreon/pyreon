@@ -1,6 +1,6 @@
 /** Which records a navigation leaves (#5372): their `beforeLeave` runs, parent first, and no other one. */
-import { afterEach, describe, expect, test, vi } from 'vitest'
-import { h, onUnmount, Show } from '@pyreon/core'
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
+import { h, nativeCompat, onUnmount, Show } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { RouterProvider, RouterView } from '../components'
@@ -517,8 +517,11 @@ describe('who is asked, and whose view goes', () => {
       router.destroy()
     })
 
-    /** A page that the server drew, whose guard waits for `decide` in the browser. */
-    function drawn(more: Partial<RouteRecord> = {}) {
+    /** A page that the server drew (`html`), whose guard waits for `decide` in the browser. */
+    function drawn(more: Partial<RouteRecord> = {}, html = '<div data-pyreon-router-view><form></form></div>') {
+      const container = document.body.appendChild(document.createElement('div'))
+      onTestFinished(() => container.remove())
+      container.innerHTML = html
       const beforeLeave = vi.fn(() => false)
       let decide!: (answer: boolean | string) => void
       const decision = new Promise<boolean | string>((done) => (decide = done))
@@ -528,6 +531,7 @@ describe('who is asked, and whose view goes', () => {
         routes: [
           { path: '/form', component: lazy(async () => Page), beforeLeave, beforeEnter: () => decision, ...more },
           { path: '/login', component: Page },
+          { path: '/old', redirect: '/login', component: Page },
         ],
       }) as unknown as RouterInstance
 
@@ -540,6 +544,13 @@ describe('who is asked, and whose view goes', () => {
       expect(beforeLeave).toHaveBeenCalledTimes(1)
       decide(true)
       await wait
+      router.destroy()
+    })
+
+    test.each(['Loading…', '<p>Loading…</p>', '<div data-pyreon-router-view><!--v--></div>'])('not while the container says that the app loads: %s', async (html) => {
+      const { router, beforeLeave } = drawn({}, html)
+      expect(await router.push('/login')).toBe('committed')
+      expect(beforeLeave).not.toHaveBeenCalled()
       router.destroy()
     })
 
@@ -562,9 +573,9 @@ describe('who is asked, and whose view goes', () => {
       unmount()
     })
 
-    test('until its guard sends the visitor elsewhere', async () => {
+    test.each(['/login', '/old'])('until its guard sends the visitor elsewhere: %s', async (target) => {
       const { router, beforeLeave, decide, wait } = drawn()
-      decide('/login')
+      decide(target)
       expect(await wait).toBe(false)
       expect(router.currentRoute().path).toBe('/login')
       expect(beforeLeave).not.toHaveBeenCalled()
@@ -600,6 +611,151 @@ describe('who is asked, and whose view goes', () => {
     expect(asked).toEqual(['desk'])
     unmount()
     router.destroy()
+  })
+
+  test.each([false, true])('a page that shows its error is not asked, and the next one of the same route comes (shows that it loads: %s)', async (hasLoading) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const beforeLeave = vi.fn(() => false)
+    const Item = lazy(() => Promise.reject(new Error('no code')), { error: () => 'ERROR', ...(hasLoading && { loading: () => 'loading' }) })
+    const router = createRouter({
+      url: '/',
+      mode: 'memory',
+      routes: [
+        { path: '/', component: Page },
+        { path: '/x/:id', component: Item, beforeLeave },
+      ],
+    })
+    const el = document.createElement('div')
+    const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), el)
+    for (const address of ['/x/1', '/x/2']) {
+      const end = router.push(address)
+      // The code is asked for four times.
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await end).toBe('committed')
+      expect(el.textContent).toBe('ERROR')
+    }
+    expect(await router.push('/')).toBe('committed')
+    expect(beforeLeave).not.toHaveBeenCalled()
+    vi.useRealTimers()
+    unmount()
+    router.destroy()
+  })
+
+  test('a layout that stays, and shows its error, is not asked after a navigation inside it either, but as soon as it is there', async () => {
+    const beforeLeave = vi.fn(() => false)
+    let isDown = true
+    const router = createRouter({
+      url: '/shop/1',
+      mode: 'memory',
+      onError: () => {},
+      routes: [
+        { path: '/', component: Page },
+        {
+          path: '/shop',
+          component: () => h('main', null, 'shop', h(RouterView, {})),
+          errorComponent: () => 'ERROR',
+          loader: async () => {
+            if (isDown) throw new Error('down')
+          },
+          loaderKey: () => 'shop',
+          gcTime: 0,
+          beforeLeave,
+          children: [
+            { path: ':id', component: Page, beforeLeave },
+            { path: 'late', component: lazy(() => new Promise(() => {}), { loading: () => ' late' }) },
+          ],
+        },
+      ],
+    })
+    const el = document.createElement('div')
+    const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), el)
+    await vi.waitFor(() => expect(el.textContent).toBe('ERROR'))
+    expect(await router.push('/shop/2')).toBe('committed')
+    expect(el.textContent).toBe('ERROR')
+    expect(await router.push('/')).toBe('committed')
+    expect(beforeLeave).not.toHaveBeenCalled()
+    await router.push('/shop/3')
+    expect(el.textContent).toBe('ERROR')
+    isDown = false
+    expect(await router.push('/shop/late')).toBe('committed')
+    expect(el.textContent).toBe('shop late')
+    expect(await router.push('/')).toBe('cancelled')
+    expect(beforeLeave).toHaveBeenCalledTimes(1)
+    unmount()
+    router.destroy()
+  })
+
+  describe('a form with steps, each with a guard of its own', () => {
+    /**
+     * The steps, and what is asked. `kinds`: the guards of each step, `L` with `onBeforeRouteLeave` and `G` a global one that
+     * goes with the step. The last one says no. `next`: when all of a step are asked, the next one opens.
+     */
+    function form(next: boolean, kinds = ['L', 'L', 'L']) {
+      const asked: string[] = []
+      const step = signal(1)
+      const Step = (n: number) =>
+        nativeCompat(() => {
+          const own = kinds[n - 1]!
+          for (const kind of own) {
+            const guard = async () => {
+              asked.push(`${kind}${n}`)
+              if (next && n < 3 && kind === own.at(-1)) step.set(n + 1)
+              await new Promise((done) => setTimeout(done, 1))
+
+              return n < 3
+            }
+            if (kind === 'L') onBeforeRouteLeave(guard)
+            else onUnmount(router.beforeEach(guard))
+          }
+
+          return `step ${n}`
+        })
+      const [One, Two, Three] = [Step(1), Step(2), Step(3)]
+      let answer!: (data: number) => void
+      const router = createRouter({
+        url: '/',
+        mode: 'memory',
+        routes: [
+          {
+            path: '/',
+            component: () =>
+              h(Show, { when: () => step() === 1, fallback: h(Show, { when: () => step() === 2, fallback: h(Three, null) }, h(Two, null)) }, h(One, null)),
+          },
+          { path: '/slow', component: Page, loader: () => new Promise((done) => (answer = done)) },
+        ],
+      })
+      const el = document.createElement('div')
+      const unmount = mount(h(RouterProvider, { router }, h(RouterView, {})), el)
+
+      return { asked, step, router, el, answer: () => answer(1), close: () => (unmount(), router.destroy()) }
+    }
+
+    test('a step that opens while the next page loads is asked', async () => {
+      const { asked, step, router, el, answer, close } = form(false)
+      const end = router.push('/slow')
+      await vi.waitFor(() => expect(asked).toEqual(['L1']))
+      await new Promise((done) => setTimeout(done, 5))
+      step.set(3)
+      answer()
+      expect(await end).toBe('cancelled')
+      expect([asked, el.textContent]).toEqual([['L1', 'L3'], 'step 3'])
+      close()
+    })
+
+    test.each([
+      [['L', 'L', 'L']],
+      [['L', 'GL', 'L']],
+      [['L', 'LG', 'L']],
+      [['G', 'G', 'L']],
+      [['L', 'L', 'G']],
+      [['G', 'L', 'LG']],
+    ])('a step that opens when the one before it is asked is asked as well: %s', async (kinds) => {
+      const { asked, router, el, close } = form(true, kinds)
+      expect(await router.push('/slow')).toBe('cancelled')
+      expect([asked, el.textContent]).toEqual([[...kinds[0]!].map((k) => `${k}1`).concat([...kinds[1]!].map((k) => `${k}2`), `${kinds[2]![0]}3`), 'step 3'])
+      close()
+    })
   })
 
   test('a view that is built again after a no shows the data of its page', async () => {

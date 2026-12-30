@@ -1,5 +1,6 @@
 import { draggable } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
 import { isServer, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { bindElement } from './element-binding'
 import type { DragData, UseDraggableOptions, UseDraggableResult } from './types'
 
@@ -25,6 +26,10 @@ export function useDraggable<T extends DragData = DragData>(
 ): UseDraggableResult {
   if (isServer) return { isDragging: () => false, ref: () => {} }
 
+  return _lastingWith(useDraggable, options, makeDraggable<T>)
+}
+
+function makeDraggable<T extends DragData>(options: UseDraggableOptions<T>, now: () => UseDraggableOptions<T>): UseDraggableResult {
   if (
     process.env.NODE_ENV !== 'production' &&
     options.preview &&
@@ -66,7 +71,7 @@ export function useDraggable<T extends DragData = DragData>(
     })
   }
 
-  const { ref } = bindElement('useDraggable', options.element, register)
+  const { ref } = bindElement('useDraggable', now, register)
 
   return { isDragging, ref }
 }

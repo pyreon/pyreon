@@ -1002,7 +1002,7 @@ async function hydrateIsland(
     // hydration walk, so the page counter cannot reach it). Absent on a marker the client created itself.
     const idPrefix = el.getAttribute('data-id-prefix')
     const island = h(_appComponent(Comp), props)
-    const tree = idPrefix === null ? island : h(_IslandIds, { prefix: idPrefix }, island)
+    const tree = idPrefix === null ? island : h(_IslandIds, { prefix: idPrefix, alone: !owner }, island)
     // An empty marker (one the client rendered itself, or one a previous
     // instance's unmount emptied) has nothing to adopt: mount into it.
     const unmount = runWithContextOwner(owner ?? null, () =>

@@ -514,6 +514,49 @@ Throw `redirect(url, status?)` from `@pyreon/router` inside a loader to redirect
 
 ## Rendering Modes
 
+### `index.html`
+
+Every page is written into the project's `index.html`. Three comments say where its parts go:
+
+```html title="index.html"
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!--pyreon-head-->
+  </head>
+  <body>
+    <div id="app"><!--pyreon-app--></div>
+    <!--pyreon-scripts-->
+  </body>
+</html>
+```
+
+Since 0.62 dev, the static build and the built server follow one rule for a comment that is missing: the head tags go before `</head>`, the page inside the element with `id="app"` (in place of what it holds), the scripts before `</body>`. When a part has no place, for example with neither `<!--pyreon-app-->` nor an element with `id="app"`, the build stops, and dev answers, with an error that names the comment to add. `mode: 'spa'` needs none of the comments; an `index.html` without `<!--pyreon-scripts-->` holds the script tag of the client entry itself, in every mode.
+
+### The stylesheets of a page
+
+A layout, a page or a component imports a stylesheet, and the HTML of every page that uses it links the file:
+
+```tsx title="src/routes/members/index.tsx"
+import './members.css'
+
+export default function Members() {
+  return <main class="members">…</main>
+}
+```
+
+Since 0.62 a built page links what its layouts and the page itself import, with everything that those import, so it has its styles from the first paint and without JavaScript. That holds for prerendered pages, for server-rendered ones (string, streaming, ISR), for error pages and the not-found page. The stylesheets of other pages are not among them.
+
+- **Order.** The client entry, the layouts, the page. What a file imports comes before its own rules. A click in the app adds the stylesheets of the next page in the same order.
+- **Once.** The app in the browser finds the links of the HTML: it asks for no file twice, and the links stay when the page changes.
+- **Layouts.** The layouts, the error pages and the not-found page load with the list of routes, so their styles are one file, on every page.
+- **On demand.** A stylesheet that only an island or a `lazy()` component imports comes with the script of that component.
+- **Hints.** `ssg: { earlyHints: true }` names the stylesheets of a page as well.
+- **Your own server entry.** `createServer` links the stylesheets. A `src/entry-server.ts` that answers without it gives [`clientStyles`](/docs/server#stylesheets-of-the-built-client) to its own `createHandler`. When every page is islands-only, no script brings the stylesheets either, and the build says so.
+
+A page with `renderMode = 'spa'` links the stylesheet of the client entry, and gets its own with its script. In dev all stylesheets come with the scripts.
+
 ### SSR (Server-Side Rendering)
 
 The default mode. Pages are rendered on the server for every request and hydrated on the client. SSR auto-bundles the server handler to `dist/server/entry-server.js` at build time and dispatches to platform adapters (vercel / cloudflare / netlify / node / bun). See the dedicated **[SSR & ISR reference](/docs/ssr)** for the build pipeline, loaders, streaming, runtime caching, the synthetic-vs-user-entry contract, and per-platform deployment.
@@ -639,7 +682,7 @@ The build fails with an error naming each such route. Rename the route, or rende
 
 When no route declares a divergent mode, the pipeline is byte-identical to the app-level mode — existing apps are unaffected.
 
-**`mode: 'auto'` (EXPERIMENTAL) — let zero decide.** Inference follows the conservative "static unless the code says otherwise" model, per route, reading the page together with every `_layout` above it. The first match wins: a `revalidate` export on the page → `isr`; a `guard` or `middleware` on the page or a layout → `ssr` (they run per request); a `getStaticPaths` export → `ssg` (an enumerator is a static-intent signal, even alongside a loader — SSG runs loaders at build); a `loader` on the page or a layout, or a `.server.ts` sibling → `ssr` (work inference can't prove build-safe); otherwise → `ssg`. Explicit `renderMode` exports and `routeRules` always win — inference only fills the undeclared gaps. The app-level pipeline is derived from the result (any server-needing route → server build; else pure static), announced at startup, and the build mode table shows every inferred decision — inference is never invisible. Escape hatch per route: declare `export const renderMode = 'ssg'` on a loader route you know is build-safe.
+**`mode: 'auto'` (EXPERIMENTAL) — let zero decide.** Inference follows the conservative "static unless the code says otherwise" model, per route, reading the page together with every `_layout` above it. The first match wins: a `revalidate` export on the page → `isr`; a `guard` or `middleware` on the page or a layout → `ssr` (they run per request); a `getStaticPaths` export → `ssg` (an enumerator is a static-intent signal, even alongside a loader — SSG runs loaders at build); a `loader` on the page or a layout, or a `.server.ts` sibling → `ssr` (work inference can't prove build-safe); otherwise → `ssg`. Explicit `renderMode` exports and `routeRules` always win — inference only fills the undeclared gaps. The app-level pipeline is derived from the result, announced at startup, and the build mode table shows every inferred decision — inference is never invisible. The app gets a server when a page needs one. Since 0.62 it also gets one when all pages are static but `src/` has something that only a server answers: an API route, a server action or a server island. The announcement names the file. With `adapter: 'static'` only the pages decide, because nothing can answer the rest. Since 0.62 the routes are read below Vite's `root`, so `vite build apps/web` in a monorepo and `vite build` inside `apps/web` give the same result. Escape hatch per route: declare `export const renderMode = 'ssg'` on a loader route you know is build-safe.
 
 **Middleware, guards and prerendered pages.** A prerendered page is served as a file, the same for every visitor. Middleware runs per request, so it does not run when the page is served as a file: neither the `middleware` of the route or a layout, nor the app-wide `middleware` of `src/entry-server.ts`. Such a page gets its headers from the host too: the build gives it the [security headers](#security-headers), with every adapter. The policy of `cspMiddleware()` is not on it, so write the policy of prerendered pages in `security.csp`. A `guard` runs during the build too, without a visitor. When it lets the page through, the page is written with its loader data, for everybody. When it returns `false` or a path, that answer is written for nobody. With a server there is no file, and the server asks the guard for each request. In a static app the file holds the app without the page: the guard runs in the browser, which then shows the page or goes where the guard sends it. Such a file is marked `noindex` and is not in the sitemap, and the build output names it. An islands-only page starts no app that could ask its guard, so it gets no file. For a redirect that is the same for everybody, throw `redirect()` in the loader. A mode you declare always wins, also over a layout with middleware or a guard, so after prerendering the build prints one warning that lists the pages it wrote and the files whose code does not decide about them. App-wide middleware is seen when `src/entry-server.ts` spells out the options of its `createServer` call, there or in a `const` of the file; for options that are imported, spread or computed, the build prints one line that it cannot tell. zero's own middleware that lets every request for a page through (`securityHeaders()`, `sessionMiddleware()`, …) does not count, and `cspMiddleware()` gets a line of its own. For a page that needs that code, declare `'ssr'`, or `'isr'` for middleware (it runs in front of the ISR cache). A `mode: 'ssg'` app has no server, so there the fix is `mode: 'ssr'` for the app.
 
@@ -712,7 +755,7 @@ zero({
 
 `hydrate` must be a string literal (`'islands'` or `'app'`, in a rule too), and a page that renders `'spa'` (by its own `renderMode`, a layout, `routeRules` or the app mode) cannot be islands-only: it has no server HTML to keep. Both fail when the routes module loads, naming the file or the rule. A build whose route files and rules never declare `hydrate` compiles this support out of `startClient`.
 
-**When every page is islands-only** (a content site: `export const hydrate = 'islands'` on the root `_layout`, or a `'/**'` rule), no page ever starts the app, and the production client build carries none of it: the client routes module is empty, and `startClientLazy`'s app path, with the router, compiles out. The islands runtime is one chunk. Keep the same entry; nothing changes in the code.
+**When every page is islands-only** (a content site: `export const hydrate = 'islands'` on the root `_layout`, or a `'/**'` rule), no page ever starts the app, and the production client build carries none of it: the client routes module is empty, and `startClientLazy`'s app path, with the router, compiles out. The islands runtime is one chunk. Keep the same entry; nothing changes in the code. The images, fonts and stylesheets that the pages use are in the build output. Import an image in the page itself: one that only a `.server.ts` loader imports, or that the page names with `new URL('./photo.jpg', import.meta.url)`, is not there. Keep what only the server uses in a file of its own: a file from which a page imports counts as a whole.
 
 **Dev.** Islands-only pages render through dev SSR like any page. The browser never loads their route code, so there is nothing to hot-swap when the route, its layout or a component the server rendered changes: the page reloads instead, to get the new server HTML. App pages are unaffected.
 
@@ -789,7 +832,7 @@ zero({
     speculationRules: 'prefetch', // or 'prerender' — Chrome Speculation Rules; near-instant MPA navs
     viewTransitions: true,        // cross-document View Transitions (@view-transition CSS, zero JS)
     cssMode: 'asset',             // styler CSS as content-hashed shared files instead of inlined per page
-    earlyHints: true,             // per-path Link: modulepreload entries in _headers → HTTP 103 on CF/Netlify
+    earlyHints: true,             // per-path Link: preload entries in _headers → HTTP 103 on CF/Netlify
   },
 })
 ```
@@ -797,7 +840,7 @@ zero({
 - `speculationRules` injects a list rule (moderate eagerness) into every prerendered page naming its links to other prerendered pages only, so speculation never reaches a server-rendered route; unsupported browsers ignore it.
 - `viewTransitions` opts prerendered pages into cross-document View Transitions — MPA navigations animate with zero JS in supporting browsers.
 - `cssMode: 'asset'` extracts the styler's per-page inline `<style>` into a content-hashed `assets/pyreon-ssg.<hash>.css` that the page links — one file per distinct rule set, so pages whose render used the same styles share one browser-cached file. With `init({ cssVariables: true })` the variables of the theme are in a second file in front of it. (Each page's CSS is exactly the rules its own render used plus module-level `keyframes`/`createGlobalStyle`; it no longer depends on which pages were prerendered first.) No-op for projects without `@pyreon/styler`.
-- `earlyHints` appends per-path `Link: <chunk>; rel=modulepreload` entries to `_headers` (existing user `_headers` content is preserved); Cloudflare Pages and Netlify turn those into HTTP 103 Early Hints.
+- `earlyHints` appends per-path `Link` entries to `_headers`, `rel=modulepreload` for the scripts of a page and `rel=preload; as=style` for [its stylesheets](#the-stylesheets-of-a-page) (existing user `_headers` content is preserved); Cloudflare Pages and Netlify turn those into HTTP 103 Early Hints.
 
 ### ISR: tag-based invalidation + filesystem store
 
@@ -1783,7 +1826,7 @@ This makes `import hero from './x.jpg?optimize'` resolve to `ProcessedImage` (an
 
 Zero generates the full favicon set from a **single source** (SVG or PNG) and injects every `<head>` tag automatically — no manual `<link>`/`<meta>` wiring. Like `imagePlugin`, it uses [sharp](https://sharp.pixelplumbing.com/) for image generation.
 
-**Zero-config (file convention).** Drop `src/favicon.svg` (or `src/favicon.png`) in your project and the full set is generated with defaults — nothing to configure, like Next's `app/icon.png`. Because you never explicitly asked, a missing `sharp` only warns (it never fails the build); `zero({ favicon: false })` disables detection. `public/favicon.svg` is deliberately **not** detected — Vite copies `public/` verbatim and the generated `favicon.svg` would collide with it.
+**Zero-config (file convention).** Drop `src/favicon.svg` (or `src/favicon.png`) in your project (since 0.62: below Vite's `root`, wherever the command was started) and the full set is generated with defaults — nothing to configure, like Next's `app/icon.png`. Because you never explicitly asked, a missing `sharp` only warns (it never fails the build); `zero({ favicon: false })` disables detection. `public/favicon.svg` is deliberately **not** detected — Vite copies `public/` verbatim and the generated `favicon.svg` would collide with it.
 
 **Explicit config** (dark variants, locales, theme colors) — declare it on `zero()`; with an explicit `source`, a missing `sharp` is a **hard build error** (you clearly wanted favicons):
 
@@ -1921,7 +1964,7 @@ registerServiceWorker({
 ```
 
 - **Manifest** — `manifest.webmanifest` is emitted (defaults: `start_url`/`scope` = the app `base`, `display: 'standalone'`) and linked, with `theme-color`, into every page.
-- **Precache** — `sw.js` is generated **after** the output is final and before the deploy adapter stages it, listing exactly what shipped: every content-hashed file under `<base><assetsDir>/` (minus source maps and route OG images) plus, under `mode: 'ssg'`, every prerendered page. Any change to those files changes the worker bytes, which is what triggers an update.
+- **Precache** — `sw.js` is generated **after** the output is final and before the deploy adapter stages it, listing exactly what shipped: every content-hashed file under `<base><assetsDir>/` (minus source maps and route OG images) plus, under `mode: 'ssg'`, every prerendered page. In an app whose every page is islands-only, the list has the stylesheets of the prerendered pages, and no other files of single pages: the browser keeps those when it visits the page (next point). Any change to the listed files changes the worker bytes, which is what triggers an update.
 - **Runtime strategy** — navigations are **network-first** (fresh HTML online; an explicitly public last-seen page or a precached SSG page offline); same-origin requests under the hashed-asset prefix are **cache-first**; everything else is left to the browser.
 - **Private pages** — navigation responses are retained only with `Cache-Control: public`, no `private`/`no-store`/`no-cache`, and no user-dependent `Vary`. Session and preview responses stay online-only. Updating the worker deletes the older runtime cache that did not enforce this policy.
 - **Updates** — safe by default: a new worker **waits** until the old version's tabs close, so a running page never has its asset set swapped underneath it. `onUpdate(activate)` lets you ask the user; `activate()` activates the waiting worker and reloads once it takes control. `pwa.skipWaiting: true` opts into immediate activation.
@@ -1931,6 +1974,34 @@ registerServiceWorker({
 - `registerServiceWorker()` resolves `null` and registers nothing during SSR, outside production builds (a caching worker in dev fights HMR), and where service workers are unsupported.
 
 ## Environment Variables
+
+### Env files — `process.env` in server code
+
+Put the values your server code needs on your machine into an env file. Loaders, API routes, actions, middleware and prerendered pages read them from `process.env`:
+
+```bash
+# .env.local
+DATABASE_URL=postgres://localhost/app
+```
+
+```ts
+// src/routes/api/health.ts
+export const GET = () => Response.json({ database: process.env.DATABASE_URL !== undefined })
+```
+
+The files are the ones Vite knows: `.env`, `.env.local`, `.env.[mode]` and `.env.[mode].local`, where a later one wins, in the root of the app or in Vite's `envDir`. A variable that is set in your shell wins over all of them. When you change a file, the dev server restarts by itself, and server code has the new values.
+
+| What runs | Which files it reads |
+| --- | --- |
+| `zero dev` or `vite` | those of `development` |
+| `zero build` or `vite build` | those of `production`, or of its `--mode`: a prerendered page can need them |
+| `zero preview` | those of `production` |
+| the built server | none: set the variables on your host, or start it with `node --env-file=.env.production dist/index.js` |
+| a test (Vitest) | none: a test sets what it needs |
+
+A value without a public prefix does not get into the files of a build, unless your code puts it there: what a loader returns is part of the page. `vite.config.ts` runs before the files are read, so call Vite's `loadEnv` when the config itself needs one of the values.
+
+Since 0.62. In 0.61 write `Object.assign(process.env, loadEnv('development', process.cwd(), ''))` at the top of `vite.config.ts` for the dev server, and start it again after a change.
 
 ### Server env — `validateEnv`
 

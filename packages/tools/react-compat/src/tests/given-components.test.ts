@@ -6,12 +6,16 @@
  */
 import attrs from '@pyreon/attrs'
 import { _rp, type ComponentFn, Defer, Dynamic, h, lazy as coreLazy, nativeCompat, onMount, onUnmount, type VNodeChild } from '@pyreon/core'
+import { useForm } from '@pyreon/form'
+import { useHotkey } from '@pyreon/hotkeys'
+import { QueryClient, QueryClientProvider, useQuery } from '@pyreon/query'
 import rocketstyle from '@pyreon/rocketstyle'
 import { createRouter, lazy as lazyRoute, NotFoundBoundary, notFound, type RouteRecord, RouterProvider, RouterView } from '@pyreon/router'
 import { effect, onCleanup, onScopeDispose, signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { styled } from '@pyreon/styler'
+import { tableFeatures, useTable } from '@pyreon/table'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { render, resolveSlot } from '@pyreon/ui-core'
 import * as layer from '../index'
@@ -461,6 +465,10 @@ describe('a component without a hook shows a changed prop', () => {
     ['onMount', () => onMount(() => {})],
     ['onUnmount (a form, a query)', () => onUnmount(() => {})],
     ['onScopeDispose (a table, a stored signal)', () => onScopeDispose(() => {})],
+    ['a form', () => void useForm({ initialValues: { title: '' }, onSubmit: () => {} })],
+    ['a table', () => void useTable(() => ({ features: tableFeatures({}), columns: [], data: [] }))],
+    ['a query', () => void useQuery(() => ({ queryKey: ['a'], queryFn: () => 1, enabled: false }))],
+    ['a shortcut', () => useHotkey('g d', () => {})],
   ])('but runs once when its body set something up: %s', async (_what, setUp) => {
     const value = signal('one')
     const Own = (props: { value: string }): VNodeChild => {
@@ -469,7 +477,13 @@ describe('a component without a hook shows a changed prop', () => {
 
       return jsx('b', { title: props.value, children: () => props.value })
     }
-    const end = mount(h(nativeCompat(() => h(styled(Own as ComponentFn)`color: red;`, { value: _rp(() => value()) })), null), box)
+    const end = mount(
+      jsx(QueryClientProvider, {
+        client: new QueryClient(),
+        children: h(nativeCompat(() => h(styled(Own as ComponentFn)`color: red;`, { value: _rp(() => value()) })), null),
+      }),
+      box,
+    )
     await wait()
     value.set('two')
     await wait()

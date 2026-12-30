@@ -44,16 +44,17 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
   const { _currentPath: path, _initialGate: gate, _initialError: failure } = router
   const isAlive = _lifeOf(router)
   const at = path.peek()
-  router._shows = 'drawn'
-  await Promise.allSettled([router.preloadComponents(at), hasData || router._loadFirst()])
-  // The views take it over: the page, or nothing when its steps refused it.
-  if (router._shows) router._shows = gate.peek() ? undefined : 'page'
-  // Refused (`null`: or on the way to another page, or out of this document).
+  // Refused (`null`: or a navigation is still on its way, or out of this document).
   const isHeld = (): boolean => isAlive() && gate.peek() && (failure.peek()?.isRefused ?? failure.peek() === null)
-  if (!isHeld()) return isAlive() && path.peek() === at
-  // Something is in the place of the route.
+  // Nothing is on the screen when the markup is not of a page: a text that says that the app loads.
   // pyreon-lint-disable-next-line pyreon/no-dom-in-setup, pyreon/no-window-in-ssr -- called by a client entry, never during a render
-  if (document.querySelector('[data-pyreon-router-view]:not(:empty)')) {
+  const isDrawn = document.querySelector('[data-pyreon-router-view]:not(:empty)') !== null
+  if (isDrawn) router._shows = 'drawn'
+  await Promise.allSettled([router.preloadComponents(at), hasData || router._loadFirst()])
+  // The views take it over, and say what they show: this page, another one, or nothing.
+  if (router._shows === 'drawn') router._shows = undefined
+  if (!isHeld()) return isAlive() && path.peek() === at
+  if (isDrawn) {
     await new Promise<void>((resolve) => {
       const look = (): void => void (isHeld() || resolve())
       // The signals are the router's own, so this ends with it.

@@ -95,7 +95,7 @@ describe('sitemap escapes lastmod, not just loc', () => {
 describe('_headers is line-oriented too', () => {
   it('a path cannot start a second headers block', () => {
     const out = renderEarlyHintHeaders(
-      new Map([[`/a${LF}/*${LF}  Content-Security-Policy: default-src *`, ['/assets/a.js']]]),
+      new Map([[`/a${LF}/*${LF}  Content-Security-Policy: default-src *`, { stylesheets: [], modules: ['/assets/a.js'] }]]),
     )
     // The only unindented lines are the comment and the one path.
     const pathLines = out.split(LF).filter((l) => l !== '' && !l.startsWith(' ') && !l.startsWith('#'))
@@ -104,13 +104,19 @@ describe('_headers is line-oriented too', () => {
   })
 
   it('an ordinary path renders unchanged', () => {
-    expect(renderEarlyHintHeaders(new Map([['/blog', ['/assets/a.js', '/assets/b.js']]]))).toBe(
+    expect(renderEarlyHintHeaders(new Map([['/blog', { stylesheets: [], modules: ['/assets/a.js', '/assets/b.js'] }]]))).toBe(
       `# pyreon: early hints (modulepreload)${LF}/blog${LF}  Link: </assets/a.js>; rel=modulepreload${LF}  Link: </assets/b.js>; rel=modulepreload${LF}`,
     )
   })
 
+  it('a stylesheet comes first, and is asked for as its link asks for it', () => {
+    expect(renderEarlyHintHeaders(new Map([['/blog', { stylesheets: ['/assets/a.css'], modules: ['/assets/a.js'] }]]))).toBe(
+      `# pyreon: early hints (modulepreload)${LF}/blog${LF}  Link: </assets/a.css>; rel=preload; as=style; crossorigin${LF}  Link: </assets/a.js>; rel=modulepreload${LF}`,
+    )
+  })
+
   it('a second build into the same directory puts its hints in the place of the first one\'s', () => {
-    const hints = (file: string): string => renderEarlyHintHeaders(new Map([['/a', [`/assets/${file}.js`]], ['/b', ['/assets/b.js', '/assets/c.js']]]))
+    const hints = (file: string): string => renderEarlyHintHeaders(new Map([['/a', { stylesheets: [`/assets/${file}.css`], modules: [`/assets/${file}.js`] }], ['/b', { stylesheets: [], modules: ['/assets/b.js', '/assets/c.js'] }]]))
     const own = `/*${LF}  X-Own: 1${LF}`
     const assets = `${LF}/assets/*${LF}  Cache-Control: public${LF}`
     expect(withEarlyHints('', hints('one'))).toBe(hints('one'))

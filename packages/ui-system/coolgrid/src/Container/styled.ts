@@ -30,7 +30,7 @@ export default styled(component, { layer: 'elements' })`
   margin-left: auto;
 
   ${makeGridResponsive({
-    key: '$coolgrid',
+    key: '$element',
     styles,
     css,
     normalize: true,

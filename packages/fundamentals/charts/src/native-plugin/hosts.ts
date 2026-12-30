@@ -23,6 +23,7 @@ import { GEO_RAMP_DARK, GEO_RAMP_LIGHT } from '../engine/geo'
 import { DEFAULT_PALETTE } from '../engine/palette'
 import { palettes } from '../engine/palettes'
 import { visualMap, visualStripOf } from '../engine/visual-map'
+import { madeElement, madeIdentifier } from '@pyreon/native-compiler/plugin-api'
 import type { VisualMapOptions, VisualMapSpec } from '../engine/visual-map'
 import type { AttrIR, ExprIR, TypeIR } from '@pyreon/native-compiler/plugin-api'
 import { CHART_ENGINE_STRUCTS } from './engine-structs'
@@ -308,7 +309,7 @@ const objectField = (e: ExprIR, name: string): ExprIR | undefined =>
 
 /** A Double literal; NaN is the `NaN` global, which the compiler lowers to `Double.nan` / `Double.NaN`. */
 const doubleLiteralIr = (value: number): ExprIR =>
-  Number.isNaN(value) ? { kind: 'identifier', name: 'NaN' } : { kind: 'literal', value, float: true }
+  Number.isNaN(value) ? madeIdentifier('NaN') : { kind: 'literal', value, float: true }
 
 /** The literal behind a prop: the expression itself, or a module const's initializer. */
 function literalOf(e: ExprIR | undefined, resolve: (name: string) => ExprIR | undefined): ExprIR | undefined {
@@ -987,7 +988,7 @@ function scaleAttr(axis: 'x' | 'y', v: ExprIR, warn: (m: string) => void): AttrI
   return axis === 'y' ? { kind: 'attr', name: 'yScale', value: v } : undefined
 }
 
-const ident = (name: string): ExprIR => ({ kind: 'identifier', name })
+const ident = madeIdentifier
 
 /** `"field"` → `(d) => d.field`; an accessor passes through. */
 function channelArrow(v: ExprIR): ExprIR {
@@ -1299,7 +1300,7 @@ export function desugarChartGrammar(e: Extract<ExprIR, { kind: 'jsx-element' }>,
   if (annotations.length > 0) attrs.push({ kind: 'attr', name: 'annotations', value: { kind: 'array', elements: annotations } })
   if (markers.length > 0) attrs.push({ kind: 'attr', name: 'markers', value: { kind: 'array', elements: markers } })
 
-  return { kind: 'jsx-element', tag: 'PlotChart', attrs, children: [] }
+  return madeElement('PlotChart', attrs, [], e)
 }
 
 /**
@@ -1362,7 +1363,7 @@ function desugarFamilyGrammar(
     else warn(`<Chart>: <${child.tag}> does not apply to a ${host.replace('Chart', '').toLowerCase()}; it is ignored.`)
   }
 
-  return { kind: 'jsx-element', tag: host, attrs, children: [] }
+  return madeElement(host, attrs, [], e)
 }
 
 /**

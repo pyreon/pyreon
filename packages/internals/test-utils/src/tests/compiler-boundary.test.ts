@@ -1,5 +1,6 @@
-import { readFileSync, readdirSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   BASELINE_PATH,
@@ -38,6 +39,16 @@ describe('check-compiler-boundary — countSource', () => {
   it('does not count a platform option that only LOOKS like a hook (ECMA-402 useGrouping)', () => {
     expect(countSource(`if (key === 'useGrouping') put('useGrouping', false)`, contract).hooks).toBe(0)
     expect(countSource(`'useGrouping' === k || k === 'useGroupingX'`, contract).hooks).toBe(1)
+  })
+})
+
+describe('check-compiler-boundary — measure', () => {
+  it('counts a name in every file but the one whose contract it is', () => {
+    const root = mkdtempSync(join(tmpdir(), 'pyreon-boundary-'))
+    for (const name of ['list.ts', 'other.ts']) writeFileSync(join(root, name), "export const from = '@pyreon/primitives'")
+    const { files } = measure({ id: 'c', dir: '.', contract: ['core'], contractOf: { 'list.ts': ['primitives'] }, generated: [] }, root)
+    rmSync(root, { recursive: true, force: true })
+    expect(files).toEqual([{ file: 'other.ts', packages: { '@pyreon/primitives': 1 }, hooks: 0 }])
   })
 })
 

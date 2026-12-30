@@ -7,6 +7,7 @@ const mockCss = (strings: TemplateStringsArray, ...vals: any[]) => {
     r += strings[i]
     if (i < vals.length) r += String(vals[i])
   }
+
   return r
 }
 
@@ -30,9 +31,9 @@ describe('styles', () => {
     expect(result).toContain('display: flex;')
   })
 
-  it('contain-intrinsic-* family passes values through verbatim (companion to content-visibility)', () => {
-    // `simple` passthrough: the `auto <length>` / two-value forms must survive
-    // unmangled so `content-visibility: auto` has a usable placeholder size.
+  it('contain-intrinsic-* family writes the placeholder size of content-visibility', () => {
+    // The `auto <length>` and two-value forms stay as they are; a single length
+    // is converted like any other.
     const result = styles({
       theme: {
         contentVisibility: 'auto',
@@ -49,8 +50,8 @@ describe('styles', () => {
     expect(result).toContain('contain-intrinsic-size: auto 800px;')
     expect(result).toContain('contain-intrinsic-width: auto 300px;')
     expect(result).toContain('contain-intrinsic-height: auto 600px;')
-    expect(result).toContain('contain-intrinsic-block-size: 600px;')
-    expect(result).toContain('contain-intrinsic-inline-size: 300px;')
+    expect(result).toContain('contain-intrinsic-block-size: 37.5rem;')
+    expect(result).toContain('contain-intrinsic-inline-size: 18.75rem;')
   })
 
   it('convert property: width converts via value() with rootSize', () => {

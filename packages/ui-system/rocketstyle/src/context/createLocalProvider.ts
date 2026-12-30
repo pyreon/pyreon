@@ -20,6 +20,8 @@ const HOC_OWN_KEYS = new Set([
   '$rocketstate',
 ])
 
+type State = Record<string, any>
+
 /**
  * Higher-order component that wraps a component with a LocalProvider,
  * detecting pseudo-states (hover, focus, pressed) via mouse/focus events
@@ -60,77 +62,63 @@ const createLocalProvider = (WrappedComponent: ComponentFn<any>) => {
     const focus = signal(false)
     const pressed = signal(false)
 
+    // The handler of the user is read when the event comes, never at setup: it may be a getter.
+    const on = (name: string, change: () => void) => (e: Event) => {
+      change()
+      const user = props[name] as ((e: Event) => void) | undefined
+      if (user) user(e)
+    }
     const events = {
-      onMouseEnter: (e: MouseEvent) => {
-        hover.set(true)
-        // Read the user-supplied handler lazily — fires the descriptor
-        // getter (if any) at mouse-event time, never at HOC setup. Event
-        // handlers are typically stable function values so the getter
-        // resolves to a function; calling it forwards the event.
-        const user = props.onMouseEnter as ((e: MouseEvent) => void) | undefined
-        if (user) user(e)
-      },
-      onMouseLeave: (e: MouseEvent) => {
-        // batch() so consumers reading both hover + pressed (the common
-        // styled-component case — pseudo-state CSS depends on both) get
-        // notified once per mouseleave, not twice. Fires on every
-        // mouseleave on every rocketstyle-styled component → hot.
+      onMouseEnter: on('onMouseEnter', () => hover.set(true)),
+      // One update for both flags: it comes with every mouse that leaves a provider.
+      onMouseLeave: on('onMouseLeave', () =>
         batch(() => {
           hover.set(false)
           pressed.set(false)
-        })
-        const user = props.onMouseLeave as ((e: MouseEvent) => void) | undefined
-        if (user) user(e)
-      },
-      onMouseDown: (e: MouseEvent) => {
-        pressed.set(true)
-        const user = props.onMouseDown as ((e: MouseEvent) => void) | undefined
-        if (user) user(e)
-      },
-      onMouseUp: (e: MouseEvent) => {
-        pressed.set(false)
-        const user = props.onMouseUp as ((e: MouseEvent) => void) | undefined
-        if (user) user(e)
-      },
-      onFocus: (e: FocusEvent) => {
-        focus.set(true)
-        const user = props.onFocus as ((e: FocusEvent) => void) | undefined
-        if (user) user(e)
-      },
-      onBlur: (e: FocusEvent) => {
-        focus.set(false)
-        const user = props.onBlur as ((e: FocusEvent) => void) | undefined
-        if (user) user(e)
-      },
+        }),
+      ),
+      onMouseDown: on('onMouseDown', () => pressed.set(true)),
+      onMouseUp: on('onMouseUp', () => pressed.set(false)),
+      onFocus: on('onFocus', () => focus.set(true)),
+      onBlur: on('onBlur', () => focus.set(false)),
     }
 
-    // Use getters so pseudo-state signals are read lazily by consumers
-    // inside their own reactive scopes — NOT eagerly during parent setup.
-    // Without getters, hover()/focus()/pressed() reads here would register
-    // as dependencies of any parent effect, causing cascading re-renders
-    // on every mouse event.
-    // The rest of the state (this component's dimension values, `disabled`, …)
-    // is read the same way: $rocketstate is an accessor when it comes from
-    // EnhancedComponent, and a signal-driven `state` prop changes its result.
-    const readState = (): Record<string, any> => {
+    // `$rocketstate` is an accessor when it comes from EnhancedComponent.
+    const readGiven = (): State => {
       const state = props.$rocketstate
-      const own = typeof state === 'function' ? state() : state
+
+      return (typeof state === 'function' ? state() : state) ?? {}
+    }
+
+    // The flags of the events, beside those that a prop or a parent gives. For the components inside: getters, so a
+    // consumer follows only the flags that it reads.
+    const readState = (): State => {
+      const state = readGiven()
+      const { pseudo } = state
 
       return {
-        ...own,
+        ...state,
         pseudo: {
-          ...own?.pseudo,
+          ...pseudo,
           get hover() {
-            return hover()
+            return hover() || !!pseudo?.hover
           },
           get focus() {
-            return focus()
+            return focus() || !!pseudo?.focus
           },
           get pressed() {
-            return pressed()
+            return pressed() || !!pseudo?.pressed
           },
         },
       }
+    }
+
+    // For the component itself: the values. The styler reads the state tracked and works out the CSS untracked. `given`
+    // has the flags without those of the events, for the default step.
+    const readOwn = (): State => {
+      const state = readState()
+
+      return { ...state, pseudo: { ...state.pseudo, given: readGiven().pseudo } }
     }
 
     // Provide local context for child rocketstyle components
@@ -146,7 +134,7 @@ const createLocalProvider = (WrappedComponent: ComponentFn<any>) => {
     // freshly-constructed literals).
     const restProps = omit(props, HOC_OWN_KEYS)
     const finalProps = mergeProps(restProps as Record<string, unknown>, events, {
-      $rocketstate: readState,
+      $rocketstate: readOwn,
     })
 
     return WrappedComponent(finalProps)

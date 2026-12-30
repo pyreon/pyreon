@@ -1,10 +1,13 @@
 import type { Ref, VNode } from '@pyreon/core'
-import { normalizeStyleValue, toKebabCase } from '@pyreon/core'
+import { normalizeStyleValue } from '@pyreon/core'
 import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
 import { runUntracked } from '@pyreon/reactivity'
 import { SizedMap } from '@pyreon/sized-map'
 import type { CSSProperties } from './types'
 import { wrapNativeItem } from './child-shape'
+import { cssName } from './css-style'
+
+export { assignStyle } from './css-style'
 
 // FIFO-bounded class-string split cache. Class C leak prevention: the
 // pre-#PR shape was an unbounded Map keyed by className strings — every
@@ -59,11 +62,6 @@ export const addClasses = (el: HTMLElement, classes: string | undefined) => clas
 
 /** Removes space-separated CSS classes from an element, keeping a token the user's live class still has. */
 export const removeClasses = (el: HTMLElement, classes: string | undefined) => classOp(el, classes)
-
-/** Writes kinetic's style onto an element. */
-export const assignStyle = (el: HTMLElement, style: CSSProperties | undefined) => {
-  if (style) Object.assign(el.style, style)
-}
 
 /**
  * Executes `callback` after two animation frames (double-rAF), ensuring the
@@ -201,7 +199,7 @@ export const mergeStyles = (
 export const styleText = (style: CSSProperties): string =>
   Object.entries(style)
     .filter(([, value]) => value != null && value !== '')
-    .map(([key, value]) => `${key.startsWith('--') ? key : toKebabCase(key)}: ${normalizeStyleValue(key, value)}`)
+    .map(([key, value]) => `${cssName(key)}: ${normalizeStyleValue(key, value)}`)
     .join('; ')
 
 // ─── Ref & Motion Utilities ─────────────────────────────────

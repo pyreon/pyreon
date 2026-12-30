@@ -157,6 +157,7 @@ useEffect(() => {
 
 ## Gotchas
 
+- **Pyreon's own hooks work here and last**: a `useForm()` keeps what was typed and a `useQuery()` asks once, with the options of the last run. A bare `signal()` in the body starts over with each run, like a `let`: keep state in `useState()`. [More](https://pyreon.dev/docs/preact-compat#pyreons-own-hooks-in-a-component).
 - **Class components work**, with their whole lifecycle; an app without them does not carry the code. `getChildContext` is not supported: use `createContext`.
 - **A Pyreon component starts again when Preact would keep it in three cases:** when a prop that it read only once, while it was set up, has another value, when it gets a prop it did not have before, and when `<For>` gets another `each`, `by` or row function. Its other props update in place. For a list in component state, use `.map()` with keys.
 - **`version`** reports `10.0.0-pyreon` — code that gates on Preact 10 keeps working; code that asserts equality to a specific Preact version won't match.

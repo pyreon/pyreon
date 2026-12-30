@@ -82,7 +82,7 @@ export default styled(component, { layer: 'elements' })`
   flex-direction: row;
 
   ${makeGridResponsive({
-    key: '$coolgrid',
+    key: '$element',
     styles,
     css,
     normalize: true,
