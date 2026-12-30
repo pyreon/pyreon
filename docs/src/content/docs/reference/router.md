@@ -607,13 +607,11 @@ Throw inside a route loader to redirect the navigation BEFORE the layout renders
 **Example**
 
 ```tsx
-// src/routes/app/_layout.tsx
+// src/routes/account.server.ts: runs on the server, for the first page and for a click
 import { redirect, type LoaderContext } from "@pyreon/router"
 
-export async function loader(ctx: LoaderContext) {
-  // SSR: read from request headers; CSR: read from document.cookie
-  const cookie = ctx.request?.headers.get("cookie")
-    ?? (typeof document !== "undefined" ? document.cookie : "")
+export async function serverLoader(ctx: LoaderContext) {
+  const cookie = ctx.request?.headers.get("cookie") ?? ""
   const sid = /(?:^|; ?)sid=([^;]+)/.exec(cookie)?.[1]
   if (!sid) redirect("/login")
   const session = await getSession(sid)
@@ -625,7 +623,7 @@ export async function loader(ctx: LoaderContext) {
 **Common mistakes**
 
 - Calling `redirect()` outside a loader (in a component body, an event handler, etc.) — the helper expects to be caught by the loader-runner. For imperative redirects from event handlers, use `router.replace(target)` instead. (A string-mode server render does answer one thrown from a component as a redirect, and no `ErrorBoundary` swallows it, but a stream has already sent its status and the browser does not navigate.)
-- Forgetting to make `LoaderContext.request` access optional. It's populated only on SSR; CSR loaders see `request: undefined`. Read both: `ctx.request?.headers.get('cookie') ?? document.cookie`. Reading it on the server makes the page per-visitor (never ISR-cached).
+- Forgetting to make `LoaderContext.request` access optional. A `loader` also runs in the browser, where `request` is `undefined`, and `document.cookie` does not have an `HttpOnly` cookie. Check the session in a `serverLoader`, or let the loader ask your API. Reading it on the server makes the page per-visitor (never ISR-cached).
 - Reading `location`, `useRoute()` or another ambient value of the page (its locale) in a loader: in the browser the PREVIOUS page is still on screen while the loader runs. Read `ctx.path`, `ctx.params` and `ctx.query`.
 - Using `redirect()` for control-flow that should be a `<Match>` / `<Show>` conditional — the helper is for redirecting the URL, not for branching the rendered output.
 - Returning `redirect()` instead of throwing it. The helper has return type `never` and throws — `return redirect(...)` is misleading and may suppress the throw under TS strict-null checks.

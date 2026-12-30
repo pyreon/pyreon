@@ -1877,16 +1877,19 @@ loaderKey: ({ path }) => extractLocaleFromPath(path).locale
 
 The `signal` is crucial for cancellation: if the user navigates away before the loader finishes, the signal is aborted. Always pass it to `fetch()` and other async operations.
 
-`request` is populated when the loader runs **during SSR** (via `preloadRoute(router, path, request)` or `prefetchLoaderData(router, path, request)`) AND for **serverLoaders run by the data endpoint** on client-side navigations — it is `undefined` for an isomorphic `loader` running in the browser. This lets server-side loaders read cookies / auth headers and decide whether to `throw redirect('/login')` *before* the layout renders:
+`request` is populated when the loader runs **during SSR** (via `preloadRoute(router, path, request)` or `prefetchLoaderData(router, path, request)`) AND for **serverLoaders run by the data endpoint** on client-side navigations — it is `undefined` for an isomorphic `loader` running in the browser. This lets a server loader read cookies and headers, and decide on a `redirect('/login')` *before* the layout renders:
 
 ```ts
-loader: ({ request }) => {
+serverLoader: ({ request }) => {
   const cookie = request?.headers.get('cookie') ?? ''
   const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
-  if (!sid) throw redirect('/login')
+  if (!sid) redirect('/login')
+
   return loadSession(sid)
 }
 ```
+
+A plain `loader` with this check would send every visitor to `/login` on a click. [Who is signed in](#who-is-signed-in) shows one that works on both sides.
 
 **Reading `request` makes the page per-visitor.** `request` is an accessor: reading it (destructuring `{ request }` or spreading the context included) counts as reading `currentRequest()` from `@pyreon/server`. During a page render that marks the request per-visitor: the response gets `Cache-Control: private` and `x-pyreon-per-visitor: locals`, and ISR neither stores nor serves the page, whatever its `cacheKey`, because the loader's data can depend on what this visitor sent. Even `new URL(request.url)` counts, so read `params` and `query` for the URL. A loader that never reads `request` leaves its page cacheable. To gate an ISR page on the visitor and keep it cached, decide in route middleware (zero runs it in front of the cache, for every request). Code that copies a loader context must copy its property descriptors (`Object.defineProperties({}, Object.getOwnPropertyDescriptors(ctx))`), not spread it.
 
@@ -3025,55 +3028,114 @@ The `errorComponent` on a route record catches errors of the page (not just load
 
 ## Middleware Chain
 
-Routes can define middleware. It runs after the global guards and the steps of the parent routes, before the route's own `beforeEnter`, and before the loaders. Return nothing to go on, a path to redirect, `false` to refuse.
+A route can define `middleware`, one function or a list. It runs after the global guards and after the middleware and guards of the parent routes, before the route's own `beforeEnter`, and before the loaders. Each function gets `ctx`: `to`, `from` and `data`, an object for [values that the next one needs](#ctxdata). Return nothing to go on, a path to redirect, `false` to refuse.
 
-**The steps of a route decide. What the page shows comes from a loader:**
+**Middleware and guards decide. What the page shows comes from a loader:**
 
 ```tsx
 import { type RouteMiddleware, RouterView, useLoaderData } from '@pyreon/router'
 
-// The check: it only decides.
-const signedIn: RouteMiddleware = async () => {
-  if (!(await getUser())) return '/login' // your own function
+// Decides: the archive starts in 2019.
+const inArchive: RouteMiddleware = ({ to }) => {
+  if (Number(to.params.year) < 2019) return '/archive'
 }
 
-// The name: the loader of the layout returns it.
-function AdminLayout() {
-  const user = useLoaderData<User>()
+// Shows what the loader of its route returned.
+function YearLayout() {
+  const year = useLoaderData<Year>()
 
   return (
     <main>
-      <h1>Welcome, {user().name}</h1>
+      <h1>{year().title}</h1>
       <RouterView />
     </main>
   )
 }
 
 const routes = [
+  { path: '/archive', component: Archive },
   {
-    path: '/admin',
-    component: AdminLayout,
-    middleware: [signedIn],
-    loader: ({ request }) => getUser(request),
-    children: [{ path: 'dashboard', component: AdminDashboard }],
+    path: '/archive/:year',
+    component: YearLayout,
+    middleware: [inArchive],
+    loader: ({ params, signal }) => fetchYear(params.year, signal), // your own function
+    children: [{ path: 'photos', component: Photos }],
   },
 ]
 ```
 
-A loader whose answer belongs to one visitor reads the `request`, and that [makes the page per visitor](#loadercontext): neither the ISR cache nor a shared one keeps it.
+### Who is signed in
+
+`ctx` has no request, so on the server this middleware does not see who asks. Check the visitor where the request is.
+
+**With zero,** in the `middleware` export of a route file. It runs on the server only, for the first page and for a click:
+
+```tsx title="src/routes/members/_layout.tsx"
+import { RouterView } from '@pyreon/router'
+import { requireUser } from '@pyreon/zero/session'
+
+export const middleware = requireUser({ redirectTo: '/login' })
+
+export function layout() {
+  return <RouterView />
+}
+```
+
+It needs `sessionMiddleware` in the server entry: see [signed cookie sessions](/docs/zero#signed-cookie-sessions-pyreonzerosession).
+
+**With the router alone,** in a loader, which also returns what the page shows:
+
+```ts
+import { isServer } from '@pyreon/reactivity'
+import { redirect } from '@pyreon/router'
+
+const api = isServer ? 'http://localhost:4000' : '' // where your API is
+
+async function getUser(request?: Request): Promise<User | null> {
+  const cookie = request?.headers.get('cookie')
+  const answer = await fetch(`${api}/api/me`, cookie ? { headers: { cookie } } : {})
+  if (answer.status === 401) return null
+  if (!answer.ok) throw new Error(`/api/me answered ${answer.status}`)
+
+  return answer.json()
+}
+
+const routes = [
+  { path: '/login', component: Login },
+  {
+    path: '/members',
+    component: MembersLayout, // reads the user with useLoaderData()
+    gcTime: 0, // ask at every navigation
+    loader: async ({ request }) => {
+      const user = await getUser(request)
+      if (!user) redirect('/login')
+
+      return user
+    },
+    children: [{ path: 'orders', component: Orders }],
+  },
+]
+```
+
+On the server, `getUser` sends the visitor's cookie from `request` to the API; in the browser `request` is `undefined`, and the browser adds the cookie to the `fetch` itself.
+
+- **Every loader checks for itself.** The loaders of a page run at the same time. One that returns private data does not wait for the check of the layout.
+- **Without `gcTime: 0`** the router keeps the answer for five minutes and does not ask again.
+- **A loader that reads the `request`** [makes the page per visitor](#loadercontext): neither the ISR cache nor a shared one keeps it.
 
 ### The first page of a server-rendered app
 
-For the first page the steps run twice: on the server, and in the browser before the page becomes interactive. That holds for `middleware` and for every guard. Write them so that a second run changes nothing: set a value, do not add to one.
+For the first page, middleware and guards run twice: on the server, and in the browser before the page becomes interactive. Write them so that a second run changes nothing: set a value, do not add to one.
 
 - **A check that needs the browser** passes on the server and decides in the browser's run: `() => isServer || isLoggedInLocally() || '/login'`. See [the initial navigation](#the-initial-navigation).
 - **A loader does not run again.** Its data came with the page.
-- **What may happen only once,** such as a counter or a mail, belongs in an action, an API route, or behind `isServer`.
+- **What may happen only once,** such as a counter or a mail, belongs in an action or an API route. `isServer` is not enough: the server runs middleware and guards again when a click asks for data, and not at all for a page from a cache.
+- **A page that a guard answered with `notFound()`** is the exception: in the browser only the middleware of the layouts around the not-found page runs, and no guard.
 - **zero's `middleware` export of a route file** runs on the server only. See [what the browser gets of a route file](/docs/zero#what-the-browser-gets-of-a-route-file).
 
 ### `ctx.data`
 
-`ctx` also has `to`, `from` and `data`, an object that hands values from one middleware to the next. Components read it with `useMiddlewareData()`:
+`ctx.data` hands values from one middleware to the next. Components read it with `useMiddlewareData()`:
 
 ```tsx
 import { type RouteMiddleware, useMiddlewareData } from '@pyreon/router'

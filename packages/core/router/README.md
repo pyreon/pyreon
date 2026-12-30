@@ -252,18 +252,18 @@ const routes: RouteRecord[] = [
   // record, root → leaf: its middleware, then its beforeEnter. The first step
   // that refuses ends the navigation.
   {
-    path: '/app',
-    component: AppLayout, // reads the name with useLoaderData()
-    middleware: async () => {
-      if (!(await getUser())) return '/login' // string = redirect, false = cancel
+    path: '/archive/:year',
+    component: YearLayout, // reads the year with useLoaderData()
+    middleware: ({ to }) => {
+      if (Number(to.params.year) < 2019) return '/archive' // string = redirect, false = cancel
     },
-    loader: ({ request }) => getUser(request),
-    children: [{ path: 'inbox', component: Inbox }],
+    loader: ({ params, signal }) => fetchYear(params.year, signal),
+    children: [{ path: 'photos', component: Photos }],
   },
 ]
 ```
 
-The steps decide; what the page shows comes from a loader. For the first page of a server-rendered app the steps run twice, on the server and in the browser before the page becomes interactive: write them so that a second run changes nothing. `ctx.data` hands values from one middleware to the next, and `useMiddlewareData()` reads it in a component. The router never sends it to the browser: after the first page it holds what the browser's own run wrote.
+Middleware and guards decide; what the page shows comes from a loader. For the first page of a server-rendered app they run twice, on the server and in the browser before the page becomes interactive: write them so that a second run changes nothing. On the server they do not see the request, so a check of the session belongs in a loader or in zero's `middleware` export: [who is signed in](https://pyreon.dev/docs/router#who-is-signed-in). `ctx.data` hands values from one middleware to the next, and `useMiddlewareData()` reads it in a component. The router never sends it to the browser: after the first page it holds what the browser's own run wrote.
 
 ## notFound() / redirect()
 
