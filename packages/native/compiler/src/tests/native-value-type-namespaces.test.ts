@@ -5,13 +5,9 @@
 // built on either target and `@pyreon/lathe` had to rename its schema bindings
 // (`book_schema`) to dodge it.
 //
-// PMTC now renames the VALUE (`Book` → `BookValue`) and every reference to it
-// in the file; the type keeps its name, since it is what other files annotate
-// with and what a fetch decodes into.
-//
-// Bisect-load-bearing: dropping the `disambiguateValueTypeNames(result)` call
-// in parse.ts fails the rename specs and every compile below with the original
-// redeclaration errors.
+// PMTC renames the VALUE (`Book` → `BookValue`) and every reference to it, in the
+// files that import it too (`type-names.ts`); the type keeps its name, since it is
+// what other files annotate with and what a fetch decodes into.
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -51,14 +47,16 @@ describe('a value and a type of the same name', () => {
     })
   }
 
-  it('a local binding of the same name makes the rename unsafe — named, not guessed', () => {
+  it('a local binding of the same name follows, and keeps its own value', () => {
     const src = `import { Text } from '@pyreon/primitives'
 type Mode = { dark: boolean }
 const Mode = 1
 export function App() { const Mode = 2; return <Text>{Mode}</Text> }`
     for (const target of ['swift', 'kotlin'] as const) {
       const out = transform(src, { target })
-      expect(out.warnings.join('\n')).toContain('`Mode` names both a type and a value in this file')
+      expect(out.warnings).toEqual([])
+      expect(out.code).toMatch(/private (?:let|val) ModeValue = 1\b/)
+      expect(out.code).toMatch(/^ +(?:let|val) ModeValue = 2\b/m)
     }
   })
 
