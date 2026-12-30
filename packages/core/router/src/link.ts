@@ -143,8 +143,8 @@ export function useLink<const T extends string = string>(props: LinkProps<T>): U
   return { ...link, isInternal, isActive: () => matches(false), isExactActive: () => matches(true) }
 }
 
-/** An observer that runs `warm` once, when the element comes near the viewport. */
-function whenNear(warm: () => void): IntersectionObserver {
+/** Runs `warm` once, when `el` comes near the viewport. Returns what stops the wait. */
+function whenNear(el: Element, warm: () => void): () => void {
   // pyreon-lint-disable-next-line pyreon/no-window-in-ssr -- client-only: the caller found an IntersectionObserver
   const observer = new IntersectionObserver(
     (entries) => {
@@ -161,7 +161,9 @@ function whenNear(warm: () => void): IntersectionObserver {
     { rootMargin: '200px' },
   )
 
-  return observer
+  observer.observe(el)
+
+  return () => observer.disconnect()
 }
 
 /** Gives `ref` its element, or `null` when that is gone. */
@@ -248,13 +250,7 @@ function linkOf<const T extends string = string>(props: LinkProps<T>) {
       hand(given, el)
       watch?.dispose()
       watch = el && mayWatch
-        ? effect(() => {
-            if (props.prefetch !== 'viewport') return undefined
-            const observer = whenNear(warm)
-            observer.observe(el)
-
-            return () => observer.disconnect()
-          })
+        ? effect(() => (props.prefetch === 'viewport' ? whenNear(el, warm) : undefined))
         : undefined
     },
     isInternal,
