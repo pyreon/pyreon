@@ -18,7 +18,7 @@ import type { FrameHeaders, SecurityPlan } from '../security-headers'
 import { frameAncestorsIn, frameOf } from '../security-headers'
 import { HostConfigError } from './host-config-error'
 import type { Parts } from './host-paths'
-import { cloudflareForms, commonPaths, globOf, globParts, globTail, isEverything, splatParts, splatPaths, splatPattern, splatsOf, sourceOfParts, startOf, urlKinds, vercelParts, vercelPattern, writtenForms } from './host-paths'
+import { cloudflareForms, common, commonPaths, globOf, globParts, globTail, isEverything, NAMES, ONE, splatParts, splatPaths, splatPattern, splatsOf, sourceOfParts, startOf, urlKinds, vercelParts, vercelPattern, writtenForms } from './host-paths'
 
 /** The two headers `frame` decides, the only ones that differ between paths. */
 export const FRAMING = ['X-Frame-Options', 'Content-Security-Policy'] as const
@@ -370,31 +370,19 @@ function stopForLostList(plan: SecurityPlan, own: OwnHeaders, kinds: readonly st
   stopForUnclearRules(policies, lists)
   const lost = lists.filter(({ open }) => open.length > 0)
   if (lost.length === 0) return stopForFrameOptions(own, lists)
-  // The file of a page above the ones of `glob` that a rule for them would take with it.
-  const isTaken = (glob: string, url: string): boolean =>
-    file.fileNames && file.lastWins !== true && isIndexFile(url) && matchesRouteGlob(`${plan.readableBase}${glob}`, url) && !isUnder(plan, glob, url)
-  // A rule inside a list's paths needs a line as well, or the list applies to it too.
-  const near = scopes.filter(({ open }) => open.some((url) => lost.some(({ glob }) => isUnder(plan, glob, url))))
-  // So does one whose file a line takes, and its own lines can take the next one. The list grows on the way.
-  for (const { glob } of near) near.push(...scopes.filter((scope) => !near.includes(scope) && scope.open.some((url) => isTaken(glob, url))))
-  const hasIndexFiles = near.some(({ glob }) => kinds.some((url) => isTaken(glob, url)))
-  const pasted = scopes.filter((scope) => near.includes(scope)).map((scope): PastedPaths => {
-    const around = near.filter(({ glob }) => scope.open.some((url) => isUnder(plan, glob, url) || isTaken(glob, url)))
-
-    // Where the file removes a policy and sets another one below, the printed rule for the first would take the second back.
-    const setsAgain = policies.some(
-      (line, i) => line.value === null && scope.urls.some((url) => line.on.test(url) && policies.slice(i + 1).some((later) => later.value !== null && later.on.test(url))),
-    )
-
-    return { scope, hasIndexFiles, isWhole: setsAgain || around.some(({ glob }) => glob !== scope.glob) }
-  })
+  const paste: Paste = { plan, own, file, kinds, policies }
+  const pasted = pathsToPaste(paste, scopes, lost)
   const replaced = pasted.filter(({ isWhole }) => isWhole || file.lastWins === true).flatMap(({ scope }) => scope.urls)
-  const unclear = unclearAt(policies, replaced)
-  const printed = pasted.map((paths) => pastedRules(plan, own, file, kinds, paths))
+  // A printed policy would come back below a rule that removes it for pages zero cannot tell.
+  const removals = policies.filter(
+    (line, i) => line.value === null && !isCertain(line) && pasted.some(({ scope }) => scope.open.some((url) => mayMatch(line, url) && policies.slice(0, i).some((above) => above.value !== null && above.on.test(url)))),
+  )
+  const unclear = [...unclearAt(policies, replaced), ...removals]
+  const printed = pasted.map((paths) => pastedRules(paste, paths))
   const crossing = [...new Set(printed.flatMap((it) => it.crossing))]
   const reason =
     unclear.length > 0
-      ? `it takes the place of the policy for ${pathsOf(unclear)}, and zero cannot tell which pages that one is for`
+      ? `it takes the place of the rule for ${pathsOf(unclear)}, and zero cannot tell which pages that one is for`
       : crossing.length > 0
         ? `the rules for ${crossing.join(', ')} have too many pages in common, and what two of them share needs a rule of its own. Use fewer of them`
         : null
@@ -402,7 +390,7 @@ function stopForLostList(plan: SecurityPlan, own: OwnHeaders, kinds: readonly st
     `[Pyreon] ${file.name} ${own.names.has(CSP) ? 'sets a' : 'removes the'} Content-Security-Policy, which leaves that header to the file, and ${listed(lost)}, which only ` +
       '`frame-ancestors` in that header can do. ' +
       (reason === null
-        ? `Add at ${file.paste.at}:\n\n${inOrder(printed.flatMap(({ rules }) => rules), hasIndexFiles).join(file.paste.between)}\n`
+        ? `Add at ${file.paste.at}:\n\n${inOrder(printed.flatMap(({ rules }) => rules), pasted.some(({ hasIndexFiles }) => hasIndexFiles)).join(file.paste.between)}\n`
         : `Add a rule for these pages at ${file.paste.at}, with the whole policy they need and this at its end: ${ancestorsOf(lost)}. ` +
           `zero does not print it, because ${reason}.`),
   )
@@ -452,15 +440,61 @@ function stopForUnclearRules(policies: readonly OwnLine[], lists: readonly Scope
   )
 }
 
+/** What the rules are printed from. */
+interface Paste {
+  plan: SecurityPlan
+  own: OwnHeaders
+  file: OwnHostFile
+  kinds: readonly string[]
+  /** The policies of the app's files. */
+  policies: readonly OwnLine[]
+}
+
 /**
  * The paths rules are printed for. `isWhole`: they take back what stands above them, because a printed rule for more paths
  * sets a policy as well, or the file removes one and sets another. So each has every policy of its paths. `hasIndexFiles`:
- * each page has its file by name, for {@link inOrder}.
+ * each page has its file by name, for {@link inOrder}. `files`: only that, for the pages of these globs.
  */
 interface PastedPaths {
   scope: Scope
   isWhole: boolean
   hasIndexFiles: boolean
+  files?: readonly string[]
+}
+
+/** The pages of `glob` whose files a rule for the pages of `taking` takes with it: a `:name` at its end is for `index.html` too. */
+function pagesAbove(taking: string, glob: string): string[] {
+  const parts = [...(globParts(taking, false)[0] ?? [])]
+  while (parts.at(-1) === NAMES) parts.pop()
+
+  return parts.pop() === ONE ? common(parts, globParts(glob, false)[0] ?? []).map(globOf) : []
+}
+
+/** What the rules have to be for when `lost` do not reach their pages, the widest first. */
+function pathsToPaste({ plan, file, kinds, policies }: Paste, scopes: readonly Scope[], lost: readonly Scope[]): PastedPaths[] {
+  // A rule inside the paths of a printed line needs a line as well, or the wider one is for its pages too.
+  const near = new Set(lost)
+  for (const scope of scopes) if (scope.open.some((url) => [...near].some(({ glob }) => isUnder(plan, glob, url)))) near.add(scope)
+  const isTaken = (glob: string, url: string): boolean =>
+    file.fileNames && file.lastWins !== true && isIndexFile(url) && matchesRouteGlob(`${plan.readableBase}${glob}`, url) && !isUnder(plan, glob, url)
+  const hasIndexFiles = [...near].some(({ glob }) => kinds.some((url) => isTaken(glob, url)))
+
+  return scopes.flatMap((scope): PastedPaths[] => {
+    if (!near.has(scope)) {
+      const taking = [...near].filter(({ glob }) => scope.open.some((url) => isTaken(glob, url)))
+      const open = scope.open.filter((url) => taking.some(({ glob }) => isTaken(glob, url)))
+      const files = taking.flatMap(({ glob }) => pagesAbove(glob, scope.glob))
+
+      return files.length === 0 ? [] : [{ scope: { ...scope, urls: open, open }, isWhole: true, hasIndexFiles, files }]
+    }
+    // Where the file removes a policy and sets another one below, the printed rule for the first would take the second back.
+    const setsAgain = policies.some(
+      (line, i) => line.value === null && scope.urls.some((url) => line.on.test(url) && policies.slice(i + 1).some((later) => later.value !== null && later.on.test(url))),
+    )
+    const isInWider = [...near].some(({ glob }) => glob !== scope.glob && scope.open.some((url) => isUnder(plan, glob, url)))
+
+    return [{ scope, isWhole: setsAgain || isInWider, hasIndexFiles }]
+  })
 }
 
 interface PastedRule {
@@ -484,27 +518,41 @@ const inOrder = (rules: readonly PastedRule[], hasIndexFiles: boolean): string[]
   return [...rules.filter((rule) => !isLast(rule)), ...rules.filter(isLast)].map(({ text }) => text)
 }
 
+/** The rules for `path`. A path of the file stays as it is there. */
+const rulesFor = ({ file, policies }: Paste, path: string, policy: string, instead: boolean): PastedRule[] =>
+  (policies.some((line) => line.path === path) ? [path] : file.forms(path)).map((form) => ({ path, text: file.rule(form, policy, instead) }))
+
+/** The paths a line of the file has in common with the pages of `glob`. */
+function linePaths({ file }: Paste, line: OwnLine, glob: string, hasIndexFiles: boolean): string[] {
+  const both = line.parts.map((parts) => commonPaths(parts, glob, file.fileNames))
+
+  return [...both.flatMap(({ globs }) => globs).flatMap((pages) => file.paths(pages, hasIndexFiles)), ...both.flatMap((found) => found.paths).flatMap(file.exact)]
+}
+
 /**
  * The rules that give the paths of one `frame` the policies the file has for
  * them, and the frame: each of its rules again, in its order, for the part of
  * its paths that is under the glob.
  */
-function pastedRules(plan: SecurityPlan, own: OwnHeaders, file: OwnHostFile, kinds: readonly string[], { scope, isWhole, hasIndexFiles }: PastedPaths): PastedRules {
+function pastedRules(paste: Paste, { scope, isWhole, hasIndexFiles, files }: PastedPaths): PastedRules {
+  const { plan, file, kinds, policies } = paste
   const { glob, frame, open } = scope
+  const lines = policies.filter(isCertain)
+  if (files !== undefined) {
+    const pages = files.map((page) => `${plan.readableBase}${page}`)
+    const paths = pages.flatMap((page) => [...file.paths(page, true), ...lines.flatMap((line) => linePaths(paste, line, page, true))])
+
+    return wholeRules(paste, frame, new Set(paths.filter(isIndexFile)))
+  }
   const whole = `${plan.readableBase}${glob}`
   const written = new Map<string, PastedRule[]>()
-  const lines = own.lines.filter((line) => line.name === CSP && isCertain(line))
-  const allPaths = (pages: string): string[] => file.paths(pages, hasIndexFiles)
-  // A path of the file stays as it is there.
-  const rulesFor = (path: string, policy: string, instead: boolean): PastedRule[] =>
-    (lines.some((line) => line.path === path) ? [path] : file.forms(path)).map((form) => ({ path, text: file.rule(form, policy, instead) }))
   const write = (path: string, policy: string, instead: boolean): void => {
     // A later rule for the same path takes the place of the first, at the end.
     written.delete(path)
-    if (policy !== '') written.set(path, rulesFor(path, policy, instead))
+    if (policy !== '') written.set(path, rulesFor(paste, path, policy, instead))
   }
   if (open.some((url) => !lines.some((line) => line.on.test(url)))) {
-    for (const path of allPaths(whole)) write(path, withAncestors(plan.csp, frame), isWhole)
+    for (const path of file.paths(whole, hasIndexFiles)) write(path, withAncestors(plan.csp, frame), isWhole)
   }
   for (const line of lines) {
     const its = kinds.filter((url) => line.on.test(url))
@@ -512,16 +560,20 @@ function pastedRules(plan: SecurityPlan, own: OwnHeaders, file: OwnHostFile, kin
     // One that loses nothing only where a printed rule would take its place.
     const isReplaced = file.lastWins === true ? written.size > 0 : isWhole
     if (here.length === 0 || !(isReplaced || (!hasAncestors(line) && here.some((url) => open.includes(url))))) continue
-    const both = line.parts.map((parts) => commonPaths(parts, whole, file.fileNames))
-    const paths = [...both.flatMap(({ globs }) => globs).flatMap(allPaths), ...both.flatMap((found) => found.paths).flatMap(file.exact)]
+    const paths = linePaths(paste, line, whole, hasIndexFiles)
     // Its own path is for all of them, but the names of the files have to stand last.
     const fewest = here.length === its.length ? [line.path, ...paths.filter((path) => hasIndexFiles && isIndexFile(path))] : paths
     for (const path of new Set(fewest)) write(path, hasAncestors(line) ? (line.value ?? '') : withAncestors(line.value ?? plan.csp, frame), line.value === null)
   }
-  if (!isWhole || file.lastWins === true) return { rules: [...written.values()].flat(), crossing: [] }
 
-  // Each of these rules takes back what is above it, so each needs every policy of its paths, and the ones for more paths go first.
-  const { paths, crossing } = withShared(file, written.keys())
+  return isWhole && file.lastWins !== true ? wholeRules(paste, frame, written.keys()) : { rules: [...written.values()].flat(), crossing: [] }
+}
+
+/** Rules that each take back what is above them, so each has every policy of its paths, and the ones for more paths go first. */
+function wholeRules(paste: Paste, frame: FrameHeaders, written: Iterable<string>): PastedRules {
+  const { plan, own, file, policies } = paste
+  const lines = policies.filter(isCertain)
+  const { paths, crossing } = withShared(file, written)
   const specificity = ({ parts }: ReadPath): number => specificityOf(globSegments(globOf(parts[0] ?? [])))
   const rules = paths.sort((a, b) => specificity(a) - specificity(b)).flatMap(({ path, on, parts }) => {
     const its = (urlKinds([...parts, ...lines.flatMap((line) => line.parts)]) ?? []).filter((url) => on.test(url))
@@ -530,7 +582,7 @@ function pastedRules(plan: SecurityPlan, own: OwnHeaders, file: OwnHostFile, kin
     const url = its.sort((a, b) => rulesAt(a) - rulesAt(b))[0] ?? ''
     const policy = own.valuesAt(url, CSP).join(', ')
 
-    return rulesFor(path, frameAncestorsIn(policy) === null ? withAncestors(policy || plan.csp, frame) : policy, true)
+    return rulesFor(paste, path, frameAncestorsIn(policy) === null ? withAncestors(policy || plan.csp, frame) : policy, true)
   })
 
   return { rules, crossing }

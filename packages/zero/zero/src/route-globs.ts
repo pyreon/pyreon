@@ -6,8 +6,12 @@
 import { _readPath } from '@pyreon/router/internal'
 import { matchWildcards } from './wildcards'
 
-/** The segments of a glob or a path: empty ones say nothing. */
-export const globSegments = (path: string): string[] => path.split('/').filter(Boolean)
+/** The segments of a glob or a path: empty ones say nothing, and a `**` behind another one does not either. */
+export function globSegments(path: string): string[] {
+  const segments = path.split('/').filter(Boolean)
+
+  return path.includes('**') ? segments.filter((segment, i) => segment !== '**' || segments[i - 1] !== '**') : segments
+}
 
 /**
  * The path of a request as a person writes it: each name read, and no empty segment inside. THE form in which it is compared

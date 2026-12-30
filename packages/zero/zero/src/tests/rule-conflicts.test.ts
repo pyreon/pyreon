@@ -2,7 +2,7 @@
  * Two keys of `routeRules` that share addresses while each has some of its own.
  */
 import { createLogger, resolveConfig } from 'vite'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import pyreon from '@pyreon/vite-plugin'
 import { validateZeroConfig } from '../config-validation'
 import { createServer } from '../entry-server'
@@ -24,6 +24,8 @@ const MODES: RouteRules = { '/docs/**': { renderMode: 'ssg' }, '/**/edit': { ren
 const MODES_WARNING =
   '`routeRules["/docs/**"]` and `routeRules["/**/edit"]` have a different `renderMode`, and both are for /docs/edit. ' +
   'The first one decides there. Add `"/docs/**/edit": { renderMode: … }` to say it yourself.'
+
+afterEach(() => void vi.unstubAllGlobals())
 
 describe('two keys with a different `frame` that share pages', () => {
   it('the config is refused, with the key to write', () => {
@@ -77,6 +79,13 @@ describe('two keys with a different `frame` that share pages', () => {
   it('rules of the server entry: the server says it when it is made', () => {
     expect(() => createServer({ routes: [], config: { routeRules: EMBED } })).toThrow(`[Pyreon] ${EMBED_PROBLEM}`)
     expect(() => createServer({ routes: [], config: { routeRules: { ...EMBED, '/embed/admin': { frame: 'deny' } } } })).not.toThrow()
+  })
+
+  it('a built server takes the rules of its build as they are, and looks at others', () => {
+    vi.stubGlobal('__ZERO_SERVER_CONFIG__', { routeRules: EMBED })
+    expect(() => createServer({ routes: [] })).not.toThrow()
+    expect(() => createServer({ routes: [], config: { routeRules: { ...EMBED } } })).not.toThrow()
+    expect(() => createServer({ routes: [], config: { routeRules: { ...EMBED, '/docs': { frame: false } } } })).toThrow(`[Pyreon] ${EMBED_PROBLEM}`)
   })
 })
 

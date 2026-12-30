@@ -53,11 +53,12 @@ function nameSource(name: string): string {
  * person reads them: {@link cloudflareForms} and {@link writtenForms} encode them.
  */
 export function splatPaths(base: string, glob: string): string[] {
-  const segments = globSegments(glob)
   const path = (parts: readonly string[]): string =>
     `${base}${parts.map((s, i) => `/${s === '**' ? '*' : s === '*' ? `:s${i}` : s}`).join('')}`
   const out = new Set<string>()
-  for (const parts of segments.includes('**') ? [segments, segments.filter((s) => s !== '**')] : [segments]) {
+  // Each `**` is there or not.
+  const all = globSegments(glob).reduce<string[][]>((forms, s) => forms.flatMap((form) => (s === '**' ? [[...form, s], form] : [[...form, s]])), [[]])
+  for (const parts of all) {
     const written = path(parts)
     if (written !== '') out.add(written)
     if (!written.endsWith('*')) out.add(`${written}/`)
@@ -159,9 +160,9 @@ export function vercelPattern(written: string): RegExp {
 export type Parts = readonly string[]
 
 /** One name, whichever. No name has a `/` in it. */
-const ONE = '/one'
+export const ONE = '/one'
 /** Any number of names, none too. */
-const NAMES = '/names'
+export const NAMES = '/names'
 /** Any text: one name or more, or only the `/` before it. */
 const REST = '/rest'
 

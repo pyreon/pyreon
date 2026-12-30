@@ -346,7 +346,7 @@ function expectVercelSource(source: string): void {
 
 /** A `source` as the regular expression it stands for, by the documentation of `path-to-regexp`. A name can have an expression of its own. */
 const sourcePattern = (source: string): RegExp =>
-  new RegExp(`^${source.replace(/:\w+(?=\()/g, '').replace(/\/:\w+\*/g, '(?:/[^/]+)*').replace(/\/:\w+/g, '/[^/]+')}$`)
+  new RegExp(`^${source.replace(/\/:\w+(?=\()/g, '/').replace(/\/:\w+\*/g, '(?:/[^/]+)*').replace(/\/:\w+/g, '/[^/]+')}$`)
 
 /** The value `headers` of a `vercel.json` give a path: the last matching rule's. */
 function inVercelJson(rules: readonly VercelRule[], path: string): Record<string, string> {
@@ -1139,6 +1139,8 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
     const glob = (): string => {
       const segments = some(3, () => pick(['docs', 'embed', '*']))
       if (random() < 0.5) segments.splice(pick([0, segments.length, segments.length]), 0, '**')
+      // Cloudflare takes one in a rule.
+      if (!isCloudflare && random() < 0.2) segments.splice(pick([0, segments.length]), 0, '**')
 
       return `/${segments.join('/')}`
     }
@@ -1282,6 +1284,22 @@ describe('a build passes only when it is proven that a frame list is on every pa
     return vercelSecurityRoutes(config, root).then(() => 'built', (error: Error) => error.message)
   }
   const csp = (value: string): { key: string; value: string }[] => [{ key: 'Content-Security-Policy', value }]
+
+  it('Cloudflare: a key with two `**` is the first thing the build says', async () => {
+    const config: ZeroConfig = { routeRules: { '/**/docs/**': { frame: [PARTNER] } } }
+    for (const text of ['', `/*\n  Content-Security-Policy: ${CSP}\n`]) expect(await cloudflare(text, config)).toMatch(/^\[Pyreon\] routeRules\["\/\*\*\/docs\/\*\*"\]\.frame cannot be written .* Split it into several globs\.$/)
+    // Elsewhere the lines have both.
+    const message = await cloudflare(`/*\n  Content-Security-Policy: ${CSP}\n`, config, 'portable')
+    for (const path of ['/docs/*', '/docs', '/:s0/docs/*', '/:s0/docs', '/:s0/*/docs/*', '/:s0/*/docs']) expect(message).toContain(`\n${path}\n  Content-Security-Policy: ${CSP}; frame-ancestors ${PARTNER}`)
+  })
+
+  it('Cloudflare: a policy, and below it `!` for pages that zero cannot tell', async () => {
+    const text = `/:page\n  Content-Security-Policy: ${CSP}\n/docs*\n  ! Content-Security-Policy\n`
+    const message = await cloudflare(text, { security: { frame: [PARTNER] } })
+    expect(message).toContain('because it takes the place of the rule for /docs*, and zero cannot tell which pages that one is for.')
+    // Not where the rule is for none of the pages.
+    expect(await cloudflare(text.replace('/:page', '/embed/:page'), { routeRules: { '/embed/**': { frame: [PARTNER] } } })).toContain('Add at the end of _headers')
+  })
   const EMBED_LIST: ZeroConfig = { routeRules: { '/embed/**': { frame: [PARTNER] } } }
 
   it('at any depth: the first URL of a policy belongs to one rule, a deeper one to the list', async () => {
@@ -1290,6 +1308,12 @@ describe('a build passes only when it is proven that a frame list is on every pa
     expect(await vercel([{ source: '/docs/(.*)', headers: csp(CSP) }], config)).toContain(`${CSP}; frame-ancestors ${PARTNER}`)
     // And only for a policy that is on such a page.
     expect(await cloudflare(`/docs/:page\n  Content-Security-Policy: ${CSP}\n`, config)).toBe('built')
+  })
+
+  it('a key inside the pages of a printed line has a line of its own', async () => {
+    const config: ZeroConfig = { routeRules: { '/*': { frame: [PARTNER] }, '/*/*/**': { frame: 'same-origin' }, '/*/*/embed': { frame: 'deny' } } }
+    const lines = (await vercel([{ source: '/(.*)', headers: csp(CSP) }], config)).split('\n').filter((line) => line.startsWith('{'))
+    expect(lines.map((line) => /frame-ancestors [^"]*/.exec(line)?.[0])).toEqual([`frame-ancestors ${PARTNER}`, "frame-ancestors 'self'", "frame-ancestors 'none'"])
   })
 
   it('a path that cannot be read stops it, unless it starts elsewhere or its policy has the origins', async () => {
@@ -1323,9 +1347,9 @@ describe('a build passes only when it is proven that a frame list is on every pa
     expect(message).toBe(
       '[Pyreon] vercel.json sets a Content-Security-Policy, which leaves that header to the file, and `security.frame` lists origins, which only `frame-ancestors` in that header can do. ' +
         `Add a rule for these pages at the end of \`headers\` in vercel.json, with the whole policy they need and this at its end: \`; frame-ancestors ${PARTNER}\` for the pages of \`security.frame\`. ` +
-        'zero does not print it, because it takes the place of the policy for /((?!embed).*), and zero cannot tell which pages that one is for.',
+        'zero does not print it, because it takes the place of the rule for /((?!embed).*), and zero cannot tell which pages that one is for.',
     )
-    expect(await vercel([everywhere, unclear('/(.*)', { has: [{ type: 'header', key: 'x-a' }] })], LIST)).toContain('the policy for /(.*) (for some requests only), and')
+    expect(await vercel([everywhere, unclear('/(.*)', { has: [{ type: 'header', key: 'x-a' }] })], LIST)).toContain('the rule for /(.*) (for some requests only), and')
     // What the message says is enough.
     expect(await vercel([everywhere, unclear('/((?!embed).*)'), { source: '/(.*)', headers: csp(`${CSP}; frame-ancestors ${PARTNER}`) }], LIST)).toBe('built')
     // A later rule takes the place of that policy anyway, or its pages are others.
