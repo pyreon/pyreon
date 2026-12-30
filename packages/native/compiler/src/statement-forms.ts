@@ -4,81 +4,36 @@
 //
 // The rule: the value of the web, or the build stops and says what to write instead. Nothing is left out.
 
-import { madeName, parsedBinding } from './parsed-binding'
+import { limitMoves, type NamePlace } from './loop-limit'
+import { madeName } from './parsed-binding'
+import {
+  childrenOf,
+  FUNCTIONS,
+  identifiersRead,
+  isPropertyName,
+  namesIn,
+  NOT_A_CHILD,
+  rootNameOf,
+  someNode,
+  writtenBy,
+  type AnyNode,
+} from './statement-tree'
 import { COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
 
-// oxlint-disable-next-line typescript/no-explicit-any -- ESTree nodes are read structurally, as in the parser.
-type AnyNode = any
-
-/** What a statement becomes. `stop`: neither platform can say it, and this is why. */
-export type StatementForm = { readonly statements: readonly AnyNode[] } | { readonly stop: string; readonly at: AnyNode }
-
-export interface StatementPlace {
+export interface StatementPlace extends NamePlace {
   /** The block that holds the statement: a name of it is not free for a variable of a loop. */
   readonly block: readonly AnyNode[]
-  /** What gives `name` its value where `at` stands, when the file declares it: a declarator, a function, or `parameter`. `local`: inside of a function. */
-  declared(name: string, at: AnyNode): { readonly node: AnyNode; readonly parameter: boolean; readonly local: boolean } | undefined
-  /** Does anything in the file assign to a variable of this name? */
-  assigned(name: string): boolean
   /** A name that nothing in the file has. */
   fresh(): string
 }
 
+/** What a statement becomes. `stop`: neither platform can say it, and this is why. */
+export type StatementForm = { readonly statements: readonly AnyNode[] } | { readonly stop: string; readonly at: AnyNode }
+
 /** `CountLoop` is made here (`statementForm`): a `for` that is a range. */
 const LOOPS = new Set(['CountLoop', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'WhileStatement', 'DoWhileStatement'])
-const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
-/** A label is no variable. */
-const NOT_A_CHILD = new Set(['type', 'loc', 'range', 'span', 'start', 'end', 'label'])
-/** Where the names are types. */
-const TYPES = new Set(['typeAnnotation', 'returnType', 'typeArguments', 'typeParameters'])
-/** Methods that only read what they are called on. */
-const READS_ONLY = new Set(
-  ('at charAt charCodeAt codePointAt concat endsWith entries every filter find findIndex findLast findLastIndex flat flatMap forEach get has includes indexOf join keys lastIndexOf localeCompare ' +
-    'map match padEnd padStart peek reduce reduceRight repeat replace replaceAll slice some split startsWith substr substring toFixed toLocaleString toLowerCase toString toUpperCase trim trimEnd trimStart values').split(' '),
-)
-/** What the web gives every file, and that changes nothing of it. */
-const PURE_GLOBALS = new Set(['Array', 'Boolean', 'Date', 'JSON', 'Math', 'Number', 'Object', 'String', 'isFinite', 'isNaN', 'parseFloat', 'parseInt'])
 
 // ---- reading the tree -------------------------------------------------------------------------------------------------
-
-function childrenOf(node: AnyNode): [key: string, child: AnyNode][] {
-  return Object.keys(node).flatMap((key): [string, AnyNode][] => {
-    if (NOT_A_CHILD.has(key)) return []
-    const value = node[key]
-
-    return (Array.isArray(value) ? value : [value]).filter((child) => child !== null && typeof child === 'object').map((child) => [key, child])
-  })
-}
-
-/** Is there a node in `root`, `root` included, that `holds` is true for? `into`: whether to look inside of a node. */
-function someNode(root: AnyNode, holds: (node: AnyNode) => boolean, into: (node: AnyNode) => boolean = () => true): boolean {
-  if (root === null || typeof root !== 'object') return false
-  if (Array.isArray(root)) return root.some((node) => someNode(node, holds, into))
-
-  return holds(root) || (into(root) && childrenOf(root).some(([, child]) => someNode(child, holds, into)))
-}
-
-/** `a.name`, `{ name: … }`: a name, and no read of a variable. */
-const isPropertyName = (parent: AnyNode | undefined, key: string | undefined): boolean =>
-  parent !== undefined &&
-  !parent.computed &&
-  ((parent.type === 'MemberExpression' && key === 'property') || ((parent.type === 'Property' || parent.type === 'ObjectProperty') && key === 'key'))
-
-/** The names READ (or written) in a subtree. A type has no variables. */
-export function identifiersRead(root: AnyNode): string[] {
-  const out: string[] = []
-  const visit = (node: AnyNode, key?: string, parent?: AnyNode): void => {
-    if (node.type === 'Identifier') {
-      if (!isPropertyName(parent, key)) out.push(node.name as string)
-
-      return
-    }
-    for (const [childKey, child] of childrenOf(node)) if (!TYPES.has(childKey)) visit(child, childKey, node)
-  }
-  for (const node of Array.isArray(root) ? root : [root]) if (node !== null && typeof node === 'object') visit(node)
-
-  return out
-}
 
 /** A copy of `root` in which `replaced` says what stands for a use of a variable, or undefined to leave it. */
 function substituteIdentifiers(root: AnyNode, replaced: (name: AnyNode) => AnyNode | undefined): AnyNode {
@@ -99,19 +54,6 @@ function substituteIdentifiers(root: AnyNode, replaced: (name: AnyNode) => AnyNo
 
 /** `root` with every variable `from` called `to`. */
 const renamed = (root: AnyNode, from: string, to: string): AnyNode => substituteIdentifiers(root, (name) => (name.name === from ? { ...name, name: to } : undefined))
-
-/** What an assignment, a `++` or an in-place method changes: `xs` of `xs[0].n = 1`. */
-function rootNameOf(target: AnyNode): string | undefined {
-  let node = target
-  while (node?.type === 'MemberExpression' || node?.type === 'TSNonNullExpression' || node?.type === 'CallExpression' || node?.type === 'ParenthesizedExpression') {
-    node = node.type === 'MemberExpression' ? node.object : node.type === 'CallExpression' ? node.callee : node.expression
-  }
-
-  return node?.type === 'Identifier' ? (node.name as string) : undefined
-}
-
-const writtenBy = (node: AnyNode): AnyNode | undefined =>
-  node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : undefined
 
 /** Does any node under `root` write to the variable `name` itself? */
 export function astReassignsIdent(root: AnyNode, name: string): boolean {
@@ -135,18 +77,6 @@ export function runsPastEnd(statements: readonly AnyNode[]): boolean {
   }
 
   return !statements.some(ends)
-}
-
-/** The names that a pattern (`x`, `{ a, b: c }`, `[d]`) declares. */
-function namesIn(pattern: AnyNode): string[] {
-  if (pattern == null) return []
-  if (pattern.type === 'Identifier') return [pattern.name as string]
-  if (pattern.type === 'AssignmentPattern') return namesIn(pattern.left)
-  if (pattern.type === 'RestElement') return namesIn(pattern.argument)
-  if (pattern.type === 'ArrayPattern') return (pattern.elements as AnyNode[]).flatMap(namesIn)
-  if (pattern.type === 'ObjectPattern') return (pattern.properties as AnyNode[]).flatMap((prop) => namesIn(prop.type === 'RestElement' ? prop : prop.value))
-
-  return []
 }
 
 /** The place in `declaration` (`let i = 0, n = 1`) that declares `name`. */
@@ -196,8 +126,10 @@ const node = (at: AnyNode, type: string, fields: Record<string, unknown>): AnyNo
 const nameNode = (at: AnyNode, name: string): AnyNode => ({ ...madeName(name), start: at.start, end: at.end })
 const block = (at: AnyNode, body: readonly AnyNode[]): AnyNode => node(at, 'BlockStatement', { body })
 const statement = (at: AnyNode, expression: AnyNode): AnyNode => node(at, 'ExpressionStatement', { expression })
+
 const declare = (at: AnyNode, kind: string, id: AnyNode, init: AnyNode): AnyNode =>
   node(at, 'VariableDeclaration', { kind, declarations: [node(at, 'VariableDeclarator', { id, init })] })
+
 const objectCall = (at: AnyNode, method: string, argument: AnyNode): AnyNode =>
   node(at, 'CallExpression', {
     callee: node(at, 'MemberExpression', { object: nameNode(at, 'Object'), property: nameNode(at, method), computed: false, optional: false }),
@@ -249,85 +181,34 @@ function stepOf(update: AnyNode, item: string, down: boolean): number | undefine
   return step !== undefined && step > 0 && Number.isInteger(step) ? step : undefined
 }
 
+/** `item < limit`, `item >= limit`: where the loop ends, and which way it counts. */
+function rangeEnd(test: AnyNode, item: string): Pick<CountLoop, 'to' | 'inclusive' | 'down'> | undefined {
+  if (test?.type !== 'BinaryExpression' || test.left?.type !== 'Identifier' || test.left.name !== item) return undefined
+  const operator = test.operator as string
+
+  return /^[<>]=?$/.test(operator) ? { to: test.right, inclusive: operator.endsWith('='), down: operator.startsWith('>') } : undefined
+}
+
 /** `loop` as a range, or undefined when it does more than count: the caller writes it as a `while` then. */
 function countLoopOf(written: AnyNode, place: StatementPlace): CountLoop | undefined {
   const loop = withCachedBoundsInlined(written)
-  const { init, test } = loop
-  const [counter, ...more] = init?.type === 'VariableDeclaration' ? (init.declarations as AnyNode[]) : []
+  const [counter, ...more] = loop.init?.type === 'VariableDeclaration' ? (loop.init.declarations as AnyNode[]) : []
   if (counter?.id?.type !== 'Identifier' || !counter.init || more.length > 0) return undefined
   const item = counter.id.name as string
-  if (test?.type !== 'BinaryExpression' || !/^[<>]=?$/.test(test.operator as string) || test.left?.type !== 'Identifier' || test.left.name !== item) return undefined
-  const down = (test.operator as string).startsWith('>')
-  const step = stepOf(loop.update, item, down)
+  const end = rangeEnd(loop.test, item)
+  const step = end && stepOf(loop.update, item, end.down)
   const from = numberOf(counter.init)
-  if (step === undefined || (from !== undefined && !Number.isInteger(from))) return undefined
+  if (end === undefined || step === undefined || (from !== undefined && !Number.isInteger(from))) return undefined
   // A range has a fixed counter and reads its limit once.
-  if (astReassignsIdent(loop.body, item) || identifiersRead(test.right).includes(item)) return undefined
+  if (astReassignsIdent(loop.body, item) || identifiersRead(end.to).includes(item)) return undefined
   // A limit that was cached in a variable is read once on the web too.
-  if (loop === written && limitMoves(test.right, item, loop.body, place)) return undefined
+  if (loop === written && limitMoves(end.to, item, loop.body, place)) return undefined
 
-  return { item, from: counter.init, to: test.right, step: step === 1 ? undefined : step, inclusive: (test.operator as string).endsWith('='), down }
+  return { item, from: counter.init, step: step === 1 ? undefined : step, ...end }
 }
 
 /** Does anything in `root` run, so that reading it twice is not the same as once? */
 export const runsSomething = (root: AnyNode): boolean => someNode(root, (at) => /^(?:Call|New|Update|Assignment|Await)Expression$/.test(at.type as string))
-
-/** The names whose value decides what `limit` gives. One that is read by itself (`n`) changes only where the file assigns to it. */
-function namesThatMove(limit: AnyNode, place: StatementPlace): Set<string> {
-  const names = identifiersRead(limit).filter((name) => !PURE_GLOBALS.has(name))
-  const asks = someNode(limit, (at) => at.type === 'CallExpression' && !PURE_GLOBALS.has(rootNameOf(at.callee) ?? ''))
-  const insideOf = (name: string): boolean => someNode(limit, (at) => at.type === 'MemberExpression' && rootNameOf(at) === name)
-
-  return new Set(names.filter((name) => asks || insideOf(name) || place.assigned(name)))
-}
-
-const isSignal = (made: AnyNode): boolean => {
-  const binding = parsedBinding(made.callee)
-
-  return binding?.kind === 'package' && (binding.name === 'signal' || binding.name === 'computed')
-}
-
-/** Can a turn of the loop change what `limit` gives? The web asks it again before each one. What nobody can tell counts as yes. */
-function limitMoves(limit: AnyNode, item: string, body: AnyNode, place: StatementPlace): boolean {
-  const names = namesThatMove(limit, place)
-  if (names.size === 0) return false
-  // Code outside of this function cannot reach a local of it.
-  const reachable = [...names].some((name) => place.declared(name, limit)?.local !== true)
-  const asked = new Set<AnyNode>()
-  const calls = (at: AnyNode): boolean => {
-    const { callee } = at
-    const root = rootNameOf(callee.type === 'MemberExpression' ? callee.object : callee)
-    if (callee.type === 'MemberExpression') {
-      if (root !== undefined && names.has(root)) return !READS_ONLY.has(callee.property.name as string)
-
-      return reachable && (root === undefined || !(PURE_GLOBALS.has(root) || place.declared(root, at)?.local === true))
-    }
-    if (root === undefined) return true
-    // `items()` of the limit itself.
-    if (names.has(root)) return false
-    const declared = place.declared(root, at)
-    if (declared === undefined) return reachable && !PURE_GLOBALS.has(root)
-    const f = declared.node.type === 'VariableDeclarator' ? declared.node.init : declared.node
-    if (declared.parameter) return true
-    // `count()` of a signal changes nothing. What another call has given can only change a local that it was handed.
-    if (f?.type === 'CallExpression') return !isSignal(f) && (reachable || identifiersRead(f).some((name) => names.has(name)))
-    if (!FUNCTIONS.has(f?.type as string)) return true
-    if (asked.has(f)) return false
-    asked.add(f)
-
-    return changes(f.body)
-  }
-  const changes = (root: AnyNode): boolean =>
-    someNode(root, (at) => {
-      const target = writtenBy(at)
-      // `xs[i] = …` writes in the list, below its end.
-      if (target !== undefined) return names.has(rootNameOf(target) ?? '') && !(target.type === 'MemberExpression' && target.computed && target.property.name === item)
-
-      return at.type === 'CallExpression' && calls(at)
-    })
-
-  return someNode(limit, (at) => at.type === 'CallExpression' && at.callee.type === 'MemberExpression' && MUTATING_METHODS.has(at.callee.property.name as string)) || changes(body)
-}
 
 // ---- every other `for` --------------------------------------------------------------------------------------------------
 
@@ -365,6 +246,20 @@ function updateBeforeContinue(body: AnyNode, update: AnyNode, label: string | un
 /** Does a function that is made in `root` read `name`? */
 const keptByFunction = (root: AnyNode, name: string): boolean => someNode(root, (at) => FUNCTIONS.has(at.type as string) && identifiersRead(at).includes(name))
 
+/** `loop` with names of its own: the block around it can have, or read, another variable that is called like a counter. */
+function withOwnCounters(loop: AnyNode, counters: readonly string[], place: StatementPlace): AnyNode {
+  if (loop.init?.kind === 'var') return loop
+  const elsewhere = new Set(identifiersRead(place.block.filter((other) => other !== loop && other.body !== loop)))
+  let { init, test, update, body } = loop
+  for (const name of counters) {
+    if (!elsewhere.has(name)) continue
+    const own = place.fresh()
+    ;[init, test, update, body] = [init, test, update, body].map((part) => (part == null ? part : renamed(part, name, own)))
+  }
+
+  return { ...loop, init, test, update, body }
+}
+
 /** `for (init; test; update) body`: the start, then a `while` whose every turn ends with the update. */
 function anyFor(loop: AnyNode, label: string | undefined, place: StatementPlace): StatementForm {
   const counters = loop.init?.type === 'VariableDeclaration' ? declaredBy(loop.init) : []
@@ -377,14 +272,8 @@ function anyFor(loop: AnyNode, label: string | undefined, place: StatementPlace)
   if (early !== undefined) {
     return { stop: 'a `continue` in a `try` with a `finally` runs the `finally` before the loop counts on, which has no form there. Put the `try` into a function, or use `while`.', at: early }
   }
-  let { init, test, update, body } = loop
-  const elsewhere = new Set(identifiersRead(place.block.filter((other) => other !== loop && other.body !== loop)))
-  for (const name of init?.kind === 'var' ? [] : counters) {
-    // The variable is the loop's own. The block around it can have, or read, another one of this name.
-    if (!elsewhere.has(name)) continue
-    const own = place.fresh()
-    ;[init, test, update, body] = [init, test, update, body].map((part) => (part == null ? part : renamed(part, name, own)))
-  }
+  const { init, test, update, body: named } = withOwnCounters(loop, counters, place)
+  let body = named
   const turn: AnyNode[] = []
   for (const name of init?.kind === 'let' ? declaredBy(init) : []) {
     // A function that is made in a turn keeps the counter of that turn.

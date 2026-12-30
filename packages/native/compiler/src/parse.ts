@@ -91,7 +91,7 @@ import { canonicalizeHookBindings } from './hook-binding'
 import { importedBindings, importedItems } from './module-index'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
-import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
+import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, scopeWith, walkFree, type Reference } from './request-scope'
 import { findReached, isHeld, type Answer, type Finds, type ReachOptions } from './route-reach'
 import type { Unknown } from './route-follow'
 import { appOf, declaredAt, factsOf, importsUnknown, placeOf, plainParameter, plainValue, readName, routeSource, textOf, type RouteSource } from './route-source'
@@ -7661,6 +7661,11 @@ const statementPlace = (block: readonly AnyNode[], ctx: ParseCtx): StatementPlac
 
     return known.get(name)!
   },
+  seenFrom(name, at) {
+    const { scopes, program } = ownSource(ctx)
+
+    return (scopes === undefined || at.start === undefined ? undefined : scopeWith(scopes, name, at)?.at) ?? program
+  },
   fresh: () => `__pyLoop${ctx.hookDestructureCounter++}`,
 })
 
@@ -7868,7 +7873,7 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
       return parseTry(node, ctx)
     default:
       // A type is gone on the web as well: only its name is missing, which the build says where it is read.
-      if (/^TS/.test(node.type as string)) {
+      if ((node.type as string).startsWith('TS')) {
         ctx.warnings.push(`Unsupported statement: ${node.type}.`)
 
         return null

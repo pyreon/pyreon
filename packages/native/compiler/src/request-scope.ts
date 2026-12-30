@@ -322,6 +322,11 @@ const isInside = (node: AnyNode, at: AnyNode): boolean => at !== node && at.star
 
 /** Where a name is declared in the scopes around `node`. */
 export function declaredIn(scopes: readonly NameScope[], name: string, node: AnyNode): Declared | undefined {
+  return scopeWith(scopes, name, node)?.names.get(name)
+}
+
+/** The nearest scope around `node` that declares `name`. */
+export function scopeWith(scopes: readonly NameScope[], name: string, node: AnyNode): NameScope | undefined {
   // The last scope that starts before the node: each one around the node is that one, or around it.
   let from = 0
   for (let to = scopes.length; from < to; ) {
@@ -330,7 +335,7 @@ export function declaredIn(scopes: readonly NameScope[], name: string, node: Any
     else to = middle
   }
   for (let scope = scopes[from - 1]; scope !== undefined; scope = scope.around) {
-    if (scope.names.has(name) && isInside(node, scope.at)) return scope.names.get(name)
+    if (scope.names.has(name) && isInside(node, scope.at)) return scope
   }
 
   return undefined

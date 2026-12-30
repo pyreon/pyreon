@@ -147,8 +147,17 @@ describe('a loop that only counts stays a range', () => {
     ['a name that nothing assigns to', 'const n = xs.length; for (let i = 0; i < n; i++) { xs.push(i) }'],
     ['an item that is written', 'for (let i = 0; i < xs.length; i++) { xs[i] = 1 }'],
     ['a loop in a loop', 'let s = 0; for (let i = 0; i < xs.length; i++) { for (let j = 0; j < xs.length; j++) { s += i * j } }'],
+    ['a list of its own that is returned', 'const own = [1, 2]; const out: number[] = []; const all = (): number[] => { for (let i = 0; i < own.length; i++) { out.push(own[i]!) } return out }; all()'],
+    ['a count for each key', 'const seen: Record<string, number> = {}; for (let i = 0; i < xs.length; i++) { seen[String(xs[i])] = 1 }'],
+    ['a field of another object', 'const total = { n: 0 }; for (let i = 0; i < xs.length; i++) { total.n += xs[i]! }'],
+    ['a field of an item', 'const rows = [{ on: false }]; for (let i = 0; i < rows.length; i++) { const row = rows[i]!; row.on = true }'],
+    ['a copy that changes', 'const copy = [...xs]; for (let i = 0; i < xs.length; i++) { copy.pop() }'],
+    ['a function that gets an item', 'const twice = (x: number): number => x * 2; let s = 0; for (let i = 0; i < xs.length; i++) { s += twice(xs[i]!) }'],
+    ['a function that gets the list and reads it', 'const sum = (list: number[]): number => list.reduce((a, b) => a + b, 0); let s = 0; for (let i = 0; i < xs.length; i++) { s += sum(xs) }'],
+    ['an item of a list with two names', 'const same = xs; for (let i = 0; i < xs.length; i++) { same[i] = 1 }'],
   ])('%s', (_name, body) => {
-    expect(emitted(body, 'swift')).toContain('for i in 0..<')
+    // `_` where the body does not read the counter.
+    expect(emitted(body, 'swift')).toMatch(/for (?:i|_) in 0\.\.</)
     expect(emitted(body, 'swift')).not.toContain('while ')
     expect(emitted(body, 'kotlin')).toMatch(/for \(i in 0L until /)
   })
@@ -157,6 +166,19 @@ describe('a loop that only counts stays a range', () => {
     ['a method that changes the list', 'for (let i = 0; i < xs.length; i++) { if (i > 3) xs.pop() }'],
     ['a function that changes it', 'const drop = (): void => { xs.pop() }; for (let i = 0; i < xs.length; i++) { drop() }'],
     ['a limit that is assigned to', 'let n = 3; for (let i = 0; i < n; i++) { n -= 1 }'],
+    ['a second name of the list', 'const same = xs; for (let i = 0; i < xs.length; i++) { same.pop() }'],
+    ['a list that is a field of an object', 'const o = { items: [1, 2] }; const own = o.items; for (let i = 0; i < own.length; i++) { o.items.pop() }'],
+    ['a field that has a name', 'const o = { items: [1, 2] }; const own = o.items; for (let i = 0; i < o.items.length; i++) { own.pop() }'],
+    ['a second name of the object', 'const o = { items: [1, 2] }; const p = o; for (let i = 0; i < o.items.length; i++) { p.items = [] }'],
+    ['a function that gets the list and changes it', 'const add = (list: number[], x: number): void => { if (list.length < 9) list.push(x) }; for (let i = 0; i < xs.length; i++) { add(xs, i) }'],
+    ['a function that hands it to another one', 'const cut = (l: number[]): void => { l.pop() }; const pass = (l: number[]): void => { cut(l) }; for (let i = 0; i < xs.length; i++) { pass(xs) }'],
+    ['a function that gets an object with the list', 'const cut = (o: { list: number[] }): void => { o.list.pop() }; for (let i = 0; i < xs.length; i++) { cut({ list: xs }) }'],
+    ['two parameters that can be the same list', 'const both = (a: number[], b: number[]): void => { for (let i = 0; i < a.length; i++) { b.pop() } }; both(xs, xs)'],
+    ['a list in a list', 'const all = [xs]; for (let i = 0; i < xs.length; i++) { all[0]!.pop() }'],
+    ['a list that a method gives back', 'const own = [2, 1]; const same = own.sort(); for (let i = 0; i < own.length; i++) { same.pop() }'],
+    ['a list that a function keeps', 'const own = [2, 1]; const kept: number[][] = []; kept.push(own); for (let i = 0; i < own.length; i++) { kept[0]!.pop() }'],
+    ['a function that the list is walked with', 'const cut = (): void => { xs.pop() }; const ys = [1]; for (let i = 0; i < xs.length; i++) { ys.forEach(cut) }'],
+    ['a function of the file that gives the limit', 'let n = 3; const last = (): number => n; for (let i = 0; i < last(); i++) { n -= 1 }'],
   ])('and is a while with %s', (_name, body) => {
     expect(emitted(body, 'swift')).toContain('while i < ')
     expect(emitted(body, 'kotlin')).toContain('while (i < ')
