@@ -1872,8 +1872,8 @@ export function classifyNegativeSlice(
  *
  * Requirements (anything else falls through to the caller's named warning):
  *   • first arg is exactly `{ length: <expr> }` (one field, no spreads);
- *   • second arg is a ≥2-param arrow with an EXPRESSION body (block bodies
- *     deferred);
+ *   • second arg is an arrow with an EXPRESSION body (block bodies deferred);
+ *     one without an index (`() => 0`) has the index `_`;
  *   • the ELEMENT param (the 1st) is NOT referenced in the body — a `{ length }`
  *     source yields `undefined` elements, so there's no faithful native value
  *     for it; referencing it defers to the warning rather than mis-emit.
@@ -1901,10 +1901,10 @@ export function objectLengthRangeForm(
   ) {
     return null
   }
-  if (fn.kind !== 'arrow' || fn.params.length < 2 || fn.stmts !== undefined) return null
-  if (exprReferencesIdent(fn.body, fn.params[0]!)) return null
+  if (fn.kind !== 'arrow' || fn.stmts !== undefined) return null
+  if (fn.params[0] !== undefined && exprReferencesIdent(fn.body, fn.params[0])) return null
 
-  return { lenExpr: obj.fields[0]!.value, indexParam: fn.params[1]!, body: fn.body }
+  return { lenExpr: obj.fields[0]!.value, indexParam: fn.params[1] ?? '_', body: fn.body }
 }
 
 export function arrayFromMapRewrite(expr: ExprIR): ExprIR | null {

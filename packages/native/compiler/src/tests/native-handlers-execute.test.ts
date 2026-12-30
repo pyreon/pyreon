@@ -53,6 +53,12 @@ const arrows = [save, close]
 const fileRows = [{ name: 'one', run: top }, { name: 'two', run: say }]
 function place(name: string, i: number): string { return name + '-' + String(i) }
 function shout(name: string): string { return name + '!' }
+type Picks = { pick: (name: string) => void }
+const picks: Picks = { pick: () => { console.log('picked') } }
+const steps: ((name: string) => void)[] = [() => { console.log('step') }, (name) => { console.log(name) }]
+const fixed: (name: string) => string = () => 'fixed'
+function maker(): (name: string) => string { return () => 'made' }
+function told(tell: (name: string, at: number) => string): string { return tell('told', 1) }
 
 export function Named() { return <Button onPress={top}>x</Button> }
 export function StoreCallsTheFile() {
@@ -423,6 +429,57 @@ export function EachWithoutAParameter() {
   const mine = () => { console.log('mine') }
   return <Button onPress={() => { names.forEach(mine); names.forEach(top) }}>x</Button>
 }
+export function LeavesOutTheElement() {
+  const names = ['a', 'b']
+  return <Button onPress={() => {
+    console.log(names.map(() => 'x').join('+'))
+    console.log(names.map(() => { const y = 'y'; return y }).join('+'))
+    names.forEach(() => { console.log('each') })
+    console.log(names.filter(() => true).join('+'))
+    console.log(names.some(() => true) ? 'some' : 'none')
+    console.log(names.every(() => false) ? 'all' : 'not-all')
+    console.log(names.find(() => true) ?? 'nothing')
+    console.log(String(names.findIndex(() => true)))
+    console.log(names.flatMap(() => ['p', 'q']).join('+'))
+  }}>x</Button>
+}
+export function LeavesOutOneOfTwo() {
+  const names = ['a', 'b']
+  return <Button onPress={() => {
+    console.log(names.reduce((all) => all + '!', 'n'))
+    console.log(names.reduce(() => 'same', 'n'))
+    console.log([...names].sort(() => 0).join('+'))
+  }}>x</Button>
+}
+export function LeavesOutThePlace() {
+  const names = ['a', 'b']
+  return <Button onPress={() => {
+    console.log(Array.from({ length: 3 }, () => 'x').join('+'))
+    console.log(Array.from(names, () => 'y').join('+'))
+  }}>x</Button>
+}
+export function LeavesOutGiven() { return <Button onPress={() => { console.log(told(() => 'nothing')); console.log(told((name) => name)) }}>x</Button> }
+export function LeavesOutTyped() {
+  const first: (name: string) => string = () => 'first'
+  return <Button onPress={() => {
+    const second: (name: string) => string = () => 'second'
+    let third: (name: string) => string = (name) => name
+    console.log(first('a') + second('b') + third('c'))
+    third = () => 'third'
+    console.log(third('c'))
+  }}>x</Button>
+}
+export function LeavesOutChosen(props: { isNew?: boolean }) {
+  const pick: (name: string) => string = props.isNew === true ? () => 'new' : () => 'old'
+  return <Button onPress={() => console.log(pick('a'))}>x</Button>
+}
+export function LeavesOutOfTheFile() { return <Button onPress={() => { console.log(fixed('a')); console.log(maker()('b')) }}>x</Button> }
+export function LeavesOutInAField() { return <Button onPress={() => { picks.pick('a'); for (const step of steps) step('b') }}>x</Button> }
+function MoveButton(props: { onMove: (from: string, to: string) => void; label: (name: string) => string }) {
+  return <Button onPress={() => { props.onMove('a', 'b'); console.log(props.label('c')) }}>x</Button>
+}
+export function LeavesOutOfAProp() { return <MoveButton onMove={() => { console.log('moved') }} label={() => 'label'} /> }
+export function LeavesOutOneOfAProp() { return <MoveButton onMove={(from) => { console.log(from) }} label={(name) => name} /> }
 `
 
 const NAMES = [...SRC.matchAll(/^export function (\w+)\(/gm)].map((m) => m[1]!)

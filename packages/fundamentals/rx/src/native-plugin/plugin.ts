@@ -20,6 +20,7 @@ import {
   type ExprIR,
   type ExtExprIR,
   type ModuleScanner,
+  namingAll,
   type TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
 
@@ -263,7 +264,7 @@ const rxExpr: ExprEmitter = {
   swift(e, ctx) {
     const src = ctx.expr(e.args[0] as ExprIR)
     const arg = (i: number): string =>
-      e.args[i + 1] === undefined ? '' : ctx.expr(e.args[i + 1] as ExprIR)
+      e.args[i + 1] === undefined ? '' : ctx.expr(namingAll(e.args[i + 1] as ExprIR, methodOf(e) === 'reduce' ? 2 : 1))
     switch (methodOf(e)) {
       case 'filter':
         return `${src}.filter(${arg(0)})`
@@ -329,7 +330,7 @@ const rxExpr: ExprEmitter = {
   kotlin(e, ctx) {
     const src = ctx.expr(e.args[0] as ExprIR)
     const arg = (i: number): string =>
-      e.args[i + 1] === undefined ? '' : ctx.expr(e.args[i + 1] as ExprIR)
+      e.args[i + 1] === undefined ? '' : ctx.expr(namingAll(e.args[i + 1] as ExprIR, methodOf(e) === 'reduce' ? 2 : 1))
     const intArg = (i: number): string =>
       e.args[i + 1] === undefined ? '' : ctx.intArg(e.args[i + 1] as ExprIR)
     switch (methodOf(e)) {

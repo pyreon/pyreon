@@ -19,6 +19,7 @@ import { itemTypeOf } from './function-values'
 import { typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import { unparenExpr } from './render-slots'
 import { walkScoped } from './scope-resolve'
+import { withFactsOf } from './source-location'
 import type { DeclIR, ExprIR, PropIR, StatementIR, TypeIR } from './types'
 
 type Arrow = Extract<ExprIR, { kind: 'arrow' }>
@@ -169,7 +170,8 @@ export function calledCallback(handler: ExprIR, type: TypeIR | undefined, scope:
   const fn = type === undefined ? undefined : unwrapOptionalType(type)
   const slot = fn?.kind === 'function' ? fn.params.map((p) => p.type) : NO_ARGUMENTS
   const called = calledHandler(handler, slot, scope)
-  if (called.kind === 'arrow' || slot.length === 0) return called
+  if (called.kind === 'arrow') return namingAll(called, slot.length, slot)
+  if (slot.length === 0) return called
 
   return { kind: 'arrow', params: parameterNames(handler, slot.length, VALUE_PARAM), body: { kind: 'call', callee: called, args: [] } }
 }
@@ -222,6 +224,36 @@ export function readsResult(type: TypeIR | undefined): boolean {
 /** The methods of a list that call their argument with an element, its position and the list. */
 const CALLED_WITH_ITEMS = new Set(['every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'some'])
 
+/** Those that call it with two values: what it gave before and an element, or two elements. */
+const CALLED_WITH_TWO = new Set(['reduce', 'reduceRight', 'sort', 'toSorted'])
+
+/**
+ * `value`, a function that is given `given` values, with a `_` for each one that its arrows leave out: `(x) => x * 2`,
+ * `() => 0`. JavaScript drops those values; a native closure names them all.
+ */
+export function namingAll(value: ExprIR, given: number, types: readonly (TypeIR | undefined)[] = []): ExprIR {
+  const inside = <E extends ExprIR, K extends keyof E>(e: E, ...keys: K[]): E => {
+    const parts = keys.map((key) => [key, namingAll(e[key] as ExprIR, given, types)] as const)
+
+    return parts.every(([key, part]) => part === e[key]) ? e : withFactsOf(e, { ...e, ...Object.fromEntries(parts) })
+  }
+  if (value.kind === 'paren') return inside(value, 'inner')
+  if (value.kind === 'ternary') return inside(value, 'then', 'otherwise')
+  if (value.kind === 'logical') return inside(value, 'left', 'right')
+  if (value.kind !== 'arrow' || value.params.length >= given) return value
+  const params = Array.from({ length: given }, (_, i) => value.params[i] ?? '_')
+
+  return withFactsOf(value, { ...value, params, paramTypes: params.map((_, i) => value.paramTypes?.[i] ?? types[i]) })
+}
+
+/** The same for a value written where one of type `expected` stands. */
+export function namingParameters(value: ExprIR, expected: TypeIR | undefined): ExprIR {
+  const type = expected === undefined ? undefined : unwrapOptionalType(expected)
+  const params = type?.kind === 'function' ? type.params.map((p) => p.type) : []
+
+  return params.length === 0 ? value : namingAll(value, params.length, params)
+}
+
 /** `fn` as an arrow of `count` parameters that gives it the first `taken`: neither target has a bare name for every method. */
 export function closureOf(fn: ExprIR, count: number, taken = count, types?: readonly TypeIR[]): Arrow {
   const params = parameterNames(fn, count, 'item')
@@ -231,16 +263,28 @@ export function closureOf(fn: ExprIR, count: number, taken = count, types?: read
 
 /**
  * `names.forEach(cart.store.buy)`, and `names.map(label)` where `label` also takes the position: the call with an arrow
- * that gives the function what the web gives it. The same call where the name alone does.
+ * that gives the function what the web gives it. An arrow gets a `_` for what it leaves out: `names.map(() => 0)`. The
+ * same call where the argument alone does.
  */
 export function calledWithItems(e: Extract<ExprIR, { kind: 'call' }>, scope: HandlerScope): typeof e {
-  if (e.callee.kind !== 'member' || !CALLED_WITH_ITEMS.has(e.callee.property) || e.args.length === 0) return e
+  if (e.callee.kind !== 'member' || e.args.length === 0) return e
+  const { object, property } = e.callee
+  const given = CALLED_WITH_ITEMS.has(property) ? 1 : CALLED_WITH_TWO.has(property) ? 2 : 0
+  if (given === 0) return e
   const fn = plain(e.args[0]!)
-  if (fn.kind !== 'identifier' && fn.kind !== 'member') return e
+  const withFunction = (made: ExprIR): typeof e => ({ ...e, args: [made, ...e.args.slice(1)] })
+  if (fn.kind === 'arrow') {
+    const named = namingAll(fn, given)
+    // A `Map` gives its callback a value and a key, and a method of the app what its type says.
+    const isOwn = named !== fn && (scope.infer(object).kind === 'map' || scope.infer(e.callee).kind === 'function')
+
+    return named === fn || isOwn ? e : withFunction(named)
+  }
+  if (given !== 1 || (fn.kind !== 'identifier' && fn.kind !== 'member')) return e
   const type = unwrapOptionalType(scope.infer(fn))
   // A method of a hook names no type; it takes the element.
   const taken = fn.kind === 'identifier' ? scope.arity(fn) : type.kind === 'function' ? type.params.length : 1
-  if (taken === undefined || (fn.kind === 'identifier' && taken === 1) || itemTypeOf(scope.infer(e.callee.object)) === undefined) return e
+  if (taken === undefined || (fn.kind === 'identifier' && taken === 1) || itemTypeOf(scope.infer(object)) === undefined) return e
 
-  return { ...e, args: [closureOf(fn, Math.max(1, Math.min(taken, 2)), Math.min(taken, 2)), ...e.args.slice(1)] }
+  return withFunction(closureOf(fn, Math.max(1, Math.min(taken, 2)), Math.min(taken, 2)))
 }

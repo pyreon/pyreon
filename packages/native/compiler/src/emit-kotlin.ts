@@ -72,7 +72,7 @@ import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { isCalledLocal, itemTypeOf, signalFunctionType, refuseMixedList } from './function-values'
-import { callbackProp, calledCallback, calledHandler, calledWithItems, closureOf, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { callbackProp, calledCallback, calledHandler, calledWithItems, closureOf, componentArities, functionArities, type HandlerScope, namingParameters, NO_ARGUMENTS, readsResult } from './handler-call'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import {
@@ -896,7 +896,9 @@ const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undef
   outerFunctionType(v, _moduleFunctionTypes, (name, ref) => _componentScopes?.resolve(name, ref), _kotlinExprInferCtx)
 
 /** Mirror of emit-swift's `emitSwiftAgainst`: THE funnel for a value written into an enum-typed position (#4972). */
-function emitKotlinAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
+function emitKotlinAgainst(expected: TypeIR | undefined, given: ExprIR, indent: number): string {
+  const value = namingParameters(given, expected)
+
   return kotlinIntoEnum(expected, value, indent) ?? withExpectedTypeKotlin(expected, () => emitKotlinExpr(value, indent))
 }
 
@@ -2556,7 +2558,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array')
         ? d.type
         : undefined
-    const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))
+    const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(namingParameters(d.expr, d.type), 0))
 
     return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
   }
@@ -3446,7 +3448,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   _currentReturnTypeKotlin = d.returnType.kind === 'unknown' ? undefined : d.returnType
   _returnsFromTypedFunctionKotlin = true
   if (d.body.length === 1 && d.body[0]!.kind === 'return' && d.body[0]!.expr !== undefined) {
-    const conciseExpr = (d.body[0]! as { expr: ExprIR }).expr
+    const conciseExpr = namingParameters((d.body[0]! as { expr: ExprIR }).expr, _currentReturnTypeKotlin)
     const concise = kotlinAtStringPosition(
       _currentReturnTypeKotlin,
       conciseExpr,
@@ -3689,7 +3691,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
           ? s.declaredType
           : undefined
       try {
-        const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(s.expr, indent))
+        const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(namingParameters(s.expr, s.declaredType), indent))
         return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)}${ann} = ${kotlinAtStringPosition(s.declaredType, s.expr, value)}`
       } finally {
         _typedLambdaLet = prevTyped
@@ -3697,7 +3699,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
-      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
+      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(namingParameters(s.value, inferType(s.target, _kotlinExprInferCtx)), indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
       const coerced =
@@ -3727,7 +3729,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const keyword = ctx.lambdaLabel ? `return@${ctx.lambdaLabel}` : 'return'
       if (s.expr === undefined) return keyword
       // Kotlin does not widen `0` to a Double result.
-      const ex = _returnsFromTypedFunctionKotlin ? asFloatLiteral(s.expr, _currentReturnTypeKotlin) : s.expr
+      const ex = _returnsFromTypedFunctionKotlin ? namingParameters(asFloatLiteral(s.expr, _currentReturnTypeKotlin), _currentReturnTypeKotlin) : s.expr
       // A returned object literal takes the enclosing function's declared struct;
       // a returned string LITERAL takes its declared ENUM. Mirror of the Swift
       // branch — kotlinc rejects the raw string with "return type mismatch:
@@ -11805,7 +11807,7 @@ function emitKotlinGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
       const value = kotlinAtStringPosition(
         expected,
         a.value,
-        kotlinIntoEnum(expected, a.value, indent) ?? withExpectedTypeKotlin(enumAnnotationKotlin(expected) ?? mapAnnotation(expected), () => emitKotlinExpr(a.value, indent)),
+        kotlinIntoEnum(expected, a.value, indent) ?? withExpectedTypeKotlin(enumAnnotationKotlin(expected) ?? mapAnnotation(expected), () => emitKotlinExpr(namingParameters(a.value, expected), indent)),
       )
       if (blockOnValue !== undefined) {
         _emitWarnings.length = before

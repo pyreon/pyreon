@@ -44,7 +44,7 @@ import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { holdsOwnFunctions, isCalledLocal, itemTypeOf, refuseFunctionSet, refuseMixedList } from './function-values'
-import { callbackProp, calledCallback, calledHandler, calledWithItems, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { callbackProp, calledCallback, calledHandler, calledWithItems, componentArities, functionArities, type HandlerScope, namingParameters, NO_ARGUMENTS, readsResult } from './handler-call'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
@@ -772,7 +772,7 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
  */
 function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
   const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
-  const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
+  const value = withExpectedType(steer, () => emitSwiftExpr(namingParameters(d.expr, d.type), indent))
 
   return `let ${swiftIdent(d.name)} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
@@ -803,7 +803,8 @@ function warnSwiftTypeNameCollisions(names: readonly string[]): void {
   }
 }
 
-function emitSwiftAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
+function emitSwiftAgainst(expected: TypeIR | undefined, given: ExprIR, indent: number): string {
+  const value = namingParameters(given, expected)
   const text = swiftIntoEnum(expected, value, indent) ?? withExpectedType(expected, () => emitSwiftExpr(value, indent))
   // An always-absent value (`Never?`) where a typed optional is expected takes that type (nil-only.ts).
   if (expected !== undefined && expected.kind !== 'unknown' && nilOnlyKind(expected) === undefined) return swiftAbsentAs(value, text)
@@ -4538,7 +4539,7 @@ function emitSwiftFunctionIn(
   }
   try {
     if (d.body.length === 1 && d.body[0]!.kind === 'return' && d.body[0]!.expr !== undefined) {
-      const conciseExpr = inlineValueConsts((d.body[0]! as { expr: ExprIR }).expr)
+      const conciseExpr = namingParameters(inlineValueConsts((d.body[0]! as { expr: ExprIR }).expr), _currentReturnType)
       const conciseRaw = swiftAtStringPosition(
         _currentReturnType,
         conciseExpr,
@@ -4742,7 +4743,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
             : s.declaredType
           : undefined
       try {
-        const value = withExpectedType(steer, () => emitSwiftExpr(s.expr, indent))
+        const value = withExpectedType(steer, () => emitSwiftExpr(namingParameters(s.expr, s.declaredType), indent))
         return `${kw} ${swiftIdent(s.name)}${ann} = ${swiftAtStringPosition(s.declaredType, s.expr, value)}`
       } finally {
         _typedClosureLet = prevTyped
@@ -4750,7 +4751,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
-      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
+      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(namingParameters(s.value, inferType(s.target, _activeInferCtx)), indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
       const spelled = lowerPluginAssignValue(
@@ -4772,8 +4773,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       return `${target} ${s.op} ${spelled ?? value}`
     }
     case 'return': {
-      const ex = s.expr
-      if (ex === undefined) return 'return'
+      if (s.expr === undefined) return 'return'
+      const ex = namingParameters(s.expr, _returnsFromTypedFunction ? _currentReturnType : undefined)
       // A returned object literal takes the enclosing function's declared struct.
       // A returned string LITERAL takes the enclosing function's declared ENUM:
       // `function sideFor(): Side { return 'bottom' }` is how the source states
@@ -13178,7 +13179,7 @@ function emitSwiftGeneric(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
       const raw = swiftAtStringPosition(
         expected,
         a.value,
-        swiftIntoEnum(expected, a.value, indent) ?? withExpectedType(enumAnnotation(expected) ?? mapAnnotation(expected), () => emitSwiftExpr(a.value, indent)),
+        swiftIntoEnum(expected, a.value, indent) ?? withExpectedType(enumAnnotation(expected) ?? mapAnnotation(expected), () => emitSwiftExpr(namingParameters(a.value, expected), indent)),
       )
       // An always-absent value (\`Never?\`) into an optional prop takes the prop's type, as every typed position does.
       const value = expected !== undefined && expected.kind !== 'unknown' && nilOnlyKind(expected) === undefined ? swiftAbsentAs(a.value, raw) : raw
