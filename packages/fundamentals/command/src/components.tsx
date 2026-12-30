@@ -117,10 +117,10 @@ function PaletteDialog(props: CommandPaletteProps): VNodeChild {
     const el = dialog
     if (el === null) return undefined
     // The dialog is in <body>, away from where the palette was declared: it takes the direction of what had focus.
-    const inherited = getComputedStyle((document.activeElement as HTMLElement | null) ?? document.documentElement).direction
-    // pyreon-lint-disable-next-line pyreon/no-effect-in-mount -- `inherited` is known here only, before the dialog takes the focus
+    const from = document.activeElement ?? document.documentElement
+    // pyreon-lint-disable-next-line pyreon/no-effect-in-mount -- `from` is known here only, before the dialog takes the focus
     const direction = effect(() => {
-      el.dir = props.dir ?? inherited
+      el.dir = props.dir ?? getComputedStyle(from).direction
     })
     const release = lockScroll()
     const hide = showModal(el)

@@ -1,5 +1,5 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the rows are ARIA options inside the combobox's listbox */
-import { createContext, Show, useContext } from '@pyreon/core'
+import { createContext, h, mergeProps, Show, splitProps, useContext } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import type { MatchRange } from './match'
 import type { Palette, ResultGroup, ResultItem } from './palette-types'
@@ -142,33 +142,36 @@ export function CommandItem(props: CommandItemProps): VNodeChild {
   const item = props.item
   const icon = item.command.icon as VNodeChild
 
-  return (
-    <div class={() => props.class ?? 'pcmd-item'} style={() => props.style} {...(palette.itemProps(item) as Record<string, unknown>)}>
-      {props.children ?? (
-        <>
-          {icon === undefined ? null : <span class="pcmd-icon">{icon}</span>}
-          <span class="pcmd-text">
-            <span class="pcmd-title">
-              <Highlight text={item.title} ranges={item.ranges} />
-            </span>
-            {item.subtitle === undefined ? null : (
-              <span class="pcmd-subtitle">
-                <Highlight text={item.subtitle} ranges={item.subtitleRanges} />
-              </span>
-            )}
-            {item.enabled || item.disabledReason === undefined ? null : <span class="pcmd-reason">{item.disabledReason}</span>}
+  // Not `class={() => …}` in the markup: a list has many rows, and most have nothing to follow.
+  const row = mergeProps({ class: 'pcmd-item' }, splitProps(props, ['class', 'style'])[0], palette.itemProps(item))
+
+  return h(
+    'div',
+    row,
+    props.children ?? (
+      <>
+        {icon === undefined ? null : <span class="pcmd-icon">{icon}</span>}
+        <span class="pcmd-text">
+          <span class="pcmd-title">
+            <Highlight text={item.title} ranges={item.ranges} />
           </span>
-          {item.shortcuts.map((s) => (
-            <CommandShortcut shortcut={s} />
-          ))}
-          {item.hasPage ? (
-            <span class="pcmd-chevron" aria-hidden="true">
-              ›
+          {item.subtitle === undefined ? null : (
+            <span class="pcmd-subtitle">
+              <Highlight text={item.subtitle} ranges={item.subtitleRanges} />
             </span>
-          ) : null}
-        </>
-      )}
-    </div>
+          )}
+          {item.enabled || item.disabledReason === undefined ? null : <span class="pcmd-reason">{item.disabledReason}</span>}
+        </span>
+        {item.shortcuts.map((s) => (
+          <CommandShortcut shortcut={s} />
+        ))}
+        {item.hasPage ? (
+          <span class="pcmd-chevron" aria-hidden="true">
+            ›
+          </span>
+        ) : null}
+      </>
+    ),
   )
 }
 

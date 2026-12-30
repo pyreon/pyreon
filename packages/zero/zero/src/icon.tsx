@@ -104,7 +104,14 @@ export function Icon(props: IconProps): VNodeChild {
     // inline it via a single <span> host. The markup comes last, so a prop
     // cannot replace it. svg-only props (`fill`, `viewBox`, …) do not apply to
     // the host and cannot reach the markup.
-    if (own.svg) return h('span', mergeProps({ style: FILL_STYLE }, rest, { dangerouslySetInnerHTML: { __html: own.svg } }))
+    if (own.svg) {
+      const host = mergeProps({ style: FILL_STYLE }, rest)
+      const markup = { dangerouslySetInnerHTML: { __html: own.svg } }
+      const beside = isLive(rest, 'children') ? () => rest.children : rest.children
+
+      // An element holds markup or children: the server writes one of them only. With children, the markup has its own element.
+      return beside === undefined ? h('span', mergeProps(host, markup)) : h('span', host, h('span', { ...markup, style: 'display:contents' }), beside)
+    }
 
     return null
   }
@@ -178,12 +185,12 @@ export function createNamedIcon<R extends Record<string, string>>(
   const mode = options.mode ?? 'inline'
 
   return (props: NamedIconProps<R>) => {
-    const [own, rest] = splitProps(props, ['name'])
-    const source = (as: string) => madeFrom(own, 'name', as, () => registry[own.name])
+    const source = (as: string) => madeFrom(props, 'name', as, () => registry[props.name])
 
     // svg-only props can't apply to an <img>; only host attrs forward.
-    return mode === 'image'
-      ? h('img', mergeProps(source('src'), { alt: '', style: FILL_STYLE }, rest))
-      : h(Icon, mergeProps(source('svg'), rest))
+    if (mode === 'image') return h('img', mergeProps(source('src'), { alt: '', style: FILL_STYLE }, splitProps(props, ['name'])[1]))
+
+    // `alt` is the text of an <img>: it is no attribute of an inline <svg>.
+    return h(Icon, mergeProps(source('svg'), splitProps(props, ['name', 'alt'])[1]))
   }
 }

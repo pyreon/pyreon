@@ -1,5 +1,5 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the live region is an <output>; the toolbar's view switch is a group of buttons with aria-pressed */
-import { h } from '@pyreon/core'
+import { h, mergeProps, splitProps } from '@pyreon/core'
 import type { Props, VNodeChild } from '@pyreon/core'
 import type { Calendar, DayCell } from './calendar-types'
 import type { PlainDate } from './types'
@@ -107,7 +107,8 @@ export interface CalendarProps<Meta = unknown> extends CalendarViewProps<Meta> {
  */
 export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild {
   const calendar = props.calendar
-  const shared = { calendar, ...(props.renderEvent === undefined ? {} : { renderEvent: props.renderEvent }), ...(props.renderDay === undefined ? {} : { renderDay: props.renderDay }), ...(props.renderMore === undefined ? {} : { renderMore: props.renderMore }) }
+  // This file is published without Pyreon's compiler: `{...shared}` in the markup would read the render props once.
+  const shared = mergeProps({ calendar }, splitProps(props, ['renderEvent', 'renderDay', 'renderMore', 'windowed'])[0])
   const popover = signal<PopoverState | null>(null)
   let root: HTMLElement | null = null
 
@@ -138,12 +139,12 @@ export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild
         // a view that changes also closes the popover
         const view = calendar.view()
         popover.set(null)
-        if (view === 'agenda') return <AgendaView {...shared} />
-        if (view === 'year') return <YearView {...shared} onDayClick={dayClick} />
-        if (view === 'timeline') return <TimelineView {...shared} {...(props.windowed === undefined ? {} : { windowed: props.windowed })} />
-        if (view === 'week' || view === 'workWeek' || view === 'day' || view === 'days') return <TimeGridView {...shared} />
+        if (view === 'agenda') return h(AgendaView<Meta>, shared)
+        if (view === 'year') return h(YearView<Meta>, mergeProps(shared, { onDayClick: dayClick }))
+        if (view === 'timeline') return h(TimelineView<Meta>, shared)
+        if (view === 'week' || view === 'workWeek' || view === 'day' || view === 'days') return h(TimeGridView<Meta>, shared)
 
-        return <MonthView {...shared} onMore={openMore} />
+        return h(MonthView<Meta>, mergeProps(shared, { onMore: openMore }))
       }}
       {() => {
         const open = popover()
