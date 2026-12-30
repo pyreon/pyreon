@@ -1,11 +1,12 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role -- the live region is an <output>; the toolbar's view switch is a group of buttons with aria-pressed */
-import { h } from '@pyreon/core'
+import { h, splitProps } from '@pyreon/core'
 import type { Props, VNodeChild } from '@pyreon/core'
 import type { Calendar, DayCell } from './calendar-types'
 import type { PlainDate } from './types'
 import type { CalendarMessages } from './messages'
 import { AgendaView } from './agenda-view'
 import { MonthView } from './month-view'
+import { once } from './once'
 import type { MonthViewProps, ViewProps } from './month-view'
 import { DayPopover } from './popover'
 import type { PopoverState } from './popover'
@@ -50,15 +51,17 @@ export function DayView<Meta = unknown>(props: CalendarViewProps<Meta>): VNodeCh
 export interface CalendarToolbarProps<Meta = unknown> {
   calendar: Calendar<Meta>
   /** The views the switch offers, in order. Default month, week and day; an empty list hides the switch. */
-  views?: readonly ViewName[]
+  views?: readonly ViewName[] | undefined
   class?: string
 }
 
+const DEFAULT_VIEWS: readonly ViewName[] = ['month', 'week', 'day']
+
 /** The title with Today, Previous and Next buttons and an optional switch of the view (buttons, `aria-pressed`). */
 export function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta>): VNodeChild {
-  const calendar = props.calendar
+  const { calendar } = once(props)
   const text = (): CalendarMessages => calendar.messages()
-  const views = props.views ?? (['month', 'week', 'day'] as const)
+  const views = (): readonly ViewName[] => props.views ?? DEFAULT_VIEWS
 
   return (
     <div class={props.class ?? 'pcal-toolbar'} role="toolbar" aria-label={() => text().monthGrid}>
@@ -74,9 +77,9 @@ export function CalendarToolbar<Meta = unknown>(props: CalendarToolbarProps<Meta
         </button>
       </div>
       <h2 class="pcal-title">{() => calendar.title()}</h2>
-      {views.length === 0 ? null : (
+      {views().length === 0 ? null : (
         <div class="pcal-views" role="group">
-          {views.map((view) => (
+          {views().map((view) => (
             <button type="button" class="pcal-btn pcal-view" data-view={view} aria-pressed={() => (calendar.view() === view ? 'true' : 'false')} onClick={() => calendar.setView(view)}>
               {() => text().views[view] ?? view}
             </button>
@@ -106,8 +109,8 @@ export interface CalendarProps<Meta = unknown> extends CalendarViewProps<Meta> {
  * where navigation went ("December 2026, month").
  */
 export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild {
-  const calendar = props.calendar
-  const shared = { calendar, ...(props.renderEvent === undefined ? {} : { renderEvent: props.renderEvent }), ...(props.renderDay === undefined ? {} : { renderDay: props.renderDay }), ...(props.renderMore === undefined ? {} : { renderMore: props.renderMore }) }
+  const { calendar } = once(props)
+  const [shared] = splitProps(props, ['calendar', 'renderEvent', 'renderDay', 'renderMore'])
   const popover = signal<PopoverState | null>(null)
   let root: HTMLElement | null = null
 
@@ -133,14 +136,14 @@ export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild
         root = el
       }}
     >
-      {props.toolbar === false ? null : <CalendarToolbar calendar={calendar} {...(props.views === undefined ? {} : { views: props.views })} />}
+      {props.toolbar === false ? null : <CalendarToolbar calendar={calendar} views={props.views} />}
       {() => {
         // a view that changes also closes the popover
         const view = calendar.view()
         popover.set(null)
         if (view === 'agenda') return <AgendaView {...shared} />
         if (view === 'year') return <YearView {...shared} onDayClick={dayClick} />
-        if (view === 'timeline') return <TimelineView {...shared} {...(props.windowed === undefined ? {} : { windowed: props.windowed })} />
+        if (view === 'timeline') return <TimelineView {...shared} windowed={props.windowed} />
         if (view === 'week' || view === 'workWeek' || view === 'day' || view === 'days') return <TimeGridView {...shared} />
 
         return <MonthView {...shared} onMore={openMore} />

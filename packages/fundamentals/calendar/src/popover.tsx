@@ -4,9 +4,10 @@ import type { VNodeChild } from '@pyreon/core'
 import { computed } from '@pyreon/reactivity'
 import type { Calendar } from './calendar-types'
 import { dayLabel, eventLabel } from './labels'
-import { eventContent, newest, occurrencesByKey } from './live-event'
+import { eventContent, newest, useOccurrences } from './live-event'
 import { colorStyle } from './month-view'
 import type { ViewProps } from './month-view'
+import { once } from './once'
 import type { EventOccurrence, PlainDate } from './types'
 
 /** What the popover is for: a day, the button that opened it, and where to put it (pixels inside the calendar). */
@@ -22,8 +23,8 @@ const FOCUSABLE = 'button:not([disabled])'
 const never = (): boolean => false
 
 function PopoverEvent<Meta>(props: { first: EventOccurrence<Meta>; find: () => EventOccurrence<Meta> | undefined; view: ViewProps<Meta>; onChoose: () => void }): VNodeChild {
-  const calendar = props.view.calendar
-  const key = props.first.key
+  const { calendar } = once(props).view
+  const { key } = once(props).first
   const event = newest(props)
   const label = (): string => eventLabel(event() as EventOccurrence, calendar.locale(), calendar.messages())
 
@@ -54,10 +55,11 @@ function PopoverEvent<Meta>(props: { first: EventOccurrence<Meta>; find: () => E
  * press outside closes it without taking the focus. Choosing an event closes it and reports the click like any other.
  */
 export function DayPopover<Meta>(props: { calendar: Calendar<Meta>; state: PopoverState; view: ViewProps<Meta>; onClose: () => void }): VNodeChild {
-  const calendar = props.calendar
-  const date = props.state.date
-  const list = computed(() => calendar.dayOccurrences(date) as readonly EventOccurrence<Meta>[])
-  const occurrences = occurrencesByKey(list)
+  const { calendar } = once(props)
+  const date = (): PlainDate => props.state.date
+
+  const list = computed(() => calendar.dayOccurrences(date()) as readonly EventOccurrence<Meta>[])
+  const occurrences = useOccurrences(list)
   let box: HTMLElement | null = null
 
   const close = (restore: boolean): void => {
@@ -66,7 +68,7 @@ export function DayPopover<Meta>(props: { calendar: Calendar<Meta>; state: Popov
     if (!restore) return
     queueMicrotask(() => {
       // pyreon-lint-disable-next-line pyreon/no-dom-in-setup, pyreon/no-window-in-ssr -- runs only after a click or a key, never during setup
-      const target = anchor.isConnected ? anchor : document.querySelector<HTMLElement>(`[data-date="${date}"]`)
+      const target = anchor.isConnected ? anchor : document.querySelector<HTMLElement>(`[data-date="${date()}"]`)
       target?.focus()
     })
   }
@@ -89,7 +91,7 @@ export function DayPopover<Meta>(props: { calendar: Calendar<Meta>; state: Popov
       class="pcal-popover"
       role="dialog"
       aria-modal="false"
-      aria-label={() => dayLabel(date, calendar.locale())}
+      aria-label={() => dayLabel(date(), calendar.locale())}
       tabIndex={-1}
       style={`left:${props.state.left}px;top:${props.state.top}px`}
       ref={(el: HTMLElement | null) => {
@@ -118,7 +120,7 @@ export function DayPopover<Meta>(props: { calendar: Calendar<Meta>; state: Popov
       }}
     >
       <div class="pcal-popover-head">
-        <h3 class="pcal-popover-title">{() => dayLabel(date, calendar.locale())}</h3>
+        <h3 class="pcal-popover-title">{() => dayLabel(date(), calendar.locale())}</h3>
         <button type="button" class="pcal-btn pcal-popover-close" aria-label={() => calendar.messages().close} onClick={() => close(true)}>
           <span aria-hidden="true">×</span>
         </button>
