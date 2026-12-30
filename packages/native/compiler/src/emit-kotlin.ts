@@ -4,6 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { argumentTypes } from './argument-types'
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { describeAccess, freshArrayCall } from './value-alias'
@@ -72,6 +73,7 @@ import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { anyType, givesFunctions, holdsFunctions } from './function-types'
 import { logicalValue, type LogicalValue } from './logical-value'
 import { mixedText } from './mixed-text'
 import { resolveFieldShape } from './field-shape'
@@ -164,6 +166,7 @@ import {
   classifyNonBooleanLogicalOperand,
   exprContainsJsx,
   jsxInStringifiedChildWarning,
+  isLiteralOfParts,
   isNullableType,
   optionalSpreadWarning,
   synthStructName,
@@ -196,7 +199,7 @@ import {
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
-  typeContainsFunction,
+  staysOutOfJson,
   typeAdmitsAbsent,
   typeIsOptional,
   unwrapOptionalType,
@@ -586,10 +589,15 @@ let _activeEnumType: string | undefined
  * union-typed seed or return) and no expected type may turn a string literal there into an enum case.
  */
 function emitAtStringPosition(emit: () => string): string {
+  return withoutEnumContext(() => withExpectedTypeKotlin(undefined, emit))
+}
+
+/** A string literal in what `emit` writes is a text, whatever union stands around it. */
+function withoutEnumContext(emit: () => string): string {
   const prevEnum = _activeEnumType
   _activeEnumType = undefined
   try {
-    return withExpectedTypeKotlin(undefined, emit)
+    return emit()
   } finally {
     _activeEnumType = prevEnum
   }
@@ -1009,7 +1017,7 @@ function kotlinAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emi
 
 /** Mirror of `withEnumReturnCtx` in emit-swift.ts — see that copy. */
 function withEnumReturnCtxKotlin<T>(fn: () => T): T {
-  const rt = _currentReturnTypeKotlin
+  const rt = _currentReturnTypeKotlin === undefined ? undefined : unwrapOptionalType(_currentReturnTypeKotlin)
   const isEnum = rt !== undefined && rt.kind === 'typeRef' && _enumNames.has(rt.name)
   if (!isEnum) return fn()
   const prev = _activeEnumType
@@ -1857,7 +1865,7 @@ function emitKotlinStruct(s: StructIR): string {
   // (`P(qty = 3)`) — and kotlinx.serialization decodes a missing JSON key
   // to the default for defaulted properties. Mirrors emit-swift's
   // `var label: String? = nil`.
-  const serializable = !s.fields.some((f) => typeContainsFunction(f.type, _declaredStructs))
+  const serializable = !s.fields.some((f) => staysOutOfJson(f.type, _declaredStructs))
   // Two properties with one JVM getter (`a` / `A` → `getA`) cannot both be declared: name the keys (twin of the
   // Swift struct's redeclaration warning) rather than leave kotlinc's "platform declaration clash".
   for (const group of memberCollisions(s.fields.map((f) => f.name), kotlinGetterKey)) {
@@ -2408,7 +2416,7 @@ function emitKotlinDataClass(synth: {
   name: string
   fields: { name: string; type: TypeIR }[]
 }): string {
-  const serializable = !synth.fields.some((f) => typeContainsFunction(f.type, _declaredStructs))
+  const serializable = !synth.fields.some((f) => staysOutOfJson(f.type, _declaredStructs))
   const params = synth.fields
     // `kotlinMember`, not the bare name: a quoted object key (`'my-key'`,
     // `'class'`) reaches this synth path unescaped, and the named data
@@ -2558,7 +2566,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
         : undefined
     const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(d.expr, 0))
 
-    return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
+    return `val ${kotlinIdent(d.name)}${holdsFunctions(d.type) ? `: ${kotlinType(d.type!)}` : ''} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
   }
   if (d.kind === 'signal') {
     // When the signal's declared type is a known enum, set the active-
@@ -2610,7 +2618,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf<${nullableType}>(null) }`
     }
 
-    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf(${initial}) }`
+    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf${givesFunctions(d.type) ? `<${typeStr}>` : ''}(${initial}) }`
   }
   if (d.kind === 'function') {
     return emitKotlinFunction(d, ctx)
@@ -3333,7 +3341,7 @@ function isKotlinSlotValue(value: ExprIR): boolean {
  * than a per-helper `PyreonHelpers<Param>` class the literal never constructs.
  */
 function kotlinParamType(t: TypeIR, ctx: KotlinCtx | undefined, name: string): string {
-  return kotlinType(
+  const rendered = kotlinType(
     namedInlineParamType(
       t,
       (fields) =>
@@ -3350,6 +3358,8 @@ function kotlinParamType(t: TypeIR, ctx: KotlinCtx | undefined, name: string): s
     ctx,
     name,
   )
+
+  return rendered
 }
 
 function emitKotlinFunction(d: Extract<DeclIR, { kind: 'function' }>, ctx: KotlinCtx): string {
@@ -3463,7 +3473,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
       conciseExpr,
       kotlinIntoEnum(_currentReturnTypeKotlin, conciseExpr, 0) ??
         withEnumReturnCtxKotlin(() =>
-          withExpectedTypeKotlin(unparenExpr(conciseExpr).kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(conciseExpr, 0)),
+          withExpectedTypeKotlin(isLiteralOfParts(conciseExpr) ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(conciseExpr, 0)),
         ),
     )
     // An expression that LOWERS to an assignment (`.set` / `.update` on
@@ -3690,11 +3700,11 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
             : ''
       // (Its value is an optional string now that `flag ? undefined : 'off'` is typed, so it is kept for the enum too.)
       const ann =
-        (emptyLiteral || keepsOptional || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
+        (emptyLiteral || holdsFunctions(s.declaredType) || keepsOptional || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
           ? `: ${annType}`
           : ''
       const prevTyped = _typedLambdaLet
-      if (s.expr.kind === 'arrow') _typedLambdaLet = true
+      if (unparenExpr(s.expr).kind === 'arrow') _typedLambdaLet = true
       // The annotation steers an object/array literal to its named struct —
       // mirror of the Swift let emit (see there for the two failure shapes).
       const steer =
@@ -3749,11 +3759,11 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const intoEnum = _returnsFromTypedFunctionKotlin ? kotlinIntoEnum(_currentReturnTypeKotlin, ex, indent) : undefined
       if (intoEnum !== undefined) return `${keyword} ${intoEnum}`
 
-      const value = withEnumReturnCtxKotlin(() => withExpectedTypeKotlin(unparenExpr(ex).kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(ex, indent)))
+      const value = withEnumReturnCtxKotlin(() => withExpectedTypeKotlin(isLiteralOfParts(ex) ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(ex, indent)))
       // `return n.set(1)` is an assignment, which is a statement in Kotlin and gives no value.
       if (kotlinExprIsAssignment(value)) return `${value}\n${' '.repeat(indent)}${keyword}`
 
-      return `${keyword} ${value}`
+      return `${keyword} ${_returnsFromTypedFunctionKotlin ? kotlinAtStringPosition(_currentReturnTypeKotlin, ex, value) : value}`
     }
     case 'expr':
       // A bare `i++` / `i--` STATEMENT is side-effect-only → `i += 1` /
@@ -4181,7 +4191,7 @@ export function kotlinType(t: TypeIR, ctx?: KotlinCtx, signalName?: string): str
       return `(${paramTypes}) -> ${returnTypeName}`
     }
     default:
-      return 'Any'
+      return anyType(t)
   }
 }
 
@@ -4204,12 +4214,14 @@ function kotlinUnionType(
     // function. `((Int) -> Unit)?` is the nullable-function type.
     const only = nonNullBranches[0]!
     const inner = kotlinType(only, ctx, signalName)
+    if (inner === 'Any?') return inner
+
     return only.kind === 'function' ? `(${inner})?` : `${inner}?`
   }
   // Only nils (a helper that returns only `null` / `undefined`): `Nothing?`, which every nullable type accepts.
   if (nonNullBranches.length === 0) return 'Nothing?'
 
-  return 'Any'
+  return hasNullish ? 'Any?' : 'Any'
 }
 
 function synthesizeDataClassName(componentName: string, signalName?: string): string {
@@ -4762,6 +4774,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
 
       return `PyreonJson.parse<${kotlinType(e.type)}>(${emitKotlinExpr(e.arg, indent)})`
     case 'call': {
+      // What a call gives may be written for a union; its arguments are written for its parameters.
+      if (_activeEnumType !== undefined) return withoutEnumContext(() => emitKotlinExpr(e, indent))
       if (isTypedArrow(e.callee)) return emitKotlinCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       if (_kotlinThrowCtx !== 'none' && !_kotlinRethrowingCalls.has(e)) {
         const throwingCallbacks = rethrowingCallbackArgs(e, _kotlinThrowingFns)
@@ -4796,7 +4810,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       )
       if (rooted !== undefined) return rooted
       if (e.callee.kind === 'identifier') {
-        const paramTypes = _helperParamTypesKotlin.get(e.callee.name)
+        const paramTypes = argumentTypes(e) ?? _helperParamTypesKotlin.get(e.callee.name)
         if (paramTypes !== undefined) {
           e.args.forEach((arg, idx) => {
             const pt = paramTypes[idx]
@@ -5443,7 +5457,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         markForEachBodyDiscarded(e, _discardedKotlin)
         // The arm of such a method writes its index callback itself: emitted here too, a body that returns would warn.
         const indexed = recvKind === 'array' && INDEXED_CALLBACK_METHODS.has(prop) ? indexedArrayCallback(e.args) : null
-        const argExprs = e.args.map((a) => (a === indexed ? '' : emitKotlinExpr(a, indent)))
+        const valueTypes = argumentTypes(e)
+        const argExprs = e.args.map((a, i) => (a === indexed ? '' : valueTypes === undefined ? emitKotlinExpr(a, indent) : kotlinTypedArgument(a, valueTypes[i], indent)))
         const byValue = kotlinNumericSearch(e, prop, objDot, obj, argExprs)
         if (byValue !== undefined) return byValue
         warningsBeforeArms = _emitWarnings.length
@@ -6011,8 +6026,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
       }
       const callee = emitKotlinCallee(e.callee, indent)
-      const params =
-        e.callee.kind === 'identifier' ? _helperParamTypesKotlin.get(e.callee.name) : undefined
+      const params = argumentTypes(e) ?? (e.callee.kind === 'identifier' ? _helperParamTypesKotlin.get(e.callee.name) : undefined)
       if (params !== undefined && e.callee.kind === 'identifier') {
         for (const [i, a] of e.args.entries()) {
           const p = params[i]
@@ -7667,7 +7681,9 @@ function kotlinValueChangeEvent<A extends Extract<AttrIR, { kind: 'event' }> | u
 
 /** `isRead`: the component a callback is given to reads its result (`readsResult`). */
 function emitKotlinAction(handler: ExprIR, indent: number, isRead = false): string {
-  return withKotlinThrowCtx('none', () => emitKotlinActionBody(handler, indent, isRead))
+  const emit = (): string => withKotlinThrowCtx('none', () => emitKotlinActionBody(handler, indent, isRead))
+
+  return handler.kind === 'arrow' ? withKotlinArrowTypes(handler, undefined, emit) : emit()
 }
 
 function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): string {
@@ -7754,7 +7770,7 @@ function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): s
         return `{ ${PYREON_ASYNC_SCOPE}.launch { ${kotlinLaunchBody(handler.body, indent)} } }`
       }
 
-      return `{ ${emitKotlinExpr(handler.body, indent)} }`
+      return `{ ${kotlinClosureResult(handler.body, indent)} }`
     }
     const paramList = handler.params.map(kotlinIdent).join(', ')
     if (handler.async === true) {
@@ -7762,7 +7778,7 @@ function emitKotlinActionBody(given: ExprIR, indent: number, isRead: boolean): s
       return `{ ${paramList} -> ${PYREON_ASYNC_SCOPE}.launch { ${kotlinLaunchBody(handler.body, indent)} } }`
     }
 
-    return `{ ${paramList} -> ${emitKotlinExpr(handler.body, indent)} }`
+    return `{ ${paramList} -> ${kotlinClosureResult(handler.body, indent)} }`
   }
   // Resolve to a function-typed identifier (bare OR props-member),
   // mirroring emit-swift.ts:resolveFunctionHandler. Closes the
@@ -12059,6 +12075,16 @@ function kotlinNumericKind(e: ExprIR): 'int' | 'double' | 'other' {
 
 /** `result`: the type its `return`s are written for, when it is the type of the function itself. */
 function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR): string {
+  return withKotlinArrowTypes(e, result, () => emitKotlinArrowBody(e, indent))
+}
+
+/** The value a lambda without statements gives, written for the lambda's result type. */
+function kotlinClosureResult(value: ExprIR, indent: number): string {
+  return _returnsFromTypedFunctionKotlin ? kotlinTypedArgument(value, _currentReturnTypeKotlin, indent) : emitKotlinExpr(value, indent)
+}
+
+/** What `emit` writes of the lambda `e`, with the types of its parameters and its result known. */
+function withKotlinArrowTypes(e: Extract<ExprIR, { kind: 'arrow' }>, result: TypeIR | undefined, emit: () => string): string {
   // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded, `n`
   // inferred unknown and every numeric use converted it again (`n.toDouble()` on a Double — kotlinc's "redundant call of
   // conversion method").
@@ -12069,10 +12095,11 @@ function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, 
   const restore = seeded.map(([n]) => [n, paramCtx.locals.has(n), paramCtx.locals.get(n)] as const)
   for (const [n, t] of seeded) paramCtx.locals.set(n, t)
   const outer = [_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] as const
-  _returnsFromTypedFunctionKotlin = result !== undefined
-  if (result !== undefined) _currentReturnTypeKotlin = result
+  const returned = result ?? (e.returnAnnot?.kind === 'unknown' ? undefined : e.returnAnnot)
+  _returnsFromTypedFunctionKotlin = returned !== undefined
+  if (returned !== undefined) _currentReturnTypeKotlin = returned
   try {
-    return emitKotlinArrowBody(e, indent)
+    return emit()
   } finally {
     ;[_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] = outer
     for (const [n, had, prev] of restore.reverse()) {
@@ -12137,7 +12164,8 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
             types !== undefined &&
             types.length === e.params.length &&
             types.every((t) => t !== undefined && t.kind !== 'unknown')
-          if (allTyped && e.returnAnnot !== undefined && e.returnAnnot.kind !== 'unknown') {
+          const isVoid = e.returnAnnot?.kind === 'unknown' && e.returnAnnot.isVoid === true
+          if (allTyped && e.returnAnnot !== undefined && (e.returnAnnot.kind !== 'unknown' || isVoid)) {
             const savedAF = seedHandlerLocals(e.stmts, _kotlinExprInferCtx)
             const pbind: Array<[string, boolean, TypeIR | undefined]> = []
             e.params.forEach((pn, pi) => {
@@ -12160,7 +12188,7 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
               .map((pn, pi) => `${kotlinIdent(pn)}: ${kotlinType(types![pi]!, undefined, pn)}`)
               .join(', ')
 
-            return `fun(${sig}): ${kotlinType(e.returnAnnot)} {\n${lines}\n${' '.repeat(indent)}}`
+            return `fun(${sig})${isVoid ? '' : `: ${kotlinType(e.returnAnnot)}`} {\n${lines}\n${' '.repeat(indent)}}`
           }
           _emitWarnings.push(
             `a multi-statement callback with early returns is not lowered on Kotlin at this call site yet (labeled-return wiring) — the body was DROPPED; annotate every param AND the return type for the anonymous-function form, or restructure as an expression body.`,
@@ -12176,12 +12204,13 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
 
         return `{ ${params}\n${lines}\n${' '.repeat(indent)}}`
       }
-      if (e.params.length === 0) return `{ ${emitKotlinExpr(e.body, indent)} }`
+      const body = kotlinClosureResult(e.body, indent)
+      if (e.params.length === 0) return `{ ${body} }`
       // ktLambdaParams, not the raw names — the single-EXPRESSION branch
       // bypassed the typed standalone form entirely (a let-bound
       // `(n: Double) => expr` emitted `{ n -> }`, which kotlinc rejects
       // with "an explicit type is required on a value parameter").
-      return `{ ${ktLambdaParams()} -> ${emitKotlinExpr(e.body, indent)} }`
+      return `{ ${ktLambdaParams()} -> ${body} }`
     },
   )
 }

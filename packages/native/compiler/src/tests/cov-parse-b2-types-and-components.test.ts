@@ -170,9 +170,9 @@ describe('parse.ts — tryHelperFnFromArrowConst', () => {
     expect(r.code).not.toContain('func dbl')
   })
 
-  it('declines a const whose initializer is not an arrow', () => {
+  it('takes a function expression as it takes an arrow', () => {
     const r = swift(`const dbl = function (x: number) { return x * 2 }` + APP)
-    expect(r.code).not.toContain('func dbl')
+    expect(r.code).toContain('func dbl(_ x: Int) -> Int {')
   })
 
   it('declines a ZERO-parameter arrow — a helper is a function OF ITS INPUTS', () => {
@@ -188,9 +188,9 @@ describe('parse.ts — tryHelperFnFromArrowConst', () => {
     expect(r.code.match(/func Row\(/g)).toHaveLength(1)
   })
 
-  it('declines a VOID-bodied arrow (no top-level return)', () => {
+  it('takes an arrow that gives nothing: it is a function of its inputs too', () => {
     const r = swift(`const log = (x: number) => { console.log(x) }` + APP)
-    expect(r.code).not.toContain('func log')
+    expect(r.code).toContain('func log(_ x: Int) {\n')
   })
 })
 

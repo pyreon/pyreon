@@ -170,9 +170,10 @@ describe('Kotlin expr: array/String method lowerings', () => {
       `  const a = computed(() => rows().sort((p, q) => { const d = p.id - q.id; return d }))`,
     )
     expect(block.warnings.join('\n')).toContain('multi-statement comparator')
-    // the `shape` (not `no-comparator`) half of the fall-through warning
+    // A comparator that reads one of its two arguments still gets both.
     const oneParam = kt(`  const a = computed(() => rows().sort((p) => p.id))`)
-    expect(oneParam.warnings.join('\n')).toContain('with this comparator shape')
+    expect(oneParam.warnings).toEqual([])
+    expect(oneParam.code).toContain('rows.sortedWith(Comparator { p, _ -> (p.id).compareTo(0L) })')
   })
 })
 

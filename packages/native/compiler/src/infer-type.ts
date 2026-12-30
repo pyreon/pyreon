@@ -22,6 +22,7 @@ import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
 import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
+import { functionTypes, holdsFunctions } from './function-types'
 import { logicalValueType } from './logical-value'
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
@@ -635,7 +636,7 @@ export function buildInferenceCtx(
       let lit = d.expr
       while (lit.kind === 'paren') lit = lit.inner
       const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
-      ctx.valueConsts.set(d.name, named ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
+      ctx.valueConsts.set(d.name, named || holdsFunctions(d.type) ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
@@ -1040,31 +1041,42 @@ function unifyObjectTypes(types: readonly Extract<TypeIR, { kind: 'object' }>[])
  */
 /**
  * Where a type holds a function, anywhere a serializer would visit it: the path to the first one (`cols[].format`), an
- * empty path when the type is itself a function, `undefined` when it holds none. It looks through a union's branches, an
- * array's elements, a map's values, an inline object's fields and the declared struct a name stands for.
+ * empty path when the type is itself a function, `undefined` when it holds none.
  */
-export function functionPathIn(t: TypeIR, structs: readonly StructIR[], seen: Set<string> = new Set()): string | undefined {
+export const functionPathIn = (t: TypeIR, structs: readonly StructIR[]): string | undefined => pathIn(t, structs, (x) => x.kind === 'function')
+
+/** Where a type holds a value that can be of several kinds (`cells: (string | number)[]`, `note: unknown`), as `functionPathIn`. */
+export const severalKindsPathIn = (t: TypeIR, structs: readonly StructIR[]): string | undefined =>
+  pathIn(t, structs, (x) => (x.kind === 'unknown' && x.isAny === true) || unionOfSeveralKinds(x))
+
+const unionOfSeveralKinds = (t: TypeIR): boolean => t.kind === 'union' && t.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined').length > 1
+
+/**
+ * The path to the first type `isIt` accepts. It looks through a union's branches, an array's elements, a map's values, an
+ * inline object's fields and the declared struct a name stands for.
+ */
+function pathIn(t: TypeIR, structs: readonly StructIR[], isIt: (t: TypeIR) => boolean, seen: Set<string> = new Set()): string | undefined {
   const fieldPath = (fields: readonly { readonly name: string; readonly type: TypeIR }[]): string | undefined => {
     for (const f of fields) {
-      const path = functionPathIn(f.type, structs, seen)
+      const path = pathIn(f.type, structs, isIt, seen)
       if (path !== undefined) return `${f.name}${path === '' || path.startsWith('[') ? '' : '.'}${path}`
     }
 
     return undefined
   }
   const elementPath = (element: TypeIR): string | undefined => {
-    const path = functionPathIn(element, structs, seen)
+    const path = pathIn(element, structs, isIt, seen)
     if (path === undefined) return undefined
 
     return `[]${path === '' || path.startsWith('[') ? '' : '.'}${path}`
   }
-  if (t.kind === 'function') return ''
+  if (isIt(t)) return ''
   if (t.kind === 'array' || t.kind === 'set') return elementPath(t.element)
   if (t.kind === 'map') return elementPath(t.value)
   if (t.kind === 'object') return fieldPath(t.fields)
   if (t.kind === 'union') {
     for (const b of t.branches) {
-      const path = functionPathIn(b, structs, seen)
+      const path = pathIn(b, structs, isIt, seen)
       if (path !== undefined) return path
     }
 
@@ -1079,10 +1091,10 @@ export function functionPathIn(t: TypeIR, structs: readonly StructIR[], seen: Se
 
 /**
  * Whether a struct field of this type keeps the struct out of Swift's `Codable` and kotlinx's `@Serializable`: neither can
- * be derived for a function.
+ * be derived for a function, nor for a value whose type is not known (`Any`).
  */
-export function typeContainsFunction(t: TypeIR, structs: readonly StructIR[]): boolean {
-  return functionPathIn(t, structs) !== undefined
+export function staysOutOfJson(t: TypeIR, structs: readonly StructIR[]): boolean {
+  return pathIn(t, structs, (x) => x.kind === 'function' || x.kind === 'unknown' || unionOfSeveralKinds(x)) !== undefined
 }
 
 /**
@@ -1572,6 +1584,8 @@ export function keepsWrittenOptional(s: Extract<StatementIR, { kind: 'let' }>, i
 /** The type a `let` binds: its value's (`initial`), or its annotation's where the value has none or a write needs it. */
 export function localBindingType(s: Extract<StatementIR, { kind: 'let' }>, initial: TypeIR, ctx: InferenceCtx): TypeIR {
   if (s.declaredType === undefined) return initial
+  // Functions written one by one have the declared type together, whatever each of them names its parameters.
+  if (holdsFunctions(s.declaredType)) return s.declaredType
 
   return initial.kind === 'unknown' || keepsWrittenOptional(s, initial, ctx) ? annotatedBindingType(s.declaredType, ctx.enums) : initial
 }
@@ -2156,6 +2170,14 @@ function elementTypeOf(e: ExprIR, ctx: InferenceCtx): TypeIR {
   return { kind: 'function', params: [], returnType: ctx.helperReturns?.get(e.name) ?? { kind: 'unknown' } }
 }
 
+/** What a call of a function value gives: `fs[0](1)`, `row.format(2)`, `by['a']!(3)`, `make()(4)`. A promise has no value to type. */
+function resultOfValueCall(callee: ExprIR, ctx: InferenceCtx): TypeIR {
+  const [type, ...others] = functionTypes(inferType(callee, ctx))
+  if (type === undefined || others.length > 0 || (type.returnType.kind === 'typeRef' && type.returnType.name === 'Promise')) return { kind: 'unknown' }
+
+  return normalizeNumericAlias(type.returnType)
+}
+
 /** The declared property type before optional-chain short-circuiting. */
 export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   const cast = optionalLiteralCasts.get(expr)
@@ -2319,6 +2341,15 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         const ret = ext === undefined ? undefined : pluginMethodReturnType(ext, expr.callee.property)
         if (ret !== undefined) return ret
       }
+      // A call through a FUNCTION-typed binding — a parameter (`measure: MeasureText`, the alias substituted at
+      // parse) or a local arrow with a declared return type (`const f = (): Double => …; String(f())`) — returns
+      // that type, whatever its arity, and whatever the file declares by the same name.
+      if (expr.callee.kind === 'identifier') {
+        const calleeT = ctx.locals.get(expr.callee.name)
+        // A Promise result is left untyped, as before: an async helper's result has no native value to type.
+        const ret = calleeT?.kind === 'function' ? calleeT.returnType : undefined
+        if (ret !== undefined && !(ret.kind === 'typeRef' && ret.name === 'Promise')) return normalizeNumericAlias(ret)
+      }
       // Zero-arg call on a bare identifier is the canonical signal /
       // computed read shape: `count()` reads signal `count`. Walk the
       // callee identifier and look up the type.
@@ -2345,15 +2376,6 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // `Any` instead of the precise number type, losing it for downstream
       // arithmetic / typed positions). `Number` coerces to a float-capable
       // number, so it maps to the Double (float) shape like parseFloat.
-      // A call through a FUNCTION-typed binding — a parameter (`measure: MeasureText`, the alias substituted at
-      // parse) or a local arrow with a declared return type (`const f = (): Double => …; String(f())`) — returns
-      // that type, whatever its arity.
-      if (expr.callee.kind === 'identifier') {
-        const calleeT = ctx.locals.get(expr.callee.name)
-        // A Promise result is left untyped, as before: an async helper's result has no native value to type.
-        const ret = calleeT?.kind === 'function' ? calleeT.returnType : undefined
-        if (ret !== undefined && !(ret.kind === 'typeRef' && ret.name === 'Promise')) return normalizeNumericAlias(ret)
-      }
       if (expr.callee.kind === 'identifier' && expr.args.length >= 1) {
         // A call to a file-scope pure-logic HELPER (`dbl(21)`) infers the
         // helper's declared return type — so a Swift computed over it gets a
@@ -2695,7 +2717,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         }
       }
 
-      return { kind: 'unknown' }
+      return resultOfValueCall(expr.callee, ctx)
     }
     case 'index': {
       // `xs[i]` on an array-typed object → the element type. The OPTIONAL

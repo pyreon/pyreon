@@ -81,7 +81,8 @@ export function nilMismatches(
     if (kind === undefined) return []
     const declaredType = declared(f.name)
     if (declaredType === undefined) return []
-    const holds = nilKind(declaredType)
+    // `unknown` takes both.
+    const holds = declaredType.kind === 'unknown' && declaredType.isAny === true ? 'either' : nilKind(declaredType)
     if (holds === 'either' || holds === kind) return []
 
     return [`\`${f.name}\` (written ${spell(kind)}, declared to hold ${spell(holds)})`]

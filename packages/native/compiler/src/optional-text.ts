@@ -41,6 +41,8 @@ export function interpolandAbsentSpelling(
   refuseEitherNilRead(expr, t, 'text (a template, `String(…)` or a `+` with a string)')
   const own = absentSpelling(t)
   if (own !== null) return own
+  // A value of any type (`v: unknown`) may be none.
+  if (t.kind === 'unknown' && t.isAny === true) return 'undefined'
   // `a?.b.c` / `a?.m()` is absent whenever `a` is, whatever the inference says about `c`.
   if (hasOptionalChain(expr)) return 'undefined'
   if (

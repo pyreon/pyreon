@@ -849,6 +849,8 @@ export function typeShapeKey(
     case 'union':
       // Sorted so branch ORDER never changes the key.
       return `union<${t.branches.map((b) => typeShapeKey(b, resolve, seen)).sort().join('|')}>`
+    case 'function':
+      return `fn(${t.params.map((p) => typeShapeKey(p.type, resolve, seen)).join(',')})=>${typeShapeKey(t.returnType, resolve, seen)}`
     default:
       return t.kind
   }
@@ -1837,4 +1839,11 @@ export function reorderChangesEffects(
   const a = effectful(source)
 
   return a.length > 1 && a.join('\u0000') !== effectful(ordered).join('\u0000')
+}
+
+/** Whether `e` is an object or a list written out: what stands in it takes its type from the place of the whole. */
+export function isLiteralOfParts(e: ExprIR): boolean {
+  if (e.kind === 'paren') return isLiteralOfParts(e.inner)
+
+  return e.kind === 'object' || e.kind === 'array'
 }

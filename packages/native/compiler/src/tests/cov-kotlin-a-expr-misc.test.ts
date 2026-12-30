@@ -111,7 +111,7 @@ ${body}
   return (<><Stack><Text>{${read}}</Text></Stack></>)
 }`
 
-  it('some/every become any/all, and a ZERO-param lambda emits no binder head', () => {
+  it('some/every become any/all, and a ZERO-param lambda leaves the element out by name', () => {
     const out = kt(SRC(
       `  const a = computed(() => xs().some((v) => v > 1))
   const b = computed(() => xs().every((v) => v > 1))
@@ -120,7 +120,7 @@ ${body}
     )).code
     expect(out).toContain('xs.any({ v -> v > 1L })')
     expect(out).toContain('xs.all({ v -> v > 1L })')
-    expect(out).toContain('xs.map({ 1L })')
+    expect(out).toContain('xs.map({ _ -> 1L })')
   })
 
   it('a JSX FRAGMENT lowers to a Column (Compose has no transparent group node)', () => {

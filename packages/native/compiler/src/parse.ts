@@ -15,6 +15,7 @@ import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoo
 import { collectArrayBindings, collectCollectionBindings, collectFreshCollectionFunctions, collectHandedOnCollections, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
+import { typeFunctionsByTheirVariable } from './function-annotations'
 import { writeOperatorsAsStatements } from './statement-operators'
 import { desugarGlobalTimers } from './global-timers-desugar'
 import { lowerDateNode } from './date-lowering'
@@ -24,6 +25,7 @@ import { splitAbsenceGuards } from './optional-narrowing'
 import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { collectConstStringLists, constantReadType, frozenLiteral, importedConstStringLists, indexedConstListCases } from './const-type'
+import { typeCallbacksByTheirPlace } from './contextual-callbacks'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
@@ -134,7 +136,7 @@ import { ParsedNames, tagBinding } from './binding-resolve'
 import { parsedBinding } from './parsed-binding'
 import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
-import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
+import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset, sourceOffsetOf } from './source-location'
 import { noteSameLines, writtenLocation } from './source-trace'
 import { parseModule } from './module-language'
 
@@ -211,7 +213,7 @@ interface ParseCtx {
    * string`), name → parsed function TypeIR. Consumed by SUBSTITUTION: a
    * zero-arg typeRef naming one resolves to the function type inline, so the
    * emitters' existing machinery does everything — `swiftUnionType`
-   * parenthesizes the optional form, and `typeContainsFunction` sees a real
+   * parenthesizes the optional form, and `staysOutOfJson` sees a real
    * function kind and drops Codable / @Serializable from structs carrying
    * one, which a name-preserving `typealias` emit could not do without
    * teaching that check to chase aliases.
@@ -373,6 +375,10 @@ export interface ParseOptions {
    * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
    */
   readonly importedElsewhere?: ReadonlySet<string> | undefined
+  /** The functions that sibling files export and this one imports. */
+  readonly importedFunctions?: readonly Extract<DeclIR, { kind: 'function' }>[] | undefined
+  /** The components that sibling files export and this one imports. */
+  readonly importedComponents?: readonly ComponentIR[] | undefined
   /** This is a compile's own parse: read the build's decodes of its types (`decode-evidence.ts`). */
   readonly collectDecodeEvidence?: boolean | undefined
   /** What a route guard in another file reads from this one: it must lower completely (`guard-reach.ts`). */
@@ -390,7 +396,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'collectDecodeEvidence' | 'guardRoots'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'importedFunctions' | 'importedComponents' | 'collectDecodeEvidence' | 'guardRoots'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -626,6 +632,8 @@ function parsePyreonClassic(
   const statements = ast.program.body as AnyNode[]
   ctx.constStringLists = new Map([...importedConstStringLists(statements, ctx.source, ctx.filename, ctx.resolution), ...collectConstStringLists(statements)])
   ctx.plainAliases = collectPlainAliases(statements)
+  const typeNames = new Set(statements.flatMap((node) => topLevelTypeName(node) ?? []))
+  typeFunctionsByTheirVariable(ast.program as AnyNode, { aliases: ctx.plainAliases, names: typeNames }, (fn, message) => ctx.warnings.push(`[${locOf(fn as AnyNode, ctx)}] ${message}`))
   writeOperatorsAsStatements(ast.program as AnyNode)
   collectObjectTypeAliases(ast.program.body as AnyNode[], ctx)
   // Pre-pass: warn on imports of WEB-ONLY @pyreon/* packages. These render
@@ -959,6 +967,16 @@ function parsePyreonClassic(
       if (d.kind === 'computed' && d.body !== undefined && computedReturnsDisagree(d.body, cctx)) ctx.warnings.push(computedReturnsDisagreeWarning(d.name))
     }
   }
+
+  // A callback has the type of the place it is written for (contextual-callbacks.ts).
+  typeCallbacksByTheirPlace({
+    components,
+    helperFns: ctx.helperFns,
+    moduleDecls,
+    imported: { functions: reader.importedFunctions ?? [], components: reader.importedComponents ?? [] },
+    inferenceCtx: (c) => (c === null ? defaultCtx : componentCtx(c)),
+    warn: (at, message) => ctx.warnings.push(`[${writtenLocation(ctx.source, sourceOffsetOf(at) ?? 0)}] ${message}`),
+  })
 
   // Last of the float passes: a Double the declarations and signatures now agree
   // on reaches the integer literals sitting in those positions (see the module).
@@ -3227,18 +3245,23 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
   const d = declarators[0]!
   if (d.id?.type !== 'Identifier') return false
   const arrow = d.init as AnyNode | undefined
-  if (arrow?.type !== 'ArrowFunctionExpression') return false
-  // A helper takes value parameters. A no-param arrow is not routed: it stays a module closure, which compiles and
-  // is called as one (`total()`). Routing it like a zero-parameter `function` (#5044) drops what the return
-  // inference cannot type (a factory returning a callback, `() => openEventStream(…)`), so that needs a fallback first.
-  if (((arrow.params as AnyNode[] | undefined)?.length ?? 0) === 0) return false
-  const decl = tryFunctionDecl(d.id.name as string, arrow, ctx)
+  // A `function` expression is the same helper, unless it needs a `this` or a name of its own (`parseExpr` names that).
+  if (arrow?.type !== 'ArrowFunctionExpression' && (arrow?.type !== 'FunctionExpression' || arrow.generator === true || functionNeedsOwnBinding(arrow))) return false
+  // A helper takes value parameters or says what it gives. A no-param arrow that says neither is not routed: it stays a
+  // module closure, which compiles and is called as one (`total()`). Routing it like a zero-parameter `function` (#5044)
+  // drops what the return inference cannot type (a factory returning a callback, `() => openEventStream(…)`), so that
+  // needs a fallback first.
+  if (((arrow.params as AnyNode[] | undefined)?.length ?? 0) === 0 && !arrow.returnType) return false
+  const name = d.id.name as string
+  const decl = tryFunctionDecl(name, arrow, ctx)
   // A COMPONENT arrow returns JSX (directly or through a conditional root) —
   // NOT a helper. If ANY top-level return in the body resolves to JSX, leave it.
   const topLevelReturns = decl.body.filter(
     (s): s is Extract<StatementIR, { kind: 'return' }> => s.kind === 'return',
   )
-  if (topLevelReturns.length === 0) return false // void body — not a clear helper
+  // No `return` at the top of the body: a helper like the `function` of the same body is, when it returns from every
+  // branch or returns nothing. As a closure at file scope its parameters would have no type natively.
+  if (topLevelReturns.length === 0 && !hasNestedValueReturns(arrow, name, ctx) && !isVoidHelper(arrow, name)) return false
   if (topLevelReturns.some((r) => r.expr !== undefined && returnContainsJsx(r.expr))) return false
   // Returns views some other way (`xs.map((s) => <Text>{s}</Text>)`): no value helper and no closure can hold that
   // natively, so it is not emitted, and named; its calls render nothing with their own warning.
@@ -8606,8 +8629,8 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
       return { kind: 'undefined' }
     case 'TSAnyKeyword':
     case 'TSUnknownKeyword':
+      return { kind: 'unknown', isAny: true }
     case 'TSNeverKeyword':
-      // Top/bottom types — degrade to `unknown` IR (emits as `Any` / `Any?` per target).
       return { kind: 'unknown' }
     case 'TSVoidKeyword':
       return { kind: 'unknown', isVoid: true }
@@ -8800,7 +8823,12 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
       // emitter drops names at emit time.
       const params = ((node.params as AnyNode[]) ?? []).map((p) => {
         const annotation = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
-        const type: TypeIR = annotation ? parseTypeAnnotation(annotation, ctx) : { kind: 'unknown' }
+        const written: TypeIR = annotation ? parseTypeAnnotation(annotation, ctx) : { kind: 'unknown' }
+        // `(n: number, label?: string) => …` may be called without the last one.
+        const type: TypeIR =
+          p.optional === true && written.kind !== 'unknown' && !typeIsOptional(written)
+            ? { kind: 'union', branches: [...(written.kind === 'union' ? written.branches : [written]), { kind: 'undefined' }] }
+            : written
         // Omit `name` when absent — `exactOptionalPropertyTypes` disallows
         // `name: undefined` for an optional property.
         const paramName: string | undefined =

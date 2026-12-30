@@ -48,6 +48,9 @@ export function recordSourceOffset(node: object, offset: number | undefined): vo
   if (offset !== undefined) offsets.set(node, offset)
 }
 
+/** The offset `node` was parsed at, when it is the parsed node or a copy `cloneIr` made. */
+export const sourceOffsetOf = (node: object): number | undefined => offsets.get(node)
+
 /** By error, the offset of the innermost node whose emit threw it. */
 const thrownAt = new WeakMap<Error, number>()
 

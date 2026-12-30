@@ -94,7 +94,7 @@ export function Row(props: { cfg: { tag: string; cb: () => void } }) {
   })
 
   it('a struct with only an OPTIONAL function field still drops conformance', () => {
-    // typeContainsFunction walks union branches — the optional wrapper
+    // staysOutOfJson walks union branches — the optional wrapper
     // must not hide the closure from the gate.
     const sw = transform(OPT_FN_UNION, { target: 'swift' }).code
     expect(sw).toContain('struct Cfg {')

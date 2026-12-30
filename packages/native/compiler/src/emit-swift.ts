@@ -8,6 +8,7 @@
 // Type inference is deliberately naive — numeric assumption for
 // computed properties. Phase 1 grows a real inference pass.
 
+import { argumentTypes } from './argument-types'
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
@@ -44,6 +45,7 @@ import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { anyType, holdsFunctions } from './function-types'
 import { logicalValue, type LogicalValue } from './logical-value'
 import { mixedText } from './mixed-text'
 import { resolveFieldShape } from './field-shape'
@@ -125,6 +127,7 @@ import { intrinsicElementWarning, isIntrinsicElementTag } from './intrinsic-elem
 import { optionalTruthTest, swiftTruth, truthTest, type TruthTest } from './truthiness'
 import {
   buildComponentConstMap,
+  isLiteralOfParts,
   isReReadableExpr,
   substituteIdentifier,
   buildJsonLiteralParts,
@@ -208,7 +211,7 @@ import {
   seedHandlerLocals,
   localObjectLiteral,
   localShadowed,
-  typeContainsFunction,
+  staysOutOfJson,
   typeAdmitsAbsent,
   typeIsOptional,
   unwrapOptionalType,
@@ -644,10 +647,15 @@ function swiftCaseName(enumName: string | undefined, value: string): string {
  * union-typed seed or return) and no expected type may turn a string literal there into an enum case.
  */
 function emitAtStringPosition(emit: () => string): string {
+  return withoutEnumContext(() => withExpectedType(undefined, emit))
+}
+
+/** A string literal in what `emit` writes is a text, whatever union stands around it. */
+function withoutEnumContext(emit: () => string): string {
   const prevEnum = _activeEnumType
   _activeEnumType = undefined
   try {
-    return withExpectedType(undefined, emit)
+    return emit()
   } finally {
     _activeEnumType = prevEnum
   }
@@ -743,7 +751,7 @@ let _returnsFromTypedFunction = false
  * inside the returned expression has its own return type.
  */
 function withEnumReturnCtx<T>(fn: () => T): T {
-  const rt = _currentReturnType
+  const rt = _currentReturnType === undefined ? undefined : unwrapOptionalType(_currentReturnType)
   const isEnum = rt !== undefined && rt.kind === 'typeRef' && _enumNames.has(rt.name)
   if (!isEnum) return fn()
   const prev = _activeEnumType
@@ -774,7 +782,7 @@ function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number
   const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
   const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
 
-  return `let ${swiftIdent(d.name)} = ${swiftAtStringPosition(d.type, d.expr, value)}`
+  return `let ${swiftIdent(d.name)}${holdsFunctions(d.type) ? `: ${swiftType(d.type!)}` : ''} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
 
 /** A module function or store action where it is named as a value (`ServiceArgumentEmit.outerFunction`). */
@@ -1665,6 +1673,8 @@ const ELEMENT_FIRST_CALLBACK_METHODS = new Set([
 function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string[] {
   const callee = e.callee
   const cb = e.args[0]
+  const valueTypes = argumentTypes(e)
+  if (valueTypes !== undefined) return e.args.map((a, i) => swiftTypedArgument(a, valueTypes[i], indent))
   markForEachBodyDiscarded(e, _discardedSwift)
   if (
     callee.kind === 'member' &&
@@ -2325,7 +2335,7 @@ function emitSwiftStruct(s: StructIR): string {
   // plain struct instead: it still works as a value type everywhere
   // except JSON decode — which a type carrying functions can't do in ANY
   // language. Function-free structs keep Codable byte-identically.
-  const codable = s.fields.some((f) => typeContainsFunction(f.type, _declaredStructs)) ? '' : ': Codable'
+  const codable = s.fields.some((f) => staysOutOfJson(f.type, _declaredStructs)) ? '' : ': Codable'
   // Two keys one Swift property spells (`'x-m'` and `xM`) cannot both be declared, and a struct is a public shape —
   // renaming one would change what code reads. Say which keys, rather than leave swiftc's "invalid redeclaration".
   for (const group of memberCollisions(s.fields.map((f) => f.name), swiftMemberKey)) {
@@ -4553,7 +4563,7 @@ function emitSwiftFunctionIn(
         _currentReturnType,
         conciseExpr,
         swiftIntoEnum(_currentReturnType, conciseExpr, 0) ??
-          withEnumReturnCtx(() => withExpectedType(unparenExpr(conciseExpr).kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(conciseExpr, 0))),
+          withEnumReturnCtx(() => withExpectedType(isLiteralOfParts(conciseExpr) ? _currentReturnType : undefined, () => emitSwiftExpr(conciseExpr, 0))),
       )
       // An always-absent value returned as a declared optional takes its type (nil-only.ts).
       const concise =
@@ -4730,14 +4740,14 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       const absentInit = s.declaredType === undefined && !nilInit && nilOnlyKind(inferType(s.expr, _activeInferCtx)) !== undefined
       const bindsAnnotated = optionalEnumString || keepsWrittenOptional(s, inferType(s.expr, _activeInferCtx), _activeInferCtx)
       const spelledType =
-        (emptyLiteral || nilInit) && s.declaredType !== undefined ? s.declaredType : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
+        (emptyLiteral || nilInit || holdsFunctions(s.declaredType)) && s.declaredType !== undefined ? s.declaredType : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
       const absentAnn = absentInit ? ': Never?' : ''
       const ann = spelledType === undefined ? absentAnn : `: ${swiftType(spelledType)}`
       // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.
       const kw = swiftLetIsVar(s) ? 'var' : 'let'
       warnUnjudgedCollectionLet(s, kw)
       const prevTyped = _typedClosureLet
-      if (s.expr.kind === 'arrow') _typedClosureLet = true
+      if (unparenExpr(s.expr).kind === 'arrow') _typedClosureLet = true
       // `const e: LegendEntry = { label, color }` — the ANNOTATION names the
       // struct, so it steers the literal exactly as a declared return type
       // steers a `return { … }`. Without it the literal resolved by its
@@ -4800,7 +4810,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         return `return ${swiftAbsentAs(ex, emitSwiftExpr(ex, indent))}`
       }
 
-      return `return ${withEnumReturnCtx(() => withExpectedType(unparenExpr(ex).kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(ex, indent)))}`
+      const value = withEnumReturnCtx(() => withExpectedType(isLiteralOfParts(ex) ? _currentReturnType : undefined, () => emitSwiftExpr(ex, indent)))
+
+      return `return ${_returnsFromTypedFunction ? swiftAtStringPosition(_currentReturnType, ex, value) : value}`
     }
     case 'expr':
       // A bare `i++` / `i--` STATEMENT is side-effect-only → `i += 1` /
@@ -5487,7 +5499,7 @@ export function swiftType(t: TypeIR, synth?: SwiftSynthCtx, declName?: string): 
       return `(${paramTypes}) -> ${returnTypeName}`
     }
     default:
-      return 'Any'
+      return anyType(t)
   }
 }
 
@@ -5510,13 +5522,15 @@ function swiftUnionType(branches: TypeIR[], synth?: SwiftSynthCtx, declName?: st
     // a named struct (`Config?`) instead of degrading.
     const only = nonNullBranches[0]!
     const inner = swiftType(only, synth, declName)
+    if (inner === 'Any?') return inner
+
     return only.kind === 'function' ? `(${inner})?` : `${inner}?`
   }
   // Only nils (a helper that returns only `null` / `undefined`): an optional of no value, which `pyreonAbsent` turns
   // into an optional of whatever type the position needs.
   if (nonNullBranches.length === 0) return 'Never?'
   // Mixed-type union — Swift can't express it structurally; degrade.
-  return 'Any'
+  return hasNullish ? 'Any?' : 'Any'
 }
 
 /**
@@ -5857,6 +5871,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `(try! ${decode})`
     }
     case 'call': {
+      // What a call gives may be written for a union; its arguments are written for its parameters.
+      if (_activeEnumType !== undefined) return withoutEnumContext(() => emitSwiftExpr(e, indent))
       if (isTypedArrow(e.callee)) return emitSwiftCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       // `xs.map(s => { if (!s) throw new Error('bad'); return s.length })` inside a `throws` helper or a `do` body:
       // the error propagates out of the call, as it does on the web and in Kotlin. Before this, the closure was its
@@ -5906,7 +5922,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       )
       if (rooted !== undefined) return rooted
       if (e.callee.kind === 'identifier') {
-        const paramTypes = _helperParamTypes.get(e.callee.name)
+        const paramTypes = argumentTypes(e) ?? _helperParamTypes.get(e.callee.name)
         if (paramTypes !== undefined) {
           e.args.forEach((arg, idx) => {
             const pt = paramTypes[idx]
@@ -7370,8 +7386,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         return `${emitSwiftExpr(e.callee, indent)}(${argExprs.join(', ')})`
       }
       const callee = emitSwiftExpr(e.callee, indent)
-      const params =
-        e.callee.kind === 'identifier' ? _helperParamTypes.get(e.callee.name) : undefined
+      const params = argumentTypes(e) ?? (e.callee.kind === 'identifier' ? _helperParamTypes.get(e.callee.name) : undefined)
       if (params !== undefined && e.callee.kind === 'identifier') {
         for (const [i, a] of e.args.entries()) {
           const p = params[i]
@@ -9290,7 +9305,9 @@ function swiftValueChangeEvent<A extends Extract<AttrIR, { kind: 'event' }> | un
 
 /** `isRead`: the component a callback is given to reads its result (`readsResult`). */
 function emitSwiftAction(handler: ExprIR, indent: number, isRead = false): string {
-  return withSwiftThrowCtx('none', () => emitSwiftActionBody(handler, indent, isRead))
+  const emit = (): string => withSwiftThrowCtx('none', () => emitSwiftActionBody(handler, indent, isRead))
+
+  return handler.kind === 'arrow' ? withSwiftArrowTypes(handler, undefined, emit) : emit()
 }
 
 function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): string {
@@ -9358,7 +9375,7 @@ function emitSwiftActionBody(given: ExprIR, indent: number, isRead: boolean): st
       return `{ ${SWIFT_TASK} { ${inner} } }`
     }
 
-    return `{ ${emitSwiftExpr(handler.body, indent)} }`
+    return `{ ${swiftClosureResult(handler.body, indent)} }`
   }
   // Resolve the handler to a function-typed identifier if it is one,
   // accounting for the two common shapes in JSX handler position:
@@ -13623,6 +13640,16 @@ function swiftSpreadResolver(indent: number): SpreadResolver {
 /** The closure emit of an arrow (its parameter types already seeded by the caller). */
 /** `result`: the type its `return`s are written for, when it is the type of the closure itself. */
 function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, result?: TypeIR): string {
+  return withSwiftArrowTypes(e, result, () => emitSwiftArrowBody(e, indent))
+}
+
+/** The value a closure without statements gives, written for the closure's result type. */
+function swiftClosureResult(value: ExprIR, indent: number): string {
+  return _returnsFromTypedFunction ? swiftTypedArgument(value, _currentReturnType, indent) : emitSwiftExpr(value, indent)
+}
+
+/** What `emit` writes of the closure `e`, with the types of its parameters and its result known. */
+function withSwiftArrowTypes(e: Extract<ExprIR, { kind: 'arrow' }>, result: TypeIR | undefined, emit: () => string): string {
   // An ANNOTATED parameter's type is in scope for the body's inference, in both contexts (the narrowing guard reads the
   // expression one): `(v: Double | undefined) => v === undefined ? v : f(v)` narrows `v` only when the inference knows
   // it is optional — unseeded, the else branch passed a `Double?` where a `Double` is required.
@@ -13633,10 +13660,11 @@ function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, r
   const restore = seedCtxs.flatMap((c) => seeded.map(([n]) => [c, n, c.locals.has(n), c.locals.get(n)] as const))
   for (const c of seedCtxs) for (const [n, t] of seeded) c.locals.set(n, t)
   const outer = [_returnsFromTypedFunction, _currentReturnType] as const
-  _returnsFromTypedFunction = result !== undefined
-  if (result !== undefined) _currentReturnType = result
+  const returned = result ?? (e.returnAnnot?.kind === 'unknown' ? undefined : e.returnAnnot)
+  _returnsFromTypedFunction = returned !== undefined
+  if (returned !== undefined) _currentReturnType = returned
   try {
-    return emitSwiftArrowBody(e, indent)
+    return emit()
   } finally {
     ;[_returnsFromTypedFunction, _currentReturnType] = outer
     for (const [c, n, had, prev] of restore.reverse()) {
@@ -13728,9 +13756,11 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
 
         return `{ ${params}\n${lines}\n${' '.repeat(indent)}}`
       }
-      if (e.params.length === 0) return `{ ${typedNoParams() ?? ''}${emitSwiftExpr(e.body, indent)} }`
+      if (e.params.length === 0) return `{ ${typedNoParams() ?? ''}${swiftClosureResult(e.body, indent)} }`
 
-      return `{ ${swiftClosureParams()} in ${emitSwiftExpr(e.body, indent)} }`
+      const body = _returnsFromTypedFunction ? swiftTypedArgument(e.body, _currentReturnType, indent) : emitSwiftExpr(e.body, indent)
+
+      return `{ ${swiftClosureParams()} in ${swiftClosureResult(e.body, indent)} }`
     },
   )
 }
