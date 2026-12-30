@@ -4781,7 +4781,7 @@ There is no timer in between. The hooks run before the browser paints and before
 
 #### An error in an update reaches the `<ErrorBoundary>`
 
-**What changed.** An `<ErrorBoundary>` shows its `fallback` also when a text, a condition, an attribute, a list or an `effect()` below it fails in a later update, and so does the `errorComponent` of a route. Without a boundary nothing changes.
+**What changed.** An `<ErrorBoundary>` shows its `fallback` also when a text, a condition, an attribute, a list or an `effect()` below it fails in a later update, and so does the `errorComponent` of a route. In a compat layer, a class component with `getDerivedStateFromError`, `useErrorBoundary()` and `onErrorCaptured()` hear of these errors, too. Without a boundary nothing changes.
 
 **By hand:** look at what your error monitoring lists with the phase `effect`. These are the places that show a fallback now. Ask for the value first there, or put a smaller `<ErrorBoundary>` around the part:
 
