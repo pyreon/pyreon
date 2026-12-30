@@ -1597,7 +1597,7 @@ const base = signal(1.0)
     example: '<Link to="/profile">Profile</Link>',
     notes: 'Navigation link. Web → a real `<a href>`; the package has NO router dependency, so call `init({ navigate })` once and plain left-clicks route through your handler (modifier-clicks stay with the browser; without `init` it is a full-page link). iOS/Android → `PyreonLink(to)`, which pushes `to` onto the native router (`@pyreon/native-router-swift` / `-kotlin`). `external` renders `target="_blank" rel="noopener noreferrer"` on web. See also: Button.',
     mistakes: `- Hardcoding an href for internal routes — use \`to\` so it routes natively too
-- Relying on \`external\` natively — it is IGNORED on iOS and Android (the compiler warns) and the URL is pushed onto the in-app router; open websites with \`useLinking().openUrl(url)\`
+- Relying on \`external\` natively — it is IGNORED on iOS and Android (the compiler warns) and the URL is pushed onto the in-app router; open websites with \`linking.openUrl(url)\`, after \`const linking = useLinking()\` (\`@pyreon/hooks\`)
 - Expecting SPA navigation on web without calling \`init({ navigate })\` — the link then does a full page load`,
   },
 
@@ -7297,11 +7297,13 @@ onMount(() => { lock(); return unlock })`,
   },
 
   'hooks/useLinking': {
-    signature: 'useLinking() => { openUrl: (url: string) => void }',
+    signature: 'useLinking() => { openUrl: (url: string, options?: { schemes?: readonly string[] }) => void }',
     example: `const { openUrl } = useLinking()
-<button onClick={() => openUrl('https://pyreon.dev')}>Docs</button>`,
-    notes: 'Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. SSR-safe. See also: useShare.',
-    mistakes: '- Expecting configurable target/features — it always opens a new tab with `noopener,noreferrer` hard-coded. For in-app navigation use `@pyreon/router`, not this.',
+<button onClick={() => openUrl('https://pyreon.dev')}>Docs</button>
+<button onClick={() => openUrl('myapp://orders/42', { schemes: ['myapp'] })}>Open the app</button>`,
+    notes: 'Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. `schemes` names more schemes for one call (`openUrl("myapp://orders/42", { schemes: ["myapp"] })`: no colon, any case), the same on web, iOS and Android; `javascript:`, `data:`, `file:`, `content:` and `intent:` are never opened. SSR-safe. See also: useShare.',
+    mistakes: `- Writing the colon in \`schemes\` — \`{ schemes: ['myapp:'] }\` matches nothing; write \`['myapp']\`.
+- Expecting configurable target/features — it always opens a new tab with \`noopener,noreferrer\` hard-coded. For in-app navigation use \`@pyreon/router\`, not this.`,
   },
 
   'hooks/useNotifications': {
