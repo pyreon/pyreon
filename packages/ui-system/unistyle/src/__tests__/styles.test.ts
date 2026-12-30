@@ -163,7 +163,7 @@ describe('Tier 1: key→index lookup correctness', () => {
       paddingRight: 12,
       borderRadius: 4,
       borderColor: '#ddd',
-      borderWidthTop: 1,
+      borderTopWidth: 1,
       lineHeight: 1.5,
       cursor: 'pointer',
     }

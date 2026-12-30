@@ -41,7 +41,10 @@ import type { InnerTheme } from './styles/styles/types'
 export type ResponsiveValue<T> = T | T[] | Record<string, T>
 /** `InnerTheme` with every leaf allowed to be responsive (array / bp-object). */
 export type ResponsiveStyleTheme = {
-  [K in keyof InnerTheme]?: ResponsiveValue<NonNullable<InnerTheme[K]>>
+  // a key that draws nothing (`never`) has no responsive form either
+  [K in keyof InnerTheme]?: [NonNullable<InnerTheme[K]>] extends [never]
+    ? never
+    : ResponsiveValue<NonNullable<InnerTheme[K]>>
 }
 
 export interface CpseStyledProps {

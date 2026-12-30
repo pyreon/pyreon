@@ -25,7 +25,8 @@ describe('the property list and the ITheme type', () => {
   it('name the same keys', () => {
     // The types are gone at runtime, so this reads the source.
     const source = readFileSync(resolve(import.meta.dirname, '../styles/styles/types.ts'), 'utf8')
-    const body = source.slice(source.indexOf('interface ITheme'), source.indexOf('\n}\n'))
+    const start = source.indexOf('interface ITheme')
+    const body = source.slice(start, source.indexOf('\n}\n', start))
     const typed = [...body.matchAll(/^ {2}(\w+)\?:/gm)].map((m) => m[1]!)
 
     expect(typed.length).toBeGreaterThan(500)
@@ -154,6 +155,40 @@ describe('the order of the declarations', () => {
   })
 })
 
+describe('the sides of a border and the corners of a radius', () => {
+  it.each([
+    [{ borderWidth: 1, borderTopWidth: 0 }, 'border-width: 0 1px 1px 1px;'],
+    [{ borderYStyle: 'solid', borderLeftStyle: 'none', borderXStyle: 'dotted' }, 'border-style: solid dotted solid none;'],
+    [{ borderColor: 'red', borderBottomColor: 'blue' }, 'border-color: red red blue;'],
+    [{ borderTopRadius: 8, borderTopLeftRadius: 4 }, 'border-top-left-radius: 0.25rem; border-top-right-radius: 0.5rem;'],
+    [{ borderRadius: 8, borderBottomRadius: 0 }, 'border-radius: 0.5rem 0.5rem 0 0;'],
+    [{ paddingTop: 0, padding: 8 }, 'padding: 0 0.5rem 0.5rem 0.5rem;'],
+  ])('%o: the side wins over the whole, in any order', (theme, expected) => {
+    const reversed = Object.fromEntries(Object.entries(theme).reverse())
+    const sorted = (css: string) => css.split('; ').map((d) => d.replace(/;$/, '')).sort()
+
+    expect(sorted(render(theme))).toEqual(sorted(expected))
+    expect(sorted(render(reversed))).toEqual(sorted(expected))
+  })
+
+  it('every key stands where CSS puts the side', () => {
+    expect(mapKeys.filter((key) => /^border(?:Width|Style|Color|Radius)./.test(key))).toEqual([])
+  })
+
+  it('a key is the name of a CSS property, but for the short forms', () => {
+    // Short forms and flags of our own. A new one belongs in the docs of `styles()`.
+    const own = /^(?:(?:inset|margin|padding)[XY]|border[XY](?:Width|Style|Color)|size|minSize|maxSize|keyframe|fullScreen|hideEmpty|clearFix|extendCss)$/
+    const drawn = new Set(
+      propertyMap.flatMap((d): string[] => (d.kind === 'simple' || d.kind === 'convert' || d.kind === 'convert_fallback' ? [d.css] : [])),
+    )
+    const others = mapKeys.filter((key) => !own.test(key) && !drawn.has(key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)))
+    // What is left is written by a shorthand: draw it, and its name is in the text.
+    const missing = others.filter((key) => !render({ [key]: 'x' }).includes(key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)))
+    // the two corners of a side: `border-top-radius` is a draft, so both are written
+    expect([...new Set(missing)].sort()).toEqual(['borderBottomRadius', 'borderLeftRadius', 'borderRightRadius', 'borderTopRadius'])
+  })
+})
+
 describe('a key that is no property', () => {
   it('writes nothing: it is a value for the own styles of the component', () => {
     expect(render({ toneFill: 'red', hover: { color: 'red' }, compact: true })).toBe('')
@@ -170,3 +205,5 @@ export const accepted: ITheme[] = [
 
 // @ts-expect-error — a misspelt key is still an error
 export const refused: ITheme = { paddng: 8 }
+// @ts-expect-error — `borderTopWidth` is the key
+export const refusedOrder: ITheme = { borderWidthTop: 1 }

@@ -122,6 +122,31 @@ export type CheckedDimension<P, CT> = [keyof CT] extends [never]
         MisspeltIn<P extends (...args: any) => infer R ? R : P, CT>,
       ]
 
+/** The keys of a style that `CT` has as `never`: names that draw nothing. */
+type RefusedIn<V, CT> = {
+  [K in Extract<keyof V, keyof CT>]: [Exclude<CT[K], undefined>] extends [never] ? K : never
+}[Extract<keyof V, keyof CT>]
+
+/**
+ * Refuses a base look with a key that draws nothing, also in a pseudo group.
+ * A base look may have any key of its own, so nothing else is checked.
+ */
+export type CheckedTheme<P, CT> = [
+  | RefusedIn<P, CT>
+  | { [G in Extract<keyof P, PseudoGroup>]: RefusedIn<P[G], CT> }[Extract<keyof P, PseudoGroup>],
+] extends [never]
+  ? unknown
+  : [
+      'These keys draw nothing',
+      (
+        | RefusedIn<P, CT>
+        | { [G in Extract<keyof P, PseudoGroup>]: RefusedIn<P[G], CT> }[Extract<
+            keyof P,
+            PseudoGroup
+          >]
+      ),
+    ]
+
 /** The same for what each `.params()` mapper returns. */
 export type CheckedParams<P, CT> = CheckedDimension<
   { [K in keyof P]: P[K] extends (...args: any) => infer R ? R : never },

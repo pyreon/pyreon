@@ -52,12 +52,18 @@ const fallback = (key: string, size: string): PropertyDescriptor => ({
 
 const special = (id: string, ...keys: Key[]): PropertyDescriptor => ({ kind: 'special', id, keys })
 
-/** `margin` + `top` → `marginTop`. The sides of `inset` have no prefix. */
+/**
+ * The side stands where CSS puts it: `margin` + `top` → `marginTop`,
+ * `borderWidth` + `top` → `borderTopWidth`. `x` and `y` take the same place.
+ * The sides of `inset` have no prefix.
+ */
 const sideKeys = <S extends string>(key: string, sides: string): Record<S, Key> => {
   const keys: Record<string, string> = { full: key }
   for (const side of sides.split(' ')) {
     keys[side] =
-      key === 'inset' && side.length > 1 ? side : key + side[0]!.toUpperCase() + side.slice(1)
+      key === 'inset' && side.length > 1
+        ? side
+        : key.replace(/^border|$/, `$&${side[0]!.toUpperCase()}${side.slice(1)}`)
   }
 
   return keys as Record<S, Key>
@@ -165,9 +171,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
       'top bottom left right topLeft topRight bottomLeft bottomRight',
     ),
   },
-  ...convert(
-    'borderTopLeftRadius borderTopRightRadius borderBottomRightRadius borderBottomLeftRadius borderStartStartRadius borderStartEndRadius borderEndStartRadius borderEndEndRadius',
-  ),
+  ...convert('borderStartStartRadius borderStartEndRadius borderEndStartRadius borderEndEndRadius'),
   ...simple(
     'cornerShape cornerTopShape cornerRightShape cornerBottomShape cornerLeftShape cornerBlockStartShape cornerBlockEndShape cornerInlineStartShape cornerInlineEndShape cornerTopLeftShape cornerTopRightShape cornerBottomRightShape cornerBottomLeftShape cornerStartStartShape cornerStartEndShape cornerEndStartShape cornerEndEndShape',
   ),
@@ -177,13 +181,12 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   edge('borderWidth'),
   edge('borderStyle'),
   edge('borderColor'),
-  // The CSS names of the single sides: `borderTopWidth` next to `borderWidthTop`.
   ...convert(
-    'borderTopWidth borderRightWidth borderBottomWidth borderLeftWidth borderInlineWidth borderInlineStartWidth borderInlineEndWidth borderBlockWidth borderBlockStartWidth borderBlockEndWidth',
+    'borderInlineWidth borderInlineStartWidth borderInlineEndWidth borderBlockWidth borderBlockStartWidth borderBlockEndWidth',
     'px',
   ),
   ...simple(
-    'borderTopStyle borderRightStyle borderBottomStyle borderLeftStyle borderInlineStyle borderInlineStartStyle borderInlineEndStyle borderBlockStyle borderBlockStartStyle borderBlockEndStyle borderTopColor borderRightColor borderBottomColor borderLeftColor borderInlineColor borderInlineStartColor borderInlineEndColor borderBlockColor borderBlockStartColor borderBlockEndColor',
+    'borderInlineStyle borderInlineStartStyle borderInlineEndStyle borderBlockStyle borderBlockStartStyle borderBlockEndStyle borderInlineColor borderInlineStartColor borderInlineEndColor borderBlockColor borderBlockStartColor borderBlockEndColor',
   ),
   ...simple(
     'borderImage borderImageOutset borderImageRepeat borderImageSlice borderImageSource borderImageWidth borderCollapse',

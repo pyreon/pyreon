@@ -47,12 +47,38 @@ describe('style modifier typing', () => {
     expect([misspelt, callback, group, nested]).toHaveLength(4)
   })
 
-  it('accepts both orders of a side, a CSS variable alone, and an empty or unset look', () => {
-    const sides = Base.multiple({ a: { borderTopWidth: 1 }, b: { borderWidthTop: 1 } })
+  it('refuses the names of a side that are no CSS name, in every place a style is written', () => {
+    // @ts-expect-error `borderTopWidth` is the key
+    const look = Base.multiple({ a: { borderWidthTop: 1, color: 'red' } })
+    // @ts-expect-error in the base look
+    const base = Base.theme({ borderWidthTop: 1, color: 'red' })
+    // @ts-expect-error in a callback
+    const callback = Base.theme((t) => ({ padding: t.spacing.small, borderRadiusTopLeft: 4 }))
+    // @ts-expect-error in a pseudo group
+    const group = Base.theme((_t, m) => ({ color: 'red', hover: { borderColorX: m('red', 'blue') } }))
+    // @ts-expect-error with a value per breakpoint
+    const wide = Base.theme({ borderStyleTop: { xs: 'solid', md: 'none' } })
+    expect([look, base, callback, group, wide]).toHaveLength(5)
+  })
+
+  it('a base look takes the CSS names, a variable, and keys of its own', () => {
+    const plain = Base.theme({ borderTopWidth: 1, borderXWidth: 2, toneFill: 'red', '--gap': '8px' })
+    const callback = Base.theme((t, m) => ({
+      padding: t.spacing.small,
+      borderTopRadius: [4, null, 8],
+      accent: { border: m('red', 'blue') },
+      hover: { borderBottomColor: 'red', toneFill: 'blue' },
+    }))
+    const empty = Base.theme({})
+    const chained = plain.theme((t) => ({ marginTop: t.spacing.small })).states({ on: { color: 'red' } })
+    expect([plain, callback, empty, chained]).toHaveLength(4)
+  })
+
+  it('accepts a CSS variable alone, and an empty or unset look', () => {
     const variables = Base.multiple({ a: { '--gap': '8px' }, b: { hover: { '--gap': '4px' } } })
     const empty = Base.states((_t, m) => ({ a: {}, b: null, c: { color: m('red', 'blue') } }))
     const own = Base.multiple({ a: { toneFill: 'red', color: 'red' } })
-    expect([sides, variables, empty, own]).toHaveLength(4)
+    expect([variables, empty, own]).toHaveLength(3)
   })
 
   it('the call site: a string, a list, and conditional entries', () => {

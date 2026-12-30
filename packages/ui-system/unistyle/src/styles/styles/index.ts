@@ -4,6 +4,7 @@ import { borderRadius, edge } from '../shorthands'
 import processDescriptor, { namedDeclaration } from './processDescriptor'
 import propertyMap, { type PropertyDescriptor } from './propertyMap'
 import type { ITheme, InnerTheme, Theme } from './types'
+import { warnUnknownKey } from './unknownKey'
 
 // Dev-time counter sink — populated by `@pyreon/perf-harness` on install().
 // No import so unistyle carries zero coupling to a private package.
@@ -127,7 +128,9 @@ const styles: Styles = ({ theme: t, css, rootSize, extractVars, breakpoint }) =>
     const at = index.get(key)
     if (!at) {
       // Any other key is a value of the component itself, read by its own styles.
-      if (key.includes('-')) write(namedDeclaration(key, t[key as `--${string}`]))
+      const value = t[key as `--${string}`]
+      if (key.includes('-')) write(namedDeclaration(key, value))
+      else if (process.env.NODE_ENV !== 'production' && value != null) warnUnknownKey(key)
       continue
     }
     for (const i of at) {

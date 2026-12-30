@@ -2,7 +2,66 @@ type PropertyValue = string | number | null | undefined
 type Color = string | null | undefined
 type NumberOrText = string | number
 
-export interface ITheme {
+/**
+ * Names that are no style key any more: nothing is written for them. As `never`
+ * they are a type error, also where a theme may hold keys of its own.
+ */
+interface OldNames {
+  /** @deprecated Write `borderTopRadius`. */
+  borderRadiusTop?: never
+  /** @deprecated Write `borderBottomRadius`. */
+  borderRadiusBottom?: never
+  /** @deprecated Write `borderLeftRadius`. */
+  borderRadiusLeft?: never
+  /** @deprecated Write `borderRightRadius`. */
+  borderRadiusRight?: never
+  /** @deprecated Write `borderTopLeftRadius`. */
+  borderRadiusTopLeft?: never
+  /** @deprecated Write `borderTopRightRadius`. */
+  borderRadiusTopRight?: never
+  /** @deprecated Write `borderBottomLeftRadius`. */
+  borderRadiusBottomLeft?: never
+  /** @deprecated Write `borderBottomRightRadius`. */
+  borderRadiusBottomRight?: never
+  /** @deprecated Write `borderXWidth`. */
+  borderWidthX?: never
+  /** @deprecated Write `borderYWidth`. */
+  borderWidthY?: never
+  /** @deprecated Write `borderTopWidth`. */
+  borderWidthTop?: never
+  /** @deprecated Write `borderLeftWidth`. */
+  borderWidthLeft?: never
+  /** @deprecated Write `borderBottomWidth`. */
+  borderWidthBottom?: never
+  /** @deprecated Write `borderRightWidth`. */
+  borderWidthRight?: never
+  /** @deprecated Write `borderXStyle`. */
+  borderStyleX?: never
+  /** @deprecated Write `borderYStyle`. */
+  borderStyleY?: never
+  /** @deprecated Write `borderTopStyle`. */
+  borderStyleTop?: never
+  /** @deprecated Write `borderLeftStyle`. */
+  borderStyleLeft?: never
+  /** @deprecated Write `borderBottomStyle`. */
+  borderStyleBottom?: never
+  /** @deprecated Write `borderRightStyle`. */
+  borderStyleRight?: never
+  /** @deprecated Write `borderXColor`. */
+  borderColorX?: never
+  /** @deprecated Write `borderYColor`. */
+  borderColorY?: never
+  /** @deprecated Write `borderTopColor`. */
+  borderColorTop?: never
+  /** @deprecated Write `borderLeftColor`. */
+  borderColorLeft?: never
+  /** @deprecated Write `borderBottomColor`. */
+  borderColorBottom?: never
+  /** @deprecated Write `borderRightColor`. */
+  borderColorRight?: never
+}
+
+export interface ITheme extends OldNames {
   // Special
   fullScreen?: boolean
   hideEmpty?: boolean
@@ -247,14 +306,10 @@ export interface ITheme {
 
   // Borders
   borderRadius?: PropertyValue
-  borderRadiusTop?: PropertyValue
-  borderRadiusBottom?: PropertyValue
-  borderRadiusLeft?: PropertyValue
-  borderRadiusRight?: PropertyValue
-  borderRadiusTopLeft?: PropertyValue
-  borderRadiusTopRight?: PropertyValue
-  borderRadiusBottomLeft?: PropertyValue
-  borderRadiusBottomRight?: PropertyValue
+  borderTopRadius?: PropertyValue
+  borderRightRadius?: PropertyValue
+  borderBottomRadius?: PropertyValue
+  borderLeftRadius?: PropertyValue
   borderTopLeftRadius?: PropertyValue
   borderTopRightRadius?: PropertyValue
   borderBottomRightRadius?: PropertyValue
@@ -286,34 +341,22 @@ export interface ITheme {
   borderLeft?: string
   borderRight?: string
   borderWidth?: PropertyValue
-  borderWidthX?: PropertyValue
-  borderWidthY?: PropertyValue
-  borderWidthTop?: PropertyValue
-  borderWidthLeft?: PropertyValue
-  borderWidthBottom?: PropertyValue
-  borderWidthRight?: PropertyValue
+  borderXWidth?: PropertyValue
+  borderYWidth?: PropertyValue
   borderTopWidth?: PropertyValue
   borderRightWidth?: PropertyValue
   borderBottomWidth?: PropertyValue
   borderLeftWidth?: PropertyValue
   borderStyle?: string
-  borderStyleX?: string
-  borderStyleY?: string
-  borderStyleTop?: string
-  borderStyleLeft?: string
-  borderStyleBottom?: string
-  borderStyleRight?: string
+  borderXStyle?: string
+  borderYStyle?: string
   borderTopStyle?: string
   borderRightStyle?: string
   borderBottomStyle?: string
   borderLeftStyle?: string
   borderColor?: Color
-  borderColorX?: Color
-  borderColorY?: Color
-  borderColorTop?: Color
-  borderColorLeft?: Color
-  borderColorBottom?: Color
-  borderColorRight?: Color
+  borderXColor?: Color
+  borderYColor?: Color
   borderTopColor?: Color
   borderRightColor?: Color
   borderBottomColor?: Color
