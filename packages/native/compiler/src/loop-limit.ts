@@ -116,12 +116,24 @@ function staysAsLong(list: AnyNode, loop: AnyNode, item: string | undefined, pla
 const isNumber = (value: AnyNode): boolean =>
   value.type === 'NumericLiteral' || (value.type === 'Literal' && typeof value.value === 'number') || (value.type === 'UnaryExpression' && value.operator === '-' && isNumber(unwrapped(value.argument)))
 
+/** `end` is an operation with a list's length on its left: is what it gives never more than that length? */
+function isAtMostLeft(end: AnyNode): boolean {
+  const right = unwrapped(end.right)
+  if (end.operator === '%') return true
+  if (end.operator === '-' && right.type === 'MemberExpression') return true
+
+  return isNumber(right) && right.type !== 'UnaryExpression' && (end.operator === '-' || (end.operator === '/' && right.value >= 1))
+}
+
 /** Is it certain that no turn of `loop` changes `limit`? `item`: its counter, when `list[item] = …` writes below the end of a list that is the limit. */
 export function isFixedLimit(limit: AnyNode, loop: AnyNode, item: string | undefined, place: NamePlace): boolean {
   const end = unwrapped(limit)
   if (isNumber(end)) return true
   if (end.type === 'Identifier') return isNeverWritten(end, place)
-  if (end.type === 'BinaryExpression' && /^[-+*/%]$/.test(end.operator as string)) return isFixedLimit(end.left, loop, item, place) && isFixedLimit(end.right, loop, item, place)
+  if (end.type === 'BinaryExpression' && /^[-+*/%]$/.test(end.operator as string)) {
+    // `list[item]` can be past the end when the limit is more than the length (`list.length + 1`, `9 - list.length`).
+    return isFixedLimit(end.left, loop, isAtMostLeft(end) ? item : undefined, place) && isFixedLimit(end.right, loop, undefined, place)
+  }
   const list = end.type === 'MemberExpression' && !end.computed && end.property.name === 'length' ? unwrapped(end.object) : undefined
   if (list?.type !== 'Identifier' || !isNeverWritten(list, place)) return false
 

@@ -92,6 +92,10 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   assignField: ['const p = { n: 1 }; const v = (p.n = 4); return String(v) + String(p.n)', '44'],
   assignPower: ['let a = 2; a **= 3; return String(a)', '8'],
   assignNullish: ['let a: number | null = null; a ??= 3; return String(a)', '3'],
+  forFromOneOfNothing: ['const xs: number[] = []; let k = 0; for (let i = 1; i < xs.length; i++) { k += 1 } return String(k)', '0'],
+  forOneLessThanNothing: ['const xs: number[] = []; let k = 0; for (let i = 0; i < xs.length - 1; i++) { k += 1 } return String(k)', '0'],
+  forToHalf: ["const xs = [1, 2, 3]; let s = ''; for (let i = 0; i <= xs.length / 2; i++) { s += String(i) } for (let i = 0; i < xs.length / 2; i++) { s += String(i) } return s", '0101'],
+  forToNoNumber: ['const none = 0; let k = 0; for (let i = 0; i < none / none; i++) { k += 1 } return String(k)', '0'],
   assignOr: ['let on = false; on ||= true; return String(on)', 'true'],
   assignAnd: ['let on = true; on &&= false; return String(on)', 'false'],
   assignBits: ['let a = 6; a &= 3; let b = 1; b |= 4; let c = 5; c ^= 1; let d = 1; d <<= 3; let e = -8; e >>= 1; return [a, b, c, d, e].join()', '2,5,4,8,-4'],
@@ -101,6 +105,13 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   assignPattern: ['let x = 0; let y = 0; const p = { x: 3, y: 4 }; ({ x, y } = p); return String(x * 10 + y)', '34'],
   // patterns
   patternNested: ['const o = { a: { b: 1 }, c: [2, 3] }; const { a: { b }, c: [d, e] } = o; return String(b) + String(d) + String(e)', '123'],
+  patternDefault: ["interface Box { a?: number; b?: number; c: string } const o: Box = { b: 5, c: 'x' }; const { a = 3, b = 4, c: text } = o; return String(a) + String(b) + text", '35x'],
+  patternDefaultOfADefault: ['interface Box { a?: number; b?: number; c: number } const o: Box = { c: 1 }; const { a = 3, b = a + 1 } = o; return String(a) + String(b)', '34'],
+  patternDefaultInside: ['interface Size { w?: number; d: number } interface Box { size: Size } const o: Box = { size: { d: 1 } }; const { size: { w = 7 } } = o; return String(w)', '7'],
+  patternDefaultOfAList: ['const xs = [1]; const [a = 5, b = 6] = xs; return String(a) + String(b)', '16'],
+  patternDefaultRunsOnce: ['interface Box { a?: number; b?: number } let runs = 0; const next = (): number => { runs += 1; return runs }; const o: Box = { a: 9 }; const { a = next(), b = next() } = o; return String(a) + String(b) + String(b) + String(runs)', '9111'],
+  patternInAParameter: ['interface Size { h?: number; d: number } interface Box { w?: number; size: Size } const area = ({ w = 2, size: { h = 3 } }: Box): number => w * h; return String(area({ size: { d: 1 } })) + String(area({ w: 5, size: { h: 1, d: 1 } }))', '65'],
+  patternInACallback: ["interface Place { x: number } interface Item { id: number; tag?: string; at: Place } const rows: Item[] = [{ id: 1, at: { x: 4 } }, { id: 2, tag: 'b', at: { x: 5 } }]; return rows.map(({ id, tag = '-', at: { x } }) => String(id) + tag + String(x)).join()", '1-4,2b5'],
   patternRestOfList: ['const [first, ...others] = [1, 2, 3]; return String(first) + others.join()', '12,3'],
   // Object.is
   isText: ["const a = 'x'; return String(Object.is(a, 'x')) + String(Object.is(a, 'y'))", 'truefalse'],
@@ -142,7 +153,8 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['a generator', 'function* numbers() { yield 1 } numbers()', /`numbers` is a generator.*Return a list/],
     ['a class', 'class Box { n = 1 } new Box()', /the class `Box`.*top level of the file/],
     ['an enum', 'enum Size { S, L } xs.push(Size.L)', /the enum `Size`.*top level of the file/],
-    ['a default in a pattern', 'const p: { a?: number } = {}; const { a = 1 } = p; xs.at(a)', /a default .*const a = o\.a \?\? 1/],
+    ['a default in a pattern, of a field that can be null', 'const p: { a?: number | null } = { a: null }; const { a = 1 } = p; xs.at(a ?? 0)', /not used for `null` on the web, and `a` can be `null`.*const a = o\.a \?\? 1/],
+    ['a default of a pattern in a pattern', 'const p: { a?: { b: number } } = {}; const { a: { b } = { b: 1 } } = p; xs.at(b)', /a default of a nested pattern/],
     ['the rest of an object', 'const p = { a: 1, b: 2 }; const { a, ...others } = p; xs.at(a)', /an object `\.\.\.rest`/],
     ['an operator that reads a call twice', 'const boxes = [{ n: 1 }]; const box = (): { n: number } => boxes[0]!; box().n **= 2', /reading it runs code.*into a `const` first/],
     ['Object.is of two numbers', 'const a = xs.length; const b = 0 - a; if (Object.is(a, b)) return 1', /tells `0` from `-0`.*Write `a === b`/],
@@ -156,6 +168,21 @@ describe('what no platform can say stops the build, with the line and what to wr
   it('a function that nothing on this platform calls is left out with the same words, and the build goes on', () => {
     const source = "import { Text } from '@pyreon/primitives'\nfunction unused(): number { done: { break done } return 0 }\nexport function App() { return <Text>x</Text> }"
     for (const target of TARGETS) expect(transform(source, { target }).warnings.join('\n'), target).toMatch(/a label \(`done`\)/)
+  })
+})
+
+describe('a value that the component reads once', () => {
+  // On the web `xs` is the list from when the component was set up. Swift reads the signal again in the handler.
+  it.fails('stays the same in a loop of a handler that changes the signal', () => {
+    const source = `import { Button } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+export function App() {
+  const items = signal([1, 2, 3, 4])
+  const xs = items()
+  const go = (): void => { for (let i = 0; i < xs.length; i++) { items.update((l) => l.slice(1)) } }
+  return <Button onPress={go}>go</Button>
+}`
+    expect(transform(source, { target: 'swift' }).code).not.toMatch(/< \(?items\)?\.count/)
   })
 })
 
@@ -173,6 +200,7 @@ describe('a loop is a range only when no turn can change its limit', () => {
     ['the same list, and an item that is written', 'const own = [1, 2]; for (let i = 0; i < own.length; i++) { own[i] = own.indexOf(i) }'],
     ['the same list, when it changes before the loop', 'const own = Array.from(xs); own.push(1); own.sort((a, b) => a - b); for (let i = 0; i < own.length; i++) { xs.push(own[i]!) }'],
     ['the same list, when a function reads it', 'const own = [1, 2]; const sum = (): number => own.reduce((a, b) => a + b, 0); for (let i = 0; i < own.length; i++) { xs.push(sum()) }'],
+    ['less than a length, and an item that is written', 'const own = [1, 2, 3]; for (let i = 0; i < own.length - 1 - 1; i++) { own[i] = 0; xs.push(i) }'],
     ['one less than a length', 'const own = [1, 2]; for (let i = 0; i < own.length - 1; i++) { xs.push(own[i + 1]!) }'],
     ['the keys of an object', 'const keys = Object.keys({ a: 1, b: 2 }); for (let i = 0; i < keys.length; i++) { xs.push(keys[i]!.length) }'],
   ])('%s', (_name, body) => {
@@ -204,6 +232,8 @@ describe('a loop is a range only when no turn can change its limit', () => {
     ['a list in a list', `${OWN}const all = [own]; for (let i = 0; i < own.length; i++) { all[0]!.pop() }`],
     ['a list that a function gets', `${OWN}const cut = (list: number[]): void => { list.pop() }; for (let i = 0; i < own.length; i++) { cut(own) }`],
     ['a list whose own method hands it on', `${OWN}const cut = (_x: number, k: number, all: number[]): void => { if (k === 0) all.pop() }; for (let i = 0; i < own.length; i++) { own.forEach(cut) }`],
+    ['an item that is written up to a limit past the end', `${OWN}for (let i = 0; i < 9 - own.length; i++) { own[i] = 1 }`],
+    ['an item that is written up to more than the length', `${OWN}for (let i = 0; i < own.length + 1; i++) { own[i] = 1 }`],
     ['an item behind the end that is written', `${OWN}for (let i = 0; i < own.length; i++) { if (i < 2) own[i + 4] = 1; xs.push(i) }`],
   ])('and is a while with %s', (_name, body) => {
     // `Double(i)` where the limit can be a fraction.
