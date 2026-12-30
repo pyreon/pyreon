@@ -136,6 +136,32 @@ export function App() { return <Button onPress={() => ${name}.set(1)}>{${name}()
     expect(code).toContain(isSwift ? '@Observable' : 'mutableStateOf')
   })
 
+  it('may be a handle, a collection, a list, or a function that returns one or views', () => {
+    const sources: readonly ((name: string) => string)[] = [
+      (name) => `import { useLatest as newest } from '@pyreon/hooks'
+export function App() { const ${name} = newest(0); return <Button onPress={() => { ${name}.current = 1 }}>a</Button> }
+`,
+      (name) => `const ${name} = new Map<string, number>()
+function add(key: string): number { ${name}.set(key, 1); return ${name}.size }
+export function App() { return <Text>{add('a')}</Text> }
+`,
+      (name) => `function ${name}(): Map<string, number> { return new Map<string, number>() }
+function count(): number { const all = ${name}(); all.set('a', 1); return all.size }
+export function App() { return <Text>{count()}</Text> }
+`,
+      (name) => `function count(): number { const ${name}: number[] = [1]; ${name}.push(2); return ${name}.length }
+export function App() { return <Text>{count()}</Text> }
+`,
+      (name) => `function ${name}() { return ['a', 'b'].map((title) => <Text>{title}</Text>) }
+export function App() { return <Stack>{${name}()}</Stack> }
+`,
+    ]
+    // `last` is an export of `@pyreon/rx`, `compact` a function of the native runtimes too.
+    for (const name of ['last', 'compact', 'signal']) {
+      for (const source of sources) expect(likeFreeNames([name], target, ([called]) => PRIMITIVES + source(called!.value))).not.toContain('is not proven')
+    }
+  })
+
   it('may be a type', () => {
     const code = likeAFreeName('useOnline', target, (name) => `${PRIMITIVES}import { useOnline as useNet } from '@pyreon/hooks'
 export type ${name} = { title: string }
