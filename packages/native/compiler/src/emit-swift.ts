@@ -44,6 +44,8 @@ import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { logicalValue, type LogicalValue } from './logical-value'
+import { mixedText } from './mixed-text'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
@@ -195,7 +197,6 @@ import {
   inferReturnType,
   inferType,
   mapFromPairsTypeProblem,
-  logicalOrValueKind,
   normalizeNumericAlias,
   inferTypeValue,
   objectLengthRangeForm,
@@ -3501,7 +3502,7 @@ function swiftTextChain(e: BinaryIR, indent: number): string {
     first = first.left
   }
   parts.unshift(first)
-  const texts = parts.map((part) => swiftTextPart(part, emitSwiftExpr(part, indent)))
+  const texts = parts.map((part) => swiftMixedText(part, indent) ?? swiftTextPart(part, emitSwiftExpr(part, indent)))
   const computed = texts.filter((text, i) => parts[i]!.kind !== 'literal' && text.includes('('))
   const heavy = computed.some((text) => text.includes('{') || text.includes('.joined(') || text.includes(' ?? '))
 
@@ -3520,6 +3521,8 @@ function swiftAbsentAs(expr: ExprIR, emitted: string): string {
 }
 
 function swiftTemplatePart(expr: ExprIR, indent: number): string {
+  const mixed = swiftMixedText(expr, indent)
+  if (mixed !== undefined) return mixed
   const emitted = emitSwiftExpr(expr, indent)
   // An optional interpoland prints `Optional(3)` / `nil` under Swift interpolation (optional-text.ts).
   const spelling = interpolandAbsentSpelling(expr, (x) => inferType(x, _activeInferCtx))
@@ -3886,6 +3889,21 @@ function annotateComputedLiteral(
   inferCtx.computeds.set(name, isArray ? { kind: 'array', element: ref } : ref)
 
   return anno
+}
+
+/** The text of a value of two kinds (mixed-text.ts), or undefined for any other value. */
+function swiftMixedText(e: ExprIR, indent: number, place: 'string' | 'child' = 'string'): string | undefined {
+  const mixed = mixedText(e, _activeInferCtx, place)
+
+  return mixed === null ? undefined : emitSwiftLogicalValue(mixed, indent)
+}
+
+/** `a && b` / `a || b` as the operand it gives (logical-value.ts). */
+function emitSwiftLogicalValue({ choice, type, bound }: LogicalValue, indent: number): string {
+  if (bound === undefined) return `(${emitSwiftAgainst(type, choice, indent)})`
+  const value = withSwiftLocals([[bound.name, bound.type]], () => emitSwiftAgainst(type, choice, indent))
+
+  return `{ () -> ${swiftType(type)} in let ${bound.name} = ${emitSwiftExpr(bound.value, indent)}; return ${value} }()`
 }
 
 /**
@@ -4629,7 +4647,9 @@ function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
 function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
   if (test.kind === 'presence') noteTruthTest(test.subject, !test.truthy, true)
 
-  return swiftTruth(test, { raw: emit(test.subject), path: isNarrowablePath(test.subject, _activePropsParamName) })
+  const emitted = emit(test.subject)
+
+  return swiftTruth(test, { raw: swiftEnumRaw(test.subject, emitted) ?? emitted, path: isNarrowablePath(test.subject, _activePropsParamName) })
 }
 
 // A let-bound arrow is a STANDALONE closure — Swift cannot infer its param
@@ -6014,6 +6034,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // description (optional-text.ts).
       if (e.callee.kind === 'identifier' && e.callee.name === 'String' && e.args.length === 1) {
         const arg = e.args[0]!
+        const mixed = swiftMixedText(arg, indent)
+        if (mixed !== undefined) return mixed
         const spelling = interpolandAbsentSpelling(arg, (x) => inferType(x, _activeInferCtx))
         // The argument is emitted ONCE and every spelling below reuses it: emitting records warnings (an uncaught
         // throwing call), so a second emission named the same call twice.
@@ -7825,23 +7847,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const narrowing = narrowingLogical(e, _activeInferCtx, _activePropsParamName, false, pushEmitWarning)
         if (narrowing !== null) return emitSwiftExpr(narrowing, indent)
       }
-      if (e.op === '||') {
-        const lt = inferType(e.left, _activeInferCtx)
-        const rt = inferType(e.right, _activeInferCtx)
-        const k = logicalOrValueKind(lt, rt)
-        if (k !== null) {
-          // Bind the left once (it is often a call), evaluate the right only when it is falsy — JS semantics.
-          const asDouble = (x: ExprIR, t: TypeIR): string => {
-            const code = emitSwiftExpr(x, indent)
-            const n = normalizeNumericAlias(t)
-            return k === 'double' && !(n.kind === 'number' && n.float === true) ? `Double(${code})` : code
-          }
-          const ty = k === 'string' ? 'String' : k === 'int' ? 'Int' : 'Double'
-          const falsy =
-            k === 'string' ? '__or.isEmpty' : k === 'int' ? '__or == 0' : '__or == 0 || __or.isNaN'
-
-          return `{ () -> ${ty} in let __or = ${asDouble(e.left, lt)}; return ${falsy} ? ${asDouble(e.right, rt)} : __or }()`
-        }
+      {
+        const value = logicalValue(e, _activeInferCtx)
+        if (value !== null) return emitSwiftLogicalValue(value, indent)
       }
       warnNonBooleanLogical(e.op, e.left, e.right, (x) => inferType(x, _activeInferCtx))
 
@@ -8883,6 +8891,8 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   // arrow's type is a function (never optional), so the nil-render path below
   // would never fire for an arrow-wrapped optional.
   const expr = resolveAccessorChild(e)
+  const mixed = swiftMixedText(expr, indent, 'child')
+  if (mixed !== undefined) return `\\(${mixed})`
   const emitted = emitSwiftExpr(expr, indent)
   // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
   // the call runs and the text gets "" (an interpolated `()` printed `()`).
@@ -9281,7 +9291,7 @@ function swiftDisabledModifier(e: Extract<ExprIR, { kind: 'jsx-element' }>): str
   // Signal-bound / expression form → emit the expression, wrap in
   // `.disabled(...)`. `emitSwiftSignalRead` handles signal-name
   // membership + plain-identifier vs `.value`-rewrite distinction.
-  return `.disabled(${emitSwiftSignalRead(unwrapAccessorArrow(attr.value))})`
+  return `.disabled(${swiftCondition(unwrapAccessorArrow(attr.value), emitSwiftSignalRead)})`
 }
 
 /**

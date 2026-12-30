@@ -22,6 +22,7 @@ import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
 import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
+import { logicalValueType } from './logical-value'
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
@@ -1228,33 +1229,6 @@ export function normalizeNumericAlias(t: TypeIR): TypeIR {
     : t
 }
 
-/**
- * The value kind of a JS `a || b` that the native emitters can lower faithfully, or `null`.
- *
- * JS `||` produces a VALUE from truthiness: `Number(v) || 0` (the NaN/zero guard on a parsed field) and
- * `name() || 'anon'` (the empty-string default). Swift and Kotlin `||` are Bool-only, so these were passed through
- * verbatim and warned. They lower when falsiness has a single native test and both sides agree on a type:
- *
- * - `'int'`: non-optional integer on both sides; falsy is `== 0`.
- * - `'double'`: a number on both sides with at least one Double; falsy is `== 0 || isNaN`. An Int side is widened,
- *   which is what JS produces (`0 || 0.5` is `0.5`).
- * - `'string'`: falsy is empty.
- *
- * The left operand is evaluated ONCE (the emitters bind it) and the right only when the left is falsy, as in JS.
- * An optional, a union, an object, or mismatched kinds stay on the named warning: their falsiness or result type
- * has no single native spelling.
- */
-export function logicalOrValueKind(left: TypeIR, right: TypeIR): 'int' | 'double' | 'string' | null {
-  const l = normalizeNumericAlias(left)
-  const r = normalizeNumericAlias(right)
-  if (l.kind === 'string' && r.kind === 'string') return 'string'
-  if (l.kind === 'number' && r.kind === 'number') {
-    return l.float === true || r.float === true ? 'double' : 'int'
-  }
-
-  return null
-}
-
 export function classifyOptionalCondition(
   e: ExprIR,
   ctx: InferenceCtx,
@@ -2023,6 +1997,22 @@ function ternaryNarrowing(
   if (!typeIsOptional(t)) return null
 
   return { name: subject.name, unwrapped: unwrapOptionalType(t), presentWhenTrue }
+}
+
+/** `ctx` where `cond` holds: a local it tests is there. */
+export function narrowedByTruth(cond: ExprIR, ctx: InferenceCtx): InferenceCtx {
+  const narrowed = ternaryNarrowing(cond, ctx)
+
+  return narrowed?.presentWhenTrue === true ? { ...ctx, locals: new Map(ctx.locals).set(narrowed.name, narrowed.unwrapped) } : ctx
+}
+
+/** Whether `value` is an object literal that names fields of the declared struct `struct` only (its optional ones may be left out). */
+export function isLiteralOfStruct(struct: TypeIR, value: ExprIR, ctx: InferenceCtx): boolean {
+  const literal = value.kind === 'paren' ? value.inner : value
+  if (struct.kind !== 'typeRef' || literal.kind !== 'object' || (literal.spreads?.length ?? 0) > 0) return false
+  const fields = ctx.structs.get(struct.name)
+
+  return fields !== undefined && literal.fields.length > 0 && literal.fields.every((f) => fields.has(f.name))
 }
 
 function isDoubleType(t: TypeIR): boolean {
@@ -3031,13 +3021,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
 
         return fallback
       }
-      if (expr.kind === 'logical' && expr.op === '||') {
-        // A value-producing `a || b` the emitters lower (see `logicalOrValueKind`) has the operands' type, not Bool.
-        const k = logicalOrValueKind(inferType(expr.left, ctx), inferType(expr.right, ctx))
-        if (k === 'string') return { kind: 'string' }
-        if (k === 'int') return { kind: 'number' }
-        if (k === 'double') return { kind: 'number', float: true }
-      }
+      // `a && b` and `a || b` give one of their operands (logical-value.ts).
+      if (expr.kind === 'logical') return logicalValueType(expr, ctx) ?? { kind: 'boolean' }
 
       return { kind: 'boolean' }
     case 'unary': {
@@ -3115,18 +3100,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         x.kind === 'array' && x.elements.length === 0 && x.elementType === undefined
       if (t.kind === 'array' && isEmptyArrayLit(expr.otherwise)) return t
       if (o.kind === 'array' && isEmptyArrayLit(expr.then)) return o
-      // A declared struct against an object LITERAL that names a subset of its fields (`isLog ? logBounds(s) : { min:
-      // 1.0, max: 10.0 }`, where `Domain` also has optional fields the literal omits): the literal is constructed as
-      // that struct in the branch, so the ternary is the struct. Without it `lb.min` inferred unknown.
-      const literalFitsStruct = (st: TypeIR, x: ExprIR): boolean => {
-        const lit = x.kind === 'paren' ? x.inner : x
-        if (st.kind !== 'typeRef' || lit.kind !== 'object' || (lit.spreads?.length ?? 0) > 0) return false
-        const fields = ctx.structs.get(st.name)
-
-        return fields !== undefined && lit.fields.length > 0 && lit.fields.every((f) => fields.has(f.name))
-      }
-      if (literalFitsStruct(t, expr.otherwise)) return t
-      if (literalFitsStruct(o, expr.then)) return o
+      // `isLog ? logBounds(s) : { min: 1.0, max: 10.0 }`: the literal is constructed as the struct of the other branch.
+      if (isLiteralOfStruct(t, expr.otherwise, ctx)) return t
+      if (isLiteralOfStruct(o, expr.then, ctx)) return o
 
       return { kind: 'unknown' }
     }

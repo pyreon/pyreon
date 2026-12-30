@@ -72,6 +72,8 @@ import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { logicalValue, type LogicalValue } from './logical-value'
+import { mixedText } from './mixed-text'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import {
@@ -184,7 +186,6 @@ import {
   inferReturnType,
   inferType,
   mapFromPairsTypeProblem,
-  logicalOrValueKind,
   normalizeNumericAlias,
   objectLengthRangeForm,
   optionalMemberTernary,
@@ -424,6 +425,8 @@ function kotlinArrayText(t: Extract<TypeIR, { kind: 'array' }>, v: string, sep =
  * Double as `7.0` where JavaScript's `String(number)` prints `7`.
  */
 function kotlinTemplatePart(expr: ExprIR, indent: number): string {
+  const mixed = kotlinMixedText(expr, indent)
+  if (mixed !== undefined) return mixed
   // `${m ?? 'none'}` over an optional enum: its raw-value form (`kotlinEnumRaw`), never `m ?: Mode.none`.
   const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
   if (fallback !== undefined) return fallback
@@ -2805,6 +2808,21 @@ function kotlinExprIsAssignment(expr: string): boolean {
   return false
 }
 
+/** Mirror of emit-swift's `swiftMixedText`. */
+function kotlinMixedText(e: ExprIR, indent: number, place: 'string' | 'child' = 'string'): string | undefined {
+  const mixed = mixedText(e, _kotlinExprInferCtx, place)
+
+  return mixed === null ? undefined : emitKotlinLogicalValue(mixed, indent)
+}
+
+/** `a && b` / `a || b` as the operand it gives (logical-value.ts). */
+function emitKotlinLogicalValue({ choice, type, bound }: LogicalValue, indent: number): string {
+  if (bound === undefined) return `(${emitKotlinAgainst(type, choice, indent)})`
+  const value = withKotlinLocals([[bound.name, bound.type]], () => emitKotlinAgainst(type, choice, indent))
+
+  return `(${emitKotlinExpr(bound.value, indent)}).let { ${bound.name} -> ${value} }`
+}
+
 /**
  * Run `fn` with the given names typed in the inference context, restoring
  * them after — see emit-swift's `withSwiftLocals`.
@@ -3551,7 +3569,9 @@ function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
   const path = isNarrowablePath(x, _activePropsParamName)
   const zero = kotlinZero(normalizeNumericAlias(unwrapOptionalType(inferType(x, _kotlinExprInferCtx))))
 
-  return kotlinTruth(test, { raw: emit(x), path, stable, zero })
+  const emitted = emit(x)
+
+  return kotlinTruth(test, { raw: kotlinEnumRaw(x, emitted) ?? emitted, path, stable, zero })
 }
 
 // Kotlin twin of emit-swift's `_typedClosureLet`: only a let-bound arrow
@@ -4870,6 +4890,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       if (e.callee.kind === 'identifier' && e.callee.name === 'String' && e.args.length === 1) {
         // A FLOAT-typed arg routes through the JS-faithful formatter —
         // Kotlin's `3.0.toString()` is "3.0", the web prints "3".
+        const mixed = kotlinMixedText(e.args[0]!, indent)
+        if (mixed !== undefined) return mixed
         const sArgT = inferType(e.args[0]!, _kotlinExprInferCtx)
         // An OPTIONAL arg prints the web's `undefined`, not Kotlin's `null` (optional-text.ts).
         const sSpelling = interpolandAbsentSpelling(e.args[0]!, (x) => inferType(x, _kotlinExprInferCtx))
@@ -6162,8 +6184,12 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       return `${emitKotlinExpr(e.object, indent)}${dot}${kotlinIdent(e.property)}`
     }
     case 'binary': {
-      const bl = emitKotlinExpr(e.left, indent)
-      const br = emitKotlinExpr(e.right, indent)
+      const beside = (part: ExprIR, other: ExprIR): string | undefined =>
+        e.op === '+' && (inferType(other, _kotlinExprInferCtx).kind === 'string' || enumTypeOfExpr(other) !== undefined) ? kotlinMixedText(part, indent) : undefined
+      const leftText = beside(e.left, e.right)
+      const rightText = beside(e.right, e.left)
+      const bl = leftText ?? emitKotlinExpr(e.left, indent)
+      const br = rightText ?? emitKotlinExpr(e.right, indent)
       // JS `/` is ALWAYS float division (`7 / 2 === 3.5`). Kotlin integer
       // `/` truncates (`7 / 2 == 3`) — even assigned to a Double — so
       // coerce both operands with `.toDouble()` to match JS semantics. `/`
@@ -6215,7 +6241,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           return t.kind === 'number' || t.kind === 'boolean' ? `(${emitted}).toString()` : emitted
         }
 
-        return `${coerce(e.left, bl)} + ${coerce(e.right, br)}`
+        return `${leftText ?? coerce(e.left, bl)} + ${rightText ?? coerce(e.right, br)}`
       }
       // The web's integer and bitwise results (`integer-arithmetic.ts`): a Long `+ - * %` through the runtime's
       // overflow-safe helpers (Kotlin's operators wrap, and `%` by zero throws), every bitwise operator through the
@@ -6389,22 +6415,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           return `${emitKotlinExpr(e.left, indent)} ${e.op} ${withKotlinLocals(smart, () => emitKotlinExpr(e.right, indent))}`
         }
       }
-      if (e.op === '||') {
-        const lt = inferType(e.left, _kotlinExprInferCtx)
-        const rt = inferType(e.right, _kotlinExprInferCtx)
-        const k = logicalOrValueKind(lt, rt)
-        if (k !== null) {
-          // Bind the left once (it is often a call), evaluate the right only when it is falsy — JS semantics.
-          const asDouble = (x: ExprIR, t: TypeIR): string => {
-            const code = emitKotlinExpr(x, indent)
-            const n = normalizeNumericAlias(t)
-            return k === 'double' && !(n.kind === 'number' && n.float === true) ? `(${code}).toDouble()` : code
-          }
-          const falsy =
-            k === 'string' ? '__or.isEmpty()' : k === 'int' ? '__or == 0L' : '__or == 0.0 || __or.isNaN()'
-
-          return `(${asDouble(e.left, lt)}).let { __or -> if (${falsy}) ${asDouble(e.right, rt)} else __or }`
-        }
+      {
+        const value = logicalValue(e, _kotlinExprInferCtx)
+        if (value !== null) return emitKotlinLogicalValue(value, indent)
       }
       warnNonBooleanLogical(e.op, e.left, e.right, (x) => inferType(x, _kotlinExprInferCtx))
 
@@ -7472,6 +7485,8 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   // `{m ?? 'none'}` over an optional enum: its raw-value form, as a template part takes it, never `m ?: Mode.none`.
   const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
   if (fallback !== undefined) return `\${${fallback}}`
+  const mixed = kotlinMixedText(expr, indent, 'child')
+  if (mixed !== undefined) return `\${${mixed}}`
   const emitted = emitKotlinExpr(expr, indent)
   // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
   // the call runs and the text gets "" (an interpolated `Unit` printed `kotlin.Unit`).
@@ -7653,7 +7668,7 @@ function kotlinEnabledArg(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
   // / `&&` / `?:`, so `disabled={tab() === ''}` emitted `enabled = !tab == ""`
   // — `!` applied to a String, which does not compile. Swift has no inversion
   // to get wrong (`.disabled(tab == "")`), so this broke on Android only.
-  const read = emitKotlinSignalRead(unwrapAccessorArrow(attr.value))
+  const read = kotlinCondition(unwrapAccessorArrow(attr.value), emitKotlinSignalRead)
 
   return /^[A-Za-z_][\w.]*(\(\))?$/.test(read) ? `enabled = !${read}` : `enabled = !(${read})`
 }

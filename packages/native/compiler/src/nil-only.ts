@@ -86,7 +86,7 @@ export function refuseEitherNilRead(expr: ExprIR, t: TypeIR, read: string): void
 
 const unparen = (x: ExprIR): ExprIR => (x.kind === 'paren' ? unparen(x.inner) : x)
 
-const nilLiteralKind = (x: ExprIR): 'null' | 'undefined' | undefined => {
+export const nilLiteralKind = (x: ExprIR): 'null' | 'undefined' | undefined => {
   x = unparen(x)
   if (x.kind !== 'literal' || x.value !== null) return undefined
 

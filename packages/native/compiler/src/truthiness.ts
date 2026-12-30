@@ -7,7 +7,8 @@
  * boolean likewise, and no form saw `NaN`.
  */
 import type { ExprIR, TypeIR } from './types'
-import { inferType, normalizeNumericAlias, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { inferType, namedEnum, normalizeNumericAlias, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { isNarrowablePath } from './optional-narrowing'
 import { unparenExpr } from './render-slots'
 
 /**
@@ -42,10 +43,12 @@ export function truthTest(e: ExprIR, ctx: InferenceCtx): TruthTest | null {
   if (value !== undefined) return { subject, truthy, kind: 'constant', optional: false, value }
   const t = inferType(subject, ctx)
   const optional = typeIsOptional(t)
-  const kind = truthKindOf(normalizeNumericAlias(optional ? unwrapOptionalType(t) : t), optional)
+  // A string union is its string: `''` is falsy when it is one of the cases, and without it every case is truthy.
+  const canBeEmpty = !optional && ctx.enums?.cases.get(namedEnum(t, ctx.enums) ?? '')?.has('') === true
+  const kind = canBeEmpty ? 'string' : truthKindOf(normalizeNumericAlias(optional ? unwrapOptionalType(t) : t), optional)
   // A present array, map, set, object, function or struct is truthy on the web whatever it holds (`[]`, `{}`), so `!obj`
-  // folds to `false`. Only for a name or a property path: folding a call would drop its effects.
-  if (kind === null && !optional && alwaysTruthy(t, ctx) && isSideEffectFreePath(subject)) {
+  // folds to `false`. Only for a name, a property path or a signal read: folding a call would drop its effects.
+  if (kind === null && !optional && alwaysTruthy(t, ctx) && isNarrowablePath(subject, ctx.propsParamName, ctx)) {
     return { subject, truthy, kind: 'constant', optional: false, value: true }
   }
 
@@ -54,14 +57,9 @@ export function truthTest(e: ExprIR, ctx: InferenceCtx): TruthTest | null {
 
 const ALWAYS_TRUTHY: ReadonlySet<string> = new Set(['array', 'map', 'set', 'object', 'function'])
 
-/** A collection, an object, a function, or a declared struct (`typeRef` to a struct; an enum value may be falsy). */
+/** A collection, an object, a function, a declared struct, or a string union (its empty case is tested before). */
 function alwaysTruthy(t: TypeIR, ctx: InferenceCtx): boolean {
-  return ALWAYS_TRUTHY.has(t.kind) || (t.kind === 'typeRef' && ctx.structs.has(t.name))
-}
-
-function isSideEffectFreePath(e: ExprIR): boolean {
-  if (e.kind === 'identifier') return true
-  return e.kind === 'member' && isSideEffectFreePath(unparenExpr(e.object))
+  return ALWAYS_TRUTHY.has(t.kind) || (t.kind === 'typeRef' && ctx.structs.has(t.name)) || namedEnum(t, ctx.enums) !== undefined
 }
 
 /** The test for an optional `subject` whose unwrapped type is known (a condition the narrowing pass classified). */
