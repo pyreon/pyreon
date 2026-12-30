@@ -4711,6 +4711,7 @@ Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 | [A lazy page and its data arrive together](#a-lazy-page-and-its-data-arrive-together) | router, zero | apps that show something of their own while the place of a page is empty; routers whose `onError` returns `false` |
 | [Guards and middleware run in one order](#guards-and-middleware-run-in-one-order) | router | apps with a global guard, with a `beforeEnter` above a route that has `middleware`, with `beforeLeave` on a layout, or with two `<RouterView>` in one component: codemod `router-guard-order` lists each place |
 | [The state groups of a theme give CSS](#the-state-groups-of-a-theme-give-css) | rocketstyle | components with a `hover`, `focus`, `active`, `disabled` or `readOnly` group and no `.styles()` |
+| [Every CSS property has a theme key](#every-css-property-has-a-theme-key) | unistyle, rocketstyle | components with a value of their own in the theme that has the name of a CSS property, such as `mask`, `fill`, `stroke` or `zoom` |
 | [Content that leaves with an animation rests](#content-that-leaves-with-an-animation-rests) | runtime-dom, kinetic | content of a `<Transition>`, a `<TransitionGroup>` or `kinetic()` with an `effect()` that has to run while it leaves, or with a reactive class that sets the direction |
 | [`useUrlState` takes what `defineSearch` made](#useurlstate-takes-what-definesearch-made) | url-state | every `useUrlState(…)` with a schema or a function |
 | [The key of a query has the body in it](#the-key-of-a-query-has-the-body-in-it) | http, lathe | `.query()` and `.key()` with a body; clients that Lathe generated |
@@ -4896,6 +4897,25 @@ The codemod `router-guard-order` changes nothing and lists the places to read. *
 
 **By hand:** look for these groups in components without a `.styles()`, and remove a group whose look you do not want. A `.styles()` that you wrote only for the groups can stay: the result looks the same.
 
+#### Every CSS property has a theme key
+
+**What changed.** A theme writes every CSS property, about 200 more than in 0.61, such as `scrollMarginTop`, `mask`, `fill` and `zoom`. A plain number for `letterSpacing`, `textIndent`, `flexBasis`, `outlineOffset` and other lengths gets a unit. A key with a hyphen is written as it is, so a theme can set a CSS variable: `'--gap': '8px'`.
+
+**By hand:**
+
+- **A value of your own that has the name of a CSS property,** for example `mask`, `fill`, `stroke`, `marker`, `offset`, `page` or `zoom`, is written as CSS, too. Give it a name that is no property:
+
+  ```ts
+  // before
+  base.theme({ marker: 'red' }).styles((css) => css`li::before { color: ${({ $rocketstyle }) => $rocketstyle.marker}; }`)
+
+  // after
+  base.theme({ markerColor: 'red' }).styles((css) => css`li::before { color: ${({ $rocketstyle }) => $rocketstyle.markerColor}; }`)
+  ```
+
+- **A theme that already sets one of the new properties, or a plain number for one of these lengths,** has this look on the page now. Remove what you do not want.
+- **A look in `.states()`, `.multiple()` or `.params()` that has only values of your own** is a type error if you [connected the list of names](/docs/rocketstyle#check-the-property-names). Add the names of these values to `StylesDefault`.
+
 ### Animations in 0.62
 
 #### Content that leaves with an animation rests
@@ -5040,6 +5060,8 @@ t('hello', { nick: user.nick ?? null })
 - **Tests that compare images of charts** need new images of areas with negative values, of bars with only negative values, of bars with `showValues`, of heatmaps, of charts with slanted names, and of graphs and maps with names.
 - **Calendars and toasts on a small screen:** in a month narrower than 560 px a week is 16 px higher, so that the "+N more" line has the height of its text. The variable `--pyreon-calendar-more-size` sets the height of this line. A toast shows its whole text, and its buttons are larger. If you compare images of them, take new ones.
 - **A rocketstyle component with `provider: true`** follows its own mouse and focus in its `.styles()`. If yours reads `$rocketstate.pseudo.hover`, `focus` or `pressed`, this CSS appears now. `focus` is also on after a click, so write a focus ring with `&:focus-visible`, or in the `focus` group of the theme.
+- **`extendCss()` of `@pyreon/unistyle` with a callback** returns the result of the `css` tag. Inside a template nothing changes. Where your code reads it as text, write `String(extendCss(…))`.
+- **`value()` of `@pyreon/unistyle`** writes the unit that you name: `value(32, 16, 'em')` is `2em`, and `value(50, 16, '%')` is `50%`. If you pass a unit other than `rem` or `px`, look at the result.
 - **`<Container>`, `<Row>` and `<Col>`:** a layout prop that is `undefined` counts as not set, and the value from above is used. To switch a value off, pass one: `gap={0}`.
 - **`onPress` of a `<Button>` from `@pyreon/primitives`** is called without an argument on the web, as its type says. Use a plain `<button onClick={…}>` where you need the event.
 - **The pattern of a flow `<Background>`** has an id of its own for each background. If your CSS selects `#flow-bg-dots`, set `gap`, `size` and `color`, or the variable `--pyreon-flow-bg-pattern`.
