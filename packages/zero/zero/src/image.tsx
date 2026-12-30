@@ -3,6 +3,7 @@ import { createRef, h, mergeProps, nativeCompat, splitProps } from '@pyreon/core
 import { _appComponent } from '@pyreon/core/internal'
 import { useHead } from '@pyreon/head'
 import { computed, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import type { FormatSource, ProcessedImage } from './image-plugin'
 import { useNoOptimize } from './no-optimize'
 import { isLive } from './utils/is-live'
@@ -173,6 +174,10 @@ const PLACEHOLDER_STYLE = [
  * }
  */
 export function useImage(props: ImageProps): UseImageReturn {
+  return _lastingWith(useImage, props, makeUseImage)
+}
+
+function makeUseImage(props: ImageProps): UseImageReturn {
   const isEager = () => props.priority || props.loading === 'eager'
   const seen = signal(false)
   const inView = () => isEager() || seen()

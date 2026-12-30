@@ -6,7 +6,7 @@
 import v8 from 'node:v8'
 import vm from 'node:vm'
 import { _bind, batch, computed, effect, renderEffect, runUntracked, signal } from '../index'
-import { _captureOwners, _contentOwner, _ownContent, _directRunner } from '../internal'
+import { _captureOwners, _captureRun, _contentOwner, _directRunner, _newRun, _ownContent, _releaseRun, _renderBind, _slotValue } from '../internal'
 
 describe('a text slot', () => {
   // The slot reads a computed, so its content (which reads `s`) is queued first.
@@ -54,6 +54,53 @@ describe('a text slot', () => {
   })
 })
 
+// The accessor of a slot runs before anybody knows what will hold what it shows.
+test('content that was built before its owner waits for the run that takes it over (`_captureRun`)', () => {
+  const user = signal<string | null>('a')
+  const seen: unknown[] = []
+  const run = _newRun()
+  const end = _captureRun(() => _bind(() => seen.push(user() ?? 'BAD')), run)
+  expect(_contentOwner()).toBe(null)
+  let first = true
+  effect(() => {
+    if (user() === null) end()
+    else if (first) _releaseRun(run)
+    first = false
+  })
+  batch(() => user.set('b'))
+  expect(seen).toEqual(['a', 'b'])
+  user.set(null)
+  expect(seen).toEqual(['a', 'b'])
+})
+
+const call = <R>(_at: null, read: () => R): R => read()
+
+test('what a text slot builds in a later run waits for that slot, and the slot for its own owner (`_slotValue`)', () => {
+  const [user, on] = [signal<string | null>(null), signal(true)]
+  const has = computed(() => user() !== null)
+  const isOn = computed(() => on())
+  const log: string[] = []
+  let end: (() => void) | undefined
+  const slot = () => {
+    end?.()
+    end = has() ? _bind(() => log.push(`${on() ? '' : 'BAD '}${user() ?? 'BAD'}`)) : undefined
+  }
+  let stop: (() => void) | undefined
+  effect(() => {
+    if (isOn()) runUntracked(() => (stop = _renderBind(() => _slotValue(call, null, slot))))
+    else {
+      stop!()
+      end?.()
+    }
+  })
+  user.set('a')
+  user.set(null)
+  user.set('b')
+  expect(_contentOwner()).toBe(null)
+  on.set(false)
+  expect(log).toEqual(['a', 'b'])
+})
+
 test('content that is mounted later waits for the condition it was set up under (`_captureOwners`)', () => {
   const user = signal<string | null>('a')
   const has = computed(() => user() !== null)
@@ -92,6 +139,18 @@ describe('a disposed reader that somebody keeps does not keep what was above it'
     ['an effect', (s) => effect(() => void s()).dispose],
     ['a renderEffect', (s) => renderEffect(() => void s())],
     ['a binding', (s) => _bind(() => void s())],
+    [
+      'a text slot that built content',
+      (s) => {
+        let end = () => {}
+        const stop = _renderBind(() => _slotValue(call, null, () => void (s(), (end = _bind(() => void s())))))
+
+        return () => {
+          end()
+          stop()
+        }
+      },
+    ],
     [
       'a direct updater that owns content',
       (s) => {

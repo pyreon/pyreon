@@ -219,7 +219,7 @@ interface PyreonCollapseOptions {
 | `lpih`      | `boolean \| object` | No          | Zero-config Live Program Inlay Hints dev-server bridge. Default: `true` in dev, no-op in production builds. See [Live Program Inlay Hints](/docs/lpih). |
 | `devErrorPrinter` | `boolean` | No               | Print a foot-gun's cause + fix at throw time in dev, matched against the `@pyreon/compiler/diagnose` catalog. Default: `true` in dev; zero cost in production. |
 | `projectContext` | `boolean` | No                | Write `<root>/.pyreon/context.json` (a project map for AI coding assistants) when the dev server starts, and refresh it on save. Default: `true` in dev; never in a build. Set `false` for a dev server whose root is not the user's project (a tool that ships its own app). |
-| `users` | `boolean` | No | Whether the browser build carries what [signing a user out](/docs/guides/signing-out#an-app-without-users) needs. Unset, it does when the app's source or a package it depends on uses `resetScope`, `<UserScope>`, `perUser` or a sign-in of `@pyreon/auth` (`createAuth`, `useOidc`), when a module federation shares a `@pyreon/*` package, and whenever the build [cannot tell](/docs/guides/signing-out#when-the-build-cannot-tell), and then the build log names the file; otherwise it is compiled out. `false` says that nobody signs out, and `true` keeps the code in any case. It is about 7.5 KB gzipped with a call of `resetScope`, 8.2 KB with a zero session, and about 1.9 KB when only `perUser` or this option keeps it. The build fails with an error naming this option when `resetScope` or `<UserScope>` is in the finished files all the same, or, without `users: false`, when a file loads a `@pyreon/*` package from outside the build. A library build always leaves the choice to the app that uses it. In an app with `@pyreon/zero`, set `users` in the options of `zero()`. |
+| `users` | `boolean` | No | Whether the browser build carries what [signing a user out](/docs/guides/signing-out#an-app-without-users) needs. Unset, it does when the app's source or a package it depends on uses `resetScope`, `<UserScope>`, `perUser` or a sign-in of `@pyreon/auth` (`createAuth`, `useOidc`), when a module federation shares a `@pyreon/*` package, and whenever the build [cannot tell](/docs/guides/signing-out#when-the-build-cannot-tell), and then the build log names the file; otherwise it is compiled out. `false` says that nobody signs out (since 0.62), and `true` keeps the code in any case. It is about 7.5 KB gzipped with a call of `resetScope`, 8.2 KB with a zero session, and about 1.9 KB when only `perUser` or this option keeps it. The build fails with an error naming this option when `resetScope` or `<UserScope>` is in the finished files all the same, or, without `users: false`, when a file loads a `@pyreon/*` package from outside the build. A library build always leaves the choice to the app that uses it. In an app with `@pyreon/zero`, set `users` in the options of `zero()`. |
 | `collapse`  | `boolean \| object` | No          | Compile-time rocketstyle wrapper collapse. Default: `false` (off — zero behaviour change). `true` enables with defaults; an object scopes `sources` / `components` / `provider` / `theme` / `mode`. See [Compile-time rocketstyle collapse](#compile-time-rocketstyle-collapse).                                       |
 | `ssrTemplate` | `boolean` | No                 | Compile-to-string SSR fast path. Default: auto-detected (on when `@pyreon/runtime-server` is resolvable). See [`@pyreon/runtime-server`'s Compile-to-String SSR Fast Path](/docs/runtime-server#compile-to-string-ssr-fast-path-ssrtemplate). |
 | `templatizeComponentChildren` | `boolean` | No     | Absorb component children into the enclosing `_tpl()` template (client build only). Default: `true`. |
@@ -426,7 +426,6 @@ import pyreon from '@pyreon/vite-plugin'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  appType: 'custom',
   plugins: [
     pyreon({
       ssr: { entry: './src/entry-server.ts' },
@@ -435,7 +434,7 @@ export default defineConfig({
 })
 ```
 
-Set `appType: 'custom'` too. Without it, Vite's dev server turns every address into `/index.html`, so your app shows its not-found page everywhere.
+In `vite dev` your server entry then answers every page, also when there is an `index.html` beside it. Since 0.62 you no longer need `appType: 'custom'` for that. The plugin sets it in dev, unless you or another plugin set an `appType`.
 
 ### Server Entry Requirements
 
@@ -458,7 +457,7 @@ The plugin looks for `handler` first, then falls back to `default`:
 const handler = mod.handler ?? mod.default
 ```
 
-If neither is found, the plugin logs an error and passes the request to the next middleware.
+If neither is found, the plugin logs a warning that names the file, and passes the request to the next middleware.
 
 ### SSR Dev Middleware
 
@@ -476,13 +475,13 @@ Here is what happens for each request:
 
 3. **Load the server entry** -- The entry module is loaded through Vite's `ssrLoadModule`, which is HMR-aware. When you edit the server entry or any of its dependencies, changes are reflected immediately without restarting the server.
 
-4. **Construct a Web-standard Request** -- The Node.js `IncomingMessage` is converted to a Web-standard `Request` object, including headers.
+4. **Construct a Web-standard Request** -- The Node.js `IncomingMessage` is converted to a Web-standard `Request` object, including headers. Its URL is the address the browser asked for, with the query and, since 0.62, with Vite's `base`, as on your production server. An app under a `base` gives the same one to its handler: `createHandler({ base: '/app' })`.
 
 5. **Call the handler** -- The exported `handler` function is called with the `Request`.
 
-6. **Transform the HTML** -- The response HTML is passed through `server.transformIndexHtml`, which injects Vite's HMR client script and applies any dev-time HTML transforms.
+6. **Transform the HTML** -- A `text/html` response is passed through `server.transformIndexHtml`, which injects Vite's HMR client script and applies any dev-time HTML transforms. Any other response, such as JSON or an image, is sent as it is.
 
-7. **Return the response** -- The transformed HTML is sent back with the handler's status code and headers.
+7. **Return the response** -- The response is sent back with the handler's status code and headers.
 
 If the handler throws an error, Vite's `ssrFixStacktrace` is called to map the error back to original source locations, the error is logged, and it is passed to the next middleware (which triggers Vite's error overlay in the browser).
 
@@ -509,7 +508,7 @@ ssrLoadModule(entry)
 handler(Request) --> Response
   |
   v
-transformIndexHtml(html)  // Inject HMR client
+transformIndexHtml(html)  // HTML only: inject HMR client
   |
   v
 Send Response to Browser
@@ -818,7 +817,6 @@ import pyreon from '@pyreon/vite-plugin'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  appType: 'custom',
   plugins: [
     pyreon({
       ssr: { entry: './src/entry-server.ts' },
@@ -996,7 +994,7 @@ const isProd = import.meta.env.PROD
 const mode = import.meta.env.MODE
 ```
 
-In SSR mode, the server entry has access to all environment variables (not just `VITE_`-prefixed ones) through `process.env`, since it runs in Node.js:
+In SSR mode, the server entry reads what your shell or host sets from `process.env`, with any name. The `.env` files are not in there: load them with Vite's `loadEnv`, or start the server with `node --env-file`. An app on `@pyreon/zero` [has them there on your machine](/docs/zero#env-files-processenv-in-server-code).
 
 ```ts
 // src/entry-server.ts -- server-only env vars

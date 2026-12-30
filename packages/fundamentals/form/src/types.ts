@@ -20,7 +20,7 @@ export type { FieldError, FieldIssue, SchemaValidateFn, ValidateFn }
  * shown. It may throw a returned failure, which then counts as thrown.
  * `fieldIssues()` from `@pyreon/form/issues` builds one.
  */
-export type SubmitIssueHandler<TValues extends Record<string, unknown>> = (
+export type SubmitIssueHandler<TValues extends object> = (
   outcome: unknown,
   thrown: boolean,
   form: FormState<TValues> | undefined,
@@ -161,7 +161,7 @@ export interface FieldLabelProps {
   for: string
 }
 
-export interface FormState<TValues extends Record<string, unknown>> {
+export interface FormState<TValues extends object> {
   /** Individual field states keyed by field name. */
   fields: { [K in keyof TValues]: FieldState<TValues[K]> }
   /** Whether the form is currently being submitted. */
@@ -361,7 +361,7 @@ export interface FormState<TValues extends Record<string, unknown>> {
   readOnly: Signal<boolean>
 }
 
-export interface UseFormOptions<TValues extends Record<string, unknown>> {
+export interface UseFormOptions<TValues extends object> {
   /**
    * Initial values for each field. Can be:
    * - A static object: `{ email: '', password: '' }`
@@ -493,7 +493,7 @@ export type FieldValue<F, K extends FieldNames<F>> = FormValues<F>[K & keyof For
  * - Declaring both an object field (`address`) AND a leaf (`'address.city'`)
  *   produces a union at the `address` key (the form dev-warns on that shape).
  */
-export type NestValues<T extends Record<string, unknown>> = {
+export type NestValues<T extends object> = {
   [K in keyof T & string as K extends `${infer Head}.${string}` ? Head : K]: K extends
     `${infer Head}.${string}`
     ? NestValues<{

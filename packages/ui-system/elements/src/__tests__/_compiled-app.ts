@@ -12,12 +12,15 @@ export type Scope = Record<string, unknown>
 /** With `h()`, or compiled for the browser or the server. `JS`: by the JavaScript half of the compiler. */
 export type Written = 'h()' | 'client' | 'server' | 'client, JS' | 'server, JS'
 
+/** The imports of compiled code as constants: `import { a as b }` is `const b = a`, any other name is in scope already. */
+const bindImports = (code: string): string =>
+  code.replace(/^import\s(.*)$/gm, (_line, names: string) => [...names.matchAll(/(\w+) as ([\w$]+)/g)].map(([, from, to]) => `const ${to} = ${from};`).join(' '))
+
 /** `const App = …` as it runs: written with `h()`, or compiled for the browser or for the server. */
 export const compile = (source: string, scope: Scope, written: Written): ComponentFn => {
   const onServer = written.startsWith('server')
   const compiler = written.endsWith('JS') ? transformJSX_JS : transformJSX
-  const code =
-    written === 'h()' ? source : compiler(source, 'case.tsx', onServer ? { ssr: true, ssrTemplate: true } : {}).code.replace(/^import\s.*$/gm, '')
+  const code = written === 'h()' ? source : bindImports(compiler(source, 'case.tsx', onServer ? { ssr: true, ssrTemplate: true } : {}).code)
   const { code: body } = transformSync(code, { loader: 'tsx', jsx: 'transform', jsxFactory: 'h', jsxFragment: 'Fragment' })
   const runtime = { ...reactivity, ...(onServer ? server : dom), ...core, Element, Iterator, List, Overlay, render, Text, Util, ...scope }
 

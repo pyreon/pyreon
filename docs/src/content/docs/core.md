@@ -704,6 +704,7 @@ function Report() {
 - The loading component can be at any depth, and there can be more than one. The nearest `<Suspense>` above waits for all of them.
 - The other content is not created again. A text field in it keeps its text, but it loses the focus, because the content is taken off the page while the fallback shows.
 - The server waits for `lazy` components, so the HTML has the real content and not the fallback.
+- A fallback can load something itself, for example a `lazy` spinner. It waits like content of the `<Suspense>` around this one, which shows its own fallback until the spinner is there.
 
 ### ErrorBoundary
 
@@ -732,11 +733,21 @@ function Widget(props: { children: VNodeChild }) {
 
 `fallback` receives the error and `reset`, a function that builds the children again.
 
-**What it catches.** An error while a component below it is created, also when that happens later, for example when a `<Show>` opens. It also catches a `lazy` or `Defer` component that cannot be loaded.
+**What it catches.**
 
-**What it does not catch.** An error in an event handler, in an `effect`, or in an expression such as `{user().name}` that fails on a later update. Use `try`/`catch` or `?.` there. [`registerErrorHandler`](#registererrorhandler) reports errors in effects.
+- An error while a component below it is created, also when that happens later, for example when a `<Show>` opens.
+- An error in a later update: in an expression such as `{user().name}`, in an attribute, in the condition of a `<Show>`, in a list, in an `effect`.
+- An error in a `computed`. Every boundary around something that reads it shows its `fallback`.
+- An error in `onMount`.
+- A `lazy` or `Defer` component that cannot be loaded.
+
+**What it does not catch.** An error in an event handler, in a `subscribe()` listener, in `onUnmount` or another cleanup, and in an `effect` that no component made, such as one in a store. Use `try`/`catch` there. [`registerErrorHandler`](#registererrorhandler) reports all of these but the event handlers.
+
+**Several errors at once.** When several parts fail in the same update, for example after `user.set(null)`, `fallback` gets the first error, and that one is reported.
 
 **Boundaries inside boundaries.** The nearest one takes the error. If its `fallback` fails too, the error goes to the next one outside.
+
+**Content that is out of view.** Content that a `<KeepAlive>` hides still follows its signals. An error in there is reported and does not replace the page. A boundary inside that content takes it as usual, so its `fallback` is there when the content is shown again. Content that a `<Transition>` animates out [rests](/docs/runtime-dom#content-that-leaves-rests): nothing in it runs, so nothing in it fails.
 
 **`redirect()` and `notFound()`** from `@pyreon/router` are not errors, and an `ErrorBoundary` lets them through.
 
@@ -935,6 +946,8 @@ function SearchField() {
 }
 ```
 
+Since 0.62. In 0.61 the element may not be in the page yet, so write `queueMicrotask(() => input.current?.focus())`, and measure in the same way.
+
 A component inside `<Suspense>` gets its `onMount` when `<Suspense>` shows the content, not while the fallback is there. Content that is removed before it is shown gets no `onMount`.
 
 A `ref` is earlier: the element exists, but it may not be in the page yet.
@@ -995,7 +1008,7 @@ An effect that you create in the body also runs on the server. Create it in `onM
 `nextTick` from `@pyreon/reactivity` waits until the page shows the last change. This list scrolls to a new message:
 
 ```tsx
-import { createRef, For } from '@pyreon/core'
+import { createRef, For, onMount } from '@pyreon/core'
 import { effect, nextTick } from '@pyreon/reactivity'
 
 type Message = { id: number; text: string }
@@ -1003,9 +1016,11 @@ type Message = { id: number; text: string }
 function Messages(props: { messages: Message[] }) {
   const list = createRef<HTMLUListElement>()
 
-  effect(() => {
-    if (props.messages.length === 0) return
-    nextTick().then(() => list.current?.lastElementChild?.scrollIntoView())
+  onMount(() => {
+    effect(() => {
+      if (props.messages.length === 0) return
+      nextTick().then(() => list.current?.lastElementChild?.scrollIntoView())
+    })
   })
 
   return (
@@ -1017,8 +1032,6 @@ function Messages(props: { messages: Message[] }) {
   )
 }
 ```
-
-`onUpdate(callback)` runs after an `effect` that you created in the body of the component has run again. A change that only updates the JSX does not call it.
 
 ## Context
 
@@ -1476,7 +1489,7 @@ The spread is last, so a prop of the caller wins over the same attribute here. A
 
 ### mergeProps
 
-Merges props objects. A later one wins, unless its value is `undefined`, so you can use it for defaults. Reading the result is a plain property read, so write a function in JSX. Declare the props as a `type`; TypeScript does not accept an `interface` here:
+Merges props objects. A later one wins, unless its value is `undefined`, so you can use it for defaults. Reading the result is a plain property read, so write a function in JSX. In the result, a prop with a default is always there:
 
 ```tsx
 import { mergeProps } from '@pyreon/core'
@@ -1577,7 +1590,7 @@ registerErrorHandler((context) => {
 })
 ```
 
-- The handler gets errors from components, lifecycle hooks and effects, also those that an `<ErrorBoundary>` caught. It does not get errors from event handlers.
+- The handler gets errors from components, lifecycle hooks, effects and updates, also those that an `<ErrorBoundary>` caught. It does not get errors from event handlers.
 - `redirect()` and `notFound()` from `@pyreon/router` are not errors, so the handler does not get them.
 - You can register more than one handler. If a handler fails, the app and the other handlers go on.
 - `registerErrorHandler` returns a function that removes the handler.
@@ -1797,11 +1810,10 @@ The most used exports. The [API reference](/docs/reference/core) has all of them
 
 <APICard name="onCleanup" type="hook" signature={"onCleanup(fn: () => void): void"} description="From @pyreon/reactivity. In an effect, runs before the next run and at the end." />
 
-<APICard name="onUpdate" type="hook" signature={"onUpdate(fn: () => void): void"} description="Runs after an `effect` from the body of the component has run again." />
 
 <APICard name="splitProps" type="function" signature={"splitProps<T extends object, K extends (keyof T)[]>(props: T, keys: K): [Pick<T, K[number]>, Omit<T, K[number]>]"} description="Divides props into the named ones and the rest. Both stay live." />
 
-<APICard name="mergeProps" type="function" signature={"mergeProps<T extends Record<string, unknown>>(...sources: T[]): T"} description="Merges props objects and keeps them live. A later one wins, unless its value is undefined." />
+<APICard name="mergeProps" type="function" signature={"mergeProps<S extends object[]>(...sources: S): MergedProps<S>"} description="Merges props objects and keeps them live. A later one wins, unless its value is undefined." />
 
 <APICard name="createUniqueId" type="function" signature="createUniqueId(): string" description="Returns an id that is the same on the server and in the browser." />
 
@@ -1826,7 +1838,7 @@ These work in an app for iOS and Android: `Show`, `For`, `Fragment`, `UserScope`
 | `provideColorMode` | `ColorModeProvider` |
 | `createUniqueId` | a fixed id |
 
-Also web only: `Dynamic`, `Portal`, `createRef`, `cx`, `defineCrossModuleState`, `elementRef`, `escapeJsonForScript`, `h`, `isClient`, `isServer`, `isUnsafeUrl`, `isUrlAttr`, `lockScroll`, `makeReactiveProps`, `mapArray`, `nativeCompat`, `normalizeStyleValue`, `onUpdate`, `registerErrorHandler`, `removeUndefinedProps`, `reportError`, `systemColorMode`, `toKebabCase`, `use`, `useControllableState`, `useProvidedColorMode`.
+Also web only: `Dynamic`, `Portal`, `createRef`, `cx`, `defineCrossModuleState`, `elementRef`, `escapeJsonForScript`, `h`, `isClient`, `isServer`, `isUnsafeUrl`, `isUrlAttr`, `lockScroll`, `makeReactiveProps`, `mapArray`, `nativeCompat`, `normalizeStyleValue`, `registerErrorHandler`, `removeUndefinedProps`, `reportError`, `systemColorMode`, `toKebabCase`, `use`, `useControllableState`, `useProvidedColorMode`.
 
 ## Type Exports
 

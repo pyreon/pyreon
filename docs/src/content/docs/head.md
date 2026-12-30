@@ -144,6 +144,22 @@ function useHead(input: UseHeadInput | (() => UseHeadInput)): void
 
 In the browser `useHead` needs a `RouterProvider` or a `HeadProvider` above it. On the server `createHandler()` and `renderWithHead()` collect the tags. Anywhere else, for example in an island on a static page, the call does nothing. It does not throw.
 
+### Islands on a Static Page
+
+An island that sets tags on a page without an app brings a `HeadProvider` of its own:
+
+```tsx
+function Newsletter() {
+  return (
+    <HeadProvider>
+      <NewsletterForm /> {/* calls useHead() */}
+    </HeadProvider>
+  )
+}
+```
+
+Since 0.62 the island adds, changes and removes only the tags, the attributes of `<html>` and `<body>`, and the class names that it sets itself. Everything else the server wrote for the page stays, also when the island goes. A tag that the page and the island both set belongs to the island: its value shows, and the tag goes with it.
+
 ### Streaming SSR
 
 With `mode: 'stream'` in `@pyreon/server` (zero: `ssr: { mode: 'stream' }`), a page is sent in parts. `<head>` is in the first part, and the server cannot change it after that. So one rule matters:
@@ -1029,6 +1045,8 @@ In CSR mode, `useHead` automatically syncs changes to the real DOM `<head>`. The
 All Pyreon-managed head elements carry a `data-pyreon-head` attribute. This ensures that Pyreon never interferes with elements it did not create.
 
 The SSR serializer (`renderWithHead` / `serializeHead`) writes the same attribute on every keyed tag it renders (`<meta name="description" content="…" data-pyreon-head="description" />`). On hydration the client finds those tags by their key and patches them in place, so a server-rendered page keeps exactly one copy of each tag instead of gaining a client-side duplicate.
+
+**A part whose code still loads** keeps its tags (since 0.62). While the code of a `lazy()` component or an async component is on its way, its HTML from the server stays on the page, and so do its stylesheets and its other tags, and what it set on `<html>` and `<body>`. A tag that nobody asks for is removed when no part of the page waits any more: they are all there, have failed or have left the page. If the page around the part sets the same tag, such as the title, the value of the page shows until the part is there. A class name on `<html>` or `<body>` is the exception for now: when the page sets one too, the part's class name comes back when its code is there.
 
 When a component unmounts, its registered tags are removed from the context and the DOM is re-synced, cleaning up any elements that are no longer needed.
 

@@ -1,5 +1,6 @@
 import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
 import { batch, isServer, onCleanup, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import type { DragData } from './types'
 
 export interface UseDragMonitorOptions {
@@ -40,17 +41,15 @@ export interface UseDragMonitorResult {
 export function useDragMonitor(options?: UseDragMonitorOptions): UseDragMonitorResult {
   if (isServer) return { isDragging: () => false, dragData: () => null }
 
+  return _lastingWith(useDragMonitor, options, makeDragMonitor)
+}
+
+function makeDragMonitor(options: UseDragMonitorOptions | undefined): UseDragMonitorResult {
   const isDragging = signal(false)
   const dragData = signal<DragData | null>(null)
 
-  /* v8 ignore next 4 — opt-in canMonitor predicate; both arms structurally exercised but counted as one */
-  const canMonitorFn = options?.canMonitor
-    ? ({ source }: { source: { data: Record<string, unknown> } }) =>
-        options.canMonitor?.(source.data as DragData) ?? true
-    : null
-
   const cleanup = monitorForElements({
-    ...(canMonitorFn ? { canMonitor: canMonitorFn } : {}),
+    canMonitor: ({ source }) => options?.canMonitor?.(source.data as DragData) ?? true,
     onDragStart: ({ source }) => {
       // batch() so subscribers to isDragging + dragData get notified once,
       // not twice. Drag events fire frequently; doubling subscriber work

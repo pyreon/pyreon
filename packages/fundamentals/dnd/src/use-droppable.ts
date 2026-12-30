@@ -1,6 +1,7 @@
 import { dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
 import { attachClosestEdge, extractClosestEdge } from './closest-edge'
 import { batch, isServer, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { bindElement } from './element-binding'
 import type {
   DragData,
@@ -34,10 +35,17 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
 ): UseDroppableResult {
   if (isServer) return { isOver: () => false, overEdge: () => null, ref: () => {} }
 
+  return _lastingWith(useDroppable, options, makeDroppable<T, TSource>)
+}
+
+function makeDroppable<T extends DragData, TSource extends DragData>(
+  options: UseDroppableOptions<T, TSource>,
+  now: () => UseDroppableOptions<T, TSource>,
+): UseDroppableResult {
   const isOver = signal(false)
   const overEdge = signal<DropEdge | null>(null)
-  const edges = options.edges
-  const hasEdges = !!edges && edges.length > 0
+  const edgeOf = (self: { data: Record<string | symbol, unknown> }): DropEdge | null =>
+    options.edges?.length ? extractClosestEdge(self.data) : null
 
   const resolveData = (): DragData => {
     if (!options.data) return {}
@@ -52,9 +60,9 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
         // Opt-in closest-edge detection — wraps the target data with
         // the closest edge (./closest-edge) so extractClosestEdge can read the live
         // edge on enter/drag.
-        if (hasEdges) {
-          return attachClosestEdge(data, element, input, edges)
-        }
+        const { edges } = options
+        if (edges?.length) return attachClosestEdge(data, element, input, edges)
+
         return data
       },
       // pdnd stickiness — keep "held" drop-target status while the
@@ -69,18 +77,14 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
         // subscribers reading both (matches useSortable's batching).
         batch(() => {
           isOver.set(true)
-          if (hasEdges) overEdge.set(extractClosestEdge(self.data))
+          overEdge.set(edgeOf(self))
         })
         options.onDragEnter?.(source.data as TSource)
       },
       // Live edge tracking while the pointer moves over the target —
       // only meaningful (and only wired) when edges are configured.
-      ...(hasEdges
-        ? {
-            onDrag: ({ self }: { self: { data: Record<string | symbol, unknown> } }) => {
-              overEdge.set(extractClosestEdge(self.data))
-            },
-          }
+      ...(options.edges?.length
+        ? { onDrag: ({ self }: { self: { data: Record<string | symbol, unknown> } }) => overEdge.set(edgeOf(self)) }
         : {}),
       onDragLeave: () => {
         batch(() => {
@@ -94,9 +98,7 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
         // signal — `onDrop` used to receive only the source, so the edge a
         // consumer needs to insert above/below was already gone.
         const location: DropLocation = {
-          edge: hasEdges
-            ? (extractClosestEdge(self.data) ?? overEdge.peek())
-            : null,
+          edge: edgeOf(self) ?? overEdge.peek(),
           data: resolveData(),
         }
         batch(() => {
@@ -108,7 +110,7 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
     })
   }
 
-  const { ref } = bindElement('useDroppable', options.element, register)
+  const { ref } = bindElement('useDroppable', now, register)
 
   return { isOver, overEdge, ref }
 }

@@ -120,7 +120,7 @@ A value such as `{ xs: 8, md: 16 }` works without `breakpoints` too: it uses the
 
 A `PyreonUI` without a `theme` uses the theme of the nearest `PyreonUI` around it. This is what you want for a section with [`inversed`](#inversed). If there is none at all, every theme value is `undefined`.
 
-When the theme changes while the app runs, pass a signal: `theme={currentTheme()}`. The styles change on the same elements.
+When the theme changes while the app runs, pass a signal: `theme={currentTheme()}`. Components made with [rocketstyle](/docs/rocketstyle) get the new styles on the same elements. A plain `styled()` component keeps the CSS it mounted with; use [CSS variables](/docs/styler#dark-mode-example) there.
 
 ### `mode`
 

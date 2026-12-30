@@ -3,7 +3,7 @@ import { reportFailure } from './report'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { preview as vitePreview } from 'vite'
+import { preview as vitePreview, resolveConfig } from 'vite'
 import { loadZeroConfigPort } from './load-config'
 
 export interface PreviewOptions {
@@ -62,6 +62,14 @@ export function resolvePreviewTarget(projectRoot: string): PreviewTarget {
   }
 }
 
+/**
+ * The app's `.env` files for the server: on this machine zero's plugin puts
+ * them in `process.env` when Vite reads the config, as for `zero build`.
+ */
+export async function fillServerEnv(projectRoot: string): Promise<void> {
+  await resolveConfig({ root: projectRoot, logLevel: 'error' }, 'serve', 'production', 'production', true)
+}
+
 /** Start the adapter-emitted production server with `PORT`. */
 export function startRunner(
   target: Extract<PreviewTarget, { kind: 'runner' }>,
@@ -89,6 +97,7 @@ export async function preview(root: string | undefined, options: PreviewOptions)
     const target = resolvePreviewTarget(projectRoot)
     if (target.kind === 'runner') {
       console.log(header(createTerm(), 'zero preview', `running the built ${target.runtime} server (${target.entry})`))
+      await fillServerEnv(projectRoot)
       const child = startRunner(target, port, projectRoot)
       const forward = (signal: NodeJS.Signals) => child.kill(signal)
       process.once('SIGINT', forward)

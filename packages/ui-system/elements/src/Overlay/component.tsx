@@ -41,26 +41,34 @@ type AlignY = 'bottom' | 'top' | 'center'
 // renderer prop types omitted `ref`, forcing consumers to `any`-cast it).
 type OverlayRef = (node: HTMLElement | null) => void
 
-type TriggerRenderer = (
-  props: Partial<{
-    ref: OverlayRef
-    active: boolean
-    showContent: () => void
-    hideContent: () => void
-  }>,
-) => VNodeChild
+/** What `trigger` gets. `active` and `aria-expanded` change while it is on the page: read them in a function. */
+export type TriggerProps = Partial<{
+  ref: OverlayRef
+  active: boolean
+  showContent: () => void
+  hideContent: () => void
+  'aria-expanded': boolean
+  'aria-haspopup': 'dialog' | 'menu'
+  'aria-describedby': string
+}>
 
-type ContentRenderer = (
-  props: Partial<{
-    ref: OverlayRef
-    active: boolean
-    showContent: () => void
-    hideContent: () => void
-    align: Align
-    alignX: AlignX
-    alignY: AlignY
-  }>,
-) => VNodeChild
+/** What the layer gets. `active` and the `align` props change while it is on the page: read them in a function. */
+export type ContentProps = Partial<{
+  ref: OverlayRef
+  active: boolean
+  showContent: () => void
+  hideContent: () => void
+  align: Align
+  alignX: AlignX
+  alignY: AlignY
+  role: 'dialog' | 'tooltip'
+  id: string
+  'aria-modal': 'true'
+}>
+
+type TriggerRenderer = (props: TriggerProps) => VNodeChild
+
+type ContentRenderer = (props: ContentProps) => VNodeChild
 
 // `Content` (the `render()` input) is a union carrying SEVERAL function types —
 // `ComponentFn`, the generic `RenderProps<T>` and `VNodeChild`'s `() => …`
@@ -204,7 +212,7 @@ const Component: PyreonComponent<Props> = (props) => {
     ...(passHandlers() ? { showContent, hideContent } : {}),
   }
 
-  const renderContent = () => {
+  const getContent = () => {
     // Inside the accessor this re-reads `overlayProps` per open/close cycle:
     // live for getter-shaped config props.
     const attributes = contentAttributes()
@@ -278,7 +286,7 @@ const Component: PyreonComponent<Props> = (props) => {
         isClient && active() ? (
           <Portal target={own.DOMLocation ?? document.body}>
             <Provider {...ctx}>
-              {renderContent()}
+              {getContent()}
             </Provider>
           </Portal>
         ) : null

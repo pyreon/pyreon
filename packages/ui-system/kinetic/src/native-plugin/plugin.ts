@@ -16,7 +16,10 @@
 // the order wrong would emit an unresolved tag for exactly one file layout.
 
 import {
+  madeElement,
+  madeIdentifier,
   topLevelDeclarators,
+  type AttrIR,
   type CompilerPlugin,
   type DeclIR,
   type JsxElementRewrite,
@@ -188,7 +191,7 @@ const mountEffect = (): DeclIR => ({
   body: [
     {
       kind: 'assign',
-      target: { kind: 'identifier', name: MOUNT_FLAG },
+      target: madeIdentifier(MOUNT_FLAG),
       op: '=',
       value: { kind: 'literal', value: true },
     },
@@ -206,22 +209,19 @@ export const kineticPlugin: CompilerPlugin = Object.freeze({
     const preset = state.factories.get(el.tag)
     if (preset === undefined) {
       // No `.preset()` in the chain — there is no animation vocabulary to carry across, so this degrades to the plain container.
-      return { kind: 'jsx-element', tag: 'Stack', attrs: el.attrs, children: el.children }
+      return madeElement('Stack', el.attrs, el.children, el)
     }
     // A preset NAMES an animation both targets already know, so the box lowers to the same `<Transition>` path the primitive
     // uses — presets, durations and both emitters, all already verified. What it needs that a primitive does not is a TRIGGER:
     // `<Transition show={true}>` compiles and never animates (`.animation(value: true)` watches a constant), so the enter has
     // to be driven by a flag that FLIPS on mount. One flag per component: every box in it enters on the same mount.
     ctx.requestComponentDecls('mount-flag', { head: [mountSignal()], tail: [mountEffect()] })
-    return {
-      kind: 'jsx-element',
-      tag: 'Transition',
-      attrs: [
-        { kind: 'attr', name: 'show', value: { kind: 'identifier', name: MOUNT_FLAG } },
-        { kind: 'attr', name: 'name', value: { kind: 'literal', value: preset } },
-        ...el.attrs,
-      ],
-      children: el.children,
-    }
+    const attrs: AttrIR[] = [
+      { kind: 'attr', name: 'show', value: madeIdentifier(MOUNT_FLAG) },
+      { kind: 'attr', name: 'name', value: { kind: 'literal', value: preset } },
+      ...el.attrs,
+    ]
+
+    return madeElement('Transition', attrs, el.children, el)
   }) satisfies JsxElementRewrite,
 })

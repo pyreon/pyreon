@@ -31,6 +31,10 @@
 // ============================================================================
 
 import {
+  bindingOf,
+  boundElement,
+  madeElement,
+  madeIdentifier,
   unconsumedSlotWarning,
   type AttrIR,
   type CompilerPlugin,
@@ -91,7 +95,8 @@ export function elementToStack(e: JsxElementIR): JsxElementIR {
   const attrs = e.attrs.filter((a) => !(a.kind === 'attr' && CONSUMED.has(a.name)))
   if (dir !== undefined) attrs.push(stringAttr('direction', isRow ? 'row' : 'column'))
   if (align !== undefined) attrs.push(stringAttr('align', align))
-  return { ...e, tag: 'Stack', attrs }
+
+  return madeElement('Stack', attrs, e.children, e)
 }
 
 const LIST_ITEM = 'pyreonItem'
@@ -121,7 +126,7 @@ export function listToStack(e: JsxElementIR, warn: (message: string) => void): J
   for (const name of ['itemProps', 'wrapProps', 'wrapComponent']) {
     if (attr(name) !== undefined) warn(`<List ${name}> has no native lowering yet — it is DROPPED on iOS/Android (the rows still render).`)
   }
-  const item = { kind: 'identifier' as const, name: LIST_ITEM }
+  const item = madeIdentifier(LIST_ITEM)
   // A string `valueName` passes a primitive item as that one prop; otherwise the
   // item object spreads onto the component's declared props.
   const valueName = literalAttr(e, 'valueName')
@@ -129,7 +134,7 @@ export function listToStack(e: JsxElementIR, warn: (message: string) => void): J
     valueName !== undefined
       ? [{ kind: 'attr', name: valueName, value: item }]
       : [{ kind: 'spread', argument: item } as unknown as AttrIR]
-  const row: JsxElementIR = { kind: 'jsx-element', tag: component.name, attrs: rowAttrs, children: [] }
+  const row = boundElement(component.name, bindingOf(component), rowAttrs, [])
   const keyAttr = attr('by')
   let by: AttrIR | undefined
   if (keyAttr !== undefined) {
@@ -145,23 +150,23 @@ export function listToStack(e: JsxElementIR, warn: (message: string) => void): J
       warn('<List by> must be a property name or an inline function to lower natively — the rows are keyed by position instead.')
     }
   }
-  const forEl: JsxElementIR = {
-    kind: 'jsx-element',
-    tag: 'For',
+  const forEl = madeElement(
+    'For',
     // `pyreonEager`: a List is a plain flex container, so its rows lay out in the
     // Stack itself — never in a Compose LazyColumn of their own.
-    attrs: [
+    [
       { kind: 'attr', name: 'each', value: data },
       ...(by !== undefined ? [by] : []),
       { kind: 'attr', name: 'pyreonEager', value: { kind: 'literal', value: true } },
     ],
-    children: [
+    [
       {
         kind: 'expr',
         expr: { kind: 'arrow', async: false, params: [LIST_ITEM], paramTypes: [null], body: row } as never,
       },
     ],
-  }
+    e,
+  )
   const layout = elementToStack({ ...e, attrs: e.attrs.filter((a) => !(a.kind === 'attr' && LIST_ONLY.has(a.name))) })
   return { ...layout, children: [{ kind: 'expr', expr: forEl }] }
 }

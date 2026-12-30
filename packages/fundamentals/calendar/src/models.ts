@@ -6,7 +6,7 @@ import { dayOfWeek } from '@pyreon/time/core'
 import type { DayCell, MonthWeek, TimeGridDay, TimeGridModel } from './calendar-types'
 import { layoutRow } from './lanes'
 import type { CalState } from './state'
-import { layoutDay, nowOffset, slotTimes, visibleMinutes } from './timegrid'
+import { layoutDay, nowOffset, slotMinutes, slotTimes, visibleMinutes } from './timegrid'
 import type { TimeGridOptions } from './timegrid'
 import type { EventOccurrence, PlainDate, TimedBlock, Weekday, WeekLayout } from './types'
 
@@ -177,7 +177,7 @@ export function createTimeGridModel<Meta>(s: CalState<Meta>): Computed<TimeGridM
     const dates = s.shown().dates
     const grid = gridOptions(s)
     const window = visibleMinutes(grid)
-    const slot = Math.max(1, Math.round(((s.options.slot?.hours ?? 0) * 60 + (s.options.slot?.minutes ?? 0)) || 30))
+    const slot = slotMinutes(s.options)
     const keep = new Set<string>()
     const days = dates.map((date): TimeGridDay => {
       const key = `${date}|${gridKey(grid)}`

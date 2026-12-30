@@ -52,6 +52,7 @@ import {
   _setStyleOnce,
   _tpl,
   hydrateRoot,
+  trackVisitorChanges,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
 
@@ -74,6 +75,7 @@ const tplAdopted = () => counts['runtime.tpl.adopt'] ?? 0
 
 // ─── Real-transform harness ──────────────────────────────────────────────────
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl,
   _bind,
   renderEffect,

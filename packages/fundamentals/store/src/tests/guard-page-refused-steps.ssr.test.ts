@@ -1,13 +1,14 @@
 // @vitest-environment node
 /**
- * #5114 round 6: what a step that ran before the refusal loaded never
- * reaches the refused user (the steps of the page's own layouts aside). All middleware runs before any `beforeEnter`, so
- * a child's middleware has loaded its document into a store by the time its
- * parent's guard refuses. The not-found page shares the request's stores: a
- * layout can render them and the transfer sends them. So such a denial is the
- * bare 404, with no layouts and no transfer. Checked on the whole response
- * body: string and stream documents, and `renderPage` (the one place a global
- * guard reaches a server render).
+ * #5114, #5372: what a step that ran before the refusal loaded never reaches
+ * the refused user (the steps of the page's own layouts and the global guards
+ * that let the route through aside). The not-found page shares the request's
+ * stores: a layout can render them and the transfer sends them. So a denial
+ * after an earlier step of the same route is the bare 404, with no layouts and
+ * no transfer. A route inside the one that refuses has not run a step: the
+ * page is there, without its data. Checked on the whole response body: string
+ * and stream documents, and `renderPage` (the one place a global guard reaches
+ * a server render).
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
@@ -62,11 +63,6 @@ afterEach(() => {
 const explained = () => warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes('bare 404'))
 
 const documents: Record<string, { routes: () => RouteRecord[]; url: string }> = {
-  "a parent's guard refuses, its child's middleware loaded the document": {
-    routes: () =>
-      inLayout({ path: 'admin', component: Group, beforeEnter: deny, children: [{ path: 'users', component: Page, middleware: loadDoc }] }),
-    url: '/admin/users',
-  },
   "one route's middleware loads the document, its own guard refuses": {
     routes: () => inLayout({ path: 'doc', component: Page, middleware: loadDoc, beforeEnter: deny }),
     url: '/doc',
@@ -104,10 +100,18 @@ describe('a refused route whose step ran: the bare 404, with nothing of what it 
       })
     }
 
-    it(`${mode}: a refused route whose steps did not run keeps the page, its layout and its transfer`, async () => {
-      const routes = inLayout({ path: 'doc', component: Page, beforeEnter: deny })
-      const res = await createHandler({ App, routes, mode })(new Request('http://localhost/doc'))
+    it.each<[string, () => RouteRecord, string]>([
+      ['a route that refuses in its first step', () => ({ path: 'doc', component: Page, beforeEnter: deny }), '/doc'],
+      [
+        'a parent that refuses, with a child whose middleware loads the document',
+        () => ({ path: 'admin', component: Group, beforeEnter: deny, children: [{ path: 'users', component: Page, middleware: loadDoc }] }),
+        '/admin/users',
+      ],
+    ])(`${mode}: %s keeps the page, its layout and its transfer, without the document`, async (_name, route, url) => {
+      const res = await createHandler({ App, routes: inLayout(route()), mode })(new Request(`http://localhost${url}`))
       const body = await res.text()
+      expect(body).not.toContain(SECRET)
+      expect(body).toContain('nf doc=none')
       expect(res.status).toBe(404)
       expect(body).toContain('id="layout"')
       expect(body).toContain('id="nf"')
@@ -137,23 +141,23 @@ describe('a refused route whose step ran: the bare 404, with nothing of what it 
       '/doc',
     )
 
-  it('renderPage: a global guard refuses a route whose middleware loaded the document', async () => {
-    const result = await render({ middleware: loadDoc })
+  it.each<[string, Partial<RouteRecord>]>([
+    ['without steps', {}],
+    ['whose middleware loads the document', { middleware: loadDoc }],
+    ['whose beforeEnter loads the document', { beforeEnter: () => (loadDoc(), true) }],
+  ])('renderPage: a global guard refuses a route %s: the page, and no step of the route', async (_name, doc) => {
+    const result = await render(doc)
+    if (result.kind !== 'html') throw new Error(`expected a page, got ${result.kind}`)
+    expect(result.status).toBe(404)
+    expect(result.appHtml).toContain('nf doc=none')
     expect(JSON.stringify(result)).not.toContain(SECRET)
-    expect(result.kind).toBe('guardNotFound')
-  })
-
-  it('renderPage: a global guard refuses a route whose beforeEnter loaded the document', async () => {
-    const result = await render({ beforeEnter: () => (loadDoc(), true) })
-    expect(JSON.stringify(result)).not.toContain(SECRET)
-    expect(result.kind).toBe('guardNotFound')
   })
 
   it('renderPage: a global guard refuses after another global guard loaded the document', async () => {
     const result = await render({}, [(to) => (to.path === '/doc' && loadDoc(), true), denyDoc])
     expect(JSON.stringify(result)).not.toContain(SECRET)
     expect(result.kind).toBe('guardNotFound')
-    expect(String(explained()[0]?.[0])).toContain('after another global guard had run')
+    expect(String(explained()[0]?.[0])).toContain('an earlier global guard, had run')
   })
 
   it('an approved layout with steps of its own, between the page and the refusing route: bare; with its own notFoundComponent, its page', async () => {
@@ -171,12 +175,5 @@ describe('a refused route whose step ran: the bare 404, with nothing of what it 
     }
     expect(await answer({})).toBe('Not Found')
     expect(await answer({ notFoundComponent: NotFound })).toContain('id="nf"')
-  })
-
-  it('renderPage: a global guard refuses a route without steps: the page', async () => {
-    const result = await render({})
-    if (result.kind !== 'html') throw new Error(`expected a page, got ${result.kind}`)
-    expect(result.status).toBe(404)
-    expect(result.appHtml).toContain('id="nf"')
   })
 })

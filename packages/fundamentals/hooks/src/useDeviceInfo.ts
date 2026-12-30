@@ -1,5 +1,5 @@
 import { isClient, signal } from '@pyreon/reactivity'
-import { _browserSignal } from '@pyreon/reactivity/internal'
+import { _browserSignal, _lasting } from '@pyreon/reactivity/internal'
 
 /** Which platform the code is running on. */
 export type DevicePlatform = 'web' | 'ios' | 'android'
@@ -57,6 +57,10 @@ const NO_SCREEN: DeviceScreen = { width: 0, height: 0, scale: 1 }
  * ```
  */
 export function useDeviceInfo(): DeviceInfo {
+  return _lasting(useDeviceInfo, null, makeDeviceInfo)
+}
+
+function makeDeviceInfo(): DeviceInfo {
   // Read once: none of these change for the lifetime of a web document.
   // (Native re-reads per composition, where a fold or rotation can move
   // `screen` — the runtimes expose it as observable state for that reason.)

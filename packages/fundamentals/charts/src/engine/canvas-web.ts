@@ -5,7 +5,7 @@
 // SwiftUI `Canvas` and Compose `Canvas`, which is the point of emitting a flat
 // command list rather than drawing directly.
 
-import { signal } from '@pyreon/reactivity'
+import { effect, signal } from '@pyreon/reactivity'
 import { _held } from '@pyreon/reactivity/internal'
 import { cornerRadii, hasCorners } from './corners'
 import { patternImageCells, patternMarks } from './pattern'
@@ -22,6 +22,10 @@ import type { ChartGradient, ChartPattern, DrawCmd, MeasureText, Pt, Rect } from
  * wants {@link sharedCanvasMeasure} instead, whose memo survives frames.
  */
 export function canvasMeasure(ctx: CanvasRenderingContext2D, fontFamily: string): MeasureText {
+  return measureWith(ctx, fontFamily, true)
+}
+
+function measureWith(ctx: CanvasRenderingContext2D, fontFamily: string, putsFontBack: boolean): MeasureText {
   // Memoized per measurer: a frame measures every tick label, every legend
   // entry and every preset button, and a hover re-measures the same strings.
   // `measureText` is a real layout call in Chromium; the cache turns the
@@ -32,12 +36,13 @@ export function canvasMeasure(ctx: CanvasRenderingContext2D, fontFamily: string)
     const key = fontSize + '|' + text
     const hit = cache.get(key)
     if (hit !== undefined) return hit
-    const prev = ctx.font
+    const prev = putsFontBack ? ctx.font : ''
     ctx.font = `${fontSize}px ${fontFamily}`
     const w = ctx.measureText(text).width
-    ctx.font = prev
+    if (putsFontBack) ctx.font = prev
     if (cache.size >= 4096) cache.clear()
     cache.set(key, w)
+
     return w
   }
 }
@@ -49,7 +54,8 @@ export function canvasMeasure(ctx: CanvasRenderingContext2D, fontFamily: string)
  * memo it carries — written for exactly the "hover re-measures the same
  * strings" case — was thrown away before a second frame could hit it: every
  * update, tween frame and hover frame measured every tick label, legend entry
- * and preset button cold, each miss also re-parsing the font string twice.
+ * and preset button cold. The font stays in the context: putting it back costs
+ * as much as the measurement, and `paint` gives every text its own.
  *
  * Keyed WEAKLY on the context, so a measurer (and its ≤4,096-entry memo) is
  * released with its canvas — no registry to clean up, nothing retained past
@@ -70,9 +76,10 @@ export function sharedCanvasMeasure(ctx: CanvasRenderingContext2D, fontFamily: s
   }
   let m = byFamily.get(fontFamily)
   if (m === undefined) {
-    m = canvasMeasure(ctx, fontFamily)
+    m = measureWith(ctx, fontFamily, false)
     byFamily.set(fontFamily, m)
   }
+
   return m
 }
 
@@ -126,6 +133,7 @@ function fillStyleFor(
     ? ctx.createRadialGradient(grad.from.x, grad.from.y, 0, grad.from.x, grad.from.y, gradientRadius(grad))
     : ctx.createLinearGradient(grad.from.x, grad.from.y, grad.to.x, grad.to.y)
   for (const st of grad.stops) g.addColorStop(Math.min(1, Math.max(0, st.offset)), st.color)
+
   return g
 }
 
@@ -141,21 +149,26 @@ function tracePolyline(ctx: CanvasRenderingContext2D, points: Pt[]): void {
  */
 const IMAGE_CACHE_LIMIT = 64
 const imageCache = /* @__PURE__ */ _held(new Map<string, HTMLImageElement>())
-/**
- * Bumped when a pattern image finishes loading. `chartImage` reads it, so the
- * canvas host's draw effect — the only tracked caller — repaints once the
- * texture exists instead of leaving the first, image-less frame on screen.
- */
+/** Bumped when a pattern image finishes loading: `drawWithCanvas` draws again, so the first frame, painted without the image, does not stay. */
 const imageVersion = signal(0)
 
 /**
- * Subscribe the caller to pattern-image loads. The canvas host's draw effect
- * calls this so a frame first painted before its texture arrived repaints —
- * the first paint can run outside the effect (when the canvas ref attaches),
- * where the read inside `chartImage` would track nothing.
+ * Runs `draw` when the canvas is there, and again whenever something that `draw` read has changed.
+ *
+ * The first drawing runs inside the effect: a drawing outside of it (from the canvas ref) would leave the effect without
+ * the values it read, and the chart would ignore a change of its height or title until something else drew it again.
+ *
+ * Returns the switch for the canvas ref: `true` when the canvas is there, `false` when it is gone.
  */
-export function trackChartImages(): void {
-  imageVersion()
+export function drawWithCanvas(draw: () => void): (there: boolean) => void {
+  const ready = signal(false)
+  effect(() => {
+    if (!ready()) return
+    imageVersion()
+    draw()
+  })
+
+  return (there) => ready.set(there)
 }
 
 function chartImage(src: string): HTMLImageElement | null {
@@ -171,6 +184,7 @@ function chartImage(src: string): HTMLImageElement | null {
       if (oldest !== undefined) imageCache.delete(oldest)
     }
   }
+
   return img.complete && img.naturalWidth > 0 ? img : null
 }
 
@@ -405,5 +419,6 @@ export function prepareCanvas(
   if (canvas.style.height !== cssH) canvas.style.height = cssH
   if (ctx === null) return null
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
   return ctx
 }

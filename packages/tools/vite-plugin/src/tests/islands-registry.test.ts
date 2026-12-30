@@ -138,6 +138,17 @@ export const Counter = island(() => import('./components/Counter'), {
     expect(source).toContain(`/components/Counter`)
   })
 
+  it('writes a name with `<` or `>` as escapes: the same key, in code that can also stand in a page', async () => {
+    writeFile(
+      'src/islands.ts',
+      `import { island } from '@pyreon/server'
+export const Compare = island(() => import('./Compare'), { name: 'a<b>c', hydrate: 'load' })`,
+    )
+    const plugin = bootstrap()
+    await runBuildStart(plugin)
+    expect(runLoad(plugin, ISLANDS_REGISTRY_ID)).toContain('"a\\u003cb\\u003ec": () => import("')
+  })
+
   it('omits hydrate: "never" islands from the registry', async () => {
     writeFile(
       'src/islands.ts',

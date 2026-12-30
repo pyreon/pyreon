@@ -53,4 +53,22 @@ describe('loom dev without its optional peers', () => {
     vi.doUnmock('@pyreon/vite-plugin')
     vi.resetModules()
   })
+
+  it.each(['vite', '@pyreon/vite-plugin'])('shows the real error when %s is installed and does not load', async (name) => {
+    vi.resetModules()
+    vi.doMock('vite', () => ({ createServer: async () => ({ listen: async () => {}, close: async () => {} }) }))
+    vi.doMock(name, () => {
+      throw new Error(`Cannot find package 'needed-by-it' imported from /app/node_modules/${name}/index.js`)
+    })
+    const { startDevServer } = await import('../dev/server')
+    const error = await startDevServer({ cwd: process.cwd() }).then(
+      () => expect.unreachable('started'),
+      (reason: Error) => reason,
+    )
+    expect(`${error.message} ${(error.cause as Error).message}`).toContain('needed-by-it')
+    expect(error.message).not.toContain('not installed')
+    vi.doUnmock('vite')
+    vi.doUnmock('@pyreon/vite-plugin')
+    vi.resetModules()
+  })
 })

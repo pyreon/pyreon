@@ -3,7 +3,7 @@
  * (`getBezierPath`, `computeLayout`, …), calls and member reads rooted at a flow binding,
  * and `MarkerType.*`. Moved verbatim from the compiler's Swift expression emitter.
  */
-import { type CallExprIR, type ExprIR, type MemberExprIR, substituteIdentifier, swiftIdent, swiftStr } from '@pyreon/native-compiler/plugin-api'
+import { madeIdentifier, type CallExprIR, type ExprIR, type MemberExprIR, substituteIdentifier, swiftIdent, swiftStr } from '@pyreon/native-compiler/plugin-api'
 import { FLOW_LAYOUT_OPTION_KEYS, FLOW_MARKER_LITERAL_SHAPE, HANDLED_FLOW_EDGE_FIELDS, HANDLED_FLOW_NODE_FIELDS, LOWERED_FLOW_CONFIG_PROPERTIES, LOWERED_FLOW_METHODS, LOWERED_FLOW_PROPERTY_READS, droppedFlowEdgePatchWarning, flowLayoutOptionsDroppedWarning, flowRectLiteralFields, flowSignalWriteWarning, unloweredFlowLiteralWarning, unloweredFlowMemberWarning, unsupportedFlowOptionsWarning } from './lowering'
 import { host } from './swift-facade'
 import { isFlowHandlePosition } from './collect'
@@ -152,7 +152,7 @@ defineSwiftFunction(["resolveHandleAnchor"], (e: CallExprIR, indent: number): st
 export function lowerSwiftFlowFunction(name: string, args: readonly ExprIR[], indent: number): string | undefined {
   const arm = SWIFT_FUNCTION_ARMS[name]
   if (arm === undefined) return undefined
-  return arm({ kind: 'call', callee: { kind: 'identifier', name }, args: [...args] }, indent)
+  return arm({ kind: 'call', callee: madeIdentifier(name), args: [...args] }, indent)
 }
 
 /** A call rooted at a flow binding (`flow.addNode({…})`, `flow.nodes.set(x)`, `flow.nodeMap().get(id)`). */
@@ -261,7 +261,7 @@ export function lowerSwiftFlowCall(e: CallExprIR, indent: number): string | unde
         if (member === 'updateNodeData' && e.args.length === 2 && flowPatchCallback && flowPatchArg?.kind === 'arrow' && flowPatchBody?.kind === 'object') {
           const callback = flowPatchArg
           const assignments = flowPatchBody.fields.map(({ name, value }) => {
-            const resolved = substituteIdentifier(value, callback.params[0]!, { kind: 'identifier', name: 'node' }) ?? value
+            const resolved = substituteIdentifier(value, callback.params[0]!, madeIdentifier('node')) ?? value
             return `data.${swiftIdent(name)} = ${host.expr(resolved, indent)}`
           }).join('; ')
           return `${swiftIdent(flowName)}.updateNodeDataFromNode(${host.expr(e.args[0]!, indent)}) { node in var data = node.data; ${assignments}; return data }`

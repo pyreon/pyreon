@@ -29,6 +29,7 @@
 // request, so a key needs only to be unique within the process): two facades
 // can never share an entry by choosing the same name.
 
+import type { Direct } from './direct'
 import type { Signal } from './signal'
 import { signal } from './signal'
 
@@ -72,7 +73,7 @@ export function requestScopedSignal<T>(base: Signal<T>): Signal<T> {
   facade.update = (fn: (v: T) => T) => current().update(fn)
   facade.trigger = () => current().trigger()
   facade.subscribe = (listener: () => void) => current().subscribe(listener)
-  facade.direct = (updater: () => void) => current().direct(updater)
+  facade.direct = (updater: () => void, isBinding?: true) => (current().direct as Direct)(updater, isBinding)
   facade.debug = () => current().debug()
   Object.defineProperty(facade, 'label', {
     get: () => base.label,

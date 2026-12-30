@@ -29,7 +29,7 @@ import { scanInChild } from './rescan'
 import type { ComponentIntelligence } from '../core'
 import { type AllowRequests, formatUnhandledError } from '../verify/requests'
 import { atlasDevPlugin, type RpcMethod } from './plugin'
-import { appDir, loadZeroStack, missingStackMessage, projectDirs, PYREON_OPTIONS, zeroOptions } from './zero-app'
+import { appDir, loadZeroStack, projectDirs, PYREON_OPTIONS, stackError, zeroOptions } from './zero-app'
 import { loadProjectViteConfig, projectConfigFields, tailwindSourcePlugin } from './project-vite'
 import type { CatalogEntrySource } from './catalog-module'
 
@@ -155,8 +155,8 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
   let vite: { createServer: CreateServer; searchForWorkspaceRoot: (dir: string) => string }
   try {
     vite = (await import('vite')) as unknown as typeof vite
-  } catch {
-    throw new Error(missingStackMessage('dev', 'Vite'))
+  } catch (error) {
+    throw stackError(error, 'dev', 'vite')
   }
   const stack = await loadZeroStack('dev')
   const app = appDir()

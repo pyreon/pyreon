@@ -512,6 +512,7 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   // Any other value the server never writes: a not-found page all the same.
   const notFound = nf !== undefined && router._loaderNotFound !== undefined
   if (notFound) router._loaderNotFound.set(path)
+  if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return true
   // (A guard's page: `_resolve` is that page; the gate may still be shut.)
   const route = nf === true && notFound ? router._routeAtPath() : router._resolve(router._currentPath.peek())
   // The data was loaded for the URL on screen, query included: store it under

@@ -59,12 +59,19 @@ describe('inferFontMimeType', () => {
   })
 })
 
-function Probe(props: { href: string; type?: string; crossorigin?: 'anonymous' | 'use-credentials' }) {
+function Probe(props: { href: Parameters<typeof usePreloadFont>[0]; type?: string; crossorigin?: 'anonymous' | 'use-credentials' }) {
   usePreloadFont(props.href, props)
   return null
 }
 
 describe('usePreloadFont — SSR head emission', () => {
+  it('takes the descriptor of a `?font` import: its address and its type', async () => {
+    const font = { family: 'Inter', src: '/assets/inter-abc', type: 'font/ttf' }
+
+    expect(await head(h(Probe, { href: font }))).toMatch(/<link rel="preload" as="font" href="\/assets\/inter-abc" type="font\/ttf" crossorigin="anonymous"/)
+    expect(await head(h(Probe, { href: font, type: 'font/otf' }))).toContain('type="font/otf"')
+  })
+
   it('emits <link rel="preload" as="font"> for a basic .woff2 src', async () => {
     const out = await head(h(Probe, { href: '/fonts/inter.woff2' }))
     expect(out).toContain('rel="preload"')

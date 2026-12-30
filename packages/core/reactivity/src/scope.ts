@@ -1,4 +1,4 @@
-import { _b, _ownContent } from './batch'
+import { _alone, _b, _ownContent } from './batch'
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import type { RequestComputeds } from './request-computeds'
 import { _rdSetOwnerReader } from './reactive-devtools'
@@ -15,6 +15,9 @@ export function _disposeAll(effects: ({ dispose(): void } | (() => void))[]): vo
   }
 }
 
+/** What makes the part of {@link _lastingWith}. */
+type MakeWith<O, T> = (options: O, now: () => O, changed: () => O) => T
+
 export class EffectScope {
   // A registered effect, or a BARE disposer function: render bindings register
   // their dispose function directly instead of wrapping it in `{ dispose }`
@@ -22,8 +25,6 @@ export class EffectScope {
   /** @internal Compat instances read its length: did a body register something? */
   _effects: ({ dispose(): void } | (() => void))[] | null = null
   private _active = true
-  private _updateHooks: (() => void)[] | null = null
-  private _updatePending = false
 
   // ─── Context ownership ──────────────────────────────────────────────────
   // A scope doubles as the component's CONTEXT OWNER: `provide()` writes into
@@ -44,6 +45,16 @@ export class EffectScope {
   _pinned = false
   /** @internal Only the scope of a body that runs again has it: see {@link _lasting}. */
   declare _last?: <A, T>(hook: unknown, now: A, make: (now: () => A) => T) => T
+  /** @internal As `_last`: see {@link _lastingWith}. */
+  declare _lastWith?: <O, T>(hook: unknown, options: O, make: MakeWith<O, T>, renews?: boolean) => T
+
+  /** @internal As `_last`: see `_lastingOn`. `start` is the effect that hands the options on. */
+  declare _lastOn?: <O, T>(
+    hook: unknown,
+    options: () => O,
+    make: (follow: (use: (options: O) => void) => void) => T,
+    start: (options: () => O, use: (options: O) => void) => void,
+  ) => T
 
   /** Provide a context value at this owner. */
   provideContext(id: symbol, value: unknown): void {
@@ -54,10 +65,11 @@ export class EffectScope {
   /**
    * Resolve a context id by walking this owner then its ancestors. Returns
    * `found` so the caller can distinguish "provided as undefined" from "not
-   * provided" (and fall back to the context's default value).
+   * provided" (and fall back to the context's default value). `until`: neither
+   * this ancestor nor one above it is asked.
    */
-  lookupContext(id: symbol): { found: boolean; value: unknown } {
-    for (let s: EffectScope | null = this; s !== null; s = s._parent) {
+  lookupContext(id: symbol, until?: unknown): { found: boolean; value: unknown } {
+    for (let s: EffectScope | null = this; s !== null && s !== until; s = s._parent) {
       const c = s._contexts
       if (c !== null && c.has(id)) return { found: true, value: c.get(id) }
     }
@@ -76,11 +88,11 @@ export class EffectScope {
 
   /**
    * @internal Whether a component may drop this scope once its mount finished:
-   * nothing registered (effects, disposers, onUpdate hooks), it never became a
+   * nothing registered (effects, disposers), it never became a
    * context owner, and nobody was handed it through `getCurrentScope()`.
    */
   _isDroppable(): boolean {
-    return this._effects === null && this._updateHooks === null && !this._pinned
+    return this._effects === null && !this._pinned
   }
 
   /** @internal Whether this scope has not been stopped. A stopped one released its values: nothing resolves context in it. */
@@ -127,9 +139,10 @@ export class EffectScope {
     const token = _enterCleanupFrame()
     // A component's scope has a parent. One without lives on its own (a store, a
     // shared theme): its effects are not content of the boundary that happened to
-    // use it first, neither for the order of a flush nor for the memory they hold.
+    // use it first, neither for the order of a flush, nor for what fails, nor for the
+    // memory they hold.
     const owner = _b.o
-    if (this._parent === null) _b.o = null
+    if (this._parent === null) _b.o = _sc.o && _alone(_sc.o)
     try {
       return fn()
     } finally {
@@ -138,38 +151,6 @@ export class EffectScope {
       const collected = _exitCleanupFrame(token)
       if (collected !== null) for (const c of collected) this.add(c)
     }
-  }
-
-  /** Register a callback to run after any reactive update in this scope. */
-  addUpdateHook(fn: () => void): void {
-    // Mirror `add()`'s behavior: silently no-op when scope is stopped.
-    // Without this, hooks pushed after `dispose()` would leak into a freshly-
-    // allocated `_updateHooks` array and never fire (because `notifyEffectRan`
-    // checks `_active` first), giving the caller no feedback that the
-    // registration was futile.
-    if (!this._active) return
-    if (this._updateHooks === null) this._updateHooks = []
-    this._updateHooks.push(fn)
-  }
-
-  /**
-   * Called by effects after each non-initial re-run.
-   * Schedules onUpdate hooks via microtask so all synchronous effects settle first.
-   */
-  notifyEffectRan(): void {
-    if (!this._active || !this._updateHooks || this._updateHooks.length === 0 || this._updatePending) return
-    this._updatePending = true
-    queueMicrotask(() => {
-      this._updatePending = false
-      if (!this._active || !this._updateHooks) return
-      for (const fn of this._updateHooks) {
-        try {
-          fn()
-        } catch (err) {
-          console.error('[pyreon] onUpdate hook error:', err)
-        }
-      }
-    })
   }
 
   /** Dispose all tracked effects. */
@@ -196,8 +177,6 @@ export class EffectScope {
       }
     }
     this._effects = null
-    this._updateHooks = null
-    this._updatePending = false
     // Release the owner-chain + context references so a disposed scope doesn't
     // retain its parent chain (and the parent's `_contexts` Map) when a
     // descendant outlives it. A stopped scope is never walked as a context
@@ -263,11 +242,28 @@ export function _currentScope(): EffectScope | null {
  * body again with every state change. Then the part is made in the first run that calls `hook`, every run after it gets the same
  * one, and it ends with the component or with the first run that does not call `hook`. `now()` is what the last run on the page
  * has given to the hook, and tells an effect of the part when that changes. Two calls of one hook are told apart by their order.
+ * `hook` is also a list of the hook and what the part is for (an editor and its signal): another member is another part.
  */
 export function _lasting<A, T>(hook: unknown, now: A, make: (now: () => A) => T): T {
   const scope = _currentScope()
 
   return scope?._last ? scope._last(hook, now, make) : make(() => now)
+}
+
+/**
+ * @internal A hook that is one lasting part as a whole: a form, a query, a table. `make` gets the `options` in such a way that they
+ * are always those of the last run: a function calls the newest one, and an object answers with what is in the newest one. So
+ * `make` reads an option where it uses it, and copies only what it starts with. Such a read is not tracked. `now()` is: an effect
+ * that has to run again with every run calls it, and nothing that a body may call does, or that body never rests. `changed()` is
+ * for that: it is told only when one can see that the options are others, not when they are new objects and functions with the same
+ * in them. With `renews` such a change makes another part.
+ */
+export function _lastingWith<O, T>(hook: unknown, options: O, make: MakeWith<O, T>, renews?: boolean): T {
+  const scope = _currentScope()
+  if (scope?._lastWith) return scope._lastWith(hook, options, make, renews)
+  const now = (): O => options
+
+  return make(options, now, now)
 }
 
 // ─── Lazy context owner ──────────────────────────────────────────────────────

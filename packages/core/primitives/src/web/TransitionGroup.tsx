@@ -4,7 +4,7 @@
 import { h, onMount } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { TransitionGroupProps } from '../types/animation'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw } from './passthrough'
 
 const DEFAULT_DURATION_MS = 300
 const DEFAULT_EASING = 'ease-in-out'
@@ -41,6 +41,8 @@ const DEFAULT_EASING = 'ease-in-out'
 export const TransitionGroup = (props: TransitionGroupProps): VNode => {
   let outer: HTMLElement | null = null
   let content: HTMLElement | null = null
+  // What the observer below has written. An app's `style` that changes replaces the whole declaration, so it is repeated there.
+  const written: Record<string, string> = {}
 
   const outerRef = (node: HTMLElement | null): void => {
     outer = node
@@ -59,21 +61,22 @@ export const TransitionGroup = (props: TransitionGroupProps): VNode => {
 
     let measured = false
     const sync = (height: number): void => {
+      written.height = `${height}px`
+      box.style.height = written.height
+      if (measured) return
       // The first measurement adopts the content's CURRENT size, so it
       // must land without a transition — otherwise every mount animates
       // from 0 to its natural height.
-      if (!measured) {
-        measured = true
-        box.style.height = `${height}px`
-        // Longhands only, never the `transition` shorthand: the shorthand
-        // resets every longhand it omits (`transition-delay` included) in
-        // spec-compliant engines, silently discarding a consumer's own.
-        box.style.transitionProperty = 'height'
-        box.style.transitionDuration = `${DEFAULT_DURATION_MS}ms`
-        box.style.transitionTimingFunction = DEFAULT_EASING
-        return
-      }
-      box.style.height = `${height}px`
+      measured = true
+      // Longhands only, never the `transition` shorthand: the shorthand
+      // resets every longhand it omits (`transition-delay` included) in
+      // spec-compliant engines, silently discarding a consumer's own.
+      Object.assign(written, {
+        'transition-property': 'height',
+        'transition-duration': `${DEFAULT_DURATION_MS}ms`,
+        'transition-timing-function': DEFAULT_EASING,
+      })
+      for (const name in written) box.style.setProperty(name, written[name]!)
     }
 
     // The observer watches the CONTENT, and the height is written to the
@@ -85,20 +88,16 @@ export const TransitionGroup = (props: TransitionGroupProps): VNode => {
       sync(entry.contentRect.height)
     })
     ro.observe(inner)
+
     return () => {
       ro.disconnect()
     }
   })
 
-  const style: Record<string, string> = { overflow: 'hidden' }
-
-  return h(
+  return draw(
     'div',
-    {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      ref: outerRef,
-      style: mergePassthroughStyle(style, props),
-    },
-    h('div', { ref: contentRef }, props.children),
+    props,
+    { style: () => ({ overflow: 'hidden' }), over: () => written, attrs: () => ({ ref: outerRef }) },
+    h('div', { ref: contentRef }, contentOf(props, 'children')),
   )
 }

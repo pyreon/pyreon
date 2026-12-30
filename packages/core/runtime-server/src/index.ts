@@ -83,6 +83,7 @@ import { styleText } from './style-text'
 // aid, not a load-bearing identity check. A server refuses a second copy
 // whatever `PYREON_SINGLE_INSTANCE` says (see `_registerServerCopy`).
 _registerServerCopy(__pkgName, __pkgVersion, import.meta.url)
+
 // What other packages set for the renderer stays with the server that runs.
 for (const name of [
   '__PYREON_HTTP_REQUESTS__',
@@ -418,8 +419,14 @@ interface StreamCtx {
   held: HeldBoundary[]
   /** The trees the stream is in, of the shell and of every boundary that it waits for. */
   trees: OpenTree[]
+  /** The shell as a buffer: it is done when all of the shell was written. */
+  shell: BufferFrame
+  /** The places of boundaries in holes that are not written yet, by their id attribute, and what to call when they are. */
+  unplaced: Map<string, () => void>
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
   interleave: (last?: boolean) => void
+  /** Write `RenderToStreamOptions.beforePart()` here. */
+  beforePart: () => void
   /** `RenderToStreamOptions.onFlowControl`. */
   onFlowControl: ((thrown: unknown) => void) | undefined
   /** Whether the swap helper (`__NS`) was written: once, ahead of the first script that calls it. */
@@ -448,7 +455,15 @@ function flushStream(): void {
   ctx.wait()
 }
 
-const _streamCtxAls = new AsyncLocalStorage<StreamCtx>()
+/**
+ * Behind a wait of the shell, in front of what it waited for (`RenderToStreamOptions.beforePart`). A wait in a late
+ * Suspense boundary has it in front of the swap.
+ */
+function writeBeforePart(): void {
+  if (_requests.renderer()?.inBoundary !== true) _streamCtxAls.getStore()?.beforePart()
+}
+
+const _streamCtxAls = new AsyncLocalStorage<StreamCtx | undefined>()
 
 // Whether something above the subtree the stream renders catches its errors
 // (`catches`): a late Suspense boundary's children (the fallback stays) or an
@@ -512,6 +527,8 @@ interface BufferFrame {
   readonly parent: BufferFrame | undefined
   /** The buffer is, or is in, an element of `CLOSED_ELEMENTS`. */
   readonly closed: boolean
+  /** It ended, and what it held did not go out (`placeInHole`). */
+  dropped?: boolean
 }
 
 const _bufferFrameAls = new AsyncLocalStorage<BufferFrame | undefined>()
@@ -525,8 +542,19 @@ function openBufferFrame(parent: BufferFrame | undefined, isClosed = parent?.clo
   return { done, release, parent, closed: isClosed }
 }
 
+const CLOSED_FRAME: BufferFrame = { done: Promise.resolve(), release() {}, parent: undefined, closed: true }
+
+/** Render what an element of `CLOSED_ELEMENTS` holds. Only a stream has something late. */
+const inClosed = <T>(render: () => T): T =>
+  _streamCtxAls.getStore() === undefined ? render() : _bufferFrameAls.run(CLOSED_FRAME, render)
+
 async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
   for (let f = frame; f !== undefined; f = f.parent) await f.done
+}
+
+/** `html` goes out: the boundaries whose place is in it can be filled now. */
+function placesWritten(unplaced: Map<string, () => void>, html: string): void {
+  for (const [id, written] of unplaced) if (html.includes(id)) written()
 }
 
 // ─── Concurrent SSR context isolation ────────────────────────────────────────
@@ -817,7 +845,9 @@ _setRequestOwnerReader(
     enter: (place, fn) => inRequest(place && (place.home.views?.get(place) ?? place.home.req), fn),
   }),
 )
+
 setActiveScopeReader(() => _requests.renderer()?.scope)
+
 // `@pyreon/core` installs the browser's pair. A render has no context owner, so
 // here a computed gets the one a browser would have at its place.
 setSnapshotCapture({
@@ -1592,8 +1622,11 @@ function renderHole(node: VNodeChild, ns: string | undefined, sole = false): Hol
 const holeAtReader = (node: VNodeChild, ns: string | undefined, sole: boolean): HoleHtml =>
   atReader(() => renderHole(node, ns, sole))
 
-const holeInNs = (node: VNodeChild, ns: string, sole: boolean): HoleHtml =>
-  renderIn(nsAfterPath(ns), () => renderHoleValue(node, sole))
+const holeInNs = (node: VNodeChild, ns: string, sole: boolean): HoleHtml => {
+  const render = (): HoleHtml => renderIn(nsAfterPath(ns), () => renderHoleValue(node, sole))
+
+  return ns.includes('c') ? inClosed(render) : render()
+}
 
 /**
  * A hole is a place of its own, because the holes of a template are rendered
@@ -1786,7 +1819,8 @@ export async function renderToString(root: VNode | null): Promise<string> {
   if (active !== undefined) {
     const own = joinRequest(active)
 
-    return _requests.run(own, renderHeld, own, root)
+    // A string holds the content of every `<Suspense>`, also one that a component of a streamed page asks for.
+    return _streamCtxAls.run(undefined, () => _requests.run(own, renderHeld, own, root))
   }
   // NOT `withStylerSSRScope` — see its doc comment. String-mode SSR reads the
   // buffer AFTER this returns, which is the documented pattern; scoping here
@@ -1925,6 +1959,19 @@ export interface RenderToStreamOptions {
    */
   interleave?: (last: boolean) => string
   /**
+   * Called before the content of each part that the stream had to wait for,
+   * once the prefix went out: an awaited component or a promise of the shell,
+   * and the swap of a resolved Suspense boundary. A non-empty return is
+   * written in front of it as it is, without escaping, so the browser reads it
+   * first. `@pyreon/server` uses it for the stylesheets that the part needs.
+   * The place can be anywhere in the shell: what is written must take itself
+   * out of the document again, because the app starts on the elements around
+   * it. A throwing `beforePart` is logged and skipped.
+   *
+   * Added in 0.62.
+   */
+  beforePart?: () => string
+  /**
    * Called with each `redirect()` or `notFound()` a component threw that the
    * stream contained: the component was left out in place, or a late Suspense
    * boundary kept its fallback. Once the response has started the stream can
@@ -1976,6 +2023,12 @@ function chainCallerSignal(caller: AbortSignal | undefined, ac: AbortController)
 
 const _noop = (): void => {}
 
+const untilAborted = (signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) resolve()
+    else signal.addEventListener('abort', () => resolve(), { once: true })
+  })
+
 /**
  * The page of the active request is not whole: a part of it is missing, or its
  * render ended early. ISR, SSG and `prerender()` never keep it, as they never
@@ -2004,16 +2057,20 @@ interface StreamOutput {
   /** `end`: nothing comes behind it, so the first half of a character goes out too. */
   flush: (end?: boolean) => void
   interleave: (last?: boolean) => void
+  beforePart: () => void
   enqueue: (chunk: string) => void
+  /** See `StreamCtx.unplaced`. */
+  unplaced: StreamCtx['unplaced']
 }
 
-/** The batched output of one `renderToStream`: the shell hold, the flush points, `interleave`. */
+/** The batched output of one `renderToStream`: the shell hold, the flush points, `interleave` and `beforePart`. */
 function createStreamOutput(
   write: ChunkWriter,
   signal: AbortSignal,
   options: RenderToStreamOptions,
 ): StreamOutput {
   let pendingOut = ''
+  const unplaced: StreamCtx['unplaced'] = new Map()
   // Held until the first flush point when the caller writes a prefix from
   // what the render collected so far (see `shellPrefix`); cleared on release.
   let shellPrefix = options.shellPrefix
@@ -2039,19 +2096,24 @@ function createStreamOutput(
     pendingOut = ''
     if (!signal.aborted) pendingOut = write(out, end)
   }
-  const interleaveHook = options.interleave
+  const { interleave: interleaveHook, beforePart: beforePartHook } = options
   const interleave = (last = false): void => {
     if (shellHeld || interleaveHook === undefined || signal.aborted) return
     const out = callStreamHook(() => interleaveHook(last), 'interleave')
     if (out !== '') pendingOut += out
   }
+  const beforePart = (): void => {
+    if (shellHeld || beforePartHook === undefined || signal.aborted) return
+    pendingOut += callStreamHook(beforePartHook, 'beforePart')
+  }
   const enqueue = (chunk: string): void => {
     if (signal.aborted) return // stop appending after abort
     pendingOut += chunk
+    if (unplaced.size > 0) placesWritten(unplaced, chunk)
     if (pendingOut.length >= STREAM_FLUSH_BYTES) flush()
   }
 
-  return { releaseShell, hasOutput, flush, interleave, enqueue }
+  return { releaseShell, hasOutput, flush, interleave, beforePart, enqueue, unplaced }
 }
 
 /**
@@ -2077,7 +2139,7 @@ export function renderToStream(
 
   return new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
-      const { releaseShell, hasOutput, flush, interleave, enqueue } = createStreamOutput(chunkWriter(controller, options), signal, options)
+      const { releaseShell, hasOutput, flush, interleave, beforePart, enqueue, unplaced } = createStreamOutput(chunkWriter(controller, options), signal, options)
       let bid = 0
       const held: HeldBoundary[] = []
       // Not in the resolution of a late Suspense boundary.
@@ -2104,7 +2166,10 @@ export function renderToStream(
         },
         held,
         trees: [],
+        shell: openBufferFrame(undefined),
+        unplaced,
         interleave,
+        beforePart,
         onFlowControl: options.onFlowControl,
         swapHelperWritten: false,
         lateSwaps: [],
@@ -2113,11 +2178,7 @@ export function renderToStream(
       // abort. Racing each pending batch against this lets the drain
       // loop exit promptly when the consumer hangs up, without accruing
       // one abort listener per loop iteration.
-      const abortPromise: Promise<void> = signal.aborted
-        ? Promise.resolve()
-        : new Promise<void>((resolve) => {
-            signal.addEventListener('abort', () => resolve(), { once: true })
-          })
+      const abortPromise = untilAborted(signal)
 
       // Same request-context inheritance as `renderToString`: inside
       // `runWithRequestContext`, reuse the active request stack + store so
@@ -2126,6 +2187,7 @@ export function renderToStream(
         _streamCtxAls
           .run(ctx, async () => {
             await streamTree(rootValue(root), enqueue)
+            ctx.shell.release()
             // The shell is complete: hand it over before waiting on boundaries.
             // First the prefix: its `<head>` takes the styles the shell used,
             // unless it went out before. Then what it could not take.
@@ -2398,6 +2460,7 @@ async function streamComponentNode(
       asyncOpen = true
       flushStream()
       const resolved = await output
+      writeBeforePart()
       tree = openTree(resolved)
       if (resolved !== null) await streamNode(resolved, enqueue)
       enqueue('<!--$pae-->')
@@ -2663,6 +2726,7 @@ async function streamNode(
     // A real wait: a flush point of the shell (`shellPrefix`).
     flushStream()
     const value = await (node as PromiseLike<VNodeChild>)
+    writeBeforePart()
     await streamTree(value, enqueue, at)
 
     return
@@ -2742,6 +2806,7 @@ async function streamPart(p: unknown, enqueue: (s: string) => void, at: Place = 
   if (p instanceof Promise) {
     flushStream()
     const value: unknown = await p
+    writeBeforePart()
     await streamPart(value, enqueue, at)
 
     return
@@ -3312,14 +3377,13 @@ const IN_BOUNDARY: SuspenseBoundary = {
   hide() {},
 }
 
-/** Stream what stands in a `<Suspense>`, with the context that the string renderer gets by running the component. */
-function streamBoundaryContent(children: VNodeChild, enqueue: (s: string) => void): Promise<void> {
+/** What stands in a `<Suspense>`, with the context that the string renderer gets by running the component. */
+function boundaryContent(children: VNodeChild): VNodeChild {
   provide(SuspenseBoundaryContext, IN_BOUNDARY)
+
   // `<Suspense>` calls a function it got as its content in its own accessor,
   // whose range markers the caller writes.
-  const content = typeof children === 'function' ? callInRender(children) : children
-
-  return streamTree(content ?? null, enqueue)
+  return (typeof children === 'function' ? callInRender(children) : children) ?? null
 }
 
 /**
@@ -3329,14 +3393,17 @@ function streamBoundaryContent(children: VNodeChild, enqueue: (s: string) => voi
  * open. Configurable via `RenderToStreamOptions.suspenseTimeoutMs` (default
  * 30_000; `Infinity` disables the race).
  */
-async function suspenseContent(children: VNodeChild, ctx: StreamCtx): Promise<string | undefined> {
+async function suspenseContent(
+  render: (write: (s: string) => void) => Promise<void>,
+  ctx: StreamCtx,
+): Promise<string | undefined> {
   const { suspenseTimeoutMs, signal } = ctx
   const buf: string[] = []
   try {
     // The async children against the boundary's timeout (`raceSuspenseTimeout`).
     // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell or behind its flush)
     const result = await raceSuspenseTimeout(
-      streamBoundaryContent(children, (s) => buf.push(s)),
+      render((s) => buf.push(s)),
       suspenseTimeoutMs,
       signal,
     )
@@ -3417,7 +3484,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
 
   if (placedIn?.closed === true) {
     flushStream()
-    const html = await inBoundary(req, at.content, () => suspenseContent(children ?? null, ctx))
+    const html = await inBoundary(req, at.content, () => suspenseContent((write) => streamTree(boundaryContent(children), write), ctx))
     enqueue('<!--$-->')
     try {
       if (html !== undefined) enqueue(html)
@@ -3434,7 +3501,33 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
     return
   }
 
-  const id = ctx.nextId()
+  const late = { ctx, req, at, id: ctx.nextId(), fallback, placedIn, ownFrame: openBufferFrame(undefined) }
+
+  return streamPlace(late, enqueue, (write) => streamTree(boundaryContent(children), write))
+}
+
+/** A boundary whose content comes later. */
+interface LateBoundary {
+  ctx: StreamCtx
+  req: RequestCtx
+  at: BoundaryPositions
+  id: number
+  fallback: VNodeChild
+  /** The buffer its place is written into, if it is one. */
+  placedIn: BufferFrame | undefined
+  /**
+   * The resolved children are themselves a buffer: a boundary nested inside them
+   * must wait until their template has been emitted.
+   */
+  ownFrame: BufferFrame
+}
+
+/** Write the place of a boundary with its fallback, and queue what `render` writes, its content. */
+async function streamPlace(
+  { ctx, req, at, id, fallback, placedIn, ownFrame }: LateBoundary,
+  enqueue: (s: string) => void,
+  render: (write: (s: string) => void) => Promise<void>,
+): Promise<void> {
   const { mainEnqueue, nonceAttr } = ctx
 
   // The subtree this boundary sits in: when it leaves the document before the
@@ -3457,12 +3550,9 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   // Queue async resolution — runs in parallel, emits to the main stream when done.
   ctx.pending.push(
     inBoundary(req, at.content, async () => {
-      // This boundary's resolved children are themselves a buffer: a boundary
-      // nested inside them must wait until this template has been emitted.
-      const ownFrame = openBufferFrame(undefined)
       let swapped = false
       try {
-        const html = await _bufferFrameAls.run(ownFrame, () => suspenseContent(children ?? null, ctx))
+        const html = await _bufferFrameAls.run(ownFrame, () => suspenseContent(render, ctx))
         // Client disconnected (or upstream aborted) while we were
         // resolving — don't bother enqueueing the post-resolve content.
         // The drain loop also checks `signal.aborted` so the stream
@@ -3473,11 +3563,12 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
         // boundary's template); a swap that runs before it lands finds nothing.
         // shell-wait-scan: boundary-only (a resolved boundary waiting for its place)
         await untilInDocument(placedIn)
-        if (ctx.signal?.aborted || !scopeLive(placedScope)) return
+        if (ctx.signal?.aborted || placedIn?.dropped === true || !scopeLive(placedScope)) return
 
         // The styles this boundary used, BEFORE its content: `__NS` moves them
         // into the `<head>` and then swaps the content in, so it never shows
         // without them. Without a range of its own: that one is in the document.
+        ctx.beforePart()
         mainEnqueue(takeStreamStyles(id, nonceAttr))
         mainEnqueue(`<template id="pyreon-t-${id}">${templateContent(inRoot(root, html))}</template>`)
         mainEnqueue(`<script${nonceAttr}>__NS("pyreon-s-${id}","pyreon-t-${id}"${root === '' ? '' : ',1'})</script>`)
@@ -3494,8 +3585,8 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
           // never reaches the document, so what the content registered is
           // retracted (nothing is written after an abort).
           at.content.scope.dead = true
-          // The page shows the fallback for good, unless an enclosing boundary took it out.
-          if (scopeLive(placedScope)) markIncomplete()
+          // The page shows the fallback for good, unless it is not in there.
+          if (placedIn?.dropped !== true && scopeLive(placedScope)) markIncomplete()
           ctx.interleave()
           // What waits here is the shell's: it goes out with its styles.
           ctx.wait()
@@ -3507,6 +3598,74 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
       }
     }),
   )
+}
+
+/**
+ * A `<Suspense>` that a hole of a template holds, such as the `{props.children}` of a
+ * layout (#5556). A hole is a string. Content that is there already stands in it, as in
+ * `renderToString`. For content that waits it gets the place with the fallback, so the
+ * template does not wait. It still goes out in one piece: a `redirect()` or `notFound()`
+ * in another hole of it decides the status, also when it stands behind this one.
+ */
+function boundaryInHole(vnode: VNode, ctx: StreamCtx): MaybeAsync {
+  _count('runtime-server.suspense.boundary')
+  const { fallback, children } = mergeChildrenIntoProps(vnode) as { fallback: VNodeChild; children?: VNodeChild }
+  /* v8 ignore next */
+  const req = _requests.renderer() ?? newRequestCtx('render', undefined, newMark())
+  const at = boundaryPositions(req)
+  const ownFrame = openBufferFrame(undefined)
+  let content: MaybeAsync
+  try {
+    content = inBoundary(req, at.content, () => _bufferFrameAls.run(ownFrame, () => renderAlone(boundaryContent(children))))
+  } catch (err) {
+    // The status is not sent yet, so it is still theirs to decide.
+    if (_isFlowControl(err)) throw err
+    content = Promise.reject(err)
+  }
+  if (typeof content === 'string') return `<!--$-->${content}<!--/$-->`
+  // `suspenseContent` reports it, once the fallback is there.
+  content.catch(_noop)
+
+  return placeInHole({ ctx, req, at, fallback, ownFrame }, content)
+}
+
+async function placeInHole(boundary: Omit<LateBoundary, 'id' | 'placedIn'>, content: Promise<Html>): Promise<string> {
+  const { ctx } = boundary
+  const id = ctx.nextId()
+  const mark = `id="pyreon-s-${id}"`
+  // The hole goes from string to string until the stream writes it (`placesWritten`). When that did not happen by the
+  // end of the shell and of the late content it is in, what holds it failed, or a check in there refused the page:
+  // then the content is not sent.
+  const placedIn = openBufferFrame(undefined)
+  ctx.unplaced.set(mark, () => {
+    ctx.unplaced.delete(mark)
+    placedIn.release()
+  })
+  const around = _bufferFrameAls.getStore()
+  const over = ctx.shell.done
+    .then(() => untilInDocument(around))
+    .then(() => {
+      if (!ctx.unplaced.delete(mark)) return content
+      placedIn.dropped = true
+      placedIn.release()
+
+      return ''
+    })
+  // Nobody asks for it when the fallback throws.
+  over.catch(_noop)
+  let html = ''
+  const write = (s: string): void => {
+    html += s
+  }
+  await _bufferFrameAls.run(placedIn, () =>
+    streamPlace({ ...boundary, id, placedIn }, write, async (late) => {
+      // shell-wait-scan: boundary-only (the content, until it is clear that its place is not sent)
+      const inPlace = await Promise.race([content, over])
+      late(String(inPlace))
+    }),
+  )
+
+  return html
 }
 
 // ─── Core renderer ───────────────────────────────────────────────────────────
@@ -3950,6 +4109,13 @@ function renderForItems(
 }
 
 function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
+  if (vnode.type === Suspense) {
+    const ctx = _streamCtxAls.getStore()
+    // Nothing late finds a place in a text or in an element of `CLOSED_ELEMENTS`.
+    if (ctx !== undefined && currentNs() !== NS_TEXT && _bufferFrameAls.getStore()?.closed !== true) {
+      return closed(boundaryInHole(vnode, ctx))
+    }
+  }
   _count('runtime-server.component')
   const before = entered
   // Snapshot the context-stack length BEFORE the component renders, then trim
@@ -4148,7 +4314,9 @@ function renderElement(vnode: VNode): MaybeAsync {
       ? _selectValueAls.run(frame, renderInner)
       : code === undefined
         ? renderInner()
-        : renderIn(stepNs(code, currentNs()), renderInner)
+        : code === 'c'
+          ? inClosed(renderInner)
+          : renderIn(stepNs(code, currentNs()), renderInner)
     if (typeof inner !== 'string') {
       const open = html
       return inner.then((s) => `${open}${s}</${tag}>`)

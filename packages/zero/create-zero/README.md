@@ -86,6 +86,8 @@ Maps to the `mode` + `ssr.mode` options on `@pyreon/zero`'s Vite plugin. `ssr-st
 | `dashboard` | `standard` + `table` + `charts` | `ssr-stream` | `vercel` |
 | `full` | every feature (22) | `ssr-stream` | `vercel` |
 
+With `--preset`, the mode and the adapter of the table are the defaults. `--mode` and `--adapter` win over them, and a template with a fixed mode (`blog`, `dashboard`) keeps its own mode and adapter. The interactive flow asks for the mode and the adapter first, so a preset picked there sets the features only.
+
 Per-feature `--with-<feature>` / `--no-<feature>` flags (e.g. `--with-i18n --no-forms`) compose on top of whichever base set is active — explicit `--features`, a `--preset`, or (under `--yes`) the template's default. `--no-X` wins over `--with-X` for the same feature; an unknown feature name in either is a hard error listing the known set. `--features <csv>` overrides `--preset` entirely.
 
 ```bash
@@ -101,7 +103,7 @@ Two scaffolders that write **plain files into your project** — no Pyreon-side 
 | `supabase` | `src/lib/supabase.server.ts`, `src/lib/visitor-token.ts`, and in `dashboard` `src/lib/auth.ts`, `src/lib/db.ts` | The dashboard template's in-memory auth + db stubs |
 | `email` | `src/lib/email.server.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | — |
 
-Copy the generated `.env.example` to `.env.local` and fill it in. Only the dev server loads that file; for a deployed app, set the variables on your host. Until the keys are set, the sign-in page and `sendEmail()` say which ones are missing, and nobody can sign in.
+Copy the generated `.env.example` to `.env.local` and fill it in. `dev`, `build` and `preview` read that file on your machine; for a deployed app, set the variables on your host. Until the keys are set, the sign-in page and `sendEmail()` say which ones are missing, and nobody can sign in.
 
 **Supabase**: a client belongs to one visitor. `supabaseFor(request)` builds one that queries as the visitor who sent the request, and `supabaseAuth()` builds one for a single auth call. Enable row-level security on your tables; the dashboard's `src/lib/db.ts` has the schema and starting policies.
 
@@ -149,7 +151,7 @@ Migrating from another framework? Pick `--compat react | vue | solid | preact` a
 | `--compat` | `none` / `react` / `vue` / `solid` / `preact` |
 | `--packages` (alias `--package-strategy`) | `meta` / `individual` |
 | `--lint` / `--no-lint` | toggle the lint setup: `@pyreon/lint` with the `readable` preset, oxlint (`.oxlintrc.json`) and oxfmt (`oxfmt.config.ts`), `lint` / `format` / `fix` scripts, and `.vscode/` settings that format and fix on save |
-| `--typed-routes` / `--no-typed-routes` | toggle typed routes (`<Link href>` autocomplete + typo rejection; default on) |
+| `--typed-routes` / `--no-typed-routes` | toggle typed routes (`<Link to>` autocomplete + typo rejection; default on) |
 | `--yes` | skip prompts, accept defaults (requires a positional project name) |
 | `--install` / `--no-install` | accepted no-ops — the scaffolder never installs; it prints the install command as a next step |
 | `--help` / `-h` | show usage |

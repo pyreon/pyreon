@@ -19,4 +19,5 @@ export type {
   FeatureTableResult,
   InferSchemaValues,
   ListOptions,
+  ListParams,
 } from './types'

@@ -48,10 +48,10 @@ describe('createUniqueId — scopes', () => {
   })
 
   it('island prefixes are handed out in order and nest under the scope they are taken from', () => {
-    expect([_nextIslandIdPrefix(), _nextIslandIdPrefix()]).toEqual(['pyreon-i1-', 'pyreon-i2-'])
+    expect([_nextIslandIdPrefix('A'), _nextIslandIdPrefix('A')]).toEqual(['pyreon-i1-', 'pyreon-i2-'])
     // A reset restarts the island ordinals too.
     _resetIdCounter()
-    expect(_nextIslandIdPrefix()).toBe('pyreon-i1-')
+    expect(_nextIslandIdPrefix('A')).toBe('pyreon-i1-')
   })
 
   it('_IslandIds gives its subtree a namespace of its own, with nested islands nested in it', () => {
@@ -60,12 +60,26 @@ describe('createUniqueId — scopes', () => {
       expect(subtree).toBe('x')
       expect(createUniqueId()).toBe('pyreon-i4-1')
       expect(createUniqueId()).toBe('pyreon-i4-2')
-      expect(_nextIslandIdPrefix()).toBe('pyreon-i4-i1-')
+      expect(_nextIslandIdPrefix('A')).toBe('pyreon-i4-i1-')
     } finally {
       popContext()
     }
     // Back in the default scope the namespace is gone.
     expect(createUniqueId()).toBe('pyreon-1')
+  })
+
+  it('a page hears the names of the islands in it, also of those inside another', () => {
+    const shown = new Set<string>()
+    _Page({ islandsOnly: false, shown })
+    _nextIslandIdPrefix('Outer')
+    _IslandIds({ prefix: 'pyreon-i1-' })
+    _nextIslandIdPrefix('Inner')
+    popContext()
+    popContext()
+    popContext()
+    _nextIslandIdPrefix('Elsewhere')
+
+    expect([...shown]).toEqual(['Outer', 'Inner'])
   })
 
   it('_IslandIds with no children renders nothing', () => {

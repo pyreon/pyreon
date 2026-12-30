@@ -9,30 +9,36 @@ import transformTheme from './transformTheme'
 
 type Css = (strings: TemplateStringsArray, ...values: any[]) => any
 
+/** A `css` template result: the strings and values it was made of. */
+const isTemplateResult = (value: object): value is { values: unknown[] } =>
+  'strings' in value && 'values' in value && Array.isArray(value.values)
+
 /**
- * Coerce a styles-callback result to a CSS string for delta optimization.
- * Returns null when the engine's result type can't be stringified cleanly
- * (e.g. styled-components / Emotion objects whose default toString() yields
- * "[object Object]") — caller falls back to the unoptimized path.
- *
- * Styler's CSSResult provides toString() that resolves with empty props,
- * so any function interpolation that needs render-time props must come from
- * the styles-callback closure (theme is destructured at call time, not
- * resolved later). Verified across the project's styles callbacks.
+ * Whether a function is anywhere inside a value that goes into a template. It
+ * is called with the props of the element, so the text is not known before.
+ * Nothing but templates and lists is looked into: the engine writes other
+ * objects with `String()`. Too deep to follow counts as yes.
+ */
+const holdsFunction = (value: unknown, depth = 0): boolean => {
+  if (typeof value === 'function' || depth > 32) return true
+  if (typeof value !== 'object' || value === null) return false
+  const inner = Array.isArray(value) ? value : isTemplateResult(value) ? value.values : []
+
+  return inner.some((item) => holdsFunction(item, depth + 1))
+}
+
+/**
+ * The CSS text of a styles-callback result, for the delta step. `null` when it
+ * cannot be known here: a function inside needs the props of the element, and
+ * the object of another engine has no text of its own ("[object Object]"). The
+ * caller then writes every breakpoint in full, and the engine resolves it.
  */
 const stringifyResult = (result: unknown): string | null => {
-  if (result == null) return ''
+  if (result == null || typeof result === 'boolean') return ''
   if (typeof result === 'string') return result
-  // CSSResult duck-type fast path: has `strings` (TemplateStringsArray) and
-  // `values`. We know its toString() resolves to clean CSS, so we can skip
-  // the "[object Foo]" validation for the common path.
-  if (typeof result === 'object' && 'strings' in result && 'values' in result) {
-    return String(result)
-  }
-  // Foreign engine result — coerce and validate. Default
-  // Object.prototype.toString → "[object Foo]" → bail out so caller can fall
-  // back to the unoptimized path.
+  if (holdsFunction(result)) return null
   const text = String(result)
+
   return text.includes('[object ') ? null : text
 }
 
@@ -112,7 +118,20 @@ interface ThemeCacheEntry {
   rendered?: WeakMap<object, unknown[]> | undefined
 }
 
-const themeCache = new WeakMap<object, ThemeCacheEntry>()
+type ThemeCache = WeakMap<object, ThemeCacheEntry>
+
+// The output depends on the styles callback and on `normalize` too, so two
+// components that are given one theme object do not share an entry.
+const normalizedCaches = new WeakMap<object, ThemeCache>()
+const plainCaches = new WeakMap<object, ThemeCache>()
+
+const cacheFor = (styles: object, normalize: boolean): ThemeCache => {
+  const caches = normalize ? normalizedCaches : plainCaches
+  let cache = caches.get(styles)
+  if (!cache) caches.set(styles, (cache = new WeakMap()))
+
+  return cache
+}
 
 // One object, because the caches here have the theme as their key.
 const NO_THEME: Theme = {}
@@ -129,13 +148,20 @@ const NO_THEME: Theme = {}
  *    breakpoint-per-property), optimizes (deduplicates identical breakpoints),
  *    deltas the per-breakpoint output against the mobile-first cascade
  *    (drops re-emitted unchanged declarations), and wraps each non-empty
- *    breakpoint's deltas in the appropriate `@media` query. Falls back to
- *    the unoptimized path if any breakpoint's render result can't be
- *    cleanly stringified.
+ *    breakpoint's deltas in the appropriate `@media` query. Writes every
+ *    breakpoint in full if the text of one is only known with the props of the
+ *    element.
  */
-const makeItResponsive: MakeItResponsive =
-  ({ theme: customTheme, key = '', css, styles, normalize = true }) =>
-  (props) => {
+const makeItResponsive: MakeItResponsive = ({
+  theme: customTheme,
+  key = '',
+  css,
+  styles,
+  normalize = true,
+}) => {
+  const themeCache = cacheFor(styles, normalize)
+
+  return (props) => {
     // Read `theme` and `props[key]` directly. A `{ theme, ...props }` rest
     // spread ENUMERATES every prop, and the styler's class cache treats styles
     // that enumerate props as depending on all of them, so it stopped caching
@@ -167,6 +193,7 @@ const makeItResponsive: MakeItResponsive =
         const { rootSize: _r, breakpoints: _b, __PYREON__: _p, ...rest } = outerTheme
         _restTheme = rest
       }
+
       return _restTheme
     }
 
@@ -237,38 +264,27 @@ const makeItResponsive: MakeItResponsive =
     /* v8 ignore next — defensive `sortedBreakpoints ?? []` fallback */
     const bps = sortedBreakpoints ?? []
 
-    // Resolve each per-breakpoint render to a string so the delta optimizer
-    // can diff at the property level. If any breakpoint's result can't be
-    // cleanly stringified (foreign engine result), fall back to the original
-    // unoptimized path that lets the engine resolve interpolations itself.
-    const renderedTexts: (string | null)[] = bps.map((item: string) => {
+    // Render every breakpoint once, then try to read the results as text, so
+    // the delta step can compare them property by property. If one has no text
+    // yet, all are handed to the engine as they are.
+    const rendered = bps.map((item: string) => {
       const breakpointTheme = optimizedTheme[item]
       /* v8 ignore next — defensive null-theme/media guard */
-      if (!breakpointTheme || !media) return ''
-      return stringifyResult(renderStyles(breakpointTheme))
+      return breakpointTheme && media ? renderStyles(breakpointTheme) : ''
     })
+    const texts = rendered.map(stringifyResult)
+    const parts = texts.includes(null) ? rendered : optimizeBreakpointDeltas(texts as string[])
 
-    const canOptimize = renderedTexts.every((t) => t !== null)
-    let result: unknown[]
-    if (canOptimize) {
-      const deltas = optimizeBreakpointDeltas(renderedTexts as string[])
-      result = bps.map((item: string, i: number) => {
-        const cssText = deltas[i]
-        /* v8 ignore next — defensive null-cssText/media guard */
-        if (!cssText || !media) return ''
-        return (media as Record<string, any>)[item]`${cssText}`
-      })
-    } else {
-      result = bps.map((item: string) => {
-        const breakpointTheme = optimizedTheme[item]
-        /* v8 ignore next — defensive null-theme/media guard */
-        if (!breakpointTheme || !media) return ''
-        const r = renderStyles(breakpointTheme)
-        return (media as Record<string, any>)[item]`
-          ${r};
+    const result: unknown[] = bps.map((item: string, i: number) => {
+      const part = parts[i]
+      /* v8 ignore next — defensive null-media guard */
+      if (!part || !media) return ''
+      return parts === rendered
+        ? (media as Record<string, any>)[item]`
+          ${part};
         `
-      })
-    }
+        : (media as Record<string, any>)[item]`${part}`
+    })
 
     // Memoize the final rendered output by outer theme reference. Stable
     // theme + stable internal theme → future renders return immediately.
@@ -287,5 +303,6 @@ const makeItResponsive: MakeItResponsive =
 
     return result
   }
+}
 
 export default makeItResponsive

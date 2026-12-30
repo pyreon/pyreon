@@ -2,8 +2,8 @@ import type { NativeItem, VNode, VNodeChild } from '@pyreon/core'
 import { Fragment, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
 import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
-import { _b } from '@pyreon/reactivity/internal'
-import { runCssPhase, tell } from './css-phase'
+import { _b, _contentOf, _endRest, _rest, _wake, type Owner, type QueuedEffect } from '@pyreon/reactivity/internal'
+import { leaveClasses, phaseClasses, runCssPhase, tell } from './css-phase'
 import { keepsItself } from './live-fragment'
 import { joinRefs } from './teardown'
 import { _isHydrationActive } from './hydration-seam'
@@ -73,16 +73,6 @@ export interface TransitionProps {
  * // .fade-enter-active, .fade-leave-active { transition: opacity 300ms ease; }
  */
 function Transition(props: TransitionProps): VNodeChild {
-  const n = props.name ?? 'pyreon'
-  const cls = {
-    ef: props.enterFrom ?? `${n}-enter-from`,
-    ea: props.enterActive ?? `${n}-enter-active`,
-    et: props.enterTo ?? `${n}-enter-to`,
-    lf: props.leaveFrom ?? `${n}-leave-from`,
-    la: props.leaveActive ?? `${n}-leave-active`,
-    lt: props.leaveTo ?? `${n}-leave-to`,
-  }
-
   const readShow = (): boolean => {
     const show = props.show
     return typeof show === 'function' ? show() : show
@@ -94,6 +84,12 @@ function Transition(props: TransitionProps): VNodeChild {
   // Stops the running enter or leave, from its first class on, WITHOUT firing
   // onAfterEnter / onAfterLeave: when the direction changes and on unmount.
   let cancelTransition: (() => void) | null = null
+  // The effect that says whether it leaves, and the owner of what is in it: nothing in there runs while it leaves.
+  let decider: QueuedEffect
+  let content: Owner | null = null
+  const isBuilt = () => {
+    content = _contentOf(decider)
+  }
 
   let element: HTMLElement | null = null
   // The next element that mounts enters, rather than just being there.
@@ -102,7 +98,7 @@ function Transition(props: TransitionProps): VNodeChild {
 
   const applyEnter = (el: HTMLElement) => {
     cancelTransition?.()
-    cancelTransition = runCssPhase(el, [cls.ef, cls.ea, cls.et], () => {
+    cancelTransition = runCssPhase(el, phaseClasses(props, 'enter'), () => {
       cancelTransition = null
       tell(props, 'onAfterEnter', el)
     })
@@ -113,12 +109,15 @@ function Transition(props: TransitionProps): VNodeChild {
 
   const applyLeave = (el: HTMLElement) => {
     cancelTransition?.()
+    _rest(content)
     tell(props, 'onBeforeLeave', el)
     // The callback unmounted it: nothing is left to leave.
     if (gone) return
-    cancelTransition = runCssPhase(el, [cls.lf, cls.la, cls.lt], () => {
+    cancelTransition = runCssPhase(el, leaveClasses(props, content), () => {
       cancelTransition = null
-      isMounted.set(false)
+      // It is gone, also when it is removed later: the content around it rests, or a batch is open.
+      element = null
+      _endRest(content, () => isMounted.set(false))
       tell(props, 'onAfterLeave', el)
     })
   }
@@ -140,6 +139,7 @@ function Transition(props: TransitionProps): VNodeChild {
   // Owned by this component; the first run only notes the start value.
   // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
   effect(() => {
+    decider = _b.o as QueuedEffect
     const visible = Boolean(readShow())
     // `show` may read more than one signal: only a change of its value counts.
     if (visible === shown) return
@@ -151,6 +151,7 @@ function Transition(props: TransitionProps): VNodeChild {
       if (element) applyLeave(element)
       else isMounted.set(false)
     } else if (element) {
+      _wake(content)
       applyEnter(element)
     } else {
       enterOnMount = true
@@ -162,6 +163,7 @@ function Transition(props: TransitionProps): VNodeChild {
     gone = true
     cancelTransition?.()
     cancelTransition = null
+    _endRest(content)
   })
 
   // Return a reactive getter. Each call clones the child VNode with our injected ref
@@ -181,7 +183,7 @@ function Transition(props: TransitionProps): VNodeChild {
     // set from that element when it mounts (#4382). It used to fall into the
     // component branch below, warn "child is a component" and never animate.
     // A child position of a compat layer brings its element in the same way.
-    if (keepsItself(rawChild)) return h(NativeTransitionChild, { item: rawChild as unknown as NativeItem, onElement: setElement })
+    if (keepsItself(rawChild)) return h(NativeTransitionChild, { item: rawChild as unknown as NativeItem, onBuild: isBuilt, onElement: setElement })
     // Text, an accessor, an array: nothing to attach a ref to.
     if (!_isVNode(rawChild)) return rawChild ?? null
     const vnode = rawChild
@@ -196,8 +198,19 @@ function Transition(props: TransitionProps): VNodeChild {
       return vnode
     }
 
-    return _createVNode(vnode.type, { ...vnode.props, ref: joinRefs(vnode.props.ref, setElement) }, vnode.children, vnode.key)
+    const ref = (el: HTMLElement | null) => {
+      if (el) isBuilt()
+      setElement(el)
+    }
+
+    return _createVNode(vnode.type, { ...vnode.props, ref: joinRefs(vnode.props.ref, ref) }, vnode.children, vnode.key)
   }) as unknown as VNode
+}
+
+interface NativeChildProps {
+  item: NativeItem
+  onBuild: () => void
+  onElement: (el: HTMLElement | null) => void
 }
 
 /**
@@ -205,7 +218,8 @@ function Transition(props: TransitionProps): VNodeChild {
  * captured: a re-shown `_tpl` item that was unmounted is rebuilt with a fresh
  * element, so each mount reports the element it actually inserted.
  */
-function NativeTransitionChild(props: { item: NativeItem; onElement: (el: HTMLElement | null) => void }): VNodeChild {
+function NativeTransitionChild(props: NativeChildProps): VNodeChild {
+  props.onBuild()
   onMount(() => {
     props.onElement(props.item.el as HTMLElement)
     return () => props.onElement(null)
