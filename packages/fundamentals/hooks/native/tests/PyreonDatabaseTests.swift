@@ -17,6 +17,9 @@ enum PyreonDatabaseTests {
     static func runAll() {
         savesAcrossLaunches()
         saysWhetherAChangeIsSaved()
+        aFullDiskTakesWhatFits()
+        whatWaitedForTheFileGoesAlong()
+        anyOrderOfChangesOnADiskWithLittleRoom()
         doesNotWriteOverAFileItCannotRead()
         survivesACorruptFile()
         screensDoNotDropEachOthersRecords()
@@ -63,8 +66,8 @@ enum PyreonDatabaseTests {
             expect(!db.insert("notes", PyreonRecord(id: "1", fields: ["text": "changed"])), "a change that is not saved returns false")
             expect(db.all("notes").map { $0.fields["text"] } == ["changed"], "but it can be read")
             expect(!db.insert("notes", PyreonRecord(id: "2")), "each write is tried")
-            expect(!db.delete("notes", id: "2"), "a delete that is not saved returns false")
-            expect(db.get("notes", id: "2") == nil, "but the record is gone")
+            expect(db.delete("notes", id: "2"), "a record that was never saved is gone for good")
+            expect(db.get("notes", id: "2") == nil, "nobody can read it")
             expect(reported == Array(repeating: "flush:notes", count: 4), "each failed write is reported: \(reported)")
 
             try? FileManager.default.removeItem(at: place)
@@ -75,6 +78,144 @@ enum PyreonDatabaseTests {
                 FileDatabaseBackend(directory: place).all("notes") == [PyreonRecord(id: "1", fields: ["text": "changed"])],
                 "what was only in memory is saved with the next change"
             )
+        }
+    }
+
+    /// While `body` runs, this process can write no file of more than `limit` bytes: a disk without room.
+    static func withRoom<T>(for limit: Int, _ body: () -> T) -> T {
+        var before = rlimit()
+        getrlimit(RLIMIT_FSIZE, &before)
+        var now = rlimit(rlim_cur: rlim_t(limit), rlim_max: before.rlim_max)
+        // Without this the system ends the process instead of refusing the write.
+        signal(SIGXFSZ, SIG_IGN)
+        setrlimit(RLIMIT_FSIZE, &now)
+        defer { setrlimit(RLIMIT_FSIZE, &before) }
+        return body()
+    }
+
+    static func note(_ id: String, _ length: Int) -> PyreonRecord {
+        PyreonRecord(id: id, fields: ["text": String(repeating: "x", count: length)])
+    }
+
+    static func aFullDiskTakesWhatFits() {
+        withDirectory { dir in
+            let fm = FileManager.default
+            var reported: [String] = []
+            let db = FileDatabaseBackend(directory: dir, onError: { op, _ in reported.append(op) })
+            func saved() -> [String] {
+                FileDatabaseBackend(directory: dir).all("notes").map { "\($0.id):\($0.fields["text"]?.count ?? -1)" }
+            }
+            func insert(_ id: String, _ length: Int, _ limit: Int) -> Bool { withRoom(for: limit) { db.insert("notes", note(id, length)) } }
+            func delete(_ id: String, _ limit: Int) -> Bool { withRoom(for: limit) { db.delete("notes", id: id) } }
+            db.insert("notes", note("1", 40))
+            db.insert("notes", note("2", 40))
+            db.insert("notes", note("3", 40))
+            let limit = (try? Data(contentsOf: dir.appendingPathComponent("notes.json")).count) ?? 0
+
+            expect(!insert("large", 500, limit), "a large record does not fit")
+            expect(!insert("small", 1, limit), "nor does a small one, on a disk without any room")
+            expect(delete("2", limit), "a record can be deleted to make room")
+            expect(saved() == ["1:40", "3:40", "small:1"], "what fits into the room it leaves goes along: \(saved())")
+            expect(insert("1", 10, limit), "a record can get a smaller value")
+            expect(insert("4", 5, limit), "one that fits is saved")
+            expect(saved() == ["1:10", "3:40", "small:1", "4:5"], "in the same order: \(saved())")
+            expect(ids(db) == ["1", "3", "large", "small", "4"], "the one that waits can be read")
+            expect(reported == Array(repeating: "flush:notes", count: 5), "reported once with each change: \(reported)")
+            expect((try? fm.contentsOfDirectory(atPath: dir.path)) == ["notes.json"], "no other file stays")
+
+            expect(!delete("1", 10), "a delete that is not saved returns false")
+            expect(db.get("notes", id: "1") == nil, "but the record is gone")
+            expect(saved() == ["1:10", "3:40", "small:1", "4:5"], "it is back after a relaunch")
+            expect(delete("large", 10), "a record that was never saved is gone for good")
+
+            db.insert("notes", note("large", 500))
+            expect(saved() == ["3:40", "small:1", "4:5", "large:500"], "what waited is saved with the next change: \(saved())")
+            expect(reported.count == 7, "nothing is reported when all of it is saved: \(reported)")
+        }
+    }
+
+    static func whatWaitedForTheFileGoesAlong() {
+        withDirectory { dir in
+            let fm = FileManager.default
+            let file = dir.appendingPathComponent("notes.json")
+            let aside = dir.appendingPathComponent("aside")
+            let before = FileDatabaseBackend(directory: dir)
+            for id in ["1", "2", "3"] { before.insert("notes", PyreonRecord(id: id)) }
+            let limit = (try? Data(contentsOf: file).count) ?? 0
+            try? fm.moveItem(at: file, to: aside)
+            try? fm.createDirectory(at: file, withIntermediateDirectories: true)
+            let db = FileDatabaseBackend(directory: dir)
+            expect(!db.insert("notes", note("2", 4)), "nothing can be saved")
+            try? fm.removeItem(at: file)
+            try? fm.moveItem(at: aside, to: file)
+            expect(!withRoom(for: limit) { db.insert("notes", note("large", 500)) }, "a large record does not fit")
+            expect(withRoom(for: limit) { db.delete("notes", id: "1") }, "a record can be deleted to make room")
+            expect(FileDatabaseBackend(directory: dir).all("notes") == [note("2", 4), PyreonRecord(id: "3")], "what waited for the file goes along")
+        }
+    }
+
+    /// SplitMix64: the same cases in every run.
+    struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    static func anyOrderOfChangesOnADiskWithLittleRoom() {
+        withDirectory { dir in
+            func byId(_ records: [PyreonRecord]) -> [String: PyreonRecord] {
+                Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+            }
+            func bytes(_ records: [PyreonRecord]) -> Int {
+                let rows = records.map { ["id": $0.id, "fields": $0.fields] as [String: Any] }
+                return (try? JSONSerialization.data(withJSONObject: rows).count) ?? 0
+            }
+            var ran: Set<[String]> = []
+            for seed in 1...300 {
+                var random = Seeded(state: UInt64(seed))
+                let name = "notes\(seed)"
+                let db = FileDatabaseBackend(directory: dir)
+                var limit = 200
+                var steps: [String] = []
+                for _ in 0..<15 {
+                    if Int.random(in: 0..<5, using: &random) == 0 { limit = Int.random(in: 60..<360, using: &random) }
+                    let id = "\(Int.random(in: 0..<5, using: &random))"
+                    let length = Int.random(in: 0..<120, using: &random)
+                    let record = Int.random(in: 0..<3, using: &random) == 0 ? nil : note(id, length)
+                    let before = byId(FileDatabaseBackend(directory: dir).all(name))
+                    let isThere = db.get(name, id: id) != nil
+                    let answer = withRoom(for: limit) { record.map { db.insert(name, $0) } ?? db.delete(name, id: id) }
+                    steps.append("\(id) \(record == nil ? -1 : length) in \(limit): \(answer)")
+                    let all = db.all(name), stored = FileDatabaseBackend(directory: dir).all(name)
+                    let now = byId(all), after = byId(stored)
+                    var alone = before
+                    alone[id] = record
+                    expect(now[id] == record, "what was changed last can be read: \(steps)")
+                    if record == nil && !isThere {
+                        expect(!answer && after == before, "there was none: \(steps)")
+                    } else {
+                        expect(answer == (after[id] == record), "the answer says what is on the disk: \(steps)")
+                        expect(answer || after == before, "nothing else is written when it is not saved: \(steps)")
+                        expect(answer || bytes(Array(alone.values)) > limit, "what fits by itself is saved: \(steps)")
+                        expect(bytes(all) > limit || stored == all, "all that fits is saved, in order: \(steps)")
+                    }
+                    for one in Set(now.keys).union(before.keys).union(after.keys) {
+                        expect(after[one] == before[one] || after[one] == now[one], "\(one) is what it was, or what it is now: \(steps)")
+                        if after == before || after[one] == now[one] || limit < bytes(Array(before.values)) { continue }
+                        var more = after
+                        more[one] = now[one]
+                        expect(bytes(Array(more.values)) > bytes(Array(before.values)), "\(one) had no room: \(steps)")
+                    }
+                    expect(after == before || stored.map(\.id).filter { now[$0] != nil } == all.map(\.id).filter { after[$0] != nil }, "in the same order: \(steps)")
+                }
+                ran.insert(steps)
+            }
+            expect(ran.count == 300, "different cases: \(ran.count)")
         }
     }
 

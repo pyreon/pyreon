@@ -184,8 +184,8 @@ fun testFileBackendSaysWhetherAChangeIsSaved() {
         check(!db.insert("notes", PyreonRecord("1", mapOf("text" to "changed")))) { "a change that is not saved returns false" }
         check(db.all("notes").map { it.fields["text"] } == listOf("changed")) { "but it can be read" }
         check(!db.insert("notes", PyreonRecord("2"))) { "each write is tried" }
-        check(!db.delete("notes", "2")) { "a delete that is not saved returns false" }
-        check(db.get("notes", "2") == null) { "but the record is gone" }
+        check(db.delete("notes", "2")) { "a record that was never saved is gone for good" }
+        check(db.get("notes", "2") == null) { "nobody can read it" }
         check(reported == List(4) { "flush:notes" }) { "each failed write is reported: $reported" }
 
         check(place.delete() && place.mkdirs()) { "setup: from here on writes work" }
@@ -210,6 +210,124 @@ fun testFileBackendKeepsTheFileWhenAWriteFails() {
         check(!db.insert("notes", PyreonRecord("2"))) { "not saved" }
         check(!db.delete("notes", "1")) { "not saved" }
         check(FileDatabaseBackend(dir).all("notes").map { it.id } == listOf("1")) { "what was saved before stays" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+/** A disk that takes files of [limit] bytes at most. The one over that is written as far as there is room. */
+private fun FileDatabaseBackend.withRoomFor(limit: () -> Int): FileDatabaseBackend = apply {
+    val write = { file: File, text: String ->
+        val bytes = text.toByteArray()
+        file.writeBytes(bytes.copyOf(minOf(bytes.size, limit())))
+        if (bytes.size > limit()) throw java.io.IOException("No space left on device")
+    }
+    FileDatabaseBackend::class.java.getDeclaredField("writeFile").apply { isAccessible = true }.set(this, write)
+}
+
+private fun note(id: String, length: Int): PyreonRecord = PyreonRecord(id, mapOf("text" to "x".repeat(length)))
+
+fun testAFullDiskTakesWhatFits() {
+    // PyreonDatabaseTests.swift has the same steps.
+    val dir = tempDbDir("full")
+    try {
+        var limit = 1_000_000
+        val reported = mutableListOf<String>()
+        val db = FileDatabaseBackend(dir) { op, _ -> reported.add(op) }.withRoomFor { limit }
+        fun saved(): List<String> = FileDatabaseBackend(dir).all("notes").map { "${it.id}:${it.fields["text"]?.length}" }
+        db.insert("notes", note("1", 40))
+        db.insert("notes", note("2", 40))
+        db.insert("notes", note("3", 40))
+        limit = File(dir, "notes.json").length().toInt()
+
+        check(!db.insert("notes", note("large", 500))) { "a large record does not fit" }
+        check(!db.insert("notes", note("small", 1))) { "nor does a small one, on a disk without any room" }
+        check(db.delete("notes", "2")) { "a record can be deleted to make room" }
+        check(saved() == listOf("1:40", "3:40", "small:1")) { "what fits into the room it leaves goes along: ${saved()}" }
+        check(db.insert("notes", note("1", 10))) { "a record can get a smaller value" }
+        check(db.insert("notes", note("4", 5))) { "one that fits is saved" }
+        check(saved() == listOf("1:10", "3:40", "small:1", "4:5")) { "in the same order: ${saved()}" }
+        check(db.all("notes").map { it.id } == listOf("1", "3", "large", "small", "4")) { "the one that waits can be read" }
+        check(reported.toSet() == setOf("flush:notes") && reported.size == 5) { "reported once with each change: $reported" }
+        check(dir.list()!!.toList() == listOf("notes.json")) { "no other file stays" }
+
+        limit = 10
+        check(!db.delete("notes", "1")) { "a delete that is not saved returns false" }
+        check(db.get("notes", "1") == null) { "but the record is gone" }
+        check(saved() == listOf("1:10", "3:40", "small:1", "4:5")) { "it is back after a relaunch" }
+        check(db.delete("notes", "large")) { "a record that was never saved is gone for good" }
+
+        limit = 1_000_000
+        db.insert("notes", note("large", 500))
+        check(saved() == listOf("3:40", "small:1", "4:5", "large:500")) { "what waited is saved with the next change: ${saved()}" }
+        check(reported.size == 7) { "nothing is reported when all of it is saved: $reported" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testWhatWaitedForTheFileGoesAlong() {
+    val dir = tempDbDir("full-later")
+    try {
+        val file = File(dir, "notes.json")
+        val aside = File(dir, "aside")
+        FileDatabaseBackend(dir).apply { for (id in listOf("1", "2", "3")) insert("notes", PyreonRecord(id)) }
+        check(file.renameTo(aside) && file.mkdirs()) { "setup: the file cannot be read" }
+        var limit = 1_000_000
+        val db = FileDatabaseBackend(dir).withRoomFor { limit }
+        check(!db.insert("notes", note("2", 4))) { "nothing can be saved" }
+        check(file.delete() && aside.renameTo(file)) { "setup: the file can be read" }
+        limit = file.length().toInt()
+        check(!db.insert("notes", note("large", 500))) { "a large record does not fit" }
+        check(db.delete("notes", "1")) { "a record can be deleted to make room" }
+        check(FileDatabaseBackend(dir).all("notes") == listOf(note("2", 4), PyreonRecord("3"))) { "what waited for the file goes along" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testAnyOrderOfChangesOnADiskWithLittleRoom() {
+    val dir = tempDbDir("little-room")
+    val ran = mutableSetOf<List<String>>()
+    try {
+        for (seed in 1..300) {
+            val random = kotlin.random.Random(seed)
+            val name = "notes$seed"
+            val bytes = { records: Collection<PyreonRecord> -> PyreonRecordJson.encode(records.toList()).toByteArray().size }
+            val onDisk = { FileDatabaseBackend(dir).all(name).associateBy { it.id } }
+            var limit = 200
+            val db = FileDatabaseBackend(dir).withRoomFor { limit }
+            val steps = mutableListOf<String>()
+            repeat(15) {
+                if (random.nextInt(5) == 0) limit = 60 + random.nextInt(300)
+                val id = "${random.nextInt(5)}"
+                val before = onDisk()
+                val record = if (random.nextInt(3) == 0) null else note(id, random.nextInt(120))
+                val isThere = db.get(name, id) != null
+                val answer = if (record == null) db.delete(name, id) else db.insert(name, record)
+                steps.add("$id ${record?.fields?.get("text")?.length} in $limit: $answer")
+                val now = db.all(name).associateBy { it.id }
+                val after = onDisk()
+                val alone = if (record == null) before - id else before + (id to record)
+                check(now[id] == record) { "what was changed last can be read: $steps" }
+                if (record == null && !isThere) check(!answer && after == before) { "there was none: $steps" }
+                else {
+                    check(answer == (after[id] == record)) { "the answer says what is on the disk: $steps" }
+                    check(answer || after == before) { "nothing else is written when it is not saved: $steps" }
+                    check(answer || bytes(alone.values) > limit) { "what fits by itself is saved: $steps" }
+                    if (bytes(now.values) <= limit) check(after == now && after.keys.toList() == now.keys.toList()) { "all that fits is saved, in order: $steps" }
+                }
+                for (one in now.keys + before.keys + after.keys) {
+                    check(after[one] == before[one] || after[one] == now[one]) { "$one is what it was, or what it is now: $steps" }
+                    if (after == before || after[one] == now[one] || limit < bytes(before.values)) continue
+                    val more = now[one]?.let { after + (one to it) } ?: (after - one)
+                    check(bytes(more.values) > bytes(before.values)) { "$one had no room: $steps" }
+                }
+                check(after == before || after.keys.filter { it in now } == now.keys.filter { it in after }) { "in the same order: $steps" }
+            }
+            ran.add(steps)
+        }
+        check(ran.size == 300) { "different cases: ${ran.size}" }
     } finally {
         dir.deleteRecursively()
     }
@@ -403,6 +521,9 @@ fun main() {
     testFileBackendPersistsDeletes()
     testFileBackendSaysWhetherAChangeIsSaved()
     testFileBackendKeepsTheFileWhenAWriteFails()
+    testAFullDiskTakesWhatFits()
+    testWhatWaitedForTheFileGoesAlong()
+    testAnyOrderOfChangesOnADiskWithLittleRoom()
     testFileBackendDoesNotWriteOverAFileItCannotRead()
     testScreensOfAnAppDoNotDropEachOthersRecords()
     testAFileThatIsGoneIsAnEmptyCollection()
