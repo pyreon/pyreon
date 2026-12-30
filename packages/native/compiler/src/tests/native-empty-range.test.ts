@@ -45,6 +45,12 @@ describe('a count loop with its end below its start', () => {
     expect(loop('let i = xs[0]!; i < n; i++')).toBe('stride(from: xs[0], to: n, by: 1)')
   })
 
+  it('Swift joins the index as text, and reads a field called `length` as the field', () => {
+    const { code } = emitCorpus(CORPUS, 'swift')
+    expect(code).toContain('(0..<Swift.max(0, n)).map({ i in "r" + String(i) })')
+    expect(code).toContain('for _ in 0..<Swift.max(0, size.length) {')
+  })
+
   it('no case warns', () => {
     expect(emitCorpus(CORPUS, 'swift').warnings).toEqual([])
     expect(emitCorpus(CORPUS, 'kotlin').warnings).toEqual([])

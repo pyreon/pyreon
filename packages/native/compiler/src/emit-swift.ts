@@ -41,7 +41,7 @@ import {
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
-import { swiftCountRange } from './swift-range'
+import { declaresLength, swiftCountRange } from './swift-range'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
@@ -6176,28 +6176,18 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           // `Array.from({ length: n }, (_, i) => body)` → `(0..<n).map { i in body }`.
           const range = objectLengthRangeForm(e)
           if (range !== null) {
-            // Seed the INDEX param as Int for the body emit — without it,
-            // every type-dependent lowering inside the body sees the param
-            // as unknown; the load-bearing case is the object-literal
-            // struct synthesis (`{ id: i, label: … }` bailed to a labelled
-            // TUPLE, whose key paths break `ForEach(id: \\.id)` — the 10k
-            // list-row shape). Save/restore mirrors the element-callback
-            // seeding idiom.
-            const had = _exprInferCtx.locals.has(range.indexParam)
-            const prev = _exprInferCtx.locals.get(range.indexParam)
-            _exprInferCtx.locals.set(range.indexParam, { kind: 'number' })
-            try {
-              const turns = swiftCountRange(
-                { expr: { kind: 'literal', value: 0 }, text: '0' },
-                { expr: range.lenExpr, text: emitSwiftExpr(range.lenExpr, indent) },
-                false,
-              )
+            // The index is a whole number in the body: without that every
+            // type-dependent lowering there sees it as unknown (`'row ' + i`,
+            // and an object literal `{ id: i, label: … }`, which became a
+            // labelled TUPLE, whose key paths break `ForEach(id: \\.id)`).
+            const turns = swiftCountRange(
+              { expr: { kind: 'literal', value: 0 }, text: '0' },
+              { expr: range.lenExpr, text: emitSwiftExpr(range.lenExpr, indent) },
+              false,
+            )
+            const body = withSwiftLocals([[range.indexParam, { kind: 'number' }]], () => emitSwiftExpr(range.body, indent))
 
-              return `(${turns}).map({ ${swiftIdent(range.indexParam)} in ${emitSwiftExpr(range.body, indent)} })`
-            } finally {
-              if (had) _exprInferCtx.locals.set(range.indexParam, prev!)
-              else _exprInferCtx.locals.delete(range.indexParam)
-            }
+            return `(${turns}).map({ ${swiftIdent(range.indexParam)} in ${body} })`
           }
           const mapForm = arrayFromMapRewrite(e)
           if (mapForm !== null) return emitSwiftExpr(mapForm, indent)
@@ -7541,7 +7531,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const obj = emitSwiftExpr(e.object, indent)
         return recvProvablyNonNull ? `${ERROR_MESSAGE_FN}(${obj})` : `${obj}.map { ${ERROR_MESSAGE_FN}($0) }`
       }
-      if (e.property === 'length') {
+      if (e.property === 'length' && !declaresLength(recvType, _exprInferCtx.structs)) {
         // `.utf16.count`, NOT `.count`, for a STRING receiver. Swift's
         // `String.count` counts GRAPHEME CLUSTERS; JS `.length` and Kotlin
         // `.length` both count UTF-16 code units. Executed on all three:

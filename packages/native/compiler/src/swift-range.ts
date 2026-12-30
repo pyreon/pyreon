@@ -4,7 +4,7 @@
  * with `n` 0, `Array.from({ length: n - 1 }, …)`. Kotlin's `until` and `..` are empty there.
  */
 
-import type { ExprIR } from './types'
+import type { ExprIR, TypeIR } from './types'
 
 /** One bound: its IR, and the text the emitter wrote for it. */
 export interface RangeBound {
@@ -33,6 +33,14 @@ function leastValue({ expr, text }: RangeBound): number | undefined {
   const counts = expr.kind === 'member' && (expr.property === 'length' || expr.property === 'size')
 
   return counts && text.endsWith('.count') ? 0 : writtenNumber(expr)
+}
+
+/** Whether `.length` of a value of this type is a field the type declares (`type Track = { length: number }`), and no count of entries. */
+export function declaresLength(type: TypeIR, structs: ReadonlyMap<string, ReadonlyMap<string, TypeIR>>): boolean {
+  if (type.kind === 'union') return type.branches.some((branch) => declaresLength(branch, structs))
+  if (type.kind === 'object') return type.fields.some((field) => field.name === 'length')
+
+  return type.kind === 'typeRef' && structs.get(type.name)?.has('length') === true
 }
 
 /** A bound that can be written twice: naming it again runs nothing. */
