@@ -104,7 +104,7 @@ const recognizeSortable: CallRecognizer = (_call, ctx) => {
       }
     } else if (keyName === 'axis') {
       if (valueNode?.type === 'Literal') axis = valueNode.value === 'horizontal' ? 'horizontal' : 'vertical'
-      else horizontal = { kind: 'comparison', op: '===', left: ctx.expr(valueNode as AnyNode), right: { kind: 'literal', value: 'horizontal' } }
+      else horizontal = { kind: 'comparison', op: '==', left: ctx.expr(valueNode as AnyNode), right: { kind: 'literal', value: 'horizontal' } }
     } else if (keyName === 'disabled') {
       const getter = valueNode?.type === 'ArrowFunctionExpression' || valueNode?.type === 'FunctionExpression'
       if (getter && valueNode.body?.type === 'BlockStatement') {
