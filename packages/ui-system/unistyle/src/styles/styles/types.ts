@@ -7,67 +7,67 @@ type NumberOrText = string | number
  * are a type error, also where a theme may hold keys of its own.
  */
 interface NoKeys {
-  /** @deprecated Write `borderTopRadius`. */
+  /** Write `borderTopRadius`. */
   borderRadiusTop?: never
-  /** @deprecated Write `borderBottomRadius`. */
+  /** Write `borderBottomRadius`. */
   borderRadiusBottom?: never
-  /** @deprecated Write `borderLeftRadius`. */
+  /** Write `borderLeftRadius`. */
   borderRadiusLeft?: never
-  /** @deprecated Write `borderRightRadius`. */
+  /** Write `borderRightRadius`. */
   borderRadiusRight?: never
-  /** @deprecated Write `borderTopLeftRadius`. */
+  /** Write `borderTopLeftRadius`. */
   borderRadiusTopLeft?: never
-  /** @deprecated Write `borderTopRightRadius`. */
+  /** Write `borderTopRightRadius`. */
   borderRadiusTopRight?: never
-  /** @deprecated Write `borderBottomLeftRadius`. */
+  /** Write `borderBottomLeftRadius`. */
   borderRadiusBottomLeft?: never
-  /** @deprecated Write `borderBottomRightRadius`. */
+  /** Write `borderBottomRightRadius`. */
   borderRadiusBottomRight?: never
-  /** @deprecated Write `borderXWidth`. */
+  /** Write `borderXWidth`. */
   borderWidthX?: never
-  /** @deprecated Write `borderYWidth`. */
+  /** Write `borderYWidth`. */
   borderWidthY?: never
-  /** @deprecated Write `borderTopWidth`. */
+  /** Write `borderTopWidth`. */
   borderWidthTop?: never
-  /** @deprecated Write `borderLeftWidth`. */
+  /** Write `borderLeftWidth`. */
   borderWidthLeft?: never
-  /** @deprecated Write `borderBottomWidth`. */
+  /** Write `borderBottomWidth`. */
   borderWidthBottom?: never
-  /** @deprecated Write `borderRightWidth`. */
+  /** Write `borderRightWidth`. */
   borderWidthRight?: never
-  /** @deprecated Write `borderXStyle`. */
+  /** Write `borderXStyle`. */
   borderStyleX?: never
-  /** @deprecated Write `borderYStyle`. */
+  /** Write `borderYStyle`. */
   borderStyleY?: never
-  /** @deprecated Write `borderTopStyle`. */
+  /** Write `borderTopStyle`. */
   borderStyleTop?: never
-  /** @deprecated Write `borderLeftStyle`. */
+  /** Write `borderLeftStyle`. */
   borderStyleLeft?: never
-  /** @deprecated Write `borderBottomStyle`. */
+  /** Write `borderBottomStyle`. */
   borderStyleBottom?: never
-  /** @deprecated Write `borderRightStyle`. */
+  /** Write `borderRightStyle`. */
   borderStyleRight?: never
-  /** @deprecated Write `borderXColor`. */
+  /** Write `borderXColor`. */
   borderColorX?: never
-  /** @deprecated Write `borderYColor`. */
+  /** Write `borderYColor`. */
   borderColorY?: never
-  /** @deprecated Write `borderTopColor`. */
+  /** Write `borderTopColor`. */
   borderColorTop?: never
-  /** @deprecated Write `borderLeftColor`. */
+  /** Write `borderLeftColor`. */
   borderColorLeft?: never
-  /** @deprecated Write `borderBottomColor`. */
+  /** Write `borderBottomColor`. */
   borderColorBottom?: never
-  /** @deprecated Write `borderRightColor`. */
+  /** Write `borderRightColor`. */
   borderColorRight?: never
-  /** @deprecated No browser has it. Write `'-webkit-line-clamp'`. */
+  /** No browser has it. Write `'-webkit-line-clamp'`. */
   lineClamp?: never
-  /** @deprecated No browser has it. Write `'-webkit-box-orient'`. */
+  /** No browser has it. Write `'-webkit-box-orient'`. */
   boxOrient?: never
-  /** @deprecated No browser has it. Write `'-webkit-font-smoothing'`. */
+  /** No browser has it. Write `'-webkit-font-smoothing'`. */
   fontSmooth?: never
-  /** @deprecated Write the CSS name: `'-webkit-line-clamp'`. */
+  /** Write the CSS name: `'-webkit-line-clamp'`. */
   [name: `Webkit${string}`]: never
-  /** @deprecated Write the CSS name: `'-moz-osx-font-smoothing'`. */
+  /** Write the CSS name: `'-moz-osx-font-smoothing'`. */
   [name: `Moz${string}`]: never
 }
 

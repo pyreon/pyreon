@@ -10,6 +10,7 @@ const PREFIXED: Record<string, string> = {
   fontSmooth: '-webkit-font-smoothing',
 }
 
+// At most the names that `warnUnknownKey` knows: the old ones and what the browser has.
 const warned = new Set<string>()
 
 let isCssName: ((name: string) => boolean) | undefined
