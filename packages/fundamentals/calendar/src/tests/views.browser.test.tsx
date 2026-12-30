@@ -337,6 +337,23 @@ describe('the focus follows the cursor only while it is in the grid', () => {
 })
 
 describe('the time grid', () => {
+  // A quarter of an hour is 14 px high, less than the 20 px a block takes when it can.
+  it('a short event ends where the next one starts, and is higher when there is room', async () => {
+    const quarter = (id: string, from: string, to: string) => ev(id, `2026-11-18T${from}`, `2026-11-18T${to}`)
+    const list = signal([quarter('First', '09:00', '09:15'), quarter('Next', '09:15', '09:30'), quarter('Alone', '14:00', '14:15')])
+    const { root } = make({ view: 'week', events: () => list() })
+    const box = (id: string): DOMRect => root.querySelector(`.pcal-block[data-key^="${id}:"]`)!.getBoundingClientRect()
+    expect(box('Next').left).toBe(box('First').left)
+    expect(box('First').height).toBeGreaterThan(12)
+    expect(box('First').bottom).toBeLessThanOrEqual(box('Next').top + 0.1)
+    expect([box('Next').height, box('Alone').height]).toEqual([20, 20])
+
+    // The next one moves away: there is room again.
+    list.set([quarter('First', '09:00', '09:15'), quarter('Next', '11:15', '11:30'), quarter('Alone', '14:00', '14:15')])
+    await sleep()
+    expect(box('First').height).toBe(20)
+  })
+
   const week = (extra: Partial<CalendarOptions> = {}, props: Record<string, unknown> = {}, dir?: string) => make({ view: 'week', ...extra }, props, dir)
 
   it('has a header row, an all-day row with the all-day events, a gutter and 48 slot rows of 7 days', async () => {

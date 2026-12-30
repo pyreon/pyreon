@@ -3,8 +3,10 @@ import { For, onMount } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { formatDate } from '@pyreon/format'
 import { computed, signal } from '@pyreon/reactivity'
-import { dayLabel, eventLabel } from './labels'
-import { Handles, colorStyle, dayWeekday, editState, isRtl, usePointer } from './month-view'
+import { dayLabel } from './labels'
+import { occurrencesByKey, placedEvent } from './live-event'
+import type { PlacedProps } from './live-event'
+import { Handles, colorStyle, dayWeekday, isRtl, usePointer } from './month-view'
 import type { ViewProps } from './month-view'
 import type { Calendar } from './calendar-types'
 import type { TimelineBlock, TimelineRow } from './timeline'
@@ -19,37 +21,30 @@ const PAD = 4
 
 const rowHeight = (row: TimelineRow): number => row.lanes * LANE + PAD * 2
 
-function Block<Meta>(props: { block: () => TimelineBlock; occurrences: () => Map<string, EventOccurrence<Meta>>; view: ViewProps<Meta> }): VNodeChild {
-  const first = props.block()
-  const o = props.occurrences().get(first.occurrenceKey)
-  if (o === undefined) return null
-  const calendar = props.view.calendar
-
-  // the block is read through an accessor: a keyed block is made once and its place changes under it (a new window, an edit)
-  const b = (): TimelineBlock => props.block()
-  const state = editState(calendar, o.key)
-
-  const label = (): string => eventLabel(o as EventOccurrence, calendar.locale(), calendar.messages())
+function Block<Meta>(props: PlacedProps<Meta, TimelineBlock>): VNodeChild {
+  const placed = placedEvent(props)
+  if (placed === null) return null
+  const { key, place: b, event } = placed
 
   return (
     <button
       type="button"
       class="pcal-event pcal-tl-block"
       tabIndex={-1}
-      style={() => `inset-inline-start:${(b().left * 100).toFixed(4)}%;inline-size:${(b().width * 100).toFixed(4)}%;inset-block-start:${PAD + b().lane * LANE}px;block-size:${LANE - 4}px${colorStyle(o.event.color)}`}
-      data-key={o.key}
-      data-resource={first.resourceId}
-      data-all-day={o.allDay ? '' : undefined}
-      data-continues-before={() => (b().continuesBefore ? '' : undefined)}
-      data-continues-after={() => (b().continuesAfter ? '' : undefined)}
-      data-editable={state.editable}
-      data-dragging={state.dragging}
-      data-pending={state.pending}
-      aria-label={() => label()}
-      onClick={() => calendar.eventClick(o.key)}
+      style={() => `inset-inline-start:${(b().left * 100).toFixed(4)}%;inline-size:${(b().width * 100).toFixed(4)}%;inset-block-start:${PAD + b().lane * LANE}px;block-size:${LANE - 4}px;--pyreon-calendar-room:${(b().room * 100).toFixed(4)}%${colorStyle(event().event.color)}`}
+      data-key={key}
+      data-resource={props.first.resourceId}
+      data-all-day={() => (event().allDay ? '' : undefined)}
+      data-continues-before={placed.before}
+      data-continues-after={placed.after}
+      data-editable={placed.editable}
+      data-dragging={placed.dragging}
+      data-pending={placed.pending}
+      aria-label={placed.label}
+      onClick={() => props.view.calendar.eventClick(key)}
     >
-      {props.view.renderEvent === undefined ? <span class="pcal-event-title">{o.title}</span> : props.view.renderEvent({ occurrence: o, label: label(), continuesBefore: first.continuesBefore, continuesAfter: first.continuesAfter })}
-      <Handles calendar={calendar} occurrenceKey={o.key} startEdge={!first.continuesBefore} endEdge={!first.continuesAfter} />
+      {placed.content}
+      <Handles start={placed.startEdge} end={placed.endEdge} />
     </button>
   )
 }
@@ -103,7 +98,7 @@ function Row<Meta>(props: RowProps<Meta>): VNodeChild {
   return (
     <div class="pcal-tl-row" role="row" aria-rowindex={() => props.index()} data-resource={r.resource.id} style={() => `block-size:${rowHeight(props.row())}px`}>
       <div class="pcal-tl-name" role="rowheader">
-        {r.resource.title}
+        {() => props.row().resource.title}
       </div>
       <div class="pcal-tl-lane" role="none" data-resource={r.resource.id} style={() => `--pyreon-calendar-tl-days:${props.model().dates.length}`}>
         {() => open().map((w) => <div class="pcal-tl-open" aria-hidden="true" style={`inset-inline-start:${(w.start * 100).toFixed(3)}%;inline-size:${(w.size * 100).toFixed(3)}%`} />)}
@@ -128,7 +123,7 @@ function Row<Meta>(props: RowProps<Meta>): VNodeChild {
               >
                 <span class="pcal-sr">{() => dayLabel(day.date, calendar.locale())}</span>
                 <For each={() => props.row().blocks.filter((b) => dayOfBlock(b, props.model().dates.length) === index())} by={(b: TimelineBlock) => b.key}>
-                  {(block: TimelineBlock) => <Block block={() => props.row().blocks.find((x) => x.key === block.key) ?? block} occurrences={props.occurrences} view={props.view} />}
+                  {(block: TimelineBlock) => <Block first={block} find={() => props.row().blocks.find((x) => x.key === block.key)} occurrences={props.occurrences} view={props.view} />}
                 </For>
               </div>
             )
@@ -216,7 +211,7 @@ export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VN
   const scroll = signal(0)
   const viewport = signal(560)
   const model = computed(() => calendar.timeline())
-  const occurrences = computed(() => new Map(calendar.occurrences().map((o) => [o.key, o as EventOccurrence<Meta>])))
+  const occurrences = occurrencesByKey(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   // the empty state is a value of its own, so a scroll or an edit does not rebuild the body
   const empty = computed(() => model().rows.length === 0)
   const byId = computed(() => new Map(model().rows.map((r, i) => [r.resource.id, { row: r, index: i }])))

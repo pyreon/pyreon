@@ -91,6 +91,8 @@ export interface TimedBlock {
   /** `column / columns` and `span / columns`: the left edge and width as fractions of the day column. */
   left: number
   width: number
+  /** From `top` to where the next block below it starts, or to the end of the day: a block with a least height in pixels must end there. */
+  room: number
   /** The wall-clock minute (from midnight) it starts and ends at on this day, before the minimum height. */
   startMinute: number
   endMinute: number

@@ -60,7 +60,7 @@ function editMethods<Meta>(s: CalState<Meta>): Pick<Calendar<Meta>, 'editing' | 
     minDuration: () => minOf(s),
     selectDay: (date) => selectRange(s, rangeOf(s, 'month', { date, minute: 0 }, { date, minute: 0 })),
     selectSlot: (date, minute) => {
-      s.cursor.set({ date, minute })
+      s.movedTo.set({ date, minute })
       selectRange(s, rangeOf(s, 'time', { date, minute }, { date, minute }))
     },
     clearSelection: () => {

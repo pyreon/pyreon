@@ -21,6 +21,7 @@
  *   - check-esm-only        (no CJS-enabling export condition)
  *   - check-one-name        (a public type calls something by another name than the other packages do)
  *   - check-vnode-shape-tests (a package decides by an object's keys, not by the mark, that it is a VNode)
+ *   - check-lasting-hooks   (a `use…` makes something that a body which runs again would make anew)
  *   - check-shipped-src-imports (no shipped file imports a src/ the publish strips)
  *   - check-export-entries  (subpath export has a build entry — release-build guard)
  *   - check-release-readiness (publishConfig.access / fixed-group coverage)
@@ -216,12 +217,16 @@ const GATES: Gate[] = [
   // entry crashes a clean install on load (the @pyreon/ambient / @pyreon/core failure). Reads lib/, like check-bundle-budgets.
   { name: 'check-app-components', cmd: 'bun scripts/check-app-components.ts' },
   { name: 'check-declared-imports', cmd: 'bun scripts/check-declared-imports.ts' },
+  // The compiler knows the components of our packages that are a form field by name.
+  { name: 'check-field-components', cmd: 'bun scripts/check-field-components.ts' },
   { name: 'check-declarations', cmd: 'bun scripts/check-declarations.ts' },
   { name: 'check-esm-only', cmd: 'bun scripts/check-esm-only.ts' },
   // `pending`, `error`, `by`, `dispose`, `…Ms`: what one package calls a thing, all of them do.
   { name: 'check-one-name', cmd: 'bun scripts/check-one-name.ts' },
   // A plain object is text whatever its keys are, which holds only while every package asks core's shared VNode tests.
   { name: 'check-vnode-shape-tests', cmd: 'bun scripts/check-vnode-shape-tests.ts' },
+  // What a hook makes lasts as long as its component, also in an app from React, whose bodies run again.
+  { name: 'check-lasting-hooks', cmd: 'bun scripts/check-lasting-hooks.ts' },
   { name: 'check-shipped-src-imports', cmd: 'bun scripts/check-shipped-src-imports.ts' },
   { name: 'check-export-entries', cmd: 'bun scripts/check-export-entries.ts' },
   { name: 'check-tsconfig-presets', cmd: 'bun scripts/check-tsconfig-presets.ts' },

@@ -23,6 +23,7 @@
  */
 
 import type { FormFieldEncoding, FormFields, FormScalar, MultipartFields } from './body'
+import { bodyScope, jsonEncoders } from './body-key'
 import type { HttpClient } from './client'
 import type { HttpError } from './errors'
 import type {
@@ -392,9 +393,13 @@ export interface Endpoint<
   /** The declared path, placeholders intact — `'/users/:id'`. */
   readonly path: PathOf<S>
   /**
-   * Cache key from scope/method/path/params/query; `.prefix` matches them all.
-   * Headers and bodies are excluded. If they vary the response, extend the
-   * queryKey with a non-secret discriminator; never put credentials in it.
+   * Cache key from scope/method/path/params/query/body; `.prefix` matches them
+   * all. A file, a stream or bytes, headers and cookies are not in it: when they
+   * change the answer, pass `options.key` to `.query()`.
+   *
+   * The body is in the key as it is, and a key goes where the answer goes: into
+   * devtools, a persisted cache and the HTML of a page from the server. Send
+   * secrets with a mutation, or pass `options.key`.
    */
   readonly key: ((...args: CallArgs<I & EndpointCallOptions>) => EndpointKey) & {
     readonly prefix: EndpointKey
@@ -403,8 +408,9 @@ export interface Endpoint<
    * Options for `useQuery` — key, fetcher and cancellation all wired.
    *
    * `options.key` receives the endpoint's key and returns the one to cache
-   * under — `(base) => [...base, { tenant }]` when headers or the caller
-   * change the result. Start from `base`, so invalidating the endpoint still
+   * under — `(base) => [...base, { tenant }]` when a header, a cookie, a file
+   * or the caller changes the result, and `() => [...endpoint.key.prefix, id]`
+   * when the body has a value that is new each time. Start from `base`, so invalidating the endpoint still
    * matches; a loader that prefetches with the same `key` hits the hook's cache.
    */
   query(...args: [...CallArgs<I & EndpointCallOptions>, options?: EndpointQueryOptions]): QueryOptionsLike<TResponse>
@@ -511,14 +517,15 @@ export function defineEndpoint<
   const prefix: EndpointKey =
     options.keyScope === undefined ? [method, path] : [options.keyScope, method, path]
 
-  const buildKey = (args?: RawArgs): EndpointKey => {
-    const params = args?.params
-    const query = args?.query
-    if (isEmpty(params) && isEmpty(query)) return prefix
-    const scope: Record<string, unknown> = {}
-    if (params !== undefined && !isEmpty(params)) scope.params = keySafeScope(params)
-    if (query !== undefined && !isEmpty(query)) scope.query = keySafeScope(query)
-    return [...prefix, scope]
+  const bodyOf = (args?: RawArgs) => args && bodyScope({ ...args, formEncoding: options.formEncoding }, jsonEncoders.get(client))
+
+  const buildKey = (args: RawArgs | undefined, body = bodyOf(args)): EndpointKey => {
+    const { params, query } = args ?? {}
+    const scope: Record<string, unknown> = { ...body }
+    if (params && !isEmpty(params)) scope.params = keySafeScope(params)
+    if (query && !isEmpty(query)) scope.query = keySafeScope(query)
+
+    return isEmpty(scope) ? prefix : [...prefix, scope]
   }
 
   const call = (args?: RawArgs): Promise<unknown> => {
@@ -559,16 +566,30 @@ export function defineEndpoint<
   }
 
   const key = Object.assign((args?: RawArgs) => buildKey(args), { prefix })
+  let warnedBody = false
 
   const endpoint = Object.assign(call, {
     method,
     path,
     errors: options.errors,
     key,
-    query: (args?: RawArgs, queryOptions?: EndpointQueryOptions) => ({
-      queryKey: queryOptions?.key ? queryOptions.key(buildKey(args)) : buildKey(args),
-      queryFn: ({ signal }: { signal: AbortSignal }) => call({ ...args, signal }),
-    }),
+    query: (args?: RawArgs, queryOptions?: EndpointQueryOptions) => {
+      const body = bodyOf(args)
+      if (process.env.NODE_ENV !== 'production' && body === null && !queryOptions?.key && !warnedBody) {
+        warnedBody = true
+        console.warn(
+          `[Pyreon] http: the body of "${method} ${path}" is not in its query key, because a file, a stream or bytes cannot be compared. ` +
+            'Two queries that send different bodies share one answer. Name what makes the body different: ' +
+            '`endpoint.query(args, { key: (base) => [...base, { file: id }] })`.',
+        )
+      }
+      const base = buildKey(args, body)
+
+      return {
+        queryKey: queryOptions?.key ? queryOptions.key(base) : base,
+        queryFn: ({ signal }: { signal: AbortSignal }) => call({ ...args, signal }),
+      }
+    },
     mutation: (mutationOptions?: {
       invalidates?: readonly { readonly key: { readonly prefix: EndpointKey } }[]
     }) => ({

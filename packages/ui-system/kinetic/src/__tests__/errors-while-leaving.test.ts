@@ -1,12 +1,12 @@
 /**
- * Content that leaves stays on the page until its animation ends, and still follows its signals. When it fails there
- * (`show={() => user() !== null}` around `user().name`), the `<ErrorBoundary>` around it does not replace the page.
+ * Content that is hidden at the start is always on the page, so it follows its signals while it is out of view too. When
+ * it fails there (`show={() => user() !== null}` around `user().name`), the `<ErrorBoundary>` around it does not replace
+ * the page. Content that goes when it has left rests meanwhile: `content-that-leaves.test.ts`.
  */
 import { type ComponentFn, ErrorBoundary, h } from '@pyreon/core'
 import { setErrorHandler, signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import Collapse from '../Collapse'
 import kinetic from '../kinetic'
 import { fade } from '../presets'
 import Transition from '../Transition'
@@ -29,20 +29,27 @@ afterEach(() => {
 
 describe.each([
   ['<Transition>', Transition],
-  ['<Collapse>', Collapse],
   ['kinetic("div")', kinetic('div').preset(fade)],
   ['kinetic("div").collapse()', kinetic('div').collapse()],
 ] as unknown as [string, ComponentFn<{ show: () => boolean }>][])('%s', (_, Animated) => {
   const user = signal<{ name: string } | null>(null)
   const shown = signal(true)
+  let hasBeen = false
   const start = (show: () => boolean): void => {
-    user.set({ name: 'Ann' })
-    const page = h(Animated, { show }, h('p', null, () => user()!.name))
+    const page = h(Animated, { show }, h('p', null, () => (user() === null && !hasBeen ? '' : user()!.name)))
     stop = mount(h(ErrorBoundary, { fallback: () => h('b', null, 'failed') }, page), host)
+    user.set({ name: 'Ann' })
+    hasBeen = true
     expect(host.querySelector('p')?.textContent).toBe('Ann')
   }
 
-  it('what fails while it leaves goes to the handler, and the page stays', () => {
+  beforeEach(() => {
+    hasBeen = false
+    user.set(null)
+    shown.set(true)
+  })
+
+  it('what fails out of view goes to the handler, and the page stays', () => {
     start(() => user() !== null)
     user.set(null)
     expect(host.querySelector('b')).toBeNull()

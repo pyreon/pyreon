@@ -5,7 +5,7 @@
  */
 import { onCleanup } from '@pyreon/reactivity'
 import { _runHooked, _takeHooks, runWithHooks } from '../component'
-import { EMPTY_HOOKS, getCurrentHooks, onMount, onUnmount, onUpdate } from '../lifecycle'
+import { EMPTY_HOOKS, getCurrentHooks, onMount, onUnmount } from '../lifecycle'
 
 describe('lazy lifecycle hooks', () => {
   test('no registration → the shared frozen EMPTY_HOOKS', () => {
@@ -18,19 +18,16 @@ describe('lazy lifecycle hooks', () => {
   test('every registration kind materialises and is kept', () => {
     const m = () => {}
     const u = () => {}
-    const up = () => {}
     const c = () => {}
     _runHooked(() => {
       onMount(m)
       onUnmount(u)
-      onUpdate(up)
       onCleanup(c)
       return null
     }, {})
     const h = _takeHooks()
     expect(h).not.toBe(EMPTY_HOOKS)
     expect(h.mount).toEqual([m])
-    expect(h.update).toEqual([up])
     expect(h.unmount).toEqual([u, c])
   })
 

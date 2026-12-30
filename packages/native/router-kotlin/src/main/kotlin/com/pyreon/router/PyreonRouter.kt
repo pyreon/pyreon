@@ -822,9 +822,9 @@ public class PyreonRouter(
             }
         }
         // The global guards, then the matched routes' beforeEnter (if any),
-        // parent first (chain order); the web runs `beforeEnter` first until
-        // #5372. No chain match → no per-route gate (route table doesn't
-        // recognize the path; existing wildcard-404 fallback handles render).
+        // parent first (chain order), as the web router asks them (#5372). No
+        // chain match → no per-route gate (route table doesn't recognize the
+        // path; existing wildcard-404 fallback handles render).
         return beforeEach.all(allows) &&
             resolveChainIn(records, path).orEmpty().all { (record, _) -> record.beforeEnter?.let(allows) != false }
     }

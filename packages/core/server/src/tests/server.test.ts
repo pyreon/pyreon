@@ -501,7 +501,7 @@ describe('createHandler — stream mode', () => {
     // Template validation happens at createHandler time (compile-time, not per-request)
     expect(() =>
       createHandler({ App: Home, routes, mode: 'stream', template: badTemplate }),
-    ).toThrow('Template must contain <!--pyreon-app-->')
+    ).toThrow('[Pyreon] The HTML template (index.html in a zero app) has no <!--pyreon-app-->')
   })
 
   test('stream mode includes middleware-set headers', async () => {
@@ -1316,7 +1316,7 @@ describe('compileTemplate', () => {
 
   test('throws when template is missing <!--pyreon-app-->', () => {
     expect(() => compileTemplate('<html><!--pyreon-head--><!--pyreon-scripts--></html>')).toThrow(
-      'Template must contain <!--pyreon-app-->',
+      '[Pyreon] The HTML template (index.html in a zero app) has no <!--pyreon-app-->',
     )
   })
 
@@ -1337,7 +1337,7 @@ describe('compileTemplate', () => {
   test('handles template without <!--pyreon-scripts--> placeholder', () => {
     const tpl = '<html><!--pyreon-head--><body><!--pyreon-app--></body></html>'
     const compiled = compileTemplate(tpl)
-    expect(compiled.parts[3]).toBe('') // after-scripts is empty
+    expect(compiled.parts.slice(2)).toEqual(['', '</body></html>'])
   })
 })
 

@@ -636,6 +636,7 @@ describe('beforeLeave guard', () => {
       { path: '/b', component: User },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(router.currentRoute().path).toBe('/a')
   })
@@ -661,6 +662,7 @@ describe('beforeLeave guard', () => {
       },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(order).toEqual(['leave-a', 'enter-b'])
   })
@@ -672,6 +674,7 @@ describe('beforeLeave guard', () => {
       { path: '/c', component: Home },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(router.currentRoute().path).toBe('/c')
   })
@@ -696,6 +699,7 @@ describe('beforeLeave guard', () => {
       { path: '/b', component: User },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(order).toEqual(['g1', 'g2'])
   })
@@ -710,6 +714,7 @@ describe('beforeLeave guard', () => {
       { path: '/b', component: User },
     ]
     const router = createRouter({ routes: leaveRoutes, url: '/a' })
+    await router.push('/a')
     await router.push('/b')
     expect(router.currentRoute().path).toBe('/a')
   })
@@ -918,7 +923,7 @@ describe('circular redirect detection', () => {
 // ─── Guard execution order ───────────────────────────────────────────────────
 
 describe('guard execution order', () => {
-  test('order: beforeLeave → beforeEnter → beforeEach → afterEach', async () => {
+  test('order: beforeLeave → beforeEach → beforeEnter → afterEach', async () => {
     const order: string[] = []
     const orderedRoutes: RouteRecord[] = [
       {
@@ -946,8 +951,11 @@ describe('guard execution order', () => {
     router.afterEach(() => {
       order.push('afterEach')
     })
+    // Without a view, the page of a navigation counts as shown.
+    await router.push('/a')
+    order.length = 0
     await router.push('/b')
-    expect(order).toEqual(['beforeLeave', 'beforeEnter', 'beforeEach', 'afterEach'])
+    expect(order).toEqual(['beforeLeave', 'beforeEach', 'beforeEnter', 'afterEach'])
   })
 })
 
@@ -1240,11 +1248,6 @@ describe('ScrollManager', () => {
 // ─── Router internal state ───────────────────────────────────────────────────
 
 describe('router internal state', () => {
-  test('_viewDepth starts at 0', () => {
-    const router = createRouter(routes) as RouterInstance
-    expect(router._viewDepth).toBe(0)
-  })
-
   test('_componentCache is initially empty', () => {
     const router = createRouter(routes) as RouterInstance
     expect(router._componentCache.size).toBe(0)
@@ -1286,13 +1289,6 @@ describe('getActiveRouter / setActiveRouter', () => {
     const router = createRouter({ routes, url: '/' }) as RouterInstance
     setActiveRouter(router)
     expect(getActiveRouter()).toBe(router)
-  })
-
-  test('setActiveRouter resets _viewDepth to 0', () => {
-    const router = createRouter({ routes, url: '/' }) as RouterInstance
-    router._viewDepth = 5
-    setActiveRouter(router)
-    expect(router._viewDepth).toBe(0)
   })
 
   test('setActiveRouter(null) clears active router', () => {
@@ -3133,6 +3129,7 @@ describe('stale navigation cancellation during beforeLeave guard', () => {
       { path: '/c', component: User },
     ]
     const router = createRouter({ routes: guardRoutes, url: '/a' })
+    await router.push('/a')
 
     // Start slow navigation (triggers slow beforeLeave)
     const slow = router.push('/b')
@@ -4127,6 +4124,7 @@ describe('onBeforeRouteLeave', () => {
     }
 
     mount(h(RouterProvider, { router }, h(App, {})), el)
+    await router.isReady()
     await router.push('/about')
     expect(leaveCalled).toBe(true)
     expect(router.currentRoute().path).toBe('/')

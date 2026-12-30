@@ -1,10 +1,10 @@
 // Web implementation of `<Transition>` — animate a subtree in and out.
 
-import { h, onUnmount } from '@pyreon/core'
+import { onUnmount } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
-import { renderEffect } from '@pyreon/reactivity'
+import { renderEffect, runUntracked } from '@pyreon/reactivity'
 import type { TransitionEasing, TransitionPreset, TransitionProps } from '../types/animation'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw, styleOf, valueOf } from './passthrough'
 
 /** Mirrors the native `normalizePresetName` — lower-case, strip `-`/`_`. */
 const normalizePreset = (name: string | undefined): string =>
@@ -146,21 +146,13 @@ const SETTLE_BUFFER_MS = 60
  * `.animation(_:value:)`, neither of which animates the first frame.
  */
 export const Transition = (props: TransitionProps): VNode => {
-  const getShow = (): boolean => {
-    const s = props.show
-    return typeof s === 'function' ? (s as () => boolean)() : (s as boolean)
-  }
+  const getShow = (): boolean => valueOf(props.show)
 
-  // Read once at setup: the native emitters require these to be static
-  // literals (a non-literal `duration` warns and falls back there), so
-  // there is nothing reactive to track.
-  const hidden = hiddenStateFor(props.name as TransitionPreset | undefined)
-  const enterMs = props.enterDuration ?? props.duration ?? DEFAULT_DURATION_MS
-  const leaveMs = props.leaveDuration ?? props.duration ?? DEFAULT_DURATION_MS
-  const enterEase = props.enterEasing ?? props.easing ?? DEFAULT_EASING
-  const leaveEase = props.leaveEasing ?? props.easing ?? DEFAULT_EASING
-  const enterTiming = sideTiming(enterMs, enterEase, props.bounce)
-  const leaveTiming = sideTiming(leaveMs, leaveEase, props.bounce)
+  // Asked at the start of each animation, so a change counts from the next one. The native emitters want most of these
+  // written out, and warn about a signal.
+  const hidden = (): HiddenState => hiddenStateFor(props.name as TransitionPreset | undefined)
+  const timing = (side: 'enter' | 'leave'): { ms: number; css: string } =>
+    sideTiming(props[`${side}Duration`] ?? props.duration ?? DEFAULT_DURATION_MS, props[`${side}Easing`] ?? props.easing ?? DEFAULT_EASING, props.bounce)
 
   let el: HTMLElement | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -169,6 +161,25 @@ export const Transition = (props: TransitionProps): VNode => {
   // the very first effect run (which happens before `ref` fires) is a
   // no-op rather than a spurious animation.
   let applied = getShow()
+  // The styles of the animation that are on the element. An app's `style` that changes meanwhile is written with them on top.
+  const written: Record<string, string> = applied ? {} : { display: 'none', ...hidden() }
+  /** What the app itself gives the element for one property, whichever way its `style` is written. */
+  const appStyle = (node: HTMLElement, name: string): string => {
+    const style = valueOf(styleOf(props, false, () => ({})))
+    const own = node.ownerDocument.createElement('div').style
+    if (typeof style === 'string') own.cssText = style
+    else Object.assign(own, style)
+
+    return own.getPropertyValue(name)
+  }
+  /** Write styles of the animation. An empty one gives the property back to the app. */
+  const put = (node: HTMLElement, styles: Record<string, string>): void => {
+    for (const [name, value] of Object.entries(styles)) {
+      if (value === '') delete written[name]
+      else written[name] = value
+      node.style.setProperty(name, value || appStyle(node, name))
+    }
+  }
 
   /**
    * Drop any in-flight completion. Clearing the timer here AND in
@@ -202,25 +213,20 @@ export const Transition = (props: TransitionProps): VNode => {
     timer = setTimeout(settle, ms + SETTLE_BUFFER_MS)
   }
 
-  const clearArmedTransition = (node: HTMLElement): void => {
-    node.style.transitionProperty = ''
-    node.style.transitionDuration = ''
-    node.style.transitionTimingFunction = ''
-  }
-
-  const armTransition = (node: HTMLElement, t: { ms: number; css: string }): void => {
-    node.style.transitionProperty = ANIMATED_PROPERTIES
-    node.style.transitionDuration = `${t.ms}ms`
-    node.style.transitionTimingFunction = t.css
-  }
+  // Longhands: see "Only LONGHANDS are ever assigned" above.
+  const DISARMED = { 'transition-property': '', 'transition-duration': '', 'transition-timing-function': '' }
+  const armed = ({ ms, css }: { ms: number; css: string }): Record<string, string> => ({
+    'transition-property': ANIMATED_PROPERTIES,
+    'transition-duration': `${ms}ms`,
+    'transition-timing-function': css,
+  })
+  /** The shown end: what the app gives the element, or fully there. */
+  const shownState = (node: HTMLElement): Record<string, string> => ({ opacity: appStyle(node, 'opacity') || '1', transform: appStyle(node, 'transform') || 'none' })
 
   /** Snap to an end state with no animation (initial paint / reconcile). */
   const applyResting = (node: HTMLElement, shown: boolean): void => {
     cancelPending()
-    clearArmedTransition(node)
-    node.style.display = shown ? '' : 'none'
-    node.style.opacity = shown ? '' : hidden.opacity
-    node.style.transform = shown ? '' : hidden.transform
+    put(node, { ...DISARMED, ...(shown ? { display: '', opacity: '', transform: '' } : { display: 'none', ...hidden() }) })
   }
 
   /**
@@ -235,38 +241,24 @@ export const Transition = (props: TransitionProps): VNode => {
 
   const enter = (node: HTMLElement): void => {
     cancelPending()
+    const { ms, css } = timing('enter')
     // Laid out again first — a `display:none` element cannot transition,
     // and the hidden state has to be its committed starting point.
-    node.style.transitionProperty = 'none'
-    node.style.display = ''
-    node.style.opacity = hidden.opacity
-    node.style.transform = hidden.transform
+    put(node, { 'transition-property': 'none', display: '', ...hidden() })
     flushStyles(node)
-    armTransition(node, enterTiming)
-    node.style.opacity = '1'
-    node.style.transform = 'none'
-    scheduleSettle(enterTiming.ms, () => {
-      // Resting shown state carries no inline animation styles, so a
-      // consumer's own CSS is back in charge once the enter completes.
-      clearArmedTransition(node)
-      node.style.opacity = ''
-      node.style.transform = ''
-    })
+    put(node, { ...armed({ ms, css }), ...shownState(node) })
+    // Resting shown state carries no inline animation styles, so a
+    // consumer's own CSS is back in charge once the enter completes.
+    scheduleSettle(ms, () => put(node, { ...DISARMED, opacity: '', transform: '' }))
   }
 
   const leave = (node: HTMLElement): void => {
     cancelPending()
-    node.style.transitionProperty = 'none'
-    node.style.opacity = '1'
-    node.style.transform = 'none'
+    const { ms, css } = timing('leave')
+    put(node, { 'transition-property': 'none', ...shownState(node) })
     flushStyles(node)
-    armTransition(node, leaveTiming)
-    node.style.opacity = hidden.opacity
-    node.style.transform = hidden.transform
-    scheduleSettle(leaveTiming.ms, () => {
-      clearArmedTransition(node)
-      node.style.display = 'none'
-    })
+    put(node, { ...armed({ ms, css }), ...hidden() })
+    scheduleSettle(ms, () => put(node, { ...DISARMED, display: 'none' }))
   }
 
   const ref = (node: HTMLElement | null): void => {
@@ -287,8 +279,8 @@ export const Transition = (props: TransitionProps): VNode => {
     const node = el
     if (node === null || next === applied) return
     applied = next
-    if (next) enter(node)
-    else leave(node)
+    // Only `show` starts an animation. What it reads is read, not followed.
+    runUntracked(() => (next ? enter(node) : leave(node)))
   })
 
   /**
@@ -306,24 +298,8 @@ export const Transition = (props: TransitionProps): VNode => {
 
   onUnmount(cancelPending)
 
-  // Seed the hidden state into the rendered markup rather than applying it
-  // after mount: SSR must emit the hidden wrapper directly, or a
-  // server-rendered page flashes its hidden content before hydration.
-  const style: Record<string, string> = {}
-  if (!applied) {
-    style.display = 'none'
-    style.opacity = hidden.opacity
-    style.transform = hidden.transform
-  }
-
-  return h(
-    'div',
-    {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      ref,
-      onTransitionEnd,
-      style: mergePassthroughStyle(style, props),
-    },
-    props.children,
-  )
+  // The hidden state is in the rendered markup, not applied after mount: SSR
+  // must emit the hidden wrapper directly, or a server-rendered page flashes
+  // its hidden content before hydration.
+  return draw('div', props, { over: () => written, attrs: () => ({ ref, onTransitionEnd }) }, contentOf(props, 'children'))
 }

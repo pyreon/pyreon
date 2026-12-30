@@ -1,8 +1,10 @@
 import { type Dirent, readFileSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import type { KnownUsers } from '@pyreon/vite-plugin/internal'
 import type { Plugin } from 'vite'
+import { SERVER_ISLAND_IMPORT } from './auto-mode'
 import { collectFileRouteModes, detectRouteExports, everyPageIslandsOnly, scanRouteFilesWithExports } from './fs-router'
+import { projectFolder } from './project-folder'
 import type { RenderMode, ZeroConfig } from './types'
 
 /**
@@ -128,7 +130,7 @@ export function clientFlagsPlugin(userConfig: ZeroConfig, appMode: string): Plug
     api: { pyreonUsers: { said: userConfig.users, doubts } satisfies KnownUsers },
     async config(viteConfig, env) {
       if (env.command !== 'build') return
-      const root = resolve(viteConfig.root ?? process.cwd())
+      const root = projectFolder(viteConfig)
       const routesDir = join(root, 'src', 'routes')
       const hydrate = !isSpaEverywhere(userConfig, appMode, routesDir)
       const islandsOnly = rulesDeclareHydrate(userConfig) || mayDeclareIslandsOnly(routesDir)
@@ -265,14 +267,6 @@ export function mayDeclareIslandsOnly(routesDir: string): boolean {
 
   return false
 }
-
-/**
- * An import of `serverIsland` from the packages that define it, in source or
- * in a library's built output (`import { serverIsland as e } from "@pyreon/zero"`).
- * A mention in a comment or a doc string does not count.
- */
-const SERVER_ISLAND_IMPORT =
-  /import\s*\{[^}]*\bserverIsland\b[^}]*\}\s*from\s*['"]@pyreon\/(?:server(?:\/client)?|zero)['"]/
 
 /** The packages that define `serverIsland`; a package can only declare one through them. */
 const SERVER_ISLAND_PROVIDERS = ['@pyreon/server', '@pyreon/zero']

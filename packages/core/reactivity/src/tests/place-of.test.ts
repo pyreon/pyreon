@@ -12,7 +12,7 @@ describe('_placeOf()', () => {
     }) as unknown as QueuedEffect
 
     expect(_placeOf(broken)).toEqual([])
-    expect([_b.f, _b.q]).toEqual([0, null])
+    expect([_b.l, _b.q]).toEqual([null, null])
     count.set(1)
     expect(seen).toEqual([0, 1])
     stop()

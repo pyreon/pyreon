@@ -15,7 +15,7 @@ import { animatedElement } from './animated-element'
 import useAnimationEnd from './useAnimationEnd'
 import { useReducedMotion } from './useReducedMotion'
 import { applyReducedMotionEnd } from './reduced-motion'
-import useTransitionState from './useTransitionState'
+import { transitionState } from './useTransitionState'
 import {
   addClasses,
   assignStyle,
@@ -142,7 +142,8 @@ const Transition = (props: TransitionProps): VNode | null => {
     ref: stateRef,
     shouldMount,
     complete,
-  } = useTransitionState({
+    isBuilt,
+  } = transitionState({
     // Re-reads `props.show` per call — `show={sig}` arrives as a live getter.
     show: showAccessorFrom(props),
     appear,
@@ -154,7 +155,7 @@ const Transition = (props: TransitionProps): VNode | null => {
   // ref is missing the child's own ref, and the downstream `cloneVNode`
   // calls produce `{type: undefined}` → `<undefined>` DOM tags.
   const child = resolveChildren(props.children) as VNode
-  const shown = animatedElement(stage)
+  const shown = animatedElement(stage, isBuilt)
   const elementRef = shown.ref
   const childProps = (child?.props ?? {}) as Record<string, unknown>
   // The child's own `ref` (callback or object) is forwarded: `cloneVNode` below

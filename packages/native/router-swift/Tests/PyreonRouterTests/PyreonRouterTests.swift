@@ -1634,6 +1634,50 @@ final class PyreonRouterQueryTests: XCTestCase {
         XCTAssertEqual(calls, ["first /admin", "first /"])
     }
 
+    /// The order of the web router (#5372), on every way to a page: the global guards (of the config, appended, added), then
+    /// the `beforeEnter` of each matched route, parent first. The first refusal ends it.
+    func testEveryWayToAPageRunsTheGuardsInOneOrder() throws {
+        defer { PyreonDeepLink.reset() }
+        let page = "/admin/users"
+        let atLaunch = ["config", "parent", "child"]
+        let later = ["config", "appended", "added", "parent", "child"]
+        let tabs = [PyreonRouterTab(name: "feed", root: "/feed"), PyreonRouterTab(name: "users", root: page)]
+        // The guards that can be there when the page is asked for, the tabs, and how the app gets there.
+        let ways: [(name: String, steps: [String], tabs: [PyreonRouterTab], link: String?, go: (PyreonRouter) -> Void)] = [
+            ("push", later, [], nil, { $0.push(page) }),
+            ("replace", later, [], nil, { $0.replace(page) }),
+            ("a link to the running app", later, [], nil, { _ in PyreonDeepLink.receive(path: page) }),
+            ("a tab", later, tabs, nil, { $0.selectTab("users") }),
+            ("a link that launches the app", atLaunch, [], page, { _ in }),
+            ("the root page", atLaunch, [tabs[1]], nil, { _ in }),
+        ]
+        for way in ways {
+            for refusing in way.steps + [nil] {
+                var calls: [String] = []
+                func step(_ name: String) -> (String) -> Bool {
+                    { path in
+                        guard path == page else { return true }
+                        calls.append(name)
+                        return name != refusing
+                    }
+                }
+                PyreonDeepLink.reset()
+                if let link = way.link { PyreonDeepLink.receive(path: link) }
+                let users = RouteRecord(path: page, component: { AnyView(Text("users")) }, beforeEnter: step("child"))
+                let admin = RouteRecord(path: "/admin", component: { AnyView(Text("admin")) }, children: [users], beforeEnter: step("parent"))
+                let router = PyreonRouter(routes: [admin], tabs: way.tabs, beforeEach: [step("config")])
+                router.beforeEachGuards.append(step("appended"))
+                _ = router.addBeforeEach(step("added"))
+                way.go(router)
+
+                let what = "\(way.name), refused by \(refusing ?? "nobody")"
+                let last = refusing.flatMap { way.steps.firstIndex(of: $0) } ?? way.steps.count - 1
+                XCTAssertEqual(calls, Array(way.steps[...last]), what)
+                XCTAssertEqual(router.currentPath == page && !router.rootRefused(), refusing == nil, what)
+            }
+        }
+    }
+
     /// No link: the guards judge the root page once, and no hook runs for it.
     func testTheRootPageIsJudgedOnceAndIsNotANavigation() throws {
         PyreonDeepLink.reset()

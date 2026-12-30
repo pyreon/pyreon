@@ -1228,9 +1228,9 @@ export function App() {
 A guard receives the path the page is chosen by: `/admin`, without the query,
 the fragment, a trailing slash or a doubled one. A per-route `beforeEnter` and
 an `afterEach` hook receive the same path. The global guards run first, then
-the matched routes' `beforeEnter` from parent to child. (The web router runs
-`beforeEnter` first until [#5372](https://github.com/pyreon/pyreon/issues/5372)
-gives both the native order.)
+the matched routes' `beforeEnter` from parent to child, and the first one that
+refuses ends the navigation: [the order of the web
+router](/docs/router#guard-execution-order).
 
 A link that launches the app goes through the same guards as a link the
 running app receives. When a guard refuses it, the app opens at its root (the

@@ -169,7 +169,7 @@ scope.dispose() // disposes every effect inside
 
 Groups effects for bulk disposal — used internally by `@pyreon/runtime-dom`'s mount pipeline. `getCurrentScope()` returns the active scope; `setCurrentScope(scope)` is the escape hatch for advanced cross-tree integrations.
 
-Internal arrays (`_effects`, `_updateHooks`) are lazy-allocated — scopes with no effects cost only the object itself.
+The internal `_effects` array is lazy-allocated — scopes with no effects cost only the object itself.
 
 ## Selectors
 
