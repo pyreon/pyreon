@@ -46,6 +46,7 @@ import {
   pluginItemFields,
   pluginItemScopes,
   findUnloweredModule,
+  hasPlugin,
   hookClaimsSource,
   pluginCallReadType,
   pluginExprReduce,
@@ -100,7 +101,7 @@ import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
 import type { ImportResolution } from './module-index'
 import { normalizeComponentForms } from './component-forms'
 import { recordPatternNames, recordWrittenName } from './component-reads'
-import { rewritePropsDestructuring } from './props-destructure'
+import { markTakenApart, rewritePropsDestructuring } from './props-destructure'
 import type {
   AttrIR,
   ChildIR,
@@ -421,6 +422,7 @@ function parseWithInlinedHooks(source: string, filename: string, readModule: Mod
   const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule)
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
   if (prepended.length > 0) result.warnings.unshift(...messagesInOwnNames(prepended, result.ownNames))
+  markTakenApart(result.components, destructured)
 
   return result
 }
@@ -560,6 +562,7 @@ function parsePyreonClassic(
         : CORE_FUNCTIONS.has(name)
           ? module === '@pyreon/reactivity'
           : module.startsWith('@pyreon/') || hookClaimsSource(name, module),
+    isPackage: (module) => module.startsWith('@pyreon/') || hasPlugin(module),
     unloadedOwner: unloadedPluginModule,
   })
   ctx.warnings.push(...canonical.warnings)

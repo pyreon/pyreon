@@ -22,10 +22,12 @@ function nodesOf(value: unknown): Node[] {
   return isNode(value) ? [value, ...Object.values(value).flatMap(nodesOf)] : []
 }
 
+const isPackage = (module: string): boolean => module.startsWith('@pyreon/') || module === '@acme/toy'
+
 function run(source: string, isFrom = (_name: string, module: string) => module.startsWith('@pyreon/'), unloadedOwner: (module: string) => string | undefined = () => undefined) {
   const { program } = parseSync('a.tsx', source, { sourceType: 'module', lang: 'tsx' })
   const names = new ParsedNames(program, source, undefined, undefined)
-  const { warnings, ownNames } = canonicalizeNames(program, names, { names: KNOWN, isTaken, isFrom, unloadedOwner })
+  const { warnings, ownNames } = canonicalizeNames(program, names, { names: KNOWN, isTaken, isFrom, isPackage, unloadedOwner })
   const nodes = nodesOf(program)
 
   return {
@@ -180,6 +182,6 @@ it('a file without any of it is left as it is', () => {
   const { program } = parseSync('a.tsx', source, { sourceType: 'module', lang: 'tsx' })
   const before = JSON.stringify(program)
   const names = new ParsedNames(program, source, undefined, undefined)
-  expect(canonicalizeNames(program, names, { names: KNOWN, isTaken, isFrom: () => true, unloadedOwner: () => undefined }).warnings).toEqual([])
+  expect(canonicalizeNames(program, names, { names: KNOWN, isTaken, isFrom: () => true, isPackage, unloadedOwner: () => undefined }).warnings).toEqual([])
   expect(JSON.stringify(program)).toBe(before)
 })

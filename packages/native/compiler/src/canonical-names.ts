@@ -3,7 +3,7 @@
  * places. A file can call it something else (`signal as cell`, `R.signal`, `const cell = signal`), and can have a function
  * of its own under the name. This step rewrites the parsed file, so that the comparison is right everywhere:
  *
- *   - an export of a Pyreon package has the name that its package gives it;
+ *   - an export of a Pyreon package, or of one whose plugin is loaded, has the name that its package gives it;
  *   - whatever the app declares under the name of an export or of a function of the native runtimes, in any scope, is an
  *     own name (`own-names.ts`);
  *   - a constant that only gives a component or a function another name (`const Tile = Card`) is gone.
@@ -32,6 +32,8 @@ export interface KnownFunctions {
   isTaken(name: string): boolean
   /** Whether the known function `name` is an export of `module`. */
   isFrom(name: string, module: string): boolean
+  /** Whether the exports of `module` mean something to the compiler: a Pyreon package, or one whose plugin is loaded. */
+  isPackage(module: string): boolean
   /** The package of `module`, where it lowers through a native plugin that is not loaded. */
   unloadedOwner(module: string): string | undefined
 }
@@ -108,11 +110,11 @@ class CanonicalNames {
     return { warnings: this.warnings, written: this.written, ownNames }
   }
 
-  /** The export of a Pyreon package that something stands for. */
+  /** The export of a package the compiler knows that something stands for. */
   private exportOf(meaning: Meaning): PackageExport | undefined {
     if (meaning.kind !== 'package' || meaning.name === 'default' || !/^[\w$]+$/.test(meaning.name)) return undefined
     const { module, name } = meaning
-    const isOurs = this.known.names.has(name) ? this.known.isFrom(name, module) : module.startsWith('@pyreon/')
+    const isOurs = this.known.names.has(name) ? this.known.isFrom(name, module) : this.known.isPackage(module)
 
     return isOurs ? { module, name } : undefined
   }

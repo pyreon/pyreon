@@ -84,6 +84,8 @@ export interface ComponentIR {
    * bare field references on the target. Undefined for prop-less components.
    */
   propsParamName: string | undefined
+  /** The author took the props apart in the parameter, and `props-destructure.ts` made each a read: it is the value from the start. */
+  propsTakenApart?: true
   /** Top-level declarations inside the component body. */
   decls: DeclIR[]
   /** The expression the component returns. */
