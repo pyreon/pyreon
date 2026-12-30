@@ -51,7 +51,7 @@ describe('a teardown that reads a destructured mount local', () => {
 
   it.each([
     ['the rest of an object', (src: string) => src.replace('const { tag } = CONF', 'const { tag, ...restConf } = CONF')],
-    ['a default', (src: string) => src.replace('const [first, second] = CONF.parts', "const [first, second = 'z'] = CONF.parts")],
+    ['a default of a pattern', (src: string) => src.replace('const { tag } = CONF', "const { tag, extra: { more } = { more: 'z' } } = CONF")],
   ])('%s stops the build', (_name, change) => {
     for (const target of ['swift', 'kotlin'] as const) expect(() => transform(change(SRC), { target })).toThrow(/have no form in a pattern there/)
   })

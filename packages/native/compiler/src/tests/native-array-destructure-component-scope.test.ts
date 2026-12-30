@@ -59,8 +59,17 @@ describe('component-scope flat array destructure lowers (was a silent drop)', ()
     expect(code).toMatch(/__pyDestr\d+\[1\]/)
   })
 
-  it('an array pattern with a default warns by NAME and never half-binds', () => {
-    for (const bad of ['const [a = 1] = xs()', 'const [a, b = 2] = xs()']) {
+  it('a default is read with each entry', () => {
+    const src = FLAT.replace('const [a, b] = xs()', 'const [a = 5, b = 6] = xs()')
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { code, warnings } = transform(src, { target })
+      expect(warnings).toEqual([])
+      expect(code).toMatch(target === 'swift' ? /__pyDestr\d+.*\?\? 5/ : /__pyDestr\d+\.getOrNull\(0\) \?: 5/)
+    }
+  })
+
+  it('an array pattern with a default that is worked out warns by NAME and never half-binds', () => {
+    for (const bad of ['const [a = xs().length] = xs()', 'const [a, b = xs().length] = xs()']) {
       const src = FLAT.replace('const [a, b] = xs()', bad).replace(
         '{String(a + b)}',
         '{String(xs().length)}',

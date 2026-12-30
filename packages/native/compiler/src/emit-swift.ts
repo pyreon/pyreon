@@ -211,6 +211,7 @@ import {
   recordObservation,
   rewriteObjectMapCall,
   OBJECT_IS_NUMBERS,
+  refusedPatternDefault,
   pairRead,
   rewriteObjectIs,
   rewriteObjectKeys,
@@ -7788,6 +7789,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // parenthesized, and so is an operand whose own top-level operator is
       // one of those (coalesce-operand.ts).
       if (e.op === '??') {
+        const refused = refusedPatternDefault(e, _activeInferCtx)
+        if (refused !== undefined) throw new Error(`[Pyreon] ${refused}`)
         // `x ?? null` (the web's undefined → null) over a NON-optional `x` is `Optional(x)`: the same optional type
         // the inference gives the expression, without swiftc's "left side of nil coalescing operator has
         // non-optional type" (`x ?? nil`). An optional `x` keeps the `?? nil`. Kotlin drops it (no nested optional).

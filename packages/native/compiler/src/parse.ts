@@ -5208,7 +5208,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   // known struct for `.field` to typecheck — the anonymous-object-type case
   // stays the separate struct-synthesis gap, no worse than the prior drop.)
   if ((node.id?.type === 'ObjectPattern' || node.id?.type === 'ArrayPattern') && init) {
-    const bindings = destructureBindings(node.id)
+    const bindings = destructureBindings(node.id, (value) => constantDefault(value, ctx))
     if (bindings !== undefined) {
       const synthName = `__pyDestr${ctx.hookDestructureCounter}`
       const synthNode = {
@@ -5238,7 +5238,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   // vocab: fail loudly, naming the working shapes.
   if ((node.id?.type === 'ObjectPattern' || node.id?.type === 'ArrayPattern') && init) {
     ctx.warnings.push(
-      'Component-body destructuring in this shape is not lowered to native — plain names, nested patterns, holes and a trailing array rest lower (`const { a: { b }, c } = …`, `const [x, , z, ...rest] = …`), but not a default value (`= 7`), an object rest (`...others`) or a computed key. Bind explicitly instead (`const a = o().a` / `const first = xs()[0]`); the declaration was skipped and its names would otherwise emit unbound.',
+      'Component-body destructuring in this shape is not lowered to native — plain names, nested patterns, holes and a trailing array rest lower (`const { a: { b }, c = 7 } = …`, `const [x, , z, ...rest] = …`), but not a default that is worked out (`= next()`) or that belongs to a nested pattern, an object rest (`...others`) or a computed key. Bind explicitly instead (`const a = o().a` / `const first = xs()[0]`); the declaration was skipped and its names would otherwise emit unbound.',
     )
 
     return null
@@ -7114,41 +7114,20 @@ function tryFunctionDeclBody(
         ? parseTypeAnnotation(annot, ctx)
         : inferTypeFromInitial(defaultValue)
       params.push({ name: paramName, type, defaultValue })
-    } else if (p?.type === 'ObjectPattern') {
+    } else if (p?.type === 'ObjectPattern' || p?.type === 'ArrayPattern') {
       const synthName = `__p${synthParamIdx++}`
       const annot = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
       const type: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : { kind: 'unknown' }
       params.push({ name: synthName, type })
-      const props = (p.properties as AnyNode[] | undefined) ?? []
-      const allSimple =
-        props.length > 0 &&
-        props.every(
-          (pr) =>
-            pr?.type === 'Property' &&
-            staticPropKey(pr) !== undefined &&
-            pr.value?.type === 'Identifier',
-        )
-      if (allSimple) {
-        for (const pr of props) {
-          const key = staticPropKey(pr as AnyNode) as string
-          const local = (pr as AnyNode).value.name as string
-          destructurePrelude.push({
-            kind: 'let',
-            name: local,
-            expr: {
-              kind: 'member',
-              object: madeIdentifier(synthName),
-              property: key,
-            },
-          })
-        }
-      } else {
+      const bindings = destructureBindings(p, (value) => parseExpr(value, ctx))
+      for (const [local, path] of bindings ?? []) destructurePrelude.push({ kind: 'let', name: local, expr: destructureAccess(synthName, path) })
+      if (bindings === undefined) {
         ctx.warnings.push(
-          'Destructured parameter with a rest element / nested pattern was not lowered — use simple keys (`({ a, b }: T) => …`).',
+          `[${locOf(p, ctx)}] A parameter with an object \`...rest\`, a computed name or a default of a nested pattern was not lowered. Take a plain parameter and read its fields (\`(p: T) => p.a.b\`).`,
         )
       }
     }
-    // Array patterns + other shapes: skip (unchanged behavior).
+    // Other shapes: skip.
   }
 
   // Return type annotation, if any. oxc carries it on `arrow.returnType.typeAnnotation`.
@@ -7296,13 +7275,12 @@ function parseStatements(block: AnyNode, ctx: ParseCtx, scope: AnyNode = block):
       out.push(...copies)
       continue
     }
-    // `const { a, b: { c } } = o`, `const [d, , ...e] = o`: `o` once, then a `let` for each name. A default is only used for
-    // `undefined`, which a platform cannot tell from `null`.
+    // `const { a, b: { c = 1 } } = o`, `const [d, , ...e] = o`: `o` once, then a `let` for each name.
     const declarator = stmt.type === 'VariableDeclaration' ? (stmt.declarations as AnyNode[])[0] : undefined
     if (declarator?.init && declarator.id.type !== 'Identifier') {
-      const parts = destructureBindings(declarator.id)
+      const parts = destructureBindings(declarator.id, (value) => parseExpr(value, ctx))
       if (parts === undefined) {
-        out.push(refusedStatement('a default (`{ a = 1 }`), an object `...rest` and a computed name have no form in a pattern there. Take the fields one by one: `const a = o.a ?? 1`.', stmt, ctx))
+        out.push(refusedStatement('an object `...rest`, a computed name and a default of a nested pattern (`{ a: { b } = c }`) have no form in a pattern there. Take the fields one by one: `const b = o.a.b`.', stmt, ctx))
         continue
       }
       const whole = `__pyDestr${ctx.hookDestructureCounter++}`
@@ -9034,43 +9012,22 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // names (`pairs.map({ k })` — uncompilable) with no warning. Warn
         // loudly; the fix is a plain param + member/index reads.
         //
-        // An OBJECT pattern whose properties are plain field reads (`({ title, done }) =>`, renames included) DOES
-        // lower: the parameter gets a synthesized name and each local is aliased to a member read on it for the
-        // body's scope (`title` → `__p0.title`), through the same scoped alias map a plugin alias uses — so a nested
-        // binding of the same name still hides it. This is the commonest destructure in JSX (`<For>` items, `.map`
-        // callbacks). Defaults, rest, nested and computed keys, and every ARRAY pattern keep the warning: their
-        // native meaning is not a plain member read (a default needs a nullish test; tuple vs list access differs).
-        const plainObjectFields = (p: AnyNode): { local: string; field: string }[] | null => {
-          if (p.type !== 'ObjectPattern') return null
-          const out: { local: string; field: string }[] = []
-          for (const prop of p.properties as AnyNode[]) {
-            if (prop.type !== 'Property' && prop.type !== 'ObjectProperty') return null
-            if (prop.computed === true) return null
-            const key = prop.key as AnyNode
-            const value = prop.value as AnyNode
-            if (key?.type !== 'Identifier' || value?.type !== 'Identifier') return null
-            out.push({ local: value.name as string, field: key.name as string })
-          }
-
-          return out
-        }
+        // An OBJECT pattern DOES lower: the parameter gets a synthesized name and each local is aliased to a read on it
+        // for the body's scope (`title` → `__p0.title`), through the same scoped alias map a plugin alias uses, so a
+        // nested binding of the same name still hides it. This is the commonest destructure in JSX (`<For>` items, `.map`
+        // callbacks). An alias is read at every use, so a default must be a constant. An ARRAY pattern keeps the warning:
+        // tuple and list access differ.
         const paramNodes = node.params as AnyNode[]
         const loweredPatterns = new Map<AnyNode, string>()
         paramNodes.forEach((p) => {
-          const fields = plainObjectFields(p)
-          if (fields !== null) {
+          const bindings = p.type === 'ObjectPattern' ? destructureBindings(p, (value) => constantDefault(value, ctx)) : undefined
+          if (bindings !== undefined) {
             const synth = `__p${ctx.destructuredParamSeq++}`
             loweredPatterns.set(p, synth)
-            for (const f of fields) {
-              ctx.pluginAliases.set(f.local, {
-                kind: 'member',
-                object: madeIdentifier(synth),
-                property: f.field,
-              })
-            }
+            for (const [local, path] of bindings) ctx.pluginAliases.set(local, destructureAccess(synth, path))
           } else if (p.type === 'ArrayPattern' || p.type === 'ObjectPattern') {
             ctx.warnings.push(
-              `[${locOf(node, ctx)}] A destructured callback parameter (\`([a, b]) =>\` / \`({ a = 1, ...rest }) =>\`) is not supported in native (PMTC) — take a plain parameter and read fields/indices (\`(pair) => pair.a\`). A plain object pattern (\`({ a, b: c }) =>\`) is supported.`,
+              `[${locOf(node, ctx)}] A destructured callback parameter (\`([a, b]) =>\` / \`({ a, ...rest }) =>\` / \`({ a = next() }) =>\`) is not supported in native (PMTC) — take a plain parameter and read fields/indices (\`(pair) => pair.a\`). An object pattern (\`({ a, b: { c = 1 } }) =>\`) is supported.`,
             )
           }
         })
@@ -9994,8 +9951,8 @@ function parseJsxChild(node: AnyNode, ctx: ParseCtx): ChildIR | null {
   return null
 }
 
-/** One step from a destructured container to a binding: a field, an index, or a trailing array rest. */
-export type DestructureStep = { field: string } | { index: number } | { sliceFrom: number }
+/** One step from a destructured container to a binding: a field, an index, a trailing array rest, or a default. */
+export type DestructureStep = { field: string } | { index: number } | { sliceFrom: number } | { orElse: ExprIR }
 
 /**
  * Every local a destructuring pattern binds, as a path from the destructured
@@ -10003,16 +9960,20 @@ export type DestructureStep = { field: string } | { index: number } | { sliceFro
  * `f`: `.d[2]`; a trailing `...rest` in an ARRAY pattern is `.slice(n)`, which
  * is what JS produces. Returns `undefined` for a shape an alias cannot express
  * faithfully, so the caller bails the WHOLE pattern rather than half-binding:
- * an OBJECT rest (a new object without the named keys), a default (JS applies
- * it only for `undefined`, which native cannot tell apart from `null`), a
- * computed key, or an empty pattern.
+ * an OBJECT rest (a new object without the named keys), a default of a nested
+ * pattern, a computed key, or an empty pattern. `defaultOf` gives the value of a
+ * name's default, or undefined for one that this place cannot read.
  */
-export function destructureBindings(pattern: AnyNode): Map<string, DestructureStep[]> | undefined {
+export function destructureBindings(pattern: AnyNode, defaultOf?: (value: AnyNode) => ExprIR | undefined): Map<string, DestructureStep[]> | undefined {
   const out = new Map<string, DestructureStep[]>()
   const walk = (p: AnyNode, path: DestructureStep[]): boolean => {
     if (p?.type === 'Identifier') {
       out.set(p.name as string, path)
       return true
+    }
+    if (p?.type === 'AssignmentPattern' && p.left.type === 'Identifier') {
+      const orElse = defaultOf?.(p.right)
+      return orElse !== undefined && walk(p.left, [...path, { orElse }])
     }
     if (p?.type === 'ObjectPattern') {
       const props = (p.properties as AnyNode[] | undefined) ?? []
@@ -10209,6 +10170,18 @@ const moduleInstances = (program: AnyNode): string[] =>
     return (declaration.declarations as AnyNode[]).flatMap((d) => (d.id?.type === 'Identifier' && unwrapTypeLayers(d.init as AnyNode | undefined)?.type === 'CallExpression' ? [d.id.name as string] : []))
   })
 
+/** `1`, `-1`, `'a'`, `` `a` ``, `true`, and a list of those. */
+function isConstantValue(value: AnyNode): boolean {
+  if (value.type === 'Literal') return ['number', 'string', 'boolean'].includes(typeof value.value)
+  if (value.type === 'TemplateLiteral') return value.expressions.length === 0
+  if (value.type === 'UnaryExpression') return value.operator !== 'delete' && isConstantValue(value.argument)
+
+  return value.type === 'ArrayExpression' && value.elements.every((el: AnyNode | null) => el !== null && isConstantValue(el))
+}
+
+/** The default of a name that is read again at every use, so it must be the same value each time. */
+const constantDefault = (value: AnyNode, ctx: ParseCtx): ExprIR | undefined => (isConstantValue(value) ? parseExpr(value, ctx) : undefined)
+
 /** The IR for reading a destructured binding: its container followed by each step. */
 const destructureAccess = (container: string, path: readonly DestructureStep[]): ExprIR => readPath(madeIdentifier(container), path)
 
@@ -10219,6 +10192,7 @@ function readPath(from: ExprIR, path: readonly DestructureStep[]): ExprIR {
     if ('field' in step) e = { kind: 'member', object: e, property: step.field }
     else if ('index' in step)
       e = { kind: 'index', object: e, index: { kind: 'literal', value: step.index }, destructured: true }
+    else if ('orElse' in step) e = { kind: 'logical', op: '??', left: e, right: cloneIr(step.orElse), isPatternDefault: true }
     else e = { kind: 'call', callee: { kind: 'member', object: e, property: 'slice' }, args: [{ kind: 'literal', value: step.sliceFrom }] }
   }
 

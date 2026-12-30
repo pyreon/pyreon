@@ -198,6 +198,7 @@ import {
   recordObservation,
   rewriteObjectMapCall,
   OBJECT_IS_NUMBERS,
+  refusedPatternDefault,
   pairRead,
   rewriteObjectIs,
   rewriteObjectKeys,
@@ -6356,6 +6357,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // where JS's `??` binds looser: the whole is parenthesized, and so is an
       // operand whose own top-level operator is one of those (coalesce-operand.ts).
       if (e.op === '??') {
+        const refused = refusedPatternDefault(e, _kotlinExprInferCtx)
+        if (refused !== undefined) throw new Error(`[Pyreon] ${refused}`)
         // `x ?? null` (the web's undefined → null) is just `x` natively: one nullable stands for both, and kotlinc
         // flags `x ?: null` ("right operand of elvis operator is useless if it is null").
         if (e.right.kind === 'literal' && e.right.value === null) return emitKotlinExpr(e.left, indent)

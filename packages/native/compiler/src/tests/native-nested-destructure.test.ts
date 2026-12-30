@@ -74,8 +74,8 @@ describe('nested / hole / rest destructuring at component scope', () => {
   it('what an alias cannot express still warns by name and never half-binds', () => {
     for (const bad of [
       'const { score, ...others } = profile()',
-      'const { score = 1 } = profile()',
-      'const [h = 0] = xs()',
+      'const { score = xs().length } = profile()',
+      'const { user: { name } = { name: \'a\' } } = profile()',
     ]) {
       const src = SRC.replace(/  const \{ user: [^\n]*\n  const \[head[^\n]*\n/, `  ${bad}\n`).replace(
         /<Stack>[\s\S]*<\/Stack>/,
