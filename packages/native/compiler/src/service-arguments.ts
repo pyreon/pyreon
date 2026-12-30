@@ -16,7 +16,7 @@
 import { activeRegistries } from './active-registries'
 import { madeIdentifier } from './binding'
 import { rootReceiverName } from './expr-lowering'
-import { mayHaveEffect, reorderChangesEffects } from './expr-utils'
+import { inSourceOrder } from './evaluation-order'
 import { inferType, type InferenceCtx } from './infer-type'
 import { resolveComponentScopes, type ScopeBinding } from './scope-resolve'
 import type { RuntimeStruct, ServiceDescriptor, ServiceParam } from './services'
@@ -282,7 +282,7 @@ function returnedOnly(stmts: readonly StatementIR[]): ExprIR | undefined {
  * JavaScript runs the literal's values in the order written. Kotlin takes named arguments in any order, so it keeps
  * that order. Swift's memberwise initialiser takes the struct's field order, so when that would move two effectful
  * values, they are bound first, in the literal's order (the rule the object-literal emit follows,
- * `reorderChangesEffects`).
+ * `inSourceOrder`).
  */
 export function runtimeStructValue(
   struct: RuntimeStruct,
@@ -304,16 +304,11 @@ export function runtimeStructValue(
   const valueOf = (f: { name: string; value: ExprIR }): string =>
     valueFor({ where: `field \`${f.name}\` of ${at}`, emit }, typeOf(f.name), f.value)
   if (emit.target === 'kotlin') return `${struct.name}(${lit.fields.map((f) => `${f.name} = ${valueOf(f)}`).join(', ')})`
-  const ordered = struct.fields.flatMap((s) => lit.fields.filter((f) => f.name === s.name))
-  if (!reorderChangesEffects(lit.fields, ordered)) {
-    return `${struct.name}(${ordered.map((f) => `${f.name}: ${valueOf(f)}`).join(', ')})`
-  }
   // Only effectful values are bound: a closure stays inline, where the parameter type gives its own parameters a type.
-  const local = new Map(lit.fields.filter((f) => mayHaveEffect(f.value)).map((f, i) => [f.name, `__arg${i}`]))
-  const binds = lit.fields.filter((f) => local.has(f.name)).map((f) => `let ${local.get(f.name)!} = ${valueOf(f)}`)
-  const args = ordered.map((f) => `${f.name}: ${local.get(f.name) ?? valueOf(f)}`)
+  const values = inSourceOrder('swift', lit.fields.map((f) => ({ key: f.name, value: f.value })))
+  const args = struct.fields.flatMap((s) => lit.fields.filter((f) => f.name === s.name).map((f) => `${f.name}: ${values.of(f.name, valueOf(f))}`))
 
-  return `{ ${binds.join('; ')}; return ${struct.name}(${args.join(', ')}) }()`
+  return values.call(`${struct.name}(${args.join(', ')})`)
 }
 
 /** References (the identifier nodes) where a nested binding hides the service of that name. */
