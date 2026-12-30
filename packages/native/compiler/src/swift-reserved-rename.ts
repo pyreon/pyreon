@@ -207,13 +207,16 @@ export abstract class Renamer {
       MemberExpression: (n) => {
         this.visit(n.object)
         if (n.computed) this.visit(n.property)
-        else this.namespaceMember(n.object, n.property)
+        else this.namespaceMember(n.object, n.property, false)
       },
-      JSXMemberExpression: (n) => this.visit(n.object),
+      JSXMemberExpression: (n) => {
+        this.visit(n.object)
+        this.namespaceMember(n.object, n.property, false)
+      },
       // `typeof M.x`: a value path whose members are not bindings of this file.
       TSQualifiedName: (n) => {
         this.visit(n.left)
-        this.namespaceMember(n.left, n.right)
+        this.namespaceMember(n.left, n.right, false)
       },
       Property: (n) => this.property(n),
       TSImportType: (n) => this.importType(n),
@@ -249,8 +252,8 @@ export abstract class Renamer {
     if ((id?.type === 'Identifier' || id?.type === 'JSXIdentifier') && names.has(id.name)) this.edit(id, id.name, names.get(id.name)!)
   }
 
-  /** `M.Task` where `M` is a namespace import of an app module: the member is the sibling's (renamed) name. */
-  protected abstract namespaceMember(object: Node, member: Node): void
+  /** `M.Task` where `M` is a namespace import of an app module: the member is the sibling's (renamed) name, of a type or of a value. */
+  protected abstract namespaceMember(object: Node, member: Node, isType: boolean): void
 
   /** `import('./models').Task`: the sibling's export, renamed as an import of it is. `head` is the name after the import. */
   protected abstract importTypeName(spec: string, head: Node): void
@@ -268,10 +271,10 @@ export abstract class Renamer {
     if (n?.type === 'Identifier') this.renameIf(n, this.b.types)
     else if (n?.type === 'TSQualifiedName') {
       this.typePosition(n.left)
-      this.namespaceMember(n.left, n.right)
+      this.namespaceMember(n.left, n.right, true)
     } else if (n?.type === 'MemberExpression' && !n.computed) {
       this.typePosition(n.object)
-      this.namespaceMember(n.object, n.property)
+      this.namespaceMember(n.object, n.property, true)
     }
   }
 

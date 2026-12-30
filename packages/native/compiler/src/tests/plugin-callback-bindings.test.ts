@@ -242,7 +242,7 @@ describe('callback binding extension contracts', () => {
     }
   })
 
-  it('exposes module-item validators and follows renamed payload links without naming a library', () => {
+  it('exposes module-item validators without naming a library', () => {
     const seen: string[] = []
     const c = createCompiler({
       plugins: [
@@ -260,13 +260,6 @@ describe('callback binding extension contracts', () => {
           },
           items: {
             unit: {
-              bindings: {
-                names: (item) => [item.name],
-                reserved: () => [],
-                rename: (item, renames) => {
-                  item.name = renames.get(item.name) ?? item.name
-                },
-              },
               fieldValidators: {
                 declaredBy: 'defineUnit',
                 fields: () => ['label'],
@@ -281,10 +274,6 @@ describe('callback binding extension contracts', () => {
           decls: {
             box: {
               ...box,
-              rename(d, renames) {
-                const payload = d.payload as unknown as { unit: string }
-                payload.unit = renames.get(payload.unit) ?? payload.unit
-              },
               swift(d, ctx) {
                 return inspect(d, ctx)
               },
@@ -302,11 +291,10 @@ describe('callback binding extension contracts', () => {
       expect(ctx.fieldValidators('missing')).toBeUndefined()
       expect(ctx.fieldValidatorsAdvice()).toBe('defineUnit')
       seen.push(provider!.body('label', 'v'))
-      expect(d.payload.unit).not.toBe('Unit')
       return ctx.target === 'swift' ? box.swift(d, ctx) : (box.kotlin(d, ctx) as string)
     }
     const src =
-      `type Unit = { label: string }; const Unit = defineUnit(); ` + source('<Text>x</Text>')
+      `const Unit = defineUnit(); ` + source('<Text>x</Text>')
     for (const target of ['swift', 'kotlin'] as const) c.transform(src, { target })
     expect(seen[0]).toContain('.swiftCheck(label, v)')
     expect(seen[1]).toContain('.kotlinCheck(label, v)')
@@ -315,14 +303,13 @@ describe('callback binding extension contracts', () => {
   it('rejects malformed binding hooks and ambiguous lifecycle placement at load time', () => {
     for (const [field, value] of [
       ['iteration', 1],
-      ['rename', true],
       ['valueBinding', {}],
       ['lifecycle', { earlyOrder: NaN }],
       ['lifecycle', { earlyOrder: 0, tailOrder: 2 }],
     ] as const) {
       expect(() =>
         assertPluginShape({ ...plugin, decls: { box: { ...box, [field]: value } } }),
-      ).toThrow(/iteration|rename|valueBinding|earlyOrder/)
+      ).toThrow(/iteration|valueBinding|earlyOrder/)
     }
     expect(() => assertPluginShape(plugin)).not.toThrow()
   })

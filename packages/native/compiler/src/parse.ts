@@ -122,7 +122,6 @@ import type {
 import { collectDeclaredTypeNames, liftInlineObjectStructs } from './inline-object-structs'
 import { liftModuleInlineObjectTypes } from './module-inline-object-types'
 import { liftSlotParamStructs, planViewBlock, unparenExpr } from './render-slots'
-import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
 import { rootReceiverName } from './expr-lowering'
 import { optionalLiteralCasts, propertyWrittenLocals, typeShapeKey, lowerRouteParams } from './expr-utils'
@@ -991,11 +990,6 @@ function parsePyreonClassic(
   recordScanState(result, ctx.pluginState)
   recordParsedText(result, ctx.source)
   recordDecodeEvidence(result, decodeTypes.evidence)
-  // `const Pet = …` beside `type Pet = …` is two namespaces in TypeScript and
-  // one on native — the value is renamed so the pair compiles (a feature's
-  // alias, a schema binding and a plain const alike). See
-  // value-type-namespaces.ts.
-  disambiguateValueTypeNames(result)
 
   return result
 }

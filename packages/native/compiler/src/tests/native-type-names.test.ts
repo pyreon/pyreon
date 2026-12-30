@@ -84,6 +84,33 @@ export function App() { const c = signal<Card>({ title: 'x' }); return <Card car
     },
     types: both({ 'Card.tsx': ['Card_Card'], 'App.tsx': [] }),
   },
+  'a type and a constant of the same name, which other files import': {
+    files: {
+      'mode.tsx': `export type Mode = 'light' | 'dark'
+export const Mode: Mode = 'dark'
+export type Limits = { max: number }
+export const Limits: Limits = { max: 10 }`,
+      'index.ts': `export { Mode, Limits as Bounds } from './mode'`,
+      'Named.tsx': `${HEAD}import { Limits, Mode } from './mode'
+const isOver = (n: number, limits: Limits): boolean => n > limits.max
+export function Named() { const m = signal<Mode>(Mode); return <Text>{m()}{isOver(11, Limits) ? 'over' : 'under'}{Limits.max}</Text> }`,
+      'Barrel.tsx': `${HEAD}import { Bounds, Mode as First } from './index'
+import * as All from './mode'
+const twice = (limits: Bounds): number => limits.max * 2
+export function Barrel() { const m = signal<First>(First); const Limits = 3; return <Text>{m()}{twice(Bounds)}{All.Limits.max}{Limits}</Text> }`,
+    },
+    types: both({ 'mode.tsx': ['Limits', 'Mode'], 'Named.tsx': [], 'Barrel.tsx': [] }),
+  },
+  'a constant with the name of a type of another file': {
+    files: {
+      'types.tsx': `export interface Row { title: string }
+export const titleOf = (row: Row): string => row.title`,
+      'App.tsx': `${HEAD}import { titleOf } from './types'
+export const Row = 'none'
+export function App() { return <Text>{titleOf({ title: Row })}</Text> }`,
+    },
+    types: both({ 'types.tsx': ['Row'], 'App.tsx': [] }),
+  },
   'a type under other names, through a barrel and in an import': {
     files: {
       'types.ts': `export interface Row { title: string }
@@ -175,6 +202,20 @@ describe('each type of an app has one native name', () => {
       expect(code).toContain('// Pyreon: `Mode$` → `Mode_`:')
       expect(warnings.join('\n')).toContain('Mode$')
       expect(warnings.join('\n')).not.toContain('Mode_')
+    }
+  })
+
+  it('a constant that gives way to a type keeps it from no name, and a message has the name in the file', () => {
+    const files = {
+      'A.tsx': `${HEAD}type Mode = 'a' | 'b'\nconst ModeValue = 1\nconst Mode: Mode = 'a'\nexport function A() { const m = signal<Mode>(Mode); return <Text>{m()}{ModeValue}{Mode.nothing()}</Text> }`,
+    }
+    for (const target of TARGETS) {
+      const { code, warnings } = compile(files, target)['A.tsx']!
+      expect(typesIn(code)).toEqual(['Mode'])
+      expect(code).toMatch(/(?:let|val) ModeValue2\b/)
+      expect(code).toMatch(/(?:let|val) ModeValue\b/)
+      expect(warnings.join('\n')).toContain('Mode.nothing')
+      expect(warnings.join('\n')).not.toContain('ModeValue2')
     }
   })
 

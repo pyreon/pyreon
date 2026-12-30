@@ -11,6 +11,9 @@
  *   - with the name of its file at the end where another type or a component has that name already (`Props_Card`). Of
  *     several types the only exported one keeps its name.
  *
+ * A constant gives way to a type: `const Book = s.object({ … })` beside `type Book` is `BookValue`, wherever an import
+ * names it. The type is what other files write down, and what a decoder takes.
+ *
  * An import under another name (`import type { Item as Row }`) reads as the import of the type itself: there is no second
  * name for a type in native code. A message has the names of the file, as after every other step that writes it anew
  * (`source-trace.ts`).
@@ -26,19 +29,27 @@ import { type RenamedBindings, Renamer } from './swift-reserved-rename'
 // oxlint-disable-next-line typescript/no-explicit-any
 type Node = any
 
+interface DeclaredValue {
+  /** Whether it is a constant and no function: one that gives way to a type of its name. */
+  readonly isConstant: boolean
+  readonly isExported: boolean
+}
+
 /** What one file declares at its top level, as far as the names of types go. */
 interface FileNames {
   /** Each type, and whether another file can import it. */
   readonly types: ReadonlyMap<string, boolean>
   /** The types that are values as well: an `enum`. */
   readonly enums: ReadonlySet<string>
-  readonly values: ReadonlySet<string>
+  readonly values: ReadonlyMap<string, DeclaredValue>
 }
 
-/** What native code calls the types of an app. */
+/** What native code calls the types of an app, and the constants that share a name with one. */
 export interface TypeNames {
   /** The name of the type `name` of the file at `path`; `undefined` when that file declares no such type. */
   readonly of: (path: string, name: string) => string | undefined
+  /** The name of the value `name` of the file at `path`, where it is another one than the author's. */
+  readonly ofValue: (path: string, name: string) => string | undefined
   /** Text with none of these, and with nothing imported under another name, has its native names already. */
   readonly others: ReadonlySet<string>
 }
@@ -69,20 +80,36 @@ function statementsOf({ path, source }: AppFile): readonly Node[] {
 
 const nameOf = (id: Node): string => (id.name ?? id.value) as string
 
+const FUNCTIONS: ReadonlySet<string> = new Set(['ArrowFunctionExpression', 'FunctionExpression'])
+
+/** What a declaration sets a name to, without the marks that only TypeScript reads. */
+function withoutMarks(init: Node): Node {
+  let value = init
+  while (value?.expression !== undefined && /^(?:TS|Parenthesized)/.test(value.type)) value = value.expression
+
+  return value
+}
+
 function declaredBy(body: readonly Node[]): FileNames {
   const types = new Map<string, boolean>()
   const enums = new Set<string>()
-  const values = new Set<string>()
-  const exported = new Set<string>()
+  const values = new Map<string, DeclaredValue>()
+  const listed: { name: string; isType: boolean }[] = []
   for (const stmt of body) {
     const d = stmt.declaration ?? stmt
-    if (stmt.type === 'ExportNamedDeclaration' && !stmt.source) for (const sp of stmt.specifiers as Node[]) exported.add(nameOf(sp.local))
+    const isExported = stmt.type === 'ExportNamedDeclaration' && Boolean(stmt.declaration)
+    if (stmt.type === 'ExportNamedDeclaration' && !stmt.source) for (const sp of stmt.specifiers as Node[]) listed.push({ name: nameOf(sp.local), isType: stmt.exportKind === 'type' || sp.exportKind === 'type' })
     if (TYPE_DECLARATIONS.has(d.type)) {
-      types.set(d.id.name, stmt.declaration !== undefined || types.get(d.id.name) === true)
+      types.set(d.id.name, isExported || types.get(d.id.name) === true)
       if (d.type === 'TSEnumDeclaration') enums.add(d.id.name)
-    } else for (const { id } of d.type === 'VariableDeclaration' ? (d.declarations as Node[]) : [d]) if (id?.type === 'Identifier') values.add(id.name)
+    } else if (d.type === 'VariableDeclaration') {
+      for (const { id, init } of d.declarations as Node[]) if (id.type === 'Identifier') values.set(id.name, { isConstant: !FUNCTIONS.has(withoutMarks(init)?.type), isExported })
+    } else if (d.id?.type === 'Identifier') values.set(d.id.name, { isConstant: false, isExported })
   }
-  for (const name of exported) if (types.has(name)) types.set(name, true)
+  for (const { name, isType } of listed) {
+    if (types.has(name)) types.set(name, true)
+    if (values.has(name) && !isType) values.set(name, { ...values.get(name)!, isExported: true })
+  }
 
   return { types, enums, values }
 }
@@ -153,13 +180,15 @@ function typeNames(files: readonly AppFile[], target: string): TypeNames {
   const texts = files.map((file) => ({ file, types: new Set(namesIn(file.source, DECLARES_TYPE)), values: new Set(namesIn(file.source, DECLARES_VALUE)) }))
   const times = new Map<string, number>()
   for (const { types } of texts) for (const name of types) times.set(nativeName(name, target), (times.get(nativeName(name, target)) ?? 0) + 1)
-  const inValues = new Set(texts.flatMap(({ values }) => [...values]).filter((name) => times.has(name)))
+  const isType = (name: string): boolean => times.has(nativeName(name, target))
+  const inValues = new Set(texts.flatMap(({ values }) => [...values].filter(isType).map((name) => nativeName(name, target))))
   const isShared = (native: string): boolean => times.get(native)! > 1 || inValues.has(native)
   const parsed = texts
-    .filter(({ types, values }) => [...types].some((name) => nativeName(name, target) !== name || isShared(nativeName(name, target))) || [...values].some((name) => inValues.has(name)))
+    .filter(({ types, values }) => [...types].some((name) => nativeName(name, target) !== name || isShared(nativeName(name, target))) || [...values].some(isType))
     .map(({ file }) => ({ path: file.path, names: declaredBy(statementsOf(file)) }))
 
-  const values = new Set(parsed.flatMap(({ names }) => [...names.values]))
+  // A constant does not keep a type from its name.
+  const values = new Set(parsed.flatMap(({ names }) => [...names.values].flatMap(([name, { isConstant }]) => (isConstant ? [] : [name]))))
   const byName = new Map<string, OneType[]>()
   for (const { path, names } of parsed) {
     for (const [name, isExported] of names.types) {
@@ -167,8 +196,10 @@ function typeNames(files: readonly AppFile[], target: string): TypeNames {
       byName.set(native, [...(byName.get(native) ?? []), { path, name, isExported }])
     }
   }
-  const isTaken = (name: string): boolean => times.has(name) || texts.some((text) => text.values.has(name))
+  let words: Set<string> | undefined
+  const isTaken = (name: string): boolean => (words ??= new Set(files.flatMap(({ source }) => source.match(WORDS) ?? []))).has(name)
   const nativeOf = new Map<string, string>()
+  const nativeOfValue = new Map<string, string>()
   const others = new Set(files.flatMap(({ source }) => namesIn(source, EXPORT_LISTS).flatMap((list) => namesIn(list, /\bas\s+([\p{ID_Continue}$]+)/gu))))
   for (const [native, types] of byName) {
     const keeper = values.has(native) ? undefined : types.length === 1 ? types[0] : keeperOf(native, types)
@@ -179,9 +210,25 @@ function typeNames(files: readonly AppFile[], target: string): TypeNames {
       if (name !== type.name) others.add(type.name)
     }
   }
+  const constants = new Set<string>()
+  for (const { path, names } of parsed) {
+    for (const [name, { isConstant }] of names.values) {
+      if (!isConstant || !byName.has(nativeName(name, target))) continue
+      const stem = `${localBase(name)}Value`
+      let native = stem
+      for (let number = 2; isTaken(native) || constants.has(native); number++) native = `${stem}${number}`
+      constants.add(native)
+      nativeOfValue.set(`${pathKey(path)}#${name}`, native)
+      others.add(name)
+    }
+  }
   const inTexts = new Map(texts.map(({ file, types }) => [pathKey(file.path), types]))
 
-  return { others, of: (path, name) => nativeOf.get(`${pathKey(path)}#${name}`) ?? (inTexts.get(pathKey(path))?.has(name) === true ? name : undefined) }
+  return {
+    others,
+    ofValue: (path, name) => nativeOfValue.get(`${pathKey(path)}#${name}`),
+    of: (path, name) => nativeOf.get(`${pathKey(path)}#${name}`) ?? (inTexts.get(pathKey(path))?.has(name) === true ? name : undefined),
+  }
 }
 
 /**
@@ -207,49 +254,69 @@ export function typeNamesOfApp(source: string, filename: string | undefined, tar
 
 const fileAt = (source: string, filename = 'input.tsx'): AppFile => ({ path: isAbsolute(filename) ? filename : resolve(filename), source })
 
-/** A type that an export leads to: its native name, and whether a value has the same export. */
-interface ExportedType {
-  readonly native: string
-  readonly isValueToo: boolean
+/** What an export of the app leads to, each half with its native name. */
+interface Exported {
+  /** The name the declaration has in its file. */
+  readonly name: string
+  readonly type: string | undefined
+  readonly value: string | undefined
+  /** An `enum`: a type and a value in one. */
+  readonly isEnum: boolean
 }
 
-type ExportOf = (spec: string, name: string) => ExportedType | undefined
+type ExportOf = (spec: string, name: string) => Exported | undefined
 
-/** What a file calls the types it can name. */
+/** What a file calls the types and constants that it can name. */
 interface FileTypes extends RenamedBindings {
-  /** Each type that has a name in the file, its own ones and the imported ones. */
-  readonly all: ReadonlyMap<string, ExportedType>
+  /** Each name of the file that means something of the app, its own ones and the imported ones. */
+  readonly all: ReadonlyMap<string, Exported>
   /** The namespace imports, each with its module. */
   readonly spaces: ReadonlyMap<string, string>
+  /** The names that a type reads the type of (`typeof Book`): an import of types alone can name a value for that. */
+  readonly typeofs: ReadonlySet<string>
   /** The new names of the types that it declares. */
   readonly declared: readonly string[]
 }
 
-function typesOf(path: string, body: readonly Node[], names: TypeNames, exportOf: ExportOf): FileTypes {
+/** The name for a value that an import or an export calls `name`: one that it has from the author alone stays. */
+const valueName = (name: string, { name: declared, value }: Exported): string => (name === declared ? (value ?? name) : name)
+
+/** `found` for an import or an export of types alone: its value only where nothing else has the name, or `typeof` reads it. */
+const inTypes = (found: Exported, name: string, typeofs: ReadonlySet<string>): Exported => (found.type === undefined || typeofs.has(name) ? found : { ...found, value: undefined })
+
+function typesOf({ path, source }: AppFile, body: readonly Node[], names: TypeNames, exportOf: ExportOf): FileTypes {
   const own = declaredBy(body)
-  const all = new Map<string, ExportedType>()
+  const all = new Map<string, Exported>()
   const spaces = new Map<string, string>()
   const types = new Map<string, string>()
   const values = new Map<string, string>()
-  const add = (name: string, type: ExportedType, isEnum: boolean): void => {
-    all.set(name, type)
-    if (type.native === name) return
-    types.set(name, type.native)
-    if (isEnum) values.set(name, type.native)
+  const typeofs = new Set(namesIn(source, /\btypeof\s+([\p{ID_Start}$_][\p{ID_Continue}$]*)/gu))
+  const add = (name: string, found: Exported): void => {
+    all.set(name, found)
+    if (found.type !== undefined && found.type !== name) types.set(name, found.type)
+    const value = found.isEnum ? found.type! : valueName(name, found)
+    if (value !== name) values.set(name, value)
   }
-  for (const name of own.types.keys()) add(name, { native: names.of(path, name) ?? name, isValueToo: own.values.has(name) }, own.enums.has(name))
+  for (const name of new Set([...own.types.keys(), ...own.values.keys()])) add(name, declaredAs(path, name, own, names))
   const declared = [...types.values()]
   for (const stmt of body) {
     if (stmt.type !== 'ImportDeclaration') continue
     for (const sp of stmt.specifiers as Node[]) {
       if (sp.type === 'ImportNamespaceSpecifier') spaces.set(sp.local.name, stmt.source.value)
       const found = sp.type === 'ImportSpecifier' ? exportOf(stmt.source.value, nameOf(sp.imported)) : undefined
-      // A type that is no value is named in no value, so this is about an `enum`.
-      if (found !== undefined) add(sp.local.name, found, !found.isValueToo && stmt.importKind !== 'type' && sp.importKind !== 'type')
+      if (found !== undefined) add(sp.local.name, stmt.importKind === 'type' || sp.importKind === 'type' ? inTypes(found, sp.local.name, typeofs) : found)
     }
   }
 
-  return { all, spaces, declared, types, values }
+  return { all, spaces, typeofs, declared, types, values }
+}
+
+/** What the name `name` of the file at `path` means, which declares `own`. */
+function declaredAs(path: string, name: string, own: FileNames, names: TypeNames): Exported {
+  const isEnum = own.enums.has(name)
+  const value = own.values.has(name) ? (names.ofValue(path, name) ?? name) : undefined
+
+  return { name, type: own.types.has(name) ? (names.of(path, name) ?? name) : undefined, value, isEnum }
 }
 
 class TypeRenamer extends Renamer {
@@ -263,14 +330,20 @@ class TypeRenamer extends Renamer {
     super(file)
   }
 
-  protected namespaceMember(object: Node, member: Node): void {
-    const spec = object?.type === 'Identifier' ? this.file.spaces.get(object.name) : undefined
-    if (spec !== undefined && member?.type === 'Identifier') this.importTypeName(spec, member)
+  protected namespaceMember(object: Node, member: Node, isType: boolean): void {
+    const spec = this.file.spaces.get(object?.name)
+    if (spec !== undefined && typeof member?.name === 'string') this.memberOf(spec, member, isType)
   }
 
   protected importTypeName(spec: string, head: Node): void {
-    const found = this.exportOf(spec, head.name)
-    if (found !== undefined && found.native !== head.name) this.edit(head, head.name, found.native)
+    this.memberOf(spec, head, true)
+  }
+
+  private memberOf(spec: string, member: Node, isType: boolean): void {
+    const found = this.exportOf(spec, member.name)
+    if (found === undefined) return
+    const name = isType || found.isEnum ? found.type : valueName(member.name, found)
+    if (name !== undefined && name !== member.name) this.edit(member, member.name, name)
   }
 
   protected importDeclaration(n: Node): void {
@@ -282,29 +355,41 @@ class TypeRenamer extends Renamer {
   }
 
   /** The names in the braces of an import or an export: a type has its native name on both sides, and a value of that name stays beside it. */
-  private list(n: Node, typeOf: (sp: Node) => ExportedType | undefined): void {
+  private list(n: Node, meant: (sp: Node) => Exported | undefined): void {
     const isOfTypes = (n.importKind ?? n.exportKind) === 'type'
-    const all = (n.specifiers ?? []) as Node[]
-    for (const [i, sp] of all.entries()) {
-      const found = typeOf(sp)
-      if (found === undefined) continue
-      const { native } = found
-      const key = `${n.type} ${native}`
-      const isListed = this.listed.has(key)
-      this.listed.add(key)
-      if (!isListed && [sp.imported ?? sp.local, sp.exported ?? sp.local].every((id) => nameOf(id) === native)) continue
-      const isType = isOfTypes || (sp.importKind ?? sp.exportKind) === 'type'
-      const written = isType && !isOfTypes ? `type ${native}` : native
-      if (found.isValueToo && !isType) {
-        if (!isListed) this.edits.set(sp.end, { end: sp.end, text: `, type ${native}` })
-      } else if (!isListed) this.edits.set(sp.start, { end: sp.end, text: written })
-      else if (i > 0) this.edits.set(all[i - 1].end, { end: sp.end, text: '' })
-      else this.edits.set(sp.start, { end: all[1]?.start ?? sp.end, text: '' })
+    const named = ((n.specifiers ?? []) as Node[]).filter((sp) => sp.type !== 'ImportDefaultSpecifier' && sp.type !== 'ImportNamespaceSpecifier')
+    let hasOne = false
+    for (const [i, sp] of named.entries()) {
+      const text = this.specifier(n, sp, isOfTypes, meant(sp))
+      if (text !== '') {
+        hasOne = true
+        if (text !== undefined) this.edits.set(sp.start, { end: sp.end, text })
+      } else if (hasOne) this.edits.set(named[i - 1].end, { end: sp.end, text })
+      else this.edits.set(sp.start, { end: named[i + 1]?.start ?? sp.end, text })
     }
+  }
+
+  /** What stands for `sp` in the braces of `n`; `undefined` when it stays as it is. */
+  private specifier(n: Node, sp: Node, isOfTypes: boolean, meant: Exported | undefined): string | undefined {
+    if (meant === undefined) return undefined
+    const isType = isOfTypes || (sp.importKind ?? sp.exportKind) === 'type'
+    const mark = isType && !isOfTypes ? 'type ' : ''
+    const [first, second] = [sp.imported ?? sp.local, sp.exported ?? sp.local].map(nameOf) as [string, string]
+    const found = isType ? inTypes(meant, second, this.file.typeofs) : meant
+    const named = (from: string, to: string): string => mark + (from === to ? from : `${from} as ${to}`)
+    const parts = found.value === undefined ? [] : [named(valueName(first, found), valueName(second, found))]
+    const key = `${n.type} ${found.type}`
+    if (found.type !== undefined && !this.listed.has(key)) {
+      this.listed.add(key)
+      parts.push((parts.length > 0 && !isOfTypes ? 'type ' : mark) + found.type)
+    }
+    const text = parts.join(', ')
+
+    return text === named(first, second) ? undefined : text
   }
 }
 
-/** A source with the native name of each type, and what the author calls the types that have another one there. */
+/** A source with the native name of each type, and what the author calls whatever has another one there. */
 export interface TypeRename {
   readonly code: string
   /** Each native name in the file with the author's one. */
@@ -323,19 +408,23 @@ export function withNativeTypeNames(source: string, filename: string | undefined
     const home = isOnDisk && index.isAppImport(file.path, spec) ? index.resolve(file.path, spec) : undefined
     const found = home && index.resolveExport(home.path, name, AS_WRITTEN)
     if (found === undefined || 'reason' in found) return undefined
-    const native = names.of(found.path, found.name)
-    const isValueToo = (): boolean => declaredBy(statementsOf({ path: found.path, source: index.readModule(found.path) ?? '' })).values.has(found.name)
+    if (names.of(found.path, found.name) === undefined && names.ofValue(found.path, found.name) === undefined) return undefined
+    const own = index.memo(`declared-by\0${pathKey(found.path)}`, () => declaredBy(statementsOf({ path: found.path, source: index.readModule(found.path) ?? '' })))
 
-    return native === undefined ? undefined : { native, isValueToo: index.memo(`is-value\0${pathKey(found.path)}#${found.name}`, isValueToo) }
+    const declared = declaredAs(found.path, found.name, own, names)
+    const type = own.types.get(found.name) === true ? declared.type : undefined
+    const value = own.values.get(found.name)?.isExported === true ? declared.value : undefined
+
+    return type === undefined && value === undefined ? undefined : { ...declared, type, value }
   }
-  const types = typesOf(file.path, body, names, exportOf)
+  const types = typesOf(file, body, names, exportOf)
   const renamer = new TypeRenamer(types, exportOf)
   renamer.visit(body)
   if (renamer.edits.size === 0) return undefined
 
   return {
     code: applyEdits(source, [...renamer.edits].map(([start, e]) => ({ start, ...e }))),
-    authors: new Map([...types.types].map(([author, native]) => [native, author])),
+    authors: new Map([...types.values, ...types.types].map(([author, native]) => [native, author])),
     declared: types.declared,
   }
 }
