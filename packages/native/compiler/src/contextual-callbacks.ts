@@ -146,7 +146,7 @@ class Pass {
   file(): void {
     const ctx = this.withState(this.places.inferenceCtx(null), new Set())
     for (const md of this.places.moduleDecls) {
-      this.value(md.initial, md.type, ctx)
+      this.variable(md.initial, md.type, ctx)
       if (md.reactive === undefined && this.isUntold(md)) this.held(md.name, typeOf(md.initial, ctx))
     }
     for (const fn of this.places.helperFns) this.functionBody(fn, ctx)
@@ -207,8 +207,8 @@ class Pass {
   }
 
   private declaration(d: DeclIR, ctx: InferenceCtx): void {
-    if (d.kind === 'signal') this.value(d.initial, d.type, ctx)
-    else if (d.kind === 'value') this.value(d.expr, d.type, ctx)
+    if (d.kind === 'signal') this.variable(d.initial, d.type, ctx)
+    else if (d.kind === 'value') this.variable(d.expr, d.type, ctx)
     else if (d.kind === 'function') this.functionBody(d, ctx)
     else if (d.kind === 'computed') {
       const given = ctx.computeds.get(d.name)
@@ -235,33 +235,38 @@ class Pass {
     this.visit(e, ctx)
   }
 
-  private place(e: ExprIR, expected: TypeIR | undefined, ctx: InferenceCtx): void {
+  /** The value of a variable with the type `written`. Of a shape only the fields are told: the variable has the type of its value (`typeByValue`). */
+  private variable(e: ExprIR, written: TypeIR | undefined, ctx: InferenceCtx): void {
+    this.place(e, written, ctx, this.places.types !== undefined)
+    this.visit(e, ctx)
+  }
+
+  private place(e: ExprIR, expected: TypeIR | undefined, ctx: InferenceCtx, isOfVariable = false): void {
     if (!isKnown(expected)) return
-    // A shape says what the fields hold, and nothing of the object that has them.
-    const isAsked = this.places.types === undefined || !isShape(expected)
-    if (isAsked) this.meet(e, expected, ctx)
+    const isShapeOnly = isOfVariable && isShape(expected)
+    if (!isShapeOnly) this.meet(e, expected, ctx)
     switch (e.kind) {
       case 'arrow':
         this.arrow(e, expected)
 
         return
       case 'paren':
-        this.place(e.inner, expected, ctx)
+        this.place(e.inner, expected, ctx, isOfVariable)
 
         return
       case 'ternary':
-        this.place(e.then, expected, ctx)
-        this.place(e.otherwise, expected, ctx)
+        this.place(e.then, expected, ctx, isOfVariable)
+        this.place(e.otherwise, expected, ctx, isOfVariable)
 
         return
       case 'logical':
-        if (e.op !== '&&') this.place(e.left, expected, ctx)
-        this.place(e.right, expected, ctx)
+        if (e.op !== '&&') this.place(e.left, expected, ctx, isOfVariable)
+        this.place(e.right, expected, ctx, isOfVariable)
 
         return
       case 'array': {
         const list = unwrapOptionalType(expected)
-        if (list.kind === 'array' || list.kind === 'set') for (const el of e.elements) this.place(el.kind === 'spread' ? el.argument : el, el.kind === 'spread' ? list : list.element, ctx)
+        if (list.kind === 'array' || list.kind === 'set') for (const el of e.elements) this.place(el.kind === 'spread' ? el.argument : el, el.kind === 'spread' ? list : list.element, ctx, isOfVariable)
 
         return
       }
@@ -270,7 +275,7 @@ class Pass {
 
         return
       case 'object':
-        if (isAsked) this.literal(e, unwrapOptionalType(expected), ctx)
+        if (!isShapeOnly) this.literal(e, unwrapOptionalType(expected), ctx)
         for (const f of e.fields) this.place(f.value, fieldType(expected, f.name, ctx), ctx)
     }
   }
@@ -429,7 +434,7 @@ class Pass {
 
   private local(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
     if (s.declaredType !== undefined) s.declaredType = typeByValue(s.declaredType, s.expr)
-    this.value(s.expr, s.declaredType, ctx)
+    this.variable(s.expr, s.declaredType, ctx)
     const isShapeOnly = s.declaredType !== undefined && this.isUntold({ type: s.declaredType })
     ctx.locals.set(s.name, this.held(s.name, isShapeOnly ? typeOf(s.expr, ctx) : this.boundType(s, ctx)))
   }

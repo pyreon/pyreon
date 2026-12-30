@@ -165,6 +165,16 @@ describe('an object without one type', () => {
     expect(refusals(code)).toEqual([message, message])
   })
 
+  it('a type that the source has no name for is told by its fields', () => {
+    const twoShapes = "function a(p: { at: number; name?: string }): number { return p.at }\nfunction b(p: { at: number; tag?: string }): number { return p.at }\nexport function f(): number { const t = { at: 1 }; return a(t) + b(t) }"
+    const message = '[Pyreon] `t` goes to places of the types `{ at, name }` and `{ at, tag }`. On the web they are one type, on iOS and Android each is its own, and one value cannot be both. Declare one type for these places, and write its name there.'
+    expect(refusals(twoShapes)).toEqual([message, message])
+    // A parameter with a shape is the first type that has it, so a value for it cannot be the second.
+    const shapeAndTeam = "function a(p: { id: number; name: string }): number { return p.id }\nexport function f(): string { const t = { id: 1, name: 'a' }; return show(t) + a(t) }"
+    const both = `[Pyreon] \`t\` ${BOTH}\`const t: User = …\`, and give the places of the other type a value of their own.`
+    expect(refusals(shapeAndTeam)).toEqual([both, both])
+  })
+
   it('a written type is enough, and so is a shape that one type has', () => {
     for (const code of [
       "export function f(): string { const t: User = { id: 1, name: 'a' }; return t.name }",
@@ -172,6 +182,8 @@ describe('an object without one type', () => {
       "export function P() { const t = signal<User>({ id: 1, name: 'a' }); return <Text>{t().name}</Text> }",
       "type Spot = { x: number; y: number }\nexport function f(): number { const s = { x: 1, y: 2 }; return s.x }",
       "export function f(): string { const { name } = { id: 1, name: 'a' }; return name }",
+      "function a(p: { id: number; name: string }): number { return p.id }\nexport function f(): number { const t = { id: 1, name: 'a' }; return a(t) }",
+      "type Gap = { at: number | null }\nfunction a(p: { at: number }): number { return p.at }\nexport function f(): number { const t = { at: 1 }; return t.at }\nexport function g(): number { const t = { at: 1 }; return a(t) }",
     ]) expect(refusals(code), code).toEqual(['swift builds', 'kotlin builds'])
   })
 })

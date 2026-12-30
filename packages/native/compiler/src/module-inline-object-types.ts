@@ -18,7 +18,7 @@
  * emitters apply — so one value never gets two nominal types. A generated name that is already taken gets a numeric
  * suffix (`ConfigType2`); unlike the struct-field lifter this pass runs once, so no other pass has to predict it.
  */
-import { markShape } from './literal-type'
+import { markShape, namelessStruct } from './literal-type'
 import { exprContainsJsx, structShapeKey } from './expr-utils'
 import { authorsNames } from './own-names'
 import type { DeclIR, ExprIR, ModuleDeclIR, StructIR, TypeIR } from './types'
@@ -142,7 +142,7 @@ function typeLifter(taken: Set<string>, byShape: Map<string, string>, lifted: St
     for (let i = 2; taken.has(unique); i++) unique = `${name}${i}`
     taken.add(unique)
     byShape.set(key, unique)
-    lifted.push({ name: unique, fields })
+    lifted.push(namelessStruct({ name: unique, fields }))
 
     return markShape({ kind: 'typeRef', name: unique, args: [] })
   }

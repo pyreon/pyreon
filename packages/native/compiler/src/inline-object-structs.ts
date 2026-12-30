@@ -22,6 +22,7 @@
  * it would silently retype the field as an unrelated user type. The field is
  * left as it was and a warning names the collision, so the author can rename.
  */
+import { namelessStruct } from './literal-type'
 import type { StructIR, TypeIR } from './types'
 
 type ObjectType = Extract<TypeIR, { kind: 'object' }>
@@ -66,7 +67,7 @@ export function liftInlineObjectStructs(
         }
         generated.add(name)
         const fields = liftFields(t, name, where)
-        lifted.push({ name, fields })
+        lifted.push(namelessStruct({ name, fields }))
         return { kind: 'typeRef', name, args: [] }
       }
       case 'array':

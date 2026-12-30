@@ -33,6 +33,23 @@ export function markShape<T extends TypeIR>(type: T): T {
 /** Whether nothing but the fields says `type`: another declared type can have them too. */
 export const isShape = (type: TypeIR): boolean => (type.kind === 'array' ? isShape(type.element) : type.kind === 'object' || shapes.has(type))
 
+/** The structs that the compiler declares for a shape: the author cannot write their names. */
+const nameless = irSideTable(new WeakSet<StructIR>())
+
+/** `struct`, which stands for a shape written in the place of a type (`t: { id: number }`). */
+export function namelessStruct(struct: StructIR): StructIR {
+  nameless.add(struct)
+
+  return struct
+}
+
+/** `struct` as another file reads it. */
+export function externalStruct(struct: StructIR): StructIR {
+  const copy = { ...struct, external: true }
+
+  return nameless.has(struct) ? namelessStruct(copy) : copy
+}
+
 /** The declaration of a variable with `type` written in it: `const t: Team = …`. */
 type Spelling = (type: string) => string
 
@@ -172,7 +189,7 @@ class Groups implements TypeObserver {
   hold(name: string, type: TypeIR, spelling: Spelling): void {
     const group = this.groupIn(type)
     if (group === undefined || group.holder !== undefined) return
-    const first = group.fitting[0]
+    const first = group.fitting.find((s) => !nameless.has(s))
     const written = first && typeText(type, first.name)
     group.holder = { name: authorsNames(name), written: written && spelling(written) }
   }
@@ -195,8 +212,10 @@ class Groups implements TypeObserver {
   settle(): void {
     for (const g of this.all) {
       const asked = g.fitting.filter((s) => g.asked.has(s.name))
-      const type = asked.length === 1 ? made(asked[0]!.name) : undefined
-      const message = type === undefined ? unsettled(g, asked) : undefined
+      // Where no place asks, the author can mean only a type that has a name.
+      const possible = asked.length > 0 ? asked : g.fitting.filter((s) => isExact(s, g.literals[0]!) && !nameless.has(s))
+      const type = possible.length === 1 ? made(possible[0]!.name) : undefined
+      const message = possible.length > 1 && (asked.length > 0 || g.holder !== undefined) ? unsettled(g, possible, asked.length > 0) : undefined
       for (const literal of g.literals) {
         recordPlaceType(literal, type)
         if (message !== undefined) refuseLiteral(literal, message)
@@ -214,20 +233,23 @@ function typeText(type: TypeIR, name: string): string | undefined {
   return element && `${element}[]`
 }
 
-const listed = (names: readonly string[]): string => names.map((n) => `\`${authorsNames(n)}\``).join(' and ')
+/** `structs` for a message: by their names, or by their fields where the source has no name for them. */
+const listed = (structs: readonly StructIR[]): string => structs.map((s) => (nameless.has(s) ? shapeText(s) : `\`${authorsNames(s.name)}\``)).join(' and ')
 
-function unsettled(g: Group, asked: readonly StructIR[]): string | undefined {
-  const shape = `\`{ ${g.literals[0]!.fields.map((f) => f.name).join(', ')} }\``
+const shapeText = ({ fields }: { readonly fields: readonly { readonly name: string }[] }): string => `\`{ ${fields.map((f) => f.name).join(', ')} }\``
+
+/** What the build says of a group that can be each of `types`. */
+function unsettled(g: Group, types: readonly StructIR[], isAsked: boolean): string {
+  const shape = shapeText(g.literals[0]!)
   const advice = g.holder?.written === undefined ? 'Write its type' : `Write the type: \`${g.holder.written}\``
-  if (asked.length > 1) {
-    const what = g.holder === undefined ? `The object ${shape}` : `\`${g.holder.name}\``
-
-    return `[Pyreon] ${what} goes to places of the types ${listed(asked.map((s) => s.name))}. On the web they are one type, on iOS and Android each is its own, and one value cannot be both. ${advice}, and give the places of the other type a value of their own.`
+  if (!isAsked) {
+    return `[Pyreon] The object ${shape} of \`${g.holder!.name}\` has the shape of ${listed(types)}. On iOS and Android each is a type of its own, and no place it goes to says which one it is. ${advice}.`
   }
-  const exact = g.fitting.filter((s) => isExact(s, g.literals[0]!))
-  if (g.holder === undefined || exact.length < 2) return undefined
+  const what = g.holder === undefined ? `The object ${shape}` : `\`${g.holder.name}\``
+  const isNamed = types.some((s) => !nameless.has(s))
+  const repair = isNamed ? `${advice}, and give the places of the other type a value of their own` : 'Declare one type for these places, and write its name there'
 
-  return `[Pyreon] The object ${shape} of \`${g.holder.name}\` has the shape of ${listed(exact.map((s) => s.name))}. On iOS and Android each is a type of its own, and no place it goes to says which one it is. ${advice}.`
+  return `[Pyreon] ${what} goes to places of the types ${listed(types)}. On the web they are one type, on iOS and Android each is its own, and one value cannot be both. ${repair}.`
 }
 
 /** `type`, which was read off `value`, with the types that the literals in it have now. */

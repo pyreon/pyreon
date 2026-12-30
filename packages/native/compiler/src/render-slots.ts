@@ -28,6 +28,7 @@
 
 import { exprContainsJsx } from './expr-utils'
 import { liftInlineObjectStructs } from './inline-object-structs'
+import { namelessStruct } from './literal-type'
 import { exits, narrowExpr } from './optional-narrowing'
 import type { ComponentIR, DeclIR, ExprIR, IdentifierIR, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
 
@@ -566,7 +567,7 @@ export function liftSlotParamStructs(
           continue
         }
         byShape.set(key, st.name)
-        out.push({ ...st, fields })
+        out.push(namelessStruct({ ...st, fields }))
       }
       const params = fnType.params.map((q, i) => ({
         ...q,

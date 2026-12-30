@@ -28,6 +28,7 @@
  */
 import { platform } from 'node:os'
 import { isAbsolute, resolve, sep } from 'node:path'
+import { externalStruct } from './literal-type'
 import { freshDiskReader, isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
 import { scanStateOf, type ImportedBinding } from './module-scan'
 import { FUNCTIONS } from './name-table'
@@ -949,7 +950,7 @@ function addNamedTypes(value: unknown, program: ParseResult, out: { structs: Str
       const name = node.name
       const struct = program.structs.find((st) => st.name === name)
       if (struct !== undefined && !out.structs.some((st) => st.name === name)) {
-        out.structs.push({ ...struct, external: true })
+        out.structs.push(externalStruct(struct))
         pending.push(struct.fields)
       }
       const en = program.enums.find((e) => e.name === name)
