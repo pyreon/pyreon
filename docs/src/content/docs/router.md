@@ -3068,7 +3068,7 @@ const routes: RouteRecord[] = [
 
 ### Who is signed in
 
-`ctx` has no request, so on the server this middleware does not see who asks. Check the visitor where the request is. This needs a server: a prerendered page is the same for everybody.
+`ctx` has no request, so on the server this middleware does not see who asks. Check the visitor where the request is.
 
 **With zero,** in the `middleware` export of a route file. It runs on the server only, for the first page and for a click:
 
@@ -3083,7 +3083,7 @@ export function layout() {
 }
 ```
 
-It needs `sessionMiddleware` in the server entry: see [signed cookie sessions](/docs/zero#signed-cookie-sessions-pyreonzerosession).
+It needs a server, as a prerendered page is the same for everybody, and `sessionMiddleware` in the server entry: see [signed cookie sessions](/docs/zero#signed-cookie-sessions-pyreonzerosession).
 
 **With the router alone,** in a loader, which also returns what the page shows:
 
