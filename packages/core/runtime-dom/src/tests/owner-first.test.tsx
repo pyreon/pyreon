@@ -136,6 +136,28 @@ const show = (when: string, content: string) => `<Show when={${when}} fallback={
 const plain = '() => user() !== null'
 const NONE = '<i>none</i>'
 
+/**
+ * An accessor that is a function of its own: it checks, and returns what to show. The
+ * content is built while the accessor runs, before anybody knows what will hold it.
+ */
+const guard = (when: string, nothing: string, content: string) => `{() => { if (!${when}) return ${nothing}; return ${content} }}`
+const BRANCH = `<p>{user().name === 'Bob' ? <b>Bob</b> : <i>other</i>}</p>`
+
+const GUARDED: [string, string, string][] = [
+  ['a branch', BRANCH, 'null'],
+  ['a branch, the empty text', BRANCH, "'nobody'"],
+  ['a branch, the empty list', BRANCH, '[]'],
+  ['a text', '<p>{user().name}</p>', 'null'],
+  ['a text, the empty text', '<p>{() => user().name}</p>', "'nobody'"],
+  ['an attribute', '<p title={user().name}>x</p>', 'null'],
+  ['a component', '<div><Comp user={user()}/></div>', 'null'],
+  ['a component in a branch', "<div>{user().name === 'Bob' ? <Eff/> : <Comp user={user()}/>}</div>", 'null'],
+  ['a component after &&', "<div>{user().name === 'Ann' && <Comp user={user()}/>}</div>", 'null'],
+  ['two levels of branches', "<div>{user().name === 'Bob' ? null : <p>{user().name === 'Ann' ? <b>a</b> : <i>b</i>}</p>}</div>", 'null'],
+  ['rows with a key', "[<p key={1}>{user().name === 'Bob' ? <b>b</b> : <i>o</i>}</p>, <p key={2}>x</p>]", 'null'],
+  ['two elements', "<><p>{user().name === 'Bob' ? <b>b</b> : <i>o</i>}</p><p>{user().name}</p></>", 'null'],
+]
+
 // [label, markup, the page once `user` is null]
 const SHAPES: [string, string, string][] = [
   ['accessor, direct read', show(plain, '<p>{user().name}</p>'), NONE],
@@ -172,6 +194,13 @@ const SHAPES: [string, string, string][] = [
   ['a KeepAlive, an effect in it', show('has', '<KeepAlive><Eff/></KeepAlive>'), NONE],
   ['an ErrorBoundary', show('has', '<ErrorBoundary fallback={() => <i>failed</i>}><p>{user().name}</p></ErrorBoundary>'), NONE],
   ['inside an ErrorBoundary', `<ErrorBoundary fallback={() => <i>failed</i>}>${show('has', '<p>{user().name}</p>')}</ErrorBoundary>`, NONE],
+  ...GUARDED.flatMap(([label, content, nothing]) =>
+    ['user()', 'has()'].map((when): [string, string, string] => [
+      `an accessor that checks ${when}, ${label}`,
+      guard(when, nothing, content),
+      nothing === "'nobody'" ? 'nobody' : '',
+    ]),
+  ),
   ['three levels', show('has', show('has2', show('() => name() !== ""', '<p>{user().name}</p>'))), NONE],
 ]
 
@@ -207,6 +236,26 @@ for (const [backend, compile] of backends) {
           expect(page(host)).toBe(`<div>${none}</div>`)
           expect(doomed).toEqual([])
         })
+      }
+
+      for (const [label, content, nothing] of GUARDED) {
+        // Two elements beside each other are no element of their own: the accessor is then a child, not a slot.
+        for (const [where, open_, close] of [['in an element', '<div>', '</div>'], ['in a fragment', '<><hr/>', '</>']] as const) {
+          it(`${mode} · ${label}, ${where}, that is not there at first`, async () => {
+            const user = signal<User | null>(null)
+            const doomed: string[] = []
+            const src = `${PARTS}const App = () => ${open_}${watched(guard('has()', nothing, content))}${close}`
+            const host = await start(compile, src, { user, other: signal(0), doomed }, mode)
+            const empty = page(host)
+            for (let i = 0; i < 2; i++) {
+              expect(errorsOf(() => user.set({ name: 'Ann', admin: true }))).toEqual([])
+              expect(page(host)).not.toBe(empty)
+              expect(errorsOf(() => user.set(null))).toEqual([])
+              expect(page(host)).toBe(empty)
+            }
+            expect(doomed).toEqual([])
+          })
+        }
       }
 
       for (const [label, markup, none] of MID_FLUSH) {

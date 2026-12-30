@@ -1,7 +1,8 @@
 /**
  * The doc-claims gate's check of "X is not installed" messages: a project may
  * use any package manager, so a hint written for Bun has to be right for the
- * others too, and a command on a line of its own is pasted as it is.
+ * others too, a command on a line of its own is pasted as it is, and only a
+ * package that is missing may be called missing.
  */
 import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
@@ -10,6 +11,9 @@ import { commandDocFiles, commandSourceFiles, stringLiteralText } from './doc-cl
 
 /** How many lines around the command may name the other package managers. */
 const NEAR = 4
+
+/** How many lines above the command its `catch` may stand. */
+const CATCH = 12
 
 /**
  * Sources whose text is written for Bun on purpose, each with the reason: the
@@ -47,11 +51,18 @@ function flagFaultOf(line: string): HintFault | null {
   }
 }
 
-/** What is wrong with the hint on line `at` of the texts of a file, or null. */
-function faultOf(lines: readonly string[], at: number): HintFault | null {
+/** What is wrong with the hint on line `at`, or null. `lines` are the texts of the file, `code` is all of it. */
+function faultOf(lines: readonly string[], code: readonly string[], at: number): HintFault | null {
   const line = lines[at] as string
   const flagFault = flagFaultOf(line)
   if (flagFault || !line.includes('bun add')) return flagFault
+  if (/\bcatch \{/.test(code.slice(Math.max(0, at - CATCH), at + 1).join('\n'))) {
+    return {
+      code: 'doc-claims/install-hint-hides-error',
+      says: 'the `catch` does not look at the error, so every failure to load the package reads as "not installed"',
+      fix: 'Ask `isPackageMissing` (`@pyreon/ansi/missing-package`), pass the error on as `cause`, and throw any other error as it is.',
+    }
+  }
   // Up to the end of the line it prints: `\\n` in the text of a string.
   const command = line.slice(line.indexOf('bun add')).split('\\n')[0] as string
   // The command is alone on its line: nothing but spaces or a line break before it.
@@ -87,8 +98,9 @@ export function findBunOnlyInstallHints(repoRoot: string): Finding[] {
     if (!ADDS.test(raw) || INSTALL_HINT_ALLOWANCES.has(relPath)) continue
     const isReadme = filePath.endsWith('.md')
     const lines = (isReadme ? raw : stringLiteralText(raw, filePath)).split('\n')
+    const code = raw.split('\n')
     for (const [at, line] of lines.entries()) {
-      const fault = isReadme ? flagFaultOf(line) : faultOf(lines, at)
+      const fault = isReadme ? flagFaultOf(line) : faultOf(lines, code, at)
       if (!fault) continue
       findings.push({
         category: 'documentation',

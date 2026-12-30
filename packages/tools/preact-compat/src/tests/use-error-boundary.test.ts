@@ -3,8 +3,9 @@
  * what it renders and gets `[error, resetError]` (#5436). Every case ran
  * against Preact too.
  */
-import type { VNodeChild } from '@pyreon/core'
-import { _markFlowControl } from '@pyreon/reactivity/internal'
+import { h, nativeCompat, type VNodeChild } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { _b, _markFlowControl } from '@pyreon/reactivity/internal'
 import { mount } from '@pyreon/runtime-dom'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { useEffect, useErrorBoundary, useLayoutEffect, useState } from '../hooks'
@@ -63,6 +64,17 @@ describe('useErrorBoundary', () => {
     expect(await mounted(zone(broken(), onError)).html()).toBe('<b>boom</b>')
     expect(onError).toHaveBeenCalledTimes(1)
     expect(onError).toHaveBeenCalledWith(new Error('boom'), {})
+  })
+
+  it('shows an error of an update in a component of Pyreon, on a page without an <ErrorBoundary>', async () => {
+    // As on a page just loaded: no boundary of an earlier test has asked for it.
+    _b.x = null
+    const bad = signal(false)
+    const Native = nativeCompat(() => h('i', null, () => (bad() ? broken()() : 'fine')))
+    const page = mounted(zone(Native))
+    expect(await page.html()).toBe('<div><i>fine</i></div>')
+    bad.set(true)
+    expect(await page.html()).toBe('<b>boom</b>')
   })
 
   it('takes an error message that the callback puts into state', async () => {

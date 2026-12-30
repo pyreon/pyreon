@@ -1,5 +1,6 @@
 /** @jsxImportSource @pyreon/core */
-import { h } from '@pyreon/core'
+import { _rp, h } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { sheet } from '@pyreon/styler'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
 import { init, PyreonUI } from '@pyreon/ui-core'
@@ -181,6 +182,42 @@ describe('@pyreon/coolgrid in real browser', () => {
   })
 })
 
+describe('a layout that changes with a signal', () => {
+  it('changes the boxes and keeps the elements', () => {
+    const wide = signal(false)
+    const live = (yes: unknown, no: unknown) => _rp(() => (wide() ? yes : no)) as never
+    const { container, unmount } = mountInBrowser(
+      h(
+        PyreonUI,
+        { theme: gridTheme },
+        h(
+          Container,
+          { id: 'box', width: live(300, 200) },
+          h(Row, { id: 'row', gap: live(40, 0) }, h(Col, { id: 'a', size: live(12, 6) }, h('input', { id: 'text' })), h(Col, { id: 'b', size: 6 }, 'b')),
+        ),
+      ),
+    )
+    const box = (id: string) => container.querySelector<HTMLElement>(`#${id}`)!.getBoundingClientRect()
+    const input = container.querySelector<HTMLInputElement>('#text')!
+    input.value = 'typed'
+    input.focus()
+    expect([box('box').width, box('a').width, box('b').width]).toEqual([200, 100, 100])
+    expect(box('b').top).toBe(box('a').top)
+
+    wide.set(true)
+    // The row is 40px wider than the container, and each column gives 40px to the gap.
+    expect([box('box').width, box('row').width, box('a').width, box('b').width]).toEqual([300, 340, 300, 130])
+    expect(box('b').top).toBeGreaterThan(box('a').bottom)
+    expect(container.querySelector('#text')).toBe(input)
+    expect(input.value).toBe('typed')
+    expect(document.activeElement).toBe(input)
+
+    wide.set(false)
+    expect([box('box').width, box('a').width, box('b').width]).toEqual([200, 100, 100])
+    unmount()
+  })
+})
+
 describe('@pyreon/coolgrid under cssVariables (var-leaf gap)', () => {
   afterEach(() => {
     init({ cssVariables: false })
@@ -214,7 +251,6 @@ describe('@pyreon/coolgrid under cssVariables (var-leaf gap)', () => {
         ),
       ),
     )
-    // TEMP DEBUG
     const row = container.querySelector<HTMLElement>('#vrow')!
     const col = container.querySelector<HTMLElement>('#vcol')!
     const rowCs = getComputedStyle(row)

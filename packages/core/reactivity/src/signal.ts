@@ -7,6 +7,7 @@ import {
   isBatching,
   openInlineBatch,
   ownsNothing,
+  type QueuedEffect,
   runAgain,
 } from './batch'
 import { _notifyTraceListeners, isTracing } from './debug'
@@ -257,6 +258,7 @@ function _trigger(this: SignalFn<unknown>) {
 function _subscribe(this: SignalFn<unknown>, listener: () => void): () => void {
   if (process.env.NODE_ENV !== 'production' && this == null) _detached('subscribe')
   listener = _boundListener(listener)
+  ;(listener as QueuedEffect)._l = true
   addSubscriber(this, listener)
   const self = this
   // Promotion-aware disposer (mirrors `_directFn`): a 2nd subscriber may have
