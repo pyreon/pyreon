@@ -39,29 +39,6 @@ describe('PyreonUI — coreContext.theme getter', () => {
 })
 
 // --------------------------------------------------------
-// getSystemMode — cached return on second resolution
-// --------------------------------------------------------
-//
-// `if (_systemMode) return _systemMode` — the module-level cache is populated
-// on the first `mode: 'system'` resolution; a subsequent resolution hits the
-// cached-return branch.
-describe('PyreonUI — system mode cached resolution', () => {
-  it('reuses the cached system-mode signal across resolutions', async () => {
-    const { PyreonUI } = await import('../PyreonUI')
-
-    // First system resolution populates `_systemMode`.
-    PyreonUI({ theme, mode: 'system', children: null })
-    expect(useColorMode()()).toBe('light')
-
-    provideSpy.mockClear()
-
-    // Second system resolution → getSystemMode hits the cached-return branch.
-    PyreonUI({ theme, mode: 'system', children: null })
-    expect(useColorMode()()).toBe('light')
-  })
-})
-
-// --------------------------------------------------------
 // PyreonUI cssVariables — empty var registry (varsCss falsy)
 // --------------------------------------------------------
 //
@@ -89,14 +66,11 @@ describe('PyreonUI — cssVariables with no eligible theme leaves', () => {
 })
 
 // --------------------------------------------------------
-// getSystemMode — OS prefers-dark → initial 'dark'
+// mode="system" on a dark system
 // --------------------------------------------------------
 //
-// `signal(prefersDark ? 'dark' : 'light')` — the `'dark'` arm fires only when
-// `matchMedia('(prefers-color-scheme: dark)').matches` is true. happy-dom's
-// default matchMedia reports `matches: false`, so this needs a fresh module
-// import with a stubbed matchMedia (the `_systemMode` module cache + module-eval
-// `_isBrowser` both require isolation + a pre-import stub).
+// happy-dom's matchMedia reports `matches: false`, and `@pyreon/core` asks it
+// once per document, so this needs fresh modules with a stubbed matchMedia.
 describe('PyreonUI — OS prefers-dark system mode', () => {
   it('initializes system mode to dark when OS prefers dark', async () => {
     vi.resetModules()
@@ -119,8 +93,6 @@ describe('PyreonUI — OS prefers-dark system mode', () => {
       const mod = await import('../PyreonUI')
       const core = await import('@pyreon/core')
       mod.PyreonUI({ theme, mode: 'system', children: null })
-      // The provided mode resolves through getSystemMode →
-      // prefersDark true → signal initialized to 'dark'.
       const modeGetter = core.useColorMode()
       expect(modeGetter()).toBe('dark')
     } finally {

@@ -15,24 +15,175 @@
  * CSS `color-scheme` `<html>` declares, when it names exactly one — else the
  * OS preference; light on the server.
  */
-import { computed, getContextOwner, getCurrentScope, isClient, signal } from '@pyreon/reactivity'
+import { computed, getContextOwner, getCurrentScope, isClient, runUntracked, signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
 import { _hasRequestOwnerReader, _t } from '@pyreon/reactivity/internal'
 import { nativeCompat } from './compat-marker'
 import { createContext, provide, useContext } from './context'
 import { _peekCurrentHooks } from './lifecycle'
 import { _showsChildren } from './shows-children'
+import { _suspenseHydrating } from './suspense'
 import type { VNodeChild } from './types'
 
 export type ColorMode = 'light' | 'dark'
 /** A mode to provide: a fixed one, or `'system'` to follow the page and the OS. */
 export type ColorModeInput = ColorMode | 'system'
 
-let _system: Signal<ColorMode> | null = null
+// ─── The server's mode while a page hydrates ─────────────────────────────────
+
+/** What a server renders for `'system'`, which it cannot ask. */
+let serverMode = (): ColorMode => 'light'
+
+/** @internal zero answers with the mode of the current request. */
+export function _setServerMode(read: () => ColorMode): void {
+  serverMode = read
+}
+
+/** @internal The tag that tells the browser which mode the server used. A page without it was rendered light. */
+export function _serverModeTag(): string {
+  return serverMode() === 'dark' ? '<meta name="pyreon-color-mode" content="dark">' : ''
+}
+
+let _pageMode: ColorMode | undefined
+
+/** The mode the server used for this page. */
+function pageMode(): ColorMode {
+  return (_pageMode ??= document.querySelector('meta[name="pyreon-color-mode"]') ? 'dark' : 'light')
+}
+
+/** Whose mode the code that runs now asks for; `null`: whoever reads decides. */
+let _view: 'server' | 'browser' | null = null
+
+function inView<T>(view: 'server' | 'browser', read: () => T): T {
+  const outer = _view
+  _view = view
+  try {
+    return read()
+  } finally {
+    _view = outer
+  }
+}
+
+/** @internal `read()`, or the mode the server used where that is asked for. */
+export function _servedOr(read: () => ColorMode): ColorMode {
+  return _view === 'server' ? pageMode() : read()
+}
+
+/** @internal `read()` with the mode of the browser, also while a page hydrates: for what the server did not write. */
+export function _inBrowserMode<T>(read: () => T): T {
+  return inView('browser', read)
+}
+
+let _afterWalk: Signal<boolean> | null = null
+
+/** Runs the reader again when the walk is over, in a microtask: the browser paints nothing in between. */
+function afterWalk(): void {
+  if (_afterWalk === null) {
+    const over = signal(false)
+    _afterWalk = over
+    queueMicrotask(() => {
+      _afterWalk = null
+      over.set(true)
+    })
+  }
+  _afterWalk()
+}
 
 /**
- * The page's own mode as a signal: the scheme `<html>` declares, else the OS
- * preference (`prefers-color-scheme`); light on the server.
+ * An accessor over a value that follows the mode of the system. A reader that
+ * runs while the server's HTML is taken over gets the value the server had, so
+ * that both agree, and the browser's value right after. It holds for a part
+ * that hydrates later as well (an island, a lazy component), where the rest of
+ * the page has the browser's value already.
+ *
+ * A read that nothing repeats, in the setup of a component, gets the browser's
+ * value at once: it would keep the server's for ever.
+ *
+ * `derive` works the value out, `now` is the same with a cache in front of it.
+ *
+ * @internal
+ */
+export function _hydratesAsServed<T>(derive: () => T, now: () => T = derive): () => T {
+  return () => {
+    if (_view !== null) return derive()
+    if (!_suspenseHydrating()) return now()
+    if (_t.e === null) return inView('browser', derive)
+    const value = now()
+    const served = runUntracked(() => inView('server', derive))
+    if (Object.is(value, served)) return value
+    afterWalk()
+
+    return served
+  }
+}
+
+// ─── The system's mode ───────────────────────────────────────────────────────
+
+let _os: Signal<ColorMode> | null = null
+
+/** What the system prefers. One listener for the document, made on the first read. */
+function osSignal(): Signal<ColorMode> {
+  if (_os !== null) return _os
+  const os = signal<ColorMode>('light')
+  _os = os
+  if (typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const update = (e: { matches: boolean }): void => os.set(e.matches ? 'dark' : 'light')
+    update(mq)
+    // pyreon-lint-ignore pyreon/no-raw-addeventlistener
+    mq.addEventListener('change', update)
+  }
+
+  return os
+}
+
+/**
+ * The mode the system prefers, whatever the page declares: what `mode="system"`
+ * means for `<PyreonUI>`, which writes the page's scheme itself.
+ *
+ * @internal
+ */
+export function _osColorMode(): ColorMode {
+  return isClient ? _servedOr(osSignal()) : serverMode()
+}
+
+let _system: Signal<ColorMode> | null = null
+
+function systemSignal(): Signal<ColorMode> {
+  if (_system !== null) return _system
+  const os = osSignal()
+  const s = signal(os.peek())
+  _system = s
+  if (typeof window.matchMedia === 'function') {
+    // The scheme `<html>` declares through CSS `color-scheme` when it names
+    // exactly one (`dark` / `light`, optionally `only …`); null otherwise. A
+    // site with its own theme toggle states its scheme there (it is also
+    // what makes native form controls and scrollbars match), and a component
+    // should agree with the page it sits on rather than with an OS setting
+    // the page overrode.
+    const pageScheme = (): ColorMode | null => {
+      const cs = getComputedStyle(document.documentElement).colorScheme.trim()
+      if (cs === 'dark' || cs === 'only dark') return 'dark'
+      if (cs === 'light' || cs === 'only light') return 'light'
+      return null
+    }
+    const update = (): void => s.set(pageScheme() ?? os.peek())
+    update()
+    os.subscribe(update)
+    // Every environment with `matchMedia` has MutationObserver.
+    new MutationObserver(update).observe(document.documentElement, { attributes: true })
+  }
+
+  return s
+}
+
+const _systemNow = (): ColorMode => (isClient ? _servedOr(systemSignal()) : serverMode())
+const _systemMode = /* @__PURE__ */ _hydratesAsServed(_systemNow)
+
+/**
+ * The page's own mode as an accessor: the scheme `<html>` declares, else the OS
+ * preference (`prefers-color-scheme`). While a page from a server hydrates it is
+ * the mode the server used, and light on the server itself.
  *
  * One document-lifetime listener and observer on a module singleton, created
  * on first read — never per component. A theme toggle flips an attribute on
@@ -40,36 +191,7 @@ let _system: Signal<ColorMode> | null = null
  * declared scheme then.
  */
 export function systemColorMode(): () => ColorMode {
-  if (_system === null) {
-    const s = signal<ColorMode>('light')
-    _system = s
-    if (isClient && typeof window.matchMedia === 'function') {
-      // The scheme `<html>` declares through CSS `color-scheme` when it names
-      // exactly one (`dark` / `light`, optionally `only …`); null otherwise. A
-      // site with its own theme toggle states its scheme there (it is also
-      // what makes native form controls and scrollbars match), and a component
-      // should agree with the page it sits on rather than with an OS setting
-      // the page overrode.
-      const pageScheme = (): ColorMode | null => {
-        const cs = getComputedStyle(document.documentElement).colorScheme.trim()
-        if (cs === 'dark' || cs === 'only dark') return 'dark'
-        if (cs === 'light' || cs === 'only light') return 'light'
-        return null
-      }
-      const mq = window.matchMedia('(prefers-color-scheme: dark)')
-      let osDark = mq.matches
-      const update = (): void => s.set(pageScheme() ?? (osDark ? 'dark' : 'light'))
-      update()
-      // pyreon-lint-ignore pyreon/no-raw-addeventlistener
-      mq.addEventListener('change', (e) => {
-        osDark = e.matches
-        update()
-      })
-      // Every environment with `matchMedia` has MutationObserver.
-      new MutationObserver(update).observe(document.documentElement, { attributes: true })
-    }
-  }
-  return _system
+  return _systemMode
 }
 
 /**
@@ -77,8 +199,7 @@ export function systemColorMode(): () => ColorMode {
  * must itself be live (the system scheme can flip), and a reactive context's
  * default is a constant.
  */
-const systemDefault = (): ColorMode => systemColorMode()()
-const ColorModeContext = /* @__PURE__ */ createContext<() => ColorMode>(systemDefault)
+const ColorModeContext = /* @__PURE__ */ createContext<() => ColorMode>(_systemMode)
 
 let _warnedNoComponent = false
 
@@ -134,7 +255,7 @@ export function useColorMode(): () => ColorMode {
  */
 export function useProvidedColorMode(): (() => ColorMode) | undefined {
   const mode = useContext(ColorModeContext)
-  return mode === systemDefault ? undefined : mode
+  return mode === _systemMode ? undefined : mode
 }
 
 /**
@@ -147,11 +268,11 @@ export function useProvidedColorMode(): (() => ColorMode) | undefined {
  * provideColorMode(() => (dark() ? 'dark' : 'light'))
  */
 export function provideColorMode(mode: ColorModeInput | (() => ColorModeInput)): () => ColorMode {
-  const resolved = computed<ColorMode>(() => {
+  const resolve = (): ColorMode => {
     const m = typeof mode === 'function' ? mode() : mode
-    return m === 'system' ? systemColorMode()() : m
-  })
-  const read = (): ColorMode => resolved()
+    return m === 'system' ? _systemNow() : m
+  }
+  const read = _hydratesAsServed(resolve, computed(resolve))
   provide(ColorModeContext, read)
   return read
 }

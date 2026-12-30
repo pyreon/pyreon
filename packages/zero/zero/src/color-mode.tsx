@@ -1,5 +1,6 @@
 import type { VNodeChild, ColorModeInput } from '@pyreon/core'
 import { onMount } from '@pyreon/core'
+import { _hydratesAsServed, _servedOr, _setServerMode } from '@pyreon/core/internal'
 import { effect, effectScope, isClient, isServer, signal } from '@pyreon/reactivity'
 import { requestScopedSignal } from '@pyreon/reactivity/request-scope'
 import { mediaFor, setInitThemeReset, setThemeReader } from './color-mode-state'
@@ -56,21 +57,25 @@ export function setSSRColorModeDefault(value: 'light' | 'dark'): void {
   _ssrDefault.set(value)
 }
 
+function resolve(): 'light' | 'dark' {
+  const t = colorMode()
+  if (t !== 'system') return t
+  if (isServer) return _ssrDefault()
+
+  return _osPrefersDark() ? 'dark' : 'light'
+}
+// On the server the whole framework follows the theme of the request, and the
+// page tells the browser which one it was.
+_setServerMode(resolve)
+
 /**
  * Reactive read of the resolved theme. Subscribes to `colorMode` (explicit
  * user choice) and — when `colorMode === 'system'` — to `_osPrefersDark`
  * (OS color-scheme preference). Components using `resolvedColorMode()`
- * inside JSX / effects / computeds re-render when either changes.
+ * inside JSX / effects / computeds re-render when either changes. While a part
+ * of the page hydrates, they get the theme the server rendered it in.
  */
-export function resolvedColorMode(): 'light' | 'dark' {
-  const t = colorMode()
-  if (t === 'system') {
-    if (isServer) return _ssrDefault()
-    return _osPrefersDark() ? 'dark' : 'light'
-  }
-
-  return t
-}
+export const resolvedColorMode: () => 'light' | 'dark' = /* @__PURE__ */ _hydratesAsServed(() => _servedOr(resolve))
 
 /** Toggle between light and dark. */
 export function toggleColorMode() {

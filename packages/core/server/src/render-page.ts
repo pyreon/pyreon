@@ -36,7 +36,7 @@
 
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { _appComponent, _Page } from '@pyreon/core/internal'
+import { _appComponent, _Page, _serverModeTag } from '@pyreon/core/internal'
 import { renderWithHead } from '@pyreon/head/ssr'
 import type { Router } from '@pyreon/router'
 import {
@@ -350,7 +350,8 @@ export async function renderPage(
     // Mark an islands-only page: the client entry reads the marker before
     // loading anything.
     const marker = islandsOnly ? ISLANDS_ONLY_MARKER : options.stored ? storedQueryTag(queryOf(path)) : ''
-    const head = marker ? `${marker}\n${renderedHead}` : renderedHead
+    const facts = [marker, _serverModeTag()].filter(Boolean).join('\n')
+    const head = facts ? `${facts}\n${renderedHead}` : renderedHead
 
     // Styler (or any CSS-in-JS) tag goes BEFORE @pyreon/head's tags so the
     // cascade orders correctly against user-added <style>/<link> tags. An
