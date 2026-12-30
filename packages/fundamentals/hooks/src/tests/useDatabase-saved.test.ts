@@ -13,6 +13,7 @@ let count = 0
 let notes = ''
 
 const realStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+
 const useStorage = (descriptor: PropertyDescriptor) =>
   Object.defineProperty(globalThis, 'localStorage', { ...descriptor, configurable: true })
 
