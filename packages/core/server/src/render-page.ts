@@ -81,6 +81,15 @@ export type PageHydration = 'app' | 'islands'
  */
 export const ISLANDS_ONLY_MARKER = '<meta name="pyreon-hydrate" content="islands">'
 
+/**
+ * Where `@pyreon/styler` puts the rules it writes in the browser, on a page that
+ * links stylesheets and brings no rules of its own: in front of those links, as
+ * on a page with rules. Not an empty `<style>`: `style-src 'self'` refuses that
+ * one as well, and reports it on every visit. The styler looks for this element
+ * (`PLACE` in its `sheet.ts`).
+ */
+export const STYLER_PLACE = '<meta name="pyreon-styler" content="rules">'
+
 /** True when a matched chain's merged meta declares an islands-only page. */
 export function isIslandsOnlyMeta(meta: Readonly<Record<string, unknown>> | undefined): boolean {
   return meta?.hydrate === 'islands'
@@ -354,8 +363,8 @@ export async function renderPage(
 
     // Styler (or any CSS-in-JS) tag goes BEFORE @pyreon/head's tags so the
     // cascade orders correctly against user-added <style>/<link> tags. An
-    // empty tag (`...></style>`) is skipped — no styler in use. The nonce is
-    // forwarded so the styler's `<style>` carries it too.
+    // empty tag (`...></style>`) is skipped: it has nothing to show. The nonce
+    // is forwarded so the styler's `<style>` carries it too.
     // An explicit `collectStyles` always wins (SSG passes one; a consumer may
     // want reset semantics or a different engine). Otherwise fall back to the
     // CSS-in-JS collector registered on `globalThis` — @pyreon/styler's
@@ -373,10 +382,10 @@ export async function renderPage(
         .__PYREON_STYLER_COLLECT__
     const styleTag = collectStyles ? collectStyles(cspNonce) : ''
     const stylesheets = pageStylesheets(options.clientStyles, router, { islandsOnly, islands: shown })
-    // An empty tag keeps the place of the rules that the browser adds later:
-    // in front of the page's stylesheets, as on a page that has rules already.
-    const styleIsEmpty = !styleTag || (stylesheets.length === 0 && styleTag.indexOf('></style>') !== -1)
-    const finalHead = styleIsEmpty ? head : `${styleTag}\n${head}`
+    const styles = styleTag.indexOf('></style>') === -1 ? styleTag : ''
+    // The rules that the browser adds later go in front of the page's stylesheets, as on a page that has rules already.
+    const place = styleTag && stylesheets.length > 0 && styles.indexOf('<style data-pyreon-styler') === -1 ? STYLER_PLACE : ''
+    const finalHead = styles || place ? `${styles}${place}\n${head}` : head
 
     // The loaders still ran: their output is in `appHtml`. Only the blob a
     // hydration would read is left out of an islands-only page.

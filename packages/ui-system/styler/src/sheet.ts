@@ -158,6 +158,8 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 // (Vite/Rolldown-only — silent in a Webpack/esbuild/Bun consumer).
 const PREFIX = 'pyr'
 const ATTR = 'data-pyreon-styler'
+/** Where the rules go on a page from the server that has none and links stylesheets (`STYLER_PLACE` of `@pyreon/server`). */
+const PLACE = 'meta[name="pyreon-styler"]'
 /** Marks the element of the root variables: see `setRootVariables`. */
 const VARS_ATTR = 'data-pyreon-vars'
 /** The rules of a streamed page, one element for each part that has some. */
@@ -529,7 +531,7 @@ export class StyleSheet {
     // Reuse existing <style> tag from SSR hydration
     const el
       = document.querySelector<HTMLStyleElement>(`style[${ATTR}]`)
-        ?? document.head.appendChild(this.createStyle(document, ATTR))
+        ?? document.head.insertBefore(this.createStyle(document, ATTR), document.head.querySelector(PLACE))
     const mine = !taken.has(el)
     this.styleEl = el
     this.sheet = el.sheet

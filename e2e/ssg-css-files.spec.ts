@@ -13,7 +13,8 @@ import { waitForHydration } from './hydration-barrier'
  * origin (`http://127.0.0.1:5247`, the page is on `http://localhost:5247`).
  *
  * `/` has the theme `day` and `/night` the theme `night`. A global style sets
- * `--px-color-brand` on both, and wins over the theme.
+ * `--px-color-brand` on both, and wins over the theme. `/night` links a
+ * stylesheet of its own as well.
  */
 
 const BRAND = 'rgb(0, 0, 255)'
@@ -91,6 +92,17 @@ test.describe('before a script runs, under style-src without inline styles', () 
     expect(day[1]).toBe(night[1])
     expect(day[0]).not.toBe(night[0])
   })
+})
+
+// `/plain` has a stylesheet of its own, no rule of the styler and nothing to hydrate, but the styler is in the project.
+test('a page that brings no rule has no inline style, so the policy refuses nothing', async ({ page }) => {
+  const refused = await open(page, '/plain', { policy: strict() })
+  await expect(page.getByTestId('note')).toHaveCSS('color', 'rgb(0, 0, 200)')
+  await expect(page.locator('link[rel="stylesheet"]')).toHaveCount(1)
+  await expect(page.locator('meta[name="pyreon-styler"]')).toHaveCount(1)
+  await page.waitForLoadState('networkidle')
+  expect(await page.locator('style, [style]').count()).toBe(0)
+  expect(refused).toEqual([])
 })
 
 /** The theme that the page starts with, then the other one, then the first again. */

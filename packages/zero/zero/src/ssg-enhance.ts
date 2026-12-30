@@ -15,6 +15,7 @@
  *    into content-hashed files (`cssMode: 'asset'`), so that every page links
  *    a rule set or a theme instead of re-shipping it inline.
  */
+import { _STYLER_PLACE } from '@pyreon/server/internal'
 
 export type SpeculationMode = 'prefetch' | 'prerender'
 
@@ -155,9 +156,9 @@ const STYLER_TAGS = [
  * place of the tag. The head stays as it is where there is no such tag (no
  * styler in the project, or a page without rules) and where the tag is empty.
  *
- * `keepPlace`: an empty tag stays behind the link of the rules. The client adds
- * its later rules to that tag; without it they would come at the end of the
- * head, behind the stylesheets that the page links for its route.
+ * `keepPlace`: a mark stays behind the link of the rules. The client puts its
+ * later rules there; without it they would come at the end of the head, behind
+ * the stylesheets that the page links for its route.
  *
  * Linear `indexOf` scanning, NOT a regex — the CSS body is arbitrary user
  * content (the polynomial-ReDoS class CodeQL flags on `<style>[\s\S]*?<`
@@ -171,7 +172,7 @@ export async function linkStylerCss(head: string, write: (css: string) => Promis
     const close = open < 0 ? -1 : linked.indexOf('</style>', open)
     if (close < 0 || close === open + 1) continue
     const href = await write(linked.slice(open + 1, close))
-    const place = keepPlace && tag === RULES_TAG ? `${RULES_TAG}=""></style>` : ''
+    const place = keepPlace && tag === RULES_TAG ? _STYLER_PLACE : ''
     linked = `${linked.slice(0, start)}${link} href="${href}">${place}${linked.slice(close + '</style>'.length)}`
   }
 
