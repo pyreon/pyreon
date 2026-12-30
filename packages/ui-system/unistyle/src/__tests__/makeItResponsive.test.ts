@@ -25,6 +25,7 @@ const mockCss = (strings: TemplateStringsArray, ...vals: any[]) => {
     r += strings[i]
     if (i < vals.length) r += String(vals[i])
   }
+
   return r
 }
 
@@ -95,6 +96,7 @@ describe('makeItResponsive', () => {
           if (i < vals.length) r += String(vals[i])
         }
         r += '}'
+
         return r
       },
     }
@@ -185,6 +187,7 @@ describe('makeItResponsive', () => {
             if (i < vals.length) out += String(vals[i])
           }
           captured.xs = out
+
           return out
         },
         sm: (s, ...vals) => {
@@ -194,6 +197,7 @@ describe('makeItResponsive', () => {
             if (i < vals.length) out += String(vals[i])
           }
           captured.sm = out
+
           return out
         },
       }
@@ -232,6 +236,7 @@ describe('makeItResponsive', () => {
             out += s[i]
             if (i < vals.length) out += String(vals[i])
           }
+
           return out
         },
         sm: (s, ...vals) => {
@@ -241,6 +246,7 @@ describe('makeItResponsive', () => {
             out += s[i]
             if (i < vals.length) out += String(vals[i])
           }
+
           return out
         },
       }
@@ -268,12 +274,9 @@ describe('makeItResponsive', () => {
   })
 
   describe('stringify fallback (mirrors vitus-labs)', () => {
-    // Where the two paths diverge observably: `styles` is invoked
-    // ONCE per breakpoint in the optimized path (for stringification),
-    // and TWICE per breakpoint in the fallback path (once for
-    // stringify which returns null, then again to re-render against
-    // the engine for the @media wrapper). With 2 breakpoints that's
-    // 2 calls vs 4 calls — clean observable distinction.
+    // Both paths call `styles` once per breakpoint. They differ in what is
+    // handed to the media query: the text of the delta step, or the result of
+    // the callback itself.
 
     it('takes the unoptimized path when styles result has [object Foo] toString', () => {
       // Foreign-engine result whose default toString is `[object ForeignResult]`.
@@ -284,10 +287,13 @@ describe('makeItResponsive', () => {
       }
 
       const sortedBreakpoints = ['xs', 'sm']
-      const media: Record<string, (s: TemplateStringsArray, ...v: any[]) => string> = {
-        xs: mockCss,
-        sm: mockCss,
+
+      const handedOn: unknown[] = []
+      const record = (_: TemplateStringsArray, ...values: unknown[]) => {
+        handedOn.push(values[0])
+        return ''
       }
+      const media = { xs: record, sm: record }
 
       let stylesCalls = 0
       const stylesReturningForeign = ({ theme }: { theme: Record<string, unknown> }) => {
@@ -311,8 +317,9 @@ describe('makeItResponsive', () => {
         },
       })
 
-      // Fallback signature: stringify pass + re-render pass = 2 calls per bp
-      expect(stylesCalls).toBe(4)
+      expect(stylesCalls).toBe(2)
+      expect(handedOn).toHaveLength(2)
+      expect(handedOn[0]).toBeInstanceOf(ForeignResult)
     })
 
     it('stringifyResult: null/undefined styles result coerces to empty string (optimized path)', () => {
@@ -340,7 +347,7 @@ describe('makeItResponsive', () => {
           __PYREON__: { sortedBreakpoints, media },
         },
       })
-      // Optimized signature: stringify pass only = 1 call per bp (no re-render).
+      // 1 call per bp
       expect(stylesCalls).toBe(2)
       expect(Array.isArray(out)).toBe(true)
     })
@@ -458,6 +465,7 @@ describe('makeItResponsive', () => {
             out += s[i]
             if (i < vals.length) out += String(vals[i])
           }
+
           return out
         },
         sm: mockCss,
@@ -496,6 +504,7 @@ describe('makeItResponsive', () => {
             out += s[i]
             if (i < vals.length) out += String(vals[i])
           }
+
           return out
         },
         sm: mockCss,
@@ -526,6 +535,5 @@ describe('makeItResponsive', () => {
       // New outer theme object → no render cache hit → media template re-runs
       expect(xsCalls).toBeGreaterThan(callsAfterA)
     })
-
   })
 })
