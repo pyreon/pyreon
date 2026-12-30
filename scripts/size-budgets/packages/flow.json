@@ -2,6 +2,6 @@
   "package": "@pyreon/flow",
   "bundle": 26305,
   "imports": {
-    "core": 21970
+    "core": 24395
   }
 }
