@@ -86,7 +86,8 @@ export const ISLANDS_ONLY_MARKER = '<meta name="pyreon-hydrate" content="islands
  * links stylesheets and brings no rules of its own: in front of those links, as
  * on a page with rules. Not an empty `<style>`: `style-src 'self'` refuses that
  * one as well, and reports it on every visit. The styler looks for this element
- * (`PLACE` in its `sheet.ts`).
+ * (`PLACE` in its `sheet.ts`). With a nonce the place is an empty `<style>` that
+ * carries it: the policy accepts that one, and would refuse one that a script adds.
  */
 export const STYLER_PLACE = '<meta name="pyreon-styler" content="rules">'
 
@@ -383,8 +384,12 @@ export async function renderPage(
     const styleTag = collectStyles ? collectStyles(cspNonce) : ''
     const stylesheets = pageStylesheets(options.clientStyles, router, { islandsOnly, islands: shown })
     const styles = styleTag.indexOf('></style>') === -1 ? styleTag : ''
+    let place = ''
     // The rules that the browser adds later go in front of the page's stylesheets, as on a page that has rules already.
-    const place = styleTag && stylesheets.length > 0 && styles.indexOf('<style data-pyreon-styler') === -1 ? STYLER_PLACE : ''
+    if (styleTag && stylesheets.length > 0 && styles.indexOf('<style data-pyreon-styler') === -1) {
+      place = nonceAttr ? `<style data-pyreon-styler=""${nonceAttr}></style>` : STYLER_PLACE
+    }
+
     const finalHead = styles || place ? `${styles}${place}\n${head}` : head
 
     // The loaders still ran: their output is in `appHtml`. Only the blob a

@@ -94,12 +94,12 @@ test.describe('before a script runs, under style-src without inline styles', () 
   })
 })
 
-// `/plain` has a stylesheet of its own, no rule of the styler and nothing to hydrate, but the styler is in the project.
-test('a page that brings no rule has no inline style, so the policy refuses nothing', async ({ page }) => {
+// `/plain` links its own stylesheet and the file with the global style, and has nothing to hydrate.
+test('a page with all its rules in files has no inline style, so the policy refuses nothing', async ({ page }) => {
   const refused = await open(page, '/plain', { policy: strict() })
   await expect(page.getByTestId('note')).toHaveCSS('color', 'rgb(0, 0, 200)')
-  await expect(page.locator('link[rel="stylesheet"]')).toHaveCount(1)
-  await expect(page.locator('meta[name="pyreon-styler"]')).toHaveCount(1)
+  // The rules of the browser go between the two.
+  await expect(page.locator('link[rel="stylesheet"] + meta[name="pyreon-styler"] ~ link[rel="stylesheet"]')).toHaveCount(1)
   await page.waitForLoadState('networkidle')
   expect(await page.locator('style, [style]').count()).toBe(0)
   expect(refused).toEqual([])

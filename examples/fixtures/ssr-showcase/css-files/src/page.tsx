@@ -12,7 +12,7 @@ import '@pyreon/unistyle'
 
 init({ cssVariables: true })
 
-export const themeOf = (text: string, more: Record<string, string> = {}) => ({
+const themeOf = (text: string, more: Record<string, string> = {}) => ({
   rootSize: 16,
   breakpoints: { xs: 0 },
   color: { text, brand: text, ...more },
