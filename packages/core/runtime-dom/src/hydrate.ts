@@ -1038,7 +1038,7 @@ function hydrateReactiveChild(
 
 /**
  * Hydrate a reactive accessor that has no range of its own: HTML of an older
- * `@pyreon/runtime-server`, or a function that is the whole page (`isRoot`). Its
+ * `@pyreon/runtime-server`, or a function that is the whole page (`path` is `null`). Its
  * container is its range then, and the first range in there belongs to something inside.
  */
 function hydrateUnmarked(
@@ -1046,8 +1046,7 @@ function hydrateUnmarked(
   domNode: ChildNode | null,
   parent: Node,
   anchor: ChildNode | null,
-  path: string,
-  isRoot?: boolean,
+  path: string | null,
 ): [Cleanup, ChildNode | null] {
   return primeAccessor(source, parent, (child, initial) => {
     if (initial == null || typeof initial === 'boolean') {
@@ -1056,7 +1055,7 @@ function hydrateUnmarked(
       return [cleanup, domNode]
     }
 
-    if (isRoot) return [adoptReactiveRange(child, initial, parent, domNode, anchor, path, isRoot), null]
+    if (path === null) return [adoptReactiveRange(child, initial, parent, domNode, anchor, 'root', true), null]
 
     if (typeof initial === 'string' || typeof initial === 'number') {
       return hydrateReactiveText(
@@ -2803,7 +2802,7 @@ function hydrateWalk(container: Element | ShadowRoot, vnode: VNodeChild): () => 
     // nothing says nothing about the container, which can hold more than this page.
     const end =
       typeof vnode === 'function'
-        ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, stop, 'root', true)[0]
+        ? hydrateUnmarked(vnode as () => VNodeChild, firstChild, container, stop, null)[0]
         : hydrateRegion(vnode, firstChild, container, stop, 'root', undefined, true)
 
     return heldBy(container, () => {
