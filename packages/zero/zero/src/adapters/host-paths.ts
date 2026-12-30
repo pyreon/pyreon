@@ -337,7 +337,9 @@ export function commonPaths(parts: Parts, glob: string, file: boolean): { globs:
   const names = parts.flatMap((part) => (part === REST ? [ONE, NAMES] : [part]))
   const forms = parts.at(-1) === REST ? [names, [...names, ''], [...parts.slice(0, -1), '']] : [names]
   const found = new Map<string, Parts>()
-  for (const a of forms) for (const b of globParts(glob, file)) for (const both of common(a, b)) if (both.length > 0) found.set(listOf(both), both)
+  // The name of the file is no name of a page: only the form that ends with it has it.
+  const isOther = (both: Parts, form: Parts): boolean => file && both.at(-1) === 'index.html' && form.at(-1) !== 'index.html'
+  for (const a of forms) for (const b of globParts(glob, file)) for (const both of common(a, b)) if (both.length > 0 && !isOther(both, b)) found.set(listOf(both), both)
   const globs: string[] = []
   for (const both of [...found.values()]) {
     const pages = globParts(globOf(both), file)
