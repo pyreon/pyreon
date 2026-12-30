@@ -5,7 +5,7 @@
  */
 import { h, onMount, onUnmount } from '@pyreon/core'
 import type { Props, VNodeChild } from '@pyreon/core'
-import { effect, onCleanup, signal } from '@pyreon/reactivity'
+import { effect, onCleanup, type Signal, signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -180,6 +180,33 @@ describe.each(BROWSER)('what changes later, %s', (written: Written) => {
     which.set(1)
     await settled()
     expect(html(root)).toBe('<u>given</u>')
+  })
+
+  it.each([
+    ['List', (one: string) => `<List>${one}</List>`],
+    ['List with a wrapper', (one: string) => `<List wrapComponent="li"><i>x</i>${one}</List>`],
+    ['Util', (one: string) => `<Util className="hot">${one}</Util>`],
+  ])('two components without parameters at one place do not share their state, %s', async (_name, around) => {
+    const isOne = signal(true)
+    const states: Record<string, Signal<string>> = {}
+    const made = (tag: string) => () => {
+      const state = signal(`new ${tag}`)
+      states[tag] = state
+
+      return h(tag, null, () => state())
+    }
+    const root = setup(around(child('isOne() ? One : Two')), { isOne, One: made('b'), Two: made('s') })
+    const text = (tag: string) => root.querySelector(tag)?.textContent
+    states.b!.set('used')
+    await settled()
+    expect([text('b'), text('s')]).toEqual(['used', undefined])
+    isOne.set(false)
+    await settled()
+    expect([text('b'), text('s')]).toEqual([undefined, 'new s'])
+    states.s!.set('used')
+    isOne.set(true)
+    await settled()
+    expect([text('b'), text('s')]).toEqual(['new b', undefined])
   })
 
   it('a component whose parameter has a default gets the props with a displayName, or as `component`', () => {

@@ -152,6 +152,8 @@ Without `data` the children are the items. Since 0.63 it does not matter if one 
 
 `Util` and `Overlay` read their children by the same rule. Write `<Panel />` for a component. `{Panel}` without parameters is a function that is read, so the panel is made again when a signal changes that it reads in its setup. Its effects and `onCleanup` callbacks of the time before end then; `onMount` and `onUnmount` in it are for the first time only.
 
+In an app that is written for React, Preact, Vue or Solid, `{Panel}` keeps its state when the app renders again, and `A` and `B` of `{flag ? A : B}` each have their own. In React and Preact the text of the function tells them apart, because a function that stands in the JSX is a new one in each render. Two components that one function of yours makes have the same text: write `<A />` and `<B />`, or give them a `displayName`.
+
 JavaScript counts no parameter in `(props = {}) => …` and `(...all) => …`. Such a component is read as a value too and gets no props from `itemProps`. Remove the default, give it a `displayName`, or pass it as `component`.
 
 ## `Iterator` — lower-level data iterator
