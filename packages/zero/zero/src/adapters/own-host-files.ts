@@ -364,18 +364,30 @@ function stopForLostList(plan: SecurityPlan, own: OwnHeaders, kinds: readonly st
   const pasted = scopes.flatMap((scope): PastedPaths[] => {
     const around = lost.filter(({ glob }) => scope.open.some((url) => isUnder(plan, glob, url)))
 
-    return around.length === 0 ? [] : [{ scope, inner: around.some(({ glob }) => glob !== scope.glob) }]
+    // Where the file removes a policy and sets another one below, the printed rule for the first would take the second back.
+    const setsAgain = policies.some(
+      (line, i) => line.value === null && scope.urls.some((url) => line.on.test(url) && policies.slice(i + 1).some((later) => later.value !== null && later.on.test(url))),
+    )
+
+    return around.length === 0 ? [] : [{ scope, isWhole: setsAgain || around.some(({ glob }) => glob !== scope.glob) }]
   })
-  const replaced = pasted.filter(({ inner }) => inner || file.lastWins === true).flatMap(({ scope }) => scope.urls)
+  const replaced = pasted.filter(({ isWhole }) => isWhole || file.lastWins === true).flatMap(({ scope }) => scope.urls)
   const unclear = unclearAt(policies, replaced)
-  const rules = pasted.flatMap((paths) => pastedRules(plan, own, file, kinds, paths))
+  const printed = pasted.map((paths) => pastedRules(plan, own, file, kinds, paths))
+  const crossing = [...new Set(printed.flatMap((it) => it.crossing))]
+  const reason =
+    unclear.length > 0
+      ? `it takes the place of the policy for ${pathsOf(unclear)}, and zero cannot tell which pages that one is for`
+      : crossing.length > 0
+        ? `the rules for ${crossing.join(', ')} have too many pages in common, and what two of them share needs a rule of its own. Use fewer of them`
+        : null
   throw new HostConfigError(
     `[Pyreon] ${file.name} ${own.names.has(CSP) ? 'sets a' : 'removes the'} Content-Security-Policy, which leaves that header to the file, and ${listed(lost)}, which only ` +
       '`frame-ancestors` in that header can do. ' +
-      (unclear.length === 0
-        ? `Add at ${file.paste.at}:\n\n${rules.join(file.paste.between)}\n`
+      (reason === null
+        ? `Add at ${file.paste.at}:\n\n${printed.flatMap(({ rules }) => rules).join(file.paste.between)}\n`
         : `Add a rule for these pages at ${file.paste.at}, with the whole policy they need and this at its end: ${ancestorsOf(lost)}. ` +
-          `zero does not print it, because it takes the place of the policy for ${pathsOf(unclear)}, and zero cannot tell which pages that one is for.`),
+          `zero does not print it, because ${reason}.`),
   )
 }
 
@@ -423,10 +435,19 @@ function stopForUnclearRules(policies: readonly OwnLine[], lists: readonly Scope
   )
 }
 
-/** The paths rules are printed for. `inner`: a printed rule for more paths sets a policy as well. */
+/**
+ * The paths rules are printed for. `isWhole`: they take back what stands above them, because a printed rule for more paths
+ * sets a policy as well, or the file removes one and sets another. So each has every policy of its paths.
+ */
 interface PastedPaths {
   scope: Scope
-  inner: boolean
+  isWhole: boolean
+}
+
+interface PastedRules {
+  rules: string[]
+  /** The paths of rules that share more pages than are printed one by one. Then `rules` are not all. */
+  crossing: string[]
 }
 
 /**
@@ -434,7 +455,7 @@ interface PastedPaths {
  * them, and the frame: each of its rules again, in its order, for the part of
  * its paths that is under the glob.
  */
-function pastedRules(plan: SecurityPlan, own: OwnHeaders, file: OwnHostFile, kinds: readonly string[], { scope, inner }: PastedPaths): string[] {
+function pastedRules(plan: SecurityPlan, own: OwnHeaders, file: OwnHostFile, kinds: readonly string[], { scope, isWhole }: PastedPaths): PastedRules {
   const { glob, frame, open } = scope
   const whole = `${plan.base}${glob}`
   const written = new Map<string, string>()
@@ -445,37 +466,88 @@ function pastedRules(plan: SecurityPlan, own: OwnHeaders, file: OwnHostFile, kin
   }
   const lines = own.lines.filter((line) => line.name === CSP && isCertain(line))
   if (open.some((url) => !lines.some((line) => line.on.test(url)))) {
-    for (const path of file.paths(whole)) write(path, withAncestors(plan.csp, frame), inner)
+    for (const path of file.paths(whole)) write(path, withAncestors(plan.csp, frame), isWhole)
   }
   for (const line of lines) {
     const its = kinds.filter((url) => line.on.test(url))
     const here = its.filter((url) => isUnder(plan, glob, url))
     // One that loses nothing only where a printed rule would take its place.
-    const isReplaced = file.lastWins === true ? written.size > 0 : inner
+    const isReplaced = file.lastWins === true ? written.size > 0 : isWhole
     if (here.length === 0 || !(isReplaced || (!hasAncestors(line) && here.some((url) => open.includes(url))))) continue
     const both = line.parts.map((parts) => commonPaths(parts, whole, file.fileNames))
     const paths =
       here.length === its.length ? [line.path] : [...both.flatMap(({ globs }) => globs).flatMap(file.paths), ...both.flatMap((found) => found.paths).flatMap(file.exact)]
     for (const path of paths) write(path, hasAncestors(line) ? (line.value ?? '') : withAncestors(line.value ?? plan.csp, frame), line.value === null)
   }
-  if (!inner || file.lastWins === true) return [...written.values()]
+  if (!isWhole || file.lastWins === true) return { rules: [...written.values()], crossing: [] }
 
   // Each of these rules takes back what is above it, so each needs every policy of its paths, and the ones for more paths go first.
-  const partsOf = (path: string): readonly Parts[] => file.parts(decodedPath(path)) ?? []
-  const specificity = (path: string): number => ruleSpecificity(globOf(partsOf(path)[0] ?? []))
-  const rulesAt = (url: string): number => lines.filter((line) => line.on.test(url)).length
+  const { paths, crossing } = withShared(file, written.keys())
+  const specificity = ({ parts }: ReadPath): number => ruleSpecificity(globOf(parts[0] ?? []))
+  const rules = paths.sort((a, b) => specificity(a) - specificity(b)).map(({ path, on, parts }) => {
+    const its = (urlKinds([...parts, ...lines.flatMap((line) => line.parts)]) ?? []).filter((url) => on.test(url))
+    const rulesAt = (url: string): number => lines.filter((line) => line.on.test(url)).length
+    // Where the fewest rules meet are the ones that are for all of its paths.
+    const url = its.sort((a, b) => rulesAt(a) - rulesAt(b))[0] ?? ''
+    const policy = own.valuesAt(url, CSP).join(', ')
 
-  return [...written.keys()]
-    .sort((a, b) => specificity(a) - specificity(b))
-    .map((path) => {
-      const on = file.pattern(decodedPath(path))
-      const its = (urlKinds([...partsOf(path), ...lines.flatMap(({ parts }) => parts)]) ?? []).filter((url) => on.test(url))
-      // Where the fewest rules meet are the ones that are for all of its paths.
-      const url = its.sort((a, b) => rulesAt(a) - rulesAt(b))[0] ?? ''
-      const policy = own.valuesAt(url, CSP).join(', ')
+    return file.rule(path, frameAncestorsIn(policy) === null ? withAncestors(policy || plan.csp, frame) : policy, true)
+  })
 
-      return file.rule(path, frameAncestorsIn(policy) === null ? withAncestors(policy || plan.csp, frame) : policy, true)
-    })
+  return { rules, crossing }
+}
+
+/** A path of a host file, read. */
+interface ReadPath {
+  path: string
+  parts: readonly Parts[]
+  on: RegExp
+}
+
+/** One URL of every kind that `a` and `b` can tell apart, with whether each is for it. */
+const compared = (a: ReadPath, b: ReadPath): { a: boolean; b: boolean }[] =>
+  (urlKinds([...a.parts, ...b.parts]) ?? []).map((url) => ({ a: a.on.test(url), b: b.on.test(url) }))
+
+/** Whether every URL of `inner` is one of `outer`. */
+const isInside = (inner: ReadPath, outer: ReadPath): boolean => compared(inner, outer).every(({ a, b }) => b || !a)
+
+/** Whether some URLs are for both, and each has some of its own. */
+const isCrossing = (a: ReadPath, b: ReadPath): boolean => !isInside(a, b) && !isInside(b, a) && compared(a, b).some((url) => url.a && url.b)
+
+/** At most this many paths are added for what others share. Each pair can add some, and those cross again. */
+const MOST_SHARED = 50
+
+/**
+ * `from`, and paths for what two of them share that cross, as `/docs/:page` and `/:part/new` do: none of the two is the right
+ * one for both. Where that would be too many, `crossing` says which paths they come from.
+ */
+function withShared(file: OwnHostFile, from: Iterable<string>): { paths: ReadPath[]; crossing: string[] } {
+  const read = (path: string): ReadPath => ({ path, parts: file.parts(decodedPath(path)) ?? [], on: file.pattern(decodedPath(path)) })
+  const given = [...from].map(read)
+  const paths = [...given]
+  // It grows on the way: a shared one can cross others.
+  for (const [i, one] of paths.entries()) {
+    for (const other of paths.slice(0, i)) {
+      if (!isCrossing(one, other)) continue
+      const shared = sharedPaths(file, one, other).map(read).filter((path) => isInside(path, one) && isInside(path, other))
+      for (const path of shared) {
+        const isPart = shared.some((more) => isInside(path, more) && !isInside(more, path))
+        if (!isPart && !paths.some((known) => isInside(path, known) && isInside(known, path))) paths.push(path)
+      }
+      if (paths.length - given.length <= MOST_SHARED) continue
+
+      return { paths, crossing: given.filter((a) => given.some((b) => isCrossing(a, b))).map(({ path }) => path) }
+    }
+  }
+
+  return { paths, crossing: [] }
+}
+
+/** The paths of rules for what two paths share, and maybe for a little more. */
+function sharedPaths(file: OwnHostFile, one: ReadPath, other: ReadPath): string[] {
+  const both = one.parts.flatMap((a) => other.parts.map((b) => commonPaths(a, globOf(b), file.fileNames)))
+
+  return both.flatMap(({ globs, paths }) => [...globs.flatMap((glob) => globParts(glob, file.fileNames)), ...paths]).flatMap(file.exact)
 }
 
 /** Say which headers the app's files set for some paths only, on a host where the other paths cannot get ours. */
