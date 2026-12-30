@@ -142,11 +142,20 @@ ${lines.join('\n')}
 `
 }
 
+/** The file as it is, or `null` when there is none yet. */
+function writtenSource(): string | null {
+  try {
+    return readFileSync(OUT, 'utf8')
+  } catch {
+    return null
+  }
+}
+
 /** Write the file, or only compare it. The exit code. */
 function main(isCheck: boolean): number {
   const source = reexportsSource(readReexports())
   const file = relative(REPO, OUT)
-  const isCurrent = existsSync(OUT) && readFileSync(OUT, 'utf8') === source
+  const isCurrent = writtenSource() === source
   if (isCheck && !isCurrent) {
     console.error(`✗ ${file} is not what the packages export. Run: bun packages/native/compiler/scripts/gen-package-reexports.ts`)
     return 1

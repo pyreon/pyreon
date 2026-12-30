@@ -11,6 +11,11 @@
       "bun": "./src/index.ts",
       "import": "./src/index.ts",
       "types": "./src/index.ts"
+    },
+    "./missing-package": {
+      "bun": "./src/missing-package.ts",
+      "import": "./src/missing-package.ts",
+      "types": "./src/missing-package.ts"
     }
   },
   "scripts": {

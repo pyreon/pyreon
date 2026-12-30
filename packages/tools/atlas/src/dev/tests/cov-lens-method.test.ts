@@ -187,12 +187,29 @@ describe('when the compiler is not installed', () => {
     // An empty verdict would render as "nothing is static here" — the exact
     // opposite of what an unanalysed file means.
     vi.doMock('@pyreon/compiler/analyze', () => {
-      throw new Error('Cannot find package')
+      throw new Error("Cannot find package '@pyreon/compiler' imported from /app/a.js")
     })
     try {
       const abs = write('src/Counter.tsx', COUNTER)
       const lens = lensMethod({ root, components: [comp('Counter', abs)] })
       await expect(lens({ component: 'Counter' })).rejects.toThrow(/needs @pyreon\/compiler/)
+    } finally {
+      vi.doUnmock('@pyreon/compiler/analyze')
+    }
+  })
+
+  it('shows the real error of a compiler that is installed and does not load', async () => {
+    const real = new Error('dlopen(pyreon-compiler.node): incompatible architecture')
+    vi.doMock('@pyreon/compiler/analyze', () => {
+      throw real
+    })
+    try {
+      const abs = write('src/Counter.tsx', COUNTER)
+      const error = await Promise.resolve(lensMethod({ root, components: [comp('Counter', abs)] })({ component: 'Counter' })).catch(
+        (reason: Error) => reason,
+      )
+      expect((error as Error).message).not.toContain('needs @pyreon/compiler')
+      expect((error as Error).cause).toBe(real)
     } finally {
       vi.doUnmock('@pyreon/compiler/analyze')
     }

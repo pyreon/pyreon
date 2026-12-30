@@ -115,6 +115,24 @@ Pass signal reads directly, as you would anywhere else in Pyreon:
 `value={name()}`, `open={isOpen()}`, `disabled={busy()}`. The compiler keeps
 them reactive on every target. Handlers write back with `.set(...)`.
 
+On the web that holds for every prop, the attributes and `style` included: the
+element stays, with its focus and its content, and only what changed is written.
+A control asks `disabled` at the moment of the press. Three things are different:
+
+- `level` of `<Heading>` and `multiline` of `<Field>` choose the element, so a
+  change of them draws a new one.
+- The timing, the easing and the `name` of a `<Transition>` count from the next
+  animation.
+- `router` of `<Tabs>` is read once, when the tabs appear.
+
+A picture that is still loading has no source yet: `<Image src={photo() ?? ''} …>`
+leaves the attribute out until there is one. Show a `<Video>` or an `<Audio>` when
+there is something to play:
+
+```tsx
+<Show when={() => clip()}>{() => <Video src={clip()!} />}</Show>
+```
+
 ## Layout
 
 ### Stack

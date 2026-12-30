@@ -10,6 +10,9 @@
  *   (locale) and layout width (window columns, capped at 100).
  * - `gha.ts`: GitHub Actions annotations for `--gha`.
  * - `missing-paths.ts`: the error for a given path that does not exist.
+ * - `missing-package.ts`: whether an import failed because the package is not
+ *   installed. Its own entry, `@pyreon/ansi/missing-package`: code that runs
+ *   in a browser asks this too, and this index reads `process`.
  * - `note-lines.ts`: a note in a report, and the one about skipped code.
  * - `exit.ts`: `exitAfterFlush(code)`, the only way a command that printed
  *   may exit (a bare `process.exit` truncates piped output).

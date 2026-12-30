@@ -42,7 +42,13 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, isAbsolute, join as pathJoin, relative as pathRelative } from 'node:path'
+import {
+  dirname,
+  isAbsolute,
+  join as pathJoin,
+  relative as pathRelative,
+  resolve as pathResolve,
+} from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   _getCompatTarget,
@@ -52,7 +58,7 @@ import {
   COMPAT_ALIASES,
   type CompatFramework,
 } from './compat-aliases'
-import { _handleSsrRequest } from './dev-ssr'
+import { _handleSsrRequest, askedAddress, withoutBase } from './dev-ssr'
 import { _isTruthyEnv } from './env'
 import { clientCommonjs } from './client-commonjs'
 import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
@@ -70,6 +76,7 @@ import { scriptControls } from './script-controls'
 import { createAppScriptFilter } from './store-hmr'
 import {
   detectPlain,
+  jsStringLiteral,
   type CollapsibleSite,
   scanCollapsibleSites,
   transformDeferInline,
@@ -709,7 +716,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // drives `buildStart` without one (then only the name-based skips apply).
   let configOutputDirs: string[] = []
   let viteCacheDir: string | undefined
-  // Vite's resolved (realpath'd) root. `projectRoot` is the user's spelling,
+  // Vite's resolved (realpath'd) root. `projectRoot` is the path the user gave,
   // which may go through a symlink (macOS `/var` → `/private/var`). Vite's
   // module ids start with the resolved one, so whatever is compared with an id
   // starts there too: the prescanned files and the path in an island's name.
@@ -830,8 +837,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
     config(userConfig, env) {
       isBuild = env.command === 'build'
-      // Capture the project root for package resolution in resolveId
-      projectRoot = userConfig.root ?? process.cwd()
+      // Capture the project root for package resolution in resolveId. Absolute (`vite build web`
+      // gives 'web'): the packages of a monorepo are above the folder the command runs in.
+      projectRoot = pathResolve(userConfig.root || '.')
 
       // Tell Vite's dep scanner not to pre-bundle the aliased framework imports —
       // they resolve to workspace packages via our resolveId hook, not node_modules.
@@ -942,6 +950,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
             importSource: jsxSource,
           },
         },
+        // The server entry answers the pages, so Vite's own fallback to index.html stays out of its way.
+        // An app that sets a type keeps it, and `vite preview` serves the files of a build as before.
+        ...(ssrConfig && !isBuild && !env.isPreview && userConfig.appType === undefined ? { appType: 'custom' as const } : {}),
         // In SSR build mode, configure the entry
         ...(env.isSsrBuild && ssrConfig
           ? {
@@ -1686,8 +1697,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       return () => {
         server.middlewares.use(async (req, res, next) => {
           if (req.method !== 'GET') return next()
-          const url = req.url ?? '/'
-          if (isAssetRequest(url)) return next()
+          const url = askedAddress(req)
+          if (isAssetRequest(withoutBase(url, server.config.base))) return next()
 
           try {
             await _handleSsrRequest(server, ssrConfig.entry, url, req, res, next)
@@ -1761,7 +1772,7 @@ const EXPORT_COMPONENT_RE =
  */
 function hmrFooter(moduleId: string, hasSignals: boolean): string {
   // Build the HMR footer
-  const escapedId = JSON.stringify(moduleId)
+  const escapedId = jsStringLiteral(moduleId)
   const lines: string[] = []
 
   if (hasSignals) {
@@ -2064,8 +2075,7 @@ function renderIslandsRegistry(registry: Map<string, IslandDecl[]>, enabled: boo
     if (hydrate === 'never' || !loaderAbsPath) continue
     if (seen.has(name)) continue
     seen.add(name)
-    // JSON.stringify gives proper escaping for both name (object key) and path.
-    entries.push(`  ${JSON.stringify(name)}: () => import(${JSON.stringify(loaderAbsPath)}),`)
+    entries.push(`  ${jsStringLiteral(name)}: () => import(${jsStringLiteral(loaderAbsPath)}),`)
   }
 
   return [

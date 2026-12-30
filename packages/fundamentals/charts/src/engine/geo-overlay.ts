@@ -8,7 +8,10 @@ import type { Slice } from './arc'
 import { rampColor } from './heat'
 import { pathLength, pointAlong, subPath } from './lines'
 import { withAlpha } from './radar'
-import type { Double, DrawCmd, Pt } from './types'
+import { nameOffset } from './frame'
+import { clamp01 } from './scale'
+import { approxTextWidth } from './treemap'
+import type { Double, DrawCmd, MeasureText, Pt } from './types'
 
 export interface GeoOverlayPoint {
   name?: string | undefined
@@ -69,17 +72,18 @@ export function geoOverlayPointRadii(points: readonly GeoOverlayPoint[], base: D
     const value = p.value ?? 0.0
     out.push(!hasValue || hi <= 0.0 ? base : base * (0.6 + 1.4 * Math.sqrt(Math.max(0.0, value) / hi)))
   }
+
   return out
 }
 
-export function renderGeoOverlayPoints(layout: GeoLayout, points: readonly GeoOverlayPoint[], options?: GeoOverlayOptions): DrawCmd[] {
+export function renderGeoOverlayPoints(layout: GeoLayout, points: readonly GeoOverlayPoint[], options?: GeoOverlayOptions, measure?: MeasureText): DrawCmd[] {
   const out: DrawCmd[] = []
   const base = options?.radius ?? 5.0
   const color = options?.color ?? '#b42318'
-  const rawP = options?.progress ?? 1.0
-  const progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+  const progress = clamp01(options?.progress ?? 1.0)
   const fontSize = options?.fontSize ?? 10.0
   const labelColor = options?.labelColor ?? '#1e293b'
+  const m: MeasureText = measure ?? approxTextWidth
   const radii = geoOverlayPointRadii(points, base)
   for (let i = 0; i < points.length; i++) {
     const p = points[i]!
@@ -92,17 +96,18 @@ export function renderGeoOverlayPoints(layout: GeoLayout, points: readonly GeoOv
     }
     out.push({ kind: 'circle', center: at, radius: r, fill })
     if (options?.showLabels === true && progress >= 1.0 && p.name !== undefined) {
-      out.push({ kind: 'text', text: p.name, at: { x: at.x + r + 3.0, y: at.y }, fill: labelColor, size: fontSize, align: 'start', baseline: 'middle' })
+      const dx = nameOffset(m(p.name ?? '', fontSize), at.x, r + 3.0, layout.box)
+      out.push({ kind: 'text', text: p.name, at: { x: at.x + dx, y: at.y }, fill: labelColor, size: fontSize, align: dx < 0.0 ? 'end' : 'start', baseline: 'middle' })
     }
   }
+
   return out
 }
 
 export function renderGeoOverlayPaths(layout: GeoLayout, paths: readonly GeoOverlayPath[], options?: GeoOverlayOptions): DrawCmd[] {
   const out: DrawCmd[] = []
   const color = options?.color ?? '#b42318'
-  const rawP = options?.progress ?? 1.0
-  const progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+  const progress = clamp01(options?.progress ?? 1.0)
   for (const path of paths) {
     const pts = path.coords.map((c) => geoProject(layout.transform, c.lon, c.lat))
     if (pts.length < 2 || progress <= 0.0) continue
@@ -117,6 +122,7 @@ export function renderGeoOverlayPaths(layout: GeoLayout, paths: readonly GeoOver
     }
     out.push({ kind: 'polyline', points: visible, stroke: path.color ?? color, width: path.width ?? 1.5 })
   }
+
   return out
 }
 
@@ -133,6 +139,7 @@ export function hitGeoOverlayPoint(layout: GeoLayout, points: readonly GeoOverla
       bestD = d
     }
   }
+
   return best
 }
 
@@ -153,7 +160,7 @@ export function renderGeoHeat(layout: GeoLayout, points: readonly GeoHeatPoint[]
     seen = seen + 1
   }
   const span = hi - lo
-  const alpha = progress < 0.0 ? 0.0 : progress > 1.0 ? 1.0 : progress
+  const alpha = clamp01(progress)
   const ramp: readonly string[] = stops.length > 0 ? stops : ['#3b82f6', '#facc15', '#ef4444']
   for (const p of points) {
     const at = geoProject(layout.transform, p.lon, p.lat)
@@ -166,6 +173,7 @@ export function renderGeoHeat(layout: GeoLayout, points: readonly GeoHeatPoint[]
       grad: { from: at, to: { x: at.x + radius, y: at.y }, stops: [{ offset: 0.0, color: withAlpha(color, 0.85 * alpha) }, { offset: 1.0, color: withAlpha(color, 0.0) }], radial: true },
     })
   }
+
   return out
 }
 
@@ -178,7 +186,7 @@ export function geoHeatStops(stops: string[], fallback: string[] | undefined): s
 /** Pies centred on geographic points, each `radius` pixels, sweeping as `progress` grows. */
 export function renderGeoPies(layout: GeoLayout, pies: readonly GeoPie[], progress: Double): DrawCmd[] {
   const out: DrawCmd[] = []
-  const t = progress < 0.0 ? 0.0 : progress > 1.0 ? 1.0 : progress
+  const t = clamp01(progress)
   for (const pie of pies) {
     const at = geoProject(layout.transform, pie.lon, pie.lat)
     const inner = pie.radius * (pie.innerRadius < 0.0 ? 0.0 : pie.innerRadius > 0.95 ? 0.95 : pie.innerRadius)
@@ -187,6 +195,7 @@ export function renderGeoPies(layout: GeoLayout, pies: readonly GeoPie[], progre
       out.push({ kind: 'polygon', points: arcPolygon(at, pie.radius, inner, a.start * t, a.end * t), fill: a.slice.color })
     }
   }
+
   return out
 }
 
@@ -208,7 +217,7 @@ export function renderGeoTrails(layout: GeoLayout, paths: readonly GeoOverlayPat
   const period = trail.period > 0.0 ? trail.period : 4.0
   const cycles = time / period
   const phase = cycles - Math.floor(cycles)
-  const share = trail.trailLength < 0.0 ? 0.0 : trail.trailLength > 1.0 ? 1.0 : trail.trailLength
+  const share = clamp01(trail.trailLength)
   for (const path of paths) {
     const pts = path.coords.map((c) => geoProject(layout.transform, c.lon, c.lat))
     if (pts.length < 2) continue
@@ -220,6 +229,7 @@ export function renderGeoTrails(layout: GeoLayout, paths: readonly GeoOverlayPat
     if (share > 0.0 && head > tail) out.push({ kind: 'polyline', points: subPath(pts, tail, head), stroke: withAlpha(color, 0.85), width: (path.width ?? 1.5) + 1.0 })
     out.push({ kind: 'circle', center: pointAlong(pts, head), radius: trail.symbolSize / 2.0, fill: color })
   }
+
   return out
 }
 

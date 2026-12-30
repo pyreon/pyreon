@@ -68,7 +68,7 @@ export type { DeferProps } from './defer'
 export { Defer } from './defer'
 export { lazy } from './lazy'
 export type { PreloadableLazyComponent } from './lazy'
-export { onErrorCaptured, onMount, onUnmount, onUpdate } from './lifecycle'
+export { onMount, onUnmount } from './lifecycle'
 export { mapArray } from './map-array'
 export type { PortalProps } from './portal'
 export { Portal } from './portal'
@@ -91,6 +91,7 @@ export {
   removeUndefinedProps,
   splitProps,
 } from './props'
+export type { MergedProps } from './props'
 export { createUniqueId } from './unique-id'
 export type { ElementRef, Ref, RefCallback, RefProp } from './ref'
 export { createRef, elementRef } from './ref'

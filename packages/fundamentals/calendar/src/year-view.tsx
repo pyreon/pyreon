@@ -36,7 +36,7 @@ function Cell<Meta>(props: { date: PlainDate | null; view: YearViewProps<Meta> }
       }}
     >
       <span class="pcal-sr">{() => `${dayLabel(date, calendar.locale())}${count() > 0 ? `, ${calendar.messages().events(count())}` : ''}`}</span>
-      <span aria-hidden="true">{formatDate(date, { locale: calendar.locale(), day: 'numeric' })}</span>
+      <span aria-hidden="true">{() => formatDate(date, { locale: calendar.locale(), day: 'numeric' })}</span>
     </div>
   )
 }

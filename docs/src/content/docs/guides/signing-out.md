@@ -317,6 +317,8 @@ zero({ users: false })
 pyreon({ users: false }) // in an app without zero
 ```
 
+Since 0.62. In 0.61 the option takes only `true`, and the build log has no such line.
+
 The finished files are checked all the same. If `resetScope` or `<UserScope>` is in one of them, the build stops and names the file. Do not set it when another script on the page, or another app on the same origin, signs the user out.
 
 ### Libraries, servers and other builds

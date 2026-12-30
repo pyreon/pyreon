@@ -11,7 +11,6 @@ import {
   For,
   h,
   lazy,
-  onErrorCaptured,
   onMount,
   onUnmount,
   provide,
@@ -174,10 +173,23 @@ describe('the hooks of an async component on mount', () => {
 
       return h('p', null, 'page')
     }) as unknown as ComponentFn
-    mount(h(ErrorBoundary, { fallback: () => 'failed' }, h(Page, null)), host)
+    mount(h(Page, null), host)
     await settle()
     expect(log).toEqual(['second'])
     expect(host.textContent).toBe('page')
+  })
+
+  it('an onMount that throws in an ErrorBoundary: the boundary shows it', async () => {
+    const Page = (async () => {
+      onMount(() => {
+        throw new Error('boom')
+      })
+
+      return h('p', null, 'page')
+    }) as unknown as ComponentFn
+    mount(h(ErrorBoundary, { fallback: () => 'failed' }, h(Page, null)), host)
+    await settle()
+    expect(host.textContent).toBe('failed')
   })
 
   it('content that unmounts the page while it is built: onUnmount once, no onMount', async () => {
@@ -339,20 +351,6 @@ describe('an async component that fails', () => {
     expect(log).toEqual(['unmount'])
   })
 
-  it('its own onErrorCaptured takes the error: onUnmount runs when it leaves', async () => {
-    const Page = hooked(() => {
-      onErrorCaptured(() => true)
-
-      return Promise.reject(new Error('boom'))
-    })
-    const stop = mount(h(ErrorBoundary, { fallback: () => 'failed' }, h(Page, null)), host)
-    await settle()
-    expect(host.textContent).toBe('')
-    expect(log).toEqual([])
-    stop()
-    expect(log).toEqual(['unmount'])
-  })
-
   it('its content throws while it is built: onUnmount once, no onMount', async () => {
     const bad = (): void => {
       throw new Error('boom')
@@ -448,17 +446,6 @@ describe('an async component that fails is reported like one that is not async',
     ])('%s: one report, nothing in the console', async (_name, show, shown) => {
       const { reports, logged, text } = await run(show, rejected, hydrate)
       expect(text).toBe(shown)
-      expect(reports).toEqual([REPORT])
-      expect(logged).toEqual([])
-    })
-
-    it('its own onErrorCaptured takes the error: one report, nothing in the console', async () => {
-      const Bad = async function Bad() {
-        onErrorCaptured(() => true)
-        throw boom
-      } as unknown as ComponentFn
-      const { reports, logged, text } = await run(inBoundary, Bad, hydrate)
-      expect(text).not.toBe('failed')
       expect(reports).toEqual([REPORT])
       expect(logged).toEqual([])
     })

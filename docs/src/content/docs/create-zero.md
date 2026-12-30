@@ -281,6 +281,8 @@ npm create @pyreon/zero@latest my-app -- --preset standard --yes
 npm create @pyreon/zero@latest my-app -- --preset full --yes
 ```
 
+Since 0.62, `--preset` sets the mode and the adapter too, not only the features. They are defaults: `--mode` and `--adapter` win over them, and a template with a fixed mode (`blog`, `dashboard`) keeps its own mode and adapter. Without the flag, the scaffolder asks for the mode and the adapter first, and a preset picked after that sets the features only.
+
 ### Feature categories
 
 When you pick `Custom`, the multiselect groups features for browsing:
@@ -354,7 +356,7 @@ Two scaffolders that write **plain files into your project** — no Pyreon-side 
 | `supabase` | `src/lib/supabase.server.ts`, `src/lib/visitor-token.ts` (+ `src/lib/auth.ts`, `src/lib/db.ts` on the `dashboard` template) | `@supabase/supabase-js` | `SUPABASE_URL`, `SUPABASE_ANON_KEY` |
 | `email` | `src/lib/email.server.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | `resend`, `@pyreon/document-primitives`, `@pyreon/document`, `@pyreon/connector-document` | `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` |
 
-Each integration appends its env keys to a generated `.env.example`. Copy it to `.env.local` and fill it in. Only the dev server loads that file (through the generated `vite.config.ts`); for a deployed app, set the variables on your host. On the `dashboard` template, Supabase's `auth.ts` / `db.ts` replace the template's in-memory stubs (same contract). Until the Supabase keys are set, nobody can sign in: in development the sign-in page says which keys go into which file, and a deployed app writes it to the server's log.
+Each integration appends its env keys to a generated `.env.example`. Copy it to `.env.local` and fill it in. `dev`, `build` and `preview` [read that file](/docs/zero#env-files-processenv-in-server-code) on your machine; for a deployed app, set the variables on your host. On the `dashboard` template, Supabase's `auth.ts` / `db.ts` replace the template's in-memory stubs (same contract). Until the Supabase keys are set, nobody can sign in: in development the sign-in page says which keys go into which file, and a deployed app writes it to the server's log.
 
 ```bash
 npm create @pyreon/zero@latest my-saas -- --template dashboard --integrations supabase,email --yes
@@ -510,8 +512,8 @@ The generated project is a complete Pyreon Zero app: file-based routing, SSR/SSG
 | Flag | Default (interactive) | Notes |
 | --- | --- | --- |
 | `--template` | prompt (`app` under `--yes`) | Drives mode/adapter/feature defaults |
-| `--mode` | template default | Skipped when the template forces a mode |
-| `--adapter` | template default | Prompt filtered to template-supported adapters |
+| `--mode` | that of `--preset`, else the template's | Skipped when the template forces a mode |
+| `--adapter` | that of `--preset`, else the template's | Prompt filtered to template-supported adapters |
 | `--preset` | prompt (`Custom`) | `minimal` / `standard` / `dashboard` / `full` |
 | `--features` | template default | csv; overrides `--preset`; not validated |
 | `--with-<feature>` | — | composes on top of the base set; errors on unknown |

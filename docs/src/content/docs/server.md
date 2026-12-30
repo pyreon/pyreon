@@ -63,6 +63,7 @@ interface HandlerOptions {
    *   <!--pyreon-head-->     — head tags (title, meta, link, etc.)
    *   <!--pyreon-app-->      — rendered app HTML
    *   <!--pyreon-scripts-->  — client entry script + inline loader data
+   * One that is missing gets its place, see "Custom template".
    *
    * Defaults to DEFAULT_TEMPLATE (a minimal HTML5 shell).
    */
@@ -119,6 +120,8 @@ interface HandlerOptions {
    *   createHandler({ App, routes, base: '/app/' })
    */
   base?: string
+  /** The stylesheets of the built client, by route — see "Stylesheets of the built client" */
+  clientStyles?: ClientStyles
   /** Forward unexpected server errors to a reporter (Sentry, OpenTelemetry, a log shipper) — see "Error handling" */
   onError?: (error: unknown, info: { request: Request; phase: ServerErrorPhase }) => void | Promise<void>
 }
@@ -173,13 +176,15 @@ The default template is a minimal HTML5 document. For production, provide your o
 </html>
 ```
 
-The three comment placeholders are required:
+The three comments say where the parts of the page go:
 
-| Placeholder             | Replaced with                                                    |
-| ----------------------- | ---------------------------------------------------------------- |
-| `<!--pyreon-head-->`    | Collected `<title>`, `<meta>`, `<link>` tags from `@pyreon/head` |
-| `<!--pyreon-app-->`     | Rendered application HTML                                        |
-| `<!--pyreon-scripts-->` | Client entry `<script>` tag + inline loader data                 |
+| Placeholder             | Replaced with                                                    | Its place when the comment is missing                 |
+| ----------------------- | ---------------------------------------------------------------- | ----------------------------------------------------- |
+| `<!--pyreon-head-->`    | Collected `<title>`, `<meta>`, `<link>` tags from `@pyreon/head` | Before `</head>`                                      |
+| `<!--pyreon-app-->`     | Rendered application HTML                                        | Inside the element with `id="app"`, in place of what it holds |
+| `<!--pyreon-scripts-->` | Client entry `<script>` tag + inline loader data                 | Before `</body>`                                      |
+
+Since 0.62 a template may leave them out, in string and in streaming mode. `createHandler` throws when it is called, and names the comment to add, when a part has no place: no `<!--pyreon-app-->` and no element with `id="app"`, or no `<!--pyreon-head-->` and no `</head>` or `<body>` tag in front of the app. The same goes for a comment inside the `<html>` or `<body>` tag; attributes of these tags come from `useHead({ htmlAttrs, bodyAttrs })`.
 
 ### Custom client entry
 
@@ -192,6 +197,28 @@ const handler = createHandler({
   clientEntry: '/dist/client.js',
 })
 ```
+
+### Stylesheets of the built client
+
+Since 0.62. A built `index.html` links the stylesheet of the client entry. `clientStyles` names the ones that the routes and the islands bring, and each page links those of its own layouts, its page and the islands that it shows, at the end of its `<head>`:
+
+```ts
+createHandler({
+  App,
+  routes, // component: lazy(() => import('./routes/about'), { hmrId: '/src/routes/about.tsx' })
+  template,
+  clientEntry: false,
+  clientStyles: {
+    shared: ['/assets/layouts-x1.css'], // on every page
+    routes: { '/src/routes/about.tsx': ['/assets/about-x1.css'] }, // by the route's `hmrId`
+    islands: { Counter: ['/assets/counter-x1.css'] }, // by the island's `name`
+    // what `lazy()` loads there: linked on a page with `meta: { hydrate: 'islands' }`
+    lazy: { shared: ['/assets/menu-x1.css'], routes: { '/src/routes/about.tsx': ['/assets/map-x1.css'] } },
+  },
+})
+```
+
+The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. In streaming mode, the link of an island that renders after the first part went out stands in front of the island, or in front of the content of its `<Suspense>`. The browser waits for the stylesheet there, as it does for one in the `<head>`, and an inline script then leaves the link in the `<head>` only. `lazy.always` is for an app without a page that starts in the browser: then every page links `lazy`, the not-found page included. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
 
 ### Streaming mode
 
@@ -707,6 +734,7 @@ if (result.kind === 'redirect') {
 if (result.kind === 'unmatched') { /* only when bailOnUnmatched: true */ }
 if (result.kind === 'html') {
   // result.appHtml, result.head, result.loaderScript, result.routeModules,
+  // result.stylesheets (addresses for the template's `styles`; needs `clientStyles`),
   // result.status (200, 403, 404, or the status of an error page),
   // result.denied (true: a guard decided the answer, so send `Cache-Control: no-store`),
   // result.showedFallback (true: an error fallback is on the page, do not cache it),
@@ -714,7 +742,7 @@ if (result.kind === 'html') {
 }
 ```
 
-`options` carries `request` (forwarded to loaders — `preloadRoute` runs entirely inside `runWithRequestContext`, so loaders observe the same per-request context/store isolation the production handler gives them), `skipLoaders`, `collectStyles`, `locals` (bridged to `useRequestLocals()`), `bailOnUnmatched` (returns `{ kind: 'unmatched' }` instead of rendering — used by the dev middleware's static-404 fall-through), and `onPreloaded` (called once the preload has settled, before the render — zero's dev SSR uses it to tell a loader failure from a render failure).
+`options` carries `request` (forwarded to loaders — `preloadRoute` runs entirely inside `runWithRequestContext`, so loaders observe the same per-request context/store isolation the production handler gives them), `skipLoaders`, `collectStyles`, `clientStyles` ([as for the handler](#stylesheets-of-the-built-client)), `locals` (bridged to `useRequestLocals()`), `bailOnUnmatched` (returns `{ kind: 'unmatched' }` instead of rendering — used by the dev middleware's static-404 fall-through), and `onPreloaded` (called once the preload has settled, before the render — zero's dev SSR uses it to tell a loader failure from a render failure).
 
 `result.head` already carries the styler `<style>` tag prepended (via `collectStyles`, including the `globalThis.__PYREON_STYLER_COLLECT__` default described under `HandlerOptions.collectStyles` above) when it's non-empty; `result.routeModules` is the matched chain's lazy-component source ids, used by the SSG plugin to emit per-route `<link rel=modulepreload>` — empty for a non-lazy chain.
 
@@ -918,7 +946,7 @@ console.log(DEFAULT_TEMPLATE)
 
 ### `processTemplate`
 
-Replaces the three comment placeholders in an HTML template:
+Replaces the three comment placeholders in an HTML template. One that is missing gets [its place](#custom-template):
 
 ```ts
 import { processTemplate } from '@pyreon/server'
@@ -937,6 +965,7 @@ interface TemplateData {
   head: string
   app: string
   scripts: string
+  styles?: string // <link> tags of the page's stylesheets, for the end of the <head>
   htmlAttrs?: Record<string, string> // renderWithHead().htmlAttrs / renderPage().htmlAttrs
   bodyAttrs?: Record<string, string>
 }
@@ -986,7 +1015,7 @@ interface CompiledTemplate {
 
 The four parts correspond to: before `<!--pyreon-head-->`, between head and app, between app and scripts, and after `<!--pyreon-scripts-->`.
 
-Throws if the template does not contain `<!--pyreon-app-->`.
+A missing placeholder gets [its place](#custom-template). `compileTemplate` throws if there is none for the page or for the head tags.
 
 > **Note:** `createHandler` uses `compileTemplate` internally (plus an internal pre-built-entry-tag variant of `buildScripts`). You only need these APIs when building custom rendering pipelines.
 

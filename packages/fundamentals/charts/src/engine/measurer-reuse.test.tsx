@@ -11,7 +11,7 @@ import { canvasHost } from './canvas-host'
 import type { CanvasHostSpec } from './canvas-host'
 import { PlotChart } from './Chart'
 import { line } from './marks'
-import { sharedCanvasMeasure } from './canvas-web'
+import { canvasMeasure, sharedCanvasMeasure } from './canvas-web'
 import type { Rect } from './types'
 
 let measured = 0
@@ -127,5 +127,27 @@ describe('text measurer reuse across frames', () => {
     sharedCanvasMeasure(c, 'b')('x', 10)
     sharedCanvasMeasure(c, 'b')('x', 10)
     expect(measured - before).toBe(1)
+  })
+
+  it('a chart sets the font once for each name it measures; `canvasMeasure` puts back the font of the app', () => {
+    const fonts: string[] = ['italic 9px serif']
+    const c = {
+      get font() {
+        return fonts.at(-1)!
+      },
+      set font(font: string) {
+        fonts.push(font)
+      },
+      measureText: (text: string) => ({ width: text.length * parseFloat(c.font) }),
+    }
+    const context = c as unknown as CanvasRenderingContext2D
+
+    const own = sharedCanvasMeasure(context, 'mono')
+    expect([own('ab', 10), own('ab', 12), own('abc', 10), own('ab', 10)]).toEqual([20, 24, 30, 20])
+    expect(fonts.splice(1)).toEqual(['10px mono', '12px mono', '10px mono'])
+
+    const measure = canvasMeasure(context, 'mono')
+    expect([measure('ab', 10), measure('ab', 10)]).toEqual([20, 20])
+    expect(fonts.splice(1)).toEqual(['10px mono', 'italic 9px serif'])
   })
 })

@@ -1,5 +1,5 @@
 import { computed, getCurrentScope, onScopeDispose } from '@pyreon/reactivity'
-import { _isRefused, _location, _writeHistory } from '@pyreon/reactivity/internal'
+import { _isRefused, _lastingWith, _location, _writeHistory } from '@pyreon/reactivity/internal'
 import { createAuth, memoryFlowStore } from './auth'
 import type { AuthStatus, FlowStore, SignOutOptions, SignOutResult } from './auth'
 import { FLOW_TTL_MS } from './oidc'
@@ -271,6 +271,11 @@ function scrubCallback(redirectUri: string): void {
  * // <Text>{auth.isAuthenticated() ? auth.claim('email') : auth.status()}</Text>
  */
 export function useOidc(opts: UseOidcOptions): UseOidcResult {
+  // Another provider or client is another session.
+  return _lastingWith([useOidc, opts.issuer, opts.clientId, opts.redirectUri], opts, makeOidc)
+}
+
+function makeOidc(opts: UseOidcOptions): UseOidcResult {
   const flows = opts.flows ?? (isBrowser() && typeof sessionStorage !== 'undefined' ? sessionStorageFlowStore() : memoryFlowStore())
   const auth = createAuth({
     issuer: opts.issuer,

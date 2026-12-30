@@ -41,6 +41,7 @@ function harness(opts: {
   const cap: Captured = { headers: {}, nexted: false }
 
   const server = {
+    config: { base: '/' },
     ssrLoadModule: async () => ({
       handler: opts.handler ?? (async (request: Request) => {
         seen.request = request
@@ -120,12 +121,17 @@ describe('the dev handler renders and transforms', () => {
     expect(h.cap.headers['set-cookie']).toEqual(['sid=s1; Path=/; HttpOnly', 'locale=en; Path=/'])
   })
 
-  it('falls through when the entry exports NO handler', async () => {
+  it('falls through when the entry exports NO handler, and says so', async () => {
     // A half-written entry, or one exporting a differently-named symbol.
-    // Rendering nothing would blank the page; `next()` lets Vite serve
-    // its own 404, which at least says what happened.
+    // Rendering nothing would blank the page; `next()` lets the server
+    // answer 404, and the terminal names the file and the missing export.
     const h = harness({ handler: undefined })
-    const server = { ssrLoadModule: async () => ({}), transformIndexHtml: async (_: string, s: string) => s }
+    const warnOnce = vi.fn()
+    const server = {
+      config: { base: '/', logger: { warnOnce } },
+      ssrLoadModule: async () => ({}),
+      transformIndexHtml: async (_: string, s: string) => s,
+    }
     const cap = { nexted: false }
     await _handleSsrRequest(
       server as never, '/e.ts', '/', { method: 'GET', headers: {} } as never,
@@ -134,6 +140,7 @@ describe('the dev handler renders and transforms', () => {
     )
     expect(cap.nexted).toBe(true)
     expect(h.cap.body).toBeUndefined()
+    expect(warnOnce).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\[Pyreon\] `\/e\.ts` exports no `handler` function/))
   })
 })
 

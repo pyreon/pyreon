@@ -44,6 +44,10 @@ describe('fuzz: random events through every export', () => {
           expect(b.top).toBeGreaterThanOrEqual(0)
           expect(b.top + b.height).toBeLessThanOrEqual(1 + 1e-9)
           expect(b.left + b.width).toBeLessThanOrEqual(1 + 1e-9)
+          // The room of a block ends where the next one starts that shares some of its width, or with the day.
+          const below = (day.blocks as readonly TimedBlock[]).filter((o) => o.top > b.top && Math.min(o.left + o.width, b.left + b.width) - Math.max(o.left, b.left) > 1e-6)
+          expect(b.room).toBeCloseTo(Math.min(1, ...below.map((o) => o.top)) - b.top, 9)
+          expect(b.room).toBeGreaterThanOrEqual(b.height - 1e-9)
         }
         expect(Number.isFinite(dayBounds(day.date, zone).elapsedMinutes)).toBe(true)
       }

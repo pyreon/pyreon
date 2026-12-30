@@ -43,10 +43,16 @@ const cfg = (over: Partial<LayoutConfig>): LayoutConfig => ({
 })
 
 describe('category labels are sampled, as ECharts samples them', () => {
-  it('a 100,000-category x axis measures ~40 labels, not 100,000', () => {
+  it('a 100,000-category x axis measures fewer than 100 labels, not 100,000', () => {
     const m = counting()
     computeLayout(cfg({ categories: labels(100_000) }), m.measure)
-    // 40 sampled x labels + the handful of provisional y ticks.
+    // 40 sampled x labels, the few that are drawn and the handful of provisional y ticks.
+    expect(m.calls()).toBeLessThan(100)
+  })
+
+  it('a chart that has no width yet measures no more than that', () => {
+    const m = counting()
+    computeLayout(cfg({ categories: labels(100_000), width: 0 }), m.measure)
     expect(m.calls()).toBeLessThan(100)
   })
 

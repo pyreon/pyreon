@@ -63,6 +63,7 @@ registerSingleton(__pkgName, __pkgVersion, import.meta.url)
 
 export type { HandlerOptions } from './handler'
 // SSR handler
+export type { ClientStyles } from './client-styles'
 export { createHandler, holdUntilBodyEnds, REMOTE_ADDRESS, remoteAddress } from './handler'
 // The incoming request of the active server request (request-scoped, #5068)
 export { currentRequest } from './current-request'
