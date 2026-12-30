@@ -317,6 +317,8 @@ The HTML parser case-adjusts SVG element names (`linearGradient`, `clipPath`, `f
 `useDatabase()` and `useStorage()` on native persist by default; an in-memory default silently loses data on relaunch. Rules:
   - Test persistence by constructing a second backend over the same directory, which is what a relaunch is. A facade round-trip, or an Android activity recreation (the process survives), proves nothing.
   - A real default replaces only the unconfigured backend. An app that installs its own backend (Room, an encrypted store) in `Application.onCreate` keeps it. Test the install policy in both directions.
+  - A write answers whether it is saved. A backend that cannot write its file keeps the old file, answers `false`, and writes the change with the next one. A file that is there and cannot be read is not an empty store: nothing is written over it.
+  - Handles over one file share what they know of it (`FileDatabaseBackend`, one `Known` per directory). Each component has a handle of its own, and with a copy each the second one writes the records of the first away.
   - Keep persistence logic and install policy in dependency-free files so `packages/native/runtime-kotlin/scripts/run-kotlin-tests.ts` executes them (it only runs modules importing no `androidx.*`/`android.*`/`kotlinx.*`). The JSON codec is hand-written because CI compiles against minimal stubs, where a stubbed JSON library would make assertions vacuous.
   - Reference: `packages/fundamentals/hooks/native/swift/PyreonDatabase.swift` (`FileDatabaseBackend`), `packages/fundamentals/hooks/native/kotlin/com/pyreon/runtime/PyreonDatabase.kt`, `packages/native/runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonStorageBackends.kt`.
 

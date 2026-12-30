@@ -7540,17 +7540,20 @@ const synced = signal(0)
   },
 
   'hooks/useDatabase': {
-    signature: '(options?: { perUser?: boolean }) => { insert(collection, record): void; get(collection, id): PyreonRecord | null; all(collection): PyreonRecord[]; delete(collection, id): boolean; find(collection, field, equals): PyreonRecord[]; count(collection): number }',
+    signature: '(options?: { perUser?: boolean }) => { insert(collection, record): boolean; get(collection, id): PyreonRecord | null; all(collection): PyreonRecord[]; delete(collection, id): boolean; find(collection, field, equals): PyreonRecord[]; count(collection): number }',
     example: `const db = useDatabase()
-db.insert('notes', { id: '1', fields: { title: 'Hello', done: 'false' } })
+const saved = db.insert('notes', { id: '1', fields: { title: 'Hello', done: 'false' } })
+if (!saved) toast('This note is not saved')
 const notes = db.all('notes')
 const open = db.find('notes', 'done', 'false')`,
-    notes: 'A tiny, SYNCHRONOUS document store, shared across web / iOS / Android, mirroring the native `PyreonDatabase` container (file-backed on both native targets — records survive relaunch). The API is synchronous because the native one is (`get` returns `PyreonRecord?`, not a promise) — that rules out IndexedDB for the web half, so `localStorage` backs it: synchronous, persistent across reloads, ~5 MB per origin. This is for small app-state record sets, NOT a real database: `find` is a linear scan (as it is natively), and every `PyreonRecord.fields` value is a STRING on every target (`[String: String]` natively) — serialize numbers/dates yourself. See also: useSecureStorage, useStorage (in @pyreon/storage).',
+    notes: 'A tiny, SYNCHRONOUS document store, shared across web / iOS / Android, mirroring the native `PyreonDatabase` container (file-backed on both native targets — records survive relaunch). The API is synchronous because the native one is (`get` returns `PyreonRecord?`, not a promise) — that rules out IndexedDB for the web half, so `localStorage` backs it: synchronous, persistent across reloads, ~5 MB per origin. This is for small app-state record sets, NOT a real database: `find` is a linear scan (as it is natively), and every `PyreonRecord.fields` value is a STRING on every target (`[String: String]` natively) — serialize numbers/dates yourself. `insert` answers `true` when the record is saved and `false` when it is not (storage full or blocked, the server, signed out); `delete` answers `true` when the record was there and is gone for good. A change that is not saved can be read until the page is reloaded or the app is closed, and the next change of the collection that can be saved saves it too. See also: useSecureStorage, useStorage (in @pyreon/storage).',
     mistakes: `- Storing a number or boolean directly in \`fields\` — every value is a STRING on every target (native \`[String: String]\`); serialize (\`String(n)\`) on write, parse on read
 - Expecting \`get\`/\`find\` to be async — the whole point is a SYNCHRONOUS API matching the native container; no \`await\`, no promise
 - Using this for a real dataset — it is \`localStorage\`-backed (~5 MB/origin) with a linear-scan \`find\`, meant for small app-state record sets, not a production database
 - Reading a field with a dot (\`rec.fields.title\`) in code that also compiles to native — \`fields\` is a dictionary there (\`[String: String]\` / \`Map<String, String>\`), so the dot read does not compile on iOS or Android. Read it by key with a fallback: \`rec.fields['title'] ?? ''\`
-- Expecting \`delete\` to return true for an id that is not there — it returns whether a record was removed, on every target; there is no separate \`update\`, because \`insert\` with an existing id replaces that record`,
+- Expecting \`delete\` to return true for an id that is not there — it returns whether a record was removed for good, on every target; there is no separate \`update\`, because \`insert\` with an existing id replaces that record
+- Ignoring the answer of \`insert\` for data that must not be lost — \`false\` means that the record is gone after a reload; tell the user, or insert it again later
+- Taking \`true\` as "kept for ever" in a private window — the browser takes the write and forgets it when the window is closed, and nothing says so`,
   },
 
   'hooks/useCrashReporter': {

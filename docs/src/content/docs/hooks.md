@@ -2177,13 +2177,15 @@ import { signal } from '@pyreon/reactivity'
 function Notes() {
   const db = useDatabase()
   const count = signal(0)
+  const problem = signal('')
 
   onMount(() => {
     count.set(db.count('notes'))
   })
 
   const add = () => {
-    db.insert('notes', { id: String(Date.now()), fields: { text: 'New note' } })
+    const saved = db.insert('notes', { id: String(Date.now()), fields: { text: 'New note' } })
+    problem.set(saved ? '' : 'This note is not saved. The storage may be full.')
     count.set(db.count('notes'))
   }
 
@@ -2191,6 +2193,7 @@ function Notes() {
     <Stack>
       <Text>Notes: {count()}</Text>
       <Button onPress={add}>Add a note</Button>
+      <Text>{problem()}</Text>
     </Stack>
   )
 }
@@ -2200,18 +2203,21 @@ function Notes() {
 type PyreonRecord = { readonly id: string; readonly fields: Readonly<Record<string, string>> }
 
 function useDatabase(): {
-  insert(collection: string, record: PyreonRecord): void // replaces a record with the same id
+  insert(collection: string, record: PyreonRecord): boolean // true: saved. Replaces a record with the same id
   get(collection: string, id: string): PyreonRecord | null
   all(collection: string): PyreonRecord[]
-  delete(collection: string, id: string): boolean
+  delete(collection: string, id: string): boolean // true: it was there and is gone for good
   find(collection: string, field: string, equals: string): PyreonRecord[]
   count(collection: string): number
 }
 ```
 
 - The records are not signals. After a change, read them again into a signal, as in the example.
-- All fields are strings. On the server the store is empty. If a browser blocks `localStorage`, the records stay in memory until the page is reloaded.
-- If the storage of the browser is full, `insert` does not store the record and does not report it ([#5512](https://github.com/pyreon/pyreon/issues/5512)). For data that must not be lost, read it back with `get`, or send it to your server.
+- All fields are strings. On the server the store is empty, and `insert` answers `false`.
+- `insert` answers `false` when the record is not saved: the storage is full, or the browser blocks it. The record can still be read until the page is reloaded or the app is closed. To try again, insert it again. The next change of the same collection that can be saved saves it too.
+- `delete` answers `false` when there is no such record, or when the change is not saved. In the second case the record is back after a reload.
+- A private window saves the records and deletes them when it is closed. The browser does not say so, and `insert` answers `true` there.
+- Since 0.63 `insert` answers, and `delete` answers `false` for a change that is not saved. Before, `insert` returned nothing.
 - For values that are signals, use [`@pyreon/storage`](/docs/storage).
 
 ### useSecureStorage
