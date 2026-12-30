@@ -1972,6 +1972,7 @@ export function emitSwift(
   for (const e of enums) if (!e.external) parts.push(emitSwiftEnum(e))
   for (const s of structs) if (!s.external) parts.push(emitSwiftStruct(s))
   _signalNames = new Set(_moduleStateNames)
+  for (const item of itemsInSlot(moduleItems, 'instances')) parts.push(...lowerPluginItem(item, 'swift', () => swiftEmitContext(0)))
   if (moduleState.length > 0) parts.push(emitSwiftModuleState(moduleState))
   for (const md of moduleDecls) parts.push(emitJudged(md, () => emitSwiftModuleDecl(md)))
   // File-scope items declared before free helper functions.

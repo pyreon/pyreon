@@ -28,7 +28,7 @@
  */
 import { platform } from 'node:os'
 import { isAbsolute, resolve, sep } from 'node:path'
-import { freshDiskReader, isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
+import { freshDiskReader, isAppImport, isRelative, resolveJson, resolveModule, type ReadModule } from './module-resolve'
 import { scanStateOf, type ImportedBinding } from './module-scan'
 import { namesBoundBy } from './request-scope'
 import type { ComponentIR, DeclIR, EnumIR, ExtModuleItem, ModuleDeclIR, ParseResult, StructIR } from './types'
@@ -99,6 +99,8 @@ export interface ModuleIndex {
   compiles(path: string): boolean
   /** The app module `spec` names from `fromFile`: relative or a `tsconfig` path alias. `undefined` for a package. */
   resolve(fromFile: string, spec: string): { path: string; source: string } | undefined
+  /** The `.json` file `spec` names from `fromFile`, with its text. */
+  resolveJson(fromFile: string, spec: string): { path: string; source: string } | undefined
   /** Whether `spec` names an app module (relative, or claimed by a path alias), whether or not it is found. */
   isAppImport(fromFile: string, spec: string): boolean
   /** `path` as `view` reads it (Swift's reserved-name rename applied), once per view. */
@@ -192,6 +194,7 @@ export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex
     otherModules: Object.freeze((options.otherModules ?? []).map((p) => resolve(p))),
     compiles: (path) => (compiledKeys === undefined ? isCompiledModule(path) : compiledKeys.has(pathKey(path))),
     resolve: (fromFile, spec) => resolveModule(fromFile, spec, readModule),
+    resolveJson: (fromFile, spec) => resolveJson(fromFile, spec, readModule),
     isAppImport: (fromFile, spec) => isAppImport(fromFile, spec, readModule),
     source: read,
     resolveExport: (path, exportName, view) => findExport(path, exportName, readModule, bodyIn(view)),
@@ -773,14 +776,14 @@ interface ImportSite {
 }
 
 /**
- * Why a relative import resolved to no module: a data or asset file (`./data.json`) may well exist, but PMTC reads only
- * TypeScript and JavaScript sources, so saying it was not found would send the author looking for a file that is there.
+ * Why a relative import resolved to no module: an asset (`./logo.svg`) may well exist, but PMTC reads only TypeScript,
+ * JavaScript and JSON, so saying it was not found would send the author looking for a file that is there.
  */
 export function notFoundReason(spec: string): string {
   const ext = /\.([A-Za-z0-9]+)$/.exec(spec)?.[1]
 
-  return ext !== undefined && !/^[cm]?[jt]sx?$/.test(ext)
-    ? `is a \`.${ext}\` file, and native code reads only TypeScript and JavaScript modules (a \`.${ext}\` import has no native lowering)`
+  return ext !== undefined && !/^(?:[cm]?[jt]sx?|json)$/.test(ext)
+    ? `is a \`.${ext}\` file, and native code reads only TypeScript, JavaScript and JSON (a \`.${ext}\` import has no native lowering)`
     : 'was not found next to this file'
 }
 

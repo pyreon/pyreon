@@ -242,6 +242,7 @@ export function assertPluginExtensions(name: string, plugin: object): void {
         iteration?: unknown
         rename?: unknown
         valueBinding?: unknown
+        shared?: unknown
         lifecycle?: { earlyOrder?: unknown; midOrder?: unknown; tailOrder?: unknown }
       }
       for (const key of ['iteration', 'rename'] as const) {
@@ -259,6 +260,13 @@ export function assertPluginExtensions(name: string, plugin: object): void {
           throw new Error(
             `[Pyreon] Plugin "${name}" decl "${type}" valueBinding needs swift and kotlin functions.`,
           )
+      }
+      const { shared } = extensions
+      if (shared !== undefined) {
+        const parts = shared as { calls?: unknown; swift?: unknown; kotlin?: unknown } | null
+        const known = new Set(Object.keys((calls as object | undefined) ?? {}))
+        if (!isStringArray(parts?.calls) || !parts.calls.every((call) => known.has(call)) || typeof parts.swift !== 'function' || typeof parts.kotlin !== 'function')
+          throw new Error(`[Pyreon] Plugin "${name}" decl "${type}" shared needs swift and kotlin functions, and calls that name the plugin's own calls.`)
       }
       const early = extensions.lifecycle?.earlyOrder
       if (

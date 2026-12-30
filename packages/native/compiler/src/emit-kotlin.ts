@@ -1648,6 +1648,7 @@ export function emitKotlin(
   for (const e of enums) if (!e.external) parts.push(emitKotlinEnum(e))
   for (const s of structs) if (!s.external) parts.push(emitKotlinStruct(s))
   _signalNames = new Set(_moduleStateNamesKt)
+  for (const item of itemsInSlot(moduleItems, 'instances')) parts.push(...lowerPluginItem(item, 'kotlin', () => kotlinEmitContext(0)))
   if (moduleState.length > 0) parts.push(emitKotlinModuleState(moduleState))
   for (const md of moduleDecls) parts.push(emitJudged(md, () => emitKotlinModuleDecl(md)))
   // File-scope items declared before free helper functions.

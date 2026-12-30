@@ -72,6 +72,19 @@ export function resolveModule(fromFile: string, spec: string, readModule: ReadMo
   return aliases === undefined ? undefined : aliasTarget(spec, aliases, readModule)
 }
 
+/** The `.json` file `spec` names from the file at `fromFile`, relative or through a path alias of the app, with its text. */
+export function resolveJson(fromFile: string, spec: string, readModule: ReadModule): { path: string; source: string } | undefined {
+  if (!spec.endsWith('.json') || isAbsolute(spec)) return undefined
+  const aliases = isRelative(spec) ? undefined : aliasesFor(fromFile, readModule)
+  const paths = isRelative(spec) ? [resolve(dirname(fromFile), spec)] : aliases === undefined ? [] : aliasCandidates(spec, aliases)
+  for (const path of paths) {
+    const source = readModule(path)
+    if (source !== undefined) return { path, source }
+  }
+
+  return undefined
+}
+
 /**
  * The app file an alias resolves to. Only a file of the app itself counts: under the directory of the config that
  * governs the importing file, and not in `node_modules`. A workspace package a monorepo maps through `paths`

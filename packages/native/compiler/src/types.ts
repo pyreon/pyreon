@@ -147,6 +147,8 @@ export interface ExtModuleItem {
    * declares it, in the same Swift module / Kotlin package.
    */
   external?: true | undefined
+  /** Another file of the build imports it, so its declaration is visible there. */
+  visible?: true | undefined
 }
 
 export type DeclIR =
@@ -1159,6 +1161,8 @@ export interface ParseResult {
   crossFile?: CrossFileFacts | undefined
   /** Constructs that cannot lower, raised per target only where the emit reaches them (see {@link Refusal}). */
   refusals?: Refusal[] | undefined
+  /** The top-level constants and imports whose values were read when the file was compiled. */
+  staticReads?: ReadonlySet<string> | undefined
   /** Diagnostic messages produced during IR construction. */
   warnings: string[]
 }

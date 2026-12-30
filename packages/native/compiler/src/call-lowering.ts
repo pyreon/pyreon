@@ -23,6 +23,7 @@
 import type { EmitContext, KotlinEmitContext } from './emit-context'
 import type { ExtExprSpec } from './module-items'
 import type { RequestIdentity, RequestOptions, ResolvedRequest } from './module-scan'
+import type { SharedDeclaration } from './shared-declaration'
 import type { ExprIR, ExtDecl, ExtPayload, StatementIR, TypeIR } from './types'
 
 /** The call a recognizer is asked about. */
@@ -373,6 +374,11 @@ export interface DeclEmitter {
    * for this (`ComponentInfo.reads`).
    */
   readonly snapshot?: boolean | undefined
+  /**
+   * The declaration at the top level of a file (`export const i18n = createI18n(…)`): one instance that every component
+   * reads, in this file and in those that import it. Without it such a call lowers in a component only.
+   */
+  readonly shared?: SharedDeclaration | undefined
   /** Lifecycle contributions of this declaration type. */
   readonly lifecycle?: DeclLifecycle | undefined
   /** Lines this declaration seeds in the component's generated SwiftUI `init()` (see {@link DeclSwiftInit}). */

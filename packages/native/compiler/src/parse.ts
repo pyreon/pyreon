@@ -4,7 +4,7 @@
 // starter fixtures use are recognised. Anything outside that set is
 // either passed through as unknown or surfaces a warning.
 
-import { basename } from 'node:path'
+import { basename, isAbsolute, resolve } from 'node:path'
 import { refuseDefaultsDroppedByFunctionValue } from './function-value-defaults'
 import { eitherNilTest, markNilOnlyHelperType } from './nil-only'
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
@@ -52,6 +52,7 @@ import {
   pluginExprReduce,
 } from './registry-lookup'
 import { createImportReferenceQuery } from './import-reference'
+import { staticNode, type StaticScope } from './imported-values'
 import { childStatementLists, rewriteCaughtMessage } from './throw-lowering'
 import { followGuard, recordUnlowered, type GuardRead, type GuardReads } from './guard-reach'
 import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, untypedJsonParse, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
@@ -88,6 +89,7 @@ import {
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
 import { importedBindings, importedItems } from './module-index'
+import { refuseTakenNames, takeSharedInstance } from './module-instances'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -227,6 +229,8 @@ interface ParseCtx {
   declinedReads?: { readonly name: string; readonly message: string; readonly reasons: readonly string[] }[] | undefined
   /** What cannot lower, raised per target where the emit reaches it (`Refusal`, refusals.ts). */
   refusals: Refusal[]
+  /** See `ParseResult.staticReads`. */
+  staticReads: Set<string>
   /**
    * Next index for a destructured callback parameter's synthesized name (`__pN`). Unique per file, so a nested
    * destructured callback cannot shadow the outer one's name and capture its field aliases.
@@ -532,6 +536,7 @@ function parsePyreonClassic(
     helperFns: [],
     moduleItems: [],
     refusals: [],
+    staticReads: new Set(),
     theme: DEFAULT_THEME,
     pluginState: new Map(),
     skipTopLevel: [],
@@ -988,6 +993,7 @@ function parsePyreonClassic(
     typeImports,
     helperFns: ctx.helperFns,
     refusals: ctx.refusals,
+    staticReads: ctx.staticReads,
     warnings: ctx.warnings,
     ...(guardReads !== undefined ? { guardReads } : {}),
   }
@@ -1105,7 +1111,7 @@ function warnDroppedTopLevelStatement(node: AnyNode, ctx: ParseCtx): void {
  *     (those are component-scope reactive decls, not module-level
  *     bindings — caught by tryComponentFromTopLevel); a plugin's
  *     `componentOnlyCalls` get the same treatment below
- *   - destructured patterns (`const { a, b } = obj`) — Phase 3
+ *   - patterns with a default, an object rest or a computed key (the others are written out before, `taken-apart.ts`)
  *   - non-init declarators (`let x` without value) — defensive bail
  */
 function tryModuleDeclsFromTopLevel(node: AnyNode, ctx: ParseCtx): ModuleDeclIR[] | null {
@@ -1123,9 +1129,13 @@ function tryModuleDeclsFromTopLevel(node: AnyNode, ctx: ParseCtx): ModuleDeclIR[
   const out: ModuleDeclIR[] = []
   for (const declarator of declarators) {
     const name = declarator.id?.name as string | undefined
-    if (!name) continue // destructured — skip silently
+    if (!name) {
+      refuseTakenNames(declarator, ctx)
+      continue
+    }
     const init = declarator.init as AnyNode | undefined
     if (!init) continue // bare `let x` — skip
+    if (takeSharedInstance(declarator, ctx, (call) => tryDeclFromVarDeclarator(call as AnyNode, ctx))) continue
     // Skip declarators whose init is a `signal()` / `computed()` call — those
     // belong inside a component, not at module scope. They shouldn't show up here (the parser walks
     // function bodies separately), but defensive bail catches any
@@ -2969,6 +2979,7 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     helperFns: [],
     moduleItems: [],
     refusals: [],
+    staticReads: new Set(),
     theme: DEFAULT_THEME,
     pluginState: new Map(),
     skipTopLevel: [],
@@ -4668,6 +4679,19 @@ function bodyReferencesPropsParam(body: AnyNode[], paramName: string): boolean {
   return false
 }
 
+/** Where `resolveStatic` looks a name up. */
+const staticScopeOf = (ctx: ParseCtx): StaticScope => ({
+  own: (name) => ctx.staticExprs?.get(name),
+  constant: (name) => ctx.moduleStaticExprs?.get(name),
+  imported: (name) => {
+    const binding = ctx.moduleBindings.get(name)
+
+    return binding?.kind === 'import' ? binding : undefined
+  },
+  app: ctx.resolution === undefined ? undefined : { path: isAbsolute(ctx.filename) ? ctx.filename : resolve(ctx.filename), index: ctx.resolution.index },
+  read: (name) => ctx.staticReads.add(name),
+})
+
 /** The facade a plugin's `CallRecognizer` reads the call through; each member delegates to parser state. */
 function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseContext {
   const reported = ctx.warnings.length
@@ -4693,20 +4717,7 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
     args: ((call.arguments as AnyNode[] | undefined) ?? []) as readonly AstNode[],
     typeArg: () => parseGenericTypeArg(call, ctx),
     expr: (node) => recordingLosses(ctx, () => parseExpr(node as AnyNode, ctx)),
-    resolveStatic: (input) => {
-      let expr = input as AnyNode | undefined
-      const seen = new Set<string>()
-      while (expr?.type === 'Identifier' && !seen.has(expr.name as string)) {
-        const bindingName = expr.name as string
-        seen.add(bindingName)
-        const resolved =
-          ctx.staticExprs?.get(bindingName) ?? ctx.moduleStaticExprs?.get(bindingName)
-        if (!resolved) break
-        expr = resolved
-      }
-
-      return expr as AstNode | undefined
-    },
+    resolveStatic: (input) => staticNode(input, staticScopeOf(ctx)) as AstNode | undefined,
     unwrap: (node) => unwrapTypeLayers(node as AnyNode | undefined) as AstNode | undefined,
     propKey: (prop) => staticPropKey(prop as AnyNode | undefined),
     hasDynamicKey: (prop) => hasDynamicKey(prop as AnyNode | undefined),

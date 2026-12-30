@@ -13,19 +13,24 @@
 // `i18n.locale()` lowers here to the property `i18n.locale` (a call would not compile — it is a property on both
 // runtimes).
 //
-// Scope: string keys and string values. Async loaders, nested message objects, `context` variants, custom
-// `pluralRules` and namespaces are out of scope; top-level dotted keys are kept verbatim
-// (`{ 'section.title': 'Report' }`).
+// Scope: string keys and string values; a nested group is flattened to dotted keys. Async loaders, `context` variants,
+// custom `pluralRules` and namespaces are out of scope.
+//
+// At the top level of a file (`export const i18n = createI18n(…)`) the container is one instance that every component
+// reads: a language switch updates all of them.
 
 import {
   interpolandAbsentSpelling,
   isObjectValue,
-  staticPropKey,
+  knownEntries,
+  knownValue,
+  requireNativeMember,
   unwrapTypeLayers,
   writtenNil,
   type CallRecognizer,
   type CompilerPlugin,
   type DeclEmitter,
+  type EmitContext,
   type ExprIR,
   type ExtDecl,
   type ExtPayload,
@@ -63,117 +68,94 @@ interface I18nPayload {
 const payloadOf = (decl: ExtDecl): I18nPayload => decl.payload as unknown as I18nPayload
 
 /**
- * Reads the literal `locale`, the literal `messages` map (locale → key → value) and the optional
- * `fallbackLocale`. A module-scope `const` naming the locale resolves (a default named once and shared is
- * ordinary). A config that is not a literal reports why and DECLINES, so the declaration falls through to the
- * parser's remaining chain exactly as it did when this lived in the compiler.
+ * Reads `locale`, the `messages` (locale → key → text) and the optional `fallbackLocale`, each written here or as a
+ * constant the build knows (`messages: { en, cs }` with a `.json` file for each language). A text it cannot read is
+ * reported; without a config, a locale or messages it declines, and a read of the container is a build error.
  */
 const recognizeI18n: CallRecognizer = (_call, ctx) => {
-  const name = ctx.declName
-  const configArg = ctx.args[0] as AnyNode | undefined
-  if (!configArg || configArg.type !== 'ObjectExpression') {
-    ctx.report(
-      `createI18n declaration \`${name}\`: config argument is not an object literal — emit needs the literal { locale, messages, fallbackLocale? } shape. Falling back to silent-drop.`,
-    )
+  const where = `createI18n declaration \`${ctx.declName}\``
+  const declined = (why: string): null => {
+    ctx.report(`${where}: ${why}`)
 
-    return undefined
+    return null
+  }
+  const config = knownValue(ctx.args[0], ctx)
+  if (config?.type !== 'ObjectExpression') {
+    return declined('config argument is not an object literal, or a constant holding one — the build needs the { locale, messages, fallbackLocale? } it is given.')
   }
 
-  let locale: string | undefined
-  let localeMatch: LocaleMatchPayload | undefined
-  let fallbackLocale: string | undefined
-  let messagesNode: AnyNode | undefined
-  for (const prop of (configArg.properties as AnyNode[] | undefined) ?? []) {
-    if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
-    if (ctx.hasDynamicKey(prop)) {
-      ctx.warnDynamicKey(prop, `createI18n declaration \`${name}\`: config`)
-      continue
+  const options = knownEntries(config, { where: `${where}: the config`, lost: 'what it carries is IGNORED on iOS and Android. Write it out.' }, ctx)
+  if (options.has('loader')) {
+    return declined(
+      "a message `loader` has no form on iOS and Android, where every text ships with the app. Give the texts as `messages`: `import en from './en.json'`, then `messages: { en }`.",
+    )
+  }
+  for (const option of options.keys()) {
+    if (option !== 'locale' && option !== 'messages' && option !== 'fallbackLocale') {
+      ctx.report(`${where}: option \`${option}\` has no native lowering and is IGNORED on iOS and Android — only locale, fallbackLocale and messages lower.`)
     }
-    const keyName = staticPropKey(prop)
-    if (!keyName) continue
-    const valueNode = unwrapTypeLayers(prop.value as AnyNode | undefined)
-    if (keyName === 'locale') {
-      locale = ctx.staticString(valueNode) ?? undefined
-      if (locale === undefined) {
-        const device = deviceLocale(valueNode, ctx)
-        // A `matchLocale(…)` whose arguments cannot be read here already reported why; do not add the generic warning.
-        if (device === 'reported') return undefined
-        localeMatch = device
-      }
-    } else if (keyName === 'fallbackLocale') {
-      fallbackLocale = ctx.staticString(valueNode) ?? undefined
-    } else if (keyName === 'messages') {
-      messagesNode = valueNode
-    } else {
-      // `loader`, `onMissingKey`, `pluralRules`, … used to vanish with no word.
-      ctx.report(
-        `createI18n declaration \`${name}\`: option \`${keyName}\` has no native lowering and is IGNORED on iOS and Android — only locale, fallbackLocale and literal messages lower (a namespace loader never runs natively).`,
+  }
+
+  const localeNode = knownValue(options.get('locale'), ctx)
+  const locale = ctx.staticString(localeNode) ?? undefined
+  const localeMatch = locale === undefined ? deviceLocale(localeNode, ctx) : undefined
+  // A `matchLocale(…)` whose arguments cannot be read here already reported why.
+  if (localeMatch === 'reported') return null
+  if (!locale && !localeMatch) {
+    return declined(
+      "`locale` field is missing or not a string literal — required to seed PyreonI18n. A bound signal (`locale: routeLocale`) is web-only: pass a literal tag or `matchLocale(preferredLocales(), [...], 'en')` in the native source.",
+    )
+  }
+  const languages = knownValue(options.get('messages'), ctx)
+  if (languages?.type !== 'ObjectExpression') {
+    return declined('`messages` field is missing or not an object literal, or a constant holding one — required to bake the translation table.')
+  }
+  const messages: Messages = {}
+  for (const [language, value] of knownEntries(languages, { where: `${where}: messages`, lost: 'those languages are MISSING on iOS and Android.' }, ctx)) {
+    const texts = knownValue(value, ctx)
+    if (texts?.type !== 'ObjectExpression' && texts?.type !== 'Literal') {
+      return declined(
+        `the messages of \`${language}\` (${describeArg(value)}) are not known when the app is built. Write them here, as a constant, or in a \`.json\` file that is imported.`,
       )
     }
+    messages[language] = {}
+    readTexts(texts, { language, prefix: '', into: messages[language] }, ctx)
   }
 
-  if (!locale && !localeMatch) {
-    ctx.report(
-      `createI18n declaration \`${name}\`: \`locale\` field is missing or not a string literal — required to seed PyreonI18n. A bound signal (\`locale: routeLocale\`) is web-only: pass a literal tag or \`matchLocale(preferredLocales(), [...], 'en')\` in the native source. Falling back to silent-drop.`,
-    )
-
-    return undefined
+  const fallbackLocale = ctx.staticString(knownValue(options.get('fallbackLocale'), ctx)) ?? undefined
+  if (options.has('fallbackLocale') && fallbackLocale === undefined) {
+    ctx.report(`${where}: \`fallbackLocale\` is not a string the build knows — iOS and Android have no fallback.`)
   }
-  if (!messagesNode || messagesNode.type !== 'ObjectExpression') {
-    ctx.report(
-      `createI18n declaration \`${name}\`: \`messages\` field is missing or not an object literal — required to bake the translation table. Falling back to silent-drop.`,
-    )
-
-    return undefined
-  }
-
-  // `messages: { en: { hello: 'Hi', nav: { home: 'Home' } } }` into one flat record per locale. A NESTED group is
-  // flattened to dotted keys (`nav.home`), the path the web's `t('nav.home')` resolves; it used to be dropped with no
-  // word, so `t('nav.home')` printed the key on native. A value that is not a string literal is named and skipped.
-  const messages: Record<string, Record<string, string>> = {}
-  for (const localeProp of (messagesNode.properties as AnyNode[] | undefined) ?? []) {
-    if (localeProp?.type !== 'Property' && localeProp?.type !== 'ObjectProperty') continue
-    if (ctx.hasDynamicKey(localeProp)) {
-      ctx.warnDynamicKey(localeProp, `createI18n declaration \`${name}\`: messages`)
-      continue
-    }
-    const locName = staticPropKey(localeProp)
-    if (!locName) continue
-    const dict = unwrapTypeLayers(localeProp.value as AnyNode | undefined)
-    messages[locName] = {}
-    if (dict?.type !== 'ObjectExpression') continue
-    const flatten = (group: AnyNode, prefix: string): void => {
-      for (const entry of (group.properties as AnyNode[] | undefined) ?? []) {
-        if (entry?.type !== 'Property' && entry?.type !== 'ObjectProperty') {
-          ctx.report(
-            `createI18n declaration \`${name}\`: messages \`${locName}\`${prefix === '' ? '' : ` \`${prefix.slice(0, -1)}\``} contains a spread, which cannot be read at compile time — those keys are MISSING on iOS and Android.`,
-          )
-          continue
-        }
-        if (ctx.hasDynamicKey(entry)) {
-          ctx.warnDynamicKey(entry, `createI18n declaration \`${name}\`: messages \`${locName}\``)
-          continue
-        }
-        const key = staticPropKey(entry)
-        if (!key) continue
-        const value = unwrapTypeLayers(entry.value as AnyNode | undefined)
-        if (value?.type === 'Literal' && typeof value.value === 'string') {
-          messages[locName]![prefix + key] = value.value
-        } else if (value?.type === 'ObjectExpression') {
-          flatten(value, `${prefix}${key}.`)
-        } else {
-          ctx.report(
-            `createI18n declaration \`${name}\`: message \`${locName}.${prefix}${key}\` is not a string literal (${value?.type ?? 'nothing'}) — it is MISSING on iOS and Android, where t('${prefix}${key}') prints the key.`,
-          )
-        }
-      }
-    }
-    flatten(dict, '')
-  }
-
   const seed = localeMatch === undefined ? { locale: locale! } : { locale: '', localeMatch: localeMatch as unknown as ExtPayload }
 
   return { type: I18N_TYPE, payload: fallbackLocale === undefined ? { ...seed, messages } : { ...seed, messages, fallbackLocale } }
+}
+
+type Messages = Record<string, Record<string, string>>
+
+/** Where the texts of a group go: under `prefix`, the path the web's `t('nav.home')` resolves. */
+interface TextGroup {
+  readonly language: string
+  readonly prefix: string
+  readonly into: Record<string, string>
+}
+
+/** The texts of `node`, a nested group flattened to dotted keys. A value that is no string literal is named and left out. */
+function readTexts(node: AnyNode, { language, prefix, into }: TextGroup, ctx: ParseContext): void {
+  const where = `createI18n declaration \`${ctx.declName}\``
+  const group = prefix === '' ? '' : ` \`${prefix.slice(0, -1)}\``
+  const entries = knownEntries(node, { where: `${where}: messages \`${language}\`${group}`, lost: 'those keys are MISSING on iOS and Android.' }, ctx)
+  for (const [name, written] of entries) {
+    const key = prefix + name
+    const value = knownValue(written, ctx)
+    if (value?.type === 'Literal' && typeof value.value === 'string') into[key] = value.value
+    else if (value?.type === 'ObjectExpression') readTexts(value, { language, prefix: `${key}.`, into }, ctx)
+    else {
+      ctx.report(
+        `${where}: message \`${language}.${key}\` is not a string literal (${value?.type ?? 'nothing'}) — it is MISSING on iOS and Android, where t('${key}') prints the key.`,
+      )
+    }
+  }
 }
 
 /**
@@ -220,7 +202,7 @@ function deviceLocale(node: AnyNode, ctx: ParseContext): LocaleMatchPayload | 'r
 
     return 'reported'
   }
-  const requestedNode = ctx.unwrap(ctx.resolveStatic(ctx.unwrap(args[0])))
+  const requestedNode = knownValue(args[0], ctx)
   let requested: readonly string[] | null | undefined
   if (requestedNode?.type === 'CallExpression') {
     const call = ctx.expr(requestedNode)
@@ -231,9 +213,9 @@ function deviceLocale(node: AnyNode, ctx: ParseContext): LocaleMatchPayload | 'r
     requested = staticStrings(requestedNode, ctx)
   }
   if (requested === undefined) return unreadable(0, 'its requested list (argument 1) to be preferredLocales() or a list of strings')
-  const supported = staticStrings(ctx.unwrap(ctx.resolveStatic(ctx.unwrap(args[1]))), ctx)
+  const supported = staticStrings(knownValue(args[1], ctx), ctx)
   if (supported === undefined) return unreadable(1, 'its supported list (argument 2) to be a list of strings')
-  const defaultLocale = ctx.staticString(ctx.unwrap(ctx.resolveStatic(ctx.unwrap(args[2]))) ?? null)
+  const defaultLocale = ctx.staticString(knownValue(args[2], ctx) ?? null)
   if (defaultLocale === null) return unreadable(2, 'its default locale (argument 3) to be a string')
 
   return { requested, supported, defaultLocale }
@@ -244,7 +226,7 @@ function staticStrings(node: AnyNode, ctx: ParseContext): string[] | undefined {
   if (node?.type !== 'ArrayExpression') return undefined
   const out: string[] = []
   for (const element of (node.elements as AnyNode[] | undefined) ?? []) {
-    const value = element === null ? null : ctx.staticString(ctx.unwrap(ctx.resolveStatic(ctx.unwrap(element))) ?? null)
+    const value = element === null ? null : ctx.staticString(knownValue(element, ctx) ?? null)
     if (value === null) return undefined
     out.push(value)
   }
@@ -281,11 +263,9 @@ function localeMatchSeed(m: LocaleMatchPayload, lit: (value: string) => string, 
   return `PyreonLocales.match(${requested}, ${strings(m.supported)}, ${lit(m.defaultLocale)})`
 }
 
-const i18nDecl: DeclEmitter = {
-  // The declaration was a closed `i18n` compiler kind before it moved here; the struct names the compiler
-  // derives from a declaration's shape hash it under that name, so emitted names did not move.
-  legacyKind: I18N_TYPE,
-  swift(decl, ctx) {
+/** The expression that makes the container, as each target writes it. */
+const instance = {
+  swift(decl: ExtDecl, ctx: EmitContext): string {
     const { locale, localeMatch, messages, fallbackLocale } = payloadOf(decl)
     const lit = ctx.stringLiteral
     const entries = Object.entries(messages)
@@ -301,9 +281,9 @@ const i18nDecl: DeclEmitter = {
 
     const seed = localeMatch === undefined ? lit(locale) : localeMatchSeed(localeMatch, lit, (items) => `[${items}]`)
 
-    return `@State private var ${ctx.ident(decl.name)} = PyreonI18n(locale: ${seed}, messages: ${entries === '' ? '[:]' : `[${entries}]`}${fallback})`
+    return `PyreonI18n(locale: ${seed}, messages: ${entries === '' ? '[:]' : `[${entries}]`}${fallback})`
   },
-  kotlin(decl, ctx) {
+  kotlin(decl: ExtDecl, ctx: EmitContext): string {
     const { locale, localeMatch, messages, fallbackLocale } = payloadOf(decl)
     const lit = ctx.stringLiteral
     const entries = Object.entries(messages)
@@ -319,8 +299,17 @@ const i18nDecl: DeclEmitter = {
 
     const seed = localeMatch === undefined ? lit(locale) : localeMatchSeed(localeMatch, lit, (items) => `listOf(${items})`)
 
-    return `val ${ctx.ident(decl.name)} = remember { PyreonI18n(initialLocale = ${seed}, messages = ${entries === '' ? 'mapOf()' : `mapOf(${entries})`}${fallback}) }`
+    return `PyreonI18n(initialLocale = ${seed}, messages = ${entries === '' ? 'mapOf()' : `mapOf(${entries})`}${fallback})`
   },
+}
+
+const i18nDecl: DeclEmitter = {
+  // The declaration was a closed `i18n` compiler kind before it moved here; the struct names the compiler
+  // derives from a declaration's shape hash it under that name, so emitted names did not move.
+  legacyKind: I18N_TYPE,
+  shared: { calls: ['createI18n'], ...instance },
+  swift: (decl, ctx) => `@State private var ${ctx.ident(decl.name)} = ${instance.swift(decl, ctx)}`,
+  kotlin: (decl, ctx) => `val ${ctx.ident(decl.name)} = remember { ${instance.kotlin(decl, ctx)} }`,
 }
 
 type ObjectExpr = Extract<ExprIR, { kind: 'object' }>
@@ -460,9 +449,17 @@ const KOTLIN_VALUES: ValueSpelling = {
   stringify: 'PyreonJson.stringify',
 }
 
+const readContainer =
+  (spelling: ValueSpelling) =>
+  (site: ReceiverSite, ctx: ValueContext): string | undefined => {
+    requireNativeMember(site, 'createI18n', ['t', 'locale'])
+
+    return localeRead(site, ctx) ?? interpolatedT(site, ctx, spelling)
+  }
+
 const i18nReceiver: ReceiverLowering = {
-  swift: { expr: (site, ctx) => localeRead(site, ctx) ?? interpolatedT(site, ctx, SWIFT_VALUES) },
-  kotlin: { expr: (site, ctx) => localeRead(site, ctx) ?? interpolatedT(site, ctx, KOTLIN_VALUES) },
+  swift: { expr: readContainer(SWIFT_VALUES) },
+  kotlin: { expr: readContainer(KOTLIN_VALUES) },
 }
 
 /**
@@ -502,7 +499,6 @@ export const i18nPlugin: CompilerPlugin = {
   apiVersion: 2,
   modules: ['@pyreon/i18n'],
   calls: { createI18n: recognizeI18n },
-  componentOnlyCalls: ['createI18n'],
   functions: localeFunctions,
   decls: { [I18N_TYPE]: i18nDecl },
   receivers: { [I18N_TYPE]: i18nReceiver },

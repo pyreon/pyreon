@@ -12,6 +12,10 @@ import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
 import { parsePyreon, prepareForInlining } from './parse'
 import { importPassedOnNamesDirectly } from './passed-on-imports'
+import { readSharedParts } from './shared-parts'
+import { writeJsonImports } from './json-imports'
+import { writeTakenNames } from './taken-apart'
+import { leaveOutUnread } from './unread-constants'
 import { importedRefusals, raiseReachedRefusals, type ModuleRefusals } from './refusals'
 import { inlineCustomHooks, inlinedSibling } from './inline-hooks'
 import type { GuardImport, GuardRead, GuardReads } from './guard-reach'
@@ -39,6 +43,7 @@ import {
 } from './plugin'
 import { assertPluginExtensions, assertPluginShape } from './plugin-shape'
 import { orderPlugins, selectDiscovered } from './service-registry'
+import { isSharedInstance } from './registry-lookup'
 import { layoutNames } from './route-ir-helpers'
 import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
@@ -126,6 +131,8 @@ interface SwiftNames {
   /** The source every pass reads: the user's reserved bindings already renamed. */
   readonly source: string
   readonly reserved: SwiftReservedRename | undefined
+  /** The constants that the steps before the parse wrote: native code needs one only where it reads it. */
+  readonly made: ReadonlySet<string>
 }
 
 /** Whether the output is Swift that is compiled beside the runtime's own sources, whose names an app must not take. */
@@ -135,7 +142,8 @@ const renamesReserved = (target: string, runtimeSource: boolean | undefined): bo
  * Swift: a user type named like a name the runtime sources spell bare shadows it inside the app target, so it is
  * renamed before anything reads the source; every later pass, and every plugin, sees the renamed source. An import of
  * an app module is renamed with it, including one through a `tsconfig` path alias the index resolves. A name that an
- * app module only passes on from a package is imported from that package first, on every target.
+ * app module only passes on from a package is imported from that package first, on every target. So are the data of a
+ * `.json` file, the parts of a shared instance and the names of a top-level pattern read as what they stand for.
  */
 function swiftNames(
   source: string,
@@ -146,10 +154,11 @@ function swiftNames(
 ): SwiftNames {
   const enabled = renamesReserved(target, runtimeSource)
   const isAppImport = index === undefined || filename === undefined ? undefined : (spec: string) => index.isAppImport(filename, spec)
-  const direct = importPassedOnNamesDirectly(source, filename, index)
-  const reserved = enabled ? renameSwiftReservedNames(direct, filename, isAppImport) : undefined
+  const withData = writeJsonImports(importPassedOnNamesDirectly(source, filename, index), filename, index)
+  const direct = writeTakenNames({ source: readSharedParts(withData.source, source, filename, index), made: withData.made }, filename)
+  const reserved = enabled ? renameSwiftReservedNames(direct.source, filename, isAppImport) : undefined
 
-  return { enabled, source: reserved?.code ?? direct, reserved }
+  return { enabled, source: reserved?.code ?? direct.source, reserved, made: direct.made }
 }
 
 /**
@@ -199,8 +208,11 @@ function parseWithSiblings(
   const ownTypes = new Set([...module.structs.map((st) => st.name), ...module.enums.map((e) => e.name)])
   module.structs.push(...imported.structs.filter((st) => !ownTypes.has(st.name)))
   module.enums.push(...imported.enums.filter((e) => !ownTypes.has(e.name)))
+  const instances = module.moduleItems.filter((item) => item.external !== true && isSharedInstance(item))
+  const visible = moduleVisibleNames(source, filename, resolution, new Set([...module.moduleDecls, ...instances].map((declared) => declared.name)))
+  for (const item of instances) if (visible.has(item.name)) item.visible = true
   module.crossFile = {
-    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => md.name)))],
+    exported: [...visible],
     components: imported.components,
     moduleDecls: imported.moduleDecls,
     helperFns: imported.helperFns,
@@ -841,6 +853,7 @@ export function createCompiler<Target extends string = never>(
     const merged = mergedTypeNames(() => module, () => {
       module = runPasses('prepareIR', module)
     })
+    leaveOutUnread(module, swift.made, target, parsed.imported.bindings)
     inSourceSpelling(swift, () => raiseReachedRefusals(module, target))
     const emitted = withSynthStructSuffix(suffix, () =>
       invoke(backend.owner, 'emit', () => {

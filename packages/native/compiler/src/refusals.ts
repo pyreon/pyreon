@@ -84,16 +84,16 @@ function reachedNames(module: ParseResult, declarations: ReadonlyMap<string, Dec
 }
 
 /** The names `component` declares itself, a declined declaration among them: a read of one is not a read of the file's. */
-function ownNames(component: ComponentIR, module: ParseResult): ReadonlySet<string> {
+export function ownNames(component: ComponentIR, module: ParseResult): ReadonlySet<string> {
   const owners = [...componentScope(component, () => false).owners].filter(([, owner]) => owner !== 'hidden').map(([name]) => name)
 
   return new Set([...owners, ...(module.refusals ?? []).filter((r) => r.component === component.name).flatMap((r) => r.names)])
 }
 
-const without = (names: ReadonlySet<string>, own: ReadonlySet<string>): ReadonlySet<string> => new Set([...names].filter((name) => !own.has(name)))
+export const without = (names: ReadonlySet<string>, own: ReadonlySet<string>): ReadonlySet<string> => new Set([...names].filter((name) => !own.has(name)))
 
 /** `from`, and every name in `candidates` read through the declarations it names, transitively. */
-function readsThrough(from: Iterable<string>, declarations: ReadonlyMap<string, Declaration>, candidates: ReadonlySet<string>, skip: ReadonlySet<string>): Set<string> {
+export function readsThrough(from: Iterable<string>, declarations: ReadonlyMap<string, Declaration>, candidates: ReadonlySet<string>, skip: ReadonlySet<string>): Set<string> {
   const reached = new Set<string>()
   const frontier = [...from]
   while (frontier.length > 0) {

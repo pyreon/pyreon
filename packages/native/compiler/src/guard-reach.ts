@@ -21,6 +21,9 @@ export function recordUnlowered(node: object, warnings: readonly string[]): void
   if (warnings.length > 0) _unlowered.set(node, warnings)
 }
 
+/** What was said about the parts of `node` that did not lower. */
+export const unloweredIn = (node: object): readonly string[] => _unlowered.get(node) ?? []
+
 /** The declaration a guard reaches `node` through; undefined when no guard evaluates it. */
 export function guardedName(node: object): string | undefined {
   return _guarded.get(node)

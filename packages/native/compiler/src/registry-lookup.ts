@@ -856,7 +856,7 @@ export function itemLegacyList(item: ExtModuleItem): string | undefined {
 /** The items that emit in `slot` (see `ModuleItemEmitter.after`), in file order. */
 export function itemsInSlot(
   items: readonly ExtModuleItem[],
-  slot: 'bindings' | 'models' | 'declarations' | 'data',
+  slot: 'instances' | 'bindings' | 'models' | 'declarations' | 'data',
 ): ExtModuleItem[] {
   const registry = activeRegistries().items
   // An `external` item is declared by the sibling file it is imported from (module-index.ts), never again here.
@@ -864,6 +864,9 @@ export function itemsInSlot(
     (item) => item.external !== true && (registry.emitter(item.plugin, item.type)?.after ?? 'data') === slot,
   )
 }
+
+/** Whether `item` is an instance the app shares (`shared-declaration.ts`). */
+export const isSharedInstance = (item: ExtModuleItem): boolean => activeRegistries().items.emitter(item.plugin, item.type)?.after === 'instances'
 
 /** Render a file-scope item on `target` through its owner's emitter: one string per declaration. */
 export function lowerPluginItem(
