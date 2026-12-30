@@ -26,11 +26,13 @@ interface AppChildProps {
   show: (value: unknown) => VNodeChild
 }
 
-type ChildInLayer = (read: AppChildProps['read'], show: AppChildProps['show']) => VNodeChild
+type InLayer = (read: AppChildProps['read'], show: AppChildProps['show']) => VNodeChild
 
 let adapt: Adapt | null = null
 /** What {@link _childInLayer} does in an app with a layer. */
-let childInLayer: ChildInLayer | null = null
+let childInLayer: InLayer | null = null
+/** What {@link _slotInLayer} does there. */
+let slotInLayer: InLayer | null = null
 let layer = ''
 /** Dev only: an app component went out before any layer had loaded. */
 let early = false
@@ -70,6 +72,7 @@ export function _setAppComponent(name: string, wrap: Adapt | null): void {
   adapt = wrap && ((component) => (typeof component === 'function' && !isNativeCompat(component) ? wrap(component) : component))
   // door: the wrapper of the layer itself
   childInLayer = wrap && ((read, show) => h(wrap(appChildOf(read) as never) as ComponentFn<AppChildProps>, { read, show }))
+  slotInLayer = wrap && showSlot
   layer = name
 }
 
@@ -102,7 +105,7 @@ function appChildOf(read: AppChildProps['read']): ComponentFn<AppChildProps> {
 export const _isAppChild = (component: unknown): boolean => isAppChild.has(component as object)
 
 /** @internal The component for `read` (see `appChildOf`), wrapped by the layer. Null in an app without one, which does not carry the rest. */
-export const _childInLayer: ChildInLayer = (read, show) => childInLayer && childInLayer(read, show)
+export const _childInLayer: InLayer = (read, show) => childInLayer && childInLayer(read, show)
 
 /**
  * @internal Whether what stands on the page goes on with the elements of the next render, as in React. In a layer like the one
@@ -111,15 +114,11 @@ export const _childInLayer: ChildInLayer = (read, show) => childInLayer && child
 export const _keepsPlaces = (): boolean => !!adapt && '_compat' in (adapt(_keepsPlaces as never) as object)
 
 /**
- * @internal What the app hands to a slot of a component that is set up once, as `trigger` of an `<Overlay>`: `show` puts it
- * on the page, and the layer asks for it again when the app has rendered. Null in an app without a layer.
- *
  * A render function that stands in the JSX, `{(p) => <div ref={p.ref} />}`, is a new one in each render. As long as its code
  * is the same, it is one component for the layer, so what it shows stays. Nothing else tells it apart: two functions that
  * another one has made, `make('a')` and `make('b')`, are one component here as well, and the state goes from one to the other.
  */
-export const _slotInLayer = (read: () => unknown, show: (content: unknown) => VNodeChild): VNodeChild => {
-  if (!adapt) return null
+const showSlot: InLayer = (read, show) => {
   let text: string | undefined
   let now: ComponentFn
   let one: ComponentFn | undefined
@@ -142,6 +141,12 @@ export const _slotInLayer = (read: () => unknown, show: (content: unknown) => VN
 
   return _childInLayer(read, (content) => show(lasting(content)))
 }
+
+/**
+ * @internal What the app hands to a slot of a component that is set up once, as `trigger` of an `<Overlay>`: `show` puts it
+ * on the page, and the layer asks for it again when the app has rendered (see `showSlot`). Null in an app without a layer.
+ */
+export const _slotInLayer: InLayer = (read, show) => slotInLayer && slotInLayer(read, show)
 
 /** @internal For a layer: run the `body` of `component`. The signals it reads are not followed, but those of an {@link _isAppChild}. */
 export const _runBody = <T>(component: unknown, body: () => T): T => (_isAppChild(component) ? body() : runUntracked(body))
