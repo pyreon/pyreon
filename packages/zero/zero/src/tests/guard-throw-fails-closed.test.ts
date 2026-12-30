@@ -222,11 +222,10 @@ describe('zero createServer — a throwing guard fails closed', () => {
   // of their loaders runs. The data endpoint answers 404 with `at` (the path
   // the page is looked up for) and the page chain's server-loader data: a
   // browser whose own guards chose that page renders it with that data, any
-  // other cancels. A route group that denies and
-  // has its own `_404` (it shadows the root one) answers the bare 404 (a
-  // documented limit), and its data request the bare 404 JSON.
+  // other cancels. For a route group that denies and has its own `_404`, the
+  // page is the root one: the second closest at `/`.
   const expected = {
-    'group _layout guard': null,
+    'group _layout guard': { shows: ['ROOT', 'ROOT-NF'], loaders: ['root'], at: '/#1' },
     'admin _layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], at: '/' },
     'child page guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'], at: '/admin' },
   } as const
@@ -289,11 +288,6 @@ describe('zero createServer — a throwing guard fails closed', () => {
           expect(res.status).toBe(404)
           expect(res.headers.get('Cache-Control')).toBe('private, no-store')
           expect(res.headers.get('x-isr-cache')).not.toBe('HIT')
-          if (want === null) {
-            expect(body).toBe('Not Found')
-            expect(loaders).toEqual([])
-            continue
-          }
           expect(ALL.filter((m) => body.includes(`${m}-MARKER`))).toEqual(want.shows)
           expect([...loaders].sort()).toEqual(want.loaders)
           expect(body).not.toContain('users-LOADER-SECRET')
@@ -307,7 +301,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
         // The page chain's SERVER loaders only (its layouts have isomorphic
         // ones, which the browser runs); the denied route's never.
         expect(data.headers.get('Cache-Control')).toBe('private, no-store')
-        expect(await data.json()).toEqual(want === null ? { error: 'not found' } : { error: 'not found', at: want.at, data: {} })
+        expect(await data.json()).toEqual({ error: 'not found', at: want.at, data: {} })
         expect(loaders).toEqual([])
       })
     }
