@@ -13,6 +13,7 @@ const WORD = `https://example.com/${'a-very-long-address-'.repeat(6)}`
 const POSITIONS: ToastPosition[] = ['top-left', 'top-center', 'top-right', 'bottom-left', 'bottom-center', 'bottom-right']
 
 let dispose: () => void
+
 const show = async (message: string, position: ToastPosition = 'top-right', offset = 16): Promise<HTMLElement> => {
   const root = document.createElement('div')
   document.body.append(root)

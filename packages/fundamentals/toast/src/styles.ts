@@ -1,6 +1,12 @@
 /**
  * Minimal CSS for the toast container and items.
  * Injected into the DOM once when the Toaster component mounts.
+ *
+ * It has no comments, because an app would load them:
+ * - A toast is never higher than the screen: a longer one scrolls. `margin-block:
+ *   auto` centers the text, and lets it begin at the top when it scrolls.
+ * - `max-height` is far above the height of most toasts, so its way to 0 starts fast.
+ * - The buttons have the size of a target. Their negative margins keep the toast small.
  */
 export const toastStyles = /* css */ `
 .pyreon-toast-container {
@@ -26,9 +32,7 @@ export const toastStyles = /* css */ `
   overflow-wrap: anywhere;
   opacity: 1;
   transform: translateY(0);
-  /* A toast is far lower than its limit, so the way to 0 starts fast. */
   transition: opacity 200ms ease, transform 200ms ease, max-height 200ms cubic-bezier(0, 1, 0, 1);
-  /* Never higher than the screen: a longer one scrolls. */
   box-sizing: border-box;
   max-height: calc(100dvh - 2 * var(--pyreon-toast-offset, 16px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   overflow: hidden auto;
@@ -63,7 +67,6 @@ export const toastStyles = /* css */ `
 .pyreon-toast__content {
   flex: 1;
   min-width: 0;
-  /* In the middle, and from the top when the toast scrolls. */
   margin-block: auto;
   display: flex;
   flex-direction: column;
@@ -99,7 +102,6 @@ export const toastStyles = /* css */ `
   background: none;
   border: none;
   cursor: pointer;
-  /* The size of the target. The margins keep the size of the toast. */
   min-width: 24px;
   min-height: 24px;
   margin: -2px -4px -2px 0;

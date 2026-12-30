@@ -94,6 +94,7 @@ function Toaster(props?: ToasterProps): VNodeChild {
   // Restored on unmount, so a Toaster that goes away (a route's layout, a
   // test) does not leave its default applied to every later toast.
   let previous: number | undefined
+
   const restore = (): void => {
     if (previous !== undefined) _setDefaultDuration(previous)
     previous = undefined
@@ -189,6 +190,7 @@ function Toaster(props?: ToasterProps): VNodeChild {
           changed = true
           return { ...t, state: 'visible' as const }
         }
+
         return t
       })
       if (changed) _toasts.set(next)
@@ -232,7 +234,7 @@ function Toaster(props?: ToasterProps): VNodeChild {
           onFocusIn={() => _pauseAll('focus')}
           onFocusOut={() => _resumeAll('focus')}
         >
-          <For each={visibleIds} by={(id: string) => id}>
+          <For each={visibleIds()} by={(id: string) => id}>
             {(id: string) => (
               <ToastItem id={id} dismissLabel={() => readLabel(props?.dismissLabel, 'Dismiss')} />
             )}
@@ -283,6 +285,7 @@ function ToastItem(props: { id: string; dismissLabel: () => string }): VNodeChil
             : t?.state === 'exiting'
               ? ' pyreon-toast--exiting'
               : ''
+
         return `pyreon-toast pyreon-toast--${t?.type ?? 'info'}${stateClass}`
       }}
       // Type-aware live-region urgency: errors/warnings interrupt (assertive
