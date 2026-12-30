@@ -8,6 +8,7 @@
 // contract. Each spec pairs the shape that takes an arm with the neighbour
 // that must not.
 
+import { madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { transform } from '../index'
 import { emptyInferenceCtx } from '../infer-type'
@@ -25,7 +26,7 @@ import {
 } from '../optional-narrowing'
 import type { ExprIR, StatementIR, TypeIR } from '../types'
 
-const id = (name: string): ExprIR => ({ kind: 'identifier', name })
+const id = (name: string): ExprIR => madeIdentifier(name)
 const lit = (value: string | number | boolean | null): ExprIR => ({ kind: 'literal', value })
 const call = (callee: ExprIR, args: ExprIR[] = []): ExprIR => ({ kind: 'call', callee, args })
 const mem = (object: ExprIR, property: string): ExprIR => ({ kind: 'member', object, property })

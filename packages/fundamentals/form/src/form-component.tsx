@@ -7,7 +7,7 @@ import type { FormState } from './types'
 
 // ─── <Form> ─────────────────────────────────────────────────────────────────
 
-export interface FormProps<TValues extends Record<string, unknown>> extends Props {
+export interface FormProps<TValues extends object> extends Props {
   /** The form instance created by useForm(). */
   of: FormState<TValues>
   children?: VNodeChild
@@ -44,7 +44,7 @@ export interface FormProps<TValues extends Record<string, unknown>> extends Prop
 // Record<string, unknown>>>`: `FieldState<T>.setValue` is contravariant in T,
 // so a fixed `Record<string, unknown>` prop type rejects every typed form
 // under `strict` (#4309). Locked by `tests/form-component.types.test.tsx`.
-function Form<TValues extends Record<string, unknown>>(props: FormProps<TValues>): VNodeChild {
+function Form<TValues extends object>(props: FormProps<TValues>): VNodeChild {
   // Sync disabled/readOnly props to form signals
   const syncDisabled = () => {
     const v = props.disabled

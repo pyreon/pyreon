@@ -901,7 +901,6 @@ count.set(10)  // no log — effect was disposed
 
 - Forgetting `scope.dispose()` — effects leak for the lifetime of the program; same shape as forgetting `dispose()` on a top-level `effect()`
 - Creating effects outside `runInScope(fn)` and expecting them to be tracked — effects must run during the synchronous body of `runInScope` to register with the scope
-- Stopping a scope that has pending updates — in-flight microtasks may still fire `onUpdate` hooks; design for idempotency or check `isActive` before writes
 
 **See also:** `effect` · `getCurrentScope` · `onScopeDispose`
 

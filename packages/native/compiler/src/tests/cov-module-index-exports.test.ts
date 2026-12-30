@@ -166,7 +166,7 @@ describe('compareBuildPaths', () => {
 describe('the module index itself', () => {
   it('a sibling whose parse throws is simply not known (and is not parsed twice)', () => {
     const index = createModuleIndex({ readModule: (p) => (p === '/x.tsx' ? 'export const a = 1' : undefined) })
-    const view = { key: 'v', rewrite: (t: string) => t }
+    const view = { key: 'v', rewrite: (t: string) => t, written: (name: string) => name }
     let calls = 0
     const parse = () => {
       calls++

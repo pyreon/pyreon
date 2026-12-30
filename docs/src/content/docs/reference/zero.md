@@ -1146,7 +1146,7 @@ plugins: [
 function validateEnv<T>(schema: T, env?: ProcessEnv): ValidatedEnv<T> // server-only
 ```
 
-Env-variable validation with type coercion. Schema accepts primitives (`String`, `Number`, `Boolean`) for default coercion + `schema()` for custom parsers. `publicEnv()` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes.
+Env-variable validation with type coercion. Schema accepts primitives (`String`, `Number`, `Boolean`) for default coercion + `schema()` for custom parsers. `publicEnv()` returns a client-safe subset (no secrets). Catches missing-required-env errors at startup instead of mid-request runtime crashes. On your machine `process.env` has the app's `.env` files too (`zero dev`, `zero build`, `zero preview`; a variable of the shell wins); a deployed server has what its host sets.
 
 **Example**
 
@@ -1898,10 +1898,10 @@ import hero from './images/hero.jpg?optimize'
 ### `usePreloadFont` `function`
 
 ```ts
-function usePreloadFont(href: string, opts?: PreloadFontOptions): void
+function usePreloadFont(font: string | { src: string; type: string }, opts?: PreloadFontOptions): void
 ```
 
-Runtime hook to emit `<link rel="preload" as="font">` tags for fonts not declared in the global config (per-route hero fonts, conditional loads, or CDN-hosted faces). Auto-infers MIME type from file extension and enforces the `crossorigin="anonymous"` attribute required by the CSS Fonts CORS spec — without it, browsers preload then refuse to use the file and re-fetch it, causing a double-fetch penalty.
+Runtime hook to emit `<link rel="preload" as="font">` tags for fonts not declared in the global config (per-route hero fonts, conditional loads, or CDN-hosted faces). Takes an address, or the descriptor of a `?font` import (since 0.62), whose `src` and `type` it uses. Auto-infers MIME type from file extension and enforces the `crossorigin="anonymous"` attribute required by the CSS Fonts CORS spec — without it, browsers preload then refuse to use the file and re-fetch it, causing a double-fetch penalty.
 
 **Example**
 
@@ -1910,6 +1910,9 @@ export default function HeroRoute() {
   usePreloadFont('/fonts/display-bold.woff2')
   return <h1 style="font-family: 'Display Bold'">Hero</h1>
 }
+
+// With a font import (import display from './display-bold.woff2?font'):
+usePreloadFont(display)
 
 // With explicit type override (rare):
 usePreloadFont('https://cdn.example.com/brand.woff2', {
@@ -2044,7 +2047,7 @@ export default {
 function fontImportPlugin(config: FontImportPluginConfig = {}): Plugin
 ```
 
-Vite plugin that transforms `import x from './path.woff2?font'` into typed `FontDescriptor` modules with auto-generated `@font-face` CSS and hashed font URLs. Auto-extracts family/weight/style from the filename (e.g. `inter-700.woff2` → family='inter', weight=700), generates the `@font-face` rule as a side-effect CSS import, emits the font file with a content-addressed hash to `/assets/fonts/` in production, and serves it via `/@fs/` in dev. Auto-wired by the zero plugin alongside `fontPlugin` unless `zero({ font: false })` is set.
+Vite plugin that transforms `import x from './path.woff2?font'` into typed `FontDescriptor` modules with auto-generated `@font-face` CSS and hashed font URLs. Auto-extracts family/weight/style from the filename (e.g. `inter-700.woff2` → family='inter', weight=700), puts the `@font-face` rule into the CSS of the chunk that imports the font, and lets Vite serve the file: hashed below `base` in production, from its source path in dev. A font of the `public` folder (`import x from '/fonts/x.woff2?font'`) keeps its address. Auto-wired by the zero plugin alongside `fontPlugin` unless `zero({ font: false })` is set.
 
 **Example**
 
@@ -2072,8 +2075,8 @@ usePreloadFont(display)
 - Forgetting to include font-types ambient declarations in tsconfig — without `/// <reference types="@pyreon/zero/font-types" />` or `"types": ["@pyreon/zero/font-types"]`, TypeScript cannot find the module of a `?font` import (TS2307)
 - Assuming filename inference applies to all tokens — weight keywords like `bold`, `semibold`, etc. are recognized, but `inter-bold-italic.woff2` extracts `family='inter'`, `weight=700`, `style='italic'`, NOT `family='inter-bold'`
 - Overriding `family` in the query without matching the CSS rule — the plugin generates `@font-face { font-family: '...' }` with the FAMILY from your override, so `?font&family=Custom` must match the CSS you reference
-- Using the descriptor's `src` directly in custom CSS without the `?font` query context — the src changes per mode (dev=`/@fs/...`, build=Vite asset placeholder); always use the descriptor object to stay synchronized
-- Stacking multiple query parameters in the wrong order — the plugin parses `?font&family=X&weight=700`, so always put `?font` first
+- Writing the address of the font by hand in custom CSS — it has a hash in the build and another path in dev; read `src` from the descriptor
+- Putting an override in front of `font` (`?weight=700&font`) — the import works, but the type declarations of `@pyreon/zero/font-types` end with `?font`, so TypeScript does not find the module; write `?font` first
 
 **See also:** `usePreloadFont` · `FontDescriptor` · `fontPlugin`
 
@@ -2097,7 +2100,7 @@ console.log(display.family)    // 'display'
 console.log(display.weight)    // 700
 console.log(display.style)     // 'normal'
 console.log(display.type)      // 'font/woff2'
-console.log(display.src)       // '/assets/fonts/display-abc123.woff2' (build) or '/@fs/...' (dev)
+console.log(display.src)       // '/assets/display-bold-abc123.woff2' (build) or '/src/fonts/display-bold.woff2?no-inline' (dev)
 
 // toString() for interpolation:
 const style = `font-family: ${display};` // 'font-family: display;'
@@ -2111,8 +2114,8 @@ usePreloadFont(display)
 
 - Calling `JSON.stringify(descriptor)` and expecting it to be safe — the descriptor contains a `fontFace` string with user-facing CSS; for logging, use a property selector instead
 - Attempting to mutate descriptor properties (e.g. `descriptor.weight = 500`) — the object is frozen; reassign to a new variable or create a new import with query overrides
-- Assuming `descriptor.src` is stable across dev/build — in dev it's `/@fs/...`; in build it's a Vite asset hash like `/assets/fonts/...`; always reference the descriptor, never hardcode the src
-- Using `descriptor.fontFace` directly instead of relying on Vite's CSS pipeline — the `?font` import side-effects a CSS module; if you want the rule in a stylesheet, use the descriptor's family/weight/style to build a fresh `@font-face`
+- Assuming `descriptor.src` is stable across dev/build — in dev it is the path of the source file; in the build it has a hash, like `/assets/display-bold-abc123.woff2`; always reference the descriptor, never hardcode the src
+- Adding `descriptor.fontFace` to the page — the `?font` import has already put the rule into the app's CSS; `fontFace` is for a document that this CSS does not reach (an iframe, a shadow root)
 
 **See also:** `fontImportPlugin` · `usePreloadFont`
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { _rp, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mountInBrowser, flush } from '@pyreon/test-utils/browser'
 import { query } from '@pyreon/test-utils'
@@ -26,6 +27,7 @@ function inkedPixels(canvas: HTMLCanvasElement): number {
   const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
   let n = 0
   for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) n++
+
   return n
 }
 
@@ -93,6 +95,41 @@ describe('PlotChart renders real pixels in a real browser', () => {
     ])
     await flush()
     expect(canvas.toDataURL()).not.toBe(before)
+  })
+
+  it('takes a new height and title after its entrance is over', async () => {
+    const height = signal(300)
+    const title = signal('Revenue')
+    const { container } = mountInBrowser(() => h('div', null,
+      h(PlotChart<Row>, {
+        data: DATA,
+        x: (d: Row) => d.month,
+        marks: [bars((d: Row) => d.revenue)],
+        width: 400,
+        height: _rp(() => height()),
+        title: _rp(() => title()),
+        showTitle: true,
+        theme: { enterMs: 40 },
+      } as never),
+      h('p', null, 'below'),
+    ))
+    const canvas = query<HTMLCanvasElement>(container, 'canvas')
+    const below = query(container, 'p')
+    const image = (): string => canvas.toDataURL()
+    // The entrance is over when two pictures in a row are the same.
+    let last = ''
+    await expect.poll(() => {
+      const same = image() === last
+      last = image()
+
+      return same
+    }, { interval: 50 }).toBe(true)
+    title.set('Turnover')
+    expect(image()).not.toBe(last)
+    const top = below.getBoundingClientRect().top
+    height.set(200)
+    expect(canvas.getBoundingClientRect().height).toBe(200)
+    expect(below.getBoundingClientRect().top).toBeCloseTo(top - 100, 0)
   })
 
   it('paints more ink for a line drawn over bars than for bars alone', async () => {
@@ -531,6 +568,7 @@ describe('PlotChart — entrance animation and annotations', () => {
       const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
       let n = 0
       for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) n++
+
       return n
     }
     const first = count()
@@ -552,6 +590,7 @@ describe('PlotChart — entrance animation and annotations', () => {
       const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
       let n = 0
       for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) n++
+
       return n
     }
     // One frame in: the tween has started but nowhere near settled.
@@ -579,6 +618,7 @@ describe('PlotChart — entrance animation and annotations', () => {
       const canvas = query<HTMLCanvasElement>(container, 'canvas')
       const url = canvas.toDataURL()
       unmount()
+
       return url
     }
     const plainUrl = await paint()
@@ -620,6 +660,7 @@ describe('PlotChart — horizontal frame', () => {
       const { data } = ctx.getImageData(0, y, canvas.width, 1)
       let last = -1
       for (let x = 0; x < canvas.width; x++) if (data[x * 4 + 3] !== 0) last = x
+
       return last
     }
     const topReach = reach(Math.floor(canvas.height * 0.25))

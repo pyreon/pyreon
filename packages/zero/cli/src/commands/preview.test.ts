@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { resolvePreviewTarget, startRunner } from './preview'
+import { fillServerEnv, resolvePreviewTarget, startRunner } from './preview'
 
 let root: string
 const make = (files: Record<string, string>) => {
@@ -110,6 +110,23 @@ describe('zero preview target', () => {
       expect(JSON.parse(await readRunner(port))).toEqual({ port: '0', mode: 'production' })
     } finally {
       await stopRunner(child)
+    }
+  })
+
+  it('the runner has what the plugins of the app put in the environment for a production preview', async () => {
+    const dir = make({
+      'vite.config.mjs': `export default { plugins: [{ name: 'env', config: (_, env) => { process.env.PREVIEW_ENV = [env.command, env.mode, env.isPreview].join() } }] }`,
+      'dist/index.js': serverEntry('response.end(process.env.PREVIEW_ENV)'),
+      'package.json': '{"type":"module"}',
+    })
+    let runner: ChildProcess | undefined
+    try {
+      await fillServerEnv(dir)
+      runner = startRunner({ kind: 'runner', runtime: 'node', entry: join(dir, 'dist/index.js') }, 0, dir, 'ignore')
+      expect(await readRunner(await readyPort(runner, dir))).toBe('serve,production,true')
+    } finally {
+      if (runner) await stopRunner(runner)
+      delete process.env.PREVIEW_ENV
     }
   })
 

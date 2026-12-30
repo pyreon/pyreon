@@ -1,13 +1,12 @@
 // ─── font-import-helpers.ts ────────────────────────────────────────────────
 //
-// Internal: font metadata inference, query overrides, hashing and the
-// descriptor module `fontImportPlugin` emits. Split out of the public entry
+// Internal: font metadata inference, query overrides, and the two modules
+// `fontImportPlugin` makes. Split out of the public entry
 // `font-import-plugin.ts`, which imports from here, so these helpers are not
 // public API; their unit tests reach them through
 // `@pyreon/zero/internal-server`.
 
 import { basename, extname } from 'node:path'
-import { createHash } from 'node:crypto'
 import type { FontDescriptor } from './font-import-plugin'
 
 /** ─── Pure helpers (exported for testing) ─────────────────────────────── */
@@ -165,71 +164,72 @@ export function parseFontQueryOverrides(query: string): {
   return result
 }
 
-/**
- * Compute the deterministic hashed filename for a font given its
- * content. Same input → same output, so identical fonts at different
- * source paths dedup at the dist level.
- *
- * @internal exported for testing
- */
-export function hashFontFilename(content: Buffer | Uint8Array, originalName: string): string {
-  const hash = createHash('sha256').update(content).digest('hex').slice(0, 8)
-  const stem = basename(originalName, extname(originalName))
-  const ext = extname(originalName)
+/** All of a descriptor but the address of the file and the rule that holds it. */
+export type FontMeta = Omit<FontDescriptor, 'src' | 'fontFace'> & { format: string }
 
-  return `${stem}-${hash}${ext}`
+/** What the name of the file says, and the query overrides. `swap` by default: the text is never invisible. */
+export function fontMetaOf(file: string, query: string): FontMeta {
+  const ext = extname(file)
+
+  return {
+    display: 'swap',
+    ...inferFontMeta(file),
+    ...parseFontQueryOverrides(query),
+    type: fontMimeType(ext),
+    format: fontFormat(ext),
+  }
 }
 
 /**
- * Build the `@font-face` rule string for a descriptor. Deterministic
- * given identical inputs; safe to bundle as a side-effect CSS import.
+ * Build the `@font-face` rule string for a font. Deterministic given identical
+ * inputs. `src` is an encoded address, so it holds no double quote.
  *
  * @internal exported for testing
  */
-export function buildFontFace(descriptor: {
-  family: string
-  src: string
-  weight: number
-  style: string
-  display: string
-  format: string
-}): string {
+export function buildFontFace(src: string, meta: Omit<FontMeta, 'type'>): string {
   return [
     '@font-face {',
-    `  font-family: '${descriptor.family}';`,
-    `  src: url('${descriptor.src}') format('${descriptor.format}');`,
-    `  font-weight: ${descriptor.weight};`,
-    `  font-style: ${descriptor.style};`,
-    `  font-display: ${descriptor.display};`,
+    `  font-family: '${meta.family.replace(/['\\]/g, '\\$&')}';`,
+    `  src: url("${src}") format('${meta.format}');`,
+    `  font-weight: ${meta.weight};`,
+    `  font-style: ${meta.style};`,
+    `  font-display: ${meta.display};`,
     '}',
   ].join('\n')
 }
 
 /**
- * Generate the JS module source that `load()` returns for a `?font`
- * import. The module side-effect-imports the auto-generated @font-face
- * CSS module (so Vite bundles it) and exports a frozen descriptor with
- * a custom `toString()` returning the family name (so
- * `font-family: ${descriptor}` interpolation works).
- *
- * @internal exported for testing
+ * What Vite is told about the file: write it, whatever its size. A font inside
+ * the CSS or the script as `data:` leaves a preload link without a file to name.
+ * A file of the `public` folder is never written into another one.
  */
-export function emitFontDescriptorModule(
-  cssVirtualId: string,
-  descriptor: FontDescriptor,
-): string {
-  // The descriptor object is structurally identical to the type. The
-  // toString / valueOf / Symbol.toPrimitive shape mirrors
-  // ProcessedImage's compat guardrail (see image-plugin's
-  // emitDescriptor) so foreign code that template-literals the
-  // descriptor gets the family name without breaking.
+const howToServe = (isPublic: boolean) => (isPublic ? '' : 'no-inline')
+
+/** The stylesheet of a font: its rule, with the font file as an address for Vite to resolve. */
+export function emitFontFaceStylesheet(file: string, isPublic: boolean, meta: FontMeta): string {
+  const how = howToServe(isPublic)
+
+  return buildFontFace(encodeURI(file) + (how && `?${how}`), meta)
+}
+
+/**
+ * The module of a `?font` import: it imports the stylesheet, so that the rule is
+ * part of the app's CSS, and exports a frozen descriptor. Its `toString()` gives
+ * the family name, so `font-family: ${descriptor}` works.
+ */
+export function emitFontDescriptorModule(file: string, isPublic: boolean, meta: FontMeta): string {
+  const { family, weight, style, display, type } = meta
+  const rule = new URLSearchParams({ family, weight: String(weight), style, display })
+  const how = howToServe(isPublic)
+  const [beforeSrc, afterSrc] = buildFontFace('\0', meta).split('\0')
+
   return [
-    `import ${JSON.stringify(cssVirtualId)}`,
-    `const _d = ${JSON.stringify(descriptor)};`,
-    `const _s = () => _d.family;`,
-    `Object.defineProperty(_d, 'toString', { value: _s });`,
-    `Object.defineProperty(_d, 'valueOf', { value: _s });`,
-    `Object.defineProperty(_d, Symbol.toPrimitive, { value: _s });`,
-    `export default Object.freeze(_d);`,
+    `import ${JSON.stringify(`${file}?font-face&${rule}&lang.css`)}`,
+    `import src from ${JSON.stringify(`${file}?url${how && `&${how}`}`)}`,
+    `const fontFace = ${JSON.stringify(beforeSrc)} + src + ${JSON.stringify(afterSrc)}`,
+    `const font = { ...${JSON.stringify({ family, weight, style, display, type })}, src, fontFace }`,
+    `const value = () => font.family`,
+    `for (const name of ['toString', 'valueOf', Symbol.toPrimitive]) Object.defineProperty(font, name, { value })`,
+    `export default Object.freeze(font)`,
   ].join('\n')
 }

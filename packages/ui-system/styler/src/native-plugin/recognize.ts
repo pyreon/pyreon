@@ -1,4 +1,5 @@
 import {
+  namedTag,
   isCanonicalPrimitive,
   resolveThemeToken,
   unwrapTypeLayers,
@@ -54,18 +55,11 @@ export function parseStyledDefn(
   const callee = tagCall.callee
   if (callee?.type !== 'Identifier' || callee.name !== factory) return null
   const firstArg = unwrapTypeLayers((tagCall.arguments as AnyNode[])?.[0])
-  if (!firstArg) return null
-  let prim: string | null = null
-  let printedArg = ''
-  if (firstArg.type === 'Identifier') {
-    prim = firstArg.name as string
-    printedArg = prim
-  } else if (firstArg.type === 'Literal' && typeof firstArg.value === 'string') {
-    prim = firstArg.value as string
-    printedArg = `'${prim}'`
-  }
-  if (!prim) return null
+  const component = namedTag(firstArg)
+  if (!component?.tag) return null
+  const prim = component.tag
   if (!isCanonicalPrimitive(prim)) {
+    const printedArg = firstArg.type === 'Identifier' ? prim : `'${prim}'`
     ctx.warnings.push(
       `styled(${printedArg}) on '${name}': only styled() wrapping a CANONICAL @pyreon/primitives ` +
         `component (Stack/Text/Button/Press/Field/…) lowers to native — '${prim}' has no native ` +
@@ -75,7 +69,8 @@ export function parseStyledDefn(
   }
   const quasi = init.quasi
   if (quasi?.type !== 'TemplateLiteral') return null
-  return { name, tag: prim, styleObject: cssTemplateToStyleObject(quasi, name, ctx) }
+
+  return { name, ...component, styleObject: cssTemplateToStyleObject(quasi, name, ctx) }
 }
 
 /** kebab-case CSS property → the camelCase key the inline-style connector reads. */

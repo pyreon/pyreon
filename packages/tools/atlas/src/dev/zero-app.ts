@@ -20,9 +20,8 @@
  *
  * ── Why the mode is declared, never inferred ──────────────────────────────
  *
- * `mode: 'auto'` resolves the routes directory from `process.cwd()` — the
- * user's repo — at plugin-factory time. `mode: 'ssg'` with every route
- * declared `renderMode = 'spa'` (in `app/src/routes/_layout.tsx`) is explicit:
+ * `mode: 'ssg'` with every route declared `renderMode = 'spa'` (in
+ * `app/src/routes/_layout.tsx`) is explicit, whatever a route file exports:
  * the build writes the client shell at every path it is given (one per
  * component) and never server-renders the workbench, which mounts arbitrary
  * project components that need a browser.
@@ -30,6 +29,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isPackageMissing } from '@pyreon/ansi/missing-package'
 
 /**
  * The bundled zero app's directory, resolved from THIS module rather than cwd.
@@ -60,18 +60,21 @@ export function appDir(): string {
 }
 
 /**
- * Missing-dependency message for `dev` and `build`.
+ * The error for a part of the workbench stack that did not load.
  *
- * Written out rather than letting the raw resolution error surface: "Cannot
- * find package 'vite'" does not tell a library author why a workbench needed
- * one, and the fix (install it) is not obvious from the error.
+ * A part that is not installed is said in words: "Cannot find package 'vite'"
+ * does not tell a library author why a workbench needed one, nor what to do.
+ * Every other failure is the part's own error, and that is the one to read.
  */
-export function missingStackMessage(command: 'dev' | 'build', what: string): string {
-  return (
-    `[Pyreon] atlas ${command} needs ${what}, which is not installed in this project.\n` +
-    '  Install the workbench stack as dev dependencies (with Bun here; npm, pnpm and yarn work too):\n\n' +
-    '    bun add -D vite @pyreon/vite-plugin @pyreon/zero\n\n' +
-    '  `atlas scan` needs none of them and keeps working without them.'
+export function stackError(error: unknown, command: 'dev' | 'build', name: string): unknown {
+  if (!isPackageMissing(error, name)) return error
+
+  return new Error(
+    `[Pyreon] atlas ${command} needs ${name === 'vite' ? 'Vite' : name}, which is not installed in this project.\n` +
+      '  Install the workbench stack as dev dependencies (with Bun here; npm, pnpm and yarn work too):\n\n' +
+      '    bun add -D vite @pyreon/vite-plugin @pyreon/zero\n\n' +
+      '  `atlas scan` needs none of them and keeps working without them.',
+    { cause: error },
   )
 }
 
@@ -90,22 +93,21 @@ export interface ZeroStack {
  * bundler, and a top-level import would drag a dev server into that path —
  * and into anything that imports the CLI at all.
  *
- * Each try covers ONLY its import, so "the import failed" is translated into
- * "not installed" and nothing else is masked behind that message (a factory
- * that is missing is reported as such, not as a missing install).
+ * Each try covers ONLY its import, so a factory that is missing is reported as
+ * such, not as a missing install.
  */
 export async function loadZeroStack(command: 'dev' | 'build'): Promise<ZeroStack> {
   let pyreonMod: { default?: PluginFactory }
   try {
     pyreonMod = (await import('@pyreon/vite-plugin')) as unknown as typeof pyreonMod
-  } catch {
-    throw new Error(missingStackMessage(command, '@pyreon/vite-plugin'))
+  } catch (error) {
+    throw stackError(error, command, '@pyreon/vite-plugin')
   }
   let zeroMod: { default?: PluginFactory }
   try {
     zeroMod = (await import('@pyreon/zero/server')) as unknown as typeof zeroMod
-  } catch {
-    throw new Error(missingStackMessage(command, '@pyreon/zero'))
+  } catch (error) {
+    throw stackError(error, command, '@pyreon/zero')
   }
   const pyreon = pyreonMod.default
   if (typeof pyreon !== 'function') {

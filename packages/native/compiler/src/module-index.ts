@@ -77,6 +77,8 @@ export interface UnresolvedExport {
 export interface SourceView {
   readonly key: string
   readonly rewrite: (source: string, path: string) => string
+  /** What the author calls the top-level declaration that `rewrite` spells `name`. */
+  readonly written: (name: string) => string
 }
 
 export interface ModuleIndex {

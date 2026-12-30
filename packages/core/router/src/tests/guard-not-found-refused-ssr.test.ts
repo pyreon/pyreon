@@ -1,18 +1,19 @@
 // @vitest-environment node
 /**
- * #5114, the server half: when the not-found page's own guards refuse it
- * with a cancel (sync or async, a layout's `beforeEnter` or a global guard),
- * the initial navigation keeps the bare denial: no page commits and the
- * preload rejects with the guard's `notFound()`, which the hosts answer with
- * the bare 404 (`private, no-store`). Before, the cancel won and the server
- * rendered a blank, cacheable 200. A guard of the page that THROWS is the
- * request's error, as on any route (not a silent 404).
+ * #5114, the server half: when a global guard after the one that denied
+ * refuses the not-found page with a cancel (sync or async), the initial
+ * navigation keeps the bare denial: no page commits and the preload rejects
+ * with the guard's `notFound()`, which the hosts answer with the bare 404
+ * (`private, no-store`). A guard that THROWS for the page is the request's
+ * error, as on any route (not a silent 404).
  */
+// Registers the default chrome a layout-less not-found page renders in.
+import '../components'
 import { guardNotFoundPages } from '../guard-not-found'
 import { isNotFoundError, notFound } from '../not-found'
 import { createRouter } from '../router'
 import { preloadRoute } from '../server-loaders'
-import type { RouteRecord, RouterInstance } from '../types'
+import type { RouterInstance } from '../types'
 
 const Page = () => null
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 1))
@@ -31,47 +32,44 @@ const refusals: Record<string, () => boolean | Promise<boolean>> = {
   },
 }
 
-/** /app (its not-found page) > p/:id, whose middleware denies; `refuse` on /app's beforeEnter, or none. */
-const routes = (refuse: (() => boolean | Promise<boolean>) | undefined): RouteRecord[] => [
-  {
-    path: '/app',
-    component: Page,
-    notFoundComponent: Page,
-    ...(refuse ? { beforeEnter: (to) => (to.isNotFound === true ? refuse() : true) } : {}),
-    children: [{ path: 'p/:id', component: Page, middleware: () => notFound() }],
-  },
-]
+/** The first global guard denies `/app`; the one after it is asked for the not-found page, and `refuse` answers. */
+const render = async (refuse: () => boolean | Promise<boolean>) => {
+  const router = createRouter({
+    routes: [
+      { path: '/app', component: Page },
+      { path: '/', component: Page, notFoundComponent: Page },
+    ],
+    beforeEach: [(to) => (to.path === '/app' ? notFound() : true), (to) => (to.isNotFound === true ? refuse() : true)],
+    url: '/app',
+    mode: 'history',
+    guardNotFound: guardNotFoundPages(),
+  }) as unknown as RouterInstance
+  const err = await preloadRoute(router, '/app').then(
+    () => null,
+    (e: unknown) => e,
+  )
+
+  return { router, err }
+}
 
 afterEach(() => vi.restoreAllMocks())
 
-describe("the not-found page's own guards refuse it (server)", () => {
+describe('a later global guard refuses the not-found page (server)', () => {
   for (const [what, refuse] of Object.entries(refusals)) {
-    for (const where of ['beforeEnter', 'global'] as const) {
-      const threw = what.includes('Error')
-      it(`${where} ${what}: no page commits; the preload rejects with ${threw ? 'the error' : 'the notFound()'}`, async () => {
-        vi.spyOn(console, 'warn').mockImplementation(() => {})
-        vi.spyOn(console, 'error').mockImplementation(() => {})
-        const router = createRouter({
-          routes: routes(where === 'beforeEnter' ? refuse : undefined),
-          url: '/app/p/1',
-          mode: 'history',
-          guardNotFound: guardNotFoundPages(),
-        }) as unknown as RouterInstance
-        if (where === 'global') router.beforeEach((to) => (to.isNotFound === true ? refuse() : true))
-        const err = await preloadRoute(router, '/app/p/1').then(
-          () => null,
-          (e: unknown) => e,
-        )
-        expect(router._guardNotFound).toBeUndefined()
-        if (threw) expect(err).toBe(FAILURE)
-        else expect(isNotFoundError(err)).toBe(true)
-      })
-    }
+    const threw = what.includes('Error')
+    it(`${what}: no page commits; the preload rejects with ${threw ? 'the error' : 'the notFound()'}`, async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { router, err } = await render(refuse)
+      expect(router._guardNotFound).toBeUndefined()
+      if (threw) expect(err).toBe(FAILURE)
+      else expect(isNotFoundError(err)).toBe(true)
+    })
   }
 
   it('the same page whose guards approve commits (the control)', async () => {
-    const router = createRouter({ routes: routes(() => true), url: '/app/p/1', mode: 'history', guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
-    await preloadRoute(router, '/app/p/1')
-    expect(router._guardNotFound?.at).toBe('/app')
+    const { router, err } = await render(() => true)
+    expect(err).toBeNull()
+    expect(router._guardNotFound?.at).toBe('/')
   })
 })

@@ -220,6 +220,34 @@ element lowerings into each other. While `transform` runs they are installed in 
 scoped slot the parser and emitters read, restored when the call ends even on a
 throw. `parsePyreon(source, filename, { registries })` takes them explicitly.
 
+### What a name stands for
+
+The parser settles for every name what it stands for, from the scopes and the imports of the file, and leaves the answer
+on the node. Read it with `bindingOf(node)` from `@pyreon/native-compiler/plugin-api`; never compare `name` or `tag` with
+the name you expect, because an app may import it under another one, or declare its own:
+
+```ts
+const binding = bindingOf(element)
+if (binding?.kind === 'package' && binding.module === '@acme/gadget' && binding.name === 'Gadget') {
+  // <Gadget>, <G.Gadget> and <MyGadget> of `import { Gadget as MyGadget }`
+}
+```
+
+`kind` is `package` (an export: `module` and `name` are those of the package that declares it), `app` (a declaration of
+the app: its `file`, `name`, and what it `is`), `local`, `tag` (`<div>`), `free` (nothing in the file declares it) or
+`made` (a node of the compiler). `written` is the name as the author wrote it: use it in a message.
+
+A plugin that returns IR says what its own nodes are:
+
+- `madeElement(tag, attrs, children, instead)` for an element that takes the place of the app's element `instead`, and
+  `madeIdentifier(name)` for a name of the runtime or of the code that the plugin writes;
+- `{ ...node }`, `boundIdentifier(name, bindingOf(node))` or `boundElement(tag, bindingOf(node), …)` for a node that still
+  means what the app's node means;
+- `cloneIr(value)` for a copy. `structuredClone` leaves the binding out.
+
+A recognizer reads parsed nodes, not IR: `parsedBinding(node)` is the same answer for a name in them, `namedTag(node)` for
+a component in an option (`component: Stack`).
+
 ### Testing and verifying a plugin
 
 `@pyreon/native-compiler/testing` exports `testNativePlugin(plugin, source,

@@ -19,6 +19,7 @@
  * `checked` field exists to prevent.
  */
 
+import { isPackageMissing } from '@pyreon/ansi/missing-package'
 import { isClient } from '@pyreon/reactivity'
 import { loadRequestGuard } from './load-request-guard'
 
@@ -90,11 +91,12 @@ export async function ensureDom(): Promise<DomResult> {
   try {
     const mod = (await import('happy-dom')) as unknown as { Window?: WindowCtor }
     Window = mod.Window
-  } catch {
+  } catch (error) {
     return {
       ok: false,
-      reason:
-        'no DOM available — these checks mount the component. Run them in a browser context, or install `happy-dom`.',
+      reason: isPackageMissing(error, 'happy-dom')
+        ? 'no DOM available — these checks mount the component. Run them in a browser context, or install `happy-dom`.'
+        : `no DOM available, because happy-dom did not load: ${error instanceof Error ? error.message : String(error)}`,
     }
   }
   if (!Window) return { ok: false, reason: 'happy-dom resolved without a `Window` export' }

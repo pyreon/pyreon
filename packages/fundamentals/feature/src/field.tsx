@@ -18,7 +18,7 @@ import type { FormState } from '@pyreon/form'
 import type { FieldInfo } from './schema'
 
 /** Props accepted by a feature-bound `<Field>`. */
-export interface FieldProps<TValues extends Record<string, unknown>> {
+export interface FieldProps<TValues extends object> {
   /** The form returned by `feature.useForm()`. */
   form: FormState<TValues>
   /** Which schema field to render. */
@@ -63,7 +63,7 @@ function toDateInputValue(v: unknown): string {
  * form={form} name="title" />` — the feature already knows its fields, so the
  * author never threads a `FieldInfo` through by hand.
  */
-export function createFieldComponent<TValues extends Record<string, unknown>>(
+export function createFieldComponent<TValues extends object>(
   fields: FieldInfo[],
 ): (props: FieldProps<TValues>) => VNodeChild {
   const byName = new Map(fields.map((f) => [f.name, f]))

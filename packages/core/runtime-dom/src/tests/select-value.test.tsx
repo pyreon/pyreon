@@ -55,6 +55,7 @@ import {
   bindPolymorphicText,
   hydrateRoot,
   mountChild,
+  trackVisitorChanges,
 } from '../index'
 
 // ─── Compiled-template harness ───────────────────────────────────────────────
@@ -64,12 +65,13 @@ import {
 // walked hole, so it compiles to a template of its own (the binders below).
 
 function stripImports(code: string): string {
-  // The module-level `_$trackSelectOptions();` the compiler emits for `<select value>`
-  // runs here, chained ahead of the expression this harness returns (it returns undefined).
-  return code.replace(/^import\s+.*$/gm, '').replace(/^(_\$trackSelectOptions\(\));$/m, '$1 ||').trim()
+  // The module-level calls the compiler emits for a form field (`_$trackSelectOptions();`)
+  // run here, chained ahead of the expression this harness returns (they return undefined).
+  return code.replace(/^import\s+.*$/gm, '').replace(/^(_\$track\w+\(\));$/gm, '$1 ||').trim()
 }
 
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl, _dispose2, _dispose3, _dispose4, _disposeN,
   _bind,
   _bindText,

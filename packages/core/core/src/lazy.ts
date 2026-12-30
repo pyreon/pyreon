@@ -5,7 +5,7 @@ import { h } from './h'
 import { _loadOutsideRequest } from './load-outside-request'
 import { useContext } from './context'
 import { type LazyComponent, SuspenseBoundaryContext } from './suspense'
-import type { ComponentFn, Props, VNodeChild } from './types'
+import type { ComponentFn, ExtractProps, Props, VNodeChild } from './types'
 
 /** What `lazy()` returns: the component, plus `preload()` to start the load early. */
 export type PreloadableLazyComponent<P extends object = Props> = LazyComponent<P> & {
@@ -51,6 +51,12 @@ function LazyLoadError(props: { error: Error }): VNodeChild {
  * starts loading only after that chunk renders; `preload()` it to load both
  * at once.
  */
+export function lazy<C extends ComponentFn<any>>(
+  load: () => Promise<{ default: C }>,
+): PreloadableLazyComponent<ExtractProps<C>>
+export function lazy<P extends object>(
+  load: () => Promise<{ default: ComponentFn<P> }>,
+): PreloadableLazyComponent<P>
 export function lazy<P extends object>(
   load: () => Promise<{ default: ComponentFn<P> }>,
 ): PreloadableLazyComponent<P> {

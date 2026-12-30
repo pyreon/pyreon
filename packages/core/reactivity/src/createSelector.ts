@@ -1,4 +1,4 @@
-import { type Answer, _contentOwner, _reportLater, _waits, type QueuedEffect } from './batch'
+import { type Answer, _b, _contentOwner, _reportLater, _waits, type QueuedEffect } from './batch'
 import { _errorHandler, effect } from './effect'
 import { _rdSelectorUpdater } from './reactive-devtools'
 import { _boundListener, getContextOwner } from './scope'
@@ -81,6 +81,9 @@ interface BoundHolder {
 }
 
 type Updater = (matches: boolean) => void
+
+/** The runs of the updaters that wait or have failed, each with its key: an updater can be given for several. */
+const runs = new WeakMap<Updater, { h: BoundHolder; run: QueuedEffect }>()
 
 /** Selector predicate with `dispose()` + `subscribe()` methods. */
 export interface Selector<T> {
@@ -275,40 +278,56 @@ export function createSelector<T>(source: () => T): Selector<T> {
     // the holder indirection is paid exactly twice here.
     const oldHolder = boundSubs.get(old)
     const newHolder = boundSubs.get(next)
-    if (oldHolder) tellBound(oldHolder, old, false)
-    if (newHolder) tellBound(newHolder, next, true)
+    if (oldHolder) tellBound(oldHolder, old)
+    if (newHolder) tellBound(newHolder, next)
   })
 
-  /** Like any other binding: what one throws stops no other. */
-  const tellBound = (h: BoundHolder, key: T, matches: boolean): void => {
+  const tellBound = (h: BoundHolder, key: T): void => {
     const { fn } = h
-    if (typeof fn === 'function') {
-      try {
-        fn(matches)
-      } catch (err) {
-        boundFailed(h, key, fn, [h.owner, h.place], err)
-      }
-    } else if (fn !== null) {
-      for (const [one, at] of fn) {
-        try {
-          one(matches)
-        } catch (err) {
-          boundFailed(h, key, one, at, err)
-        }
-      }
+    if (typeof fn === 'function') tellOne(h, key, fn, h.owner, h.place)
+    else if (fn !== null) for (const [one, [owner, place]] of fn) tellOne(h, key, one, owner, place)
+  }
+
+  /** Like any other binding: it waits for the owners of its content, it rests with it, and what it throws stops no other. */
+  const tellOne = (h: BoundHolder, key: T, fn: Updater, owner: Answer[0], place: Answer[1]): void => {
+    // The question of `_waits`, here first because only that needs a run. A plain select asks nothing.
+    const mayWait = owner && (_b.l !== null || (_b.f !== 0 && owner._eq !== _b.v))
+    if (mayWait && _waits(owner, runOf(h, key, fn, owner, place), place)) return
+    try {
+      fn(Object.is(current, key))
+    } catch (err) {
+      boundFailed(h, fn, runOf(h, key, fn, owner, place), err)
     }
   }
 
+  const isBound = (h: BoundHolder, fn: Updater): boolean => h.fn === fn || (h.fn instanceof Map && h.fn.has(fn))
+
   /** It is told at the end of the update, when the updater is still there. */
-  const boundFailed = (h: BoundHolder, key: T, fn: Updater, [owner, place]: Answer, err: unknown): void => {
-    const isThere = (): boolean => h.fn === fn || (h.fn instanceof Map && h.fn.has(fn))
-    // Made only for one that failed: it says where that is, and can run it again.
-    const run: QueuedEffect = () => {
-      if (!_waits(owner, run, place) && isThere()) fn(Object.is(current, key))
-    }
+  const boundFailed = (h: BoundHolder, fn: Updater, run: QueuedEffect, err: unknown): void =>
     _reportLater(() => {
-      if (isThere()) _errorHandler(err, run)
+      if (isBound(h, fn)) _errorHandler(err, run)
     })
+
+  /**
+   * An updater has no run of its own, so this one is made when it has to wait, or has failed: it says where the updater
+   * belongs, and calls it with what is selected then. The same one until it has run: what has waited twice runs once.
+   */
+  const runOf = (h: BoundHolder, key: T, fn: Updater, owner: Answer[0], place: Answer[1]): QueuedEffect => {
+    const known = runs.get(fn)
+    if (known?.h === h) return known.run
+    const run: QueuedEffect = () => {
+      if (_waits(owner, run, place)) return
+      runs.delete(fn)
+      if (!isBound(h, fn)) return
+      try {
+        fn(Object.is(current, key))
+      } catch (err) {
+        boundFailed(h, fn, run, err)
+      }
+    }
+    runs.set(fn, { h, run })
+
+    return run
   }
 
   /**

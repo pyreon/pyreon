@@ -7,6 +7,7 @@ import { drawPicture, inTurn } from './draw-svg'
 import { createIcoFromPngs } from './favicon-ico'
 import { stripBase } from './base-path'
 import { joinBase } from './join-base'
+import { drawWithSharp, type Sharp, whyNoSharp } from './sharp'
 
 export { faviconLinks } from './favicon-links'
 
@@ -45,15 +46,8 @@ export function faviconVersionQuery(paths: string[]): string {
   return `?v=${(h >>> 0).toString(16).padStart(8, '0')}`
 }
 
-let sharpWarned = false
-function warnSharpMissing() {
-  if (sharpWarned) return
-  sharpWarned = true
-  // oxlint-disable-next-line no-console
-  console.warn(
-    '\n[Pyreon] sharp not installed — favicons will not be generated. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
-  )
-}
+/** What a project without a working sharp goes without. */
+const NO_FAVICONS = 'favicons will not be generated'
 
 // ─── Favicon generation plugin ──────────────────────────────────────────────
 //
@@ -315,10 +309,11 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
           const cacheKey = `${resolvedSource}:${sizeMatch.size}:${autoDevBadge}`
           let png = devCache.get(cacheKey)
           if (!png) {
-            let result = await resizeToPng(resolvedSource, sizeMatch.size)
-            if (result && autoDevBadge) {
-              result = await addDevBadgeToPng(result, sizeMatch.size)
-            }
+            const result = await drawFavicons(resolvedSource, async (sharp) => {
+              const plain = await resizeToPng(sharp, resolvedSource, sizeMatch.size)
+
+              return autoDevBadge ? await addDevBadgeToPng(sharp, plain, sizeMatch.size) : plain
+            })
             if (result) {
               png = result
               devCache.set(cacheKey, result)
@@ -337,7 +332,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
           const cacheKey = `ico:${svgPath}`
           let ico: Uint8Array | undefined = devCache.get(cacheKey)
           if (!ico) {
-            const result = await generateIco(svgPath)
+            const result = await drawFavicons(svgPath, (sharp) => generateIco(sharp, svgPath))
             if (result) {
               ico = result
               devCache.set(cacheKey, result)
@@ -477,7 +472,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
       // `console.warn` + emit nothing — i.e. silently ship a production
       // site with zero favicons. That's the footgun. Fail the build loudly
       // with an actionable message instead. Dev keeps the soft warning
-      // (see `warnSharpMissing`) so local iteration isn't blocked.
+      // (see `loadSharp`) so local iteration isn't blocked.
       //
       // FILE-CONVENTION auto-detected wiring (`config.autoDetected`, set by
       // `zero()` when `src/favicon.svg` exists with no explicit config) is
@@ -486,23 +481,20 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
       // generation instead.
       try {
         await import('sharp')
-      } catch {
+      } catch (error) {
         if (config.autoDetected) {
           // oxlint-disable-next-line no-console
           console.warn(
-            '[Pyreon] faviconPlugin: `src/favicon.svg` was auto-detected but ' +
-              '`sharp` is not installed — skipping favicon generation.\n' +
-              '  To generate the full favicon set: bun add -D sharp (or npm/pnpm/yarn)\n' +
+            '[Pyreon] faviconPlugin: `src/favicon.svg` was auto-detected, and no favicons are generated from it.\n' +
+              `  ${whyNoSharp(error)}\n` +
               '  To silence this warning: zero({ favicon: false })',
           )
           return
         }
         this.error(
-          '[Pyreon] faviconPlugin: a favicon `source` is configured but ' +
-            '`sharp` is not installed — NO favicons would be generated and ' +
+          '[Pyreon] faviconPlugin: a favicon `source` is configured, and NO favicons would be generated from it: ' +
             'the production build would silently ship none.\n' +
-            '  Fix (with Bun here; npm, pnpm and yarn work too):\n' +
-            '    bun add -D sharp\n' +
+            `  ${whyNoSharp(error)}\n` +
             `  Source: ${config.source}\n` +
             'To intentionally build without favicons, remove faviconPlugin() ' +
             'from your Vite plugins.',
@@ -634,59 +626,29 @@ async function generateFaviconSet(
     })
   }
 
-  // Generate PNG sizes via sharp — all sizes resized IN PARALLEL (each is an
-  // independent sharp pipeline; the previous serial `await`-in-loop shape made
-  // a 5-locale dual-variant build pay every resize sequentially). The light
-  // buffer is REUSED for the standard names (same source + size ⇒ identical
-  // bytes) instead of re-rendering a third time.
-  if (darkSource) {
-    // Dual-variant: light + dark PNGs with prefixed names + standard names.
-    const darkPath = join(rootDir, darkSource)
-    const darkExists = existsSync(darkPath)
+  const emit = (name: string, bytes: Uint8Array): string => this.emitFile({ type: 'asset', fileName: `${prefix}${name}`, source: bytes })
+  /** `favicon-32x32.png` → `favicon-dark-32x32.png`, `apple-touch-icon.png` → `apple-touch-icon-dark.png`. */
+  const themed = (name: string, theme: 'light' | 'dark'): string =>
+    name.replace(/^(favicon-)/, `$1${theme}-`).replace(/^(apple-touch-icon)/, `$1-${theme}`).replace(/^(icon-)/, `$1${theme}-`)
 
-    const lightPngs = await Promise.all(
-      SIZES.map(async ({ size, name }) => ({ name, png: await resizeToPng(sourcePath, size) })),
-    )
-    const darkPngs = darkExists
-      ? await Promise.all(
-          SIZES.map(async ({ size, name }) => ({ name, png: await resizeToPng(darkPath, size) })),
-        )
-      : []
-
-    for (const { name, png } of lightPngs) {
-      if (!png) continue
-      const lightName = name.replace(/^(favicon-)/, '$1light-').replace(/^(apple-touch-icon)/, '$1-light').replace(/^(icon-)/, '$1light-')
-      this.emitFile({ type: 'asset', fileName: `${prefix}${lightName}`, source: png })
-      // Standard name (used by manifest + external references) — identical
-      // bytes to the light variant; emit the same buffer, no re-render.
-      this.emitFile({ type: 'asset', fileName: `${prefix}${name}`, source: png })
-    }
-    for (const { name, png } of darkPngs) {
-      if (!png) continue
-      const darkName = name.replace(/^(favicon-)/, '$1dark-').replace(/^(apple-touch-icon)/, '$1-dark').replace(/^(icon-)/, '$1dark-')
-      this.emitFile({ type: 'asset', fileName: `${prefix}${darkName}`, source: png })
-    }
-  } else {
-    // Single-variant
-    const pngs = await Promise.all(
-      SIZES.map(async ({ size, name }) => ({ name, png: await resizeToPng(sourcePath, size) })),
-    )
-    for (const { name, png } of pngs) {
-      if (png) {
-        this.emitFile({ type: 'asset', fileName: `${prefix}${name}`, source: png })
-      }
+  // One drawing per source, so that a source sharp cannot read is told once, not once per size.
+  const drawn = await drawFavicons(sourcePath, async (sharp) => ({
+    pngs: await resizeAll(sharp, sourcePath),
+    ico: await generateIco(sharp, sourcePath),
+  }))
+  for (const { name, png } of drawn?.pngs ?? []) {
+    // With a dark source both themes have names of their own. The standard name (the manifest, external references)
+    // has the bytes of the light one.
+    if (darkSource) emit(themed(name, 'light'), png)
+    emit(name, png)
+  }
+  const darkPath = darkSource && join(rootDir, darkSource)
+  if (darkPath && existsSync(darkPath)) {
+    for (const { name, png } of (await drawFavicons(darkPath, (sharp) => resizeAll(sharp, darkPath))) ?? []) {
+      emit(themed(name, 'dark'), png)
     }
   }
-
-  // Generate favicon.ico (16 + 32)
-  const ico = await generateIco(sourcePath)
-  if (ico) {
-    this.emitFile({
-      type: 'asset',
-      fileName: `${prefix}favicon.ico`,
-      source: ico,
-    })
-  }
+  if (drawn) emit('favicon.ico', drawn.ico)
 
   // Generate web manifest
   if (generateManifest) {
@@ -711,37 +673,26 @@ async function generateFaviconSet(
   }
 }
 
-async function resizeToPng(input: string, size: number): Promise<Uint8Array | null> {
-  try {
-    const sharp = await import('sharp').then((m) => m.default ?? m)
-    return await drawPicture(sharp, input, () =>
-      sharp(input).resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer(),
-    )
-  } catch {
-    warnSharpMissing()
-    return null
-  }
-}
+const drawFavicons = <T>(source: string, draw: (sharp: Sharp) => Promise<T>): Promise<T | null> =>
+  drawWithSharp(NO_FAVICONS, `the favicons of ${source}`, draw)
 
-async function generateIco(input: string): Promise<Uint8Array | null> {
-  try {
-    const sharp = await import('sharp').then((m) => m.default ?? m)
-    const icon = (size: number): Promise<Buffer> =>
-      drawPicture(sharp, input, () =>
-        sharp(input).resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } } as any).png().toBuffer(),
-      )
-    const png16 = await icon(16)
-    const png32 = await icon(32)
+const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 }
 
-    // ICO format: header + directory entries + PNG data
-    return createIcoFromPngs([
-      { buffer: png16, size: 16 },
-      { buffer: png32, size: 32 },
-    ])
-  } catch {
-    warnSharpMissing()
-    return null
-  }
+const resizeToPng = (sharp: Sharp, input: string, size: number): Promise<Buffer> =>
+  drawPicture(sharp, input, () => sharp(input).resize(size, size, { fit: 'contain', background: TRANSPARENT }).png().toBuffer())
+
+/** Every PNG of the set. */
+const resizeAll = (sharp: Sharp, input: string): Promise<{ name: string; png: Buffer }[]> =>
+  Promise.all(SIZES.map(async ({ size, name }) => ({ name, png: await resizeToPng(sharp, input, size) })))
+
+/** ICO format: header + directory entries + PNG data. */
+async function generateIco(sharp: Sharp, input: string): Promise<Uint8Array> {
+  const [png16, png32] = await Promise.all([resizeToPng(sharp, input, 16), resizeToPng(sharp, input, 32)])
+
+  return createIcoFromPngs([
+    { buffer: png16, size: 16 },
+    { buffer: png32, size: 32 },
+  ])
 }
 
 export interface IcoEntry {
@@ -776,29 +727,17 @@ function addDevBadgeToSvg(svg: string): string {
  * Add a "DEV" badge to a PNG buffer via sharp composite.
  * Composites a red circle with "D" in the bottom-right corner.
  */
-async function addDevBadgeToPng(pngBuffer: Uint8Array, size: number): Promise<Uint8Array> {
-  try {
-    const sharp = await import('sharp').then((m) => m.default ?? m)
-    const r = Math.round(size * 0.28)
-    const d = r * 2
-    const fontSize = Math.round(r * 0.85)
+async function addDevBadgeToPng(sharp: Sharp, plain: Buffer, size: number): Promise<Buffer> {
+  const r = Math.round(size * 0.28)
+  const d = r * 2
+  const fontSize = Math.round(r * 0.85)
 
-    const badgeSvg = `<svg width="${d}" height="${d}" xmlns="http://www.w3.org/2000/svg">
+  const badgeSvg = `<svg width="${d}" height="${d}" xmlns="http://www.w3.org/2000/svg">
       <circle cx="${r}" cy="${r}" r="${r}" fill="#ef4444"/>
       <text x="${r}" y="${r}" font-size="${fontSize}" font-weight="bold" fill="white" text-anchor="middle" dominant-baseline="central" font-family="sans-serif">D</text>
     </svg>`
 
-    const badgePng = await inTurn(() => sharp(Buffer.from(badgeSvg)).png().toBuffer())
+  const badge = await inTurn(() => sharp(Buffer.from(badgeSvg)).png().toBuffer())
 
-    return await (sharp(Buffer.from(pngBuffer)) as any)
-      .composite([{
-        input: badgePng,
-        gravity: 'southeast',
-      }])
-      .png()
-      .toBuffer()
-  } catch {
-    // sharp not available — return original
-    return pngBuffer
-  }
+  return await sharp(plain).composite([{ input: badge, gravity: 'southeast' }]).png().toBuffer()
 }

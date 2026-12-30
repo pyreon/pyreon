@@ -5,12 +5,15 @@
  * both run. Every step runs at most once (`steps` lists each run); the page
  * renders in the state as it stands at the denial (`session`, here a per-run
  * object the steps write, as a request's stores; the denier's writes stay);
- * the steps of the page's chain that had not run yet run once, with the page
- * as `to` (marked `*`).
+ * the global guards after one that denies run once, with the page as `to`
+ * (marked `*`).
  *
- * Round 6: the page renders only if nothing ran before the denial but the
- * steps of the page's own layouts: no step of another matched record and no
- * other global guard; otherwise the denial is bare.
+ * The steps of a record run before those of its children, and the global
+ * guards before all of them (#5372), so the page's layouts and the global
+ * guards have approved when a record denies. The page renders only if nothing
+ * else ran before the denial: no step of a record that is not one of the
+ * page's layouts, no earlier step of the denying record, and no global guard
+ * before one that denies. Otherwise the denial is bare.
  */
 // Registers the default chrome a layout-less not-found page renders in.
 import '../components'
@@ -114,9 +117,7 @@ export const CASES: Case[] = [
     },
   },
   {
-    // The leaf's middleware denies before any beforeEnter ran: the root's
-    // beforeEnter (part of the page's chain) runs once, for the page.
-    name: "V4 the leaf middleware denies before the guards: the root's beforeEnter runs once, for the page, and sees the session",
+    name: "V4 the root's middleware, then its beforeEnter, then the leaf's middleware, which denies: each once, and the page sees the session",
     url: '/x',
     routes: (run) =>
       app(
@@ -133,8 +134,15 @@ export const CASES: Case[] = [
       outcome: { kind: 'page', at: '/' },
       data: { leaf: 'LEAF-WROTE' },
       session: { user: 'alice', leaf: 'LEAF-WROTE' },
-      steps: ['root.mw', 'leaf.mw', 'root.enter*'],
+      steps: ['root.mw', 'root.enter', 'leaf.mw'],
     },
+  },
+  {
+    name: 'the global guards approved, then a record denies: the page, and they are not asked again',
+    url: '/x',
+    routes: (run) => app({ beforeEnter: (to) => (run.steps.push(`root.enter${mark(to)}`), true) }, { beforeEnter: denyEnter(run, 'leaf.enter') }),
+    globals: (run) => [(to) => (run.steps.push(`g0${mark(to)}`), true), (to) => (run.steps.push(`g1${mark(to)}`), true)],
+    expected: { outcome: { kind: 'page', at: '/' }, session: { leaf: 'LEAF-WROTE' }, steps: ['g0', 'g1', 'root.enter', 'leaf.enter'] },
   },
   {
     // (A layout-less not-found page: a global guard's has no layout above it.)
@@ -218,61 +226,25 @@ export const CASES: Case[] = [
     expected: { outcome: { kind: 'bare' }, steps: ['check', 'load', 'check'] },
   },
   {
-    // A second notFound() from a step of the page's chain, with no page
-    // further out: the bare denial.
-    name: 'a step of the page chain denies the page too, no page further out: the denial stays bare',
+    name: 'a layout above the denier redirects: the denier never runs',
     url: '/x',
-    routes: (run) =>
-      app(
-        {
-          beforeEnter: (to) => {
-            run.steps.push(`root.enter${mark(to)}`)
-            if (to.isNotFound === true) notFound()
-            return true
-          },
-        },
-        { middleware: denyMw(run, 'leaf.mw') },
-      ),
-    expected: { outcome: { kind: 'bare' }, steps: ['leaf.mw', 'root.enter*'] },
+    routes: (run) => app({ beforeEnter: (to) => (run.steps.push(`root.enter${mark(to)}`), to.path === '/x' ? '/login' : true) }, { middleware: denyMw(run, 'leaf.mw') }),
+    expected: { outcome: { kind: 'redirect', target: '/login' }, session: {}, steps: ['root.enter'] },
   },
   {
-    // A second notFound() with a page further out: that page, once.
-    name: 'a step of the page chain denies the page too: the next not-found page further out, each step once',
-    url: '/a/x',
-    routes: (run) => [
+    name: 'a global guard denies the route, a later one redirects the page: the redirect',
+    url: '/x',
+    routes: () => [
       { path: '/login', component: Page },
       { path: '/home', component: Page },
-      {
-        path: '/',
-        component: Page,
-        notFoundComponent: RootNf,
-        beforeEnter: (to) => (run.steps.push(`root.enter${mark(to)}`), true),
-        children: [
-          {
-            path: 'a',
-            component: Page,
-            notFoundComponent: ANf,
-            beforeEnter: (to) => {
-              run.steps.push(`a.enter${mark(to)}`)
-              if (to.isNotFound === true) notFound()
-              return true
-            },
-            children: [{ path: 'x', component: Page, middleware: denyMw(run, 'leaf.mw') }],
-          },
-        ],
-      },
+      { path: '/x', component: Page },
+      { path: '/', component: Page, notFoundComponent: RootNf },
     ],
-    expected: { outcome: { kind: 'page', at: '/' }, data: { leaf: 'LEAF-WROTE' }, steps: ['leaf.mw', 'root.enter*', 'a.enter*'] },
-  },
-  {
-    name: 'a step of the page chain redirects: the redirect, each step once',
-    url: '/x',
-    routes: (run) =>
-      app(
-        { beforeEnter: (to) => (run.steps.push(`root.enter${mark(to)}`), to.isNotFound === true ? '/login' : true) },
-        { middleware: denyMw(run, 'leaf.mw') },
-      ),
-    expected: { outcome: { kind: 'redirect', target: '/login' }, steps: ['leaf.mw', 'root.enter*'] },
+    globals: (run) => [
+      (to) => (to.path === '/x' ? (run.steps.push('g0'), notFound()) : true),
+      (to) => (to.path === '/x' ? (run.steps.push(`g1${mark(to)}`), '/login') : true),
+    ],
+    expected: { outcome: { kind: 'redirect', target: '/login' }, steps: ['g0', 'g1*'] },
   },
   {
     // A layout-less not-found page: a later global guard denies the page too;
@@ -299,7 +271,7 @@ export const CASES: Case[] = [
     expected: { outcome: { kind: 'bare' }, steps: ['g0', 'g1*'] },
   },
   {
-    name: "a parent's guard denies after its child's middleware ran: bare",
+    name: "a parent's guard denies: the page, and its child's middleware never runs",
     url: '/a/x',
     routes: (run) => [
       { path: '/home', component: Page },
@@ -317,7 +289,7 @@ export const CASES: Case[] = [
         ],
       },
     ],
-    expected: { outcome: { kind: 'bare' }, steps: ['x.mw', 'a.enter'] },
+    expected: { outcome: { kind: 'page', at: '/' }, session: { leaf: 'LEAF-WROTE' }, steps: ['a.enter'] },
   },
   {
     name: "a route's own middleware ran, then its guard denies: bare",
@@ -344,7 +316,7 @@ export const CASES: Case[] = [
     expected: { outcome: { kind: 'page', at: '/' }, data: { leaf: 'LEAF-WROTE' }, steps: ['leaf.mw0'] },
   },
   {
-    name: "a global guard denies after the route's middleware ran: bare",
+    name: "a global guard denies: the page, and the route's middleware never runs",
     url: '/x',
     routes: (run) => [
       { path: '/home', component: Page },
@@ -352,12 +324,11 @@ export const CASES: Case[] = [
       { path: '/', component: Page, notFoundComponent: RootNf },
     ],
     globals: (run) => [(to) => (to.path === '/x' ? (run.steps.push('g0'), notFound()) : true)],
-    expected: { outcome: { kind: 'bare' }, steps: ['x.mw', 'g0'] },
+    expected: { outcome: { kind: 'page', at: '/' }, steps: ['g0'] },
   },
   {
-    // The nearer page is refused by its own layout's second guard; that
-    // layout is then part of what the page further out must not show.
-    name: "a page's layout denies after its first guard ran: the page further out is not rendered either: bare",
+    // Its layout is not one of the page's, and what it loaded for the route could be in the page.
+    name: 'a layout between the page and the denier ran: bare',
     url: '/a/x',
     routes: (run) => [
       { path: '/home', component: Page },
@@ -369,30 +340,50 @@ export const CASES: Case[] = [
           {
             path: 'a',
             component: Page,
-            notFoundComponent: ANf,
-            beforeEnter: [
-              (to) => (run.steps.push(`a.enter0${mark(to)}`), true),
-              (to) => {
-                run.steps.push(`a.enter1${mark(to)}`)
-                return to.isNotFound === true ? notFound() : true
-              },
-            ],
+            beforeEnter: (to) => (run.steps.push(`a.enter${mark(to)}`), true),
             children: [{ path: 'x', component: Page, middleware: denyMw(run, 'leaf.mw') }],
           },
         ],
       },
     ],
-    expected: { outcome: { kind: 'bare' }, steps: ['leaf.mw', 'a.enter0*', 'a.enter1*'] },
+    expected: { outcome: { kind: 'bare' }, steps: ['a.enter', 'leaf.mw'] },
+  },
+  {
+    name: 'the same layout with a not-found page of its own: that page, each step once',
+    url: '/a/x',
+    routes: (run) => [
+      { path: '/home', component: Page },
+      {
+        path: '/',
+        component: Page,
+        notFoundComponent: RootNf,
+        beforeEnter: (to) => (run.steps.push(`root.enter${mark(to)}`), true),
+        children: [
+          {
+            path: 'a',
+            component: Page,
+            notFoundComponent: ANf,
+            beforeEnter: (to) => (run.steps.push(`a.enter${mark(to)}`), true),
+            children: [{ path: 'x', component: Page, middleware: denyMw(run, 'leaf.mw') }],
+          },
+        ],
+      },
+    ],
+    expected: { outcome: { kind: 'page', at: '/a' }, data: { leaf: 'LEAF-WROTE' }, steps: ['root.enter', 'a.enter', 'leaf.mw'] },
   },
   {
     // A document load would follow it for ever.
-    name: 'a step of the page chain redirects to the URL being asked for: bare, not a redirect loop',
+    name: 'a global guard denies the route, a later one redirects the page to the URL being asked for: bare, not a redirect loop',
     url: '/x?tab=1',
-    routes: (run) =>
-      app(
-        { beforeEnter: (to) => (run.steps.push(`root.enter${mark(to)}`), to.isNotFound === true ? '/x?tab=1#top' : true) },
-        { middleware: denyMw(run, 'leaf.mw') },
-      ),
-    expected: { outcome: { kind: 'bare' }, steps: ['leaf.mw', 'root.enter*'] },
+    routes: () => [
+      { path: '/home', component: Page },
+      { path: '/x', component: Page },
+      { path: '/', component: Page, notFoundComponent: RootNf },
+    ],
+    globals: (run) => [
+      (to) => (to.path === '/x' ? (run.steps.push('g0'), notFound()) : true),
+      (to) => (to.path === '/x' ? (run.steps.push(`g1${mark(to)}`), '/x?tab=1#top') : true),
+    ],
+    expected: { outcome: { kind: 'bare' }, steps: ['g0', 'g1*'] },
   },
 ]

@@ -76,6 +76,23 @@ describe('other element-specific attributes (intrinsic-table audit)', () => {
     expectTypeOf<El['template']>().toHaveProperty('shadowRootMode')
   })
 
+  it('every event that TypeScript knows is on a tag, but for these', () => {
+    type With = 'div' | 'input' | 'dialog' | 'form' | 'video' | 'track' | 'canvas' | 'slot'
+    type Typed = { [Tag in With]: Lowercase<keyof El[Tag] & string> }[With]
+    type Known = `on${keyof HTMLElementEventMap | keyof HTMLVideoElementEventMap}`
+
+    // Any element can get these. They are not on every tag, because components have props of their own with such names.
+    type OfAnyElement = 'oncommand' | 'onfullscreenchange' | 'onfullscreenerror' | 'onselectionchange' | 'onselectstart'
+    type Rare = 'onpointerrawupdate' | 'onsecuritypolicyviolation'
+    type OldNames =
+      | 'onwebkitanimationend'
+      | 'onwebkitanimationiteration'
+      | 'onwebkitanimationstart'
+      | 'onwebkittransitionend'
+
+    expectTypeOf<Exclude<Known, Typed>>().toEqualTypeOf<OfAnyElement | Rare | OldNames>()
+  })
+
   it('global attributes', () => {
     expectTypeOf<El['div']>().toHaveProperty('accessKey')
     expectTypeOf<El['div']>().toHaveProperty('autoFocus')

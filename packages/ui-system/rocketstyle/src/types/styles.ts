@@ -1,3 +1,4 @@
+import type { Interpolation } from '@pyreon/styler'
 import type { config } from '@pyreon/ui-core'
 import type { PseudoState } from './pseudo'
 import type { TObj } from './utils'
@@ -40,21 +41,16 @@ export type RocketStyleInterpolationProps<CSS extends TObj = TObj> = {
   }
 } & Record<string, any>
 
+/** What the styler takes in a template, without its functions and lists: those get the props of Rocketstyle here. */
+type StyleValue = Exclude<Interpolation, unknown[] | ((props: never) => unknown)>
+
 /**
  * A tagged-template css function whose interpolation functions
  * receive typed props including `$rocketstyle` and `$rocketstate`.
  */
 export type RocketCss<CSS extends TObj = TObj> = (
   strings: TemplateStringsArray,
-  ...values: Array<
-    | string
-    | number
-    | boolean
-    | null
-    | undefined
-    | ((props: RocketStyleInterpolationProps<CSS>) => any)
-    | any[]
-  >
+  ...values: Array<StyleValue | ((props: RocketStyleInterpolationProps<CSS>) => any) | any[]>
 ) => any
 
 export type StylesCb<CSS extends TObj = TObj> = (css: RocketCss<CSS>) => ReturnType<Css>

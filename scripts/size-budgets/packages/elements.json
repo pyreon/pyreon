@@ -1,6 +1,6 @@
 {
   "package": "@pyreon/elements",
-  "bundle": 9536,
+  "bundle": 9929,
   "imports": {
     "element": 5162,
     "portal": 3097

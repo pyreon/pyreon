@@ -135,22 +135,31 @@ export interface ResolvedRoute<
    * with the server's.
    */
   _guard?: GuardNotFoundState | undefined
+  /** @internal What the loaders of a navigation came to, until it commits (`setLoaderData`). */
+  _loaded?: Map<RouteRecord, LoaderAnswer> | undefined
+}
+
+/** @internal What a loader came to, and the loader key it ran for. */
+export interface LoaderAnswer {
+  key: string
+  value: unknown
+  hasFailed: boolean
 }
 
 /**
- * @internal How one guard step of a navigation ended. `threw.pos`: the step
- * that threw (a guard's `notFound()` page is looked up above it, #5114): `~i`
- * for record i's middleware, `i` for its `beforeEnter`, `matched.length + k`
- * for a global guard after k others were asked; none for a `beforeLeave`.
- * `threw.nth`: its place among the record's steps of that kind, so above 0 an
- * earlier one ran.
+ * @internal How one step of a navigation ended, or all of them. `threw.pos`: how
+ * many records had run all their steps before the one that threw, so a guard's
+ * `notFound()` page is looked up above that one (#5114): `i` for a step of record
+ * i, 0 for a global guard; none for a `beforeLeave`. `threw.nth`: its place among
+ * the steps of its record, or among the global guards, so above 0 an earlier one
+ * of them ran.
  */
 export type GuardStepOutcome =
   | { action: 'continue' }
   /** `by`: the guard that returned `false`, for messages. */
   | { action: 'cancel'; by?: string | undefined }
   | { action: 'redirect'; target: string }
-  | { action: 'threw'; error: unknown; pos?: number | undefined; nth?: number | undefined }
+  | { action: 'threw'; error: unknown; pos?: number | undefined; nth?: number | undefined; isMiddleware?: boolean | undefined }
 
 /**
  * @internal What `guardNotFoundPages()` needs of the navigation it serves.
@@ -164,8 +173,6 @@ export interface GuardNotFoundHost {
   runGlobals(to: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
   /** The not-found page for `to`, looked up for `guard.at` (`resolveLoaderNotFound`). */
   page(to: ResolvedRoute, guard: GuardNotFoundState): ResolvedRoute
-  /** Run one guard for this navigation (a superseded navigation answers `cancel`). `pos`: see {@link GuardStepOutcome}. */
-  run(guard: NavigationGuard, to: ResolvedRoute, from: ResolvedRoute, pos: number): Promise<GuardStepOutcome>
 }
 
 /**
@@ -192,7 +199,7 @@ export type InitialNavigationOutcome =
   | { kind: 'continue' }
   | { kind: 'redirect'; target: string }
   /** `by` names what cancelled (a guard's function name, or route middleware) for dev warnings. */
-  | { kind: 'cancel'; by?: string }
+  | { kind: 'cancel'; by?: string | undefined }
   | { kind: 'superseded' }
   /** Server only: a guard or route middleware threw. The route is never rendered. */
   | { kind: 'error'; error: unknown }
@@ -288,10 +295,10 @@ export const _pendingSearches = (matched: readonly RouteRecord[]): RouteRecord[]
 
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
-export type NavigationGuardResult = boolean | string | undefined
+export type NavigationGuardResult = boolean | string | undefined | void
 
 /**
- * A route guard (`beforeEnter`, `beforeEach`). Returns `true` / `undefined`
+ * A route guard (`beforeEnter`, `beforeEach`). Returns `true` or nothing
  * to allow, `false` to cancel, or a path to redirect. Any other value (`null`,
  * an object) cancels and is reported through `onError`, with a warning in
  * development. A leave guard (`beforeLeave`, `onBeforeRouteLeave`) decides
@@ -372,7 +379,8 @@ export interface RouteMiddlewareContext {
 }
 
 /**
- * Route middleware function. Called before guards.
+ * Route middleware function. Called before the `beforeEnter` of its route,
+ * after the global guards and the steps of the parent routes.
  * - Return nothing/undefined to continue
  * - Return `false` to cancel navigation
  * - Return a string to redirect
@@ -543,9 +551,21 @@ interface RouteFields<TPath extends string> {
    * Function: called with the resolved route, return path string.
    */
   redirect?: string | ((to: ResolvedRoute) => string)
-  /** Guard(s) run only for this route, before global beforeEach guards */
+  /** Guard(s) of this route: they run after the global `beforeEach`, the parents' steps and the route's own `middleware`. */
   beforeEnter?: NavigationGuard | NavigationGuard[]
-  /** Guard(s) run before leaving this route. Return false to cancel, a path to redirect. */
+  /**
+   * Guard(s) run before this record is left: the new page does not match it,
+   * matches it with another value of a path param of its own, or builds its
+   * view anew. A layout stays as long as its key stays: with a loader that is
+   * every param of the address, or what `loaderKey` returns. So a new query or
+   * hash asks only a record whose `loaderKey` reads it. A record is asked for
+   * another value of its own param even when its key stays.
+   *
+   * Who is on the screen and goes away is asked, once in a navigation: also when
+   * a not-found page or an error page comes instead of the new page. As long as
+   * no page has been shown, nobody is asked. Return false to cancel, a path to
+   * redirect.
+   */
   beforeLeave?: NavigationGuard | NavigationGuard[]
   /**
    * Alternative path(s) for this route. Alias paths render the same component
@@ -685,7 +705,7 @@ interface RouteFields<TPath extends string> {
    * same name covers every record.
    */
   serverData?: ServerData
-  /** Per-route middleware — runs before guards, can accumulate context data. */
+  /** Per-route middleware: runs before this route's `beforeEnter`, can accumulate context data. */
   middleware?: RouteMiddleware | RouteMiddleware[]
 }
 
@@ -708,7 +728,8 @@ export type ScrollBehaviorFn = (
 export interface RouterOptions {
   routes: RouteRecord[]
   /**
-   * Global guards, run in order before every navigation, after any per-route `beforeEnter`. Same contract as
+   * Global guards, run in order on every navigation, before the `middleware` and `beforeEnter` of any route: they do
+   * not see what those write. Same contract as
    * `router.beforeEach(guard)`, which appends to this list. Declaring them here is the form that also crosses to
    * iOS and Android, where there is no imperative registration.
    *
@@ -779,9 +800,9 @@ export interface RouterOptions {
    * Without it the navigation keeps the bare outcome (the server's bare 404,
    * a cancelled client navigation), and the bundle does not carry the
    * selection. A denied navigation is one run: no guard or middleware runs
-   * twice, and the page renders only if nothing ran before the denial but the
-   * steps of the page's own layouts: what another step or global guard
-   * loaded could be in the page, so the denial stays bare. What the denying
+   * twice, and the page keeps the layouts of the records that let it through.
+   * What another step of the route, or a global guard before one that denies,
+   * loaded could be in the page, so that denial stays bare. What the denying
    * step itself wrote is part of the page (decide before you write protected
    * data). A server host answers the page `private, no-store`.
    * `@pyreon/server` and zero pass it to their server and browser routers;
@@ -1113,11 +1134,10 @@ export interface RouterInstance extends Router {
   _linkConfig: LinkConfig | undefined
   _maxCacheSize: number
   /**
-   * Current RouterView nesting depth. Incremented by each RouterView as it
-   * mounts (in tree order = depth-first), so each view knows which level of
-   * `matched[]` to render. Reset to 0 by RouterProvider.
+   * What each RouterView shows, by its route: set by a server that asks for it
+   * before it renders (`_shownRoutes`), absent in a browser.
    */
-  _viewDepth: number
+  _views?: Map<RouteRecord, { readonly boundaryErrored: boolean }> | undefined
   /** Why the code of a lazy route did not load (all retries failed). The next visit tries again. */
   _erroredChunks: Map<RouteRecord, unknown>
   /** Loader data keyed by route record — populated before each navigation commits */
@@ -1125,8 +1145,7 @@ export interface RouterInstance extends Router {
   /**
    * The loader key each `_loaderData` entry was loaded for (`setLoaderData`).
    * RouterView shows a stored value only while its key matches the route on
-   * screen, so the next page's data, written before the route switches, never
-   * reaches the page that is leaving.
+   * screen, so what was loaded for another address never reaches it.
    */
   _loaderDataKeys: Map<RouteRecord, string>
   /**
@@ -1140,9 +1159,9 @@ export interface RouterInstance extends Router {
    * The key RouterView remounts a page on: its `loaderKey`, else path + params
    * — never the search, so a query-only navigation keeps the page mounted and
    * its new data arrives in place (#4814). A different key is a different
-   * resource.
+   * resource. `undefined` for a record without a loader.
    */
-  _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>) => string
+  _loaderMountKeyOf: (record: RouteRecord, route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | 'search'>) => string | undefined
   /** Load the matched chain's lazy `search` schemas; `null` when none is pending. */
   _loadSearches: (matched: readonly RouteRecord[]) => Promise<void> | null
   /** Reload the document once for a stale chunk (per-tab belt); `false` when it already did. */
@@ -1153,6 +1172,8 @@ export interface RouterInstance extends Router {
   _abortController: AbortController | null
   /** Registered navigation blockers */
   _blockers: Set<BlockerFn>
+  /** The global guard that is asked behind the steps of the records, too (`_askAgain`). */
+  _askAgain?: NavigationGuard
   /**
    * Run the INITIAL navigation's pipeline (route `redirect`, middleware,
    * `beforeEnter`, global guards) once. Idempotent — every call returns the
@@ -1189,6 +1210,12 @@ export interface RouterInstance extends Router {
    * while it is set, so a guarded deep link never shows its content first.
    */
   _initialGate: Signal<boolean>
+  /**
+   * What is on the screen. `page`: a view has shown a page, or a navigation has committed. A record: a view shows the error of
+   * that one, in the place of its page. `drawn`: the page that the server drew, until the views take it over
+   * (`_beforeHydration`). Not set: no page has been shown.
+   */
+  _shows?: 'page' | 'drawn' | RouteRecord | undefined
   /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */
   _cancel(): void
   /**
@@ -1218,8 +1245,8 @@ export interface RouterInstance extends Router {
    */
   _navigationStartTime: number
   /**
-   * Middleware data of the last COMMITTED navigation. `runMiddleware`
-   * accumulates onto the in-flight `to` object, but `currentRoute()` is a
+   * Middleware data of the last COMMITTED navigation. The middleware steps
+   * accumulate it onto the in-flight `to` object, but `currentRoute()` is a
    * computed that re-resolves a FRESH ResolvedRoute from the path — the
    * in-flight object (and anything attached to it) never becomes the
    * current route. `commitNavigation` copies the accumulated data here

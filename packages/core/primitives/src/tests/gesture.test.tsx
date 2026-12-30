@@ -13,12 +13,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Gesture, Stack, Text } from '../index'
 import type { PanEvent, PinchEvent, RotateEvent } from '../types/gesture'
 import { GESTURE_SLOP, GestureTracker } from '../web/gesture-tracker'
-import { mergePassthroughStyle, transformCss } from '../web/passthrough'
+import { styleOf, transformCss } from '../web/passthrough'
 
 function collect() {
   const pan: PanEvent[] = []
   const pinch: PinchEvent[] = []
   const rotate: RotateEvent[] = []
+
   return {
     pan,
     pinch,
@@ -165,7 +166,7 @@ describe('GestureTracker', () => {
 
 describe('transform props on the web', () => {
   it('transformCss orders rotate→scale→translate and omits what is absent', () => {
-    expect(transformCss({})).toBeUndefined()
+    expect(transformCss({})).toBe('')
     expect(transformCss({ translateX: 4 })).toBe('translate(4px, 0px)')
     expect(transformCss({ translateY: -2 })).toBe('translate(0px, -2px)')
     expect(transformCss({ translateX: 1, translateY: 2, scale: 3, rotate: 45 })).toBe(
@@ -173,25 +174,18 @@ describe('transform props on the web', () => {
     )
   })
 
-  it('mergePassthroughStyle stays STATIC when no transform prop is present', () => {
-    expect(mergePassthroughStyle({ a: '1' }, {})).toEqual({ a: '1' })
-    expect(mergePassthroughStyle({ a: '1' }, { style: 'b: 2' })).toBe('a: 1; b: 2')
+  const style = (props: object): unknown => styleOf(props, false, () => ({ a: '1' }))
+
+  it('the style is a value when nothing in it can change', () => {
+    expect(style({})).toEqual({ a: '1' })
+    expect(style({ style: 'b: 2' })).toBe('a: 1; b: 2')
+    expect(style({ style: { transform: 'none' }, scale: 2 })).toEqual({ a: '1', transform: 'scale(2)' })
+    expect(style({ style: 'b: 2', rotate: 90 })).toBe('a: 1; b: 2; transform: rotate(90deg)')
+    expect(style({ style: null })).toEqual({ a: '1' })
   })
 
-  it('becomes an accessor (and wins over a consumer transform) when one is present', () => {
-    const out = mergePassthroughStyle({ a: '1' }, { style: { transform: 'none' }, scale: 2 })
-    expect(typeof out).toBe('function')
-    expect((out as () => unknown)()).toEqual({ a: '1', transform: 'scale(2)' })
-    const str = mergePassthroughStyle({ a: '1' }, { style: 'b: 2', rotate: 90 }) as () => unknown
-    expect(str()).toBe('a: 1; b: 2; transform: rotate(90deg)')
-  })
-
-  it('a present-but-undefined transform prop yields the plain merged style', () => {
-    // The compiler-emitted shape: a getter that can resolve to undefined.
-    const props = {}
-    Object.defineProperty(props, 'scale', { get: () => undefined, enumerable: true })
-    const out = mergePassthroughStyle({ a: '1' }, props) as () => unknown
-    expect(out()).toEqual({ a: '1' })
+  it('it is an accessor when something can', () => {
+    expect((styleOf({}, true, () => ({ a: '1' })) as () => unknown)()).toEqual({ a: '1' })
   })
 
   it('a reactive transform prop updates the element in place', () => {
@@ -226,6 +220,7 @@ describe('<Gesture> happy-dom wiring', () => {
       dispose()
       container.remove()
     }
+
     return container.firstElementChild as HTMLElement
   }
 

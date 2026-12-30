@@ -1,9 +1,9 @@
-import { h, provide, useContext } from '@pyreon/core'
+import { h, provide } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed, signal, untrack } from '@pyreon/reactivity'
 import type { Computed, Signal } from '@pyreon/reactivity'
 import { resolvePage } from './match'
-import { RouterTabContext } from './tab-context'
+import { ViewScopeContext, viewScopeOf } from './tab-context'
 import type { ResolvedRoute, RouteRecord, Router, RouterInstance, RouterTab } from './types'
 
 // The per-tab back-stack engine. It lives behind `routerTabs()` so that only an
@@ -261,11 +261,9 @@ const RouterTabScope = (props: {
   // A tab's first view sits one level BELOW the views that enclose the tab bar,
   // not at depth 0: `<Tabs router>` inside a root layout route (a zero
   // `_layout.tsx`) would otherwise render `matched[0]` — the layout itself —
-  // inside every tab, recursively. The enclosing non-tab views have each
-  // claimed a depth by now (`_viewDepth` counts them in mount order); a tab bar
-  // nested in another tab's page continues from that tab's depth.
-  const outer = useContext(RouterTabContext)
-  provide(RouterTabContext, { tab: props.tab, depth: outer?.depth ?? props.router._viewDepth })
+  // inside every tab, recursively.
+  const { router, tab } = props
+  provide(ViewScopeContext, { ...viewScopeOf(router), tab })
 
   return props.render()
 }

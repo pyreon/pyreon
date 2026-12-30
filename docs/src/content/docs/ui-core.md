@@ -498,7 +498,7 @@ function Field(props: { icon?: VNodeChild; children?: VNodeChild }) {
 ```
 
 - `resolveSlot(value)` accepts text, an element, a component (`icon={StarIcon}`) or a function that returns content. Call it inside `{() => …}`, so that signals in the content are followed.
-- `render(content, attachProps?)` returns text, numbers, lists and elements as they are. It renders a function as a component with `attachProps`. For `null`, `undefined`, `false` and `''` it returns `null`.
+- `render(content, attachProps?)` returns text, numbers and lists as they are. It renders a function as a component with `attachProps`. Since 0.62 an element gets `attachProps` too, and what it sets itself stays: classes are joined, styles are merged with its own value on top, and both refs and both handlers of an event are called, its own first. For `null`, `undefined`, `false` and `''` it returns `null`.
 - `isPyreonComponent(value)` is `true` for a component and `false` for a function that returns content. It goes by a marker of the UI packages, a `displayName`, or a name that starts with a capital letter.
 
 ## HTML Tag Constants
