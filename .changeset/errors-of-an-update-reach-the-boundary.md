@@ -17,7 +17,7 @@ An `<ErrorBoundary>` shows its `fallback` for an error in an update, too, and no
 
 When `user()` becomes `null` here, the button appears. Before, the old name stayed on the page and only the error handler heard of it.
 
-- It holds for expressions in JSX, attributes, a binding of `createSelector()`, the condition of a `<Show>` or `<Match>`, lists, an `effect()` of a component, and `onMount`.
+- It holds for expressions in JSX, also a condition (`{isAdmin() ? <Tools /> : null}`) and what a component got as a prop, attributes, a binding of `createSelector()`, the condition of a `<Show>` or `<Match>`, lists, an `effect()` of a component, and `onMount`.
 - A `computed()` that fails is shown by every boundary around something that reads it.
 - Several parts that fail in one update give one fallback and one report, with the first error.
 - An error of a fallback goes to the next boundary outside.
