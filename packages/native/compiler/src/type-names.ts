@@ -20,7 +20,7 @@
  */
 import { isAbsolute, resolve } from 'node:path'
 import { kotlinIdent, localBase, swiftIdent } from './identifier-safety'
-import { AS_WRITTEN, type ModuleIndex, pathKey } from './module-index'
+import { type ModuleIndex, pathKey } from './module-index'
 import { parseModule } from './module-language'
 import { applyEdits } from './source-trace'
 import { type RenamedBindings, Renamer } from './swift-reserved-rename'
@@ -35,13 +35,23 @@ interface DeclaredValue {
   readonly isExported: boolean
 }
 
-/** What one file declares at its top level, as far as the names of types go. */
+/** A name of a file that stands for one of the module `from`, or for one of the file itself. */
+interface PassedOn {
+  readonly name: string
+  readonly from: string | undefined
+}
+
+/** What one file declares at its top level, as far as the names of types go, and what it takes from others and gives them. */
 interface FileNames {
   /** Each type, and whether another file can import it. */
   readonly types: ReadonlyMap<string, boolean>
   /** The types that are values as well: an `enum`. */
   readonly enums: ReadonlySet<string>
   readonly values: ReadonlyMap<string, DeclaredValue>
+  readonly imports: ReadonlyMap<string, PassedOn>
+  readonly exports: ReadonlyMap<string, PassedOn>
+  /** The modules of `export * from`. */
+  readonly everythingOf: readonly string[]
 }
 
 /** What native code calls the types of an app, and the constants that share a name with one. */
@@ -94,24 +104,80 @@ function declaredBy(body: readonly Node[]): FileNames {
   const types = new Map<string, boolean>()
   const enums = new Set<string>()
   const values = new Map<string, DeclaredValue>()
+  const imports = new Map<string, PassedOn>()
+  const exports = new Map<string, PassedOn>()
+  const everythingOf: string[] = []
   const listed: { name: string; isType: boolean }[] = []
   for (const stmt of body) {
+    const from = stmt.source?.value as string | undefined
+    if (stmt.type === 'ImportDeclaration') {
+      for (const sp of stmt.specifiers as Node[]) if (sp.type !== 'ImportNamespaceSpecifier') imports.set(sp.local.name, { name: sp.type === 'ImportSpecifier' ? nameOf(sp.imported) : 'default', from })
+      continue
+    }
+    if (stmt.type === 'ExportAllDeclaration' && !stmt.exported) everythingOf.push(from!)
+    if (stmt.type === 'ExportNamedDeclaration') {
+      for (const sp of stmt.specifiers as Node[]) {
+        exports.set(nameOf(sp.exported), { name: nameOf(sp.local), from })
+        if (from === undefined) listed.push({ name: nameOf(sp.local), isType: stmt.exportKind === 'type' || sp.exportKind === 'type' })
+      }
+    }
     const d = stmt.declaration ?? stmt
+    const byDefault = stmt.type === 'ExportDefaultDeclaration' ? ((d.id ?? d).name as string | undefined) : undefined
+    if (byDefault !== undefined) exports.set('default', { name: byDefault, from })
     const isExported = stmt.type === 'ExportNamedDeclaration' && Boolean(stmt.declaration)
-    if (stmt.type === 'ExportNamedDeclaration' && !stmt.source) for (const sp of stmt.specifiers as Node[]) listed.push({ name: nameOf(sp.local), isType: stmt.exportKind === 'type' || sp.exportKind === 'type' })
+    const own: string[] = []
     if (TYPE_DECLARATIONS.has(d.type)) {
+      own.push(d.id.name)
       types.set(d.id.name, isExported || types.get(d.id.name) === true)
       if (d.type === 'TSEnumDeclaration') enums.add(d.id.name)
-    } else if (d.type === 'VariableDeclaration') {
-      for (const { id, init } of d.declarations as Node[]) if (id.type === 'Identifier') values.set(id.name, { isConstant: !FUNCTIONS.has(withoutMarks(init)?.type), isExported })
-    } else if (d.id?.type === 'Identifier') values.set(d.id.name, { isConstant: false, isExported })
+    } else {
+      for (const { id, init } of d.type === 'VariableDeclaration' ? (d.declarations as Node[]) : [d]) {
+        if (id?.type !== 'Identifier') continue
+        own.push(id.name)
+        values.set(id.name, { isConstant: d.type === 'VariableDeclaration' && !FUNCTIONS.has(withoutMarks(init)?.type), isExported })
+      }
+    }
+    if (isExported) for (const name of own) exports.set(name, { name, from })
   }
   for (const { name, isType } of listed) {
     if (types.has(name)) types.set(name, true)
     if (values.has(name) && !isType) values.set(name, { ...values.get(name)!, isExported: true })
   }
 
-  return { types, enums, values }
+  return { types, enums, values, imports, exports, everythingOf }
+}
+
+/** The names of the app's file at `path`. */
+const namesAt = (path: string, index: ModuleIndex): FileNames => index.memo(`names-at\0${pathKey(path)}`, () => declaredBy(statementsOf({ path, source: index.readModule(path) ?? '' })))
+
+/**
+ * The declaration that the file at `path` exports as `name`. A constant that only gives something another name
+ * (`export const Row = Card`) is a declaration here, unlike in what the index resolves.
+ */
+function declarationOf(path: string, name: string, index: ModuleIndex, seen = new Set<string>()): { path: string; name: string } | undefined {
+  const key = `${pathKey(path)}#${name}`
+  if (seen.has(key)) return undefined
+  seen.add(key)
+  const file = namesAt(path, index)
+  const follow = ({ from, name: imported }: PassedOn): { path: string; name: string } | undefined => {
+    const next = from !== undefined && index.isAppImport(path, from) ? index.resolve(path, from) : undefined
+
+    return next && declarationOf(next.path, imported, index, seen)
+  }
+  const found = file.exports.get(name)
+  if (found === undefined) {
+    for (const from of name === 'default' ? [] : file.everythingOf) {
+      const other = follow({ from, name })
+      if (other !== undefined) return other
+    }
+
+    return undefined
+  }
+  if (found.from !== undefined) return follow(found)
+  if (file.types.has(found.name) || file.values.has(found.name)) return { path, name: found.name }
+  const imported = file.imports.get(found.name)
+
+  return imported && follow(imported)
 }
 
 /** The name native code would have for a type `name` if the app had no other: no character it cannot hold, and no word of the language. */
@@ -406,10 +472,10 @@ export function withNativeTypeNames(source: string, filename: string | undefined
   const isOnDisk = index.readModule(file.path) !== undefined
   const exportOf: ExportOf = (spec, name) => {
     const home = isOnDisk && index.isAppImport(file.path, spec) ? index.resolve(file.path, spec) : undefined
-    const found = home && index.resolveExport(home.path, name, AS_WRITTEN)
-    if (found === undefined || 'reason' in found) return undefined
+    const found = home && declarationOf(home.path, name, index)
+    if (found === undefined) return undefined
     if (names.of(found.path, found.name) === undefined && names.ofValue(found.path, found.name) === undefined) return undefined
-    const own = index.memo(`declared-by\0${pathKey(found.path)}`, () => declaredBy(statementsOf({ path: found.path, source: index.readModule(found.path) ?? '' })))
+    const own = namesAt(found.path, index)
 
     const declared = declaredAs(found.path, found.name, own, names)
     const type = own.types.get(found.name) === true ? declared.type : undefined

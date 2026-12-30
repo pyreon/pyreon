@@ -89,15 +89,16 @@ export function App() { const c = signal<Card>({ title: 'x' }); return <Card car
       'mode.tsx': `export type Mode = 'light' | 'dark'
 export const Mode: Mode = 'dark'
 export type Limits = { max: number }
-export const Limits: Limits = { max: 10 }`,
+const DEFAULTS: Limits = { max: 10 }
+export const Limits = DEFAULTS`,
       'index.ts': `export { Mode, Limits as Bounds } from './mode'`,
       'Named.tsx': `${HEAD}import { Limits, Mode } from './mode'
 const isOver = (n: number, limits: Limits): boolean => n > limits.max
 export function Named() { const m = signal<Mode>(Mode); return <Text>{m()}{isOver(11, Limits) ? 'over' : 'under'}{Limits.max}</Text> }`,
       'Barrel.tsx': `${HEAD}import { Bounds, Mode as First } from './index'
-import * as All from './mode'
-const twice = (limits: Bounds): number => limits.max * 2
-export function Barrel() { const m = signal<First>(First); const Limits = 3; return <Text>{m()}{twice(Bounds)}{All.Limits.max}{Limits}</Text> }`,
+import type * as All from './mode'
+const twice = (limits: All.Limits): number => limits.max * 2
+export function Barrel() { const m = signal<First>(First); const Limits = 3; return <Text>{m()}{twice(Bounds)}{Limits}</Text> }`,
     },
     types: both({ 'mode.tsx': ['Limits', 'Mode'], 'Named.tsx': [], 'Barrel.tsx': [] }),
   },
