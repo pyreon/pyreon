@@ -338,6 +338,10 @@ export function generateCatalogModule(
   const ids = catalogIds(entries, options)
   const lines: string[] = [
     "import { h } from '@pyreon/core'",
+    // A component of a compat project runs in the wrapper of its layer, which the layer's own JSX runtime hands to core
+    // when it loads. In a plain project the second line is core's runtime, and `__app` gives the component back.
+    "import { _appComponent as __app } from '@pyreon/core/internal'",
+    "import '@pyreon/core/jsx-runtime'",
     // The SAME materializer the verify harness uses — one implementation, so a
     // seed that verified renders identically on the canvas.
     // `__merge` / `__set` / `__arg` keep the workbench's LIVE args live: an
@@ -451,7 +455,7 @@ export function generateCatalogModule(
     // layer — `h` owns the props it is handed.
     lines.push('const __wrapAll = (__el, __ctx) =>')
     lines.push(
-      '  __layers.reduceRight((__acc, __ext) => h(__ext.wrap, { ...(__ctx?.wrapperProps ?? {}) }, __acc), __el)',
+      '  __layers.reduceRight((__acc, __ext) => h(__app(__ext.wrap), { ...(__ctx?.wrapperProps ?? {}) }, __acc), __el)',
     )
     lines.push('')
     // An AUTHORED scenario's args are read from the config module itself —
@@ -603,10 +607,10 @@ export function generateCatalogModule(
     lines.push(`        if (Comp.IS_ROCKETSTYLE) for (const [k, v] of Object.entries(ctx.pseudo)) __set(merged, k, v)`)
     lines.push(`        const { props: __p, children: __c } = __content(merged, h)`)
     if (options.configPath) {
-      lines.push(`        const __el = h(__Perms, { value: ctx.can }, h(Comp, __p, ...__c))`)
+      lines.push(`        const __el = h(__Perms, { value: ctx.can }, h(__app(Comp), __p, ...__c))`)
       lines.push(`        return __wrapAll(__el, ctx)`)
     } else {
-      lines.push(`        return h(Comp, __p, ...__c)`)
+      lines.push(`        return h(__app(Comp), __p, ...__c)`)
     }
     lines.push(`      },`)
     lines.push('    },')

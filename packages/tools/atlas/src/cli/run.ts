@@ -128,7 +128,7 @@ export interface ScanResult {
    * comes to render a component the scan could not load.
    */
   alias?: readonly { find: string | RegExp; replacement: string }[]
-  /** Set when the project's vite config exists but could not be read. */
+  /** Set when the project's vite config exists but could not be read, so its aliases and its compat layer are not known. */
   aliasWarning?: string
   /** scenarios nothing examined. Not a pass; most scenarios are here today. */
   unverified: number
@@ -343,7 +343,7 @@ async function scanProject(
   // itself loaded THROUGH this loader, so its own `alias` cannot be known yet.
   const discoveredAlias = await projectAlias(resolve(cwd))
   let loader: ModuleLoader | undefined = mount
-    ? await createModuleLoader(resolve(cwd), packages, discoveredAlias.alias)
+    ? await createModuleLoader(resolve(cwd), packages, discoveredAlias.alias, discoveredAlias.compat)
     : undefined
   // The project's own config. ALWAYS loaded — not only when mounting.
   //
@@ -366,7 +366,7 @@ async function scanProject(
   const alias = mergeAlias(discoveredAlias.alias, explicitAlias)
   if (loader && explicitAlias.length > 0) {
     await loader.close()
-    loader = await createModuleLoader(resolve(cwd), packages, alias)
+    loader = await createModuleLoader(resolve(cwd), packages, alias, discoveredAlias.compat)
     // The config is RE-LOADED through the replacement. A module loader owns
     // its own module graph, so everything the first load returned — `wrapper`,
     // `theme`, authored `scenarios`, `projects`, presets — was instantiated in
@@ -1164,6 +1164,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     // explains most of what follows (no groups, no title, no projects), and
     // reading it after the counts is reading it too late.
     if (result.configError) problem('error', result.configError)
+    if (result.aliasWarning) problem('warning', result.aliasWarning)
     if (result.runtimeError) err(`${result.runtimeError}\n`)
     if (result.frameworkWarnings) err(`${noticeLines(et, formatFrameworkWarnings(result.frameworkWarnings)).join('\n')}\n`)
     reportSuppressedRequests(result)
@@ -1343,6 +1344,7 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       // and `atlas check` for every other component until the next full scan.
       write: false,
     })
+    if (result.aliasWarning) problem('warning', result.aliasWarning)
 
     // A name that matched nothing is the failure this command most has to get
     // right: the counts for "your typo matched no components" and "everything

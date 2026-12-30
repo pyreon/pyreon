@@ -1,4 +1,4 @@
-import { lazy } from '@pyreon/core'
+import { lazy, nativeCompat } from '@pyreon/core'
 
 /**
  * Every workbench page is the client shell: the workbench mounts arbitrary
@@ -22,11 +22,12 @@ const Shell = import.meta.env.SSR ? () => null : lazy(() => import('../shell'))
  * leaves of this layout, so the workbench — and every edit in it — stays
  * mounted. The router owns the component URL; the workbench reads and writes
  * it through `../shell` (see `WorkbenchRoute`).
+ *
+ * `nativeCompat`, here and on the pages: in a project with `pyreon({ compat })`
+ * the components of the project run on that layer, and those of Atlas do not.
  */
-export function layout() {
-  return (
-    <div id="atlas-root">
-      <Shell />
-    </div>
-  )
-}
+export const layout = nativeCompat(() => (
+  <div id="atlas-root">
+    <Shell />
+  </div>
+))

@@ -29,7 +29,7 @@ import { scanInChild } from './rescan'
 import type { ComponentIntelligence } from '../core'
 import { type AllowRequests, formatUnhandledError } from '../verify/requests'
 import { atlasDevPlugin, type RpcMethod } from './plugin'
-import { appDir, loadZeroStack, projectDirs, PYREON_OPTIONS, stackError, zeroOptions } from './zero-app'
+import { appDir, loadZeroStack, projectDirs, pyreonOptions, stackError, zeroOptions } from './zero-app'
 import { loadProjectViteConfig, projectConfigFields, tailwindSourcePlugin } from './project-vite'
 import type { CatalogEntrySource } from './catalog-module'
 
@@ -222,7 +222,7 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
       //
       // Same resolver the static build and the module loader use.
       workspaceResolvePlugin(root),
-      stack.pyreon(PYREON_OPTIONS),
+      stack.pyreon(pyreonOptions(projectVite)),
       stack.zero(zeroOptions({ port: options.port ?? 5210 })),
       // The project's own plugins (Tailwind v4, a custom transform), minus its
       // own `pyreon()` / `zero()` — see `./project-vite`.

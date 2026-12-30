@@ -38,6 +38,13 @@ export interface MountRuntime {
    */
   answerBoundary?: ComponentRef
   /**
+   * What to mount for a component of the project. On a compat layer that is the
+   * layer's wrapper, in which the hooks of a React component find their state.
+   * JSX gets it from the layer, and `h` does not. Without a layer, or for a
+   * component marked `nativeCompat`, it is the component itself.
+   */
+  appComponent?: (component: ComponentRef) => ComponentRef
+  /**
    * Live node count of the reactive-devtools graph — FROM THE SAME
    * `@pyreon/reactivity` instance the components run on (a count read off a
    * different instance would measure the wrong graph and always report 0).
@@ -136,19 +143,38 @@ export async function defaultRuntime(): Promise<MountRuntime> {
     h: core.h as MountRuntime['h'],
     mount: dom.mount as unknown as MountRuntime['mount'],
     registerErrorHandler: core.registerErrorHandler as unknown as MountRuntime['registerErrorHandler'],
-    ...wireAnswerBoundary(internal as Record<string, unknown>),
+    ...wireInternal(internal as Record<string, unknown>),
     ...wireReactiveGraph(reactivity as Record<string, unknown>),
     ...(gc ? { collectGarbage: gc } : {}),
   }
 }
 
-/** Build {@link MountRuntime.answerBoundary} from a loaded `@pyreon/core/internal`, the one of the components. */
-export function wireAnswerBoundary(internal: Record<string, unknown> | undefined): Pick<MountRuntime, 'answerBoundary'> {
+/** What a `MountRuntime` takes from a loaded `@pyreon/core/internal`, the one of the components. */
+export function wireInternal(
+  internal: Record<string, unknown> | undefined,
+): Pick<MountRuntime, 'answerBoundary' | 'appComponent'> {
   const create = internal?.createErrorBoundary
   const accepts = internal?._isFlowControl
-  if (typeof create !== 'function' || typeof accepts !== 'function') return {}
+  const appComponent = internal?._appComponent
 
-  return { answerBoundary: create({ accepts }) as ComponentRef }
+  return {
+    ...(typeof create === 'function' && typeof accepts === 'function'
+      ? { answerBoundary: create({ accepts }) as ComponentRef }
+      : {}),
+    ...(typeof appComponent === 'function'
+      ? { appComponent: appComponent as (component: ComponentRef) => ComponentRef }
+      : {}),
+  }
+}
+
+/** The element of a component that the project wrote: a scenario's own, or the `wrapper` around it. */
+export function elementOf(
+  { h, appComponent }: MountRuntime,
+  component: ComponentRef,
+  props: Record<string, unknown>,
+  ...children: unknown[]
+): unknown {
+  return h(appComponent ? appComponent(component) : component, props, ...children)
 }
 
 /**
@@ -286,7 +312,7 @@ export function mountScenario(
     // the generated workbench render performs, so the canvas shows what was
     // verified.
     const { props, children } = materializeContent(args, runtime.h)
-    const tree = runtime.h(component, props, ...children)
+    const tree = elementOf(runtime, component, props, ...children)
     // The wrapper receives the scenario as `children`, so a project's existing
     // provider component works unchanged — no Atlas-specific contract to learn.
     // The scenario sits in a SLOT of its own, so `rendered()` can ask what the
@@ -294,7 +320,7 @@ export function mountScenario(
     // (`<PyreonUI>` renders a `display: contents` div) would otherwise count
     // as the component's output, and every empty render would read as DOM.
     const slot = runtime.h('div', { 'data-atlas-scenario': '' }, tree)
-    const content = wrapper ? runtime.h(wrapper, { children: slot }) : slot
+    const content = wrapper ? elementOf(runtime, wrapper, { children: slot }) : slot
     // Outermost, so a boundary of the component or of the wrapper takes its own first.
     const fallback = (answer: unknown): null => {
       errors.push(describe(answer))
