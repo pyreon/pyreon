@@ -211,6 +211,9 @@ const PLACE = Symbol('place')
 
 type Placed = IdentifierIR & { [PLACE]?: Place }
 
+/** Whether the app wrote `ref`: a walk has reached it. One that the emit or a plugin makes up has no place. */
+export const isWritten = (ref: IdentifierIR): boolean => (ref as Placed)[PLACE] !== undefined
+
 /** Walk code in the scope `outer`, and keep what each reference is bound to. */
 function resolvedIn(outer: Frame, walk: (walker: ScopeWalker, chain: readonly Frame[]) => void): ComponentScopes {
   const reached = new WeakMap<IdentifierIR, Place>()

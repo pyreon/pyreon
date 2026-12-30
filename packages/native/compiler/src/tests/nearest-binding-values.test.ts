@@ -197,7 +197,11 @@ const bag = model({ state: { out: 0, rate: 2, shown: 3 } })
   .create()
 export function CaseModel() {
   return <Stack><Text>{bag.all()}</Text><Button onPress={() => { bag.plus(10) }}>x</Button><Button onPress={() => { bag.take() }}>y</Button></Stack>
-}`
+}
+
+// A function of the file, called and handed on, beside a prop of its name.
+function Twin(props: { plus: number }) { return <Text>{[1, 2].map(plus).join(',') + ' ' + String(plus(props.plus))}</Text> }
+export function CaseHanded() { return <Twin plus={8} /> }`
 
 const web = runWebComponents(CASES)
 
@@ -219,6 +223,7 @@ describe('a name means the nearest binding on every target', () => {
       CaseCertain: ['24 0'],
       CaseNamed: ['316|3'],
       CaseModel: ['114', '124', '232'],
+      CaseHanded: ['2,3 9'],
     })
   })
   it.skipIf(!canRunSwift())('on iOS', () => {

@@ -48,7 +48,7 @@ export function moduleStateClassName(suffix: string = synthStructSuffix()): stri
 export function callableNames(scope: MemberEmitScope, ofFile: ReadonlySet<string>): Set<string> {
   const own = namesDeclared(scope)
 
-  return new Set([...[...ofFile].filter((name) => !own.has(name)), ...functionNames(scope.declarations).filter((name) => own.has(name))])
+  return new Set([...[...ofFile].filter((name) => !own.has(name)), ...functionNames(scope.declarations)])
 }
 
 /**

@@ -24,7 +24,7 @@ import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNi
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { callableNames, functionNames, membersBehindReceiver, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
-import { bindingAt, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
+import { bindingAt, isWritten, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
@@ -1014,11 +1014,11 @@ function isNestedName(ref: IdentifierIR): boolean {
 /** Whether `ref` is the parameter that holds the component's props: a nearer binding may have its name. */
 const isPropsRef = (ref: ExprIR): boolean => ref.kind === 'identifier' && _activePropsParamName !== undefined && ref.name === _activePropsParamName && ownerHere(ref.name, ref) !== 'nested'
 
-/**
- * The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value,
- * and a model reads its own through `self`.
- */
-const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && _activeMemberReceiver === undefined && !isNestedName(ref)
+/** Whether `ref` is a bare name that the code of a model has: none of the model's own, which are read through `self`. */
+const isBareInModel = (ref: IdentifierIR | undefined): boolean => _activeMemberReceiver !== undefined && ref !== undefined && isWritten(ref)
+
+/** The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value. */
+const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && !isBareInModel(ref) && !isNestedName(ref)
 
 /** The parameter types of the file's function that `callee` names where it is written. */
 const helperParamTypes = (callee: IdentifierIR): readonly TypeIR[] | undefined => (ownerHere(callee.name, callee) === 'module' ? _helperParamTypes.get(callee.name) : undefined)
@@ -1049,7 +1049,7 @@ let _swiftModuleAliases: Set<string> = new Set()
  * parameter or a loop variable that is not itself callable.
  */
 function isFunctionInScope(name: string, ref?: IdentifierIR): boolean {
-  if (!_functionNames.has(name)) return isCallableLocal(name)
+  if (!_functionNames.has(name) || (isBareInModel(ref) && !_scopeModuleFunctions.has(name))) return isCallableLocal(name)
   const binding = bindingAt(_componentScopes ?? _moduleScopes, name, ref, isLocalHere)
 
   return binding.kind === 'module' || binding.callable || isCallableLocal(name)
@@ -8392,16 +8392,9 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   _activeMemberPropNames = new Set(membersBehindReceiver(scope).keys())
   _activeInferCtx = inference
   _exprInferCtx = inference
-  if (scope.receiver === undefined) {
-    _helperParamTypes = new Map([
-      ...savedParams,
-      ...decls.flatMap((d) =>
-        d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : [],
-      ),
-    ])
-  } else {
-    _scopeModuleFunctions = _functionNames
-  }
+  const ownParams = decls.flatMap((d) => (d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : []))
+  _helperParamTypes = new Map(scope.receiver === undefined ? [...savedParams, ...ownParams] : [...ownParams, ...savedParams])
+  if (scope.receiver !== undefined) _scopeModuleFunctions = moduleFunctionNamesSwift()
   _activePropsParamName = scope.receiver
   _activeMemberReceiver = scope.receiver
   try {
