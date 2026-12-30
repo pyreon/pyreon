@@ -10,7 +10,7 @@ import { eventContent, newest, useOccurrences } from './live-event'
 import { colorStyle } from './month-view'
 import type { ViewProps } from './month-view'
 import type { EventOccurrence } from './types'
-import { once } from './once'
+import { once, useOneCalendar } from './once'
 import { windowRows } from './window'
 
 /** Row sizes of the agenda in pixels (the stylesheet draws to the same numbers): a day's heading, one event, the gap after a day. */
@@ -64,7 +64,8 @@ function Day<Meta>(props: { first: AgendaDay; find: () => AgendaDay | undefined;
  * heights are known, so it is windowed with a binary search over the running total), so a year of events costs what a screenful does.
  */
 export function AgendaView<Meta = unknown>(props: ViewProps<Meta>): VNodeChild {
-  const { calendar } = once(props)
+  const view = useOneCalendar(props)
+  const { calendar } = view
   const scroll = signal(0)
   const viewport = signal(640)
   const days = computed(() => calendar.agenda())
@@ -102,7 +103,7 @@ export function AgendaView<Meta = unknown>(props: ViewProps<Meta>): VNodeChild {
           <div class="pcal-agenda-space" style={() => `block-size:${window().total}px`}>
             <div class="pcal-agenda-window" style={() => `transform:translateY(${window().offset}px)`}>
               <For each={() => days().slice(window().start, window().end)} by={(d: AgendaDay) => d.date}>
-                {(day: AgendaDay) => <Day first={day} find={() => days().find((d) => d.date === day.date)} occurrences={occurrences} view={props} />}
+                {(day: AgendaDay) => <Day first={day} find={() => days().find((d) => d.date === day.date)} occurrences={occurrences} view={view} />}
               </For>
             </div>
           </div>

@@ -5,7 +5,7 @@ import { computed } from '@pyreon/reactivity'
 import { dayLabel } from './labels'
 import { dayWeekday, followCursor, isRtl } from './month-view'
 import type { ViewProps } from './month-view'
-import { once } from './once'
+import { once, useOneCalendar } from './once'
 import type { PlainDate } from './types'
 import type { YearMonth } from './view-models'
 
@@ -80,7 +80,8 @@ function MonthCard<Meta>(props: { month: YearMonth; view: YearViewProps<Meta> })
  * Home and End within the week, PageUp and PageDown by a month.
  */
 export function YearView<Meta = unknown>(props: YearViewProps<Meta>): VNodeChild {
-  const { calendar } = once(props)
+  const view = useOneCalendar(props)
+  const { calendar } = view
   let root: HTMLElement | null = null
   const year = computed(() => calendar.year())
   followCursor(
@@ -106,7 +107,7 @@ export function YearView<Meta = unknown>(props: YearViewProps<Meta>): VNodeChild
         if (calendar.onKeyDown(e, 'month', { rtl: isRtl(root) })) e.preventDefault()
       }}
     >
-      {() => year().months.map((m) => <MonthCard month={m} view={props} />)}
+      {() => year().months.map((m) => <MonthCard month={m} view={view} />)}
     </div>
   )
 }
