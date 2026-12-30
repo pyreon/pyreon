@@ -186,6 +186,25 @@ describe('findInDependencies', () => {
 
     expect(found).toEqual([root, null])
   })
+
+  it('names the shortest way to a package', () => {
+    write({
+      'package.json': { dependencies: { long: '1', short: '1' } },
+      'node_modules/long/package.json': { dependencies: { between: '1' } },
+      'node_modules/between/package.json': { dependencies: { target: '1' } },
+      'node_modules/short/package.json': { dependencies: { target: '1' } },
+      'node_modules/target/package.json': {},
+    })
+    const ways: string[] = []
+
+    findInDependencies(root, () => false, (found) => {
+      ways.push(found!.way.join(' > '))
+
+      return false
+    })
+
+    expect(ways).toEqual(['', 'long', 'short', 'long > between', 'short > target'])
+  })
 })
 
 describe('dependencyMatches', () => {

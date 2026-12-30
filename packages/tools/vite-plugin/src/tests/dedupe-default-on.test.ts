@@ -11,9 +11,8 @@
  *
  * Two surfaces tested:
  *   1. `scanPyreonDepsTransitive(root)` — walks `node_modules/@pyreon` to
- *      capture the FULL transitive @pyreon/* set (the original
- *      `scanPyreonDeps()` reads `package.json` only and misses
- *      transitive deps).
+ *      capture the FULL transitive @pyreon/* set, which the app's
+ *      `package.json` does not have.
  *   2. The plugin's `config()` hook injects `resolve.dedupe` from that
  *      list, OR an empty array when `PYREON_DISABLE_DEDUPE=1` (escape
  *      hatch for legitimate dual-load).
@@ -213,11 +212,11 @@ describe('PR B — transitive @pyreon/* dedupe', () => {
     it('includes a transitive @pyreon/* that does NOT appear in package.json — the gap PR B closes', () => {
       // Real-world shape: user installed @pyreon/zero. Their package.json
       // has no @pyreon/core in it. But @pyreon/core IS at node_modules/
-      // @pyreon/core via transitive resolution. Pre-PR-B's
-      // `scanPyreonDeps()` returned ['@pyreon/zero'] only — Vite then had
-      // no dedupe hint for @pyreon/core, which could be loaded twice via
-      // resolver divergence (the bug class). Now @pyreon/core IS in
-      // dedupe because we walk node_modules.
+      // @pyreon/core via transitive resolution. A list from the
+      // package.json has ['@pyreon/zero'] only — Vite then has no dedupe
+      // hint for @pyreon/core, which can be loaded twice via resolver
+      // divergence (the bug class). @pyreon/core IS in dedupe because we
+      // walk node_modules.
       writePackageJson(fixtureRoot, { '@pyreon/zero': 'workspace:^' })
       seedNodeModules(fixtureRoot, ['zero', 'core', 'reactivity', 'router'])
 

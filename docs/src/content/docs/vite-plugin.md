@@ -389,7 +389,7 @@ The real path of a package decides: one is linked when that path has no `node_mo
 
 Do not run `vite optimize` by hand. The dev server bundles your dependencies ahead by itself, and after that command a page can have two copies of a linked package, one of them from its built file. If you have run it, delete `node_modules/.vite` and start the dev server again. A browser that has opened the page since then needs its cache cleared too.
 
-On the dev server, every `@pyreon/*` package of your app is left out of Vite's dependency pre-bundling (`optimizeDeps.exclude`). Vite then does not convert a CommonJS library that such a package brings to the browser, so the plugin names those in `optimizeDeps.include`: the event library behind `@pyreon/dnd`, Testing Library behind `@pyreon/testing` (for Vitest's browser mode), and, when you installed them, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document` and `mermaid` for `@pyreon/zero-content`. Your own entries in both lists are kept.
+On the dev server, every `@pyreon/*` package that is installed for your app is left out of Vite's dependency pre-bundling (`optimizeDeps.exclude`), also one that your `package.json` does not list or that another package brought. Vite then does not convert a CommonJS library that such a package brings to the browser, so the plugin names those in `optimizeDeps.include`: the event library behind `@pyreon/dnd`, Testing Library behind `@pyreon/testing` (for Vitest's browser mode), and, when you installed them, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document` and `mermaid` for `@pyreon/zero-content`. Your own entries in both lists are kept.
 
 For SSR builds (when `env.isSsrBuild` is true and SSR config is provided), the plugin additionally configures:
 
