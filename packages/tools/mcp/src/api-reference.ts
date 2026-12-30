@@ -6790,7 +6790,7 @@ const signOut = () => secrets.remove('auth-token')`,
 - Expecting \`remove()\` to report a missing key — delete is idempotent (true even when absent), matching Keychain semantics
 - Passing \`accessibility: 'whenUnlocked…'\` for a token that background refresh or a push handler reads — those run while the device is locked, where such an item is unreadable (\`read\` returns null). The default \`afterFirstUnlockThisDeviceOnly\` is readable there
 - An app that keeps an ENCRYPTION KEY for backed-up data (an encrypted database, end-to-end keys) here gets that data back after a restore or device transfer WITHOUT the key, and the data is permanently unreadable: choose deliberately — \`accessibility: 'afterFirstUnlock'\` so the key travels with the backup, or exclude the encrypted data from backup too.
-- Passing \`{ accessibility }\` through a variable — the native compiler reads only a string literal; anything else warns and keeps the default class
+- Passing \`{ accessibility }\` through a variable — the native compiler reads a string literal or a constant of the file; the native build stops at anything else
 - Writing a secret during SSR and expecting to read it back — the server arm is inert (\`write\` returns false) precisely so one request cannot read another's secret. Server-side secrets belong in the request context or the environment, not in a Keychain mirror`,
   },
 
@@ -6912,7 +6912,8 @@ const quotes = useFetch<Quote[]>('/api/quotes.json')
 - Reaching for useFetch when you need caching, request dedup, retries, or mutations — that is \`@pyreon/query\` (TanStack) territory; useFetch is the thin multiplatform primitive
 - Forgetting the non-2xx contract — HTTP errors land in \`error()\` as \`[Pyreon] useFetch <url>: HTTP <status>\`, they do NOT throw
 - Sending a token in \`init.headers\` and expecting it to update after sign-in — \`init\` is read ONCE, when the request is built at setup, on every target. A header value may be a runtime string, but one that changes belongs in \`@pyreon/query\`: its \`queryFn\` builds the request on every run, and a \`queryKey\` carrying the user re-runs it after sign-in
-- A header value that may be \`null\` (\`authorization: auth.accessToken()\`) — the web sends the text \`null\`, and native refuses it with a warning; write \`\` \`Bearer \${auth.accessToken() ?? ''}\` \`\``,
+- A header value that may be \`null\` (\`authorization: auth.accessToken()\`) — the web sends the text \`null\`, and the native build stops; write \`\` \`Bearer \${auth.accessToken() ?? ''}\` \`\`
+- A \`method\` or a whole \`init\` that is only known while the app runs (\`{ method: props.verb }\`) in code that also compiles for iOS or Android — the native build stops, because the request would go out as a GET; write the method in the call, or in a constant of the file`,
   },
 
   'hooks/useClipboard': {
