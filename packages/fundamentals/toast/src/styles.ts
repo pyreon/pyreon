@@ -23,11 +23,15 @@ export const toastStyles = /* css */ `
   gap: 8px;
   font-size: 14px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
   opacity: 1;
   transform: translateY(0);
-  transition: opacity 200ms ease, transform 200ms ease, max-height 200ms ease;
-  max-height: 200px;
-  overflow: hidden;
+  /* A toast is far lower than its limit, so the way to 0 starts fast. */
+  transition: opacity 200ms ease, transform 200ms ease, max-height 200ms cubic-bezier(0, 1, 0, 1);
+  /* Never higher than the screen: a longer one scrolls. */
+  box-sizing: border-box;
+  max-height: calc(100dvh - 2 * var(--pyreon-toast-offset, 16px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow: hidden auto;
 }
 
 .pyreon-toast--entering {
@@ -40,6 +44,7 @@ export const toastStyles = /* css */ `
   max-height: 0;
   padding-top: 0;
   padding-bottom: 0;
+  overflow: hidden;
 }
 
 .pyreon-toast--info { border-left: 4px solid #3b82f6; }
@@ -58,6 +63,8 @@ export const toastStyles = /* css */ `
 .pyreon-toast__content {
   flex: 1;
   min-width: 0;
+  /* In the middle, and from the top when the toast scrolls. */
+  margin-block: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -75,6 +82,8 @@ export const toastStyles = /* css */ `
   background: none;
   border: 1px solid var(--pyreon-toast-border, var(--pyreon-border, #e5e7eb));
   border-radius: 4px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 4px 8px;
   font-size: 13px;
   cursor: pointer;
@@ -90,6 +99,10 @@ export const toastStyles = /* css */ `
   background: none;
   border: none;
   cursor: pointer;
+  /* The size of the target. The margins keep the size of the toast. */
+  min-width: 24px;
+  min-height: 24px;
+  margin: -2px -4px -2px 0;
   padding: 2px 4px;
   font-size: 16px;
   color: var(--pyreon-toast-muted, var(--pyreon-muted, #9ca3af));
@@ -98,6 +111,18 @@ export const toastStyles = /* css */ `
 
 .pyreon-toast__dismiss:hover {
   color: var(--pyreon-toast-fg, var(--pyreon-fg, #4b5563));
+}
+
+@media (pointer: coarse) {
+  .pyreon-toast__action,
+  .pyreon-toast__dismiss {
+    min-width: 44px;
+    min-height: 44px;
+    margin-block: -8px;
+  }
+  .pyreon-toast__dismiss {
+    margin-right: -12px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
