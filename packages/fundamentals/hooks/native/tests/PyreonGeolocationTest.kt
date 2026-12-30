@@ -92,6 +92,10 @@ fun testGeoStopEndsTheWaitAndStartBeginsAnother() {
     loc.start { _ -> {} }
     clock.pass(5000)
     check(loc.error.value is PyreonGeolocationTimeout) { "a second start() waits again" }
+    loc.stop()
+    check(loc.error.value is PyreonGeolocationTimeout) { "stop() keeps error" }
+    loc.start { _ -> {} }
+    check(loc.error.value == null) { "a new start() has no error yet" }
 }
 
 fun testGeoWithoutTimeoutNothingIsScheduled() {

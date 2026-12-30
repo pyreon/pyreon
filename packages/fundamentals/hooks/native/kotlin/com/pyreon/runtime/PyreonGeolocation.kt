@@ -222,6 +222,7 @@ public class PyreonGeolocation(
     public fun start(register: (GeolocationHandlers) -> (() -> Unit)) {
         if (started) return // idempotent — already tracking
         started = true
+        error.value = null // what went wrong before is over, as on the web
         wait.begin()
         // A source that asks for the permission itself says so; one that says nothing may read the location.
         var allowed = true

@@ -90,7 +90,7 @@ public final class PyreonGeolocation: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let enableHighAccuracy: Bool?
     @ObservationIgnored private let timeout: Double?
     @ObservationIgnored private let maximumAge: Double?
-    @ObservationIgnored let wait: PyreonPositionWait
+    @ObservationIgnored private let wait: PyreonPositionWait
 
     /// - Parameters:
     ///   - enableHighAccuracy: `true` asks for the best accuracy, `false` for about a hundred metres (less battery).
@@ -162,15 +162,22 @@ public final class PyreonGeolocation: NSObject, CLLocationManagerDelegate {
     /// fixes / failures / authorization changes to the pure transitions.
     public func start() {
         guard !_started else { return }
-        _started = true
-        startedAt = Date()
-        wait.begin()
+        begin()
         let m = CLLocationManager()
         if let desiredAccuracy { m.desiredAccuracy = desiredAccuracy }
         m.delegate = self
         m.requestWhenInUseAuthorization()
         m.startUpdatingLocation()
         manager = m
+    }
+
+    /// What `start()` does before it asks CoreLocation for anything: a new watch, whose wait begins now and which has no
+    /// error of the watch before, as on the web.
+    func begin() {
+        _started = true
+        error = nil
+        startedAt = Date()
+        wait.begin()
     }
 
     /// Stop location updates and release the manager. Safe to call when not
