@@ -5,7 +5,7 @@
 "@pyreon/core": patch
 ---
 
-Content that leaves with an animation rests: from the start of the leave to its end, nothing in it runs. This holds for `<Transition>`, for the items of a `<TransitionGroup>`, and for all modes of `kinetic()`.
+Content that leaves with an animation rests: from the start of the leave to its end, nothing in it runs, no text, no attribute, no condition and no `effect()`. This holds for `<Transition>`, for the items of a `<TransitionGroup>`, and for all modes of `kinetic()`.
 
 ```tsx
 <Transition name="fade" show={() => user() !== null}>

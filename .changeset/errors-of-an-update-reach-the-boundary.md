@@ -17,7 +17,7 @@ An `<ErrorBoundary>` shows its `fallback` for an error in an update, too, and no
 
 When `user()` becomes `null` here, the button appears. Before, the old name stayed on the page and only the error handler heard of it.
 
-- It holds for expressions in JSX, attributes, a binding of `createSelector()`, the condition of a `<Show>` or `<Match>`, lists, an `effect()` of a component, and `onMount`.
+- It holds for expressions in JSX, also a condition (`{isAdmin() ? <Tools /> : null}`) and what a component got as a prop, attributes, a binding of `createSelector()`, the condition of a `<Show>` or `<Match>`, lists, an `effect()` of a component, and `onMount`.
 - A `computed()` that fails is shown by every boundary around something that reads it.
 - Several parts that fail in one update give one fallback and one report, with the first error.
 - An error of a fallback goes to the next boundary outside. Further errors of the content that the fallback has replaced do not: they stay with the boundary that shows it.
@@ -26,7 +26,7 @@ When `user()` becomes `null` here, the button appears. Before, the old name stay
 - In React, Preact and Vue mode, a class component with `getDerivedStateFromError`, `useErrorBoundary()` and `onErrorCaptured()` hear of these errors as well.
 - A thrown `undefined` or `null` comes to the fallback as an error with that word as its message.
 - When the row that `createSelector()` leaves fails, the row that it chooses instead still hears of it.
-- While a page hydrates, too: the fallback takes the place of all that the server wrote for the boundary, also when a row of a list or one of several elements fails.
+- While a page hydrates, too: the fallback takes the place of all that the server wrote for the boundary, also when a row of a list or one of several elements fails. Not yet for every `computed()` that fails at its first read there: its error can go to the error handler alone, as before.
 - In Solid mode, an error of a resource that a function reads (`{() => user()}`) reaches the `<ErrorBoundary>` as well.
 - What fails in content that is out of view does not replace the page: a hidden `<KeepAlive>`, or kinetic content that was hidden at the start. The error handler hears of it.
 - Without a boundary nothing changes: the page keeps what it showed, and the error handler gets the error.
