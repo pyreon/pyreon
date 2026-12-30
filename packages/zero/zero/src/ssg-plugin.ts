@@ -268,9 +268,9 @@ export default async function renderPath(path, options) {
   })
   // A \`404.html\` is the not-found page, whatever page its own address would have: \`routes/[slug].tsx\` has one for
   // every name. The router shows it as it shows a guard's \`notFound()\`: the nearest above \`notFoundAbove\`. So neither
-  // the guards nor the loaders of a page run, only the middleware of the layouts around the not-found page.
+  // the guards nor the loaders of a page run, only the guards of the layouts around the not-found page.
   const isNotFoundFile = options?.notFoundAbove !== undefined
-  if (isNotFoundFile) router._guardNotFound = { path: router.currentRoute().path, at: options.notFoundAbove }
+  if (isNotFoundFile) router._guardNotFound = { path: router.currentRoute().path, at: options.notFoundAbove, isNew: true }
 
   // Phase 1 (render-pipeline unification): the per-page sequence — preload →
   // redirect catch → render → styler collect → loader script → status →
@@ -297,6 +297,8 @@ export default async function renderPath(path, options) {
     stored: !isNotFoundFile,
   })
   if (result.kind === "guardNotFound") return { kind: "notFound" }
+  // A guard that says no leaves the page hidden, and that is no page for a file.
+  if (isNotFoundFile && router._initialGate?.() === true) return { kind: "notFound" }
   // A guard or route middleware refused the page or sent it elsewhere. It ran
   // without a visitor, so its answer is written for nobody.
   const asks = isNotFoundFile ? undefined : _guardedInBuild(router, result.kind === "redirect" ? "redirect" : "page")
@@ -306,7 +308,7 @@ export default async function renderPath(path, options) {
   }
   // A static page is the page without a query: a route whose \`search\` refuses
   // that has none.
-  const problem = _searchProblem(path, routes)
+  const problem = isNotFoundFile ? undefined : _searchProblem(path, routes)
   if (problem !== undefined) throw new Error("[Pyreon] " + path + " was not prerendered. " + problem)
   // An \`<ErrorBoundary>\` rendered its fallback because a child threw
   // (#5185): the page answers at runtime, but a prerendered file would ship
@@ -337,6 +339,7 @@ export default async function renderPath(path, options) {
     // No route matched, or a loader answered \`notFound()\`: the HTML is the
     // app's not-found page.
     notFoundPage: result.status === 404,
+    isEmpty: isNotFoundFile && router.currentRoute().matched.length === 0,
     appHtml: result.appHtml,
     head: result.head,
     htmlAttrs: result.htmlAttrs,
@@ -454,11 +457,12 @@ export async function __renderNotFound(locale) {
       bodyAttrs: result.bodyAttrs,
       loaderScript: result.loaderScript,
       stylesheets: result.stylesheets,
+      isEmpty: result.isEmpty,
     }
   }
 
-  // The middleware of a layout around the page refused it or sent it elsewhere:
-  // the component alone, without layouts.
+  // The guard of a layout around the page refused it or sent it elsewhere: the
+  // component alone, without layouts.
   const component = locale == null
     ? (__notFoundComponentsByLocale.get(null) ?? __notFoundComponent)
     : __notFoundComponentsByLocale.get(locale)
@@ -1686,6 +1690,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           bodyAttrs?: Record<string, string>
           loaderScript: string
           stylesheets?: string[]
+          /** No not-found page stands above the file. */
+          isEmpty?: boolean
         } | null>
         // Phase 2 — route-level render modes. Both resolved from the REAL
         // route-record tree inside the entry (meta.renderMode, leaf-first
@@ -2280,6 +2286,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
                 await mkdir(join(distDir, locale), { recursive: true })
               }
               await writeFile(filePath, html, 'utf-8')
+              if (result.isEmpty) {
+                // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- a message of the build
+                console.warn(`[zero:ssg] ${page} has no content: every \`_404.tsx\` stands in a folder below. Put one in the root of the routes, or most missing addresses show an empty page.`)
+              }
               emitted404Count++
               // M2.3 — track per-locale 404 emits.
               if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('ssg.404Emit')

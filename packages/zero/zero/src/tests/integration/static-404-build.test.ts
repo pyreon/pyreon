@@ -108,6 +108,51 @@ describe('404.html of a static build', { timeout: 60_000 }, () => {
     expect([...asked].filter((address) => address.includes('404'))).toEqual([])
   })
 
+  describe('the not-found page stands in the layouts that let it', () => {
+    const app = { '(app)/_404.tsx': notFound('Nothing in the app'), '(app)/board.tsx': 'export default () => <h1>Board</h1>\n' }
+    const appLayout = LAYOUT.replace('The site', 'The app')
+    const { '_404.tsx': _none, ...bare } = SITE
+    /** What a layout's guard can say. */
+    const steps = {
+      'a guard with another path': "export const guard = () => '/login'",
+      'a guard with false': 'export const guard = async () => false',
+      'a guard with notFound()': "import { notFound } from '@pyreon/router'\nexport const guard = () => notFound()",
+    }
+
+    it.each(Object.entries(steps))('%s: alone', async (_name, step) => {
+      const text = (read: (file: string) => string | undefined): string | undefined => read('404.html')
+
+      expect(text(await build({ ...SITE, ...app, '(app)/_layout.tsx': `${appLayout}\n${step}\n` }))).toBe('Not found: Nothing here')
+      expect(text(await build({ ...bare, ...app, '(app)/_layout.tsx': `${appLayout}\n${step}\n` }))).toBe('Not found: Nothing in the app')
+      expect(text(await build({ ...SITE, '_layout.tsx': `${LAYOUT}\n${step}\n` }))).toBe('Not found: Nothing here')
+    })
+
+    it.each(['() => true', 'async () => undefined'])('a guard that is %s: in them, also beside a page for every address', async (guard) => {
+      const every = "export const getStaticPaths = () => [{ params: { name: 'first' } }]\nexport default () => <h1>A page</h1>\n"
+      const refuses = { ...SITE, ...app, '[name].tsx': every, '(app)/_layout.tsx': `${appLayout}\nexport const guard = () => false\n` }
+      const lets = { ...refuses, '(app)/_layout.tsx': `${appLayout}\nexport const guard = ${guard}\n` }
+
+      expect((await build(lets))('404.html')).toBe('Not found: The site at /404.html Home The app at /404.html Home Nothing in the app')
+      expect((await build(refuses))('404.html')).toBe('Not found: Nothing here')
+    })
+  })
+
+  it('is there beside a page that needs something in its query', async () => {
+    const search = "import { defineSearch } from '@pyreon/router'\nexport const search = defineSearch((raw) => { if (!raw.q) throw new Error('no q'); return { q: raw.q } })\nexport default () => <h1>Results</h1>\n"
+
+    expect((await build({ ...SITE, '[name].tsx': search }))('404.html')).toBe('Not found: The site at /404.html Home Nothing here')
+  })
+
+  it('the build says when it has no content', async () => {
+    const { '_404.tsx': _none, ...site } = SITE
+    const said = (): string => vi.mocked(console.warn).mock.calls.join('\n')
+    await build(SITE)
+    expect(said()).not.toContain('has no content')
+
+    await build({ ...site, '[lang]/_layout.tsx': LAYOUT, '[lang]/_404.tsx': notFound('Nothing in this language'), '[lang]/team.tsx': 'export default () => <h1>Team</h1>\n' })
+    expect(said()).toContain('[zero:ssg] 404.html has no content')
+  })
+
   it('is not written without a not-found page', async () => {
     const { '_404.tsx': _none, ...site } = SITE
 
