@@ -12924,7 +12924,6 @@ function emitSwiftNavigationDestination(plan: RoutePlan, indent: number, modifie
     const judged = entry.redirectTo === undefined ? `PyreonRouter.canonicalPath(${ROUTE_PATH})` : swiftStr(entry.redirectTo)
     const condition = swiftGuardCondition(entry.guards, judged, indent + 2)
     if (condition === undefined) return [`${innerPad}${page}`]
-
     return [`${innerPad}if ${condition} {`, `${innerPad}  ${page}`, `${innerPad}} else {`, `${innerPad}  ${denied}`, `${innerPad}}`]
   }
   const branches: string[] = []
