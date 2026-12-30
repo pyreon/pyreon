@@ -305,6 +305,31 @@ export function Greeting() {
 - `font` needs the font bundled by the native assets step. Without it iOS
   falls back to the system font and the compiler warns.
 
+A `<Text>` inside a `<Text>` or a `<Heading>` is a part of that text. It can have a
+`color`, a `size` and a `weight` of its own and takes the rest from the text around
+it. Since 0.63 this works on all three targets, also in a condition:
+
+```tsx
+// @check
+import { Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+
+export function Total() {
+  const open = signal(3)
+  return (
+    <Text>
+      Your order: <Text weight="bold">{open()} items</Text>
+      {open() > 0 ? <Text color="warning"> not paid</Text> : null}
+    </Text>
+  )
+}
+```
+
+iOS and Android write a text as one string. An `<Icon>`, an `<Image>`, a `<Link>`, a
+component or a list of elements inside a text stops the native build at its line. Put
+it beside the text in an `<Inline>`, and join a list to one text:
+`{names().join(', ')}`.
+
 ### Heading
 
 A heading. `level` sets both the size and, on the web, the tag.
