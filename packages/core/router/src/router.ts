@@ -1663,8 +1663,11 @@ export function createRouter<TNames extends string = string>(
    * `pos`: how many records have run their steps. Without it, nobody but `onBeforeRouteLeave`, which is about the page that
    * goes: it has no place among the steps of `to`.
    */
-  function* globalSteps(to: ResolvedRoute, walk: Walk, pos?: number, left = leftBy(to, walk)): Generator<Step, void> {
+  function* globalSteps(to: ResolvedRoute, walk: Walk, pos?: number, hasLeft = true): Generator<Step, void> {
     const { from, asked } = walk
+    // Everybody has answered: the usual case behind the first round.
+    if (guards.every((fn) => !fn._isLeft && asked.has(fn))) return
+    const left = hasLeft ? leftBy(to, walk) : []
     const list = (): GlobalGuard[] => guards.filter((fn) => (fn._isLeft ? fn._isLeft(left, asked, guards) : pos !== undefined))
     for (const fn of eachOnce(list, asked)) {
       yield { fn, call: () => fn(to, from), ...(!fn._isLeft && { pos: pos!, nth: walk.nth++ }) }
@@ -2964,7 +2967,7 @@ export function createRouter<TNames extends string = string>(
     return {
       href,
       // Who goes for the not-found page is asked behind the loaders, as for every page that another one brings.
-      runGlobals: (to) => runSteps(globalSteps(to, walk, 0, []), to, walk),
+      runGlobals: (to) => runSteps(globalSteps(to, walk, 0, false), to, walk),
       page: (to, guard) => resolveLoaderNotFound(to, routes, guard),
     }
   }
