@@ -4,6 +4,7 @@
  * goes to the boundary outside.
  */
 import * as Core from '@pyreon/core'
+import { createErrorBoundary } from '@pyreon/core/internal'
 import { computed, setErrorHandler, signal } from '@pyreon/reactivity'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../index'
@@ -23,6 +24,18 @@ const PARTS: Record<string, string> = {
   'plain functions': `const Part = () => { const a = () => user().name; const b = () => user().age; return <section><p>{a()}</p><p>{b()}</p></section> }`,
   'plain reads': `const Part = () => <section><p>{user().name}</p><p>{user().age}</p></section>`,
 }
+
+/** What stands in the boundary itself and not in a component: a computed that fails, and something else that does. */
+const MIXED: Record<string, string> = {
+  'a computed, then a plain read': '<h2>{a()}</h2><p>{user().age}</p>',
+  'a plain read, then a computed': '<p>{user().age}</p><h2>{a()}</h2>',
+  'a computed, then a plain attribute': '<h2>{a()}</h2><p title={user().age}>x</p>',
+  'a computed, then a component that throws': '<h2>{a()}</h2><Throws />',
+  'a computed, then what a component gets': '<h2>{a()}</h2><Says what={user().age} />',
+  'two plain reads': '<h2>{user().name}</h2><p>{user().age}</p>',
+}
+
+const MIXED_PARTS = `${OWN}; const Throws = () => { throw new Error('throws') }; const Says = (props) => <i>{props.what}</i>`
 
 const PAGE = `
 const Bounded = (props) => <ErrorBoundary fallback={(error, reset) => { box[props.name] = reset; return <b>{props.name}</b> }}>{props.children}</ErrorBoundary>`
@@ -62,7 +75,11 @@ const shown = (): string => host.innerHTML.replace(/<!--.*?-->/g, '')
 /** `content` with the menu of the page beside it, in a boundary of the page and one of its own. */
 const nested = (content: string): string => `<Bounded name="page"><nav>menu</nav><Bounded name="part">${content}</Bounded></Bounded>`
 
-function page(more: string, content: string, isOpen: boolean) {
+/** As `nested`, and what `content` builds runs in the run of the boundary itself: no component is between them. */
+const direct = (content: string): string =>
+  `<Bounded name="page"><nav>menu</nav><ErrorBoundary fallback={() => <b>part</b>}>{() => open() ? <section>${content}</section> : null}</ErrorBoundary></Bounded>`
+
+function page(more: string, content: string, isOpen: boolean, names: Record<string, unknown> = {}) {
   const user = signal<{ name: string; age: number } | null>(null)
   const open = signal(isOpen)
   const box: Record<string, () => void> = {}
@@ -70,7 +87,7 @@ function page(more: string, content: string, isOpen: boolean) {
   const { App } = compilePlainModule<{ App: Core.ComponentFn }>(
     `${PAGE}\n${more}\nexport const App = () => <main>${content}</main>`,
     ['App'],
-    { box, computed, ErrorBoundary, open, Show, user },
+    { box, computed, ErrorBoundary, open, Show, user, ...names },
   ).exports
   stop = mount(Core.h(App, null), host)
   open.set(true)
@@ -94,6 +111,29 @@ describe.each([
     page(PARTS[name]!, `<Bounded name="page"><nav>menu</nav>{() => open() ? <Bounded name="part"><Part /></Bounded> : null}</Bounded>`, isOpen)
     expect(shown()).toBe('<main><nav>menu</nav><b>part</b></main>')
     expect(told).toEqual([])
+  })
+
+  it.each(Object.keys(MIXED))('%s, in the boundary itself: it shows them, and the page around it stays', (name) => {
+    page(MIXED_PARTS, direct(MIXED[name]!), isOpen)
+    expect(shown()).toBe('<main><nav>menu</nav><b>part</b></main>')
+    expect(told).toEqual([])
+  })
+
+  it('a computed, then a condition with a plain read: the page around it stays, and the error handler hears the second one', () => {
+    page(MIXED_PARTS, direct('<h2>{a()}</h2>{user().age ? <u>y</u> : <s>n</s>}'), isOpen)
+    expect(shown()).toBe('<main><nav>menu</nav><b>part</b></main>')
+    expect(told).toEqual(isOpen ? [] : OF_THE_REST)
+  })
+
+  it.each([
+    ['in a text', '<p>{a()}</p>'],
+    ['in a component', '<Reads />'],
+  ])('a boundary that takes one kind of error shows it, and a computed %s fails with another one: the error handler hears that', (_kind, reads) => {
+    const Missing = createErrorBoundary({ accepts: (error) => (error as Error).message === 'missing' })
+    const more = `${OWN}; const Reads = () => { const name = a(); return <p>{name}</p> }; const Throws = () => { throw new Error('missing') }`
+    page(more, `<Bounded name="page"><nav>menu</nav><Missing fallback={() => <b>not found</b>}>{() => open() ? <section>${reads}<Throws /></section> : null}</Missing></Bounded>`, isOpen, { Missing })
+    expect(shown()).toBe(isOpen ? '<main><b>page</b></main>' : '<main><nav>menu</nav><b>not found</b></main>')
+    expect(told).toEqual(isOpen ? [] : ["Cannot read properties of null (reading 'name')"])
   })
 
   it('"try again" that fails again shows the same fallback, and one that does not shows the content', () => {

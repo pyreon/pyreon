@@ -19,7 +19,7 @@ When `user()` becomes `null` here, the button appears. Before, the old name stay
 
 - It holds for expressions in JSX, also a condition (`{isAdmin() ? <Tools /> : null}`) and what a component got as a prop, attributes, a binding of `createSelector()`, the condition of a `<Show>` or `<Match>`, lists, an `effect()` of a component, and `onMount`.
 - A `computed()` that fails is shown by every boundary around something that reads it.
-- Several parts that fail in one update give one fallback and one report, with the first error.
+- Several parts that fail in one update give one fallback, with the first error. When it has already replaced one of the others, the error handler can hear of that one.
 - An error of a fallback goes to the next boundary outside. Further errors of the content that the fallback has replaced do not: they stay with the boundary that shows it.
 - Not for a boundary, as before: event handlers, `subscribe()` listeners, `onUnmount` and other cleanups, an `effect()` that no component made, `redirect()` and `notFound()`.
 - Nor what a store or another scope of its own made: whichever part of the page used it first, its errors go to the error handler.
