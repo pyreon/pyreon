@@ -197,7 +197,7 @@ describe('the published shape', () => {
     expect(all('index.js')).toEqual(['@pyreon/reactivity', '@pyreon/reactivity/internal'])
     expect(all('form.js')).toEqual(['@pyreon/reactivity'])
     expect(all('query.js')).toEqual([])
-    // The picker and the drop zone last over the runs of a React body.
-    expect(all('components.js')).toEqual(['@pyreon/core/jsx-runtime', '@pyreon/reactivity', '@pyreon/reactivity/internal'])
+    // The picker and the drop zone last over the runs of a React body. Our compiler hands the props of an element on with a helper of core.
+    expect(all('components.js')).toEqual(['@pyreon/core', '@pyreon/core/jsx-runtime', '@pyreon/reactivity', '@pyreon/reactivity/internal'])
   })
 })
