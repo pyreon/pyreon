@@ -127,7 +127,7 @@ Solid-compat's `onCleanup` always meant "component unmount", so a cleanup regist
 
 ### A component instance looked up by the ORDER of `jsx()` calls
 
-A compat wrapper that finds a child's kept instance by "the third call in this render" gives a sibling inserted before it the wrong state, and needs a second owner to decide when a kept instance ends. One owner for one lifetime: the instance belongs to the POSITION in the tree. It is made when that position is mounted, kept while the same component with the same key stands there, and ended when that position is unmounted. React- and preact-compat do this through `packages/core/runtime-dom/src/compat-instance.ts`; do not add a registry, a claim counter or a `WeakMap` of instances to a layer. Tests: `runtime-dom/src/tests/compat-instance.test.ts`, and the cases both layers run, `packages/internals/test-utils/src/compat/`.
+A compat wrapper that finds a child's kept instance by "the third call in this render" gives a sibling inserted before it the wrong state, and needs a second owner to decide when a kept instance ends. One owner for one lifetime: the instance belongs to the POSITION in the tree. It is made when that position is mounted, kept while the same component with the same key stands there, and ended when that position is unmounted. React-, preact- and vue-compat do this through `packages/core/runtime-dom/src/compat-instance.ts`; do not add a registry, a claim counter or a `WeakMap` of instances to a layer. Tests: `runtime-dom/src/tests/compat-instance.test.ts`, and the cases both layers run, `packages/internals/test-utils/src/compat/`.
 
 ---
 
@@ -139,13 +139,13 @@ Solid- and svelte-compat re-render a parent by tearing down and rebuilding its s
 
 ### A write from an element ref that asks for a render, in a compat layer that makes its elements again
 
-Solid-, svelte- and vue-compat render a component by running its body and making its elements again, so a ref that writes state (`ref={setNode}`, a Vue template ref) is called in every render, and its write asked for the next one: an endless loop in microtasks, which also starves every timer. Skipping every such write that comes from a render that refs asked for ends the loop but leaves old text: the element that appears in that render is news. Rule: each layer makes its `scheduleRerender` with `createRerender` and wraps the ref of every host element in `elementRef` (`packages/core/core/src/compat-rerender.ts`); a write asks for a render only when an element appeared or went, not when one was replaced. Test with a counter that throws in the body (`@pyreon/test-utils/render-counter`): a test cannot time out of a microtask loop. Tests: `core/src/tests/compat-rerender.test.ts`, `{solid,svelte}-compat/src/tests/render-loops.test.ts`, `vue-compat/src/tests/template-ref.test.ts`.
+Solid- and svelte-compat render a component by running its body and making its elements again, so a ref that writes state (`ref={setNode}`) is called in every render, and its write asked for the next one: an endless loop in microtasks, which also starves every timer. Skipping every such write that comes from a render that refs asked for ends the loop but leaves old text: the element that appears in that render is news. Rule: each layer makes its `scheduleRerender` with `createRerender` and wraps the ref of every host element in `elementRef` (`packages/core/core/src/compat-rerender.ts`); a write asks for a render only when an element appeared or went, not when one was replaced. Test with a counter that throws in the body (`@pyreon/test-utils/render-counter`): a test cannot time out of a microtask loop. Tests: `core/src/tests/compat-rerender.test.ts`, `{solid,svelte}-compat/src/tests/render-loops.test.ts`.
 
 ---
 
 ### Letting one more kind of write ask for a render, in a compat layer that makes its elements again
 
-The render takes the field away under the typing hand. After the first letter the focus is gone and the rest of the word goes nowhere, while every test that changes the state once is green. A deep `ref()` in vue-compat did this to each form that writes `form.value.name`, and one shared proxy per object did it to fields of a store that a component also held. Rule: before a write asks for a render that did not ask for one before, type a whole word into a field that makes it, letter by letter into `document.activeElement`. Tests: `vue-compat/src/tests/typing.test.ts`, and with real keys `vue-compat/src/vue-compat.browser.test.ts`.
+The render takes the field away under the typing hand. After the first letter the focus is gone and the rest of the word goes nowhere, while every test that changes the state once is green. A deep `ref()` did this in vue-compat to each form that writes `form.value.name`, as long as that layer made its elements again. Rule: before a write asks for a render that did not ask for one before, type a whole word into a field that makes it, letter by letter into `document.activeElement`. Tests: `vue-compat/src/tests/typing.test.ts`, and with real keys `vue-compat/src/vue-compat.browser.test.ts`.
 
 ---
 
@@ -164,12 +164,6 @@ A compat component's body runs again on every update, so a primitive that the or
 ### An effect wrapper storing its per-run cleanup in a closure
 
 `watch(source, cb)` used to park a returned cleanup in a local `let`, so it ran only on the next re-run or an explicit `stop()` — never when the owning scope disposed the effect, which is how components use `watch`. Kinetic's `useAnimationEnd` then left a 5s timer and `transitionend`/`animationend` listeners pinning an unmounted subtree. Any wrapper whose callback may return a cleanup must hand it to the effect: `watch` calls `onCleanup(result)` inside the effect body, so it runs before each re-run, on `dispose()`, and untracked. Reference: `packages/core/reactivity/src/watch.ts`; `tests/watch.test.ts` ("per-run cleanup runs when the OWNING scope disposes").
-
----
-
-### A compat `ref` whose every write renders the component
-
-Each render stores the new element in the template ref, so vue-compat rendered without end. Skip that one write only: an element (or nothing) replaces an element (or nothing), written by the element itself (`inElementRef()` in vue-compat's `jsx-runtime.ts`), and no render has read the ref (`noteRead()` in its `index.ts`; a watcher's read does not count, a `computed`'s counts once a render reads that `computed`). Do not skip any other write because nobody seems to read the ref, not even a number that an element measures: Pyreon runs some readers from an effect, outside of a render (a `<TransitionGroup>` row function, a `<Suspense>` fallback, a `computed` of `@pyreon/reactivity`), so they leave no trace and keep old text. A microtask loop starves timers, so a test cannot time out of it: count with `renderCounter()` from `@pyreon/test-utils/render-counter`, which throws in the body. Tests: `vue-compat/src/tests/template-ref.test.ts`.
 
 ---
 
