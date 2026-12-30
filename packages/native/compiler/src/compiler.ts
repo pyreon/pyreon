@@ -618,7 +618,7 @@ function inNamesOfAuthor(compile: () => TransformResult): TransformResult {
  */
 function withRenames(names: FileNames, result: TransformResult, merged: ReadonlySet<string>, suffix: string): TransformResult {
   const warnings = result.warnings.map((w) => asTheAuthorSpells(w, names))
-  const code = names.types === undefined ? result.code : typeNamesNote(names.types) + result.code
+  const code = names.types === undefined ? result.code : typeNamesNote(names.types, result.code) + result.code
   if (!names.enabled) return { code, warnings }
   const user = names.reserved?.renamed ?? []
   const keep = new Set([...user.map(swiftRenamed), ...merged])
@@ -891,7 +891,7 @@ export function createCompiler<Target extends string = never>(
 
       return current
     }
-    module = runPasses('transformIR', module)
+    module = inSourceSpelling(names, () => runPasses('transformIR', module))
     // Runtime-provided external declarations don't alter module identity.
     const suffix = resolvedOptions.filename === undefined ? '' : `_${moduleTag(module)}`
     /** The tag the file at `path` gives its synthesized names when it is compiled itself. */
@@ -909,10 +909,10 @@ export function createCompiler<Target extends string = never>(
     const hasEffect = module.components.some((c) => c.decls.some((d) => d.kind === 'effect' && d.tracked))
     if (hasEffect && module.crossFile !== undefined) module.crossFile = { ...module.crossFile, homes: effectHomes(parsed.imported, resolution, siblingTag) }
     const merged = mergedTypeNames(() => module, () => {
-      module = runPasses('prepareIR', module)
+      module = inSourceSpelling(names, () => runPasses('prepareIR', module))
     })
     inSourceSpelling(names, () => raiseReachedRefusals(module, target))
-    const emitted = withSynthStructSuffix(suffix, () =>
+    const emit = () =>
       invoke(backend.owner, 'emit', () => {
         const result = backend.emit(
           backend.custom ? cloneIr(module) : module,
@@ -922,8 +922,8 @@ export function createCompiler<Target extends string = never>(
         assertEmitted(result)
 
         return result
-      }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':')),
-    )
+      }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':'))
+    const emitted = inSourceSpelling(names, () => withSynthStructSuffix(suffix, emit))
     if (guardReads !== undefined) {
       const isAppImport = (spec: string): boolean => (filename === undefined ? looksLikeAppModule(spec) : index.isAppImport(filename, spec))
       inSourceSpelling(names, () => refuseGuardLeftovers(guardReads, { source: names.source, code: emitted.code, target }, filename, isAppImport))

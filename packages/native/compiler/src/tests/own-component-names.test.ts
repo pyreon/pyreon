@@ -140,6 +140,16 @@ describe.each(TARGETS)('%s: a component made by a factory, with the name of the 
     }
   })
 
+  it('is built on another one of the app, whatever that is called', () => {
+    for (const name of ['Inline', 'Panel']) {
+      const { code, warnings } = transform(`${FACTORIES.attrs(name, 'Element').replace('gap: 8', 'gap: 4, padding: 2')}\n${app('attrs', 'Stack', name, '<Stack><Text>a</Text></Stack>')}`, { target })
+
+      expect(warnings).toEqual([])
+      expect(code).toMatch(/spacing: 40|spacedBy\(40/)
+      expect(code).toMatch(/\.padding\(/)
+    }
+  })
+
   it('is named with its place when it is built on itself', () => {
     const itself = app('attrs', 'Stack', 'Stack', '<Stack><Text>a</Text></Stack>')
     const pair = `${app('attrs', 'Stack', 'Inline', '<Stack><Text>a</Text></Stack>')}\n${FACTORIES.attrs('Inline', 'Stack')}`

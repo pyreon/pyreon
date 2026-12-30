@@ -397,7 +397,7 @@ interface FileTypes extends RenamedBindings {
   readonly spaces: ReadonlyMap<string, string>
   /** The names that a type reads the type of (`typeof Book`): an import of types alone can name a value for that. */
   readonly typeofs: ReadonlySet<string>
-  /** The new names of the types that it declares. */
+  /** The new names of what it declares. */
   readonly declared: readonly string[]
 }
 
@@ -421,7 +421,7 @@ function typesOf({ path, source }: AppFile, body: readonly Node[], names: TypeNa
     if (value !== name) values.set(name, value)
   }
   for (const name of new Set([...own.types.keys(), ...own.values.keys()])) add(name, declaredAs(path, name, own, names))
-  const declared = [...types.values()]
+  const declared = [...new Set([...types.values(), ...values.values()])]
   for (const stmt of body) {
     if (stmt.type !== 'ImportDeclaration') continue
     for (const sp of stmt.specifiers as Node[]) {
@@ -597,11 +597,14 @@ function mentions(source: string, names: ReadonlySet<string>): boolean {
   return false
 }
 
-/** The comment at the top of the code of a file whose types have other names there, for a caller written by hand. */
-export function typeNamesNote({ authors, declared }: TypeRename): string {
-  if (declared.length === 0) return ''
+/** The comment at the top of `code`, the native one of a file in which something has another name, for a caller written by hand. */
+export function typeNamesNote({ authors, declared }: TypeRename, code: string): string {
+  // A component made by a factory can leave no name in the code.
+  const words = new Set(declared.length === 0 ? [] : code.match(WORDS))
+  const shown = declared.filter((native) => words.has(native))
+  if (shown.length === 0) return ''
 
-  return `// Pyreon: ${declared.map((native) => `\`${authors.get(native)}\` → \`${native}\``).join(', ')}: a native app has each name once, and only names that Swift or Kotlin can have (type-names.ts).\n`
+  return `// Pyreon: ${shown.map((native) => `\`${authors.get(native)}\` → \`${native}\``).join(', ')}: a native app has each name once, and only names that Swift or Kotlin can have (type-names.ts).\n`
 }
 
 /** `message` with the author's names. */
