@@ -1,4 +1,4 @@
-import { _releaseResponseBody } from '@pyreon/runtime-server/internal'
+import { _noteReported, _releaseResponseBody } from '@pyreon/runtime-server/internal'
 import type { MiddlewareContext } from './middleware'
 
 // ─── response-hooks.ts ──────────────────────────────────────────────────────
@@ -76,6 +76,7 @@ export function onResponse(ctx: Pick<MiddlewareContext, 'req'>, hook: ResponseHo
  * `ctx.reportError`. Kept only for a request that has hooks.
  */
 export function recordResponseError(req: Request, error: unknown, reported = false): void {
+  _noteReported(error)
   if (!hookMap().has(req)) return
   const outcomes = outcomeMap()
   let outcome = outcomes.get(req)

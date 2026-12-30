@@ -300,6 +300,21 @@ export function _requestReportedError(err: unknown): boolean {
   return getImpl()?.reportedError(err) === true
 }
 
+const REPORTED: unique symbol = Symbol.for('pyreon.reportedErrors') as never
+
+/**
+ * Note an error that is in the log or that `onError` has heard. One error can
+ * fail several promises, and one of them may be a promise that nothing waits
+ * for (`p.finally(…)` beside `await p`): the servers that `@pyreon/zero` writes
+ * do not report that one again. Asked after the request too, so the set is on
+ * `globalThis`; it holds nothing (weak).
+ */
+export function _noteReported(err: unknown): void {
+  if (Object(err) !== err) return
+  const set = ((globalThis as { [REPORTED]?: WeakSet<object> })[REPORTED] ??= new WeakSet())
+  set.add(err as object)
+}
+
 /**
  * The first error a boundary caught during the active request, boxed because
  * any value can be thrown. A `notFound()` or `redirect()` a boundary took is

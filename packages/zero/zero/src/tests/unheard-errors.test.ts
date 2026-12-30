@@ -2,7 +2,7 @@
 /**
  * An error in a request that nothing waits for is reported once, and the server
  * goes on: the emitted node, bun and deno runners as real processes. The app's
- * own listeners come first.
+ * own listeners come first. Until the server listens, such an error ends it.
  */
 import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -18,6 +18,8 @@ import { raw, startDenoRunner, startRunner, which } from './runner-harness'
 const node = which('node')
 const bun = which('bun')
 
+const LINE = '[Pyreon] An error in a promise that nothing waited for:'
+
 /** The app: each path does one thing with a promise that fails, then answers. */
 const APP = `
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -25,8 +27,13 @@ const lose = (text) => void Promise.reject(new Error(text))
 const own = {
   unhandledRejection: () => process.on('unhandledRejection', (error) => console.log('own listener:', error.message)),
   uncaughtException: () => process.on('uncaughtException', (error, origin) => console.log('own listener:', error.message, origin)),
+  SIGTERM: () => process.once('SIGTERM', () => setTimeout(() => {
+    console.log('closed by the app')
+    process.exit(0)
+  }, 200)),
 }
 own[process.env.OWN_LISTENER]?.()
+if (process.env.FAILS_AT_START) lose('at the start')
 const paths = {
   '/lost': async () => lose('lost'),
   '/slow': () => wait(300),
@@ -34,6 +41,17 @@ const paths = {
     const data = Promise.reject(new Error('heard late'))
     await wait(100)
     await data.catch(() => {})
+  },
+  '/branches': async () => {
+    const data = Promise.reject(new Error('one error'))
+    data.finally(() => {})
+    data.then(() => {})
+    await data.catch(() => {})
+  },
+  '/failed': async () => {
+    const data = Promise.reject(new Error('of the request'))
+    data.finally(() => {})
+    await data
   },
   '/listen': async () => own.unhandledRejection(),
   '/end': async () => {
@@ -90,7 +108,7 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
     runner = started
     const ask = async (path: string) => (await raw(started.port, path)).body.toString()
 
-    return { ask, log: started.log, times: (text: string) => started.log().split(text).length - 1 }
+    return { ask, end: started.end, log: started.log, times: (text: string) => started.log().split(text).length - 1 }
   }
 
   it.skipIf(missing)('reports the error once, to the log and to the app, and answers this request, a running one and the next', async () => {
@@ -100,7 +118,7 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
     expect(await slow).toBe('the answer')
     await vi.waitFor(() => expect(times('app told: lost')).toBe(1), { timeout: 5000 })
     expect(await ask('/')).toBe('the answer')
-    expect(times('[Pyreon] An error in a promise that nothing waited for:')).toBe(1)
+    expect(times(LINE)).toBe(1)
     // With the stack, and with nothing of the request.
     expect(log()).toMatch(/Error: lost\n\s+at |entry-server\.js:\d+/)
     expect(log()).not.toContain('k7f2')
@@ -112,6 +130,46 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
     await ask('/lost')
     await vi.waitFor(() => expect(times('app told: lost')).toBe(1), { timeout: 5000 })
     expect(log()).not.toContain('heard late')
+  })
+
+  it.skipIf(missing)('reports one error once, also when several promises fail with it', async () => {
+    const { ask, times } = await app()
+    expect(await ask('/branches')).toBe('the answer')
+    await ask('/lost')
+    await vi.waitFor(() => expect(times('app told: lost')).toBe(1), { timeout: 5000 })
+    expect(times('app told: one error')).toBe(1)
+    // One line for each of the two errors.
+    expect(times(LINE)).toBe(2)
+  })
+
+  it.skipIf(missing)('does not report the error of a failed request a second time', async () => {
+    const { ask, log, times } = await app()
+    expect(await ask('/failed')).toBe('Internal Server Error')
+    await ask('/lost')
+    await vi.waitFor(() => expect(times('app told: lost')).toBe(1), { timeout: 5000 })
+    expect(log()).toMatch(/request failed:/i)
+    expect(log()).toContain('of the request')
+    expect(log()).not.toContain('app told: of the request')
+    expect(times(LINE)).toBe(1)
+  })
+
+  it.skipIf(missing)('until the server listens, the error ends the process with code 1', async () => {
+    await expect(app({ FAILS_AT_START: '1' })).rejects.toThrow(/runner exited \(1\) before listening:[^]*at the start/)
+  })
+
+  it.skipIf(missing || kind === 'deno').each(['SIGTERM', 'SIGINT'] as const)('writes what still waits when %s ends the process', async (signal) => {
+    const { ask, end, times } = await app()
+    await ask('/lost')
+    expect(await end(signal)).toBe(signal)
+    expect(times('app told: lost')).toBe(1)
+  })
+
+  it.skipIf(missing)('leaves a stop signal to the app that listens to it, and writes what waits at the end', async () => {
+    const { ask, end, log, times } = await app({ OWN_LISTENER: 'SIGTERM' })
+    await ask('/lost')
+    expect(await end('SIGTERM')).toBe(0)
+    expect(log()).toContain('closed by the app')
+    expect(times('app told: lost')).toBe(1)
   })
 
   it.skipIf(missing)('writes what still waits when the process ends', async () => {
@@ -139,7 +197,7 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
     await vi.waitFor(() => expect(times(heard)).toBe(1), { timeout: 5000 })
     await new Promise((done) => setTimeout(done, 1200))
     expect(await ask('/')).toBe('the answer')
-    expect(log()).not.toContain('[Pyreon] An error in a promise')
+    expect(log()).not.toContain(LINE)
     expect(log()).not.toContain('app told')
   })
 })

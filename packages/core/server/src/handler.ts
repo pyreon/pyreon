@@ -44,6 +44,7 @@ import { createStreamHead } from '@pyreon/head/ssr'
 import { type RenderToStreamOptions, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
   _holdResponseBody,
+  _noteReported,
   _onRequestCaughtError,
   _renderPosition,
   _renderSignal,
@@ -301,6 +302,7 @@ export function holdUntilBodyEnds(response: Response, request?: Request): Respon
  * only ever sees a generic body.
  */
 function logServerError(what: string, path: string, err: unknown): void {
+  _noteReported(err)
   // A constant format string: `path` comes from the request, so a `%o` or a
   // newline in it must not shape the log line.
   // oxlint-disable-next-line no-console

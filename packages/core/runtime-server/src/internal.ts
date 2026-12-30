@@ -26,6 +26,7 @@ export {
   _loadOutsideRequest,
   _markPerVisitor,
   _noteAppMiddleware,
+  _noteReported,
   _openHandlerScope,
   _privateCacheControl,
   _privateHeaders,

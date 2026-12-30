@@ -49,7 +49,7 @@ export async function startRunner(
   args: string[],
   env: Record<string, string> = {},
   base = '',
-): Promise<{ port: number; stop: () => Promise<void>; log: () => string }> {
+): Promise<Runner> {
   const entry = args[args.length - 1] as string
   const token = `__pyreon-harness-${randomBytes(8).toString('hex')}.txt`
   const tokenFile = join(dirname(entry), 'client', token)
@@ -75,11 +75,16 @@ export async function startRunner(
   }
 }
 
-async function spawnRunner(
-  bin: string,
-  args: string[],
-  env: Record<string, string>,
-): Promise<{ port: number; stop: () => Promise<void>; log: () => string }> {
+/** A runner that listens. */
+export interface Runner {
+  port: number
+  stop: () => Promise<void>
+  /** Send `signal` and wait for the end: the exit code, or the signal that ended the process. The log is complete then. */
+  end: (signal: 'SIGTERM' | 'SIGINT') => Promise<number | string | null>
+  log: () => string
+}
+
+async function spawnRunner(bin: string, args: string[], env: Record<string, string>): Promise<Runner> {
   const proc = spawn(bin, args, {
     env: { ...process.env, NODE_ENV: 'production', PORT: '0', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -115,7 +120,7 @@ async function spawnRunner(
   }
 
   const stop = async (): Promise<void> => {
-    if (proc.exitCode !== null) return
+    if (proc.exitCode !== null || proc.signalCode !== null) return
     proc.kill('SIGTERM')
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -131,7 +136,13 @@ async function spawnRunner(
     }
   }
 
-  return { port, stop, log: () => log }
+  const end: Runner['end'] = (signal) =>
+    new Promise((resolve) => {
+      proc.once('close', (code, endedBy) => resolve(endedBy ?? code))
+      proc.kill(signal)
+    })
+
+  return { port, stop, end, log: () => log }
 }
 
 /**
@@ -179,7 +190,7 @@ export async function startDenoRunner(
   outDir: string,
   env: Record<string, string> = {},
   base = '',
-): Promise<{ port: number; stop: () => Promise<void>; log: () => string }> {
+): Promise<Runner> {
   const host = join(outDir, '_deno-host.mjs')
   await writeFile(host, DENO_HOST)
   // The emitted `.js` files are ES modules; Deno needs no marker for that.

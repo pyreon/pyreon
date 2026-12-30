@@ -8,7 +8,7 @@ import { writeSecurityHeadersFile } from './host-headers'
 import { nodeStaticReadRuntime, precompressOptions, precompressStaticFiles } from './precompress'
 import { securityRuntime } from './security-runtime'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
-import { REPORT_UNHEARD_ERRORS } from './unheard-errors'
+import { REPORT_UNHEARD_ERRORS, UNHEARD_ERRORS_RUNTIME } from './unheard-errors'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -204,7 +204,7 @@ function answerText(res, status, text) {
 // look complete). Never throws.
 function answerFailure(req, res, err) {
   try {
-    console.error("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
+    __pyreonLogFailure("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
   } catch {}
   try {
     if (res.headersSent) {
@@ -386,7 +386,7 @@ async function respond(req, res) {
       // the client is gone.
       const reason = disconnect.signal.reason
       const ownAbort = disconnect.signal.aborted && (err === reason || (err != null && err.cause === reason))
-      if (!ownAbort) console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
+      if (!ownAbort) __pyreonLogFailure("[Pyreon] Request failed:", req.method, url.pathname, err)
       if (disconnect.signal.aborted) return
       answerText(res, 500, "Internal Server Error")
       return
@@ -463,7 +463,7 @@ async function respond(req, res) {
       // a truncated body look complete (and a truncated compressed body look
       // valid). Destroying the socket ends it as aborted: no terminating chunk,
       // or fewer bytes than its Content-Length.
-      console.error("[Pyreon] Response stream failed:", url.pathname, err)
+      __pyreonLogFailure("[Pyreon] Response stream failed:", url.pathname, err)
       res.destroy()
       return
     }
@@ -474,14 +474,14 @@ async function respond(req, res) {
   }
 }
 
-${REPORT_UNHEARD_ERRORS}
+${UNHEARD_ERRORS_RUNTIME}
 // Honor \`$PORT\` at runtime (Vercel / Heroku / Cloud Run / CI all set it),
 // falling back to the build-time configured port (default 3000). A set-but-
 // empty \`PORT\` falls back too; \`PORT=0\` binds an ephemeral port.
 const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
 // The port actually bound (\`PORT=0\` asks the OS for one), not the requested one.
 server.listen(PORT, () => {
-  console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${server.address().port}\\n\`)
+${REPORT_UNHEARD_ERRORS}  console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${server.address().port}\\n\`)
 })
 ${schedulerBlock}`.trimStart()
 

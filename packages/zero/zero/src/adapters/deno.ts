@@ -7,7 +7,7 @@ import { stageClientThenServer } from './stage'
 import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
-import { REPORT_UNHEARD_ERRORS } from './unheard-errors'
+import { REPORT_UNHEARD_ERRORS, UNHEARD_ERRORS_RUNTIME } from './unheard-errors'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -129,14 +129,14 @@ const PORT = Number(Deno.env.get("PORT") || ${port})
 // \`new URL(p, ctx.url)\`) follows the client to any host it names.
 const FIXED_ORIGIN = __pyreonFixedOrigin(Deno.env.get("ORIGIN"))
 
-${REPORT_UNHEARD_ERRORS}
+${UNHEARD_ERRORS_RUNTIME}
 // One failing request answers 500 and is logged, whatever failed. The answers
 // built here carry the security headers, that one included.
 Deno.serve({ port: PORT }, __pyreonSecured((request) => respond(request).catch((err) => {
-  console.error("[Pyreon SSR] request failed:", err)
+  __pyreonLogFailure("[Pyreon SSR] request failed:", err)
   return new Response("Internal Server Error", { status: 500 })
 }), FIXED_ORIGIN))
-
+${REPORT_UNHEARD_ERRORS}
 async function respond(request) {
   if (__pyreonUnsupportedMethod(request.method)) {
     return new Response("Not Implemented", { status: 501 })

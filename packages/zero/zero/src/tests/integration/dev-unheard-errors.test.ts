@@ -33,6 +33,21 @@ export const loader = () => {
 
 export default () => h('main', null, 'the page')
 `)
+  writeFileSync(join(ROOT, 'src/routes/failed.ts'), `import { h } from '@pyreon/core'
+
+const load = async () => {
+  throw new Error('not loaded')
+}
+
+export const loader = async () => {
+  const data = load()
+  data.finally(() => {})
+
+  return await data
+}
+
+export default () => h('main', null, 'never')
+`)
 })
 
 afterAll(() => rm(ROOT, { recursive: true, force: true }))
@@ -96,6 +111,22 @@ it('writes the error once, with its place in the source, and answers on', async 
     await vite.close()
   }
   expect(node.listeners('unhandledRejection')).toEqual([])
+}, DEV_SERVER_TEST_TIMEOUT_MS)
+
+it('does not write the error of a failed page a second time', async () => {
+  const { vite, written } = await dev()
+  try {
+    await vite.listen()
+    const { port } = vite.httpServer!.address() as { port: number }
+    const get = (path: string) => devFetch(`http://127.0.0.1:${port}${path}`, path, { headers: { accept: 'text/html' } })
+    expect((await get('/failed')).status).toBe(500)
+    // Its own error comes after the one of the failed page.
+    await get('/')
+    await vi.waitFor(() => expect(written.join()).toContain('Error: not saved'), { timeout: 5000 })
+    expect(written.filter((text) => text.includes('Error: not loaded'))).toEqual([expect.stringContaining('SSR error while rendering /failed')])
+  } finally {
+    await vite.close()
+  }
 }, DEV_SERVER_TEST_TIMEOUT_MS)
 
 it('a restart goes on listening, and closing the last server ends it', async () => {

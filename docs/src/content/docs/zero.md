@@ -2128,7 +2128,9 @@ export default createServer({
 
 **An error that nothing waits for.** A `void save()` or a forgotten `await` can fail after the request it belongs to was answered. Since 0.63 the server that a build writes for Node, Bun and Deno reports such an error and goes on, and every request gets its answer. `zero dev` does the same and writes the error to the terminal.
 
-- The error goes to the log with its stack, and to `onError` with the phase `'unhandled'` and no `request`. It is reported after a second, and not at all if some code has waited for the promise by then.
+- The error goes to the log with its stack, and to `onError` with the phase `'unhandled'` and no `request`. It is reported after a second, or before the process ends (on Deno not when a stop signal ends it), and not at all if some code has waited for the promise by then.
+- Each error is reported once, also when several promises fail with it (`promise.finally(…)` beside `await promise`). When a request has failed with it, the log has it for that request.
+- Until the server of a build listens, such an error ends the process with code 1, so whatever started the server can start it again. `void connect()` in `src/entry-server.ts` that fails later is reported and the server goes on: write `await connect()` when the server cannot work without it.
 - `onError` hears at most 100 of them a minute; the log has them all.
 - A listener of your own comes first: with `process.on('unhandledRejection', …)`, also one that a monitoring library adds, zero does nothing. Without one, a listener for `uncaughtException` gets the error, as from Node itself.
 - An uncaught exception still ends the process.

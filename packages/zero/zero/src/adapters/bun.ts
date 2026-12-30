@@ -8,7 +8,7 @@ import { bunStaticResponseRuntime, precompressOptions, precompressStaticFiles } 
 import { SECURED_ANSWERS_RUNTIME, securityRuntime } from './security-runtime'
 import { stageClientThenServer, stagePrerenderedPaths } from './stage'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
-import { REPORT_UNHEARD_ERRORS } from './unheard-errors'
+import { REPORT_UNHEARD_ERRORS, UNHEARD_ERRORS_RUNTIME } from './unheard-errors'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -149,7 +149,7 @@ async function serveStatic(pathname, acceptEncoding) {
 // code that resolves against the request origin (a relative fetch,
 // \`new URL(p, ctx.url)\`) follows the client to any host it names.
 const FIXED_ORIGIN = __pyreonFixedOrigin(process.env.ORIGIN)
-${REPORT_UNHEARD_ERRORS}
+${UNHEARD_ERRORS_RUNTIME}
 const httpServer = Bun.serve({
   port: PORT,
   // Bun defaults to \`development: true\` unless NODE_ENV says otherwise, and
@@ -159,11 +159,11 @@ const httpServer = Bun.serve({
   // One failing request answers 500 and is logged, whatever failed. The answers
   // built here carry the security headers, that one included.
   fetch: __pyreonSecured((req, server) => respond(req, server).catch((err) => {
-    console.error("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
+    __pyreonLogFailure("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
     return new Response("Internal Server Error", { status: 500 })
   }), FIXED_ORIGIN),
 })
-
+${REPORT_UNHEARD_ERRORS}
 async function respond(req, server) {
   if (__pyreonUnsupportedMethod(req.method)) {
     return new Response("Not Implemented", { status: 501 })

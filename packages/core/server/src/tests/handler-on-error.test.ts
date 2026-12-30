@@ -1,8 +1,8 @@
 import type { ComponentFn } from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { ErrorBoundary, h } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import { redirect, RouterView } from '@pyreon/router'
-import { createHandler } from '../handler'
+import { createHandler, type HandlerOptions } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
 import { _serverParts, wrapServer } from '../server-parts'
 
@@ -19,6 +19,10 @@ describe('createHandler — onError', () => {
     { path: '/boom', component: Boom },
   ]
   const App: ComponentFn = () => h(RouterView, null)
+  let failure: Error
+  const fail = (): never => {
+    throw failure
+  }
 
   let errorSpy: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
@@ -173,6 +177,23 @@ describe('createHandler — onError', () => {
     const res = await handler(new Request('http://localhost/'))
     expect(await res.text()).toContain('<p>titled</p>')
     expect(errorSpy.mock.calls.some((args: unknown[]) => String(args[1]).includes('useHead() could not be serialized'))).toBe(true)
+  })
+
+  // The servers that zero writes look there before they report an error in a promise that nothing waits for:
+  // the same error can be in the log for its request already.
+  test.each<[from: string, page: ComponentFn, options: Partial<HandlerOptions>]>([
+    ['a middleware', Home, { middleware: [() => fail()] }],
+    ['ctx.reportError', Home, { middleware: [(ctx) => ctx.reportError?.(failure, 'reported')] }],
+    ['a render', () => fail(), {}],
+    ['a streamed render', () => fail(), { mode: 'stream' }],
+    ['a component that a boundary replaces', () => h(ErrorBoundary, { fallback: () => 'instead' }, h(() => fail(), null)), {}],
+    ['a streamed head', () => (useHead({ title: 'T', titleTemplate: () => fail() }), 'page'), { mode: 'stream' }],
+  ])('an error that is in the log is noted: %s', async (_, page, options) => {
+    failure = new Error('noted')
+    const handler = createHandler({ App, routes: [{ path: '/', component: page }], ...options })
+    await (await handler(new Request('http://localhost/'))).text()
+    const noted = (globalThis as Record<symbol, unknown>)[Symbol.for('pyreon.reportedErrors')] as WeakSet<Error>
+    expect(noted.has(failure)).toBe(true)
   })
 
   test('an error that belongs to no request is reported with phase "unhandled"', async () => {
