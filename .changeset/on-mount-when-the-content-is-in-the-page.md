@@ -16,7 +16,7 @@ onMount(() => {
 
 This holds for `mount()` and `hydrateRoot()`, for content that appears later (a condition, `<Show>`, a row of a list, a text that becomes an element), and for async and lazy components.
 
-- Content that is removed before its hooks have run, or whose setup throws, gets no `onMount`. Its `onUnmount` runs.
+- Content that is removed before its hooks have run gets no `onMount`, and its `onUnmount` runs. Content whose setup throws gets no `onMount` either.
 - In `<Suspense>`, the hooks of the content run once, when the content is shown, and not while the fallback is there.
 - When you mount into an element that is not in the document yet, the hooks run when the content is in that element.
 - A fallback of `<Suspense>` that loads something itself does not hold back content that is ready. A `<Suspense>` around it waits for what loads in the fallback.
