@@ -2,7 +2,7 @@ import { h } from '@pyreon/core'
 import type { ComponentFn, VNodeChildAtom } from '@pyreon/core'
 import { _appComponent } from '@pyreon/core/internal'
 import { isPyreonComponent } from './isPyreonComponent'
-import render from './render'
+import { renderPlain } from './render'
 
 /**
  * Resolve a slot value INSIDE a reactive accessor. If the consumer passed
@@ -43,9 +43,11 @@ export const resolveSlot = (value: unknown): VNodeChildAtom | VNodeChildAtom[] =
     if (isPyreonComponent(value)) {
       return h(_appComponent(value as ComponentFn), null) as VNodeChildAtom
     }
+
     return (value as () => VNodeChildAtom | VNodeChildAtom[])()
   }
-  return render(value as Parameters<typeof render>[0]) as VNodeChildAtom | VNodeChildAtom[]
+
+  return renderPlain(value) as VNodeChildAtom | VNodeChildAtom[]
 }
 
 export default resolveSlot

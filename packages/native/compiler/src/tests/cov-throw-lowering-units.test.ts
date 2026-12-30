@@ -3,6 +3,7 @@
 // terminating app (an uncaught throw lowered as `try!`). The end-to-end emit is locked in `native-throw-try.test.ts`;
 // this covers the statement kinds and catch/finally combinations the emit corpus does not reach.
 
+import { madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import {
   computeThrowingFunctions,
@@ -13,7 +14,7 @@ import {
 } from '../throw-lowering'
 import type { ExprIR, StatementIR } from '../types'
 
-const id = (name: string): ExprIR => ({ kind: 'identifier', name })
+const id = (name: string): ExprIR => madeIdentifier(name)
 const call = (name: string): ExprIR => ({ kind: 'call', callee: id(name), args: [] })
 const exprStmt = (e: ExprIR): StatementIR => ({ kind: 'expr', expr: e }) as StatementIR
 const THROW: StatementIR = { kind: 'throw', message: { kind: 'literal', value: 'x' } } as StatementIR

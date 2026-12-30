@@ -43,27 +43,21 @@ function readLabel(value: string | (() => string) | undefined, fallback: string)
 
 // ─── Position helpers ────────────────────────────────────────────────────────
 
+/** `offset` from an edge, or more where the device needs it: a notch, the bar at the bottom of a phone. */
+const inset = (edge: string): string => `${edge}: max(var(--pyreon-toast-offset), env(safe-area-inset-${edge}, 0px));`
+
+/**
+ * The stack is as wide as its widest toast, and never wider than the screen
+ * without the two offsets: it has both edges, and its margin decides the side.
+ */
 function getContainerStyle(position: ToastPosition, gap: number, offset: number): string {
   const [vertical, horizontal] = position.split('-') as [string, string]
+  const margin = horizontal === 'left' ? '0 auto 0 0' : horizontal === 'center' ? '0 auto' : '0 0 0 auto'
 
-  let style = `gap: ${gap}px;`
-
-  if (vertical === 'top') {
-    style += ` top: ${offset}px;`
-  } else {
-    style += ` bottom: ${offset}px;`
-    style += ' flex-direction: column-reverse;'
-  }
-
-  if (horizontal === 'left') {
-    style += ` left: ${offset}px;`
-  } else if (horizontal === 'center') {
-    style += ' left: 50%; transform: translateX(-50%);'
-  } else {
-    style += ` right: ${offset}px;`
-  }
-
-  return style
+  return (
+    `--pyreon-toast-offset: ${offset}px; gap: ${gap}px; ${inset(vertical)} ${inset('left')} ${inset('right')}` +
+    ` width: fit-content; margin: ${margin};${vertical === 'top' ? '' : ' flex-direction: column-reverse;'}`
+  )
 }
 
 // ─── Toaster component ──────────────────────────────────────────────────────

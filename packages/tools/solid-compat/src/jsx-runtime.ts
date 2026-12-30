@@ -42,10 +42,15 @@ import {
 import { _compatRuns, type CompatRun, _instanceScope, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
 import { type EffectScope, runUntracked, signal } from '@pyreon/reactivity'
 import { _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
+import { trackVisitorChanges } from '@pyreon/runtime-dom'
 import { type LiveProps, liveProps } from './live-props'
 
 export { Fragment }
 export type { JSX } from './jsx-types'
+
+// What a visitor typed before the page was hydrated stays. The compiler writes this call for a module with a field, and
+// it does not see an app in Solid mode. Here, because every element comes by: also in a Zero app, an island and a built library.
+trackVisitorChanges()
 
 // ─── Render context (used by hooks) ──────────────────────────────────────────
 

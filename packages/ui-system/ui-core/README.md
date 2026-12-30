@@ -86,13 +86,14 @@ transform('  hello  ')  // 'HELLO'
 
 ### `render(value)` — flexible value/element renderer
 
-Handles components, primitives, arrays, null. Useful when authoring helper components that accept a polymorphic content prop.
+Handles components, elements, primitives, arrays, null. Useful when authoring helper components that accept a polymorphic content prop. An element keeps what it sets itself: classes are joined, styles merged, and both refs and both handlers of an event are called.
 
 ```ts
 render('hello')           // 'hello'
 render(0)                 // 0 (numeric zero stays visible in slots)
 render(MyComponent)       // MyComponent({})
 render(null)              // null
+render(<b class="own">x</b>, { class: 'hot' }) // <b class="own hot">x</b>
 ```
 
 ### `isEmpty(value)`

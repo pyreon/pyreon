@@ -127,8 +127,6 @@ const Card = () => {
 | [`Fragment`](#fragment-constant) | constant | Symbol used as the type for fragment VNodes that group children without producing a wrapper DOM element. |
 | [`onMount`](#onmount-function) | function | Register a callback that runs once, in the browser. |
 | [`onUnmount`](#onunmount-function) | function | Register a callback that runs when the component is removed from the DOM. |
-| [`onUpdate`](#onupdate-function) | function | Register a callback that runs after the component updates (reactive dependencies change and DOM patches complete). |
-| [`onErrorCaptured`](#onerrorcaptured-function) | function | Register an error handler that captures errors thrown by descendant components. |
 | [`createContext`](#createcontext-function) | function | Create a static context. |
 | [`createReactiveContext`](#createreactivecontext-function) | function | Create a reactive context. |
 | [`provide`](#provide-function) | function | Push a context value for all descendant components. |
@@ -263,7 +261,7 @@ const Timer = () => {
 - Focusing or measuring in a `ref` callback: the element exists, but it may not be in the page yet, so `focus()` does nothing and its size is 0. Do it in `onMount`: `onMount(() => ref.current?.focus())`
 - Reading in the body of a parent or a sibling what a child sets in its `onMount`: all components are set up before the first hook runs. Read it in `onMount`, or as a signal in the JSX
 
-**See also:** `onUnmount` · `onUpdate`
+**See also:** `onUnmount`
 
 ---
 
@@ -284,47 +282,6 @@ onUnmount(() => {
 ```
 
 **See also:** `onMount`
-
----
-
-### `onUpdate` `function`
-
-```ts
-onUpdate(fn: () => void): void
-```
-
-Register a callback that runs after the component updates (reactive dependencies change and DOM patches complete). Rarely needed — most update logic belongs in `effect()` or `computed()`. Useful for imperative DOM measurements that need to run after all reactive updates have flushed.
-
-**Example**
-
-```tsx
-onUpdate(() => {
-  console.log("Component updated, DOM is current")
-})
-```
-
-**See also:** `onMount` · `onUnmount`
-
----
-
-### `onErrorCaptured` `function`
-
-```ts
-onErrorCaptured(fn: (error: unknown) => boolean | void): void
-```
-
-Register an error handler that captures errors thrown by descendant components. Return `false` to prevent the error from propagating further up the tree. Works alongside `ErrorBoundary` for programmatic error handling.
-
-**Example**
-
-```tsx
-onErrorCaptured((error) => {
-  console.error("Caught:", error)
-  return false  // stop propagation
-})
-```
-
-**See also:** `ErrorBoundary`
 
 ---
 
@@ -1190,7 +1147,7 @@ registerErrorHandler((ctx) => {
 - Expecting `ctx.reactiveTrace` to be populated in production — it is dev-only by design (the recorder tree-shakes out of prod bundles for zero cost); do not branch production telemetry logic on its presence
 - Calling `reportError` from ordinary application code instead of just throwing — a thrown error inside a component/effect ALREADY reaches every registered handler via the normal mount/effect error paths; `reportError` is for framework-adjacent code catching an error OUTSIDE those paths
 
-**See also:** `ErrorBoundary` · `onErrorCaptured`
+**See also:** `ErrorBoundary`
 
 ---
 

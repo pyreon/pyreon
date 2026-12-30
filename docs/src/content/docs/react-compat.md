@@ -237,24 +237,37 @@ A Pyreon component in a React app, for example `<RouterView>` or `<For>`, gets n
 
 ## Pyreon's own hooks in a component
 
-`useHead()`, `useQuery()`, `onMount()`, `effect()` and the other hooks of Pyreon work next to the hooks of React. The body of a component that uses a hook of React runs again when its state changes, and calls them all again. There are two kinds.
+The hooks of Pyreon work next to the hooks of React. The body of a component that uses a hook of React runs again when its state changes, and calls them all again.
 
-**The hooks of `@pyreon/hooks`, and `useSubscription()` and `useSSE()`, last as long as the component calls them**, as the hooks of React do. A timer goes on, a debounced callback keeps its last call, `useToggle()` keeps its state, a connection stays open, and a focus trap keeps its place under the dialog that was opened after it. A callback is that of the last run, and a value they start with, such as the one of `useCounter(1)`, counts once. Two calls of the same hook are told apart by their order, as in React: do not call one of them in an `if`.
+**What a `use…` of Pyreon makes lasts as long as the component calls it**, as with the hooks of React. A form keeps what was typed, a query asks once, a table keeps its sorting, a debounced callback keeps its last call, and a connection stays open.
 
 ```tsx
-const [text, setText] = useState('')
-const save = useDebouncedCallback((value: string) => api.save(id, value), 300)
+const [page, setPage] = useState(1)
+const orders = useQuery(() => ({ queryKey: ['orders', page], queryFn: () => api.orders(page) }))
+const form = useForm({ initialValues: { note: '' }, onSubmit: ({ note }) => api.save(page, note) })
 
-return <input value={text} onInput={(event) => { setText(event.currentTarget.value); save(event.currentTarget.value) }} />
+return (
+  <form onSubmit={form.handleSubmit}>
+    <p>{orders.isFetching() ? 'Loading' : `${orders.data()?.length} orders`}</p>
+    <input {...form.register('note')} />
+  </form>
+)
 ```
 
-**`onMount()`, `effect()` and what is made of them (`useHead()`, `useQuery()`, `useStorage()`, `useUpdateEffect()`) belong to one run of the body.** The hooks of the new run start as soon as its content is on the page, after the refs, and what the last run set up ends just before that. Only an `effect()` starts in the body itself, before the one of the last run ends. So for a moment there are two of them. An effect that sets something and puts it back, such as a class on `document.body`, belongs in `useEffect()`, and so does one that sends something: if it reads the signal that the body reads too, both run for the same change.
+- **The options are those of the last run.** In the example another `page` asks for that page, and `onSubmit` saves with the page on the screen.
+- **What a hook starts with counts once**, as the value of `useState()` does: the `initialValues`, `schema`, `validateOn` and `debounceMs` of a form, the `features` of a table, the 1 in `useCounter(1)`. To begin a form with others, call `form.reset(values)` or give the component another `key`.
+- **A bare `signal()` in the body starts over with each run**, like a `let`. So does what a `create…` function makes. Keep state in `useState()`.
+- Two calls of the same hook are told apart by their order, as in React: do not call one of them in an `if`.
 
-`onMount()` runs again after every run of the body. To load data once, use `useEffect(..., [])`. `useQuery()` asks the server again on every run too, unless its data is still fresh: with the default `staleTime` of 0 it never is, so set a `staleTime`. `useFetch()` with a URL asks once for each request. With a promise, as in `useFetch(getUser())`, the body itself asks again in every run: use `useQuery()` there.
+This holds since 0.62. Up to 0.61 only the hooks of `@pyreon/hooks`, `useSubscription()` and `useSSE()` lasted: a form started over with each run, and a body that read `useQuery()` asked the server again and again.
+
+**`onMount()` and `effect()` belong to one run of the body.** The ones of the new run start as soon as its content is on the page, after the refs, and what the last run set up ends just before that. Only an `effect()` starts in the body itself, before the one of the last run ends. So for a moment there are two of them. An effect that sets something and puts it back, such as a class on `document.body`, belongs in `useEffect()`, and so does one that sends something: if it reads the signal that the body reads too, both run for the same change. To load data once, use `useQuery()` or `useEffect(..., [])`, not `onMount()`.
+
+`useFetch()` with a URL asks once for each request. With a promise, as in `useFetch(getUser())`, the body itself asks again in every run: use `useQuery()` there.
 
 `useDebouncedValue()` and `usePrevious()` compare the content of plain objects, lists and dates. A function, a `Map`, a `Set` or an object of a class that the body makes is another one in every run, so the body would run again and again: make it in `useCallback()` or `useMemo()`.
 
-So a `signal()` or a `useForm()` made in such a body starts over with each run. Keep state that has to last in `useState()`, or mark the component with [`nativeCompat()`](/docs/native-compat). A marked component runs once, as in Pyreon, and cannot use the hooks of React.
+A component marked with [`nativeCompat()`](/docs/native-compat) runs once, as in Pyreon, and cannot use the hooks of React.
 
 What `useState()`, `useReducer()` or `useMemo()` makes in its function lasts as long as the component, with the effects, listeners and mount hooks it has set up:
 
@@ -1108,7 +1121,7 @@ async function fetchAndUpdate() {
 
 #### Lifecycle Hooks
 
-`@pyreon/react-compat` does not export `onMount` / `onUnmount` / `onUpdate`. In a React-style component, use `useEffect` (a returned cleanup runs on unmount). Pyreon's own lifecycle hooks come from `@pyreon/core`. They [work here too](#pyreons-own-hooks-in-a-component), once for each run of the body. In a component marked with [`nativeCompat()`](/docs/native-compat) the body runs once, and so do they:
+`@pyreon/react-compat` does not export `onMount` / `onUnmount`. In a React-style component, use `useEffect` (a returned cleanup runs on unmount). Pyreon's own lifecycle hooks come from `@pyreon/core`. They [work here too](#pyreons-own-hooks-in-a-component), once for each run of the body. In a component marked with [`nativeCompat()`](/docs/native-compat) the body runs once, and so do they:
 
 ```tsx
 import { nativeCompat, onMount, onUnmount } from '@pyreon/core'
@@ -1228,7 +1241,7 @@ Hooks work in every component of your app, also where it does not appear as JSX:
 
 Such a component follows React's rule as soon as it uses a hook of React: its body runs again when its state or a context changes, or a prop or signal it reads. Without one it is run as a Pyreon component. A signal does not run its body again, so read signals and queries in a function, `{() => todos.data()?.length}`, as the pages of a new project do. A changed prop runs it again if the body read that prop, unless the body has set something up: an effect, a `computed()`, `onMount`, `useForm`, `useQuery`. A bare `signal()` does not count as that, so next to one read a changing prop in a function too, `{() => props.query.tab}`, or keep that state in `useState`. Development warns when a signal starts over this way.
 
-Pyreon's own functions (`signal()`, `useForm`, `useQuery`) expect a body that runs once. In a component with React hooks, put them in a component of their own, or a changed state makes a new form.
+In a component with React hooks, a form or a query of Pyreon lasts, and a bare `signal()` starts over with each run: see [Pyreon's own hooks in a component](#pyreons-own-hooks-in-a-component).
 
 ### Third-Party React Libraries
 

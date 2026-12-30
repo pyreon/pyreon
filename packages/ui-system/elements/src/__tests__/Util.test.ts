@@ -33,7 +33,7 @@ describe('Util', () => {
     })
 
     it('takes the class values of a plain element, and leaves an accessor to the child', () => {
-      const Child = () => null
+      const Child = (_props: object) => null
       const classOf = (className: unknown) => (Util({ children: Child, className } as never) as VNode).props.className
       const live = () => 'a'
       expect(classOf(['a', false, 'b'])).toBe('a b')

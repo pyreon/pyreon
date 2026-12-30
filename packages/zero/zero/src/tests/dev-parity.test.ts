@@ -39,7 +39,7 @@ const FACTORIES: Record<string, () => PluginOption> = {
   'static-preview.ts': () => staticPreviewPlugin(),
   'host-headers-plugin.ts': () => hostHeadersPlugin({ mode: 'spa' }),
   // `zero()` brings the plugin of the line above along; it is counted there.
-  'vite-plugin.ts': () => flatten(zeroPlugin({ mode: 'ssr' })).filter((p) => p.name !== 'pyreon-zero-host-headers'),
+  'vite-plugin.ts': () => flatten(zeroPlugin({ mode: 'ssr', favicon: false })).filter((p) => p.name !== 'pyreon-zero-host-headers'),
 }
 
 /**

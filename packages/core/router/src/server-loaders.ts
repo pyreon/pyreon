@@ -159,8 +159,8 @@ export type ServerLoadersResult =
  * chain, so the indices map back exactly.
  *
  * The target's initial navigation (its preparation — the route's lazy
- * `search` — then route `redirect`, route middleware, `beforeEnter`,
- * global guards) runs FIRST, exactly as for a server render: create the
+ * `search` — then route `redirect`, the global guards, and the middleware and
+ * `beforeEnter` of each record) runs FIRST, exactly as for a server render: create the
  * router with `url: path`. A preparation that fails (the schema's chunk
  * did not load) answers `{ kind: 'prepareError', error }`. A cancel answers
  * `{ kind: 'denied', status: 403 }`, a guard redirect answers the redirect, a

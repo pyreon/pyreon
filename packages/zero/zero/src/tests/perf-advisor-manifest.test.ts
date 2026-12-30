@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ViteManifest } from '../ssg-modulepreload'
+import type { ViteManifest } from '../client-files'
 import { runAdvisor } from '../perf-advisor/checks'
 import { collectRouteInputsFromManifest } from '../perf-advisor/manifest-inputs'
 import { buildAdvisorArtifact, formatAdvisorReport } from '../perf-advisor/report'
@@ -44,12 +44,14 @@ const SIZES: Record<string, number> = {
   'assets/heavy-DDD.js': 60_000,
   'assets/island-EEE.js': 90_000,
 }
+
 const fileSize = (f: string): number => SIZES[f] ?? 0
 
 const CSS: Record<string, string> = {
   'assets/about.css': '.a{content-visibility:auto}', // CLS footgun
   'assets/entry.css': '.e{color:red}',
 }
+
 const readCss = (files: readonly string[]): string => files.map((f) => CSS[f] ?? '').join('\n')
 
 function collect(jsBudget = 120_000) {

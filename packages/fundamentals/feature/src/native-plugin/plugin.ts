@@ -26,6 +26,7 @@ import {
   tryNamespacedSchemaDefnFromTopLevel,
 } from '@pyreon/validation/native-plugin'
 import {
+  madeName,
   KOTLIN_INT,
   hasDynamicKey,
   kotlinMember,
@@ -388,7 +389,7 @@ const recognizeFeature: TopLevelRecognizer = (node, ctx): ExtItemSpec | undefine
               declarations: [
                 {
                   type: 'VariableDeclarator',
-                  id: { type: 'Identifier', name: schemaStructName(bindingName) },
+                  id: madeName(schemaStructName(bindingName)),
                   init: schemaNode,
                 },
               ],

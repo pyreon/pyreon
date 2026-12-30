@@ -11,6 +11,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isPackageMissing } from '@pyreon/ansi/missing-package'
 import { buildReport } from '../core/report'
 import { tokens } from '../ui/theme'
 import type { LoomSettings } from '../core/config'
@@ -151,19 +152,21 @@ export async function startDevServer(options: DevServerOptions = {}): Promise<De
   try {
     const mod = (await import('vite')) as unknown as { createServer: CreateServer }
     createServer = mod.createServer
-  } catch {
-    throw new Error(NO_VITE)
+  } catch (error) {
+    throw isPackageMissing(error, 'vite') ? new Error(NO_VITE, { cause: error }) : error
   }
 
   let pluginMod: { default?: (o?: unknown) => unknown; pyreon?: (o?: unknown) => unknown }
   try {
     pluginMod = (await import('@pyreon/vite-plugin')) as unknown as typeof pluginMod
-  } catch {
+  } catch (error) {
+    if (!isPackageMissing(error, '@pyreon/vite-plugin')) throw error
     throw new Error(
       NO_VITE.replace(
         'loom dev needs Vite, which is not installed',
         '@pyreon/vite-plugin is not installed',
       ),
+      { cause: error },
     )
   }
   const factory = pluginMod.default ?? pluginMod.pyreon

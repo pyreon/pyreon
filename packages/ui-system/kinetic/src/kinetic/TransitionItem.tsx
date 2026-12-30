@@ -8,7 +8,7 @@ import { animatedElement } from '../animated-element'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { applyReducedMotionEnd } from '../reduced-motion'
-import useTransitionState from '../useTransitionState'
+import { transitionState } from '../useTransitionState'
 import {
   addClasses,
   assignStyle,
@@ -118,12 +118,12 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   const timeout = () => resolveLive(props.timeoutMs) ?? 5000
 
   const reducedMotion = useReducedMotion()
-  const { stage, ref: stateRef, shouldMount, complete } = useTransitionState({
+  const { stage, ref: stateRef, shouldMount, complete, isBuilt } = transitionState({
     show: props.show,
     appear,
   })
 
-  const shown = animatedElement(stage)
+  const shown = animatedElement(stage, isBuilt)
   const elementRef = shown.ref
   // The child's own `ref` (callback or object) is forwarded: `cloneVNode` below
   // sets `ref: mergedRef` over the child's props, which would otherwise drop it.

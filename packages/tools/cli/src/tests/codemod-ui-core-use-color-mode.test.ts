@@ -298,8 +298,8 @@ describe('the reviewed sources', () => {
 })
 
 /** Every layout of an import, with comments in every gap: the other names stay, and the file parses. */
-it('takes the name out of any import', () => {
-  let seed = 7
+it.each([7, 8, 9, 10])('takes the name out of any import, seed %i', (start) => {
+  let seed = start
   const random = (n: number) => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff
 
@@ -317,7 +317,7 @@ it('takes the name out of any import', () => {
     return named && ts.isNamedImports(named) ? named.elements.map((el) => el.name.text).join() : ''
   }
   const wrong: string[] = []
-  for (let i = 0; i < 2000; i++) {
+  for (let i = 0; i < 500; i++) {
     const others = ['PyreonUI', 'init', 'enrichTheme'].slice(0, 1 + random(3))
     const all = others.toSpliced(random(others.length + 1), 0, 'useMode')
     const list = all.map((name, k) => `${name}${gap()}${k < all.length - 1 || random(2) === 1 ? `,${gap()}` : ''}`).join('')

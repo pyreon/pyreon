@@ -1,4 +1,6 @@
 import {
+  BOUND,
+  boundElement,
   topLevelDeclarators,
   unwrapTypeLayers,
   type AstNode,
@@ -77,11 +79,8 @@ export const rocketstylePlugin: CompilerPlugin = {
         const rest = element.attrs.filter(
           (attr) => !(attr.kind === 'attr' && dropped.includes(attr.name)),
         )
-        return {
-          ...element,
-          tag: definition.tag,
-          attrs: [{ kind: 'attr', name: 'style', value: style }, ...rest],
-        }
+
+        return boundElement(definition.tag, definition[BOUND], [{ kind: 'attr', name: 'style', value: style }, ...rest], element.children)
       },
     },
   },

@@ -44,8 +44,8 @@ interface BatchState {
   r: boolean
   /** Current inline recursion depth of `propagateLazyDirty`. */
   c: number
-  /** 0: no flush is running. 1: a flush. 2: a flush, in an effect pass. 3: nothing runs, a run that is called only answers (`_placeOf`). */
-  f: 0 | 1 | 2 | 3
+  /** 0: no flush is running. 1: a flush. 2: a flush, in an effect pass. */
+  f: 0 | 1 | 2
   /** The owner of what is created now: the innermost `effect()` (or text slot) that is running. */
   o: Owner | null
   /** The stamp of an owner found clear since the last booking (see `EQ`), or -1: none is. */
@@ -75,6 +75,11 @@ interface BatchState {
    * one that threw. There only while something has.
    */
   w: ((run: (() => unknown) | null, other?: (() => unknown) | null) => void) | null
+  /**
+   * There only while content leaves (./rest). Does this run rest? Without an owner it is asked about something that failed:
+   * does nobody need it now? And for the moment in which a run is called only to answer (`_placeOf`).
+   */
+  l: ((run: QueuedEffect | LazyTarget | undefined, owner?: Owner | null, place?: unknown) => boolean) | null
   /** How often something was read that the server cannot know (./browser-signal). Only compared: did this content read one? */
   u: number
   /** Something threw while nobody heard it: `resetScope()` may be loaded long after, and cannot ask what is broken. */
@@ -84,9 +89,10 @@ interface BatchState {
    * one. `at` is where a computed without a reader was read. Says whether a boundary took it.
    */
   x: ((err: unknown, part: PagePart, at?: Answer) => boolean) | null
-  /** What a run that was called to answer has answered. */
+  /** Not `null` while a run is called only to answer: what it has answered (`_placeOf`). */
   q: Answer | null
 }
+
 /** What a run answers when it is asked where it belongs: the owner of its content, and the context it was made in. */
 export type Answer = readonly [owner?: Owner | null | undefined, place?: unknown]
 
@@ -105,6 +111,7 @@ export const _b: BatchState = {
   h: null,
   t: null,
   w: null,
+  l: null,
   u: 0,
   e: false,
   x: null,
@@ -158,6 +165,7 @@ export interface OwnerToBe {
 
 /** What content belongs to. */
 export type Owner = QueuedEffect | OwnerToBe
+
 export interface QueuedEffect {
   (): void
   _eq?: number
@@ -359,17 +367,11 @@ export function enqueueEagerRefresh(refresh: () => void): void {
 
 /**
  * Did `run` have to wait for an owner? Then it has been taken care of (run after
- * its owners, or queued for the next pass) and the caller returns. The same when it is only asked where it belongs
- * (`_placeOf`).
+ * its owners, queued for the next pass, or kept because its content rests) and the caller returns. The same when it
+ * is only asked where it belongs (`_placeOf`).
  */
 export function _waits(owner: Owner | null | undefined, run: QueuedEffect, place?: unknown): boolean {
-  if (_b.f === 3) {
-    _b.q = [owner, place]
-
-    return true
-  }
-
-  return _b.f !== 0 && !!owner && owner._eq !== _b.v && runOwners(owner, run)
+  return (_b.f !== 0 && !!owner && owner._eq !== _b.v && runOwners(owner, run)) || (_b.l !== null && _b.l(run, owner, place))
 }
 
 function runOwners(owner: Owner, run: QueuedEffect): boolean {
@@ -518,26 +520,33 @@ function readerFailed(run: QueuedEffect, err: unknown): void {
 }
 
 /**
- * @internal Where a binding or an effect was made: the error boundary around it is found there. Empty for one that is
- * over.
+ * @internal Where a binding or an effect was made: its owner, and its context. The error boundary around it is found
+ * there. Empty for one that is over.
  *
  * A run keeps its context in its closure, because a field on each binding would cost an allocation. So it is called
  * here, in a state in which it does nothing but answer. Never for a listener of the application (`_l`), and only when
  * no update is running.
  */
 export function _placeOf(run: QueuedEffect): Answer {
-  let answer: Answer | null = null
-  _b.f = 3
+  const rests = _b.l
+  let answer: Answer = (_b.q = [])
+  _b.l = answers
   try {
     run()
     answer = _b.q
   } catch {
     // It ran instead of answering. The state goes back all the same: no binding of the page runs in this one.
   }
-  _b.f = 0
+  _b.l = rests
   _b.q = null
 
-  return answer ?? []
+  return answer
+}
+
+const answers: NonNullable<BatchState['l']> = (_run, owner, place) => {
+  _b.q = [owner, place]
+
+  return true
 }
 
 /**

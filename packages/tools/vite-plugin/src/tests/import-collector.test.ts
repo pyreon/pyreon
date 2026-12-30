@@ -61,8 +61,8 @@ describe('_handleSsrRequest (L1089-1124)', () => {
       setHeader(k: string, v: string) {
         sent.headers[k] = v
       },
-      end(s: string) {
-        sent.body = s
+      end(s: string | Uint8Array) {
+        sent.body = typeof s === 'string' ? s : new TextDecoder().decode(s)
         sent.status = (res as { statusCode: number }).statusCode
       },
     }
@@ -70,7 +70,9 @@ describe('_handleSsrRequest (L1089-1124)', () => {
   }
 
   it('calls next() when entry has no callable handler/default (L1100-1102)', async () => {
+    const warnings: string[] = []
     const server = {
+      config: { logger: { warnOnce: (message: string) => warnings.push(message) } },
       async ssrLoadModule() {
         return { somethingElse: 'not-a-function' }
       },
@@ -80,16 +82,18 @@ describe('_handleSsrRequest (L1089-1124)', () => {
       nextCalled = true
     })
     expect(nextCalled).toBe(true)
+    expect(warnings).toEqual([expect.stringContaining('`/entry.ts` exports no `handler` function')])
   })
 
   it('invokes handler + writes html with status + headers (L1105-1124)', async () => {
     const server = {
+      config: { base: '/' },
       async ssrLoadModule() {
         return {
           handler: () =>
             new Response('<html>ok</html>', {
               status: 200,
-              headers: { 'x-custom': 'pyreon' },
+              headers: { 'content-type': 'text/html', 'x-custom': 'pyreon' },
             }),
         }
       },

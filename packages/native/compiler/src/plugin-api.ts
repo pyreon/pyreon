@@ -120,7 +120,6 @@ export type {
   IdentifierLowering,
   IntrinsicLowering,
   RefModifierLowering,
-  MemberExprIR,
   MemberReadLowering,
   ReceiverAssignSite,
   ReceiverLowering,
@@ -152,6 +151,9 @@ export {
   topLevelDeclarators,
   unwrapTypeLayers,
 } from './plugin-ast'
+export { BOUND, type AppDeclaration, type Binding, type Meaning, bindingOf, boundElement, boundIdentifier, madeElement, madeIdentifier } from './binding'
+export { inPlaceOf, madeName, namedTag, parsedBinding } from './parsed-binding'
+export { cloneIr } from './source-location'
 export { forEachExpr } from './expr-walk'
 export { nilKind, nilWarningTag, writtenNil, type NilKind, type NilWarningCode } from './nil-kind'
 export { accessorBody } from './block-accessor-lift'

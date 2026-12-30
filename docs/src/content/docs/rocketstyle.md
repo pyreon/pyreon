@@ -180,7 +180,7 @@ Keep this order. The selectors are equally strong, so the last one that matches 
 
 ### The property names
 
-The property names come from [unistyle](/docs/unistyle). Most are the CSS names in camel case, and there are short forms such as `paddingX`. The group comes first: `borderWidthTop`, not `borderTopWidth`. A name that unistyle does not know writes no CSS. TypeScript can [find some wrong names](#check-the-property-names).
+The property names come from [unistyle](/docs/unistyle). Most are the CSS names in camel case, and there are short forms such as `paddingX`. A name with a hyphen is written as it is, so you can set a CSS variable: `'--gap': '8px'`. A name that is no CSS property writes no CSS, and the console names it in development. TypeScript can [find some wrong names](#check-the-property-names).
 
 ## The Factory
 
@@ -505,7 +505,7 @@ const StyledMenuIcon = MenuIcon.styles(
 
 A `consumer` can also choose the `state`, `size` or `variant` of its component, for example `consumer: (ctx) => ctx(({ pseudo }) => ({ state: pseudo.hover ? 'active' : 'idle' }))`. The choice follows the parent, and the component's own prop wins over it.
 
-The provider shares the state with its children. For the look of the row itself, use the `hover` group.
+For the look of the row itself, use its `hover`, `focus` and `active` groups. In a `.styles()` of its own, `$rocketstate.pseudo` has its state as well, for what a group cannot say. Since 0.62. In 0.61 a provider does not follow its own mouse there. `pseudo.focus` is also on after a click, so a focus ring belongs into the `focus` group.
 
 ## Dark/Light Mode
 
@@ -736,7 +736,7 @@ This is the `collapse` option of `@pyreon/vite-plugin`. It is off by default. `c
 
 **A value for `tablet` has no effect, or the CSS contains `NaNrem`.** The theme has no screen size with that name. A theme without `breakpoints` has the default ones: `xs`, `sm`, `md`, `lg`, `xl` and `xxl`. Add your own to the theme that you pass to `PyreonUI`: `breakpoints: { phone: 0, tablet: 700 }`.
 
-**One property has no effect.** Check its name: `borderWidthTop`, not `borderTopWidth`. See [How values become CSS](#how-values-become-css).
+**One property has no effect.** Check its name. In development the console names a key that is no CSS property. In 0.61 some properties have no key: write `borderWidthTop`, not `borderTopWidth`. See [How values become CSS](#how-values-become-css).
 
 **The factory got a tag name.**
 
