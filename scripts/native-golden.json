@@ -3272,14 +3272,14 @@
       "warnings": 0
     },
     "golden-fixture:http-03.tsx|swift": {
-      "sha": "9e32641c83a1abc1effb69ea1cc00202e1156db9368247cdad3aff170c273e2f",
-      "bytes": 0,
-      "warnings": 1
+      "sha": "a2d661d9c8533c71a7caae4950fcffe742aea88bada37f0d0ac453a6b80b3c88",
+      "bytes": 662,
+      "warnings": 0
     },
     "golden-fixture:http-03.tsx|kotlin": {
-      "sha": "9e32641c83a1abc1effb69ea1cc00202e1156db9368247cdad3aff170c273e2f",
-      "bytes": 0,
-      "warnings": 1
+      "sha": "81118a1253a196bbe96fdbd9d1a399f0497211678419bfa9d3fbea4731f3ed91",
+      "bytes": 858,
+      "warnings": 0
     },
     "golden-fixture:http-04.tsx|swift": {
       "sha": "0e9699d59aed761184fd250074db20fb3df6dcaa40793fbf9887bfa6072e0c18",
