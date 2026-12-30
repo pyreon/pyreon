@@ -12757,7 +12757,7 @@ function kotlinFieldNextList(c: InPlaceCall, args: readonly string[]): InPlaceFo
     case 'reverse':
       return args.length === 0 ? { stmt: `${obj}.reversed()`, value: obj } : undefined
     case 'fill': {
-      if (args.length === 1) return { stmt: `run { val v = ${args[0]!}; List(${obj}.size) { v } }`, value: obj }
+      if (args.length === 1) return { stmt: `run { val pyreonFill = ${args[0]!}; List(${obj}.size) { pyreonFill } }`, value: obj }
       const filled = kotlinRangedFill(c, args)
 
       return filled === undefined ? undefined : { stmt: filled, value: obj }

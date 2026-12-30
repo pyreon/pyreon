@@ -7117,7 +7117,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             if (e.args.length >= 1 && e.args.length <= max) {
               const fn = prop === 'substr' ? 'pyreonSubstr' : 'pyreonCodePointAt'
               const idx = e.args.map((a, i) => swiftIndexArg(a, argExprs[i]!)).join(', ')
-              if (objDot === '?.') return `${obj}.${prop === 'substr' ? 'map' : 'flatMap'} { ${fn}($0, ${idx}) }`
+              if (objDot === '?.') return `${obj}.${prop === 'substr' ? 'map' : 'flatMap'} { pyreonOwn in ${fn}(pyreonOwn, ${idx}) }`
 
               return `${fn}(${obj}, ${idx})`
             }
@@ -7128,7 +7128,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             if (e.args.length <= 1) {
               const rest = argExprs.map((a) => `, ${a}`).join('')
 
-              return objDot === '?.' ? `${obj}.map { pyreonNormalize($0${rest}) }` : `pyreonNormalize(${obj}${rest})`
+              return objDot === '?.' ? `${obj}.map { pyreonOwn in pyreonNormalize(pyreonOwn${rest}) }` : `pyreonNormalize(${obj}${rest})`
             }
             break
           case 'toLocaleLowerCase':
@@ -7146,7 +7146,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             if (e.args.some((a) => a.kind === 'spread')) break
             if (e.args.length > 2) warnPushFit(e.callee.object, e.args.slice(2), _exprInferCtx)
             const rest = swiftSpliceArgs(e, e.args.map((a) => emitSwiftExpr(a, indent)))
-            if (objDot === '?.') return `${obj}.map { pyreonToSpliced($0, ${rest}) }`
+            if (objDot === '?.') return `${obj}.map { pyreonOwn in pyreonToSpliced(pyreonOwn, ${rest}) }`
 
             return `pyreonToSpliced(${obj}, ${rest})`
           }
@@ -7155,7 +7155,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             if (e.args.length !== 2 || recvKind !== 'array') break
             warnPushFit(e.callee.object, e.args.slice(1), _exprInferCtx)
             const rest = `${swiftIndexArg(e.args[0]!, argExprs[0]!)}, ${emitSwiftExpr(e.args[1]!, indent)}`
-            if (objDot === '?.') return `${obj}.map { pyreonWith($0, ${rest}) }`
+            if (objDot === '?.') return `${obj}.map { pyreonOwn in pyreonWith(pyreonOwn, ${rest}) }`
 
             return `pyreonWith(${obj}, ${rest})`
           }
@@ -7296,7 +7296,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               if (atBase?.kind === 'string') {
                 const at = swiftIndexArg(e.args[0]!, argExprs[0]!)
 
-                return objDot === '?.' ? `${obj}.flatMap { pyreonStringAt($0, ${at}) }` : `pyreonStringAt(${obj}, ${at})`
+                return objDot === '?.' ? `${obj}.flatMap { pyreonOwn in pyreonStringAt(pyreonOwn, ${at}) }` : `pyreonStringAt(${obj}, ${at})`
               }
               const i = argExprs[0]!
               const resolved = `(${i} < 0 ? ${obj}${objDot}count + (${i}) : (${i}))`
