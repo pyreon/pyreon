@@ -257,9 +257,9 @@ export type Order = { id: string; customer: Customer }
     })
     const swift = transform(q.source, { target: 'swift', filename: q.path })
     expect(swift.warnings).toEqual([])
-    expect(swift.code).toMatch(/struct Order: Codable, Equatable, Hashable \{[^}]*let customer: Customer\n/)
-    expect(swift.code).toMatch(/struct Customer: Codable[^{]*\{[^}]*let name: String/)
-    expect(swift.code).toMatch(/struct Customer_App: Codable[^{]*\{[^}]*let id: Int/)
+    expect(swift.code).toMatch(/struct Order: Codable \{[^}]*var customer: Customer\n/)
+    expect(swift.code).toMatch(/struct Customer: Codable \{\s*var name: String/)
+    expect(swift.code).toMatch(/struct Customer_App: Codable \{\s*var id: Int/)
   })
 })
 
