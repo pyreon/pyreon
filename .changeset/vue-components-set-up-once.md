@@ -28,8 +28,46 @@ const Counter = defineComponent({
 
 The layer is compared with Vue 3.5 by pages that run in both. It is made for moving an app over step by step and does not save bytes: a page with one counter is about 28 KB (gzip) with it, 22 KB with Vue and 17 KB written in Pyreon.
 
-Upgrade: manual — three things are as in Vue now, so code that was written for Vue has them already:
+Upgrade: manual — three things are as in Vue now, so code that was written for Vue has them already.
 
-- **`setup()` does not run again.** What stands in it is read once: `const { label } = props` and `const text = count.value + ' items'` keep their first value. Read `props.label` in the render function, and make a `computed()` of the text. A component that returns its elements without a render function runs again as a whole, as before.
-- **The elements and the children stay.** Code that waited for new ones, such as an `onMounted()` that ran after each render of a parent, belongs into `onUpdated()` or a `watch()`. To start a child over, give it another `key`.
-- **`ref()` follows what is inside its object.** Use `shallowRef()` for an object of another library or a large list that you only replace. Its value is a proxy: compare objects with `toRaw()`.
+**`setup()` runs once.** What stands in it is read once: read a prop in the render function, and make a `computed()` of a value that follows a `ref`.
+
+```tsx
+// before
+setup(props) {
+  const { label } = props
+  const text = `${count.value} items`
+
+  return () => <p>{label}: {text}</p>
+}
+// after
+setup(props) {
+  const text = computed(() => `${count.value} items`)
+
+  return () => <p>{props.label}: {text.value}</p>
+}
+```
+
+A component that returns its elements without a render function runs again as a whole, as before.
+
+**The elements and the children stay.** `onMounted()` runs once. Work for every change belongs into a `watch()` or `onUpdated()`, and another `key` starts a child over.
+
+```tsx
+// before: ran again with every render of the parent
+onMounted(() => load(props.id))
+return () => <Editor document={props.id} />
+// after
+watch(() => props.id, load, { immediate: true })
+return () => <Editor key={props.id} document={props.id} />
+```
+
+**`ref()` follows what is inside its object.** Its value is a proxy. Take `shallowRef()` for an object of another library, or for a large list that you only replace, and compare objects with `toRaw()`.
+
+```tsx
+// before
+const chart = ref(null)
+const isSelected = selected.value === row
+// after
+const chart = shallowRef(null)
+const isSelected = toRaw(selected.value) === toRaw(row)
+```
