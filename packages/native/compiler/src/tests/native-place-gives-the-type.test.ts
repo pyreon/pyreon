@@ -74,6 +74,7 @@ export function List() {
   const by: Record<string, Fmt> = { x: (n) => 'x' + n }
   const acts: Act[] = [{ label: 'add', run: (n) => last.set('add' + n) }, { label: 'none', run: () => last.set('') }]
   const write: (a: string, b: number) => void = (a) => how.set((n) => a + n)
+  const labelOf = (m: Mode): string => (m === 'grid' ? 'G' : 'L')
 
   return (
     <Stack>
@@ -85,7 +86,7 @@ export function List() {
       <Button onPress={() => { write('z', 1); chosen.set((n) => 'w' + n) }}>write</Button>
       <Text>{own[0]!(1) + FMTS[1]!(2) + BY['a']!(3) + by['x']!(1) + all()[0]!(4) + how()(2)}</Text>
       <Text>{chosen()?.(2)}</Text>
-      <Text>{textFor((m) => m)}{last()}{mode()}</Text>
+      <Text>{textFor((m) => m)}{last()}{mode()}{labelOf('grid')}</Text>
     </Stack>
   )
 }`
@@ -136,12 +137,12 @@ describe('a component with functions and operators in every place', () => {
     const swift = emit(FUNCTIONS, 'swift')
     for (const text of [
       'let FMTS: [(Int) -> String] = [{ n in "a" + String(n) }, { _ in "b" }]', 'f(.grid)', 'onMode(.grid)', 'format: { n in "nr " + String(n) }', 'onPick: { id, _ in last = "p" + String(id) }', 'onLabel: { m in m.rawValue }',
-      'run: { n in last = "add" + String(n) }', 'textFor({ m in m.rawValue })', 'chosen = { n in "w" + String(n) }',
+      'run: { n in last = "add" + String(n) }', 'labelOf(.grid)', 'textFor({ m in m.rawValue })', 'chosen = { n in "w" + String(n) }',
     ]) expect(swift).toContain(text)
     const kotlin = emit(FUNCTIONS, 'kotlin')
     for (const text of [
       'val FMTS: List<(Long) -> String> = listOf({ n -> "a" + (n).toString() }, { _ -> "b" })', 'f(Mode.grid)', 'onMode(Mode.grid)', 'format = { n -> "nr " + (n).toString() }',
-      'onPick = { id, _ -> last = "p" + (id).toString() }', 'onLabel = { m -> m.rawValue }', 'run = { n -> last = "add" + (n).toString() }', 'textFor({ m -> m.rawValue })', 'chosen = { n -> "w" + (n).toString() }',
+      'onPick = { id, _ -> last = "p" + (id).toString() }', 'onLabel = { m -> m.rawValue }', 'run = { n -> last = "add" + (n).toString() }', 'labelOf(Mode.grid)', 'textFor({ m -> m.rawValue })', 'chosen = { n -> "w" + (n).toString() }',
     ]) expect(kotlin).toContain(text)
   })
 

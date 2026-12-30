@@ -234,12 +234,17 @@ class Pass {
     })
   }
 
-  /** The arguments of a call of a function value, which has no declaration that the emitters could look up. */
+  /** The arguments of a call that the emitters cannot look up: of a function value, and of a function of the component. */
   private argumentsOfValue(e: Call, types: readonly (TypeIR | undefined)[], ctx: InferenceCtx): void {
     const callee = unparenExpr(e.callee)
     const isLocal = callee.kind === 'identifier' && ctx.locals.has(callee.name)
+    const declared = callee.kind === 'identifier' && !isLocal ? this.functions.get(callee.name) : undefined
+    if (declared !== undefined) {
+      if (declared !== this.fileFunctions.get(declared.name)) recordArgumentTypes(e, types)
+
+      return
+    }
     if (!isLocal && functionTypes(inferType(callee, ctx)).length !== 1) return
-    if (callee.kind === 'identifier' && !isLocal && this.functions.has(callee.name)) return
     // Natively a function value is given every argument it takes.
     while (e.args.length < types.length && typeIsOptional(types[e.args.length] ?? { kind: 'unknown' })) e.args.push({ kind: 'literal', value: null, undefined: true })
     recordArgumentTypes(e, types)
