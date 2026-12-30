@@ -8,6 +8,15 @@ import { releaseRef } from './teardown'
 
 export const EVENT_RE = /^on[A-Z]/
 
+export type Ref = ((value: unknown) => unknown) | { current: unknown }
+
+/** The function tells `ref` that the value is gone. One that gave back a cleanup gets that call instead of `null`. */
+export function giveRef(ref: Ref, value: unknown): () => void {
+  const cleanup = typeof ref === 'function' ? ref(value) : void (ref.current = value)
+
+  return typeof cleanup === 'function' ? (cleanup as () => void) : () => releaseRef(ref)
+}
+
 /** A prop as written. A live one (a getter) is its function: it must not be read once. */
 export function raw(props: Props, key: string): unknown {
   const d = Object.getOwnPropertyDescriptor(props, key)
@@ -67,14 +76,12 @@ export class Holes {
     return typeof first === 'function' ? give : Object.defineProperty({}, 'current', { get: () => this.given, set: give })
   }
 
-  /** The element is for this `ref` now. One that gave back a cleanup gets that call instead of `null`, as an element does it. */
+  /** What the component gave is for this `ref` now. */
   moveRef(to: unknown): void {
     const { given, take } = this
     this.take = null
     take?.()
-    if (given == null || !to) return
-    const cleanup: unknown = typeof to === 'function' ? to(given) : void ((to as { current: unknown }).current = given)
-    this.take = typeof cleanup === 'function' ? (cleanup as () => void) : () => releaseRef(to)
+    if (given != null && to) this.take = giveRef(to as Ref, given)
   }
 
   /** Each function of a render is another value. Who follows the children reads the new one, anybody else has the old one. */

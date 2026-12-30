@@ -12,7 +12,7 @@ Repaired for apps that are written for React or Preact: what stands in our compo
 - A list finds its items by their `key`, or by `by` of its data, also with `wrapComponent`.
 - The trigger and the content of an `Overlay` stay as well when they are functions that stand in the JSX.
 - A component of `rocketstyle()` keeps its hover, focus and pressed styles when the app renders again.
-- A component that is marked with `nativeCompat` follows a `ref` that changes, a prop that goes and comes back, and a function as its children.
+- A component that is marked with `nativeCompat` follows a `ref` that changes, a prop that goes and comes back, and a function as its children. A `ref` function that returns a cleanup gets that call when the element goes.
 
 In every app: when `beforeContent` or `afterContent` of an `Element` changes, the content between them stays as it is. Before, it was made again with each value.
 

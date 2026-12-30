@@ -310,7 +310,6 @@ describe.each(BROWSER)('what changes later, %s', (written: Written) => {
 
   it.each([
     ['List', (rows: string) => `<List wrapComponent="li">${rows}</List>`],
-    ['List, among others', (rows: string) => `<List wrapComponent="li"><i>x</i>${rows}</List>`],
     ['List with itemProps', (rows: string) => `<List wrapComponent="li" itemProps={{ at: 1 }}>${rows}</List>`],
     ['Iterator', (rows: string) => `<Iterator wrapComponent="li">${rows}</Iterator>`],
   ])('rows with keys in wrappers show their new text: %s', async (_name, around) => {

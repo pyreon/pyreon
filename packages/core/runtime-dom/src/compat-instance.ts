@@ -49,12 +49,11 @@ import {
 import { isCapture, startSelect } from './compat-dom'
 import { type Field, keepDefault, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
-import { EVENT_RE, Holes, isSame, raw } from './compat-props'
+import { EVENT_RE, giveRef, Holes, isSame, raw, type Ref } from './compat-props'
 import { endHooks, endRun, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
 import { clearContent } from './portal-targets'
-import { releaseRef } from './teardown'
 
 type Cleanup = () => void
 type Hydrate = Parameters<LiveFragment['_hydrate']>[3]
@@ -726,20 +725,15 @@ function capture(s: Slot, key: string): void {
   s.n!.addEventListener(key.slice(2, -7).toLowerCase(), (e) => (s.p?.[key] as ((e: Event) => void) | undefined)?.(e), true)
 }
 
-type Ref = ((el: Node | null) => unknown) | { current: unknown } | null | undefined
-
 /** Refs are effects of the element: set once the DOM is in place. */
 function attach(s: Slot): void {
-  const { ref } = (s.v as VNode).props as { ref?: Ref }
+  const { ref } = (s.v as VNode).props as { ref?: Ref | null }
   if (!ref) return
   const el = s.n
   const e: CompatEffect = {
     when: LAYOUT,
     owner: null,
-    fn: () => {
-      const cleanup = typeof ref === 'function' ? ref(el) : void (ref.current = el)
-      return typeof cleanup === 'function' ? cleanup : () => releaseRef(ref)
-    },
+    fn: () => giveRef(ref, el),
   }
   s.w!.ref = e
   queues[LAYOUT].push(e)
