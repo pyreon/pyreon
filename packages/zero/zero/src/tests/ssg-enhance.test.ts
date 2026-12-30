@@ -123,14 +123,14 @@ describe('linkStylerCss', () => {
 
   it('writes the bare CSS, and puts a link in the place of the tag', async () => {
     expect(await link(rules + rest)).toEqual({
-      head: `<link rel="stylesheet" href="/1.css">${rest}`,
+      head: `<link rel="stylesheet" data-pyreon-styler href="/1.css">${rest}`,
       files: ['.a{color:red}'],
     })
   })
 
   it('the variables of the theme have a file of their own, in front of the rules', async () => {
     expect(await link(`<meta>${vars}${rules}${rest}`)).toEqual({
-      head: `<meta><link rel="stylesheet" data-pyreon-vars href="/1.css"><link rel="stylesheet" href="/2.css">${rest}`,
+      head: `<meta><link rel="stylesheet" data-pyreon-vars href="/1.css"><link rel="stylesheet" data-pyreon-styler href="/2.css">${rest}`,
       files: [':root{--a: 1px}', '.a{color:red}'],
     })
   })
@@ -144,7 +144,7 @@ describe('linkStylerCss', () => {
 
   it('keeps an empty tag behind the rules, where the client adds its later ones', async () => {
     expect((await link(vars + rules + rest, true)).head).toBe(
-      `<link rel="stylesheet" data-pyreon-vars href="/1.css"><link rel="stylesheet" href="/2.css"><style data-pyreon-styler=""></style>${rest}`,
+      `<link rel="stylesheet" data-pyreon-vars href="/1.css"><link rel="stylesheet" data-pyreon-styler href="/2.css"><style data-pyreon-styler=""></style>${rest}`,
     )
   })
 

@@ -36,10 +36,12 @@ interface Options {
   policy?: string
   /** What happens to the file with the variables. */
   variables?: 'missing' | 'unreachable'
+  /** Takes the links of the CSS files out of the page. */
+  withoutFiles?: boolean
 }
 
 /** Opens a page, and returns the messages about a style that the browser refuses. */
-const open = async (page: Page, path: string, { policy, variables }: Options = {}): Promise<string[]> => {
+const open = async (page: Page, path: string, { policy, variables, withoutFiles }: Options = {}): Promise<string[]> => {
   const refused: string[] = []
   page.on('console', (message) => {
     if (message.text().includes('Content Security Policy')) refused.push(message.text())
@@ -56,6 +58,9 @@ const open = async (page: Page, path: string, { policy, variables }: Options = {
     if (request.isNavigationRequest()) {
       file = /<link rel="stylesheet" data-pyreon-vars href="[^"]*(\/assets\/[^"]+)"/.exec(await response.text())?.[1]
       if (policy) Object.assign(headers, { 'content-security-policy': policy })
+      if (withoutFiles) {
+        return route.fulfill({ response, headers, body: (await response.text()).replace(/<link rel="stylesheet"[^>]*>/g, '') })
+      }
     }
 
     return route.fulfill({ response, headers })
@@ -125,29 +130,26 @@ const EMPTY_STYLE = "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='"
 for (const hash of [false, true]) {
   // What `docs/src/content/docs/ssg.md` says about such a policy.
   test(`under style-src without inline styles, ${hash ? 'with' : 'without'} the hash of an empty text`, async ({ page }) => {
-    await open(page, '/', { policy: hash ? `${strict()} ${EMPTY_STYLE}` : strict() })
-    if (hash || !isElsewhere()) {
-      await changeTheme(page)
-    } else {
-      // The file cannot be changed and a `<style>` not added: the variables of the server stay.
-      await waitForHydration(page)
-      await page.getByTestId('switch').click()
-      await expect(page.getByTestId('theme')).toHaveText('night')
-      expect(await look(page)).toEqual(DAY)
-      await expect(page.locator(VARIABLES)).toHaveCount(1)
-    }
+    const refused = await open(page, '/', { policy: hash ? `${strict()} ${EMPTY_STYLE}` : strict() })
+    await changeTheme(page)
+    await expect(page.locator(VARIABLES)).toHaveCount(isElsewhere() ? 0 : 1)
     // A component whose rule is in no file, so the browser has to add it (#5538).
     await page.getByTestId('more').click()
     const late = page.getByTestId('late')
     await expect(late).toBeVisible()
     const color = () => late.evaluate((element) => getComputedStyle(element).color)
-    if (hash) {
-      expect(await color()).toBe(DAY.text)
-      await page.getByTestId('switch').click()
-      await expect(page.getByTestId('theme')).toHaveText('night')
-      expect(await color()).toBe(NIGHT.text)
-    } else {
-      expect(await color()).toBe('rgb(0, 0, 0)')
-    }
+    expect(await color()).toBe(DAY.text)
+    await page.getByTestId('switch').click()
+    await expect(page.getByTestId('theme')).toHaveText('night')
+    expect(await color()).toBe(NIGHT.text)
+    // The one element that the styler tries to add. Without it the rules go into the file, if a script may change that.
+    expect(refused).toHaveLength(hash ? 0 : 1)
+    expect(await page.evaluate(() => document.adoptedStyleSheets.length > 0)).toBe(!hash && isElsewhere())
   })
 }
+
+test('under style-src without inline styles, a page without the files has all of its styles from the browser', async ({ page }) => {
+  await open(page, '/', { policy: strict(), withoutFiles: true })
+  await changeTheme(page)
+  await expect(page.locator('link[rel="stylesheet"]')).toHaveCount(0)
+})

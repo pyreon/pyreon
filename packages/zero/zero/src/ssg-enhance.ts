@@ -139,14 +139,14 @@ export function injectViewTransitions(html: string): string {
 /**
  * The styler's tags in a page: the variables of the theme (from
  * `init({ cssVariables: true })`), then the rules. The client looks for the
- * marker of the first one, also on a link, to replace the variables when the
- * theme changes.
+ * markers, also on a link: to replace the variables when the theme changes, and
+ * to add rules to the file where a policy refuses a `<style>`.
  */
 const RULES_TAG = '<style data-pyreon-styler'
 
 const STYLER_TAGS = [
   ['<style data-pyreon-vars', '<link rel="stylesheet" data-pyreon-vars'],
-  [RULES_TAG, '<link rel="stylesheet"'],
+  [RULES_TAG, '<link rel="stylesheet" data-pyreon-styler'],
 ] as const
 
 /**

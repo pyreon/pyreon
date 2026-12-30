@@ -876,6 +876,16 @@ const html = sheet.getStyleTag(nonce)
 
 (Client-side CSSOM `insertRule` is CSP-exempt regardless, so this only matters for the SSR-inlined `<style>` and the initial client `<style>` element.)
 
+#### Without a nonce (`style-src 'self'`)
+
+Since 0.63 the styler also works where the policy has no nonce for it. If the browser refuses the `<style>` that the styler creates, the styler writes its rules into a `CSSStyleSheet` in `document.adoptedStyleSheets`, or into the linked file of a [static page](/docs/ssg#under-style-src-self). Such a policy allows both. There is nothing to set. It covers a page that only the browser renders and a component that is not on a prerendered page.
+
+- **Order.** Such a sheet comes after every other sheet of the page. A rule of the styler without a layer (a plain `styled()`) therefore wins over your own CSS file at equal specificity, also where the file comes after the `<style>` of the styler on a page without the policy. The hash in the next point keeps that place. The order of the layers stays the same, and your global styles still win over the theme variables of `init({ cssVariables: true })`. A static page with its CSS in files (`ssg.cssMode: 'asset'`) has no such difference: the rules go into the linked file.
+- **One message.** The browser reports the refused element once in the console, and to `report-to` if the policy has it. Add the hash of an empty text to `style-src`, and it accepts the element: `'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='`. It allows only a `<style>` without content.
+- **Your own list.** If your app sets `document.adoptedStyleSheets`, add to the list instead of replacing it.
+
+A `<style>` or a `style="…"` attribute in the HTML of the server is still refused under such a policy. See [Critical CSS](/docs/ssg#under-style-src-self) for static pages.
+
 ### `sheet.reset()`
 
 Clears the dedup cache Maps, the SSR rules buffer and the registry of module-level keyframes and static global styles. It does **not** remove any CSS rule already injected into a live `<style>` element on the client, nor the element itself. Use it for test isolation and teardown.

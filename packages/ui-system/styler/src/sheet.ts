@@ -167,12 +167,12 @@ const DEFAULT_MAX_CACHE_SIZE = 10000
 /** The server writes a `<style>`. A static page can have the CSS in a file. */
 type RootVarsElement = HTMLStyleElement | HTMLLinkElement
 
-/** Whether the rules can be changed: the browser hides the ones of a file from another origin. */
-const isWritable = ({ sheet }: RootVarsElement): boolean => {
+/** The sheet of an element, if its rules can be changed: the browser hides the ones of a file from another origin. */
+const sheetOf = (el: RootVarsElement | null): CSSStyleSheet | null | undefined => {
   try {
-    return !!sheet?.cssRules
+    return el?.sheet?.cssRules && el.sheet
   } catch {
-    return false
+    return null
   }
 }
 
@@ -296,6 +296,17 @@ const HELD = `${PREFIX}-_`
 // element, and must not remove what the first one counts on.
 const taken = /* @__PURE__ */ new WeakSet<RootVarsElement>()
 
+/**
+ * A CSS sheet without an element, for a page whose policy refuses the `<style>` of a
+ * script (`style-src 'self'`, no nonce). It comes after every sheet of the document.
+ */
+const adopt = (doc: Document): CSSStyleSheet => {
+  const sheet = new CSSStyleSheet()
+  doc.adoptedStyleSheets.push(sheet)
+
+  return sheet
+}
+
 export class StyleSheet {
   // Every key that has its rules in this sheet, in the order they were written, with
   // the class of the level below (`insertLevels`): '' when there is none, `undefined`
@@ -341,9 +352,9 @@ export class StyleSheet {
   }
 
   // Client only: the root variables that are applied (`setRootVariables`), and
-  // their element. Both are unset until the first call.
+  // the CSS sheet that holds them. Both are unset until the first call.
   private rootVarsCss: string | undefined
-  private rootVarsEl: RootVarsElement | undefined
+  private rootVarsSheet: CSSStyleSheet | undefined
 
   // SSR only: the final rule text per cache key, so a request whose render
   // references a class the instance-wide `cache` already knows can still push
@@ -531,10 +542,13 @@ export class StyleSheet {
       = document.querySelector<HTMLStyleElement>(`style[${ATTR}]`)
         ?? document.head.appendChild(this.createStyle(document, ATTR))
     const mine = !taken.has(el)
+    // Refused by the policy: on a page whose rules are in a file (`ssg.cssMode: 'asset'`)
+    // they go there, which a script may do. It is the place that the element would have.
+    const own = el.sheet ?? sheetOf(document.querySelector(`link[${ATTR}]`)) ?? adopt(document)
     this.styleEl = el
-    this.sheet = el.sheet
+    this.sheet = own
     // The styles of a streamed page are in tags of their own, in front of this one.
-    for (const { sheet } of [...document.querySelectorAll<HTMLStyleElement>(STREAMED), el]) {
+    for (const { sheet } of [...document.querySelectorAll<HTMLStyleElement>(STREAMED), { sheet: own }]) {
       if (!sheet) continue
       this.sheets.push(sheet)
       for (const rule of sheet.cssRules) {
@@ -558,13 +572,11 @@ export class StyleSheet {
     // (unlayered CSS always wins over layered CSS per the cascade
     // spec), making rocketstyle themes unable to override element
     // base styles.
-    if (this.sheet) {
-      try {
-        if (this.sheet.cssRules[0]?.cssText !== LAYER_ORDER_STATEMENT) this.sheet.insertRule(LAYER_ORDER_STATEMENT, 0)
-        this.supportsLayer = true
-      } catch {
-        // @layer not supported — falls back to source order
-      }
+    try {
+      if (own.cssRules[0]?.cssText !== LAYER_ORDER_STATEMENT) own.insertRule(LAYER_ORDER_STATEMENT, 0)
+      this.supportsLayer = true
+    } catch {
+      // @layer not supported — falls back to source order
     }
   }
 
@@ -1282,19 +1294,19 @@ export class StyleSheet {
     }
     if (css === this.rootVarsCss) return
     this.rootVarsCss = css
-    this.rootVarsEl ??= this.openRootVars()
-    const sheet = this.rootVarsEl?.sheet
-    while (sheet?.cssRules.length) sheet.deleteRule(0)
-    this.appendRules(sheet, splitTopLevelRules(css))
+    const sheet = (this.rootVarsSheet ??= this.openRootVars())
+    while (sheet.cssRules.length) sheet.deleteRule(0)
+    // Without an element they come after the sheets of the document. In a layer, a
+    // global style in one of those still wins.
+    this.appendRules(sheet, sheet.ownerNode === null ? [`@layer ${VARS_ATTR}{${css}}`] : splitTopLevelRules(css))
   }
 
   /**
-   * Client: the element of the server's root variables, or a new `<style>` in
-   * front of the rules. A link that cannot be changed gives its place to a new
-   * `<style>`, but not where a CSP refuses that one: the page then keeps the
-   * variables of the server, and `undefined` lets the next call try again.
+   * Client: the sheet of the server's root variables, or the one of a new
+   * `<style>` in front of the rules. A link that cannot be changed gives its
+   * place to the new one.
    */
-  private openRootVars(): RootVarsElement | undefined {
+  private openRootVars(): CSSStyleSheet {
     // `mount()` set the element.
     const rules = this.styleEl as HTMLStyleElement
     const doc = rules.ownerDocument
@@ -1302,20 +1314,16 @@ export class StyleSheet {
     // A second sheet does not take the one of the first.
     const served = found && !taken.has(found) ? found : null
     let el = served
-    if (!el || !isWritable(el)) {
+    if (!el || !sheetOf(el)) {
       el = this.createStyle(doc, VARS_ATTR)
-      // A global style can be in a file right behind the link.
-      ;(served ?? rules).before(el)
-      if (!el.sheet) {
-        el.remove()
-
-        return undefined
-      }
+      // In front of the link, because a global style can be in a file right behind it.
+      // Where the element of the rules was refused, this one stays out of the page.
+      if (rules.sheet) (served ?? rules).before(el)
       served?.remove()
     }
     taken.add(el)
 
-    return el
+    return el.sheet ?? adopt(doc)
   }
 
   /**

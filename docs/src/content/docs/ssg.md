@@ -372,17 +372,21 @@ With `init({ cssVariables: true })` the variables of the theme are in a file of 
 
 #### Under `style-src 'self'`
 
-In this mode the styler writes no inline `<style>` into the page, so a policy without `'unsafe-inline'` accepts all of its CSS. Add the hash of an empty text, and the browser can add rules too:
+In this mode the styler writes no inline `<style>` into the page, so a policy without `'unsafe-inline'` accepts all of its CSS:
+
+```http
+Content-Security-Policy: style-src 'self'
+```
+
+Everything works as without a policy: the prerendered page, a change of the theme with `init({ cssVariables: true })`, and a component that was not on the prerendered page. If the files come from another origin (`base: 'https://cdn.example.com/'`), name that origin in place of `'self'`.
+
+To add rules, the styler creates an empty `<style>`. This policy refuses it. The styler then adds them to the linked file, or, if that comes from another origin, to [a sheet without an element](/docs/styler#without-a-nonce-style-src-self) (since 0.63). The browser reports the refused element once in the console. To avoid that message, add the hash of an empty text, which no `<style>` with content has:
 
 ```http
 Content-Security-Policy: style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='
 ```
 
-The styler creates an empty `<style>` and fills it by script. The hash allows exactly that: only a `<style>` without content has it, so no other inline style gets in.
-
-With this policy everything works as without one: the prerendered page, a change of the theme with `init({ cssVariables: true })`, and a component that was not on the prerendered page. If the files come from another origin (`base: 'https://cdn.example.com/'`), name that origin in place of `'self'`.
-
-Without the hash, the prerendered page has all of its styles, but **a component that appears later has none**. A change of the theme works only if the files come from the origin of the page.
+Up to 0.62 the hash is needed: without it, a component that appears later has no style.
 
 > Rule of thumb: stay on `'inline'` until you have enough routes that the duplicated-per-page bytes outweigh one cacheable request — then `'asset'` wins. There's no above-the-fold "critical subset" knob because styler's per-page sheet is already that subset.
 
