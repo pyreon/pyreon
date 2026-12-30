@@ -405,6 +405,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
           env: thisBuild,
+          ssr: thisBuild.ssr,
           selfContained: adapter.capabilities?.selfContained === true,
           conditions: runtimeConditions(adapter.capabilities),
           warn: logWarn,

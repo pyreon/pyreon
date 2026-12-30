@@ -112,14 +112,17 @@ function packageHasExports(file: string, pkgName: string): boolean {
   }
 }
 
-interface PackageJsonShape {
+export interface PackageJsonShape {
   name?: unknown
+  version?: unknown
   type?: unknown
+  main?: unknown
   module?: unknown
   exports?: unknown
   imports?: unknown
   dependencies?: unknown
   devDependencies?: unknown
+  optionalDependencies?: unknown
   peerDependencies?: unknown
   peerDependenciesMeta?: unknown
 }

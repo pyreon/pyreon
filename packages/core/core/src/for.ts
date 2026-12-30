@@ -3,9 +3,10 @@ import type { NativeItem, Props, VNode } from './types'
 
 /**
  * Symbol used as the VNode type for a For list — runtime-dom handles it
- * via mountFor, bypassing the generic VNode reconciler.
+ * via mountFor, bypassing the generic VNode reconciler. In development it says
+ * which file it is from, for the message about a second copy (`other-copy.ts`).
  */
-export const ForSymbol: unique symbol = Symbol('pyreon.For')
+export const ForSymbol: unique symbol = Symbol(process.env.NODE_ENV === 'production' ? 'pyreon.For' : `pyreon.For ${import.meta.url}`)
 
 export interface ForProps<T> {
   /**

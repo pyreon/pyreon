@@ -104,6 +104,8 @@ import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
 import { ModuleSyntax } from './module-syntax'
 import { exportedSignals, importedSignals } from './signal-exports'
 import { isPyreonPackageFile } from './pyreon-package-file'
+import { librariesOn } from './libraries'
+import { ownVersions } from './own-version'
 import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
 import { SourceMapChain, type SourceMapLike } from './source-map-chain'
@@ -711,6 +713,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   let warnedDevCollapse = false
   let projectRoot = ''
   let compatServer: CompatPackages | undefined
+  // One build: it remembers the folders of the packages it has looked up.
+  const own = ownVersions()
   // Build output the prescans must not read as source — see
   // `build-output-dirs.ts`. Set in `configResolved`; empty when a harness
   // drives `buildStart` without one (then only the name-based skips apply).
@@ -932,11 +936,17 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         // chains (zero → runtime-server → core; user `_layout.tsx` →
         // ui-core → core) all converge on the same module instance.
         //
+        // A library that is built on Pyreon goes with them, or Node gives it a copy of its own: see `./libraries`.
+        //
         // The drag library of `@pyreon/dnd` goes with it. Its entries are folders with a package.json of their own, which
         // Node's loader refuses (ERR_UNSUPPORTED_DIR_IMPORT). npm puts the library at the app's root, where Vite would
         // keep it outside the bundle, and the built server would not start.
         ssr: {
-          noExternal: [/@pyreon\//, /^@atlaskit\/pragmatic-drag-and-drop/, ...(compatServer?.noExternal ?? [])],
+          noExternal: [
+            /@pyreon\//,
+            /^@atlaskit\/pragmatic-drag-and-drop/,
+            ...new Set([...librariesOn((name) => name.startsWith('@pyreon/'), projectRoot).map(({ name }) => name), ...(compatServer?.noExternal ?? [])]),
+          ],
         },
         worker: { plugins: () => [linkedSourcePlugin(linked)] },
         optimizeDeps: {
@@ -1102,6 +1112,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
           return resolved ?? undefined
         }
+        const file = await own.fileOf(env, id, importer)
+        if (file) return this.resolve(file, importer, { skipSelf: true })
       }
 
       // The dev-error-printer virtual module imports `@pyreon/compiler/diagnose`,

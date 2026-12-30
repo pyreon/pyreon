@@ -214,6 +214,8 @@ export interface BuildSsrBundleOptions {
    * same in the server's bundle as in the browser's.
    */
   env?: Pick<ResolvedConfig, 'mode' | 'envDir' | 'envPrefix'> | undefined
+  /** The OUTER build's resolved `ssr`: which packages the app itself puts into the server bundle or leaves outside. */
+  ssr?: Pick<ResolvedConfig['ssr'], 'external' | 'noExternal'> | undefined
   assetsInlineLimit?: BuildOptions['assetsInlineLimit']
   /** The OUTER build's `build.assetsDir` — same URL-consistency rationale. */
   assetsDir?: string | undefined
@@ -641,11 +643,14 @@ export function bundledPackagesPlugin(warn: (message: string) => void): Plugin {
   }
 }
 
-/** How the npm packages get into a server bundle that holds all of them. */
-function packagePlugins({ edge, selfContained, warn = console.warn }: BuildSsrBundleOptions): Plugin[] {
-  if (edge) return [edgeNodeBuiltinsPlugin()]
+/** Whether a server bundle holds its npm packages: its host has none, or the app wants it so (`ssr.noExternal: true`). */
+const holdsPackages = ({ selfContained, ssr }: BuildSsrBundleOptions): boolean => selfContained === true || ssr?.noExternal === true
 
-  return selfContained ? [bundledPackagesPlugin(warn)] : []
+/** How the npm packages get into a server bundle that holds all of them. */
+function packagePlugins(options: BuildSsrBundleOptions): Plugin[] {
+  if (options.edge) return [edgeNodeBuiltinsPlugin()]
+
+  return holdsPackages(options) ? [bundledPackagesPlugin(options.warn ?? console.warn)] : []
 }
 
 /**
@@ -658,17 +663,21 @@ export function runtimeConditions({ conditions, edgeRoutes }: AdapterCapabilitie
 }
 
 /**
- * Which npm packages the server bundle holds, beside `@pyreon/*`, and which
- * build of them: the one for the place the server runs in. (A package linked
- * from a workspace gives its source, see `linked-source.ts` of the Vite plugin.)
+ * Which npm packages the server bundle holds, beside `@pyreon/*` and what is
+ * built on it, and which build of them: the one for the place the server runs
+ * in. (A package linked from a workspace gives its source, see
+ * `linked-source.ts` of the Vite plugin.) What the app says itself counts, but
+ * an edge bundle always holds everything.
  */
-function packagesOf({ edge, selfContained, conditions = runtimeConditions() }: BuildSsrBundleOptions): NonNullable<UserConfig['ssr']> {
+function packagesOf(options: BuildSsrBundleOptions): NonNullable<UserConfig['ssr']> {
+  const { edge, conditions = runtimeConditions(), ssr: { external = [], noExternal = [] } = {} } = options
   const resolve = { conditions: ['module', ...(edge ? ['worker', 'browser'] : conditions), 'development|production'] }
   if (edge) return { target: 'webworker', noExternal: true, resolve }
+  const outside = [...OPTIONAL_NATIVE_PEERS, ...(external === true ? [] : external)]
   // `@pyreon/zero/server` names Vite in build code, which a server never runs.
-  if (selfContained) return { external: [...OPTIONAL_NATIVE_PEERS, 'vite'], noExternal: true, resolve }
+  if (holdsPackages(options)) return { external: [...outside, 'vite'], noExternal: true, resolve }
 
-  return { external: [...OPTIONAL_NATIVE_PEERS], resolve }
+  return { external: external === true || outside, noExternal, resolve }
 }
 
 /**

@@ -20,6 +20,7 @@ import {
 import {
   dispatchToErrorBoundary,
   _childText,
+  _fromOtherCopy,
   _hostVNode,
   _isStructuralChild,
   _isVNodeLike,
@@ -339,7 +340,7 @@ export function mountChild(
   // A VNode whose type is not mountable warns in dev and renders nothing; in
   // production it falls through to `mountElement`.
   if (process.env.NODE_ENV !== 'production' && typeof vnode.type !== 'string') {
-    console.warn(invalidTypeMessage(vnode.type))
+    console.warn(_invalidTypeMessage(vnode.type))
 
     return noop
   }
@@ -347,8 +348,10 @@ export function mountChild(
   return mountElement(_hostVNode(vnode), parent, anchor)
 }
 
-function invalidTypeMessage(type: unknown): string {
+/** What to say in development about an element that is not rendered, here and while hydrating. */
+export function _invalidTypeMessage(type: unknown): string {
   return (
+    _fromOtherCopy(type) ??
     `[Pyreon] Invalid VNode type: expected a string tag or component function, ` +
     `received ${typeof type} (${String(type)}). ` +
     `This usually means you passed an object or class instead of a component function.`
