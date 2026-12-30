@@ -53,8 +53,8 @@ function namesBefore(code: string, what: string): string[] {
 describe('a call by a bare name', () => {
   // Words of messages, the names of hooks and options in them, and what the code around a text declares.
   const NO_FUNCTIONS = words(`${KEYWORDS}
-    addEdge addNode announce argument attrs bearer content discr doc dropFirst dropLast e fetch field literal logger model navigate
-    parse prop ran rememberCameraLauncher retry rgba rocketstyle safeParse styled suffix text the toast type updateEdge updateNode useHotkey useKeyboard
+    addEdge addNode announce argument attrs bearer computed content discr doc dropFirst dropLast e fetch field literal logger model navigate
+    parse prop ran rememberCameraLauncher retry rgba rocketstyle safeParse signal styled suffix text the toast type updateEdge updateNode useHotkey useKeyboard
     usePayments useUrlState value warning`)
 
   it('that an emitter or a plugin writes is on the list', () => {

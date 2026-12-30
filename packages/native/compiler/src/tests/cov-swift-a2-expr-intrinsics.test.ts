@@ -154,9 +154,9 @@ export function App() {
     expect(out).toContain('PyreonStore_app.shared.n = 9')
   })
 
-  it('a PARAMETERLESS or multi-param callback bails, keeping the raw `.update(` so swiftc names it', () => {
+  it('a callback without a parameter gives the value; a multi-param one bails, keeping the raw `.update(` so swiftc names it', () => {
     const out = swift(SRC)
-    expect(out).toContain('xs.update({ [4] })')
+    expect(out).toContain('xs = [4]')
     expect(out).toContain('xs.update({ l, extra in l })')
   })
 

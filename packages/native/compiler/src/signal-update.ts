@@ -23,5 +23,5 @@ export const isTypedArrow = (e: ExprIR): e is TypedArrow =>
   e.params.every((_, i) => (e.paramTypes?.[i]?.kind ?? 'unknown') !== 'unknown')
 
 export const updateWarning = (target: 'swift' | 'kotlin'): string =>
-  '`.update(fn)` lowering supports a single-param arrow written in the call, whose param is not shadowed by a nested arrow nor read in the statements of one, on a signal whose type is known. ' +
+  '`.update(fn)` lowering supports an arrow written in the call with at most one param, which is not shadowed by a nested arrow nor read in the statements of one, on a signal whose type is known. ' +
   `This call keeps the raw \`.update(\` emit (a ${target === 'swift' ? 'swiftc' : 'kotlinc'} error at the site). Use \`.set(read().…)\` or rename the colliding inner param.`

@@ -7,7 +7,8 @@
  */
 import { annotatedBindingType, inferType, namedEnum, narrowedWhen, spellsEnumCase, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { nilKindsOf, nilOnlyKind, withNils } from './nil-only'
-import { narrowingFor, samePath } from './optional-narrowing'
+import { coalesceNeverFires, narrowingFor, samePath } from './optional-narrowing'
+import { unparenExpr } from './render-slots'
 import type { ExprIR, TypeIR } from './types'
 
 /** One side of the choice: what the source says, and its type. */
@@ -34,19 +35,36 @@ export function enumOrText(a: ChoiceSide, b: ChoiceSide, ctx: InferenceCtx): Typ
 /** `value`, a union of texts, as the text it is; one that may be missing stays missing. */
 const asText = (value: ExprIR, type: TypeIR): ExprIR => ({ kind: 'member', object: value, property: 'rawValue', ...(typeIsOptional(type) ? { optional: true } : {}) })
 
+/** A side of a choice as the text it is: `value` itself when it is no union of texts. */
+const side = (value: ExprIR, type: TypeIR, ctx: InferenceCtx): ExprIR => (namedEnum(type, ctx.enums) === undefined ? value : asText(value, type))
+
 /** `e` with each side that is a union of texts written as its text, when the choice is a String. Undefined when nothing changes. */
-export function choiceAsText(e: ExprIR, ctx: InferenceCtx): ExprIR | undefined {
+export function choiceAsText(e: ExprIR, ctx: InferenceCtx, hidden: ReadonlySet<string>): ExprIR | undefined {
   if (e.kind !== 'ternary' && (e.kind !== 'logical' || e.op !== '??')) return undefined
   if (unwrapOptionalType(inferType(e, ctx)).kind !== 'string') return undefined
-  const side = (value: ExprIR, type: TypeIR): ExprIR => (namedEnum(type, ctx.enums) === undefined ? value : asText(value, type))
-  if (e.kind === 'ternary') {
-    const [then, otherwise] = [side(e.then, branchType(e, true, ctx)), side(e.otherwise, branchType(e, false, ctx))]
+  if (e.kind === 'logical') return defaulted(e, ctx, hidden)
+  const [then, otherwise] = [side(e.then, branchType(e, true, ctx), ctx), side(e.otherwise, branchType(e, false, ctx), ctx)]
 
-    return then === e.then && otherwise === e.otherwise ? undefined : { ...e, then, otherwise }
-  }
-  const [left, right] = [side(e.left, inferType(e.left, ctx)), side(e.right, inferType(e.right, ctx))]
+  return then === e.then && otherwise === e.otherwise ? undefined : { ...e, then, otherwise }
+}
 
-  return left === e.left && right === e.right ? undefined : { ...e, left, right }
+/** `mode ?? 'grid'`, which is a mode itself, where its text is read: `mode?.rawValue ?? 'grid'`. Undefined for any other value. */
+export function defaultedAsText(value: ExprIR, ctx: InferenceCtx, hidden: ReadonlySet<string>): ExprIR | undefined {
+  const e = unparenExpr(value)
+  if (e.kind !== 'logical' || e.op !== '??') return undefined
+  const type = inferType(e, ctx)
+
+  return namedEnum(type, ctx.enums) === undefined || typeIsOptional(type) ? undefined : defaulted(e, ctx, hidden)
+}
+
+/** The sides of a `??` as texts. A left side that is never absent is the whole of it. */
+function defaulted(e: Extract<ExprIR, { kind: 'logical' }>, ctx: InferenceCtx, hidden: ReadonlySet<string>): ExprIR | undefined {
+  const fallback = inferType(e.right, ctx)
+  const [left, right] = [side(e.left, inferType(e.left, ctx), ctx), side(e.right, fallback, ctx)]
+  if (left === e.left && right === e.right) return undefined
+  const sure = typeIsOptional(fallback) ? null : coalesceNeverFires(e.left, ctx, hidden)
+
+  return sure === null ? { ...e, left, right } : side(sure, inferType(sure, ctx), ctx)
 }
 
 /** The type of a side of a conditional. What the condition found there is there: `mode() ? mode() : 'none'`. */

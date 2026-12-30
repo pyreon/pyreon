@@ -930,29 +930,29 @@ function parsePyreonClassic(
   // A helper returning an object literal no declared struct describes (`return { id: 'i' }`, #5111) returns a struct of
   // its own, lifted like an annotated inline return (`MkResult`): before, the inference had no name for it, the helper
   // was dropped and every caller failed to build.
-  const literalReturners = ctx.helperFns.filter((h) => {
-    if (h.returnType.kind !== 'unknown') return false
-    const literal = returnedLiteralType(h.params, h.body, buildInferenceCtx([], structs, [], undefined, undefined, moduleConsts))
-    if (literal !== undefined) h.returnType = literal
-
-    return literal !== undefined
-  })
-  if (literalReturners.length > 0) {
-    structs.push(
-      ...liftModuleInlineObjectTypes({
-        moduleDecls: [],
-        helperFns: literalReturners,
-        structs,
-        taken: new Set([
-          ...declaredTypeNames,
-          ...enums.map((e) => e.name),
-          ...components.map((c) => c.name),
-          ...moduleDecls.map((md) => md.name),
-          ...ctx.helperFns.map((h) => h.name),
-        ]),
-      }),
-    )
+  const literalReturners = ctx.helperFns.filter((h) => h.returnType.kind === 'unknown')
+  const resultsAt = structs.length
+  let results = 0
+  const liftResults = (): void => {
+    structs.splice(resultsAt, results)
+    for (let i = literalReturners.length - 1; i >= 0; i--) {
+      const h = literalReturners[i]!
+      const literal = returnedLiteralType(h.params, h.body, buildInferenceCtx([], structs, [], undefined, undefined, moduleConsts))
+      if (literal === undefined) literalReturners.splice(i, 1)
+      else h.returnType = literal
+    }
+    const taken = new Set([
+      ...declaredTypeNames,
+      ...enums.map((e) => e.name),
+      ...components.map((c) => c.name),
+      ...moduleDecls.map((md) => md.name),
+      ...ctx.helperFns.map((h) => h.name),
+    ])
+    const lifted = literalReturners.length === 0 ? [] : liftModuleInlineObjectTypes({ moduleDecls: [], helperFns: literalReturners, structs, taken })
+    structs.splice(resultsAt, 0, ...lifted)
+    results = lifted.length
   }
+  liftResults()
   refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts, moduleDecls)
   for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
   const guardCtx = buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts, moduleItems)
@@ -994,15 +994,16 @@ function parsePyreonClassic(
       types,
     })
   // A literal that fits several declared types is of the one its places ask for (literal-type.ts).
-  settleLiteralTypes(code, structs, lookAtPlaces, () => {
+  const states = [...moduleDecls.filter((md) => md.reactive?.kind === 'signal'), ...moduleItems.flatMap(pluginItemFields)]
+  settleLiteralTypes(code, states, structs, lookAtPlaces, () => {
     moduleConsts = constsHere()
     for (const helper of ctx.helperFns) if (inferredReturns.has(helper)) helper.returnType = { kind: 'unknown' }
+    liftResults()
     refineHelperReturns([...ctx.helperFns], structs, [], moduleConsts, moduleDecls)
     for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
     moduleConsts = constsHere()
   })
-  const states = [...components.flatMap((c) => c.decls.filter((d) => d.kind === 'signal')), ...moduleDecls.filter((md) => md.reactive?.kind === 'signal'), ...moduleItems.flatMap(pluginItemFields)]
-  for (const state of states) state.type = typeByValue(state.type, state.initial)
+  for (const state of [...components.flatMap((c) => c.decls.filter((d) => d.kind === 'signal')), ...states]) state.type = typeByValue(state.type, state.initial)
   // A callback has the type of the place it is written for (contextual-callbacks.ts).
   lookAtPlaces(code)
   structs.splice(structs.length - importedStructs.length)

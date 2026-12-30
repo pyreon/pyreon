@@ -241,7 +241,7 @@ import {
   nonMemberEnumWarning,
   stringMemberOfEnum,
 } from './enum-string'
-import { choiceAsText, elementOfTexts, listOfTextsType } from './enum-beside-text'
+import { choiceAsText, defaultedAsText, elementOfTexts, listOfTextsType } from './enum-beside-text'
 import {
   enumCaseNames,
   kotlinEnumEntryDeclaration,
@@ -448,8 +448,8 @@ function kotlinArrayText(t: Extract<TypeIR, { kind: 'array' }>, v: string, sep =
  * Double as `7.0` where JavaScript's `String(number)` prints `7`.
  */
 function kotlinTemplatePart(expr: ExprIR, indent: number): string {
-  const mixed = kotlinMixedText(expr, indent)
-  if (mixed !== undefined) return mixed
+  const text = kotlinMixedText(expr, indent) ?? kotlinDefaultedText(expr)
+  if (text !== undefined) return text
   const emitted = emitKotlinExpr(expr, indent)
   // An optional interpoland prints `null` under Kotlin interpolation where the web prints `undefined`.
   const spelling = interpolandAbsentSpelling(expr, (x) => inferType(x, _kotlinExprInferCtx))
@@ -984,16 +984,23 @@ function kotlinIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: num
   return enumFromRawValue('kotlin', name, first, { text: raw, optional: typeIsOptional(t), wantOptional: typeIsOptional(expected!) })
 }
 
+/** `mode ?? 'grid'` where its text is read (enum-beside-text.ts). */
+function kotlinDefaultedText(e: ExprIR): string | undefined {
+  const texts = defaultedAsText(e, _kotlinExprInferCtx, _hiddenNamesKt)
+
+  return texts === undefined ? undefined : emitAtStringPosition(() => emitKotlinExpr(texts, 0))
+}
+
 /** Mirror of emit-swift's `swiftEnumRaw`: an enum where a String is read is its raw value, `.rawValue` (enum-string.ts). */
 function kotlinEnumRaw(sub: ExprIR, emitted: string): string | undefined {
-  return enumTypeOfExpr(sub) === undefined ? undefined : enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx)))
+  return kotlinDefaultedText(sub) ?? (enumTypeOfExpr(sub) === undefined ? undefined : enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx))))
 }
 
 /** Mirror of emit-swift's `swiftEnumOrText`. */
 function kotlinEnumOrText(e: ExprIR, indent: number): string | undefined {
   const name = enumTypeOfExpr(e)
   if (name !== undefined) return _activeEnumType === name ? undefined : withExpectedTypeKotlin({ kind: 'typeRef', name, args: [] }, () => emitKotlinExpr(e, indent))
-  const texts = choiceAsText(e, _kotlinExprInferCtx)
+  const texts = choiceAsText(e, _kotlinExprInferCtx, _hiddenNamesKt)
 
   return texts === undefined ? undefined : emitAtStringPosition(() => emitKotlinExpr(texts, indent))
 }
@@ -5368,7 +5375,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         const target = e.callee.object
         if (target.kind === 'identifier' && isStateRef(target)) {
           const value = updatedValue(e.args[0]!, target, inferType(target, _kotlinExprInferCtx))
-          if (value !== undefined) return `${emitKotlinExpr(target, indent)} = ${emitKotlinExpr(value, indent)}`
+          // Written like `set`: for the type of the signal.
+          if (value !== undefined) return emitKotlinExpr({ ...e, callee: { ...e.callee, property: 'set' }, args: [value] }, indent)
           _emitWarnings.push(updateWarning('kotlin'))
         }
       }
@@ -7538,8 +7546,8 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   // Same unwrap the `<Show when>` / modifier paths apply; unwrapping before
   // inferType also fixes optional inference (an arrow's type is never optional).
   const expr = resolveAccessorChild(e)
-  const mixed = kotlinMixedText(expr, indent, 'child')
-  if (mixed !== undefined) return `\${${mixed}}`
+  const text = kotlinMixedText(expr, indent, 'child') ?? kotlinDefaultedText(expr)
+  if (text !== undefined) return `\${${text}}`
   const emitted = emitKotlinExpr(expr, indent)
   // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
   // the call runs and the text gets "" (an interpolated `Unit` printed `kotlin.Unit`).

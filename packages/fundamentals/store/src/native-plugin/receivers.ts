@@ -27,11 +27,12 @@ function emitReceiver(site: ModuleReceiverSite, ctx: EmitContext): string | unde
   if (expr.callee.kind !== 'member') return undefined
   const target = fieldOf(expr.callee.object, store.hookName)
   if (target === undefined) return undefined
-  if (expr.callee.property === 'set') return `${member(target.property)} = ${expr.args[0] === undefined ? '0' : ctx.expr(expr.args[0])}`
-  if (expr.callee.property !== 'update' || expr.args.length !== 1) return undefined
   const type = memberOf(store.fields, target.property)?.type ?? { kind: 'unknown' }
+  const write = (value: ExprIR) => `${member(target.property)} = ${ctx.argument(value, type)}`
+  if (expr.callee.property === 'set') return expr.args[0] === undefined ? `${member(target.property)} = 0` : write(expr.args[0])
+  if (expr.callee.property !== 'update' || expr.args.length !== 1) return undefined
   const value = updatedValue(expr.args[0]!, { kind: 'call', callee: target, args: [] }, type)
-  if (value !== undefined) return `${member(target.property)} = ${ctx.expr(value)}`
+  if (value !== undefined) return write(value)
   ctx.warn(updateWarning(ctx.target))
   return undefined
 }

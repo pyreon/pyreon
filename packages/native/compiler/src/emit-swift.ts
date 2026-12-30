@@ -254,7 +254,7 @@ import {
   nonMemberEnumWarning,
   stringMemberOfEnum,
 } from './enum-string'
-import { choiceAsText, elementOfTexts, listOfTextsType } from './enum-beside-text'
+import { choiceAsText, defaultedAsText, elementOfTexts, listOfTextsType } from './enum-beside-text'
 import {
   memberCollisions,
   safeIdent,
@@ -882,6 +882,9 @@ function swiftIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: numb
  * Undefined when `sub` is not an enum.
  */
 function swiftEnumRaw(sub: ExprIR, emitted: string): string | undefined {
+  const defaulted = defaultedAsText(sub, _activeInferCtx, _hiddenNames)
+  if (defaulted !== undefined) return emitAtStringPosition(() => emitSwiftExpr(defaulted, 0))
+
   return enumTypeOfExpr(sub) === undefined ? undefined : enumRawValue(emitted, typeIsOptional(inferType(sub, _activeInferCtx)))
 }
 
@@ -899,7 +902,7 @@ function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emit
 function swiftEnumOrText(e: ExprIR, indent: number): string | undefined {
   const name = enumTypeOfExpr(e)
   if (name !== undefined) return _activeEnumType === name ? undefined : withExpectedType({ kind: 'typeRef', name, args: [] }, () => emitSwiftExpr(e, indent))
-  const texts = choiceAsText(e, _activeInferCtx)
+  const texts = choiceAsText(e, _activeInferCtx, _hiddenNames)
 
   return texts === undefined ? undefined : emitAtStringPosition(() => emitSwiftExpr(texts, indent))
 }
@@ -6545,7 +6548,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         const target = e.callee.object
         if (target.kind === 'identifier' && isStateRef(target)) {
           const value = updatedValue(e.args[0]!, target, inferType(target, _activeInferCtx))
-          if (value !== undefined) return `${emitSwiftExpr(target, indent)} = ${emitSwiftExpr(value, indent)}`
+          // Written like `set`: for the type of the signal.
+          if (value !== undefined) return emitSwiftExpr({ ...e, callee: { ...e.callee, property: 'set' }, args: [value] }, indent)
           _emitWarnings.push(updateWarning('swift'))
         }
       }

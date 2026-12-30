@@ -7,7 +7,8 @@
  * and results. Where a value of a made-up type meets a place of a declared one, the place asks for that one.
  *
  * One type asked for is the type of the literal. When two are asked for, or none and the shape is that of several types,
- * the native build stops and says to write the type. Nothing picks one of them silently.
+ * the native build stops and says to write the type. Nothing picks one of them silently. A field of an object that fits
+ * no type (`const table = { first: { id: 1, name: 'a' } }`) needs none: where no place asks, it has a struct of its own.
  */
 
 import { placeType, placeTypeName, recordPlaceType, refuseLiteral } from './argument-types'
@@ -68,6 +69,8 @@ export interface TypeObserver {
 /** The literals that are known to be of one type. */
 interface Group {
   readonly name: string
+  /** Whether each literal is a field of an object that fits no declared type. */
+  isInShape: boolean
   readonly literals: ObjectLiteral[]
   /** The declared types that the literals can be; of these, the ones with exactly their fields. */
   fitting: readonly StructIR[]
@@ -85,9 +88,15 @@ const hasFields = (struct: StructIR, names: ReadonlySet<string>): boolean =>
 
 const isExact = (struct: StructIR, literal: ObjectLiteral): boolean => struct.fields.length === literal.fields.length
 
+interface OpenLiteral {
+  readonly literal: ObjectLiteral
+  readonly fitting: readonly StructIR[]
+  readonly isInShape: boolean
+}
+
 /** The literals in `code` that fit several of the declared types, or one of them inside a literal that fits none. */
-function openLiterals(code: unknown, declared: readonly StructIR[]): (readonly [ObjectLiteral, readonly StructIR[]])[] {
-  const found: (readonly [ObjectLiteral, readonly StructIR[]])[] = []
+function openLiterals(code: unknown, declared: readonly StructIR[]): OpenLiteral[] {
+  const found: OpenLiteral[] = []
   const walk = (node: unknown, isInShape: boolean): void => {
     if (typeof node !== 'object' || node === null) return
     if (Array.isArray(node)) return node.forEach((n) => walk(n, isInShape))
@@ -95,7 +104,7 @@ function openLiterals(code: unknown, declared: readonly StructIR[]): (readonly [
     if (kind !== 'object' || fields.length === 0 || !fields.every((f) => 'value' in f) || spreads.length > 0) return Object.values(node).forEach((n) => walk(n, isInShape && kind === 'array'))
     const names = new Set(fields.map((f) => f.name))
     const fitting = declared.filter((s) => hasFields(s, names))
-    if (fitting.length > 1 || (isInShape && fitting.length === 1)) found.push([node as ObjectLiteral, fitting])
+    if (fitting.length > 1 || (isInShape && fitting.length === 1)) found.push({ literal: node as ObjectLiteral, fitting, isInShape })
     for (const f of fields) walk(f.value, fitting.length === 0)
   }
   walk(code, false)
@@ -108,8 +117,8 @@ class Groups implements TypeObserver {
   private readonly firstOf = new WeakMap<object, TypeIR>()
   private hasJoined = false
 
-  constructor(literals: readonly (readonly [ObjectLiteral, readonly StructIR[]])[]) {
-    literals.forEach(([literal, fitting], i) => this.byName.set(`${MADE}${i}`, { name: `${MADE}${i}`, literals: [literal], fitting, asked: new Set() }))
+  constructor(literals: readonly OpenLiteral[]) {
+    literals.forEach(({ literal, fitting, isInShape }, i) => this.byName.set(`${MADE}${i}`, { name: `${MADE}${i}`, isInShape, literals: [literal], fitting, asked: new Set() }))
   }
 
   private get all(): ReadonlySet<Group> {
@@ -123,6 +132,11 @@ class Groups implements TypeObserver {
       if (g.fitting[0] !== undefined) structs.push({ name: g.name, fields: g.fitting[0].fields })
       for (const literal of g.literals) recordPlaceType(literal, made(g.name))
     }
+  }
+
+  /** Take the made-up types out of `structs` again. */
+  undeclare(structs: StructIR[]): void {
+    structs.splice(0, structs.length, ...structs.filter((s) => !this.byName.has(s.name)))
   }
 
   /** Whether groups became one since `declare`: more is known about the variables they are in. */
@@ -179,6 +193,7 @@ class Groups implements TypeObserver {
   private join(a: Group, b: Group): void {
     if (a === b) return
     a.literals.push(...b.literals)
+    a.isInShape &&= b.isInShape
     a.fitting = a.fitting.filter((s) => b.fitting.includes(s))
     for (const name of b.asked) a.asked.add(name)
     a.holder ??= b.holder
@@ -215,7 +230,7 @@ class Groups implements TypeObserver {
       // Where no place asks, the author can mean only a type that has a name.
       const possible = asked.length > 0 ? asked : g.fitting.filter((s) => isExact(s, g.literals[0]!) && !nameless.has(s))
       const type = possible.length === 1 ? made(possible[0]!.name) : undefined
-      const message = possible.length > 1 && (asked.length > 0 || g.holder !== undefined) ? unsettled(g, possible, asked.length > 0) : undefined
+      const message = possible.length > 1 && (asked.length > 0 || (g.holder !== undefined && !g.isInShape)) ? unsettled(g, possible, asked.length > 0) : undefined
       for (const literal of g.literals) {
         recordPlaceType(literal, type)
         if (message !== undefined) refuseLiteral(literal, message)
@@ -268,25 +283,58 @@ function settledType(type: TypeIR, value: ExprIR): TypeIR {
   return element === known ? type : { kind: 'array', element }
 }
 
+/** A field of the shape that the first value of a signal has, and what that value has there. */
+interface ShapeField {
+  readonly field: { readonly name: string; type: TypeIR }
+  readonly type: TypeIR
+  readonly value: ExprIR
+}
+
+/** The fields in `type` that the app gave no type: `lead` of `signal({ lead: { id: 1, name: 'a' }, count: 2 })`. */
+function shapeFields(type: TypeIR, value: ExprIR, structs: readonly StructIR[]): ShapeField[] {
+  if (type.kind === 'array') return value.kind === 'array' ? value.elements.flatMap((el) => shapeFields(type.element, el, structs)) : []
+  if (value.kind !== 'object') return []
+  const shape = type.kind === 'typeRef' ? structs.find((s) => s.name === type.name && nameless.has(s)) : type.kind === 'object' ? type : undefined
+
+  return (shape?.fields ?? []).flatMap((field) => {
+    const own = value.fields.find((f) => f.name === field.name)?.value
+    if (own === undefined || !isShape(field.type)) return []
+    const inside = shapeFields(field.type, own, structs)
+
+    return inside.length > 0 ? inside : [{ field, type: field.type, value: own }]
+  })
+}
+
 /** The type of a variable with the written `type` and the first value `value`: where only a shape is written, the value says more. */
 export const typeByValue = (type: TypeIR, value: ExprIR): TypeIR => (type.kind === 'unknown' || isShape(type) ? settledType(type, value) : type)
 
 /**
  * Settle the type of every literal of `code` that fits several declared types. `look` looks at a copy of the code and
- * reports what it sees; `infer` infers again what the literals gave a type to.
+ * reports what it sees; `infer` infers again what the literals gave a type to. `states` are the signals of the file and of
+ * its stores: the shapes of their first values are known already.
  */
-export function settleLiteralTypes<T extends object>(code: T, structs: StructIR[], look: (copy: T, types: TypeObserver) => void, infer: () => void): void {
+export function settleLiteralTypes<T extends object>(
+  code: T,
+  states: readonly { readonly type: TypeIR; readonly initial: ExprIR }[],
+  structs: StructIR[],
+  look: (copy: T, types: TypeObserver) => void,
+  infer: () => void,
+): void {
   const literals = openLiterals(code, structs)
   if (literals.length === 0) return
   const groups = new Groups(literals)
-  const count = structs.length
+  const fields = states.flatMap((s) => shapeFields(s.type, s.initial, structs))
+  const settleFields = (): void => fields.forEach(({ field, type, value }) => (field.type = settledType(type, value)))
   do {
-    structs.length = count
+    groups.undeclare(structs)
     groups.declare(structs)
+    settleFields()
+    for (const { field, type, value } of fields) groups.same(field, settledType(type, value))
     infer()
     look(cloneIr(code), groups)
   } while (groups.isOpen)
-  structs.length = count
+  groups.undeclare(structs)
   groups.settle()
+  settleFields()
   infer()
 }

@@ -85,13 +85,31 @@ function typeOf(e: ExprIR, ctx: InferenceCtx): TypeIR {
   const type = inferType(e, ctx)
   const x = unparenExpr(e)
   if (x.kind === 'arrow' && type.kind === 'unknown') return typeOfArrow(x, ctx)
-  if (x.kind === 'object' && type.kind === 'unknown' && (x.spreads?.length ?? 0) === 0) {
-    return { kind: 'object', fields: x.fields.map((f) => ({ name: f.name, type: typeOf(f.value, ctx) })) }
+  if (x.kind === 'object' && type.kind === 'unknown') {
+    const spread = (x.spreads ?? []).map((s) => typeOf(s, ctx))
+    const fields = new Map(spread.flatMap((s) => (s.kind === 'object' ? s.fields.map((f) => [f.name, f.type] as const) : [])))
+    for (const f of x.fields) fields.set(f.name, typeOf(f.value, ctx))
+
+    return spread.every((s) => s.kind === 'object') ? { kind: 'object', fields: [...fields].map(([name, of]) => ({ name, type: of })) } : type
   }
+  if (type.kind === 'unknown' && (x.kind === 'member' || x.kind === 'index' || x.kind === 'call')) return typeOfRead(x, ctx)
   const [first] = x.kind === 'array' ? x.elements : []
   if (first === undefined || first.kind === 'spread' || (type.kind === 'array' ? isKnown(type.element) : type.kind !== 'unknown')) return type
 
   return { kind: 'array', element: typeOf(first, ctx) }
+}
+
+/** What is read of an object or a list that only its literal describes: `[{ team, count: 1 }].map((x) => x.team)`. */
+function typeOfRead(e: Extract<ExprIR, { kind: 'member' | 'index' | 'call' }>, ctx: InferenceCtx): TypeIR {
+  const read = e.kind === 'call' ? e.callee : e
+  if (read.kind !== 'member' && read.kind !== 'index') return { kind: 'unknown' }
+  const type = typeOf(read.object, ctx)
+  if (!isKnown(type)) return type
+  const own = inner(ctx)
+  own.locals.set('pyreonRead', type)
+  const known = { ...read, object: madeIdentifier('pyreonRead') }
+
+  return inferType(e.kind === 'call' ? { ...e, callee: known } : known, own)
 }
 
 /** `e` as a condition where its value is another one: `!!e`, and each side of `&&`, `||` and a choice on its own. */
@@ -105,6 +123,16 @@ function asCondition(e: ExprIR, ctx: InferenceCtx): ExprIR {
   if (!optionalLiteralCasts.has(e)) optionalLiteralCasts.set(e, type)
 
   return { kind: 'unary', op: '!', argument: { kind: 'unary', op: '!', argument: e } }
+}
+
+/** The type of the signal that `mode.set(…)`, `mode.update(…)` or `useSettings().store.mode.set(…)` writes. */
+function writtenSignal(callee: Extract<ExprIR, { kind: 'member' }>, args: readonly ExprIR[], ctx: InferenceCtx): TypeIR | undefined {
+  if ((callee.property !== 'set' && callee.property !== 'update') || args.length !== 1) return undefined
+  const { object } = callee
+  const own = object.kind === 'identifier' && !ctx.locals.has(object.name) ? ctx.signals.get(object.name) : undefined
+  const type = object.kind === 'member' ? inferType({ kind: 'call', callee: object, args: [] }, ctx) : own
+
+  return isKnown(type) ? type : undefined
 }
 
 export interface MemberPlaces {
@@ -136,6 +164,8 @@ class Pass {
   /** The functions the walked body can call by name. */
   private functions: ReadonlyMap<string, FunctionDecl>
   private readonly fileFunctions: ReadonlyMap<string, FunctionDecl>
+  /** What the constants of the file have as types where neither the source nor `inferenceCtx` tells it. */
+  private readonly constants = new Map<string, TypeIR>()
 
   constructor(private readonly places: CallbackPlaces) {
     this.tags = new Map([...places.imported.components, ...places.components].map((c) => [c.name, c]))
@@ -147,14 +177,22 @@ class Pass {
     const ctx = this.withState(this.places.inferenceCtx(null), new Set())
     for (const md of this.places.moduleDecls) {
       this.variable(md.initial, md.type, ctx)
-      if (md.reactive === undefined && this.isUntold(md)) this.held(md.name, typeOf(md.initial, ctx))
+      if (md.reactive === undefined && this.isUntold(md)) this.held(md.name, this.constants.get(md.name) ?? typeOf(md.initial, ctx))
     }
     for (const fn of this.places.helperFns) this.functionBody(fn, ctx)
   }
 
   /** `ctx` with the signals and computeds of the file, except those whose names are `hidden`. */
   private withState(ctx: InferenceCtx, hidden: ReadonlySet<string>): InferenceCtx {
+    const moduleConsts = new Map(ctx.moduleConsts)
+    ctx.moduleConsts = moduleConsts
+    for (const [name, type] of this.constants) moduleConsts.set(name, type)
     for (const md of this.places.moduleDecls) {
+      if (md.reactive === undefined && this.isUntold(md) && !isKnown(moduleConsts.get(md.name))) {
+        const type = typeOf(md.initial, ctx)
+        this.constants.set(md.name, type)
+        moduleConsts.set(md.name, type)
+      }
       if (md.reactive === undefined || hidden.has(md.name)) continue
       if (md.reactive.kind === 'computed') ctx.computeds.set(md.name, isKnown(md.type) ? md.type : typeOf(md.initial, ctx))
       else ctx.signals.set(md.name, this.isUntold(md) ? this.heldState(md.name, typeOf(md.initial, ctx)) : md.type)
@@ -180,6 +218,7 @@ class Pass {
     for (const d of decls) {
       if (d.kind === 'signal' && this.isUntold(d)) ctx.signals.set(d.name, this.heldState(d.name, typeOf(d.initial, ctx)))
       else if (d.kind === 'value' && this.isUntold(d)) ctx.valueConsts.set(d.name, this.held(d.name, typeOf(d.expr, ctx)))
+      else if (d.kind === 'computed' && d.expr !== undefined && !isKnown(ctx.computeds.get(d.name))) ctx.computeds.set(d.name, typeOf(d.expr, ctx))
     }
     if (hidden !== undefined) {
       const own = decls.flatMap((d) => (d.kind === 'function' ? [[d.name, d] as const] : []))
@@ -382,8 +421,9 @@ class Pass {
       if (fn !== undefined) return fn.params.map((p) => p.type)
     }
     if (callee.kind === 'member') {
-      if (callee.property === 'set' && callee.object.kind === 'identifier' && ctx.signals.has(callee.object.name) && !ctx.locals.has(callee.object.name)) return [ctx.signals.get(callee.object.name)]
       const ofCollection = collectionArguments(callee.property, unwrapOptionalType(inferType(callee.object, ctx)), e.args, (arg) => inferType(arg, ctx))
+      const signal = writtenSignal(callee, e.args, ctx)
+      if (signal !== undefined && (ofCollection === undefined || callee.object.kind === 'identifier')) return [callee.property === 'set' ? signal : { kind: 'function', params: [{ name: 'pyreonValue', type: signal }], returnType: signal }]
       if (ofCollection !== undefined) return ofCollection
     }
     const [type, ...others] = functionTypes(inferType(callee, ctx))
