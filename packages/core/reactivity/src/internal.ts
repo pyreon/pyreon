@@ -92,11 +92,13 @@ export {
   _ownContent,
   _placeOf,
   _readers,
+  _reportLater,
   _restoreRunner,
   _waits,
   type Answer,
   type LazyNotify,
   type LazyTarget,
+  type Owner,
   type QueuedEffect,
 } from './batch'
 export {
@@ -157,3 +159,4 @@ export {
   type TransferPart,
   type TransferProducer,
 } from './transfer'
+export { _contentOf, _endRest, _rest, _wake } from './rest'

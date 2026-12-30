@@ -95,3 +95,44 @@ describe('styler dev CSS validator — content-visibility CLS', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 })
+
+// Browsers ignore some at-rules inside a style rule, without a message. That they
+// do is checked in `ignored-at-rules.browser.test.ts`.
+describe('styler dev CSS validator — at-rules that count only at the top level', () => {
+  const warningsFor = (cssText: string): string[] => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    createSheet().insert(cssText)
+    const texts = warn.mock.calls.map(([text]) => String(text))
+    warn.mockRestore()
+
+    return texts
+  }
+
+  it.each([
+    ['at the start', '@keyframes a { to { opacity: 0; } } animation: a 1s;'],
+    ['after a declaration', 'animation: a 1s;\n  @keyframes a { to { opacity: 0; } }'],
+    ['in a nested rule', '&:hover { @keyframes a { to { opacity: 0; } } }'],
+    ['after a nested rule', '&:hover { color: red; } @keyframes a { to { opacity: 0; } }'],
+    ['in a breakpoint', '@media (min-width: 1px) { @keyframes a { to { opacity: 0; } } }'],
+    ['with a prefix', '@-webkit-keyframes a { to { opacity: 0; } }'],
+  ])('names keyframes() for @keyframes %s', (_where, cssText) => {
+    const [text, ...more] = warningsFor(cssText)
+    expect(text).toMatch(/\[Pyreon\] styler: .*'@(-webkit-)?keyframes'.* keyframes`…`/)
+    expect(more).toEqual([])
+  })
+
+  it('names createGlobalStyle for the others', () => {
+    const [text] = warningsFor('@font-face { font-family: A; src: url(a.woff2); }')
+    expect(text).toMatch(/'@font-face'.* createGlobalStyle`…`/)
+  })
+
+  it.each([
+    ['at-rules that work in a rule', '@media print { color: red; } @supports (color: red) { color: red; }'],
+    ['containers, layers and start styles', '@container (width > 1px) { color: red; } @starting-style { opacity: 0; }'],
+    ['a text that only names one', 'content: "@keyframes";'],
+    ['another name that starts the same', '@page-of-mine { color: red; }'],
+    ['the name of an animation', 'animation: pyr-kf-1 1s;'],
+  ])('says nothing about %s', (_what, cssText) => {
+    expect(warningsFor(cssText)).toEqual([])
+  })
+})

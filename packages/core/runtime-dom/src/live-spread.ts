@@ -64,8 +64,9 @@ export function _liveSpread(of: VNode): VNode {
       let again: Signal<number> | undefined
       const place = getContextOwner()
       const owner = _contentOwner()
-      // In state 3 it is only asked where it belongs (`_placeOf` in @pyreon/reactivity).
-      const moved = () => void (_b.f === 3 ? (_b.q = [owner, place]) : again?.update((n) => n + 1))
+      const moved = () => {
+        if (!_b.l?.(moved, owner, place)) again?.update((n) => n + 1)
+      }
       // An attribute by name may hold an accessor, also one that gives another:
       // both are called here, because this stands where the attribute is.
       const read = () => {

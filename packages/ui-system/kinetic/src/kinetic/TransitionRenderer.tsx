@@ -6,7 +6,7 @@ import { animatedElement } from '../animated-element'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { applyReducedMotionEnd } from '../reduced-motion'
-import useTransitionState from '../useTransitionState'
+import { transitionState } from '../useTransitionState'
 import { decorationStyle, decoratedProps, shownRef } from '../live-decoration'
 import { isDynamicProp, readCallbacks, readLive, resolveLive } from '../live-prop'
 import {
@@ -106,12 +106,13 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
     ref: stateRef,
     shouldMount,
     complete,
-  } = useTransitionState({
+    isBuilt,
+  } = transitionState({
     show: props.show,
     appear: props.appear ?? props.config.appear ?? false,
   })
 
-  const shown = animatedElement(stage)
+  const shown = animatedElement(stage, isBuilt)
   const elementRef = shown.ref
   // The consumer's own `ref` rides along: every `h()` below puts `mergedRef`
   // LAST over `props.htmlProps`, which would otherwise drop it.
