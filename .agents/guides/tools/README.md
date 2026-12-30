@@ -63,6 +63,7 @@ Derives a verified, machine-readable component catalog from source. You write no
 
 - `atlas.config.ts` is optional: theme, wrapper, presets, authored `play` scenarios, `title`, `pages`. `pages` is presentation only and never overrides the real `name` (it drives imports and source lookup).
 - `projects: [{ name, dir }]` merges packages into one catalog. Identity is `componentKey` = `project/Name` (bare `Name` outside a monorepo). An ambiguous bare name refuses and lists candidates; `pages` / `scenarios` accept `Core/Button` or a bare `Button` (every match).
+- A compat layer is the project's `pyreon({ compat })`, read from the plugin's `api.pyreonOptions` (`compatOf` in `discover/project-alias.ts`), in the scan as in the workbench. Atlas gives it to its own `pyreon()`. Every place that mounts a component of the project goes through `_appComponent`: `elementOf` in `verify/harness.ts` (mount and SSR parity) and `__app` in the generated catalog. Atlas's own pages in `app/` are marked `nativeCompat`. Test: `discover/tests/compat-layer.test.ts`, one project per layer.
 - No singleton sentinel by design: the scan loader loads projects that themselves import atlas.
 
 ## `@pyreon/lathe` — OpenAPI client generator
