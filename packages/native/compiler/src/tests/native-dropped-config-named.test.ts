@@ -115,10 +115,10 @@ export function App() {
     expect(w.some((m) => m.includes('key `always`'))).toBe(true)
   })
 
-  it('createI18n: nested messages flatten to the dotted keys t() reads; a loader is named', () => {
+  it('createI18n: nested messages flatten to the dotted keys t() reads; an option without a native form is named', () => {
     const src = `import { createI18n } from '@pyreon/i18n'
 export function App() {
-  const i18n = createI18n({ locale: 'en', messages: { en: { hi: 'Hello', nav: { home: 'Home', deep: { x: 'X' } } } }, loader: async () => ({}) })
+  const i18n = createI18n({ locale: 'en', messages: { en: { hi: 'Hello', nav: { home: 'Home', deep: { x: 'X' } } } }, onMissingKey: () => 'none' })
   return <Text>{i18n.t('nav.home')}</Text>
 }`
     const w = warningsOf(src)
@@ -126,7 +126,7 @@ export function App() {
     expect(sw).toContain('"nav.home": "Home"')
     expect(sw).toContain('"nav.deep.x": "X"')
     expect(transform(src, { target: 'kotlin' }).code).toContain('"nav.home" to "Home"')
-    expect(w.some((m) => m.includes('option `loader`'))).toBe(true)
+    expect(w.some((m) => m.includes('option `onMissingKey`'))).toBe(true)
   })
 
   it('a module-scope statement is named; a string-literal statement is not', () => {

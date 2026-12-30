@@ -262,7 +262,7 @@ describe('parse.ts — tryDeclFromCreateMachine', () => {
     // config / states / state spreads, the computed key, the non-string target, `entry`, a non-object `on` and a
     // non-object state.
     expect(r.warnings).toEqual([
-      expect.stringContaining('createMachine declaration `m`: the config contains a spread'),
+      expect.stringContaining('createMachine declaration `m`: config contains a spread'),
       expect.stringContaining('state `idle` `on`: the computed key `[dyn]`'),
       expect.stringContaining('transition `idle` --BAD-->'),
       expect.stringContaining('state `idle` key `entry` has no native lowering'),
@@ -279,15 +279,16 @@ describe('parse.ts — tryDeclFromCreateMachine', () => {
   })
 
   it('warns for a non-object config, a missing/non-literal initial, and missing states', () => {
-    expect(warn(swift(machineApp('cfg')))).toContain('config argument is not an object literal')
-    expect(warn(swift(machineApp('')))).toContain('config argument is not an object literal')
-    expect(warn(swift(machineApp('{ initial: 1, states: {} }')))).toContain(
+    // `m` is read, so each declined declaration refuses the compile, with the reason.
+    expect(warn(swiftOrRefusal(machineApp('cfg')))).toContain('config argument is not an object literal')
+    expect(warn(swiftOrRefusal(machineApp('')))).toContain('config argument is not an object literal')
+    expect(warn(swiftOrRefusal(machineApp('{ initial: 1, states: {} }')))).toContain(
       '`initial` field is missing or not a string literal',
     )
-    expect(warn(swift(machineApp(`{ initial: 'a' }`)))).toContain(
+    expect(warn(swiftOrRefusal(machineApp(`{ initial: 'a' }`)))).toContain(
       '`states` field is missing or not an object literal',
     )
-    expect(warn(swift(machineApp(`{ initial: 'a', states: s }`)))).toContain(
+    expect(warn(swiftOrRefusal(machineApp(`{ initial: 'a', states: s }`)))).toContain(
       '`states` field is missing',
     )
   })
@@ -923,11 +924,11 @@ describe('i18n plugin — createI18n recognizer', () => {
   })
 
   it('warns for a non-object config, a missing locale, and missing messages', () => {
-    expect(warn(swift(i18nApp('cfg')))).toContain('config argument is not an object literal')
-    expect(warn(swift(i18nApp(`{ locale: l, messages: {} }`)))).toContain(
+    expect(warn(swiftOrRefusal(i18nApp('cfg')))).toContain('config argument is not an object literal')
+    expect(warn(swiftOrRefusal(i18nApp(`{ locale: l, messages: {} }`)))).toContain(
       '`locale` field is missing or not a string literal',
     )
-    expect(warn(swift(i18nApp(`{ locale: 'en', messages: m }`)))).toContain(
+    expect(warn(swiftOrRefusal(i18nApp(`{ locale: 'en', messages: m }`)))).toContain(
       '`messages` field is missing or not an object literal',
     )
   })

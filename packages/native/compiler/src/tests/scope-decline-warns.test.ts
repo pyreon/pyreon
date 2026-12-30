@@ -1,7 +1,8 @@
-// `createMachine` / `createI18n` / `syncedSignal` lower to native ONLY inside a
-// component body — they become a `remember {}` / an `@State`, which has no
-// meaning at file scope. Their recognizers live in the component-body statement
-// walk and are structurally unreachable from the module-scope walk.
+// `syncedSignal` lowers to native ONLY inside a component body — it becomes a
+// `remember {}` / an `@State`, which has no meaning at file scope. Its recognizer
+// lives in the component-body statement walk and is structurally unreachable from
+// the module-scope walk. (`createI18n` and `createMachine` lower there too, as one
+// instance for the app: `native-shared-instances.test.ts`.)
 //
 // So a module-scope declaration fell straight through to the module-decl
 // catch-all, which printed the call VERBATIM into Swift/Kotlin with ZERO
@@ -17,15 +18,13 @@ import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
 
 const atModuleScope = (call: string, imp: string) => `
-import { ${imp} } from '@pyreon/${imp === 'createMachine' ? 'machine' : imp === 'createI18n' ? 'i18n' : 'sync'}'
+import { ${imp} } from '@pyreon/sync'
 import { Stack, Text } from '@pyreon/primitives'
 const thing = ${call}
 export function C() { return (<Stack><Text>x</Text></Stack>) }
 `
 
 const CASES: ReadonlyArray<[string, string]> = [
-  ['createMachine', `createMachine({ initial: 'off', states: { off: { on: { T: 'on' } } } })`],
-  ['createI18n', `createI18n({ locale: 'en', messages: { en: { hello: 'Hello' } } })`],
   ['syncedSignal', `syncedSignal({ doc, key: 'count', initial: 0 })`],
 ]
 
@@ -55,15 +54,16 @@ describe('a component-body-only lowering declines by NAME at module scope', () =
     // The half that proves the fix targets placement and not the feature: move
     // the identical call one scope down and it lowers with no warnings at all.
     const src = `
-import { createMachine } from '@pyreon/machine'
+import { PyreonCrdtDoc, syncedSignal } from '@pyreon/sync'
 import { Stack, Text } from '@pyreon/primitives'
 export function C() {
-  const toggle = createMachine({ initial: 'off', states: { off: { on: { T: 'on' } } } })
-  return (<Stack><Text>{toggle()}</Text></Stack>)
+  const doc = new PyreonCrdtDoc('a')
+  const thing = syncedSignal({ doc, key: 'count', initial: 0 })
+  return (<Stack><Text>{String(thing())}</Text></Stack>)
 }
 `
     const r = transform(src, { target: 'swift' })
     expect(r.warnings).toEqual([])
-    expect(r.code).toContain('PyreonMachine(')
+    expect(r.code).toContain('PyreonSyncedSignal(')
   })
 })

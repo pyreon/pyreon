@@ -53,7 +53,7 @@ const recognizeMachine: CallRecognizer = (_call, ctx) => {
     return declined('config argument is not an object literal, or a constant holding one — the build needs the { initial, states } it is given to bake the transition table.')
   }
 
-  const options = knownEntries(config, { where: `${where}: the config`, lost: IGNORED }, ctx)
+  const options = knownEntries(config, { where: `${where}: config`, lost: IGNORED }, ctx)
   const initial = text(knownValue(options.get('initial'), ctx))
   if (!initial) return declined('`initial` field is missing or not a string literal — required to seed PyreonMachine.')
   const states = knownValue(options.get('states'), ctx)

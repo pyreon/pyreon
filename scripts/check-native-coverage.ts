@@ -493,7 +493,7 @@ export function C() {
   {
     name: '@pyreon/i18n',
     mechanism: 'native-container',
-    rationale: 'createI18n({ locale, messages }) lowers to a native PyreonI18n container with baked dictionaries.',
+    rationale: 'createI18n({ locale, messages }) lowers to a native PyreonI18n container with baked dictionaries: one for the app at the top level of a file, one for each component inside it.',
     requiresCoSource: true,
     // Same scope rule as machine: the API in the old snippet was correct, only its
     // placement was wrong.

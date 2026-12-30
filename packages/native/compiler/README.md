@@ -211,6 +211,7 @@ transparent? }]`. `<PyreonUI mode>` / `<ColorModeProvider mode>` (and a plugin's
   `stubs`. `DeclEmitter.typing` types the call read (`callRead`), the
   property read (`member`) and, for a `callable` declaration, the BARE call of the binding itself (`value` — `tags()`
   on a `useUrlState('tags', ['a'])`), so a receiver-typed method chained onto it (`tags().slice()`) lowers.
+  `DeclEmitter.shared` makes the declaration one instance for the app when the call stands at the top level of a file.
 
 `SUPPORTED_PLUGIN_API_VERSIONS` lists every version this compiler loads.
 

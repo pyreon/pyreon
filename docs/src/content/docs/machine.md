@@ -572,6 +572,10 @@ type TransitionConfig<TState> = TState | { target: TState; guard: (payload?: unk
 
 On iOS and Android (PMTC), `createMachine` lowers to the native `PyreonMachine` runtime on both targets (transitions device-asserted).
 
+Since 0.63 a machine can be made at the top level of a `.tsx` file, as on the web: `export const door = createMachine({ … })`. It is one machine for the whole app, read by every component that imports it. The config can be a constant, also one that is imported.
+
+The native machine has `machine()`, `send`, `matches`, `can` and `nextEvents`. A read of another member (`isFinal`, `reset`, `onEnter`, …) stops the native build with a message that names it.
+
 <BenchCallout id="machine" />
 
 <ComingFrom id="machine" />

@@ -162,6 +162,9 @@ function logState(s: FetcherState) {
 
 `createMachine({ initial, states })` lowers to the `PyreonMachine` container on SwiftUI and Compose. The compile-time half ships in this package (`src/native-plugin/`, declared in `package.json` as `pyreon.native.plugin` and discovered by `pyreon-native`), not in `@pyreon/native-compiler`. `--no-plugins` builds treat the package like any unclaimed library.
 
+- **One machine for the app** (since 0.63): `createMachine` at the top level of a `.tsx` file makes one object that every component reads. Inside a component it makes one for each component.
+- The native machine has `machine()`, `send`, `matches`, `can` and `nextEvents`; a read of another member stops the build with a message that names it.
+
 ## Documentation
 
 Full docs: [pyreon.dev/docs/machine](https://pyreon.dev/docs/machine) (or `docs/src/content/docs/machine.md` in this repo).

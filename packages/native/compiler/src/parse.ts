@@ -1162,8 +1162,7 @@ function tryModuleDeclsFromTopLevel(node: AnyNode, ctx: ParseCtx): ModuleDeclIR[
         continue
       }
     }
-    // SCOPE-AWARE DECLINE. Every call a plugin lists in `componentOnlyCalls` (`createMachine`,
-    // `createI18n`, `syncedSignal`) is
+    // SCOPE-AWARE DECLINE. Every call a plugin lists in `componentOnlyCalls` (`syncedSignal`, `useStorage`) is
     // recognised only by the COMPONENT-BODY statement walk — they lower to
     // `remember {}` / an `@State`, which have no meaning at file scope, so the
     // recognizers are structurally unreachable here. Before this, such a
