@@ -93,7 +93,7 @@ function zodIssuesToGeneric(issues: ZodIssue[]): FieldIssue[] {
  * form.register('email')    // ✅ OK
  * form.register('invalid')  // ❌ Type error!
  */
-export function zodSchema<TValues extends Record<string, unknown>>(
+export function zodSchema<TValues extends object>(
   schema: ZodSchema<TValues>,
 ): TypedSchemaAdapter<TValues> {
   type Errors = ReturnType<typeof emptyErrors<TValues>>

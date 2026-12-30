@@ -215,6 +215,12 @@ describe('defineNodeConfig — invariants', () => {
     expect(cfg.test?.environment).toBe('node')
   })
 
+  it('a helper or a fixture in a test folder is not measured, whichever of the two names the folder has', () => {
+    const coverage = defineNodeConfig().test?.coverage as { exclude: string[] }
+    expect(coverage.exclude).toContain('src/**/tests/**')
+    expect(coverage.exclude).toContain('src/**/__tests__/**')
+  })
+
   it('includeIndexInCoverage drops src/**/index.ts from coverage.exclude', () => {
     const withFlag = defineNodeConfig({
       category: 'core',

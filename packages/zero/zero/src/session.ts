@@ -73,7 +73,7 @@ export interface SessionOptions {
 }
 
 /** A request-scoped session. Reads are sync; writes are async (they re-sign). */
-export interface Session<T extends Record<string, unknown> = Record<string, unknown>> {
+export interface Session<T extends object = Record<string, unknown>> {
   get<K extends keyof T & string>(key: K): T[K] | undefined
   has(key: keyof T & string): boolean
   /** A shallow copy of every value. */
@@ -231,7 +231,7 @@ function missing(): never {
  * }
  * ```
  */
-export function getSession<T extends Record<string, unknown> = Record<string, unknown>>(
+export function getSession<T extends object = Record<string, unknown>>(
   source: MiddlewareContext | Request | { request?: Request | undefined },
 ): Session<T> {
   // A Request the framework built for this visitor (a data request's page
@@ -255,11 +255,11 @@ export function getSession<T extends Record<string, unknown> = Record<string, un
  * const session = useSession<{ name?: string }>()
  * ```
  */
-export function useSession<T extends Record<string, unknown> = Record<string, unknown>>(): Session<T> | null {
+export function useSession<T extends object = Record<string, unknown>>(): Session<T> | null {
   return (useRequestLocals()[SESSION_LOCAL] as Session<T> | undefined) ?? null
 }
 
-export interface RequireUserOptions<T extends Record<string, unknown>> {
+export interface RequireUserOptions<T extends object> {
   /** Return truthy when the session is authenticated. Default: `session.has('userId')`. */
   check?: (session: Session<T>) => boolean
   /**
@@ -283,7 +283,7 @@ export interface RequireUserOptions<T extends Record<string, unknown>> {
  * export const middleware = requireUser({ redirectTo: '/login' })
  * ```
  */
-export function requireUser<T extends Record<string, unknown> = Record<string, unknown>>(
+export function requireUser<T extends object = Record<string, unknown>>(
   options: RequireUserOptions<T> = {},
 ): Middleware {
   const check = options.check ?? ((s: Session<T>) => s.has('userId' as keyof T & string))
