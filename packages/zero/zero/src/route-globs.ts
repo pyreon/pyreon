@@ -54,8 +54,9 @@ const EXACT = 1e12
 /**
  * Where a key stands among the ones that match the same path, higher first. Pure.
  *
- * One without wildcards names its page, so it is before every pattern. Of two patterns the one with more segments that are a name or `*` is first, then the one with more
- * names. `**` can stand for nothing, so it only counts against its pattern, once between two names.
+ * One without wildcards names its page, so it is before every pattern. Of two patterns the one with more segments that are
+ * a name or `*` is first, then the one with more names. `**` can stand for nothing, so it only counts against its pattern,
+ * once between two names.
  *
  * So a pattern whose paths are all paths of another is above it, and two for the same paths are equal. The files of the
  * hosts need that as well: there the narrower rule comes last.
