@@ -3,7 +3,7 @@ import { type GuardNotFoundState, isRouteSearch, type ResolvedRoute, type RouteC
 // ─── Default chrome layout registration ──────────────────────────────────────
 //
 // Late-bound registration for the synthetic layout used by the layout-less-app
-// 404 fallback in `findNotFoundFallback`. The component lives in
+// 404 fallback in `notFoundPage`. The component lives in
 // `./components.tsx` (it needs JSX + RouterView), which sits ABOVE this file in
 // the dependency graph, so importing it here would create a cycle. Instead
 // `components.tsx` calls `_setDefaultChromeLayout(...)` at module load — and any
@@ -11,7 +11,7 @@ import { type GuardNotFoundState, isRouteSearch, type ResolvedRoute, type RouteC
 // `resolveRoute()` call.
 //
 // When the setter hasn't been called (unit tests exercising `resolveRoute` in
-// isolation), `findNotFoundFallback` returns `null` for the layout-less case and
+// isolation), `notFoundPage` returns `null` for the layout-less case and
 // the standalone-render path picks up — so it degrades gracefully.
 let _defaultChromeLayout: RouteComponent | null = null
 
@@ -488,16 +488,17 @@ interface RouteIndex {
    * first char is non-ASCII).
    */
   firstCharMask: Uint8Array | null
-  notFound: NotFoundIndex
+  /** Filled by `notFoundIndexOf`. */
+  notFound: NotFoundIndex | undefined
 }
 
 // ─── notFoundComponent ──────────────────────────────────────────────────────
 
-/** A record with a `notFoundComponent`, and the addresses it is for. */
-interface NotFoundEntry {
+/** A record, and the path it stands at. */
+interface PlacedRecord {
   /** The record with its parents, outermost first. */
   chain: RouteRecord[]
-  /** Its path with a slash at both ends, so `/de/` is no start of `/desk/`. */
+  /** Its path as the routes write it (`/:lang/`), with a slash at both ends, so `/de/` is no start of `/desk/`. */
   prefix: string
   /** It has children, so its component can hold the not-found page. */
   isLayout: boolean
@@ -505,37 +506,75 @@ interface NotFoundEntry {
 
 const withSlashes = (path: string): string => `/${path}/`.replace(/\/+/g, '/')
 
-/** Every record with a `notFoundComponent`, in the order of `routes`. */
-function notFoundEntries(records: RouteRecord[], parents: RouteRecord[] = [], parentPath = ''): NotFoundEntry[] {
+/** Every record, in the order of `routes`. */
+function placed(records: RouteRecord[], parents: RouteRecord[] = [], parentPath = ''): PlacedRecord[] {
   return records.flatMap((record) => {
-    const { path, children, notFoundComponent } = record
+    const { path, children } = record
     const chain = [...parents, record]
     const prefix = withSlashes(path?.startsWith('/') ? path : `${parentPath}/${path ?? ''}`)
     const isLayout = Array.isArray(children) && children.length > 0
-    const inside = isLayout ? notFoundEntries(children, chain, prefix) : []
 
-    return typeof notFoundComponent === 'function' ? [{ chain, prefix, isLayout }, ...inside] : inside
+    return [{ chain, prefix, isLayout }, ...(isLayout ? placed(children, chain, prefix) : [])]
   })
 }
 
-/** The best one first: a layout, then the one with most parents, then the one with the longest path. */
-const byRank = (a: NotFoundEntry, b: NotFoundEntry): number =>
-  Number(b.isLayout) - Number(a.isLayout) || b.chain.length - a.chain.length || b.prefix.length - a.prefix.length
+const depthOf = ({ prefix }: PlacedRecord): number => prefix.split('/').length
 
-/** The best record of each path. `lengths` has the lengths of these paths: a lookup tries each one, however many records there are. */
+/** The best one first: a layout, then the one with most parents, then the one with the longest path. */
+const byRank = (a: PlacedRecord, b: PlacedRecord): number =>
+  Number(b.isLayout) - Number(a.isLayout) || b.chain.length - a.chain.length || depthOf(b) - depthOf(a)
+
+/** `/a/b/` and the paths above it: `/`, `/a/`, `/a/b/`. */
+const startsOf = (prefix: string): string[] =>
+  prefix
+    .split('/')
+    .slice(0, -1)
+    .map((_, i, parts) => `${parts.slice(0, i + 1).join('/')}/`)
+
 interface NotFoundIndex {
-  best: ReadonlyMap<string, NotFoundEntry>
-  lengths: readonly number[]
+  /** The best record with a `notFoundComponent` of each path. */
+  best: ReadonlyMap<string, PlacedRecord>
+  /** Every path that a route goes through. */
+  known: ReadonlySet<string>
+  /** Of a path, the ones that go on with a parameter: `/shop/` has `/shop/:id/`. */
+  open: ReadonlyMap<string, ReadonlySet<string>>
 }
 
-function buildNotFoundIndex(routes: RouteRecord[]): NotFoundIndex {
-  // The best one last, because the last one of a path stays. Of two equal ones that is the first of `routes`.
-  const entries = notFoundEntries(routes).sort(byRank).reverse()
-
-  return {
-    best: new Map(entries.map((entry) => [entry.prefix, entry])),
-    lengths: [...new Set(entries.map(({ prefix }) => prefix.length))],
+/** Built for the first address without a page: most apps never need it. */
+function notFoundIndexOf(routes: RouteRecord[]): NotFoundIndex {
+  const index = buildRouteIndex(routes)
+  if (index.notFound) return index.notFound
+  const records = placed(routes)
+  const known = new Set(records.flatMap(({ prefix }) => startsOf(prefix)))
+  const open = new Map<string, Set<string>>()
+  for (const path of known) {
+    const at = path.lastIndexOf('/', path.length - 2) + 1
+    if (path[at] === ':') open.set(path.slice(0, at), (open.get(path.slice(0, at)) ?? new Set()).add(path))
   }
+  // The best one last, because the last one of a path stays. Of two equal ones that is the first of `routes`.
+  const pages = records.filter(({ chain }) => typeof chain.at(-1)!.notFoundComponent === 'function').sort(byRank).reverse()
+
+  return (index.notFound = { best: new Map(pages.map((page) => [page.prefix, page])), known, open })
+}
+
+/**
+ * How far an address goes down the routes, part by part: a part that a route
+ * writes out before a parameter, as for a page. So `/shop/x` stays below
+ * `/shop`, whatever stands at `/:lang`. More than one path when several have a
+ * parameter at the same place.
+ */
+function goDown({ known, open }: NotFoundIndex, parts: readonly string[]): string[] {
+  let ends = ['/']
+  const withParameter = (): string[] => ends.flatMap((end) => [...(open.get(end) ?? [])])
+  for (const part of parts) {
+    const written = ends.map((end) => `${end}${part}/`).filter((path) => known.has(path))
+    const deeper = written.length > 0 ? written : withParameter()
+    if (deeper.length === 0) return ends
+    ends = deeper
+  }
+
+  // The address is at its end, and an optional parameter may be missing.
+  return [...ends, ...withParameter().filter((path) => path.endsWith('?/'))]
 }
 
 const _indexCache = new WeakMap<RouteRecord[], RouteIndex>()
@@ -671,8 +710,8 @@ function buildRouteIndex(routes: RouteRecord[]): RouteIndex {
     segmentDispatch,
     dynamicFirst,
     wildcards,
-    notFound: buildNotFoundIndex(routes),
     firstCharMask,
+    notFound: undefined,
   }
   _indexCache.set(routes, index)
 
@@ -1173,7 +1212,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
     }
     // Same not-found tail as the full pipeline: the mask only skips MATCHING
     // work, never changes what a non-match resolves to.
-    return unmatched(cleanPath, query, hash, routes, index)
+    return unmatched(cleanPath, query, hash, routes)
   }
 
   // Split path for segment-based matching
@@ -1300,7 +1339,7 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
     }
   }
 
-  return unmatched(cleanPath, query, hash, routes, index)
+  return unmatched(cleanPath, query, hash, routes)
 }
 
 /**
@@ -1315,12 +1354,11 @@ function unmatched(
   query: Record<string, string>,
   hash: string,
   routes: RouteRecord[],
-  index: RouteIndex,
 ): ResolvedRoute {
   const nowhere: ResolvedRoute = { path, params: {}, query, hash, matched: [], meta: {}, search: {} }
-  const nfb = findNotFoundFallback(index, path)
+  const page = notFoundPage(routes, path)
 
-  return nfb ? notFoundRoute(nowhere, nfb) : nowhere
+  return page ? notFoundRoute({ ...nowhere, params: page.params }, page.matched) : nowhere
 }
 
 /**
@@ -1338,9 +1376,7 @@ function unmatched(
  * not-found page, never a throw.
  */
 export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[], guard?: GuardNotFoundState): ResolvedRoute {
-  const nfb = findNotFoundFallback(buildRouteIndex(routes), guard?.at ?? route.path)
-
-  return shown(notFoundRoute({ ...route, _guard: guard }, nfb ?? []), routes)
+  return shown(notFoundRoute({ ...route, _guard: guard }, notFoundPage(routes, guard?.at ?? route.path)?.matched ?? []), routes)
 }
 
 /** `matched` at the address of `at`. Its layouts read the search like on any other page. */
@@ -1366,7 +1402,7 @@ export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteReco
   const rest = [...(index.segmentMap[parts[0]!] ?? []), ...index.dynamicFirst].filter((f) => f.hasSplat && searchAt(f.searches, query) !== REFUSED)
   const { params, matched } = searchCandidates(rest, parts, parts.length) ?? { params: EMPTY_PARAMS, matched: index.wildcards[0]?.matchedChain }
 
-  return matched ? servedBy({ path, params, query, hash }, matched) : unmatched(path, query, hash, routes, index)
+  return matched ? servedBy({ path, params, query, hash }, matched) : unmatched(path, query, hash, routes)
 }
 
 // ─── notFoundComponent walking ───────────────────────────────────────────────
@@ -1378,24 +1414,33 @@ const SYNTHETIC_NOT_FOUND_PATH = '__pyreon_not_found_leaf__'
 
 /**
  * The chain `[...parents, record, syntheticLeaf]` of the closest record with a
- * `notFoundComponent` above `path`, or `null` when there is none.
+ * `notFoundComponent` above `path`, or `null` when there is none. `params` are
+ * those that its layouts have in this address.
  *
- * One at `/de` is for `/de` and `/de/unknown`, and not for `/desk`. One at `/`
- * is for every address.
+ * One at `/de` is for `/de` and `/de/unknown`, and not for `/desk`. One at
+ * `/:lang` is for `/fr/unknown`. One at `/` is for every address.
  */
-function findNotFoundFallback({ notFound: { best, lengths } }: RouteIndex, path: string): RouteRecord[] | null {
-  const address = withSlashes(path)
-  // The start of the address as long as a path ends with a slash too, so an equal one ends where a part of the address does.
-  const [found] = lengths.flatMap((length) => best.get(address.slice(0, length)) ?? []).sort(byRank)
+function notFoundPage(routes: RouteRecord[], path: string): { matched: RouteRecord[]; params: Record<string, string> } | null {
+  const index = notFoundIndexOf(routes)
+  const parts = splitPath(path)
+  const [found] = goDown(index, parts)
+    .flatMap(startsOf)
+    .flatMap((start) => index.best.get(start) ?? [])
+    .sort(byRank)
   if (!found) return null
   const { chain, prefix, isLayout } = found
+  const params: Record<string, string> = {}
+  for (const [i, { isParam, isSplat, paramName }] of splitPath(prefix).map(compileSegment).entries()) {
+    const part = parts[i]
+    if (isParam && part !== undefined) params[paramName] = isSplat ? captureSplat(parts, i, parts.length) : decodeSafe(part)
+  }
   const leaf: RouteRecord = { path: SYNTHETIC_NOT_FOUND_PATH, component: chain.at(-1)!.notFoundComponent as RouteComponent }
   // fs-router gives the component to the layout and to every page under it. In a layout it shows in the layout's `<RouterView />`.
-  if (isLayout) return [...chain, leaf]
+  if (isLayout) return { matched: [...chain, leaf], params }
 
   // A page has no place for it, so a default layout of our own holds it: `<main data-pyreon-default-chrome><RouterView /></main>`.
   // `components.tsx` hands it in when it loads (`_setDefaultChromeLayout`). Without it the caller renders the page alone.
-  return _defaultChromeLayout ? [{ path: prefix.slice(0, -1) || '/', component: _defaultChromeLayout }, leaf] : null
+  return _defaultChromeLayout ? { matched: [{ path: prefix.slice(0, -1) || '/', component: _defaultChromeLayout }, leaf], params } : null
 }
 
 /** Merge meta from matched routes (leaf takes precedence) */
