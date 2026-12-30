@@ -12,7 +12,7 @@
  * A place with two function types says nothing about a parameter, as in TypeScript: that is named and not guessed.
  */
 
-import { recordArgumentTypes, recordPlaceType } from './argument-types'
+import { recordArgumentTypes, recordPlaceType, writtenType } from './argument-types'
 import { collectionArguments, isCollection } from './collection-arguments'
 import { bindingOf, madeIdentifier } from './binding'
 import { optionalLiteralCasts } from './expr-utils'
@@ -20,11 +20,15 @@ import { forEachChildExpr } from './expr-walk'
 import { functionTypes, holdsFunctions } from './function-types'
 import { callbackProp } from './handler-call'
 import { inferType, localBindingType, namedEnum, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
-import { shadowingNames } from './module-state'
+import { isShape, typeByValue, type TypeObserver } from './literal-type'
+import type { ImportedDeclarations } from './module-index'
+import { declaredNames, shadowingNames } from './module-state'
+import { authorsNames } from './own-names'
 import { primitiveHandlerValue } from './primitive-handlers'
 import { unparenExpr } from './render-slots'
 import { effectsOf } from './statement-operators'
 import { fullyKnown, isAny } from './type-unify'
+import type { MemberEmitScope } from './emit-context'
 import type { AttrIR, ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR, TypeIR } from './types'
 
 type Arrow = Extract<ExprIR, { kind: 'arrow' }>
@@ -34,7 +38,17 @@ type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
 /** What a function gives: a value of a type, a condition, or something nobody told. */
 type Result = { readonly kind: 'value'; readonly type: TypeIR | undefined } | { readonly kind: 'condition' }
 
+/** The function a method of a list is given: how many arguments it takes natively, and what the method reads of its result. */
+interface ItemCallback {
+  readonly type: Extract<TypeIR, { kind: 'function' }>
+  readonly takes: number
+  readonly isCondition: boolean
+}
+
 const UNTOLD: Result = { kind: 'value', type: undefined }
+
+/** What the body of a function with the written result `type` gives: of a promise, the value in it. */
+const resultOf = (type: TypeIR | undefined): Result => ({ kind: 'value', type: type?.kind === 'typeRef' && type.name === 'Promise' ? type.args[0] : type })
 
 const isKnown = (t: TypeIR | undefined): t is TypeIR => t !== undefined && t.kind !== 'unknown'
 
@@ -56,10 +70,21 @@ const CONVERSIONS: ReadonlySet<string> = new Set(['Boolean', 'Number', 'String']
 /** `Boolean` handed on (`xs.filter(Boolean)`) as the arrow that calls it. */
 const conversionOf = (name: ExprIR): Arrow => ({ kind: 'arrow', params: ['pyreonValue'], body: { kind: 'call', callee: name, args: [madeIdentifier('pyreonValue')] } })
 
+/** The type of a function whose parameters have theirs written: what it takes is known, also where its result is not. */
+function typeOfArrow(e: Arrow, ctx: InferenceCtx): TypeIR {
+  const params = e.params.map((name, i) => ({ name, type: e.paramTypes?.[i] ?? { kind: 'unknown' as const } }))
+  if (!params.every((p) => isKnown(p.type))) return { kind: 'unknown' }
+  const own = inner(ctx)
+  for (const p of params) own.locals.set(p.name, p.type)
+
+  return { kind: 'function', params, returnType: e.returnAnnot ?? (e.stmts === undefined ? inferType(e.body, own) : { kind: 'unknown' }) }
+}
+
 /** The type of `e`; of objects no declared type describes, the one their literal shows. */
 function typeOf(e: ExprIR, ctx: InferenceCtx): TypeIR {
   const type = inferType(e, ctx)
   const x = unparenExpr(e)
+  if (x.kind === 'arrow' && type.kind === 'unknown') return typeOfArrow(x, ctx)
   if (x.kind === 'object' && type.kind === 'unknown' && (x.spreads?.length ?? 0) === 0) {
     return { kind: 'object', fields: x.fields.map((f) => ({ name: f.name, type: typeOf(f.value, ctx) })) }
   }
@@ -82,16 +107,25 @@ function asCondition(e: ExprIR, ctx: InferenceCtx): ExprIR {
   return { kind: 'unary', op: '!', argument: { kind: 'unary', op: '!', argument: e } }
 }
 
+export interface MemberPlaces {
+  readonly scope: MemberEmitScope
+  readonly ctx: InferenceCtx
+}
+
 export interface CallbackPlaces {
   readonly components: readonly ComponentIR[]
   readonly helperFns: readonly FunctionDecl[]
   readonly moduleDecls: readonly ModuleDeclIR[]
+  /** What a store or a model of the file declares, with the inference context of its functions. */
+  readonly members: readonly MemberPlaces[]
   /** What other files of the app declare and this one imports. */
-  readonly imported: { readonly functions: readonly FunctionDecl[]; readonly components: readonly ComponentIR[] }
+  readonly imported: Pick<ImportedDeclarations, 'components' | 'helperFns'>
   /** The inference context of a component's body; of the file for `null`. */
   readonly inferenceCtx: (component: ComponentIR | null) => InferenceCtx
   /** Hears of a callback whose place says nothing about its parameters. */
   readonly warn: (at: object, message: string) => void
+  /** Hears of the types that values and their places have. */
+  readonly types?: TypeObserver | undefined
 }
 
 /** A context whose locals can be set without touching those of `ctx`. */
@@ -105,28 +139,71 @@ class Pass {
 
   constructor(private readonly places: CallbackPlaces) {
     this.tags = new Map([...places.imported.components, ...places.components].map((c) => [c.name, c]))
-    this.fileFunctions = new Map([...places.imported.functions, ...places.helperFns].map((f) => [f.name, f]))
+    this.fileFunctions = new Map([...places.imported.helperFns, ...places.helperFns].map((f) => [f.name, f]))
     this.functions = this.fileFunctions
   }
 
   file(): void {
-    const ctx = this.places.inferenceCtx(null)
-    for (const md of this.places.moduleDecls) this.value(md.initial, md.type, ctx)
+    const ctx = this.withState(this.places.inferenceCtx(null), new Set())
+    for (const md of this.places.moduleDecls) {
+      this.value(md.initial, md.type, ctx)
+      if (md.reactive === undefined && this.isUntold(md)) this.held(md.name, typeOf(md.initial, ctx))
+    }
     for (const fn of this.places.helperFns) this.functionBody(fn, ctx)
   }
 
-  component(c: ComponentIR): void {
-    const ctx = this.places.inferenceCtx(c)
-    for (const d of c.decls) {
-      if (d.kind === 'signal' && !isKnown(d.type)) ctx.signals.set(d.name, typeOf(d.initial, ctx))
-      else if (d.kind === 'value' && !isKnown(d.type)) ctx.valueConsts.set(d.name, typeOf(d.expr, ctx))
+  /** `ctx` with the signals and computeds of the file, except those whose names are `hidden`. */
+  private withState(ctx: InferenceCtx, hidden: ReadonlySet<string>): InferenceCtx {
+    for (const md of this.places.moduleDecls) {
+      if (md.reactive === undefined || hidden.has(md.name)) continue
+      if (md.reactive.kind === 'computed') ctx.computeds.set(md.name, isKnown(md.type) ? md.type : typeOf(md.initial, ctx))
+      else ctx.signals.set(md.name, this.isUntold(md) ? this.heldState(md.name, typeOf(md.initial, ctx)) : md.type)
     }
-    const own = c.decls.flatMap((d) => (d.kind === 'function' ? [[d.name, d] as const] : []))
+
+    return ctx
+  }
+
+  component(c: ComponentIR): void {
     const hidden = shadowingNames(c)
-    this.functions = new Map([...[...this.fileFunctions].filter(([name]) => !hidden.has(name)), ...own])
-    for (const d of c.decls) this.declaration(d, ctx)
-    this.visit(c.returnExpr, ctx)
+    const ctx = this.withState(this.places.inferenceCtx(c), hidden)
+    this.declarations(c.decls, hidden, ctx, () => this.visit(c.returnExpr, ctx))
+  }
+
+  /** A store or a model. Behind a receiver (`self.add`) a bare name is the file's. */
+  members({ scope, ctx }: MemberPlaces): void {
+    const own = scope.receiver === undefined ? new Set([...declaredNames(scope.declarations), ...(scope.leftOut ?? [])]) : undefined
+    this.declarations(scope.declarations, own, this.withState(ctx, own ?? new Set()))
+  }
+
+  /** `hidden`: the names of the file that mean something else here; without it the declarations are not called by name. */
+  private declarations(decls: readonly DeclIR[], hidden: ReadonlySet<string> | undefined, ctx: InferenceCtx, rest?: () => void): void {
+    for (const d of decls) {
+      if (d.kind === 'signal' && this.isUntold(d)) ctx.signals.set(d.name, this.heldState(d.name, typeOf(d.initial, ctx)))
+      else if (d.kind === 'value' && this.isUntold(d)) ctx.valueConsts.set(d.name, this.held(d.name, typeOf(d.expr, ctx)))
+    }
+    if (hidden !== undefined) {
+      const own = decls.flatMap((d) => (d.kind === 'function' ? [[d.name, d] as const] : []))
+      this.functions = new Map([...[...this.fileFunctions].filter(([name]) => !hidden.has(name)), ...own])
+    }
+    for (const d of decls) this.declaration(d, ctx)
+    rest?.()
     this.functions = this.fileFunctions
+  }
+
+  /** Whether the type of a variable has to come from its value. A look at the types asks also where only a shape is written. */
+  private isUntold(d: { readonly type?: TypeIR | undefined }): boolean {
+    return !isKnown(d.type) || (this.places.types !== undefined && isShape(d.type))
+  }
+
+  /** `type`, which the variable `name` has without having it written. One that the compiler made up is nothing to write a type on. */
+  private held(name: string, type: TypeIR, spelling = (written: string): string => `const ${authorsNames(name)}: ${written} = …`): TypeIR {
+    if (!name.startsWith('__py')) this.places.types?.hold(name, type, spelling)
+
+    return type
+  }
+
+  private heldState(name: string, type: TypeIR): TypeIR {
+    return this.held(name, type, (written) => `const ${authorsNames(name)} = signal<${written}>(…)`)
   }
 
   private declaration(d: DeclIR, ctx: InferenceCtx): void {
@@ -134,8 +211,10 @@ class Pass {
     else if (d.kind === 'value') this.value(d.expr, d.type, ctx)
     else if (d.kind === 'function') this.functionBody(d, ctx)
     else if (d.kind === 'computed') {
-      if (d.expr !== undefined) this.visit(d.expr, ctx)
-      if (d.body !== undefined) this.statements(d.body, inner(ctx), UNTOLD)
+      const given = ctx.computeds.get(d.name)
+      if (given !== undefined) this.held(d.name, given, (type) => `const ${authorsNames(d.name)} = computed<${type}>(…)`)
+      if (d.expr !== undefined) this.value(d.expr, d.type, ctx)
+      if (d.body !== undefined) this.statements(d.body, inner(ctx), { kind: 'value', type: d.type })
     } else if (d.kind === 'on-mount') for (const body of [d.body, d.cleanup ?? []]) this.statements(body, inner(ctx), UNTOLD)
   }
 
@@ -145,7 +224,9 @@ class Pass {
       if (p.defaultValue !== undefined) this.value(p.defaultValue, p.type, ctx)
       own.locals.set(p.name, p.type)
     }
-    this.statements(fn.body, own, { kind: 'value', type: fn.returnType })
+    this.statements(fn.body, own, resultOf(fn.returnType))
+    const given = isKnown(fn.returnType) ? fn.returnType : ctx.helperReturns?.get(fn.name)
+    if (given !== undefined) this.held(fn.name, given, (type) => `function ${authorsNames(fn.name)}(…): ${type}`)
   }
 
   /** `e` where a value of type `expected` is wanted, and everything inside it. */
@@ -156,6 +237,9 @@ class Pass {
 
   private place(e: ExprIR, expected: TypeIR | undefined, ctx: InferenceCtx): void {
     if (!isKnown(expected)) return
+    // A shape says what the fields hold, and nothing of the object that has them.
+    const isAsked = this.places.types === undefined || !isShape(expected)
+    if (isAsked) this.meet(e, expected, ctx)
     switch (e.kind) {
       case 'arrow':
         this.arrow(e, expected)
@@ -186,7 +270,7 @@ class Pass {
 
         return
       case 'object':
-        this.literal(e, unwrapOptionalType(expected), ctx)
+        if (isAsked) this.literal(e, unwrapOptionalType(expected), ctx)
         for (const f of e.fields) this.place(f.value, fieldType(expected, f.name, ctx), ctx)
     }
   }
@@ -224,10 +308,19 @@ class Pass {
 
   /** Look into `e` for places a callback is written for. */
   private visit(e: ExprIR, ctx: InferenceCtx): void {
-    if (e.kind === 'arrow') return this.arrowBody(e, ctx, e.paramTypes ?? [], { kind: 'value', type: e.returnAnnot })
+    this.place(e, writtenType(e), ctx)
+    if (e.kind === 'arrow') return this.arrowBody(e, ctx, e.paramTypes ?? [], resultOf(e.returnAnnot))
     if (e.kind === 'call') return this.call(e, ctx)
     if (e.kind === 'jsx-element') this.attributes(e.tag, e.attrs, ctx)
-    forEachChildExpr(e, (child) => this.visit(child, ctx))
+    if (this.places.types !== undefined) observe(e, ctx, this.places.types)
+    const item = e.kind === 'jsx-element' && e.tag === 'For' ? itemType(e.attrs, ctx) : undefined
+    forEachChildExpr(e, (child) => (item !== undefined && child.kind === 'arrow' ? this.eachItem(child, item, ctx) : this.visit(child, ctx)))
+  }
+
+  /** A function that `<For>` calls with each item: its child, and `by`. */
+  private eachItem(e: Arrow, item: TypeIR, ctx: InferenceCtx): void {
+    const given: readonly TypeIR[] = [item, { kind: 'number' }]
+    this.arrowBody(e, ctx, e.params.map((_, i) => e.paramTypes?.[i] ?? given[i]), resultOf(e.returnAnnot))
   }
 
   private arrowBody(e: Arrow, ctx: InferenceCtx, types: readonly (TypeIR | undefined)[], result: Result): void {
@@ -253,7 +346,8 @@ class Pass {
     })
     e.args.forEach((arg, i) => {
       const callback = i === 0 ? this.itemCallback(e, ctx) : undefined
-      if (callback !== undefined) return this.arrowBody(callback.arrow, ctx, callback.types, callback.result)
+      if (callback !== undefined && arg.kind === 'arrow') return this.itemArrow(arg, callback, ctx)
+      if (callback !== undefined) this.meet(arg, callback.type, ctx)
       this.value(arg, types[i], ctx)
     })
   }
@@ -292,22 +386,31 @@ class Pass {
     return type === undefined || others.length > 0 ? [] : type.params.map((p) => p.type)
   }
 
-  /** The arrow a method of a list calls with each element. */
-  private itemCallback(e: Call, ctx: InferenceCtx): { arrow: Arrow; types: readonly (TypeIR | undefined)[]; result: Result } | undefined {
-    const arrow = e.args[0]
-    if (arrow?.kind !== 'arrow' || e.callee.kind !== 'member') return undefined
+  /** The function a method of a list calls with each element, and whether its result is a condition. */
+  private itemCallback(e: Call, ctx: InferenceCtx): ItemCallback | undefined {
+    if (e.args.length === 0 || e.callee.kind !== 'member') return undefined
     const read = ITEM_CALLBACKS.get(e.callee.property)
     const isOrder = e.callee.property === 'sort' || e.callee.property === 'toSorted'
     const isFold = e.callee.property === 'reduce' || e.callee.property === 'reduceRight'
     if (read === undefined && !isOrder && !isFold) return undefined
     const list = unwrapOptionalType(typeOf(e.callee.object, ctx))
     if (list.kind !== 'array') return undefined
-    takes(arrow, read === undefined ? 2 : 1, [])
-    const own = (i: number): TypeIR | undefined => arrow.paramTypes?.[i]
     const seed = isFold && e.args[1] !== undefined ? inferType(e.args[1], ctx) : list.element
     const given: readonly TypeIR[] = isFold ? [seed, list.element, { kind: 'number' }] : isOrder ? [list.element, list.element] : [list.element, { kind: 'number' }]
 
-    return { arrow, types: arrow.params.map((_, i) => own(i) ?? given[i]), result: read === 'condition' ? { kind: 'condition' } : { kind: 'value', type: arrow.returnAnnot } }
+    return { type: { kind: 'function', params: given.map((type, i) => ({ name: `pyreonGiven${i}`, type })), returnType: { kind: 'unknown' } }, takes: read === undefined ? 2 : 1, isCondition: read === 'condition' }
+  }
+
+  private itemArrow(arrow: Arrow, { type, takes: count, isCondition }: ItemCallback, ctx: InferenceCtx): void {
+    takes(arrow, count, [])
+    const types = arrow.params.map((_, i) => arrow.paramTypes?.[i] ?? type.params[i]?.type)
+    this.arrowBody(arrow, ctx, types, isCondition ? { kind: 'condition' } : resultOf(arrow.returnAnnot))
+  }
+
+  /** Tell which type the value `e` has and which one its place has. */
+  private meet(e: ExprIR, place: TypeIR, ctx: InferenceCtx): void {
+    const named = e.kind === 'identifier' && !ctx.locals.has(e.name) ? this.functions.get(e.name) : undefined
+    this.places.types?.meet(named === undefined ? typeOf(e, ctx) : { kind: 'function', params: named.params, returnType: named.returnType }, place)
   }
 
   private attributes(tag: string, attrs: readonly AttrIR[], ctx: InferenceCtx): void {
@@ -317,11 +420,18 @@ class Pass {
       else if (a.kind === 'event') {
         // An element runs its handlers and reads nothing of them; a component says so in its props.
         if (props === undefined) {
-          givenValue(a.handler, primitiveHandlerValue(tag, a.name, () => selectedType(attrs, ctx)))
+          givenValue(a.handler, primitiveHandlerValue(tag, a.name, () => attributeType(attrs, 'value', ctx)))
           runs(a.handler)
         } else this.place(a.handler, callbackProp(a.name, props).type, ctx)
       }
     }
+  }
+
+  private local(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
+    if (s.declaredType !== undefined) s.declaredType = typeByValue(s.declaredType, s.expr)
+    this.value(s.expr, s.declaredType, ctx)
+    const isShapeOnly = s.declaredType !== undefined && this.isUntold({ type: s.declaredType })
+    ctx.locals.set(s.name, this.held(s.name, isShapeOnly ? typeOf(s.expr, ctx) : this.boundType(s, ctx)))
   }
 
   /** The type a variable has: the declared one, where its value tells less. */
@@ -339,10 +449,7 @@ class Pass {
   private statement(s: StatementIR, ctx: InferenceCtx, result: Result): void {
     switch (s.kind) {
       case 'let':
-        this.value(s.expr, s.declaredType, ctx)
-        ctx.locals.set(s.name, this.boundType(s, ctx))
-
-        return
+        return this.local(s, ctx)
       case 'declare':
         ctx.locals.set(s.name, s.declaredType)
 
@@ -355,6 +462,7 @@ class Pass {
       case 'return':
         if (s.expr === undefined) return
         this.value(s.expr, result.kind === 'value' ? result.type : undefined, ctx)
+        if (result.kind === 'value' && !isKnown(result.type)) this.places.types?.same(result, typeOf(s.expr, ctx))
         if (result.kind === 'condition') s.expr = asCondition(s.expr, ctx)
 
         return
@@ -412,6 +520,20 @@ class Pass {
   }
 }
 
+/** Tell `types` what `e` itself says: which values are of one type in it, and what the fields of a literal hold. */
+function observe(e: ExprIR, ctx: InferenceCtx, types: TypeObserver): void {
+  if (e.kind === 'object') types.literal(e, (value) => typeOf(value, ctx))
+  else if (e.kind === 'ternary') for (const side of [e.then, e.otherwise]) types.same(e, typeOf(side, ctx))
+  else if ((e.kind === 'logical' && e.op !== '&&') || (e.kind === 'comparison' && (e.op === '==' || e.op === '!='))) for (const side of [e.left, e.right]) types.same(e, typeOf(side, ctx))
+  else if (e.kind === 'array') {
+    for (const el of e.elements) {
+      const type = typeOf(el.kind === 'spread' ? el.argument : el, ctx)
+      if (el.kind !== 'spread') types.same(e, type)
+      else if (type.kind === 'array' || type.kind === 'set') types.same(e, type.element)
+    }
+  }
+}
+
 /** Whether a value is spelled for the type of its place natively: a text, a case of an enum, a declared record, a list of them. */
 function isWrittenForItsPlace(type: TypeIR | undefined, ctx: InferenceCtx): boolean {
   if (type === undefined) return false
@@ -439,9 +561,16 @@ function runs(e: ExprIR): void {
   e.body = { kind: 'literal', value: '' }
 }
 
-/** The type of the `value` an element has; of a signal handed on by its name, the one of its value. */
-function selectedType(attrs: readonly AttrIR[], ctx: InferenceCtx): TypeIR {
-  const value = attrs.find((a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'value')?.value
+/** The type of an item of the list that `<For each>` goes through. */
+function itemType(attrs: readonly AttrIR[], ctx: InferenceCtx): TypeIR | undefined {
+  const list = unwrapOptionalType(attributeType(attrs, 'each', ctx))
+
+  return list.kind === 'array' && isKnown(list.element) ? list.element : undefined
+}
+
+/** The type of the attribute `name` of an element; of a signal handed on by its name, the one of its value. */
+function attributeType(attrs: readonly AttrIR[], name: string, ctx: InferenceCtx): TypeIR {
+  const value = attrs.find((a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === name)?.value
   if (value === undefined) return { kind: 'unknown' }
   const read = value.kind === 'arrow' ? value.body : value
 
@@ -468,4 +597,5 @@ export function typeCallbacksByTheirPlace(places: CallbackPlaces): void {
   const pass = new Pass(places)
   pass.file()
   for (const c of places.components) pass.component(c)
+  for (const m of places.members) pass.members(m)
 }

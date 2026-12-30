@@ -90,8 +90,8 @@ import {
   unwrapOptionalType,
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
-import { importedBindings, importedItems } from './module-index'
-import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
+import { importedBindings, importedItems, NO_IMPORTS } from './module-index'
+import { authorsNames, inOwnNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -102,7 +102,8 @@ import { exportWithRole, packageOf, valueOf } from './route-value'
 import { TOP_LEVEL_STATEMENTS, writtenAtLoad } from './route-writes'
 import { desugarTsEnums } from './ts-enum-desugar'
 import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
-import type { ImportResolution } from './module-index'
+import type { MemberEmitScope } from './emit-context'
+import type { ImportedDeclarations, ImportResolution } from './module-index'
 import { normalizeComponentForms } from './component-forms'
 import { recordPatternNames, recordWrittenName } from './component-reads'
 import { markTakenApart, rewritePropsDestructuring } from './props-destructure'
@@ -125,6 +126,8 @@ import type {
   ExtModuleItem,
 } from './types'
 import { collectDeclaredTypeNames, liftInlineObjectStructs } from './inline-object-structs'
+import { recordWrittenType } from './argument-types'
+import { settleLiteralTypes, typeByValue, type TypeObserver } from './literal-type'
 import { liftModuleInlineObjectTypes } from './module-inline-object-types'
 import { liftSlotParamStructs, planViewBlock, unparenExpr } from './render-slots'
 import { disambiguateValueTypeNames } from './value-type-namespaces'
@@ -375,10 +378,8 @@ export interface ParseOptions {
    * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
    */
   readonly importedElsewhere?: ReadonlySet<string> | undefined
-  /** The functions that sibling files export and this one imports. */
-  readonly importedFunctions?: readonly Extract<DeclIR, { kind: 'function' }>[] | undefined
-  /** The components that sibling files export and this one imports. */
-  readonly importedComponents?: readonly ComponentIR[] | undefined
+  /** What this file imports from its siblings. */
+  readonly imported?: ImportedDeclarations | undefined
   /** This is a compile's own parse: read the build's decodes of its types (`decode-evidence.ts`). */
   readonly collectDecodeEvidence?: boolean | undefined
   /** What a route guard in another file reads from this one: it must lower completely (`guard-reach.ts`). */
@@ -396,7 +397,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'importedFunctions' | 'importedComponents' | 'collectDecodeEvidence' | 'guardRoots'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'imported' | 'collectDecodeEvidence' | 'guardRoots'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -968,15 +969,45 @@ function parsePyreonClassic(
     }
   }
 
-  // A callback has the type of the place it is written for (contextual-callbacks.ts).
-  typeCallbacksByTheirPlace({
-    components,
-    helperFns: ctx.helperFns,
-    moduleDecls,
-    imported: { functions: reader.importedFunctions ?? [], components: reader.importedComponents ?? [] },
-    inferenceCtx: (c) => ({ ...(c === null ? defaultCtx : componentCtx(c)), enums: enumTyping(enums, moduleDecls) }),
-    warn: (at, message) => ctx.warnings.push(`[${writtenLocation(ctx.source, sourceOffsetOf(at) ?? 0)}] ${message}`),
+  // While the places are looked at, the file knows the types, the functions and the constants of its siblings.
+  const imported = inOwnNames(reader.imported ?? NO_IMPORTS, ctx.ownNames)
+  const ownTypes = new Set([...structs, ...enums].map((t) => t.name))
+  const importedStructs = imported.structs.filter((s) => !ownTypes.has(s.name))
+  structs.push(...importedStructs)
+  for (const helper of imported.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
+  const constsHere = (): Map<string, TypeIR> => buildModuleConstTypes([...imported.moduleDecls, ...moduleDecls], structs, helperReturnSeed)
+  moduleConsts = constsHere()
+  const enumsHere = enumTyping([...enums, ...imported.enums.filter((e) => !ownTypes.has(e.name))], [...imported.moduleDecls, ...moduleDecls])
+  const memberCtx = ({ declarations, receiver }: MemberEmitScope): InferenceCtx =>
+    buildInferenceCtx([...declarations], structs, [], undefined, helperReturnSeed, moduleConsts, moduleItems, receiver, enumsHere)
+  const fileCtx = (): InferenceCtx => buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts)
+  const code = { components, helperFns: ctx.helperFns, moduleDecls, moduleItems }
+  const lookAtPlaces = (at: typeof code, types?: TypeObserver): void =>
+    typeCallbacksByTheirPlace({
+      components: at.components,
+      helperFns: at.helperFns,
+      moduleDecls: at.moduleDecls,
+      members: at.moduleItems.flatMap(pluginItemScopes).map((scope) => ({ scope, ctx: memberCtx(scope) })),
+      imported,
+      inferenceCtx: (c) => ({ ...(c === null ? fileCtx() : componentCtx(c)), enums: enumsHere }),
+      warn: (node, message) => types === undefined && ctx.warnings.push(`[${writtenLocation(ctx.source, sourceOffsetOf(node) ?? 0)}] ${message}`),
+      types,
+    })
+  // A literal that fits several declared types is of the one its places ask for (literal-type.ts).
+  settleLiteralTypes(code, structs, lookAtPlaces, () => {
+    moduleConsts = constsHere()
+    for (const helper of ctx.helperFns) if (inferredReturns.has(helper)) helper.returnType = { kind: 'unknown' }
+    refineHelperReturns([...ctx.helperFns], structs, [], moduleConsts, moduleDecls)
+    for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
+    moduleConsts = constsHere()
   })
+  const states = [...components.flatMap((c) => c.decls.filter((d) => d.kind === 'signal')), ...moduleDecls.filter((md) => md.reactive?.kind === 'signal'), ...moduleItems.flatMap(pluginItemFields)]
+  for (const state of states) state.type = typeByValue(state.type, state.initial)
+  // A callback has the type of the place it is written for (contextual-callbacks.ts).
+  lookAtPlaces(code)
+  structs.splice(structs.length - importedStructs.length)
+  for (const helper of imported.helperFns) helperReturnSeed.delete(helper.name)
+  moduleConsts = moduleConstsNow()
 
   // Last of the float passes: a Double the declarations and signatures now agree
   // on reaches the integer literals sitting in those positions (see the module).
@@ -4346,6 +4377,9 @@ function nilLiteralKind(e: ExprIR): 'null' | 'undefined' {
   return x.kind === 'literal' && x.value === null && x.undefined !== true ? 'null' : 'undefined'
 }
 
+/** The functions of a file whose result is not written, but read off their body. */
+const inferredReturns = new WeakSet<Extract<DeclIR, { kind: 'function' }>>()
+
 function refineHelperReturns(
   helperFns: Extract<DeclIR, { kind: 'function' }>[],
   structs: StructIR[],
@@ -4397,6 +4431,7 @@ function refineHelperReturns(
       )
       helperFns.splice(i, 1)
     } else {
+      if (h.returnType.kind === 'unknown') inferredReturns.add(h)
       h.returnType = inferred
     }
   }
@@ -7202,6 +7237,13 @@ function tryFunctionDeclBody(
   }
 }
 
+/** `value` of `value as T` or `value satisfies T`, which knows its type (`as const` names none). */
+function withWrittenType(value: ExprIR, node: AnyNode, ctx: ParseCtx): ExprIR {
+  if ((value.kind === 'object' || value.kind === 'array') && node.typeAnnotation?.typeName?.name !== 'const') recordWrittenType(value, parseTypeAnnotation(node.typeAnnotation, ctx))
+
+  return value
+}
+
 /** A top-level `{}` that becomes a value: it has no native lowering (see its push site in `parseExpr`). */
 const EMPTY_OBJECT_LITERAL_WARNING =
   'An EMPTY object literal `{}` has no native lowering — it emits `()` (Void on Swift), so the value is not an object on either target. Give the literal its fields (`{ name: "" }`), or model the state as separate signals.'
@@ -9789,11 +9831,11 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         }
       }
 
-      return inner
+      return withWrittenType(inner, node, ctx)
     }
     case 'TSSatisfiesExpression':
-      // `x satisfies T` — transparent; the value is the inner expression.
-      return parseExpr(node.expression, ctx)
+      // `x satisfies T`: the value is the inner expression.
+      return withWrittenType(parseExpr(node.expression, ctx), node, ctx)
     case 'TSNonNullExpression':
       // `x!` is a type assertion in JS, but natively an optional must be unwrapped before a member is read. It used
       // to be dropped here, so `u()!.name` lowered to `u.name` on an optional — "value of optional type must be

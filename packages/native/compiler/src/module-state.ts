@@ -87,7 +87,7 @@ export function shadowingNames(c: ComponentIR): Set<string> {
   return new Set([...declaredNames(c.decls), ...props])
 }
 
-function declaredNames(decls: readonly DeclIR[]): string[] {
+export function declaredNames(decls: readonly DeclIR[]): string[] {
   return decls.flatMap((d) => {
     const name = (d as { name?: unknown }).name
 

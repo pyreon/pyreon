@@ -3,14 +3,13 @@ import type { EmitContext, ExtModuleItem, TypeIR } from '@pyreon/native-compiler
 import { type StoreComputed, storeOf, storeScope } from './types'
 
 /**
- * The getter's native type: the explicit `computed<T>(…)` annotation, else what the emitter infers for the body —
- * the expression, or (statement body) the computed itself, which the member scope inferred from its first return.
+ * The getter's native type: the one the member scope has for the computed, which is what its readers see. A
+ * `computed<T>(…)` says it where the value does not.
  */
 function computedType(computed: StoreComputed, ctx: EmitContext): TypeIR {
-  if (computed.type !== undefined) return computed.type
-  if (computed.expr !== undefined) return ctx.inferType(computed.expr)
   const type = ctx.inferType({ kind: 'call', callee: madeIdentifier(computed.name), args: [] })
-  if (type.kind === 'unknown') {
+  if (type.kind === 'unknown' && computed.type !== undefined) return computed.type
+  if (type.kind === 'unknown' && computed.expr === undefined) {
     ctx.warnOnce(
       `defineStore: the type of block-body computed \`${computed.name}\` could not be inferred from its return — the native getter is typed \`Any\`, which its readers cannot use. Annotate it: \`computed<T>(() => { … })\`.`,
     )
@@ -27,7 +26,7 @@ export function emitSwiftStore(item: ExtModuleItem, ctx: EmitContext): readonly 
       `final class PyreonStore_${store.storeId}: PyreonStoreProtocol {`,
       `    static let shared = PyreonStore_${store.storeId}()`,
     ]
-    for (const field of store.fields) lines.push(`    var ${ctx.ident(field.name)}: ${ctx.typeText(field.type)} = ${ctx.expr(field.initial, 4)}`)
+    for (const field of store.fields) lines.push(`    var ${ctx.ident(field.name)}: ${ctx.typeText(field.type)} = ${ctx.exprAs(field.type, field.initial, 4)}`)
     for (const computed of store.computeds ?? []) {
       const type = computedType(computed, ctx)
       const typeText = type.kind === 'unknown' ? 'Any' : ctx.typeText(type)
@@ -58,7 +57,9 @@ export function emitKotlinStore(item: ExtModuleItem, ctx: EmitContext): readonly
       if (field.type.kind === 'array' && field.initial.kind === 'array' && field.initial.elements.length === 0) {
         lines.push(`    var ${ctx.ident(field.name)} by mutableStateOf<${ctx.typeText(field.type)}>(listOf())`)
       } else {
-        lines.push(`    var ${ctx.ident(field.name)} by mutableStateOf(${ctx.expr(field.initial, 4)})`)
+        // The initial value of an optional signal does not say that it can be absent.
+        const type = ctx.typeText(field.type)
+        lines.push(`    var ${ctx.ident(field.name)} by mutableStateOf${type.endsWith('?') ? `<${type}>` : ''}(${ctx.exprAs(field.type, field.initial, 4)})`)
       }
     }
     for (const computed of store.computeds ?? []) {
@@ -72,7 +73,7 @@ export function emitKotlinStore(item: ExtModuleItem, ctx: EmitContext): readonly
           '    }',
         )
       } else if (computed.type !== undefined) {
-        lines.push(`    val ${ctx.ident(computed.name)}: ${ctx.typeText(computed.type)} get() = ${ctx.expr(computed.expr!, 4)}`)
+        lines.push(`    val ${ctx.ident(computed.name)}: ${ctx.typeText(computedType(computed, ctx))} get() = ${ctx.expr(computed.expr!, 4)}`)
       } else {
         lines.push(`    val ${ctx.ident(computed.name)} get() = ${ctx.expr(computed.expr!, 4)}`)
       }

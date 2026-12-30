@@ -4,7 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
-import { argumentTypes, placeType } from './argument-types'
+import { argumentTypes, checkLiteral, placeType } from './argument-types'
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { describeAccess, freshArrayCall } from './value-alias'
@@ -2665,7 +2665,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf<${nullableType}>(null) }`
     }
 
-    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf${givesFunctions(d.type) || typeStr === 'Any?' ? `<${typeStr}>` : ''}(${initial}) }`
+    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf${givesFunctions(d.type) || typeStr.endsWith('?') ? `<${typeStr}>` : ''}(${initial}) }`
   }
   if (d.kind === 'function') {
     return emitKotlinFunction(d, ctx)
@@ -6699,8 +6699,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
 
       return emitKotlinExpr(e.argument, indent)
     case 'object': {
+      checkLiteral(e)
       const argExpected = placeType(e)
-      if (_expectedTypeKotlin === undefined && argExpected !== undefined)
+      if ((_expectedTypeKotlin === undefined || _expectedTypeKotlin.kind === 'unknown') && argExpected !== undefined)
         return withExpectedTypeKotlin(argExpected, () => emitKotlinExpr(e, indent))
       // Swift twin's rationale: a MAP-typed expectation wants a dictionary, not
       // a data class. `kotlinType` renders `map` as `MutableMap<K, V>`, so the

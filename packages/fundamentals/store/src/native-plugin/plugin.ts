@@ -51,11 +51,10 @@ const storeItem: ModuleItemEmitter = {
       const field = memberOf(store.fields, member.property)
       if (field !== undefined) return field.type
       const computed = memberOf(store.computeds, member.property)
-      if (computed?.type !== undefined) return computed.type
-      if (computed !== undefined) {
-        return infer({ kind: 'call', callee: madeIdentifier(computed.name), args: [] }, storeScope(item))
-      }
-      return undefined
+      if (computed === undefined) return undefined
+      const type = infer({ kind: 'call', callee: madeIdentifier(computed.name), args: [] }, storeScope(item))
+
+      return type.kind === 'unknown' ? (computed.type ?? type) : type
     },
   },
   swift: emitSwiftStore,

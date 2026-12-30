@@ -200,7 +200,7 @@ function modeText(n: number): string | undefined { return n > 0 ? modeOr(n) : 'x
 export function c_missing_mode_stays_missing(): string { return [0, 1, 2].map((n) => modeText(n) ?? 'none').join() + (modeText(2) === undefined) }
 type Shown = { mode?: Mode }
 function shownText(o: Shown): string { return (o.mode ? o.mode : 'x') + (o.mode === undefined ? 'y' : o.mode) + (o.mode || 'z') }
-export function c_tested_mode_or_a_text(): string { return shownText({}) + shownText({ mode: 'grid' }) + [0, 2].map((n) => { const m = modeOr(n); return (m || 'x') + (m !== undefined ? m : 'y') }).join() }
+export function c_tested_mode_or_a_text(): string { return shownText({ mode: undefined }) + shownText({ mode: 'grid' }) + [0, 2].map((n) => { const m = modeOr(n); return (m || 'x') + (m !== undefined ? m : 'y') }).join() }
 export function c_mode_or_text_compared(): string { return [0, 1].map((n) => { const m = modeAt(n); return `${(n > 0 ? m : 'none') === m}${(n > 0 ? 'none' : m) === 'none'}` }).join() }
 type Side = 'left' | 'right'
 export function c_two_unions(): string { const side: Side = 'left'; const pick = (n: number): Side => (n > 0 ? 'right' : side); return [0, 1].map((n) => { const s = n > 0 ? modeAt(n) : pick(n); return s + '.' }).join('') }
@@ -213,3 +213,34 @@ function userText(u: User): string { return u.name + u.id }
 export function c_objects_of_one_shape(): string { let at: Team[] = []; at = [{ id: 1, name: 'a' }]; at.push({ id: 2, name: 'b' }); at = [...at, { id: 3, name: 'c' }]; at = at.concat([{ id: 4, name: 'd' }]); at[0] = { id: 5, name: 'e' }; return at.map(teamText).join() }
 export function c_made_objects_of_one_shape(): string { const at: Team[] = [1, 2].map((id) => ({ id, name: 'm' })); let one: Team | null = null; if (at.length > 1) one = { id: 7, name: 'o' }; const u: User = { id: 8, name: 'u' }; return at.map((t) => teamText(t)).join() + (one === null ? '' : teamText(one)) + userText(u) }
 export function c_record_written_later(): string { let at: Record<string, number> = {}; at = { a: 3 }; at['b'] = 4; let by: Record<string, Team> = {}; by = { x: { id: 1, name: 'x' } }; by['y'] = { id: 2, name: 'y' }; return `${at['a']}${at['b']}${teamText(by['x']!)}${teamText(by['y']!)}` }
+
+// An object in a variable, in a list or as the result of a function has the type of the places it goes to.
+const FIRST_TEAM = { id: 1, name: 'f' }
+const SOME_TEAMS = [{ id: 2, name: 's' }]
+function aTeam(id: number) { return { id, name: 'k' } }
+function returned(id: number): Team { const t = { id, name: 'r' }; return t }
+function returnedList(id: number): Team[] { const ts = [{ id, name: 'l' }]; ts.push({ id: id + 1, name: 'p' }); const one = { id: 9, name: 'o' }; return [...ts, one] }
+function chosenTeam(isFirst: boolean): Team { const t = isFirst ? { id: 1, name: 'y' } : { id: 2, name: 'n' }; const u = t; return u }
+function foundTeam(id: number): Team | undefined { const ts = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }]; return ts.find((t) => t.id === id) }
+function teamOr(t?: Team): Team { const none = { id: 0, name: 'z' }; return t ?? none }
+export function c_object_given_later(): string { const t = { id: 1, name: 'a' }; const u = { id: 2, name: 'b' }; return teamText(t) + userText(u) + teamText(FIRST_TEAM) + SOME_TEAMS.map(teamText).join() }
+export function c_object_returned_later(): string { return [returned(3), chosenTeam(true), chosenTeam(false), teamOr(), teamOr(foundTeam(2)), aTeam(4)].map(teamText).join() + returnedList(5).map(teamText).join() }
+export function c_object_changed_before_it_goes(): string { let t = { id: 1, name: 'a' }; t = { ...t, name: 'b' }; if (t.id > 0) t = { id: 7, name: 'c' }; const all: Team[] = []; all.push(t); return all.map((x) => teamText(x)).join() }
+export function c_objects_made_by_map(): string { const made = [1, 2].map((id) => ({ id, name: 'm' })); const kept = made.filter((t) => t.id > 1); return kept.map(teamText).join() + made.length }
+export function c_object_in_a_map(): string { const by = new Map<string, Team>(); const t = { id: 1, name: 'a' }; by.set('a', t); const r: Record<string, Team> = {}; const u = { id: 2, name: 'b' }; r['b'] = u; return teamText(by.get('a')!) + teamText(r['b']!) }
+export function c_object_in_a_field(): string { const lead = { id: 1, name: 'a' }; const box: { team: Team; n: number } = { team: lead, n: 2 }; return teamText(box.team) + box.n }
+export function c_object_with_its_type_beside_it(): string { const t = { id: 1, name: 'a' } as Team; const u = { id: 2, name: 'b' } satisfies Team; const ts = [{ id: 3, name: 'c' }] as Team[]; return t.name + u.name + ts[0]!.name }
+export function c_object_for_a_shape(): string { const t: { id: number; name: string } = { id: 1, name: 'a' }; return teamText(t) }
+export function c_object_in_a_loop(): string { let out = ''; for (const t of [{ id: 1, name: 'a' }, { id: 2, name: 'b' }]) out += teamText(t); [{ id: 3, name: 'c' }].forEach((t) => { out += teamText(t) }); return out }
+
+// The fields say it where only one type has them.
+type Num = { v: number }
+type Txt = { v: string }
+type Gap = { at: number | null }
+type Spot = { at: number }
+function spotText(s: Spot): string { return `${s.at}` }
+export function c_object_known_by_its_fields(): string { const t = { v: 'x' }; const n = { v: 2 }; const none = { at: null }; const at = { at: 1 }; return t.v.length + `${n.v + 1}${none.at === null}` + spotText(at) }
+
+// A function in a variable.
+function modeIs(m: Mode): string { return m + '!' }
+export function c_local_functions(): string { const f = (m: Mode) => modeIs(m); const g = (m: Mode) => { return modeIs(m) }; let out = ''; const h = (m: Mode) => { out = modeIs(m) }; h('list-view'); return f('grid') + g('list-view') + out }

@@ -8,7 +8,7 @@
 // Type inference is deliberately naive — numeric assumption for
 // computed properties. Phase 1 grows a real inference pass.
 
-import { argumentTypes, placeType } from './argument-types'
+import { argumentTypes, checkLiteral, placeType, placeTypeName } from './argument-types'
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
@@ -5323,14 +5323,14 @@ function resolveSwiftObjectStructName(fields: { name: string; value: ExprIR }[])
 function synthSwiftSignalAnnotation(initial: ExprIR): string | null {
   if (initial.kind === 'object') {
     if (initial.spreads !== undefined && initial.spreads.length > 0) return null
-    return resolveSwiftObjectStructName(initial.fields)
+    return placeTypeName(initial) ?? resolveSwiftObjectStructName(initial.fields)
   }
   if (initial.kind === 'array' && initial.elements.length > 0) {
     let name: string | null = null
     for (const el of initial.elements) {
       if (el.kind !== 'object') return null
       if (el.spreads !== undefined && el.spreads.length > 0) return null
-      const n = resolveSwiftObjectStructName(el.fields)
+      const n = placeTypeName(el) ?? resolveSwiftObjectStructName(el.fields)
       if (n === null) return null
       if (name === null) name = n
       else if (name !== n) return null
@@ -8171,8 +8171,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return emitSwiftExpr(e.argument, indent)
     case 'object': {
       // A literal whose CALL parameter names a struct is emitted as one.
+      checkLiteral(e)
       const argExpected = placeType(e)
-      if (_expectedType === undefined && argExpected !== undefined)
+      if ((_expectedType === undefined || _expectedType.kind === 'unknown') && argExpected !== undefined)
         return withExpectedType(argExpected, () => emitSwiftExpr(e, indent))
       // A MAP-typed expectation (`Record<string, number>`, `Map<K, V>`) wants a
       // DICTIONARY, not a struct. Without this the annotation and the value

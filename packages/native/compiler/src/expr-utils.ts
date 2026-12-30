@@ -6,6 +6,7 @@
 // SAME idiomatic native emit the hand-written `.set(x().map(...))`
 // form produces (no IIFE, no closure-invocation noise).
 
+import { placeTypeName } from './argument-types'
 import { madeIdentifier } from './binding'
 import { mentions } from './expr-walk'
 import { swiftIdent } from './identifier-safety'
@@ -613,7 +614,7 @@ function synthFieldType(
   }
   // NESTED object literal → recurse into its own synthesized struct.
   if (value.kind === 'object' && (value.spreads?.length ?? 0) === 0) {
-    const nested = synthLiteralStructName(value.fields, structs, keys, inferField, isEnum)
+    const nested = placeTypeName(value) ?? synthLiteralStructName(value.fields, structs, keys, inferField, isEnum)
     return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
   }
   // Array literal → array of the (homogeneous) element type — nested objects
@@ -783,7 +784,7 @@ function synthArrayElementType(
   // require EVERY element to be an object literal).
   if (elements.every((e) => e.kind === 'object')) {
     const first = elements[0] as Extract<ExprIR, { kind: 'object' }>
-    const nested = synthLiteralStructName(first.fields, structs, keys, inferField, isEnum)
+    const nested = placeTypeName(first) ?? synthLiteralStructName(first.fields, structs, keys, inferField, isEnum)
     return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
   }
   // Array of scalar literals → scalar element (require homogeneous kind).

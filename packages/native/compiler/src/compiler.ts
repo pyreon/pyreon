@@ -205,7 +205,7 @@ function parseWithSiblings(
   const siblings = importedDeclarationsAfterInlining(source, filename, resolution)
   const importedElsewhere = /\buse[A-Z0-9]/.test(source) ? importedByBuild(filename, resolution) : undefined
   const module = withImportedItems(siblings.moduleItems, () =>
-    parsePyreon(source, filename, { resolution, importedElsewhere, importedFunctions: siblings.helperFns, importedComponents: siblings.components, collectDecodeEvidence: true, guardRoots }),
+    parsePyreon(source, filename, { resolution, importedElsewhere, imported: siblings, collectDecodeEvidence: true, guardRoots }),
   )
   const imported = inOwnNames(siblings, module.ownNames)
   recordUnreachableImports(module, imported)
@@ -896,17 +896,19 @@ export function createCompiler<Target extends string = never>(
       module = runPasses('prepareIR', module)
     })
     inSourceSpelling(swift, () => raiseReachedRefusals(module, target))
-    const emitted = withSynthStructSuffix(suffix, () =>
-      invoke(backend.owner, 'emit', () => {
-        const result = backend.emit(
-          backend.custom ? cloneIr(module) : module,
-          context(backend.owner),
-        )
-        assertSync(result)
-        assertEmitted(result)
+    const emitted = inSourceSpelling(swift, () =>
+      withSynthStructSuffix(suffix, () =>
+        invoke(backend.owner, 'emit', () => {
+          const result = backend.emit(
+            backend.custom ? cloneIr(module) : module,
+            context(backend.owner),
+          )
+          assertSync(result)
+          assertEmitted(result)
 
-        return result
-      }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':')),
+          return result
+        }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':')),
+      ),
     )
     if (guardReads !== undefined) {
       const isAppImport = (spec: string): boolean => (filename === undefined ? looksLikeAppModule(spec) : index.isAppImport(filename, spec))
