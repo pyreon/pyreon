@@ -731,13 +731,13 @@ function Widget(props: { children: VNodeChild }) {
 }
 ```
 
-`fallback` receives the error and `reset`, a function that builds the children again.
+`fallback` receives the error and `reset`, a function that builds the children again. A `computed` that was made outside of the children is not run again by that: it gives its last value until something it reads changes. One that is made in a component among the children is made again, and fails again when the reason is still there.
 
 **What it catches.**
 
 - An error while a component below it is created, also when that happens later, for example when a `<Show>` opens.
 - An error in a later update: in an expression such as `{user().name}`, in an attribute, in the condition of a `<Show>`, in a list, in an `effect`.
-- An error in a `computed`. Every boundary around something that reads it shows its `fallback`.
+- An error in a `computed`. Every boundary around something that reads it at that time shows its `fallback`.
 - An error in `onMount`.
 - A `lazy` or `Defer` component that cannot be loaded.
 
