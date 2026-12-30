@@ -163,6 +163,7 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
     }
 
     if (config.mode === 'group') {
+      // Read in a function: in a Solid app this body runs once, and the children are a live prop.
       return (
         <GroupRenderer
           key={runs++}
@@ -172,7 +173,7 @@ const createKineticComponent = <Tag extends string, Mode extends KineticMode = '
           timeoutMs={timeoutLive}
           callbacks={callbacks}
         >
-          {children as VNode[]}
+          {() => childHolder.children as VNode[]}
         </GroupRenderer>
       )
     }

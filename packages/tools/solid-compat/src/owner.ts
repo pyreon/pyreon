@@ -1,5 +1,5 @@
 /** Who ends what is made now: the innermost effect, memo, root, component or part of a page, as in Solid. */
-import { h, nativeCompat, onUnmount, type VNode, type VNodeChild } from '@pyreon/core'
+import { type ComponentFn, h, nativeCompat, onUnmount, type VNode, type VNodeChild } from '@pyreon/core'
 import {
   batch,
   computed,
@@ -210,6 +210,12 @@ export function ownExpression(make: () => VNodeChild): () => VNodeChild {
 
   return () => list ?? run()
 }
+
+/** Marks a component of this layer that Pyreon mounts as it is. It gets its children as a live prop, as those of the app do. */
+export const ofLayer = <C extends ComponentFn<never>>(component: C): C => Object.assign(nativeCompat(component), { isOfLayer: true })
+
+/** The children of such a component, as an expression of the page: it follows what they read. */
+export const childrenOf = (props: { children?: VNodeChild }): VNodeChild => ownExpression(() => props.children ?? null)
 
 // ─── Roots ───────────────────────────────────────────────────────────────────
 

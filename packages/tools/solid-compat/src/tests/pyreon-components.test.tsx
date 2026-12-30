@@ -1,5 +1,5 @@
 /** Components of Pyreon in a Solid app, and components of the app that Pyreon's own ones show, such as the pages of a router. */
-import { type ComponentFn, createContext, For as PyreonFor, h, nativeCompat, onMount as onPyreonMount, onUnmount, provide, Show as PyreonShow, useContext, type VNodeChild } from '@pyreon/core'
+import { type ComponentFn, createContext, For as PyreonFor, h, nativeCompat, onMount as onPyreonMount, onUnmount, provide, Show as PyreonShow, useContext, type VNode, type VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query, queryAll } from '@pyreon/test-utils'
 import { batch, createEffect, createSignal, onCleanup, onMount, render } from '../index'
@@ -54,6 +54,39 @@ describe('a marked component in the JSX of a Solid app', () => {
     expect(text()).toBe('<div title="size 2">20<i>2</i><b>a2</b></div>')
     expect([bodies, query(page, 'i') === italic, query(page, 'b') === bold]).toEqual([1, true, true])
     expect(log).toEqual(['body a', 'mount a 101a1', 'effect a 1', 'effect a 2'])
+  })
+
+  it('shows one expression between its tags as it is now, also when it reads its children once', () => {
+    const [n, setN] = createSignal(1)
+    const [on, setOn] = createSignal(true)
+    const Once = nativeCompat((props: { children?: VNodeChild }) => {
+      const { children } = props
+
+      return h('div', null, children)
+    })
+    const Around = (props: { children?: VNodeChild }) => <Once>{props.children}</Once>
+    stop = render(() => <><Once>{n()}</Once><Once>{on() && <Kid name="a" />}</Once><Around>{on() ? 'yes' : 'no'}</Around></>, page)
+    expect(text()).toBe('<div>1</div><div><b>a</b></div><div>yes</div>')
+    setN(2)
+    expect(text()).toBe('<div>2</div><div><b>a</b></div><div>yes</div>')
+    setOn(false)
+    expect([text(), log.at(-1)]).toEqual(['<div>2</div><div></div><div>no</div>', 'gone a'])
+  })
+
+  it('gets several children as a list', () => {
+    const [n, setN] = createSignal({ click: () => {} })
+    const Counts = nativeCompat((props: { children?: VNodeChild }) => h('div', null, () => (props.children as VNodeChild[]).length))
+    stop = render(() => <><Counts><b onClick={n().click} />{n().click.name}</Counts><Counts>a{n().click.name}</Counts></>, page)
+    setN({ click: () => {} })
+    expect(text()).toBe('<div>2</div><div>2</div>')
+  })
+
+  it('calls a function that a component of the app hands on', () => {
+    const [names, setNames] = createSignal(['a'])
+    const Names = (props: { of: string[]; children: (name: string) => VNode }) => <PyreonFor each={() => props.of} by={(name) => name}>{props.children}</PyreonFor>
+    stop = render(() => <Names of={names()}>{(name) => <li>{name}</li>}</Names>, page)
+    setNames(['b', 'a'])
+    expect(text()).toBe('<li>b</li><li>a</li>')
   })
 
   it('takes components of the app away with it, and its hooks run', () => {

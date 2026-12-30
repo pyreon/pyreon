@@ -44,6 +44,20 @@ async function shown(Lazy: ComponentFn) {
   return text
 }
 
+it('a lazy component gets its children live, as a component that is there from the start', async () => {
+  const [open, setOpen] = createSignal(true)
+  const Box = (props: { children?: unknown }) => <p title={typeof props.children}>{props.children as string}</p>
+  const Lazy = lazy(async () => ({ default: Box as ComponentFn }))
+  const host = document.createElement('div')
+  const remove = mount(<Lazy>{open() ? 'open' : 'closed'}</Lazy>, host)
+  await later()
+  const seen = [host.innerHTML.replaceAll(/<!--.*?-->/g, '')]
+  setOpen(false)
+  seen.push(host.innerHTML.replaceAll(/<!--.*?-->/g, ''))
+  remove()
+  expect(seen).toEqual(['<p title="string">open</p>', '<p title="string">closed</p>'])
+})
+
 describe('a lazy component whose chunk did not load', () => {
   beforeEach(() => void spyOnErrors())
   afterEach(() => void vi.restoreAllMocks())

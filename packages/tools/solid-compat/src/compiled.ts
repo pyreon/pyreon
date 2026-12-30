@@ -3,7 +3,7 @@ import { _rp, h, makeReactiveProps, type Props, type VNode, type VNodeChild } fr
 import { computed } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { _liveSpread } from '@pyreon/runtime-dom'
-import { elementProps, type Given, ownChild } from './element'
+import { elementProps, type Given, type LiveChildren, ownChild } from './element'
 import { derived, runAtEnd, withoutScope } from './owner'
 import { createRenderEffect } from './primitives'
 import { merge, mergeProps } from './props'
@@ -160,4 +160,4 @@ export const _prop =
     createRenderEffect(() => void Object.assign(el, { [name]: value() }))
 
 /** The children of a component that are made when it asks for them, as one list. */
-export const _kids = (make: () => VNode): (() => VNodeChild[]) => _rp(() => make().children)
+export const _kids = (make: () => VNode): LiveChildren => Object.assign(_rp(() => make().children), { isList: true } as const)

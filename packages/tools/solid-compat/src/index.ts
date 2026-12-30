@@ -14,7 +14,6 @@ import {
   h,
   type LazyComponent,
   lazy as coreLazy,
-  nativeCompat,
   type Props,
   provide,
   Suspense,
@@ -31,7 +30,7 @@ import { _spread } from './compiled'
 import { toCompatComponent } from './element'
 import { jsx } from './jsx-runtime'
 import type { JSX } from './jsx-types'
-import { createRoot, derived, runAtEnd, runInPart, runOwned } from './owner'
+import { childrenOf, createRoot, derived, ofLayer, runAtEnd, runInPart, runOwned } from './owner'
 import { type Accessor, createEffect, createMemo, createSignal, type EffectOptions, onCleanup } from './primitives'
 import { splitProps } from './props'
 import { counted } from './reads'
@@ -154,7 +153,7 @@ export function lazy<P extends Props>(
     return given
   }
 
-  return Object.assign(nativeCompat(Lazy), { preload })
+  return Object.assign(ofLayer(Lazy), { preload })
 }
 
 // ─── createContext / useContext ───────────────────────────────────────────────
@@ -176,10 +175,10 @@ export function createContext<T>(defaultValue: T): SolidContext<T> {
   const Provider: ContextProviderComponent<T> = (props) => {
     provide(context, props.value)
 
-    return props.children ?? null
+    return childrenOf(props)
   }
 
-  return { ...context, Provider: nativeCompat(Provider) }
+  return { ...context, Provider: ofLayer(Provider) }
 }
 
 /** The nearest value of a context of this package or of `@pyreon/core`, or its default when there is none. */

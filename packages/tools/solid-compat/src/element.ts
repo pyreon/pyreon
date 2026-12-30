@@ -4,8 +4,9 @@
  * updates the place where it stands. What arrives here is Pyreon's own form: `() => value` for an element, a branded
  * `_live(() => value)` for a prop, which the component gets as a getter.
  */
-import { type ComponentFn, h, type Props, Suspense, type VNode, type VNodeChild } from '@pyreon/core'
+import { _child, type ComponentFn, h, type Props, Suspense, type VNode, type VNodeChild } from '@pyreon/core'
 import { _compatProps, _setAppComponent, blanksOff, BOOLEAN_PROP_RE, elementRef, isBlank, isNativeCompat } from '@pyreon/core/compat'
+import { REACTIVE_PROP } from '@pyreon/core/internal'
 import { runUntracked } from '@pyreon/reactivity'
 import { trackVisitorChanges } from '@pyreon/runtime-dom'
 import type { Spread } from './compiled'
@@ -137,13 +138,27 @@ export function elementProps(tag: string | symbol, props: Props): Props {
 export const ownChild = (child: VNodeChild): VNodeChild =>
   typeof child === 'function' ? (ownExpression(child as () => VNodeChild) as VNodeChild) : child
 
+/** What the build makes of the children of a component: `isList` when they are several, which are made together. */
+export type LiveChildren = (() => VNodeChild) & { [REACTIVE_PROP]?: true; isList?: true }
+
+/**
+ * `<Rows>{items().map(…)}</Rows>`: a component of Pyreon gets the only expression between its tags in the form that Pyreon's compiler
+ * gives it, a function to place on the page. As a live prop it would stay as it is now in one that reads its children once.
+ */
+function toPlace(type: ComponentFn, children: Given['children']): Given['children'] {
+  if (typeof children !== 'function' || !isNativeCompat(type) || 'isOfLayer' in type) return children
+  const { [REACTIVE_PROP]: isLive, isList } = children as LiveChildren
+
+  return isLive && !isList ? (_child(children as LiveChildren) as VNodeChild) : children
+}
+
 /** `jsx()` without the note for development. */
 export function element(type: string | ComponentFn | symbol, { children, ...rest }: Given, key?: string | number | null): VNode {
   const props = rest as Props
   const spread = props._spread0 as Spread | undefined
   if (typeof type === 'function') {
     if (type === Suspense && isHeld()) return h(Suspense, { ...props, children: h(Awaits, { children }) } as never)
-    if (children !== undefined) props.children = children
+    if (children !== undefined) props.children = toPlace(type, children)
     if (key != null) props.key = key
     // `h()` looks at the names. The expression around it does not follow them: the component does, by what it reads.
     const made = runUntracked(() => h(toCompatComponent(type), spread ? spread.props(props) : props))

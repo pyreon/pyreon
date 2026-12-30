@@ -2,6 +2,7 @@
 "@pyreon/solid-compat": minor
 "@pyreon/vite-plugin": minor
 "@pyreon/lint": patch
+"@pyreon/kinetic": patch
 "@pyreon/create-zero": patch
 "@pyreon/reactivity": patch
 ---

@@ -10,6 +10,7 @@ import { useState as reactState } from '@pyreon/react-compat'
 import { jsx as reactJsx } from '@pyreon/react-compat/jsx-runtime'
 import { mount } from '@pyreon/runtime-dom'
 import { createSignal } from '@pyreon/solid-compat'
+import { _live } from '@pyreon/solid-compat/internal'
 import { jsx as solidJsx } from '@pyreon/solid-compat/jsx-runtime'
 import { writable } from '@pyreon/svelte-compat'
 import { jsx as svelteJsx } from '@pyreon/svelte-compat/jsx-runtime'
@@ -20,9 +21,11 @@ import { fade, kinetic } from '../index'
 
 type Jsx = (type: unknown, props: Record<string, unknown>) => VNodeChild
 type State = { now: number; set: (next: number) => void }
+/** Writes an expression of the JSX that reads the state. */
+type Write = (read: () => unknown) => unknown
 
 /** State of a component, as an app of each framework writes it. */
-const layers: Record<string, { jsx: unknown; state: () => State }> = {
+const layers: Record<string, { jsx: unknown; state: () => State; prop?: Write; child?: Write }> = {
   React: {
     jsx: reactJsx,
     state: () => {
@@ -49,10 +52,12 @@ const layers: Record<string, { jsx: unknown; state: () => State }> = {
   },
   Solid: {
     jsx: solidJsx,
+    // The body runs once. The build makes a function of an expression, and a live prop of one for a component.
+    prop: _live,
+    child: (read) => read,
     state: () => {
       const [n, set] = createSignal(first)
 
-      // JSX of Solid hands a prop over as a getter, and the body runs once.
       return {
         get now() {
           return n()
@@ -88,13 +93,13 @@ let set: (next: number) => void = () => {}
 let end = (): void => {}
 const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50))
 
-type Page = (jsx: Jsx, own: State) => VNodeChild
+type Page = (jsx: Jsx, own: State, prop: Write, child: Write) => VNodeChild
 
-const panelOf = (layer: string, panel: unknown): Page => (jsx, own) =>
-  jsx(panel, layer === 'Solid' ? { get show() { return own.now > 0 }, children: jsx('input', {}) } : { show: own.now > 0, children: jsx('input', {}) })
+const panelOf = (panel: unknown): Page => (jsx, own, prop) => jsx(panel, { show: prop(() => own.now > 0), children: jsx('input', {}) })
+const now: Write = (read) => read()
 
 const open = async (layer: string, page: Page, start: number): Promise<HTMLElement> => {
-  const { state } = layers[layer]!
+  const { state, prop = now, child = now } = layers[layer]!
   const jsx = layers[layer]!.jsx as Jsx
   first = start
   store = writable(start)
@@ -102,7 +107,7 @@ const open = async (layer: string, page: Page, start: number): Promise<HTMLEleme
     const own = state()
     set = own.set
 
-    return page(jsx, own)
+    return page(jsx, own, prop, child)
   }
   const root = document.body.appendChild(document.createElement('div'))
   const unmount = mount(jsx(App, {}) as never, root)
@@ -125,7 +130,7 @@ const cases = Object.keys(layers).flatMap((layer) => Object.entries(forms).map((
 
 describe.each(cases)('$form in $layer', ({ layer, form, panel }) => {
   it('leaves when the state says so', async () => {
-    const root = await open(layer, panelOf(layer, panel), 1)
+    const root = await open(layer, panelOf(panel), 1)
     const shown = root.innerHTML
     set(0)
     await settled()
@@ -134,7 +139,7 @@ describe.each(cases)('$form in $layer', ({ layer, form, panel }) => {
   })
 
   it('stays as it is when the condition is still true', async () => {
-    const root = await open(layer, panelOf(layer, panel), 1)
+    const root = await open(layer, panelOf(panel), 1)
     const shown = root.innerHTML
     const input = root.querySelector('input')
     set(2)
@@ -145,7 +150,7 @@ describe.each(cases)('$form in $layer', ({ layer, form, panel }) => {
   })
 
   it('enters when the state says so', async () => {
-    const root = await open(layer, panelOf(layer, panel), 0)
+    const root = await open(layer, panelOf(panel), 0)
     const hidden = root.innerHTML
     set(1)
     await settled()
@@ -156,7 +161,8 @@ describe.each(cases)('$form in $layer', ({ layer, form, panel }) => {
 
 describe.each(cases)('the content of $form in $layer', ({ layer, panel }) => {
   it('follows the state', async () => {
-    const root = await open(layer, (jsx, own) => jsx(panel, { show: true, title: `title ${own.now}`, children: jsx('p', { children: `count ${own.now}` }) }), 1)
+    const root = await open(layer, (jsx, own, prop, child) =>
+      jsx(panel, { show: true, title: prop(() => `title ${own.now}`), children: jsx('p', { children: child(() => `count ${own.now}`) }) }), 1)
     set(2)
     await settled()
     expect(root.textContent).toBe('count 2')
@@ -166,7 +172,8 @@ describe.each(cases)('the content of $form in $layer', ({ layer, panel }) => {
 
 describe.each(Object.keys(layers))('.group() in %s', (layer) => {
   const Rows = phases(kinetic('ul').group())
-  const page: Page = (jsx, own) => jsx(Rows, { children: Array.from({ length: own.now }, (_, i) => jsx('li', { key: i, children: `row ${i}` })) })
+  const page: Page = (jsx, own, prop) =>
+    jsx(Rows, { children: prop(() => Array.from({ length: own.now }, (_, i) => jsx('li', { key: i, children: `row ${i}` }))) })
 
   it('lets a row leave and enter when the state says so', async () => {
     const root = await open(layer, page, 2)
@@ -182,7 +189,8 @@ describe.each(Object.keys(layers))('.group() in %s', (layer) => {
   })
 
   it('shows what a row that stays says now', async () => {
-    const root = await open(layer, (jsx, own) => jsx(Rows, { children: [jsx('li', { key: 'a', children: `count ${own.now}` })] }), 1)
+    const root = await open(layer, (jsx, own, _prop, child) =>
+      jsx(Rows, { children: [jsx('li', { key: 'a', children: child(() => `count ${own.now}`) })] }), 1)
     set(2)
     await settled()
     expect(root.textContent).toBe('count 2')

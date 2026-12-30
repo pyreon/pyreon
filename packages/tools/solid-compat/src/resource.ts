@@ -4,7 +4,7 @@ import { _suspenseHydrating } from '@pyreon/core/internal'
 import { batch, computed, getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { on } from './on'
-import { runAtEnd, Runs } from './owner'
+import { childrenOf, runAtEnd, Runs } from './owner'
 import { type Accessor, createRenderEffect, createSignal, isReadByEffect, noteOpen, runWaiting, type Setter, type Waiting } from './primitives'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
@@ -393,7 +393,9 @@ export const Awaits = /* @__PURE__ */ nativeCompat((props: { children?: VNodeChi
   const resources: Held[] = []
   for (let at = useContext(Frames); at; at = at.above) resources.push(...at.made)
 
-  return resources.length > 0 ? waitFor(resources, props.children) : props.children
+  const content = childrenOf(props)
+
+  return resources.length > 0 ? waitFor(resources, content) : content
 })
 
 /** Run a body whose content waits for the resources that the body makes. */
