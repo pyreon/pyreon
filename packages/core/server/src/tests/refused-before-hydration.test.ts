@@ -14,6 +14,7 @@ it('a click that is refused before the page is taken over leaves the page as it 
   const routes = (guard: () => true | Promise<true>): RouteRecord[] => [
     { path: '/form', component: () => h('input', { name: 'city' }), beforeEnter: guard, beforeLeave: () => false },
     { path: '/next', component: () => 'next' },
+    { path: '*', component: () => 'not found' },
   ]
   const server = createRouter({ mode: 'history', routes: routes(() => true), url: '/form' })
   await preloadRoute(server, '/form')

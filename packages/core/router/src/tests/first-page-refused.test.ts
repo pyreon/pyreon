@@ -297,6 +297,8 @@ describe('a navigation that starts before the page of the server is taken over',
     page.decide(true)
     await settle()
     expect(page.answered.mock.calls).toEqual([[true]])
+    page.show()
+    expect(page.text()).toBe('ORDERS')
   })
 
   it('and comes to a page: that one is mounted', async () => {
