@@ -559,11 +559,8 @@ function notFoundIndexOf(routes: RouteRecord[]): NotFoundIndex {
     if (path[at] === ':') open.set(path.slice(0, at), (open.get(path.slice(0, at)) ?? new Set()).add(path))
   }
   const pages = new Map<string, PlacedRecord[]>()
-  for (const record of records) {
-    if (typeof record.chain.at(-1)!.notFoundComponent !== 'function') continue
-    const there = pages.get(record.prefix)
-    if (there) there.push(record)
-    else pages.set(record.prefix, [record])
+  for (const page of records) {
+    if (typeof page.chain.at(-1)!.notFoundComponent === 'function') pages.set(page.prefix, [...(pages.get(page.prefix) ?? []), page])
   }
 
   return (index.notFound = { pages, known, open })

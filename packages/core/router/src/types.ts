@@ -152,8 +152,7 @@ export interface LoaderAnswer {
  * `notFound()` page is looked up above that one (#5114): `i` for a step of record
  * i, 0 for a global guard; none for a `beforeLeave`. `threw.nth`: its place among
  * the steps of its record, or among the global guards, so above 0 an earlier one
- * of them ran. `cancel.pos` is `i` for a step of record i that said `false`,
- * and none for any other.
+ * of them ran. `cancel.pos` is the same place, of the step that said `false`.
  */
 export type GuardStepOutcome =
   | { action: 'continue' }

@@ -113,7 +113,7 @@ function stepName(fn: { name: string }, kind: string, path: string): string {
   return `${fn.name || kind} (${path})`
 }
 
-type StepAnswer = { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
+type StepAnswer = Exclude<GuardStepOutcome, { action: 'threw' }>
 
 /** A step of a navigation: a guard, or route middleware. Where it stands: see `GuardStepOutcome`. */
 interface Step {
@@ -122,8 +122,6 @@ interface Step {
   pos?: number
   nth?: number
   isMiddleware?: boolean
-  /** A step of a matched record, not of a global guard. */
-  isOfRecord?: boolean
 }
 
 /** What the steps of one navigation share. */
@@ -1681,15 +1679,15 @@ export function createRouter<TNames extends string = string>(
     const ctx: RouteMiddlewareContext = { to, from, data: (to._middlewareData = {}) }
     for (const [pos, record] of to.matched.entries()) {
       let nth = 0
-      for (const fn of listOf(record.middleware)) yield { fn, call: () => fn(ctx), pos, nth: nth++, isMiddleware: true, isOfRecord: true }
-      if (!hydrates) for (const fn of listOf(record.beforeEnter)) yield { fn, call: () => fn(to, from), pos, nth: nth++, isOfRecord: true }
+      for (const fn of listOf(record.middleware)) yield { fn, call: () => fn(ctx), pos, nth: nth++, isMiddleware: true }
+      if (!hydrates) for (const fn of listOf(record.beforeEnter)) yield { fn, call: () => fn(to, from), pos, nth: nth++ }
     }
   }
 
   /** Runs `steps` one after the other. The first that refuses ends it, and no later one runs. */
   async function runSteps(steps: Iterable<Step>, to: ResolvedRoute, { gen, from }: Walk): Promise<GuardOutcome> {
     try {
-      for (const { fn, call, pos, nth, isMiddleware, isOfRecord } of steps) {
+      for (const { fn, call, pos, nth, isMiddleware } of steps) {
         if (gen !== _navGen) return { action: 'cancel' }
         let value: unknown
         try {
@@ -1700,9 +1698,8 @@ export function createRouter<TNames extends string = string>(
         }
         const answer = judge(gen, pos === undefined ? leaveAnswer(value, fn, 'beforeLeave', from) : value, fn, to, isMiddleware)
         if (answer.action === 'cancel') {
-          const by = process.env.NODE_ENV === 'production' ? undefined : isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}`
-
-          return { action: 'cancel', by, pos: isOfRecord ? pos : undefined }
+          answer.pos = pos
+          if (process.env.NODE_ENV !== 'production') answer.by = isMiddleware ? 'Route middleware' : `Navigation guard${fn.name && ` "${fn.name}"`}`
         }
         if (answer.action !== 'continue') return answer
       }
