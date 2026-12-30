@@ -81,7 +81,7 @@ import { For, Show } from '@pyreon/core'
 export function App() { const n = cell(1); return <Box><Show when={() => n() > 0}><Text>{n()}</Text></Show><For each={[1]} by={(i) => i}>{(i) => <Text>{i}</Text>}</For></Box> }`)
     expect(of('Box')).toEqual({ kind: 'package', module: '@pyreon/primitives', name: 'Stack', from: '@pyreon/primitives', written: 'Box' })
     expect(of('Show')).toEqual({ kind: 'package', module: '@pyreon/core', name: 'Show', from: '@pyreon/core', written: 'Show' })
-    expect(of('n')).toEqual({ kind: 'local', written: 'n' })
+    expect(of('n')).toEqual({ kind: 'local', at: expect.any(Number), written: 'n' })
   })
 
   it('the same export from every package that passes it on, also under another name', () => {
@@ -261,7 +261,7 @@ function Task(props: { title: string }) { return <Text>{props.title}</Text> }
 export function App() { const net = useNet(); return <Stack><Task title="a" /><Text>{net() ? 'on' : 'off'}</Text></Stack> }`
     const { of } = bindings({ 'App.tsx': source })
     expect(of('Task')).toMatchObject({ kind: 'app', is: 'component', written: 'Task' })
-    expect(of('net')).toEqual({ kind: 'local', written: 'net' })
+    expect(of('net')).toEqual({ kind: 'local', at: expect.any(Number), written: 'net' })
   })
 
   it('stays when the props are taken apart, when the component is an arrow, and in Plain Mode', () => {
@@ -281,7 +281,7 @@ export function App() { const net = useNet(); return <Stack><Task title="a" /><T
       'lib/math.ts': `export function sum(n: number): number { return n + 1 }\n`,
     })
     expect(of('sum')).toEqual({ kind: 'app', file: join(dir, 'lib/math.ts'), name: 'sum', is: 'function', from: '../lib/math', written: 'sum' })
-    expect(of('base')).toEqual({ kind: 'local', written: 'base' })
+    expect(of('base')).toEqual({ kind: 'local', at: expect.any(Number), written: 'base' })
   })
 })
 

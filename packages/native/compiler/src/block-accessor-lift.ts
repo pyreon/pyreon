@@ -21,7 +21,7 @@
 // emitting the sentinel in silence.
 import { madeIdentifier } from './binding'
 import { isCanonicalPrimitive } from './canonical-primitives'
-import { inPlaceOf } from './source-location'
+import { inPlaceOf, locatedAs } from './source-location'
 import type { ChildIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
 type Arrow = Extract<ExprIR, { kind: 'arrow' }>
@@ -208,7 +208,7 @@ export function liftBlockAccessors(decls: DeclIR[], returnExpr: ExprIR): ExprIR 
           return replaced === undefined ? { ...c, expr: walk(c.expr) } : { ...c, expr: replaced }
         })
 
-        return { ...e, attrs, children }
+        return locatedAs(e, { ...e, attrs, children })
       }
       case 'jsx-fragment':
         return {

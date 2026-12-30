@@ -1,17 +1,12 @@
-// @pyreon/native alias-import guard — the Element / PyreonUI / Container / Row /
-// Col hooks intercept a tag ONLY when it is imported from its EXPECTED @pyreon
-// package. So a user component that happens to share one of those names (e.g.
-// `import { Row } from './my-components'`) is NOT mis-lowered as a coolgrid Row
-// — it stays a plain component call. An untracked name keeps prior behaviour,
-// so the guard only SUPPRESSES a name imported from another package (purely
-// additive precision).
+// An element of the app that shares its name with one of a package (`import { Row } from './my-components'`) is the app's:
+// a plugin claims `Element`, `PyreonUI`, `Container`, `Row` and `Col` only where the tag stands for the export of its package.
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
 
 const swift = (src: string) => transform(src, { target: 'swift' }).code
 const kotlin = (src: string) => transform(src, { target: 'kotlin' }).code
 
-describe('alias-import guard — @pyreon/elements Element', () => {
+describe('whose element a tag is — @pyreon/elements Element', () => {
   it('Element from @pyreon/elements lowers to a native Stack', () => {
     const src = `import { Element } from '@pyreon/elements'
 export function App() { return (<Element>Hi</Element>) }`
@@ -31,7 +26,7 @@ export function App() { return (<Element>Hi</Element>) }`
   })
 })
 
-describe('alias-import guard — @pyreon/coolgrid Row', () => {
+describe('whose element a tag is — @pyreon/coolgrid Row', () => {
   it('Row from @pyreon/coolgrid lowers to a horizontal Stack (HStack)', () => {
     const src = `import { Row } from '@pyreon/coolgrid'
 export function App() { return (<Row>Hi</Row>) }`
@@ -46,7 +41,7 @@ export function App() { return (<Row>Hi</Row>) }`
   })
 })
 
-describe('alias-import guard — @pyreon/ui-core PyreonUI', () => {
+describe('whose element a tag is — @pyreon/ui-core PyreonUI', () => {
   it('PyreonUI from @pyreon/ui-core is a transparent wrapper (Group)', () => {
     const src = `import { PyreonUI } from '@pyreon/ui-core'
 export function App() { return (<PyreonUI>Hi</PyreonUI>) }`
@@ -61,7 +56,7 @@ export function App() { return (<PyreonUI>Hi</PyreonUI>) }`
   })
 })
 
-describe('alias-import guard — @pyreon/permissions PermissionsProvider', () => {
+describe('whose element a tag is — @pyreon/permissions PermissionsProvider', () => {
   const PROVIDER = (from: string) => `import { PermissionsProvider } from '${from}'
 export function App() { return (<PermissionsProvider permissions={{ 'a': true }}>Hi</PermissionsProvider>) }`
 
@@ -70,18 +65,15 @@ export function App() { return (<PermissionsProvider permissions={{ 'a': true }}
     expect(kotlin(PROVIDER('@pyreon/permissions'))).toContain('LocalPyreonPermissions provides PyreonPermissions(setOf("a"))')
   })
 
-  it('PermissionsProvider from a USER module is NOT hijacked (kept as a component); the old emitter claimed it by name alone', () => {
+  it('PermissionsProvider from a USER module is a component', () => {
     expect(swift(PROVIDER('./my-providers'))).not.toContain('pyreonPermissions')
     expect(swift(PROVIDER('./my-providers'))).toContain('PermissionsProvider(')
     expect(kotlin(PROVIDER('./my-providers'))).not.toContain('LocalPyreonPermissions')
   })
 })
 
-describe('alias-import guard — untracked name keeps prior behaviour', () => {
-  it('an un-imported Element tag still lowers (back-compat: undefined source → intercept)', () => {
-    // No import for Element at all → _aliasImports has no entry → the guard
-    // falls back to prior behaviour and intercepts (an unusual shape, but the
-    // fix must never REGRESS a name that was previously lowered).
+describe('whose element a tag is — a name that nothing declares', () => {
+  it('Element without an import is the one of the package that claims it', () => {
     const src = `export function App() { return (<Element>Hi</Element>) }`
     expect(swift(src)).toContain('VStack')
   })
