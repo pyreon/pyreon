@@ -3,12 +3,15 @@
  * mounted with the new value, written as JSX (through the real compiler) and with `h()` (`@pyreon/test-utils/follows`).
  */
 import { setLocale, setTimeZone } from '@pyreon/ambient'
-import { type Sample, type Samples, follows, summary } from '@pyreon/test-utils/follows'
+import { h } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { queryAll } from '@pyreon/test-utils'
+import { type Act, type Sample, type Samples, follows, followsActs, summary } from '@pyreon/test-utils/follows'
 import { beforeEach, expect, it } from 'vitest'
 import { AgendaView, Calendar, CalendarToolbar, DayPopover, DayView, MonthView, TimeGridView, TimelineView, WeekView, YearView } from '../components'
 import type { CalendarProps, CalendarToolbarProps, CalendarViewProps, MonthViewProps, TimelineViewProps, ViewProps, YearViewProps } from '../components'
 import { createCalendar } from '../index'
-import type { CalendarEvent, ViewName } from '../index'
+import type { CalendarEvent, CalendarOptions, ViewName } from '../index'
 
 beforeEach(() => {
   setLocale('en-GB')
@@ -21,8 +24,8 @@ const events = ['09', '10', '11', '12', '13'].map((hour, i) => ({ id: `e${i}`, t
 const rooms = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `r${i + 1}`, title: `Room ${i + 1}` }))
 
 /** One calendar for a sweep: each mount of it starts from the same page, because no sample moves it. */
-const calendarOn = (view: ViewName, count = 2) =>
-  createCalendar({ events: () => events, date: DAY, view, resources: () => rooms(count), monthCapacity: 2, now: () => Date.UTC(2026, 10, 18, 8) })
+const calendarOn = (view: ViewName, count = 2, options: Partial<CalendarOptions> = {}) =>
+  createCalendar({ events: () => events, date: DAY, view, resources: () => rooms(count), monthCapacity: 2, now: () => Date.UTC(2026, 10, 18, 8), ...options })
 
 const day = calendarOn('month')
 
@@ -39,7 +42,7 @@ const press =
     return called.join()
   }
 
-const calendar = 'the calendar that it shows, read once'
+const calendar = 'read once: the test below, for every view'
 const names = ['one', 'two'] as const
 const word = (text: string) => () => text
 const slot: Sample = { values: [word('one'), word('two')] }
@@ -49,6 +52,50 @@ const inTime: Samples<ViewProps> = { ...slots, renderDay: inMonth, renderMore: i
 const onMore: Sample = { values: [calls('one'), calls('two')], probe: press('.pcal-more') }
 
 const sweep = async <P>(component: unknown, view: ViewName, samples: Samples<P>): Promise<string[]> => summary(await follows<P>(component, samples, { props: { calendar: calendarOn(view) } }))
+
+const VIEWS = { month: MonthView, week: TimeGridView, agenda: AgendaView, year: YearView, timeline: TimelineView } as const
+
+it.each(Object.entries(VIEWS) as [keyof typeof VIEWS, (typeof VIEWS)[keyof typeof VIEWS]][])('reads its calendar once, and so does everything in it: %s', async (view, View) => {
+  const first = calendarOn(view, 2, { onEventClick: calls('first') })
+  const other = calendarOn(view, 3, { onEventClick: calls('other'), date: '2027-02-03' })
+  // What is drawn after the change belongs to the first calendar too: a new view, new rows, and what a click on them calls.
+  const go = (root: HTMLElement) => {
+    first.goTo('2026-10-01')
+    first.setView('agenda')
+    first.setView(view)
+    first.goTo(DAY)
+    called.length = 0
+    for (const event of queryAll(root, '.pcal-event')) event.click()
+
+    return called.join()
+  }
+  const samples: Partial<Samples<CalendarProps>> = { calendar: { once: [first, other], probe: go } }
+  for (const Component of [Calendar, View]) expect(summary(await follows<CalendarProps>(Component, samples))).toEqual([])
+})
+
+it('<CalendarToolbar> reads its calendar once', async () => {
+  const samples: Partial<Samples<CalendarToolbarProps>> = { calendar: { once: [calendarOn('month'), calendarOn('week')] } }
+  expect(summary(await follows<CalendarToolbarProps>(CalendarToolbar, samples))).toEqual([])
+})
+
+it.each(Object.keys(VIEWS) as ViewName[])('shows what happens to its events and its dates: %s', async (view) => {
+  const shown = (act: (calendar: ReturnType<typeof calendarOn>, list: (next: CalendarEvent[]) => void) => unknown): Act => {
+    const list = signal(events)
+    const own = calendarOn(view, 2, { events: () => list() })
+
+    return { page: () => h(Calendar, { calendar: own }), act: () => act(own, (next) => list.set(next)) }
+  }
+  const [first, ...rest] = events as [CalendarEvent, ...CalendarEvent[]]
+  const acts: Record<string, Act> = {
+    'an event leaves': shown((_, set) => set(rest.slice(1))),
+    'the next dates': shown((own) => own.next()),
+    'another view': shown((own) => own.setView(view === 'month' ? 'week' : 'month')),
+  }
+  // Only the month marks the day, and the year counts its events and shows none.
+  if (view === 'month') acts['a day is chosen'] = shown((own) => own.selectDay('2026-11-19'))
+  if (view !== 'year') acts['an event has another title'] = shown((_, set) => set([{ ...first, title: 'New' } as CalendarEvent, ...rest]))
+  expect(await followsActs(acts)).toEqual([])
+})
 
 it('<Calendar> in the month', async () => {
   const month: Samples<CalendarProps> = {

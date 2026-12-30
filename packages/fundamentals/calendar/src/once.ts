@@ -11,4 +11,8 @@ export const once = <P extends object>(props: P): P => props
  * The props of a view: all of them follow, except its calendar. That is the first one, here and in every part inside, also in
  * a row that is made later: a page with the days of one calendar and the events of another would be worse than an old one.
  */
-export const useOneCalendar = <P extends { calendar: unknown }>(props: P): P => mergeProps(props, { calendar: props.calendar }) as P
+export function useOneCalendar<P extends { calendar: unknown }>(props: P): P {
+  const view: object = mergeProps(props, { calendar: props.calendar })
+
+  return view as P
+}
