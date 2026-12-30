@@ -4993,9 +4993,9 @@ useQuery(() => ({
 
 The nodes of a `<GraphChart>` with the force layout take about half of the chart or more, whatever its size, on the web, iOS and Android.
 
-**By hand,** only if the `graph` of a chart sets `repulsion` or `gravity`:
+**By hand,** only if the `graph` of a chart sets `repulsion` or `gravity`. With a `repulsion` left in, the graph is smaller than before, unless it reaches the edges. The middle of the chart pulls more strongly now: in a chart of 600 px, five times as strongly.
 
-- If they are there to spread the nodes, remove them.
+- If the two are there to spread the nodes, remove them.
 - To keep the nodes about as close together as you set them with `repulsion`, set `gravity` too: the value you had, or `0.05` if you had none, times the side of the chart in px, divided by 3,000. `repulsion` keeps its value:
 
   ```tsx
