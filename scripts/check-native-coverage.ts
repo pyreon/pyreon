@@ -472,14 +472,8 @@ export function C() { return (<Stack><Text>{user.name()}</Text></Stack>) }`,
   {
     name: '@pyreon/machine',
     mechanism: 'native-container',
-    rationale: 'createMachine(config) lowers to a native state machine over the machine runtime.',
+    rationale: 'createMachine(config) lowers to a native state machine over the machine runtime: one for the app at the top level of a file, one for each component inside it.',
     requiresCoSource: true,
-    // createMachine lowers only INSIDE a component body (it emits `remember {}` /
-    // an @State) — the recognizer lives in the component-body statement walk and
-    // is structurally unreachable at module scope, where the catch-all printed it
-    // verbatim with no warning. The old snippet also mis-nested the second state
-    // (`on: { off: … }` instead of `on: { on: … }`), so that transition would have
-    // vanished even once scoped right.
     snippet: `import { createMachine } from '@pyreon/machine'
 import { Stack, Text, Button } from '@pyreon/primitives'
 export function C() {
@@ -495,8 +489,6 @@ export function C() {
     mechanism: 'native-container',
     rationale: 'createI18n({ locale, messages }) lowers to a native PyreonI18n container with baked dictionaries: one for the app at the top level of a file, one for each component inside it.',
     requiresCoSource: true,
-    // Same scope rule as machine: the API in the old snippet was correct, only its
-    // placement was wrong.
     snippet: `import { createI18n } from '@pyreon/i18n'
 import { Stack, Text } from '@pyreon/primitives'
 export function C() {
