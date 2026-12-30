@@ -97,6 +97,32 @@ describe('generateRouteModuleFromRoutes — meta.hydrate', () => {
     expect(code).toContain(`hydrate: 'islands'`)
   })
 
+  it('the not-found page carries its own, on every record that can show it', () => {
+    const code = generateRouteModuleFromRoutes(
+      routesFrom({ '_layout.tsx': layout(), '_404.tsx': page(`export const hydrate = 'islands'`), 'index.tsx': page(), 'about.tsx': page() }, 'ssr'),
+      '/r',
+    )
+    expect(code.match(/notFoundComponent: \w+,\s+notFoundMeta: \{ hydrate: 'islands' \}/g)).toHaveLength(code.match(/notFoundComponent/g)!.length)
+    expect(code).not.toMatch(/\bmeta:/)
+  })
+
+  it('a not-found page in a folder without a layout carries it on the pages beside it, from the layout above when it has none', () => {
+    const files = { '_layout.tsx': layout(`export const hydrate = 'islands'`), 'docs/_404.tsx': page(), 'docs/a.tsx': page(), 'docs/b.tsx': page() }
+    const inherited = generateRouteModuleFromRoutes(routesFrom(files, 'ssr'), '/r')
+    const own = generateRouteModuleFromRoutes(routesFrom({ ...files, 'docs/_404.tsx': page(`export const hydrate = 'app'`) }, 'ssr'), '/r')
+    expect(inherited.match(/notFoundMeta: \{ hydrate: 'islands' \}/g)).toHaveLength(2)
+    expect(own.match(/notFoundMeta: \{ hydrate: 'app' \}/g)).toHaveLength(2)
+  })
+
+  it('and its `meta`', () => {
+    const code = generateRouteModuleFromRoutes(
+      routesFrom({ '_layout.tsx': layout(), '_404.tsx': page(`export const meta = { title: 'Not here' }\nexport const hydrate = 'islands'`), 'index.tsx': page() }, 'ssr'),
+      '/r',
+    )
+    const [, name] = /import \{ meta as (\w+) \} from "\/r\/_404\.tsx"/.exec(code)!
+    expect(code).toContain(`notFoundMeta: { ...${name}, hydrate: 'islands' }`)
+  })
+
   it('a route without the export gets no hydrate key', () => {
     const code = generateRouteModuleFromRoutes(routesFrom({ 'index.tsx': page() }, 'ssr'), '/r')
     expect(code).not.toContain('hydrate')
@@ -142,6 +168,15 @@ describe('assertHydrateExports', () => {
         'ssg',
       ),
     ).toThrow(/\[Pyreon\][\s\S]*about\.tsx[\s\S]*spa/)
+  })
+
+  it('rejects it on the not-found page of an spa app only: that page is shown in the mode of the app', () => {
+    const files = { 'index.tsx': page(`export const renderMode = 'spa'`), '_404.tsx': page(`export const hydrate = 'islands'`) }
+    expect(() => assertHydrateExports(routesFrom(files, 'spa'), 'spa')).toThrow(/_404\.tsx" \(the not-found page\)[\s\S]*'spa'[\s\S]*hydrate = 'app'/)
+    expect(() => assertHydrateExports(routesFrom(files, 'ssg'), 'ssg')).not.toThrow()
+    // A rule names addresses, and none reaches the not-found page.
+    const ruled = { 'index.tsx': page(`export const hydrate = 'app'`), '_404.tsx': page() }
+    expect(() => assertHydrateExports(routesFrom(ruled, 'spa'), 'spa', { '/**': { hydrate: 'islands' } })).not.toThrow()
   })
 
   it('rejects islands cascaded from a layout onto a page the app renders as spa', () => {

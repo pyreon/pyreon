@@ -1417,6 +1417,12 @@ export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteReco
  * a parent `notFoundComponent` is the closest fallback for the URL. */
 const SYNTHETIC_NOT_FOUND_PATH = '__pyreon_not_found_leaf__'
 
+const notFoundLeaf = ({ notFoundComponent, notFoundMeta }: RouteRecord): RouteRecord => ({
+  path: SYNTHETIC_NOT_FOUND_PATH,
+  component: notFoundComponent as RouteComponent,
+  ...(notFoundMeta && { meta: notFoundMeta }),
+})
+
 /**
  * The chain `[...parents, record, syntheticLeaf]` of the closest record with a
  * `notFoundComponent` above `path`, or `null` when there is none. `params` are
@@ -1439,7 +1445,7 @@ function notFoundPage(routes: RouteRecord[], path: string): { matched: RouteReco
     const part = parts[i]
     if (isParam && part !== undefined) params[paramName] = isSplat ? captureSplat(parts, i, parts.length) : decodeSafe(part)
   }
-  const leaf: RouteRecord = { path: SYNTHETIC_NOT_FOUND_PATH, component: chain.at(-1)!.notFoundComponent as RouteComponent }
+  const leaf = notFoundLeaf(chain.at(-1)!)
   // fs-router gives the component to the layout and to every page under it. In a layout it shows in the layout's `<RouterView />`.
   if (isLayout) return { matched: [...chain, leaf], params }
 

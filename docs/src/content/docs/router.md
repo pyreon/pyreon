@@ -291,6 +291,7 @@ type RouteRecord<TPath extends string = string> = {
   gcTime?: number
   errorComponent?: ComponentFn
   notFoundComponent?: ComponentFn
+  notFoundMeta?: RouteMeta
   pendingComponent?: ComponentFn
   pendingMs?: number
   pendingMinMs?: number
@@ -319,6 +320,7 @@ type RouteRecord<TPath extends string = string> = {
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
 | `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches errors of the page, while it renders and in later updates; a server render that shows it answers HTTP 500) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
+| `notFoundMeta` | `RouteMeta` | Route metadata of the page that `notFoundComponent` shows, over that of its layouts |
 | `pendingComponent` | `ComponentFn` | Component shown on the first page of an app while its loader is running. See [Pending Components](#pending-components) |
 | `pendingMs` | `number` | Delay in ms before showing `pendingComponent` (default `0`) — prevents flash on fast loaders |
 | `pendingMinMs` | `number` | Minimum display time in ms for `pendingComponent` once shown (default `200`) — prevents flicker |
@@ -2168,7 +2170,7 @@ export const routes = [
 
 ### The `_404.tsx` convention (no-route-matched)
 
-When **no route matches** the URL at all, the router renders the deepest matched layout's `notFoundComponent` as a synthetic leaf — so the 404 page carries the same chrome (header, nav, footer) as a normal page. With `@pyreon/zero`'s fs-router this is wired automatically by dropping a `_404.tsx` (or `_not-found.tsx`) file next to your `_layout.tsx`; the scanner attaches its default export as the parent layout's `notFoundComponent`.
+When **no route matches** the URL at all, the router renders the deepest matched layout's `notFoundComponent` as a synthetic leaf — so the 404 page carries the same chrome (header, nav, footer) as a normal page. With `@pyreon/zero`'s fs-router this is wired automatically by dropping a `_404.tsx` (or `_not-found.tsx`) file next to your `_layout.tsx`; the scanner attaches its default export as the parent layout's `notFoundComponent`. Since 0.63 the file's `meta` export is the route metadata of that page (`notFoundMeta` in a route table), so `route.meta` reads it as on any other page.
 
 **Which one is nearest** is decided as for a page: the address goes down the routes part by part, and a part that a route writes out comes before a parameter. Where it can go no further, the nearest `notFoundComponent` on the way back up is shown. Since 0.63 this goes through parameters too: with `routes/[lang]/_404.tsx`, `/de/unknown` shows the page of the `[lang]` layout, whose `useParams()` has `lang: 'de'`, and whose guards and loader run as for a page. An address below `/shop` never shows the page of `[lang]`, because `/shop` is written out. An address such as `/unknown/page` does: `unknown` is the language then. (`/unknown` alone is the address of the layout itself, as `/de` is.) If you know the languages, throw `notFound()` in the guard of the `[lang]` layout for any other, and the page above it is shown.
 

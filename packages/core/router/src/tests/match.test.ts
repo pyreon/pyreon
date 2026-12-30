@@ -8,6 +8,7 @@ import {
   parseQueryMulti,
   resolveRoute,
   stringifyQuery,
+  resolveLoaderNotFound,
 } from '../match'
 // Importing from components.tsx triggers the module-load side-effect that
 // registers DefaultChromeLayout with match.ts (via _setDefaultChromeLayout).
@@ -730,6 +731,19 @@ describe('resolveRoute — notFoundComponent fallback', () => {
     ]
     const r = resolveRoute('/unknown', routes)
     expect(r.matched[r.matched.length - 1]?.path).toBe('__pyreon_not_found_leaf__')
+  })
+
+  it('reads `notFoundMeta` over the meta of its layouts, also for a page without a layout', () => {
+    const own = { title: 'Not here' }
+    const inLayout: RouteRecord[] = [
+      { path: '/', component: Layout, meta: { title: 'Shop', requiresAuth: false }, notFoundComponent: NotFoundPage, notFoundMeta: own, children: [{ path: '/', component: Home }] },
+    ]
+    const alone: RouteRecord[] = [{ path: '/', component: Home, meta: { title: 'Home' }, notFoundComponent: NotFoundPage, notFoundMeta: own }]
+
+    expect(resolveRoute('/unknown', inLayout).meta).toEqual({ title: 'Not here', requiresAuth: false })
+    expect(resolveRoute('/', inLayout).meta).toEqual({ title: 'Shop', requiresAuth: false })
+    expect(resolveRoute('/unknown', alone).meta).toEqual(own)
+    expect(resolveLoaderNotFound(resolveRoute('/', inLayout), inLayout).meta).toEqual({ title: 'Not here', requiresAuth: false })
   })
 
   it('preserves query string on the synthetic 404 resolution', () => {
