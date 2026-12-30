@@ -279,7 +279,7 @@ export function hasJsx(file: string, text: string): boolean {
   return look(parseSync(file, text).program as unknown as Node)
 }
 
-/** `function Box() {}`, `const Box = () => …` and `const Box = nativeCompat(…)` give `Box`. */
+/** `function Box() {}`, `const Box = () => …` and `const Box = nativeCompat(…)` give `Box`. What another call makes (`styled(…)`, `Object.assign(…)`) gives nothing. */
 function functionsMadeBy(statement: Node): string[] {
   if (isFunction(statement)) return [nameOf(statement.id) ?? '']
   if (statement.type !== 'VariableDeclaration') return []
