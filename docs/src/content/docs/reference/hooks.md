@@ -1657,7 +1657,7 @@ const geo = useGeolocation({ enableHighAccuracy: true })
 
 **Common mistakes**
 
-- Passing a signal as an option (`useGeolocation({ timeout: ms() })`) in code that also compiles for iOS — the options are read once, before the screen exists, so the build stops there; pass a constant or a prop
+- Passing a signal as an option (`useGeolocation({ timeout: ms() })`) in code that also compiles for iOS or Android — the options are read once, before the screen exists, so the native build stops; pass a constant or a prop
 - Reading `geo.latitude()` in the component body — it runs once, before the first fix, so the value stays `null`; read it inside JSX or an effect
 - Forgetting `stop()` is idempotent by design — calling it before `start()`, or twice, is always safe (it also runs automatically on unmount)
 
