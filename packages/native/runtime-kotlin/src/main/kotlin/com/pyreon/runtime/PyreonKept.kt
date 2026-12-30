@@ -12,10 +12,12 @@ package com.pyreon.runtime
 
 import kotlin.reflect.KProperty
 
-public class PyreonKept<T>(private var value: T) {
-    public operator fun getValue(thisRef: Any?, property: KProperty<*>): T = value
+public class PyreonKept<T>(public var value: T)
 
-    public operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
-        this.value = value
-    }
+// Extensions, as those of Compose's `State` are: Kotlin finds no member through `by remember { … }`, whose type it
+// infers from the call of `getValue`.
+public operator fun <T> PyreonKept<T>.getValue(thisRef: Any?, property: KProperty<*>): T = value
+
+public operator fun <T> PyreonKept<T>.setValue(thisRef: Any?, property: KProperty<*>, newValue: T) {
+    value = newValue
 }

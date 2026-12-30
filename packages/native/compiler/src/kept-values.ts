@@ -84,6 +84,18 @@ export function keptAsState(decl: DeclIR, typeOf: (name: string) => TypeIR | und
   return state
 }
 
+/** What the declarations of a Swift view leave to its `init` and its `body`: a stored property cannot read another one at its start. */
+interface StartValues {
+  /** Given in the generated `init`: the name, and the emitted value, which reads a prop or another kept value. */
+  readonly inits: Map<string, string>
+  /** Kept values that the start of another one reads (`const log = [seen.size]`): the name, and what it is made from. */
+  readonly reads: Map<string, ExprIR>
+  /** Kept values whose start needs a function or a state of the view: they get it at the top of `body` (`PyreonKept.start`). */
+  readonly later: Map<string, string>
+}
+
+export const startValues = (): StartValues => ({ inits: new Map(), reads: new Map(), later: new Map() })
+
 /**
  * The declaration in Kotlin. `value` is the emitted initialiser, `type` the declared type, `element` the type of the
  * elements when the value is a list and it is known. A list that is changed in place is a `MutableList`, which
@@ -95,7 +107,8 @@ export function keptInKotlin(decl: ValueDecl, name: string, value: string, type:
   const isEmptyList = made.kind === 'array' && made.elements.length === 0
   const list = isEmptyList && element !== undefined ? 'mutableListOf()' : `(${value}).toMutableList()`
   const own = isList ? list : value
-  const as = element === undefined ? (isList ? undefined : type) : `MutableList<${element}>`
+  const declared = isList ? undefined : type
+  const as = element === undefined ? declared : `MutableList<${element}>`
   if (decl.kept === 'reassigned') return `var ${name} by remember { PyreonKept${as === undefined ? '' : `<${as}>`}(${own}) }`
 
   return `val ${name}${as === undefined ? '' : `: ${as}`} = remember { ${own} }`

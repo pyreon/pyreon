@@ -528,7 +528,7 @@ function componentFnReturns(
  */
 export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): void {
   const local = decls.filter((d) => d.kind === 'function')
-  if (local.length === 0) return
+  if (local.length === 0) return typeValuesAgain(decls, ctx)
   const map = ctx.helperReturns ?? new Map<string, TypeIR>()
   for (const d of local) {
     if (d.kind !== 'function') continue
@@ -537,6 +537,20 @@ export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): 
     if (inferred.kind !== 'unknown') map.set(d.name, inferred)
   }
   ctx.helperReturns = map
+  typeValuesAgain(decls, ctx)
+}
+
+/** `const log = [first(), twice()]`: its type was asked for before that of the function and the computed value was known. */
+function typeValuesAgain(decls: readonly DeclIR[], ctx: InferenceCtx): void {
+  const { locals, objectLocals } = ctx
+  ctx.locals = new Map()
+  ctx.objectLocals = new Map()
+  for (const d of decls) {
+    if (d.kind !== 'value' || d.type !== undefined || fullyKnown(ctx.valueConsts.get(d.name) ?? { kind: 'unknown' })) continue
+    ctx.valueConsts.set(d.name, inferType(d.expr, ctx))
+  }
+  ctx.locals = locals
+  ctx.objectLocals = objectLocals
 }
 
 /** The file's structs by name, then the types its plugin items declare (`ModuleItemTyping.structs`), never replacing one. */
