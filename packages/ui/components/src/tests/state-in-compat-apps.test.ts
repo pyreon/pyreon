@@ -216,21 +216,35 @@ describe.each(layers)('in a %s app', (_, load) => {
     expect(root.className).toBe(before)
   })
 
-  it.each<[string, (made: (p: Props) => VNodeChild, key?: string) => VNodeChild]>([
-    ['trigger', (made, key) => jsx(Overlay, { trigger: made, children: 'x' }, key)],
-    ['trigger without parameters', (made, key) => jsx(Overlay, { trigger: () => made({}), children: 'x' }, key)],
-    ['child of a List', (made, key) => jsx(List, { children: () => made({}) }, key)],
+  it.each<[string, (panelOf: (p: Props) => VNodeChild, key?: string) => VNodeChild]>([
+    ['trigger', (panelOf, key) => jsx(Overlay, { trigger: panelOf, children: 'x' }, key)],
+    ['trigger without parameters', (panelOf, key) => jsx(Overlay, { trigger: () => panelOf({}), children: 'x' }, key)],
+    ['child of a List', (panelOf, key) => jsx(List, { children: () => panelOf({}) }, key)],
   ])('two functions with the same source are one component, and a `key` starts it again: %s', async (_name, view) => {
-    const made = (text: string) => (p: Props) => jsx('div', { ref: p.ref, children: jsx(Panel, { text }) })
+    const panelFor = (text: string) => (p: Props) => jsx('div', { ref: p.ref, children: jsx(Panel, { text }) })
     const label = () => query(document.body, 'label').textContent
-    const again = await show((n) => view(made(`t${n}-`)))
+    const again = await show((n) => view(panelFor(`t${n}-`)))
     await again()
     expect(label()).toBe('t1-1 in 1')
     stops.splice(0).forEach((stop) => stop())
     document.body.innerHTML = ''
-    const next = await show((n) => view(made(`t${n}-`), `k${n}`))
+    const next = await show((n) => view(panelFor(`t${n}-`), `k${n}`))
     await next()
-    expect(label()).toBe('t1-3 in 1')
+    expect(label()).toBe('t1-2 in 1')
+  })
+
+  it.each<[string, (shown: () => VNodeChild) => VNodeChild]>([
+    ['trigger', (shown) => jsx(Overlay, { trigger: shown, children: 'x' })],
+    ['content', (shown) => jsx(Overlay, { isOpen: true, trigger: 't', children: shown })],
+    ['child of a List', (shown) => jsx(List, { children: shown })],
+  ])('two functions without parameters do not share their state: %s', async (_name, view) => {
+    const one = () => jsx('div', { children: panel() })
+    const other = () => jsx('div', { title: 'other', children: panel() })
+    const again = await show((n) => view(n % 2 ? other : one))
+    const label = () => query(document.body, 'label').textContent
+    expect(label()).toBe('1 in 0')
+    await again()
+    expect(label()).toBe('2 in 1')
   })
 
   const sorted = (n: number): string[] => (n % 2 ? ['c', 'a', 'd'] : ['a', 'b', 'c'])

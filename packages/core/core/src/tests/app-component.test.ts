@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect, signal } from '@pyreon/reactivity'
 import {
-  _AppChild,
   _appComponent,
   _childInLayer,
+  _isAppChild,
   _keepsPlaces,
   _renderAppComponent,
   _runBody,
@@ -12,7 +12,7 @@ import {
 } from '../app-component'
 import { nativeCompat } from '../compat-marker'
 import { h } from '../h'
-import type { VNode } from '../types'
+import type { ComponentFn, VNode } from '../types'
 
 const Own = (props: { n?: number }): VNode => h('p', null, String(props.n))
 const wrapped = () => null
@@ -74,11 +74,19 @@ describe('_childInLayer', () => {
   })
 
   it('is the body of a component that the layer runs, and shows what the function gives', () => {
-    const asked = vi.fn((component: unknown) => (component === _AppChild ? wrapped : component))
+    const asked = vi.fn((component: unknown) => (_isAppChild(component) ? wrapped : component))
     _setAppComponent('test', asked)
     const out = _childInLayer(read, show) as VNode
     expect(out.type).toBe(wrapped)
-    expect(_AppChild(out.props as never)).toEqual(h('p', null, 'value'))
+    expect((asked.mock.calls[0]![0] as ComponentFn)(out.props)).toEqual(h('p', null, 'value'))
+  })
+
+  it('is another component for another function, and the same one for a function that is made again', () => {
+    _setAppComponent('test', (component) => component)
+    const typeOf = (one: () => unknown) => (_childInLayer(one, show) as VNode).type
+    const inJsx = (n: number) => () => n
+    expect(typeOf(() => 'a')).not.toBe(typeOf(() => 'b'))
+    expect(typeOf(inJsx(1))).toBe(typeOf(inJsx(2)))
   })
 })
 
@@ -98,8 +106,8 @@ describe('_slotInLayer', () => {
     _setAppComponent('test', (component) => component)
     const got: unknown[] = []
     let now: unknown
-    const { props } = _slotInLayer(() => now, (content) => (got.push(content), null)) as VNode
-    for (now of contents) _AppChild(props as never)
+    const { props, type } = _slotInLayer(() => now, (content) => (got.push(content), null)) as VNode
+    for (now of contents) (type as ComponentFn)(props)
 
     return got
   }
@@ -115,11 +123,11 @@ describe('_slotInLayer', () => {
     expect((two as (props: object) => VNode)({}).children).toEqual(['2'])
   })
 
-  it('one without parameters stays one that can be a value to follow', () => {
+  it('one without parameters stays one that can be a value to follow, with its own text', () => {
     const at = (n: number) => () => n
     const [one, two] = seen([at(1), at(2)]) as (() => number)[]
     expect(one).toBe(two)
-    expect([one!.length, one!()]).toEqual([0, 2])
+    expect([one!.length, one!(), String(one)]).toEqual([0, 2, String(at(1))])
   })
 
   it('another one for another code, and everything else as it is', () => {
@@ -132,16 +140,21 @@ describe('_slotInLayer', () => {
 })
 
 describe('_runBody', () => {
-  it.each([
-    ['a component of the app: its signals are not followed', () => null, 1],
-    ['the function of a child: they are', _AppChild, 2],
-  ])('%s', (_name, component, times) => {
+  /** How often the body runs for two values of a signal that it reads. */
+  const runs = (component: unknown): number => {
     const turn = signal(0)
     const body = vi.fn(() => turn())
     const { dispose } = effect(() => void _runBody(component, body))
     turn.set(1)
-    expect(body).toHaveBeenCalledTimes(times)
     dispose()
+
+    return body.mock.calls.length
+  }
+
+  it('does not follow the signals of a component of the app, but those of a function among the children', () => {
+    _setAppComponent('test', (component) => component)
+    expect(runs(Own)).toBe(1)
+    expect(runs((_childInLayer(() => null, () => null) as VNode).type)).toBe(2)
   })
 })
 
