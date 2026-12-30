@@ -42,11 +42,10 @@ import { emitWebhooks } from '../emit/webhooks'
 import { banner, jsonLiteral, type GeneratedFile } from "../emit/writer";
 import type { ResolvedConfig } from "./config";
 import type { IrDocument, IrNote, IrOperation, IrType, OperationReach } from "./ir";
-import { collectRefNames, usesBigInt, visitTypes } from "./walk";
-import { cyclicModels, modelDependencies, reachableModels, smallestValues } from "./graph";
-import { byCodeUnit } from "./order";
+import { usesBigInt, visitTypes } from "./walk";
+import { cyclicModels, modelDependencies, smallestValues } from "./graph";
 import { assertNativeSize, MAX_NESTED_SCHEMA_TYPES, nestsReferences } from "../emit/native-size";
-import { isNullableStruct, isStructType, nativeModelType, nativeView } from "../emit/native-types";
+import { nativeGaps } from "../emit/native-gaps";
 import { dialectOf } from "../emit/validator";
 import {
   loadOpenApi,
@@ -153,7 +152,6 @@ function* pipeline(
   if (config.target === "multiplatform") {
     assertNativeSize(doc);
     noteInt64Native(doc);
-    noteNativeFreeForm(doc, reachOf(doc, config));
     if (dialectOf(config.validator).inlineRefsOnNative) noteLargeNativeSchemas(doc);
   }
   // Frozen from here on, with or without plugins: every emitter reads, none
@@ -476,107 +474,6 @@ function noteLargeNativeSchemas(doc: IrDocument): void {
 }
 
 /**
- * A free-form JSON value has no native type. The web holds it as `unknown`;
- * PMTC lowers `unknown` to Swift `Any` (not `Codable`) and Kotlin `Any?` (no
- * kotlinx.serialization serializer), so a model a native module declares with
- * one does not build — and without `swiftc` / `kotlinc` on the machine nothing
- * said which field it was. Reported per model, naming every such field, for
- * the models the native modules actually carry.
- */
-function noteNativeFreeForm(
-  doc: IrDocument,
-  reach: ReadonlyMap<string, OperationReach>,
-): void {
-  const models = new Map(doc.models.map((m) => [m.name, m.type]));
-  const source = new Map(doc.models.map((m) => [m.name, m.source?.at]));
-  const roots = new Set<string>();
-  for (const op of doc.operations) {
-    collectRefNames(op.response, roots);
-    collectRefNames(op.body?.type, roots);
-    collectRefNames(op.stream?.event, roots);
-  }
-  for (const name of [...reachableModels(doc, roots)].sort(byCodeUnit)) {
-    const type = models.get(name);
-    if (!isStructType(type) && !isNullableStruct(type)) continue;
-    const paths: string[] = [];
-    freeFormPaths(nativeModelType(name, type as IrType, models), name, paths);
-    if (paths.length === 0) continue;
-    (doc.notes as IrNote[]).push({
-      code: "native-free-form-json",
-      at: source.get(name) ?? "#/components/schemas",
-      message:
-        `${paths.map((p) => `\`${p}\``).join(", ")} ${paths.length === 1 ? "is" : "are"} free-form JSON (no schema, \`type: object\` alone, or \`additionalProperties: true\`). ` +
-        "PMTC has no native type that decodes arbitrary JSON (Swift `Any` is not `Codable`; kotlinx.serialization has no serializer for `Any`), " +
-        `so the native \`${name}\` does not build. Give the value a schema, or keep the operations that return it web-only.`,
-    });
-  }
-  noteOperationFreeForm(doc, models, reach);
-}
-
-/**
- * The models are not the only roots: a native component also names the response, the request body and the stream
- * event of its operation directly, and those may hold free-form JSON INLINE (a bare `{ type: object }` response) or
- * through an alias the native view expands in place (`$ref Bags` → `{ meta: unknown }[]`). A `$ref` to a struct
- * model stays a name in the view, so what the model walk reports is not reported twice.
- */
-function noteOperationFreeForm(
-  doc: IrDocument,
-  models: ReadonlyMap<string, IrType>,
-  reach: ReadonlyMap<string, OperationReach>,
-): void {
-  for (const op of doc.operations) {
-    if (reach.get(op.id)?.reach !== "web+native") continue;
-    const where = `${op.method} ${op.path}`;
-    const paths = operationFreeFormPaths(op, where, models);
-    if (paths.length === 0) continue;
-    (doc.notes as IrNote[]).push({
-      code: "native-free-form-json",
-      at: op.source?.at ?? "#/paths",
-      message:
-        `${paths.map((p) => `\`${p}\``).join(", ")} ${paths.length === 1 ? "is" : "are"} free-form JSON (no schema, \`type: object\` alone, or \`additionalProperties: true\`). ` +
-        "PMTC has no native type that decodes arbitrary JSON (Swift `Any` is not `Codable`; kotlinx.serialization has no serializer for `Any`), " +
-        `so the native component for \`${where}\` does not build. Give the value a schema, or keep the operation web-only.`,
-    });
-  }
-}
-
-/** The free-form paths of what an operation's native component decodes and sends. */
-function operationFreeFormPaths(op: IrOperation, where: string, models: ReadonlyMap<string, IrType>): string[] {
-  const paths: string[] = [];
-  // A stream-only operation's native component decodes the EVENT; its `response` is the raw stream.
-  if (op.response && !isStreamOnly(op)) freeFormPaths(nativeView(op.response, models), `${where} response`, paths);
-  if (op.body?.type) freeFormPaths(nativeView(op.body.type, models), `${where} body`, paths);
-  if (op.stream?.event) freeFormPaths(nativeView(op.stream.event, models), `${where} event`, paths);
-
-  return paths;
-}
-
-/** Where a native model view holds `unknown`: `Model.field`, `[]` for an array item, `{}` for a map value. */
-function freeFormPaths(type: IrType, at: string, into: string[]): void {
-  // A `ref` names another struct model, which is checked on its own.
-  switch (type.kind) {
-    case "unknown":
-      into.push(at);
-      break;
-    case "nullable":
-      freeFormPaths(type.inner, at, into);
-      break;
-    case "array":
-      freeFormPaths(type.items, `${at}[]`, into);
-      break;
-    case "union":
-      for (const o of type.options) freeFormPaths(o, at, into);
-      break;
-    case "object":
-      for (const f of type.fields) freeFormPaths(f.type, `${at}.${f.name}`, into);
-      if (type.additional) freeFormPaths(type.additional, `${at}{}`, into);
-      break;
-    default:
-      break;
-  }
-}
-
-/**
  * Which module each operation lands in and the symbols it exports, for a run
  * with these emitters. `lathe diff` over two SPECS asks it with the default
  * set, so a spec-to-spec diff names the same symbols a generated tree has.
@@ -762,20 +659,14 @@ function decide(
     // (`enabled` + a `json` body prop). Asked of the emitter, so the report and
     // the native layout agree about which streams get a component.
     if (hasNativeStreamComponent(op, models, nativeAuth)) return reachesNative(op, models, "stream");
-    return {
-      reach: "web-only",
-      reason: nativeStreamBlocker(op, models, nativeAuth) ?? "no native stream component is generated for it.",
-    };
+    return webOnly(op, models, nativeStreamBlocker(op, models, nativeAuth) ?? "no native stream component is generated for it.");
   }
   if (isMutation(op)) {
     // A write lowers through `useMutation` to the native `PyreonMutation`
     // runtime (#4835). Asked of the emitter, so the report and the native
     // layout agree about which writes get a component.
     if (hasNativeMutationComponent(op, models)) return reachesNative(op, models, "mutation");
-    return {
-      reach: "web-only",
-      reason: nativeMutationBlocker(op, models) ?? "no native mutation component is generated for it.",
-    };
+    return webOnly(op, models, nativeMutationBlocker(op, models) ?? "no native mutation component is generated for it.");
   }
   if (op.method !== "GET") {
     return {
@@ -786,8 +677,13 @@ function decide(
   // Asked of the emitter rather than re-derived: the reach report and the
   // native layout must agree about which reads get a data component.
   const blocker = nativeDataBlocker(op, models);
-  if (blocker !== undefined) return { reach: "web-only", reason: blocker };
+  if (blocker !== undefined) return webOnly(op, models, blocker);
   return reachesNative(op, models, "data");
+}
+
+function webOnly(op: IrOperation, models: ReadonlyMap<string, IrType>, reason: string): OperationReach {
+  const gaps = nativeGaps(op, models);
+  return gaps?.reason === reason ? { reach: "web-only", reason, noNativeType: gaps.places } : { reach: "web-only", reason };
 }
 
 function reachesNative(op: IrOperation, models: ReadonlyMap<string, IrType>, kind: NativeComponentKind): OperationReach {

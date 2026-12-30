@@ -25,15 +25,15 @@ import type { GeneratedFile } from '../emit/writer'
 import { namingNativeAuth, nativeAuthCheck, RefusedModule } from './native-auth'
 
 /**
- * `partial` — the module lowers, but PMTC DROPPED part of it (a field it
- * cannot represent), so the native app decodes less than the web one. Named
- * rather than folded into `lowers` (audit G2): a Pet without its `category`
- * and `tags` is a different app, and the verdict has to say so.
+ * `partial` — the module lowers, but PMTC DROPPED part of it, so the native
+ * app does less than the web one. Named rather than folded into `lowers`
+ * (audit G2). A field that only the native SCHEMA leaves out is not such a
+ * loss: an answer still has it (`FileVerdict.unchecked`).
  */
 export type Verdict = 'lowers' | 'partial' | 'web-only' | 'broken' | 'skipped'
 
 /** What one compiler warning means, decided by its CLASS rather than one phrase (audit G1). */
-export type WarningClass = 'fatal' | 'unlowered' | 'dropped' | 'info'
+export type WarningClass = 'fatal' | 'unlowered' | 'unchecked' | 'dropped' | 'info'
 
 /** One declaration's outcome, when a warning names it. */
 export interface DeclarationVerdict {
@@ -55,6 +55,11 @@ export interface FileVerdict {
   leaked: string[]
   /** Per-declaration outcomes (audit G2). Only declarations a warning names. */
   declarations: DeclarationVerdict[]
+  /**
+   * Fields the native SCHEMA of a model leaves out or checks differently from the web (`Order.tags`). An answer is
+   * decoded into the model's type, which has them in full: only `Order.parse(…)` in the app's own code differs.
+   */
+  unchecked?: string[]
   /**
    * The emitted source run through the platform compiler, when it was
    * available: `ok`, the first errors, or why it did not run.
@@ -111,6 +116,9 @@ const LEAKS: readonly string[] = [
   'openNdjsonStream(',
 ]
 
+/** What PMTC says about one field of a SCHEMA (`zodSchema declaration `Order`: field `tags` …`), or about all of them. */
+const SCHEMA_FIELD = /^[\w$]+ declaration `([^`]+)`: (?:field `([^`]+)`|every field was dropped)/
+
 /**
  * Warning classes, by what PMTC SAYS happened rather than by one magic phrase.
  *
@@ -119,7 +127,7 @@ const LEAKS: readonly string[] = [
  * on a symbol", and that is exactly as fatal; it was read as advisory, and a
  * module that could not compile reported `lowers` (audit G1).
  */
-const WARNING_CLASSES: readonly [WarningClass, RegExp][] = [
+const WARNING_CLASSES: readonly [Exclude<WarningClass, 'info' | 'unchecked'>, RegExp][] = [
   ['fatal', /does NOT compile|reproduced VERBATIM|fails on a symbol|cannot find|unresolved reference|will not (?:build|link)|so the build fails/i],
   ['unlowered', /no recognized fields|silent-drop|stays web|call stays web|cannot be lowered|not lowered|is OMITTED/i],
   ['dropped', /\bdropping\b|dropping field|\bdropped\b/i],
@@ -130,12 +138,15 @@ const WARNING_CLASSES: readonly [WarningClass, RegExp][] = [
  *
  * @example
  * ```ts
- * classifyWarning('null declaration `Pet`: field `tags` … Dropping field.') // 'dropped'
+ * classifyWarning('null declaration `Pet`: field `tags` … Dropping field.') // 'unchecked'
  * ```
  */
 export function classifyWarning(warning: string): WarningClass {
-  for (const [cls, re] of WARNING_CLASSES) if (re.test(warning)) return cls
-  return 'info'
+  const said = WARNING_CLASSES.find(([, re]) => re.test(warning))?.[0]
+  if (said === undefined) return 'info'
+
+  // The native module builds, and decodes an answer into the model's TYPE, which has the field.
+  return said !== 'fatal' && SCHEMA_FIELD.test(warning) ? 'unchecked' : said
 }
 
 /** The declaration a PMTC warning is about, when it names one. */
@@ -147,7 +158,7 @@ function declarationOf(warning: string): string | undefined {
   )
 }
 
-const CLASS_VERDICT: Record<Exclude<WarningClass, 'info'>, Exclude<Verdict, 'skipped' | 'lowers'>> = {
+const CLASS_VERDICT: Record<Exclude<WarningClass, 'info' | 'unchecked'>, Exclude<Verdict, 'skipped' | 'lowers'>> = {
   fatal: 'broken',
   unlowered: 'web-only',
   dropped: 'partial',
@@ -337,7 +348,23 @@ function verifyFile(
   const declarations = declarationVerdicts(counted(warnings, compiled))
   const verdict = settle(decide(markers, leaked, warnings, file.contents), declarations, compiled)
 
-  return { file: { path: file.path, target, verdict, warnings, markers, leaked, declarations, compiled }, code }
+  const unchecked = uncheckedFields(warnings)
+  const out: FileVerdict = { path: file.path, target, verdict, warnings, markers, leaked, declarations, compiled }
+
+  return { file: unchecked.length > 0 ? { ...out, unchecked } : out, code }
+}
+
+/** The fields the native schemas do not check as the web does, as `Model.field`. */
+function uncheckedFields(warnings: readonly string[]): string[] {
+  const fields = new Set<string>()
+  for (const w of warnings) {
+    if (classifyWarning(w) !== 'unchecked') continue
+    const [, model, field] = SCHEMA_FIELD.exec(w) ?? []
+    // Without a field it is the sentence that sums up a model that lost them all; each has its own.
+    if (model !== undefined && field !== undefined) fields.add(`${model}.${field}`)
+  }
+
+  return [...fields]
 }
 
 /** `dir` without its trailing `/`s: a scan, not `/\/+$/`, which backtracks on a long run of `/` (CodeQL js/polynomial-redos). */
@@ -621,7 +648,7 @@ function declarationVerdicts(warnings: readonly string[]): DeclarationVerdict[] 
   const byName = new Map<string, DeclarationVerdict>()
   for (const w of warnings) {
     const cls = classifyWarning(w)
-    if (cls === 'info') continue
+    if (cls === 'info' || cls === 'unchecked') continue
     const name = declarationOf(w) ?? '(module)'
     const entry = byName.get(name) ?? { name, verdict: 'lowers' as const, reasons: [] }
     entry.verdict = worse(entry.verdict, CLASS_VERDICT[cls]) as DeclarationVerdict['verdict']

@@ -32,7 +32,8 @@ import type { GenerateResult } from '../core/generate'
 import type { SurfaceChange } from '../core/surface'
 import { affectsText, type ContractDiff } from '../core/contract'
 import { noteSeverity, type IrNote } from '../core/ir'
-import type { FileVerdict, VerifyReport } from '../verify/lower'
+import { lacksNativeType } from '../emit/native-gaps'
+import { classifyWarning, type FileVerdict, type VerifyReport } from '../verify/lower'
 
 /** A colour choice as the CLI carries it: a flag (`--color` / `--no-color`) or a resolved level. */
 export type ColorChoice = boolean | 0 | 1 | 2 | 3 | undefined
@@ -441,9 +442,11 @@ function verifyLines(t: Term, verify: VerifyReport, width: number): string[] {
         out.push(...hang(`${sub}${t.warn(`${t.sym('warn')} ${d.verdict}`)} ${d.name} `, `${t.sym('dash')} ${d.reasons[0] ?? ''}`, width, t.dim))
       }
     } else {
-      for (const w of f.warnings.slice(0, 2)) out.push(...hang(sub, w, width, t.dim))
-      if (f.warnings.length > 2) {
-        out.push(`${sub}${t.dim(`… and ${f.warnings.length - 2} more warning(s) (use --json for all)`)}`)
+      // What only a schema checks differently is said once for all files, below the table.
+      const shown = f.warnings.filter((w) => classifyWarning(w) !== 'unchecked')
+      for (const w of shown.slice(0, 2)) out.push(...hang(sub, w, width, t.dim))
+      if (shown.length > 2) {
+        out.push(`${sub}${t.dim(`… and ${shown.length - 2} more warning(s) (use --json for all)`)}`)
       }
     }
   })
@@ -453,6 +456,11 @@ function verifyLines(t: Term, verify: VerifyReport, width: number): string[] {
       for (const e of m.compiled.errors.slice(0, 2)) out.push(...detail(`${t.err(`${t.sym('err')} error`)} `, e))
     }
   })
+  const unchecked = [...new Set(verify.files.flatMap((f) => f.unchecked ?? []))]
+  if (unchecked.length > 0) {
+    out.push(...hang(`      ${t.warn(`${t.sym('warn')} schema`)}  `, `${plural(unchecked.length, 'field')} not checked on iOS and Android as on the web: ${preview(unchecked)}`, width))
+    out.push(...hang('        ', 'an answer has them in full. The native schema leaves them out or checks them differently, which matters where your own code calls `parse`.', width, t.dim))
+  }
   if (shared) out.push(...hang(`      ${t.dim('markers')}  `, shared, width, t.dim))
   return out
 }
@@ -536,7 +544,7 @@ export function renderRun(runs: readonly ProjectRun[], opts: RunReportOptions): 
   const nativeOff = runs.reduce((s, r) => s + r.verify.files.filter((f) => f.verdict !== 'lowers').length, 0)
   const nativeSkipped = runs.filter((r) => !r.verify.ran && r.options.target !== 'web').length
   const strictFail = runs.some(
-    (r, i) => opts.strictNative(i) && (!r.verify.ran || r.verify.files.some((f) => f.verdict !== 'lowers')),
+    (r, i) => opts.strictNative(i) && (!r.verify.ran || r.verify.files.some((f) => f.verdict !== 'lowers') || lacksNativeType(r.result.reach)),
   )
   const of = (k: number) => (n === 1 ? plural(k, 'project') : `${k} of ${plural(n, 'project')}`)
 

@@ -86,6 +86,7 @@ import {
   nativeView,
   type NativeHoist,
 } from "./native-types";
+import { nativeGaps } from "./native-gaps";
 import { nestsReferences } from "./native-size";
 import { dialectOf, type ValidatorName } from "./validator";
 import { q, relativeSpecifier, SourceFile } from "./writer";
@@ -736,7 +737,7 @@ export function nativeDataBlocker(op: IrOperation, models: ReadonlyMap<string, I
     return "no typed JSON response (no content, or a media type Lathe cannot type) -- a native query decodes into a declared type, so there is nothing to lower it to.";
   }
 
-  return undefined;
+  return nativeGaps(op, models)?.reason;
 }
 
 /**
@@ -790,7 +791,7 @@ export function nativeStreamBlocker(op: IrOperation, models: ReadonlyMap<string,
   }
   const props = requestProps(op, models, "stream");
 
-  return "blocker" in props ? props.blocker : undefined;
+  return "blocker" in props ? props.blocker : nativeGaps(op, models)?.reason;
 }
 
 /**
@@ -826,7 +827,7 @@ export function nativeMutationBlocker(op: IrOperation, models: ReadonlyMap<strin
   }
   const props = requestProps(op, models, "mutation");
 
-  return "blocker" in props ? props.blocker : undefined;
+  return "blocker" in props ? props.blocker : nativeGaps(op, models)?.reason;
 }
 
 /** Does this operation mutate? Decides query vs mutation binding. */
@@ -1460,6 +1461,18 @@ function assertNativeAuthNames(doc: IrDocument, auth: ResolvedNativeAuth): void 
   }
 }
 
+/** The operations a native module does not have because of a type, listed at its top with the reason. */
+function absentDoc(ops: readonly IrOperation[], models: ReadonlyMap<string, IrType>): string[] {
+  const byReason = new Map<string, string[]>();
+  for (const op of ops) {
+    const reason = nativeGaps(op, models)?.reason;
+    if (reason !== undefined) byReason.set(reason, [...(byReason.get(reason) ?? []), `\`${op.id}\``]);
+  }
+  if (byReason.size === 0) return [];
+
+  return ["", "Not here, on the web only:", ...[...byReason].map(([reason, ids]) => `- ${ids.join(", ")}: ${reason}`)];
+}
+
 /**
  * What a generated render-prop component returns: an ACCESSOR over `call`, so
  * the body (which runs once) re-reads the query, stream or mutation state.
@@ -1529,7 +1542,11 @@ export function emitNativeModules(
     );
   }
 
-  for (const [tag, ops] of byTag(doc)) {
+  for (const [tag, all] of byTag(doc)) {
+    // One value without a native type keeps the whole file from building, so its operation is not in the file at all:
+    // no component, no endpoint, and no model that only it needs.
+    const ops = all.filter((op) => nativeGaps(op, modelTypes) === undefined);
+    if (ops.length === 0) continue;
     const path = `${tagFile(tag)}.native.tsx`;
     const f = new SourceFile(path);
     // A named inline type (`<Op>Response` / `Body` / `Result` / `Event`) is a `@Serializable` class natively.
@@ -1588,6 +1605,7 @@ export function emitNativeModules(
       "",
       "Self-contained on purpose: the native compiler reads one file at a time,",
       "so the client, schemas and endpoints it lowers all live here.",
+      ...absentDoc(all, modelTypes),
     );
     // `nativeAuth`: the literal `use: [bearer(() => …)]` `@pyreon/http`'s native plugin lowers, reading the token from
     // the app's store on each request. Every client of the module gets it; `bearer` keeps a token to its own origin.
