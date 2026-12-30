@@ -126,6 +126,9 @@ Several real SolidJS APIs are not implemented. Importing them will fail (they ar
 ## Gotchas
 
 - **JSX is a description, not an element.** Take the element from a `ref`, and not from `const box = <div />`.
+- **`children()` does not look into `<For>`, `<Index>` and `<Show>`.** `toArray()` counts each as one, and what you hide of it and show again starts from the beginning.
+- **A memo in content that goes may run once more.** In `<Show when={user()}>` a memo that reads `user().name` runs with the user that is gone. Its error is dropped and the page is right, so keep side effects out of a memo.
+- **`id={false}` leaves the attribute out**, where Solid writes `false`. Several spaces in a row in the text of JSX stay.
 - **The JSX has to go through `pyreon({ compat: 'solid' })`.** Where it does not, `{count()}` shows the first value, and the console says so in development. `{() => count()}` works everywhere.
 - **`createResource` differs from Solid in a few places**: the browser asks again after hydration, for example. The [full list](https://pyreon.dev/docs/solid-compat#resources-and-suspense) is in the docs.
 

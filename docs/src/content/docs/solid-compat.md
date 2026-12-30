@@ -121,7 +121,7 @@ The layer is compared with Solid 1.9 by a set of pages that run in both: the pag
 
 - Take the element from a `ref`: `<div ref={box} />`, and not from the JSX.
 - A component in a variable starts when it is shown, and starts from the beginning when it is shown again after it was gone. Two places that show one variable show two elements.
-- [`children()`](#children) gives descriptions with `type` and `props`.
+- [`children()`](#children) gives descriptions with `type` and `props`. A `<For>`, an `<Index>` or a `<Show>` in it is one description, whatever it shows. What you hide of it and show again starts from the beginning.
 
 **The order of some things.** Your code sees these only if it depends on them:
 
@@ -132,13 +132,13 @@ The layer is compared with Solid 1.9 by a set of pages that run in both: the pag
 | `createComputed` and `createRenderEffect` that read the same signal | All computations first | In the order in which they were made |
 | `catchError` | Its handler hears of an error after the page is right | At once |
 | `ref` on content that comes with an update | Before the element is in the page | The element is in the page already |
-| A memo in content that the same update takes away | May not run | May run once more |
+| A memo in content that the same update takes away | May not run | May run once more, with the value that is new. An error in that run is dropped |
 | A component in content that one update brings and takes away again | May start and end | Does not start |
 | `<select value="b">` with a value that never changes | The first option | The option with that value |
 
 **Waiting.** Effects in an inner `<Suspense>` wait until the outer one shows its content, so they always find their elements on the page. In a transition the page stays as it is, and `resource.state` says `refreshing` during it. See [Transitions](#transitions) and [Resources and Suspense](#resources-and-suspense).
 
-**On elements.** `class:name={…}` and `style:color={…}` are not supported: write `classList={{ name: … }}` and `style={{ color: … }}`. An empty text, `0` or `NaN` switches a boolean attribute off, as an expression does in Solid: `disabled={error()}` without an error is a button that works. JSX can't tell `disabled=""` from that, so write `disabled` where the attribute is meant to be there. `value={undefined}` leaves a field empty, where Solid writes the word `undefined` into it. `key` on a component does nothing, as in Solid.
+**On elements.** `class:name={…}` and `style:color={…}` are not supported: write `classList={{ name: … }}` and `style={{ color: … }}`. An empty text, `0` or `NaN` switches a boolean attribute off, as an expression does in Solid: `disabled={error()}` without an error is a button that works. JSX can't tell `disabled=""` from that, so write `disabled` where the attribute is meant to be there. `value={undefined}` leaves a field empty, where Solid writes the word `undefined` into it. `id={false}` leaves the attribute out, where Solid writes `false`. Several spaces in a row in the text of JSX stay, which only `white-space: pre` shows. `key` on a component does nothing, as in Solid.
 
 **`onMount`** runs a function that it gets back when the component goes. Solid ignores it.
 
@@ -844,7 +844,7 @@ function Card(props: { title: string; padding?: string; onClick?: () => void }) 
 function children(fn: () => VNodeChild): (() => ResolvedChildren) & { toArray: () => VNodeChildAtom[] }
 ```
 
-Gives you the children as values, so that you can count, filter or inspect them. To put children on the page you do not need it: write `{props.children}`. Functions without arguments are called, and lists in lists become one. `toArray()` is always a list, also for one child or none. A child element is a description with `type` and `props`, not a DOM element as in Solid.
+Gives you the children as values, so that you can count, filter or inspect them. To put children on the page you do not need it: write `{props.children}`. Functions without arguments are called, and lists in lists become one. `toArray()` is always a list, also for one child or none. A child element is a description with `type` and `props`, not a DOM element as in Solid. A `<For>`, an `<Index>` or a `<Show>` counts as one: a list of three rows is 1, and so is a `<Show>` that shows nothing. To style each row, write the style where the row is made.
 
 ```tsx
 function List(props: { children: VNodeChild }) {
