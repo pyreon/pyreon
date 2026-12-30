@@ -143,12 +143,10 @@ describe('parse.ts — non-Identifier object keys through every options walker',
     )
   })
 
-  it('skips a SPREAD inside useForm validators and inside useCounter options', () => {
+  it('skips a SPREAD inside useForm validators, and stops at one inside useCounter options', () => {
     const v = swift(body(`  declare const base: any\n  const f = useForm({ initialValues: { a: '' }, validators: { ...base, a: (v) => '' } })`))
     expect(v.code).toContain('validators: ["a": { v in "" }]')
-    const c = swift(body('  declare const o: any\n  const c = useCounter(0, { ...o })'))
-    expect(c.warnings).toEqual([])
-    expect(c.code).toContain('@State private var c: Int = 0')
+    expect(() => swift(body('  declare const o: any\n  const c = useCounter(0, { ...o })'))).toThrow('write each option by name')
   })
 
   it('names a validator key that cannot be resolved statically by its source', () => {
