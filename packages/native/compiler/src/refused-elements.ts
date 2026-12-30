@@ -11,29 +11,29 @@ import type { JsxElementIR } from './types'
 /** The packages whose elements are the built-in ones. */
 const BUILT_IN_FROM: ReadonlySet<string> = new Set(JSX_AUTO_IMPORTS.map(({ source }) => source))
 
-/** The package of each built-in element that is not from @pyreon/primitives. */
-const OUTSIDE_PRIMITIVES: Readonly<Record<string, string>> = {
-  For: '@pyreon/core',
-  Show: '@pyreon/core',
-  Suspense: '@pyreon/core',
-  ErrorBoundary: '@pyreon/core',
-  KeepAlive: '@pyreon/runtime-dom',
-  RouterView: '@pyreon/router',
-}
-
-/** The package that an app imports the built-in element `tag` from. */
-export const packageOfBuiltIn = (tag: string): string => OUTSIDE_PRIMITIVES[tag] ?? '@pyreon/primitives'
+const OF_CORE: ReadonlySet<string> = new Set(['For', 'Show', 'Suspense', 'ErrorBoundary'])
 
 /** The elements of a router that are built-in ones. */
 const OF_ROUTER: ReadonlySet<string> = new Set(['Link', 'RouterView'])
 
-/** Whether the built-in element `tag` is the one of `module`. The package of the router is the one whose plugin says that it makes routers. */
+/** The packages whose plugin says that they make routers. */
+const routers = (): string[] => [...activeRegistries().exportRoles].filter(([, roles]) => [...roles.values()].includes('router')).map(([module]) => module)
+
+/** Whether the built-in element `tag` is the one of `module`. */
 function isBuiltInFrom(module: string, tag: string): boolean {
   if (BUILT_IN_FROM.has(module)) return true
   if (!OF_ROUTER.has(tag)) return false
-  const routers = [...activeRegistries().exportRoles].filter(([, roles]) => [...roles.values()].includes('router'))
+  const known = routers()
 
-  return routers.length === 0 || routers.some(([router]) => router === module)
+  return known.length === 0 || known.includes(module)
+}
+
+/** The package that a file for all targets imports the built-in element `tag` from: none has `KeepAlive`, which only the web's renderer exports. */
+function packageOf(tag: string): string | undefined {
+  if (tag === 'KeepAlive') return undefined
+  if (OF_CORE.has(tag)) return '@pyreon/core'
+
+  return tag === 'RouterView' ? routers()[0] : '@pyreon/primitives'
 }
 
 /**
@@ -44,8 +44,10 @@ export function refuseNameOfBuiltIn(e: JsxElementIR): void {
   const { tag } = e
   const binding = elementBinding(e)
   if (binding.kind !== 'package' || !isBuiltInTag(tag) || isBuiltInFrom(packageRoot(binding.module), tag)) return
+  const from = packageOf(tag)
+  const repair = from === undefined ? 'Put' : `Import \`${tag}\` from ${from} for iOS and Android, or put`
   throw new Error(
-    `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`${tag}\` in its place. Import \`${tag}\` from ${packageOfBuiltIn(tag)} for iOS and Android, or put this element in \`<Web>\`.`,
+    `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`${tag}\` in its place. ${repair} this element in \`<Web>\`.`,
   )
 }
 

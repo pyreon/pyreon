@@ -14,9 +14,9 @@
  * A constant gives way to a type: `const Book = s.object({ … })` beside `type Book` is `BookValue`, wherever an import
  * names it. The type is what other files write down, and what a decoder takes.
  *
- * An import under another name (`import type { Item as Row }`) reads as the import of the type itself: there is no second
- * name for a type in native code. A message has the names of the file, as after every other step that writes it anew
- * (`source-trace.ts`).
+ * An import under another name (`import type { Item as Row }`) and a type of a namespace import (`models.Item`) read as the
+ * import of the type itself: there is no second name for a type in native code. A message has the names of the file, as
+ * after every other step that writes it anew (`source-trace.ts`).
  */
 import { isAbsolute, resolve } from 'node:path'
 import { isBuiltInTag } from './canonical-primitives'
@@ -86,6 +86,8 @@ const DECLARES_VALUE = /\b(?:function\*?|const|let|var|class)\s+([\p{ID_Start}$_
 const IMPORTS = /\b(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g
 /** An import or an export of a name as another one. */
 const RENAMES = /\b(?:import|export)\b[^{;'"]*\{[^{}'"]*\bas\b/
+/** `import * as models`, whose types native code has without the `models.`. */
+const NAMESPACE_IMPORTS = /\bimport\s+(?:type\s+)?(?:[\p{ID_Start}$_][\p{ID_Continue}$]*\s*,\s*)?\*\s*as\b/u
 /** An import of what a file exports by default: the name is the importing file's own. */
 const DEFAULT_IMPORTS = /\bimport\s+(?:type\s+)?[\p{ID_Start}$_][\p{ID_Continue}$]*\s*(?:,|from\b)/u
 const DEFAULT_EXPORTS = /\bexport\s+default\s+(?:interface\s+)?([\p{ID_Start}$_][\p{ID_Continue}$]*)|\b([\p{ID_Start}$_][\p{ID_Continue}$]*)\s+as\s+default\b/gu
@@ -488,6 +490,8 @@ function declaredAs(path: string, name: string, own: FileNames, names: TypeNames
 class TypeRenamer extends Renamer {
   /** What the file imports and exports by its native name so far: a type that came in under two names has one now. */
   private readonly listed = new Set<string>()
+  /** The types that the file reads through each of its namespace imports, by their native names. */
+  private readonly ofSpaces = new Map<string, Set<string>>()
 
   constructor(
     private readonly file: FileTypes,
@@ -499,7 +503,24 @@ class TypeRenamer extends Renamer {
 
   protected namespaceMember(object: Node, member: Node, isType: boolean): void {
     const spec = this.file.spaces.get(object?.name)
-    if (spec !== undefined && typeof member?.name === 'string') this.memberOf(spec, member, isType)
+    if (spec === undefined || typeof member?.name !== 'string') return
+    const type = isType ? this.exportOf(spec, member.name)?.type : undefined
+    if (type === undefined) return this.memberOf(spec, member, isType)
+    this.edits.set(object.start, { end: member.start + member.name.length, text: type })
+    this.ofSpaces.set(object.name, (this.ofSpaces.get(object.name) ?? new Set()).add(type))
+  }
+
+  /** Beside `import type * as models`, an import of each type that the file reads through it and has no other import of. */
+  importTypesOfSpaces(body: readonly Node[]): void {
+    const has = new Set([...this.file.all.values()].map(({ type }) => type))
+    for (const n of body) {
+      const space = n.type === 'ImportDeclaration' ? (n.specifiers as Node[]).find((sp) => sp.type === 'ImportNamespaceSpecifier') : undefined
+      const types = [...(this.ofSpaces.get(space?.local.name) ?? [])].filter((type) => !has.has(type))
+      if (types.length === 0) continue
+      for (const type of types) has.add(type)
+      const other = this.edits.get(n.start)
+      this.edits.set(n.start, { end: other?.end ?? n.start, text: `import type { ${types.join(', ')} } from ${n.source.raw}; ${other?.text ?? ''}` })
+    }
   }
 
   protected importTypeName(spec: string, head: Node): void {
@@ -604,7 +625,7 @@ export interface TypeRename {
 
 /** `source` with the native name of each type of the app; `undefined` when it has them all already. */
 export function withNativeTypeNames(source: string, filename: string | undefined, names: TypeNames, index: ModuleIndex): TypeRename | undefined {
-  if (!RENAMES.test(source) && !(names.hasDefault && DEFAULT_IMPORTS.test(source)) && (names.others.size === 0 || !mentions(source, names.others))) return undefined
+  if (!RENAMES.test(source) && !NAMESPACE_IMPORTS.test(source) && !(names.hasDefault && DEFAULT_IMPORTS.test(source)) && (names.others.size === 0 || !mentions(source, names.others))) return undefined
   const file = fileAt(source, filename)
   const body = statementsOf(file)
   const isOnDisk = index.readModule(file.path) !== undefined
@@ -616,6 +637,7 @@ export function withNativeTypeNames(source: string, filename: string | undefined
   const types = typesOf(file, body, names, exportOf)
   const renamer = new TypeRenamer(types, exportOf, source)
   renamer.visit(body)
+  renamer.importTypesOfSpaces(body)
   if (renamer.edits.size === 0) return undefined
 
   return {
