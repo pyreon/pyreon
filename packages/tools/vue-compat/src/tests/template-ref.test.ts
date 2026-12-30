@@ -217,22 +217,46 @@ describe('a template ref on updates', () => {
     expect(renders.count()).toBe(3)
   })
 
-  it.each<[string, unknown, (node: Element | null) => unknown]>([
-    ['0 when its element goes', 0, (node) => (node ? 7 : 0)],
-    ['a new object each time', { size: 0 }, () => ({ size: 7 })],
-  ])('stops when a function ref stores %s', async (_what, first, measure) => {
+  it('renders once more for what a function ref measures', async () => {
     await mounted(
       counted(() => {
-        const box = ref(first)
-        const store = (node: Element | null) => {
-          box.value = measure(node)
+        const width = ref(0)
+        const measure = (node: Element | null) => {
+          width.value = node ? 7 : 0
         }
 
-        return () => jsx('p', { ref: store, children: JSON.stringify(box.value) })
+        return () => jsx('p', { ref: measure, children: width.value })
       }),
     )
-    expect(el.textContent).toContain('7')
+    expect(el.textContent).toBe('7')
     expect(renders.count()).toBe(2)
+  })
+
+  // Vue calls a function ref after every render, so this one asks for the next.
+  it('is stopped as in Vue when a function ref stores a new object each time', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let count = 0
+    await mounted(
+      defineComponent({
+        setup() {
+          const box = ref({ size: 0 })
+          const store = () => {
+            box.value = { size: 7 }
+          }
+
+          return () => {
+            if (++count > 200) throw new Error('endless')
+
+            return jsx('p', { ref: store, children: box.value.size })
+          }
+        },
+      }),
+    )
+    const messages = said.mock.calls.join()
+    said.mockRestore()
+    expect(messages).toContain('after 100 renders in a row')
+    expect(el.textContent).toBe('7')
+    expect(count).toBeLessThan(110)
   })
 
   it('renders once for another change when the page shows it', async () => {
@@ -438,8 +462,9 @@ describe('a computed over a template ref', () => {
 })
 
 const Reader: ComponentFn = (props) => h('i', null, String((props.n as Ref<number>).value))
+const Follower: ComponentFn = (props) => h('i', null, () => String((props.n as Ref<number>).value))
 /** Runs its body once, as every component of Pyreon's own does. */
-const NativeReader = nativeCompat<ComponentFn>((props) => Reader(props))
+const NativeReader = nativeCompat<ComponentFn>((props) => Follower(props))
 
 /** Mounts a tree of its own into its element, as a wrapper around a chart or an editor does. */
 const MountsInside = nativeCompat<ComponentFn>((props) => {
@@ -448,7 +473,7 @@ const MountsInside = nativeCompat<ComponentFn>((props) => {
   return h('div', {
     ref: (node: Element | null) => {
       stop?.()
-      stop = node ? mount(Reader(props), node) : undefined
+      stop = node ? mount(Follower(props), node) : undefined
     },
   })
 })

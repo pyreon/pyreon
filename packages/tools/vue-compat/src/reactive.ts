@@ -8,8 +8,9 @@
  */
 
 import { _isVNodeLike } from '@pyreon/core/internal'
-import { batch, runUntracked, type Signal, signal } from '@pyreon/reactivity'
+import { runUntracked, type Signal, signal } from '@pyreon/reactivity'
 import { _hasSubscribers, _t } from '@pyreon/reactivity/internal'
+import { asOneWrite } from './own-writes'
 
 // ─── Marks ───────────────────────────────────────────────────────────────────
 
@@ -156,7 +157,7 @@ export function trigger(raw: object, key: unknown, change: Change): void {
     if (changes !== undefined) changes.set(changes.peek() + 1)
   }
 
-  batch(() => {
+  asOneWrite(() => {
     if (change === 'clear') {
       for (const known of signals.keys()) bump(known)
     } else if (!Array.isArray(raw)) {
@@ -372,7 +373,7 @@ const searching = (name: string) =>
 const mutating = (name: string) =>
   function (this: Proxied, ...args: unknown[]): unknown {
     let result: unknown
-    batch(() => {
+    asOneWrite(() => {
       result = runUntracked(() => (Array.prototype as unknown as Record<string, ListMethod>)[name]!.apply(this, args))
     })
 

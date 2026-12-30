@@ -110,11 +110,26 @@ export class Side {
 /** What runs on both sides: the component to mount, and what is done to the page. */
 export type Steps = [component: unknown, ...steps: (() => unknown)[]]
 
+/** Lines in a row that Vue has, and what this layer has in their place. */
+export interface Difference {
+  why: string
+  vue: string[]
+  here: string[]
+}
+
+function asHere(lines: string[], { why, vue: theirs, here }: Difference): string[] {
+  const at = lines.findIndex((_line, start) => theirs.every((line, i) => lines[start + i] === line))
+  if (at < 0) throw new Error(`Vue does not do this: ${why}`)
+
+  return [...lines.slice(0, at), ...here, ...lines.slice(at + theirs.length)]
+}
+
 /**
  * Run a page on Vue and on this layer. After each step both must agree on what
  * it shows, on which elements were kept, and on what was said, in its order.
+ * What stays different is one of the `differences`, and those must be there.
  */
-export async function compare(open: (side: Side) => Steps, start = (side: Side, component: unknown) => side.api.mount(component, side.page)): Promise<void> {
+export async function compare(open: (side: Side) => Steps, differences: readonly Difference[] = []): Promise<void> {
   const told: string[][] = []
   for (const side of [new Side('Vue', vue), new Side('here', layer)]) {
     const steps: string[] = []
@@ -130,12 +145,12 @@ export async function compare(open: (side: Side) => Steps, start = (side: Side, 
     const [component, ...acts] = open(side)
     let stop!: () => void
     await step('mount', () => {
-      stop = start(side, component)
+      stop = side.api.mount(component, side.page)
     })
     for (const [index, act] of acts.entries()) await step(`step ${index + 1}`, act)
     await step('unmount', stop)
     side.page.remove()
     told.push(steps)
   }
-  expect(told[1]).toEqual(told[0])
+  expect(told[1]).toEqual(differences.reduce(asHere, told[0]!))
 }

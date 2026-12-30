@@ -1,5 +1,5 @@
 import type { Ref } from 'vue'
-import { type Api, type Side, type Steps } from './two-sides'
+import type { Api, Difference, Side, Steps } from './two-sides'
 
 type Say = (what: string) => void
 type Render = () => unknown
@@ -486,7 +486,58 @@ const pages: Record<string, (page: Element) => Page> = {
   },
 }
 
-/** Each page, and how one side opens it. */
+/** What stays different, by the name of the page. The docs say it in the table of the differences from Vue. */
+const differences: Record<string, Difference[]> = {
+  'a list without keys goes on by its places': [
+    {
+      why: 'what goes leaves the list before the others render',
+      vue: [
+        'counter onBeforeUpdate',
+        'counter render',
+        'counter onBeforeUnmount',
+        'counter onBeforeUnmount',
+        'counter onUpdated',
+        'counter onUnmounted',
+        'counter onUnmounted',
+      ],
+      here: [
+        'counter onBeforeUnmount',
+        'counter onBeforeUnmount',
+        'counter onBeforeUpdate',
+        'counter render',
+        'counter onUnmounted',
+        'counter onUnmounted',
+        'counter onUpdated',
+      ],
+    },
+  ],
+  'what the page shows when a hook runs': [
+    {
+      why: 'at each place the old component goes and the new one comes, then the next place has its turn',
+      vue: [
+        'two onBeforeUnmount, the page shows twoone',
+        'one onBeforeMount, the page shows one',
+        'two onUnmounted, the page shows oneone',
+        'two onUnmounted, the page shows oneone',
+        'one onMounted, the page shows oneone',
+      ],
+      here: [
+        'one onBeforeMount, the page shows twoone',
+        'two onBeforeUnmount, the page shows onetwoone',
+        'two onUnmounted, the page shows oneone',
+        'one onMounted, the page shows oneone',
+        'two onUnmounted, the page shows oneone',
+      ],
+    },
+    {
+      why: 'a component that goes with its parent leaves the page at once, not with all of it',
+      vue: ['one onBeforeUnmount, the page shows oneone', 'one onBeforeUnmount, the page shows oneone'],
+      here: ['one onBeforeUnmount, the page shows oneone', 'one onBeforeUnmount, the page shows one'],
+    },
+  ],
+}
+
+/** Each page, how one side opens it, and what stays different there. */
 export const instancePages = Object.entries(pages).map(
-  ([name, page]) => [name, (side: Side): Steps => page(side.page)(kitOf(side))] as const,
+  ([name, page]) => [name, (side: Side): Steps => page(side.page)(kitOf(side)), differences[name] ?? []] as const,
 )

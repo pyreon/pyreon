@@ -8,4 +8,4 @@
 import { instancePages } from './fixtures/instance-pages'
 import { compare } from './fixtures/two-sides'
 
-it.each(instancePages)('a page on Vue and here: %s', (_name, open) => compare(open))
+it.each(instancePages)('a page on Vue and here: %s', (_name, open, differences) => compare(open, differences))

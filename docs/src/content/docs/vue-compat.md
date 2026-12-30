@@ -101,6 +101,8 @@ It does not make an app smaller. A page with one counter is about 28 KB (gzip) w
 | Components                 | Run setup once, re-render via template   | Run `setup()` once, and the render function it returns after a change. [A component without a render function](#a-component-without-a-render-function) runs again as a whole |
 | Plugins / directives       | `app.use()`, `v-model`, `v-if`, etc.     | `app.use(plugin)` calls `plugin.install(app)`; the app has only `mount`, `use` and `provide`, so a plugin that needs `app.component`, `app.directive` or `app.config` fails. Directives are not supported |
 | A component that asks for a render in every render | Development stops it after 100 renders, production goes on | Stopped after 100 renders, with an error |
+| Hooks when several components of a list come, go or change at once | Vue compares the lists from both ends | For one component the order is the same. Between them it can differ: `onBeforeUnmount` of one that goes runs before the others render, and the place of each is done before the next one |
+| `onBeforeUnmount` of the components in a page that goes | All of them still find the whole page | A component leaves the page after its hook, so the next one does not find it there |
 | A render that throws, no boundary | Production shows nothing in its place, development keeps the old content | Keeps the old content and reports the error |
 
 ## How a component updates

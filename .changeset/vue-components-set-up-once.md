@@ -1,6 +1,7 @@
 ---
 "@pyreon/vue-compat": minor
 "@pyreon/runtime-dom": minor
+"@pyreon/reactivity": patch
 "@pyreon/compiler": patch
 ---
 

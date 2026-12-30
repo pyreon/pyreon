@@ -78,8 +78,9 @@ const pages: Record<string, Page> = {
     const at = ref(0)
     const Part = make((props) => () => [null, 'text', [h('i'), h('b')], ''][(at.value + Number(props.from)) % 4], ['from'])
 
+    // Not `''` from the server: it sends nothing for that, and Vue then takes the next node for it.
     return [
-      make(() => () => h('div', null, [0, 1, 2, 3].flatMap((from) => [h(Part, { from }), h('hr')]))),
+      make(() => () => h('div', null, [0, 1, 2].flatMap((from) => [h(Part, { from }), h('hr')]))),
       () => at.value++,
       () => at.value++,
     ]

@@ -33,7 +33,6 @@ import {
 } from '@pyreon/core'
 import { _loadOutsideRequest, _suspenseHydrating } from '@pyreon/core/internal'
 import {
-  batch,
   markRaw as markRawStore,
   getContextOwner,
   computed as pyreonComputed,
@@ -54,7 +53,8 @@ import { currentInstance, currentScope, endWith, hooked, registering, runPart } 
 import { capture, type ErrorCapturedHook, guarded, guardedHook, raise } from './errors'
 import { OPTIONS, type Options, type Phase, type Slots } from './instance'
 import { enqueue, Follower } from './jobs'
-import { toCompatComponent } from './jsx-runtime'
+import { toCompatComponent, toRow } from './jsx-runtime'
+import { asOneWrite, tellAskers } from './own-writes'
 import { normalizeProps, type PropDeclarations, type PropsOption, type SetupProps } from './prop-options'
 import { Provided, type Provisions } from './provided'
 import {
@@ -98,6 +98,7 @@ function createRef(given: unknown, deep: boolean): Ref {
       if (Object.is(next, raw)) return
       raw = next
       s.set(wrap(next))
+      tellAskers()
     },
     /** @internal — access underlying signal for triggerRef */
     _signal: s,
@@ -143,7 +144,7 @@ export function triggerRef<T>(r: Ref<T>): void {
     // notification (real Vue's triggerRef notifies once with the unchanged
     // value).
     const current = internal._signal.peek()
-    batch(() => {
+    asOneWrite(() => {
       internal._signal.set(undefined as T)
       internal._signal.set(current)
     })
@@ -1421,7 +1422,7 @@ function TransitionGroupImpl<T = unknown>(props: {
   return PyreonTransitionGroup<T>({
     items: props.items,
     by: props.by,
-    render: props.render,
+    render: toRow(props.render),
     ...(props.tag !== undefined ? { tag: props.tag } : {}),
     ...(props.name !== undefined ? { name: props.name } : {}),
     ...(props.appear !== undefined ? { appear: props.appear } : {}),
@@ -1644,7 +1645,11 @@ export function customRef<T>(
     const s = signal(0)
     const { get, set } = factory(
       () => { s(); return undefined as never }, // track — reading the signal subscribes
-      () => s.set(s.peek() + 1), // trigger — bump version to re-notify
+      // trigger — bump version to re-notify
+      () => {
+        s.set(s.peek() + 1)
+        tellAskers()
+      },
     )
 
     return markRawStore({

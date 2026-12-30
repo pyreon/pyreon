@@ -1,9 +1,9 @@
 /** What watchers wait for: their turn among the components, in Vue's order. */
 import { runUntracked } from '@pyreon/reactivity'
-import { _disposeAll, _effectOwned, _errorHandler } from '@pyreon/reactivity/internal'
+import { _asksOnly, _disposeAll, _effectOwned, _errorHandler } from '@pyreon/reactivity/internal'
 import { LAYOUT, queueEffect, takeTurn, type Turn } from '@pyreon/runtime-dom/compat'
 import type { Instance } from './instance'
-import { ignoringOwnWrites } from './own-writes'
+import { ignoringOwnWrites, tellAskers } from './own-writes'
 
 type Job = () => void
 
@@ -29,6 +29,8 @@ function isEndless(job: Job): boolean {
 
 const call = (job: Job): void => {
   if (!isEndless(job)) _disposeAll([job])
+  // It may have written a signal of Pyreon.
+  tellAskers()
 }
 
 /** What is called when the turn of a component comes, before it renders. */
@@ -76,6 +78,7 @@ export class Follower {
       _effectOwned(() => {
         if (!isFirst) return this.changed()
         isFirst = false
+        _asksOnly()
         ignoringOwnWrites(fn)
       }),
     )

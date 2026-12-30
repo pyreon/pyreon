@@ -20,7 +20,7 @@ interface Content {
 
 const Catches = Vue.defineComponent({
   props: ['fallback'],
-  setup(props: { fallback?: (error: Error) => unknown }, { slots }) {
+  setup(props: { fallback?: ((error: Error) => unknown) | undefined }, { slots }) {
     const error = Vue.shallowRef<Error | null>(null)
     Vue.onErrorCaptured((thrown) => {
       error.value = thrown

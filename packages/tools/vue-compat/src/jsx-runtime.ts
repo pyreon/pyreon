@@ -10,11 +10,12 @@
  */
 
 import type { ComponentFn, Props, VNode, VNodeChild } from '@pyreon/core'
-import { Fragment, h } from '@pyreon/core'
+import { For, Fragment, h, Match, Show, Switch } from '@pyreon/core'
 import { _setAppComponent, isNativeCompat } from '@pyreon/core/compat'
 import { _createVNode, _isVNode } from '@pyreon/core/internal'
+import { runUntracked } from '@pyreon/reactivity'
 import { _replayReads, _requestOwner, _sampleReads } from '@pyreon/reactivity/internal'
-import { trackVisitorChanges } from '@pyreon/runtime-dom'
+import { _liveSpread, trackVisitorChanges } from '@pyreon/runtime-dom'
 import { INSERTION, isPlainFunction } from '@pyreon/runtime-dom/compat'
 import { currentInstance } from './current'
 import { capturesErrors, guardedHook } from './errors'
@@ -136,13 +137,35 @@ function toContent(fn: Content): Content {
   return content
 }
 
+/**
+ * A row of a `<TransitionGroup>`, which has to be an element, because the group moves it. So the element stays, and its attributes
+ * and what is in it follow by themselves.
+ */
+export const toRow =
+  <A extends unknown[]>(render: (...args: A) => VNode) =>
+  (...args: A): VNode => {
+    const { type, key } = runUntracked(() => render(...args))
+    if (typeof type !== 'string') return jsx(Shown, { of: () => render(...args) })
+    const row = _liveSpread(h(type, { _spread0: () => render(...args).props }, jsx(Shown, { of: () => render(...args).children })))
+    row.key = key
+
+    return row
+  }
+
+/**
+ * What these show is only shown, and nobody looks into it. So a function that gives it can be an element from the start: a render
+ * of the component around it changes that one in place, and it stays when the condition is asked again and gives the same.
+ */
+const showsOnly = (type: unknown, name: string): boolean => type === Show || type === Match || (type === Switch && name === 'fallback')
+
 /** The props of a component of Pyreon. */
-function toNative(props: Props, key: string | number | null | undefined): Props {
+function toNative(type: ComponentFn, props: Props, key: string | number | null | undefined): Props {
   const own: Props = key == null ? props : { ...props, key }
   const given = (['children', 'fallback'] as const).flatMap((name) => {
     const value = own[name]
+    if (!isPlainFunction(value)) return []
 
-    return isPlainFunction(value) ? [[name, toContent(value as Content)] as const] : []
+    return [[name, showsOnly(type, name) ? jsx(Shown, { of: value }) : toContent(value as Content)] as const]
   })
 
   return given.length ? { ...own, ...Object.fromEntries(given) } : own
@@ -186,7 +209,8 @@ export function jsx(
     // own reactivity via signals + Pyreon's lifecycle, and `provide()`,
     // `onMount()` and `onUnmount()` in their setup need Pyreon's context.
     // See `@pyreon/core`'s `nativeCompat()` for the contract.
-    if (isNativeCompat(type)) return h(type as ComponentFn, toNative(props, key))
+    // `<For>` has no mark: the React and the Preact layer mount it as a component of the app.
+    if ((type as unknown) === For || isNativeCompat(type)) return h(type as ComponentFn, toNative(type, props, key))
 
     return _createVNode(wrapComponent(type), props, [], key ?? null)
   }
