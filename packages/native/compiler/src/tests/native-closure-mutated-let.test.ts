@@ -44,6 +44,14 @@ describe('closure-mutated component let', () => {
       expect(transform(source, { target: 'swift' }).code).toContain('@State private var name: String = ""')
       expect(transform(source, { target: 'kotlin' }).code).toContain('var name by remember { mutableStateOf("") }')
     }
+    const written = [
+      field('name', "const form = useForm({ initialValues: { city: '' }, onSubmit: () => { name = '' } })").replace('<Field value', "<Stack><Field value={form.values().city} onChangeText={(next) => form.setFieldValue('city', next)} /><Field value").replace('/>\n}', '/></Stack>\n}'),
+      field('shown()', "const shown = () => { setTimeout(() => { name = '' }, 5); return name }"),
+    ]
+    for (const source of written) {
+      expect(transform(source, { target: 'swift' }).code).toContain('@State private var name: String = ""')
+      expect(transform(source, { target: 'kotlin' }).code).toContain('var name by remember { mutableStateOf("") }')
+    }
     const toggle = `export function Dark() {
   let off = false
   return <Toggle checked={!off} onChange={(on) => { off = !on }} />
@@ -61,6 +69,11 @@ describe('closure-mutated component let', () => {
       `export function Name() {
   let runs = 0
   const shown = (): string => { runs++; return 'a' }
+  return <Field value={shown()} onChangeText={(next) => { runs = 0 }} />
+}`,
+      `export function Name() {
+  let runs = 0
+  const shown = computed(() => { runs++; return 'a' })
   return <Field value={shown()} onChangeText={(next) => { runs = 0 }} />
 }`,
     ]

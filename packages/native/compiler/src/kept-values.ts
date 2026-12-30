@@ -292,36 +292,58 @@ export function rowValueWarnings(body: readonly AnyNode[], isGivenAgain: (name: 
 }
 
 /**
- * The variables that a field shows and gives back (`<Field value={text} …>`): the screen follows them. Every one that the
- * attribute reads counts, through a function or a `const` of the component too (`value={() => shown()}`).
+ * The variables that a field shows and gives back (`<Field value={text} …>`): the screen follows them. Every one that
+ * stands in the attribute counts, and one that is read through a `const` or a function of the component
+ * (`value={shown()}`) unless that code writes it too: `runs++` would change state while the screen is drawn.
  */
 export function shownInFields(body: readonly AnyNode[]): ReadonlySet<string> {
+  const shown = new Set<string>()
   const read = new Set<string>()
-  const changed = new Set<string>()
-  const look = (node: AnyNode, inField: boolean): void => {
-    if (Array.isArray(node)) return node.forEach((child) => look(child, inField))
+  const written = new Set<string>()
+  /** `isDrawn`: the code runs while the screen is drawn. A function in it may run later, or be handed to somebody else. */
+  const look = (node: AnyNode, isDrawn: boolean, names: Set<string>): void => {
+    if (Array.isArray(node)) return node.forEach((child) => look(child, isDrawn, names))
     if (node === null || typeof node !== 'object') return
-    if (inField && node.type === 'Identifier' && !read.has(node.name)) {
-      read.add(node.name)
-      look(body.filter((s) => namesOfStatement(s).includes(node.name)), true)
-    }
-    // A run that a value counts for itself (`runs++`) is written while the screen is drawn: that is no state.
-    const target = node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : undefined
-    if (inField && target?.type === 'Identifier') changed.add(target.name)
-    const isName = (key: string): boolean => (key === 'property' || key === 'key') && node.computed !== true
-    const isField = inField || (node.type === 'JSXAttribute' && FIELD_ATTRIBUTES.has(node.name?.name as string))
-    for (const key of Object.keys(node)) if (key !== 'type' && !isName(key)) look(node[key], isField)
-  }
-  look(body, false)
+    if (node.type === 'Identifier') {
+      names.add(node.name)
+      if (!read.has(node.name)) {
+        read.add(node.name)
+        for (const value of valuesOf(node.name, body)) look(codeOf(value), true, read)
+      }
 
-  return new Set([...read].filter((name) => !changed.has(name)))
+      return
+    }
+    const target = node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : undefined
+    if (target?.type === 'Identifier' && isDrawn) written.add(target.name)
+    const isSkipped = (key: string): boolean => key === 'type' || (node[key] === target && target?.type === 'Identifier') || ((key === 'property' || key === 'key') && node.computed !== true)
+    for (const key of Object.keys(node)) if (!isSkipped(key)) look(node[key], isDrawn && !FUNCTIONS.has(node.type as string), names)
+  }
+  const find = (node: AnyNode): void => {
+    if (node === null || typeof node !== 'object') return
+    if (node.type === 'JSXAttribute' && FIELD_ATTRIBUTES.has(node.name?.name as string)) look(codeOf(node.value?.expression), true, shown)
+    for (const child of Object.values(node)) find(child)
+  }
+  find(body)
+
+  return new Set([...shown, ...[...read].filter((name) => !written.has(name))])
 }
 
-/** The names that a statement of the component declares. */
-function namesOfStatement(s: AnyNode): string[] {
-  if (s.type === 'FunctionDeclaration') return [s.id.name]
+/** What runs when somebody asks for the value: the body of a function or of a computed value, or the expression itself. */
+function codeOf(value: AnyNode): AnyNode {
+  const at = unwrapTypeLayers(value)
+  if (FUNCTIONS.has(at?.type as string)) return at.body
+  const isComputed = at?.type === 'CallExpression' && at.callee.type === 'Identifier' && at.callee.name === 'computed'
 
-  return s.type === 'VariableDeclaration' ? (s.declarations as AnyNode[]).flatMap((d) => namesOf(d.id)) : []
+  return isComputed ? codeOf(at.arguments[0]) : at
+}
+
+/** What the statements of the component give the name `name`. */
+function valuesOf(name: string, body: readonly AnyNode[]): AnyNode[] {
+  return body.flatMap((s): AnyNode[] => {
+    if (s.type === 'FunctionDeclaration') return s.id.name === name ? [s] : []
+
+    return s.type === 'VariableDeclaration' ? (s.declarations as AnyNode[]).flatMap((d) => (namesOf(d.id).includes(name) ? [d.init] : [])) : []
+  })
 }
 
 const FIELD_ATTRIBUTES = new Set(['value', 'checked', 'open'])
