@@ -2,17 +2,12 @@
 // ratchets coverage at 100%). The end-to-end behaviour (compiled through the real compiler, type-checked with swiftc
 // and kotlinc) is locked in `@pyreon/native-compiler`'s `native-head-plugin.test.ts`; this pins the plugin's own shape.
 
-import type { SwiftEmitContext, KotlinEmitContext, JsxElementIR } from '@pyreon/native-compiler/plugin-api'
+import { type JsxElementIR, type KotlinEmitContext, madeElement, type SwiftEmitContext } from '@pyreon/native-compiler/plugin-api'
 import { describe, expect, it } from 'vitest'
 import headDefault, { headPlugin } from '../native-plugin'
 import { HEAD_PLUGIN_NAME, headPlugin as direct } from '../native-plugin/plugin'
 
-const element = (children: JsxElementIR['children']): JsxElementIR => ({
-  kind: 'jsx-element',
-  tag: 'HeadProvider',
-  attrs: [],
-  children,
-})
+const element = (children: JsxElementIR['children']): JsxElementIR => madeElement('HeadProvider', [], children)
 
 // Only what the lowering touches: indentation and child emission.
 const ctxOf = <T>(): T =>

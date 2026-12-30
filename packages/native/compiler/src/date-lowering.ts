@@ -17,6 +17,7 @@
  * (`setHours`, …) mutate the object in place — a date is a value natively — and stay named by the platform-globals
  * survival check.
  */
+import { madeIdentifier } from './binding'
 import type { ExprIR } from './types'
 
 type AnyNode = Record<string, unknown> & { type?: string }
@@ -41,7 +42,7 @@ const DATE_GETTERS: Readonly<Record<string, readonly [number, boolean]>> = {
   getUTCMilliseconds: [7, true],
 }
 
-const call = (name: string, args: ExprIR[]): ExprIR => ({ kind: 'call', callee: { kind: 'identifier', name }, args })
+const call = (name: string, args: ExprIR[]): ExprIR => ({ kind: 'call', callee: madeIdentifier(name), args })
 const num = (n: number): ExprIR => ({ kind: 'literal', value: n })
 const bool = (b: boolean): ExprIR => ({ kind: 'literal', value: b })
 
@@ -68,7 +69,7 @@ export function lowerDateNode(
     if (dateIsShadowed || (node.callee as AnyNode | undefined)?.type !== 'Identifier') return undefined
     if ((node.callee as AnyNode).name !== 'Date') return undefined
     if (args.length === 0) {
-      return { kind: 'call', callee: { kind: 'member', object: { kind: 'identifier', name: 'Date' }, property: 'now' }, args: [] }
+      return { kind: 'call', callee: { kind: 'member', object: madeIdentifier('Date'), property: 'now' }, args: [] }
     }
     if (args.length === 1) return call('pyreonDateFrom', [parse(args[0]!)])
     if (args.length <= 7) return call('pyreonDateMake', [bool(false), ...args.map(parse)])

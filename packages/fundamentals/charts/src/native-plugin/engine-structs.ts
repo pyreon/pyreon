@@ -2289,6 +2289,98 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
     "external": true
   },
   {
+    "name": "NameRow",
+    "fields": [
+      {
+        "name": "names",
+        "type": {
+          "kind": "array",
+          "element": {
+            "kind": "string"
+          }
+        }
+      },
+      {
+        "name": "at",
+        "type": {
+          "kind": "array",
+          "element": {
+            "kind": "typeRef",
+            "name": "Double",
+            "args": []
+          }
+        }
+      },
+      {
+        "name": "left",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "room",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "fontSize",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "mode",
+        "type": {
+          "kind": "string"
+        }
+      }
+    ],
+    "external": true
+  },
+  {
+    "name": "NameFit",
+    "fields": [
+      {
+        "name": "rotate",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "every",
+        "type": {
+          "kind": "number"
+        }
+      },
+      {
+        "name": "slantH",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      },
+      {
+        "name": "left",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
+        }
+      }
+    ],
+    "external": true
+  },
+  {
     "name": "LabelSample",
     "fields": [
       {
@@ -9428,6 +9520,14 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
           "name": "GeoTransform",
           "args": []
         }
+      },
+      {
+        "name": "box",
+        "type": {
+          "kind": "typeRef",
+          "name": "PyreonChartRect",
+          "args": []
+        }
       }
     ],
     "external": true
@@ -12192,6 +12292,28 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
         "type": {
           "kind": "typeRef",
           "name": "PlotLayout",
+          "args": []
+        }
+      }
+    ],
+    "external": true
+  },
+  {
+    "name": "HeatFrame",
+    "fields": [
+      {
+        "name": "plot",
+        "type": {
+          "kind": "typeRef",
+          "name": "PyreonChartRect",
+          "args": []
+        }
+      },
+      {
+        "name": "colNames",
+        "type": {
+          "kind": "typeRef",
+          "name": "NameFit",
           "args": []
         }
       }
@@ -15093,6 +15215,7 @@ export const CHART_ENGINE_DECLARED_NAMES: readonly string[] = [
   "GraphOptions",
   "Gutters",
   "HeatCell",
+  "HeatFrame",
   "HeatGrid",
   "HeatSelection",
   "HeatSummary",
@@ -15108,6 +15231,8 @@ export const CHART_ENGINE_DECLARED_NAMES: readonly string[] = [
   "LegendPlacement",
   "LegendPlan",
   "LegendPosition",
+  "NameFit",
+  "NameRow",
   "NavigatorLayout",
   "Ohlc",
   "ParallelAxis",

@@ -32,14 +32,27 @@ describe('style modifier typing', () => {
     expect(Grid).toBeDefined()
   })
 
-  it('rejects a misspelt or CSS-spec key, and a nested pseudo group', () => {
+  it('rejects a misspelt key, also in a callback and in a pseudo group, and a nested pseudo group', () => {
     // @ts-expect-error `gridTemplateColumn` is not a unistyle property
     const misspelt = Base.multiple({ typo: { gridTemplateColumn: 'x' } })
-    // @ts-expect-error CSS-spec order is not the unistyle key (`borderWidthTop`)
-    const specOrder = Base.multiple({ spec: { borderTopWidth: 1 } })
+    // @ts-expect-error in a callback
+    const callback = Base.multiple((t) => ({
+      typo: { paddng: t.spacing.small },
+      right: { padding: 1 },
+    }))
+    // @ts-expect-error in a pseudo group
+    const group = Base.multiple({ typo: { hover: { colr: 'red' } } })
     // @ts-expect-error pseudo groups do not nest
     const nested = Base.multiple({ nest: { hover: { focus: { color: 'red' } } } })
-    expect([misspelt, specOrder, nested]).toHaveLength(3)
+    expect([misspelt, callback, group, nested]).toHaveLength(4)
+  })
+
+  it('accepts both orders of a side, a CSS variable alone, and an empty or unset look', () => {
+    const sides = Base.multiple({ a: { borderTopWidth: 1 }, b: { borderWidthTop: 1 } })
+    const variables = Base.multiple({ a: { '--gap': '8px' }, b: { hover: { '--gap': '4px' } } })
+    const empty = Base.states((_t, m) => ({ a: {}, b: null, c: { color: m('red', 'blue') } }))
+    const own = Base.multiple({ a: { toneFill: 'red', color: 'red' } })
+    expect([sides, variables, empty, own]).toHaveLength(4)
   })
 
   it('the call site: a string, a list, and conditional entries', () => {

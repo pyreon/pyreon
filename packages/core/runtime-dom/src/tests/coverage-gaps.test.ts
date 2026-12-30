@@ -2618,7 +2618,7 @@ describe('nodes.ts — keyed list LIS reorder', () => {
 describe('lazy hooks — null and allocated paths', () => {
   test('component with no hooks skips hook iteration (null paths)', () => {
     const el = container()
-    // Plain component — no onMount/onUnmount/onUpdate/onErrorCaptured
+    // Plain component — no onMount/onUnmount
     const NoHooks = defineComponent(() => h('div', null, 'no hooks'))
     const unmount = mount(h(NoHooks, null), el)
     expect(el.textContent).toBe('no hooks')

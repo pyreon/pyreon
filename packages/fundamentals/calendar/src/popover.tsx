@@ -4,6 +4,7 @@ import type { VNodeChild } from '@pyreon/core'
 import { computed } from '@pyreon/reactivity'
 import type { Calendar } from './calendar-types'
 import { dayLabel, eventLabel } from './labels'
+import { eventContent, newest, occurrencesByKey } from './live-event'
 import { colorStyle } from './month-view'
 import type { ViewProps } from './month-view'
 import type { EventOccurrence, PlainDate } from './types'
@@ -18,6 +19,35 @@ export interface PopoverState {
 
 const FOCUSABLE = 'button:not([disabled])'
 
+const never = (): boolean => false
+
+function PopoverEvent<Meta>(props: { first: EventOccurrence<Meta>; find: () => EventOccurrence<Meta> | undefined; view: ViewProps<Meta>; onChoose: () => void }): VNodeChild {
+  const calendar = props.view.calendar
+  const key = props.first.key
+  const event = newest(props)
+  const label = (): string => eventLabel(event() as EventOccurrence, calendar.locale(), calendar.messages())
+
+  const content = (): VNodeChild => eventContent(props.view.renderEvent, event, label, never, never)
+
+  return (
+    <li>
+      <button
+        type="button"
+        class="pcal-event pcal-popover-event"
+        style={() => colorStyle(event().event.color)}
+        data-key={key}
+        aria-label={() => label()}
+        onClick={() => {
+          props.onChoose()
+          calendar.eventClick(key)
+        }}
+      >
+        {content}
+      </button>
+    </li>
+  )
+}
+
 /**
  * The "+N more" popover: a non-modal dialog listing every event of a day. Focus moves into it when it opens, Tab and Shift+Tab
  * stay inside, Escape closes it and gives the focus back to the "+N more" button (or the day when that button is gone), and a
@@ -27,6 +57,7 @@ export function DayPopover<Meta>(props: { calendar: Calendar<Meta>; state: Popov
   const calendar = props.calendar
   const date = props.state.date
   const list = computed(() => calendar.dayOccurrences(date) as readonly EventOccurrence<Meta>[])
+  const occurrences = occurrencesByKey(list)
   let box: HTMLElement | null = null
 
   const close = (restore: boolean): void => {
@@ -94,23 +125,7 @@ export function DayPopover<Meta>(props: { calendar: Calendar<Meta>; state: Popov
       </div>
       <ul class="pcal-popover-list">
         <For each={() => list()} by={(o: EventOccurrence<Meta>) => o.key}>
-          {(o: EventOccurrence<Meta>) => (
-            <li>
-              <button
-                type="button"
-                class="pcal-event pcal-popover-event"
-                style={colorStyle(o.event.color)}
-                data-key={o.key}
-                aria-label={() => eventLabel(o as EventOccurrence, calendar.locale(), calendar.messages())}
-                onClick={() => {
-                  close(false)
-                  calendar.eventClick(o.key)
-                }}
-              >
-                {props.view.renderEvent === undefined ? <span class="pcal-event-title">{o.title}</span> : props.view.renderEvent({ occurrence: o, label: eventLabel(o as EventOccurrence, calendar.locale(), calendar.messages()), continuesBefore: false, continuesAfter: false })}
-              </button>
-            </li>
-          )}
+          {(first: EventOccurrence<Meta>) => <PopoverEvent first={first} find={() => occurrences().get(first.key)} view={props.view} onChoose={() => close(false)} />}
         </For>
       </ul>
     </div>

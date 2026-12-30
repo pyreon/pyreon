@@ -199,16 +199,22 @@ their own request. Body-bearing requests are shared only with an explicit
 key. Keys remain private to the in-flight map and are never logged.
 
 Endpoint `.key()` / `.query()` cache keys include the endpoint scope, method,
-path, params and query. They do not include headers or bodies. When these alter
-the result, extend `queryKey` with a non-secret discriminator (for example,
-locale), and use a separate `keyScope` or QueryClient for distinct APIs/users.
-Credentials do not belong in dehydrated or logged query keys:
+path, params, query and the body, so two searches with different
+bodies are two queries. They do not include headers, cookies, or a body that
+cannot be compared (a file, a stream, bytes; development warns about it). When
+one of these alters the result, extend the key with a non-secret discriminator
+(for example, locale), and use a separate `keyScope` or QueryClient for
+distinct APIs/users. Credentials do not belong in dehydrated or logged query
+keys:
 
 ```ts
 useQuery(() => {
   const language = locale()
-  const request = getArticles.query({ headers: { 'accept-language': language } })
-  return { ...request, queryKey: [...request.queryKey, { language }] }
+
+  return getArticles.query(
+    { headers: { 'accept-language': language } },
+    { key: (base) => [...base, { language }] },
+  )
 })
 ```
 

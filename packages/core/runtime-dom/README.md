@@ -63,6 +63,8 @@ Where the server's HTML differs from what the client renders, hydration corrects
 
 An element that the client renders without children is emptied. Fill it from a script in a `ref`, or in the `onMount` of the component that renders it, or give it `dangerouslySetInnerHTML={{ __html: '' }}`, and hydration keeps what it holds. Custom elements, `<textarea>`, `contenteditable`, `<html>`, `<head>`, `<body>` and the container keep theirs.
 
+What a visitor typed, ticked or chose before hydration is kept: the field gets its `input` and `change` events once the handlers are attached, so a signal behind it has the value too. Not for `contenteditable`, and a handler that only listens to `click` does not run.
+
 An element the template leaves empty for a structural `{value}` (a VNode, an array, a fragment, a component, an accessor returning one, `a{vNode}b`) is adopted with its server content: the element is claimed by identity, never by position. A `ref` runs after the value is adopted and sees what a fresh render's ref sees. A spread on that element or one of its ancestors runs before the value is set and sees it empty, as on a fresh render; if it puts nodes there, the value mounts fresh after them. (A ref elsewhere that reaches it through the DOM sees the server content, as for any adopted node.) Hydration removes only server content it recorded.
 
 When the browser renders a `style` for an element, it replaces the whole `style` the server sent, also what a script or a library wrote there before hydration. What a `ref`, `onMount` or a library sets afterwards stays as long as your style is an object: an update writes the names the object has and removes the ones it no longer has. A style given as text replaces everything. An element without a `style` in the browser's JSX keeps what it has.
@@ -156,6 +158,8 @@ import { Transition } from '@pyreon/runtime-dom'
 
 CSS-class enter/leave animations + JS hooks (`onBeforeEnter`, `onAfterLeave`, etc.). A phase ends when every CSS transition and animation it started, on the element or inside it, has finished. If it started none, it ends in the next frame.
 
+While it leaves, the content rests: nothing in it runs, so `{user().name}` may stand in a `<Transition show={() => user() !== null}>`. The class names are read when a phase starts, so a direction belongs in `name`.
+
 ```tsx
 import { TransitionGroup } from '@pyreon/runtime-dom'
 
@@ -192,7 +196,7 @@ A tree-shake regression test (`src/tests/dev-gate-treeshake.test.ts`) bundles `m
 ## Mount-pipeline optimizations
 
 - **Devtools gated on `__DEV__`** — component-ID generation (`Math.random`), `_mountingStack`, `registerComponent`/`unregisterComponent` all behind `if (__DEV__)`. Zero production cost.
-- **Lazy `LifecycleHooks`** — `mount` / `unmount` / `update` / `error` arrays start as `null`; allocated on first hook. ~80% of components have no hooks → no allocation.
+- **Lazy `LifecycleHooks`** — `mount` / `unmount` arrays start as `null`; allocated on first hook. ~80% of components have no hooks → no allocation.
 - **Lazy `mountCleanups`** — only allocated when an `onMount` callback returns a cleanup.
 - **`makeReactiveProps` scan-first** — checks for `_rp` brands before allocating the result object. Static-only components (60%+) skip the object entirely.
 - **`renderEffect` first-run skip** — empty deps on first run means no cleanup to invoke.

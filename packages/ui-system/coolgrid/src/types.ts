@@ -6,7 +6,7 @@
  */
 
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import type { BreakpointKeys, config } from '@pyreon/ui-core'
+import type { BreakpointKeys, config, HTMLTags } from '@pyreon/ui-core'
 import type { AlignContentAlignXKeys, extendCss } from '@pyreon/unistyle'
 
 type CreateValueType<T> = T | T[] | Partial<Record<BreakpointKeys, T>>
@@ -29,6 +29,9 @@ export type ContentAlignX =
   | 'spaceBetween'
   | 'spaceEvenly'
 
+/** What a layer of the grid is rendered as: a tag, or a component of your own. */
+export type GridElement = HTMLTags | ComponentFn<any>
+
 export type ConfigurationProps = Partial<{
   size: ValueType
   padding: ValueType
@@ -37,8 +40,8 @@ export type ConfigurationProps = Partial<{
   columns: ValueType
   colCss: ExtraStyles
   rowCss: ExtraStyles
-  colComponent: ComponentFn<any>
-  rowComponent: ComponentFn<any>
+  colComponent: GridElement
+  rowComponent: GridElement
   contentAlignX: ContentAlignX
   containerWidth: ContainerWidth
   width: ContainerWidth | ((widths: Record<string, any>) => ContainerWidth)
@@ -46,7 +49,7 @@ export type ConfigurationProps = Partial<{
 
 export type ComponentProps = ConfigurationProps &
   Partial<{
-    component: ComponentFn<any>
+    component: GridElement
     css: ExtraStyles
   }>
 

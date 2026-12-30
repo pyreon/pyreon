@@ -1,0 +1,147 @@
+{
+  "bodies": [
+    {
+      "name": "json object",
+      "body": {
+        "json": {
+          "q": "a",
+          "page": 1
+        }
+      },
+      "scope": {
+        "json": {
+          "q": "a",
+          "page": 1
+        }
+      }
+    },
+    {
+      "name": "json nested",
+      "body": {
+        "json": {
+          "filter": {
+            "to": 9.5,
+            "from": -1
+          },
+          "tags": [
+            "b",
+            "a"
+          ],
+          "all": true,
+          "none": null
+        }
+      },
+      "scope": {
+        "json": {
+          "filter": {
+            "to": 9.5,
+            "from": -1
+          },
+          "tags": [
+            "b",
+            "a"
+          ],
+          "all": true,
+          "none": null
+        }
+      }
+    },
+    {
+      "name": "json text",
+      "body": {
+        "json": "a"
+      },
+      "scope": {
+        "json": "a"
+      }
+    },
+    {
+      "name": "json null",
+      "body": {
+        "json": null
+      },
+      "scope": {
+        "json": null
+      }
+    },
+    {
+      "name": "json array",
+      "body": {
+        "json": [
+          {
+            "b": 1,
+            "a": 2
+          }
+        ]
+      },
+      "scope": {
+        "json": [
+          {
+            "b": 1,
+            "a": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "form",
+      "body": {
+        "form": {
+          "b": "x y",
+          "a": 1
+        }
+      },
+      "scope": {
+        "form": "b=x+y&a=1"
+      }
+    },
+    {
+      "name": "form with a list",
+      "body": {
+        "form": {
+          "t": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "scope": {
+        "form": "t=b&t=a"
+      }
+    },
+    {
+      "name": "multipart of texts",
+      "body": {
+        "multipart": {
+          "b": "2",
+          "a": "1"
+        }
+      },
+      "scope": {
+        "multipart": [
+          [
+            "b",
+            "2"
+          ],
+          [
+            "a",
+            "1"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "text",
+      "body": {
+        "body": "plain"
+      },
+      "scope": {
+        "body": "plain"
+      }
+    },
+    {
+      "name": "none",
+      "body": {}
+    }
+  ]
+}

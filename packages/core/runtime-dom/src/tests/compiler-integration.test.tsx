@@ -29,7 +29,9 @@ import {
   _setText,
   bindPolymorphicText,
   mount,
-  mountChild, _bindProp,} from '../index'
+  mountChild, _bindProp,
+  trackVisitorChanges,
+} from '../index'
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -40,6 +42,7 @@ function stripImports(code: string): string {
 
 /** Runtime deps that the compiler output references. */
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl,
   _tplNs,
   _dispose2,
@@ -102,11 +105,12 @@ function compileAndMount(
   const globalNames = Object.keys(globals)
   const globalValues = Object.values(globals)
 
-  // The body is an expression (e.g. _tpl(...)) — wrap in return
+  // The body is an expression (e.g. _tpl(...)) — wrap in return. A call the compiler
+  // writes ahead of it for a form field returns undefined and is chained.
   const fn = new Function(
     ...DEP_NAMES,
     ...globalNames,
-    `return ${body}`,
+    `return ${body.replace(/^(_\$track\w+\(\));$/gm, '$1 ||')}`,
   )
 
   const result = fn(...DEP_VALUES, ...globalValues)

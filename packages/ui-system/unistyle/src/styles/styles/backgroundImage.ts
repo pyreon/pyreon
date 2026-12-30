@@ -43,7 +43,18 @@ const splitLayers = (value: string): string[] => {
     }
   }
   layers.push(value.slice(start).trim())
+
   return layers
+}
+
+// A space, a quote or a bracket ends an address that stands in `url()` without
+// quotes, and the browser drops the whole declaration.
+const NEEDS_QUOTES = /[\s"'()\\]/
+
+const toUrl = (address: string): string => {
+  if (!NEEDS_QUOTES.test(address)) return `url(${address})`
+  if (/^(["']).*\1$/s.test(address)) return `url(${address})`
+  return `url("${address.replace(/["\\]/g, '\\$&').replace(/\n/g, '\\a ')}")`
 }
 
 const backgroundImageValue = (raw: unknown): string => {
@@ -55,11 +66,12 @@ const backgroundImageValue = (raw: unknown): string => {
     // A bare `data:` URI may itself contain commas (`data:image/png;base64,…`),
     // so it swallows every remaining segment.
     if (/^data:/i.test(layer)) {
-      out.push(`url(${layers.slice(i).join(',')})`)
+      out.push(toUrl(layers.slice(i).join(',')))
       break
     }
-    out.push(isImageLayer(layer) ? layer : `url(${layer})`)
+    out.push(isImageLayer(layer) ? layer : toUrl(layer))
   }
+
   return out.join(', ')
 }
 

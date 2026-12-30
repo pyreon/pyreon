@@ -1565,7 +1565,7 @@ describe("mode: 'auto' inference (EXPERIMENTAL)", () => {
       const sync = resolveAutoModeSync(dir, undefined, {
         existsSync, readdirSync, readFileSync, statSync,
       })
-      expect(sync).toEqual({ mode: 'ssr', pages: 2 })
+      expect(sync).toEqual({ mode: 'ssr', pages: 2, apiRoutes: [] })
 
       const entries = await collectFileRouteModes(dir, 'auto')
       const by = new Map(entries.map((e) => [e.pattern, e]))

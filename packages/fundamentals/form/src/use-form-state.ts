@@ -5,7 +5,7 @@ import type { FormState, FieldError } from './types'
 // Dev-time counter sink. See packages/internals/perf-harness/COUNTERS.md.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
-export interface FormStateSummary<TValues extends Record<string, unknown>> {
+export interface FormStateSummary<TValues extends object> {
   pending: boolean
   isValidating: boolean
   isValid: boolean
@@ -34,16 +34,16 @@ export interface FormStateSummary<TValues extends Record<string, unknown>> {
  * // Use a selector for fine-grained reactivity
  * const canSubmit = useFormState(form, (s) => s.isValid && !s.pending)
  */
-export function useFormState<TValues extends Record<string, unknown>>(
+export function useFormState<TValues extends object>(
   form: FormState<TValues>,
 ): Computed<FormStateSummary<TValues>>
 
-export function useFormState<TValues extends Record<string, unknown>, R>(
+export function useFormState<TValues extends object, R>(
   form: FormState<TValues>,
   selector: (state: FormStateSummary<TValues>) => R,
 ): Computed<R>
 
-export function useFormState<TValues extends Record<string, unknown>, R>(
+export function useFormState<TValues extends object, R>(
   form: FormState<TValues>,
   selector?: (state: FormStateSummary<TValues>) => R,
 ): Computed<FormStateSummary<TValues>> | Computed<R> {
@@ -158,7 +158,7 @@ export function useFormState<TValues extends Record<string, unknown>, R>(
 // computeds — a single error change invalidates one shared computed, not
 // N per-consumer ones.
 
-interface FormAtoms<TValues extends Record<string, unknown>> {
+interface FormAtoms<TValues extends object> {
   touchedFields: Computed<Partial<Record<keyof TValues, boolean>>>
   dirtyFields: Computed<Partial<Record<keyof TValues, boolean>>>
   errors: Computed<Partial<Record<keyof TValues, FieldError>>>
@@ -166,7 +166,7 @@ interface FormAtoms<TValues extends Record<string, unknown>> {
 
 const _atomsCache = new WeakMap<object, FormAtoms<Record<string, unknown>>>()
 
-function getOrCreateAtoms<TValues extends Record<string, unknown>>(
+function getOrCreateAtoms<TValues extends object>(
   form: FormState<TValues>,
 ): FormAtoms<TValues> {
   const cached = _atomsCache.get(form as unknown as object)

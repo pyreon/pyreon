@@ -15,7 +15,6 @@ import {
   h,
   onMount,
   onUnmount,
-  onUpdate,
   Portal,
 } from '@pyreon/core'
 import { NATIVE_MARK } from '@pyreon/core/internal'
@@ -401,7 +400,7 @@ describe('mount.ts — uncovered branches', () => {
     warnSpy.mockRestore()
   })
 
-  test('component subtree mount error with propagateError (lines 298-309)', () => {
+  test('component subtree mount error', () => {
     const el = container()
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
@@ -701,22 +700,6 @@ describe('hydrate.ts — uncovered branches', () => {
         h('p', null, 'after'),
       ),
     )
-    cleanup()
-  })
-
-  test('component with onUpdate hooks during hydration (line 338)', () => {
-    const el = container()
-    el.innerHTML = '<span>update-test</span>'
-    let _updateCalled = false
-
-    const Comp = defineComponent(() => {
-      onUpdate(() => {
-        _updateCalled = true
-      })
-      return h('span', null, 'update-test')
-    })
-
-    const cleanup = hydrateRoot(el, h(Comp, null))
     cleanup()
   })
 

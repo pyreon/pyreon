@@ -4,6 +4,8 @@
 // way from zero to `sharp` goes through here: `inTurn` for a drawing that has
 // an SVG in it, `drawPicture` for a file that may be one.
 
+import type { Sharp } from './sharp'
+
 /** How long a drawing waits for its turn. A build waits for all of its pictures; a server answers in time. */
 export interface Patience {
   /** So many may wait already. */
@@ -64,8 +66,6 @@ export async function inTurn<T>(draw: () => Promise<T>, patience?: Patience): Pr
     next()
   }
 }
-
-type Sharp = (typeof import('sharp'))['default']
 
 /**
  * Draws from a file or bytes that may be an SVG. What they are is asked of

@@ -27,7 +27,7 @@ export interface ElementBinding {
  */
 export function bindElement(
   hookName: string,
-  getter: (() => HTMLElement | null) | undefined,
+  options: () => { element?: (() => HTMLElement | null) | undefined },
   register: (el: HTMLElement) => () => void,
 ): ElementBinding {
   let current: HTMLElement | null = null
@@ -51,14 +51,14 @@ export function bindElement(
     attach(el)
   }
 
-  if (getter) {
+  if (untrack(options).element) {
     // Defer to the next microtask so a ref-assigned `let` is populated.
     queueMicrotask(() => {
       // Unmounted before the deferred setup ran — nothing to register.
       if (disposed || refUsed) return
       let first = true
       const e = effect(() => {
-        const el = getter()
+        const el = options().element?.() ?? null
         untrack(() => {
           if (first && !el && !refUsed && process.env.NODE_ENV !== 'production') {
             console.warn(

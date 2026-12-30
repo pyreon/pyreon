@@ -36,8 +36,8 @@ export function freshDiskReader(): ReadModule {
   }
 }
 
-/** A spelling that only an app's own alias uses (`@/x`, `~/x`, `#x`): an app module even when no config maps it. */
-const looksLikeAppAlias = (spec: string): boolean => /^(?:@\/|~\/?|#)/.test(spec)
+/** Whether the spelling of `spec` alone says that it is a module of the app: relative, or an alias that only an app has (`@/x`, `~/x`, `#x`), also when no config maps it. */
+export const looksLikeAppModule = (spec: string): boolean => isRelative(spec) || /^(?:@\/|~\/?|#)/.test(spec)
 
 /** What TypeScript lets an import call a file by: `./bus.js` is `bus.ts` where there is no `bus.js`. */
 const WRITTEN_AS: Readonly<Record<string, readonly string[]>> = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] }
@@ -99,7 +99,7 @@ function isAppFile(path: string, root: string): boolean {
  * `baseUrl` resolution counts only when it finds a file (a `baseUrl` of `.` does not turn `react` into an app module).
  */
 export function isAppImport(fromFile: string, spec: string, readModule: ReadModule): boolean {
-  if (isRelative(spec) || looksLikeAppAlias(spec)) return true
+  if (looksLikeAppModule(spec)) return true
   const aliases = aliasesFor(fromFile, readModule)
   if (aliases === undefined) return false
   if (aliasTarget(spec, aliases, readModule) !== undefined) return true
@@ -118,7 +118,7 @@ export function isAppImport(fromFile: string, spec: string, readModule: ReadModu
 export function mayImportAppModule(source: string, isApp: (spec: string) => boolean): boolean {
   const specs = new Set<string>()
   for (const m of source.matchAll(/\b(?:from|import)\s*(['"])([^'"\n]+)\1/g)) specs.add(m[2]!)
-  if ([...specs].some((spec) => isRelative(spec) || looksLikeAppAlias(spec))) return true
+  if ([...specs].some(looksLikeAppModule)) return true
 
   return [...specs].some(isApp)
 }

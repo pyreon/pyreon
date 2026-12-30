@@ -43,7 +43,7 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
 import { collectConstStringLists, indexedConstListCases } from './const-type'
-import { applyEdits, type Edit } from './source-trace'
+import { applyEdits, type Edit, writtenName } from './source-trace'
 import { createModuleIndex, importedDeclarations, importedItemNames, MAX_REEXPORT_DEPTH, notFoundReason, pathKey, withImportedItems, type ImportResolution, type ModuleIndex, type ReexportTrail } from './module-index'
 import { isAppImport, isRelative, mayImportAppModule, resolveModule, type ReadModule } from './module-resolve'
 import { parseModule } from './module-language'
@@ -331,7 +331,7 @@ function importedFunctionVerdict(
   if (index.readModule(caller) === undefined) return 'this file is not on disk, so its imports cannot be read'
   const mod = index.resolve(caller, spec)
   if (mod === undefined) return isRelative(spec) ? `'${spec}' was not found` : 'unresolved-alias'
-  const view = resolution?.view ?? { key: '', rewrite: (t: string) => t }
+  const view = resolution?.view ?? { key: '', rewrite: (t: string) => t, written: (name: string) => name }
   const found = index.resolveExport(mod.path, exportName, view)
   if ('reason' in found) return `'${spec}' ${found.reason}`
   // Imported under another name: module-index.ts names it (a declaration has one name natively).
@@ -376,6 +376,8 @@ function inlineOnce(
   for (const [local, def] of collectImportedHooks(program, filename, readModule, unresolved)) hooks.set(local, def)
   const callerTop = moduleTopBindings(program, source)
   const additions = new Map<string, string>()
+  /** Of an import line in `additions`: the path as the hook's own file has it. */
+  const writtenPaths = new Map<string, string>()
   const externalTypes = new Set<string>()
   // Types imported from a sibling module travel too: natively there is no other file to resolve them from.
   const copy: TypeCopy = { readModule: readTypeModule, callerTop, additions, externalTypes, warnings, modules: new Map(), compiled }
@@ -414,13 +416,13 @@ function inlineOnce(
           continue
         }
         if (hook.origin) {
-          const conflict = mergeRequirements(hook.origin, isAbsolute(filename) ? filename : resolve(filename), callerTop, additions, { externalTypes, compiled })
+          const conflict = mergeRequirements(hook.origin, isAbsolute(filename) ? filename : resolve(filename), callerTop, additions, { externalTypes, compiled, writtenPaths })
           if (conflict) {
             warnings.push(`${hook.name}() cannot be inlined into ${fnName(fn)} for native: ${conflict}.`)
             continue
           }
         }
-        edits.push({ start: s.start, end: s.end, text: result.text })
+        edits.push({ start: s.start, end: s.end, text: result.text, names: result.names })
       }
     }
   }
@@ -429,7 +431,7 @@ function inlineOnce(
     // After the last import, so the added imports and copied types precede the code that uses them.
     const imports = (program.body as Node[]).filter((n) => n.type === 'ImportDeclaration')
     const at = imports.length > 0 ? lineEnd(source, imports[imports.length - 1].end) : 0
-    edits.push({ start: at, end: at, text: `${[...additions.values()].join('\n')}\n` })
+    for (const text of additions.values()) edits.push({ start: at, end: at, text: `${text}\n`, module: writtenPaths.get(text) })
   }
 
   let code = applyEdits(source, edits)
@@ -571,7 +573,8 @@ function callSite(s: Node, hooks: Map<string, HookDef>): CallSite | undefined {
 
 // ─── Expansion ───────────────────────────────────────────────────────────────
 
-type Expansion = { readonly text: string } | { readonly refusal: string }
+/** `names`: the names of the hook that `text` spells in another way, by what the hook's author calls them. */
+type Expansion = { readonly text: string; readonly names: ReadonlyMap<string, string> } | { readonly refusal: string }
 
 function expandCall(site: CallSite, hook: HookDef, source: string, fileNames: Set<string>): Expansion {
   const hookSrc = hook.src
@@ -645,10 +648,14 @@ function expandCall(site: CallSite, hook: HookDef, source: string, fileNames: Se
     renames.set(l, candidate)
   }
 
-  const parts = statements.map((s) => rewrite(hookSrc, s.start, s.end, paramText, renames))
-  if (tail) parts.push(tail + rewrite(hookSrc, arg.start, arg.end, paramText, renames))
+  const names = new Map<string, string>()
+  const parts = statements.map((s) => rewrite(hookSrc, s, paramText, renames, names))
+  if (tail) parts.push(tail + rewrite(hookSrc, arg, paramText, renames, names))
+  // A value the call site names has that name.
+  if (site.binding !== undefined) names.delete(site.binding)
+  for (const binding of site.destructure?.values() ?? []) names.delete(binding)
 
-  return { text: parts.join('\n') }
+  return { text: parts.join('\n'), names }
 }
 
 /** Repeating it is free and changes nothing: a name, a member read, a literal. */
@@ -671,13 +678,13 @@ function isRepeatable(n: Node): boolean {
   }
 }
 
-/** Source `[start, end)` with every reference to a parameter or a renamed local replaced. */
+/** The source of `node` with every reference to a parameter or a renamed local replaced. `names` gets what the author calls the names left in it. */
 function rewrite(
   source: string,
-  start: number,
-  end: number,
-  params: Map<string, string>,
-  renames: Map<string, string> | null,
+  { start, end }: Node,
+  params: ReadonlyMap<string, string>,
+  renames: ReadonlyMap<string, string>,
+  names: Map<string, string>,
 ): string {
   const ast = parseSync('fragment.tsx', source, { sourceType: 'module', lang: 'tsx' })
   const edits: Edit[] = []
@@ -685,7 +692,10 @@ function rewrite(
     if (id.start < start || id.end > end) return
     const name = id.name
     // A parameter is never re-bound in the body (checked before rewriting), so only a local's own declaration renames.
-    const replacement = kind === 'binding' ? renames?.get(name) : (params.get(name) ?? renames?.get(name))
+    const replacement = kind === 'binding' ? renames.get(name) : (params.get(name) ?? renames.get(name))
+    const spelled = replacement ?? name
+    const written = writtenName(source, id.start, name)
+    if (written !== spelled && (replacement === undefined || replacement === renames.get(name))) names.set(spelled, written)
     if (replacement === undefined) return
     if (kind === 'shorthand') edits.push({ start: id.start, end: id.end, text: `${name}: ${replacement}` })
     else edits.push({ start: id.start, end: id.end, text: replacement })
@@ -1385,7 +1395,7 @@ function mergeRequirements(
   callerFile: string,
   callerTop: Map<string, TopBinding>,
   additions: Map<string, string>,
-  into: { readonly externalTypes: Set<string>; readonly compiled: CompiledSet },
+  into: { readonly externalTypes: Set<string>; readonly compiled: CompiledSet; readonly writtenPaths: Map<string, string> },
 ): string | undefined {
   const lines = new Map<string, string>()
   const external: string[] = []
@@ -1402,6 +1412,7 @@ function mergeRequirements(
     const pending = additions.get(key)
     if (pending !== undefined && pending !== line) return `it needs \`${name}\` from '${spec}', which another inlined hook imports differently`
     lines.set(key, line)
+    into.writtenPaths.set(line, b.spec)
   }
   for (const [name, text] of origin.types) {
     const existing = callerTop.get(name)

@@ -58,11 +58,9 @@ export interface AsyncProps<S extends AsyncSources> extends Props {
    * Rendered when a source failed and has no data. When a later reload fails,
    * the content stays: read `error()` of the source to mention it.
    *
-   * There is no default: an error thrown from a reactive re-run is NOT caught
-   * by `<ErrorBoundary>` (only a throw during the initial mount is), so
-   * rethrowing here would escape as an unhandled error on exactly the common
-   * case — a request that fails after mount. Omitting `error` renders nothing
-   * and warns once in development.
+   * There is no default. Omitting `error` renders nothing and warns once in
+   * development: a source reports its error here, it does not throw it, so an
+   * `<ErrorBoundary>` around it is not asked.
    */
   error?: (error: unknown) => VNodeChild
   /**
@@ -161,7 +159,7 @@ export function Async<const S extends AsyncSources>(props: AsyncProps<S>): VNode
       console.warn(
         '[Pyreon] <Async> received an error but has no `error` prop, so nothing ' +
           'was rendered. Pass `error={(e) => …}` to display it. ' +
-          '(<ErrorBoundary> cannot catch this — a reactive re-run throws outside its reach.)',
+          '(An <ErrorBoundary> does not show it: the source reports the error and does not throw it.)',
         err,
       )
     }

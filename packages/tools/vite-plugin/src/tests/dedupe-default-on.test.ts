@@ -21,7 +21,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultClientConditions } from 'vite'
 import pyreonPlugin from '../index'
 
@@ -131,6 +131,29 @@ describe('PR B — transitive @pyreon/* dedupe', () => {
       const config = invokeConfigHook(fixtureRoot)
       const resolve = config.resolve as { conditions: string[] }
       expect(resolve.conditions).toEqual(defaultClientConditions)
+    })
+
+    it('finds the packages above the folder of the command, for a root relative to it', () => {
+      const app = join(fixtureRoot, 'apps', 'web')
+      mkdirSync(app, { recursive: true })
+      writePackageJson(app, { '@pyreon/zero': '^0.24.6' })
+      seedNodeModules(fixtureRoot, ['zero', 'core'])
+      const cwd = vi.spyOn(process, 'cwd')
+      const dedupeFor = (startedIn: string, root: string) => {
+        cwd.mockReturnValue(startedIn)
+
+        return (invokeConfigHook(root).resolve as { dedupe?: string[] }).dedupe
+      }
+
+      try {
+        const absolute = dedupeFor(fixtureRoot, app)
+        expect(absolute).toEqual(expect.arrayContaining(['@pyreon/zero', '@pyreon/core']))
+        // `vite build web` in `apps`, and `vite .` in the app.
+        expect(dedupeFor(join(fixtureRoot, 'apps'), 'web')).toEqual(absolute)
+        expect(dedupeFor(app, '.')).toEqual(absolute)
+      } finally {
+        cwd.mockRestore()
+      }
     })
 
     it('omits resolve.dedupe entirely when node_modules has no @pyreon dir', () => {

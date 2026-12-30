@@ -14,7 +14,6 @@ import {
   Match,
   onMount,
   onUnmount,
-  onUpdate,
   Portal,
   Show,
   Suspense as _Suspense,
@@ -2523,26 +2522,6 @@ describe('mount — component branches', () => {
     expect(unmounted).toBe(false)
     unmount()
     expect(unmounted).toBe(true)
-  })
-
-  test('component with onUpdate hook', async () => {
-    const el = container()
-    const Comp = defineComponent(() => {
-      const count = signal(0)
-      onUpdate(() => {
-        /* update tracked */
-      })
-      return h(
-        'div',
-        null,
-        h('span', null, () => String(count())),
-        h('button', { onClick: () => count.update((n: number) => n + 1) }, '+'),
-      )
-    })
-    mount(h(Comp, null), el)
-    // Click to trigger update
-    el.querySelector('button')?.click()
-    // onUpdate fires via microtask
   })
 
   test('component children merge into props.children', () => {

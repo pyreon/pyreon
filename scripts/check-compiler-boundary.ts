@@ -46,6 +46,8 @@ export interface CompilerSpec {
   dir: string
   /** `@pyreon/<name>` names that are the compiler's CONTRACT, not library knowledge. */
   contract: readonly string[]
+  /** File → the names that are its contract alone: the rest of the compiler stays without them. */
+  contractOf?: Readonly<Record<string, readonly string[]>>
   /** Files that are GENERATED from a library's own source (counted elsewhere, by their generator's gate). */
   generated: readonly string[]
 }
@@ -69,6 +71,10 @@ export const COMPILERS: readonly CompilerSpec[] = [
       // equal to them by `tests/plugin-packages.test.ts`), so the parser can name the package whose plugin is not
       // loaded instead of emitting its imports silently. It names packages; it lowers none of them.
       'plugin-packages.ts',
+      // Which package declares each export that the packages pass on: GENERATED from their entries by
+      // `gen-package-reexports.ts`, whose `--check` (a gate of `validate-fast`) keeps it equal to them. It says where
+      // an export comes from, and lowers none.
+      'package-reexports.ts',
     ],
   },
   {
@@ -76,6 +82,8 @@ export const COMPILERS: readonly CompilerSpec[] = [
     dir: 'packages/core/compiler/src',
     // The runtime packages whose helpers the transform injects.
     contract: ['core', 'reactivity', 'runtime-dom', 'runtime-server', 'compiler'],
+    // The elements that a `.tsx` file uses without an import: the one list for the Vite plugin and the native compiler.
+    contractOf: { 'jsx-auto-imports.ts': ['primitives'] },
     generated: [],
   },
 ]
@@ -167,7 +175,7 @@ export function measure(spec: CompilerSpec, root = REPO_ROOT): { counts: Boundar
   }
   for (const file of sources) {
     if (spec.generated.some((g) => file.endsWith(g))) continue
-    const c = countSource(readFileSync(file, 'utf8'), spec.contract)
+    const c = countSource(readFileSync(file, 'utf8'), [...spec.contract, ...(spec.contractOf?.[relative(base, file)] ?? [])])
     if (Object.keys(c.packages).length === 0 && c.hooks === 0) continue
     files.push({ file: relative(root, file), ...c })
     for (const [k, v] of Object.entries(c.packages)) counts.packages[k] = (counts.packages[k] ?? 0) + v

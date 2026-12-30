@@ -51,6 +51,7 @@ import {
   _setValue,
   _tpl,
   mount,
+  trackVisitorChanges,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
 
@@ -59,6 +60,7 @@ afterEach(() => {
 })
 
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl, _dispose2, _dispose3, _dispose4, _disposeN,
   _bind,
   _bindText,

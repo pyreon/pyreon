@@ -1,9 +1,7 @@
 import {
   getCurrentHooks,
-  onErrorCaptured,
   onMount,
   onUnmount,
-  onUpdate,
   setCurrentHooks,
 } from '../lifecycle'
 import type { LifecycleHooks } from '../types'
@@ -18,13 +16,13 @@ describe('setCurrentHooks / getCurrentHooks', () => {
   })
 
   test('setCurrentHooks sets the current hooks context', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
+    const hooks: LifecycleHooks = { mount: [], unmount: [] }
     setCurrentHooks(hooks)
     expect(getCurrentHooks()).toBe(hooks)
   })
 
   test('setCurrentHooks(null) clears the context', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
+    const hooks: LifecycleHooks = { mount: [], unmount: [] }
     setCurrentHooks(hooks)
     expect(getCurrentHooks()).toBe(hooks)
     setCurrentHooks(null)
@@ -38,7 +36,7 @@ describe('onMount', () => {
   })
 
   test('registers callback on current hooks', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
+    const hooks: LifecycleHooks = { mount: [], unmount: [] }
     setCurrentHooks(hooks)
     const fn = () => undefined
     onMount(fn)
@@ -47,7 +45,7 @@ describe('onMount', () => {
   })
 
   test('multiple onMount calls accumulate', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
+    const hooks: LifecycleHooks = { mount: [], unmount: [] }
     setCurrentHooks(hooks)
     onMount(() => undefined)
     onMount(() => undefined)
@@ -69,7 +67,7 @@ describe('onMount', () => {
   })
 
   test('accepts callback returning cleanup function', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
+    const hooks: LifecycleHooks = { mount: [], unmount: [] }
     setCurrentHooks(hooks)
     const cleanup = () => {}
     onMount(() => cleanup)
@@ -78,7 +76,7 @@ describe('onMount', () => {
   })
 
   test('accepts callback returning void', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
+    const hooks: LifecycleHooks = { mount: [], unmount: [] }
     setCurrentHooks(hooks)
     onMount(() => {})
     expect(hooks.mount!).toHaveLength(1)
@@ -92,7 +90,7 @@ describe('onUnmount', () => {
   })
 
   test('registers callback on current hooks', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
+    const hooks: LifecycleHooks = { mount: [], unmount: [] }
     setCurrentHooks(hooks)
     const fn = () => {}
     onUnmount(fn)
@@ -110,91 +108,25 @@ describe('onUnmount', () => {
   })
 })
 
-describe('onUpdate', () => {
-  afterEach(() => {
-    setCurrentHooks(null)
-  })
-
-  test('registers callback on current hooks', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
-    setCurrentHooks(hooks)
-    const fn = () => {}
-    onUpdate(fn)
-    expect(hooks.update!).toHaveLength(1)
-    expect(hooks.update![0]).toBe(fn)
-  })
-
-  test('warns when called outside component setup', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    onUpdate(() => {})
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('onUpdate() called outside component setup'),
-    )
-    warnSpy.mockRestore()
-  })
-})
-
-describe('onErrorCaptured', () => {
-  afterEach(() => {
-    setCurrentHooks(null)
-  })
-
-  test('registers callback on current hooks', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
-    setCurrentHooks(hooks)
-    const fn = () => true
-    onErrorCaptured(fn)
-    expect(hooks.error!).toHaveLength(1)
-    expect(hooks.error![0]).toBe(fn)
-  })
-
-  test('warns when called outside component setup', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    onErrorCaptured(() => true)
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('onErrorCaptured() called outside component setup'),
-    )
-    warnSpy.mockRestore()
-  })
-
-  test('registered handler receives the error', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
-    setCurrentHooks(hooks)
-    let captured: unknown = null
-    onErrorCaptured((err) => {
-      captured = err
-      return true
-    })
-    // Simulate calling the handler
-    const testError = new Error('test')
-    hooks.error![0]!(testError)
-    expect(captured).toBe(testError)
-  })
-})
-
 describe('lifecycle hooks interaction', () => {
   afterEach(() => {
     setCurrentHooks(null)
   })
 
   test('all hook types can be registered in same context', () => {
-    const hooks: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
+    const hooks: LifecycleHooks = { mount: [], unmount: [] }
     setCurrentHooks(hooks)
 
     onMount(() => undefined)
     onUnmount(() => {})
-    onUpdate(() => {})
-    onErrorCaptured(() => true)
 
     expect(hooks.mount!).toHaveLength(1)
     expect(hooks.unmount!).toHaveLength(1)
-    expect(hooks.update!).toHaveLength(1)
-    expect(hooks.error!).toHaveLength(1)
   })
 
   test('hooks from different setCurrentHooks calls go to different stores', () => {
-    const hooks1: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
-    const hooks2: LifecycleHooks = { mount: [], unmount: [], update: [], error: [] }
+    const hooks1: LifecycleHooks = { mount: [], unmount: [] }
+    const hooks2: LifecycleHooks = { mount: [], unmount: [] }
 
     setCurrentHooks(hooks1)
     onMount(() => undefined)
@@ -390,4 +322,8 @@ describe('captureCallSite — every-frame-skipped fallback', () => {
     expect(message).not.toContain('Called from:')
     warnSpy.mockRestore()
   })
+})
+
+test('the hooks of a component are onMount and onUnmount', async () => {
+  expect(Object.keys(await import('../index')).filter((name) => /^on[A-Z]/.test(name))).toEqual(['onMount', 'onUnmount'])
 })

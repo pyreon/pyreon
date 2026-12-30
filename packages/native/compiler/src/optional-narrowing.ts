@@ -23,10 +23,12 @@
  * disagree about it. Each owns its own spelling.
  */
 
+import { bindingOf, boundIdentifier, madeIdentifier } from './binding'
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
 import { inferType, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
+import { cloneIr } from './source-location'
 import { forEachNestedStatement } from './statement-lists'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
@@ -436,7 +438,7 @@ function asksAgain(e: ExprIR, subject: ExprIR): boolean {
 
 /** Rewrite every read of `subject` in `e` to the identifier `binder`. Null = cannot (a shadowing arrow, a statement-bodied closure). */
 export function narrowExpr(e: ExprIR, subject: ExprIR, binder: string): ExprIR | null {
-  const replacement: ExprIR = { kind: 'identifier', name: binder }
+  const replacement = subject.kind === 'identifier' ? boundIdentifier(binder, bindingOf(subject)) : madeIdentifier(binder)
   narrowedBinders.add(replacement)
   return substituteMatching(e, {
     // `x ?? fallback` where `x` is the narrowed subject is just the binding —
@@ -499,9 +501,9 @@ function testApart(s: StatementIR, subject: ExprIR): StatementIR[] {
       .map((group) => group.reduce((left, right): ExprIR => ({ kind: 'logical', op, left, right })))
   }
   const guards = s.elseBody === undefined && exits(s.then) ? apart('||') : []
-  if (guards.length > 0) return guards.map((cond): StatementIR => ({ ...s, cond, then: structuredClone(s.then) }))
+  if (guards.length > 0) return guards.map((cond): StatementIR => ({ ...s, cond, then: cloneIr(s.then) }))
 
-  const inner = apart('&&').reduceRight<StatementIR[]>((then, cond) => [{ ...structuredClone(s), cond, then }], s.then)
+  const inner = apart('&&').reduceRight<StatementIR[]>((then, cond) => [{ ...cloneIr(s), cond, then }], s.then)
 
   return inner === s.then ? [s] : inner
 }
@@ -804,8 +806,8 @@ export function splitAbsenceGuards(stmts: StatementIR[]): void {
     if (lead === 0) continue
     const tail = parts.slice(lead).reduce((acc, d): ExprIR => ({ kind: 'logical', op: '||', left: acc, right: d }))
     const split: StatementIR[] = [
-      ...parts.slice(0, lead).map((cond, k): StatementIR => ({ kind: 'if', cond, then: k === 0 ? s.then : structuredClone(s.then) })),
-      { kind: 'if', cond: tail, then: structuredClone(s.then) },
+      ...parts.slice(0, lead).map((cond, k): StatementIR => ({ kind: 'if', cond, then: k === 0 ? s.then : cloneIr(s.then) })),
+      { kind: 'if', cond: tail, then: cloneIr(s.then) },
     ]
     stmts.splice(i, 1, ...split)
     i += split.length - 1
