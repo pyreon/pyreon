@@ -139,6 +139,8 @@ const isOptionalNumber = (t: TypeIR): boolean =>
 export function asDouble(e: ExprIR, ctx: EmitContext): string {
   const whole = wholeNumber(e)
   if (whole !== undefined) return `${whole}.0`
+  const value = bare(e)
+  if (value.kind === 'literal' && value.value === null) return ctx.expr(e)
   const type = ctx.inferType(e)
   if (type.kind === 'unknown') return ctx.target === 'swift' ? `Double(${ctx.expr(e)})` : `(${ctx.expr(e)}).toDouble()`
   if (!isOptionalNumber(type)) return ctx.argument(e, DOUBLE)

@@ -171,6 +171,12 @@ describe('where an option gets its value from', () => {
     )
   })
 
+  it('a null stays one, it is no number to convert', () => {
+    const body = 'const geo = useGeolocation({ timeout: null as never })'
+    expect(lineOf('swift', 'PyreonGeolocation(', body)).toBe('@State private var geo = PyreonGeolocation(timeout: nil)')
+    expect(lineOf('kotlin', 'PyreonGeolocation(', body)).toBe('val geo = rememberPyreonGeolocation(timeout = null)')
+  })
+
   it('an option that is undefined is left out', () => {
     expect(lineOf('swift', 'PyreonGeolocation(', 'const geo = useGeolocation({ timeout: undefined })')).toBe('@State private var geo = PyreonGeolocation()')
     expect(lineOf('kotlin', 'PyreonGeolocation(', 'const geo = useGeolocation(undefined)')).toBe('val geo = rememberPyreonGeolocation()')
