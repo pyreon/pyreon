@@ -75,6 +75,7 @@ export function liftInlineObjectStructs(
         generated.add(native)
         const fields = liftFields(t, name, where)
         lifted.push({ name: native, fields })
+
         return { kind: 'typeRef', name: native, args: [] }
       }
       case 'array':

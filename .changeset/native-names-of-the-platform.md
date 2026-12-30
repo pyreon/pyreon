@@ -11,7 +11,7 @@ What an app declares can have a name that Swift, Kotlin or a built-in element ha
 
 A component that reads `props.unit` can also read a constant `unit` of its file, pass on a function `format` beside `props.format`, and use shared state `count` beside `props.count`. Each is what it is on the web, on both platforms.
 
-A component made by `attrs` can be built on another one that your app made with `attrs`, `rocketstyle` or `styled`, on iOS and Android.
+A component made by `attrs` can be built on another one that the same file makes with `attrs`, `rocketstyle` or `styled`, on iOS and Android.
 
 On iOS, a copy of an object can take a value from a variable called `c`: `{ ...task, done: c }`.
 

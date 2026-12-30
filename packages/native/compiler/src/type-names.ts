@@ -114,11 +114,8 @@ function withoutMarks(init: Node): Node {
   return value
 }
 
-function declaredBy(body: readonly Node[]): FileNames {
-  const types = new Map<string, boolean>()
-  const enums = new Set<string>()
-  const takingBlocks = new Set<string>()
-  const values = new Map<string, DeclaredValue>()
+/** What the imports and the exports of a file pass on, and the names of its own that it exports in a list or by default (`listed`). */
+function passedOnBy(body: readonly Node[]) {
   const imports = new Map<string, PassedOn>()
   const exports = new Map<string, PassedOn>()
   const everythingOf: string[] = []
@@ -127,21 +124,31 @@ function declaredBy(body: readonly Node[]): FileNames {
     const from = stmt.source?.value as string | undefined
     if (stmt.type === 'ImportDeclaration') {
       for (const sp of stmt.specifiers as Node[]) if (sp.type !== 'ImportNamespaceSpecifier') imports.set(sp.local.name, { name: importedName(sp), from })
-      continue
-    }
-    if (stmt.type === 'ExportAllDeclaration' && !stmt.exported) everythingOf.push(from!)
-    if (stmt.type === 'ExportNamedDeclaration') {
+    } else if (stmt.type === 'ExportAllDeclaration' && !stmt.exported) everythingOf.push(from!)
+    else if (stmt.type === 'ExportNamedDeclaration') {
       for (const sp of stmt.specifiers as Node[]) {
         exports.set(nameOf(sp.exported), { name: nameOf(sp.local), from })
         if (from === undefined) listed.push({ name: nameOf(sp.local), isType: stmt.exportKind === 'type' || sp.exportKind === 'type' })
       }
+    } else if (stmt.type === 'ExportDefaultDeclaration') {
+      const name = (stmt.declaration.id ?? stmt.declaration).name as string | undefined
+      if (name === undefined) continue
+      exports.set('default', { name, from })
+      listed.push({ name, isType: false })
     }
+  }
+
+  return { imports, exports, everythingOf, listed }
+}
+
+function declaredBy(body: readonly Node[]): FileNames {
+  const { listed, ...passedOn } = passedOnBy(body)
+  const types = new Map<string, boolean>()
+  const enums = new Set<string>()
+  const takingBlocks = new Set<string>()
+  const values = new Map<string, DeclaredValue>()
+  for (const stmt of body) {
     const d = stmt.declaration ?? stmt
-    const byDefault = stmt.type === 'ExportDefaultDeclaration' ? ((d.id ?? d).name as string | undefined) : undefined
-    if (byDefault !== undefined) {
-      exports.set('default', { name: byDefault, from })
-      listed.push({ name: byDefault, isType: false })
-    }
     const isExported = stmt.type === 'ExportNamedDeclaration' && Boolean(stmt.declaration)
     const own: string[] = []
     if (TYPE_DECLARATIONS.has(d.type)) {
@@ -156,14 +163,14 @@ function declaredBy(body: readonly Node[]): FileNames {
         values.set(id.name, { isConstant: d.type === 'VariableDeclaration' && !FUNCTIONS.has(withoutMarks(init)?.type), isExported })
       }
     }
-    if (isExported) for (const name of own) exports.set(name, { name, from })
+    if (isExported) for (const name of own) passedOn.exports.set(name, { name, from: undefined })
   }
   for (const { name, isType } of listed) {
     if (types.has(name)) types.set(name, true)
     if (values.has(name) && !isType) values.set(name, { ...values.get(name)!, isExported: true })
   }
 
-  return { types, enums, takingBlocks, values, imports, exports, everythingOf }
+  return { types, enums, takingBlocks, values, ...passedOn }
 }
 
 /** One declaration of the app. */
@@ -210,10 +217,11 @@ const isKotlinName = (name: string): boolean => KOTLIN_RESERVED_NAMES.has(name) 
 /**
  * The name native code would have for a type `name` if the app had no other: no character it cannot hold, no word of the
  * language, and in Kotlin no name of the platform and its runtimes. Swift's own names come after (`swift-reserved-rename.ts`).
+ * A type whose call can be one of a layout (`isLayout`) has another name than that.
  */
-function nativeName(name: string, target: string, takesBlock = false): string {
+function nativeName(name: string, target: string, isLayout = false): string {
   const base = localBase(name)
-  const isFree = target === 'swift' ? swiftIdent(base) === base : kotlinIdent(base) === base && (!isKotlinName(base) || (KOTLIN_LAYOUTS.has(base) && !takesBlock))
+  const isFree = target === 'swift' ? swiftIdent(base) === base : kotlinIdent(base) === base && (!isKotlinName(base) || (KOTLIN_LAYOUTS.has(base) && !isLayout))
 
   return isFree ? base : `${base}_`
 }
@@ -364,12 +372,13 @@ function typeNames(files: readonly AppFile[], target: string): TypeNames {
       byName.set(native, [...(byName.get(native) ?? []), { path, name, isExported }])
     }
   }
-  const taken = new Set([...byName.keys(), ...(parsed.length === 0 ? [] : files.flatMap(({ source }) => source.match(WORDS) ?? []))])
+  const taken = new Set(parsed.length === 0 ? [] : files.flatMap(({ source }) => source.match(WORDS) ?? []))
   const others = files.flatMap(({ source }) => namesIn(source, EXPORT_LISTS).flatMap((list) => namesIn(list, /\bas\s+([\p{ID_Continue}$]+)/gu)))
   const given = new NamesGiven(taken, new Set(others))
   const values = parsed.flatMap(({ path, names }) => [...names.values].map(([name, { isConstant }]) => ({ path, name, isConstant })))
   // Components and functions keep a type from their name. A constant does not.
   const inFront = new Set(values.flatMap(({ path, name, isConstant }) => (isConstant ? [] : [isReservedValue(name, target) ? given.addValue(path, name, '_') : name])))
+  for (const native of byName.keys()) taken.add(native)
   for (const [native, types] of byName) given.addTypes(native, types, inFront.has(native))
   for (const { path, name, isConstant } of values) {
     if (!isConstant) continue
