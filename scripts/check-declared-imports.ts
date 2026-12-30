@@ -11,6 +11,9 @@
  * a static import of a package the consumer did not install crashes on load. This is the packed-tarball failure that `@pyreon/ambient` shipped: `@pyreon/core` was an optional peer, yet the
  * built chunk imported it unconditionally, so `import '@pyreon/ambient'` threw ERR_MODULE_NOT_FOUND in a project without core.
  *
+ * A specifier that starts with `#` is looked up in the `imports` of the package. Every target it has, under any condition, counts:
+ * another package must be declared like above, a file of the package is followed.
+ *
  * Static analysis of `lib/` only: no install, no network. A package whose `lib/` is not built is skipped (and counted).
  *
  * Run: bun scripts/check-declared-imports.ts [--json]
@@ -25,6 +28,7 @@ export interface PackageJson {
   name: string
   private?: boolean
   exports?: unknown
+  imports?: Record<string, unknown>
   dependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
@@ -90,6 +94,27 @@ export function specifiersOf(code: string, filename = 'chunk.js'): { statics: st
   return { statics, dynamics }
 }
 
+/** Every target of a `#` specifier in the `imports` of a package, under all conditions. Empty when the map has no such entry. */
+export function importTargets(specifier: string, imports: Record<string, unknown> = {}): string[] {
+  const leaves = (value: unknown): string[] => {
+    if (typeof value === 'string') return [value]
+
+    return typeof value === 'object' && value !== null ? Object.values(value).flatMap(leaves) : []
+  }
+
+  if (specifier in imports) return [...new Set(leaves(imports[specifier]))]
+  for (const [key, value] of Object.entries(imports)) {
+    const [before, after] = key.split('*')
+
+    if (after === undefined || !specifier.startsWith(before!) || !specifier.endsWith(after)) continue
+    const star = specifier.slice(before!.length, specifier.length - after.length)
+
+    return [...new Set(leaves(value).map((target) => target.replaceAll('*', star)))]
+  }
+
+  return []
+}
+
 interface Declared {
   pkg: PackageJson
   required: Set<string>
@@ -143,18 +168,26 @@ export function undeclaredImports(pkgDir: string, pkg: PackageJson): { offenders
       seen.add(current)
       const { statics, dynamics } = specifiersOf(readFileSync(current, 'utf8'), current)
       const where = current.slice(pkgDir.length + 1)
+      const check = (specifier: string, target: string, dynamic: boolean) => {
+        const reason = problemWith(target, subpath, dynamic, declared)
 
-      for (const s of statics) {
-        if (!s.startsWith('.')) {
-          const reason = problemWith(s, subpath, false, declared)
-
-          if (reason !== undefined) offenders.push({ pkg: pkg.name, subpath, file: where, specifier: s, reason })
-        } else if (existsSync(resolve(dirname(current), s))) queue.push(resolve(dirname(current), s))
+        if (reason !== undefined) offenders.push({ pkg: pkg.name, subpath, file: where, specifier, reason })
       }
-      for (const s of dynamics.filter((d) => !d.startsWith('.'))) {
-        const reason = problemWith(s, subpath, true, declared)
+      const follow = (file: string) => {
+        if (existsSync(file)) queue.push(file)
+      }
 
-        if (reason !== undefined) offenders.push({ pkg: pkg.name, subpath, file: where, specifier: s, reason })
+      for (const [s, dynamic] of [...statics.map((x) => [x, false] as const), ...dynamics.map((x) => [x, true] as const)]) {
+        if (s.startsWith('#')) {
+          const targets = importTargets(s, pkg.imports)
+
+          if (targets.length === 0) offenders.push({ pkg: pkg.name, subpath, file: where, specifier: s, reason: 'the `imports` of package.json have no such entry' })
+          for (const target of targets) {
+            if (!target.startsWith('.')) check(s, target, dynamic)
+            else if (!dynamic) follow(resolve(pkgDir, target))
+          }
+        } else if (!s.startsWith('.')) check(s, s, dynamic)
+        else if (!dynamic) follow(resolve(dirname(current), s))
       }
     }
   }
