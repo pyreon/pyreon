@@ -1047,10 +1047,10 @@ const Panel = defineComponent({
 })
 ```
 
-A component whose error was stopped shows nothing until its next render succeeds. What differs from Vue:
+A component whose error was stopped shows nothing until its next render succeeds. A `setup()` that failed does not run again. What differs from Vue:
 
 - `instance` is always `null`; `info` has the texts of Vue's development build (`'render function'`, `'mounted hook'`, `'watcher callback'`, …) in production too.
-- An error nobody stops is logged, and the rest of the page stays. Vue's `mount()` throws it.
+- An error nobody stops is logged, and the rest of the page stays. Development shows it in the place of the component.
 - An error inside a `computed` is logged there and reads as `undefined`, so the hook does not get it.
 - An async component with an `errorComponent` shows that one and does not call the hook.
 

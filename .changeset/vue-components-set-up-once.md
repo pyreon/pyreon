@@ -24,8 +24,11 @@ const Counter = defineComponent({
 - **`props` is one object with the newest values.** `watch(() => props.id, load)` calls `load` when the parent gives another `id`.
 - **`ref()` is deep.** `list.value.push(row)` and `form.value.name = 'Ann'` are changes, and an object has one proxy in the whole app.
 - Hooks and watchers run in Vue's order: watchers before the render, `updated` once for all changes of a tick, `onBeforeMount` before the first render, `onBeforeUnmount` while the elements are still there.
+- **One that fails alone.** A `setup()` or a first render that throws leaves the rest of the page, and a render that fails comes back with the next change.
 - New: `app.unmount()`.
 - A component that asks for a render in every render is stopped after 100, and the message names it.
+
+In React and Preact mode a ref and a layout effect now find their element in the document also when the component stands inside an element of a Pyreon component.
 
 The layer is compared with Vue 3.5 by pages that run in both. It is made for moving an app over step by step and does not save bytes: a page with one counter is about 30 KB (gzip) with it, 22 KB with Vue and 17 KB written in Pyreon.
 
