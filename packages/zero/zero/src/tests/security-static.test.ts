@@ -1253,11 +1253,11 @@ describe('a build passes only when it is proven that a frame list is on every pa
     expect(await vercel([everywhere, unclear('/docs/(a|b)')], EMBED_LIST)).toContain('Add at the end of `headers`')
     // The rule inside the list is printed too, and takes the place of the policy there.
     const inside: ZeroConfig = { routeRules: { '/embed/*': { frame: [PARTNER] }, '/embed/admin/**': { frame: 'deny' } } }
-    expect(await vercel([everywhere, { source: '/embed/admin/x(\\d+)', headers: csp("script-src 'self'") }], inside)).toContain('the policy for /embed/admin/x(\\d+), and')
+    expect(await vercel([everywhere, { source: '/embed/admin/x(\\d+)', headers: csp("script-src 'self'") }], inside)).toContain('the rule for /embed/admin/x(\\d+), and')
     // Cloudflare adds a printed rule to the others, unless one inside a list has to take them back.
     const text = `/*\n  Content-Security-Policy: ${CSP}\n/emb*\n  Content-Security-Policy: frame-ancestors ${PARTNER}\n`
     expect(await cloudflare(text, EMBED_LIST)).toContain('Add at the end of _headers')
-    expect(await cloudflare(text, inside)).toContain('the policy for /emb*, and')
+    expect(await cloudflare(text, inside)).toContain('the rule for /emb*, and')
   })
 
   it('an own X-Frame-Options stops it, unless a policy with the origins is proven to be on each of the pages', async () => {
