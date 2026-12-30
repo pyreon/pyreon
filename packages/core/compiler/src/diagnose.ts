@@ -2977,6 +2977,16 @@ const geometry = () => props.shape
     }),
   },
   {
+    // A route record without anything to show (`match.ts` in @pyreon/router).
+    pattern: /The route "([^"]*)" shows nothing\. Give it a `component`/,
+    diagnose: (m) => ({
+      cause: `The route \`${m[1]}\` has no \`component\`, no \`children\` and no \`redirect\`, so its address has nothing to show. The \`component\` may be \`undefined\`: an import with a wrong name, or a file that imports this one.`,
+      fix: 'Give the route a `component`. Leave it out only for a route that groups its `children`, or one that has a `redirect`.',
+      fixCode:
+        "const routes = [\n  { path: '/about', component: About },\n  { path: '/admin', children: [{ path: 'users', component: Users }] },\n  { path: '/old', redirect: '/about' },\n]",
+    }),
+  },
+  {
     // The dev warning for `outerHTML` / `outerText` as a prop.
     pattern: /Refused to write "(\w+)": it replaces the element/,
     diagnose: (m) => ({

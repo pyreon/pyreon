@@ -41,6 +41,7 @@
       },
       {
         "topic": "Compiled SSR, 10 / 100 / 1,000 rows",
+        "chartTitle": "Compiled SSR, 1,000 rows",
         "pyreon": "1.80 / 11.64 / 109.9 µs",
         "rival": "3.03 / 15.66 / 124.9 µs (one run under Bun, 2026-11-05)",
         "verdict": "pyreon",
@@ -62,6 +63,7 @@
       },
       {
         "topic": "Row board vs Vue 3: partial update / clear rows",
+        "chartTitle": "Row board vs Vue 3: partial update",
         "pyreon": "505 µs / 95 µs",
         "rival": "840 µs / 190 µs",
         "verdict": "pyreon",
