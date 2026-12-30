@@ -15,7 +15,7 @@
 import { recordArgumentTypes, recordPlaceType, writtenType } from './argument-types'
 import { collectionArguments, isCollection } from './collection-arguments'
 import { bindingOf, madeIdentifier } from './binding'
-import { optionalLiteralCasts } from './expr-utils'
+import { isUntypedEmptyArray, optionalLiteralCasts } from './expr-utils'
 import { forEachChildExpr } from './expr-walk'
 import { functionTypes, holdsFunctions } from './function-types'
 import { callbackProp } from './handler-call'
@@ -27,7 +27,7 @@ import { authorsNames } from './own-names'
 import { primitiveHandlerValue } from './primitive-handlers'
 import { unparenExpr } from './render-slots'
 import { effectsOf } from './statement-operators'
-import { fullyKnown, isAny } from './type-unify'
+import { ANY, fullyKnown, isAny } from './type-unify'
 import type { MemberEmitScope } from './emit-context'
 import type { AttrIR, ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR, TypeIR } from './types'
 
@@ -281,6 +281,7 @@ class Pass {
   }
 
   private place(e: ExprIR, expected: TypeIR | undefined, ctx: InferenceCtx, isOfVariable = false): void {
+    if (expected !== undefined && isAny(expected)) holdsAnything(e)
     if (!isKnown(expected)) return
     const isShapeOnly = isOfVariable && isShape(expected)
     if (!isShapeOnly) this.meet(e, expected, ctx)
@@ -353,12 +354,19 @@ class Pass {
   /** Look into `e` for places a callback is written for. */
   private visit(e: ExprIR, ctx: InferenceCtx): void {
     this.place(e, writtenType(e), ctx)
+    if (e.kind === 'array' && e.elements.some(isUntypedEmptyArray)) this.emptyLists(e, ctx)
     if (e.kind === 'arrow') return this.arrowBody(e, ctx, e.paramTypes ?? [], resultOf(e.returnAnnot))
     if (e.kind === 'call') return this.call(e, ctx)
     if (e.kind === 'jsx-element') this.attributes(e.tag, e.attrs, ctx)
     if (this.places.types !== undefined) observe(e, ctx, this.places.types)
     const item = e.kind === 'jsx-element' && e.tag === 'For' ? itemType(e.attrs, ctx) : undefined
     forEachChildExpr(e, (child) => (item !== undefined && child.kind === 'arrow' ? this.eachItem(child, item, ctx) : this.visit(child, ctx)))
+  }
+
+  /** `[1, []]`: the empty list is one of the values of several kinds in the list around it. */
+  private emptyLists(e: Extract<ExprIR, { kind: 'array' }>, ctx: InferenceCtx): void {
+    const list = inferType(e, ctx)
+    if (list.kind === 'array' && isAny(list.element)) e.elements.forEach(holdsAnything)
   }
 
   /** A function that `<For>` calls with each item: its child, and `by`. */
@@ -475,7 +483,7 @@ class Pass {
   private local(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
     if (s.declaredType !== undefined) s.declaredType = typeByValue(s.declaredType, s.expr)
     this.variable(s.expr, s.declaredType, ctx)
-    const isShapeOnly = s.declaredType !== undefined && this.isUntold({ type: s.declaredType })
+    const isShapeOnly = s.declaredType !== undefined && !isAny(s.declaredType) && this.isUntold({ type: s.declaredType })
     ctx.locals.set(s.name, this.held(s.name, isShapeOnly ? typeOf(s.expr, ctx) : this.boundType(s, ctx)))
   }
 
@@ -620,6 +628,14 @@ function attributeType(attrs: readonly AttrIR[], name: string, ctx: InferenceCtx
   const read = value.kind === 'arrow' ? value.body : value
 
   return (read.kind === 'identifier' && !ctx.locals.has(read.name) ? ctx.signals.get(read.name) : undefined) ?? inferType(read, ctx)
+}
+
+/** `[]` where any value goes. Natively a list is one of something, so this one is a list of any values. */
+function holdsAnything(e: ExprIR): void {
+  if (e.kind === 'paren') holdsAnything(e.inner)
+  else if (e.kind === 'ternary') for (const side of [e.then, e.otherwise]) holdsAnything(side)
+  else if (e.kind === 'logical') for (const side of [e.left, e.right]) holdsAnything(side)
+  else if (e.kind === 'array' && isUntypedEmptyArray(e)) e.elementType = ANY
 }
 
 /** `e` is called with a value of type `type`. */

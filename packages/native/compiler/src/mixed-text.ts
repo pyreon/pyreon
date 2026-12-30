@@ -8,6 +8,7 @@
  */
 
 import { madeIdentifier } from './binding'
+import { isUntypedEmptyArray } from './expr-utils'
 import { inferType, namedEnum, narrowedByTruth, normalizeNumericAlias, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { logicalValueType, plainType, type LogicalValue } from './logical-value'
 import { isNarrowablePath } from './optional-narrowing'
@@ -106,7 +107,7 @@ export function listOfSeveralKinds(elements: readonly ExprIR[], ctx: InferenceCt
     return t.kind === 'union' ? t.branches.every((b) => isPlain(normalizeNumericAlias(b))) : SCALARS.has(t.kind) || isAny(t) || namedEnum(t, ctx.enums) !== undefined
   }
   const isKnown = elements.every((e) => {
-    if (e.kind === 'literal') return true
+    if (e.kind === 'literal' || isUntypedEmptyArray(e)) return true
     if (e.kind !== 'spread') return isMixed(e, ctx) || isPlain(normalizeNumericAlias(inferType(e, ctx)))
     const list = inferType(e.argument, ctx)
 

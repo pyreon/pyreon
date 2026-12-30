@@ -651,7 +651,8 @@ function synthFieldType(
   return null
 }
 
-function isUntypedEmptyArray(e: ExprIR): boolean {
+/** `[]`, which says nothing of what it holds. */
+export function isUntypedEmptyArray(e: ExprIR): boolean {
   const x = e.kind === 'paren' ? e.inner : e
 
   return x.kind === 'array' && x.elements.length === 0 && (x.elementType === undefined || x.elementType.kind === 'unknown')

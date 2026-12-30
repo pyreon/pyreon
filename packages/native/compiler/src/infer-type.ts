@@ -30,7 +30,7 @@ import { isMixed, listOfSeveralKinds } from './mixed-text'
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
-import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
+import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, isUntypedEmptyArray, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, IdentifierIR, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
 import { isWritten } from './scope-resolve'
@@ -3268,7 +3268,10 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // The nils an element can only be (`[u(1), 'x']`, a nil-only helper's result beside a string): the array is
       // of the others' type made optional (`(string | undefined)[]`), as the web's is.
       const nils = new Set<'null' | 'undefined'>()
+      // `[['a'], []]`: an empty list says nothing of its elements and is one of the lists beside it.
+      const hasEmpty = els.some(isUntypedEmptyArray)
       for (const el of els) {
+        if (isUntypedEmptyArray(el)) continue
         let t: TypeIR
         if (el.kind !== 'spread') {
           const own = inferType(el, ctx)
@@ -3306,6 +3309,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           elemType = joined
         }
       }
+      if (hasEmpty && elemType?.kind !== 'array') return elemType === undefined ? { kind: 'unknown' } : listOfSeveralKinds(els, ctx)
       if (nils.size > 0) {
         const present = elemType === undefined ? [] : elemType.kind === 'union' ? elemType.branches : [elemType]
 

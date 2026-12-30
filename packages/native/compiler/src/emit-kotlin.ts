@@ -3658,6 +3658,13 @@ function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 // inference). Consumed by the first arrow emitted.
 let _typedLambdaLet = false
 
+/** `let x: T` without a value: one that may be read before it gets any (`unknown` is `Any?`) starts as `null`. */
+function kotlinAssignedLater(name: string, declared: TypeIR, ctx: KotlinCtx): string {
+  const type = kotlinType(declared, ctx)
+
+  return `var ${kotlinIdent(name)}: ${type}${typeIsOptional(declared) || type.endsWith('?') ? ' = null' : ''}`
+}
+
 function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): string {
   switch (s.kind) {
     // Mirror of the Swift branch — `var`, since a later statement assigns it.
@@ -3670,7 +3677,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       if (typeIsFunctionOrOptionalFunction(s.declaredType)) _functionNames.add(s.name)
       // An OPTIONAL starts as `undefined` on the web, so a path that never assigns it reads absent; Kotlin has no
       // implicit null (Swift's `var x: T?` does), and the bare declaration was "variable 'x' must be initialized".
-      return `var ${kotlinIdent(s.name)}: ${kotlinType(s.declaredType, ctx)}${typeIsOptional(s.declaredType) ? ' = null' : ''}`
+      return kotlinAssignedLater(s.name, s.declaredType, ctx)
     case 'let':
       if (s.mutable === true) _kotlinVarNames.add(s.name)
       // Kotlin types a bare `null` as `Nothing?`, which only a binding that is never written can live with.

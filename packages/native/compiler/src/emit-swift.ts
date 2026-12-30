@@ -4737,6 +4737,9 @@ function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 // callback arrows inside the bound closure's body see it false.
 let _typedClosureLet = false
 
+/** `const v: unknown = on ? [] : 1`: no single type is the value's, so the variable needs the declared one. */
+const isAnyOfNoType = (declared: TypeIR | undefined, value: ExprIR): boolean => declared !== undefined && isAny(declared) && !fullyKnown(inferType(value, _activeInferCtx))
+
 function emitSwiftStatement(s: StatementIR, indent: number): string {
   switch (s.kind) {
     // `let out: string` with no initializer. Always `var`: the whole point of
@@ -4808,7 +4811,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       const absentInit = s.declaredType === undefined && !nilInit && nilOnlyKind(inferType(s.expr, _activeInferCtx)) !== undefined
       const bindsAnnotated = optionalEnumString || keepsWrittenOptional(s, inferType(s.expr, _activeInferCtx), _activeInferCtx)
       const spelledType =
-        (emptyLiteral || nilInit || holdsFunctions(s.declaredType)) && s.declaredType !== undefined ? s.declaredType : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
+        (emptyLiteral || nilInit || holdsFunctions(s.declaredType) || isAnyOfNoType(s.declaredType, s.expr)) && s.declaredType !== undefined ? s.declaredType : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
       const absentAnn = absentInit ? ': Never?' : ''
       const ann = spelledType === undefined ? absentAnn : `: ${swiftType(spelledType)}`
       // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.

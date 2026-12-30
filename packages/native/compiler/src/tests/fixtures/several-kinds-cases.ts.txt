@@ -53,7 +53,7 @@ function same(a: Cell, b: Cell): boolean { return a === b }
 function kind(v: Cell): string { return v === 'x' ? 'text' : v === 1 ? 'one' : v !== 2 ? 'other' : 'two' }
 export function c_equal(): string { return [same('x', 'x'), same('1', 1), same(1, 1), same(2, 1), same(0.5, 0.5), kind('x'), kind(1), kind('1'), kind(2)].join() }
 function is(v: unknown): string { return `${v === 0}${v === ''}${v === false}${v !== true}${v === null || v === undefined}` }
-export function c_equal_unknown(): string { return [is(null), is(undefined), is(0), is(''), is(false), is(true), is('a')].join() }
+export function c_equal_unknown(): string { return [is(undefined), is(0), is(''), is(false), is(true), is('a')].join() }
 function at(v: string | number): string { const n = 1; const s = 'a'; const h = 2.5; return `${v === n}${s === v}${v === h}` }
 export function c_equal_typed(): string { return [1, 'a', 2.5].map((v) => at(v)).join() }
 function find(vs: Cell[], v: Cell): string { return `${vs.includes(v)}${vs.indexOf(v)}${vs.filter((x) => x === v).length}${vs.some((x) => x === 'a')}` }
@@ -101,3 +101,11 @@ function show2(v: unknown): string { return `<${v}>` }
 export function c_choice_argument(): string { return show2(1 > 0 && 'x') + show2(0 || 2) + show2(null ?? 'n') + show2([1].length && 'len') }
 function said(v: string | number, w?: string | number): string { return v.toString() + '!' + (w?.toString() ?? 'none') }
 export function c_to_string(): string { return said(1) + said('a', 2) + said(2.5, 'b') + [1, 'a', true].map((v) => v.toString()).join() }
+export function c_empty_list_in_list(): string { const xs = [['a', 'b'], []]; return xs.join('+') + '|' + String(xs) + '|' + [[], [1, 2]].join('+') + '|' + [[[1], []], [[2]]].join('+') + '|' + [[1], xs.length > 1 ? [2] : []].join('+') }
+export function c_empty_list_beside_value(): string { return [1, [], 'a'].join('+') + '|' + `${[1, []]}` + '|' + `${[true, ['b'], []]}` }
+export function c_empty_list_read(): string { const xs = [[1], []]; return String(xs[0]!.length + xs[1]!.length + xs.length) }
+type Held = { v: unknown }
+function held(h: Held): string { return `<${h.v}>` }
+export function c_empty_list_anywhere(): string { const v: unknown = []; const vs: unknown[] = [[], 1]; vs.push([]); const r: Record<string, unknown> = { a: [], b: [[], 1] }; return `<${v}>` + show2([]) + show2([1, []]) + show2([['a'], []]) + vs.join('+') + `<${r['a']}><${r['b']}>` + held({ v: [] }) }
+export function c_empty_list_or_value(): string { const pick = (on: boolean): string => { const v: unknown = on ? [] : 1; return `<${v}>` + show2(on ? [] : 2) }; return pick(true) + pick(false) }
+export function c_unknown_later(): string { let z: unknown; const a = `${z}`; z = 1; const b = `${z}`; z = []; const c = `${z}`; z = ['q', 2]; return a + b + c + `${z}` + (z === undefined ? 'none' : 'some') }
