@@ -58,16 +58,30 @@ function fileHeaders(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, t
 const besideOwn = (own: OwnHeaders, frame: FrameHeaders): FrameHeaders =>
   own.names.has(XFO.toLowerCase()) && frame.xfo !== null ? { ...frame, ancestors: null } : frame
 
+/** `policy` without its `frame-ancestors`. */
+const withoutAncestors = (policy: string): string =>
+  policy.split(';').filter((directive) => directive.trim() !== '' && frameAncestorsIn(directive) === null).join(';').trim()
+
 /**
  * The policies that a file has for one form of an address, as one value for another form. A browser takes only what all
- * policies of a value allow, so of their `frame-ancestors` the last one stays: the most specific rule of a file is its last.
+ * policies of a value allow, so of their `frame-ancestors` one stays, the last: the most specific rule of a file is its last.
+ *
+ * A stopped build prints lines that repeat a policy of the file with a list, and for a page with `frame: false` once more
+ * without one. So a list of a policy that is only there with it, the file's own, comes first, and below such a line without a
+ * list the printed ones do not count.
  */
-function policyOfForm(values: readonly string[]): string {
-  const policies = values.flatMap((value) => value.split(',')).map((policy) => policy.trim())
-  const decides = policies.findLastIndex((policy) => frameAncestorsIn(policy) !== null)
-  const rest = (policy: string): string => policy.split(';').filter((directive) => frameAncestorsIn(directive) === null).join(';').trim()
+function policyOfForm(values: readonly string[], frame: FrameHeaders): string {
+  const policiesOf = (value: string): string[] => value.split(',').map((policy) => policy.trim())
+  const policies = values.flatMap(policiesOf)
+  const isListed = (policy: string): boolean => frameAncestorsIn(policy) !== null
+  const bare = new Set(policies.filter((policy) => !isListed(policy)).map(withoutAncestors))
+  const above = values.slice(0, -1).flatMap(policiesOf).map(withoutAncestors)
+  const isForAll =
+    frame.xfo === null && frame.ancestors === null && policiesOf(values.at(-1) ?? '').every((policy) => !isListed(policy) && above.includes(withoutAncestors(policy)))
+  const own = policies.findLastIndex((policy) => isListed(policy) && !bare.has(withoutAncestors(policy)))
+  const decides = own !== -1 || isForAll ? own : policies.findLastIndex(isListed)
 
-  return [...new Set(policies.map((policy, i) => (i < decides ? rest(policy) : policy)))].filter(Boolean).join(', ')
+  return [...new Set(policies.map((policy, i) => (i === decides ? policy : withoutAncestors(policy))))].filter(Boolean).join(', ')
 }
 
 /**
@@ -81,7 +95,7 @@ function headersAt(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, url
     const here = own.valuesAt(url, name)
     const values = here.length > 0 ? here : forms.map((form) => own.valuesAt(form, name)).find((other) => other.length > 0)
     if (values === undefined) continue
-    const value = here.length === 0 && name === CSP.toLowerCase() ? policyOfForm(values) : values.join(', ')
+    const value = here.length === 0 && name === CSP.toLowerCase() ? policyOfForm(values, frame) : values.join(', ')
     answer.set(name, value)
     if (here.length === 0 && !isHarmedTwice(name)) same.push([name, value])
   }

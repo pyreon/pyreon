@@ -1132,14 +1132,16 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
   const isVercel = host.file === 'vercel.json'
   const ANCESTORS = /frame-ancestors [^;,]*/g
   const listsOf = (csp = ''): string[] => [...new Set(csp.match(ANCESTORS))].sort()
-  // Where a host may send one rule only, it is the last.
-  const deciding = (csp = ''): string => listsOf(isCloudflare ? csp : csp.split(', ').at(-1)).join()
+  // Where a host may send one rule only, it is the last. `isOneValue`: it is one line, and a browser takes each policy in it.
+  const deciding = (csp = '', isOneValue = isCloudflare): string => listsOf(isOneValue ? csp : csp.split(', ').at(-1)).join()
   const policiesOf = (csp = ''): string[] => [...new Set(csp.split(', ').map((policy) => policy.replace(/;? ?frame-ancestors .*$/, '')).filter(Boolean))].sort()
 
   /** What is wrong with the headers `sent`, for a file that sends one of `theirs` alone and a server that sends `zero`. */
   function differences(rules: readonly OwnRule[], url: string, theirs: readonly HeaderSet[], sent: HeaderSet, zero: HeaderSet): string[] {
     const others = Object.keys(zero).filter((name) => name !== 'content-security-policy' && name !== 'x-frame-options')
-    const policies = theirs.map((own) => policyDifferences(rules, url, own, sent, zero))
+    // Without a line of the file for it, a URL has one from zero.
+    const isOneValue = isCloudflare || theirs[0]?.['content-security-policy'] === undefined
+    const policies = theirs.map((own) => policyDifferences(rules, url, own, sent, zero, isOneValue))
 
     return [
       ...others.filter((name) => theirs.every((own) => sent[name] !== (own[name] ?? zero[name]))),
@@ -1147,16 +1149,17 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
     ]
   }
 
-  function policyDifferences(rules: readonly OwnRule[], url: string, theirs: HeaderSet, sent: HeaderSet, zero: HeaderSet): string[] {
+  function policyDifferences(rules: readonly OwnRule[], url: string, theirs: HeaderSet, sent: HeaderSet, zero: HeaderSet, isOneValue: boolean): string[] {
     const [policy, want, has] = [theirs, zero, sent].map((headers) => headers['content-security-policy'])
     const isRemoved = isCloudflare && rules.some(({ path, name, value }) => value === null && name === 'Content-Security-Policy' && rulePattern(path).test(url))
     const isSame = policiesOf(has).join() === policiesOf(policy ?? want).join()
     const isRight = isSame || (policy === undefined && isRemoved && has === undefined)
-    const isFrameLeft = (policy !== undefined || isRemoved) && deciding(has) === deciding(want)
+    const isRule = deciding(has, isOneValue) === deciding(want)
+    const isFrameLeft = (policy !== undefined || isRemoved) && isRule
 
     return [
       ...(isRight ? [] : [policy === undefined ? 'the policy of zero' : 'the policies']),
-      ...frameDifferences(theirs, sent, { isRule: deciding(has) === deciding(want), isFrameLeft, xfo: zero['x-frame-options'] }),
+      ...frameDifferences(theirs, sent, { isRule, isFrameLeft, xfo: zero['x-frame-options'] }),
     ]
   }
 
@@ -1544,8 +1547,11 @@ describe('a build passes only when it is proven that a frame list is on every pa
     }
   })
 
-  it('of the lists that the file has for one form of an address, the last one is for the other form', async () => {
-    const config: ZeroConfig = { routeRules: { '/café/**': { frame: [PARTNER] }, '/café/embed/**': { frame: ["'self'"] } } }
+  it.each([
+    ["the page's own list", ["'self'"], ["frame-ancestors 'self'"]],
+    ['no list with `frame: false`', false, null],
+  ] as const)('of the lists that the file has for one form of an address, the other form has the last one: %s', async (_name, frame, lists) => {
+    const config: ZeroConfig = { routeRules: { '/café/**': { frame: [PARTNER] }, '/café/embed/**': { frame } } }
     await write({ 'dist/café/embed/index.html': '' })
     for (const form of ['/café', '/caf%C3%A9']) {
       const own = `${form}/*\n  Content-Security-Policy: ${CSP}\n`
@@ -1555,10 +1561,21 @@ describe('a build passes only when it is proven that a frame list is on every pa
       for (const url of ['/café/embed', '/caf%C3%A9/embed']) {
         const policies = rules.filter(({ path }) => rulePattern(path).test(url)).flatMap(({ set }) => set.filter(([name]) => name === 'content-security-policy'))
         const last = policies.at(-1)?.[1] ?? ''
-        expect([form, url, last.match(/frame-ancestors [^;,]*/g)]).toEqual([form, url, ["frame-ancestors 'self'"]])
+        expect([form, url, last.match(/frame-ancestors [^;,]*/g)]).toEqual([form, url, lists])
         expect([form, url, last]).toEqual([form, url, expect.stringContaining(CSP)])
       }
     }
+  })
+
+  it('a list of the file itself comes before the ones that a stopped build prints', async () => {
+    const config: ZeroConfig = { routeRules: { '/**': { frame: ["'self'", PARTNER] } } }
+    const own = `/café/*\n  Content-Security-Policy: ${CSP}\n/café/:page\n  Content-Security-Policy: img-src 'self'; frame-ancestors 'self'\n`
+    await write({ 'dist/café/embed/index.html': '' })
+    const printed = (await cloudflare(own, config, 'portable')).split('\n\n').slice(1).join('\n\n')
+    expect(printed).toContain(`/café/*\n  Content-Security-Policy: ${CSP}; frame-ancestors 'self' ${PARTNER}\n`)
+    expect(await cloudflare(`${own}${printed}`, config, 'portable')).toBe('built')
+    const { set } = parseHeadersFile(await read('dist/_headers')).findLast(({ path }) => path === '/caf%C3%A9/embed') as HeadersRule
+    expect(Object.fromEntries(set)['content-security-policy']).toBe(`${CSP}, img-src 'self'; frame-ancestors 'self'`)
   })
 
   it('Cloudflare: a name that has one form is one address, however the line has it', async () => {
