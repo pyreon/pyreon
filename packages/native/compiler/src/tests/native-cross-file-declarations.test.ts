@@ -506,6 +506,17 @@ describe('a component that another file makes with a factory', () => {
     }
   })
 
+  it('the message has the name of the author where native code has another one', () => {
+    const { warnings } = build({
+      'ui.tsx': `import { Stack } from '@pyreon/primitives'\n${FACTORIES['@pyreon/attrs'].replaceAll('Panel', 'Button')}\n`,
+      'App.tsx': app('<Panel><Text>a</Text></Panel>').replaceAll('Panel', 'Button'),
+    })
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(warnings['App.tsx']![target].join('\n')).toContain('`export function Wrapped(props: { children?: VNodeChild }) { return <Button>{props.children}</Button> }`')
+      expect(warnings['App.tsx']![target].join('\n')).not.toContain('Button_')
+    }
+  })
+
   it('builds where the file that makes it exports a component that renders it, or where only the web build reads it', () => {
     const ui = `import type { VNodeChild } from '@pyreon/core'\nimport { Stack } from '@pyreon/primitives'\n${FACTORIES['@pyreon/attrs']}\nexport function PanelBox(props: { children?: VNodeChild }) { return <Panel>{props.children}</Panel> }\n`
     const built = build({

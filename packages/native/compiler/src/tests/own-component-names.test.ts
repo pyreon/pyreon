@@ -150,6 +150,21 @@ describe.each(TARGETS)('%s: a component made by a factory, with the name of the 
     }
   })
 
+  it.each([
+    ['of another file', `import { Button } from './ui'`, 'ui.tsx'],
+    ['of the same file', 'function Button(props: { label?: string }) { return <Text>{props.label}</Text> }', undefined],
+  ])('never takes the built-in <Button> for a component %s with that name', (_, button, file) => {
+    if (file !== undefined) writeFileSync(join(dir, file), `import { Text } from '@pyreon/primitives'\nexport function Button(props: { label?: string }) { return <Text>{props.label}</Text> }`)
+    const { code, warnings } = transform(`import { Text } from '@pyreon/primitives'\nimport { attrs } from '@pyreon/attrs'\n${button}\n${FACTORIES.attrs('Tile', 'Button')}\nexport function App() { return <Tile><Text>a</Text></Tile> }`, {
+      target,
+      filename: join(dir, 'tile.tsx'),
+      compiledModules: [join(dir, 'tile.tsx'), ...(file === undefined ? [] : [join(dir, file)])],
+    })
+
+    expect(code).not.toMatch(/\bButton(?:\(onClick| \{|\(action)/)
+    expect(warnings.join('\n')).toContain(`attrs(Button) on 'Tile'`)
+  })
+
   it('is named with its place when it is built on itself', () => {
     const itself = app('attrs', 'Stack', 'Stack', '<Stack><Text>a</Text></Stack>')
     const pair = `${app('attrs', 'Stack', 'Inline', '<Stack><Text>a</Text></Stack>')}\n${FACTORIES.attrs('Inline', 'Stack')}`

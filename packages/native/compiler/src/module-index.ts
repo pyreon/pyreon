@@ -937,7 +937,7 @@ function factoryComponentWarning({ local, spec, at }: ImportSite, found: Resolve
   const item = program?.moduleItems.find((one) => one.name === found.name)
   if (item === undefined || !resolution.isFactoryComponent(item)) return undefined
 
-  return `[${at()}] \`${local}\` is imported from '${spec}', which makes it with ${item.plugin}. Native code has such a component only in that file. Export one from there that renders it, \`export function ${local}Box(props: { children?: VNodeChild }) { return <${local}>{props.children}</${local}> }\`, or make \`${local}\` in this file.`
+  return `[${at()}] \`${local}\` is imported from '${spec}', which makes it with ${item.plugin}. Native code has such a component only in that file. Export one from there that renders it, \`export function Wrapped(props: { children?: VNodeChild }) { return <${local}>{props.children}</${local}> }\`, or make \`${local}\` in this file.`
 }
 
 type Declaration = { readonly program: ParseResult } & (
