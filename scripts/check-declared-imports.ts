@@ -20,7 +20,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
 
@@ -147,6 +147,14 @@ function problemWith(specifier: string, subpath: string, dynamic: boolean, decla
   return `${name} is not in dependencies or peerDependencies`
 }
 
+/** What a specifier in `file` leads to: names of packages as they are, files of the package itself as absolute paths. */
+function targetsOf(specifier: string, file: string, pkgDir: string, imports: Record<string, unknown> | undefined): string[] {
+  if (specifier.startsWith('.')) return [resolve(dirname(file), specifier)]
+  if (!specifier.startsWith('#')) return [specifier]
+
+  return importTargets(specifier, imports).map((target) => (target.startsWith('.') ? resolve(pkgDir, target) : target))
+}
+
 /** Every undeclared (or wrongly static) bare specifier reached by the entries of one package. */
 export function undeclaredImports(pkgDir: string, pkg: PackageJson): { offenders: Offender[]; built: boolean } {
   const declared = declaredOf(pkg)
@@ -168,26 +176,14 @@ export function undeclaredImports(pkgDir: string, pkg: PackageJson): { offenders
       seen.add(current)
       const { statics, dynamics } = specifiersOf(readFileSync(current, 'utf8'), current)
       const where = current.slice(pkgDir.length + 1)
-      const check = (specifier: string, target: string, dynamic: boolean) => {
-        const reason = problemWith(target, subpath, dynamic, declared)
 
-        if (reason !== undefined) offenders.push({ pkg: pkg.name, subpath, file: where, specifier, reason })
-      }
-      const follow = (file: string) => {
-        if (existsSync(file)) queue.push(file)
-      }
+      for (const [specifier, dynamic] of [...statics.map((x) => [x, false] as const), ...dynamics.map((x) => [x, true] as const)]) {
+        const targets = targetsOf(specifier, current, pkgDir, pkg.imports)
+        const reasons = targets.filter((t) => !isAbsolute(t)).map((t) => problemWith(t, subpath, dynamic, declared))
 
-      for (const [s, dynamic] of [...statics.map((x) => [x, false] as const), ...dynamics.map((x) => [x, true] as const)]) {
-        if (s.startsWith('#')) {
-          const targets = importTargets(s, pkg.imports)
-
-          if (targets.length === 0) offenders.push({ pkg: pkg.name, subpath, file: where, specifier: s, reason: 'the `imports` of package.json have no such entry' })
-          for (const target of targets) {
-            if (!target.startsWith('.')) check(s, target, dynamic)
-            else if (!dynamic) follow(resolve(pkgDir, target))
-          }
-        } else if (!s.startsWith('.')) check(s, s, dynamic)
-        else if (!dynamic) follow(resolve(dirname(current), s))
+        if (targets.length === 0) reasons.push('the `imports` of package.json have no such entry')
+        offenders.push(...reasons.filter((r) => r !== undefined).map((reason) => ({ pkg: pkg.name, subpath, file: where, specifier, reason })))
+        if (!dynamic) queue.push(...targets.filter((t) => isAbsolute(t) && existsSync(t)))
       }
     }
   }
