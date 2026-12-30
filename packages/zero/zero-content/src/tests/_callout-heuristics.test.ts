@@ -36,6 +36,8 @@ describe('a typo gets a suggestion; a different word does not', () => {
     // which Docusaurus and Starlight have, is another name for `warning`.
     expect(suggestCalloutType('dnager')).toBe('danger')
     expect(isCalloutType('caution'), 'a name, not a type').toBe(false)
+    expect(suggestCalloutType('importent')).toBe('important')
+    expect(suggestCalloutType('cation')).toBe('caution')
   })
 
   it('suggests a one-character slip', () => {
@@ -55,7 +57,7 @@ describe('a typo gets a suggestion; a different word does not', () => {
   })
 
   it('does NOT suggest for a long unrelated word', () => {
-    for (const word of ['foobarbaz', 'somethingelse', 'aside-panel']) {
+    for (const word of ['foobarbaz', 'somethingelse', 'aside-panel', 'section', 'portrait']) {
       expect(suggestCalloutType(word), word).toBeNull()
     }
   })

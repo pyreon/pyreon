@@ -30,7 +30,7 @@ const VALID_TYPES_LIST: CalloutType[] = ['tip', 'warning', 'note', 'danger', 'in
  */
 const OTHER_NAMES: ReadonlyMap<string, CalloutType> = new Map([['caution', 'warning'], ['important', 'info']])
 
-const NAMES = [...VALID_TYPES_LIST, ...OTHER_NAMES.keys()].join(', ')
+const NAMES = [...VALID_TYPES_LIST, ...OTHER_NAMES.keys()]
 
 /**
  * Whether a directive name maps to a callout type. Exported for the
@@ -98,12 +98,11 @@ export function calloutEditDistance(a: string, b: string): number {
  * @internal exported for testing
  */
 export function suggestCalloutType(name: string): string | null {
-  let best: { name: string; dist: number; ref: string } | null = null
-  for (const t of VALID_TYPES_LIST) {
+  let best = { name: '', dist: Infinity }
+  for (const t of NAMES) {
     const d = calloutEditDistance(name, t)
-    if (best === null || d < best.dist) best = { name: t, dist: d, ref: t }
+    if (d < best.dist) best = { name: t, dist: d }
   }
-  if (best === null) return null
   // Accept either:
   //   - small absolute distance for short inputs (≤ 2), OR
   //   - ratio-bound for longer inputs (distance < 50% of longer string).
@@ -111,11 +110,10 @@ export function suggestCalloutType(name: string): string | null {
   // The ratio bound is the key: `warn` (4) → `warning` (7) has distance
   // 3 / 7 ≈ 0.43, suggested. `qux` (3) → `tip` (3) has distance 3 / 3
   // = 1.0, NOT suggested. `foobarbaz` (9) → anything ≥ 6, NOT suggested.
-  const longer = Math.max(name.length, best.ref.length)
-  if (best.dist <= 2) return best.name
-  if (longer > 0 && best.dist / longer < 0.5) return best.name
+  // A name from another tool only gets the first: `section` is no slip of `caution`.
+  const longer = Math.max(name.length, best.name.length)
 
-  return null
+  return best.dist <= 2 || (isCalloutType(best.name) && best.dist / longer < 0.5) ? best.name : null
 }
 
 /**
@@ -152,12 +150,18 @@ export function looksUnclosed(
 /**
  * What a block says when it is a callout: its type and its title. The title is the `{title="…"}` attribute, else the
  * `[label]`, else the name another tool gave it; without one the type has its own. The label leaves the body in any case,
- * or it would stand there a second time.
+ * or it would stand there a second time. The title of an unknown block goes into its body.
  */
 export function calloutOf(directive: ContainerDirective): { type: CalloutType; title: string | undefined } | null {
   const other = OTHER_NAMES.get(directive.name)
   const type = isCalloutType(directive.name) ? directive.name : other
-  if (!type) return null
+  if (!type) {
+    // The block is unknown, its title is text of the page all the same, as a `[label]` is.
+    const title = OTHER_PLUGIN_DIRECTIVES.has(directive.name) ? undefined : directive.attributes?.title
+    if (title) directive.children.unshift({ type: 'paragraph', children: [{ type: 'text', value: title }] })
+
+    return null
+  }
   const label = takeDirectiveLabel(directive)
   const name = other && directive.name[0]!.toUpperCase() + directive.name.slice(1)
 
@@ -169,7 +173,7 @@ export function unknownBlockWarning(name: string): string {
   const hint = suggestCalloutType(name)
 
   return `[Pyreon] zero-content does not know the block \`:::${name}\`, so a page shows only what is inside it. ${
-    hint ? `Did you mean \`:::${hint}\`?` : `Callouts are: ${NAMES}.`
+    hint ? `Did you mean \`:::${hint}\`?` : `Callouts are: ${NAMES.join(', ')}.`
   }`
 }
 
@@ -252,7 +256,7 @@ export function remarkCallout(options: RemarkCalloutOptions = {}) {
               ? '`:::details[Summary]` (the summary must be bracketed)'
               : `\`:::${target}[Title]\` (bracketed) or \`:::${target}{title="Title"}\``
         warnings.push(
-          `[@pyreon/zero-content] \`:::${name}\` did not parse as a ${callout || !known ? 'callout' : 'directive'} — use ${fix}. Bare text after the name is not valid directive syntax and ships as literal \`:::${name}…\` text.${known ? '' : ` \`${name}\` is not a callout type either — valid types: ${NAMES}.`}`,
+          `[@pyreon/zero-content] \`:::${name}\` did not parse as a ${callout || !known ? 'callout' : 'directive'} — use ${fix}. Bare text after the name is not valid directive syntax and ships as literal \`:::${name}…\` text.${known ? '' : ` \`${name}\` is not a callout type either — valid types: ${NAMES.join(', ')}.`}`,
         )
       })
     }

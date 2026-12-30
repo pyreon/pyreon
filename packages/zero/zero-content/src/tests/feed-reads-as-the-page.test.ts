@@ -56,6 +56,7 @@ const SAMPLES: Array<[what: string, md: string, text: string, onPage?: string]> 
   ['the callouts of other tools', ':::caution\na\n:::\n\n:::important[Mine]\nb\n:::', 'Caution a Mine b'],
   ['one callout in another', '::::tip[Out]\nout\n\n:::note[In]\nin\n:::\n::::', 'Out out In in'],
   ['a block nobody knows', 'a\n\n::::success[Done]\nin **it**\n\n:::tip\nb\n:::\n::::\n\nc', 'a Done in it Tip b c'],
+  ['a block nobody knows with its title in braces', ':::success{title="Use `by`"}\nin it\n:::', 'Use `by` in it'],
   ['a code group', ':::code-group\n```js [a.js]\na1\n```\n```ts [b.ts]\nb1\n```\n:::', 'a1 b1', 'a.js b.ts a1 Copy b1 Copy'],
   ['details', '::: details[Why?]\nBecause.\n:::\n\nafter', 'Why? Because. after'],
   ['a diagram', ':::mermaid\ngraph TD; A-->B{x}\n:::', 'graph TD; A-->B{x}'],
