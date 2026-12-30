@@ -497,7 +497,7 @@ export function A() { const gadget = useGadget(); return <Button onClick={() => 
     expect(text).not.toContain('registered but was not lowered')
   })
 
-  it('still flags a registered hook the parser really did not lower (a genuine failure)', () => {
+  it('has the error of a registered hook that the component does not declare', () => {
     const inline = `import { useShare } from '@pyreon/hooks'
 export function A() { return <Button onClick={() => useShare().text('hi')}>x</Button> }`
     const hooks = {
@@ -518,9 +518,7 @@ export function A() { return <Button onClick={() => useShare().text('hi')}>x</Bu
       createCompiler({ plugins: [hooks] }),
       app,
     )
-    expect(lines.join('\n')).toContain(
-      'useShare() is registered but was not lowered as a service declaration in this file',
-    )
+    expect(lines.join('\n')).toContain('`useShare()` is called inside other code')
   })
 
   it('the plugins listing shows element lowerings with their owners (only the compiler-less app has none)', async () => {

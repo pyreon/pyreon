@@ -225,8 +225,8 @@ describe('Round-3 audit — diagnostic warnings for silently-broken shapes', () 
       ).toBe(true)
     })
 
-    it('warns for `useStorage` inside a For arrow block', () => {
-      const result = transform(
+    it('stops the build for `useStorage` inside a For arrow block', () => {
+      expect(() => transform(
         `
         export function App() {
           const items = signal<string[]>(['a'])
@@ -239,12 +239,7 @@ describe('Round-3 audit — diagnostic warnings for silently-broken shapes', () 
         }
         `,
         { target: 'swift' },
-      )
-      expect(
-        result.warnings.some(
-          (w) => w.includes('<For>') && w.includes('useStorage'),
-        ),
-      ).toBe(true)
+      )).toThrow('`useStorage(…)` is called inside other code')
     })
 
     it('does NOT warn when the For arrow body has NO hook declarations (baseline)', () => {
@@ -325,9 +320,12 @@ describe('Round-3 audit — diagnostic warnings for silently-broken shapes', () 
       }
 
       for (const hook of EXPECTED_HOOK_NAMES) {
-        it(`warns when \`${hook}(…)\` is declared inside a <For> render callback`, () => {
+        // The hooks of a package have a native part that only the component can hold: they stop the build.
+        const stops = hook.startsWith('use')
+
+        it(`${stops ? 'stops the build' : 'warns'} when \`${hook}(…)\` is declared inside a <For> render callback`, () => {
           const callSite = CALL_SITES[hook]
-          const result = transform(
+          const compile = () => transform(
             `
             export function App() {
               const items = signal<string[]>(['a'])
@@ -341,8 +339,12 @@ describe('Round-3 audit — diagnostic warnings for silently-broken shapes', () 
             `,
             { target: 'swift' },
           )
+          if (stops) {
+            expect(compile).toThrow(new RegExp(`\\[Pyreon\\] \`${hook}\\(…?\\)\` is called inside other code, .* Declare it in the component`))
+            return
+          }
           expect(
-            result.warnings.some(
+            compile().warnings.some(
               (w) =>
                 w.includes('<For>') &&
                 w.includes(hook) &&

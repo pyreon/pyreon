@@ -274,7 +274,6 @@ describe('a shape the parameter cannot be built from stops the compile and names
     ['the method given to a function', '  const run = (f: any) => f(() => 1)', 'run(pay.connect)', /`pay\.connect`: the method is read as a value/],
     ['the method in a list', '  const all = [pay.connect]', 'all[0]!(() => 1)', /`pay\.connect`: the method is read as a value/],
     ['a name for the method, called with a value of unknown type', '  const c = pay.connect', 'c(() => actions)', /argument 1 of `pay\.connect\(…\)`: `PyreonPaymentActions` is given a value the compiler cannot type/],
-    ['the method called on a fresh hook result', '', 'usePayments().connect(() => actions)', /`usePayments\(\)\.connect\(…\)`: the method is called on a fresh hook result/],
   ]
   it.each(cases)('%s', (_why, pre, call, message) => {
     const src = `
@@ -290,6 +289,12 @@ ${pre}
       expect(() => transform(src, { target }), target).toThrow(/\[Pyreon\] .*#5306/)
     }
   })
+})
+
+it('a method called on the hook itself stops the compile and says to declare the hook', () => {
+  const src = `import { usePayments } from '@pyreon/hooks'
+export function Paywall() { return <Button onPress={() => usePayments().connect(() => 1)}>Connect</Button> }`
+  for (const target of ['swift', 'kotlin'] as const) expect(() => transform(src, { target }), target).toThrow('`usePayments()` is called inside other code')
 })
 
 // A plugin's own service: the struct is the argument itself, and an optional field may be left out.

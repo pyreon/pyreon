@@ -109,6 +109,7 @@ import type {
   DeclIR,
   EnumIR,
   ExprIR,
+  IdentifierIR,
   ModuleDeclIR,
   ParseResult,
   Refusal,
@@ -4770,7 +4771,7 @@ class DeferredRefusal extends NativeCompileError {
  * refusal so `raiseReachedRefusals` fails the compile for a target whose emit reads it. Unreached (inside `<Web>`, the
  * other platform's escape hatch, or a helper nothing calls), it is never emitted, and its reasons stay warnings.
  */
-function refusedCall(refusal: DeferredRefusal, ctx: ParseCtx): ExprIR {
+function refusedCall(refusal: DeferredRefusal, ctx: ParseCtx): IdentifierIR {
   const name = `__pyreonRefused${ctx.refusals.length}`
   ctx.refusals.push({ names: [name], message: refusal.refusal, reasons: refusal.reasons })
 
@@ -4781,7 +4782,10 @@ function refusedCall(refusal: DeferredRefusal, ctx: ParseCtx): ExprIR {
 function refusedRequest(what: string, request: string, node: AnyNode, ctx: ParseCtx): ExprIR {
   const calls = `\`await ${request}(…)\`, \`useQuery(() => ${request}.query(…))\` or \`useMutation(${request}.mutation())\``
 
-  return refusedCall(new DeferredRefusal(`[${locOf(node, ctx)}] ${what}, and a request declares nothing natively: only its calls lower. Write ${calls} where it is used. \`const x = ${request}\` in a component or a file gives it another name.`, []), ctx)
+  const { name } = refusedCall(new DeferredRefusal(`[${locOf(node, ctx)}] ${what}, and a request declares nothing natively: only its calls lower. Write ${calls} where it is used. \`const x = ${request}\` in a component or a file gives it another name.`, []), ctx)
+
+  // It keeps what it stands for: a plugin that reads the place can say which request it is.
+  return boundIdentifier(name, parsedBinding(node.type === 'MemberExpression' ? node.object : node))
 }
 
 /** Run an expression-position recognizer, turning its `fail` into a recorded refusal (`refusedCall`). */
@@ -9177,7 +9181,12 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         parsedCallee.kind === 'identifier' ? functionIrName(parsedCallee.name) : undefined
       const callee =
         irName === undefined ? parsedCallee : boundIdentifier(irName, bindingOf(parsedCallee))
-      if (callee.kind === 'identifier' && isComponentHook(callee.name) && !ctx.declinedCalls.has(node)) ctx.hooksAsValues.set(callee.name, `${callee.name}(${node.arguments.length > 0 ? '…' : ''})`)
+      if (callee.kind === 'identifier' && isComponentHook(callee.name) && !ctx.declinedCalls.has(node)) {
+        ctx.hooksAsValues.set(callee.name, `${callee.name}(${node.arguments.length > 0 ? '…' : ''})`)
+
+        // The build stops at the hook. What its arguments hold (`useQuery(() => items.query())`) is not what is wrong.
+        return { kind: 'call', callee, args: [] }
+      }
       const args = (node.arguments as AnyNode[]).map((a) => parseExpr(a, ctx))
       const [each] = args
       if (callee.kind === 'member' && callee.property === 'forEach' && each?.kind === 'arrow' && each.stmts !== undefined) {
