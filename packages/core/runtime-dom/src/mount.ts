@@ -20,7 +20,6 @@ import {
 import {
   dispatchToErrorBoundary,
   _childText,
-  _fromOtherCopy,
   _hostVNode,
   _isStructuralChild,
   _isVNodeLike,
@@ -69,6 +68,7 @@ import {
   _t,
 } from '@pyreon/reactivity/internal'
 import { _at, _call, _enter, _inParent, _into, _rootAt, childNsOfForeign, MATHML_NS, NS_HTML, NS_MATHML, NS_SVG, readChildNs, SVG_NS, warnPlaced } from './child-ns'
+import { invalidTypeMessage } from './invalid-type'
 import { _take } from './late'
 import { setupDelegation } from './delegate'
 import type { LiveFragment } from './live-fragment'
@@ -340,22 +340,12 @@ export function mountChild(
   // A VNode whose type is not mountable warns in dev and renders nothing; in
   // production it falls through to `mountElement`.
   if (process.env.NODE_ENV !== 'production' && typeof vnode.type !== 'string') {
-    console.warn(_invalidTypeMessage(vnode.type))
+    console.warn(invalidTypeMessage(vnode.type))
 
     return noop
   }
 
   return mountElement(_hostVNode(vnode), parent, anchor)
-}
-
-/** What to say in development about an element that is not rendered, here and while hydrating. */
-export function _invalidTypeMessage(type: unknown): string {
-  return (
-    _fromOtherCopy(type) ??
-    `[Pyreon] Invalid VNode type: expected a string tag or component function, ` +
-    `received ${typeof type} (${String(type)}). ` +
-    `This usually means you passed an object or class instead of a component function.`
-  )
 }
 
 /** A `<Portal>` brings its own mount function, so an app without one does not bundle it. */

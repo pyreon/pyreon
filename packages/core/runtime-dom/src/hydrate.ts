@@ -93,8 +93,8 @@ import {
   componentProps,
   mountChild,
   mountOwned,
-  _invalidTypeMessage,
 } from './mount'
+import { invalidTypeMessage } from './invalid-type'
 import { enqueue, type Mounted, runMount } from './on-mount'
 import type { LiveFragment } from './live-fragment'
 import { domText, textChanged, textValue } from './text-value'
@@ -1509,7 +1509,7 @@ function hydrateVNode(
 
     return hydrateElement(host, domNode, parent, anchor, path)
   }
-  if (process.env.NODE_ENV !== 'production') console.warn(_invalidTypeMessage(vnode.type))
+  if (process.env.NODE_ENV !== 'production') console.warn(invalidTypeMessage(vnode.type))
 
   return [noop, domNode]
 }

@@ -66,6 +66,10 @@ export function treeMatches(dir: string, pattern: SourceMatch, skip: readonly st
 }
 
 export interface PackageJson {
+  type?: string
+  main?: unknown
+  module?: unknown
+  exports?: unknown
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
   peerDependencies?: Record<string, string>

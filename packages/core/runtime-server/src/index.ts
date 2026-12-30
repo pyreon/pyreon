@@ -2506,7 +2506,8 @@ async function streamComponentNode(
  */
 const WHOLE_ELEMENTS = [...CLOSED_ELEMENTS, 'colgroup', 'math', 'select', 'svg']
 const _wholeElements = new Set(WHOLE_ELEMENTS)
-const isWhole = (tag: string): boolean => _wholeElements.has(tag.toLowerCase())
+// Not for a symbol: `streamElementNode` says what is wrong with it.
+const isWhole = (tag: string | symbol): boolean => typeof tag === 'string' && _wholeElements.has(tag.toLowerCase())
 
 /** Render the element `tag` into one string, and write it when it is complete, or when the render threw. */
 async function inOneString(

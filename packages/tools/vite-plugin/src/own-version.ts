@@ -36,6 +36,9 @@ function installedPackage(file: string): { dir: string; name: string } | undefin
   return dir && name ? { dir, name: name.replace('\\', '/') } : undefined
 }
 
+/** With the app's own settings the answer for a package that stays outside would be its name, and not the file. */
+const HOLDS_ALL = { external: [], noExternal: true as const }
+
 const manifestIn = (dir: string) => readPackageJson(join(dir, 'package.json')) ?? {}
 
 /** The packages that find and load the addon of another one. */
@@ -92,7 +95,7 @@ export function ownVersions(): OwnVersions {
       if (!dir || (isInApp && !isOther)) return undefined
       bundledFor.set(dir, bundledFor.get(library.dir) ?? library.name)
 
-      return isOther && !noExternalMatches(noExternal, name) ? (resolver ??= createIdResolver(config, {}))(environment, id, importer) : undefined
+      return isOther && !noExternalMatches(noExternal, name) ? (resolver ??= createIdResolver(config, HOLDS_ALL))(environment, id, importer) : undefined
     },
 
     checkFile(context, file) {
