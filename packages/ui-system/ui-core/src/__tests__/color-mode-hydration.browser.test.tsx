@@ -1,5 +1,5 @@
 /** @jsxImportSource @pyreon/core */
-import { type ComponentFn, h, lazy, Suspense, useColorMode, useContext, type VNodeChild } from '@pyreon/core'
+import { type ComponentFn, h, lazy, onMount, Suspense, useColorMode, useContext, type VNodeChild } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
 import { hydrateRoot, onHydrationMismatch } from '@pyreon/runtime-dom'
 import '@pyreon/unistyle'
@@ -186,15 +186,20 @@ describe('a page from the server on a dark system', () => {
     watching.disconnect()
   })
 
-  it('a read in the setup of a component has the mode of the browser, so it is not light for ever', async () => {
+  it('a read in setup or in onMount has the mode of the browser, so it is not light for ever', () => {
     const seen: string[] = []
     const Once: ComponentFn = () => {
-      seen.push(useColorMode()(), useContext(context)().mode)
+      const mode = useColorMode()
+      const ui = useContext(context)
+      const look = (): void => void seen.push(mode(), ui().mode)
+      look()
+      onMount(look)
 
-      return h('p', null, 'x')
+      return h('p', null, mode)
     }
-    page('<p>x</p>', () => h(PyreonUI, { theme, mode: 'system' }, h(Once, null)))
-    expect(seen).toEqual(['dark', 'dark'])
+    const host = page('<p>light</p>', () => h(PyreonUI, { theme, mode: 'system' }, h(Once, null)))
+    expect(host.textContent).toBe('light')
+    expect(seen).toEqual(['dark', 'dark', 'dark', 'dark'])
   })
 })
 

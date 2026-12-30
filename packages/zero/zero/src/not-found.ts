@@ -1,6 +1,6 @@
 import type { ComponentFn } from "@pyreon/core";
 import { h } from "@pyreon/core";
-import { _appComponent } from "@pyreon/core/internal"
+import { _appComponent, _serverModeTag } from "@pyreon/core/internal"
 import { renderToString } from "@pyreon/runtime-server";
 
 // ─── 404 Not Found rendering ────────────────────────────────────────────────
@@ -131,6 +131,9 @@ export async function render404Page(
 </body>
 </html>`;
 	}
+
+	const mode = _serverModeTag();
+	if (mode) html = html.replace(/<\/head\s*>/i, (end) => `${mode}\n${end}`);
 
 	return ensureNoindexMeta(html);
 }

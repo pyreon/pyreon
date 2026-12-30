@@ -114,6 +114,19 @@ describe('the mode while a page hydrates, on a dark system', () => {
     expect(walk(() => below(() => provideColorMode('system'))())).toBe('dark')
   })
 
+  test('so does one in onMount, which runs before the rest of the page has changed', async () => {
+    const { mode, shown } = walk(() => {
+      const read = below(() => provideColorMode(systemColorMode()))
+
+      return { mode: read, shown: part(read) }
+    })
+    expect(shown).toEqual(['light'])
+    expect(mode()).toBe('dark')
+    await null
+    expect(shown).toEqual(['light', 'dark'])
+    expect(mode()).toBe('dark')
+  })
+
   test('what is not on the page of the server can ask for the mode of the browser', async () => {
     const read = _hydratesAsServed(_osColorMode)
     const shown = walk(() => part(() => _inBrowserMode(read)))

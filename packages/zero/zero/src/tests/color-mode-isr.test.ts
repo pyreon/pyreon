@@ -9,6 +9,7 @@ import { currentRequest } from '@pyreon/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { setColorMode, setSSRColorModeDefault } from '../color-mode'
 import { createServer } from '../entry-server'
+import { render404Page } from '../not-found'
 
 const TAG = '<meta name="pyreon-color-mode" content="dark">'
 
@@ -53,3 +54,14 @@ describe.each(['string', 'stream'] as const)('%s', (mode) => {
     expect(await visit(handler, '/same')).toEqual(['dark', true, 'HIT'])
   })
 })
+
+it.each([undefined, '<html><head></head><body><!--pyreon-app--></body></html>'])(
+  'the page of a `notFoundComponent` has the tag as well (template: %s)',
+  async (template) => {
+    expect(await render404Page(Shown, template)).not.toContain(TAG)
+    setSSRColorModeDefault('dark')
+    const html = await render404Page(Shown, template)
+    expect(html).toContain('<p>dark</p>')
+    expect(html.slice(0, html.indexOf('</head>'))).toContain(TAG)
+  },
+)
