@@ -4820,7 +4820,7 @@ The codemod `core-update-hooks` lists each use with the file, the line and what 
 - **`onErrorCaptured()`** heard of errors while a component was created. Put an `<ErrorBoundary>` around the part, which also takes the errors of an update. To report errors and show nothing, use `registerErrorHandler()`.
 - **`addUpdateHook()` and `notifyEffectRan()`** of a scope from `effectScope()` are gone too. Use an `effect()` in the scope. The type check finds these places.
 
-`onUpdated()` and `onErrorCaptured()` of `@pyreon/vue-compat` stay.
+`onUpdated()` and `onErrorCaptured()` of `@pyreon/vue-compat` stay. The type `LifecycleHooks` has no `update` and no `error` now.
 
 ### Routing in 0.62
 
@@ -4865,7 +4865,7 @@ The codemod `router-guard-order` changes nothing and lists the places to read. *
 
 - **A `beforeEnter` of a parent that checks what a child loads.** Move the check into the child, behind the step that loads: `middleware: [loadTeam, () => !team()?.isLocked]`.
 - **A global guard that counts visits** also runs for a page that the route then refuses. Count in `afterEach`, and count the first page when the app starts, because `afterEach` does not run for it.
-- **`beforeLeave` of a layout, and `onBeforeRouteLeave()` in one,** ask when the layout is left, not for another page inside it. To ask for every page, use a global guard:
+- **`beforeLeave` of a layout, and `onBeforeRouteLeave()` in one,** ask when the layout is left, not for another page inside it. A new value of a path param of the layout leaves it too: `/teams/1` to `/teams/2` ([every case](/docs/router#guard-execution-order)). To ask for every page, use a global guard:
 
   ```ts
   createRouter({
@@ -4970,6 +4970,7 @@ const { q, page } = useUrlState(search)
 
 - **A secret or a very large body:** the key goes where the answer goes, into the devtools, a persisted cache and the HTML of a page from the server. Send it with a mutation, or give the key yourself.
 - **A key that you write or compare by hand:** use `search.key({ json })`. `search.key.prefix` still matches every search.
+- **Answers that a browser keeps between visits:** those of a query with a body are loaded once more.
 - **A client that Lathe generated:** run `lathe generate` again.
 
 #### `throwOnError` gives the error to a boundary
@@ -5037,7 +5038,7 @@ An app that never calls `hydrateRoot` leaves out the code that takes over the qu
 
 This is only for authors of a library that publishes compiled Pyreon output. **By hand:** build it with the `@pyreon/compiler` of this release and publish a new version. A library that publishes its JSX source needs no step.
 
-In an app on 0.62, older output of a component that is a part of a drawing, such as `<g>` or `<path>`, throws "Compiled by an older @pyreon/compiler". If you meet this error in an app, raise the library that the component comes from.
+In an app on 0.62, older output of a component that is a part of a drawing, such as `<g>` or `<path>`, throws "Compiled by an older @pyreon/compiler". One that is a link in an `<svg>` becomes an HTML link, which a browser does not draw there, and the development build warns. If you meet one of the two in an app, raise the library that the component comes from.
 
 ### iOS and Android in 0.62
 
@@ -5065,17 +5066,18 @@ t('hello', { nick: user.nick ?? null })
 - **`<Container>`, `<Row>` and `<Col>`:** a layout prop that is `undefined` counts as not set, and the value from above is used. To switch a value off, pass one: `gap={0}`.
 - **`onPress` of a `<Button>` from `@pyreon/primitives`** is called without an argument on the web, as its type says. Use a plain `<button onClick={…}>` where you need the event.
 - **The pattern of a flow `<Background>`** has an id of its own for each background. If your CSS selects `#flow-bg-dots`, set `gap`, `size` and `color`, or the variable `--pyreon-flow-bg-pattern`.
-- **What a visitor typed or chose before the page was hydrated** stays, and the field gets its `input` and `change` events then. The compiler takes care of it. An app without the compiler, or one whose only fields have a tag that is known when it runs, such as `<Dynamic component={kind} />`, calls `trackVisitorChanges()` of `@pyreon/runtime-dom` once before `hydrateRoot()`.
+- **What a visitor typed or chose before the page was hydrated** stays, and the field gets its `input` and `change` events then. The compiler takes care of it. An app without the compiler, or one whose only fields have a tag that is known when it runs, such as `<Dynamic component={kind} />`, calls `trackVisitorChanges()` of `@pyreon/runtime-dom` once before `hydrateRoot()`. A library built without the compiler calls it at the top of the module that holds the field.
 - **`useSearch()` of a feature** follows `page`, `pageSize` and `enabled`, as `useList()` does. If you pass one of them, check that its value is the one you want.
-- **`columnOverrides` in `useTable()` of a feature:** an option that the table does not know is a type error. Write a `size` for your own markup as `meta: { size: 120 }`, and read `column.columnDef.meta`.
+- **`columnOverrides` in `useTable()` of a feature:** an option that the table does not know is a type error. Write a `size` for your own markup as `meta: { size: 120 }`, and read `column.columnDef.meta`. To resize columns, build the table with [`useTable` of `@pyreon/table`](/docs/table#column-sizing-and-resizing).
 - **A type made from `RouteRecord`:** it is a type alias, and its `component` can be `undefined`, because [a route can be a group](/docs/router#a-group-of-routes). Write `type AdminRoute = RouteRecord & { … }` in place of `interface AdminRoute extends RouteRecord { … }`.
 - **`useHead()` in a `<Suspense>` that a page hands to its layout:** in stream mode this content is sent later, and so are the head tags it sets after an `await`. Set the title of the page outside the `<Suspense>`.
 - **A project made with `create-zero`:** if the "GitHub" button on its start page leads to `github.com/pyreon/zero`, change the link in `src/routes/index.tsx` to `https://github.com/pyreon/pyreon`.
 - **The import of a font file with `?font`** gives a descriptor. Code that reads the import as an address, `url(${display})`, reads `display.src`. A `@font-face` rule that you wrote for this file can go.
 - **Scripts that call `create-zero` with `--preset`:** the preset sets the mode and the deployment target, too. `--preset minimal` makes a client-only app for a static host. For an app with a server, add `--mode ssr-stream --adapter vercel`.
-- **`mode: 'auto'`** builds a server when something in `src/` needs one: an API route, a server action or a server island. To get files only, write `mode: 'ssg'`.
+- **`mode: 'auto'`** builds a server when something in `src/` needs one: an API route, a server action or a server island. To get files only, write `mode: 'ssg'`. With `adapter: 'static'` the pages alone decide, as before.
 - **Numbers in translated texts** on iOS and Android read as on the web: `5 m` for 20 / 4, without `.0`.
 - **A server entry of your own, `pyreon({ ssr: { entry } })`, in an app with a Vite `base`:** in dev the URL of a request starts with the base, as in production. Give the handler the same one: `createHandler({ base: '/app' })`. `appType: 'custom'` in the Vite config can go.
+- **A component library of your own on `@pyreon/ui-core`, `elements`, `rocketstyle`, `attrs`, `unistyle` or `coolgrid`:** `@pyreon/ui-core` needs `@pyreon/runtime-dom` beside it. Add it to the peer dependencies of your library, next to `@pyreon/core`. An app has it already.
 - **Tools that call `migrateToPlain`:** `'forward-reference'` is no longer one of the reasons to leave a signal as it is, so remove a comparison with it. A signal that one function declares twice with `var` is left as it is: give the second one its own name.
 - **Plugins of the native compiler** that return IR of their own make identifiers and elements with `madeIdentifier()` and `madeElement()`, and copy IR with `cloneIr()` in place of `structuredClone()`.
 
