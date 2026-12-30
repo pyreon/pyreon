@@ -634,7 +634,9 @@ export function buildInferenceCtx(
       let lit = d.expr
       while (lit.kind === 'paren') lit = lit.inner
       const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
-      ctx.valueConsts.set(d.name, named ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
+      // `const jobs: Job[] = []` holds what its annotation says: the empty list names nothing.
+      const isOpen = d.type?.kind === 'array' && lit.kind === 'array' && lit.elements.length === 0
+      ctx.valueConsts.set(d.name, named || isOpen ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic

@@ -1,7 +1,8 @@
 // A component-body `let` that a CLOSURE reassigns (`let hits = 0; const bump = () => { hits++ }`) is component state in
 // everything but name. As a value-const it emitted an immutable `let`/`val`: Swift could not see it from the helper
 // `func` ("cannot find 'hits' in scope"), Kotlin rejected the write ("'val' cannot be reassigned") — with no warning.
-// It now lowers to the signal-backed `@State` / `mutableStateOf` it behaves as.
+// The component keeps it now, in the box that nothing on the screen follows (kept-values.ts), as a plain variable is on
+// the web. A field that shows it and gives it back is the exception: there it is state.
 
 import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
@@ -23,19 +24,29 @@ const UNMUTATED = `export function Label() {
 }`
 
 describe('closure-mutated component let', () => {
-  it('becomes @State on Swift and mutableStateOf on Kotlin, with no warnings', () => {
+  it('is kept by the component on both targets, with no warnings', () => {
     const sw = transform(MUTATED, { target: 'swift' })
-    expect(sw.code).toContain('@State private var hits: Int = 0')
+    expect(sw.code).toContain('@PyreonKept private var hits: Int = 0')
     expect(sw.warnings ?? []).toEqual([])
     const kt = transform(MUTATED, { target: 'kotlin' })
-    expect(kt.code).toContain('var hits by remember { mutableStateOf(0L) }')
+    expect(kt.code).toContain('var hits by remember { PyreonKept(0L) }')
     expect(kt.warnings ?? []).toEqual([])
+  })
+
+  it('is state when a field shows it and gives it back', () => {
+    const field = `export function Name() {
+  let name = ''
+  return <Field value={name} onChangeText={(next) => { name = next }} />
+}`
+
+    expect(transform(field, { target: 'swift' }).code).toContain('@State private var name: String = ""')
+    expect(transform(field, { target: 'kotlin' }).code).toContain('var name by remember { mutableStateOf("") }')
   })
 
   it('leaves an un-mutated let and a const as plain values', () => {
     const sw = transform(UNMUTATED, { target: 'swift' }).code
-    expect(sw).not.toContain('@State private var title')
-    expect(sw).not.toContain('@State private var other')
+    expect(sw).not.toContain('private var title')
+    expect(sw).not.toContain('private var other')
   })
 })
 

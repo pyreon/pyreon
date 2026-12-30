@@ -11,6 +11,7 @@
 // What each call gives back is the web's as well (#5150): `push` / `unshift` the new length, `pop` / `shift` the
 // removed element (or `undefined`), `reverse` / `sort` / `fill` the array itself.
 
+import { forEachExpr } from './expr-walk'
 import { irSideTable } from './source-location'
 import type { ExprIR, StatementIR } from './types'
 
@@ -211,6 +212,16 @@ export function sortComparator(e: Extract<ExprIR, { kind: 'call' }>): Extract<Ex
   if (e.args.length !== 1 || cmp?.kind !== 'arrow' || cmp.params.length !== 2 || (cmp.stmts?.length ?? 0) > 0) return undefined
 
   return cmp
+}
+
+/** May the comparator read the list `root` that it sorts, itself or through a function of the app? */
+export function comparatorMayRead(cmp: Extract<ExprIR, { kind: 'arrow' }>, root: string | undefined): boolean {
+  let isRead = false
+  forEachExpr(cmp.body, (n) => {
+    if (n.kind === 'identifier' ? n.name === root : n.kind === 'call' && n.callee.kind === 'identifier') isRead = true
+  })
+
+  return isRead
 }
 
 /** A `forEach` callback's expression body is discarded (`xs.forEach((v) => out.push(v))`): record it in `discarded`. */

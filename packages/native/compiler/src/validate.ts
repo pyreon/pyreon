@@ -386,6 +386,8 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   // `Object.keys(record)` / `Object.values(record)` (own-property order: array-index keys first).
   { name: 'pyreonRecordKeys', file: 'PyreonCollections.swift' },
   { name: 'pyreonRecordValues', file: 'PyreonCollections.swift' },
+  // A value that a component keeps (kept-values.ts), named as an attribute (`@PyreonKept private var seen`).
+  { name: 'PyreonKept', file: 'PyreonKept.swift' },
   { name: 'pyreonNumberString', file: 'PyreonNumber.swift' },
   // `!x` / `Boolean(x)` / a condition on a fractional number (truthiness.ts).
   { name: 'pyreonTruthy', file: 'PyreonNumber.swift' },
@@ -489,12 +491,16 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
  * The REAL ordered collections (`PyreonMap` / `PyreonSet`, `PyreonCollections.swift`) the emit spells every `Map`,
  * `Set` and `Record` with. Linked into the stub lane verbatim rather than mirrored: they are pure Swift, and a
  * hand-written mirror of a generic collection is exactly the kind of stub that drifts from the API it stands for.
+ * `PyreonKept` needs only `State` beside it, which the stubs have.
  */
 function swiftCollectionsRuntime(): string {
   const dir = _swiftRuntimeSourcesDir()
-  const text = dir === undefined ? undefined : readIfPresent(join(dir, 'PyreonCollections.swift'))
-  return text === undefined ? '' : `\n${text.replace(/^import Foundation\n/m, '')}\n`
+  const texts = dir === undefined ? [] : LINKED_IN_THE_STUB_LANE.map((file) => readIfPresent(join(dir, file)) ?? '')
+
+  return texts.map((text) => `\n${text.replace(/^import (?:Foundation|SwiftUI)\n/m, '')}\n`).join('')
 }
+
+const LINKED_IN_THE_STUB_LANE: readonly string[] = ['PyreonCollections.swift', 'PyreonKept.swift']
 
 /** Does `source` name a runtime helper (`PyreonMap<…>`, `pyreonSlice(…)`, `@PyreonISODate var …`) without declaring it? */
 function namesRuntimeHelper(source: string, name: string): boolean {
@@ -511,7 +517,7 @@ function swiftRuntimeHelpers(source: string): string {
     if (!namesRuntimeHelper(source, name) || linked.has(file)) continue
     linked.add(file)
     const text = dir === undefined ? undefined : readIfPresent(join(dir, file))
-    if (text !== undefined) out += `${text.replace(/^import Foundation\n/m, '')}\n`
+    if (text !== undefined) out += `${text.replace(/^import (?:Foundation|SwiftUI)\n/m, '')}\n`
   }
 
   return out
@@ -576,7 +582,7 @@ export function _swiftRuntimeSourcesDir(cwd = process.cwd(), from: string = impo
 
 /**
  * A stub typecheck that would fail for want of the RUNTIME rather than because of the emit: the source names one of
- * the ordered collections (the one runtime file the stub lane links rather than mirrors, `swiftCollectionsRuntime`)
+ * the runtime types that the stub lane links rather than mirrors (`swiftCollectionsRuntime`: the ordered collections)
  * and `@pyreon/native-runtime-swift` cannot be found. Said so by name, instead of the bare
  * `cannot find type 'PyreonMap' in scope` swiftc would report against code that is correct.
  */
@@ -585,7 +591,7 @@ export function _missingSwiftRuntime(
   runtimeDir: string | undefined,
 ): ValidationResult | undefined {
   const named = SWIFT_RUNTIME_HELPERS.filter(
-    ({ name, file }) => file === 'PyreonCollections.swift' && namesRuntimeHelper(source, name),
+    ({ name, file }) => LINKED_IN_THE_STUB_LANE.includes(file) && namesRuntimeHelper(source, name),
   ).map(({ name }) => name)
   if (named.length === 0 || runtimeDir !== undefined) return undefined
 

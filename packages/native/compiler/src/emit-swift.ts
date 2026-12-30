@@ -351,6 +351,7 @@ import {
 } from './render-slots'
 import { expressionWrites } from './write-sites'
 import {
+  comparatorMayRead,
   copiedReceiverWarning,
   copyingShape,
   discardedCalls,
@@ -361,7 +362,7 @@ import {
   sortComparator,
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
-import { keptAsState } from './kept-values'
+import { keptAsState, reportKeptProblems } from './kept-values'
 import { collectionWriteError, collectionWrittenLets, describeAccess, judgedCollectionLets, unjudgedCollectionWarning, unprovenCollectionCalls } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { SWIFTUI_VIEW_MEMBERS } from './swiftui-view-members'
@@ -772,8 +773,10 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
 function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
   const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
   const value = withExpectedType(steer, () => emitSwiftExpr(d.expr, indent))
+  // An empty list has its type only in the annotation.
+  const typed = d.type?.kind === 'array' && d.expr.kind === 'array' && d.expr.elements.length === 0 ? `: ${swiftType(d.type)}` : ''
 
-  return `let ${swiftIdent(d.name)} = ${swiftAtStringPosition(d.type, d.expr, value)}`
+  return `let ${swiftIdent(d.name)}${typed} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
 
 /** A module function or store action where it is named as a value (`ServiceArgumentEmit.outerFunction`). */
@@ -1577,7 +1580,11 @@ function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm 
       if (cmp === undefined) return undefined
       const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
 
-      return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`, value: obj }
+      const by = `(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`
+      // Swift stops when a value is read during its change. The web sorts a copy too, and then writes it back.
+      const isRead = comparatorMayRead(cmp, receiverRootName((c.e.callee as { object: ExprIR }).object)) && !obj.includes('?')
+
+      return { stmt: isRead ? `${obj} = ${obj}.sorted${by}` : `${obj}.sort${by}`, value: obj }
     }
     default:
       return undefined
@@ -2260,6 +2267,8 @@ let _propSeededSignals: Set<string> = new Set()
 let _propSeedInits: Map<string, string> = new Map()
 /** Kept values (kept-values.ts) that another initializer reads: the init names them first, so both hold the one value. */
 let _keptReads: Map<string, ExprIR> = new Map()
+/** Kept values whose start needs a function or a state of the view: they get it at the top of `body` (`PyreonKept.start`). */
+let _keptStarts: Map<string, string> = new Map()
 /** Set while emitting a model view/action body — the factory's `self`
  * param name. Distinct from `_activePropsParamName` (which also carries it,
  * for the member-expression rewrite) so the signal-READ rewrite below can
@@ -2507,6 +2516,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
   _componentScope = componentScope(c, pluginDeclIsSnapshot)
+  reportKeptProblems(c, 'swift', (message) => _emitWarnings.push(message))
   warnSwiftViewMemberCollision(c)
   // Store field types thread into the inference ctx so computeds over
   // store reads (`useApp().store.tasks().filter(...).length`) infer a
@@ -2782,7 +2792,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // (`item.price`) fails `swiftc -typecheck`. Side-effect only — the
   // returned string is discarded; emitSwiftDecl re-resolves to the same
   // (deterministic) synthesized name below.
-  // A value that the component keeps is `@State` like a signal (kept-values.ts).
+  // A value that the component keeps is declared as a signal is, with a wrapper of its own (kept-values.ts).
   const stateDecls = c.decls.map((d) => keptAsState(d, (name) => inferCtx.valueConsts.get(name)))
   for (const d of stateDecls) {
     if (d.kind === 'signal') swiftType(d.type, synth, d.name)
@@ -2795,6 +2805,8 @@ function emitSwiftComponent(c: ComponentIR): string {
   // handles chains (`b = signal(a() * 2); c = signal(b() + 1)`).
   _siblingSignalSeeds = new Map()
   _keptReads = new Map()
+  _keptStarts = new Map()
+  const membersOfView = c.decls.flatMap((d) => (d.kind === 'function' || d.kind === 'computed' ? [d.name] : []))
   const readsKept: string[] = []
   const propNameSet = new Set(c.props.map((p) => p.name))
   {
@@ -2811,8 +2823,13 @@ function emitSwiftComponent(c: ComponentIR): string {
         if (next !== null) eff = next
       }
       const unresolved = [...signalsSoFar].filter((n) => exprReferencesIdent(eff, n))
-      const kept = isLayout ? [] : c.decls.flatMap((o) => (o.kind === 'value' && o.kept !== undefined && unresolved.includes(o.name) ? [o] : []))
+      const kept = isLayout ? [] : c.decls.flatMap((o) => (o.kind === 'value' && o.kept !== undefined && !_keptStarts.has(o.name) && unresolved.includes(o.name) ? [o] : []))
       const residual = unresolved.filter((n) => !kept.some((o) => o.name === n))
+      if (d.kept === true && !isLayout && (residual.length > 0 || membersOfView.some((n) => exprReferencesIdent(eff, n)))) {
+        _keptStarts.set(d.name, '')
+        signalsSoFar.add(d.name)
+        continue
+      }
       if (kept.length > 0) readsKept.push(d.name, ...kept.map((o) => o.name))
       for (const o of kept) _keptReads.set(o.name, o.expr)
       if (residual.length > 0) {
@@ -2843,7 +2860,7 @@ function emitSwiftComponent(c: ComponentIR): string {
     const propNames = c.props.map((p) => p.name)
     if (c.propsParamName !== undefined) propNames.push(c.propsParamName)
     for (const d of stateDecls) {
-      if (d.kind !== 'signal') continue
+      if (d.kind !== 'signal' || _keptStarts.has(d.name)) continue
       const eff = _siblingSignalSeeds.get(d.name) ?? inlineValueConsts(d.initial)
       if (!propNames.some((n) => exprReferencesIdent(eff, n))) continue
       if (d.storageKey === undefined) {
@@ -2945,7 +2962,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // property) are seeded in a generated init() (`DeclEmitter.swiftInit`). Props are threaded as init params (reproducing
   // SwiftUI's memberwise init) so the component can still take props.
   const seededDecls = swiftInitDecls(c.decls)
-  if ((seededDecls.length > 0 || _propSeedInits.size > 0) && !isLayout) {
+  if ((seededDecls.length > 0 || _propSeedInits.size > 0 || _keptStarts.size > 0) && !isLayout) {
     const params = c.props
       .map((p) =>
         typeIsOptional(p.type)
@@ -2963,8 +2980,10 @@ function emitSwiftComponent(c: ComponentIR): string {
     // Inside init the prop names are the init PARAMETERS, so the initial value reads them directly.
     for (const [name, initial] of _propSeedInits) {
       if (_keptReads.has(name)) lines.push(`    let ${swiftIdent(name)} = ${initial}`)
-      lines.push(`    _${swiftIdent(name)} = State(initialValue: ${_keptReads.has(name) ? swiftIdent(name) : initial})`)
+      const wrapper = stateDecls.some((d) => d.kind === 'signal' && d.name === name && d.kept === true) ? 'PyreonKept' : 'State'
+      lines.push(`    _${swiftIdent(name)} = ${wrapper}(initialValue: ${_keptReads.has(name) ? swiftIdent(name) : initial})`)
     }
+    for (const name of _keptStarts.keys()) lines.push(`    _${swiftIdent(name)} = PyreonKept()`)
     lines.push(`  }`)
   }
   // Hosts that need component state (<PlotChart dataZoom>) register it while
@@ -2978,6 +2997,8 @@ function emitSwiftComponent(c: ComponentIR): string {
     if (d.kind === 'value' && d.kept === undefined) {
       lines.push(`    ${emitSwiftValueLet(d, 4)}`)
     }
+    const start = 'name' in d && typeof d.name === 'string' ? _keptStarts.get(d.name) : undefined
+    if (start !== undefined) lines.push(`    let _ = _${swiftIdent(String((d as { name: string }).name))}.start(${start})`)
   }
   // While emitting a layout's body, its `<RouterView />` emits `content()`.
   _emittingLayoutComponentSwift = isLayout
@@ -3712,13 +3733,20 @@ function emitSwiftDecl(
         swiftEmitContext(0),
       )
     }
+    const wrapper = d.kept === true ? '@PyreonKept' : '@State'
+    if (_keptStarts.has(d.name)) {
+      if (anno === 'Any' || anno === '[Any]') throw new Error(`[Pyreon] \`${d.name}\` needs its type: \`const ${d.name}: … = …\`. Its first value comes from the component itself, and iOS cannot tell the type from it.`)
+      _keptStarts.set(d.name, initial)
+
+      return `${wrapper} private var ${swiftIdent(d.name)}: ${anno}`
+    }
     // Seeded from a prop: declared without an initializer and seeded in the generated init (see _propSeededSignals).
     if (_propSeededSignals.has(d.name) && anno !== 'Any' && anno !== '[Any]') {
       _propSeedInits.set(d.name, initial)
-      return `@State private var ${swiftIdent(d.name)}: ${anno}`
+      return `${wrapper} private var ${swiftIdent(d.name)}: ${anno}`
     }
 
-    return `@State private var ${swiftIdent(d.name)}: ${anno} = ${initial}`
+    return `${wrapper} private var ${swiftIdent(d.name)}: ${anno} = ${initial}`
   }
   if (d.kind === 'function') {
     return emitSwiftFunction(d, 'private', inferCtx)
@@ -13874,6 +13902,7 @@ function resetSwiftEmitState(): void {
   _componentSynth = new Map()
   _propSeededSignals = new Set()
   _propSeedInits = new Map()
+  _keptStarts = new Map()
   _activeMemberReceiver = undefined
   _activePropsParamName = undefined
   _typedClosureLet = false

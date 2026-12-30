@@ -6,7 +6,7 @@
 
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
-import { keptInKotlin } from './kept-values'
+import { keptInKotlin, reportKeptProblems } from './kept-values'
 import { describeAccess, freshArrayCall } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
@@ -2031,6 +2031,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
   _componentScope = componentScope(c, pluginDeclIsSnapshot)
+  reportKeptProblems(c, 'kotlin', (message) => _emitWarnings.push(message))
   // Component-scope const literals → static-attr resolution (mirror of Swift).
   _componentConstMapKotlin = buildComponentConstMap(c.decls)
   _componentObjectConstsKotlin = buildObjectConstFields(c.decls)
@@ -2562,7 +2563,10 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       return keptInKotlin(d, kotlinIdent(d.name), value, d.type === undefined ? undefined : kotlinType(d.type), element)
     }
 
-    return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
+    // An empty list has its type only in the annotation.
+    const typed = d.type?.kind === 'array' && d.expr.kind === 'array' && d.expr.elements.length === 0 ? `: ${kotlinType(d.type)}` : ''
+
+    return `val ${kotlinIdent(d.name)}${typed} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
   }
   if (d.kind === 'signal') {
     // When the signal's declared type is a known enum, set the active-
@@ -2581,6 +2585,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
     // the core's own `mutableStateOf` line (null seeds, empty lists and all). The core decides only WHICH: native iff
     // `kind in {string, number, boolean}` or a known enum (Bundle-friendly String raw value).
     let wrapperFn = 'remember'
+    const box = d.kept === true ? 'PyreonKept' : 'mutableStateOf'
     if (d.storageKey !== undefined) {
       const persisted = persistenceFor(d.storageKey).kotlin(
         {
@@ -2600,7 +2605,7 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       wrapperFn = persisted.wrapper
     }
     if (d.type.kind === 'array' && d.initial.kind === 'array' && d.initial.elements.length === 0) {
-      return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf<${typeStr}>(listOf()) }`
+      return `var ${kotlinIdent(d.name)} by ${wrapperFn} { ${box}<${typeStr}>(listOf()) }`
     }
     // A `null` initial needs an EXPLICIT nullable type param. `mutableStateOf(null)`
     // alone infers `MutableState<Nothing?>`, which poisons every downstream
@@ -2611,10 +2616,10 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
     // no equivalent — it already emits `@State var x: Box? = nil`.)
     if (d.initial.kind === 'literal' && d.initial.value === null) {
       const nullableType = typeStr.endsWith('?') ? typeStr : `${typeStr}?`
-      return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf<${nullableType}>(null) }`
+      return `var ${kotlinIdent(d.name)} by ${wrapperFn} { ${box}<${nullableType}>(null) }`
     }
 
-    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { mutableStateOf(${initial}) }`
+    return `var ${kotlinIdent(d.name)} by ${wrapperFn} { ${box}(${initial}) }`
   }
   if (d.kind === 'function') {
     return emitKotlinFunction(d, ctx)

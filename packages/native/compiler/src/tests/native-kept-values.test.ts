@@ -42,6 +42,11 @@ export function AListWithEntries() {
   const log = [3, 4]
   return <Button onPress={() => { log[0] = log[0] + 1; log.push(9); console.log(log[0] + log.length) }}>x</Button>
 }
+export function AListSortedByItself() {
+  const log = [3, 1, 2]
+  const rank = (n: number): number => (n === 1 ? log.length * 10 : n)
+  return <Button onPress={() => { log.sort((a, b) => rank(a) - rank(b)); log.sort((a, b) => (log.length > 9 ? 0 : a - b)); log.sort((a, b) => rank(a) - rank(b)); console.log(log.join(',')) }}>x</Button>
+}
 export function AListFromACall() {
   const log = 'a,b'.split(',')
   return <Button onPress={() => { console.log(log.pop() ?? 'none'); log.unshift('c'); log.reverse(); console.log(log[0]); console.log(log.length) }}>x</Button>
@@ -75,6 +80,66 @@ export function ReadByAComputed() {
   const total = computed(() => n() + seen.size)
   return <Button onPress={() => { seen.set('a', 1); n.set(n() + 1); console.log(n()); if (total() < 0) console.log('never') }}>x</Button>
 }
+export function ACacheInAComputed() {
+  const cache = new Map<number, number>()
+  const n = signal(1)
+  const twice = computed(() => {
+    const known = cache.get(n())
+    if (known !== undefined) return known
+    cache.set(n(), n() * 2)
+    return n() * 2
+  })
+  return <Stack><Text>{() => twice()}</Text><Button onPress={() => { n.set(n() + 1); console.log(twice()); console.log(cache.has(n()) ? 'kept' : 'lost') }}>x</Button></Stack>
+}
+export function ACounterInAComputed() {
+  let runs = 0
+  const n = signal(1)
+  const twice = computed(() => { runs++; return n() * 2 })
+  return <Stack><Text>{() => twice()}</Text><Button onPress={() => { n.set(n() + 1); console.log(twice()); console.log(runs > 0 ? 'counted' : 'lost') }}>x</Button></Stack>
+}
+export function AListInAFunctionThatIsShown() {
+  let lines: string[] = []
+  const n = signal(1)
+  const line = () => { lines = [...lines, 'l']; return 'n' + String(n()) }
+  return <Stack><Text>{() => line()}</Text><Button onPress={() => { n.set(n() + 1); console.log(line()); console.log(lines.length > 0 ? 'kept' : 'lost') }}>x</Button></Stack>
+}
+export function AMapWithTwoNames() {
+  const seen = new Map<string, number>()
+  const other = seen
+  return <Button onPress={() => { other.set('k' + String(seen.size), 1); console.log(seen.size); console.log(other.size) }}>x</Button>
+}
+export function AListWithThreeNames() {
+  const log: string[] = []
+  const other = log
+  const third = other
+  const add = (other: string) => { third.push(other) }
+  return <Button onPress={() => { add('a'); other.push('b'); console.log(log.join('')) }}>x</Button>
+}
+export function AnObjectWithTwoNames() {
+  const user: Person = { name: 'ann', age: 30 }
+  const same = user
+  return <Button onPress={() => { same.age++; console.log(user.age) }}>x</Button>
+}
+export function StartsWithAFunction() {
+  const first = () => 7
+  const log = [first()]
+  return <Button onPress={() => { log.push(1); console.log(log.join('-')) }}>x</Button>
+}
+export function StartsWithAComputed() {
+  const n = signal(3)
+  const twice = computed(() => n() * 2)
+  const log = [twice(), 1]
+  return <Button onPress={() => { log.push(n()); console.log(log.join('-')) }}>x</Button>
+}
+export function AListOfFunctions() {
+  const n = signal(0)
+  const jobs: (() => void)[] = [() => { n.set(n() + 1) }]
+  return <Button onPress={() => { jobs.push(() => { n.set(n() + 10) }); for (const job of jobs) job(); console.log(n()) }}>x</Button>
+}
+export function AnEmptyListOfFunctions() {
+  const jobs: (() => void)[] = []
+  return <Button onPress={() => { jobs.push(() => { console.log('j') }); for (const job of jobs) job() }}>x</Button>
+}
 export function StartsEmpty() {
   let last: Person | null = null
   let names: string[] = []
@@ -101,7 +166,7 @@ describe('a value that a component changes in place is kept', () => {
     const ran = pressOnWeb(SRC, 3)
 
     expect(Object.keys(ran)).toEqual(componentNames(SRC))
-    expect(ran).toMatchObject({ AMap: '1,2,3', AMapWithEntries: '6,7,8', ASetInAFunction: 'new,known,known', AList: '1,2,3', AnObject: '1,2,3' })
+    expect(ran).toMatchObject({ AMap: '1,2,3', AMapWithEntries: '6,7,8', ASetInAFunction: 'new,known,known', AList: '1,2,3', AnObject: '1,2,3', ACacheInAComputed: '4,kept,6,kept,8,kept', AMapWithTwoNames: '1,1,2,2,3,3', AListOfFunctions: '11,32,63' })
   })
 
   it.skipIf(!isSwiftcAvailable())('in Swift, as on the web', () => {
@@ -112,17 +177,17 @@ describe('a value that a component changes in place is kept', () => {
     expect(pressInKotlin(SRC, 3)).toEqual(pressOnWeb(SRC, 3))
   })
 
-  it('is state of the view in Swift and remembered in Kotlin', () => {
+  it('is a box of the view in Swift and remembered in Kotlin', () => {
     const map = ['const seen = new Map<string, number>()', "seen.set('a', 1)"]
 
-    expect(emit('swift', map)).toContain('@State private var seen: PyreonMap<String, Int> = PyreonMap<String, Int>()')
+    expect(emit('swift', map)).toContain('@PyreonKept private var seen: PyreonMap<String, Int> = PyreonMap<String, Int>()')
     expect(emit('kotlin', map)).toContain('val seen = remember { mutableMapOf<String, Long>() }')
   })
 
   it('takes its first value from a prop, in the init of the view', () => {
     const user = ["const user: Person = { name: 'a', age: props.start }", 'user.age++']
 
-    expect(emit('swift', user)).toContain('_user = State(initialValue: Person(name: "a", age: start))')
+    expect(emit('swift', user)).toContain('_user = PyreonKept(initialValue: Person(name: "a", age: start))')
     expect(emit('kotlin', user)).toContain('val user: Person = remember { Person(name = "a", age = start) }')
   })
 
@@ -130,7 +195,7 @@ describe('a value that a component changes in place is kept', () => {
     const mount = ["const seen = new Set<string>()\n  onMount(() => { seen.add('m') })", 'console.log(seen.size)']
     const hook = ['const { go } = useSeen()', 'go()', "function useSeen() {\n  const seen = new Set<string>()\n  const go = () => { seen.add('a') }\n  return { go }\n}"]
     for (const source of [mount, hook]) {
-      expect(emit('swift', source)).toMatch(/@State private var \w*seen\w*: PyreonSet<String>/)
+      expect(emit('swift', source)).toMatch(/@PyreonKept private var \w*seen\w*: PyreonSet<String>/)
       expect(emit('kotlin', source)).toMatch(/val \w*seen\w* = remember \{ mutableSetOf<String>\(\) \}/)
     }
   })
@@ -140,8 +205,88 @@ describe('a value that a component changes in place is kept', () => {
     const other = ["const names = ['a', 'b']\n  const add = (names: string[]) => { names.push('c') }", "add(['x']); console.log(names.length)"]
     const inner = ["const names = ['a', 'b']", "const names = ['c']; names.push('d'); console.log(names.length)"]
     for (const source of [read, other, inner]) {
-      expect(emit('swift', source)).not.toContain('@State private var names')
+      expect(emit('swift', source)).not.toContain('private var names')
       expect(emit('kotlin', source)).not.toContain('remember')
     }
+  })
+})
+
+const warnings = (target: 'swift' | 'kotlin', source: string): string[] => transform(source, { target }).warnings
+
+const app = (declarations: string, press: string, shown = ''): string => `
+import { signal } from '@pyreon/reactivity'
+import { For } from '@pyreon/core'
+import { Button, Stack, Text } from '@pyreon/primitives'
+type Row = { id: string }
+function Count(props: { of: Set<string> }) { return <Text>{() => String(props.of.size)}</Text> }
+export function App(props: { rows: Row[]; id: number }) {
+  ${declarations}
+  return <Stack><Button onPress={() => { ${press} }}>x</Button>${shown}</Stack>
+}`
+
+describe('a kept value that something else holds too', () => {
+  // iOS copies the value for the second holder, so the change would be lost there.
+  const HELD: Record<string, readonly [declarations: string, press: string, changed: string, holder: string, shown?: string]> = {
+    'an object': ["const log: string[] = []\n  const box = { log }", "log.push('a')", 'log', '`box`'],
+    'changed through the object': ["const log: string[] = []\n  const box: { log: string[] } = { log }", "box.log.push('a'); console.log(log.length)", 'box.log', '`log`'],
+    'a signal': ["const log: string[] = []\n  const shown = signal(log)", "log.push('a')", 'log', '`shown`'],
+    'a name that gets a new value': ["const log: string[] = []\n  let other = log", "other.push('a'); other = []", 'other', '`log`'],
+    'one of two': ["const log: string[] = []\n  const other = props.id > 1 ? log : []", "other.push('a')", 'other', '`log`'],
+    'a component': ['const seen = new Set<string>()', "seen.add('a')", 'seen', 'hands `seen` on', '<Count of={seen} />'],
+  }
+  for (const [name, [declarations, press, changed, holder, shown]] of Object.entries(HELD)) {
+    it(`stops the build for iOS and names both: ${name}`, () => {
+      const source = app(declarations, press, shown)
+
+      expect(() => transform(source, { target: 'swift' })).toThrow(`A function of the component changes \`${changed}\``)
+      expect(() => transform(source, { target: 'swift' })).toThrow(holder)
+      expect(warnings('kotlin', source).filter((w) => w.includes(holder) && w.includes(`\`${changed}\``))).toHaveLength(1)
+    })
+  }
+
+  it('says nothing about a value with one name, or about its text', () => {
+    const quiet = [
+      app("const log: string[] = []", "log.push('a'); console.log(log.join(',') + JSON.stringify(log))", '<Text>{() => String(log.length)}</Text>'),
+      app("const log: number[] = []", "log.push(1); console.log(log.map((n) => n + props.id).join(','))"),
+      app("const counts: Record<string, number> = {}", "counts['a'] = (counts['a'] ?? 0) + 1"),
+      app("const user: Row = { id: 'a' }", "user.id = 'b'"),
+      app("const all: Row[] = [{ id: 'a' }]", "all[0].id = 'b'; all.push({ id: 'c' }); console.log(all[0].id)"),
+    ]
+    for (const source of quiet) for (const target of ['swift', 'kotlin'] as const) expect(warnings(target, source)).toEqual([])
+  })
+})
+
+describe('what is named', () => {
+  it('a kept value with the name of a prop', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(warnings(target, app('const rows = [...props.rows]', "rows.push({ id: 'a' })"))).toEqual([expect.stringContaining('the local `rows` has the same name as the prop `rows`')])
+    }
+  })
+
+  it('a held function that reads a prop', () => {
+    const held = [
+      app('const jobs = [() => { console.log(props.id) }]', 'jobs.push(() => { console.log(1) })'),
+      app('const jobs: (() => void)[] = []', 'jobs.push(() => { console.log(props.id) })'),
+    ]
+    for (const source of held) expect(warnings('swift', source)).toEqual([expect.stringContaining('`jobs` holds a function that reads `props.id`')])
+  })
+
+  it('a value that a row makes for itself', () => {
+    const row = '<For each={() => props.rows} by={(r) => r.id}>{(r) => { const seen = new Set<string>(); return <Button onPress={() => { seen.add(r.id) }}>r</Button> }}</For>'
+
+    expect(warnings('kotlin', app('', 'console.log(1)', row))).toEqual([expect.stringContaining('`seen` is made in a callback that shows a row')])
+  })
+
+  it('a list with no type', () => {
+    expect(() => transform(app('const log = []', "log.push('a')"), { target: 'kotlin' })).toThrow('Write it: `const log: string[] = []`')
+  })
+})
+
+describe('an empty list that nothing changes', () => {
+  it('has the type of its annotation', () => {
+    const source = app('const none: Row[] = []', 'console.log(none.length)')
+
+    expect(transform(source, { target: 'swift' }).code).toContain('let none: [Row] = []')
+    expect(transform(source, { target: 'kotlin' }).code).toContain('val none: List<Row> = listOf()')
   })
 })
