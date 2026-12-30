@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { componentsOf, findReadsOnce, hasJsx, report, scannedPackages } from '../../../../../scripts/check-props-follow'
+import { componentsOf, findReadsOnce, hasJsx, namesUsedIn, report, scannedPackages } from '../../../../../scripts/check-props-follow'
 
 const found = (text: string, file = 'packages/x/y/src/a.tsx') => findReadsOnce(file, text).map((f) => `${f.line} ${f.kind} ${f.prop}`)
 const inComponent = (body: string) => found(`function Box(props: BoxProps) {\n${body}\n}`)
@@ -85,6 +85,22 @@ describe('componentsOf', () => {
     const text = 'export function Box() { return <b /> }\nexport const make = () => <b />\nfunction Inner() { return <b /> }\nexport function useBox() {}'
     expect(componentsOf('a.tsx', text)).toEqual(['Box'])
     expect(componentsOf('a.ts', 'export function Box() {}')).toEqual([])
+  })
+
+  it('and those that are a const or stand in a list of exports, under the name for the app', () => {
+    const list = 'function Box() { return <b /> }\nconst _Box = nativeCompat(Box)\nconst Context = createContext()\nexport { _Box as Box, Context }'
+    expect(componentsOf('a.tsx', list)).toEqual(['Box'])
+    expect(componentsOf('a.tsx', "export const Box = () => <b />\nexport const Size = 2\nexport { Row } from './row'")).toEqual(['Box'])
+  })
+})
+
+describe('namesUsedIn', () => {
+  it('gives what the code uses, by the name that is exported', () => {
+    expect(namesUsedIn('a.test.tsx', "import { Math as Formula, Row } from '../x'\nfollows(Formula)\nconst page = <Box />")).toEqual(['follows', 'Math', 'page', 'Box'])
+  })
+
+  it('but not an import, a text, a comment or a key', () => {
+    expect(namesUsedIn('a.test.ts', "import { Box } from '../box'\n// Box\nit('<Box>', { Box: 1 })")).toEqual(['it'])
   })
 })
 

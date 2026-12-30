@@ -13,9 +13,10 @@
 // what `splitProps`, `mergeProps`, `omit` or `pick` make of it. It does NOT see a value on its way through a `const`
 // (`const size = props.size`, `const { size } = props`), which is how a component reads a setting.
 //
-// The follow tests see that too, and more: a row of a list that keeps what it was made with, a part that follows beside a
-// part that does not. So every component that a compiled package exports is in a `*follow*.test.ts` of the package
-// (`@pyreon/test-utils/follows`), or in NOT_SWEPT with a reason.
+// The follow tests see that too, and a part that follows beside a part that does not. So every component that a compiled
+// package exports is used in a `*follow*.test.ts` of the package (`@pyreon/test-utils/follows`), or in NOT_SWEPT with a
+// reason. A row of a list that keeps what it was made with is found by `followsActs` only, for the acts that somebody
+// wrote down: nothing here asks for them.
 //
 // Static: it parses the shipped source, and runs in `validate-fast` in about two seconds.
 
@@ -58,7 +59,7 @@ export const READ_ONCE: Readonly<Record<string, string>> = {
   'packages/ui-system/styler/src/globalStyle.ts#...props': 'a global style is resolved once per mount, and the docs say so: a value that changes is a CSS variable',
 }
 
-/** Exported components of compiled packages that no follow test names: `folder#Name`, with the reason. */
+/** Exported components of compiled packages that no follow test uses: `folder#Name`, with the reason. */
 export const NOT_SWEPT: Readonly<Record<string, string>> = {
   'packages/fundamentals/calendar#Handles': 'a part of the views, which are swept; it takes two functions, not values',
   'packages/fundamentals/command#Virtual': 'the rows of a long <CommandList>, whose test turns it on with virtualizeAfter',
@@ -278,26 +279,58 @@ export function hasJsx(file: string, text: string): boolean {
   return look(parseSync(file, text).program as unknown as Node)
 }
 
-/** The components that a file exports: its functions with a capital letter. Pure: unit-tested. */
-export function componentsOf(file: string, text: string): string[] {
-  if (!file.endsWith('.tsx')) return []
+/** `function Box() {}`, `const Box = () => …` and `const Box = nativeCompat(…)` give `Box`. */
+function functionsMadeBy(statement: Node): string[] {
+  if (isFunction(statement)) return [nameOf(statement.id) ?? '']
+  if (statement.type !== 'VariableDeclaration') return []
 
-  return (parseSync(file, text).program.body as unknown as Node[]).flatMap((statement) => {
-    const made = statement.type === 'ExportNamedDeclaration' ? (statement.declaration as Node | null) : null
-    const name = made !== null && isFunction(made) ? nameOf(made.id) : undefined
+  return (statement.declarations as Node[]).flatMap((one) => {
+    const init = bare(one.init)
+    const isMade = init !== null && (isFunction(init) || (init.type === 'CallExpression' && nameOf(init.callee) === 'nativeCompat'))
 
-    return name !== undefined && /^[A-Z]/.test(name) ? [name] : []
+    return isMade ? [nameOf(one.id) ?? ''] : []
   })
 }
 
-/** The names in the follow tests of a package. */
+/** The components that a file exports: its functions with a capital letter, also `export { _Box as Box }`. Pure: unit-tested. */
+export function componentsOf(file: string, text: string): string[] {
+  if (!file.endsWith('.tsx')) return []
+  const body = parseSync(file, text).program.body as unknown as Node[]
+  const local = new Set(body.flatMap(functionsMadeBy))
+
+  return body
+    .filter(({ type, source }) => type === 'ExportNamedDeclaration' && !source)
+    .flatMap(({ declaration, specifiers }) =>
+      isNode(declaration) ? functionsMadeBy(declaration) : (specifiers as Node[]).filter((one) => local.has(nameOf(one.local) ?? '')).map((one) => nameOf(one.exported) ?? ''),
+    )
+    .filter((name) => /^[A-Z]/.test(name))
+}
+
+/** The names that the code of a test uses, an imported one by the name it is exported with. An import alone, a text and a comment use none. */
+export function namesUsedIn(file: string, text: string): string[] {
+  const body = parseSync(file, text).program.body as unknown as Node[]
+  const imports = body.filter(({ type }) => type === 'ImportDeclaration').flatMap(({ specifiers }) => specifiers as Node[])
+  const exportedAs = new Map(imports.map((one) => [nameOf(one.local), nameOf(one.imported)]))
+  const used = new Set<string>()
+  const visit = (node: Node): void => {
+    if (node.type === 'Identifier' || node.type === 'JSXIdentifier') used.add(node.name as string)
+    for (const child of childrenOf(node)) {
+      const isKey = child === node.key && !node.computed && !node.shorthand
+      if (!isKey) visit(child)
+    }
+  }
+  body.filter(({ type }) => type !== 'ImportDeclaration').forEach(visit)
+
+  return [...used].map((name) => exportedAs.get(name) ?? name)
+}
+
 const namesInFollowTests = (folder: string): Set<string> => {
-  const texts = ['src/tests', 'src/__tests__']
+  const files = ['src/tests', 'src/__tests__']
     .map((dir) => join(folder, dir))
     .filter((dir) => existsSync(dir))
-    .flatMap((dir) => readdirSync(dir).filter((name) => /follow.*\.test\.tsx?$/.test(name)).map((name) => readFileSync(join(dir, name), 'utf8')))
+    .flatMap((dir) => readdirSync(dir).filter((name) => /follow.*\.test\.tsx?$/.test(name)).map((name) => join(dir, name)))
 
-  return new Set(texts.join('\n').match(/\w+/g))
+  return new Set(files.flatMap((file) => namesUsedIn(file, readFileSync(file, 'utf8'))))
 }
 
 function walk(dir: string, out: string[]): void {
@@ -330,7 +363,7 @@ export interface Report {
   readonly files: number
   readonly reads: Finding[]
   readonly notCompiled: string[]
-  /** Exported components of compiled packages that no follow test names. */
+  /** Exported components of compiled packages that no follow test uses. */
   readonly notSwept: string[]
   readonly problems: string[]
 }
