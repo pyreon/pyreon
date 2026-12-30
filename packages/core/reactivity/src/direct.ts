@@ -65,7 +65,7 @@ export function _directFn(this: DirectHost, updater: () => void, isBinding?: tru
 }
 
 /** A run is called only to say where it belongs (`_placeOf`). That is no run. */
-const isAsked = (): boolean => _b.f === 3
+const isAsked = (): boolean => _b.q !== null
 
 /**
  * What `direct()` stores for `updater`, so what a flush queues for it: always the same

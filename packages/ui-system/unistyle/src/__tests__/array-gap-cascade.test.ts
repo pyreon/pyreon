@@ -71,6 +71,7 @@ const mockCss = (strings: TemplateStringsArray, ...vals: any[]) => {
     r += strings[i]
     if (i < vals.length) r += String(vals[i])
   }
+
   return r
 }
 
@@ -84,6 +85,7 @@ const makeMedia = (sorted: string[]) => {
         ? mockCss
         : (s: TemplateStringsArray, ...v: any[]) => `@${bp}{${mockCss(s, ...v)}}`
   }
+
   return media
 }
 
@@ -104,6 +106,7 @@ describe('makeItResponsive — array gap emits the color change at the RIGHT bre
         __PYREON__: { sortedBreakpoints: sorted, media: makeMedia(sorted) },
       },
     }) as unknown[]
+
     return result.map(String).join('\n')
   }
 
@@ -115,6 +118,13 @@ describe('makeItResponsive — array gap emits the color change at the RIGHT bre
     expect(out).toContain('@md{color: blue;}')
     // …and there must be NO `@sm` block emitting blue (the pre-fix bug).
     expect(out).not.toContain('@sm{color: blue;}')
+  })
+
+  it('a gap at the first breakpoint has nothing to inherit', () => {
+    const out = run({ color: [null, 'blue'] })
+    expect(out).not.toContain('color: null')
+    expect(out).toContain('@sm{color: blue;}')
+    expect(out).toBe(run({ color: { sm: 'blue' } }))
   })
 
   it('array and object inputs produce identical emitted CSS', () => {

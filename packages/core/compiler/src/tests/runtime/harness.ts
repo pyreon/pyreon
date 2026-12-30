@@ -71,9 +71,13 @@ export function compileAndMount(
   // import (`_tpl`, `_bind`, `_bindDirect`, `_bindText`, `_applyProps`,
   // etc.) resolves through the parameter binding. Strip the `export`
   // keyword so `App` is in factory scope.
-  const code = compiled
-    .replace(/^\s*import\s*\{[^}]+\}\s*from\s*["']@pyreon\/[^"']+["'];?\s*$/gm, '')
-    .replace(/export\s+function\s+App/, 'function App')
+  const IMPORTS = /^\s*import\s*\{([^}]+)\}\s*from\s*["']@pyreon\/[^"']+["'];?\s*$/gm
+  // An import that gives a helper another name (`trackVisitorChanges as _$trackVisitorChanges`) becomes a constant.
+  const renamed = Array.from(compiled.matchAll(IMPORTS), ([, names]) => names!)
+    .flatMap((names) => Array.from(names.matchAll(/([\w$]+)\s+as\s+([\w$]+)/g)))
+    .map(([, name, local]) => `const ${local} = ${name}\n`)
+    .join('')
+  const code = renamed + compiled.replace(IMPORTS, '').replace(/export\s+function\s+App/, 'function App')
 
   // Union of runtime-dom + reactivity exports + test-supplied context,
   // fed into the factory's parameter list. The compiled code uses these

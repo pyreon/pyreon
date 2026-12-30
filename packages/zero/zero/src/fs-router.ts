@@ -1949,9 +1949,9 @@ export function routesDeclareLoadersSync(routesDir: string, fs: SyncRouteFs, ask
 }
 
 /**
- * Synchronous auto-mode resolution for plugin-factory time (Vite plugin
- * arrays are built before any async hook runs). Reads the routes dir with
- * sync fs — same walk shape as scanRouteFiles. Missing dir → 'ssg'.
+ * What the pages of the app need, plus the files of its API routes
+ * (`auto-mode.ts` decides with both). Synchronous, because Vite's `apply` is:
+ * same walk shape as scanRouteFiles. Missing dir → 'ssg'.
  */
 export function resolveAutoModeSync(
   routesDir: string,
@@ -1961,9 +1961,9 @@ export function resolveAutoModeSync(
   // the built lib is ESM so `require` doesn't exist. The caller
   // (zeroPlugin — server-only) passes the real node:fs.
   fs: Pick<typeof import('node:fs'), 'existsSync' | 'readdirSync' | 'readFileSync' | 'statSync'>,
-): { mode: 'ssr' | 'ssg'; pages: number } {
+): { mode: 'ssr' | 'ssg'; pages: number; apiRoutes: string[] } {
   const all = walkRouteFilesSync(routesDir, fs)
-  if (!all) return { mode: 'ssg', pages: 0 }
+  if (!all) return { mode: 'ssg', pages: 0, apiRoutes: [] }
   const serverFiles = new Set(all.filter((f) => SERVER_LOADER_FILE.test(f)))
   const routes = parseFileRoutes(all.filter((f) => !serverFiles.has(f)))
   const withExports = routes.map((r) => {
@@ -1978,7 +1978,7 @@ export function resolveAutoModeSync(
   })
   const pages = withExports.filter(isPageRoute).length
 
-  return { mode: resolveAutoAppMode(withExports, rules), pages }
+  return { mode: resolveAutoAppMode(withExports, rules), pages, apiRoutes: all.filter((f) => isApiRoute(f)).sort() }
 }
 
 /** One page route with its file-level effective render mode. */
@@ -2424,17 +2424,23 @@ export function everyPageIslandsOnly(
   routes: readonly FileRoute[],
   rules: import('./route-modes').RouteRules | undefined,
 ): boolean {
-  const resolveHydrate = createHydrateResolver(routes, rules)
-  let pages = 0
-  for (const r of routes) {
-    if (r.isLayout || r.isError || r.isLoading) continue
-    const effective = resolveHydrate(r)
-    if (effective?.value !== 'islands') return false
-    if (r.isNotFound && effective.via === 'rule') return false
-    if (!r.isNotFound) pages++
-  }
+  const pages = routes.filter((r) => !r.isLayout && !r.isError && !r.isLoading)
 
-  return pages > 0
+  return pages.some((r) => !r.isNotFound) && pages.every(islandsOnlyPages(routes, rules))
+}
+
+/** Which pages are islands-only. Rules are matched by URL, so none reaches a not-found page. */
+export function islandsOnlyPages(
+  routes: readonly FileRoute[],
+  rules: import('./route-modes').RouteRules | undefined,
+): (page: FileRoute) => boolean {
+  const resolveHydrate = createHydrateResolver(routes, rules)
+
+  return (page) => {
+    const effective = resolveHydrate(page)
+
+    return effective?.value === 'islands' && !(page.isNotFound && effective.via === 'rule')
+  }
 }
 
 /**

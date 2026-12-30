@@ -1,4 +1,6 @@
 import {
+  BOUND,
+  boundElement,
   topLevelDeclarators,
   unwrapTypeLayers,
   type AstNode,
@@ -60,11 +62,8 @@ export const stylerPlugin: CompilerPlugin = {
       kotlin: () => [],
       element(item, element) {
         const definition = item.payload as unknown as StyledComponentIR
-        return {
-          ...element,
-          tag: definition.tag,
-          attrs: [{ kind: 'attr', name: 'style', value: definition.styleObject }, ...element.attrs],
-        }
+
+        return boundElement(definition.tag, definition[BOUND], [{ kind: 'attr', name: 'style', value: definition.styleObject }, ...element.attrs], element.children)
       },
     },
   },

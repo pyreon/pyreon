@@ -1,5 +1,5 @@
 import type { Signal } from '@pyreon/reactivity'
-import { batch } from '@pyreon/reactivity'
+import { batch, effect } from '@pyreon/reactivity'
 import type {
   DefaultError,
   MutateFunction,
@@ -7,10 +7,11 @@ import type {
   MutationObserverOptions,
   MutationObserverResult,
 } from '@tanstack/query-core'
-import type { Flight } from '@pyreon/reactivity/internal'
+import { _lastingWith, type Flight } from '@pyreon/reactivity/internal'
 import { MutationObserver } from '@tanstack/query-core'
 import { _onHookEnd, _useHookClient } from './query-client'
 import { errorOf, makeResultProto } from './result-proto'
+import { watchFailure } from './throw-on-error'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -111,34 +112,44 @@ export function useMutation<
 >(
   options: MutationOptions<TData, TError, TVariables, TContext>,
 ): UseMutationResult<TData, TError, TVariables, TContext> {
+  return _lastingWith(useMutation, options, makeMutation<TData, TError, TVariables, TContext>)
+}
+
+function makeMutation<TData, TError, TVariables, TContext>(
+  options: MutationOptions<TData, TError, TVariables, TContext>,
+  now: () => MutationOptions<TData, TError, TVariables, TContext>,
+): UseMutationResult<TData, TError, TVariables, TContext> {
   // Mount-N baseline. One emit per useMutation hook call.
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.useMutation')
 
   const client = _useHookClient()
-  const { invalidates, ...coreOptions } = options
 
   // Wire auto-invalidation into onSuccess
-  const finalOptions = { ...coreOptions } as MutationObserverOptions<
-    TData,
-    TError,
-    TVariables,
-    TContext
-  >
-  if (invalidates && invalidates.length > 0) {
-    const userOnSuccess = options.onSuccess
-    finalOptions.onSuccess = (data, variables, onMutateResult, context) => {
-      for (const key of invalidates) {
-        // Per invalidateQueries call from useMutation({ invalidates }). Counter
-        // grows with mutationCount × invalidates.length. Each call fans out
-        // to matching queries in the cache and triggers their observerNotify.
-        if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.invalidate')
-        client.invalidateQueries({ queryKey: key })
+  const build = (): MutationObserverOptions<TData, TError, TVariables, TContext> => {
+    const { invalidates, ...coreOptions } = options
+    const finalOptions = coreOptions as MutationObserverOptions<TData, TError, TVariables, TContext>
+    if (invalidates && invalidates.length > 0) {
+      const userOnSuccess = options.onSuccess
+      finalOptions.onSuccess = (data, variables, onMutateResult, context) => {
+        for (const key of invalidates) {
+          // Per invalidateQueries call from useMutation({ invalidates }). Counter
+          // grows with mutationCount × invalidates.length. Each call fans out
+          // to matching queries in the cache and triggers their observerNotify.
+          if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('query.invalidate')
+          client.invalidateQueries({ queryKey: key })
+        }
+        userOnSuccess?.(data, variables, onMutateResult, context)
       }
-      userOnSuccess?.(data, variables, onMutateResult, context)
     }
+
+    return finalOptions
   }
 
-  const observer = new MutationObserver<TData, TError, TVariables, TContext>(client, finalOptions)
+  const observer = new MutationObserver<TData, TError, TVariables, TContext>(client, build())
+  // Those of a later run of the body.
+  effect(() => {
+    if (now() !== options) observer.setOptions(build())
+  })
 
   // Lazy signal slots — see use-query.ts for the pattern. useMutation observers
   // fire their subscribe callback on each mutate() lifecycle transition (pending
@@ -157,6 +168,7 @@ export function useMutation<
     isIdle?: Signal<boolean>
   } = {}
 
+  const checkFailure = watchFailure(observer)
   const unsub = observer.subscribe((r) => {
     batch(() => {
       if (slots.result) slots.result.set(r)
@@ -168,6 +180,7 @@ export function useMutation<
       if (slots.isError) slots.isError.set(r.isError)
       if (slots.isIdle) slots.isIdle.set(r.isIdle)
     })
+    checkFailure()
   })
 
   _onHookEnd(client, unsub)

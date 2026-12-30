@@ -88,6 +88,8 @@ const FadeDiv = kinetic('div').preset(fade)
 <FadeDiv show={isOpen}>Content</FadeDiv>
 ```
 
+While it leaves, the content rests: nothing in it runs until the leave is cancelled or over. This holds in all modes.
+
 ### Collapse
 
 Height animation with `overflow: hidden`. Measures `scrollHeight` automatically.

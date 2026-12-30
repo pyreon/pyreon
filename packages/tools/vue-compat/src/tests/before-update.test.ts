@@ -101,3 +101,21 @@ describe('onBeforeUpdate()', () => {
     expect(() => onBeforeUpdate(() => {})).not.toThrow()
   })
 })
+
+describe('onUpdated()', () => {
+  it('runs once for several writes that only the page reads', async () => {
+    let other!: Ref<number>
+    await show(() => {
+      n = ref(1)
+      other = ref(1)
+      onUpdated(() => void lines.push(`updated: ${el.textContent}`))
+
+      return () => h('b', null, `${n.value} ${other.value}`)
+    })
+    n.value = 2
+    other.value = 2
+    other.value = 3
+    await settle()
+    expect(lines).toEqual(['updated: 2 3'])
+  })
+})

@@ -1363,4 +1363,5 @@ The main entry never imports the TypeScript compiler API. The TypeScript-backed 
 | `@pyreon/compiler/diagnose` | `diagnoseError`, `ERROR_PATTERNS` — TypeScript-free, safe for browser bundles |
 | `@pyreon/compiler/plain` | The Plain Mode pre-pass alone |
 | `@pyreon/compiler/fs-route-convention` | The fs-route helpers alone |
+| `@pyreon/compiler/jsx-auto-imports` | `JSX_AUTO_IMPORTS`: the elements a `.tsx` file uses without an import |
 | `@pyreon/compiler/build-output` | `isBuildOutput`: which folders the Pyreon tools skip as build output |

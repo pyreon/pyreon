@@ -60,6 +60,7 @@
   },
   "devDependencies": {
     "@pyreon/ai-guidance": "workspace:*",
+    "@pyreon/ansi": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",

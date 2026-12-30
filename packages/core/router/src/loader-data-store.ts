@@ -1,5 +1,5 @@
 import { _jsxPath } from '@pyreon/core/internal'
-import type { ResolvedRoute, RouteRecord, RouterInstance } from './types'
+import type { LoaderAnswer, ResolvedRoute, RouteRecord, RouterInstance } from './types'
 
 // What a record's loader came to is told by the two maps, never by the value (#5408):
 //
@@ -11,22 +11,31 @@ import type { ResolvedRoute, RouteRecord, RouterInstance } from './types'
 export const hasLoader = (record: RouteRecord): boolean => !!(record.loader || record.serverLoader || record.hasServerLoader)
 
 /**
- * Store a loader result together with the loader key it was loaded FOR.
+ * Keep what the loader of `record` came to, together with the loader key it was
+ * loaded FOR: RouterView's data cell accepts a stored value only when its key
+ * matches the key of the route it is showing (#4814).
  *
- * A navigation writes the next page's data before the route switches (and,
- * under a View Transition, the switch waits for the transition callback). A
- * reader keyed only on "the record at this depth" would see that data on the
- * page still on screen. RouterView's data cell accepts a stored value only when
- * its key matches the key of the route it is showing (#4814).
+ * A navigation has the answers of its loaders to itself (`_loaded`) until it
+ * commits: the page on screen keeps its own data as long as it is on screen,
+ * and for good when the navigation ends without a commit.
  */
 export function setLoaderData(
   router: RouterInstance,
   record: RouteRecord,
-  route: Pick<ResolvedRoute, 'path' | 'params' | 'query'>,
+  route: Pick<ResolvedRoute, 'path' | 'params' | 'query' | '_loaded'>,
   value: unknown,
+  hasFailed = false,
 ): void {
-  router._loaderData.set(record, value)
-  router._loaderDataKeys.set(record, router._loaderKeyOf(record, route))
+  const answer = { key: router._loaderKeyOf(record, route), value, hasFailed }
+  if (route._loaded) route._loaded.set(record, answer)
+  else storeAnswer(router, record, answer)
+}
+
+/** Put an answer where the views read it. */
+export function storeAnswer(router: RouterInstance, record: RouteRecord, { key, value, hasFailed }: LoaderAnswer): void {
+  router._loaderDataKeys.set(record, key)
+  if (hasFailed) router._loaderData.delete(record)
+  else router._loaderData.set(record, value)
 }
 
 /**

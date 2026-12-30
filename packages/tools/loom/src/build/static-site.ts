@@ -17,10 +17,9 @@
  *    relative path escapes upward — `../../../../../../…` — which rolldown
  *    rejects outright. Both root and outDir go through `realpathSync`.
  *
- * 2. THE MODE IS DECLARED, NEVER INFERRED. zero's `mode: 'auto'` resolves the
- *    routes directory at plugin-factory time from `process.cwd()`. This app
- *    lives inside the installed package while cwd is the user's own repo, so
- *    inference would scan THEIR `src/routes`. `mode: 'ssg'` is explicit.
+ * 2. THE MODE IS DECLARED, NEVER INFERRED. A static host serves the site, so a
+ *    view that would need a server has to stop the build. `mode: 'ssg'` does
+ *    that; `mode: 'auto'` would build a server for it.
  *
  * 3. THE REPORT IS A VIRTUAL MODULE, not a loader. Every view renders from the
  *    same scan, so five per-route loaders would re-derive identical data five
@@ -31,6 +30,7 @@
 import { existsSync, realpathSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isPackageMissing } from '@pyreon/ansi/missing-package'
 import type { LoomReport } from '../core/types'
 
 const REPORT_ID = 'virtual:loom/report'
@@ -82,11 +82,13 @@ export async function buildStaticSite(options: BuildOptions): Promise<string> {
     build = ((await import('vite')) as unknown as { build: typeof build }).build
     const p = (await import('@pyreon/vite-plugin')) as unknown as { default?: typeof pyreon }
     const z = (await import('@pyreon/zero/server')) as unknown as { default?: typeof zero }
-    if (typeof p.default !== 'function' || typeof z.default !== 'function') throw new Error('[Pyreon] no factory')
+    if (typeof p.default !== 'function' || typeof z.default !== 'function') {
+      throw new Error('[Pyreon] loom build: @pyreon/vite-plugin or @pyreon/zero/server did not export a plugin factory')
+    }
     pyreon = p.default
     zero = z.default
-  } catch {
-    throw new Error(NO_BUILD_DEPS)
+  } catch (error) {
+    throw isPackageMissing(error, 'vite', '@pyreon/vite-plugin', '@pyreon/zero') ? new Error(NO_BUILD_DEPS, { cause: error }) : error
   }
 
   const reportJson = JSON.stringify(options.report)

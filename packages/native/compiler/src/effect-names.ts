@@ -1,6 +1,7 @@
 // What a name in the body of an effect stands for: a signal, a function with a body to go into, a store, or something that
 // is not in the source. `effect-deps.ts` asks this while it follows what the effect does.
 
+import { madeIdentifier } from './binding'
 import { pluginItemScopes } from './registry-lookup'
 import { unwrap } from './value-alias'
 import type { MemberEmitScope } from './emit-context'
@@ -140,7 +141,7 @@ export class EffectNames {
   ) {
     this.own = byName(c.decls)
     this.component = this.scope(this.namesOfFile(file))
-    const here = (name: string): Bound => this.place({ expr: { kind: 'identifier', name } })
+    const here = (name: string): Bound => this.place({ expr: madeIdentifier(name) })
     // A prop the component took apart is a plain value, and a function among them has its body somewhere else.
     if (c.propsParamName === undefined) for (const p of c.props) this.component.declare(p.name, UNKNOWN)
     else this.component.declare(c.propsParamName, here(c.propsParamName))
@@ -228,7 +229,7 @@ export class EffectNames {
     this.files.set(of, names)
     for (const item of of.items) {
       if (item.external !== true) this.homes.set(item.payload, of)
-      names.declare(item.name, this.place({ expr: { kind: 'identifier', name: item.name }, item }))
+      names.declare(item.name, this.place({ expr: madeIdentifier(item.name), item }))
     }
     for (const decl of of.state) names.declare(decl.name, this.one({ kind: 'state', file: of, decl }))
     for (const [name, home] of of.imported) {

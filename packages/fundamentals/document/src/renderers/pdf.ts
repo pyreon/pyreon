@@ -2,6 +2,7 @@ import { isServer } from '@pyreon/reactivity'
 import { sanitizeHref } from '../sanitize'
 import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getInlineRuns, getTextContent, hasLinkRun, warnUnknownNodeType } from '../nodes'
+import { loadLibrary } from './library'
 
 /**
  * PDF renderer — lazy-loads pdfmake on first use.
@@ -354,16 +355,10 @@ function loadPdfMake(): Promise<any> {
 
 async function loadPdfMakeUncached(): Promise<any> {
   const server = hasNodeBuiltins()
-  let pdfMakeModule: any
-  let pdfFontsModule: any
-  try {
-    pdfMakeModule = server ? await import('pdfmake') : await import('pdfmake/build/pdfmake')
-    pdfFontsModule = await import('pdfmake/build/vfs_fonts')
-  } catch {
-    throw new Error(
-      '[@pyreon/document] PDF renderer requires "pdfmake" package. Install it: bun add pdfmake (or npm/pnpm/yarn)',
-    )
-  }
+  const pdfMakeModule: any = await loadLibrary('PDF', 'pdfmake', () =>
+    server ? import('pdfmake') : import('pdfmake/build/pdfmake'),
+  )
+  const pdfFontsModule: any = await loadLibrary('PDF', 'pdfmake', () => import('pdfmake/build/vfs_fonts'))
 
   // Resolve the actual exports (handle .default for ESM wrappers). Both
   // builds export a singleton instance; ESM interop may wrap it in an extra

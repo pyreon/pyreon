@@ -1,6 +1,7 @@
 import type { Signal } from '@pyreon/reactivity'
-import { effect, signal } from '@pyreon/reactivity'
-import type { Mutation, MutationFilters, MutationState } from '@tanstack/query-core'
+import { signal } from '@pyreon/reactivity'
+import { _lastingOn } from '@pyreon/reactivity/internal'
+import { type Mutation, type MutationFilters, type MutationState, replaceEqualDeep } from '@tanstack/query-core'
 import { _onCacheChange, _useHookClient } from './query-client'
 
 export interface UseMutationStateOptions<TResult = MutationState> {
@@ -29,24 +30,26 @@ export interface UseMutationStateOptions<TResult = MutationState> {
 export function useMutationState<TResult = MutationState>(
   options: () => UseMutationStateOptions<TResult> = () => ({}),
 ): Signal<TResult[]> {
+  return _lastingOn(useMutationState, options, makeMutationState<TResult>)
+}
+
+function makeMutationState<TResult>(
+  follow: (use: (options: UseMutationStateOptions<TResult>) => void) => void,
+): Signal<TResult[]> {
   const client = _useHookClient()
   const cache = client.getMutationCache()
-
-  const snapshot = (): TResult[] => {
-    const opts = options()
-    return cache
-      .findAll(opts.filters)
-      .map((m) => (opts.select ? opts.select(m) : (m.state as unknown as TResult)))
+  const states = signal<TResult[]>([])
+  let wanted: UseMutationStateOptions<TResult> = {}
+  const look = (): void => {
+    const { filters, select = (mutation: Mutation) => mutation.state as unknown as TResult } = wanted
+    // The same array for the same content: an event of another mutation tells nobody.
+    states.update((last) => replaceEqualDeep(last, cache.findAll(filters).map((mutation) => select(mutation))))
   }
-
-  const sig = signal<TResult[]>([])
-  // Seed + re-snapshot when reactive filters/select change.
-  effect(() => {
-    options() // track reactive options
-    sig.set(snapshot())
+  follow((options) => {
+    wanted = options
+    look()
   })
-  // Re-snapshot on any mutation-cache change.
-  _onCacheChange(client, cache, () => sig.set(snapshot()))
+  _onCacheChange(client, cache, look)
 
-  return sig
+  return states
 }

@@ -1,4 +1,5 @@
 import { assertPluginShape } from '../plugin-shape'
+import { madeIdentifier } from '../binding'
 import { createCompiler } from '../compiler'
 import type { CompilerPlugin } from '../plugin'
 import type { DeclEmitter } from '../call-lowering'
@@ -9,7 +10,7 @@ import type { ExprIR, ExtDecl, ExtModuleItem } from '../types'
 
 const member = (name: string, property: string): ExprIR => ({
   kind: 'member',
-  object: { kind: 'identifier', name },
+  object: madeIdentifier(name),
   property,
 })
 const scoped = (name: string): ExtDecl => ({
@@ -123,15 +124,15 @@ describe('plugin callback and native field bindings', () => {
       },
     }
     function check(d: ExtDecl, ctx: EmitContext): string {
-      expect(ctx.inferType({ kind: 'identifier', name: 'temp' }).kind).toBe('unknown')
+      expect(ctx.inferType(madeIdentifier('temp')).kind).toBe('unknown')
       expect(() =>
         ctx.withBindings(
           [{ name: 'temp', type: { kind: 'string' }, declaration: scoped('temp') }],
           () => {
             observed.push(ctx.expr(member('temp', 'test')))
-            expect(ctx.inferType({ kind: 'identifier', name: 'temp' }).kind).toBe('string')
+            expect(ctx.inferType(madeIdentifier('temp')).kind).toBe('string')
             ctx.withBindings([{ name: 'temp' }], () => {
-              expect(ctx.inferType({ kind: 'identifier', name: 'temp' }).kind).toBe('unknown')
+              expect(ctx.inferType(madeIdentifier('temp')).kind).toBe('unknown')
               observed.push(ctx.expr(member('temp', 'test')))
             })
             observed.push(ctx.expr(member('temp', 'test')))
@@ -140,7 +141,8 @@ describe('plugin callback and native field bindings', () => {
         ),
       ).toThrow('scope failed')
       observed.push(ctx.expr(member('temp', 'test')))
-      expect(ctx.inferType({ kind: 'identifier', name: 'temp' }).kind).toBe('unknown')
+      expect(ctx.inferType(madeIdentifier('temp')).kind).toBe('unknown')
+
       return ctx.target === 'swift' ? box.swift(d, ctx) : (box.kotlin(d, ctx) as string)
     }
     const c = createCompiler({
@@ -185,7 +187,7 @@ describe('plugin callback and native field bindings', () => {
         {
           kind: 'let',
           name: 'text',
-          expr: { kind: 'member', object: { kind: 'identifier', name: '__p0' }, property: 'text' },
+          expr: { kind: 'member', object: madeIdentifier('__p0'), property: 'text' },
         },
       ]),
     })

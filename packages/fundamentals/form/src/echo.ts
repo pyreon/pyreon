@@ -51,7 +51,7 @@ export interface FormEchoSource {
 type Named<TBag> = Omit<TBag, 'name'> & { name: string }
 
 /** Binds a field like `form.register(field, options)`, filled with its posted value and always named. */
-export interface FormEchoBinder<TValues extends Record<string, unknown>> {
+export interface FormEchoBinder<TValues extends object> {
   <K extends keyof TValues & string>(field: K, options: { type: 'checkbox' }): Named<FieldRegisterCheckboxProps>
   <K extends keyof TValues & string>(field: K, options: { type: 'file' }): Named<FieldRegisterFileProps>
   /** Never filled, whatever the field is called. */
@@ -75,7 +75,7 @@ function postedNumber(posted: string): number | undefined {
  * a `type: 'password'` and a secret get their name only and come back as the
  * form starts them.
  */
-export function formEcho<TValues extends Record<string, unknown>>(
+export function formEcho<TValues extends object>(
   form: FormState<TValues>,
   source: FormEchoSource | undefined,
 ): FormEchoBinder<TValues> {
