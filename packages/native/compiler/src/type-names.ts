@@ -158,6 +158,9 @@ function declaredBy(body: readonly Node[]): FileNames {
   return { types, enums, values, imports, exports, everythingOf }
 }
 
+/** One declaration of the app. */
+const keyOf = (path: string, name: string): string => `${pathKey(path)}#${name}`
+
 /** The names of the app's file at `path`. */
 const namesAt = (path: string, index: ModuleIndex): FileNames => index.memo(`names-at\0${pathKey(path)}`, () => declaredBy(statementsOf({ path, source: index.readModule(path) ?? '' })))
 
@@ -166,7 +169,7 @@ const namesAt = (path: string, index: ModuleIndex): FileNames => index.memo(`nam
  * (`export const Row = Card`) is a declaration here, unlike in what the index resolves.
  */
 function declarationOf(path: string, name: string, index: ModuleIndex, seen = new Set<string>()): { path: string; name: string } | undefined {
-  const key = `${pathKey(path)}#${name}`
+  const key = keyOf(path, name)
   if (seen.has(key)) return undefined
   seen.add(key)
   const file = namesAt(path, index)
@@ -252,20 +255,66 @@ function namedByFile(shared: string, types: readonly OneType[], taken: ReadonlyS
   return names
 }
 
-function typeNames(files: readonly AppFile[], target: string): TypeNames {
-  // The text answers for almost every app. Only a type whose name comes twice, or is no native one, takes the parser.
-  const texts = files.map((file) => ({ file, types: new Set(namesIn(file.source, DECLARES_TYPE)), values: new Set(namesIn(file.source, DECLARES_VALUE)) }))
+/** The app's names in native code, while they are given: each type and constant by `keyOf`. */
+class NamesGiven {
+  readonly types = new Map<string, string>()
+  readonly values = new Map<string, string>()
+
+  /** `taken`: what a new name cannot be. `others`: the names that native code has another one for. */
+  constructor(
+    private readonly taken: Set<string>,
+    readonly others: Set<string>,
+  ) {}
+
+  /** Give `types`, which would all be `native`, a name each. A component or a function can have it already (`isTaken`). */
+  addTypes(native: string, types: readonly OneType[], isTaken: boolean): void {
+    const only = types.length === 1 ? types[0] : keeperOf(native, types)
+    const keeper = isTaken ? undefined : only
+    const byFile = namedByFile(native, types.filter((type) => type !== keeper), this.taken)
+    for (const type of types) {
+      const name = byFile.get(type) ?? native
+      this.types.set(keyOf(type.path, type.name), name)
+      this.taken.add(name)
+      if (name !== type.name) this.others.add(type.name)
+    }
+  }
+
+  /** Give the value `name` of the file at `path` its name with `end`, and a number where that one is taken. */
+  addValue(path: string, name: string, end: string): void {
+    const wanted = `${localBase(name)}${end}`
+    let native = wanted
+    for (let number = 2; this.taken.has(native); number++) native = `${wanted}${number}`
+    this.taken.add(native)
+    this.values.set(keyOf(path, name), native)
+    this.others.add(name)
+  }
+}
+
+interface FileText {
+  readonly file: AppFile
+  readonly types: ReadonlySet<string>
+  readonly values: ReadonlySet<string>
+}
+
+/**
+ * The files in which a type has a name that comes twice in the app or is no native one, parsed. The text answers for
+ * almost every app.
+ */
+function filesToName(texts: readonly FileText[], target: string): { readonly path: string; readonly names: FileNames }[] {
   const times = new Map<string, number>()
   for (const { types } of texts) for (const name of types) times.set(nativeName(name, target), (times.get(nativeName(name, target)) ?? 0) + 1)
   const isType = (name: string): boolean => times.has(nativeName(name, target))
   const inValues = new Set(texts.flatMap(({ values }) => [...values].filter(isType).map((name) => nativeName(name, target))))
   const isShared = (native: string): boolean => times.get(native)! > 1 || inValues.has(native)
-  const parsed = texts
+
+  return texts
     .filter(({ types, values }) => [...types].some((name) => nativeName(name, target) !== name || isShared(nativeName(name, target))) || [...values].some(isType))
     .map(({ file }) => ({ path: file.path, names: declaredBy(statementsOf(file)) }))
+}
 
-  // A constant does not keep a type from its name.
-  const values = new Set(parsed.flatMap(({ names }) => [...names.values].flatMap(([name, { isConstant }]) => (isConstant ? [] : [name]))))
+function typeNames(files: readonly AppFile[], target: string): TypeNames {
+  const texts = files.map((file) => ({ file, types: new Set(namesIn(file.source, DECLARES_TYPE)), values: new Set(namesIn(file.source, DECLARES_VALUE)) }))
+  const parsed = filesToName(texts, target)
   const byName = new Map<string, OneType[]>()
   for (const { path, names } of parsed) {
     for (const [name, isExported] of names.types) {
@@ -274,37 +323,21 @@ function typeNames(files: readonly AppFile[], target: string): TypeNames {
     }
   }
   const taken = new Set([...byName.keys(), ...(parsed.length === 0 ? [] : files.flatMap(({ source }) => source.match(WORDS) ?? []))])
-  const nativeOf = new Map<string, string>()
-  const nativeOfValue = new Map<string, string>()
-  const others = new Set(files.flatMap(({ source }) => namesIn(source, EXPORT_LISTS).flatMap((list) => namesIn(list, /\bas\s+([\p{ID_Continue}$]+)/gu))))
-  for (const [native, types] of byName) {
-    const keeper = values.has(native) ? undefined : types.length === 1 ? types[0] : keeperOf(native, types)
-    const byFile = namedByFile(native, types.filter((type) => type !== keeper), taken)
-    for (const type of types) {
-      const name = byFile.get(type) ?? native
-      nativeOf.set(`${pathKey(type.path)}#${type.name}`, name)
-      taken.add(name)
-      if (name !== type.name) others.add(type.name)
-    }
-  }
+  const others = files.flatMap(({ source }) => namesIn(source, EXPORT_LISTS).flatMap((list) => namesIn(list, /\bas\s+([\p{ID_Continue}$]+)/gu)))
+  const given = new NamesGiven(taken, new Set(others))
+  // A constant does not keep a type from its name.
+  const values = new Set(parsed.flatMap(({ names }) => [...names.values].flatMap(([name, { isConstant }]) => (isConstant ? [] : [name]))))
+  for (const [native, types] of byName) given.addTypes(native, types, values.has(native))
   for (const { path, names } of parsed) {
-    for (const [name, { isConstant }] of names.values) {
-      if (!isConstant || !byName.has(nativeName(name, target))) continue
-      const stem = `${localBase(name)}Value`
-      let native = stem
-      for (let number = 2; taken.has(native); number++) native = `${stem}${number}`
-      taken.add(native)
-      nativeOfValue.set(`${pathKey(path)}#${name}`, native)
-      others.add(name)
-    }
+    for (const [name, { isConstant }] of names.values) if (isConstant && byName.has(nativeName(name, target))) given.addValue(path, name, 'Value')
   }
   const inTexts = new Map(texts.map(({ file, types }) => [pathKey(file.path), types]))
 
   return {
-    others,
+    others: given.others,
     hasDefault: texts.some(({ file, types }) => [...file.source.matchAll(DEFAULT_EXPORTS)].some(([, name, listed]) => types.has((name ?? listed)!))),
-    ofValue: (path, name) => nativeOfValue.get(`${pathKey(path)}#${name}`),
-    of: (path, name) => nativeOf.get(`${pathKey(path)}#${name}`) ?? (inTexts.get(pathKey(path))?.has(name) === true ? name : undefined),
+    ofValue: (path, name) => given.values.get(keyOf(path, name)),
+    of: (path, name) => given.types.get(keyOf(path, name)) ?? (inTexts.get(pathKey(path))?.has(name) === true ? name : undefined),
   }
 }
 
