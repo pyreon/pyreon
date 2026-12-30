@@ -257,7 +257,7 @@ A schema without `defineSearch` around it is a type error, so TypeScript finds e
 - **Themes and keyframes.** Every CSS property has a key in the theme, and a theme can set a CSS variable: `'--gap': '8px'`. TypeScript accepts what `keyframes` returns inside `css` and `styled`.
 - **Menus and dialogs.** A layer of `Overlay` without a width of its own stands in its place from the first frame, and a field in it that takes the focus no longer scrolls the page. Its `trigger` can be a plain `<button>`.
 - **Charts.** Bars and areas start at zero, also when all values are negative. Names are no longer cut or drawn on top of each other. The nodes of a `<GraphChart>` spread over the chart; in a large one they were bunched in the middle.
-- **Flow diagrams.** Adding 50 nodes to a diagram of 500 is 2.4 times as fast. Two diagrams on one page each keep their own background, and `<Controls>` follows its props.
+- **Flow diagrams.** New nodes are measured together, not one by one. Two diagrams on one page each keep their own background, and `<Controls>` follows its props.
 - **On a phone.** Toasts fit the screen and show a long text as a whole. Their buttons, and those of the calendar's toolbar, are large enough for a finger.
 - **Islands.** An island that sets a title of its own leaves the description, the canonical link and everything else in the head of a static page as it was.
 - **Searches and requests with a body.** Two searches of `@pyreon/feature` with different `params` each keep their own result. On the web, so do two queries of `@pyreon/http` that send different bodies to one address.
@@ -282,8 +282,6 @@ What we repaired costs something again. These are the same small production buil
 | an app that hydrates | 23,897 B | |
 | a small Zero app, what its first page loads | 38,015 B | |
 | a counter in React mode | 24,957 B | |
-
-In speed, most things are where they were. We ran our own tests twice against 0.61.1, in Chromium on an M3 Max, and most steps take the same time. Adding those 50 nodes to a flow diagram went from 14.3 to 5.9 ms. Other steps take a little longer: for example a page change by 2 to 16 µs, because the router asks the page you leave first, dragging a node in a large flow diagram by about 5 %, and the first drawing of a line chart by about 3 %, because slanted names are measured one by one now, so that none is cut.
 
 There are no new speed numbers against other frameworks in this post. Where others are ahead of us, in the memory of a deep tree or in making a signal, for example, the [benchmarks](https://pyreon.dev/docs/benchmarks) say so.
 
