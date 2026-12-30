@@ -65,7 +65,7 @@ export function Mermaid(props: MermaidProps): VNodeChild {
         const rendered = svg()
 
         return rendered === undefined ? (
-          <pre class="pyreon-mermaid__source"><code>{source()}</code></pre>
+          <pre class="pyreon-mermaid__source"><code>{() => source()}</code></pre>
         ) : (
           <div class="pyreon-mermaid__rendered" dangerouslySetInnerHTML={{ __html: rendered }} />
         )

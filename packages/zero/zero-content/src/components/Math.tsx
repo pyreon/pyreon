@@ -63,7 +63,7 @@ export function Math(props: MathProps): VNodeChild {
         const rendered = html()
 
         return rendered === undefined ? (
-          <code class="pyreon-math__source">{source()}</code>
+          <code class="pyreon-math__source">{() => source()}</code>
         ) : (
           <span class="pyreon-math__rendered" dangerouslySetInnerHTML={{ __html: rendered }} />
         )
