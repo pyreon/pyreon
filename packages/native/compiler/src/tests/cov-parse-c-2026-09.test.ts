@@ -805,27 +805,16 @@ describe('parse.ts — tryDeclFromCreateTableState', () => {
     expect(r.code).toContain('"name"')
   })
 
-  // An entry the plugin cannot read is refused by name; it used to be skipped, which gave a table
-  // with fewer columns than the web one.
-  it('refuses a spread in the options instead of skipping it', () => {
-    expect(
-      warn(swift(tableApp(`{ data: () => rows(), ...rest, columns: [{ id: 'name' }] }`))),
-    ).toContain('createTableState declaration `t`: a spread in the options cannot be read')
+  // An option that the source does not give stops the build: without it the table sorts and filters by something else.
+  it('refuses a spread that the source does not give', () => {
+    expect(() => swift(tableApp(`{ data: () => rows(), ...rest, columns: [{ id: 'name' }] }`))).toThrow('createTableState `t`: its options are not an object that the source gives')
   })
 
-  it('warns for a non-object config, a block-body data, and no string-id column', () => {
-    expect(warn(swift(tableApp('cfg')))).toContain(
-      'argument must be an object literal { data, columns, pageSize }',
-    )
-    expect(
-      warn(swift(tableApp(`{ data: () => { return rows() }, columns: [{ id: 'a' }] }`))),
-    ).toContain('`data` must be an expression-body getter')
-    expect(
-      warn(swift(tableApp(`{ data: () => rows(), pageSize: p, columns: [{ id: 'a' }] }`))),
-    ).toContain('`pageSize` must be a whole-number literal')
-    expect(warn(swift(tableApp(`{ data: () => rows(), columns: [] }`)))).toContain(
-      'needs at least one `columns: [{ id }]` entry',
-    )
+  it('refuses options that are no object, and lowers statements, an expression and an empty list', () => {
+    expect(() => swift(tableApp('cfg'))).toThrow('its options are not an object that the source gives')
+    expect(swift(tableApp(`{ data: () => { return rows() }, columns: [{ id: 'a' }] }`)).code).toContain('t.setData {')
+    expect(swift(tableApp(`{ data: () => rows(), pageSize: rows().length, columns: [{ id: 'a' }] }`)).code).toContain('pageSize: Int(rows.count)')
+    expect(swift(tableApp(`{ data: () => rows(), columns: [] }`)).code).toContain('(columns: [])')
   })
 })
 
@@ -1090,12 +1079,12 @@ describe('parse.ts — computed-expression keys are named by every literal-confi
     expect(warnings).toContain('`[a + b] (computed key)`')
   })
 
-  it('createTableState: a computed config or column key declines the table', () => {
+  it('createTableState: a computed config or column key stops the build', () => {
     for (const cfg of [
       `{ [a + b]: 1, data: () => rows(), columns: [{ id: 'name' }] }`,
       `{ data: () => rows(), columns: [{ [a + b]: 'x', id: 'name' }] }`,
     ]) {
-      expect(extDecl(declsOf(tableApp(cfg)), 'table-state')).toBeUndefined()
+      expect(() => declsOf(tableApp(cfg))).toThrow('one of its keys is only known when the app runs')
     }
     const ok = extDecl(
       declsOf(tableApp(`{ data: () => rows(), columns: [{ id: 'name' }] }`)),
@@ -1167,10 +1156,8 @@ describe('parse.ts — createFlow residual arms', () => {
 })
 
 describe('parse.ts — createTableState / useSortable residual arms', () => {
-  it('a FunctionExpression data getter (always a block body) is not an expression-body getter', () => {
-    expect(
-      warn(swift(tableApp(`{ data: function () { return rows() }, columns: [{ id: 'a' }] }`))),
-    ).toContain('`data` must be an expression-body getter')
+  it('a FunctionExpression getter gives a table its rows; useSortable wants an expression body', () => {
+    expect(swift(tableApp(`{ data: function () { return rows() }, columns: [{ id: 'a' }] }`)).code).toContain('t.setData {')
     expect(
       warn(
         swift(
@@ -1182,10 +1169,8 @@ describe('parse.ts — createTableState / useSortable residual arms', () => {
     ).toContain('`items` must be an expression-body getter')
   })
 
-  it('a non-array `columns` is refused by name', () => {
-    expect(warn(swift(tableApp('{ data: () => rows(), columns: cols }')))).toContain(
-      '`columns` must be an array literal of `{ id }` objects',
-    )
+  it('`columns` that the source does not give stop the build', () => {
+    expect(() => swift(tableApp('{ data: () => rows(), columns: cols }'))).toThrow('`columns` is not a list that the source gives')
   })
 })
 

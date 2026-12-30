@@ -89,21 +89,17 @@ describe('createTableState — Kotlin lowering', () => {
   })
 })
 
-describe('createTableState — warns (silent-drop) outside the v1 shape', () => {
+describe('createTableState — without a part of its options', () => {
   const base = (cfg: string) =>
     `import { signal } from '@pyreon/reactivity'\nimport { createTableState } from '@pyreon/table'\nimport { Stack, Text } from '${P}'\nexport function C(){ const rows = signal([{ id: 1 }]); const t = createTableState(${cfg}); return (<Stack><Text>{t.filteredCount()}</Text></Stack>) }`
 
-  it('warns when `data` is not an expression-body getter', () => {
-    const r = transform(base(`{ columns: [{ id: 'id' }] }`), { target: 'swift' })
-    expect(
-      (r.warnings ?? []).some((w) => w.includes('createTableState') && w.includes('data')),
-    ).toBe(true)
+  it('stops the build when there is no `data`', () => {
+    expect(() => transform(base(`{ columns: [{ id: 'id' }] }`), { target: 'swift' })).toThrow(/createTableState `t`: it has no `data`/)
   })
 
-  it('warns when there are no columns', () => {
+  it('lowers without columns: the web needs none either', () => {
     const r = transform(base(`{ data: () => rows() }`), { target: 'swift' })
-    expect(
-      (r.warnings ?? []).some((w) => w.includes('createTableState') && w.includes('columns')),
-    ).toBe(true)
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('>(columns: [])')
   })
 })

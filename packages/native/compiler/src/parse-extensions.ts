@@ -1,4 +1,4 @@
-import type { ComponentIR, DeclIR, ExprIR, TypeIR } from './types'
+import type { ComponentIR, DeclIR, ExprIR, StructIR, TypeIR } from './types'
 
 /**
  * What a plugin's {@link ParseRefinement} may edit: the freshly parsed

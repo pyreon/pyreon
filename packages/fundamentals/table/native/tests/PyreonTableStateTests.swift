@@ -41,7 +41,7 @@ struct PyreonTableStateTests {
         let t = makeTable(seed)
         check(t.rows().map { $0.name } == ["Ada", "Linus", "Grace", "alan"], "unsorted order")
         t.toggleSort("name")
-        check(t.sortDirection == .asc, "asc after first toggle")
+        check(t.sortDirection == "asc", "asc after first toggle")
         check(t.rows().map { $0.name } == ["Ada", "alan", "Grace", "Linus"], "asc case-insensitive")
         t.toggleSort("name")
         check(t.rows().map { $0.name } == ["Linus", "Grace", "alan", "Ada"], "desc")
@@ -105,6 +105,52 @@ struct PyreonTableStateTests {
         check(!s.isSelected("1"), "deselected")
         s.clearSelection()
         check(s.selectedIds().isEmpty, "cleared")
+
+        // 7. A column without an accessor, and an id that no column has, show the row's field of that name.
+        let open = PyreonTableState<Row>(
+            data: { seed },
+            columns: [PyreonTableColumn(id: "name")],
+            field: { row, id in id == "name" ? .string(row.name) : id == "age" ? .number(Double(row.age)) : .none }
+        )
+        open.toggleSort("age")
+        check(open.rows().map { $0.id } == [1, 4, 3, 2], "sorted by a field that is no column")
+        open.toggleSort("missing")
+        check(open.rows().map { $0.id } == [1, 2, 3, 4], "an unknown field orders nothing")
+        open.setFilter("LINUS")
+        check(open.rows().map { $0.id } == [2], "filtered by the field of the column")
+
+        // 8. Dates are ordered by time and searched by their text; a value without a type says its JavaScript text.
+        let days = PyreonTableState<Double>(
+            data: { [6 * 86_400_000, 1 * 86_400_000, 4 * 86_400_000] },
+            columns: [PyreonTableColumn(id: "at", accessor: { .date($0) })]
+        )
+        days.toggleSort("at")
+        check(days.rows() == [86_400_000, 4 * 86_400_000, 6 * 86_400_000], "dates by time")
+        days.setFilter("1970")
+        check(days.filteredCount() == 3, "dates by text")
+        let absent: Int? = nil
+        let some: Any = Optional("x") as Any
+        check(PyreonCell.of(absent) == .none && PyreonCell.of(some) == .string("x"), "optional values")
+        check(PyreonCell.of(true) == .string("true") && PyreonCell.of(3) == .number(3) && PyreonCell.of(2.5) == .number(2.5), "scalars")
+        check(PyreonCell.of([1, 2]) == .string("1,2") && PyreonCell.of(seed[0]) == .string("[object Object]"), "lists and objects")
+
+        // 9. `follow` gives new functions; the page size and the set of columns stay those of the first call.
+        var least = 40
+        let live9 = PyreonTableState<Row>()
+        let run = { (size: Int) in
+            live9.follow(
+                data: { seed },
+                columns: [PyreonTableColumn(id: "age", accessor: { [least] row in .number(Double(row.age - least)) })],
+                pageSize: size,
+                filterFn: { [least] row, _, _ in row.age > least }
+            )
+        }
+        run(2)
+        live9.setFilter("x")
+        check(live9.filteredCount() == 3 && live9.pageCount() == 2, "the first functions")
+        least = 44
+        run(1)
+        check(live9.filteredCount() == 2 && live9.pageCount() == 1, "the functions of the last call")
 
         print("[PyreonTableStateTests] all assertions passed")
     }

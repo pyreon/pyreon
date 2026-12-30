@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ts from 'typescript'
+import { signal } from '@pyreon/reactivity'
 import { describe, expect, it } from 'vitest'
 import { createTableState } from '../../../../fundamentals/table/src/state'
 import { KOTLIN_COMPOSE_STUBS } from '../kotlin-stubs'
@@ -15,13 +16,12 @@ import { transform, validateKotlin, validateSwiftWithStubs } from './first-party
  * `createTableState`'s options give the web's rows on both targets, proven by RUNNING the emitted declaration against
  * the shipped `PyreonTableState` engines.
  *
- * The native plugin used to read only `data`, `pageSize` and a column's `id`. A column `accessor`, `rowId` and
- * `filterFn` compiled, were dropped with no warning, and the table then sorted and filtered by `row[id]`, selected by
- * index and matched with the default filter. Every option now either lowers or is refused by name (the second
- * describe).
+ * An option that is left out changes what the table sorts, filters and selects by, so each one either lowers, wherever
+ * the source gives it, or stops the build.
  *
  * Honest limit: the Kotlin arm runs against the stub `mutableStateOf` (a plain mutable box), as
- * `store-model-emit-executes.test.ts` does. That proves the values; it does not prove recomposition.
+ * `store-model-emit-executes.test.ts` does, and the Swift arm runs the statements of `body` by themselves. That proves
+ * the values; it does not prove that the view is drawn again.
  */
 
 // The ONE options literal, used by the web arm (transpiled) and by the compiled component. `name` is sorted by an
@@ -60,8 +60,10 @@ export function T() {
 }
 `
 
-/** One step every arm runs; each prints `ids|filteredCount|pageCount`. */
-type Step = readonly ['sort', string] | readonly ['page', number] | readonly ['filter', string]
+/** One step every arm runs; each prints `ids|filteredCount|pageCount`. `set` gives the props other values. */
+type Step = readonly ['sort', string] | readonly ['page', number] | readonly ['filter', string] | readonly ['set', Record<string, Prop>]
+
+type Prop = string | number | boolean | readonly string[]
 
 interface Scenario {
   /** The component source handed to the compiler. */
@@ -73,6 +75,10 @@ interface Scenario {
   steps: readonly Step[]
   /** Also select the first row and print its id, the selection and `isSelected`. */
   selection: boolean
+  /** The props that the component starts with. */
+  props?: Record<string, Prop>
+  /** Module-scope code that the options read. */
+  pre?: string
 }
 
 const MAIN: Scenario = {
@@ -140,15 +146,18 @@ interface AnyRow {
 function web(sc: Scenario): string[] {
   // `const __v = …; return __v`: a bare `return (…)` would return the transpiler's `"use strict"` prologue instead.
   const value = (text: string, names: string[], args: unknown[]): unknown =>
-    new Function(...names, `${ts.transpileModule(`const __v = ${text}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}\nreturn __v`)(...args)
+    new Function(...names, `${ts.transpileModule(`${sc.pre ?? ''}\nconst __v = ${text}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}\nreturn __v`)(...args)
   const data = value(sc.rows, [], []) as AnyRow[]
-  const options = value(sc.options, ['rows', ...Object.keys(sc.consts)], [() => data, ...Object.values(sc.consts)]) as Parameters<typeof createTableState<AnyRow>>[0]
+  const signals = new Map(Object.entries(sc.props ?? {}).map(([name, start]) => [name, signal(start)]))
+  const props = Object.defineProperties({}, Object.fromEntries([...signals].map(([name, prop]) => [name, { get: () => prop() }])))
+  const options = value(sc.options, ['rows', 'props', ...Object.keys(sc.consts)], [() => data, props, ...Object.values(sc.consts)]) as Parameters<typeof createTableState<AnyRow>>[0]
   const t = createTableState<AnyRow>(options)
   const line = (): string => `${t.rows().map((r) => String(r.id)).join(',')}|${t.filteredCount()}|${t.pageCount()}`
   const out: string[] = [line()]
   for (const [op, arg] of sc.steps) {
     if (op === 'sort') t.toggleSort(arg)
     else if (op === 'page') t.setPage(arg)
+    else if (op === 'set') for (const [name, next] of Object.entries(arg)) signals.get(name)!.set(next)
     else t.setFilter(arg)
     out.push(line())
   }
@@ -165,26 +174,49 @@ const TABLE = join(__dirname, '../../../../fundamentals/table/native')
 const RUNTIME_SWIFT = join(__dirname, '../../../runtime-swift/Sources/PyreonRuntime')
 const RUNTIME_KOTLIN = join(__dirname, '../../../runtime-kotlin/src/main/kotlin/com/pyreon/runtime')
 
-/** The lines of an emit above the component, plus the component's `rows` and `t` declarations rewritten by `local`. */
-function pieces(code: string, component: RegExp, local: (line: string) => string): { head: string; locals: string } {
+/**
+ * The lines of an emit above the component, plus the component's `rows` and `t` declarations rewritten by `local`, and
+ * the statement of a SwiftUI `body` that gives the table its options.
+ */
+function pieces(code: string, component: RegExp, local: (line: string) => string): { head: string; rows: string; table: string; follow: string } {
   const lines = code.split('\n')
   const at = lines.findIndex((l) => component.test(l))
   const decl = (name: string): string => local(lines.find((l, i) => i > at && new RegExp(`\\b${name}\\b.*=`).test(l))!.trim())
 
-  return { head: lines.slice(0, at).filter((l) => !l.startsWith('import ')).join('\n'), locals: `${decl('rows')}\n${decl('t')}` }
+  return {
+    head: lines.slice(0, at).filter((l) => !l.startsWith('import ')).join('\n'),
+    rows: decl('rows'),
+    table: decl('t'),
+    follow: lines.find((l) => l.trim().startsWith('let _ = t.follow('))?.trim() ?? '',
+  }
 }
 
-/** The steps as statements of one target; `print` wraps the line expression. */
-function script(sc: Scenario, call: (step: Step) => string, print: string): string {
+/** A prop's value in the native language. */
+const literal = (value: Prop, list: (items: string) => string): string => (Array.isArray(value) ? list(value.map((v) => JSON.stringify(v)).join(', ')) : JSON.stringify(value))
+
+/** The steps as statements of one target. A new value of a prop runs the component again, `run`, as both frameworks do. */
+function script(sc: Scenario, list: (items: string) => string, print: string): string {
+  const call = (step: Step): string => {
+    const [op, arg] = step
+    if (op === 'set') return [...Object.entries(arg).map(([name, value]) => `${name} = ${literal(value, list)}`), 'run()'].join('; ')
+
+    return op === 'sort' ? `t.toggleSort("${arg}")` : op === 'page' ? `t.setPage(${arg})` : `t.setFilter("${arg}")`
+  }
+
   return sc.steps.map((step) => `${call(step)}; ${print}`).join('\n')
 }
 
+/** The engine as the app compiles it, in one module with the functions of the base runtime that it calls. */
+const swiftEngine = (): string => readFileSync(join(TABLE, 'swift/PyreonTableState.swift'), 'utf8').replace(/^import PyreonRuntime$/m, '')
+
 function swift(sc: Scenario): string[] {
   const { code } = transform(sc.src, { target: 'swift' })
-  const { head, locals } = pieces(code!, /^struct T: View/, (l) => l.replace(/^@State private var/, 'var'))
+  const { head, rows, table, follow } = pieces(code!, /^struct T: View/, (l) => l.replace(/^@State private var/, 'var'))
+  const list = (items: string): string => `[${items}]`
+  const props = Object.entries(sc.props ?? {}).map(([name, value]) => `var ${name} = ${literal(value, list)}`)
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-table-swift-'))
   try {
-    const steps = script(sc, ([op, arg]) => (op === 'sort' ? `t.toggleSort("${arg}")` : op === 'page' ? `t.setPage(${arg})` : `t.setFilter("${arg}")`), 'print(line())')
+    const steps = script(sc, list, 'print(line())')
     const selection = sc.selection
       ? `let first = t.rows()[0]
 t.toggleSelected(t.rowId(first, 0))
@@ -193,8 +225,11 @@ print("\\(t.rowId(first, 0))|\\(t.selectedIds().joined(separator: ","))|\\(t.isS
     const main = `import Foundation
 ${head}
 if #available(macOS 14.0, *) {
-${locals}
-t.setData { rows }
+${props.join('\n')}
+${rows}
+${table}
+func run() { ${follow === '' ? 't.setData { rows }' : follow} }
+run()
 func line() -> String { t.rows().map { String($0.id) }.joined(separator: ",") + "|\\(t.filteredCount())|\\(t.pageCount())" }
 print(line())
 ${steps}
@@ -202,12 +237,10 @@ ${selection}
 } else { print("HOST-TOO-OLD") }
 `
     writeFileSync(join(dir, 'main.swift'), main)
+    writeFileSync(join(dir, 'PyreonTableState.swift'), swiftEngine())
+    const runtime = ['PyreonNumber.swift', 'PyreonDate.swift'].map((name) => join(RUNTIME_SWIFT, name))
     try {
-      execFileSync(
-        'swiftc',
-        ['-o', join(dir, 'run'), join(TABLE, 'swift/PyreonTableState.swift'), join(RUNTIME_SWIFT, 'PyreonNumber.swift'), join(dir, 'main.swift')],
-        { stdio: 'pipe' },
-      )
+      execFileSync('swiftc', ['-o', join(dir, 'run'), join(dir, 'PyreonTableState.swift'), ...runtime, join(dir, 'main.swift')], { stdio: 'pipe' })
     } catch (e) {
       throw new Error(`the Swift table emit does not compile:\n${String((e as { stderr?: unknown }).stderr ?? e)}`)
     }
@@ -226,10 +259,14 @@ const kotlinSource = (path: string): string =>
 
 function kotlin(sc: Scenario): string[] {
   const { code } = transform(sc.src, { target: 'kotlin' })
-  const { head, locals } = pieces(code!, /^@Composable$/, (l) => l)
+  const { head, rows, table } = pieces(code!, /^@Composable$/, (l) => l)
+  const list = (items: string): string => `listOf(${items})`
+  const props = Object.entries(sc.props ?? {}).map(([name, value]) => `var ${name} = ${literal(value, list)}`)
+  // `remember` keeps the first table; each run of the composable is the statement again.
+  const [made, follow] = table.split(' }.follow(')
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-table-kotlin-'))
   try {
-    const steps = script(sc, ([op, arg]) => (op === 'sort' ? `t.toggleSort("${arg}")` : op === 'page' ? `t.setPage(${arg})` : `t.setFilter("${arg}")`), 'println(line())')
+    const steps = script(sc, list, 'println(line())')
     const selection = sc.selection
       ? `val first = t.rows()[0]
 t.toggleSelected(t.rowId(first, 0))
@@ -237,12 +274,17 @@ println("\${t.rowId(first, 0)}|\${t.selectedIds().joinToString(",")}|\${t.isSele
       : ''
     // The stubs' `pyreonNumberString` returns "" (it exists to type-check). A cell's text is what the SHIPPED one
     // prints, so that file is compiled beside this one in its own package, and the explicit import outranks the stub.
-    const main = `import com.pyreon.runtime.pyreonNumberString
+    const main = `import com.pyreon.runtime.pyreonDateText
+import com.pyreon.runtime.pyreonNumberString
 ${KOTLIN_COMPOSE_STUBS}
 ${kotlinSource(join(TABLE, 'kotlin/com/pyreon/runtime/PyreonTableState.kt'))}
 ${head.replace(/^@Serializable\n/gm, '')}
 fun main() {
-${locals}
+${props.join('\n')}
+${rows}
+${made}${follow === undefined ? '' : ' }'}
+fun run() { ${follow === undefined ? '' : `t.follow(${follow}`} }
+run()
 fun line(): String = t.rows().joinToString(",") { it.id.toString() } + "|\${t.filteredCount()}|\${t.pageCount()}"
 println(line())
 ${steps}
@@ -251,7 +293,7 @@ ${selection}
 `
     writeFileSync(join(dir, 'main.kt'), main)
     try {
-      execFileSync('kotlinc', ['-nowarn', join(RUNTIME_KOTLIN, 'PyreonNumber.kt'), join(dir, 'main.kt'), '-include-runtime', '-d', join(dir, 'p.jar')], { stdio: 'pipe' })
+      execFileSync('kotlinc', ['-nowarn', join(RUNTIME_KOTLIN, 'PyreonNumber.kt'), join(RUNTIME_KOTLIN, 'PyreonDate.kt'), join(dir, 'main.kt'), '-include-runtime', '-d', join(dir, 'p.jar')], { stdio: 'pipe' })
     } catch (e) {
       throw new Error(`the Kotlin table emit does not compile:\n${String((e as { stderr?: unknown }).stderr ?? e)}`)
     }
@@ -379,6 +421,126 @@ describe('createTableState cells — a string union is its string, not the nativ
   })
 })
 
+/** A scenario over one table of `ITEMS`, whose options are written as `options` and read `pre` and `props`. */
+function scenario(options: string, steps: readonly Step[], more: { pre?: string; props?: Record<string, Prop>; params?: string; selection?: boolean } = {}): Scenario {
+  const { pre = '', props, params = '', selection = false } = more
+
+  return {
+    src: `
+import { signal } from '@pyreon/reactivity'
+import { createTableState, type TableColumn } from '@pyreon/table'
+import { Stack, Text, For } from '@pyreon/primitives'
+type Item = { id: number; name: string; code: string; score: number; at: Date; size: string | number; note?: string }
+${pre}
+export function T(${params}) {
+  const rows = signal<Item[]>(${ITEMS})
+  const t = createTableState(${options})
+  return (<Stack><For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
+}
+`,
+    rows: ITEMS,
+    options,
+    consts: {},
+    steps,
+    selection,
+    pre: `type Item = any; type TableColumn<T> = any\n${pre}`,
+    ...(props === undefined ? {} : { props }),
+  }
+}
+
+// A Wednesday, a Friday, a Monday and a Thursday, so that the text of a date orders them otherwise than their time.
+const ITEMS = `[
+    { id: 1, name: 'Ada', code: 'zulu', score: 9, at: new Date('2026-01-07T10:00:00Z'), size: 10, note: 'x' },
+    { id: 2, name: 'Linus', code: 'yak', score: 100, at: new Date('2026-01-02T10:00:00Z'), size: 'large' },
+    { id: 3, name: 'grace', code: 'alpha', score: 20, at: new Date('2027-01-04T10:00:00Z'), size: 9 },
+    { id: 4, name: 'alan', code: 'mike', score: 20, at: new Date('2026-12-31T10:00:00Z'), size: 'XL', note: 'a' },
+  ]`
+
+/** Each a table whose options the source gives in another way than inline. */
+const SHAPES: Record<string, Scenario> = {
+  'constants, spreads, functions of the file and statements': scenario(
+    `{
+    ...BASE,
+    data: function () { const all = rows(); return all.filter((r) => r.score > 0) },
+    columns: [NAME, ...MORE, column('weight', (r) => r.score + r.name.length)],
+    [ROW_ID]: idOf,
+    filterFn: matches,
+  }`,
+    [['sort', 'name'], ['sort', 'name'], ['page', 1], ['sort', 'note'], ['sort', 'weight'], ['page', 0], ['filter', 'A'], ['filter', 'lin']],
+    {
+      selection: true,
+      pre: `
+const BASE = { pageSize: 2 }
+const ROW_ID = 'rowId'
+function byCode(r: Item) { const text = r.code; return text.toUpperCase() }
+const NAME: TableColumn<Item> = { id: 'name', accessor: byCode }
+const MORE = [{ id: 'note', accessor: (r: Item) => { if (r.note === undefined) return 'none'; return r.note } }]
+const column = (id: string, accessor: (r: Item) => unknown) => ({ id, accessor })
+function idOf(r: Item, index: number): string { return String(r.id) + ':' + String(index) }
+const matches = (r: Item, query: string) => r.name.toLowerCase().includes(query.toLowerCase())`,
+    },
+  ),
+  'functions that read the props': scenario(
+    `{
+    data: () => rows().filter((r) => r.score >= props.least),
+    columns: [{ id: 'name', accessor: (r) => (props.byCode ? r.code : r.name) }, { id: 'score' }],
+    pageSize: props.size,
+    filterFn: (r, query) => (props.prefix + r.name).toLowerCase().startsWith(query),
+  }`,
+    [['sort', 'name'], ['set', { byCode: true }], ['set', { least: 20 }], ['filter', 'li'], ['set', { prefix: 'li' }], ['filter', ''], ['set', { size: 1 }], ['set', { least: 1, byCode: false }]],
+    { params: 'props: { least: number; byCode: boolean; size: number; prefix: string }', props: { least: 1, byCode: false, size: 3, prefix: '' } },
+  ),
+  'columns that only the running app knows': scenario(
+    `{ data: () => rows(), columns: [...props.ids.map((id) => ({ id })), ...columnsFor(props.isAdmin), props.isAdmin && { id: 'code' }].filter(Boolean) }`,
+    [['sort', 'name'], ['sort', 'score'], ['sort', 'weight'], ['sort', 'code'], ['filter', 'mike'], ['filter', '103'], ['filter', 'ada'], ['set', { ids: ['code'], isAdmin: false }], ['filter', 'zulu']],
+    {
+      pre: `
+function columnsFor(isAdmin: boolean): TableColumn<Item>[] {
+  const base = [{ id: 'weight', accessor: (r: Item) => r.score + 3 }]
+  if (isAdmin) return [...base, { id: 'note' }]
+  return base
+}`,
+      params: 'props: { ids: string[]; isAdmin: boolean }',
+      props: { ids: ['name', 'score'], isAdmin: true },
+    },
+  ),
+  'no columns: an id is the field of that name': scenario(`{ data: rows }`, [['sort', 'score'], ['sort', 'name'], ['sort', 'name'], ['sort', 'missing'], ['filter', 'ada']]),
+  'a filter that asks the columns': scenario(
+    `{
+    data: () => rows(),
+    columns: [{ id: 'code', accessor: (r) => r.code }, { id: 'score', accessor: (r) => r.score }, { id: 'name' }],
+    filterFn: (r, query, columns) => columns.length === 3 && columns.some((c) => c.id !== 'name' && String(c.accessor?.(r)).includes(query)),
+  }`,
+    [['filter', 'a'], ['filter', '20'], ['filter', 'Linus']],
+  ),
+  'dates, and values of more than one type': scenario(
+    `{ data: () => rows(), columns: [{ id: 'at' }, { id: 'size' }, { id: 'either', accessor: (r) => either(r) }, { id: 'when', accessor: (r) => r.at }] }`,
+    [['sort', 'at'], ['sort', 'at'], ['sort', 'size'], ['sort', 'either'], ['sort', 'when'], ['filter', 'jan 04'], ['filter', '2026'], ['filter', 'xl'], ['filter', '9']],
+    { pre: `function either(r: Item): string | number { return r.score > 10 ? r.name : r.score }` },
+  ),
+}
+
+describe.each(Object.entries(SHAPES))('createTableState options — %s', (_label, sc) => {
+  const expected = web(sc)
+
+  it('the steps show different rows (the fixture is not vacuous)', () => {
+    expect(new Set(expected).size).toBeGreaterThan(3)
+  })
+
+  it('nothing is warned', () => {
+    expect(transform(sc.src, { target: 'swift' }).warnings).toEqual([])
+    expect(transform(sc.src, { target: 'kotlin' }).warnings).toEqual([])
+  })
+
+  it.runIf(isSwiftcAvailable() && process.platform === 'darwin')('Swift', { timeout: 300_000 }, () => {
+    expect(swift(sc)).toEqual(expected)
+  })
+
+  it.runIf(isKotlincAvailable() && jvmPath() !== undefined)('Kotlin', { timeout: 300_000 }, () => {
+    expect(kotlin(sc)).toEqual(expected)
+  })
+})
+
 interface Holder {
   /** Imports and module-level declarations. */
   pre?: string
@@ -387,17 +549,19 @@ interface Holder {
   body?: string
   /** The component's parameter list. */
   params?: string
+  /** What the component shows besides the rows. */
+  use?: string
 }
 
 /** A component holding one table, compiled for `target`; a compile error is thrown. */
 function holding(options: string, target: 'swift' | 'kotlin', holder: Holder = {}): { code: string; warnings: string[] } {
-  const { pre = '', rowType = '{ id: number; name: string }', body = '', params = 'props: { category: string; items: Row[] }' } = holder
+  const { pre = '', rowType = '{ id: number; name: string }', body = '', params = 'props: { category: string; items: Row[] }', use = '' } = holder
 
   return transform(
     `
 import { computed, signal } from '@pyreon/reactivity'
 import { createTableState } from '@pyreon/table'
-import { Stack, Text, For } from '@pyreon/primitives'
+import { Button, Stack, Text, For } from '@pyreon/primitives'
 ${pre}
 type Row = ${rowType}
 const PREFIX = 'row-'
@@ -409,14 +573,12 @@ export function T(${params}) {
   const query = signal('')
   ${body}
   const t = createTableState(${options})
-  return (<Stack><For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
+  return (<Stack>${use}<For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
 }
 `,
     { target },
   )
 }
-
-const warningsOf = (options: string, target: 'swift' | 'kotlin', holder?: Holder): string[] => holding(options, target, holder).warnings
 
 const ROUTER = "import { useLoaderData, useParams } from '@pyreon/router'"
 const HOOKS = "import { useColorScheme, useFetch, useToggle } from '@pyreon/hooks'"
@@ -424,41 +586,36 @@ const HOOKS = "import { useColorScheme, useFetch, useToggle } from '@pyreon/hook
 const byAccessor = (body: string): string => `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => ${body} }] }`
 const byData = (body: string): string => `{ data: () => ${body}, columns: [{ id: 'name' }] }`
 
-// The engine is built once, outside the component's body (a stored property's initializer on SwiftUI, a `remember`
-// block on Compose), so a callback that reads the component's own values does not build on iOS and keeps a prop's
-// first value on Android. A warning does not stop an Android build, so until it lowers (#5304) it is a compile error.
-describe.each(['swift', 'kotlin'] as const)('createTableState — a callback that reads the component (%s)', (target) => {
-  const refused: [string, string, RegExp, Holder?][] = [
-    ['a filterFn reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name === props.category && r.name.includes(q) }`, /`filterFn` reads `props\.category` from the component `T`.*#5304/],
-    ['a filterFn reading a signal', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name.includes(query()) }`, /`filterFn` reads `query` from/],
-    ['an accessor reading a prop', byAccessor('props.category + r.name'), /the `accessor` of column `name` reads `props\.category` from/],
-    ['a rowId reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], rowId: (r: Row) => props.category + String(r.id) }`, /`rowId` reads `props\.category` from/],
-    ['a nested callback reading a prop', byAccessor('[r.name].map((n) => n + props.category)'), /reads `props\.category` from/],
-    ['a nested block body reading a prop', byAccessor(`[r.name].map((n) => { const x = n + props.category; return x })`), /reads `props\.category` from/],
-    ['a destructured prop', byAccessor('category + r.name'), /reads `category` from/, { params: '{ category }: { category: string }' }],
-    // The nested parameter hides the name inside its own callback only.
-    ['a route param from a pattern', byAccessor('id + r.name'), /reads `id` from the component `T`/, { pre: ROUTER, body: 'const { id } = useParams<{ id: string }>()' }],
-    ['a renamed route param', byAccessor('sel + r.name'), /reads `sel` from/, { pre: ROUTER, body: 'const { id: sel } = useParams<{ id: string }>()' }],
-    ['a field of a destructured form', byAccessor('values().a + r.name'), /reads `values` from/, { pre: "import { useForm } from '@pyreon/form'", body: "const { values } = useForm({ initialValues: { a: '' }, onSubmit: () => {} })" }],
-    ['a renamed field of a destructured hook', byAccessor("(on() ? 'x' : 'y') + r.name"), /reads `on` from/, { pre: HOOKS, body: 'const { value: on } = useToggle(false)' }],
-    ['a nested field of a destructured object', byAccessor('c + r.name'), /reads `c` from/, { body: "const { a, b: { c } } = { a: 'x', b: { c: 'y' } }" }],
-    ['an element of a destructured array', byAccessor('first + r.name'), /reads `first` from/, { body: "const [first, second] = ['x', 'y']" }],
-    // The web reads the module's; natively a prop is read by its bare name.
-    ['a module-scope const spelled like a prop', byAccessor('category + r.name'), /reads the module-scope `category`, and the component `T` has a prop of the same name.*Rename one of them/],
-    ['a module-scope const spelled like a prop, in `data`', byData('rows().filter((r) => r.name === category)'), /`data` reads the module-scope `category`, and the component `T` has a prop/],
-    ['an object literal in an accessor', byAccessor('lab({ a: props.category })'), /reads `props\.category` from/],
-    ['an object literal in a rowId', `{ data: () => rows(), columns: [{ id: 'name' }], rowId: (r: Row) => lab({ a: query() }) + String(r.id) }`, /`rowId` reads `query` from/],
-    ['an object literal in a filterFn', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => lab({ a: props.category }) === q }`, /`filterFn` reads `props\.category` from/],
-    ['a list of object literals', byAccessor("[{ a: props.category }].map((o) => lab(o)).join('')"), /reads `props\.category` from/],
-    ['a spread in an object literal', byAccessor('lab({ a: r.name, ...{ a: query() } })'), /reads `query` from/],
-    ['a name a nested parameter hides elsewhere', byAccessor(`[r.name].map((category) => category).join('') + category`), /reads `category` from/, { params: '{ category }: { category: string }' }],
+// The engine is made once, outside the component's body (a stored property's initializer on SwiftUI, a `remember` block
+// on Compose). Functions that read the component go through `follow`, which runs with it.
+describe.each(['swift', 'kotlin'] as const)('createTableState — a function that reads the component (%s)', (target) => {
+  /** Label, options, what Compose compares between two runs, and the component. */
+  const following: [string, string, string, Holder?][] = [
+    ['a filterFn reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name === props.category && r.name.includes(q) }`, 'category'],
+    ['an accessor reading a prop', byAccessor('props.category + r.name'), 'category'],
+    ['a rowId reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], rowId: (r: Row) => props.category + String(r.id) }`, 'category'],
+    ['a nested block body reading a prop', byAccessor(`[r.name].map((n) => { const x = n + props.category; return x })`), 'category'],
+    ['a destructured prop', byAccessor('category + r.name'), 'category', { params: '{ category }: { category: string }' }],
+    ['a route param from a pattern', byAccessor('id + r.name'), 'id', { pre: ROUTER, body: 'const { id } = useParams<{ id: string }>()' }],
+    ['an object literal in an accessor', byAccessor('lab({ a: props.category })'), 'category'],
+    ['a list of object literals', byAccessor("[{ a: props.category }].map((o) => lab(o)).join('')"), 'category'],
+    ['a name a nested parameter hides elsewhere', byAccessor(`[r.name].map((category) => category).join('') + category`), 'category', { params: '{ category }: { category: string }' }],
+    ['data reading a prop', byData('props.items'), 'items'],
+    ['data reading a computed over a prop', byData('shown()'), 'items', { body: 'const shown = computed(() => props.items.filter((r) => r.id > 1))' }],
+    ['data reading a computed over a computed over a prop', byData('shown()'), 'items', { body: 'const all = computed(() => props.items)\n  const shown = computed(() => all().filter((r) => r.id > 1))' }],
+    ['data reading a function over a prop', byData('list()'), 'items', { body: 'const list = () => props.items' }],
+    ['data reading a const over a prop', byData('list'), 'items', { body: 'const list = props.items' }],
+    ['data reading a route param', byData('rows().filter((r) => r.name === id)'), 'id', { pre: ROUTER, body: 'const { id } = useParams<{ id: string }>()' }],
+    ['data reading a prop in an object literal', byData('rows().map((r) => ({ ...r, name: props.category }))'), 'category'],
+    ['data reading the colour scheme', byData('rows().filter((r) => r.name === scheme())'), 'scheme', { pre: HOOKS, body: 'const scheme = useColorScheme()' }],
   ]
-
-  it.each(refused)('%s stops the compile with a named error', (_label, options, message, holder) => {
-    expect(() => warningsOf(options, target, holder)).toThrow(message)
-  })
-
-  const own: [string, string][] = [
+  // Compose follows the read of a signal by itself, wherever the function stands.
+  const state: [string, string, Holder?][] = [
+    ['a filterFn reading a signal', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name.includes(query()) }`],
+    ['an accessor reading a hook', byAccessor("(on() ? 'x' : 'y') + r.name"), { pre: HOOKS, body: 'const { value: on } = useToggle(false)' }],
+    ['a spread in an object literal', byAccessor('lab({ a: r.name, ...{ a: query() } })')],
+  ]
+  const own: [string, string, Holder?][] = [
     ['its parameters, a nested parameter and a module-scope const', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => [r.name].map((n) => PREFIX + n) }], rowId: (r: Row) => PREFIX + String(r.id), filterFn: (r: Row, q: string) => r.name.includes(q) }`],
     ['an object literal of the row', byAccessor('lab({ a: r.name + PREFIX })')],
     ['an object literal of a nested parameter', byAccessor("[r.name].map((query) => lab({ a: query })).join('')")],
@@ -466,60 +623,69 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a callback tha
     ['the parameter of a Map built from pairs', byAccessor(`new Map([r].map((query) => [query.name, 1])).get('a') ?? 0`)],
     ['a nested parameter spelled like a signal', byAccessor(`[r.name].map((query) => query + '!')`)],
     ['a nested local spelled like a signal', byAccessor(`[r.name].map((n) => { const query = n + '!'; return query })`)],
+    ['data of a request', byData('list.data() ?? []'), { pre: HOOKS, body: "const list = useFetch<Row[]>('/rows')" }],
+    ['data of a computed over a signal', byData('shown()'), { body: 'const shown = computed(() => rows().filter((r) => r.id > 1))' }],
   ]
 
-  it.each(own)('one reading %s compiles with no warning', (_label, options) => {
-    expect(warningsOf(options, target)).toEqual([])
+  it.each(following)('%s: the table follows it', (_label, options, read, holder) => {
+    const { code, warnings } = holding(options, target, holder)
+    expect(warnings).toEqual([])
+    expect(code).toContain(target === 'swift' ? 'let _ = t.follow(data: ' : `.follow(listOf<Any?>(${read}), `)
   })
 
-  it.runIf(target === 'swift' ? isSwiftcAvailable() : isKotlincAvailable())('what is accepted builds', { timeout: 300_000 }, () => {
-    for (const [label, options] of own) {
-      const { code } = holding(options, target)
+  it.each(state)('%s: a signal is read where the function runs', (_label, options, holder) => {
+    const { code, warnings } = holding(options, target, holder)
+    expect(warnings).toEqual([])
+    expect(code.includes('t.follow(')).toBe(target === 'swift')
+  })
+
+  it.each(own)('%s: the table is made with its options', (_label, options, holder) => {
+    const { code, warnings } = holding(options, target, holder)
+    expect(warnings).toEqual([])
+    expect(code).not.toContain('.follow(')
+  })
+
+  it.runIf(target === 'swift' ? isSwiftcAvailable() : isKotlincAvailable())('each builds', { timeout: 600_000 }, () => {
+    for (const [label, options, holder] of [...following.map(([label, options, , holder]) => [label, options, holder] as const), ...state, ...own]) {
+      const { code } = holding(options, target, holder)
       const verdict = target === 'swift' ? validateSwiftWithStubs(code) : validateKotlin(code)
       expect(verdict.ok, `${label}: ${verdict.error}`).toBe(true)
     }
   })
 
-  const following: [string, string, string, string, string?][] = [
-    ['a prop', '', 'props.items', 'props.items'],
-    ['a computed over a prop', 'const shown = computed(() => props.items.filter((r) => r.id > 1))', 'shown()', 'shown'],
-    ['a computed over a computed over a prop', 'const all = computed(() => props.items)\n  const shown = computed(() => all().filter((r) => r.id > 1))', 'shown()', 'shown'],
-    ['a function over a prop', 'const list = () => props.items', 'list()', 'list'],
-    ['a const over a prop', 'const list = props.items', 'list', 'list'],
-    ['a route param', 'const { id } = useParams<{ id: string }>()', 'rows().filter((r) => r.name === id)', 'id', ROUTER],
-    ['a computed over a route param', 'const { id } = useParams<{ id: string }>()\n  const shown = computed(() => rows().filter((r) => r.name === id))', 'shown()', 'shown', ROUTER],
-    ['loader data', 'const page = useLoaderData<{ name: string }>()', 'rows().filter((r) => r.name === page().name)', 'page', ROUTER],
-    ['a prop in an object literal', '', 'rows().map((r) => ({ ...r, name: props.category }))', 'props.category'],
-    ['a computed over a prop in an object literal', 'const shown = computed(() => rows().map((r) => ({ ...r, name: props.category })))', 'shown()', 'shown'],
-    ['the colour scheme', 'const scheme = useColorScheme()', 'rows().filter((r) => r.name === scheme())', 'scheme', HOOKS],
+  // The web reads the module's; natively a prop is read by its bare name.
+  it.each([
+    ['an accessor', byAccessor('category + r.name')],
+    ['`data`', byData('rows().filter((r) => r.name === category)')],
+  ])('a module-scope const spelled like a prop stops the build in %s', (_label, options) => {
+    expect(() => holding(options, target)).toThrow(/reads the module-scope `category`, and the component `T` has a prop of the same name.*Rename one of them/)
+  })
+
+  it('the sort direction is its text', () => {
+    const { code, warnings } = holding(byData('rows()'), target, { use: "<Text>{t.sortDirection() === 'asc' ? 'up' : 'down'}</Text>" })
+    expect(warnings).toEqual([])
+    expect(code).toContain('t.sortDirection == "asc"')
+  })
+
+  const refused: [string, string, RegExp, Holder?][] = [
+    ['options that nobody knows', 'load()', /its options are not an object that the source gives/, { pre: 'declare function load(): any' }],
+    ['no data', `{ columns: [{ id: 'name' }] }`, /it has no `data`/],
+    ['data that is a value', `{ data: [], columns: [{ id: 'name' }] }`, /`data` is a value: write a function that gives the rows/],
+    ['an unknown option', `{ data: () => rows(), columns: [{ id: 'name' }], manualSorting: true }`, /`manualSorting` is not an option of a table \(`data`, `columns`, `pageSize`, `rowId`, `filterFn`\)/],
+    ['a key that only the running app knows', `{ data: () => rows(), columns: [{ id: 'name' }], [props.category]: 5 }`, /one of its keys is only known when the app runs/],
+    ['a column without an id', `{ data: () => rows(), columns: [{ accessor: (r: Row) => r.name }] }`, /a column has no `id`/],
+    ['columns that nobody knows', `{ data: () => rows(), columns: load() }`, /`columns` is not a list that the source gives/, { pre: 'declare function load(): any' }],
+    ['an accessor that is no function', `{ data: () => rows(), columns: [{ id: 'name', accessor: 'name' }] }`, /`accessor` is not a function/],
+    ['an accessor with two parameters', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row, x: number) => x }] }`, /`accessor` is called with one value, and this function takes 2/],
+    ['a constant that the file changes', `{ data: () => rows(), columns: COLUMNS }`, /`columns` is not a list that the source gives/, { pre: `const COLUMNS = [{ id: 'name' }]\nCOLUMNS.push({ id: 'id' })` }],
   ]
 
-  it.each(following)('`data` reading %s is named: the native table does not follow it', (_label, body, expr, name, pre) => {
-    expect(warningsOf(byData(expr), target, { body, ...(pre === undefined ? {} : { pre }) }).join('\n')).toContain(`\`data\` reads \`${name}\`, which the native table does not follow`)
-  })
-
-  it('`data` reading a signal, a computed over one, or a request is not named', () => {
-    expect(warningsOf(byData('list.data() ?? []'), target, { pre: HOOKS, body: "const list = useFetch<Row[]>('/rows')" })).toEqual([])
-    expect(warningsOf(byData('rows()'), target)).toEqual([])
-    expect(warningsOf(byData('shown()'), target, { body: 'const shown = computed(() => rows().filter((r) => r.id > 1))' })).toEqual([])
-    expect(warningsOf(byData('rows().map((r) => ({ ...r, name: r.name + PREFIX }))'), target)).toEqual([])
-  })
-
-  it('a `string | number` column is named: natively it sorts as text', () => {
-    const w = warningsOf(`{ data: () => rows(), columns: [{ id: 'v' }] }`, target, { rowType: '{ id: number; v: string | number }' })
-
-    expect(w.join('\n')).toMatch(/the type of the row's `v` field \(column `v`\) could not be resolved/)
-  })
-
-  it('a Date column is named: the web orders it by its local-time text', () => {
-    const w = warningsOf(`{ data: () => rows(), columns: [{ id: 'at' }, { id: 'when', accessor: (r: Row) => r.at }] }`, target, { rowType: '{ id: number; at: Date }' })
-
-    expect(w.join('\n')).toMatch(/the row's `at` field \(column `at`\) is a Date/)
-    expect(w.join('\n')).toMatch(/what the `accessor` of column `when` returns is a Date/)
+  it.each(refused)('%s stops the build', (_label, options, message, holder) => {
+    expect(() => holding(options, target, holder)).toThrow(message)
   })
 })
 
-describe('why a callback that reads the component is refused', () => {
+describe('a table is made outside the body of its component', () => {
   it.runIf(isSwiftcAvailable())('Swift: a stored property cannot read the view it belongs to', { timeout: 120_000 }, () => {
     const view = (accessor: string): string => `struct T: View {
   let category: String
@@ -541,65 +707,5 @@ describe('why a callback that reads the component is refused', () => {
     )
     expect(plain.filter(([, snapshot]) => !snapshot).map(([name]) => name)).toEqual(['@pyreon/router/navigate', '@pyreon/router/router-handle', '@pyreon/url-state/url-state'])
     expect(plain.length).toBeGreaterThan(8)
-  })
-})
-
-/** The warnings of one `createTableState(<options>)` on Swift, and whether a table was emitted. */
-function compile(options: string, prelude = ''): { warnings: string[]; lowered: boolean } {
-  const r = transform(
-    `
-import { signal } from '@pyreon/reactivity'
-import { createTableState } from '@pyreon/table'
-import { Stack, Text, For } from '@pyreon/primitives'
-type Row = { id: number; name: string; tags: string[] }
-${prelude}
-export function T() {
-  const rows = signal<Row[]>([{ id: 1, name: 'a', tags: [] }])
-  const t = createTableState(${options})
-  return (<Stack><For each={t.rows()}>{(u) => <Text>{u.name}</Text>}</For></Stack>)
-}
-`,
-    { target: 'swift' },
-  )
-
-  return { warnings: r.warnings, lowered: (r.code ?? '').includes('PyreonTableState<') }
-}
-
-describe('createTableState options — what cannot lower is refused by name, never dropped', () => {
-  const refused: [string, string, RegExp, string?][] = [
-    ['a block-body accessor', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => { return r.name } }] }`, /`accessor` must be an inline expression-body arrow/],
-    ['an accessor held in a variable', `{ data: () => rows(), columns: [{ id: 'name', accessor: byName }] }`, /`accessor` must be an inline expression-body arrow/, 'const byName = (r: Row) => r.name'],
-    ['a filterFn that takes the columns', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string, cols: unknown[]) => cols.length > 0 }`, /`filterFn` takes at most 2 plain parameters.*`columns`\) is not available natively/],
-    ['a rowId with a destructured parameter', `{ data: () => rows(), columns: [{ id: 'name' }], rowId: ({ id }: Row) => String(id) }`, /`rowId` takes at most 2 plain parameters/],
-    ['a computed pageSize', `{ data: () => rows(), columns: [{ id: 'name' }], pageSize: rows().length }`, /`pageSize` must be a whole-number literal/],
-    ['a fractional pageSize', `{ data: () => rows(), columns: [{ id: 'name' }], pageSize: 2.5 }`, /`pageSize` must be a whole-number literal/],
-    ['an unknown option', `{ data: () => rows(), columns: [{ id: 'name' }], manualSorting: true }`, /option `manualSorting` has no native counterpart/],
-    ['an unknown column option', `{ data: () => rows(), columns: [{ id: 'name', header: 'Name' }] }`, /column option `header` has no native counterpart/],
-    ['a column without an id', `{ data: () => rows(), columns: [{ accessor: (r: Row) => r.name }] }`, /every column needs a string `id`/],
-    ['a computed column id', `{ data: () => rows(), columns: [{ id: rows()[0]!.name }] }`, /a column `id` must be a string literal/],
-    ['a column held in a variable', `{ data: () => rows(), columns: [nameColumn] }`, /each `columns` entry must be an object literal/, `const nameColumn = { id: 'name' }`],
-    ['columns held in a variable', `{ data: () => rows(), columns: COLUMNS }`, /`columns` must be an array literal/, `const COLUMNS = [{ id: 'name' }]`],
-    ['spread options', `{ ...base, data: () => rows() }`, /a spread in the options cannot be read/, `const base = { columns: [{ id: 'name' }] }`],
-  ]
-
-  it.each(refused)('%s', (_label, options, message, prelude) => {
-    const r = compile(options, prelude)
-
-    expect(r.lowered).toBe(false)
-    expect(r.warnings.join('\n')).toMatch(message)
-  })
-
-  it('a module-scope const pageSize and column id lower', () => {
-    const r = compile(`{ data: () => rows(), columns: [{ id: NAME }], pageSize: PAGE }`, `const PAGE = 5\nconst NAME = 'name'`)
-
-    expect(r.lowered).toBe(true)
-    expect(r.warnings).toEqual([])
-  })
-
-  it('an accessor returning an array lowers with no warning (its text is the elements joined by a comma)', () => {
-    const r = compile(`{ data: () => rows(), columns: [{ id: 'tags', accessor: (r: Row) => r.tags }] }`)
-
-    expect(r.lowered).toBe(true)
-    expect(r.warnings).toEqual([])
   })
 })
