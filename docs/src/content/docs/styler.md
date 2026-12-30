@@ -486,6 +486,17 @@ const Box = styled('div', { layer: 'elements' })`
 
 A layer block nested inside another becomes the dotted sublayer (`@layer a { @layer b {…} }` → `a.b`), and anonymous `@layer { … }` blocks are left as they are.
 
+#### With Tailwind, or another sheet with layers
+
+A layer takes its place in the order where the page first names it. If Tailwind loads after the styler, its reset (`base`) comes after `elements` and `rocketstyle` and takes the padding off these components. Name the order in the first sheet of the page, before Tailwind and before the styler:
+
+```html title="index.html"
+<head>
+  <style>@layer theme, base, elements, rocketstyle, instance, components, utilities;</style>
+```
+
+The components then win over the reset, and a class such as `p-4` wins over the components. The same line further down, for example in your `global.css`, can be too late: a layer that has its place keeps it. Under a policy with `style-src 'self'`, put the line into a file of its own and link that file first.
+
 `insertLayer` on `sheet.insert()` is the lower-level per-call equivalent (see below). The sheet feature-detects `@layer` support once, when it first mounts its `<style>` element (by attempting to insert an `@layer` ordering rule and catching the failure): on the **client**, if that probe fails (e.g. a very old browser, or happy-dom in tests), every later `layer` wrapper is omitted entirely and rules are inserted un-layered — an unsupported `@layer` block would otherwise have its whole body dropped by the parser, which is worse than no layering. On the **server** the `@layer` wrapper is always emitted (SSR output is served to real, `@layer`-capable browsers). See [`sheet.insertGlobal(css)`](#sheetinsertglobalcss) for the equivalent fallback in the global-CSS path.
 
 ### Restyling a Component: `styled(Base)`
