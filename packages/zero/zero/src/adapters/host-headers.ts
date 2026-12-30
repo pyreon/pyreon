@@ -21,7 +21,7 @@
  */
 import { globSegments } from '../route-globs'
 import type { FrameHeaders, SecurityPlan } from '../security-headers'
-import { frameOf, missingHeaders, resolveSecurity } from '../security-headers'
+import { frameAncestorsIn, frameOf, missingHeaders, resolveSecurity } from '../security-headers'
 import type { ZeroConfig } from '../types'
 import { HostConfigError } from './host-config-error'
 import { cloudflareForms, globTail, splatPaths, writtenName } from './host-paths'
@@ -59,6 +59,18 @@ const besideOwn = (own: OwnHeaders, frame: FrameHeaders): FrameHeaders =>
   own.names.has(XFO.toLowerCase()) && frame.xfo !== null ? { ...frame, ancestors: null } : frame
 
 /**
+ * The policies that a file has for one form of an address, as one value for another form. A browser takes only what all
+ * policies of a value allow, so of their `frame-ancestors` the last one stays: the most specific rule of a file is its last.
+ */
+function policyOfForm(values: readonly string[]): string {
+  const policies = values.flatMap((value) => value.split(',')).map((policy) => policy.trim())
+  const decides = policies.findLastIndex((policy) => frameAncestorsIn(policy) !== null)
+  const rest = (policy: string): string => policy.split(';').filter((directive) => frameAncestorsIn(directive) === null).join(';').trim()
+
+  return [...new Set(policies.map((policy, i) => (i < decides ? rest(policy) : policy)))].filter(Boolean).join(', ')
+}
+
+/**
  * Our headers for the page at `url`: what the server would add to an answer with the headers of the app's file. A header that
  * the file has for another of the `forms` of the page only has the same value here, so the blocks of a page agree.
  */
@@ -69,8 +81,9 @@ function headersAt(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, url
     const here = own.valuesAt(url, name)
     const values = here.length > 0 ? here : forms.map((form) => own.valuesAt(form, name)).find((other) => other.length > 0)
     if (values === undefined) continue
-    answer.set(name, values.join(', '))
-    if (here.length === 0 && !isHarmedTwice(name)) same.push([name, values.join(', ')])
+    const value = here.length === 0 && name === CSP.toLowerCase() ? policyOfForm(values) : values.join(', ')
+    answer.set(name, value)
+    if (here.length === 0 && !isHarmedTwice(name)) same.push([name, value])
   }
 
   return [...same, ...missingHeaders(plan, frame, answer)]

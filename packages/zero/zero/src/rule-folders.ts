@@ -44,20 +44,25 @@ export function keysWithFolders(rules: RouteRules | undefined, files: readonly s
     const segments = keySegments(key)
     const folder = segments.find(isNoPart)
     if (folder === undefined) continue
-    const inside = pages.filter(({ path }) => matchesRouteGlob(pathOf(marked(segments)), path))
+    const pagesOf = (glob: string): typeof pages => pages.filter(({ path }) => matchesRouteGlob(glob, path))
+    const marker = pathOf(marked(segments))
+    const inside = pagesOf(marker)
+    // `/(admin)`, and no page is in the folder itself: the key is for nothing, and the pages below are what it can mean.
+    const isFolder = inside.length === 0 && isNoPart(segments.at(-1) as string)
     const short = pathOf(segments.filter((segment) => !isNoPart(segment)))
     // Without the folder the key can be for the pages beside it too: then each page has a key of its own.
-    const isShortEnough = pages.every((page) => inside.includes(page) || !matchesRouteGlob(short, page.address))
-    const needed = isShortEnough ? [short] : [...new Set(inside.map(({ address }) => keyOfRoute(address)))].sort()
-    const text = `\`routeRules[${JSON.stringify(key)}]\` has the name of the folder \`${folder}\`, which is no part of an address.${writeThese(needed)}`
-    ;(protectsPages(rules?.[key]) ? found.problems : found.warnings).push(text)
+    const isShortEnough = !isFolder && pages.every((page) => inside.includes(page) || !matchesRouteGlob(short, page.address))
+    const wanted = isFolder ? pagesOf(`${marker}/**`) : inside
+    const needed = isShortEnough ? [short] : [...new Set(wanted.map(({ address }) => keyOfRoute(address)))].sort()
+    const what = isFolder ? 'is a folder without an address, not a page' : `has the name of the folder \`${folder}\`, which is no part of an address`
+    ;(protectsPages(rules?.[key]) ? found.problems : found.warnings).push(`\`routeRules[${JSON.stringify(key)}]\` ${what}.${writeThese(needed)}`)
   }
 
   return found
 }
 
 function writeThese(keys: readonly string[]): string {
-  if (keys.length === 0) return ''
+  if (keys.length === 0) return ' It is for no page: remove the key.'
   const more = keys.length > MOST_LISTED ? ` and ${keys.length - MOST_LISTED} more` : ''
 
   return ` Write ${keys.slice(0, MOST_LISTED).map((key) => JSON.stringify(key)).join(', ')}${more}.`

@@ -36,8 +36,20 @@ describe('a key with the name of a folder in parentheses', () => {
     expect(found({ renderMode: 'ssr' })).toEqual({ problems: [], warnings: [problem(key, folder, keys)] })
   })
 
-  it('a folder with a layout and no page has no key to write, and of many keys the first ten are there', () => {
-    expect(keysWithFolders({ '/(empty)/**': { frame: 'deny' } }, ['index.tsx', '(empty)/_layout.tsx']).problems).toEqual([problem('/(empty)/**', '(empty)')])
+  it('the folder alone has no address: the message has the keys of its pages', () => {
+    const said = (key: string, files = FILES): string[] => keysWithFolders({ [key]: { frame: 'deny' } }, files).problems
+    const folder = (key: string, rest: string): string => `\`routeRules["${key}"]\` is a folder without an address, not a page. ${rest}`
+    expect(said('/(admin)')).toEqual([folder('/(admin)', 'Write "/logs/**", "/roles", "/users", "/users/*".')])
+    expect(said('/(admin)', FILES.slice(1))).toEqual(said('/(admin)'))
+    expect(said('/shop/(cart)')).toEqual([folder('/shop/(cart)', 'Write "/shop/cart", "/shop/pay/*".')])
+    expect(said('/(empty)', ['index.tsx', '(empty)/_layout.tsx'])).toEqual([folder('/(empty)', 'It is for no page: remove the key.')])
+    // With a page in the folder itself it is the key for that page.
+    expect(said('/(home)', ['(home)/index.tsx', 'about.tsx'])).toEqual([problem('/(home)', '(home)', '"/"')])
+    expect(said('/shop/(cart)', ['shop/(cart)/index.tsx', 'shop/sale.tsx'])).toEqual([problem('/shop/(cart)', '(cart)', '"/shop"')])
+  })
+
+  it('a key for no page is to be removed, and of many keys the first ten are there', () => {
+    expect(keysWithFolders({ '/(empty)/**': { frame: 'deny' } }, ['index.tsx', '(empty)/_layout.tsx']).problems).toEqual([`${problem('/(empty)/**', '(empty)')} It is for no page: remove the key.`])
     const many = Array.from({ length: 12 }, (_, i) => `(admin)/page-${String(i).padStart(2, '0')}.tsx`)
     expect(keysWithFolders({ '/(admin)/**': { frame: 'deny' } }, ['index.tsx', ...many]).problems[0]).toMatch(/ Write "\/page-00", .*"\/page-09" and 2 more\.$/)
   })

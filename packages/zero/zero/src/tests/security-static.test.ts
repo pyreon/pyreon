@@ -1544,6 +1544,23 @@ describe('a build passes only when it is proven that a frame list is on every pa
     }
   })
 
+  it('of the lists that the file has for one form of an address, the last one is for the other form', async () => {
+    const config: ZeroConfig = { routeRules: { '/café/**': { frame: [PARTNER] }, '/café/embed/**': { frame: ["'self'"] } } }
+    await write({ 'dist/café/embed/index.html': '' })
+    for (const form of ['/café', '/caf%C3%A9']) {
+      const own = `${form}/*\n  Content-Security-Policy: ${CSP}\n`
+      const printed = (await cloudflare(own, config, 'portable')).split('\n\n').slice(1).join('\n\n')
+      expect(await cloudflare(`${own}${printed}`, config, 'portable')).toBe('built')
+      const rules = parseHeadersFile(await read('dist/_headers'))
+      for (const url of ['/café/embed', '/caf%C3%A9/embed']) {
+        const policies = rules.filter(({ path }) => rulePattern(path).test(url)).flatMap(({ set }) => set.filter(([name]) => name === 'content-security-policy'))
+        const last = policies.at(-1)?.[1] ?? ''
+        expect([form, url, last.match(/frame-ancestors [^;,]*/g)]).toEqual([form, url, ["frame-ancestors 'self'"]])
+        expect([form, url, last]).toEqual([form, url, expect.stringContaining(CSP)])
+      }
+    }
+  })
+
   it('Cloudflare: a name that has one form is one address, however the line has it', async () => {
     const config: ZeroConfig = { routeRules: { '/café/**': { frame: [PARTNER] } } }
     const LISTED = `${CSP}; frame-ancestors ${PARTNER}`
