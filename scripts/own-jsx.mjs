@@ -79,8 +79,11 @@ export const packagesWithOwnJsx = (root) =>
     .flatMap(({ name }) => readdirSync(join(root, 'packages', name)).map((folder) => join(root, 'packages', name, folder)))
     .filter(usesOwnJsx)
 
+const COMMENT = /\/\*[\s\S]*?\*\/|\/\/.*/g
+
+/** Whether the config of a package calls the plugin. A call in a comment is none. */
 export const usesOwnJsx = (folder) => {
   const config = join(folder, 'vl-tools.config.mjs')
 
-  return existsSync(config) && /\bownJsx\(/.test(readFileSync(config, 'utf8'))
+  return existsSync(config) && /\bownJsx\(/.test(readFileSync(config, 'utf8').replace(COMMENT, ''))
 }

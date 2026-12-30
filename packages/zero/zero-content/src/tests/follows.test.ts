@@ -2,7 +2,9 @@
  * Every prop of the components follows a value that changes after mount: the page then looks like a page mounted with the
  * new value, written as JSX (through the real compiler) and with `h()` (`@pyreon/test-utils/follows`).
  */
-import { follows, type Samples, summary } from '@pyreon/test-utils/follows'
+import { h } from '@pyreon/core'
+import { queryAll } from '@pyreon/test-utils'
+import { follows, followsActs, type Samples, summary } from '@pyreon/test-utils/follows'
 import { expect, it } from 'vitest'
 import { APICard, type APICardProps } from '../components/APICard'
 import { Breadcrumbs, type BreadcrumbsProps } from '../components/Breadcrumbs'
@@ -35,7 +37,8 @@ const entries = [
 
 const more = [{ title: 'Before', url: '/docs/before', group: 'Guide' }, ...entries]
 const pathPages = [() => '/docs/start', () => '/docs/next'] as const
-const start = 'the value that it starts with'
+/** The value that it starts with. */
+const start = { once: [0, 1] } as const
 
 it('<APICard> and <Callout>', async () => {
   const card: Samples<APICardProps> = {
@@ -122,7 +125,7 @@ it('<Details>, <Example>, <Tabs> and <Toc>', async () => {
   const example: Samples<ExampleProps> = {
     file: { values: names, optional: false },
     share: 'the signal that it shares, taken once',
-    shareInitial: start,
+    shareInitial: 'the value that this signal starts with',
     class: names,
     title: names,
   }
@@ -131,7 +134,7 @@ it('<Details>, <Example>, <Tabs> and <Toc>', async () => {
     labels: { values: [names, ['three', 'four']], with: { children: names } },
     children: { values: [names, ['three', 'four']], with: { labels: names } },
     items: [[{ label: 'one', content: 'one' }], [{ label: 'two', content: 'two' }]],
-    initial: start,
+    initial: { ...start, with: { labels: names, children: names } },
     class: names,
   }
   expect(await sweep(Tabs, tabs)).toEqual([])
@@ -169,12 +172,32 @@ it('<PackageBadge> and <Playground>', async () => {
   expect(await sweep(PackageBadge, badge, { name: 'one' })).toEqual([])
   const playground: Samples<PlaygroundProps> = {
     title: names,
-    html: start,
-    css: start,
-    js: start,
+    html: { once: names },
+    css: { once: names },
+    js: { once: names },
     tabs: 'not used any more',
     height: [100, 200],
     class: names,
   }
   expect(await sweep(Playground, playground)).toEqual([])
+})
+
+it('a tab that is clicked and a text that is typed are shown', async () => {
+  const click = (root: HTMLElement) => queryAll(root, '[role=tab]')[1]!.click()
+  const type = (index: number) => (root: HTMLElement) => {
+    const field = queryAll(root, 'textarea')[index]!
+    field.value = 'new'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const files = { html: 'one', css: 'two', js: 'three' }
+  const tabs = { labels: [...names], children: [...names] }
+  expect(
+    await followsActs({
+      Tabs: { page: () => h(Tabs, tabs), act: click, like: () => h(Tabs, { ...tabs, initial: 1 }) },
+      CodeGroup: { page: () => h(CodeGroup, tabs), act: click, like: () => h(CodeGroup, { ...tabs, initial: 1 }) },
+      'Playground, HTML': { page: () => h(Playground, files), act: type(0), like: () => h(Playground, { ...files, html: 'new' }) },
+      'Playground, CSS': { page: () => h(Playground, files), act: type(1), like: () => h(Playground, { ...files, css: 'new' }) },
+      'Playground, JS': { page: () => h(Playground, files), act: type(2), like: () => h(Playground, { ...files, js: 'new' }) },
+    }),
+  ).toEqual([])
 })

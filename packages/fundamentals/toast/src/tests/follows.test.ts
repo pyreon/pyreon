@@ -5,8 +5,7 @@
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import type { Samples } from '@pyreon/test-utils/follows'
-import { follows, summary } from '@pyreon/test-utils/follows'
+import { type Act, follows, followsActs, type Samples, summary } from '@pyreon/test-utils/follows'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { _reset, toast } from '../toast'
 import { Toaster } from '../toaster'
@@ -54,6 +53,27 @@ const samples: Samples<ToasterProps> = {
 
 it('<Toaster> follows every prop', async () => {
   expect(summary(await follows(Toaster, samples))).toEqual([])
+})
+
+it('shows what happens to its toasts', async () => {
+  const list = (act: () => unknown): Act => ({
+    page: () => h(Toaster, {}),
+    act: () => {
+      act()
+      // A new toast is `entering` for one frame.
+      return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+    },
+  })
+  await three()
+  const first = () => toast.list()[0]!.id
+  expect(
+    await followsActs({
+      'another message': list(() => toast.update(first(), { message: 'new' })),
+      'another type': list(() => toast.update(first(), { type: 'error' })),
+      'a new toast': list(() => toast('four', { duration: 0 })),
+      'a toast leaves': list(() => toast.remove(first())),
+    }),
+  ).toEqual([])
 })
 
 const show = (prop: keyof ToasterProps, value: () => unknown) =>
