@@ -12,7 +12,7 @@ These array and string methods now lower to iOS and Android and give the web's v
 - `sort()` and `toSorted()` without a comparator also over booleans, unions of strings, lists, objects and elements that may be `undefined` (last, as on the web) or `null` (the word)
 - `toPrecision`
 - `m.forEach((value, key) => …)` on a `Map` and `s.forEach(…)` on a `Set`
-- a pattern as a callback's parameter: `pairs.map(([key, value]) => …)`, `rows.map(({ id, at: { x } }) => …)`, `([first, ...others]) => …`
+- a pattern as a callback's parameter: `rows.map(({ id, at: { x } }) => …)`, and over lists whose elements have one type `lists.map(([first, second]) => …)`, `([first, ...others]) => …`; a list pattern over anything else, such as the entries of a `Map`, is refused by name
 - `list?.[i]` on a list that may be absent, on iOS
 - `padStart` / `padEnd` with a pad of several characters or a pad held in a variable
 - `concat` with more than one argument: on an array, each array argument is appended element by element and any other value as one element (an argument whose type does not say which, such as `number | number[]`, is refused by name); on a string, a number, a boolean and a list join as their text, and only an object, a function or a date is refused by name

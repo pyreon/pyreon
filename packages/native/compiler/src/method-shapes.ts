@@ -134,6 +134,9 @@ export function concatAppendedText(args: readonly ExprIR[]): ExprIR {
   return concatAsPlus({ kind: 'literal', value: '' }, args)
 }
 
+/** Whether `method` hands its callback what it has so far and an element. */
+export const isFold = (method: string): boolean => method === 'reduce' || method === 'reduceRight'
+
 export type MethodReceiver = 'array' | 'string' | 'number'
 
 function receiverNoun(r: MethodReceiver): string {

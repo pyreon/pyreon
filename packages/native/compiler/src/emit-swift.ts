@@ -41,6 +41,7 @@ import {
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { type MapForEach, mapForEach, setForEach } from './collection-for-each'
+import { listPatternWarning } from './list-patterns'
 import { defaultSortOf } from './default-sort'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -386,6 +387,7 @@ import {
   concatTypes,
   concatUnknownArgWarning,
   ignoredTrailingArgs,
+  isFold,
   methodReceiverKind,
   type MethodReceiver,
   uncoveredMethodShapeWarning,
@@ -1772,6 +1774,7 @@ const ELEMENT_FIRST_CALLBACK_METHODS = new Set([
   'find',
   'findLast',
   'findIndex',
+  'findLastIndex',
   'some',
   'every',
   'flatMap',
@@ -1813,7 +1816,7 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
   // element's, when seedless — JS seeds from `arr[0]`).
   if (
     callee.kind === 'member' &&
-    callee.property === 'reduce' &&
+    isFold(callee.property) &&
     cb !== undefined &&
     cb.kind === 'arrow' &&
     cb.params.length >= 2
@@ -6715,6 +6718,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           if (!_emitWarnings.includes(ignored.warning)) _emitWarnings.push(ignored.warning)
           return emitSwiftExpr({ ...e, args: e.args.slice(0, ignored.core) }, indent)
         }
+        const pattern = listPatternWarning(e, _activeInferCtx)
+        if (pattern !== undefined && !_emitWarnings.includes(pattern)) _emitWarnings.push(pattern)
         const receiverType = inferType(e.callee.object, _activeInferCtx)
         const overPairs = mapForEach(e, receiverType)
         if (overPairs) return `${obj}${objDot}forEach(${emitSwiftPairClosure(e, overPairs, indent)})`

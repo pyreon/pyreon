@@ -183,7 +183,7 @@ export function App() {
     const out = transform(src, { target: 'swift' })
     const w = out.warnings ?? []
     expect(w.some((x) => x.includes('destructured callback parameter'))).toBe(false)
-    expect(out.code).toMatch(/__p\d+\[0\]/)
+    expect(out.code).toMatch(/__items\d+\[0\]/)
     expect(w.some((x) => x.includes('Tuple types'))).toBe(true)
     expect(w.some((x) => x.includes('use an object type'))).toBe(true)
   })

@@ -76,7 +76,9 @@ public func pyreonToFixed(_ x: Double, _ digits: Int) -> String {
         intPart = [0]
         frac = []
     } else {
-        let exact = max(f + 1, min(1074, 52 - Int(a.exponent)))
+        // Foundation cuts a format off after 510 characters. A value with more than 400 fraction digits is below 1e-104,
+        // so every digit read here is a zero.
+        let exact = max(f + 1, min(400, 52 - Int(a.exponent)))
         let text = String(format: "%.\(exact)f", a)
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
         intPart = parts[0].utf8.map { $0 - 48 }
@@ -108,10 +110,13 @@ public func pyreonToPrecision(_ x: Double, _ digits: Int) -> String {
     if !x.isFinite { return pyreonNumberString(x) }
     let p = max(1, min(100, digits))
     if x == 0 { return p == 1 ? "0" : "0." + String(repeating: "0", count: p - 1) }
-    // A double has at most 767 significant digits, so this text is its exact value.
-    let parts = String(format: "%.800e", abs(x)).split(separator: "e")
+    // Only the digit after the last one kept decides the rounding, so 400 digits are enough for a count of 100.
+    // Foundation writes at most 510 characters for one format and cuts the rest off, the exponent first.
+    let parts = String(format: "%.400e", abs(x)).split(separator: "e")
+    guard parts.count == 2, let exponent = Int(parts[1]) else { return pyreonNumberString(x) }
     let exact = parts[0].utf8.filter { $0 != 46 }.map { $0 - 48 }
-    var e = Int(parts[1]) ?? 0
+    guard exact.count > p else { return pyreonNumberString(x) }
+    var e = exponent
     var kept = Array(exact[0..<p])
     if exact[p] >= 5 {
         var i = p - 1

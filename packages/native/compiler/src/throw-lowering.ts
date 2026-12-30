@@ -75,7 +75,7 @@ export const ERROR_STRING_FN = 'pyreonErrorString'
 
 /**
  * JS array methods whose Swift lowering is a standard-library `rethrows` method (`map`, `filter`, `forEach`,
- * `first(where:)`, `contains(where:)`, `allSatisfy`, `reduce`, `flatMap`, `firstIndex(where:)`). A callback passed to
+ * `first(where:)`, `last(where:)`, `contains(where:)`, `allSatisfy`, `reduce`, `flatMap`, `firstIndex(where:)`). A callback passed to
  * one of these may throw, and the error propagates out of the call — exactly as on the web and in Kotlin (whose
  * inline lambdas propagate too). Every other closure is its own throw context.
  */
@@ -85,9 +85,12 @@ export const RETHROWING_ARRAY_METHODS: ReadonlySet<string> = new Set([
   'forEach',
   'find',
   'findIndex',
+  'findLast',
+  'findLastIndex',
   'some',
   'every',
   'reduce',
+  'reduceRight',
   'flatMap',
 ])
 

@@ -53,6 +53,8 @@ import {
 } from './registry-lookup'
 import { createImportReferenceQuery } from './import-reference'
 import { childStatementLists, rewriteCaughtMessage } from './throw-lowering'
+import { listPatternName } from './list-patterns'
+import { isFold } from './method-shapes'
 import { followGuard, recordUnlowered, type GuardRead, type GuardReads } from './guard-reach'
 import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, untypedJsonParse, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
 import type { UnloweredModule } from './unlowered-modules'
@@ -2329,7 +2331,7 @@ function refineReduceSeedFloats(
       if (
         e.kind === 'call' &&
         e.callee.kind === 'member' &&
-        e.callee.property === 'reduce' &&
+        isFold(e.callee.property) &&
         e.args.length === 2
       ) {
         source = e.callee.object
@@ -9446,7 +9448,8 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
           if (p.type !== 'ArrayPattern' && p.type !== 'ObjectPattern') return
           const bindings = p.type === 'ObjectPattern' && p.properties.length === 0 ? new Map<string, DestructureStep[]>() : destructureBindings(p)
           if (bindings !== undefined) {
-            const synth = `__p${ctx.destructuredParamSeq++}`
+            const seq = ctx.destructuredParamSeq++
+            const synth = p.type === 'ArrayPattern' ? listPatternName(seq) : `__p${seq}`
             loweredPatterns.set(p, synth)
             for (const [local, path] of bindings) ctx.pluginAliases.set(local, destructureAccess(synth, path))
           } else {

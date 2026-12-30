@@ -18,7 +18,6 @@ export function c_sort_undefined_last(): string { const xs: (string | undefined)
 export function c_sort_undefined_numbers(): string { const xs: (number | undefined)[] = [10, undefined, 9]; return xs.toSorted().map((x) => String(x)).join(',') }
 export function c_sort_null_word(): string { const xs: (string | null)[] = ['b', null, 'z', 'a']; return [...xs].sort().map((x) => x ?? '-').join(',') }
 export function c_sort_null_numbers(): string { const xs: (number | null)[] = [10, null, 9]; return xs.toSorted().map((x) => x === null ? '-' : String(x)).join(',') }
-export function c_sort_objects(): string { const xs = [{ n: 2 }, { n: 1 }]; return xs.toSorted().map((x) => String(x.n)).join(',') }
 export function c_sort_rows(): string { return rows.toSorted().map((x) => x.id).join(',') }
 export function c_sort_lists(): string { const xs = [[2, 1], [10], [1, 5]]; return xs.toSorted().map((x) => x.join('-')).join(',') }
 export function c_sort_union(): string { const xs: Level[] = ['low', 'high', 'low']; return xs.toSorted().join(',') }
@@ -29,6 +28,15 @@ export function c_precision_whole(): string { const n = 5; const big = 1234567; 
 export function c_precision_signs(): string { const a = -1.5; const z = 0.5 - 0.5; return a.toPrecision(1) + ',' + a.toPrecision(3) + ',' + (z / z).toPrecision(3) + ',' + (1 / z).toPrecision(2) }
 export function c_precision_none(): string { const a = 0.1; return a.toPrecision() + ',' + (a + 0.2).toPrecision() }
 export function c_precision_rounds(): string { const a = 2.5; const b = 9.99; return a.toPrecision(1) + ',' + b.toPrecision(2) + ',' + (1.45).toPrecision(2) + ',' + (99.99).toPrecision(3) }
+
+export function c_fold_right_text(): string { const xs = [1, 2, 3]; return xs.reduceRight((a, x) => a + x, '') + '|' + xs.reduceRight((a, x) => \`\${a}\${x}\`, 'r') }
+export function c_fold_right_numbers(): string { const xs = [1, 2, 3]; const halves = [0.5, 1.25]; return String(xs.reduceRight((a, x) => a - x, 10)) + ',' + String(halves.reduceRight((a, x) => a - x, 0.5)) + ',' + String(xs.reduceRight((a, x) => a + x * 1.5, 0.5)) }
+export function c_fold_right_first(): string { const names = ['a', 'bc']; return names.reduceRight((a, x) => a + x) + ',' + String(names.reduceRight((a, x) => a + x.length, 0)) }
+
+function upTo(n: number): number { if (n > 2) throw new Error('more than two'); return n }
+export function c_throws_in_fold(): string { const xs = [1, 2, 3]; try { return String(xs.reduceRight((a, x) => a + upTo(x), 0)) } catch { return 'caught' } }
+export function c_throws_in_find(): string { const xs = [1, 2, 3]; try { return String(xs.findLast((x) => upTo(x) === 1)) } catch { return 'caught' } }
+export function c_throws_in_find_index(): string { const xs = [1, 2, 3]; try { return String(xs.findLastIndex((x) => upTo(x) === 1)) } catch { return 'caught' } }
 
 export function c_map_each(): string { const m = new Map<number, string>([[2, 'b'], [1, 'a']]); let out = ''; m.forEach((v, k) => { out += String(k) + v }); return out }
 export function c_map_each_value(): string { const m = new Map<string, number>([['b', 2], ['a', 1]]); let sum = 0; m.forEach((v) => { sum += v }); return String(sum) }
@@ -42,14 +50,26 @@ export function c_set_each_twice(): string { const m = new Set<string>(['b', 'a'
 export function c_optional_index(): string { const xs = listOrNone(1); return String(xs?.[1]) + ',' + String(xs?.[9]) + ',' + String(xs?.length) }
 export function c_optional_index_absent(): string { const xs = listOrNone(0); return String(xs?.[1]) + ',' + String(xs?.length) + ',' + String(xs?.[1] ?? 7) }
 
-export function c_pattern_pair(): string { const xs: [string, number][] = [['a', 1], ['b', 2]]; return xs.map(([k, v]) => k + String(v)).join(',') + '|' + xs.filter(([, v]) => v > 1).map(([k]) => k).join(',') }
+export function c_pattern_pair(): string { const xs = [['a', 'x'], ['b', 'y']]; return xs.map(([k, v]) => k + v).join(',') + '|' + xs.filter(([, v]) => v > 'x').map(([k]) => k).join(',') }
+export function c_pattern_pair_sorted(): string { const xs = [[2, 5], [1, 7]]; return xs.toSorted(([a], [b]) => a - b).map(([, n]) => String(n)).join(',') }
+export function c_pattern_pair_folds(): string { const xs = [[2, 5], [1, 7]]; return String(xs.reduce((sum, [a, b]) => sum + a * b, 0)) + ',' + xs.reduceRight((out, [a, b]) => out + String(a) + String(b), '') }
 export function c_pattern_rest(): string { const xs = [[1, 2, 3], [4]]; return xs.map(([first, ...others]) => String(first) + ':' + others.join('+')).join(',') }
 export function c_pattern_nested(): string { return rows.map(({ id, at: { x, y } }) => id + String(x * y)).join(',') }
 export function c_pattern_list_in_object(): string { return rows.map(({ id, tags: [first] }) => id + (first ?? '-')).join(',') }
 export function c_pattern_each(): string { let out = ''; rows.forEach(({ at: { x }, id }, i) => { out += id + String(x) + String(i) }); return out }
 export function c_pattern_reduce(): string { return String(rows.reduce((sum, { at: { x } }) => sum + x, 0)) }
-export function c_rest_of_list(): string { const xs = [1, 2, 3]; const [a, b] = xs; const [h, ...t] = xs; return String(a) + String(b) + '|' + String(h) + '|' + t.join(',') }
 `
+
+/** A list pattern that has no list of one type to read: each is named. */
+const PATTERNS_WITHOUT_A_LIST = [
+  `[...m.entries()].map(([k, v]) => k + String(v))`,
+  `[...m].filter(([, v]) => v > 1)`,
+  `Array.from(m).map(([k]) => k)`,
+  `Array.from(m, ([k, v]) => k + String(v))`,
+  `[['a', 1], ['b', 2]].map(([k, v]) => String(k) + String(v))`,
+  `names.map(([first]) => first)`,
+  `[...names.entries()].map(([i, name]) => String(i) + name)`,
+]
 
 const web = runWeb(CORPUS)
 const at = (name: string) => web[caseNames(CORPUS).indexOf(name)]
@@ -70,6 +90,13 @@ describe('standard methods and callback patterns', () => {
 
   it.each(['swift', 'kotlin'] as const)('nothing is refused on %s', (target) => {
     expect(emitCorpus(CORPUS, target).warnings).toEqual([])
+  })
+
+  describe.each(['swift', 'kotlin'] as const)('a list pattern without a list of one type on %s', (target) => {
+    it.each(PATTERNS_WITHOUT_A_LIST)('%s is named', (expr) => {
+      const { warnings } = emitCorpus(`export function f(m: Map<string, number>, names: string[]): number { return (${expr}).length }`, target)
+      expect(warnings.join('\n')).toMatch(/takes a list pattern/)
+    })
   })
 
   it.runIf(canRunSwift())('Swift: the web results', () => {

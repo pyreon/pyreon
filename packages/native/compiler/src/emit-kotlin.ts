@@ -69,6 +69,7 @@ import {
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import { type MapForEach, mapForEach, setForEach } from './collection-for-each'
+import { listPatternWarning } from './list-patterns'
 import { defaultSortOf } from './default-sort'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -369,6 +370,7 @@ import {
   concatTypes,
   concatUnknownArgWarning,
   ignoredTrailingArgs,
+  isFold,
   methodReceiverKind,
   type MethodReceiver,
   uncoveredMethodShapeWarning,
@@ -4575,7 +4577,7 @@ function kotlinCallbackParamBindings(e: ExprIR): [string, TypeIR][] {
 
     return out
   }
-  if (prop === 'reduce' && cb.params.length >= 2) {
+  if (isFold(prop) && cb.params.length >= 2) {
     const recvT = unwrapOptionalType(inferType(e.callee.object, _kotlinExprInferCtx))
     if (recvT.kind !== 'array') return []
     const seed = e.args[1]
@@ -5442,6 +5444,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           if (!_emitWarnings.includes(ignored.warning)) _emitWarnings.push(ignored.warning)
           return emitKotlinExpr({ ...e, args: e.args.slice(0, ignored.core) }, indent)
         }
+        const pattern = listPatternWarning(e, _kotlinExprInferCtx)
+        if (pattern !== undefined && !_emitWarnings.includes(pattern)) _emitWarnings.push(pattern)
         const receiverType = inferType(e.callee.object, _kotlinExprInferCtx)
         const overPairs = mapForEach(e, receiverType)
         if (overPairs) return `${obj}${objDot}toList()${objDot}forEach(${emitKotlinPairLambda(e, overPairs, indent)})`
