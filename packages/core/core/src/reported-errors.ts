@@ -17,6 +17,6 @@ export function _noteReported(error: unknown): void {
 /** `console.error` for an error of a request, on a server. The error comes last, and is noted ({@link _noteReported}). */
 export function _logFailure(...line: unknown[]): void {
   _noteReported(line.at(-1))
-  // oxlint-disable-next-line no-console
+  // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- the only trace of the failure in the log of a production server
   console.error(...line)
 }
