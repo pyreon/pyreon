@@ -504,6 +504,15 @@ function columnsFor(isAdmin: boolean): TableColumn<Item>[] {
       props: { ids: ['name', 'score'], isAdmin: true },
     },
   ),
+  'a function whose parameters have the names of other props': scenario(
+    `{ data: () => rows(), columns: columnsOf(props.last, props.first) }`,
+    [['sort', 'x'], ['sort', 'y'], ['sort', 'y'], ['filter', 'ada'], ['filter', '100']],
+    {
+      pre: `const columnsOf = (first: string, last: string) => [{ id: first, accessor: (r: Item) => r.name }, { id: last, accessor: (r: Item) => r.score }]`,
+      params: 'props: { first: string; last: string }',
+      props: { first: 'x', last: 'y' },
+    },
+  ),
   'no columns: an id is the field of that name': scenario(`{ data: rows }`, [['sort', 'score'], ['sort', 'name'], ['sort', 'name'], ['sort', 'missing'], ['filter', 'ada']]),
   'a filter that asks the columns': scenario(
     `{

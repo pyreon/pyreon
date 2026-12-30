@@ -167,7 +167,11 @@ function added(target: Target, parts: readonly ColumnPart[], element: TypeIR, ct
     }
     if (part.kind === 'with') {
       const bindings = part.names.map((name, i) => ({ name, type: ctx.inferType(part.values[i]!) }))
-      const lets = part.names.map((name, i) => `${swift ? 'let' : 'val'} ${ctx.ident(name)} = ${ctx.expr(part.values[i]!, 4)}`)
+      const constant = (name: string, value: string): string => `${swift ? 'let' : 'val'} ${name} = ${value}`
+      const values = part.values.map((e) => ctx.expr(e, 4))
+      // Every value is read before the first name is there: `columnsOf(last, first)` for `(first, last) => …`.
+      const early = values.length > 1 ? values.map((_, i) => `__given${i}`) : []
+      const lets = [...early.map((name, i) => constant(name, values[i]!)), ...part.names.map((name, i) => constant(ctx.ident(name), early[i] ?? values[i]!))]
       const inner = ctx.withBindings(bindings, () => added(target, part.columns, element, ctx))
 
       return `${swift ? 'do' : 'run'} { ${[...lets, inner].join('; ')} }`
