@@ -1,5 +1,6 @@
 import { reportError } from '@pyreon/core'
 import { runUntracked } from '@pyreon/reactivity'
+import { _reportLater, _wake, type Owner } from '@pyreon/reactivity/internal'
 
 /** How long after its computed end an animation is ended by the timer. */
 const END_MARGIN = 50
@@ -144,28 +145,51 @@ const onCssEnd = (el: HTMLElement, since: number, all: readonly Animation[], onE
 /** `"opacity-0 scale-95"` is two classes, and a prop may be empty: `classList` throws for both. */
 const words = (names: string): string[] => names.split(/\s+/).filter(Boolean)
 
+type Way = 'enter' | 'leave'
+type Step = 'From' | 'Active' | 'To'
+type ClassProps = { name?: string } & { [K in `${Way}${Step}`]?: string }
+
+/** The classes of a phase that starts now. The props are read now too, so `name` can say in which direction it goes. */
+export const phaseClasses = (props: ClassProps, way: Way): string[] =>
+  runUntracked(() => (['From', 'Active', 'To'] as const).map((step) => props[`${way}${step}`] ?? `${props.name ?? 'pyreon'}-${way}-${step.toLowerCase()}`))
+
+/** The classes of a leave of `content`, which rests already. When a prop throws there is no leave, so the content goes on. */
+export const leaveClasses = (props: ClassProps, content: Owner | null): string[] => {
+  try {
+    return phaseClasses(props, 'leave')
+  } catch (err) {
+    _wake(content)
+    throw err
+  }
+}
+
 /**
- * One phase in CSS classes: `active` (and `from`) now, `to` instead of `from`
+ * One phase in CSS classes, `names` in the order of `phaseClasses`: `active` (and `from`) now, `to` instead of `from`
  * in the next frame, and `onEnd` when what they started has ended.
  * Returns the function that stops it at any point before that, the frame that
  * has not run yet included: it takes the classes back and calls nothing.
  */
 export const runCssPhase = (
   el: HTMLElement,
-  names: readonly [from: string, active: string, to: string],
+  names: readonly string[],
   onEnd: () => void,
 ): (() => void) => {
-  const from = words(names[0])
-  const active = words(names[1])
-  const to = words(names[2])
+  const [from, active, to] = names.map(words) as [string[], string[], string[]]
   const since = clock(el)
   let stopWait: (() => void) | undefined
+  let isStopped = false
   const stop = () => {
+    isStopped = true
     takeBack()
     stopWait?.()
     el.classList.remove(...from, ...active, ...to)
   }
-  el.classList.add(...from, ...active)
+  const putOn = () => {
+    if (!isStopped) el.classList.add(...from, ...active)
+  }
+  putOn()
+  // A class binding of the element that runs later in this update writes over them.
+  _reportLater(putOn)
   const takeBack = startNextFrame({
     el,
     change: () => {
