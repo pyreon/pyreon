@@ -75,7 +75,7 @@ onUpdate(own)
 
   it('runs once, for the version without them', () => {
     expect(CODEMODS).toContain(coreUpdateHooks)
-    expect(selectCodemods('0.61.1', '0.62.0')).toEqual([coreUpdateHooks])
+    expect(selectCodemods('0.61.1', '0.62.0')).toContain(coreUpdateHooks)
     expect(selectCodemods('0.61.1', '1.0.0-rc.1')).toContain(coreUpdateHooks)
     expect(selectCodemods('0.62.0', '0.63.0')).not.toContain(coreUpdateHooks)
   })

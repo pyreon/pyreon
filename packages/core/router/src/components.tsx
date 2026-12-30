@@ -12,8 +12,9 @@ import { computed, isClient, signal, untrack } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell } from './loader'
 import { hasLoader } from './loader-data-store'
-import { _setDefaultChromeLayout, sameParams } from './match'
-import { isLazy, RouterContext, RouterTabContext, setActiveRouter } from './router'
+import { _setDefaultChromeLayout, sameParams, staysMounted } from './match'
+import { isLazy, RouterContext, setActiveRouter } from './router'
+import { ViewScopeContext, viewScopeOf } from './tab-context'
 import type { LazyComponent, ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
 
 // ─── RouterProvider ───────────────────────────────────────────────────────────
@@ -89,10 +90,8 @@ export interface RouterViewProps extends Props {
  * component — it automatically renders the next level of the matched route.
  *
  * How depth tracking works:
- * Pyreon components run once in depth-first tree order. Each `RouterView`
- * captures `router._viewDepth` at setup time and immediately increments it,
- * so sibling and child views get the correct index. `onUnmount` decrements
- * the counter so dynamic route swaps work correctly.
+ * Each `RouterView` provides its depth to what it renders, so a view inside
+ * shows the next record of the matched chain, whenever it mounts.
  *
  * @example
  * // Route config:
@@ -146,8 +145,7 @@ type LoaderView = 'page' | 'error' | undefined
 /**
  * What a route shows for what its loader came to (#5408): its page, or its
  * `errorComponent` when the loader failed. `undefined`: it has not answered
- * for `route` (a navigation writes the next page's answer before the route
- * switches), so what is on screen stays.
+ * for `route`, so what is on screen stays.
  */
 function viewOf(router: RouterInstance, rec: RouteRecord, route: ResolvedRoute): LoaderView {
   const key = router._loaderDataKeys.get(rec)
@@ -169,6 +167,8 @@ interface ViewState {
   view: LoaderView
   /** `viewOf` for the route on screen now. */
   answer: () => LoaderView
+  /** It is the page, and not a layout around it. */
+  isLeaf: boolean
 }
 
 function createViewState(
@@ -189,9 +189,8 @@ function createViewState(
     router._loadingSignal()
     const r = routeOf()
     // The stored value must have been loaded for the route on screen (`viewOf`):
-    // a navigation writes the next page's data BEFORE the route switches (a
-    // View Transition defers the switch), and a tick in that window must not
-    // hand it to this page.
+    // the store can hold another address's (`staleWhileRevalidate`), and a tick
+    // must not hand it to this page.
     if (r.matched[depth] === rec && (!isLeaf || sameParams(r.params, rendered.params)) && viewOf(router, rec, r)) {
       last = router._loaderData.get(rec)
     }
@@ -199,7 +198,7 @@ function createViewState(
     return last
   })
 
-  return { cell, boundaryErrored: false, view: undefined, answer: () => viewOf(router, rec, routeOf()) }
+  return { cell, boundaryErrored: false, view: undefined, answer: () => viewOf(router, rec, routeOf()), isLeaf }
 }
 
 /**
@@ -215,11 +214,14 @@ function sameDepth(a: DepthEntry, b: DepthEntry, depth: number, shown: ViewState
   if (shown?.boundaryErrored && a.route !== b.route) return false
   // A parent layout persists across child navigations and reads the leaf's
   // params reactively (`useParams()`); the LEAF is the page, keyed on params.
-  const isLeaf = depth >= b.route.matched.length - 1
-  if (isLeaf && !sameParams(a.route.params, b.route.params)) return false
-  if (a.loaderKey !== b.loaderKey) return false
+  // `leftRecords` asks the same: who loses what was typed is asked first.
+  if (a.loaderKey !== b.loaderKey || !staysMounted(a.route, b.route, depth)) return false
 
-  return !b.view || !shown?.view || shown.view === b.view
+  if (b.view && shown?.view && shown.view !== b.view) return false
+  // The entry stays, and the next route is compared with this one, as in `leftRecords`.
+  a.route = b.route
+
+  return true
 }
 
 const RouterView: ComponentFn<RouterViewProps> = (props) => {
@@ -241,24 +243,10 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
   const group = nativeCompat(() => showRoute(router, props))
   // Inside a tab of a tab-bar router (`createRouter({ tabs: routerTabs([...]) })`), this view
   // shows ITS tab's top entry — not the URL's — so a hidden tab keeps its own
-  // page mounted. Depth comes from the tab scope (each tab starts at 0) rather
-  // than the shared counter, which numbers sibling views in mount order and so
-  // cannot describe N parallel stacks.
-  const tabScope = useContext(RouterTabContext)
-  const tab = tabScope !== null && router.activeTab() !== undefined ? tabScope.tab : null
-  let depth: number
-  if (tab !== null) {
-    depth = tabScope!.depth
-    provide(RouterTabContext, { tab, depth: depth + 1 })
-  } else {
-    // Claim this view's depth at setup time (depth-first component init order)
-    depth = router._viewDepth
-    router._viewDepth++
-
-    onUnmount(() => {
-      router._viewDepth--
-    })
-  }
+  // page mounted. Every view gets its depth from the views around it.
+  const { tab, depth } = viewScopeOf(router)
+  // For the views and hooks inside: this one shows the record at `depth`.
+  provide(ViewScopeContext, { router, tab, depth: depth + 1 })
   const routeOf = (): ResolvedRoute =>
     tab !== null ? router._tabRoute(tab) : router.currentRoute()
 
@@ -336,7 +324,7 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
       const view = loads ? viewOf(router, rec, route) : undefined
       // The MOUNT key, not the cache key: the search is not part of it, so a
       // query-only navigation keeps the page and its data arrives in place.
-      const loaderKey = loads ? router._loaderMountKeyOf(rec, route) : undefined
+      const loaderKey = router._loaderMountKeyOf(rec, route)
       const base = { rec, route, view, loaderKey }
       if (router._erroredChunks.has(rec)) return { ...base, comp: null, errored: true }
       const cached = router._componentCache.get(rec)
@@ -406,6 +394,7 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
 function renderLazyRoute(router: RouterInstance, record: RouteRecord, raw: LazyComponent, route: ResolvedRoute): VNodeChild {
   if (router._erroredChunks.has(record)) {
     const chain = route.matched.slice(0, route.matched.indexOf(record) + 1)
+    router._shows = record
 
     return renderFailure(route, [...chain, raw], router._erroredChunks.get(record), () => raw._show(router, record, route))
   }
@@ -483,6 +472,11 @@ function liveRouteProps(
   }
 }
 
+/** A page is there with its last part, or a layout in the place of its error. */
+function showsPage(router: RouterInstance, record: RouteRecord, state: ViewState): void {
+  if (state.isLeaf || router._shows === record) router._shows = 'page'
+}
+
 function renderWithLoader(
   router: RouterInstance,
   record: RouteRecord,
@@ -492,6 +486,12 @@ function renderWithLoader(
 ): VNodeChild {
   // With loaders compiled out this is `false`, which drops the loader render path from both branches below.
   const loads = (globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false && hasLoader(record)
+  const content = (): VNodeChild => {
+    if (loads) return renderLoaderContent(router, record, Comp, routeProps, state)
+    showsPage(router, record, state)
+
+    return given(Comp, routeProps)
+  }
 
   // If route has an error component, wrap rendering in error boundary
   if (record.errorComponent) {
@@ -509,17 +509,11 @@ function renderWithLoader(
 
         return given(record.errorComponent!, withError(routeProps, error as Error, recover))
       },
-      children: loads
-        ? renderLoaderContent(router, record, Comp, routeProps, state)
-        : given(Comp, routeProps),
+      children: content(),
     })
   }
 
-  if (!loads) {
-    return given(Comp, routeProps)
-  }
-
-  return renderLoaderContent(router, record, Comp, routeProps, state)
+  return content()
 }
 
 /**
@@ -551,6 +545,8 @@ function renderLoaderContent(
 ): VNodeChild {
   const show = (view: LoaderView): VNodeChild => {
     state.view = view
+    if (view === 'error') router._shows = record
+    else showsPage(router, record, state)
 
     return view === 'error'
       ? given(record.errorComponent!, routeProps)

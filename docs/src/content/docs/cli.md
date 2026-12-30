@@ -720,6 +720,7 @@ Current codemods:
 | `native-compiler-validators` | 0.60.0 | Moves imports of the Swift and Kotlin validators (`validateSwift…`, `validateKotlin…`, `is…Available`) from `@pyreon/native-compiler` to `@pyreon/native-compiler/validators` (same bindings). |
 | `one-name-per-concept` | 0.60.0 | Gives options, results, functions, types, import paths and CSS variables the one name each concept has now (`isSubmitting` becomes `pending`, `timeout` becomes `timeoutMs`). It reads the project's types, so the same word of your own code or of another library stays. Run it before you install the new packages: it needs the types of the old ones. |
 | `core-update-hooks` | 0.62.0 | Lists each use of `onUpdate` and `onErrorCaptured`, which left `@pyreon/core`, with what takes its place. It rewrites nothing. |
+| `router-guard-order` | 0.62.0 | Changes nothing and lists places to read, because every navigation now runs the global guards before the `middleware` and `beforeEnter` of the routes: each global guard, each `beforeEnter` of a route above one with a `middleware`, each `beforeLeave` of a route with `children`, each `onBeforeRouteLeave`, a router whose options come from a package or a function, and a second `<RouterView>` in one component, which shows the same page as the first one. |
 
 For every breaking change on the way to 1.0, with the codemod that covers it or the step you take by hand, see [Upgrading to 1.0](/docs/upgrading-to-v1).
 
