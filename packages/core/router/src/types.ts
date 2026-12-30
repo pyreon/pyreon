@@ -671,6 +671,11 @@ interface RouteFields<TPath extends string> {
    */
   notFoundComponent?: ComponentFn
   /**
+   * Route meta of the page that `notFoundComponent` shows, over the meta of its
+   * layouts, as `meta` of a page is.
+   */
+  notFoundMeta?: RouteMeta
+  /**
    * Component rendered while this route's loader is running.
    * Only shown after `pendingMs` (default: 0) to avoid flash on fast loads.
    * Once shown, displayed for at least `pendingMinMs` (default: 200) to avoid flicker.

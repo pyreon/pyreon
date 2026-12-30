@@ -82,18 +82,25 @@ const PAGES: [path: string, own: string[], islands: string[]][] = [
   ['/404', [], ['footer', 'map']],
 ]
 
+/** The two that declare it, or all by a rule. */
+const isIslandsOnly = (path: string, zero: ZeroUserConfig): boolean => path === '/article' || path === '/404' || zero.routeRules?.['/**'] !== undefined
+
 /** What an islands-only page needs besides: the layout around `/article` loads `Side` with `lazy()`, the page loads `Quote`. */
 const lazyOf = (path: string, zero: ZeroUserConfig): string[] => {
   if (path === '/article') return ['side', 'quote']
 
-  return zero.routeRules?.['/**'] ? ['side'] : []
+  return isIslandsOnly(path, zero) ? ['side'] : []
 }
 
-/** Expects that `html`, the page of a row of `PAGES`, links what it needs, each once: outermost first, its islands last. */
-function expectStyles(dist: string, html: string, [path, ofPage, islands]: (typeof PAGES)[number], zero: ZeroUserConfig): void {
+/**
+ * Expects that `html`, the page of a row of `PAGES`, links what it needs, each once: outermost first, its islands last.
+ * And that it starts no app in the browser when it is islands-only.
+ */
+function expectPage(dist: string, html: string, [path, ofPage, islands]: (typeof PAGES)[number], zero: ZeroUserConfig): void {
   const own = [...ofPage, ...lazyOf(path, zero)]
   const styles = stylesOf(dist, html)
 
+  expect(html.includes('<meta name="pyreon-hydrate" content="islands">'), path).toBe(isIslandsOnly(path, zero))
   expect(new Set(styles.slice(0, 4)), path).toEqual(new Set(['entry', 'shell', 'team', 'missing']))
   expect(styles.slice(4, 4 + own.length), path).toEqual(own)
   expect(styles.slice(4 + own.length).sort(), path).toEqual([...islands].sort())
@@ -116,7 +123,7 @@ describe.each<[name: string, zero: ZeroConfig]>([
 ])('%s', (_name, zero) => {
   it('links the stylesheets of the page, outermost first, then those of its islands, each once', { timeout: TIMEOUT_MS }, async () => {
     const { dist, page } = await buildApp(zero)
-    for (const row of PAGES) expectStyles(dist, await page(row[0]), row, zero)
+    for (const row of PAGES) expectPage(dist, await page(row[0]), row, zero)
     // The pages' images and the files that their stylesheets name are there as well.
     const [picture] = /\/assets\/picture-[\w-]+\.svg/.exec(await page('/')) ?? []
     expect(existsSync(join(dist, picture!))).toBe(true)
@@ -157,8 +164,8 @@ process.stdout.write(JSON.stringify(answers), () => process.exit(0))`,
       const [path] = row
       const file = join(dist, path, 'index.html')
       expect(existsSync(file), path).toBe(!ofServer.includes(path))
-      expectStyles(dist, answers[path]!, row, zero)
-      if (existsSync(file)) expectStyles(dist, readFileSync(file, 'utf8'), row, zero)
+      expectPage(dist, answers[path]!, row, zero)
+      if (existsSync(file)) expectPage(dist, readFileSync(file, 'utf8'), row, zero)
     }
   })
 })

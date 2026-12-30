@@ -1870,7 +1870,7 @@ async function islandsOnlyPageRoute(
 		mod.routes as import("@pyreon/router").RouteRecord[],
 	);
 
-	return resolved.matched.length > 0 && (resolved.meta as { hydrate?: unknown } | undefined)?.hydrate === "islands";
+	return resolved.matched.length > 0 && !resolved.isNotFound && (resolved.meta as { hydrate?: unknown } | undefined)?.hydrate === "islands";
 }
 
 /**

@@ -32,6 +32,7 @@ import { pathToFileURL } from 'node:url'
 import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-convention'
 import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
 import { safeRedirectLocation } from '@pyreon/router'
+import { ISLANDS_ONLY_MARKER } from '@pyreon/server'
 import { _stylesheetLinks } from '@pyreon/server/internal'
 import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
@@ -2251,6 +2252,9 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               ? [null]
               : []
 
+        // A static host answers the app's dynamic 'spa' addresses with this file too. There it has to start the app,
+        // also when the not-found page is islands-only.
+        const isAlsoShell = needsSpaFallbackShell(handlerMod.__routeModeEntries as RouteModeEntry[] | undefined)
         for (const locale of localeEntries) {
           const page = locale == null ? '404.html' : `${locale}/404.html`
           try {
@@ -2264,7 +2268,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               // passes the HTML through unchanged. Same helper that
               // render404Page uses, so the contract is identical across
               // build-time SSG emit and runtime dev/SSR emit paths.
-              const rendered = ensureNoindexMeta(compose(result))
+              const rendered = ensureNoindexMeta(compose(isAlsoShell ? { ...result, head: result.head.replace(ISLANDS_ONLY_MARKER, '') } : result))
               // The host reuses this HTML at arbitrary missing URLs. Tell the
               // client it is a fallback, rather than SSR for the requested route.
               const fallbackMeta = '<meta name="pyreon-ssg-fallback" content="404">'

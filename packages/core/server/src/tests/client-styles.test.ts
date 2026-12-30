@@ -150,13 +150,12 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
     expect(answer.styles).toEqual(['entry', ...LAYOUT, ...own])
   })
 
-  it.each([
-    ['/about', ['card', 'about', 'menu', 'map']],
-    ['/nope', ['menu']],
-  ])('%s has what `lazy()` loads also when no page of the app is another one', async (path, own) => {
-    const { styles } = await get(path, { mode, clientStyles: { ...STYLES, lazy: { ...STYLES.lazy, always: true } } })
+  it.each(['/nope', '/gone'])('%s: a not-found page that hydrates only its islands has what `lazy()` loads', async (path) => {
+    const { html, status, styles } = await get(path, { mode, routes: routes.map((route) => ({ ...route, notFoundMeta: { hydrate: 'islands' } as never })) })
 
-    expect(styles).toEqual(['entry', ...LAYOUT, ...own])
+    expect(status).toBe(404)
+    expect(html).toContain('<meta name="pyreon-hydrate" content="islands">')
+    expect(styles).toEqual(['entry', ...LAYOUT, 'menu'])
   })
 
   it('the error page of a layout has not the styles of what was in it', async () => {
