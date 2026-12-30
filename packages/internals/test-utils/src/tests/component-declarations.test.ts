@@ -15,10 +15,11 @@ const SOURCE = `export function Hello(props: { name: string }) {
 }
 `
 
-/** Runs `tsc` with the published `lib` preset on a file that exists in memory only. */
+/** Runs `tsc` with the published `lib` preset on a file that exists in memory only and holds `code`. */
 function writeDeclaration(
   jsx: ts.JsxEmit,
   runtime: string,
+  code = SOURCE,
 ): { text: string; messages: string[]; exported: string[] } {
   const preset = ts.parseJsonConfigFileContent(
     ts.readConfigFile(PRESET, ts.sys.readFile).config,
@@ -38,7 +39,7 @@ function writeDeclaration(
   host.fileExists = (file) => file === COMPONENT || fileExists(file)
   host.getSourceFile = (file, ...rest) =>
     file === COMPONENT
-      ? ts.createSourceFile(file, SOURCE, ts.ScriptTarget.Latest, true)
+      ? ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
       : getSourceFile(file, ...rest)
 
   const program = ts.createProgram([COMPONENT], options, host)
@@ -76,4 +77,14 @@ describe('declarations of a component without a written return type', () => {
     },
     60_000,
   )
+})
+
+describe('declarations of a component that hands on the props of a tag', () => {
+  // TypeScript has to name the type of the props, and a type that `@pyreon/core/jsx-runtime` does not export has no name.
+  it('names them in a library that imports nothing from the core', () => {
+    const handedOn = ['div', 'span', 'p', 'h1'].map((tag) => `export const ${tag}Props = (props: JSX.IntrinsicElements['${tag}']) => props\n`)
+    const { messages } = writeDeclaration(ts.JsxEmit.ReactJSX, 'jsx-runtime', SOURCE + handedOn.join(''))
+
+    expect(messages).toEqual([])
+  }, 60_000)
 })
