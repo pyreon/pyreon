@@ -550,12 +550,6 @@ function parsePyreonClassic(
   }
   // `window.setTimeout(…)` / `globalThis.setInterval(…)` are the bare timers (global-timers-desugar.ts).
   desugarGlobalTimers(ast.program as AnyNode)
-  ctx.viewFns = collectViewFunctions(ast.program as AnyNode)
-  ctx.referenceHandles = collectReferenceHandles(ast.program as AnyNode)
-  ctx.collectionBindings = collectCollectionBindings(ast.program as AnyNode)
-  ctx.freshCollectionFunctions = collectFreshCollectionFunctions(ast.program as AnyNode)
-  ctx.handedOnCollections = collectHandedOnCollections(ast.program as AnyNode, ctx.collectionBindings)
-  ctx.arrayBindings = collectArrayBindings(ast.program as AnyNode)
   // Before any recognizer reads a name: an export of the framework has its own one, and a function of the app has another.
   const canonical = canonicalizeNames(ast.program, ctx.names, {
     names: knownFunctions(),
@@ -572,6 +566,13 @@ function parsePyreonClassic(
   noteWrittenNames(source, canonical.written)
   ctx.ownNames = canonical.ownNames
   ctx.importedItems = itemsInOwnNames(ctx.importedItems, ctx.ownNames)
+  // Each of these has names of the file, as it calls them from here on.
+  ctx.viewFns = collectViewFunctions(ast.program as AnyNode)
+  ctx.referenceHandles = collectReferenceHandles(ast.program as AnyNode)
+  ctx.collectionBindings = collectCollectionBindings(ast.program as AnyNode)
+  ctx.freshCollectionFunctions = collectFreshCollectionFunctions(ast.program as AnyNode)
+  ctx.handedOnCollections = collectHandedOnCollections(ast.program as AnyNode, ctx.collectionBindings)
+  ctx.arrayBindings = collectArrayBindings(ast.program as AnyNode)
   for (const node of ast.program.body as AnyNode[]) {
     if (node.type === 'ImportDeclaration') {
       for (const spec of (node.specifiers as AnyNode[] | undefined) ?? []) {
