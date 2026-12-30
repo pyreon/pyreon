@@ -164,6 +164,12 @@ function whenNear(warm: () => void): IntersectionObserver {
   return observer
 }
 
+/** Gives `ref` its element, or `null` when that is gone. */
+function hand(ref: RefProp<Element> | undefined, el: Element | null): void {
+  if (typeof ref === 'function') ref(el)
+  else if (ref) ref.current = el
+}
+
 /** What `<Link>` needs, and `useLink` returns under its public names (so an app that only uses `<Link>` does not carry them). */
 function linkOf<const T extends string = string>(props: LinkProps<T>) {
   // The same resolution as every router hook: context first (per request in
@@ -239,8 +245,7 @@ function linkOf<const T extends string = string>(props: LinkProps<T>) {
   return {
     // Set on mount, `null` on unmount: so the observer starts and stops here.
     ref: (el: Element | null) => {
-      if (typeof given === 'function') given(el)
-      else if (given) given.current = el
+      hand(given, el)
       watch?.dispose()
       watch = el && mayWatch
         ? effect(() => {
