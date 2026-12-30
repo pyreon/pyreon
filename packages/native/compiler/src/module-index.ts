@@ -787,6 +787,15 @@ export function notFoundReason(spec: string): string {
     : 'was not found next to this file'
 }
 
+/** The message for a declaration whose file, at `path`, native code is not made from. */
+function notCompiled({ local, spec }: ImportSite, path: string, what: string): string {
+  const why = isCompiledModule(path)
+    ? `which this build does not compile (it is outside the build's source directory)`
+    : `which the native build does not compile (only \`.tsx\` sources are emitted)`
+
+  return `\`${local}\` is imported from '${spec}', ${why}, so no native file declares the ${what} and every use of it here fails to build. Move it into a \`.tsx\` module the build compiles.`
+}
+
 /** Resolve one import into `out`; returns the warning that names it when native code cannot reach it. */
 function collectImport(site: ImportSite, resolution: ImportResolution, out: Collected): string | undefined {
   const { local, spec } = site
@@ -806,19 +815,17 @@ function collectImport(site: ImportSite, resolution: ImportResolution, out: Coll
     return unresolved(notFoundReason(spec))
   }
   const found = resolution.index.resolveExport(site.path, site.exportName, resolution.view)
-  if ('reason' in found) return unresolved(found.reason)
+  const isCompiled = (path: string): boolean => resolution.index.compiles(path)
+  if ('reason' in found) {
+    const { declaredAt } = found
+
+    return declaredAt === undefined || quiet || isCompiled(declaredAt.path) ? unresolved(found.reason) : notCompiled(site, declaredAt.path, `value \`${local}\``)
+  }
   const what = declarationIn(found, resolution)
   if (what === undefined) return undefined
   // A hook from a file the build does not compile is inlined where its call is a whole statement; a call that survives
   // inlining is named by `inline-hooks.ts` (`remainingImportedHookCalls`), never here.
-  if (quiet && !resolution.index.compiles(found.path)) return undefined
-  if (!resolution.index.compiles(found.path)) {
-    const why = isCompiledModule(found.path)
-      ? `which this build does not compile (it is outside the build's source directory)`
-      : `which the native build does not compile (only \`.tsx\` sources are emitted)`
-
-    return `\`${local}\` is imported from '${spec}', ${why}, so no native file declares the ${what.kind} \`${found.name}\` and every use of it here fails to build. Move it into a \`.tsx\` module the build compiles.`
-  }
+  if (!isCompiled(found.path)) return quiet ? undefined : notCompiled(site, found.path, `${what.kind} \`${found.name}\``)
   if (local !== found.name) {
     return `\`${local}\` is imported from '${spec}' under another name than the ${what.kind} \`${found.name}\` it binds; an app's files compile into one Swift module / Kotlin package, where a declaration has ONE name, so the native emit cannot reach it as \`${local}\`. Import it under its declared name \`${found.name}\` (through any \`export { … as … }\` or default export on the way, too).`
   }

@@ -127,7 +127,7 @@ function listFiles(dir: string, accept: (file: string) => boolean, out: string[]
 }
 
 export function takeSnapshot(appDir: string, sourceDir: string): Snapshot {
-  const src = listFiles(sourceDir, (f) => f.endsWith('.tsx') || f.endsWith('.ts'))
+  const src = listFiles(sourceDir, (f) => /\.(tsx?|json)$/.test(f))
   const native = [
     ...listFiles(join(appDir, 'ios'), (f) => /\.(swift|yml|plist|entitlements)$/.test(f)),
     ...listFiles(join(appDir, 'android'), (f) => /\.(kt|kts|xml|properties)$/.test(f)),
