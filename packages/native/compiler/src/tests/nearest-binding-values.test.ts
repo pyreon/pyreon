@@ -166,13 +166,13 @@ export function CaseNearer() { return <Shelf id={50} mark={(n) => <Text>{n * 2}<
 
 // A prop beside a parameter that a condition of two parts makes certain.
 function Sure(props: { name: string }) {
-  const long = (name: string | undefined, k: number): number => {
-    if (name !== undefined && k > 1) return name.length * 10 + props.name.length
+  const both = (name: string | undefined, k: number): string => {
+    if (name !== undefined && k > 1) return name + props.name
 
-    return 0
+    return 'none'
   }
 
-  return <Text>{String(long('ab', 2)) + ' ' + String(long(undefined, 2))}</Text>
+  return <Text>{both('ab', 2) + ' ' + both(undefined, 2)}</Text>
 }
 export function CaseCertain() { return <Sure name="four" /> }
 
@@ -220,7 +220,7 @@ describe('a name means the nearest binding on every target', () => {
       CaseMarked: ['1006', '1007'],
       CaseThrowing: ['', '51'],
       CaseNearer: ['|51|52|3|6|4|8', '50 1 60 in50 bad50 51|51|52|3|6|4|8'],
-      CaseCertain: ['24 0'],
+      CaseCertain: ['abfour none'],
       CaseNamed: ['316|3'],
       CaseModel: ['114', '124', '232'],
       CaseHanded: ['2,3 9'],
