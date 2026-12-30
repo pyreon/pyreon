@@ -19,6 +19,7 @@ const pack = (name: string, more: object, files: Record<string, string>): Record
   [`node_modules/${name}/package.json`]: JSON.stringify({ name, version: '1.0.0', type: 'module', exports: './index.js', ...more }),
   ...Object.fromEntries(Object.entries(files).map(([file, text]) => [`node_modules/${name}/${file}`, text])),
 })
+
 const ON_PYREON = { peerDependencies: { '@pyreon/core': '*' } }
 
 const FILES = {
@@ -57,6 +58,7 @@ beforeAll(() => {
   mkdirSync(join(root, 'node_modules/@pyreon'), { recursive: true })
   symlinkSync(resolve(import.meta.dirname, '../..'), join(root, 'node_modules/@pyreon/zero'), 'dir')
 })
+
 beforeEach(() => rmSync(join(root, 'dist'), { recursive: true, force: true }))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 

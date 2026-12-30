@@ -58,11 +58,13 @@ const ui = (dir: string) =>
     { peerDependencies: on('@pyreon/core'), dependencies: on('words', 'cjs-part') },
     "import part from 'cjs-part'\nexport { state } from '@pyreon/core'\nexport { version as words } from 'words'\nexport const cjs = part.join('a', 'b')\n",
   )
+
 const words = (dir: string, version: string) => pack(dir, 'words', { version }, `export const version = '${version}'\n`)
 const cjsPart = (dir: string): Record<string, string> => ({
   [`${dir}/package.json`]: JSON.stringify({ name: 'cjs-part', version: '1.0.0', main: 'index.js' }),
   [`${dir}/index.js`]: "const path = require('node:path')\nexports.join = (a, b) => path.posix.join(a, b)\n",
 })
+
 /** It does not name Pyreon, only the library. */
 const widgets = (dir: string) => pack(dir, 'widgets', { dependencies: on('demo-ui') }, "export { state } from 'demo-ui'\n")
 
@@ -168,6 +170,7 @@ describe('a library that needs a native addon', () => {
     ...pack(dir, 'addon', { version, ...more }, code),
     [`${dir}/build/addon.node`]: '\u0000\u0001 not JavaScript',
   })
+
   /** As the loaders of napi-rs do it: no import, so only the package.json shows it. */
   const LOADS = "import { createRequire } from 'node:module'\nexport const load = () => createRequire(import.meta.url)('./build/addon.node')\nexport const kind = 'addon'\n"
   const library = (code: string) => ({
@@ -175,6 +178,7 @@ describe('a library that needs a native addon', () => {
     ...core('node_modules/@pyreon/core'),
     ...pack('node_modules/demo-ui', 'demo-ui', { peerDependencies: on('@pyreon/core'), dependencies: on('addon'), sideEffects: false }, code),
   })
+
   const USES = "export { state } from '@pyreon/core'\nexport { kind } from 'addon'\n"
   const says = /"demo-ui" needs "addon", which has a native addon.*Install addon@1\.0\.0 in your app/
 

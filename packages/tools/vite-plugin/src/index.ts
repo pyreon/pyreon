@@ -688,7 +688,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   let installedIn: ReadonlyMap<string, string> = new Map()
   let compatServer: CompatPackages | undefined
   // One build: it remembers the folders of the packages it has looked up.
-  const own = ownVersions()
+  const versions = ownVersions()
   // Build output the prescans must not read as source — see
   // `build-output-dirs.ts`. Set in `configResolved`; empty when a harness
   // drives `buildStart` without one (then only the name-based skips apply).
@@ -811,7 +811,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       const dir = outputDirOf(outputOptions)
       if (viteCacheDir && dir) recordOutputDir(viteCacheDir, dir)
       checkWritten(this, bundle)
-      own.checkBundle(this, bundle)
+      versions.checkBundle(this, bundle)
     },
 
     config(userConfig, env) {
@@ -1087,7 +1087,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
 
           return resolved ?? undefined
         }
-        const file = await own.fileOf(env, id, importer)
+        const file = await versions.fileOf(env, id, importer)
         if (file) return this.resolve(file, importer, { skipSelf: true })
       }
 
@@ -1142,7 +1142,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     },
 
     load(id) {
-      own.checkFile(this, id)
+      versions.checkFile(this, id)
       if (id === HMR_RUNTIME_ID) {
         return HMR_RUNTIME_SOURCE
       }

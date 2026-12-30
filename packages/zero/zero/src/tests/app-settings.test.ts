@@ -34,6 +34,7 @@ const words = { alias, paths, extensions, dedupe, conditions, file, define: __WO
 
 export default () => <ul>{Object.entries(words).map(([name, word]) => <li>{name + ': ' + word}</li>)}</ul>
 `
+
 const WORDS = [
   'alias: by alias',
   'paths: by tsconfig',
@@ -84,6 +85,7 @@ beforeAll(() => {
   mkdirSync(join(root, 'node_modules/@pyreon'), { recursive: true })
   symlinkSync(resolve(import.meta.dirname, '../..'), join(root, 'node_modules/@pyreon/zero'), 'dir')
 })
+
 beforeEach(() => rmSync(join(root, 'dist'), { recursive: true, force: true }))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
 
