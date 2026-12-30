@@ -200,7 +200,7 @@ const handler = createHandler({
 
 ### Stylesheets of the built client
 
-Since 0.62. A built `index.html` links the stylesheet of the client entry. `clientStyles` names the ones that the routes bring, and each page links those of its own layouts and page, at the end of its `<head>`:
+Since 0.62. A built `index.html` links the stylesheet of the client entry. `clientStyles` names the ones that the routes and the islands bring, and each page links those of its own layouts, its page and the islands that it shows, at the end of its `<head>`:
 
 ```ts
 createHandler({
@@ -211,11 +211,14 @@ createHandler({
   clientStyles: {
     shared: ['/assets/layouts-x1.css'], // on every page
     routes: { '/src/routes/about.tsx': ['/assets/about-x1.css'] }, // by the route's `hmrId`
+    islands: { Counter: ['/assets/counter-x1.css'] }, // by the island's `name`
+    // what `lazy()` loads there: linked on a page with `meta: { hydrate: 'islands' }`
+    lazy: { shared: ['/assets/menu-x1.css'], routes: { '/src/routes/about.tsx': ['/assets/map-x1.css'] } },
   },
 })
 ```
 
-The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
+The addresses are ready for a link, base and host included. An error page or a not-found page links the stylesheets of what is shown, not of the page that was asked for. In streaming mode, the link of an island that renders after the first part went out stands in front of the island, or in front of the content of its `<Suspense>`. The browser waits for the stylesheet there, as it does for one in the `<head>`, and an inline script then leaves the link in the `<head>` only. `lazy.always` is for an app without a page that starts in the browser: then every page links `lazy`, the not-found page included. `nonce` is for a client build with Vite's `html.cspNonce`. `@pyreon/zero` fills all of it from the manifest of the client build.
 
 ### Streaming mode
 

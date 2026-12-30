@@ -49,8 +49,11 @@ export function useUrlState<S extends DefinedSearch>(
  * const { page, q } = useUrlState({ page: 1, q: '' })
  * ```
  */
-export function useUrlState<T extends Record<string, unknown>>(
-  defaults: T & { readonly '~standard'?: never; readonly _defineSearch?: never },
+export function useUrlState<T extends object>(
+  defaults: (T extends (...args: never[]) => unknown ? never : T) & {
+    readonly '~standard'?: never
+    readonly _defineSearch?: never
+  },
   options?: UrlStateOptions,
 ): { [K in keyof T]: UrlStateSignal<T[K]> }
 

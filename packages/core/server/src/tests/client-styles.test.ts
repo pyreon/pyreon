@@ -5,11 +5,12 @@
  * the parts that zero's static build composes (`renderPage`).
  */
 import type { ComponentFn } from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { h, Suspense } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import { createRouter, lazy, notFound, redirect, type RouteRecord, RouterView } from '@pyreon/router'
 import { type ClientStyles, stylesheetLinks } from '../client-styles'
 import { createHandler, type HandlerOptions } from '../handler'
+import { island } from '../island'
 import { compileTemplate, processCompiledTemplate, processTemplate } from '../html'
 import { renderPage } from '../render-page'
 
@@ -25,6 +26,17 @@ const throws: ComponentFn = () => {
   throw new Error('no page')
 }
 
+const Inner = island(() => Promise.resolve({ default: text('inner') }), { name: 'Inner', hydrate: 'load' })
+const Outer = island(() => Promise.resolve({ default: () => h('div', null, h(Inner, null)) }), { name: 'Outer', hydrate: 'load' })
+const Still = island(() => Promise.resolve({ default: text('still') }), { name: 'Still', hydrate: 'never' })
+const Bare = island(() => Promise.resolve({ default: text('bare') }), { name: 'toString', hydrate: 'load' })
+
+const Later = (async () => {
+  await new Promise((done) => setImmediate(done))
+
+  return h(Still, null)
+}) as unknown as ComponentFn
+
 const errorPage = text('error page') as NonNullable<RouteRecord['errorComponent']>
 
 // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: the layout's `notFoundComponent` answers
@@ -37,7 +49,11 @@ const routes = [
       { path: '/', ...page('/src/index.tsx', text('home')) },
       { path: 'about', ...page('/src/about.tsx', text('about')) },
       { path: 'plain', ...page('/src/plain.tsx', text('plain')) },
+      { path: 'counts', ...page('/src/about.tsx', () => h('main', null, h(Outer, null), h(Outer, null), h(Bare, null))) },
+      { path: 'waits', ...page('/src/plain.tsx', () => h('main', null, h(Suspense, { fallback: 'wait' }, h(Later, null)))) },
+      { path: 'slow', ...page('/src/plain.tsx', () => h('main', null, h(Later, null))) },
       { path: 'islands', ...page('/src/islands.tsx', text('islands'), { meta: { hydrate: 'islands' } as never }) },
+      { path: 'islands-fail', ...page('/src/islands.tsx', throws, { errorComponent: errorPage, meta: { hydrate: 'islands' } as never }) },
       { path: 'fails', ...page('/src/about.tsx', throws, { errorComponent: errorPage }) },
       { path: 'no-data', ...page('/src/about.tsx', text('about'), { errorComponent: errorPage, loader: () => Promise.reject(new Error('no data')) }) },
       { path: 'gone', ...page('/src/about.tsx', text('about'), { loader: () => notFound() }) },
@@ -79,6 +95,19 @@ const STYLES: ClientStyles = {
     '/src/shop/_layout.tsx': ['/assets/shop.css'],
     '/src/shop/cart.tsx': ['/assets/cart.css'],
   },
+  islands: {
+    Outer: ['/assets/card.css', '/assets/outer.css'],
+    Inner: ['/assets/inner.css'],
+    Still: ['/assets/still.css'],
+    Other: ['/assets/other.css'],
+  },
+  lazy: {
+    shared: ['/assets/menu.css'],
+    routes: {
+      '/src/about.tsx': ['/assets/map.css'],
+      '/src/islands.tsx': ['/assets/reset.css', '/assets/quote.css'],
+    },
+  },
 }
 
 const LAYOUT = ['start', 'reset', 'layout']
@@ -108,7 +137,8 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
     ['a page without styles', '/plain', 200, []],
     ['a page inside two layouts', '/shop/cart', 200, ['shop', 'cart']],
     ['a page in a group, a route without a component', '/team/people', 200, ['card', 'about']],
-    ['a page that hydrates only its islands', '/islands', 200, ['islands']],
+    ['a page that hydrates only its islands, with what `lazy()` loads', '/islands', 200, ['islands', 'menu', 'quote']],
+    ['the error page of a page that hydrates only its islands', '/islands-fail', 500, ['menu']],
     ['the not-found page of an address without a route', '/nope', 404, []],
     ['the not-found page of a loader', '/gone', 404, []],
     ['the error page of a page that threw', '/fails', 500, []],
@@ -118,6 +148,15 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
 
     expect(answer.status).toBe(status)
     expect(answer.styles).toEqual(['entry', ...LAYOUT, ...own])
+  })
+
+  it.each([
+    ['/about', ['card', 'about', 'menu', 'map']],
+    ['/nope', ['menu']],
+  ])('%s has what `lazy()` loads also when no page of the app is another one', async (path, own) => {
+    const { styles } = await get(path, { mode, clientStyles: { ...STYLES, lazy: { ...STYLES.lazy, always: true } } })
+
+    expect(styles).toEqual(['entry', ...LAYOUT, ...own])
   })
 
   it('the error page of a layout has not the styles of what was in it', async () => {
@@ -176,6 +215,67 @@ describe.each(['string', 'stream'] as const)('a page links the stylesheets of wh
   })
 })
 
+describe('the islands that render after the head of a stream went out', () => {
+  const LATE = /<script([^>]*)>(\(function[^<]*)<\/script>((?:<link[^>]* data-pyreon-late>)+)<script([^>]*)>[^<]*<\/script>/g
+  const lateIn = (html: string) =>
+    [...html.matchAll(LATE)].map(([all, nonce, code, links, nonceBehind]) => ({
+      nonce,
+      nonceBehind,
+      code: code!,
+      links: links!,
+      styles: [...links!.matchAll(/\/assets\/([\w-]+)\.css/g)].map((m) => m[1]),
+      behind: html.slice(html.indexOf(all) + all.length),
+    }))
+
+  it.each([
+    ['inside another island', '/counts', ['outer'], ['inner'], '<pyreon-island data-component="Inner"'],
+    ['in a part that waits', '/waits', [], ['still'], '<template id="pyreon-t-0">'],
+    ['behind a component that waits', '/slow', [], ['still'], '<pyreon-island data-component="Still"'],
+  ])('%s: its links stand in front of it', async (_what, path, inHead, late, part) => {
+    const { html } = await get(path, { mode: 'stream' })
+    const head = html.slice(0, html.indexOf('</head>'))
+    const [found, ...others] = lateIn(html)
+
+    expect(namesIn(head)).toEqual(expect.arrayContaining(['entry', ...LAYOUT, ...inHead]))
+    expect(namesIn(html)).toEqual(namesIn(head))
+    expect(found!.styles).toEqual(late)
+    expect(found!.behind.startsWith(part)).toBe(true)
+    expect(others).toEqual([])
+  })
+
+  it('nothing is written when the head had them all', async () => {
+    const { html } = await get('/about', { mode: 'stream' })
+
+    expect(lateIn(html)).toEqual([])
+    expect(html).not.toContain('data-pyreon-late')
+  })
+
+  it('the scripts and the links have the nonces of the page', async () => {
+    const { html } = await get('/waits', {
+      mode: 'stream',
+      clientStyles: { ...STYLES, nonce: 'BUILD' },
+      middleware: [(ctx) => void (ctx.locals.cspNonce = 'REQUEST')],
+    })
+    const [late] = lateIn(html)
+
+    expect(late!.links).toBe('<link rel="stylesheet" crossorigin href="/assets/still.css" nonce="BUILD" data-pyreon-late>')
+    expect([late!.nonce, late!.nonceBehind]).toEqual([' nonce="REQUEST"', ' nonce="REQUEST"'])
+    expect(late!.code).toContain('(["/assets/still.css"],"BUILD")')
+  })
+
+  it('an address cannot end the script or the attribute', async () => {
+    const { html } = await get('/waits', { mode: 'stream', clientStyles: { islands: { Still: ['/a"b</script>.css'] } } })
+
+    expect(html).toContain(String.raw`(["/a\"b\u003C/script>.css"],null)</script>`)
+    expect(html).toContain('<link rel="stylesheet" crossorigin href="/a&quot;b</script>.css" data-pyreon-late>')
+  })
+})
+
+it('a page that is sent as one string has the links of all its islands in the head', async () => {
+  expect((await get('/counts')).styles).toEqual(['entry', ...LAYOUT, 'card', 'about', 'outer', 'inner'])
+  expect((await get('/waits')).styles).toEqual(['entry', ...LAYOUT, 'still'])
+})
+
 describe('renderPage', () => {
   const parts = async (path: string, clientStyles?: ClientStyles) => {
     const result = await renderPage(App, createRouter({ routes, mode: 'history', url: path }), path, { clientStyles })
@@ -186,6 +286,10 @@ describe('renderPage', () => {
 
   it('names the stylesheets of the page', async () => {
     expect((await parts('/about', STYLES)).stylesheets).toEqual(['start', 'reset', 'layout', 'card', 'about'].map((name) => `/assets/${name}.css`))
+  })
+
+  it('names those of its islands last', async () => {
+    expect((await parts('/counts', STYLES)).stylesheets.slice(3)).toEqual(['card', 'about', 'outer', 'inner'].map((name) => `/assets/${name}.css`))
   })
 
   it('names none for an app that gives none', async () => {

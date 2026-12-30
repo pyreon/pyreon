@@ -1,4 +1,5 @@
 import { Link, RouterView } from '@pyreon/router'
+import { Footer } from '../islands'
 import '../styles/shell.css'
 
 export function layout() {
@@ -11,6 +12,7 @@ export function layout() {
         <Link to="/team">Team</Link>
       </nav>
       <RouterView />
+      <Footer />
     </div>
   )
 }

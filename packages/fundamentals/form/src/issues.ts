@@ -54,7 +54,7 @@ function formMessageOf(form: object): Signal<FieldError> {
  * first issue per field wins. An issue that matches no field (`path: ''`, or a
  * name the form does not have) becomes {@link formMessage}.
  */
-export function setIssues<TValues extends Record<string, unknown>>(
+export function setIssues<TValues extends object>(
   form: FormState<TValues>,
   issues: readonly FieldIssue[],
   options?: FieldIssuesOptions,
@@ -93,7 +93,7 @@ export function setIssues<TValues extends Record<string, unknown>>(
  * @example
  * <p role="alert">{() => formMessage(form, 'Could not save. Please try again.')}</p>
  */
-export function formMessage<TValues extends Record<string, unknown>>(
+export function formMessage<TValues extends object>(
   form: FormState<TValues>,
   failed: string | ((error: unknown) => string),
 ): FieldError {
@@ -125,7 +125,7 @@ function carriesIssues(value: unknown): boolean {
  */
 export function fieldIssues(
   options?: FieldIssuesOptions,
-): <TValues extends Record<string, unknown>>(outcome: unknown, thrown: boolean, form: FormState<TValues> | undefined) => boolean {
+): <TValues extends object>(outcome: unknown, thrown: boolean, form: FormState<TValues> | undefined) => boolean {
   return (outcome, thrown, form) => {
     const issues = fieldIssuesOf(outcome)
     if (issues === undefined || form === undefined) {
