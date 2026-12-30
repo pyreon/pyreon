@@ -155,7 +155,7 @@ type Cleanup = () => void
  * After this call every moved node has isConnected=false, so cleanup functions
  * that guard removeChild with `isConnected !== false` become no-ops.
  */
-function clearBetween(start: Node, end: Node): void {
+export function clearBetween(start: Node, end: Node): void {
   const frag = document.createDocumentFragment()
   let cur: Node | null = start.nextSibling
   while (cur && cur !== end) {
@@ -467,19 +467,15 @@ export function mountKeyedList(
       // an array (`cond() ? rows.map(…) : null`, a lone vnode, a string). Such a
       // value is a list of one item, nothing for nullish — before, `null`
       // threw inside the effect and a lone vnode rendered nothing.
-      return listOf(value)
+      return Array.isArray(value) ? value : value == null || value === false ? [] : [value as VNode]
     },
     keyOfVNode,
     identityVNode,
     parent,
     listAnchor,
     mountVNode,
+    _takePendingForAdoption(),
   )
-}
-
-/** What the accessor of a keyed list gave, as a list. */
-export function listOf(value: unknown): VNode[] {
-  return Array.isArray(value) ? value : value == null || value === false ? [] : [value as VNode]
 }
 
 /** Drop repeated keys in place, keeping each key's FIRST occurrence. */
@@ -495,12 +491,12 @@ function dedupeKeys(keys: ListKey[]): void {
   keys.length = w
 }
 
-export function keyOfVNode(vnode: VNode): ListKey {
+function keyOfVNode(vnode: VNode): ListKey {
   const key = vnode !== null && typeof vnode === 'object' ? vnode.key : null
   return key === null || key === undefined ? Symbol() : key
 }
 
-export function identityVNode(vnode: VNode): VNode {
+function identityVNode(vnode: VNode): VNode {
   return vnode
 }
 
@@ -740,22 +736,20 @@ function forLisReorder(
  * hydrate.ts and handed to `mountFor` via the one-shot slot below. Each server
  * row whose key is in the client's first items is HYDRATED against its existing
  * DOM range instead of being rebuilt. Rows in another order, new ones and ones
- * that are gone are an update of that list (`isOther`). Only when no row can be
+ * that are gone are an update of that list. Only when no row can be
  * found by its key is the block cleared and mounted fresh.
  */
 export interface ForAdoption {
   startMarker: Comment
   tailMarker: Comment
-  /** Set by `adoptRows`: the server's rows are not the client's, or not in its order. */
-  isOther?: boolean
   /**
    * Adopt the SSR rows by their keys — the WHOLE adoption routine (row
    * verify, compiled-template arming, plan replay, interpretive fallback,
    * anchor bookkeeping) lives on the HYDRATION side and is handed in here, so
    * mountFor carries only this dispatch and CSR bundles tree-shake all of it.
    * Puts one entry per row it keeps into `cache` and returns their keys in the
-   * order of the page, or null when it keeps none (the caller clears the SSR
-   * block and falls through to a fresh render).
+   * order of the page. When it keeps none, the caller clears the SSR block and
+   * falls through to a fresh render.
    */
   adoptRows: (
     items: readonly unknown[],
@@ -766,8 +760,8 @@ export interface ForAdoption {
   ) => ListKey[] | null
 }
 
-// One-shot synchronous handoff: hydrate.ts sets it immediately before its
-// mountChild(For vnode) call; mount.ts's For branch consumes + clears it in the
+// One-shot synchronous handoff: hydrate.ts sets it immediately before it mounts
+// the list; mount.ts's For branch or `mountKeyedList` consumes + clears it in the
 // same synchronous dispatch. Never survives past a single mountFor call — not
 // a registry, no cleanup contract (always cleared on read).
 let _pendingForAdoption: ForAdoption | null = null
@@ -1411,22 +1405,24 @@ export function mountFor<T>(
         // the same rows there is nothing left to do, else it is an update. When none
         // was adopted the SSR block is cleared (fresh render / fast clear).
         if (pendingAdoption) {
-          const from = pendingAdoption
+          const { adoptRows } = pendingAdoption
+          let keys: ListKey[] | null = null
           pendingAdoption = null
           if (n > 0) {
             startOver = true
             // Already now: when a row throws, those before it are in the cache, and the next run ends them.
             cleanupCount = n
-            const keys = from.adoptRows(items, getKey, renderItem, liveParent, cache)
+            keys = adoptRows(items, getKey, renderItem, liveParent, cache)
             startOver = false
-            if (keys) {
-              currentKeys = keys
-              if (process.env.NODE_ENV !== 'production')
-                _countSink.__pyreon_count__?.('runtime.mountFor.hydrateAdopt')
-              if (!from.isOther) return
-            } else cleanupCount = 0
           }
-          if (currentKeys.length === 0) clearBetween(startMarker, tailMarker)
+          if (keys?.length) {
+            currentKeys = keys
+            if (process.env.NODE_ENV !== 'production')
+              _countSink.__pyreon_count__?.('runtime.mountFor.hydrateAdopt')
+          } else {
+            cleanupCount = 0
+            clearBetween(startMarker, tailMarker)
+          }
         }
 
         const again = startOver

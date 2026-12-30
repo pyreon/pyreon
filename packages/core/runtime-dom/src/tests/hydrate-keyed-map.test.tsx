@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import * as core from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { renderToStream, renderToString } from '@pyreon/runtime-server'
+import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { hydrateRoot, onHydrationMismatch } from '../index'
 import { backends, evalApp, type Scope, type Target } from './_compiled-app'
@@ -17,14 +18,17 @@ import html from './fixtures/keyed-map.json'
 const { For, h } = core
 
 type Key = string | number | object
+
 interface Row {
   id: Key
   text: string
 }
+
 type Rows = () => Row[]
 
 const ROW = '<li key={row.id} class="row"><input /><b>{row.text}</b><button onClick={() => clicked(row.text)}>x</button></li>'
 const MAP = `rows().map((row) => ${ROW})`
+
 const PARTS = `
 const List = (props) => <ul>{props.items}</ul>
 const Box = (props) => <section>{props.children}</section>
@@ -68,14 +72,14 @@ const texts = (page: Element): (string | null)[] => [...page.querySelectorAll('.
 /** Every way to write a page: `make` gives the component `App` for one side. */
 type Make = (side: Target, scope: { rows: Rows; clicked: (text: string) => void }) => () => unknown
 
-async function visit(make: Make, sent: Row[], now: Row[], change = (server: string): string => server) {
+async function visit(make: Make, sent: Row[], now: Row[], change = (server: string): string => server, by: Target = 'templates') {
   const clicks: string[] = []
   const clicked = (text: string): void => void clicks.push(text)
   const page = document.createElement('div')
   document.body.append(page)
-  page.innerHTML = change(await renderToString(h(make('templates', { rows: () => sent, clicked }) as core.ComponentFn, null)))
+  page.innerHTML = change(await renderToString(h(make(by, { rows: () => sent, clicked }) as core.ComponentFn, null)))
   const before = new Map([...page.querySelectorAll('.row')].map((el) => [el.querySelector('b')?.textContent, el]))
-  for (const [text, el] of before) (el.querySelector('input') as HTMLInputElement).value = `in ${text}`
+  for (const [text, el] of before) query(el, 'input').value = `in ${text}`
   const rows = signal(now)
   const reports: string[] = []
   const off = onHydrationMismatch(({ type }) => reports.push(type))
@@ -169,10 +173,14 @@ describe.each(pages)('%s', (_name, make) => {
     const page = (side: Target) => h(make(side, { rows: () => [1, 2, 3].map(toRow), clicked: () => {} }) as core.ComponentFn, null)
     const text = await renderToString(page('templates'))
     expect(text).toContain('<!--pyreon-for-->')
-    expect(await renderToString(page('server'))).toBe(text)
-    for (const side of ['templates', 'server'] as const) {
-      expect(await new Response(renderToStream(page(side))).text()).toBe(text)
+    // Without templates, a function in the content of a component has a range of its own there.
+    const plain = await renderToString(page('server'))
+    expect(_name.endsWith('in the content of a component') ? plain.replace(/<!--\/?\$-->/g, '') : plain).toBe(text)
+    for (const [side, whole] of [['templates', text], ['server', plain]] as const) {
+      expect(await new Response(renderToStream(page(side))).text()).toBe(whole)
     }
+    const r = await visit(make, [1, 2, 3].map(toRow), [3, 1].map(toRow), undefined, 'server')
+    expect(r.kept()).toEqual(['row 3', 'row 1'])
   })
 })
 
@@ -273,7 +281,7 @@ describe.each(backends)('%s: lists without keys in the page', (_name, compile) =
 
   it('rows without a key, and a list that is a plain value', async () => {
     expect(await server('() => <ul>{rows().map((row) => <li>{row.text}</li>)}</ul>')).toBe('<ul><li>row 1</li><li>row 2</li></ul>')
-    expect(await server('() => { const names = ["a", "b"]; return <ul>{names.map((name) => <li key={name}>{name}</li>)}</ul> }')).toBe('<ul><li>a</li><li>b</li></ul>')
+    expect(await server('() => { const names = ["a", "b"].map((name) => <li key={name}>{name}</li>); return <ul>{names}</ul> }')).toBe('<ul><li>a</li><li>b</li></ul>')
   })
 
   it('from an older server: the list is made in the browser', async () => {

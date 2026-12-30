@@ -5371,7 +5371,7 @@ function normalizeStyle(value: unknown): string {
  * form breaks out of the comment and may inject markup. Per-byte URL
  * encoding with an extra `-` substitution makes `-->` impossible in the
  * output: `%2D%2D>` no longer terminates the comment. Hydration reads the
- * keys and decodes them (`matchRows` in runtime-dom), and a space, which
+ * keys and decodes them (`placesOf` in runtime-dom), and a space, which
  * separates them on the closing marker, is never in one.
  */
 // Keys made only of [\w.:] can never form `--` (no dash at all), so they are

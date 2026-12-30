@@ -2803,7 +2803,6 @@ export function transformJSX_JS(
     open = '_ssrNode(',
     close = ')',
     client = ssrClient === SSR_CLIENT_RAW ? SSR_CLIENT_RAW : SSR_CLIENT_NONE,
-    rows = false,
   ): void {
     buf.holes.push('')
     buf.holeStr.push(false)
@@ -2811,9 +2810,9 @@ export function transformJSX_JS(
       start: el.start as number,
       end: el.end as number,
       node: el,
-      open: rows ? `${open}_ssrRows(` : open,
+      open,
       close,
-      rows,
+      rows: open.endsWith('_ssrRows('),
       ns: ssrNsPath,
       client,
     })
@@ -3700,7 +3699,7 @@ export function transformJSX_JS(
       const rows = !marks && ssrMayBeRows(expr)
       if (rows) needsSsrRowsImport = true
       if (marks) ssrEmitStatic(buf, '<!--$-->')
-      ssrEmitSourceHole(buf, expr, '_escSole(', ')', inner, rows)
+      ssrEmitSourceHole(buf, expr, rows ? '_escSole(_ssrRows(' : '_escSole(', ')', inner)
       if (marks) ssrEmitStatic(buf, '<!--/$-->')
 
       return
@@ -3711,7 +3710,7 @@ export function transformJSX_JS(
     if (rows) needsSsrRowsImport = true
     needsEscImport = true
     if (wrapped) ssrEmitStatic(buf, '<!--$-->')
-    ssrEmitSourceHole(buf, expr, '_esc(', ')', inner, rows)
+    ssrEmitSourceHole(buf, expr, rows ? '_esc(_ssrRows(' : '_esc(', ')', inner)
     if (wrapped) ssrEmitStatic(buf, '<!--/$-->')
   }
 

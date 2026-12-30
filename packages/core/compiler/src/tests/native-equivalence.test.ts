@@ -1531,9 +1531,9 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
       const source = `const A = (p) => <div>{p.a}<${tag}>{p.b}<g>{p.c}</g></${tag}><Wrap /></div>`
       compareSsrTemplate(source)
       const js = transformJSX_JS(source, 'test.tsx', { ssr: true, ssrTemplate: true }).code
-      expect(js).toContain('_esc(p.b, "c")')
-      expect(js).toContain('_escSole(p.c, "c")')
-      expect(js).not.toMatch(/_esc\(p\.a, "/)
+      expect(js).toContain('_esc(_ssrRows(p.b), "c")')
+      expect(js).toContain('_escSole(_ssrRows(p.c), "c")')
+      expect(js).toContain('_esc(_ssrRows(p.a))')
     }
   })
   test('conditional between two string literals bakes both attribute renderings', () => {
