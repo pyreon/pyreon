@@ -58,6 +58,12 @@ describe('object spread — every spelling', () => {
     expect(rLine(run('const r = { ...p, a: 9 }', 'kotlin').code)).toBe('val r = p.copy(a = 9L)')
   })
 
+  it('the copy has no name that a field reads', () => {
+    const body = 'const c = 9\n  const r = { ...p, a: c }'
+    expect(rLine(run(body, 'swift').code)).toBe('let r = { var __pyreonCopy = p; __pyreonCopy.a = c; return __pyreonCopy }()')
+    expect(rLine(run(body, 'kotlin').code)).toBe('val r = p.copy(a = c)')
+  })
+
   it('a PLAIN copy is a copy, not an empty statement', () => {
     expect(rLine(run('const r = { ...p }', 'swift').code)).toBe('let r = p')
     expect(rLine(run('const r = { ...p }', 'kotlin').code)).toBe('val r = p.copy()')
@@ -112,14 +118,14 @@ export function App() { return (<Stack><Text>{String(f(undefined).a)}</Text></St
   })
 
   it.skipIf(!isSwiftUIAvailable())('iOS: every claimed shape typechecks', () => {
-    for (const body of ['const r = { ...p, a: 9 }', 'const r = { ...p }']) {
+    for (const body of ['const r = { ...p, a: 9 }', 'const r = { ...p }', 'const c = 9\n  const r = { ...p, a: c }']) {
       const res = validateSwiftTypecheck(run(body, 'swift').code)
       expect(res.ok, `${body}\n${res.error ?? ''}`).toBe(true)
     }
   })
 
   it.skipIf(!isKotlincAvailable())('Android: every claimed shape compiles', () => {
-    for (const body of ['const r = { ...p, a: 9 }', 'const r = { ...p }']) {
+    for (const body of ['const r = { ...p, a: 9 }', 'const r = { ...p }', 'const c = 9\n  const r = { ...p, a: c }']) {
       const res = validateKotlin(run(body, 'kotlin').code)
       expect(res.ok, `${body}\n${res.error ?? ''}`).toBe(true)
     }

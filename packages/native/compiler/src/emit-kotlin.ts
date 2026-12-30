@@ -1158,7 +1158,7 @@ function kotlinModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): 
   const arity = _componentScopes?.arity(ref)
   if (
     (arity === undefined ? _activePropNames.has(native) : _activeFunctionProps.get(native) === arity) &&
-    (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleConstTypes.has(ref.name))) &&
+    (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleValues.has(ref.name))) &&
     _componentScopes?.resolve(ref.name, ref).kind === 'module'
   ) {
     _kotlinModuleAliases.add(ref.name)
@@ -1246,6 +1246,8 @@ let _helperReturns: Map<string, TypeIR> = new Map()
 let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
+/** The file-scope constants and variables by name, those of imported files too; rebuilt per file. */
+let _moduleValues: ReadonlyMap<string, ModuleDeclIR> = new Map()
 let _helperParamTypesKotlin: Map<string, TypeIR[]> = new Map()
 const _argExpectedTypesKotlin: WeakMap<object, TypeIR> = new WeakMap()
 /**
@@ -1527,6 +1529,7 @@ export function emitKotlin(
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
   // A const a sibling exports types this file's reads of it exactly as a same-file one does.
   _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
+  _moduleValues = new Map([...moduleDecls, ...(crossFile?.moduleDecls ?? [])].map((d) => [d.name, d]))
   _kotlinExprInferCtx = buildInferenceCtx(
     moduleState,
     structs,
@@ -2070,7 +2073,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set(_functionNames)
-  _componentScopes = resolveComponentScopes(c, new Set([..._scopeModuleFunctions, ..._moduleConstTypes.keys()]), pluginDeclIsCallable)
+  _componentScopes = resolveComponentScopes(c, new Set([..._scopeModuleFunctions, ..._moduleValues.keys()]), pluginDeclIsCallable)
   _activePropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => nativeNames(p.name)))
   _activeFunctionProps = new Map(
     c.propsParamName === undefined
@@ -12277,6 +12280,7 @@ function resetKotlinEmitState(): void {
   _helperReturns = new Map()
   _helperDecls = new Map()
   _moduleConstTypes = new Map()
+  _moduleValues = new Map()
   _helperParamTypesKotlin = new Map()
   _zeroArgFnNames = new Set()
   _zeroArgHelperNames = new Set()

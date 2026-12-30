@@ -1027,6 +1027,8 @@ function swiftModuleAlias(name: string): string {
 
     return `${discardable}private func ${moduleAliasName(name)}(${swiftFunctionParams(fn)})${throwing ? ' throws' : ''}${ret} { ${call} }`
   }
+  // A `let` of the source can change: its alias reads it each time.
+  if (vh === undefined && _moduleValues.get(name)?.mutable === true) return `private var ${moduleAliasName(name)}: ${swiftType(_moduleConstTypes.get(name) ?? { kind: 'unknown' })} { ${swiftIdent(name)} }`
   if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
   const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type, p.name, [vh.body, vh.block])}`).join(', ')
   const args = vh.params.map((_, i) => `a${i}`).join(', ')
@@ -1058,7 +1060,7 @@ function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): s
   const native = nativeNames(ref.name)
   if (
     (_activeMemberPropNames.has(native) || SWIFTUI_VIEW_MEMBERS.has(native)) &&
-    (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleConstTypes.has(ref.name))) &&
+    (_scopeModuleFunctions.has(ref.name) || (_componentScopes !== undefined && _moduleValues.has(ref.name))) &&
     _componentScopes?.resolve(ref.name, ref).kind === 'module'
   ) {
     _swiftModuleAliases.add(ref.name)
@@ -1076,6 +1078,8 @@ let _helperReturns: Map<string, TypeIR> = new Map()
 let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
+/** The file-scope constants and variables by name, those of imported files too; rebuilt per file. */
+let _moduleValues: ReadonlyMap<string, ModuleDeclIR> = new Map()
 /** Top-level helper name → its parameter types; steers an object-literal ARGUMENT to the parameter's named struct. */
 let _helperParamTypes: Map<string, TypeIR[]> = new Map()
 /** Object-literal argument node → the struct its parameter names (populated at the call, read by the literal emit). */
@@ -1924,6 +1928,7 @@ export function emitSwift(
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
   // A const a sibling exports types this file's reads of it exactly as a same-file one does.
   _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
+  _moduleValues = new Map([...moduleDecls, ...(crossFile?.moduleDecls ?? [])].map((d) => [d.name, d]))
   _activeInferCtx = buildInferenceCtx(
     moduleState,
     structs,
@@ -2572,7 +2577,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Which of them a call reaches is decided per reference, by lexical scope (`isFunctionInScope`).
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set(_functionNames)
-  _componentScopes = resolveComponentScopes(c, new Set([..._scopeModuleFunctions, ..._moduleConstTypes.keys()]), pluginDeclIsCallable)
+  _componentScopes = resolveComponentScopes(c, new Set([..._scopeModuleFunctions, ..._moduleValues.keys()]), pluginDeclIsCallable)
   _activeMemberPropNames = new Set(c.propsParamName === undefined ? [] : c.props.map((p) => nativeNames(p.name)))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
   _fnArities = componentArities(c, _helperArities)
@@ -13824,6 +13829,7 @@ function resetSwiftEmitState(): void {
   _helperReturns = new Map()
   _helperDecls = new Map()
   _moduleConstTypes = new Map()
+  _moduleValues = new Map()
   _helperParamTypes = new Map()
   _zeroArgFnNames = new Set()
   _zeroArgHelperNames = new Set()
