@@ -84,6 +84,18 @@ function refOf(ref: unknown, directives: Directive[]): unknown {
 const asText = (value: unknown): unknown => (typeof value === 'boolean' ? String(value) : value)
 const blankIsOff = (value: unknown): unknown => (isBlank(value) ? false : value)
 
+/** In Solid each name that begins with `on` is a listener, `onclick` too. A text is none: the renderer refuses it. */
+function listenersIn(props: Props): void {
+  for (const name of Object.keys(props)) {
+    if (!/^on[a-z]/.test(name)) continue
+    // One of a live spread is a getter, and the event asks it.
+    const own = Object.getOwnPropertyDescriptor(props, name) as PropertyDescriptor
+    if (typeof own.value === 'string') continue
+    Object.defineProperty(props, `on${name.charAt(2).toUpperCase()}${name.slice(3)}`, own)
+    delete props[name]
+  }
+}
+
 /**
  * An empty text in a boolean attribute is off, as an expression is in Solid. A `data-` attribute says `true` or `false`, and is
  * never left out for it.
@@ -106,7 +118,10 @@ function valueLast(props: Props): void {
 
 /** The props of an element as the renderer takes them. */
 export function elementProps(tag: string | symbol, props: Props): Props {
-  if (typeof tag === 'string') solidValues(tag, props)
+  if (typeof tag === 'string') {
+    listenersIn(props)
+    solidValues(tag, props)
+  }
   if ('classList' in props) joinClasses(props)
   if (tag === 'input' && 'value' in props) valueLast(props)
   const directives: Directive[] = []
@@ -130,7 +145,8 @@ export function element(type: string | ComponentFn | symbol, { children, ...rest
     if (type === Suspense && isHeld()) return h(Suspense, { ...props, children: h(Awaits, { children }) } as never)
     if (children !== undefined) props.children = children
     if (key != null) props.key = key
-    const made = h(toCompatComponent(type), spread ? spread.props(props) : props)
+    // `h()` looks at the names. The expression around it does not follow them: the component does, by what it reads.
+    const made = runUntracked(() => h(toCompatComponent(type), spread ? spread.props(props) : props))
     // A prop like any other in Solid. The renderer would keep an old component for it.
     made.key = null
 

@@ -50,7 +50,7 @@ function childrenIn(sources: Source[]): VNodeChild {
   return undefined
 }
 
-const LISTENER_RE = /^on[A-Z:]/
+const LISTENER_RE = /^on/
 
 /** An attribute that is written by name becomes a getter, as the live props in a spread are. */
 function withGetters(props: Props): Props {

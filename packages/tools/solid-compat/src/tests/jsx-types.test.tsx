@@ -16,6 +16,7 @@ export const right = (): JSX.Element[] => {
     <div ref={box}>{box?.id}</div>,
     <button ref={(el) => el.focus()} onClick={(event) => event.currentTarget.blur()}>a</button>,
     <button onClick={[select, 5]} classList={{ on: on() }}>b</button>,
+    <button onclick={(event) => event.currentTarget.blur()} ondblclick={[select, 7]}>b</button>,
     <button on:click={(event) => event.currentTarget.blur()} oncapture:keydown={(event) => event.key}>c</button>,
     <div on:wheel={{ handleEvent: (event) => event.deltaY, passive: true }}>d</div>,
     <div on:my-event={(event: CustomEvent<string>) => event.detail}>e</div>,

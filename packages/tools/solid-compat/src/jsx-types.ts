@@ -33,7 +33,8 @@ type RefOf<Attributes> = Attributes extends { ref?: infer R } ? R : never
 type ElementOf<Attributes> = Extract<RefOf<Attributes>, (el: never) => void> extends (el: infer El) => void ? El & Element : Element
 
 type SolidAttributes<Attributes, El extends Element> = Omit<Attributes, 'ref' | `on${string}`> & {
-  [Name in keyof Attributes as Name extends `on${string}` ? Name : never]: Attributes[Name] | Bound<Attributes[Name]>
+  // `onclick` is the same as `onClick`.
+  [Name in keyof Attributes as Name extends `on${string}` ? Name | Lowercase<Name> : never]: Attributes[Name] | Bound<Attributes[Name]>
 } & Namespaced<El> & {
     classList?: ClassList | (() => ClassList) | undefined
     /** A variable, or a function that gets the element. */
