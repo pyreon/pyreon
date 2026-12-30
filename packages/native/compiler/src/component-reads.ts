@@ -9,7 +9,6 @@
  * destructure is lowered to a container (`__pyDestr0.value`) or to a nameless declaration, so the parser records the
  * names it bound (`recordPatternNames`) and the name each read was written with (`recordWrittenName`).
  */
-import { ownName } from './own-names'
 import { walkScoped } from './scope-resolve'
 import { irSideTable } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, StatementIR } from './types'
@@ -20,10 +19,9 @@ import type { ComponentIR, DeclIR, ExprIR, StatementIR } from './types'
  * - `snapshot`: a declaration Compose reads as a plain value each time the component runs (a route param, the colour
  *   scheme), so code that outlives one run keeps the first value;
  * - `derived`: a computed, function or `const` that follows one of those, directly or through another one;
- * - `local`: any other declaration of the component's body;
- * - `hidden`: a MODULE value a prop of the same name hides natively, where props are read by their bare name.
+ * - `local`: any other declaration of the component's body.
  */
-export type ComponentReadOwner = 'prop' | 'snapshot' | 'derived' | 'local' | 'hidden'
+export type ComponentReadOwner = 'prop' | 'snapshot' | 'derived' | 'local'
 
 export interface ComponentScope {
   readonly propsParamName: string | undefined
@@ -100,12 +98,8 @@ function namesOf(d: DeclIR): readonly string[] {
 /** The names `c` owns and who owns each; a body-level declaration hides a destructured prop of the same name, as in JS. */
 export function componentScope(c: ComponentIR, isSnapshot: (d: DeclIR) => boolean): ComponentScope {
   const owners = new Map<string, ComponentReadOwner>()
-  for (const { name } of c.props) {
-    if (c.propsParamName === undefined) owners.set(name, 'prop')
-    // The module's value may be an own name, which native code writes as the prop's.
-    else for (const hidden of [name, ownName(name, true)]) owners.set(hidden, 'hidden')
-  }
-  if (c.propsParamName !== undefined) owners.set(c.propsParamName, 'prop')
+  if (c.propsParamName === undefined) for (const { name } of c.props) owners.set(name, 'prop')
+  else owners.set(c.propsParamName, 'prop')
   for (const d of c.decls) for (const name of namesOf(d)) owners.set(name, isSnapshot(d) ? 'snapshot' : 'local')
   const scope: ComponentScope = { propsParamName: c.propsParamName, owners }
   // To a fixed point: a computed over a computed over a prop follows the prop, in whatever order they are written.

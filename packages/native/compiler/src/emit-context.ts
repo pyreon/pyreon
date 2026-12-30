@@ -64,8 +64,7 @@ export interface ComponentInfo {
   /**
    * The component values `body` reads besides its own `params`, by the name the author wrote (`props.category`, `query`),
    * each with its owner (`ComponentReadOwner`). A lowering that moves a callback out of the component's body asks this:
-   * out there the callback does not see the component's current values, and a module value `hidden` by a prop of the
-   * same name is not what native code reads anywhere in the component.
+   * out there the callback does not see the component's current values.
    */
   reads(body: ExprIR, params: readonly string[]): ReadonlyMap<string, ComponentReadOwner>
 }

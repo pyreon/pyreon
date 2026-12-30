@@ -396,8 +396,6 @@ const quoted = (names: Iterable<string>): string => [...names].map((n) => `\`${n
  * `data` is bound differently (`setData` on SwiftUI), builds on both targets and follows a signal. A prop, a route
  * param or a platform value behind it, directly or through a computed, a function or a `const`, is not followed, and
  * that is a named warning.
- *
- * A module-scope value with the name of a prop is refused in all of them: natively the prop is read instead.
  */
 function checkComponentReads(decl: ExtDecl, ctx: Emit): void {
   const { dataBody, columns, rowId, filterFn } = payloadOf(decl)
@@ -408,23 +406,15 @@ function checkComponentReads(decl: ExtDecl, ctx: Emit): void {
     ['`rowId`', rowId],
     ['`filterFn`', filterFn],
   ]
-  const readsOf = (what: string, body: ExprIR, params: readonly string[]): ReturnType<typeof component.reads> => {
-    const reads = component.reads(body, params)
-    const hidden = [...reads].filter(([, owner]) => owner === 'hidden').map(([name]) => name)
-    if (hidden.length === 0) return reads
-    throw new Error(
-      `[Pyreon] ${head}${what} reads the module-scope ${quoted(hidden)}, and the component \`${component.name}\` has a prop of the same name. Natively a prop is read by its bare name, so the prop would be read instead. Rename one of them.`,
-    )
-  }
   for (const [what, cb] of sites) {
     if (cb === undefined) continue
-    const reads = readsOf(what, cb.body, cb.params.filter((p): p is string => p !== undefined))
+    const reads = component.reads(cb.body, cb.params.filter((p): p is string => p !== undefined))
     if (reads.size === 0) continue
     throw new Error(
       `[Pyreon] ${head}${what} reads ${quoted(reads.keys())} from the component \`${component.name}\`. Natively the table is built once, outside the component's body, so it would not build on iOS and would keep a prop's first value on Android (#5304). For now a table callback can read its own parameters and module-scope values: carry the value on the row, or in the filter query.`,
     )
   }
-  const stale = [...readsOf('`data`', dataBody, [])].filter(([, owner]) => owner !== 'local').map(([name]) => name)
+  const stale = [...component.reads(dataBody, [])].filter(([, owner]) => owner !== 'local').map(([name]) => name)
   if (stale.length > 0) {
     ctx.warn(
       `${head}\`data\` reads ${quoted(stale)}, which the native table does not follow: a prop, a route param, a platform value, or something computed from one. It keeps the value it was first given and does not update when that changes (#5304). Read the rows from a signal the component owns.`,
