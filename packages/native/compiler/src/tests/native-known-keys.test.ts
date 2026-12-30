@@ -23,6 +23,10 @@ export function c_a_constant_in_an_object(): string { const r = make(4); return 
 export function c_a_name_twice(): string { const NAME = 'age'; const r = make(5); return String(r[NAME]) }
 export function c_a_missing_value(): string { return (maybe(0)?.['name'] ?? 'none') + (maybe(6)?.[NAME] ?? 'none') }
 export function c_a_missing_field(): string { const r = make(7); return r['nick'] === undefined ? 'none' : r['nick'] }
+export function c_a_test_that_leaves(): string { const f = (r: R): string => { if (r['nick'] === undefined) return 'none'; return r['nick'] }; return f(make(1)) + f({ name: 'n', age: 1, nick: 'y' }) }
+export function c_a_test_with_a_branch(): string { const f = (r: R): string => { if (r[NAME] !== '' && r['nick'] !== undefined) { return r['nick'] + '!' } return r['name'] }; return f(make(1)) + f({ name: 'n', age: 1, nick: 'y' }) }
+export function c_a_test_in_a_value(): string { const f = (r: R): number => r['nick'] !== undefined && r['nick'].length > 1 ? r['nick'].length : 0; return String(f(make(1))) + String(f({ name: 'n', age: 1, nick: 'yes' })) }
+export function c_the_same_name_inside(): string { const r = make(1); const ms: Record<string, number>[] = [{ name: 4 }]; return r['name'] + ms.map((r) => String(r['name'] ?? 0)).join() }
 export function c_a_write(): string { const r: R = { name: 'n', age: 8 }; r['age'] = 2; r[AGE] += 3; r['age']++; r[NAME] = 'x'; r['nick'] = 'y'; return r.name + String(r.age) + (r.nick ?? 'none') }
 export function c_a_row(): string { const rs = [make(3), make(1), make(2)]; return rs.map((r) => r['name']).join() + rs[0]!['name'] + String(rs.filter((r) => r[AGE] > 1).length) }
 export function c_a_sort(): string { const rs = [make(3), make(1), make(2)]; return [...rs].sort((a, b) => a['age'] - b[AGE]).map((r) => r.name).join() }
@@ -43,9 +47,10 @@ export function c_an_argument(): string { return String(first({})) + given() + g
 export function c_a_result(): string { return String(first(nothing())) }
 export function c_a_default(): string { const none: O | undefined = [1].length > 3 ? { a: 1 } : undefined; return String(first(none ?? {})) }
 export function c_an_element(): string { const os: O[] = [{}, { a: 1 }]; os.push({}); return String(os.length) + String(os.map(first).join()) }
-export function c_a_record(): string { let r: Record<string, number> = { a: 1 }; r = {}; r['b'] = 2; return Object.keys(r).join() }
-export function c_a_record_with_entries(): string { let r: Record<string, number> = {}; r = { a: 1, b: 2 }; return Object.keys(r).join() + String(r['b'] ?? 0) }
-export function c_a_default_record(): string { const q: Record<string, number> | undefined = [1].length > 3 ? { a: 1 } : undefined; const r = q ?? {}; return String(Object.keys(r).length) }
+export function c_a_record(): string { let r: Record<string, number> = { a: 1 }; r = {}; r['b'] = 2; return String(r['a'] ?? 0) + String(r['b'] ?? 0) }
+export function c_a_record_with_entries(): string { let r: Record<string, number> = {}; r = { a: 1, b: 2 }; return String(r['a'] ?? 0) + String(r['b'] ?? 0) }
+function orEmpty(q?: Record<string, number>): number { const r = q ?? {}; return r['a'] ?? 7 }
+export function c_a_default_record(): string { const q: Record<string, number> = { a: 1 }; return String(orEmpty()) + String(orEmpty(q)) }
 `
 
 const CORPORA = { KEYS, EMPTY }
@@ -83,6 +88,18 @@ export function App(props: { row: R${more} }) { const r = signal<R>({ name: 'a',
     expect(code).not.toContain('[')
   })
 
+  it('a row of the view: its key, a test that leaves, a test in the view', () => {
+    const { code, warnings } = emit(`import { For, Stack, Text } from '@pyreon/primitives'
+type Row = { id: string; nick?: string }
+export function App(props: { rows: Row[]; row: Row }) {
+  return <Stack>{props.row['nick'] === undefined ? null : <Text>{props.row['nick']}</Text>}<For each={props.rows} by={(row) => row['id']}>{(row) => { if (row['nick'] === undefined) return <Text>x</Text>; return <Text>{row['nick']}</Text> }}</For></Stack>
+}`)
+    expect(warnings).toEqual([])
+    expect(code).toContain(target === 'swift' ? 'ForEach(rows, id: \\.id)' : 'items(rows, key = { it.id })')
+    expect(code).not.toContain('row.nick}')
+    expect(code).not.toContain('["')
+  })
+
   it.each([
     ['a union', "k: 'name' | 'age'"],
     ['a text', 'k: string'],
@@ -91,6 +108,11 @@ export function App(props: { row: R${more} }) { const r = signal<R>({ name: 'a',
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain("with a key that is only known when the app runs (`r[key]`)")
     expect(warnings[0]).toContain('Name the field')
+  })
+
+  it('a key of a comparator that is only known when the app runs is reported', () => {
+    const { warnings } = emit("type R = { name: string; age: number }\nexport function f(rs: R[], by: 'age'): string { return [...rs].sort((a, b) => a[by] - b[by]).map((r) => r.name).join() }")
+    expect(warnings).toHaveLength(1)
   })
 
   it('a key that is written again is not known', () => {

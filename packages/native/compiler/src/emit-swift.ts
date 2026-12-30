@@ -40,7 +40,7 @@ import {
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
-import { fieldWrite, keyedField, keyedRowType, reportUnknownKey } from './known-keys'
+import { nameFields, nameRowFields, reportUnknownKey } from './known-keys'
 import { EMPTY_OBJECT_LITERAL_WARNING, recordTypeAt } from './record-literal'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -937,13 +937,6 @@ function emitSwiftInto(place: TypeIR, value: ExprIR, indent: number): string {
   const record = recordTypeAt(place, value)
 
   return record === undefined ? emitSwiftExpr(value, indent) : withExpectedType(record, () => emitSwiftExpr(value, indent))
-}
-
-/** What a comparator writes when it reads its rows by a key (`a['age'] - b['age']`): the rows have a type then. */
-function withKeyedRows(rows: ExprIR, compare: Extract<ExprIR, { kind: 'arrow' }>, write: () => string): string {
-  const row = keyedRowType(rows, compare, _activeInferCtx)
-
-  return row === undefined ? write() : withSwiftLocals(compare.params.map((name) => [name, row]), write)
 }
 
 function withExpectedType<T>(t: TypeIR | undefined, fn: () => T): T {
@@ -4213,6 +4206,7 @@ function emitSwiftViewHelper(
  */
 function emitSwiftViewBlock(b: ViewBlock, indent: number): string[] {
   const pad = ' '.repeat(indent)
+  nameFields(b, _activeInferCtx)
   switch (b.kind) {
     case 'empty':
       return [`${pad}EmptyView()`]
@@ -4658,6 +4652,7 @@ function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 let _typedClosureLet = false
 
 function emitSwiftStatement(s: StatementIR, indent: number): string {
+  nameFields(s, _activeInferCtx)
   switch (s.kind) {
     // `let out: string` with no initializer. Always `var`: the whole point of
     // the shape is that a later statement assigns it. Swift's definite-
@@ -4756,8 +4751,6 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       }
     }
     case 'assign': {
-      const write = fieldWrite(s, _activeInferCtx)
-      if (write !== undefined) return emitSwiftStatement(write, indent)
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
       const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftInto(inferType(s.target, _activeInferCtx), s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
@@ -5753,6 +5746,7 @@ function swiftReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, indent
 }
 
 function emitSwiftExpr(e: ExprIR, indent: number): string {
+  nameFields(e, _activeInferCtx)
   const guarded = guardedName(e)
   try {
     return guarded === undefined ? emitSwiftExprIn(e, indent) : guardedEmit(() => emitSwiftExprIn(e, indent), guarded)
@@ -7309,7 +7303,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 break
               }
               const ps = cmp!.params.map((p) => swiftIdent(p)).join(', ')
-              return `${obj}${objDot}sorted(by: { ${ps} in (${withKeyedRows(e.callee.object, cmp!, () => emitSwiftExpr(cmp!.body, indent))}) < 0 })`
+              nameRowFields(e.callee.object, cmp!, _activeInferCtx, _emitWarnings)
+              return `${obj}${objDot}sorted(by: { ${ps} in (${emitSwiftExpr(cmp!.body, indent)}) < 0 })`
             }
             // Every OTHER shape — `sort()` with no comparator above all —
             // used to break out silently into the verbatim re-emit. `sort` is
@@ -7396,9 +7391,6 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           _activeEnumType = prevEnum
         }
       }
-      // `r['name']`, `r[KEY]` on a type with fields (known-keys.ts).
-      const field = keyedField(e, _activeInferCtx)
-      if (field !== undefined) return emitSwiftExpr(field.read, indent)
       reportUnknownKey(e, _activeInferCtx, _emitWarnings)
       // `xs[i]` — Swift arrays share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
@@ -9544,6 +9536,7 @@ function emitSwiftFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numbe
   // 'String' has no member 'id'"). Any OTHER by-shape (computed keys) has
   // no Swift KeyPath analog → NAMED warning + the \.id fallback so swiftc
   // names the site (never silent).
+  if (each && by?.value.kind === 'arrow') nameRowFields(unwrapAccessorArrow(each.value), by.value, _activeInferCtx, _emitWarnings)
   let idKey = 'id'
   if (by && by.value.kind === 'arrow') {
     const b = by.value
@@ -13464,6 +13457,7 @@ function swiftChildBranch(e: ExprIR): boolean {
 }
 
 function emitSwiftChild(c: ChildIR, indent: number): string {
+  nameFields(c, _activeInferCtx)
   if (c.kind === 'text') return `Text(${swiftStr(c.value)})`
   // A parenthesized child is its inner expression (a nested conditional branch arrives as `(c ? a : b)`, #5253).
   if (c.expr.kind === 'paren') return emitSwiftChild({ kind: 'expr', expr: unparenExpr(c.expr) }, indent)

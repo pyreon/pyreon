@@ -43,7 +43,7 @@ import {
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
-import { fieldWrite, keyedField, keyedRowType, reportUnknownKey } from './known-keys'
+import { nameFields, nameRowFields, reportUnknownKey } from './known-keys'
 import { EMPTY_OBJECT_LITERAL_WARNING, recordTypeAt } from './record-literal'
 import {
   lowerWebViewBackNavigation,
@@ -1024,13 +1024,6 @@ function emitKotlinInto(place: TypeIR, value: ExprIR, indent: number): string {
   const record = recordTypeAt(place, value)
 
   return record === undefined ? emitKotlinExpr(value, indent) : withExpectedTypeKotlin(record, () => emitKotlinExpr(value, indent))
-}
-
-/** Mirror of emit-swift's `withKeyedRows`. */
-function withKeyedRows(rows: ExprIR, compare: Extract<ExprIR, { kind: 'arrow' }>, write: () => string): string {
-  const row = keyedRowType(rows, compare, _kotlinExprInferCtx)
-
-  return row === undefined ? write() : withKotlinLocals(compare.params.map((name) => [name, row]), write)
 }
 
 function withExpectedTypeKotlin<T>(t: TypeIR | undefined, fn: () => T): T {
@@ -3147,6 +3140,7 @@ function emitKotlinRoot(expr: ExprIR, indent: number): string {
  */
 function emitKotlinViewBlock(b: ViewBlock, indent: number): string[] {
   const pad = ' '.repeat(indent)
+  nameFields(b, _kotlinExprInferCtx)
   switch (b.kind) {
     case 'empty':
       return []
@@ -3577,6 +3571,7 @@ function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 let _typedLambdaLet = false
 
 function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): string {
+  nameFields(s, _kotlinExprInferCtx)
   switch (s.kind) {
     // Mirror of the Swift branch — `var`, since a later statement assigns it.
     // Kotlin's definite-assignment analysis accepts an uninitialised local
@@ -3704,8 +3699,6 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       }
     }
     case 'assign': {
-      const write = fieldWrite(s, _kotlinExprInferCtx)
-      if (write !== undefined) return emitKotlinStatement(write, indent, ctx)
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
       const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinInto(inferType(s.target, _kotlinExprInferCtx), s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
@@ -4632,6 +4625,7 @@ function kotlinReactivityPassthrough(e: Extract<ExprIR, { kind: 'call' }>, inden
 }
 
 function emitKotlinExpr(e: ExprIR, indent: number): string {
+  nameFields(e, _kotlinExprInferCtx)
   const guarded = guardedName(e)
   try {
     return guarded === undefined ? emitKotlinExprIn(e, indent) : guardedEmit(() => emitKotlinExprIn(e, indent), guarded)
@@ -6037,9 +6031,6 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           _activeEnumType = prevEnum
         }
       }
-      // `r['name']`, `r[KEY]` on a type with fields (known-keys.ts).
-      const field = keyedField(e, _kotlinExprInferCtx)
-      if (field !== undefined) return emitKotlinExpr(field.read, indent)
       reportUnknownKey(e, _kotlinExprInferCtx, _emitWarnings)
       // `xs[i]` — Kotlin lists share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
@@ -7963,6 +7954,7 @@ function emitKotlinFor(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: numb
   // `by` keying — mirror of the Swift resolver: identity ((n) => n) →
   // `key = { it }`; member ((i) => i.id) → `key = { it.id }`; anything else →
   // NAMED warning + the `it.id` fallback (never a silent mis-emit).
+  if (each && by?.value.kind === 'arrow') nameRowFields(unwrapAccessorArrow(each.value), by.value, _kotlinExprInferCtx, _emitWarnings)
   let kotlinKey = 'it.id'
   if (by && by.value.kind === 'arrow') {
     const b = by.value
@@ -11893,6 +11885,7 @@ function kotlinExprProducesView(e: ExprIR): boolean {
 }
 
 function emitKotlinChild(c: ChildIR, indent: number): string {
+  nameFields(c, _kotlinExprInferCtx)
   if (c.kind === 'text') return `Text(text = ${kotlinStr(c.value)})`
   // A parenthesized child is its inner expression (a nested conditional branch arrives as `(c ? a : b)`).
   if (c.expr.kind === 'paren') return emitKotlinChild({ kind: 'expr', expr: unparenExpr(c.expr) }, indent)
@@ -12370,7 +12363,8 @@ function isStructFieldOfLocal(e: ExprIR): boolean {
  */
 function kotlinSortComparator(receiver: ExprIR, cmp: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
   const ps = cmp.params.map((p) => kotlinIdent(p)).join(', ')
-  const body = withKeyedRows(receiver, cmp, () => emitKotlinExpr(cmp.body, indent))
+  nameRowFields(receiver, cmp, _kotlinExprInferCtx, _emitWarnings)
+  const body = emitKotlinExpr(cmp.body, indent)
   // A JS comparator returns any NUMBER — only its sign matters.
   // Kotlin's `Comparator.compare` must return Int, so the natural
   // `(a, b) => a.price - b.price` over a DOUBLE column emitted a

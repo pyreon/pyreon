@@ -27,6 +27,7 @@ import { bindingOf, boundIdentifier, madeIdentifier } from './binding'
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
 import { inferType, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
+import { nameFields } from './known-keys'
 import { nilComparison } from './nil-only'
 import { cloneIr } from './source-location'
 import { forEachNestedStatement } from './statement-lists'
@@ -670,6 +671,7 @@ export function planGuard(
   propsParamName: string | undefined,
 ): GuardPlan | null {
   if (s.kind !== 'if' || s.elseBody !== undefined || !exits(s.then)) return null
+  nameFields([s, ...rest], ctx)
   const n = narrowingFor(s.cond, ctx, propsParamName)
   // The guard proves PRESENCE for what follows only when the if-body ran on
   // ABSENCE.
