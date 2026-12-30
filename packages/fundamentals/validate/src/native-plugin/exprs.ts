@@ -19,6 +19,7 @@ function metaLiteral(
   if (typeof value === 'boolean') return [boolType, String(value)]
   if (Number.isInteger(value) && value >= -2147483648 && value <= 2147483647) return ['Int', String(value)]
   const text = String(value)
+
   return ['Double', /[.eE]/.test(text) ? text : `${text}.0`]
 }
 

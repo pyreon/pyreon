@@ -291,6 +291,7 @@ describe('callback binding extension contracts', () => {
       expect(ctx.fieldValidators('missing')).toBeUndefined()
       expect(ctx.fieldValidatorsAdvice()).toBe('defineUnit')
       seen.push(provider!.body('label', 'v'))
+
       return ctx.target === 'swift' ? box.swift(d, ctx) : (box.kotlin(d, ctx) as string)
     }
     const src =

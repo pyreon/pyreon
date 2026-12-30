@@ -828,6 +828,17 @@ export function createCompiler<Target extends string = never>(
     return withSourceTrace(original, () => inNamesOfAuthor(() => compile(original, options, guard)))
   }
 
+  function backendOf(target: string) {
+    const backend = backends.get(target)
+    if (backend === undefined) {
+      throw new Error(
+        `[Pyreon] Unknown native compiler target "${target}". Available targets: ${targets.join(', ')}. Register a backend plugin or choose an available target.`,
+      )
+    }
+
+    return backend
+  }
+
   function compile(original: string, options: CompilerOptions<TargetLanguage | Target>, guard: GuardCheck): TransformResult {
     // Capture declared values once, including class/prototype getters.
     const { runtimeSource, moduleIndex } = options
@@ -836,28 +847,23 @@ export function createCompiler<Target extends string = never>(
     const index =
       moduleIndex ??
       createModuleIndex(resolvedOptions.compiledModules === undefined ? {} : { compiledModules: resolvedOptions.compiledModules })
-    const backend = backends.get(resolvedOptions.target)
-    if (!backend) {
-      throw new Error(
-        `[Pyreon] Unknown native compiler target "${resolvedOptions.target}". Available targets: ${targets.join(', ')}. Register a backend plugin or choose an available target.`,
-      )
-    }
+    const backend = backendOf(resolvedOptions.target)
     const { filename, target } = resolvedOptions
     const types = runtimeSource === true ? undefined : typeNamesOfApp(original, filename, target, index)
     const reading: Reading = { target, runtimeSource, index, types }
-    const names = namesOfFile(original, filename, reading)
+    const fileNames = namesOfFile(original, filename, reading)
     const resolution = siblingResolution(reading, registries, filename)
-    const parsed = inSourceSpelling(names, () => parseWithSiblings(names.source, filename, resolution, target, guard.roots))
+    const parsed = inSourceSpelling(fileNames, () => parseWithSiblings(fileNames.source, filename, resolution, target, guard.roots))
     let module = parsed.module
     const { guardReads } = module
-    inSourceSpelling(names, () =>
+    inSourceSpelling(fileNames, () =>
       checkGuardImports(guardReads?.imports ?? [], parsed.imported, filename, guard.seen, (path, roots) => {
         const home = index.readModule(path)
         if (home !== undefined) run(home, { ...resolvedOptions, runtimeSource, moduleIndex: index, filename: path }, { roots, seen: guard.seen })
       }),
     )
     const own: string[] = []
-    const context = (owner: string, source = names.source, compiling = resolvedOptions, warnings: string[] = own): CompilerContext =>
+    const context = (owner: string, source = fileNames.source, compiling = resolvedOptions, warnings: string[] = own): CompilerContext =>
       Object.freeze({
         source,
         options: compiling,
@@ -891,7 +897,7 @@ export function createCompiler<Target extends string = never>(
 
       return current
     }
-    module = inSourceSpelling(names, () => runPasses('transformIR', module))
+    module = inSourceSpelling(fileNames, () => runPasses('transformIR', module))
     // Runtime-provided external declarations don't alter module identity.
     const suffix = resolvedOptions.filename === undefined ? '' : `_${moduleTag(module)}`
     /** The tag the file at `path` gives its synthesized names when it is compiled itself. */
@@ -909,9 +915,9 @@ export function createCompiler<Target extends string = never>(
     const hasEffect = module.components.some((c) => c.decls.some((d) => d.kind === 'effect' && d.tracked))
     if (hasEffect && module.crossFile !== undefined) module.crossFile = { ...module.crossFile, homes: effectHomes(parsed.imported, resolution, siblingTag) }
     const merged = mergedTypeNames(() => module, () => {
-      module = inSourceSpelling(names, () => runPasses('prepareIR', module))
+      module = inSourceSpelling(fileNames, () => runPasses('prepareIR', module))
     })
-    inSourceSpelling(names, () => raiseReachedRefusals(module, target))
+    inSourceSpelling(fileNames, () => raiseReachedRefusals(module, target))
     const emit = () =>
       invoke(backend.owner, 'emit', () => {
         const result = backend.emit(
@@ -923,21 +929,21 @@ export function createCompiler<Target extends string = never>(
 
         return result
       }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':'))
-    const emitted = inSourceSpelling(names, () => withSynthStructSuffix(suffix, emit))
+    const emitted = inSourceSpelling(fileNames, () => withSynthStructSuffix(suffix, emit))
     if (guardReads !== undefined) {
       const isAppImport = (spec: string): boolean => (filename === undefined ? looksLikeAppModule(spec) : index.isAppImport(filename, spec))
-      inSourceSpelling(names, () => refuseGuardLeftovers(guardReads, { source: names.source, code: emitted.code, target }, filename, isAppImport))
+      inSourceSpelling(fileNames, () => refuseGuardLeftovers(guardReads, { source: fileNames.source, code: emitted.code, target }, filename, isAppImport))
     }
     // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
     const known = survivingWarnings([...module.warnings, ...own, ...emitted.warnings], emitted.code, resolvedOptions.target)
 
-    return withRenames(names, {
+    return withRenames(fileNames, {
       code: nativeNames(emitted.code),
       warnings: distinctUntypeableLiterals([
         ...known,
-        ...verbatimPyreonCallWarnings(importsLeft(module, registries), names.source, emitted.code, known, writtenAs),
+        ...verbatimPyreonCallWarnings(importsLeft(module, registries), fileNames.source, emitted.code, known, writtenAs),
         ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
-        ...platformLeftovers(names.source, emitted.code, resolvedOptions.target, known).map((left) => left.warning),
+        ...platformLeftovers(fileNames.source, emitted.code, resolvedOptions.target, known).map((left) => left.warning),
       ]),
     }, merged, suffix)
   }
