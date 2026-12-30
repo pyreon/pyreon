@@ -5479,7 +5479,7 @@ public func fitLine(_ names: [String], _ every: Int, _ room: Double, _ fontSize:
     var line = drawn
     var length = room
     var last = drawn
-    var alike: [Int] = []
+    var alike = shared
     for round in 0..<8 {
       let before = shared
       let limit = round < 4 ? room : room * 1.5

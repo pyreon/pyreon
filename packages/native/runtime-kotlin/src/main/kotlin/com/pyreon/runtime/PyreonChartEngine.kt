@@ -2437,7 +2437,7 @@ fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, me
     var line = drawn
     var length = room
     var last = drawn
-    val alike: MutableList<Long> = mutableListOf()
+    var alike = shared
     for (round in 0L until 8L) {
       val before = shared
       val limit = if (round < 4L) room else room * 1.5
@@ -2450,7 +2450,7 @@ fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, me
         }
       }
       last = short
-      alike = (sharedStarts(drawn, short)).toMutableList()
+      alike = sharedStarts(drawn, short)
       if (round < 4L || alike.length == 0L) {
         line = short
         length = limit

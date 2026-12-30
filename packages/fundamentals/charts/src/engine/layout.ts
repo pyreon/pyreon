@@ -332,7 +332,7 @@ export function fitLine(names: string[], every: number, room: Double, fontSize: 
   let line = drawn
   let length = room
   let last = drawn
-  let alike: number[] = []
+  let alike = shared
   // Names in groups, and groups in these, take a round each.
   for (let round = 0; round < 8; round++) {
     const before = shared
