@@ -83,6 +83,9 @@ beforeAll(() => {
     writeFileSync(join(folder, name), text)
   }
   symlinkSync(join(folder, 'linked'), join(root, 'node_modules/linked'), 'dir')
+  // Its package.json makes it a package of its own: `@pyreon/zero` is installed in it.
+  mkdirSync(join(root, 'node_modules/@pyreon'), { recursive: true })
+  symlinkSync(resolve(import.meta.dirname, '../..'), join(root, 'node_modules/@pyreon/zero'), 'dir')
 })
 beforeEach(() => rmSync(join(root, 'dist'), { recursive: true, force: true }))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))

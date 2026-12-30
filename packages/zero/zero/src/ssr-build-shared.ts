@@ -678,7 +678,7 @@ export function runtimeConditions({ conditions, edgeRoutes }: AdapterCapabilitie
  */
 function packagesOf(options: BuildSsrBundleOptions): NonNullable<UserConfig['ssr']> {
   const { app, edge, selfContained, conditions = runtimeConditions() } = options
-  const { external = [], noExternal = [], ...ssr } = app?.ssr ?? {}
+  const { external = [], noExternal = [], ...ssr }: Partial<AppSettings['ssr']> = app?.ssr ?? {}
   const own = ['module', ...(edge ? ['worker', 'browser'] : conditions), 'development|production']
   const resolve = { ...ssr.resolve, conditions: [...new Set([...own, ...(ssr.resolve?.conditions ?? [])])] }
   if (edge) return { ...ssr, target: 'webworker', noExternal: true, resolve }

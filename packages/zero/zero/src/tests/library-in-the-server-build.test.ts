@@ -4,7 +4,7 @@
  * installed library that is built on Pyreon has the app's copy of it, and what
  * the app says under `ssr` in its Vite config counts.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { build, createLogger, type InlineConfig } from 'vite'
@@ -53,6 +53,9 @@ beforeAll(() => {
     mkdirSync(dirname(join(root, name)), { recursive: true })
     writeFileSync(join(root, name), text)
   }
+  // Its package.json makes it a package of its own: `@pyreon/zero` is installed in it.
+  mkdirSync(join(root, 'node_modules/@pyreon'), { recursive: true })
+  symlinkSync(resolve(import.meta.dirname, '../..'), join(root, 'node_modules/@pyreon/zero'), 'dir')
 })
 beforeEach(() => rmSync(join(root, 'dist'), { recursive: true, force: true }))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
