@@ -1585,6 +1585,9 @@ function swiftFunctionParamType(t: TypeIR, name: string, body: unknown): string 
   return t.kind === 'function' && paramEscapes(name, body) ? `@escaping ${rendered}` : rendered
 }
 
+/** The type of an initializer's parameter that a property keeps, for the property's own type `t`, rendered. */
+const swiftStoredParamType = (t: TypeIR, rendered: string): string => (t.kind === 'function' ? `@escaping ${rendered}` : rendered)
+
 /**
  * Whether the parameter `name` is used in `body` (any IR: statements, expressions, a view block) other than as the
  * callee of a direct call outside every closure. A use inside an arrow, as a value, or a rebinding all count; a shadowing
@@ -2752,7 +2755,7 @@ function emitSwiftComponent(c: ComponentIR): string {
       initParams.push({ name: p.name, decl: `${swiftIdent(p.name)}: ${t} = nil` })
       return `  var ${swiftIdent(p.name)}: ${t} = nil`
     }
-    initParams.push({ name: p.name, decl: `${swiftIdent(p.name)}: ${t}` })
+    initParams.push({ name: p.name, decl: `${swiftIdent(p.name)}: ${swiftStoredParamType(p.type, t)}` })
 
     return `  let ${swiftIdent(p.name)}: ${t}`
   })
@@ -2926,7 +2929,7 @@ function emitSwiftComponent(c: ComponentIR): string {
       .map((p) =>
         typeIsOptional(p.type)
           ? `${swiftIdent(p.name)}: ${swiftType(p.type, synth, p.name)} = nil`
-          : `${swiftIdent(p.name)}: ${swiftType(p.type, synth, p.name)}`,
+          : `${swiftIdent(p.name)}: ${swiftStoredParamType(p.type, swiftType(p.type, synth, p.name))}`,
       )
       .join(', ')
     lines.push(`  init(${params}) {`)
