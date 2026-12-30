@@ -99,8 +99,9 @@ export function packageDir(name: string, fromDir: string): string | null {
   }
 }
 
-/** A package of the tree: its real folder, its package.json, and the names of the packages its sources may use. */
+/** A package of the tree: the names that lead to it from the root, its real folder, its package.json, and the names of the packages its sources may use. */
 export interface FoundPackage {
+  way: readonly string[]
   dir: string
   pkg: PackageJson
   names: string[]
@@ -108,32 +109,37 @@ export interface FoundPackage {
 
 /**
  * Whether `matches` says yes to a package that `root` uses, at any depth:
- * `root` itself first, then each installed copy once. A package is followed
- * whatever it depends on: one that knows nothing of Pyreon may bring one that
- * does. `isKnown`: names that are not looked at and not followed. `null` stands
- * for one that has no readable package.json, or that is not installed where its
- * user needs it: `dir` is then the folder of that user, and `missing` the name.
+ * `root` itself first, then each installed copy once, the nearest ones first. A
+ * package is followed whatever it depends on: one that knows nothing of Pyreon
+ * may bring one that does. `isKnown`: names that are not looked at and not
+ * followed. `null` stands for one that has no readable package.json, or that is
+ * not installed where its user needs it: `dir` is then the folder of that user,
+ * and `missing` the name. `unlisted`: names that `root` uses without listing
+ * them.
  *
  * `devDependencies` count for `root` and for a package of the workspace, whose
  * sources may use them. Those of an installed package are not installed.
  */
-export function findInDependencies(root: string, isKnown: (name: string) => boolean, matches: (found: FoundPackage | null, dir: string, missing?: string) => boolean): boolean {
+export function findInDependencies(
+  root: string,
+  isKnown: (name: string) => boolean,
+  matches: (found: FoundPackage | null, dir: string, missing?: string) => boolean,
+  unlisted: readonly string[] = [],
+): boolean {
   const seen = new Set<string>()
-  const queue = [root]
-  while (queue.length > 0) {
-    const dir = queue.pop()!
+  const queue: { dir: string; way: readonly string[] }[] = [{ dir: root, way: [] }]
+  for (const { dir, way } of queue) {
     const pkg = readPackageJson(dir)
     const names = pkg ? dependencyNames(dir === root || !isInstalled(dir) ? pkg : { ...pkg, devDependencies: {} }) : []
-    if (matches(pkg && { dir, pkg, names }, dir)) return true
-    if (pkg === null) continue
-    for (const name of names) {
+    if (matches(pkg && { way, dir, pkg, names }, dir)) return true
+    for (const name of way.length === 0 ? [...names, ...unlisted] : names) {
       if (isKnown(name)) continue
       const next = packageDir(name, dir)
       if (next === null) {
-        if (pkg.dependencies?.[name] !== undefined && pkg.optionalDependencies?.[name] === undefined && matches(null, dir, name)) return true
+        if (pkg?.dependencies?.[name] !== undefined && pkg.optionalDependencies?.[name] === undefined && matches(null, dir, name)) return true
       } else if (!seen.has(next)) {
         seen.add(next)
-        queue.push(next)
+        queue.push({ dir: next, way: [...way, name] })
       }
     }
   }

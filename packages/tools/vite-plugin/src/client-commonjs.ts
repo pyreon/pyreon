@@ -9,9 +9,10 @@
  *
  * Vite's way out is to name each one in `optimizeDeps.include`. `tests/client-commonjs.test.ts` keeps this list complete.
  */
-import { join, resolve } from 'node:path'
-import { installedPyreonPackages, isInstalled, packageDir } from './installed-packages'
-import { bareSpecifierPackage, readPackageJson } from './optional-peers'
+import { appPackages } from './app-packages'
+import { isInstalled, packageDir } from './installed-packages'
+import { bareSpecifierPackage } from './optional-peers'
+import type { FoundPackage } from './project-files'
 
 /** By package: what it imports, or in Vite's `a > b` form what a library of it imports. */
 export const CLIENT_COMMONJS: Readonly<Record<string, readonly string[]>> = {
@@ -34,20 +35,11 @@ const isThere = (id: string, from: string): boolean => {
   return dir !== undefined
 }
 
-/** The ids for `optimizeDeps.include`. With pnpm only the app's own packages are found from its folder, and the others through them. */
-export function clientCommonjs(root: string): string[] {
-  const ids: string[] = []
-  const seen = new Set<string>()
-  const visit = (names: readonly string[], from: string, way = ''): void => {
-    for (const name of names) {
-      const dir = name.startsWith('@pyreon/') ? packageDir(name, from) : undefined
-      if (!dir || seen.has(dir) || !isInstalled(dir)) continue
-      seen.add(dir)
-      ids.push(...(CLIENT_COMMONJS[name] ?? []).filter((id) => isThere(id, dir)).map((id) => `${way}${name} > ${id}`))
-      visit(Object.keys(readPackageJson(join(dir, 'package.json'))?.dependencies ?? {}), dir, `${way}${name} > `)
-    }
-  }
-  visit(installedPyreonPackages(root), resolve(root))
+/** The ids for `optimizeDeps.include`. A package that is linked from a workspace is source, and Vite looks into it by itself. */
+export function clientCommonjs(root: string, packages: readonly FoundPackage[] = appPackages(root)): string[] {
+  return packages.flatMap(({ way, dir }) => {
+    const ids = isInstalled(dir) ? (CLIENT_COMMONJS[way.at(-1)!] ?? []) : []
 
-  return ids
+    return ids.filter((id) => isThere(id, dir)).map((id) => [...way, id].join(' > '))
+  })
 }

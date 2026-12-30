@@ -60,8 +60,9 @@ import {
 } from './compat-aliases'
 import { _handleSsrRequest, askedAddress, withoutBase } from './dev-ssr'
 import { _isTruthyEnv } from './env'
+import { appPackages, broughtAlong, installedPyreonPackages, pyreonFolders } from './app-packages'
 import { clientCommonjs } from './client-commonjs'
-import { installedPyreonPackages } from './installed-packages'
+import { isInstalled } from './installed-packages'
 import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
 import { compatAttributeEdits, foldNodeEnvProduction } from './ast-rewrite'
@@ -683,6 +684,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // consumer running `vite dev` isn't left wondering why nothing collapsed.
   let warnedDevCollapse = false
   let projectRoot = ''
+  let installedIn: ReadonlyMap<string, string> = new Map()
   let compatServer: CompatPackages | undefined
   // Build output the prescans must not read as source — see
   // `build-output-dirs.ts`. Set in `configResolved`; empty when a harness
@@ -829,7 +831,10 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // while the other packages of the app load theirs from their own files.
       // Excluded, all of them are resolved on demand via the plugin's resolveId
       // hook + Vite's normal source pipeline.
-      const pyreonExclude = installedPyreonPackages(projectRoot)
+      // A build bundles nothing ahead, so it needs none of this.
+      const packages = isBuild ? [] : appPackages(projectRoot)
+      installedIn = pyreonFolders(packages)
+      const pyreonExclude = installedPyreonPackages(projectRoot, packages)
       const optimizeDepsExclude = Array.from(new Set([...compatExclude, ...pyreonExclude]))
 
       // Transitive @pyreon/* dedupe — default-on. Eliminates the dual-load
@@ -911,7 +916,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         worker: { plugins: () => [linkedSourcePlugin(linked)] },
         optimizeDeps: {
           exclude: optimizeDepsExclude,
-          include: clientCommonjs(projectRoot),
+          include: clientCommonjs(projectRoot, packages),
         },
         // Vite 8 uses oxc for JSX transform (not esbuildOptions or rolldownOptions)
         oxc: {
@@ -1112,7 +1117,12 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           this.warn(_unaliasedImportWarning(compat, id))
         }
 
-        return linked.resolve(this, id, importer, how)
+        const own = await linked.resolve(this, id, importer, how)
+        const ahead = env?.mode === 'dev' && env.depsOptimizer?.isOptimizedDepFile(importer ?? '')
+        if (own || !importer || !(ahead || isInstalled(importer))) return own
+        const dir = broughtAlong(id, importer, installedIn)
+
+        return dir ? this.resolve(id, pathJoin(dir, 'package.json'), { ...how, skipSelf: true }) : own
       }
 
       const resolved = (await linked.resolve(this, target, importer, how)) ?? (await this.resolve(target, importer, { skipSelf: true }))
