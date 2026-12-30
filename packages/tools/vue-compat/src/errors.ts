@@ -1,5 +1,6 @@
-import { provide, reportError } from '@pyreon/core'
+import { type Props, provide, reportError, type VNodeChild } from '@pyreon/core'
 import {
+  _createVNode,
   _isFlowControl,
   _takesUpdateErrors,
   ErrorBoundaryContext,
@@ -57,6 +58,21 @@ export function raise(error: unknown, from: string, boundary?: Boundary): null {
     })
   }
   throw error
+}
+
+/**
+ * Nobody takes the error of a component that starts. As in Vue the rest of the page goes on, and a change of what the component has
+ * read brings it back. Development shows the error in its place.
+ */
+export function tell(error: unknown, component: string, props: Props): VNodeChild {
+  reportError({ component, phase: 'setup', error, props, timestamp: Date.now() })
+  // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- the only trace of the failure in a production app without an error handler
+  console.error(`[Pyreon] <${component}> threw during setup:`, error)
+  if (process.env.NODE_ENV === 'production') return null
+  const { message = String(error), stack = '' } = (error ?? {}) as Partial<Error>
+  const style = 'color:#e53e3e;background:#fff5f5;padding:12px;border:2px solid;font:12px monospace;white-space:pre-wrap'
+
+  return _createVNode('pre', { style }, [`[${component}] ${message}\n${stack}`], null)
 }
 
 /**

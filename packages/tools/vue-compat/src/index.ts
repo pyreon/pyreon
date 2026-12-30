@@ -41,7 +41,7 @@ import {
   runUntracked,
   signal,
 } from '@pyreon/reactivity'
-import { _disposeAll, _requestOwner, _sampleReads } from '@pyreon/reactivity/internal'
+import { _currentScope, _disposeAll, _requestOwner, _sampleReads } from '@pyreon/reactivity/internal'
 import {
   KeepAlive as PyreonKeepAlive,
   mount as pyreonMount,
@@ -202,6 +202,8 @@ export function computed<T>(
   return hooked(() => {
     const instance = currentInstance()
     const c = pyreonComputed(() => runPart(get))
+    // A hook runs in no scope of core, which would end it.
+    if (!_currentScope() && !_requestOwner()) endWith(() => c.dispose())
 
     return markRawStore({
       [V_IS_REF]: true as const,

@@ -3,8 +3,7 @@
  * lists, maps, sets, class instances, dates, frozen and marked objects, refs,
  * and every proxy around them, read and written in a mix, while effects follow
  * them. After each step both must agree on the result, on what every effect has
- * seen and how often, and on what is stored. `ref()` keeps its value as it is
- * here, so on Vue's side it is a `shallowRef()`.
+ * seen and how often, and on what is stored.
  *
  * A failure prints its seed and the steps. `FUZZ_SEED=<n>` runs that program
  * alone, `FUZZ_RUNS=<n>` runs so many, from that seed or from 0.
@@ -448,7 +447,7 @@ const told = (world: World, { value, error }: Outcome): string =>
 
 function run(seed: number): void {
   const program = new Program(seed)
-  const vue = new World({ ...Vue, ref: Vue.shallowRef as typeof Vue.ref })
+  const vue = new World(Vue)
   const layer = new World(Layer as unknown as Api)
   const steps: string[] = []
   const agree = (what: string, ours: unknown, theirs: unknown): void => {

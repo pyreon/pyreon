@@ -9,12 +9,12 @@
  * handed out again, by the order of the calls.
  */
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
-import { type ErrorBoundaryHandler, nearestErrorBoundary } from '@pyreon/core/internal'
+import { _isFlowControl, type ErrorBoundaryHandler, nearestErrorBoundary } from '@pyreon/core/internal'
 import { type EffectScope, getContextOwner, runUntracked, runWithContextOwner } from '@pyreon/reactivity'
 import { _disposeAll, _replayReads, _requestOwner, _sampleReads } from '@pyreon/reactivity/internal'
-import { compatComponent, type CompatEffect, type CompatInstance, LAYOUT, setUp } from '@pyreon/runtime-dom/compat'
-import { runAs } from './current'
-import { type ErrorCapturedHook, raise } from './errors'
+import { compatComponent, type CompatEffect, type CompatInstance, LAYOUT, runAgain, setUp } from '@pyreon/runtime-dom/compat'
+import { registerAgain, runAs } from './current'
+import { type ErrorCapturedHook, isStopped, raise, tell } from './errors'
 import { Jobs } from './jobs'
 import { ignoringOwnWrites } from './own-writes'
 import { type NormalizedProps, resolveProp, warnInvalidProps } from './prop-options'
@@ -68,7 +68,7 @@ export class Instance {
   readonly boundary: ErrorBoundaryHandler | null = nearestErrorBoundary()
   /** The owner of the setup: `inject()` finds in a hook what it finds there. */
   private readonly owner: EffectScope | null = getContextOwner()
-  readonly hooks: { [At in Phase]?: (() => void)[] } = {}
+  hooks: { [At in Phase]?: (() => void)[] } = {}
   /** What `inject()` finds for a key that the component itself provides. */
   outer: Map<string | symbol, unknown> | null = null
   /** What a server render waits for before it renders the component (`onServerPrefetch`). */
@@ -181,45 +181,59 @@ export class Instance {
 
   /** Run the setup, or a body without a render function for the first time. */
   private start(): VNodeChild {
-    const { x, hooks } = this
+    const { x, options } = this
     const reads: Parameters<typeof _sampleReads>[1] = []
     const body = (): VNodeChild => runAs(this, () => this.setup(this.props, this), this.made)
-    const out = this.guard('setup function', () =>
-      setUp(x, () => (_requestOwner() ? runUntracked(body) : _sampleReads(body, reads))),
-    )
+    let hasFailed = true
+    // A plain function is all of its component: Vue calls it a render function.
+    const out = this.guard(options ? 'setup function' : 'render function', () => {
+      const given = setUp(x, () => (_requestOwner() ? runUntracked(body) : _sampleReads(body, reads)))
+      hasFailed = false
+
+      return given
+    })
+    const isView = typeof out === 'function'
+    if (!isView && !_requestOwner()) _replayReads(reads)
+    if (hasFailed && !options) {
+      // The next run is its first one.
+      registerAgain(this.made!)
+      this.hooks = {}
+      this.captured = null
+
+      return out
+    }
     this.isSetUp = true
     x.ends.unshift(() => {
       this.effect('beforeUnmount', null).fn()
       // Once the elements have left the page.
-      if (hooks.unmounted) x.effects.push(this.effect('unmounted', null))
+      if (this.hooks.unmounted) x.effects.push(this.effect('unmounted', null))
     })
-    if (typeof out === 'function') {
-      this.view = out as () => VNodeChild
+    if (isView || hasFailed) {
+      this.view = isView ? (out as () => VNodeChild) : () => out
       this.made = null
-    } else if (!_requestOwner()) _replayReads(reads)
+    }
 
     return out
   }
 
   /** Vue's order: `beforeUpdate`, the render, then the children and `updated`. */
   render(): VNodeChild {
-    const { x, hooks, isMounted, isSetUp } = this
-    let first = isSetUp ? null : { out: this.start() }
+    const { x, isMounted } = this
+    const first = this.isSetUp ? null : { out: this.start() }
     const output = (): VNodeChild => (first && !this.view ? first.out : this.output())
     if (_requestOwner()) {
       const { prefetch } = this
       if (!prefetch) return [output()]
       this.prefetch = null
-
-      return [
-        prefetch().then(() => {
-          // What a body showed before the data was there does not count.
-          first = null
-
-          return output()
-        }) as unknown as VNodeChild,
-      ]
+      const data = prefetch()
+      if (this.view) return [data.then(output) as unknown as VNodeChild]
+      // What a body showed before the data was there does not count, nor what it registered with Pyreon.
+      x.waits = true
+      x.out = data.then(() => runAgain(x)) as unknown as VNodeChild
+      throw data
     }
+    if (!this.isSetUp) return [output()]
+    const { hooks } = this
     this.run(isMounted ? 'beforeUpdate' : 'beforeMount')
     // What that wrote is in the render that follows: it asks for no other one.
     x.asked = []
@@ -250,7 +264,9 @@ export class Instance {
     try {
       return fn()
     } catch (error) {
-      return raise(error, from, this.boundary)
+      if (this.isMounted || _requestOwner() || _isFlowControl(error)) return raise(error, from, this.boundary)
+
+      return isStopped(error, from, this.boundary) ? null : tell(error, this.name, this.x.props)
     }
   }
 

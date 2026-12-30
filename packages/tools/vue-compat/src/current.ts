@@ -19,6 +19,9 @@ interface Frame {
   scope: Scope | null
 }
 
+/** In the slot of a lifecycle hook. */
+const REGISTERED = Symbol()
+
 let frame: Frame = { instance: null, slots: null, next: 0, rendering: false, scope: null }
 
 export const currentInstance = (): Instance | null => frame.instance
@@ -74,10 +77,17 @@ export function registering(): Instance | null {
   if (!instance || frame.rendering) return null
   if (!slots) return instance
   const at = frame.next++
-  if (at < slots.length) return null
-  slots[at] = true
+  if (slots[at] === REGISTERED) return null
+  slots[at] = REGISTERED
 
   return instance
+}
+
+/** The first run of a body has failed: the next one registers its hooks. The objects it made stay. */
+export function registerAgain(slots: unknown[]): void {
+  slots.forEach((slot, at) => {
+    if (slot === REGISTERED) slots[at] = null
+  })
 }
 
 /** Hand over what has to end with the scope or the component whose code runs. */

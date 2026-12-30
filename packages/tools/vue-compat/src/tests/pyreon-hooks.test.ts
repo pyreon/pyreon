@@ -9,7 +9,7 @@ import { _hasSubscribers } from '@pyreon/reactivity/internal'
 import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
-import { computed, customRef, effectScope, reactive, ref, watch, watchEffect, type WritableComputedRef } from '../index'
+import { computed, customRef, effectScope, nextTick, reactive, ref, watch, watchEffect, type WritableComputedRef } from '../index'
 import { jsx as typedJsx } from '../jsx-runtime'
 
 const jsx = typedJsx as (type: unknown, props: Record<string, unknown>) => VNodeChild
@@ -105,11 +105,12 @@ describe("Pyreon's own hooks in a Vue component", () => {
       }
       provide(Word, `run ${n.value}, `)
 
-      return jsx('p', { children: jsx(Reader, {}) })
+      // A component of Pyreon reads a context once. With another key it is another one.
+      return jsx('p', { children: [jsx(Reader, {}), typedJsx(Reader as never, {}, n.value)] })
     }
     const stop = mount(jsx('div', { children: [jsx(Provides, {}), jsx(Reader, {})] }), root)
     await changes(2)
-    expect(root.textContent).toBe('run 2, none')
+    expect(root.textContent).toBe('run 0, run 2, none')
     for (const spy of warnings) expect(spy).not.toHaveBeenCalled()
     stop()
   })
@@ -161,8 +162,13 @@ describe("Vue's hooks belong to the component", () => {
       })
     })
     n.value++
-    scope.stop()
+    await nextTick()
     n.value++
+    scope.stop()
+    // What waited for its turn does not run any more.
+    await nextTick()
+    n.value++
+    await nextTick()
     expect(seen).toEqual([0, 1])
   })
 })
