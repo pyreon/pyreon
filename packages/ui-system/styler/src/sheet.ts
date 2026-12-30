@@ -158,7 +158,7 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 // (Vite/Rolldown-only — silent in a Webpack/esbuild/Bun consumer).
 const PREFIX = 'pyr'
 const ATTR = 'data-pyreon-styler'
-/** Where the rules go on a page from the server that has none and links stylesheets (`STYLER_PLACE` of `@pyreon/server`). */
+/** Where the rules go on a page from the server that has none and links stylesheets (`stylerPlace` of `@pyreon/server`). */
 const PLACE = 'meta[name="pyreon-styler"]'
 /** Marks the element of the root variables: see `setRootVariables`. */
 const VARS_ATTR = 'data-pyreon-vars'
@@ -192,7 +192,8 @@ export interface StyleSheetOptions {
   /**
    * CSP nonce. When set, the SSR `<style>` tag from `getStyleTag()` carries a
    * `nonce="…"` attribute, and the client `<style>` element created by
-   * `mount()` gets the same nonce — so a strict `style-src 'nonce-…'` policy
+   * `mount()` gets the same nonce — or the one of the server's element, when
+   * this is not set — so a strict `style-src 'nonce-…'` policy
    * (no `'unsafe-inline'`) does NOT block the critical CSS on first paint.
    * Per-request nonces (which rotate per response) are best passed at call time
    * via `getStyleTag(nonce)`, which overrides this default. Client-side CSSOM
@@ -529,9 +530,11 @@ export class StyleSheet {
     /* v8 ignore next */
     if (this.isSSR) return
     // Reuse existing <style> tag from SSR hydration
-    const el
-      = document.querySelector<HTMLStyleElement>(`style[${ATTR}]`)
-        ?? document.head.insertBefore(this.createStyle(document, ATTR), document.head.querySelector(PLACE))
+    const served = document.querySelector<HTMLStyleElement>(`style[${ATTR}]`)
+    const place = document.head.querySelector<HTMLElement>(PLACE)
+    // The browser empties the attribute under a policy, so that no selector reads it. The property keeps it.
+    this.nonce ??= (served ?? place)?.nonce
+    const el = served ?? document.head.insertBefore(this.createStyle(document, ATTR), place)
     const mine = !taken.has(el)
     this.styleEl = el
     this.sheet = el.sheet

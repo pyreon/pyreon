@@ -226,15 +226,15 @@ describe('the place of the rules that the styler adds in the browser', () => {
     expect(html.indexOf('start.css')).toBeGreaterThan(0)
   })
 
-  // The policy names the nonce, so it accepts this element and refuses one that a script adds without it.
+  // `script-src 'nonce-…'` alone: `style-src 'self'` refuses an empty `<style>` that carries the nonce.
   it.each([
     ['no rules', EMPTY, ''],
     ['the variables of the theme, no rules', VARS, VARS],
-  ])('under a nonce it is an element that carries it: %s', async (_, collected, before) => {
+  ])('carries the nonce of the request and is no style: %s', async (_, collected, before) => {
     const { html } = await get('/', { collectStyles: () => collected, middleware: [(ctx) => void (ctx.locals.cspNonce = 'n0nce')] })
 
-    expect(html).toContain(`<meta charset="utf-8">${before}<style data-pyreon-styler="" nonce="n0nce"></style>\n`)
-    expect(html).not.toContain('pyreon-styler" content')
+    expect(html).toContain(`<meta charset="utf-8">${before}<meta name="pyreon-styler" content="rules" nonce="n0nce">\n`)
+    expect(html).not.toContain('<style data-pyreon-styler')
   })
 
   it('is not marked on a page that links no stylesheet', async () => {
