@@ -53,7 +53,7 @@ import { type CompatEffect, endEffect, fail, INSERTION, LAYOUT, PASSIVE, queues,
 import { type Field, keepDefault, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
 import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
-import { endHooks, endRun, isEndless, renders, run, startHooks } from './compat-run'
+import { endHooks, endRun, forgetRenders, isEndless, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
 import { whenBuilt } from './on-mount'
@@ -300,7 +300,7 @@ export function flushCompat(): void {
     while (dirty.size || queues[LAYOUT].length)
   } finally {
     queued = false
-    renders.clear()
+    forgetRenders()
     if (process.env.NODE_ENV !== 'production') _devCause(undefined)
   }
 }

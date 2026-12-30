@@ -428,7 +428,10 @@ export function runAgain(x: CompatInstance): VNodeChild {
 }
 
 /** How often each component has rendered by itself since the flush began. */
-export const renders = new Map<CompatInstance, number>()
+const renders = new Map<CompatInstance, number>()
+
+/** The flush is over. */
+export const forgetRenders = (): void => renders.clear()
 
 /** Whether `x` asked for a render so often that it will not come to rest. */
 export function isEndless(x: CompatInstance): boolean {
