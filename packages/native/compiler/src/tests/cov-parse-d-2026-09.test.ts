@@ -377,8 +377,9 @@ describe('parse.ts — parseExpr: rare expression arms', () => {
 
 describe('parse.ts — parseJsxElement / parseJsxAttr / parseJsxChild', () => {
   it('a member-expression tag `<Foo.Bar/>` keeps a dotted tag', () => {
-    const r = swift(`${PRIM}export function App(){ return <Stack><Foo.Bar /></Stack> }`)
+    const r = swift(`${PRIM}declare const Foo: { Bar(): null }\nexport function App(){ return <Stack><Foo.Bar /></Stack> }`)
     expect(r.code).toContain('Foo_Bar()')
+    expect(() => swift(`${PRIM}export function App(){ return <Stack><Foo.Bar /></Stack> }`)).toThrow('`<Foo.Bar>` is neither imported nor declared in this file')
   })
 
   it('a NAMESPACED attribute warns and is dropped instead of crashing the transform (fixed)', () => {
@@ -579,9 +580,9 @@ describe('parse.ts — object literals and misc top-level recognizers', () => {
     expect(r.code).toContain('PyreonSizedMap<String, Int>(maxEntries: 5)')
   })
 
-  it('a namespaced JSX TAG (`<svg:rect/>`) falls to the unknown-tag warning', () => {
+  it('a namespaced JSX TAG (`<svg:rect/>`) is named in the warning as it is written', () => {
     const r = swift(`${PRIM}export function App(){ return <Stack><svg:rect /></Stack> }`)
-    expect(r.warnings.join('\n')).toContain('<unknown> is a DOM/SVG element with no native lowering')
+    expect(r.warnings.join('\n')).toContain('<svg:rect> is a DOM/SVG element with no native lowering')
   })
 })
 

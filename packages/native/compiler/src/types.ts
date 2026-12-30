@@ -84,6 +84,8 @@ export interface ComponentIR {
    * bare field references on the target. Undefined for prop-less components.
    */
   propsParamName: string | undefined
+  /** The author took the props apart in the parameter, and `props-destructure.ts` made each a read: it is the value from the start. */
+  propsTakenApart?: true
   /** Top-level declarations inside the component body. */
   decls: DeclIR[]
   /** The expression the component returns. */
@@ -1143,11 +1145,8 @@ export interface ParseResult {
    */
   helperFns: Extract<DeclIR, { kind: 'function' }>[]
   /**
-   * Local-name → source package + original imported name for package-specific
-   * JSX hooks. The emit intercepts a tag ONLY when both match — so a user
-   * component that happens to share a name (`Row` from `./my-components`) is
-   * NOT mis-lowered as a coolgrid Row. An untracked name (absent from the map)
-   * keeps prior behaviour, so this is a purely additive precision guard.
+   * Local name → the package and the export, for each function of a package that may have no lowering. A call of one that
+   * survives into the output is named (`verbatimPyreonCallWarnings`).
    */
   aliasImports: Map<string, { source: string; imported: string }>
   /**
@@ -1163,6 +1162,8 @@ export interface ParseResult {
    * here). A store or other shared module item a sibling declares arrives in `moduleItems`, marked `external`.
    */
   crossFile?: CrossFileFacts | undefined
+  /** The author's names that the parse has as `ownName` (own-names.ts): each is an export of the framework too. */
+  ownNames?: ReadonlySet<string> | undefined
   /** Constructs that cannot lower, raised per target only where the emit reaches them (see {@link Refusal}). */
   refusals?: Refusal[] | undefined
   /** Diagnostic messages produced during IR construction. */

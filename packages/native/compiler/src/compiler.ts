@@ -10,6 +10,8 @@ import { createRegistries, withRegistries, type CompilerRegistries } from './act
 import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
+import { scanStateOf } from './module-scan'
+import { authorsNames, inOwnNames, nativeNames, ownName, restoreAuthorsNames } from './own-names'
 import { parsePyreon, prepareForInlining } from './parse'
 import { importPassedOnNamesDirectly } from './passed-on-imports'
 import { importedRefusals, raiseReachedRefusals, type ModuleRefusals } from './refusals'
@@ -20,6 +22,7 @@ import {
   renameSwiftReservedNames,
   sourceSpelling,
   type SwiftReservedRename,
+  isSwiftReservedName,
   swiftRenamed,
   swiftWritten,
   swiftRenameNote,
@@ -43,9 +46,11 @@ import { layoutNames } from './route-ir-helpers'
 import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
 import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
+import { mentions } from './expr-walk'
 import { cloneIr, errorLocation } from './source-location'
-import { withSourceTrace } from './source-trace'
+import { inWrittenNames, withSourceTrace, writtenAs } from './source-trace'
 import { parseModule } from './module-language'
+import { looksLikeAppModule } from './module-resolve'
 
 export { BUILT_IN_PLUGINS }
 
@@ -168,12 +173,22 @@ function siblingResolution(
       key: `${target}${runtimeSource === true ? ':runtime' : ''}`,
       rewrite: (source, path) => swiftNames(source, target, path, runtimeSource, index).source,
       written: renamesReserved(target, runtimeSource) ? swiftWritten : (name) => name,
+      spelled: (name) => (renamesReserved(target, runtimeSource) && isSwiftReservedName(name) ? swiftRenamed(name) : name),
+      isRuntime: runtimeSource === true,
     },
-    parse: (source, path) => withImportedItems([], () => parsePyreon(source, path, { resolution })),
+    parse: (source, path) => inAuthorsNames(withImportedItems([], () => parsePyreon(source, path, { resolution }))),
     isSharedItem: (item) => registries.items.emitter(item.plugin, item.type)?.shared === true,
   }
 
   return resolution
+}
+
+/** The parse of a file that another one reads: what it declares has the author's names (own-names.ts). */
+function inAuthorsNames(module: CompilerModule): CompilerModule {
+  if (module.ownNames === undefined) return module
+  restoreAuthorsNames(scanStateOf(module))
+
+  return restoreAuthorsNames(module)
 }
 
 /**
@@ -187,9 +202,10 @@ function parseWithSiblings(
   target: string,
   guardRoots: readonly GuardRead[],
 ): { module: CompilerModule; imported: ImportedDeclarations } {
-  const imported = importedDeclarationsAfterInlining(source, filename, resolution)
+  const siblings = importedDeclarationsAfterInlining(source, filename, resolution)
   const importedElsewhere = /\buse[A-Z0-9]/.test(source) ? importedByBuild(filename, resolution) : undefined
-  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, collectDecodeEvidence: true, guardRoots }))
+  const module = withImportedItems(siblings.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, collectDecodeEvidence: true, guardRoots }))
+  const imported = inOwnNames(siblings, module.ownNames)
   recordUnreachableImports(module, imported)
   const carried = importedRefusals(imported.bindings, (path) => siblingRefusals(path, resolution), target)
   if (carried.length > 0) (module.refusals ??= []).push(...carried)
@@ -200,7 +216,8 @@ function parseWithSiblings(
   module.structs.push(...imported.structs.filter((st) => !ownTypes.has(st.name)))
   module.enums.push(...imported.enums.filter((e) => !ownTypes.has(e.name)))
   module.crossFile = {
-    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => md.name)))],
+    // A type has the author's name, and a value under the same one an own name.
+    exported: [...moduleVisibleNames(source, filename, resolution, new Set(module.moduleDecls.map((md) => authorsNames(md.name))))].flatMap((name) => (module.ownNames?.has(name) ? [name, ownName(name)] : [name])),
     components: imported.components,
     moduleDecls: imported.moduleDecls,
     helperFns: imported.helperFns,
@@ -355,7 +372,7 @@ function checkGuardImports(
     const key = [binding.home.path, binding.home.name, ...words].join('\0')
     if (seen.has(key)) continue
     seen.add(key)
-    homes.set(binding.home.path, [...(homes.get(binding.home.path) ?? []), { name: binding.home.name, words }])
+    homes.set(binding.home.path, [...(homes.get(binding.home.path) ?? []), { name: binding.home.name, words: words.map(authorsNames) }])
   }
   for (const [path, roots] of homes) {
     try {
@@ -553,6 +570,29 @@ function inSourceSpelling<T>(swift: SwiftNames, fn: () => T): T {
   }
 }
 
+/** The errors that have the names of the file they are about. */
+const inNamesOfFile = new WeakSet<Error>()
+
+const hasNamesOfFile = (error: Error): boolean => inNamesOfFile.has(error) || (error.cause instanceof Error && hasNamesOfFile(error.cause))
+
+/** `message` as the author reads it: each name is the one in the file. */
+const inNamesOfFileRead = (message: string): string => authorsNames(inWrittenNames(message))
+
+/** Run one compile. Its warnings, and a `[Pyreon]` error it throws, have the names of its file; an error from another file that it checked keeps that one's. */
+function inNamesOfAuthor(compile: () => TransformResult): TransformResult {
+  try {
+    const result = compile()
+
+    return { ...result, warnings: result.warnings.map(inNamesOfFileRead) }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('[Pyreon] ') && !hasNamesOfFile(error)) {
+      error.message = inNamesOfFileRead(error.message)
+      inNamesOfFile.add(error)
+    }
+    throw error
+  }
+}
+
 /**
  * The result as the author reads it: a compiler-synthesized type with a reserved name renamed too, the emit naming
  * each rename, and every warning naming the user's types as they spelled them. `merged` are the types plugins merged
@@ -589,6 +629,18 @@ function distinctUntypeableLiterals(warnings: readonly string[]): string[] {
 
     return true
   })
+}
+
+/**
+ * The functions imported from packages that the output can still have. The bare name can be a prop there (`props.toast(…)`
+ * is `toast(…)`) or a type, so an import that shares it counts only where the parsed file reads it, and no plugin writes
+ * the call.
+ */
+function importsLeft(module: CompilerModule, { exprs }: CompilerRegistries): CompilerModule['aliasImports'] {
+  const others = new Set([...module.components.flatMap((c) => c.props), ...module.structs, ...module.enums].map(({ name }) => name))
+  const isLeft = (name: string): boolean => !exprs.functions.has(name) && mentions([module.components, module.helperFns, module.moduleDecls, module.moduleItems], name)
+
+  return new Map([...module.aliasImports].filter(([name]) => !others.has(name) || isLeft(name)))
 }
 
 /** `warnings` without an untypeable-literal warning whose tuple is not in `code` (`untypeableLiteralSurvives`). */
@@ -757,7 +809,7 @@ export function createCompiler<Target extends string = never>(
 
   /** One compile. Its warnings and errors name lines of `original`, so its rewriting steps are traced. */
   function run(original: string, options: CompilerOptions<TargetLanguage | Target>, guard: GuardCheck = { roots: [], seen: new Set() }): TransformResult {
-    return withSourceTrace(original, () => compile(original, options, guard))
+    return withSourceTrace(original, () => inNamesOfAuthor(() => compile(original, options, guard)))
   }
 
   function compile(original: string, options: CompilerOptions<TargetLanguage | Target>, guard: GuardCheck): TransformResult {
@@ -855,17 +907,17 @@ export function createCompiler<Target extends string = never>(
       }, (cause) => [filename ?? 'input.tsx', errorLocation(cause, parsed.module)].filter((part) => part !== undefined).join(':')),
     )
     if (guardReads !== undefined) {
-      const isAppImport = (spec: string): boolean => (filename === undefined ? spec.startsWith('.') : index.isAppImport(filename, spec))
+      const isAppImport = (spec: string): boolean => (filename === undefined ? looksLikeAppModule(spec) : index.isAppImport(filename, spec))
       inSourceSpelling(swift, () => refuseGuardLeftovers(guardReads, { source: swift.source, code: emitted.code, target }, filename, isAppImport))
     }
     // An untypeable-literal warning about a literal a plugin discarded is not about the build (see the helper).
     const known = survivingWarnings([...module.warnings, ...own, ...emitted.warnings], emitted.code, resolvedOptions.target)
 
     return withSwiftRenames(swift, {
-      code: emitted.code,
+      code: nativeNames(emitted.code),
       warnings: distinctUntypeableLiterals([
         ...known,
-        ...verbatimPyreonCallWarnings(module.aliasImports, swift.source, emitted.code, known),
+        ...verbatimPyreonCallWarnings(importsLeft(module, registries), swift.source, emitted.code, known, writtenAs),
         ...verbatimPyreonTypeWarnings(module.typeImports, emitted.code, registries.runtimeTypes, known),
         ...platformLeftovers(swift.source, emitted.code, resolvedOptions.target, known).map((left) => left.warning),
       ]),

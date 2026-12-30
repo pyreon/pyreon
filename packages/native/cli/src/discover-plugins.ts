@@ -15,7 +15,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { assertPluginShape, type CompilerPlugin } from '@pyreon/native-compiler'
+import { assertPluginShape, type CompilerPlugin, packagesBehind } from '@pyreon/native-compiler'
 import { findPackageDir, readManifest } from './native-sources'
 
 /** A dependency that declared `pyreon.native.plugin`. */
@@ -171,7 +171,9 @@ export async function discoverPlugins(
   appDir: string,
   source?: string,
 ): Promise<DiscoveredPlugin[]> {
-  const specifiers = source === undefined ? undefined : collectSourceImports(source)
+  const imported = source === undefined ? undefined : [...collectSourceImports(source)]
+  // `signal` of @pyreon/store is the one of @pyreon/reactivity, whose plugin lowers it.
+  const specifiers = imported && new Set([...imported, ...imported.flatMap(packagesBehind)])
   const out: DiscoveredPlugin[] = []
   for (const pkg of listPluginPackages(appDir)) {
     if (specifiers !== undefined && !isActivated(pkg.modules, specifiers)) continue

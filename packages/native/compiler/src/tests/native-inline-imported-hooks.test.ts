@@ -193,7 +193,8 @@ export function App() {
 export function useValue() { const v = signal(1); return v }
 `,
     })
-    expect(transform(p.source, { target: 'swift', filename: p.path }).warnings.join('\n')).toMatch(/it needs `signal` from '@pyreon\/reactivity', but this file already uses that name/)
+    // The file's own `signal` is read, and its module is not there.
+    expect(() => transform(p.source, { target: 'swift', filename: p.path })).toThrow(/`signal` is read here, and nothing declares it natively:[^]*it needs `signal` from '@pyreon\/reactivity', but this file already uses that name/)
   })
 
   it('the hook is not exported', () => {
