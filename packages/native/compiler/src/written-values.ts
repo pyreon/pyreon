@@ -9,7 +9,7 @@ import { type Binding, bindingOf, madeIdentifier } from './binding'
 import { substituteIdentifier } from './expr-utils'
 import { hiddenName, namedIn } from './named-callbacks'
 import { walkScoped } from './scope-resolve'
-import { cloneIr, irSideTable, thrownIn } from './source-location'
+import { cloneIr, irSideTable, type PlaceOf } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR } from './types'
 import { MUTATING_METHODS } from './write-sites'
 
@@ -39,6 +39,7 @@ export interface WrittenSources {
   readonly imported: { readonly helperFns: readonly FunctionDecl[]; readonly moduleDecls: readonly ModuleDeclIR[] }
   /** The names that the file exports: another file may read those. */
   readonly exported: ReadonlySet<string>
+  readonly placeOf: PlaceOf
 }
 
 /** Object literals that lost an entry in the parse: a key known only at run time, a getter, a number. */
@@ -135,23 +136,24 @@ const everythingIn = ({ components, helperFns, moduleDecls, others }: WrittenSou
 ]
 
 /** Stops the build when `value`, written outside `component`, reads a name that the component has another one of. */
-function checkHidden(at: ExprIR, name: string, value: ExprIR | readonly StatementIR[], component: ComponentIR, own: readonly string[]): void {
+function checkHidden({ placeOf }: WrittenSources, at: ExprIR & { kind: 'identifier' }, value: ExprIR | readonly StatementIR[], component: ComponentIR, own: readonly string[]): void {
   const hidden = hiddenName(value, component, own)
   if (hidden === undefined) return
-  throw thrownIn(at, new Error(`[Pyreon] \`${name}\` reads \`${hidden}\` of the file, and the component \`${component.name}\` has another \`${hidden}\`. Its value is written into the component on iOS and Android, so rename one of the two.`))
+  throw new Error(`[Pyreon] ${placeOf(at)}: \`${at.name}\` reads \`${hidden}\` of the file, and the component \`${component.name}\` has another \`${hidden}\`. Its value is written into the component on iOS and Android, so rename one of the two.`)
 }
 
 /** Stops the build when `value`, written in another file, reads a name that only that file has. */
-function checkImported({ imported }: WrittenSources, at: ExprIR, name: string, value: ExprIR | readonly StatementIR[], own: readonly string[]): void {
+function checkImported({ imported, placeOf }: WrittenSources, at: ExprIR & { kind: 'identifier' }, value: ExprIR | readonly StatementIR[], own: readonly string[]): void {
   const here = new Set([...imported.helperFns, ...imported.moduleDecls].map((d) => d.name))
   walkScoped(value, own, (e, isBound) => {
     if (e.kind !== 'identifier' || bindingOf(e)?.kind !== 'app' || isBound(e.name) || here.has(e.name)) return false
-    throw thrownIn(at, new Error(`[Pyreon] \`${name}\` is declared in another file and reads \`${e.name}\` of that file. Its value is written into this file on iOS and Android, so import \`${e.name}\` here as well, or declare \`${name}\` in this file.`))
+    throw new Error(`[Pyreon] ${placeOf(at)}: \`${at.name}\` is declared in another file and reads \`${e.name}\` of that file. Its value is written into this file on iOS and Android, so declare \`${at.name}\` in this file.`)
   })
 }
 
 /** The value of the constant `name`, when the source gives it. */
-function constant({ file, read }: Reading, at: ExprIR, name: string, component: ComponentIR): ExprIR | undefined {
+function constant({ file, read }: Reading, at: ExprIR & { kind: 'identifier' }, component: ComponentIR): ExprIR | undefined {
+  const { name } = at
   if (component.props.some((p) => p.name === name)) return undefined
   const own = component.decls.find((d) => 'name' in d && d.name === name)
   if (own !== undefined) {
@@ -164,9 +166,9 @@ function constant({ file, read }: Reading, at: ExprIR, name: string, component: 
   const list = moduleDecls.some((d) => d.name === name) ? moduleDecls : imported.moduleDecls
   const decl = list.find((d) => d.name === name)
   if (decl === undefined || decl.mutable || decl.reactive !== undefined || changes(everythingIn(file), name)) return undefined
-  checkHidden(at, name, decl.initial, component, [])
+  checkHidden(file, at, decl.initial, component, [])
   if (list === moduleDecls) read.set(decl, moduleDecls)
-  else checkImported(file, at, name, decl.initial, [])
+  else checkImported(file, at, decl.initial, [])
 
   return cloneIr(decl.initial)
 }
@@ -188,16 +190,16 @@ function functionOf(reading: Reading, callee: ExprIR, component: ComponentIR, bo
   const own = component.decls.find((d): d is FunctionDecl => d.kind === 'function' && d.name === callee.name)
   const fn = own ?? [...file.helperFns, ...file.imported.helperFns].find((h) => h.name === callee.name)
   if (fn === undefined) {
-    const value = constant(reading, callee, callee.name, component)
+    const value = constant(reading, callee, component)
 
     return value?.kind === 'arrow' ? withExpressionBody(value) : undefined
   }
   const body = fn.async === true ? undefined : returnedValue(cloneIr(fn.body))
   if (body === undefined) return undefined
   const params = fn.params.map((p) => p.name)
-  if (own === undefined) checkHidden(callee, fn.name, fn.body, component, params)
+  if (own === undefined) checkHidden(file, callee, fn.body, component, params)
   if (own !== undefined || file.helperFns.includes(fn)) read.set(fn, own === undefined ? file.helperFns : component.decls)
-  else checkImported(file, callee, fn.name, fn.body, params)
+  else checkImported(file, callee, fn.body, params)
 
   return { kind: 'arrow', params, body }
 }
@@ -231,7 +233,7 @@ function valueAt(reading: Reading, e: ExprIR, component: ComponentIR, bound: rea
   const { valueOf } = reading
   if (e.kind === 'paren') return valueOf(e.inner, component, bound)
   if (e.kind === 'identifier') {
-    const value = bound.includes(e.name) ? undefined : constant(reading, e, e.name, component)
+    const value = bound.includes(e.name) ? undefined : constant(reading, e, component)
 
     return value === undefined ? e : valueOf(value, component)
   }
@@ -242,7 +244,7 @@ function valueAt(reading: Reading, e: ExprIR, component: ComponentIR, bound: rea
     return field === undefined ? e : valueOf(field.value, component, bound)
   }
   if (e.kind === 'object') {
-    if (partial.has(e)) throw thrownIn(e, new Error('[Pyreon] This object is read when the app is built for iOS and Android, and one of its keys is only known when the app runs, or is a getter or a number. Write a plain key.'))
+    if (partial.has(e)) throw new Error(`[Pyreon] ${reading.file.placeOf(e)}: This object is read when the app is built for iOS and Android, and one of its keys is only known when the app runs, or is a getter or a number. Write a plain key.`)
 
     return e.spreads === undefined ? e : merged(reading, e, component, bound)
   }

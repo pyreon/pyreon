@@ -10,7 +10,8 @@ import { transform, validateKotlin, validateSwiftWithStubs } from './first-party
  * with its own node, so the function may take a `FlowNode`, only the parts of one that it reads, or no type at all.
  */
 
-const HEAD = `import { createFlow, Flow, MiniMap } from '@pyreon/flow'
+const HEAD = `import { onMount } from '@pyreon/core'
+import { createFlow, Flow, MiniMap } from '@pyreon/flow'
 import type { FlowNode } from '@pyreon/flow'
 import { Text } from '@pyreon/primitives'
 `
@@ -24,8 +25,8 @@ export function Board() {
 `
 
 const COLOR = {
-  'the parts it reads': `function color(n: { id: string }): string { return n.id === 'a' ? '#ff0000' : '#ffffff' }`,
-  'a node of the package': `function color(n: FlowNode): string { return n.id === 'a' ? '#ff0000' : '#ffffff' }`,
+  'the parts it reads': `function color(n: { id: string }): string { return (n.id === 'a' ? '#ff0000' : '#ffffff') }`,
+  'a node of the package': `function color(n: FlowNode): string { return (n.id === 'a' ? '#ff0000' : '#ffffff') }`,
   'an arrow with a type': `const color = (n: { id: string }) => (n.id === 'a' ? '#ff0000' : '#ffffff')`,
   'an arrow without a type': `const color = (n) => (n.id === 'a' ? '#ff0000' : '#ffffff')`,
 }
@@ -46,7 +47,7 @@ const LISTENERS = app(
   'nodeColor={color}',
   `const color = (n: { id: string }) => (n.id === 'a' ? '#ff0000' : '#ffffff')
   const isFirst = (n: FlowNode) => n.id === 'a'
-  flow.onNodeClick(open)
+  onMount(() => { flow.onNodeClick(open) })
   const firsts = () => flow.nodes().filter(isFirst).length`,
 ).replace('<Flow instance', '<><Text>{String(firsts())}</Text><Flow instance').replace('</Flow>\n', '</Flow></>\n')
 
@@ -68,6 +69,16 @@ describe('a function given to a flow by its name', () => {
     expect(code).not.toContain('isFirst')
   })
 
+  it('swift: a listener that takes nothing names what it is given, the function of `batch` is given nothing', () => {
+    const close = 'const close = () => { console.log("closed") }'
+    const { code, warnings } = emitted(app('', 'nodeColor="#ff0000"', `${close}\n  onMount(() => { flow.onPaneClick(() => close()); flow.onNodeClick(close); flow.batch(() => close()) })`), 'swift')
+
+    expect(warnings).toEqual([])
+    expect(code).toMatch(/onPaneClick\(\{ _ in\s+close\(\)/)
+    expect(code).toMatch(/onNodeClick\(\{ _ in\s+close\(\)/)
+    expect(code).toMatch(/batch\(\{\s+close\(\)/)
+  })
+
   it.each(TARGETS)('%s: the build stops where the function cannot be written out, and names the line', (target) => {
     const refused = (source: string): string => {
       try {
@@ -80,7 +91,7 @@ describe('a function given to a flow by its name', () => {
     }
     const inline = 'Write the arrow inline: `(value) => …`.'
 
-    expect(refused(app(COLOR['a node of the package'], 'nodeColor={color}', `const first = () => color({ id: 'a', position: { x: 0, y: 0 }, data: {} })`))).toMatch(new RegExp(String.raw`Board\.tsx:7:\d+: .*it is used here too, where its parameter has no native type\. ${inline.replace(/[()]/g, '\\$&')}`))
+    expect(refused(app(COLOR['a node of the package'], 'nodeColor={color}', `const first = () => color({ id: 'a', position: { x: 0, y: 0 }, data: {} })`))).toMatch(new RegExp(String.raw`Board\.tsx:8:\d+: .*it is used here too, where its parameter has no native type\. ${inline.replace(/[()]/g, '\\$&')}`))
     const base = `const base = '#ff0000'\nfunction color(n: FlowNode): string { return n.id === 'a' ? base : '#ffffff' }`
     expect(refused(app(base, 'nodeColor={color}', `const base = 'mine'`))).toContain(`it reads \`base\` of the file, which \`Board\` has another one of. ${inline}`)
     expect(refused(app(`function color(n: FlowNode, other = '#ffffff'): string { return n.id === 'a' ? '#ff0000' : other }`, 'nodeColor={color}'))).toContain(`one of its parameters has a default value. ${inline}`)
@@ -90,7 +101,7 @@ describe('a function given to a flow by its name', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-flow-callbacks-'))
     try {
       const colors = `export function color(n: { id: string }): string { return n.id === 'a' ? '#ff0000' : '#ffffff' }\nexport function opened(): void { console.log('opened') }\n`
-      const board = (minimap: string): string => app(`import { color, opened } from './Colors'`, minimap, 'flow.onNodeClick(opened)')
+      const board = (minimap: string): string => app(`import { color, opened } from './Colors'`, minimap, 'onMount(() => { flow.onNodeClick(opened) })')
       const files = ['Colors.tsx', 'Board.tsx'].map((name) => join(dir, name))
       const compile = (minimap: string): string => {
         writeFileSync(files[0]!, colors)

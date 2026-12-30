@@ -1675,6 +1675,7 @@ The TanStack-backed `useTable` (row models, faceting, sizing) is web only. On iO
 Since 0.63 the options can be written as you would write them for the web:
 
 - An option, a column or a list of columns can stand in a constant, come from a spread, or be what a function of your app returns: `columns: [...BASE, column('age')]`. Columns can also depend on the running app: `props.ids.map((id) => ({ id }))`, `props.isAdmin && { id: 'email' }` in a list that ends with `.filter(Boolean)`.
+- Columns can stand in another file of the app: `export const COLUMNS: TableColumn<Row>[] = […]` in `Columns.tsx`. They may not read what only that file has. The build names such a read, and any use of the list outside the options of a table: natively there is no `TableColumn`.
 - `data`, `accessor`, `rowId` and `filterFn` can be arrows, `function` expressions with statements, or functions given by their name. They can read the props and the state of the component, and the table follows them.
 - `pageSize` can be any number, also a prop. Like the list of columns it is read once, when the table is made.
 - A column without an `accessor`, a table without `columns`, and `toggleSort(id)` with another id read the row's field of that name.

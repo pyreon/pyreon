@@ -59,6 +59,16 @@ export function recordSourceOffset(node: object, offset: number | undefined): vo
   if (offset !== undefined) offsets.set(node, offset)
 }
 
+/** The `line:col` in the file as written where the first of `nodes` that was parsed from `text` starts. */
+export function placeIn(text: string, ...nodes: readonly object[]): string | undefined {
+  const offset = nodes.map((node) => offsets.get(node)).find((at) => at !== undefined)
+
+  return offset === undefined ? undefined : writtenLocation(text, offset)
+}
+
+/** Where the first of `nodes` that has a place stands: `Board.tsx:7:3`. */
+export type PlaceOf = (...nodes: readonly object[]) => string
+
 /** By error, the offset of the innermost node whose emit threw it. */
 const thrownAt = new WeakMap<Error, number>()
 

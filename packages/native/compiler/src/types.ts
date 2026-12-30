@@ -1103,6 +1103,8 @@ export interface Refusal {
   readonly message: string
   /** Each cause, one line under the message. */
   readonly reasons: readonly string[]
+  /** Leaving the declaration out where nothing reads it needs no warning: it has had its use when the app is built. */
+  readonly isQuiet?: true
 }
 
 export interface ParseResult {

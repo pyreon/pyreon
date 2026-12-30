@@ -4,7 +4,7 @@
 // file. What depends on the running app (`props.ids.map((id) => ({ id }))`) becomes a list that is built when the table is
 // made. An option that is neither stops the build: a table that leaves one out sorts and filters by something else.
 
-import { type ComponentIR, type ExprIR, type ParseRefinement, returnedValue, type StructIR, thrownIn, type TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { type ComponentIR, type ExprIR, type ParseRefinement, returnedValue, type StructIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
 import { FILTER_COLUMN, TABLE_PLUGIN_NAME, TABLE_TYPE } from './names'
 
 /** `(row) => row.name`: an arrow with an expression as its body, whose parameters the engine binds. */
@@ -239,7 +239,7 @@ function addFilterColumn(structs: StructIR[]): void {
 }
 
 /** Reads the options of each table of the file, once the file's constants and functions are known. */
-export const readTableOptions: ParseRefinement = ({ components, structs, valueOf, arrowOf }) => {
+export const readTableOptions: ParseRefinement = ({ components, structs, valueOf, arrowOf, placeOf }) => {
   for (const component of components) {
     component.decls.forEach((d, i) => {
       if (d.kind !== 'ext' || d.plugin !== TABLE_PLUGIN_NAME || d.type !== TABLE_TYPE) return
@@ -248,7 +248,7 @@ export const readTableOptions: ParseRefinement = ({ components, structs, valueOf
         read: (e, bound) => valueOf(e, component, bound),
         arrow: (e) => arrowOf(e, component),
         refuse: (at, why) => {
-          throw thrownIn(at, thrownIn(options, new Error(`[Pyreon] createTableState \`${d.name}\`: ${why}. The options are read when the app is built for iOS and Android.`)))
+          throw new Error(`[Pyreon] ${placeOf(at, options)}: createTableState \`${d.name}\`: ${why}. The options are read when the app is built for iOS and Android.`)
         },
       }
       const payload = readOptions(d.name, options, component, source)

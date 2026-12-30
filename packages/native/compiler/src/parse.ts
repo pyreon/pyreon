@@ -89,6 +89,7 @@ import {
 import { canonicalizeHookBindings } from './hook-binding'
 import { exportedValueNames, importedBindings, type ImportedDeclarations, importedItems, type ImportResolution } from './module-index'
 import { namedCallbacks } from './named-callbacks'
+import { packageTypedRefusals } from './package-typed'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -134,7 +135,7 @@ import { ParsedNames, tagBinding } from './binding-resolve'
 import { parsedBinding } from './parsed-binding'
 import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
-import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
+import { cloneIr, placeIn, type PlaceOf, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
 import { noteSameLines, writtenLocation } from './source-trace'
 import { parseModule } from './module-language'
 
@@ -876,10 +877,20 @@ function parsePyreonClassic(
   // its (possibly widened) parameter; a post-parse `transformIR` pass would see
   // the return already inferred over the Int one.
   const siblings = reader.imported ?? { helperFns: [], moduleDecls: [] }
-  const callbacks = namedCallbacks({ helperFns: ctx.helperFns, components, module: [moduleDecls, moduleItems], imported: siblings.helperFns, warnings: ctx.warnings })
-  const values = writtenValues({ components, helperFns: ctx.helperFns, moduleDecls, others: moduleItems, imported: siblings, exported: exportedValueNames(ast.program as AnyNode) })
+  const placeInFile: PlaceOf = (...nodes) => [ctx.filename ?? 'input.tsx', placeIn(ctx.source, ...nodes)].filter((part) => part !== undefined).join(':')
+  const isForeign = (t: TypeIR): boolean => t.kind === 'typeRef' && typeImports.has(t.name) && !activeRegistries().runtimeTypes.has(t.name)
+  const callbacks = namedCallbacks({
+    helperFns: ctx.helperFns,
+    components,
+    module: [moduleDecls, moduleItems],
+    imported: siblings.helperFns,
+    warnings: ctx.warnings,
+    isForeign,
+    placeOf: placeInFile,
+  })
+  const values = writtenValues({ components, helperFns: ctx.helperFns, moduleDecls, others: moduleItems, imported: siblings, exported: exportedValueNames(ast.program as AnyNode), placeOf: placeInFile })
   for (const { refine } of activeRegistries().parseRefinements)
-    refine({ components, structs, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf, valueOf: values.valueOf })
+    refine({ components, structs, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf, valueOf: values.valueOf, placeOf: placeInFile })
   callbacks.settle()
   values.settle()
 
@@ -982,6 +993,7 @@ function parsePyreonClassic(
   // Items plugins synthesized outside a declaration, then each plugin's last pass over the whole list.
   moduleItems.push(...ctx.lateModuleItems)
   runModuleFinishers(moduleItems, ctx)
+  ctx.refusals.push(...packageTypedRefusals({ components, moduleItems, moduleDecls, helperFns: ctx.helperFns }, isForeign))
 
   const result: ParseResult = {
     imports: (ast.program.body as AnyNode[])

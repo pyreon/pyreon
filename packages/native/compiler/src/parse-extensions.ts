@@ -1,3 +1,4 @@
+import type { PlaceOf } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, StructIR, TypeIR } from './types'
 
 /**
@@ -25,6 +26,8 @@ export interface ParseRefinementTarget {
    * @example valueOf(columns, component) // COLUMNS gives [{ id: 'name' }]
    */
   readonly valueOf: (e: ExprIR, component: ComponentIR, bound?: readonly string[]) => ExprIR
+  /** Where an error about these nodes is, the first of them that has a place: `Board.tsx:7:3`. */
+  readonly placeOf: PlaceOf
 }
 
 /**

@@ -103,12 +103,22 @@ function rowsOf(dataBody: ExprIR, ctx: Emit): { expr: ExprIR; type: TypeIR } {
   return isFunction ? ctx.called(dataBody.callee, []) : { expr: dataBody, type: ctx.inferType(dataBody) }
 }
 
+/** The type of a row. */
+function elementOf(decl: ExtDecl, data: TypeIR, ctx: Emit): TypeIR {
+  const element = rowElement(data)
+  if (element.kind === 'unknown') {
+    ctx.warnOnce(`createTableState \`${decl.name}\`: the type of its rows is not known here, so on iOS and Android no column can read a row. Give the list that \`data\` returns a type: \`signal<Row[]>([])\`.`)
+  }
+
+  return element
+}
+
 /** The closure for `option`, whose parameters have `types`. `body` writes what it gives. */
 function closure(target: Target, option: TableOption, types: readonly TypeIR[], ctx: Emit, body: (e: ExprIR, type: TypeIR) => string): string {
   const swift = target === 'swift'
   const arrow = (params: string, code: string): string => (swift ? `{ ${params} in ${code} }` : `{ ${params} -> ${code} }`)
   if ('fn' in option) {
-    const args = types.map((type, i) => ({ name: `__a${i}`, type }))
+    const args = types.map((type, i) => ({ name: `__pyArg${i}`, type }))
 
     return ctx.withBindings(args, () => {
       const { expr, type } = ctx.called(option.fn, args)
@@ -148,14 +158,14 @@ function column(target: Target, c: TableColumnPayload, element: TypeIR, ctx: Emi
 /** `e` as a test of an `if`. */
 const test = (e: ExprIR, ctx: Emit): string => ctx.expr(ctx.inferType(e).kind === 'boolean' ? e : { kind: 'unary', op: '!', argument: { kind: 'unary', op: '!', argument: e } }, 4)
 
-/** The statements that add `parts` to the list `__columns`. */
+/** The statements that add `parts` to the list `__pyColumns`. */
 function added(target: Target, parts: readonly ColumnPart[], element: TypeIR, ctx: Emit): string {
   const swift = target === 'swift'
   const one = (part: ColumnPart): string => {
     if (part.kind === 'column') {
       const id = ctx.asString(part.id)
       const accessor = part.accessor === undefined ? undefined : accessorCode(target, part.accessor, element, ctx)
-      if (swift) return `__columns.append(PyreonTableColumn(id: ${id}${accessor === undefined ? '' : `, accessor: ${accessor}`}))`
+      if (swift) return `__pyColumns.append(PyreonTableColumn(id: ${id}${accessor === undefined ? '' : `, accessor: ${accessor}`}))`
 
       return `add(PyreonTableColumn(${id})${accessor === undefined ? '' : ` ${accessor}`})`
     }
@@ -170,7 +180,7 @@ function added(target: Target, parts: readonly ColumnPart[], element: TypeIR, ct
       const constant = (name: string, value: string): string => `${swift ? 'let' : 'val'} ${name} = ${value}`
       const values = part.values.map((e) => ctx.expr(e, 4))
       // Every value is read before the first name is there: `columnsOf(last, first)` for `(first, last) => …`.
-      const early = values.length > 1 ? values.map((_, i) => `__given${i}`) : []
+      const early = values.length > 1 ? values.map((_, i) => `__pyGiven${i}`) : []
       const lets = [...early.map((name, i) => constant(name, values[i]!)), ...part.names.map((name, i) => constant(ctx.ident(name), early[i] ?? values[i]!))]
       const inner = ctx.withBindings(bindings, () => added(target, part.columns, element, ctx))
 
@@ -184,7 +194,7 @@ function added(target: Target, parts: readonly ColumnPart[], element: TypeIR, ct
       () => added(target, part.columns, element, ctx),
     )
     const name = item === undefined ? '_' : ctx.ident(item)
-    if (index === undefined) return swift ? `for ${name} in ${list} { ${inner} }` : `for (${item === undefined ? '__item' : name} in ${list}) { ${inner} }`
+    if (index === undefined) return swift ? `for ${name} in ${list} { ${inner} }` : `for (${item === undefined ? '__pyItem' : name} in ${list}) { ${inner} }`
 
     return swift ? `for (${ctx.ident(index)}, ${name}) in ${list}.enumerated() { ${inner} }` : `for ((${ctx.ident(index)}, ${name}) in ${list}.withIndex()) { ${inner} }`
   }
@@ -203,7 +213,7 @@ function columnList(target: Target, columns: TablePayload['columns'], element: T
   const type = `PyreonTableColumn<${ctx.rowType(element)}>`
   const statements = added(target, columns.parts, element, ctx)
 
-  return swift ? `{ () -> [${type}] in var __columns: [${type}] = []; ${statements}; return __columns }()` : `buildList<${type}> { ${statements} }`
+  return swift ? `{ () -> [${type}] in var __pyColumns: [${type}] = []; ${statements}; return __pyColumns }()` : `buildList<${type}> { ${statements} }`
 }
 
 function pageSizeCode(target: Target, pageSize: TablePayload['pageSize'], ctx: Emit): string | undefined {
@@ -243,9 +253,9 @@ function filterCode(target: Target, filterFn: TableOption, element: TypeIR, ctx:
   const types: TypeIR[] = [element, STRING, ...(isWide ? [{ kind: 'array' as const, element: { kind: 'typeRef' as const, name: FILTER_COLUMN, args: [element] } }] : [])]
   const code = closure(target, filterFn, types, ctx, (e) => ctx.expr(e, 4))
   if (!isWide) return swift ? code.replace(' in ', ', _ in ') : code.replace(' -> ', ', _ -> ')
-  const list = swift ? '__all.map { PyreonFilterColumn($0) }' : '__all.map { PyreonFilterColumn(it) }'
+  const list = swift ? '__pyAll.map { PyreonFilterColumn($0) }' : '__pyAll.map { PyreonFilterColumn(it) }'
 
-  return swift ? code.replace(', __a2 in ', `, __all in let __a2 = ${list}; return `) : code.replace(', __a2 -> ', `, __all -> val __a2 = ${list}; `)
+  return swift ? code.replace(', __pyArg2 in ', `, __pyAll in let __pyArg2 = ${list}; return `) : code.replace(', __pyArg2 -> ', `, __pyAll -> val __pyArg2 = ${list}; `)
 }
 
 /** The argument that reads any field of a row by its name, for a column id that is only known when the app runs. */
@@ -255,12 +265,12 @@ function fieldArg(target: Target, decl: ExtDecl, element: TypeIR, ctx: Emit): re
   const fields = ctx.rowFields(element).filter((f) => f.type.kind !== 'function')
   if (fields.length === 0) return []
   const cases = fields.map((f) => {
-    const value = explicit(target, cell(target, f.type, `__row.${ctx.ident(f.name)}`, ctx))
+    const value = explicit(target, cell(target, f.type, `__pyRow.${ctx.ident(f.name)}`, ctx))
 
     return swift ? `case ${ctx.stringLiteral(f.name)}: return ${value}` : `${ctx.stringLiteral(f.name)} -> ${value}`
   })
 
-  return [swift ? `field: { __row, __id in switch __id { ${cases.join('; ')}; default: return .none } }` : `field = { __row, __id -> when (__id) { ${cases.join('; ')}; else -> PyreonCell.None } }`]
+  return [swift ? `field: { __pyRow, __pyId in switch __pyId { ${cases.join('; ')}; default: return .none } }` : `field = { __pyRow, __pyId -> when (__pyId) { ${cases.join('; ')}; else -> PyreonCell.None } }`]
 }
 
 /** The options as arguments, after the data. */
@@ -295,14 +305,14 @@ export const tableDecl: DeclEmitter = {
     },
   },
   swift(decl, ctx) {
-    const element = rowElement(rowsOf(payloadOf(decl).dataBody, ctx).type)
+    const element = elementOf(decl, rowsOf(payloadOf(decl).dataBody, ctx).type, ctx)
     const options = isFollowed('swift', decl, ctx) ? [] : optionArgs('swift', decl, element, ctx)
 
     return `@State private var ${ctx.ident(decl.name)} = PyreonTableState<${ctx.rowType(element)}>(${[...options, ...fieldArg('swift', decl, element, ctx)].join(', ')})`
   },
   kotlin(decl, ctx) {
     const { expr, type } = rowsOf(payloadOf(decl).dataBody, ctx)
-    const element = rowElement(type)
+    const element = elementOf(decl, type, ctx)
     const data = `{ ${ctx.expr(expr, 2)} }`
     const table = `PyreonTableState<${ctx.rowType(element)}>`
     const field = fieldArg('kotlin', decl, element, ctx)

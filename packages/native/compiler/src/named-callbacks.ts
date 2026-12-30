@@ -4,7 +4,7 @@
 // Swift and Kotlin that is not the type of the runtime. In such a place the name stands for the arrow that says the same.
 
 import { walkScoped } from './scope-resolve'
-import { cloneIr, thrownIn } from './source-location'
+import { cloneIr, type PlaceOf } from './source-location'
 import type { ComponentIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
 type FunctionDecl = Extract<DeclIR, { kind: 'function' }>
@@ -52,6 +52,18 @@ function parameterTypes(fn: DeclIR): readonly (TypeIR | undefined)[] {
   return arrow?.params.map((_, i) => arrow.paramTypes?.[i]) ?? []
 }
 
+const namesOf = (fn: FunctionDecl): string[] => fn.params.map((p) => p.name)
+
+/** The arrow that says the same as `fn`. */
+function asArrow(fn: FunctionDecl): ExprIR {
+  const body = cloneIr(fn.body)
+  const [only] = body
+  const head = { kind: 'arrow' as const, params: namesOf(fn), ...(fn.async === true ? { async: true } : {}) }
+  if (body.length === 1 && only!.kind === 'return' && only!.expr !== undefined) return { ...head, body: only!.expr }
+
+  return { ...head, body: { kind: 'literal', value: '' }, ...(body.length > 0 ? { stmts: body } : {}) }
+}
+
 const parameterWarning = (name: string): string => `Helper function \`${name}\`: parameter type `
 
 /** What a file knows of the functions that its places of a runtime may name. */
@@ -64,14 +76,18 @@ export interface CallbackSources {
   readonly imported: readonly FunctionDecl[]
   /** The warnings raised so far. */
   readonly warnings: string[]
+  /** Whether a type is one of a package that has no native form (`FlowNode`). */
+  readonly isForeign: (type: TypeIR) => boolean
+  /** Where a node stands in the source: `Board.tsx:7:3`. */
+  readonly placeOf: PlaceOf
 }
 
-export function namedCallbacks({ helperFns, components, module, imported, warnings }: CallbackSources): NamedCallbacks {
+export function namedCallbacks({ helperFns, components, module, imported, warnings, isForeign, placeOf }: CallbackSources): NamedCallbacks {
   /** The functions written out, with the list that declares each. */
   const written = new Map<DeclIR, DeclIR[]>()
 
   const refuse = (at: object, name: string, why: string): never => {
-    throw thrownIn(at, new Error(`[Pyreon] The function \`${name}\` is called by a runtime of iOS and Android with a value of its own type, and ${why}. Write the arrow inline: \`(value) => …\`.`))
+    throw new Error(`[Pyreon] ${placeOf(at)}: The function \`${name}\` is called by a runtime of iOS and Android with a value of its own type, and ${why}. Write the arrow inline: \`(value) => …\`.`)
   }
 
   const arrowOf = (e: ExprIR, component: ComponentIR): ExprIR => {
@@ -83,31 +99,24 @@ export function namedCallbacks({ helperFns, components, module, imported, warnin
 
       return cloneIr(own.expr)
     }
-    const fn = own ?? helperFns.find((h) => h.name === e.name)
-    if (fn === undefined && (imported.find((h) => h.name === e.name)?.params.length ?? 0) > 0) refuse(e, e.name, 'it is declared in another file, where its parameter has another type')
-    if (fn?.kind !== 'function' || fn.params.length === 0) return e
+    const isHere = own !== undefined || helperFns.some((h) => h.name === e.name)
+    const fn = own ?? [...helperFns, ...imported].find((h) => h.name === e.name)
+    if (fn?.kind !== 'function') return e
+    if (fn.params.length === 0) return { kind: 'arrow', params: [], body: { kind: 'call', callee: e, args: [] } }
+    if (!isHere) refuse(e, e.name, 'it is declared in another file, where its parameter has another type')
     if (fn.params.some((p) => p.defaultValue !== undefined)) refuse(e, e.name, 'one of its parameters has a default value')
-    if (own === undefined) {
-      const hidden = hiddenName(
-        fn.body,
-        component,
-        fn.params.map((p) => p.name),
-      )
-      if (hidden !== undefined) refuse(e, e.name, `it reads \`${hidden}\` of the file, which \`${component.name}\` has another one of`)
-    }
+    const hidden = own === undefined ? hiddenName(fn.body, component, namesOf(fn)) : undefined
+    if (hidden !== undefined) refuse(e, e.name, `it reads \`${hidden}\` of the file, which \`${component.name}\` has another one of`)
     written.set(fn, own === undefined ? helperFns : component.decls)
-    const body = cloneIr(fn.body)
-    const [only] = body
-    const head = { kind: 'arrow' as const, params: fn.params.map((p) => p.name), ...(fn.async === true ? { async: true } : {}) }
 
-    return body.length === 1 && only!.kind === 'return' && only!.expr !== undefined ? { ...head, body: only!.expr } : { ...head, body: { kind: 'literal', value: '' }, ...(body.length > 0 ? { stmts: body } : {}) }
+    return asArrow(fn)
   }
 
   const settle = (): void => {
     for (const [fn, list] of written) {
       const name = (fn as { name: string }).name
       const isTyped = parameterTypes(fn).every((t) => t !== undefined && t.kind !== 'unknown')
-      const isOfRuntime = list === helperFns && warnings.some((w) => w.startsWith(parameterWarning(name)))
+      const isOfRuntime = parameterTypes(fn).some((t) => t !== undefined && isForeign(t)) || (list === helperFns && warnings.some((w) => w.startsWith(parameterWarning(name))))
       if (isTyped && !isOfRuntime) continue
       const others = [...components.flatMap((c) => [c.returnExpr, ...c.decls]), ...helperFns, ...module].filter((part) => part !== fn)
       const other = others.map((part) => namedIn(part, name)).find((found) => found !== undefined)

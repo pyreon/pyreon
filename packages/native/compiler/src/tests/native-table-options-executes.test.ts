@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ts from 'typescript'
-import { signal } from '../../../../core/reactivity/src/index'
 import { describe, expect, it } from 'vitest'
+import { signal } from '../../../../core/reactivity/src/index'
 import { createTableState } from '../../../../fundamentals/table/src/state'
 import { KOTLIN_COMPOSE_STUBS } from '../kotlin-stubs'
 import { FIRST_PARTY_PLUGINS } from '../../../../../scripts/native-first-party-plugins'
@@ -48,7 +48,7 @@ const ROWS = `[
   ]`
 
 const SRC = `
-import { signal } from '../../../../core/reactivity/src/index'
+import { signal } from '@pyreon/reactivity'
 import { createTableState } from '@pyreon/table'
 import { Stack, Text, For } from '@pyreon/primitives'
 type Row = { id: number; name: string; code: string; score: number; note: string | null }
@@ -116,7 +116,7 @@ const CELL_OPTIONS = `{
 
 const CELLS: Scenario = {
   src: `
-import { signal } from '../../../../core/reactivity/src/index'
+import { signal } from '@pyreon/reactivity'
 import { createTableState } from '@pyreon/table'
 import { Stack, Text, For } from '@pyreon/primitives'
 type Pt = { x: number }
@@ -375,7 +375,7 @@ const ENUM_OPTIONS = `{
 
 const ENUMS: Scenario = {
   src: `
-import { signal } from '../../../../core/reactivity/src/index'
+import { signal } from '@pyreon/reactivity'
 import { createTableState } from '@pyreon/table'
 import { Stack, Text, For } from '@pyreon/primitives'
 type Level = 'mid' | 'low-1' | 'high-2'
@@ -427,7 +427,7 @@ function scenario(options: string, steps: readonly Step[], more: { pre?: string;
 
   return {
     src: `
-import { signal } from '../../../../core/reactivity/src/index'
+import { signal } from '@pyreon/reactivity'
 import { createTableState, type TableColumn } from '@pyreon/table'
 import { Stack, Text, For } from '@pyreon/primitives'
 type Item = { id: number; name: string; code: string; score: number; at: Date; size: string | number; note?: string }
@@ -670,6 +670,10 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
     expect(() => holding(options, target)).toThrow(/reads the module-scope `category`, and the component `T` has a prop of the same name.*Rename one of them/)
   })
 
+  it('rows whose type is not known are named', () => {
+    expect(holding(byData('load()'), target, { pre: 'declare function load(): any' }).warnings).toContainEqual(expect.stringMatching(/^createTableState `t`: the type of its rows is not known here.*signal<Row\[\]>/))
+  })
+
   it('the sort direction is its text', () => {
     const { code, warnings } = holding(byData('rows()'), target, { use: "<Text>{t.sortDirection() === 'asc' ? 'up' : 'down'}</Text>" })
     expect(warnings).toEqual([])
@@ -686,11 +690,12 @@ describe.each(['swift', 'kotlin'] as const)('createTableState — a function tha
     ['columns that nobody knows', `{ data: () => rows(), columns: load() }`, /`columns` is not a list that the source gives/, { pre: 'declare function load(): any' }],
     ['an accessor that is no function', `{ data: () => rows(), columns: [{ id: 'name', accessor: 'name' }] }`, /`accessor` is not a function/],
     ['an accessor with two parameters', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row, x: number) => x }] }`, /`accessor` is called with one value, and this function takes 2/],
-    ['a constant that the file changes', `{ data: () => rows(), columns: COLUMNS }`, /`columns` is not a list that the source gives/, { pre: `const COLUMNS = [{ id: 'name' }]\nCOLUMNS.push({ id: 'id' })` }],
+    ['a constant that a function changes', `{ data: () => rows(), columns: COLUMNS }`, /`columns` is not a list that the source gives/, { pre: `const COLUMNS = [{ id: 'name' }]`, body: `const more = () => { COLUMNS.push({ id: 'id' }) }` }],
   ]
 
-  it.each(refused)('%s stops the build', (_label, options, message, holder) => {
+  it.each(refused)('%s stops the build, with its line', (_label, options, message, holder) => {
     expect(() => holding(options, target, holder)).toThrow(message)
+    expect(() => holding(options, target, holder)).toThrow(/^\[Pyreon\] \S+:\d+:\d+: /)
   })
 })
 
