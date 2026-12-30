@@ -12,7 +12,6 @@ import { createModuleIndex } from '../module-index'
 import { parseModule } from '../module-language'
 import { nameTable } from '../name-table'
 import { isRuntimeName } from '../own-names'
-import { packageOfBuiltIn } from '../refused-elements'
 import { RUNTIME_NAMES } from '../runtime-names'
 import { swiftCode } from '../swift-source'
 import { isSwiftReservedName } from '../swift-reserved-rename'
@@ -437,11 +436,24 @@ it('the parse of a file, for a tool, has the names of its author', () => {
   expect([...ownNames!]).toEqual(['batch'])
 })
 
-describe('the package a message names for an element that no import has', () => {
-  it.each(['Button', 'ErrorBoundary', 'For', 'KeepAlive', 'RouterView', 'Show', 'Suspense', 'Text'])('exports <%s>', (tag) => {
-    const [, ...path] = packageOfBuiltIn(tag).split('/')
-    const entry = globSync(`packages/{core,fundamentals}/${path[0]}/src/index.ts`, { cwd: REPO })
+describe('the package a message names for a built-in element', () => {
+  const app = (tag: string): string => `import { ${tag} } from '@pyreon/ui-components'\nexport function App() { return <${tag} /> }`
+
+  it.each(['Button', 'CanvasRect', 'ErrorBoundary', 'For', 'RouterView', 'Show', 'Suspense', 'Text', 'Transition', 'TransitionGroup', 'WebView'])('exports <%s>', (tag) => {
+    let message = ''
+    try {
+      transform(app(tag), { target: 'swift' })
+    } catch (error) {
+      message = String(error)
+    }
+    const [, name] = message.match(new RegExp(`Import \`${tag}\` from @pyreon/([\\w-]+) for iOS and Android`)) ?? []
+    const entry = globSync(`packages/core/${name}/src/index.ts`, { cwd: REPO })
+    expect(entry, message).toHaveLength(1)
     expect(readFileSync(join(REPO, entry[0]!), 'utf8')).toMatch(new RegExp(`(?<!type )\\b${tag}\\b`))
+  })
+
+  it('is none for <KeepAlive>: a file for all targets does not import the renderer', () => {
+    expect(() => transform(app('KeepAlive'), { target: 'swift' })).toThrow(/the built-in `KeepAlive` in its place\. Put this element in `<Web>`\.$/)
   })
 })
 
