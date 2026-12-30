@@ -2215,7 +2215,7 @@ function useDatabase(): {
 - The records are not signals. After a change, read them again into a signal, as in the example.
 - All fields are strings. A value that JSON cannot hold, such as a `BigInt`, makes `insert` throw. On the server the store is empty, and `insert` answers `false`.
 - `insert` answers `false` when the record is not saved: the storage is full, or the browser blocks it. The record can still be read until the page is reloaded or the app is closed. To try again, insert it again. The next change of the same collection that leaves room for it saves it too, unless another tab has saved a newer record with that id.
-- `delete` answers `false` when there is no such record, or when the change is not saved. In the second case the record is back after a reload. A full storage takes a delete, also while a larger record waits for room.
+- `delete` answers `false` when there is no such record, or when the change is not saved. In the second case the record is back after a reload. A full storage takes a delete, also while a larger record waits for room. On iOS and Android there must be room to write the file of the collection once more.
 - `all` and `find` give the records in the order in which they were inserted. On the web a record that had to wait for room comes after the others.
 - On iOS and Android each collection is a file in the `PyreonDatabase` folder of the app. If your app deletes the file, the collection is empty.
 - A private window saves the records and deletes them when it is closed. The browser does not say so, and `insert` answers `true` there.
