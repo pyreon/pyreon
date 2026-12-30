@@ -812,6 +812,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       const dir = outputDirOf(outputOptions)
       if (viteCacheDir && dir) recordOutputDir(viteCacheDir, dir)
       checkWritten(this, bundle)
+      own.checkBundle(this, bundle)
     },
 
     config(userConfig, env) {
@@ -1143,6 +1144,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
     },
 
     load(id) {
+      own.checkFile(this, id)
       if (id === HMR_RUNTIME_ID) {
         return HMR_RUNTIME_SOURCE
       }

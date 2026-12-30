@@ -124,6 +124,10 @@ export interface PackageJsonShape {
   devDependencies?: unknown
   optionalDependencies?: unknown
   peerDependencies?: unknown
+  /** What the tools that build a native addon keep there. */
+  binary?: unknown
+  gypfile?: unknown
+  napi?: unknown
   peerDependenciesMeta?: unknown
 }
 

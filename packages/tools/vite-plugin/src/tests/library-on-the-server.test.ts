@@ -163,6 +163,51 @@ describe('a library that is built on Pyreon', () => {
   })
 })
 
+describe('a library that needs a native addon', () => {
+  const addon = (dir: string, version: string, more: object, code: string) => ({
+    ...pack(dir, 'addon', { version, ...more }, code),
+    [`${dir}/build/addon.node`]: '\u0000\u0001 not JavaScript',
+  })
+  /** As the loaders of napi-rs do it: no import, so only the package.json shows it. */
+  const LOADS = "import { createRequire } from 'node:module'\nexport const load = () => createRequire(import.meta.url)('./build/addon.node')\nexport const kind = 'addon'\n"
+  const library = (code: string) => ({
+    ...app('.', ['demo-ui']),
+    ...core('node_modules/@pyreon/core'),
+    ...pack('node_modules/demo-ui', 'demo-ui', { peerDependencies: on('@pyreon/core'), dependencies: on('addon'), sideEffects: false }, code),
+  })
+  const USES = "export { state } from '@pyreon/core'\nexport { kind } from 'addon'\n"
+  const says = /"demo-ui" needs "addon", which has a native addon.*Install addon@1\.0\.0 in your app/
+
+  it('stops the build when it has a version of its own', async () => {
+    put({
+      ...library(USES),
+      ...addon('node_modules/addon', '2.0.0', { napi: {} }, LOADS),
+      ...addon('node_modules/demo-ui/node_modules/addon', '1.0.0', { napi: {} }, LOADS),
+    })
+    await expect(whenBuilt('.')).rejects.toThrow(says)
+  })
+
+  it('stops the build when a file of it loads the addon', async () => {
+    put({ ...library(USES), ...addon('node_modules/demo-ui/node_modules/addon', '1.0.0', {}, "import './build/addon.node'\nexport const kind = 'addon'\n") })
+    await expect(whenBuilt('.')).rejects.toThrow(says)
+  })
+
+  it('leaves it to Node when the app has that version', async () => {
+    put({ ...library(USES), ...addon('node_modules/addon', '1.0.0', { napi: {} }, LOADS) })
+    expect(await whenBuilt('.')).toEqual({ seen: { 'demo-ui': { one: true, kind: 'addon' } }, outside: ['addon'] })
+  })
+
+  it('builds when the app does not use that part of the library', async () => {
+    put({
+      ...library("export { state } from '@pyreon/core'\nexport { draw } from './draw.js'\n"),
+      'node_modules/demo-ui/draw.js': "import { load } from 'addon'\nexport const draw = () => load()\n",
+      'src/page.js': "import { state } from '@pyreon/core'\nimport { state as its } from 'demo-ui'\nexport const seen = { one: state === its }\n",
+      ...addon('node_modules/demo-ui/node_modules/addon', '1.0.0', { napi: {}, sideEffects: false }, LOADS),
+    })
+    expect(await whenBuilt('.')).toEqual({ seen: { one: true }, outside: [] })
+  })
+})
+
 describe('librariesOn', () => {
   it('finds what names the framework, and the modules that need such a library', () => {
     put({
