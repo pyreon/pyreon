@@ -78,7 +78,10 @@ import {
   buildInferenceCtx,
   computedReturnsDisagree,
   buildModuleConstTypes,
+  enumTyping,
+  helperResults,
   inferReturnType,
+  isKnownResult,
   returnedLiteralType,
   inferType,
   moduleConstType,
@@ -133,6 +136,8 @@ import { ParsedNames, tagBinding } from './binding-resolve'
 import { declaredExport } from './package-exports'
 import { elementTag, parsedBinding } from './parsed-binding'
 import { withoutReturnedValues } from './callback-body'
+import { runsOffEnd } from './function-results'
+import { type CaseGroup, isLoop, nativeCases } from './switch-lowering'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
 import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
 import { noteSameLines, noteWrittenNames, writtenLocation } from './source-trace'
@@ -941,7 +946,14 @@ function parsePyreonClassic(
       }),
     )
   }
-  refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts, moduleDecls)
+  refineHelperReturns(ctx.helperFns, ctx.warnings, (helpers) => {
+    const file = buildInferenceCtx([], structs, [], undefined, helpers, moduleConsts, [], undefined, enumTyping(enums, moduleDecls))
+    // A helper reading the file's shared state (`return count()` on a module `signal`) types through it, as a component
+    // does; without it the helper was dropped as un-inferable and every handler naming it failed to build (#5151).
+    seedModuleReactive(file, moduleDecls, moduleConsts)
+
+    return file
+  })
   for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
   const guardCtx = buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts, moduleItems)
   for (const md of moduleDecls) {
@@ -3163,7 +3175,8 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
   const topLevelReturns = decl.body.filter(
     (s): s is Extract<StatementIR, { kind: 'return' }> => s.kind === 'return',
   )
-  if (topLevelReturns.length === 0) return false // void body — not a clear helper
+  // Without a `return` at the top level, no JSX anywhere tells a helper (`(s) => { say(s) }`) from a component.
+  if (topLevelReturns.length === 0 && astContainsJsx(arrow.body)) return false
   if (topLevelReturns.some((r) => r.expr !== undefined && returnContainsJsx(r.expr))) return false
   // Returns views some other way (`xs.map((s) => <Text>{s}</Text>)`): no value helper and no closure can hold that
   // natively, so it is not emitted, and named; its calls render nothing with their own warning.
@@ -4177,17 +4190,11 @@ function returnContainsJsx(expr: ExprIR): boolean {
  */
 function inferHelperReturnsToFixedPoint(
   helperFns: readonly Extract<DeclIR, { kind: 'function' }>[],
-  structs: StructIR[],
-  moduleConsts: Map<string, TypeIR>,
-  moduleDecls: readonly ModuleDeclIR[],
+  fileCtx: (helpers: Map<string, TypeIR>) => InferenceCtx,
 ): Map<Extract<DeclIR, { kind: 'function' }>, TypeIR> {
   type Helper = Extract<DeclIR, { kind: 'function' }>
-  const known = new Map<string, TypeIR>()
-  for (const h of helperFns) if (h.returnType.kind !== 'unknown') known.set(h.name, h.returnType)
-  const ctx = buildInferenceCtx([], structs, [], undefined, known, moduleConsts)
-  // A helper reading the file's shared state (`return count()` on a module `signal`) types through it, as a component
-  // does; without it the helper was dropped as un-inferable and every handler naming it failed to build (#5151).
-  seedModuleReactive(ctx, moduleDecls, moduleConsts)
+  const known = new Map([...helperResults(helperFns)].filter(([, t]) => isKnownResult(t)))
+  const ctx = fileCtx(known)
   const inferred = new Map<Helper, TypeIR>()
   // An unknown return with a value, or a `number` one (refined Int / Double from the body); nothing else is inferred.
   const open = helperFns.filter(
@@ -4205,7 +4212,7 @@ function inferHelperReturnsToFixedPoint(
     if (!pending.has(h.name) || deps.some((d) => pending.has(d))) continue
     pending.delete(h.name)
     const t = deps.some((d) => failed.has(d)) ? undefined : inferReturnType(h.params, h.body, ctx)
-    if (t !== undefined && t.kind !== 'unknown') {
+    if (t !== undefined && isKnownResult(t)) {
       inferred.set(h, t)
       known.set(h.name, t)
     } else if (h.returnType.kind === 'unknown') {
@@ -4296,24 +4303,6 @@ function nilReturnKinds(body: StatementIR[]): ReadonlySet<'null' | 'undefined'> 
   return kinds
 }
 
-/**
- * A nil-only helper's body as its native function needs it: every bare `return` returns `undefined`, and so does a
- * path that falls off the end (natively a function with a result must return one on every path).
- */
-function returnNilOnEveryPath(body: StatementIR[]): void {
-  const undef = (): ExprIR => ({ kind: 'literal', value: null, undefined: true })
-  const walk = (node: unknown): void => {
-    if (Array.isArray(node)) return node.forEach(walk)
-    if (node === null || typeof node !== 'object') return
-    const n = node as { kind?: string; expr?: unknown }
-    if (n.kind === 'arrow') return
-    if (n.kind === 'return' && n.expr === undefined) n.expr = undef()
-    for (const v of Object.values(node)) walk(v)
-  }
-  walk(body)
-  if (!alwaysReturns(body)) body.push({ kind: 'return', expr: undef() })
-}
-
 /** The kind of a `null` / `undefined` literal (see {@link isNilValue}). */
 function nilLiteralKind(e: ExprIR): 'null' | 'undefined' {
   const x = unparenExpr(e)
@@ -4322,10 +4311,8 @@ function nilLiteralKind(e: ExprIR): 'null' | 'undefined' {
 
 function refineHelperReturns(
   helperFns: Extract<DeclIR, { kind: 'function' }>[],
-  structs: StructIR[],
   warnings: string[],
-  moduleConsts: Map<string, TypeIR>,
-  moduleDecls: readonly ModuleDeclIR[],
+  fileCtx: (helpers: Map<string, TypeIR>) => InferenceCtx,
 ): void {
   if (helperFns.length === 0) return
   // Structs available so a typed-struct param / return resolves; no
@@ -4347,9 +4334,8 @@ function refineHelperReturns(
     if (nils === undefined) continue
     h.returnType = { kind: 'union', branches: [...nils].map((kind): TypeIR => ({ kind })) }
     markNilOnlyHelperType(h.returnType, h.name)
-    returnNilOnEveryPath(h.body)
   }
-  const inferredInRound = inferHelperReturnsToFixedPoint(helperFns, structs, moduleConsts, moduleDecls)
+  const inferredInRound = inferHelperReturnsToFixedPoint(helperFns, fileCtx)
   for (let i = helperFns.length - 1; i >= 0; i--) {
     const h = helperFns[i]!
     // Infer from the body when the return is UNKNOWN (no annotation), OR when
@@ -4364,7 +4350,8 @@ function refineHelperReturns(
     // with no result type, which is exactly right. There is nothing to infer, and failing to infer it must not drop it.
     if (h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)) continue
     const inferred = inferredInRound.get(h) ?? { kind: 'unknown' }
-    if (inferred.kind === 'unknown') {
+    // Every `return` gives nothing: emitted without a result type, like a body without a value.
+    if (!isKnownResult(inferred)) {
       if (h.returnType.kind === 'number') continue // keep the `number` annotation
       warnings.push(
         `${h.name} is a top-level helper function whose return type couldn't be inferred from its body — add an explicit return-type annotation (e.g. \`function ${h.name}(…): number\`), or inline the logic into the component. Skipped rather than mis-emitted.`,
@@ -7994,16 +7981,9 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
       // LOOP body lowers; a labeled non-loop statement (rare) warns.
       const labelName = node.label?.name as string | undefined
       const inner = node.body as AnyNode | undefined
-      if (
-        labelName &&
-        inner &&
-        (inner.type === 'ForOfStatement' || inner.type === 'WhileStatement')
-      ) {
+      if (labelName && inner && /^(?:For|ForOf|While|DoWhile)Statement$/.test(inner.type)) {
         const loop = parseStatement(inner, ctx)
-        if (loop && (loop.kind === 'for-of' || loop.kind === 'while')) {
-          loop.label = labelName
-          return loop
-        }
+        if (loop !== null && isLoop(loop)) loop.label = labelName
 
         return loop
       }
@@ -8076,57 +8056,8 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         body: parseLoopBody(node.body, ctx),
       }
     }
-    case 'SwitchStatement': {
-      // `switch (x) { case 'a': …; break; default: … }`. Consecutive empty
-      // `case` labels share the following body (label grouping → Swift
-      // `case "a", "b":` / Kotlin `"a", "b" ->`). A trailing `break` per
-      // case is stripped — Swift/Kotlin don't fall through, so JS
-      // fall-through beyond label-grouping is NOT modeled, and NAMED
-      // (`runsPastEnd`): the common break-terminated shape is what real
-      // code writes.
-      const discriminant = parseExpr(node.discriminant, ctx)
-      const cases: { tests: ExprIR[]; body: StatementIR[] }[] = []
-      let pendingTests: ExprIR[] = []
-      let pendingDefault = false
-      const written = (node.cases as AnyNode[] | undefined) ?? []
-      for (const [at, sc] of written.entries()) {
-        const isDefault = sc.test === null || sc.test === undefined
-        if (isDefault) pendingDefault = true
-        else pendingTests.push(parseExpr(sc.test, ctx))
-        const consequent = (sc.consequent as AnyNode[] | undefined) ?? []
-        if (consequent.length === 0) continue // empty label — share next body
-        // A braced case body (`case 1: { … }`) is the idiomatic way to scope a
-        // `const` to one case; Swift and Kotlin scope every case body on their
-        // own, so the braces flatten away. The flattened statements then go
-        // through the BLOCK walker, not one `parseStatement` at a time, so the
-        // shapes only it handles (a multi-declarator `const a = 1, b = 2`, a
-        // destructuring declaration) work in a case exactly as in a function
-        // body. Both used to be dropped here.
-        const flat: AnyNode[] = []
-        for (const st of consequent) {
-          if (st.type === 'BlockStatement') flat.push(...((st.body as AnyNode[] | undefined) ?? []))
-          else flat.push(st)
-        }
-        if (at < written.length - 1 && runsPastEnd(flat)) {
-          ctx.warnings.push(
-            `\`case ${isDefault ? 'default' : sourceOf(sc.test, ctx)}\` can run on into the next case, and a native \`switch\` / \`when\` ends each case where the next begins. End it with \`break\` or \`return\`, and repeat what both cases do.`,
-          )
-        }
-        // A case-level `break` ends the case (no fall-through on either target); nothing after it runs.
-        const end = flat.findIndex((st) => st.type === 'BreakStatement' && !st.label)
-        const kept = end === -1 ? flat : flat.slice(0, end)
-        const body = parseStatementBlock({ type: 'BlockStatement', body: kept }, ctx)
-        cases.push({ tests: pendingDefault ? [] : pendingTests, body })
-        pendingTests = []
-        pendingDefault = false
-      }
-      // Labels at the end with no statements do nothing; left out, their values would take the `default`.
-      if (pendingTests.length > 0 && !pendingDefault && cases.some((c) => c.tests.length === 0)) {
-        ctx.warnings.push('The last `case` of a `switch` has no statements, and natively its value would run the `default`. Give it a `break`, and write `default` last.')
-      }
-
-      return { kind: 'switch', discriminant, cases }
-    }
+    case 'SwitchStatement':
+      return parseSwitch(node, ctx)
     case 'ThrowStatement':
       return parseThrow(node.argument as AnyNode | undefined, ctx)
     case 'TryStatement':
@@ -8137,19 +8068,36 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
   }
 }
 
-/** Whether control can reach the end of a statement list: no statement of it always returns, throws, breaks or continues. */
-function runsPastEnd(statements: readonly AnyNode[]): boolean {
-  const ends = (s: AnyNode | null | undefined): boolean => {
-    if (!s) return false
-    if (s.type === 'ReturnStatement' || s.type === 'ThrowStatement' || s.type === 'BreakStatement' || s.type === 'ContinueStatement') return true
-    if (s.type === 'BlockStatement') return !runsPastEnd(s.body as AnyNode[])
-    if (s.type === 'IfStatement') return ends(s.consequent) && ends(s.alternate)
-    if (s.type === 'TryStatement') return ends(s.finalizer) || (ends(s.block) && (!s.handler || ends(s.handler.body)))
-
-    return false
+/**
+ * `switch (x) { case 'a': …; break; default: … }`. Consecutive empty `case`s share the body after them (Swift
+ * `case "a", "b":`, Kotlin `"a", "b" ->`).
+ *
+ * A braced body (`case 1: { … }`) is the idiomatic way to scope a `const` to one case; Swift and Kotlin scope every case
+ * body on their own, so the braces flatten away. The statements go through the BLOCK walker, not one `parseStatement` at
+ * a time, so the shapes only it handles (a multi-declarator `const a = 1, b = 2`, a destructuring declaration) work in a
+ * case exactly as in a function body.
+ */
+function parseSwitch(node: AnyNode, ctx: ParseCtx): StatementIR {
+  const groups: CaseGroup[] = []
+  let tests: ExprIR[] = []
+  let isDefault = false
+  const discriminant = parseExpr(node.discriminant, ctx)
+  for (const sc of (node.cases as AnyNode[] | undefined) ?? []) {
+    if (sc.test === null || sc.test === undefined) isDefault = true
+    else tests.push(parseExpr(sc.test, ctx))
+    const flat = ((sc.consequent as AnyNode[] | undefined) ?? []).flatMap((st) => (st.type === 'BlockStatement' ? ((st.body as AnyNode[] | undefined) ?? []) : [st]))
+    if (flat.length === 0) continue
+    // Nothing after a `break` of the case itself runs.
+    const end = flat.findIndex((st) => st.type === 'BreakStatement' && !st.label)
+    const body = parseStatementBlock({ type: 'BlockStatement', body: end === -1 ? flat : flat.slice(0, end) }, ctx)
+    groups.push({ tests: isDefault ? [] : tests, body, runsOn: end === -1 && runsOffEnd(body) })
+    tests = []
+    isDefault = false
   }
+  // `case`s at the end without a body do nothing, which is not what the `default` does.
+  if (tests.length > 0 && !isDefault) groups.push({ tests, body: [], runsOn: false })
 
-  return !statements.some(ends)
+  return { kind: 'switch', discriminant, cases: nativeCases(groups) }
 }
 
 /** Parse a loop/branch body that may be a `BlockStatement` or a single statement. */

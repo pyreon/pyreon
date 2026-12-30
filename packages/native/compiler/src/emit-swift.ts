@@ -12,6 +12,8 @@ import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
+import { completedBody, givesAbsent, NO_CASE_MATCHES } from './function-results'
+import { helperResults, returnedNothing, settledArrow } from './infer-type'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -1825,7 +1827,7 @@ export function emitSwift(
   _helperFnNames = new Set(typedHelpers.map((h) => h.name))
   // Helper name → return type, so a computed over a helper call
   // (`computed(() => dbl(21))`) infers `Int` instead of `Any`.
-  _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperReturns = helperResults(typedHelpers)
   _helperDecls = new Map(typedHelpers.map((h) => [h.name, h]))
   _helperParamTypes = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _exprInferCtx.helperReturns = _helperReturns
@@ -4544,7 +4546,8 @@ function emitSwiftFunctionIn(
     // like a struct-level computed, can't reference the body-local `let`s the
     // value-consts emit as (`if step < steps.count` where `const steps = […]`
     // → "cannot find 'steps' in scope"). Same inline the computed path uses.
-    const inlinedBody = inlineValueConstsInStmts(d.body)
+    const statements = inlineValueConstsInStmts(d.body)
+    const inlinedBody = isAsync ? statements : completedBody(statements, returnType, returnedNothing(d.params, statements, inferCtx ?? _activeInferCtx))
     // Seed this function's LOCAL `const`/`let` types into the infer ctx so a
     // later type-dependent emit in the body resolves them — the named-handler
     // analog of the inline-handler seeding in emitSwiftAction. Restored after.
@@ -4950,14 +4953,16 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
               ? `${from}...${to}`
               : `${from}..<${to}`
 
-      return `for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
+      const rangeLabel = s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''
+
+      return `${rangeLabel}for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
     }
     case 'do-while': {
       const pad = ' '.repeat(indent)
       const cond = swiftCondition(s.cond, (x) => emitSwiftExpr(x, indent))
       const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
 
-      return `repeat {\n${lines}\n${pad}} while ${cond}`
+      return `${s.label !== undefined ? `${swiftIdent(s.label)}: ` : ''}repeat {\n${lines}\n${pad}} while ${cond}`
     }
     case 'switch': {
       const pad = ' '.repeat(indent)
@@ -4994,7 +4999,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // Swift `switch` must be EXHAUSTIVE — a String/Int discriminant needs
       // a `default`. Append one (no-op) when the source omitted it.
       const hasDefault = s.cases.some((c) => c.tests.length === 0)
-      const defaultClause = hasDefault ? '' : `\n${pad}  default:\n${pad}    break`
+      const defaultClause = hasDefault ? '' : `\n${pad}  default:\n${pad}    ${s.isComplete === true ? `fatalError("${NO_CASE_MATCHES}")` : 'break'}`
 
       return `switch ${disc} {\n${caseLines}${defaultClause}\n${pad}}`
     }
@@ -13716,6 +13721,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
       // `let f = { r in … }` cannot infer its param types at all.
       const standaloneClosure = _typedClosureLet
       _typedClosureLet = false
+      const settled = settledArrow(e, _activeInferCtx)
       const swiftClosureParams = (): string => {
         const types = e.paramTypes
         if (
@@ -13727,18 +13733,22 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
         ) {
           return `(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})${returnClause()}`
         }
+        const returns = returnClause()
 
-        return e.params.map(swiftIdent).join(', ')
+        return returns === '' ? e.params.map(swiftIdent).join(', ') : `(${e.params.map(swiftIdent).join(', ')})${returns}`
       }
       // A standalone closure's declared return type (`const top = (): It | undefined => pool[0]`) is its type: inferred
       // from the body alone it was `It`, and a later `top() !== undefined` / `top()!` did not build.
       function returnClause(): string {
         const r = e.returnAnnot
-        return standaloneClosure && r !== undefined && r.kind !== 'unknown' ? ` -> ${swiftType(r)}` : ''
+        if (standaloneClosure && r !== undefined && r.kind !== 'unknown') return ` -> ${swiftType(r)}`
+
+        // `return nil` beside `return "a"` does not say the type of either.
+        return r === undefined && settled !== undefined && givesAbsent(settled.result) ? ` -> ${swiftType(settled.result)}` : ''
       }
-      const typedNoParams = (): string | undefined => (standaloneClosure && e.params.length === 0 && returnClause() !== '' ? `()${returnClause()} in ` : undefined)
+      const typedNoParams = (): string | undefined => (e.params.length === 0 && returnClause() !== '' ? `()${returnClause()} in ` : undefined)
       if (e.stmts !== undefined && e.stmts.length > 0) {
-        const inlined = inlineValueConstsInStmts(e.stmts)
+        const inlined = inlineValueConstsInStmts(settled?.body ?? e.stmts)
         // Bind ANNOTATED closure params into both ctxs — the body's
         // type-gated lowerings otherwise see them as unknown (`pts.count`
         // in the charts reveal closure could not coerce against a Double).

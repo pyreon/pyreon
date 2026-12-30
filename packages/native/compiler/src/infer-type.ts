@@ -18,6 +18,9 @@
 // that would require a real type checker. It covers the shapes the
 // emitter actually emits, which is a fixed-and-growing surface.
 
+import { bodyReturnsValue } from './async-function'
+import { isSignalWrite } from './callback-body'
+import { completedBody, runsOffEnd } from './function-results'
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
@@ -533,11 +536,21 @@ export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): 
   for (const d of local) {
     if (d.kind !== 'function') continue
     if (d.returnType !== undefined && d.returnType.kind !== 'unknown') continue
-    const inferred = inferReturnType(d.params, d.body, ctx)
-    if (inferred.kind !== 'unknown') map.set(d.name, inferred)
+    const inferred = bodyReturnsValue(d.body) ? inferReturnType(d.params, d.body, ctx) : NO_RESULT
+    if (isKnownResult(inferred)) map.set(d.name, inferred)
   }
   ctx.helperReturns = map
 }
+
+/** What a function gives that has nothing to give: a call of it is no value. */
+const NO_RESULT: TypeIR = { kind: 'unknown', isVoid: true }
+
+/** Whether it is known what a function with this result gives, a value or nothing. */
+export const isKnownResult = (t: TypeIR): boolean => t.kind !== 'unknown' || t.isVoid === true
+
+/** What each function of a file gives, by name. */
+export const helperResults = (helpers: readonly Extract<DeclIR, { kind: 'function' }>[]): Map<string, TypeIR> =>
+  new Map(helpers.map((h) => [h.name, h.returnType.kind === 'unknown' && h.async !== true && !bodyReturnsValue(h.body) ? NO_RESULT : h.returnType]))
 
 /** The file's structs by name, then the types its plugin items declare (`ModuleItemTyping.structs`), never replacing one. */
 function structTable(structDefs: readonly StructIR[], moduleItems: readonly ExtModuleItem[]): Map<string, Map<string, TypeIR>> {
@@ -781,10 +794,22 @@ function forEachReturn(
       continue
     }
     if (s.kind === 'return' && visit(s.expr)) return true
-    if (childReturnLists(s).some((body) => forEachReturn(body, ctx, visit))) return true
+    const outer = ctx.locals
+    if (s.kind === 'for-of' || s.kind === 'for-range') ctx.locals = new Map(outer).set(s.item, loopItemType(s, ctx))
+    const isStopped = childReturnLists(s).some((body) => forEachReturn(body, ctx, visit))
+    ctx.locals = outer
+    if (isStopped) return true
   }
 
   return false
+}
+
+/** The type of what a loop counts or walks through. */
+function loopItemType(s: Extract<StatementIR, { kind: 'for-of' | 'for-range' }>, ctx: InferenceCtx): TypeIR {
+  if (s.kind === 'for-range') return inferType(s.from, ctx)
+  const walked = inferType(s.iterable, ctx)
+
+  return walked.kind === 'array' ? walked.element : { kind: 'unknown' }
 }
 
 /**
@@ -796,7 +821,7 @@ function forEachReturn(
 function childReturnLists(s: StatementIR): readonly (readonly StatementIR[])[] {
   if (s.kind === 'if') return s.elseBody !== undefined ? [s.then, s.elseBody] : [s.then]
   if (s.kind === 'switch') return s.cases.map((c) => c.body)
-  if (s.kind === 'while' || s.kind === 'for-of') return [s.body]
+  if (s.kind === 'while' || s.kind === 'do-while' || s.kind === 'for-of' || s.kind === 'for-range') return [s.body]
   if (s.kind === 'try') return [s.body, s.catchBody ?? []]
 
   return []
@@ -819,9 +844,9 @@ function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: Infe
 
 /**
  * The ONE type every `return` of a body fits (`unifyTypes`), or `unknown`. A body whose returns are all nil keeps the
- * first nil's type, as the first-return reading did.
+ * first nil's type, as the first-return reading did. `isFunction`: a path that ends without a `return` gives `undefined`.
  */
-function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): TypeIR {
+function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx, isFunction = false): TypeIR {
   const types: TypeIR[] = []
   const evidence: [ExprIR | undefined, TypeIR][] = []
   // Object literals no struct names (`return { ok: false }`): the emitters build a returned literal as the function's
@@ -830,7 +855,7 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): Ty
   let values = 0
   forEachReturn(stmts, ctx, (e) => {
     if (e !== undefined) values++
-    const t: TypeIR = e === undefined ? { kind: 'undefined' } : evidenceType(e, ctx)
+    const t: TypeIR = e === undefined ? { kind: 'undefined' } : returnedType(e, ctx)
     let inner = e
     while (inner?.kind === 'paren') inner = inner.inner
     if (t.kind === 'unknown' && inner?.kind === 'object' && (inner.spreads?.length ?? 0) === 0) literals.push(inner)
@@ -843,6 +868,11 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): Ty
   })
   // Only bare `return`s: a void body, no value to type.
   if (values === 0) return { kind: 'unknown' }
+  // The walk has typed the body's locals, which a `switch` at its end may read.
+  if (isFunction && runsOffEnd(stmts, (s) => namesEveryValue(s, ctx))) {
+    types.push({ kind: 'undefined' })
+    evidence.push([undefined, { kind: 'undefined' }])
+  }
   if (types.length === 0) return { kind: 'unknown' }
   if (types.every((t) => t.kind === 'null' || t.kind === 'undefined')) return literals.length === 0 ? types[0]! : { kind: 'unknown' }
   const unified = unifyTypes(types)
@@ -863,6 +893,62 @@ function evidenceType(e: ExprIR, ctx: InferenceCtx): TypeIR {
   if (x.kind === 'array' && x.elements.length === 0) return { kind: 'array', element: { kind: 'unknown' } }
 
   return inferType(e, ctx)
+}
+
+/** What a function gives when it returns `e`: `undefined` for a call without a result. */
+function returnedType(e: ExprIR, ctx: InferenceCtx): TypeIR {
+  if (e.kind === 'paren') return returnedType(e.inner, ctx)
+  if (isNilLiteral(e)) return { kind: e.kind === 'literal' && e.undefined === true ? 'undefined' : 'null' }
+
+  return givesNothing(e, ctx) ? { kind: 'undefined' } : evidenceType(e, ctx)
+}
+
+/** Whether a `switch` names every value of the string union it reads. */
+function namesEveryValue(s: Extract<StatementIR, { kind: 'switch' }>, ctx: InferenceCtx): boolean {
+  const type = inferType(s.discriminant, ctx)
+  const name = typeIsOptional(type) ? undefined : namedEnum(type, ctx.enums)
+  if (name === undefined || ctx.enums === undefined) return false
+  const { cases, constStrings } = ctx.enums
+  const tested = new Set(s.cases.flatMap((c) => c.tests.map((t) => (t.kind === 'literal' ? t.value : t.kind === 'identifier' ? constStrings.get(t.name) : undefined))))
+
+  return [...(cases.get(name) ?? [])].every((value) => tested.has(value))
+}
+
+/** Whether `e` is a call that has no result: a signal write, or a function that gives nothing. */
+export function givesNothing(e: ExprIR, ctx: InferenceCtx): boolean {
+  if (e.kind === 'paren') return givesNothing(e.inner, ctx)
+  if (e.kind !== 'call') return false
+  if (isSignalWrite(e, (name) => ctx.signals.has(name) && !ctx.locals.has(name))) return true
+  const type = inferType(e, ctx)
+
+  return type.kind === 'unknown' && type.isVoid === true
+}
+
+/** The returned expressions of a body that have no value ({@link givesNothing}). */
+export function returnedNothing(params: readonly { name: string; type: TypeIR }[], body: readonly StatementIR[], ctx: InferenceCtx): ReadonlySet<ExprIR> {
+  const nothing = new Set<ExprIR>()
+  const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals), objectLocals: new Map(ctx.objectLocals) }
+  for (const p of params) scratch.locals.set(p.name, p.type)
+  forEachReturn(body, scratch, (e) => {
+    if (e !== undefined && givesNothing(e, scratch)) nothing.add(e)
+
+    return false
+  })
+
+  return nothing
+}
+
+/**
+ * A function written as an arrow with a block body: its result type (`unknown` with nothing to give, or when it is not
+ * known), and the body whose `return`s fit it. `undefined` when a parameter has no type to read the body with.
+ */
+export function settledArrow(e: Extract<ExprIR, { kind: 'arrow' }>, ctx: InferenceCtx): { result: TypeIR; body: StatementIR[] } | undefined {
+  if (e.async === true || e.stmts === undefined || e.stmts.length === 0) return undefined
+  const params = e.params.map((name, i) => ({ name, type: e.paramTypes?.[i] ?? ctx.locals.get(name) ?? { kind: 'unknown' as const } }))
+  if (params.some((p) => p.type.kind === 'unknown')) return undefined
+  const result = e.returnAnnot !== undefined && e.returnAnnot.kind !== 'unknown' ? e.returnAnnot : inferReturnType(params, e.stmts, ctx)
+
+  return { result, body: completedBody(e.stmts, result, returnedNothing(params, e.stmts, ctx)) }
 }
 
 /**
@@ -945,8 +1031,10 @@ export function inferReturnType(
   // An un-annotated `let u = undefined` the body returns takes its type from its writes first (#5077), as the emit
   // will: before, `return u` typed as the bare nil and the helper was dropped.
   typeNilLocals(body, scratch)
+  const result = unifiedReturnType(body, scratch, true)
 
-  return unifiedReturnType(body, scratch)
+  // Every `return` gives nothing: the function has no result, whatever stands behind `return`.
+  return result.kind === 'undefined' && returnedNothing(params, body, ctx).size > 0 ? NO_RESULT : result
 }
 
 /**

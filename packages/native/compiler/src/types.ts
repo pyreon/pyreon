@@ -535,6 +535,7 @@ export type StatementIR =
       item: string
       from: ExprIR
       to: ExprIR
+      label?: string
       inclusive?: boolean
       /** A DESCENDING loop (`for (let i = n; i >= 0; i--)` / `i -= k`) — Swift `stride(by: -k)`, Kotlin `downTo`. */
       down?: boolean
@@ -547,19 +548,20 @@ export type StatementIR =
    * leaving semantically wrong residue (the post-loop reads saw the
    * initial values).
    */
-  | { kind: 'do-while'; cond: ExprIR; body: StatementIR[] }
+  | { kind: 'do-while'; cond: ExprIR; body: StatementIR[]; label?: string }
   /**
    * `switch (x) { case 'a': …; default: … }` — Swift `switch x { case
    * "a": … }` / Kotlin `when (x) { "a" -> { … } }`. Each entry groups
    * consecutive `case` labels (`tests`) that share one body; `tests: []`
-   * is the `default` / `else` branch. JS fall-through is NOT modeled
-   * beyond empty-case label grouping (Swift/Kotlin don't fall through) —
-   * a trailing `break` per case is stripped at parse.
+   * is the `default` / `else` branch, always the last. No case runs on
+   * into the next one (`nativeCases`); a `break` that ends one is gone.
    */
   | {
       kind: 'switch'
       discriminant: ExprIR
       cases: { tests: ExprIR[]; body: StatementIR[] }[]
+      /** Its cases are all there are, though none is a `default`: the function has no result after it. */
+      isComplete?: true
     }
   /**
    * `throw new Error(message)` / `throw 'message'` (`message`), or a rethrow of

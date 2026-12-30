@@ -9,6 +9,9 @@ import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope
 import { describeAccess, freshArrayCall } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
+import { completedBody, NO_CASE_MATCHES } from './function-results'
+import { helperResults, returnedNothing, settledArrow } from './infer-type'
+import { leftEarly, withNamedContinue } from './switch-lowering'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -37,7 +40,6 @@ import {
   rethrowingCallbackArgs,
   KOTLIN_THROWN_PREAMBLE,
   statementsThrowUncaught,
-  breaksSwitch,
   uncaughtThrowWarning,
 } from './throw-lowering'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
@@ -1501,7 +1503,7 @@ export function emitKotlin(
   // per-component `_functionNames` reset so a `dbl(21)` call resolves as a
   // free-function call in ANY component.
   _helperFnNames = new Set(typedHelpers.map((h) => h.name))
-  _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperReturns = helperResults(typedHelpers)
   _helperDecls = new Map(typedHelpers.map((h) => [h.name, h]))
   _helperParamTypesKotlin = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _zeroArgHelperNames = new Set(typedHelpers.filter((h) => h.params.length === 0).map((h) => h.name))
@@ -1918,7 +1920,9 @@ function emitKotlinModuleDecl(md: ModuleDeclIR): string {
   const vh = viewHelperFromModuleDecl(md)
   if (vh !== null) return emitKotlinViewHelper(vh, visibility, 0)
   const kw = md.mutable ? 'var' : 'val'
+  if (md.initial.kind === 'arrow') _typedLambdaLet = true
   const initial = emitKotlinAgainst(md.type, md.initial, 0)
+  _typedLambdaLet = false
   if (md.type.kind === 'unknown') {
     return `${visibility}${kw} ${kotlinIdent(md.name)} = ${initial}`
   }
@@ -3467,8 +3471,9 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   // type-dependent emit in the body resolves them (named-handler analog of the
   // inline seeding in emitKotlinAction). Restored after. Mirror of the Swift
   // function-decl seeding.
-  const savedLocals = seedHandlerLocals(d.body, _kotlinExprInferCtx)
-  const bodyLines = emitKotlinStmtLines(d.body, 4, ctx).join('\n')
+  const body = completedBody(d.body, blockRet, returnedNothing(d.params, d.body, _kotlinExprInferCtx))
+  const savedLocals = seedHandlerLocals(body, _kotlinExprInferCtx)
+  const bodyLines = emitKotlinStmtLines(body, 4, ctx).join('\n')
   _kotlinExprInferCtx.locals = savedLocals
   kParamRestore()
 
@@ -3545,7 +3550,8 @@ function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
 // inference). Consumed by the first arrow emitted.
 let _typedLambdaLet = false
 
-function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): string {
+function emitKotlinStatement(stmt: StatementIR, indent: number, ctx: KotlinCtx): string {
+  const s = withNamedContinue(stmt)
   switch (s.kind) {
     // Mirror of the Swift branch — `var`, since a later statement assigns it.
     // Kotlin's definite-assignment analysis accepts an uninitialised local
@@ -3918,29 +3924,28 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
             : `${from} until ${to}`
       const stepPart = s.step !== undefined ? ` step ${emitKotlinExpr(s.step, indent)}` : ''
 
-      return `for (${kotlinIdent(s.item)} in ${range}${stepPart}) {\n${lines}\n${pad}}`
+      const rangeLabel = s.label !== undefined ? `${kotlinIdent(s.label)}@ ` : ''
+
+      return `${rangeLabel}for (${kotlinIdent(s.item)} in ${range}${stepPart}) {\n${lines}\n${pad}}`
     }
     case 'do-while': {
       const pad = ' '.repeat(indent)
       const cond = kotlinCondition(s.cond, (x) => emitKotlinExpr(x, indent))
       const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
 
-      return `do {\n${lines}\n${pad}} while (${cond})`
+      return `${s.label !== undefined ? `${kotlinIdent(s.label)}@ ` : ''}do {\n${lines}\n${pad}} while (${cond})`
     }
     case 'switch': {
-      const pad = ' '.repeat(indent)
-      if (s.cases.some((c) => breaksSwitch(c.body))) {
-        _pushKotlinEmitWarning(
-          'A `break` inside an `if` in a `case` ends the `switch` on the web; Kotlin\'s `when` has no `break`, so on Android it ends the loop around the `switch`, or does not compile. Put what follows it in the case into an `else`.',
-        )
-      }
-      const disc = emitKotlinExpr(s.discriminant, indent)
+      const inBlock = leftEarly(s)
+      const at = inBlock ? indent + 2 : indent
+      const pad = ' '.repeat(at)
+      const disc = emitKotlinExpr(s.discriminant, at)
       const discT = inferType(s.discriminant, _kotlinExprInferCtx)
       const discEnumName =
         discT.kind === 'typeRef' && _enumNames.has(discT.name) ? discT.name : undefined
       const caseLines = s.cases
         .map((c) => {
-          const bodyLines = emitKotlinStmtLines(c.body, indent + 4, ctx).join('\n')
+          const bodyLines = emitKotlinStmtLines(c.body, at + 4, ctx).join('\n')
           const body = bodyLines.length > 0 ? `{\n${bodyLines}\n${pad}  }` : '{}'
           if (c.tests.length === 0) return `${pad}  else -> ${body}`
           // ENUM-typed discriminant: emit the case LABELS with the
@@ -3950,14 +3955,17 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
           // BODIES must keep string literals as strings.
           const prevEnum = _activeEnumType
           if (discEnumName !== undefined) _activeEnumType = discEnumName
-          const labels = c.tests.map((t) => emitKotlinExpr(t, indent)).join(', ')
+          const labels = c.tests.map((t) => emitKotlinExpr(t, at)).join(', ')
           _activeEnumType = prevEnum
 
           return `${pad}  ${labels} -> ${body}`
         })
         .join('\n')
       // Kotlin `when` as a STATEMENT need not be exhaustive — no forced else.
-      return `when (${disc}) {\n${caseLines}\n${pad}}`
+      const elseClause = s.isComplete === true ? `\n${pad}  else -> error("${NO_CASE_MATCHES}")` : ''
+      const when = `when (${disc}) {\n${caseLines}${elseClause}\n${pad}}`
+
+      return inBlock ? `do {\n${pad}${when}\n${' '.repeat(indent)}} while (false)` : when
     }
     case 'throw': {
       if (_kotlinThrowCtx === 'none') _pushKotlinEmitWarning(uncaughtThrowWarning('A `throw`'))
@@ -12113,6 +12121,34 @@ function emitKotlinCalledArrow(arrow: Extract<ExprIR, { kind: 'arrow' }>, result
   return `(${fn})(${args.map((arg) => emitKotlinExpr(arg, indent)).join(', ')})`
 }
 
+/** `fun(n: Long): String? { … }`: an arrow whose body returns from the middle. A parameter without an annotation takes its type from the call. */
+function kotlinAnonymousFunction(e: Extract<ExprIR, { kind: 'arrow' }>, { result, body }: { result: TypeIR; body: StatementIR[] }, indent: number): string {
+  const typeOf = (i: number): TypeIR | undefined => (e.paramTypes?.[i]?.kind === 'unknown' ? undefined : e.paramTypes?.[i])
+  const outerLocals = _kotlinExprInferCtx.locals
+  const outer = [_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] as const
+  _kotlinExprInferCtx.locals = new Map(outerLocals)
+  e.params.forEach((name, i) => {
+    const type = typeOf(i)
+    if (type !== undefined) _kotlinExprInferCtx.locals.set(name, type)
+  })
+  _returnsFromTypedFunctionKotlin = true
+  _currentReturnTypeKotlin = result.kind === 'unknown' ? undefined : result
+  try {
+    seedHandlerLocals(body, _kotlinExprInferCtx)
+    const lines = emitKotlinStmtLines(body, indent + 2, { synthesizedDataClasses: [], componentName: '' }).join('\n')
+    const params = e.params.map((name, i) => {
+      const type = typeOf(i)
+
+      return type === undefined ? kotlinIdent(name) : `${kotlinIdent(name)}: ${kotlinType(type, undefined, name)}`
+    })
+
+    return `fun(${params.join(', ')})${result.kind === 'unknown' ? '' : `: ${kotlinType(result)}`} {\n${lines}\n${' '.repeat(indent)}}`
+  } finally {
+    _kotlinExprInferCtx.locals = outerLocals
+    ;[_returnsFromTypedFunctionKotlin, _currentReturnTypeKotlin] = outer
+  }
+}
+
 /** The lambda / anonymous-function emit of an arrow. */
 function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
   return _pluginScope.withBindings(
@@ -12143,62 +12179,20 @@ function emitKotlinArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numb
       // `return` inside a lambda needs a label — emitKotlinStatement's
       // return handling covers the shapes the statement parser produces.
       if (e.stmts !== undefined && e.stmts.length > 0) {
-        // A body containing RETURN statements needs Kotlin's labeled-return
-        // form (`return@filter`), and the generic arrow emit can't know its
-        // enclosing method label (only call sites can — the indexed path
-        // threads it via emitKotlinIndexedBody). Return-free bodies are
-        // safe: a Kotlin lambda yields its LAST expression. Return-bearing
-        // bodies get a NAMED warning (previously a SILENT sentinel drop) —
-        // the labeled-callback call-site wiring is the tracked follow-up.
-        const hasReturn = JSON.stringify(e.stmts).includes('"kind":"return"')
-        if (hasReturn) {
-          // An ANONYMOUS FUNCTION allows plain `return` (a lambda needs a
-          // call-site label). When every param carries an annotation and the
-          // return type is declared, emit `fun(p: T): R { ... }` — the
-          // returned-formatter factory shape the charts engine ships.
-          const types = e.paramTypes
-          const allTyped =
-            types !== undefined &&
-            types.length === e.params.length &&
-            types.every((t) => t !== undefined && t.kind !== 'unknown')
-          if (allTyped && e.returnAnnot !== undefined && e.returnAnnot.kind !== 'unknown') {
-            const savedAF = seedHandlerLocals(e.stmts, _kotlinExprInferCtx)
-            const pbind: Array<[string, boolean, TypeIR | undefined]> = []
-            e.params.forEach((pn, pi) => {
-              const pt = types![pi]!
-              pbind.push([
-                pn,
-                _kotlinExprInferCtx.locals.has(pn),
-                _kotlinExprInferCtx.locals.get(pn),
-              ])
-              _kotlinExprInferCtx.locals.set(pn, pt)
-            })
-            const fnCtx: KotlinCtx = { synthesizedDataClasses: [], componentName: '' }
-            const lines = emitKotlinStmtLines(e.stmts, indent + 2, fnCtx).join('\n')
-            for (const [pn, had, prev] of pbind.reverse()) {
-              if (had) _kotlinExprInferCtx.locals.set(pn, prev!)
-              else _kotlinExprInferCtx.locals.delete(pn)
-            }
-            _kotlinExprInferCtx.locals = savedAF
-            const sig = e.params
-              .map((pn, pi) => `${kotlinIdent(pn)}: ${kotlinType(types![pi]!, undefined, pn)}`)
-              .join(', ')
-
-            return `fun(${sig}): ${kotlinType(e.returnAnnot)} {\n${lines}\n${' '.repeat(indent)}}`
-          }
-          _emitWarnings.push(
-            `a multi-statement callback with early returns is not lowered on Kotlin at this call site yet (labeled-return wiring) — the body was DROPPED; annotate every param AND the return type for the anonymous-function form, or restructure as an expression body.`,
-          )
-
-          return `{ ${ktLambdaParams()} -> Unit }`
-        }
-        const saved = seedHandlerLocals(e.stmts, _kotlinExprInferCtx)
-        const stmtCtx: KotlinCtx = { synthesizedDataClasses: [], componentName: '' }
-        const lines = emitKotlinStmtLines(e.stmts, indent + 2, stmtCtx).join('\n')
+        // A `return` in a lambda names the lambda it leaves, so one that returns early has a label. What stands alone
+        // (`const pick = (n) => …`) takes no result type from where it is used: an ANONYMOUS FUNCTION says it.
+        const returns = bodyReturns(e.stmts)
+        const settled = returns ? settledArrow(e, _kotlinExprInferCtx) : undefined
+        const isKnown = settled !== undefined && (settled.result.kind !== 'unknown' || !bodyReturnsValue(settled.body))
+        if (isKnown && (standaloneLambda || (e.returnAnnot !== undefined && e.returnAnnot.kind !== 'unknown'))) return kotlinAnonymousFunction(e, settled, indent)
+        const stmts = settled?.result.kind === 'union' ? settled.body : e.stmts
+        const saved = seedHandlerLocals(stmts, _kotlinExprInferCtx)
+        const stmtCtx: KotlinCtx = { synthesizedDataClasses: [], componentName: '', ...(returns ? { lambdaLabel: KOTLIN_CALLBACK_LABEL } : {}) }
+        const lines = emitKotlinStmtLines(stmts, indent + 2, stmtCtx).join('\n')
         _kotlinExprInferCtx.locals = saved
         const params = e.params.length > 0 ? `${ktLambdaParams()} ->` : ''
 
-        return `{ ${params}\n${lines}\n${' '.repeat(indent)}}`
+        return `${returns ? `${KOTLIN_CALLBACK_LABEL}@` : ''}{ ${params}\n${lines}\n${' '.repeat(indent)}}`
       }
       if (e.params.length === 0) return `{ ${emitKotlinExpr(e.body, indent)} }`
       // ktLambdaParams, not the raw names — the single-EXPRESSION branch

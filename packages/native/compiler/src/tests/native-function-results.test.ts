@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest'
+import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
+import { jvmPath } from './differential-harness'
+import { transform } from './first-party-plugins'
+import { componentNames, pressInKotlin, pressInSwift, pressOnWeb } from './press-harness'
+
+/**
+ * In JavaScript one function can give a value on one path and nothing on another, end without a `return`, and write
+ * `return save()` where `save` gives nothing. Each component's button runs such functions on the web, in Swift and in
+ * Kotlin, and the lines it prints are compared.
+ */
+
+const HEAD = `
+import { signal } from '@pyreon/reactivity'
+import { defineStore } from '@pyreon/store'
+import { Button } from '@pyreon/primitives'
+function say(line: string): void { console.log(line) }`
+
+const FILE = `
+const moduleWord = signal('')
+let rounds = 0
+type Mode = 'grid' | 'list'
+type Row = { id: number; name: string }
+function nullOrText(n: number) { if (n > 0) return null; return 'text' }
+function undefinedOrText(n: number) { if (n > 0) return undefined; return 'text' }
+function nothingOrText(n: number) { if (n > 0) return; return 'text' }
+function endsWithoutReturn(n: number) { if (n > 0) return 'positive' }
+function endsWithoutReturnAnnotated(n: number): string | undefined { if (n > 0) { return 'positive' } }
+function nestedNothing(n: number) { if (n > 0) { if (n > 5) { return 'big' } return } return 'small' }
+function bothBranches(n: number) { if (n > 0) { return null } else { return 'else' } }
+function findName(rows: Row[], id: number) { for (const row of rows) { if (row.id === id) return row.name } }
+function findIndex(xs: string[], s: string) { for (let i = 0; i < xs.length; i++) { if (xs[i] === s) return i } }
+function untilFive(n: number) { let i = n; while (true) { i = i + 1; if (i >= 5) return i } }
+function someOf(n: number) { switch (n) { case 1: return 'one'; case 2: return 'two' } }
+function allOf(mode: Mode) { switch (mode) { case 'grid': return 'G'; case 'list': return 'L' } }
+function allOfText(mode: 'a' | 'b'): string { switch (mode) { case 'a': return 'A'; case 'b': return 'B' } }
+function parsed(s: string) { try { if (s === 'bad') throw new Error('x'); return s + '!' } catch { return null } }
+function rowOrNull(n: number) { if (n > 0) return null; const row: Row = { id: n, name: 'zero' }; return row }
+const constText = (n: number) => { if (n > 0) return null; return 'text' }
+const constSay = (s: string) => { say(s) }
+const constSayValue = (s: string) => say('value ' + s)
+const constEarly = (s: string) => { if (s === '') return; say(s) }
+const constNoParameter = () => { if (rounds > 0) return null; return 'first' }
+const constNoParameterEarly = () => { if (rounds > 0) return; say('ran') }
+function saysTwice(s: string) { if (s === '') return say('empty'); say(s); return say(s) }
+function saysThrough(s: string) { return saysTwice(s) }
+function writesModule(s: string) { if (s === '') return moduleWord.set('none'); moduleWord.set(s) }
+const useCart = defineStore('returns', () => {
+  const n = signal(0)
+  const add = (k: number) => { if (k > 2) return n.set(0); n.set(n() + k) }
+  const label = (k: number) => { if (k > 0) return null; return 'zero' }
+  return { n, add, label }
+})
+`
+
+const component = (name: string, body: string): string => `
+export function ${name}() {
+  const total = signal(0)
+  const word = signal('')
+  ${body}
+  return <Button onPress={go}>x</Button>
+}`
+
+const RUN = [
+  component(
+    'FileFunctions',
+    `const go = () => {
+    say(nullOrText(1) ?? 'none'); say(nullOrText(0) ?? 'none')
+    say(undefinedOrText(1) ?? 'none'); say(undefinedOrText(0) ?? 'none')
+    say(nothingOrText(1) ?? 'none'); say(nothingOrText(0) ?? 'none')
+    say(endsWithoutReturn(1) ?? 'none'); say(endsWithoutReturn(0) ?? 'none')
+    say(endsWithoutReturnAnnotated(1) ?? 'none'); say(endsWithoutReturnAnnotated(0) ?? 'none')
+    say(nestedNothing(9) ?? 'none'); say(nestedNothing(1) ?? 'none'); say(nestedNothing(0) ?? 'none')
+    say(bothBranches(1) ?? 'none'); say(bothBranches(0) ?? 'none')
+    say(parsed('bad') ?? 'none'); say(parsed('ok') ?? 'none')
+    say(rowOrNull(1)?.name ?? 'none'); say(rowOrNull(0)?.name ?? 'none')
+    say('end')
+  }`,
+  ),
+  component(
+    'LoopsAndSwitches',
+    `const go = () => {
+    const rows: Row[] = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }]
+    say(findName(rows, 2) ?? 'none'); say(findName(rows, 3) ?? 'none')
+    say(String(findIndex(['a', 'b'], 'b') ?? -1)); say(String(findIndex(['a', 'b'], 'c') ?? -1))
+    say(String(untilFive(1)))
+    say(someOf(1) ?? 'none'); say(someOf(2) ?? 'none'); say(someOf(3) ?? 'none')
+    say(allOf('grid')); say(allOf('list')); say(allOfText('b'))
+    say('end')
+  }`,
+  ),
+  component(
+    'FileConstants',
+    `const go = () => {
+    say(constText(1) ?? 'none'); say(constText(0) ?? 'none')
+    constSay('a'); constSayValue('b'); constEarly(''); constEarly('c')
+    constNoParameterEarly()
+    say(constNoParameter() ?? 'none')
+    rounds = 1
+    constNoParameterEarly()
+    say(constNoParameter() ?? 'none')
+    say('end')
+  }`,
+  ),
+  component(
+    'ReturnsACallThatGivesNothing',
+    `const local = (s: string) => { if (s === '') return word.set('empty'); word.set(s) }
+  const orValue = (n: number) => { if (n > 0) return word.set('set'); return 'value' }
+  const go = () => {
+    saysTwice(''); saysTwice('x'); saysThrough('y')
+    writesModule(''); say(moduleWord()); writesModule('z'); say(moduleWord())
+    local(''); say(word()); local('w'); say(word())
+    say(orValue(1) ?? 'none'); say(word()); say(orValue(0) ?? 'none')
+    say('end')
+  }`,
+  ),
+  component(
+    'LocalFunctions',
+    `const go = () => {
+    const pick = (n: number) => { if (n > 0) return null; return 'text' }
+    const noParameter = () => { if (total() > 0) return null; return 'text' }
+    const runsOff = (n: number) => { if (n > 0) return 'positive' }
+    const put = (s: string) => { if (s === '') return word.set('empty'); say(s) }
+    say(pick(1) ?? 'none'); say(pick(0) ?? 'none'); say(noParameter() ?? 'none')
+    say(runsOff(1) ?? 'none'); say(runsOff(0) ?? 'none')
+    put(''); say(word()); put('put')
+    const xs = ['a', '', 'b'].map((x) => { if (x === '') return null; return x + '!' })
+    say(xs.map((x) => x ?? 'none').join(','));
+    ['a', '', 'b'].forEach((x) => { if (x === '') return word.set('skipped'); say(x) })
+    say(word())
+    say('end')
+  }`,
+  ),
+  component(
+    'StoreFunctions',
+    `const cart = useCart()
+  const go = () => {
+    cart.store.add(1); say(String(cart.store.n())); cart.store.add(3); say(String(cart.store.n()))
+    say(cart.store.label(1) ?? 'none'); say(cart.store.label(0) ?? 'none')
+    say('end')
+  }`,
+  ),
+  `
+export function InlineHandlerThatWrites() {
+  const word = signal('')
+  return <Button onPress={() => { if (word() === '') { word.set('w'); say(word()); say('end'); return word.set('x') } say('never') }}>x</Button>
+}
+export function HandlerGivenDown() {
+  const word = signal('')
+  return <Child onPick={(id) => { say('picked ' + id); if (id === 'b') return word.set('b'); say('end') }} />
+}
+function Child(props: { onPick: (id: string) => void }) {
+  const pick = (id: string) => { if (id === '') return; return props.onPick(id) }
+  return <Button onPress={() => { pick(''); pick('b'); pick('a') }}>c</Button>
+}`,
+]
+
+const SRC = `${HEAD}${FILE}${RUN.join('\n')}\n`
+
+describe('a function that gives a value on some paths only', () => {
+  const web = pressOnWeb(SRC)
+
+  it('every component runs to its end on the web', () => {
+    expect(Object.keys(web)).toEqual(componentNames(SRC))
+    expect(Object.entries(web).filter(([, lines]) => !lines.includes('end'))).toEqual([])
+  })
+
+  it.each(['swift', 'kotlin'] as const)('%s: nothing is named', (target) => {
+    expect(transform(SRC, { target }).warnings).toEqual([])
+  })
+
+  it.skipIf(!isSwiftcAvailable())('in Swift', () => {
+    expect(pressInSwift(SRC)).toEqual(web)
+  })
+
+  it.skipIf(!isKotlincAvailable() || jvmPath() === undefined)('in Kotlin', () => {
+    expect(pressInKotlin(SRC)).toEqual(web)
+  })
+})

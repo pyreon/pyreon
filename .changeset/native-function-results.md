@@ -1,0 +1,5 @@
+---
+'@pyreon/native-compiler': patch
+---
+
+A function that gives a value on some paths only works natively as on the web: `if (n > 0) return null; return 'text'`, a bare `return;` beside `return 'text'`, and a function that ends without a `return` have an optional result, and `return save()` where `save` gives nothing runs the call and returns. This holds for a file's functions, `const` arrows, functions inside a component, store actions and callbacks. On Android a callback of several statements with an early `return` keeps its body when its types are not written; the build left it out with a warning before.
