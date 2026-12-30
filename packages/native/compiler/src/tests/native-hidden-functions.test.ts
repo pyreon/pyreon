@@ -14,6 +14,7 @@ import { typecheckAgainstRealRuntime } from './real-runtime-swift'
 
 const TARGETS: readonly EmitTarget[] = ['swift', 'kotlin']
 const canTypecheck = process.env.PYREON_SKIP_NATIVE_VALIDATE !== '1' && isSwiftUIAvailable()
+
 const IMPORTS = `import { Button, Stack, Text } from '@pyreon/primitives'
 import { computed, signal } from '@pyreon/reactivity'
 import { defineStore } from '@pyreon/store'
@@ -85,6 +86,7 @@ const PROPS = `export function Bar(props: { max: number; min?: number; print: (t
 }
 export function App() { return <Bar max={3} print={(text) => console.log(text)} run={() => {}} delay={() => {}} onDispose={() => {}} /> }
 `
+
 const STORE = `export const useCart = defineStore('cart', () => {
   const max = signal(5)
   const print = (n: number) => { console.log('max'); max.set(Math.min(max(), n)) }
@@ -94,6 +96,7 @@ const STORE = `export const useCart = defineStore('cart', () => {
 })
 export function App() { const { store } = useCart(); return <Button onPress={() => store.twice()}>{store.max() + store.top()}</Button> }
 `
+
 const MODEL = `const cart = model({ state: { max: 5, min: 0 } })
   .views((self) => ({ top: () => Math.max(self.max(), self.min()) }))
   .actions((self) => ({ print: (n: number) => { console.log('max'); self.max.set(Math.min(self.max(), n)) }, twice: () => { self.print(1) } }))
