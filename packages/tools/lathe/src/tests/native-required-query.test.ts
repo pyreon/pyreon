@@ -234,11 +234,11 @@ export function Screen() {
     })
   }
 
-  it.skipIf(!isSwiftcAvailable())('swiftc accepts it', () => {
+  it('swiftc accepts it', { skip: !isSwiftcAvailable() }, () => {
     expect(validateSwiftWithStubs(transform(app, { target: 'swift' }).code).error ?? '').toBe('')
   })
 
-  it.skipIf(!isKotlincAvailable())('kotlinc accepts it', () => {
+  it('kotlinc accepts it', { skip: !isKotlincAvailable() }, () => {
     expect(validateKotlin(transform(app, { target: 'kotlin' }).code).error ?? '').toBe('')
   })
 
