@@ -5036,7 +5036,7 @@ public func shiftOnY(_ list: [Int], _ ty: [Double], _ rh: Double, _ minBound: Do
     for i in list {
       order.append(i)
     }
-    order.sort(by: { a, b in (ty[a] - ty[b]) < 0 })
+    order = order.sorted(by: { a, b in (ty[a] - ty[b]) < 0 })
     let len = order.count
     var start: [Double] = []
     for i in order {
@@ -6727,7 +6727,7 @@ public func spreadLabels(_ ys: [Double], _ gap: Double, _ top: Double, _ bottom:
     for i in 0..<n {
       order.append(i)
     }
-    order.sort(by: { a, b in (ys[a] - ys[b]) < 0 })
+    order = order.sorted(by: { a, b in (ys[a] - ys[b]) < 0 })
     var placed: [Double] = []
     for i in 0..<n {
       placed.append(ys[i])
