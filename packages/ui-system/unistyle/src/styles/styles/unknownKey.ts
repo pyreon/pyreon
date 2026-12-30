@@ -37,5 +37,8 @@ export const warnUnknownKey = (key: string): void => {
     : name.includes('-')
       ? `the CSS name: \`'${name}'\``
       : `it in \`extendCss: '${name}: …;'\``
-  console.warn(`[Pyreon] The style key \`${key}\` draws nothing. Write ${write}.`)
+
+  if (process.env.NODE_ENV !== 'production') {
+    console.warn(`[Pyreon] The style key \`${key}\` draws nothing. Write ${write}.`)
+  }
 }
