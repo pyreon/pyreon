@@ -2394,25 +2394,27 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
         }
       },
       {
-        "name": "longest",
+        "name": "names",
         "type": {
-          "kind": "typeRef",
-          "name": "Double",
-          "args": []
+          "kind": "array",
+          "element": {
+            "kind": "string"
+          }
         }
       }
     ],
     "external": true
   },
   {
-    "name": "LabelSample",
+    "name": "NameLine",
     "fields": [
       {
-        "name": "widest",
+        "name": "names",
         "type": {
-          "kind": "typeRef",
-          "name": "Double",
-          "args": []
+          "kind": "array",
+          "element": {
+            "kind": "string"
+          }
         }
       },
       {
@@ -2424,6 +2426,14 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
             "name": "Double",
             "args": []
           }
+        }
+      },
+      {
+        "name": "room",
+        "type": {
+          "kind": "typeRef",
+          "name": "Double",
+          "args": []
         }
       }
     ],
@@ -10943,6 +10953,12 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
         }
       },
       {
+        "name": "shortLabel",
+        "type": {
+          "kind": "string"
+        }
+      },
+      {
         "name": "labelAt",
         "type": {
           "kind": "typeRef",
@@ -12337,11 +12353,18 @@ export const CHART_ENGINE_STRUCTS: readonly StructIR[] = [
         }
       },
       {
-        "name": "longestRow",
+        "name": "rowNames",
         "type": {
-          "kind": "typeRef",
-          "name": "Double",
-          "args": []
+          "kind": "array",
+          "element": {
+            "kind": "string"
+          }
+        }
+      },
+      {
+        "name": "everyRow",
+        "type": {
+          "kind": "number"
         }
       },
       {
@@ -15256,7 +15279,6 @@ export const CHART_ENGINE_DECLARED_NAMES: readonly string[] = [
   "HeatSummary",
   "HeatmapOptions",
   "IntRatio",
-  "LabelSample",
   "Layered",
   "LayoutConfig",
   "LegendEntry",
@@ -15267,6 +15289,7 @@ export const CHART_ENGINE_DECLARED_NAMES: readonly string[] = [
   "LegendPlan",
   "LegendPosition",
   "NameFit",
+  "NameLine",
   "NameRow",
   "NavigatorLayout",
   "Ohlc",

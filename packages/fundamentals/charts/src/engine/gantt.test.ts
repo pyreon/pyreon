@@ -55,11 +55,11 @@ describe('layoutGantt', () => {
     for (const rows of [long, long.map((t) => ({ ...t, group: undefined }))]) {
       const l = layoutGantt(rows, { ...box, w: 320 })
       const row = l.rows[1]!
-      expect(row.label).toMatch(/^Customers.*\.\.\.$/)
-      expect(row.labelAt.x + approxTextWidth(row.label, 12)).toBeLessThan(l.plot.x)
-      expect(row.task.name).toBe(name)
-      expect(l.rows[0]!.label).toBe('Design')
-      expect(layoutGantt(rows, { ...box, w: 1200 }).rows[1]!.label).toBe(name)
+      expect(row.shortLabel).toMatch(/^Customers.*\.\.\.$/)
+      expect(row.labelAt.x + approxTextWidth(row.shortLabel, 12)).toBeLessThan(l.plot.x)
+      expect([row.label, row.task.name]).toEqual([name, name])
+      expect(l.rows[0]!.shortLabel).toBe('Design')
+      expect(layoutGantt(rows, { ...box, w: 1200 }).rows[1]!.shortLabel).toBe(name)
     }
   })
   it('picks a tick unit by span and aligns ticks to calendar boundaries', () => {

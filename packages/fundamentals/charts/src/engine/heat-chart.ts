@@ -4,7 +4,7 @@
 
 import { buildHeatGrid, hitHeatCell, renderHeat } from './heat'
 import type { HeatGrid } from './heat'
-import { bandTicks, fitNames, fitRows, labelsBelow, namesWidth, shortNames } from './layout'
+import { NAMES_SHARE, bandTicks, fitLine, fitNames, fitRows, labelsBelow } from './layout'
 import type { NameFit } from './layout'
 import type { ChartTheme } from './render'
 import type { Domain, Double, DrawCmd, MeasureText, Rect } from './types'
@@ -55,11 +55,12 @@ export function heatGridFrom(xs: string[], ys: string[], values: Double[]): Heat
   return buildHeatGrid(cols, rows, colOf, rowOf, vals)
 }
 
-/** The plot rect of a heatmap and how its column names fit under it. */
+/** The plot rect of a heatmap and the names around it. */
 export interface HeatFrame {
   plot: Rect
-  /** Row names that are wider end in an ellipsis; 0 when all of them are drawn whole. */
-  longestRow: Double
+  /** The names of the rows as they are drawn, and every how many of them is drawn. */
+  rowNames: string[]
+  everyRow: number
   colNames: NameFit
 }
 
@@ -70,18 +71,23 @@ export interface HeatFrame {
  * slant, and some are left out.
  */
 export function heatFrameFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure: MeasureText): HeatFrame {
-  let widest = 0.0
-  for (const r of grid.rows) {
-    const lw = measure(r, fontSize)
-    if (lw > widest) widest = lw
-  }
-  const rowsW = namesWidth(widest, w)
-  const before = rowsW + 8.0
+  const count = grid.rows.length
+  const every = fitRows(count, Math.max(1.0, h - fontSize - 12.0), fontSize)
+  const rows = fitLine(grid.rows, every, w * NAMES_SHARE, fontSize, measure)
+  const before = rows.room + 8.0
   const colNames = fitNames({ names: grid.cols, at: [], left: before, room: Math.max(0.0, w - before - 4.0), right: 4.0, height: h, fontSize, mode: 'auto' }, measure)
   const left = colNames.left
   const bottom = fontSize + 8.0 + colNames.slantH
+  const plot: Rect = { x: left, y: 4.0, w: Math.max(0.0, w - left - 4.0), h: Math.max(0.0, h - 4.0 - bottom) }
 
-  return { plot: { x: left, y: 4.0, w: Math.max(0.0, w - left - 4.0), h: Math.max(0.0, h - 4.0 - bottom) }, longestRow: widest > rowsW ? Math.max(rowsW, left - 8.0) : 0.0, colNames }
+  return {
+    plot,
+    // Slanted names under the plot move it to the right: the names of the rows use that room too.
+    rowNames: left > before ? fitLine(grid.rows, every, left - 8.0, fontSize, measure).names : rows.names,
+    // They also take height, so more rows may be left out: of the ones that are fitted, every second or third is drawn.
+    everyRow: every * fitRows(count, plot.h * Number(every), fontSize),
+    colNames,
+  }
 }
 
 /** The plot rect of `heatFrameFor`. Shared by the draw and the hit test, so a hit can never disagree with the paint. */
@@ -120,13 +126,11 @@ export function renderHeatChart(
   let nrF = 0.0
   for (let i = 0; i < grid.rows.length; i++) nrF += 1.0
   const rowStep = plot.h / Math.max(1.0, nrF)
-  const everyRow = fitRows(grid.rows.length, plot.h, theme.fontSize)
-  const rowNames = shortNames(grid.rows, everyRow, frame.longestRow, theme.fontSize, measure)
   for (let i = 0; i < grid.rows.length; i++) {
-    if (i % everyRow !== 0) continue
-    cmds.push({ kind: 'text', text: rowNames[i]!, at: { x: plot.x - 4.0, y: plot.y + rowStep * (Number(i) + 0.5) }, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle' })
+    if (i % frame.everyRow !== 0) continue
+    cmds.push({ kind: 'text', text: frame.rowNames[i]!, at: { x: plot.x - 4.0, y: plot.y + rowStep * (Number(i) + 0.5) }, fill: theme.label, size: theme.fontSize, align: 'end', baseline: 'middle' })
   }
-  const ticks = bandTicks(shortNames(grid.cols, colNames.every, colNames.longest, theme.fontSize, measure), plot)
+  const ticks = bandTicks(colNames.names, plot)
   for (const c of labelsBelow(ticks, colNames.every, colNames.rotate, plot.y + plot.h + 4.0, theme)) cmds.push(c)
 
   return cmds

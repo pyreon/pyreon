@@ -8,7 +8,7 @@
 // and the svg half in family-svg.ts.
 
 import { civilFromDays, daysFromCivil, parseIsoDays, weekdayOfDays } from './calendar'
-import { shortName } from './layout'
+import { fitLine } from './layout'
 import { DEFAULT_PALETTE } from './palette'
 import { approxTextWidth } from './treemap'
 import type { Domain, Double, DrawCmd, MeasureText, Pt, Rect } from './types'
@@ -64,8 +64,9 @@ export interface GanttRow {
   startDay: Double
   endDay: Double
   color: string
-  /** The task's name as it is drawn, shortened to the label column, and where it sits there. */
   label: string
+  /** The label as it is drawn, shortened to the label column, and where it sits there. */
+  shortLabel: string
   labelAt: Pt
 }
 
@@ -289,8 +290,8 @@ export function layoutGantt(tasks: readonly GanttTask[], box: Rect, options?: Ga
     if (w > labelW) labelW = w
   }
   const cap = box.w * (options?.labelFraction ?? 0.35)
-  const labelCol = labelW + 16.0 < cap ? labelW + 16.0 : cap
-  const nameW = Math.min(labelW, cap - 16.0)
+  const names = fitLine(tasks.map((t) => t.name), 1, Math.max(0.0, cap - 16.0), fontSize, m)
+  const labelCol = Math.max(names.room + 16.0, Math.min(labelW + 16.0, cap))
   const axisH = fontSize + 12.0
   const axisW = box.w - labelCol
   const axis: Rect = { x: box.x + labelCol, y: box.y, w: axisW < 0.0 ? 0.0 : axisW, h: axisH }
@@ -341,7 +342,8 @@ export function layoutGantt(tasks: readonly GanttTask[], box: Rect, options?: Ga
       startDay: sDay[i]!,
       endDay: eDay[i]!,
       color: task.color ?? palette[i % palette.length]!,
-      label: m(task.name, fontSize) > nameW ? shortName(task.name, nameW, fontSize, m) : task.name,
+      label: task.name,
+      shortLabel: names.names[i]!,
       labelAt: { x: labelX, y: y + rowHeight / 2.0 },
     })
     y = y + rowHeight
@@ -425,7 +427,7 @@ export function renderGantt(layout: GanttLayout, options?: GanttOptions): DrawCm
     if (t.labelShown) out.push({ kind: 'text', text: t.label, at: { x: t.labelX, y: layout.axis.y + layout.axis.h / 2.0 }, fill: labelColor, size: fontSize - 1.0, align: 'start', baseline: 'middle' })
   }
   for (const row of layout.rows) {
-    out.push({ kind: 'text', text: row.label, at: row.labelAt, fill: labelColor, size: fontSize, align: 'start', baseline: 'middle' })
+    out.push({ kind: 'text', text: row.shortLabel, at: row.labelAt, fill: labelColor, size: fontSize, align: 'start', baseline: 'middle' })
     const r = row.rect
     if (row.task.milestone === true || row.endDay === row.startDay) {
       const cx = r.x + r.w / 2.0

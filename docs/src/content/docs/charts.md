@@ -446,7 +446,9 @@ iOS and Android as a literal.
   Since 0.63, `auto` and `thin` look at each two neighbours: a short label no longer
   counts as room for a long one. Names take 40 percent of the chart at most, of its
   height when they are slanted and of its width beside the plot, and a longer name
-  ends in `...`. The tooltip and the accessible table keep the whole name.
+  ends in `...`. Names that begin the same are cut in the middle (`Produ...ine 7`), so
+  different names never look the same; names that differ only in their middle get more
+  room. The tooltip and the accessible table keep the whole name.
 - **Locale** — `locale="de-DE"` formats numbers (and, under a time axis, the
   dates) through `Intl` on every surface: `1.234,5`, `12. Mär.`. An explicit
   `format` / `xFormat` wins; `registerLocale` refines what Intl produces.
@@ -1005,7 +1007,7 @@ On native the events/actions props warn by name and the chart renders without th
 
 ## Gantt
 
-`<GanttChart tasks>` lays one row per task on a calendar-aligned time axis — the tick unit (day / week / month / quarter / year) is picked from the span — with lane headers per `group`, darker `progress` insets, milestone diamonds, dependency elbows and a dashed `today` marker. Since 0.63, a task name longer than its column (35 percent of the width, `gantt={{ labelFraction }}`) ends in `...`; the tooltip and the accessible table keep it whole. `layoutGantt` / `renderGantt` / `hitGanttIndex` (from `@pyreon/charts/engine`) and `ganttToSvg` (from `@pyreon/charts/svg`) are the pure halves.
+`<GanttChart tasks>` lays one row per task on a calendar-aligned time axis — the tick unit (day / week / month / quarter / year) is picked from the span — with lane headers per `group`, darker `progress` insets, milestone diamonds, dependency elbows and a dashed `today` marker. Since 0.63, a task name longer than its column (35 percent of the width, `gantt={{ labelFraction }}`) is shortened in the same way; the tooltip and the accessible table keep it whole. `layoutGantt` / `renderGantt` / `hitGanttIndex` (from `@pyreon/charts/engine`) and `ganttToSvg` (from `@pyreon/charts/svg`) are the pure halves.
 
 ```tsx
 <GanttChart
