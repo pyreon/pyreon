@@ -2968,7 +2968,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       return { kind: 'unknown' }
     }
     case 'paren':
-      return expr.type ?? inferType(expr.inner, ctx)
+      return inferType(expr.inner, ctx)
     case 'await':
       // M4.5: `await X` has the type of the awaited value X.
       return inferType(expr.expr, ctx)
@@ -3540,23 +3540,14 @@ export function rewriteObjectIs(e: ExprIR, ctx: InferenceCtx): ExprIR | 'numbers
 export const OBJECT_IS_NUMBERS =
   '`Object.is` with two numbers tells `0` from `-0`, and a whole number has no `-0` on iOS and Android. Write `a === b`, and `Number.isNaN(a)` where it can be NaN.'
 
-const canBeNull = (type: TypeIR): boolean => type.kind === 'null' || (type.kind === 'union' && type.branches.some(canBeNull))
-
-/**
- * What is said about a default in a pattern whose field can be `null`, which the web keeps and a platform cannot tell
- * from a missing one. A field of an unknown type may be one.
- */
+/** What is said about a default in a pattern whose field can be `null`, which the web keeps and a platform cannot tell from a missing one. */
 export function refusedPatternDefault(e: Extract<ExprIR, { kind: 'logical' }>, ctx: InferenceCtx): string | undefined {
   if (e.isPatternDefault !== true) return undefined
   const type = inferType(e.left, ctx)
-  const isUnknown = type.kind === 'unknown'
-  if (!isUnknown && !canBeNull(type)) return undefined
+  if (type.kind !== 'null' && !(type.kind === 'union' && type.branches.some((b) => b.kind === 'null'))) return undefined
   const field = e.left.kind === 'member' ? `\`${e.left.property}\`` : 'an entry of the list'
 
-  return (
-    `a default in a pattern is not used for \`null\` on the web, and ${isUnknown ? `the type of ${field} is not known, so it` : field} can be \`null\`, ` +
-    `which is the same as a missing value on iOS and Android. ${isUnknown ? 'Give the value a type with a name, or write' : 'Write'} \`const a = o.a ?? 1\`, which is used for both.`
-  )
+  return `a default in a pattern is not used for \`null\` on the web, and ${field} can be \`null\`, which is the same as a missing value on iOS and Android. Write \`const a = o.a ?? 1\`, which is used for both.`
 }
 
 /** Whether `e` is a read rooted at a plugin declaration's binding (`flow`, `flow.nodes`, `flow()`). */

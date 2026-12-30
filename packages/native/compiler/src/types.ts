@@ -935,8 +935,7 @@ export type ExprIR =
       fields: { name: string; value: ExprIR; afterSpreads?: number }[]
       spreads?: ExprIR[]
     }
-  /** `type`: what the constant that is written out here is declared as. */
-  | { kind: 'paren'; inner: ExprIR; type?: TypeIR }
+  | { kind: 'paren'; inner: ExprIR }
   /**
    * Spread element in array literal (`[...todos(), newTodo]`) used by
    * TodoMVC's mutation functions. The emit on Swift becomes `todos +

@@ -115,13 +115,13 @@ const statementsOf = (body: AnyNode): AnyNode[] => (body.type === 'BlockStatemen
 // ---- writing the tree -------------------------------------------------------------------------------------------------
 
 /** A node in the place of `at`, so that a message about it names the author's line. */
-export const node = (at: AnyNode, type: string, fields: Record<string, unknown>): AnyNode => ({ type, start: at.start, end: at.end, ...fields })
+const node = (at: AnyNode, type: string, fields: Record<string, unknown>): AnyNode => ({ type, start: at.start, end: at.end, ...fields })
 /** A name of the compiler's own. One of the app stays the node it is: what it stands for is kept there. */
-export const nameNode = (at: AnyNode, name: string): AnyNode => ({ ...madeName(name), start: at.start, end: at.end })
-export const block = (at: AnyNode, body: readonly AnyNode[]): AnyNode => node(at, 'BlockStatement', { body })
-export const statement = (at: AnyNode, expression: AnyNode): AnyNode => node(at, 'ExpressionStatement', { expression })
+const nameNode = (at: AnyNode, name: string): AnyNode => ({ ...madeName(name), start: at.start, end: at.end })
+const block = (at: AnyNode, body: readonly AnyNode[]): AnyNode => node(at, 'BlockStatement', { body })
+const statement = (at: AnyNode, expression: AnyNode): AnyNode => node(at, 'ExpressionStatement', { expression })
 
-export const declare = (at: AnyNode, kind: string, id: AnyNode, init: AnyNode): AnyNode =>
+const declare = (at: AnyNode, kind: string, id: AnyNode, init: AnyNode): AnyNode =>
   node(at, 'VariableDeclaration', { kind, declarations: [node(at, 'VariableDeclarator', { id, init })] })
 
 const bool = (at: AnyNode, value: boolean): AnyNode => node(at, 'Literal', { value, raw: String(value) })

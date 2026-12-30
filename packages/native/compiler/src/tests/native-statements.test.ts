@@ -105,8 +105,6 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   assignPattern: ['let x = 0; let y = 0; const p = { x: 3, y: 4 }; ({ x, y } = p); return String(x * 10 + y)', '34'],
   // patterns
   patternNested: ['const o = { a: { b: 1 }, c: [2, 3] }; const { a: { b }, c: [d, e] } = o; return String(b) + String(d) + String(e)', '123'],
-  innerTypesOfOneName: ["const a = (): number => { interface Cup { ml: number; full?: boolean } const first = (cup: Cup): number => cup.ml; return first({ ml: 3 }) }; const b = (): string => { interface Cup { of: string } const cups: Cup[] = [{ of: 'tea' }]; const last = (list: Cup[]): string => list.at(-1)?.of ?? ''; return last(cups) }; return String(a()) + b()", '3tea'],
-  innerTypeIsAnother: ["type Unit = 'g' | 'kg'; interface Weight { n: number; unit: Unit } const told = (w: Weight): string => String(w.n) + w.unit; return told({ n: 2, unit: 'kg' })", '2kg'],
   patternDefault: ["interface Box { a?: number; b?: number; c: string } const o: Box = { b: 5, c: 'x' }; const { a = 3, b = 4, c: text } = o; return String(a) + String(b) + text", '35x'],
   patternDefaultOfADefault: ['interface Box { a?: number; b?: number; c: number } const o: Box = { c: 1 }; const { a = 3, b = a + 1 } = o; return String(a) + String(b)', '34'],
   patternDefaultInside: ['interface Size { w?: number; d: number } interface Box { size: Size } const o: Box = { size: { d: 1 } }; const { size: { w = 7 } } = o; return String(w)', '7'],
@@ -114,12 +112,6 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   patternDefaultRunsOnce: ['interface Box { a?: number; b?: number } let runs = 0; const next = (): number => { runs += 1; return runs }; const o: Box = { a: 9 }; const { a = next(), b = next() } = o; return String(a) + String(b) + String(b) + String(runs)', '9111'],
   patternInAParameter: ['interface Size { h?: number; d: number } interface Box { w?: number; size: Size } const area = ({ w = 2, size: { h = 3 } }: Box): number => w * h; return String(area({ size: { d: 1 } })) + String(area({ w: 5, size: { h: 1, d: 1 } }))', '65'],
   patternInACallback: ["interface Place { x: number } interface Item { id: number; tag?: string; at: Place } const rows: Item[] = [{ id: 1, at: { x: 4 } }, { id: 2, tag: 'b', at: { x: 5 } }]; return rows.map(({ id, tag = '-', at: { x } }) => String(id) + tag + String(x)).join()", '1-4,2b5'],
-  patternOfADeclaredType: ['const { l = 3 }: { l?: number } = {}; return String(l)', '3'],
-  patternOfANamedType: ["interface Look { size?: number; name: string } const { size = 2, name }: Look = { name: 'a' }; return name + String(size)", 'a2'],
-  defaultListOfACall: ["interface Item { id: number; tags?: string[] } const rows: Item[] = [{ id: 1 }, { id: 2, tags: ['a'] }, { id: 3 }]; return rows.map(({ id, tags = [] }) => { const all = [...tags, 'z']; return String(id) + all.join('') }).join()", '1z,2az,3z'],
-  defaultWorkedOutOnce: ['interface Item { id?: number; n: number } const rows: Item[] = [{ n: 1 }, { n: 2, id: 9 }, { n: 3 }]; let runs = 0; const next = (): number => { runs += 1; return runs }; const ids = rows.map(({ id = next(), n }) => id * 10 + id + n); return ids.join() + String(runs)', '12,101,252'],
-  defaultThatIsWritten: ['interface Item { n?: number; id: number } const rows: Item[] = [{ id: 1 }, { id: 2, n: 5 }]; return rows.map(({ n = 1, id }) => { n += id; return n }).join()', '2,7'],
-  defaultOfADefault: ['interface Item { a?: number; id: number; all?: number[] } const rows: Item[] = [{ id: 1 }, { id: 2, a: 5 }]; return rows.map(({ a = 1, all = [a, a] }) => all.join()).join()', '1,1,5,5'],
   patternRestOfList: ['const [first, ...others] = [1, 2, 3]; return String(first) + others.join()', '12,3'],
   // Object.is
   isText: ["const a = 'x'; return String(Object.is(a, 'x')) + String(Object.is(a, 'y'))", 'truefalse'],
@@ -162,13 +154,10 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['a class', 'class Box { n = 1 } new Box()', /the class `Box`.*top level of the file/],
     ['an enum', 'enum Size { S, L } xs.push(Size.L)', /the enum `Size`.*top level of the file/],
     ['a default in a pattern, of a field that can be null', 'const p: { a?: number | null } = { a: null }; const { a = 1 } = p; xs.at(a ?? 0)', /not used for `null` on the web, and `a` can be `null`.*const a = o\.a \?\? 1/],
-    ['a default in a pattern, of an entry that can be null', 'const list: (number | null)[] = [null]; const [a = 1] = list; xs.at(a ?? 0)', /an entry of the list can be `null`/],
-    ['a default in a pattern, of a field whose type has a name for it', 'type Maybe = number | null; const p: { a?: Maybe } = {}; const { a = 1 } = p; xs.at(a ?? 0)', /`a` can be `null`/],
-    ['a default in a pattern, of a field whose type is not known', 'const p = xs as unknown as Elsewhere; const { a = 1 } = p; xs.at(a)', /the type of `a` is not known.*Give the value a type/],
-    ['a default of a pattern in a pattern', 'const p: { a?: { b: number } } = {}; const { a: { b } = { b: 1 } } = p; xs.at(b)', /a default of a nested pattern/],
     ['a default of an object in a parameter, in a function', 'const g = ({ ok = 1 }: { ok?: number } = {}): number => ok; xs.push(g())', /a parameter with a default \(`ok`\).*give the argument in each call/],
     ['a default of a parameter, in a function', 'const g = (n = 1): number => n; xs.push(g())', /a parameter with a default \(`n`\)/],
     ['a list of the arguments, in a function', 'const g = (...all: number[]): number => all.length; xs.push(g(1, 2))', /`\.\.\.all` as a parameter.*Take a list/],
+    ['a default of a pattern in a pattern', 'const p: { a?: { b: number } } = {}; const { a: { b } = { b: 1 } } = p; xs.at(b)', /a default of a nested pattern/],
     ['the rest of an object', 'const p = { a: 1, b: 2 }; const { a, ...others } = p; xs.at(a)', /an object `\.\.\.rest`/],
     ['an operator that reads a call twice', 'const boxes = [{ n: 1 }]; const box = (): { n: number } => boxes[0]!; box().n **= 2', /reading it runs code.*into a `const` first/],
     ['Object.is of two numbers', 'const a = xs.length; const b = 0 - a; if (Object.is(a, b)) return 1', /tells `0` from `-0`.*Write `a === b`/],
@@ -183,52 +172,6 @@ describe('what no platform can say stops the build, with the line and what to wr
     const source = "import { Text } from '@pyreon/primitives'\nfunction unused(): number { done: { break done } return 0 }\nexport function App() { return <Text>x</Text> }"
     for (const target of TARGETS) expect(transform(source, { target }).warnings.join('\n'), target).toMatch(/a label \(`done`\)/)
   })
-})
-
-describe('a default list that the function changes', () => {
-  const source = 'interface Item { id: number; tags?: string[] }\nexport function f(rows: Item[]): string { return rows.map(({ id, tags = [] }) => { tags.push(\'z\'); return String(id) + tags.join() }).join() }'
-
-  // An item that has a list of its own would get the 'z' on the web, and only there.
-  it.each(TARGETS)('is a list of the call, and the write is named (%s)', (target) => {
-    const { code, warnings } = transform(source, { target })
-    expect(code).toMatch(target === 'swift' ? /var tags = .*\.tags \?\? \[\]\)\n\s*tags\.append\("z"\)/ : /var tags = .*\.tags \?: listOf\(\)\)\n\s*tags\.add\("z"\)/)
-    expect(warnings.join('\n')).toMatch(/^input\.tsx: The write to `tags` is not proven to reach the only copy/)
-  })
-})
-
-describe('a default in a pattern of a component', () => {
-  const inComponent = (body: string, view = '{String(size)}'): string => `import { Button, Text } from '@pyreon/primitives'
-import { onMount } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
-interface Row { size?: number; tags?: string[]; every?: number }
-export function App() {
-  const row: Row = { size: 2 }
-  const seen = signal(0)
-  ${body}
-  return <Text>${view}</Text>
-}`
-
-  it.each(TARGETS)('is read with the name, and a list is a constant of its own (%s)', (target) => {
-    const { code, warnings } = transform(inComponent("const { size = 1, tags = ['a'] } = row", "{String(size) + tags.join()}"), { target })
-    expect(warnings).toEqual([])
-    expect(code).toMatch(target === 'swift' ? /\.size \?\? 1/ : /\.size \?: 1L/)
-    expect(code).toMatch(target === 'swift' ? /let tags = .*\.tags \?\? \["a"\]/ : /val tags = .*\.tags \?: listOf\("a"\)/)
-  })
-  it.each(TARGETS)('has the type that the pattern is given (%s)', (target) => {
-    const { code, warnings } = transform(inComponent('const { every = 5 }: Row = { size: 2 }', '{String(every)}'), { target })
-    expect(warnings).toEqual([])
-    expect(code).toMatch(target === 'swift' ? /\.every \?\? 5/ : /\.every \?: 5L/)
-  })
-  it.each(TARGETS)('is there when what onMount returns reads it (%s)', (target) => {
-    const { code, warnings } = transform(inComponent('onMount(() => { const { every = 5 } = row; seen.set(every); return () => { seen.set(every + 1) } })', '{String(seen())}'), { target })
-    expect(warnings).toEqual([])
-    expect(code.match(/every = /g)).toHaveLength(1)
-    expect(code).toMatch(target === 'swift' ? /\.every \?\? 5/ : /\.every \?: 5L/)
-  })
-  it.each(TARGETS)('is named when the name is changed (%s)', (target) =>
-    expect(transform(inComponent('let { size = 1 } = row; const up = (): void => { size = size + 1 }; onMount(() => { up() })'), { target }).warnings.join('\n')).toMatch(/`size` comes from a pattern and is changed.*`let size = o\.size`/))
-  it.each(TARGETS)('is named at the top level of a file (%s)', (target) =>
-    expect(transform(`import { Text } from '@pyreon/primitives'\nconst CONF = { a: 2, b: 3 }\nconst { a = 1, b } = CONF\nexport function App() { return <Text>{String(a + b)}</Text> }`, { target }).warnings.join('\n')).toMatch(/^\[3:\d+\] A pattern at the top level.*`a`, `b` would be missing.*`const a = o\.a`/))
 })
 
 describe('a value that the component reads once', () => {

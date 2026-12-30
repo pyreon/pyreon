@@ -1,5 +1,5 @@
-// A pattern in a function body that is not flat: a nested one, a default and the rest of a list give each name its value,
-// and the rest of an object stops the build with what to write. No name is left without a declaration.
+// A pattern in a function body that is not flat: a nested one and the rest of a list give each name its value, a default
+// and the rest of an object stop the build with what to write. No name is left without a declaration.
 
 import { describe, expect, it } from 'vitest'
 import { transform } from './first-party-plugins'
@@ -24,15 +24,11 @@ describe('a pattern in a function body', () => {
     expect(r.code).toMatch(/\b(?:let|val) r = /)
   })
 
-  it.each(TARGETS)('a default: `const { a = 1 } = o()` declares `a` (%s)', (target) => {
-    const r = transform(wrap(`const o=signal<{a?:number;b:number}>({b:2}); const x=computed(()=>{const {a=1}=o();return a})`), { target })
-    expect(r.warnings).toEqual([])
-    expect(r.code).toMatch(target === 'swift' ? /\blet a = \(\S+\.a \?\? 1\)/ : /\bval a = \(\S+\.a \?: 1L\)/)
-  })
-
-  it.each(TARGETS)('the rest of an object stops the build (%s)', (target) => {
-    const body = `const o=signal({a:1,b:2}); const x=computed(()=>{const {a,...r}=o();return a})`
-    expect(() => transform(wrap(body), { target })).toThrow(/Take the fields one by one: `const b = o\.a\.b`/)
+  it.each([
+    ['the rest of an object', `const o=signal({a:1,b:2}); const x=computed(()=>{const {a,...r}=o();return a})`],
+    ['a default', `const o=signal({a:1}); const x=computed(()=>{const {a=1}=o();return a})`],
+  ])('%s stops the build', (_name, body) => {
+    for (const target of TARGETS) expect(() => transform(wrap(body), { target }), target).toThrow(/Take the fields one by one: `const a = o\.a \?\? 1`/)
   })
 
   it.each([

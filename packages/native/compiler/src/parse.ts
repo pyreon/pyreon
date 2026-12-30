@@ -27,8 +27,9 @@ import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
-import { namesIn, writesTo } from './statement-tree'
-import { declare, nameNode as namedNode, runsPastEnd, runsSomething, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
+import { refusedParameter } from './inner-arguments'
+import { writesTo } from './statement-tree'
+import { runsPastEnd, runsSomething, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
@@ -88,8 +89,6 @@ import {
   unwrapOptionalType,
 } from './infer-type'
 import { canonicalizeNames } from './canonical-names'
-import { liftInnerTypes } from './inner-types'
-import { isConstantValue, refusedParameter, withOwnDefaults } from './pattern-defaults'
 import { importedBindings, importedItems } from './module-index'
 import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
@@ -242,8 +241,6 @@ interface ParseCtx {
    * destructured callback cannot shadow the outer one's name and capture its field aliases.
    */
   destructuredParamSeq: number
-  /** What a declaration of a component declares besides the one it is: a default list of a pattern. */
-  besideDecls: DeclIR[]
   aliasFactories: Map<string, { alias: ExprIR; destructureDiagnostic?: string | undefined }>
   /** Module `const X = ['a', 'b'] as const` lists of string literals, for `(typeof X)[number]` (#5017). */
   constStringLists?: ReadonlyMap<string, readonly string[]>
@@ -533,7 +530,6 @@ function parsePyreonClassic(
     pluginAliases: new Map(),
     pluginDecls: new WeakMap(),
     destructuredParamSeq: 0,
-    besideDecls: [],
     aliasFactories: new Map(),
     componentDeclRequests: new Map(),
     hookFieldAliases: new Map(),
@@ -552,7 +548,6 @@ function parsePyreonClassic(
     loweredRouters: new Set(),
     stringConsts: new Map(),
   }
-  liftInnerTypes(ast.program as AnyNode, source)
   // TS `enum`s reduce to shapes the recognizers already lower (a string-literal union / `number`, members to their
   // literals) — see ts-enum-desugar.ts. Before any extractor reads the AST, like the canonical names below.
   ctx.warnings.push(...desugarTsEnums(ast.program as AnyNode))
@@ -1114,7 +1109,7 @@ function warnDroppedTopLevelStatement(node: AnyNode, ctx: ParseCtx): void {
  *     (those are component-scope reactive decls, not module-level
  *     bindings — caught by tryComponentFromTopLevel); a plugin's
  *     `componentOnlyCalls` get the same treatment below
- *   - destructured patterns (`const { a, b } = obj`), by name
+ *   - destructured patterns (`const { a, b } = obj`) — Phase 3
  *   - non-init declarators (`let x` without value) — defensive bail
  */
 function tryModuleDeclsFromTopLevel(node: AnyNode, ctx: ParseCtx): ModuleDeclIR[] | null {
@@ -1132,15 +1127,7 @@ function tryModuleDeclsFromTopLevel(node: AnyNode, ctx: ParseCtx): ModuleDeclIR[
   const out: ModuleDeclIR[] = []
   for (const declarator of declarators) {
     const name = declarator.id?.name as string | undefined
-    if (!name) {
-      const parts = namesIn(declarator.id)
-      if (declarator.init) {
-        ctx.warnings.push(
-          `[${locOf(declarator, ctx)}] A pattern at the top level of a file is not lowered to native, so \`${parts.join('`, `')}\` would be missing. Write a constant for each: \`const ${parts[0] ?? 'a'} = o.${parts[0] ?? 'a'}\`.`,
-        )
-      }
-      continue
-    }
+    if (!name) continue // destructured — skip silently
     const init = declarator.init as AnyNode | undefined
     if (!init) continue // bare `let x` — skip
     // Skip declarators whose init is a `signal()` / `computed()` call — those
@@ -2903,7 +2890,6 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     pluginAliases: new Map(),
     pluginDecls: new WeakMap(),
     destructuredParamSeq: 0,
-    besideDecls: [],
     aliasFactories: new Map(),
     // Scratch ctx: deliberately isolated from the main pass (see the doc
     // comment above) and it never parses a JSX tag, so empty sets are correct
@@ -3423,10 +3409,6 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           decls.push(...copies.map((copy): DeclIR => ({ kind: 'value', name: copy.name, expr: copy.expr })))
           continue
         }
-        const changed = stmt.kind === 'let' && declarator.id.type !== 'Identifier' ? namesIn(declarator.id).find((part) => reassignedInClosure(part, body)) : undefined
-        if (changed !== undefined) {
-          droppedStmtWarnings.push(`[${locOf(declarator, ctx)}] \`${changed}\` comes from a pattern and is changed, which has no form natively. Declare it by itself: \`let ${changed} = o.${changed}\`.`)
-        }
         // A name given ahead (`nameServices`) says nothing about whether the hook lowers.
         if (declarator.id.type === 'Identifier') ctx.pluginAliases.delete(declarator.id.name as string)
         const warned = ctx.warnings.length
@@ -3479,7 +3461,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
           continue
         }
         if (decl?.kind === 'ext' || decl?.kind === 'service') ctx.pluginAliases.set(decl.name, readOf(decl.name, declarator, ctx))
-        if (decl) decls.push(decl, ...ctx.besideDecls.splice(0))
+        if (decl) decls.push(decl)
         // A function runs where it is called. A value is left out, or only a part of it is there.
         const init = plainValue(declarator.init as AnyNode | null)
         if (init !== undefined && !isFunctionNode(init)) (decl === null || ctx.warnings.length > warned ? droppedStmts : evaluated).push(declarator)
@@ -5232,18 +5214,12 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       const synthName = `__pyDestr${ctx.hookDestructureCounter}`
       const synthNode = {
         ...node,
-        id: { type: 'Identifier', name: synthName, typeAnnotation: node.id.typeAnnotation },
+        id: { type: 'Identifier', name: synthName },
       } as AnyNode
       const containerDecl = tryDeclFromVarDeclarator(synthNode, ctx)
       if (containerDecl) {
         ctx.hookDestructureCounter += 1
-        for (const [local, path] of bindings) {
-          const last = path.at(-1)!
-          // All who read a list read the same one, so it is a value of its own, as in `const a = o.a ?? []`.
-          if ('orElse' in last && last.orElse.kind === 'array') ctx.besideDecls.push({ kind: 'value', name: local, expr: destructureAccess(synthName, path) })
-          else ctx.hookFieldAliases.set(local, { object: synthName, path })
-        }
-
+        for (const [local, path] of bindings) ctx.hookFieldAliases.set(local, { object: synthName, path })
         return containerDecl
       }
     }
@@ -7152,8 +7128,7 @@ function tryFunctionDeclBody(
         )
       }
     }
-    const refused = refusedParameter(p?.type === 'AssignmentPattern' && p.left.type === 'Identifier' ? [] : [p])
-    if (refused !== undefined) destructurePrelude.push(refusedStatement(refused.why, refused.at, ctx))
+    // Other shapes: skip.
   }
 
   // Return type annotation, if any. oxc carries it on `arrow.returnType.typeAnnotation`.
@@ -7195,14 +7170,12 @@ const EMPTY_OBJECT_LITERAL_WARNING =
 /**
  * The value a binding of type `type` starts with. `{}` for a record (`const r: Record<string, V> = {}`,
  * `signal<Record<string, V>>({})`) is an empty MAP on both targets, typed by the binding, not the Void value the
- * EMPTY-object warning is about, so that warning does not apply to it (#5022). `hasFields`: neither does it to a variable
- * whose declared type says the fields, which is made with none of them.
+ * EMPTY-object warning is about, so that warning does not apply to it (#5022).
  */
-function parseInitialOf(type: TypeIR, node: AnyNode, ctx: ParseCtx, hasFields = false): ExprIR {
+function parseInitialOf(type: TypeIR, node: AnyNode, ctx: ParseCtx): ExprIR {
   const mark = ctx.warnings.length
   const init = parseExpr(node, ctx)
-  const held = unwrapOptionalType(type)
-  if ((held.kind === 'map' || hasFields) && init.kind === 'object' && init.fields.length === 0) {
+  if (unwrapOptionalType(type).kind === 'map' && init.kind === 'object' && init.fields.length === 0) {
     const at = ctx.warnings.indexOf(EMPTY_OBJECT_LITERAL_WARNING, mark)
     if (at !== -1) ctx.warnings.splice(at, 1)
   }
@@ -7312,7 +7285,7 @@ function parseStatements(block: AnyNode, ctx: ParseCtx, scope: AnyNode = block):
         continue
       }
       const whole = `__pyDestr${ctx.hookDestructureCounter++}`
-      out.push(parseStatement(declare(stmt, 'const', { ...namedNode(declarator.id, whole), typeAnnotation: declarator.id.typeAnnotation }, declarator.init), ctx)!)
+      out.push({ kind: 'let', name: whole, expr: parseExpr(declarator.init, ctx) })
       for (const [name, path] of parts) {
         // The name of a component's hook field can be a local of this block: `parseExpr` must not read the field for it.
         ctx.hookFieldAliases.delete(name)
@@ -7693,7 +7666,7 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         return { kind: 'declare', name: declName, declaredType }
       }
       if (declaredType === undefined) return { kind: 'let', name: declName, expr: parseExpr(d.init, ctx) }
-      const init = parseInitialOf(declaredType, d.init as AnyNode, ctx, resolveObjectShape(unwrapOptionalType(declaredType), ctx) !== undefined)
+      const init = parseInitialOf(declaredType, d.init as AnyNode, ctx)
 
       return { kind: 'let', name: declName, expr: typeJsonParse(init, declaredType), declaredType }
     }
@@ -9035,8 +9008,6 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
     case 'ArrowFunctionExpression': {
       const refused = refusedParameter(node.params as AnyNode[])
       if (refused !== undefined) return refusedHere(refused.why, refused.at, ctx)
-      const opened = withOwnDefaults(node, () => `__p${ctx.destructuredParamSeq++}`)
-      if (opened !== node) return parseExpr(opened, ctx)
 
       return withoutAliases((node.params as AnyNode[] | undefined) ?? [], ctx, () => {
         // A DESTRUCTURED callback param (`.map(([k, v]) => k)` /
@@ -9048,8 +9019,8 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // An OBJECT pattern DOES lower: the parameter gets a synthesized name and each local is aliased to a read on it
         // for the body's scope (`title` → `__p0.title`), through the same scoped alias map a plugin alias uses, so a
         // nested binding of the same name still hides it. This is the commonest destructure in JSX (`<For>` items, `.map`
-        // callbacks). An alias is read at every use, so its default is a constant (`withOwnDefaults`). An ARRAY pattern keeps
-        // the warning: tuple and list access differ.
+        // callbacks). An alias is read at every use, so a default must be a constant. An ARRAY pattern keeps the warning:
+        // tuple and list access differ.
         const paramNodes = node.params as AnyNode[]
         const loweredPatterns = new Map<AnyNode, string>()
         paramNodes.forEach((p) => {
@@ -9060,7 +9031,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
             for (const [local, path] of bindings) ctx.pluginAliases.set(local, destructureAccess(synth, path))
           } else if (p.type === 'ArrayPattern' || p.type === 'ObjectPattern') {
             ctx.warnings.push(
-              `[${locOf(node, ctx)}] A destructured callback parameter (\`([a, b]) =>\` / \`({ a, ...rest }) =>\`) is not supported in native (PMTC) — take a plain parameter and read fields/indices (\`(pair) => pair.a\`). An object pattern (\`({ a, b: { c = 1 } }) =>\`) is supported.`,
+              `[${locOf(node, ctx)}] A destructured callback parameter (\`([a, b]) =>\` / \`({ a, ...rest }) =>\` / \`({ a = next() }) =>\`) is not supported in native (PMTC) — take a plain parameter and read fields/indices (\`(pair) => pair.a\`). An object pattern (\`({ a, b: { c = 1 } }) =>\`) is supported.`,
             )
           }
         })
@@ -10202,6 +10173,15 @@ const moduleInstances = (program: AnyNode): string[] =>
 
     return (declaration.declarations as AnyNode[]).flatMap((d) => (d.id?.type === 'Identifier' && unwrapTypeLayers(d.init as AnyNode | undefined)?.type === 'CallExpression' ? [d.id.name as string] : []))
   })
+
+/** `1`, `-1`, `'a'`, `` `a` ``, `true`, and a list of those. */
+function isConstantValue(value: AnyNode): boolean {
+  if (value.type === 'Literal') return ['number', 'string', 'boolean'].includes(typeof value.value)
+  if (value.type === 'TemplateLiteral') return value.expressions.length === 0
+  if (value.type === 'UnaryExpression') return value.operator !== 'delete' && isConstantValue(value.argument)
+
+  return value.type === 'ArrayExpression' && value.elements.every((el: AnyNode | null) => el !== null && isConstantValue(el))
+}
 
 /** The default of a name that is read again at every use, so it must be the same value each time. */
 const constantDefault = (value: AnyNode, ctx: ParseCtx): ExprIR | undefined => (isConstantValue(value) ? parseExpr(value, ctx) : undefined)
