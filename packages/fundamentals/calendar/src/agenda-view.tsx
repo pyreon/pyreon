@@ -6,10 +6,11 @@ import { computed, signal } from '@pyreon/reactivity'
 import type { AgendaDay } from './agenda'
 import { dayLabel, eventLabel } from './labels'
 import { daySpan } from './lanes'
-import { eventContent, newest, occurrencesByKey } from './live-event'
+import { eventContent, newest, useOccurrences } from './live-event'
 import { colorStyle } from './month-view'
 import type { ViewProps } from './month-view'
 import type { EventOccurrence } from './types'
+import { once } from './once'
 import { windowRows } from './window'
 
 /** Row sizes of the agenda in pixels (the stylesheet draws to the same numbers): a day's heading, one event, the gap after a day. */
@@ -18,8 +19,8 @@ const ROW = 44
 const GAP = 8
 
 function AgendaEvent<Meta>(props: { first: EventOccurrence<Meta>; find: () => EventOccurrence<Meta> | undefined; view: ViewProps<Meta>; date: string }): VNodeChild {
-  const calendar = props.view.calendar
-  const key = props.first.key
+  const { calendar } = once(props).view
+  const { key } = once(props).first
   const event = newest(props)
   // the days it is on (an all-day end and a midnight end are exclusive): it goes on before or after this day only inside them
   const before = computed(() => daySpan(event() as EventOccurrence).first < props.date)
@@ -41,8 +42,8 @@ function AgendaEvent<Meta>(props: { first: EventOccurrence<Meta>; find: () => Ev
 }
 
 function Day<Meta>(props: { first: AgendaDay; find: () => AgendaDay | undefined; occurrences: () => Map<string, EventOccurrence<Meta>>; view: ViewProps<Meta> }): VNodeChild {
-  const calendar = props.view.calendar
-  const date = props.first.date
+  const { calendar } = once(props).view
+  const { date } = once(props).first
   const day = newest(props)
 
   return (
@@ -63,11 +64,11 @@ function Day<Meta>(props: { first: AgendaDay; find: () => AgendaDay | undefined;
  * heights are known, so it is windowed with a binary search over the running total), so a year of events costs what a screenful does.
  */
 export function AgendaView<Meta = unknown>(props: ViewProps<Meta>): VNodeChild {
-  const calendar = props.calendar
+  const { calendar } = once(props)
   const scroll = signal(0)
   const viewport = signal(640)
   const days = computed(() => calendar.agenda())
-  const occurrences = occurrencesByKey(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
+  const occurrences = useOccurrences(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   const empty = computed(() => days().length === 0)
   const heights = computed(() => days().map((d) => HEAD + d.occurrences.length * ROW + GAP))
   const window = computed(() => windowRows(heights(), scroll(), viewport(), 2))

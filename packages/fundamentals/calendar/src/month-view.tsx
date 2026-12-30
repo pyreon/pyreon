@@ -4,10 +4,11 @@ import type { VNodeChild } from '@pyreon/core'
 import { computed, effect } from '@pyreon/reactivity'
 import type { Calendar, DayCell, MonthWeek } from './calendar-types'
 import { dayLabel } from './labels'
-import { newest, occurrencesByKey, placedEvent } from './live-event'
+import { newest, placedEvent, useOccurrences } from './live-event'
 import type { PlacedProps } from './live-event'
 import type { EventOccurrence, EventSegment, PlainDate } from './types'
 import { formatDate } from '@pyreon/format'
+import { once } from './once'
 import { attachPointer } from './pointer'
 
 export interface EventSlotContext<Meta = unknown> {
@@ -171,7 +172,8 @@ function Segment<Meta>(props: PlacedProps<Meta, EventSegment>): VNodeChild {
 }
 
 function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefined; view: ResolvedView<Meta>; occurrences: () => Map<string, EventOccurrence<Meta>> }): VNodeChild {
-  const calendar = props.view.calendar
+  const { first, view, occurrences } = once(props)
+  const { calendar } = view
   // a week belongs to two months where they meet: its days are the same, which of them are in the month is not
   const week = newest(props)
   const layout = computed(() => week().layout())
@@ -182,7 +184,7 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
 
   return (
     <div class="pcal-week" role="row" style={() => `--pyreon-calendar-lanes:${lanesCount()}`}>
-      {props.first.days.map((cell, column) => {
+      {first.days.map((cell, column) => {
         const inMonth = computed(() => week().days[column]?.inMonth ?? cell.inMonth)
 
         return (
@@ -212,10 +214,10 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
           >
             <span class="pcal-sr">{() => `${dayLabel(cell.date, calendar.locale())}${calendar.todayDate() === cell.date ? `, ${calendar.messages().today}` : ''}`}</span>
             <span class="pcal-day-head" aria-hidden="true">
-              {() => (props.view.renderDay === undefined ? formatDate(cell.date, { locale: calendar.locale(), day: 'numeric' }) : props.view.renderDay({ ...cell, inMonth: inMonth() }))}
+              {() => (view.renderDay === undefined ? formatDate(cell.date, { locale: calendar.locale(), day: 'numeric' }) : view.renderDay({ ...cell, inMonth: inMonth() }))}
             </span>
             <For each={() => layout().lanes.flat().filter((s) => s.startColumn === column)} by={(s: EventSegment) => s.key}>
-              {(segment: EventSegment) => <Segment first={segment} find={() => segments().get(segment.key)} occurrences={props.occurrences} view={props.view} />}
+              {(segment: EventSegment) => <Segment first={segment} find={() => segments().get(segment.key)} occurrences={occurrences} view={view} />}
             </For>
             {() =>
               (layout().more[column] ?? 0) > 0 ? (
@@ -226,10 +228,10 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
                   style={`--pyreon-calendar-lane:${capacity()}`}
                   onClick={(e: MouseEvent) => {
                     e.stopPropagation()
-                    ;(props.view as ResolvedView<Meta> & MonthViewProps<Meta>).onMore?.(cell.date, e.currentTarget as HTMLElement)
+                    ;(view as ResolvedView<Meta> & MonthViewProps<Meta>).onMore?.(cell.date, e.currentTarget as HTMLElement)
                   }}
                 >
-                  {() => (props.view.renderMore === undefined ? calendar.messages().more(layout().more[column] ?? 0) : props.view.renderMore(layout().more[column] ?? 0, cell.date))}
+                  {() => (view.renderMore === undefined ? calendar.messages().more(layout().more[column] ?? 0) : view.renderMore(layout().more[column] ?? 0, cell.date))}
                 </button>
               ) : null
             }
@@ -248,9 +250,9 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
  */
 export function MonthView<Meta = unknown>(props: MonthViewProps<Meta>): VNodeChild {
   const view = props
-  const calendar = props.calendar
+  const { calendar } = once(props)
   let root: HTMLElement | null = null
-  const occurrences = occurrencesByKey(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
+  const occurrences = useOccurrences(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   followCursor(
     () => root,
     () => `[data-date="${calendar.cursor().date}"]`,

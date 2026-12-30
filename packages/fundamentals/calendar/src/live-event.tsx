@@ -15,8 +15,12 @@ const sameValues = <T extends object>(a: T, b: T, except?: keyof T): boolean => 
 /** Is there nothing new to draw? A list that is loaded again has new objects with the same values. */
 const unchanged = <Meta,>(a: EventOccurrence<Meta>, b: EventOccurrence<Meta>): boolean => sameValues(a, b, 'event') && (a.event === b.event || sameValues(a.event, b.event))
 
-/** The occurrences of a list by key. One that did not change stays the same object, so only the element of an event that changed is drawn again. */
-export function occurrencesByKey<Meta>(list: () => readonly EventOccurrence<Meta>[]): () => Map<string, EventOccurrence<Meta>> {
+/**
+ * The occurrences of a list by key. One that did not change stays the same object, so only the element of an event that changed is drawn again.
+ *
+ * It is a `use…`, because it remembers: the compiler repeats `const x = f(props.y)` where the JSX reads `x`, but not the call of a `use…` or `create…`.
+ */
+export function useOccurrences<Meta>(list: () => readonly EventOccurrence<Meta>[]): () => Map<string, EventOccurrence<Meta>> {
   let last = new Map<string, EventOccurrence<Meta>>()
 
   return computed(() => {
