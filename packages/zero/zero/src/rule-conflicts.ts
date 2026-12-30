@@ -7,7 +7,7 @@
  * `/embed/admin/**` and `/embed/*`. `/docs/*` and `/**\/docs` do not agree so in `/docs/docs`: each names another segment.
  */
 import type { Parts } from './adapters/host-paths'
-import { ANY_SEGMENT, common, globOf, globParts, isWildcard, urlKinds } from './adapters/host-paths'
+import { ANY_SEGMENT, common, globOf, globParts, isWildcard, NAMES, ONE, urlKinds } from './adapters/host-paths'
 import { matchesRouteGlob, rulesWithKey } from './route-globs'
 import type { RouteRule, RouteRules } from './route-modes'
 
@@ -28,46 +28,63 @@ interface RuleConflict {
   page: string
 }
 
-const partsOf = (glob: string): Parts => globParts(glob, false)[0] ?? []
+/** A key of the table, read once. */
+interface Pattern {
+  glob: string
+  parts: Parts
+}
 
-/** An address of `glob` that none of `others` is for. */
-function addressBeside(glob: string, others: readonly string[]): string | undefined {
-  const kinds = urlKinds([glob, ...others].map(partsOf), 1000)
+const patternOf = (parts: Parts): Pattern => ({ glob: globOf(parts), parts })
+
+/** An address of `glob` that none of `others` is for. Those that share nothing with it say nothing here. */
+function addressBeside({ glob, parts }: Pattern, others: readonly Pattern[]): string | undefined {
+  const near: Pattern[] = []
+  for (const other of others) {
+    const shared = common(parts, other.parts)
+    if (shared.some((both) => globOf(both) === glob)) return undefined
+    if (shared.length > 0) near.push(other)
+  }
+  const isFree = (url: string): boolean => matchesRouteGlob(glob, url) && !near.some((other) => matchesRouteGlob(other.glob, url))
+  // Mostly it is the shortest one.
+  const shortest = `/${parts.filter((part) => part !== NAMES).map((part) => (part === ONE ? 'page' : part)).join('/')}`
+  if (isFree(shortest)) return shortest
+  const kinds = urlKinds([parts, ...near.map((other) => other.parts)], 1000)
   // Too many to look at: only one that is for all of `glob` counts then.
-  if (kinds === null) return others.length > 1 && others.some((other) => isInside(glob, other)) ? undefined : glob
-  const urls = [...kinds.map((url) => url.replaceAll(ANY_SEGMENT, 'page')), ...kinds]
+  if (kinds === null) return near.length > 1 && near.some((other) => addressBeside({ glob, parts }, [other]) === undefined) ? undefined : glob
 
-  return urls.find((url) => matchesRouteGlob(glob, url) && !others.some((other) => matchesRouteGlob(other, url)))
+  return [...kinds.map((url) => url.replaceAll(ANY_SEGMENT, 'page')), ...kinds].find(isFree)
 }
 
 /** Whether every address of `inner` is one of `outer`. */
-const isInside = (inner: string, outer: string): boolean => addressBeside(inner, [outer]) === undefined
+const isInside = (inner: Pattern, outer: Pattern): boolean => addressBeside(inner, [outer]) === undefined
 
-/** The addresses of both globs, as few globs as say it. */
-function sharedGlobs(a: string, b: string): string[] {
-  const all = [...new Set(common(partsOf(a), partsOf(b)).map(globOf))]
+/** As few of `all` as are for the same addresses. */
+const fewest = (all: readonly Pattern[]): Pattern[] =>
+  all.filter((one, i) => !all.some((other, k) => k !== i && isInside(one, other) && (k < i || !isInside(other, one))))
 
-  return all.filter((glob, i) => !all.some((other, k) => k !== i && isInside(glob, other) && (k < i || !isInside(other, glob))))
+/** What `winner` and `other` share: `clear` are the addresses in which `winner` has a name in every place where `other` has one, `pages` the rest. */
+function unclearPages(winner: Parts, other: Parts): { pages: Pattern[]; clear: Pattern[] } {
+  const clear = common(winner, other, (its, theirs) => its === theirs || isWildcard(theirs)).map(patternOf)
+  const known = new Set(clear.map(({ glob }) => glob))
+  const shared = new Map(common(winner, other).map((parts) => [globOf(parts), patternOf(parts)]))
+
+  return { pages: fewest([...shared.values()].filter(({ glob }) => !known.has(glob))), clear }
 }
-
-/** The addresses in which `winner` has a name in every place where `other` has one. */
-const clearGlobs = (winner: string, other: string): string[] =>
-  common(partsOf(winner), partsOf(other), (its, theirs) => its === theirs || isWildcard(theirs)).map(globOf)
 
 const textOf = (value: unknown): string => JSON.stringify([value].flat().sort())
 
 /** Exported for the tests. */
 export function ruleConflicts(rules: RouteRules | undefined, key: RuleKey): RuleConflict[] {
-  const ranked = rulesWithKey(rules, key)
+  const ranked = rulesWithKey(rules, key).map(({ glob, value }) => ({ glob, parts: globParts(glob, false)[0] ?? [], text: textOf(value) }))
 
   return ranked.flatMap((winner, i) =>
     ranked.slice(i + 1).flatMap((other): RuleConflict[] => {
-      if (textOf(winner.value) === textOf(other.value)) return []
-      const settled = [...clearGlobs(winner.glob, other.glob), ...ranked.slice(0, i).map((rule) => rule.glob)]
-      const open = sharedGlobs(winner.glob, other.glob).flatMap((glob) => {
-        const page = addressBeside(glob, settled)
+      if (winner.text === other.text) return []
+      const { pages, clear } = unclearPages(winner.parts, other.parts)
+      const open = pages.flatMap((pattern) => {
+        const page = addressBeside(pattern, [...clear, ...ranked.slice(0, i)])
 
-        return page === undefined ? [] : [{ glob, page }]
+        return page === undefined ? [] : [{ glob: pattern.glob, page }]
       })
 
       return open[0] === undefined ? [] : [{ key, winner: winner.glob, other: other.glob, shared: open.map(({ glob }) => glob), page: open[0].page }]

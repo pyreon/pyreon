@@ -372,12 +372,16 @@ function stopForLostList(plan: SecurityPlan, own: OwnHeaders, kinds: readonly st
     return around.length === 0 ? [] : [{ scope, isWhole: setsAgain || around.some(({ glob }) => glob !== scope.glob) }]
   })
   const replaced = pasted.filter(({ isWhole }) => isWhole || file.lastWins === true).flatMap(({ scope }) => scope.urls)
-  const unclear = unclearAt(policies, replaced)
+  // A printed policy would come back below a rule that removes it for pages zero cannot tell.
+  const removals = policies.filter(
+    (line, i) => line.value === null && !isCertain(line) && pasted.some(({ scope }) => scope.open.some((url) => mayMatch(line, url) && policies.slice(0, i).some((above) => above.value !== null && above.on.test(url)))),
+  )
+  const unclear = [...unclearAt(policies, replaced), ...removals]
   const printed = pasted.map((paths) => pastedRules(plan, own, file, kinds, paths))
   const crossing = [...new Set(printed.flatMap((it) => it.crossing))]
   const reason =
     unclear.length > 0
-      ? `it takes the place of the policy for ${pathsOf(unclear)}, and zero cannot tell which pages that one is for`
+      ? `it takes the place of the rule for ${pathsOf(unclear)}, and zero cannot tell which pages that one is for`
       : crossing.length > 0
         ? `the rules for ${crossing.join(', ')} have too many pages in common, and what two of them share needs a rule of its own. Use fewer of them`
         : null
