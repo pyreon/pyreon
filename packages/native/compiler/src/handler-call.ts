@@ -283,7 +283,7 @@ export function calledWithItems(e: Extract<ExprIR, { kind: 'call' }>, scope: Han
   const given = CALLED_WITH_ITEMS.has(property) ? 1 : CALLED_WITH_TWO.has(property) ? 2 : 0
   if (given === 0) return e
   const fn = plainFunction(e.args[0]!)
-  const withFunction = (made: ExprIR): typeof e => ({ ...e, args: [made, ...e.args.slice(1)] })
+  const withFunction = (made: ExprIR): typeof e => withFactsOf(e, { ...e, args: [made, ...e.args.slice(1)] })
   if (fn.kind === 'arrow') {
     const named = namingAll(fn, given)
     // A `Map` gives its callback a value and a key, and a method of the app what its type says.
