@@ -45,9 +45,8 @@ describe('appSettings', () => {
 
   it('takes every key but the named ones, of the config and of `environments.ssr`', () => {
     expect(Object.keys(appSettings(all)).sort()).toEqual([...CROSSES].sort())
-    const { ssr } = appSettings({ environments: { ssr: { ...all, keepProcessEnv: true } } }).environments
-    expect(Object.keys(ssr)).toContain('keepProcessEnv')
-    expect(Object.keys(ssr)).not.toEqual(expect.arrayContaining(['build']))
+    const { environments } = appSettings({ environments: { ssr: { build: {}, dev: {}, input: 'a.js', keepProcessEnv: true, resolve: { dedupe: ['a'] } } } })
+    expect(environments).toEqual({ ssr: { keepProcessEnv: true, resolve: { dedupe: ['a'] } } })
   })
 
   it('takes a key that Vite does not have yet', () => {

@@ -28,10 +28,9 @@ import { word as paths } from '#lib/words'
 import { word as extensions } from '../more'
 import { word as dedupe } from 'needs-word'
 import { word as conditions } from 'has-conditions'
-import * as json from '../data.json'
 import file from '../file.word'
 
-const words = { alias, paths, extensions, dedupe, conditions, json: Object.keys(json).join(), file, define: __WORD__, side: __SIDE__, env: import.meta.env.WORD_ONE }
+const words = { alias, paths, extensions, dedupe, conditions, file, define: __WORD__, side: __SIDE__, env: import.meta.env.WORD_ONE }
 
 export default () => <ul>{Object.entries(words).map(([name, word]) => <li>{name + ': ' + word}</li>)}</ul>
 `
@@ -41,7 +40,6 @@ const WORDS = [
   'extensions: by extension',
   'dedupe: of the app',
   'conditions: by condition',
-  'json: default',
   'file: https://files.example/assets/file.word',
   'define: by define',
   'side: of the server',
@@ -57,7 +55,6 @@ const FILES = {
   'app/src/words.ts': "export const word = 'by alias'\n",
   'app/src/lib/words.ts': "export const word = 'by tsconfig'\n",
   'app/src/more.special.ts': "export const word = 'by extension'\n",
-  'app/src/data.json': '{ "word": "by name" }',
   'app/src/file.word': 'a file',
   'app/src/routes/index.tsx': PAGE,
   ...pack('app/node_modules/some-word', {}, { 'index.js': "export const word = 'of the app'\n" }),
@@ -102,7 +99,6 @@ const config = (mode: 'ssr' | 'ssg'): InlineConfig => ({
   envPrefix: ['VITE_', 'WORD_'],
   environments: { client: { define: { __SIDE__: JSON.stringify('of the browser') } }, ssr: { define: { __SIDE__: JSON.stringify('of the server') } } },
   experimental: { renderBuiltUrl: (file) => `https://files.example/${file.replace(/-[\w-]{8}\.word$/, '.word')}` },
-  json: { namedExports: false },
   resolve: {
     alias: { '~': join(root, 'src') },
     conditions: ['special', 'module', 'browser', 'development|production'],

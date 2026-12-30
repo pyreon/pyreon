@@ -49,16 +49,20 @@ const PACKAGES = { external: true, noExternal: true }
 const together = <T>(lists: readonly (T | T[] | true | undefined)[]): T[] | true =>
   lists.includes(true) ? true : (lists as (T | T[] | undefined)[]).flatMap((list) => list ?? [])
 
-export type AppSettings = ReturnType<typeof appSettings>
+type ForTheServer<T> = Omit<T, keyof typeof NOT_FOR_THE_SERVER>
+
+export interface AppSettings extends ForTheServer<InlineConfig> {
+  ssr: Omit<NonNullable<InlineConfig['ssr']>, 'external' | 'noExternal'> & { external: string[] | true; noExternal: (string | RegExp)[] | true }
+}
 
 /**
  * What the second Vite gets of `config`. Vite lets an app say the same in up to
  * three places, for all sides and for the server. Where the second Vite has a
  * value of its own to add, this makes one place of them.
  */
-export function appSettings(config: InlineConfig) {
+export function appSettings(config: InlineConfig): AppSettings {
   const forAll = without(config, NOT_FOR_THE_SERVER)
-  const forServer: Omit<EnvironmentOptions, keyof typeof NOT_FOR_THE_SERVER> = without(config.environments?.ssr ?? {}, NOT_FOR_THE_SERVER)
+  const forServer: ForTheServer<EnvironmentOptions> = without(config.environments?.ssr ?? {}, NOT_FOR_THE_SERVER)
   const places = [config.resolve, config.ssr, forServer.resolve]
 
   return {
