@@ -14,7 +14,7 @@
  * a case literal directly, any other String by a lookup of its raw value (`enumFromRawValue`).
  */
 import { madeIdentifier } from './binding'
-import { inferType, isNearerName, isTextOfEnum, namedEnum, spellsEnumCase, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { inferType, isNearerName, isTextOfEnum, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
 import type { ExprIR, TypeIR } from './types'
 

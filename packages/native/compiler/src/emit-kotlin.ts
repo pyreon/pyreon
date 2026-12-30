@@ -6898,7 +6898,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       return `(${fields})`
     }
     case 'paren':
-      return `(${emitKotlinExpr(e.inner, indent)})`
+      // A `??` has parentheses of its own.
+      return (e.inner.kind === 'logical' && e.inner.op === '??' ? kotlinEnumOrText(e.inner, indent) : undefined) ?? `(${emitKotlinExpr(e.inner, indent)})`
   }
 }
 

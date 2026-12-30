@@ -8359,7 +8359,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `(${fields})`
     }
     case 'paren':
-      return `(${emitSwiftExpr(e.inner, indent)})`
+      // A `??` has parentheses of its own.
+      return (e.inner.kind === 'logical' && e.inner.op === '??' ? swiftEnumOrText(e.inner, indent) : undefined) ?? `(${emitSwiftExpr(e.inner, indent)})`
   }
 }
 
