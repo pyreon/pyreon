@@ -7,7 +7,7 @@
 
 import { type AttrIR, bindingOf, type JsxElementIR, type JsxElementRewrite, type JsxRewriteContext } from '@pyreon/native-compiler/plugin-api'
 import type * as Web from '../index'
-import type { AccessibilityRole, HtmlPassthroughProps } from '../types/shared'
+import type { HtmlPassthroughProps } from '../types/shared'
 
 /** The components of the package that draw something. The platform branches hold children and nothing else. */
 type Primitive = {
@@ -70,12 +70,12 @@ export const ATTRIBUTES = {
 
 /** What every primitive takes besides its own; the shapes of a canvas and a tab take none of them. */
 const SHARED = {
-  accessibilityHidden: 'literal',
+  accessibilityHidden: 'value',
   accessibilityLabel: 'value',
-  accessibilityRole: 'literal',
+  accessibilityRole: 'value',
   class: 'web',
   id: 'web',
-  role: 'literal',
+  role: 'value',
   rotate: 'value',
   scale: 'value',
   style: 'value',
@@ -85,32 +85,8 @@ const SHARED = {
 
 const WITHOUT_SHARED: ReadonlySet<string> = new Set<Drawn>(['CanvasCircle', 'CanvasLine', 'CanvasPath', 'CanvasRect', 'CanvasText', 'Tab'])
 
-/** The shared ones that iOS and Android do not have yet on this primitive. */
-const SHARED_MISSING: { readonly [K in Drawn]?: readonly (Shared | 'data-testid')[] } = {
-  Link: ['accessibilityRole', 'style'],
-  Modal: ['accessibilityRole', 'style'],
-  TransitionGroup: ['accessibilityHidden', 'accessibilityLabel', 'accessibilityRole', 'data-testid', 'rotate', 'scale', 'style', 'translateX', 'translateY'],
-}
-
 /** They do not read the layout attributes at all. A canvas shape and a tab have nothing around them, a modal is not in the page. */
 const WITHOUT_LAYOUT: ReadonlySet<string> = new Set([...WITHOUT_SHARED, 'Link', 'Modal', 'TransitionGroup'])
-
-/** With one of these a transition on Android is drawn without the attributes that are not about the animation. */
-const TIMING = ['duration', 'easing', 'enterDuration', 'enterEasing', 'leaveDuration', 'leaveEasing']
-
-/**
- * A `<Modal>` on iOS, and a `<Transition>` with a timing on Android, do not put these anywhere yet. The other platform does, so
- * the attribute stays.
- */
-function missingOnOne(primitive: Drawn, name: string, nativeName: string, el: JsxElementIR, ctx: JsxRewriteContext): string | undefined {
-  const isShared = nativeName in LAYOUT || (nativeName in SHARED && nativeName !== 'id' && nativeName !== 'class')
-  const rest = 'so it leaves it out. Write it on a `<Stack>` inside.'
-  if (primitive === 'Modal') return isShared ? `iOS does not have \`${name}\` here yet, ${rest}` : undefined
-  if (primitive !== 'Transition' || !(isShared || name === 'data-testid')) return undefined
-  const timing = el.attrs.find((attr) => attr.kind === 'attr' && TIMING.includes(attr.name) && ctx.writtenValue(attr.value) !== undefined)
-
-  return timing?.kind === 'attr' ? `Android does not have \`${name}\` here yet together with \`${timing.name}\`, ${rest}` : undefined
-}
 
 /** An event that iOS and Android read under a second name, on an element without the first. */
 const SECOND_NAMES: { readonly [K in Drawn]?: Readonly<Record<string, string>> } = {
@@ -186,8 +162,16 @@ type Attribute = Exclude<AttrIR, { kind: 'spread' }>
 /** The web's spellings of what every primitive takes. */
 const WEB_NAMES: Readonly<Record<string, Shared>> = { 'aria-hidden': 'accessibilityHidden', 'aria-label': 'accessibilityLabel', role: 'accessibilityRole' }
 
-/** The ARIA roles that `accessibilityRole` has. */
-const ROLES: Readonly<Record<string, AccessibilityRole>> = { button: 'button', heading: 'header', image: 'image', img: 'image' }
+/** The ARIA roles that iOS and Android have. */
+const ROLES: ReadonlySet<string> = new Set(['button', 'heading', 'image', 'img'])
+
+/** The roles written in `value`, also in a choice, that iOS and Android do not have. */
+function foreignRoles(value: Extract<AttrIR, { kind: 'attr' }>['value'], ctx: JsxRewriteContext): string[] {
+  if (value.kind === 'ternary') return [...foreignRoles(value.then, ctx), ...foreignRoles(value.otherwise, ctx)]
+  const written = ctx.writtenValue(value)
+
+  return written === undefined || ROLES.has(String(written)) ? [] : [String(written)]
+}
 
 /** The parser keeps `onClick` as `click`. These are the events people write from habit, so that a message has the name as it is written. */
 const EVENTS = [
@@ -201,14 +185,11 @@ function writtenName(attr: Attribute, known: readonly string[]): string {
   return [...known, ...EVENTS].find((name) => name.toLowerCase() === `on${attr.name}`) ?? `on${attr.name.charAt(0).toUpperCase()}${attr.name.slice(1)}`
 }
 
-/** A web spelling under its native name. In a browser `aria-hidden="false"` hides nothing, although the text is not empty. */
-function nativeSpelling(attr: Attribute, role: AccessibilityRole | undefined): Attribute {
+/** A web spelling under its native name. */
+function nativeSpelling(attr: Attribute): Attribute {
   const name = attr.kind === 'attr' ? WEB_NAMES[attr.name] : undefined
-  if (attr.kind === 'event' || name === undefined) return attr
-  if (name === 'accessibilityRole' && role !== undefined) return { ...attr, name, value: { kind: 'literal', value: role } }
-  if (name === 'accessibilityHidden' && attr.value.kind === 'literal') return { ...attr, name, value: { kind: 'literal', value: String(attr.value.value) === 'true' } }
 
-  return { ...attr, name }
+  return name === undefined ? attr : { ...attr, name }
 }
 
 /** What the emitters get, and what the build says. An attribute with a message only is left out. */
@@ -219,21 +200,24 @@ function lowerAttribute(attr: Attribute, primitive: Drawn, el: JsxElementIR, ctx
   const known = Object.keys(readings)
   const name = writtenName(attr, known)
   const written = attr.kind === 'attr' ? ctx.writtenValue(attr.value) : undefined
-  const role = name === 'role' ? ROLES[String(written)] : undefined
-  if (name === 'role' && written !== undefined && role === undefined) {
-    return { problem: `\`role="${written}"\` has no form on iOS and Android, so they leave it out. They have \`button\`, \`heading\` and \`img\`.` }
-  }
+  const native = nativeSpelling(attr)
+  const foreign = name === 'role' && attr.kind === 'attr' ? foreignRoles(attr.value, ctx) : []
+  if (foreign.length > 0) {
+    const roles = foreign.map((role) => `\`role="${role}"\``).join(' and ')
+    const problem = `${roles} ${foreign.length > 1 ? 'have' : 'has'} no form on iOS and Android, so they leave it out. They have \`button\`, \`heading\` and \`img\`.`
 
-  const native = nativeSpelling(attr, role)
+    // The other role of a choice still arrives.
+    return written === undefined ? { attr: native, problem } : { problem }
+  }
   const nativeName = WEB_NAMES[name] ?? name
-  if (SHARED_MISSING[primitive]?.some((missing) => missing === nativeName) === true || readings[nativeName] === 'missing') {
+  if (readings[nativeName] === 'missing') {
     return { problem: `iOS and Android do not have \`${name}\` here yet, so they leave it out.` }
   }
   if (readings[nativeName] === 'literal' && written === undefined) {
     return { problem: `\`${name}\` does not follow a signal on iOS and Android yet: they take a value that is written out, and leave this one out. To change it while the app runs, choose between two elements with \`<Show>\`.` }
   }
   if (readings[nativeName] !== undefined || name.startsWith('data-') || name === 'id' || name === 'class' || name === 'key' || name === 'children' || arrivesUntyped(primitive, name, el)) {
-    return { attr: native, problem: missingOnOne(primitive, name, nativeName, el, ctx) }
+    return { attr: native }
   }
   // A hook of a package can hand out a `ref`, and the plugin of that package lowers it.
   if (name === 'ref' && attr.kind === 'attr' && attr.value.kind !== 'arrow') return { attr }

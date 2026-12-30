@@ -745,6 +745,9 @@ object Modifier {
   // Mirrors the real signature EXACTLY (not a superset).
   @Suppress("UNUSED_PARAMETER")
   fun clearAndSetSemantics(properties: SemanticsPropertyReceiver.() -> Unit): Modifier = this
+  // androidx.compose.ui.Modifier.then, for a modifier that a condition decides.
+  @Suppress("UNUSED_PARAMETER")
+  infix fun then(other: Modifier): Modifier = this
   // PR-3.4 — alpha for KeepAlive visibility-preservation. Real
   // Compose ships it from androidx.compose.ui.draw; same call shape.
   @Suppress("UNUSED_PARAMETER")

@@ -68,7 +68,7 @@ Every primitive except `WebView`, `Tab` and the shapes of a `Canvas` accepts the
 | Prop | Web | iOS | Android |
 | --- | --- | --- | --- |
 | `aria-label` or `accessibilityLabel` | `aria-label` | `.accessibilityLabel(…)` | `semantics { contentDescription = … }` |
-| `aria-hidden` or `accessibilityHidden` | `aria-hidden="true"` | `.accessibilityHidden(true)` | `clearAndSetSemantics { }` |
+| `aria-hidden` or `accessibilityHidden` | `aria-hidden="true"` | `.accessibilityHidden(…)` | `clearAndSetSemantics { }` |
 | `role` (`button`, `heading`, `img`) or `accessibilityRole` (`'button' \| 'image' \| 'header'`) | `role` | `.accessibilityAddTraits(.isButton / .isImage / .isHeader)` | `semantics { role = … }` / `heading()` |
 | `data-testid` | attribute | `.accessibilityIdentifier(…)` | `Modifier.testTag(…)` |
 | `style` | inline style | the properties that SwiftUI has | the properties that Compose has |
@@ -78,9 +78,8 @@ Every primitive except `WebView`, `Tab` and the shapes of a `Canvas` accepts the
 Since 0.63 `aria-label`, `aria-hidden` and `role` work on all three targets, and
 `role` also replaces the one that `<Press>` and `<Toggle>` set on the web.
 Write whichever spelling you like: where an element has both, the one of the web
-wins on every target. A label can be a signal read. `aria-hidden` and `role` do
-not follow a signal on iOS and Android yet: there they take a value that is
-written out, a literal or a constant of the file.
+wins on every target. All three can be a signal read. On a `<Modal>` they are
+about the dialog, so they are there while it is open.
 
 `data-*`, `id` and `class` are for the tests, the scripts and the styles of a
 page. They do nothing on iOS and Android, and the build does not mention them.

@@ -1,7 +1,7 @@
 // An attribute of a primitive either reaches iOS and Android, or the build says that it does not and where it is written.
 import { describe, expect, it } from 'vitest'
 import { ATTRIBUTES } from '../../../../core/primitives/src/native-plugin/attributes'
-import { transform } from './first-party-plugins'
+import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 type Primitive = keyof typeof ATTRIBUTES
 type Target = 'swift' | 'kotlin'
@@ -162,11 +162,26 @@ describe('every attribute of every primitive', () => {
   }
 })
 
-describe('a <Transition> with a duration', () => {
-  it.each(TARGETS)('on %s: the shared attributes change the output, or a warning names them', (target) => {
-    const all = cases('Transition').filter(({ name }) => name in SHARED).map((c) => ({ ...c, together: ['duration={700}'] }))
-    expect(all.length).toBeGreaterThan(8)
-    expect(silent('Transition', all, target)).toEqual([])
+describe('what every primitive takes reaches both platforms', () => {
+  const shapes: readonly (readonly [Primitive, string])[] = [
+    ['Modal', ''], ['Link', ''], ['TransitionGroup', ''], ['Transition', ''], ['Transition', 'duration={700}'], ['Transition', 'leaveEasing="linear"'],
+  ]
+
+  it.each(shapes)('<%s %s>', (primitive, beside) => {
+    const together = beside === '' ? [] : [beside]
+    for (const [name, value] of Object.entries(SHARED)) {
+      const attribute = element(primitive, [...together, `${name}=${value}`])
+      const [before, now] = [emitted(element(primitive, together)), emitted(attribute)]
+      expect(now[0], `${name} on iOS`).not.toBe(before[0])
+      expect(now[1], `${name} on Android`).not.toBe(before[1])
+      expect(messages(attribute)).toEqual([])
+    }
+  })
+
+  it('a modal says it on the content, which is there while the modal is open', () => {
+    const [ios, android] = emitted('<Modal open={b()} onClose={() => b.set(false)} aria-label="Settings" data-testid="m"><Text>a</Text></Modal>')
+    expect(ios).toMatch(/\.sheet\(isPresented: \$b\) \{\n\s+VStack \{\n\s+Text\("a"\)\n\s+\}\.accessibilityElement\(children: \.contain\)\.accessibilityIdentifier\("m"\)\.accessibilityLabel\("Settings"\)\n/)
+    expect(android).toMatch(/Dialog\(onDismissRequest = .*\) \{\n\s+Box\(modifier = Modifier\.testTag\("m"\)\.semantics \{ this\.contentDescription = "Settings" \}\) \{/)
   })
 })
 
@@ -217,6 +232,7 @@ describe('the spellings of the web', () => {
   it('aria-hidden is accessibilityHidden, and "false" hides nothing', () => {
     for (const value of ['', '="true"', '={true}', '={"true"}']) same(`aria-hidden${value}`, 'accessibilityHidden')
     for (const value of ['="false"', '={false}']) same(`aria-hidden${value}`, '')
+    same('aria-hidden={HIDE}', 'accessibilityHidden', "const HIDE = 'true'")
   })
 
   it('role is accessibilityRole where that has the role', () => {
@@ -252,7 +268,8 @@ describe('a warning says where, what and what to write instead', () => {
     ['<Text hidden>a</Text>', '<Text>: there is no attribute `hidden`, so iOS and Android leave it out. Put the element into `<Show when={…}>`.'],
     ['<Stack paddng={2}>{s()}</Stack>', '<Stack>: there is no attribute `paddng`, so iOS and Android leave it out. Did you mean `padding`?'],
     ['<Canvas width={9} height={9}><Canvas.Rect x={1} y={1} width={2} height={2} strokeWith={2} /></Canvas>', '<Canvas.Rect>: there is no attribute `strokeWith`, so iOS and Android leave it out. Did you mean `strokeWidth`?'],
-    ['<Modal open={b()} onClose={() => b.set(false)} style={{ padding: 8 }}><Text>a</Text></Modal>', '<Modal>: iOS and Android do not have `style` here yet, so they leave it out.'],
+    ["<Text role={b() ? 'button' : 'navigation'}>a</Text>", '<Text>: `role="navigation"` has no form on iOS and Android, so they leave it out. They have `button`, `heading` and `img`.'],
+    ["<Text role={b() ? 'tab' : 'navigation'}>a</Text>", '<Text>: `role="tab"` and `role="navigation"` have no form on iOS and Android, so they leave it out. They have `button`, `heading` and `img`.'],
   ])('%s', (jsx, message) => {
     expect(messages(jsx)).toEqual([message])
   })
@@ -261,17 +278,6 @@ describe('a warning says where, what and what to write instead', () => {
     const modal = (more: string): string => element('Modal', more === '' ? [] : [more])
     expect(messages(modal('padding={2}'))).toEqual(['<Modal>: there is no attribute `padding`, so iOS and Android leave it out. Write it on a `<Stack>` inside.'])
     expect(emitted(modal('padding={2}'))).toEqual(emitted(modal('')))
-  })
-
-  it('names the platform when one of them has the attribute', () => {
-    const only = (tag: string, platform: string, name: string, beside = ''): string => `<${tag}>: ${platform} does not have \`${name}\` here yet${beside}, so it leaves it out. Write it on a \`<Stack>\` inside.`
-    for (const [name, value] of Object.entries({ 'aria-label': '"L"', 'aria-hidden': '{true}', accessibilityLabel: '{s()}', scale: '{2}', translateX: '{b() ? 1 : 2}' })) {
-      expect(messages(element('Modal', [`${name}=${value}`]))).toEqual([only('Modal', 'iOS', name)])
-      expect(messages(element('Transition', ['duration={700}', `${name}=${value}`]))).toEqual([only('Transition', 'Android', name, ' together with `duration`')])
-      expect(messages(element('Transition', [`${name}=${value}`]))).toEqual([])
-    }
-    expect(messages(element('Transition', ['leaveEasing="linear"', 'data-testid="x"']))).toEqual([only('Transition', 'Android', 'data-testid', ' together with `leaveEasing`')])
-    expect(messages(element('Modal', ['data-testid="x"']))).toEqual([])
   })
 
   it('names the file, the line and the column', () => {
@@ -295,19 +301,56 @@ describe('a warning says where, what and what to write instead', () => {
   })
 })
 
-describe('a value that has to be written out', () => {
-  const OUT = (name: string): string =>
-    `<Text>: \`${name}\` does not follow a signal on iOS and Android yet: they take a value that is written out, and leave this one out. To change it while the app runs, choose between two elements with \`<Show>\`.`
-
+describe('aria-hidden and role follow what can change', () => {
   it.each([
-    ['a signal', 'aria-hidden={b()}', 'aria-hidden', ''],
-    ['a prop', 'accessibilityHidden={props.off}', 'accessibilityHidden', ''],
-    ['a choice', "role={b() ? 'button' : 'img'}", 'role', ''],
-    ['a property of an object', 'accessibilityHidden={T.hide}', 'accessibilityHidden', 'const T = { hide: true }'],
-    ['a variable', 'accessibilityHidden={HIDE}', 'accessibilityHidden', 'let HIDE = true'],
-    ['an expression', 'accessibilityHidden={HIDE}', 'accessibilityHidden', 'const HIDE = !false'],
-  ])('%s is named', (_, attribute, name, more) => {
-    expect(messages(`<Text ${attribute}>a</Text>`, more)).toEqual([OUT(name)])
+    ['a signal', 'aria-hidden={b()}', '', '.accessibilityHidden(b)', '.then(if (b) Modifier.clearAndSetSemantics { } else Modifier)'],
+    ['an accessor', 'aria-hidden={() => b()}', '', '.accessibilityHidden(b)', '.then(if (b) Modifier.clearAndSetSemantics { } else Modifier)'],
+    ['a prop', 'accessibilityHidden={props.off}', '', '.accessibilityHidden(off)', '.then(if (off) Modifier'],
+    ['a text, as the web reads it', 'aria-hidden={s()}', '', '.accessibilityHidden(s == "true")', '.then(if (s == "true") Modifier'],
+    ['a choice of roles', "role={b() ? 'button' : 'img'}", '', '.accessibilityAddTraits((b ? .isButton : .isImage))', '.semantics { if (b) { this.role = Role.Button } else { this.role = Role.Image } }'],
+    ['a role or none', "accessibilityRole={b() ? 'header' : undefined}", '', '.accessibilityAddTraits((b ? .isHeader : []))', '.semantics { if (b) { heading() } else {  } }'],
+    ['a role that is a text', 'role={s()}', '', '.accessibilityAddTraits((["button": AccessibilityTraits.isButton, "header": .isHeader, "heading": .isHeader, "image": .isImage, "img": .isImage]["\\(s)"] ?? []))', '.semantics { when ("${s}") { "button" -> { this.role = Role.Button }; "header" -> { heading() }'],
+  ])('%s', (_, attribute, more, swift, kotlin) => {
+    const jsx = `<Text ${attribute}>a</Text>`
+    expect(messages(jsx, more)).toEqual([])
+    const [ios, android] = emitted(jsx, more)
+    expect(ios).toContain(swift)
+    expect(android).toContain(kotlin)
+  })
+
+  it('what they emit compiles, beside a prop with the name of the platform', () => {
+    const source = `import { signal } from '@pyreon/reactivity'
+import { Link, Modal, Stack, Text, Transition, TransitionGroup } from '@pyreon/primitives'
+type Role = 'button' | 'heading'
+export function Card(props: { role?: Role; contentDescription: string; off?: boolean; hide: 'true' | 'false' }) {
+  const b = signal(false)
+  return (
+    <Stack aria-label={props.contentDescription} role={props.role} aria-hidden={props.off}>
+      <Text role={b() ? 'heading' : 'img'} aria-hidden={props.hide}>a</Text>
+      <Text role={b() ? 'heading' : undefined} aria-hidden={!b()}>a</Text>
+      <Text role="button" aria-label="b">a</Text>
+      <Modal open={b()} onClose={() => b.set(false)} aria-label="Settings" role="img" scale={2} style={{ padding: 8 }}><Text>a</Text><Text>b</Text></Modal>
+      <Link to="/a" role={b() ? 'button' : 'img'} style={{ padding: 8 }} translateX={3}>a</Link>
+      <Transition show={b()} duration={700} aria-label="c" aria-hidden={b()}><Text>a</Text></Transition>
+      <Transition show={b()} leaveEasing="linear" data-testid="t"><Text>a</Text></Transition>
+      <TransitionGroup aria-label="d" rotate={9}><Text>a</Text></TransitionGroup>
+    </Stack>
+  )
+}`
+    const swift = transform(source, { target: 'swift' })
+    const kotlin = transform(source, { target: 'kotlin' })
+    expect([...swift.warnings, ...kotlin.warnings]).toEqual([])
+    const [ios, android] = [validateSwiftWithStubs(swift.code), validateKotlin(kotlin.code)]
+    if (!ios.skipped) expect(ios.error ?? '').toBe('')
+    if (!android.skipped) expect(android.error ?? '').toBe('')
+  }, 300_000)
+})
+
+describe('a value that has to be written out', () => {
+  it('is named where it is not', () => {
+    expect(messages("<Scroll axis={b() ? 'horizontal' : 'vertical'}><Text>a</Text></Scroll>")).toEqual([
+      '<Scroll>: `axis` does not follow a signal on iOS and Android yet: they take a value that is written out, and leave this one out. To change it while the app runs, choose between two elements with `<Show>`.',
+    ])
   })
 
   it('a constant is written out, in the file and in the component', () => {
