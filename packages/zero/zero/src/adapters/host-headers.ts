@@ -19,7 +19,7 @@
  * The app's own host file wins, path by path (`own-host-files.ts`): where it
  * sets a header, that is the only one; everywhere else it is ours.
  */
-import { globSegments } from '../route-globs'
+import { globSegments, matchesRouteGlob, matchesServedPath, readablePath } from '../route-globs'
 import type { FrameHeaders, SecurityPlan } from '../security-headers'
 import { frameAncestorsIn, frameOf, missingHeaders, resolveSecurity } from '../security-headers'
 import type { ZeroConfig } from '../types'
@@ -63,39 +63,53 @@ const withoutAncestors = (policy: string): string =>
   policy.split(';').filter((directive) => directive.trim() !== '' && frameAncestorsIn(directive) === null).join(';').trim()
 
 /**
- * The policies that a file has for one form of an address, as one value for another form. A browser takes only what all
- * policies of a value allow, so of their `frame-ancestors` one stays, the last: the most specific rule of a file is its last.
- *
- * A stopped build prints lines that repeat a policy of the file with a list, and for a page with `frame: false` once more
- * without one. So a list of a policy that is only there with it, the file's own, comes first, and below such a line without a
- * list the printed ones do not count.
+ * The frames of the lines that a stopped build can print for `path`: of the keys for this page, or for its file by name. The
+ * one of `security` is printed when it is a list, and for the files that a line for other pages takes with it (`filesTaken`).
  */
-function policyOfForm(values: readonly string[], frame: FrameHeaders): string {
-  const policiesOf = (value: string): string[] => value.split(',').map((policy) => policy.trim())
-  const policies = values.flatMap(policiesOf)
-  const isListed = (policy: string): boolean => frameAncestorsIn(policy) !== null
-  const bare = new Set(policies.filter((policy) => !isListed(policy)).map(withoutAncestors))
-  const above = values.slice(0, -1).flatMap(policiesOf).map(withoutAncestors)
-  const isForAll =
-    frame.xfo === null && frame.ancestors === null && policiesOf(values.at(-1) ?? '').every((policy) => !isListed(policy) && above.includes(withoutAncestors(policy)))
-  const own = policies.findLastIndex((policy) => isListed(policy) && !bare.has(withoutAncestors(policy)))
-  const decides = own !== -1 || isForAll ? own : policies.findLastIndex(isListed)
+const framesFor = (plan: SecurityPlan, path: string): FrameHeaders[] => [
+  ...(plan.frame.xfo === null || path.endsWith('/index.html') ? [plan.frame] : []),
+  ...plan.rules.filter(({ glob }) => matchesServedPath(glob, readablePath(path)) || matchesRouteGlob(glob, readablePath(path))).map(({ frame }) => frame),
+]
 
-  return [...new Set(policies.map((policy, i) => (i === decides ? policy : withoutAncestors(policy))))].filter(Boolean).join(', ')
+/**
+ * The policies that a file has for one form of an address, as one value for the other form. A browser takes only what every
+ * policy of a value allows, so one `frame-ancestors` stays. This one, the first that there is:
+ *
+ * 1. The last list that the app wrote.
+ * 2. None, when the page is for everybody (`frame: false`) and the last value has none.
+ * 3. The last list that a stopped build printed.
+ *
+ * A printed line repeats a policy that stands above it, with a list of `frames`. A line of the app that does the same counts
+ * as printed: nothing tells the two apart.
+ */
+function policyOfForm(values: readonly string[], frame: FrameHeaders, frames: readonly FrameHeaders[]): string {
+  const policies = values.flatMap((value) => value.split(',')).map((policy) => {
+    const list = frameAncestorsIn(policy)
+
+    return { policy: policy.trim(), list, bare: withoutAncestors(policy) }
+  })
+  const lists = policies.filter(({ list }) => list !== null)
+  const isPrinted = (one: (typeof policies)[number]): boolean =>
+    frames.some(({ ancestors }) => ancestors === one.list) &&
+    policies.slice(0, policies.indexOf(one)).some(({ list, bare }) => list === null && bare === one.bare)
+  const isForAll = frame.xfo === null && frame.ancestors === null && frameAncestorsIn(values.at(-1) ?? null) === null
+  const stays = lists.findLast((one) => !isPrinted(one)) ?? (isForAll ? undefined : lists.at(-1))
+
+  return [...new Set(policies.map((one) => (one === stays ? one.policy : one.bare)))].filter(Boolean).join(', ')
 }
 
 /**
  * Our headers for the page at `url`: what the server would add to an answer with the headers of the app's file. A header that
  * the file has for another of the `forms` of the page only has the same value here, so the blocks of a page agree.
  */
-function headersAt(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, url: string, forms: readonly string[]): HeaderList {
+function headersAt(plan: SecurityPlan, { path, frame, forms }: FileUrl, own: OwnHeaders, url: string): HeaderList {
   const answer = new Headers()
   const same: [string, string][] = []
   for (const name of own.names) {
     const here = own.valuesAt(url, name)
     const values = here.length > 0 ? here : forms.map((form) => own.valuesAt(form, name)).find((other) => other.length > 0)
     if (values === undefined) continue
-    const value = here.length === 0 && name === CSP.toLowerCase() ? policyOfForm(values, frame) : values.join(', ')
+    const value = here.length === 0 && name === CSP.toLowerCase() ? policyOfForm(values, frame, framesFor(plan, path)) : values.join(', ')
     answer.set(name, value)
     if (here.length === 0 && !isHarmedTwice(name)) same.push([name, value])
   }
@@ -161,13 +175,15 @@ function urlsOf(file: string): string[] {
 
 /** The URL of a static file, as it is written and as it is requested, where these differ. */
 interface FileUrl {
+  /** Without the base. */
+  path: string
   forms: readonly string[]
   frame: FrameHeaders
 }
 
 /** Every URL of the static `files` (as `listStaticFiles` lists them), with its frame. */
 const fileUrls = (plan: SecurityPlan, files: readonly string[]): FileUrl[] =>
-  [...new Set(files.flatMap(urlsOf))].map((path) => ({ forms: pathForms(`${writtenName(plan.readableBase)}${path}`), frame: frameOf(plan, path) }))
+  [...new Set(files.flatMap(urlsOf))].map((path) => ({ path, forms: pathForms(`${writtenName(plan.readableBase)}${path}`), frame: frameOf(plan, path) }))
 
 /**
  * Whether a header says nothing any more when a host sends the same value twice, which makes a list of it. Browsers read
@@ -188,8 +204,8 @@ export function portableHeaders(plan: SecurityPlan, own: OwnHeaders, files: read
 
     return block('/*', headerLines(fileHeaders(plan, besideOwn(own, plan.frame), own, new Set(theirs))))
   }
-  const urls = fileUrls(plan, files).flatMap(({ forms, frame }) =>
-    forms.map((url, i) => ({ url, isLast: i === forms.length - 1, headers: headersAt(plan, frame, own, url, forms) })),
+  const urls = fileUrls(plan, files).flatMap((file) =>
+    file.forms.map((url, i) => ({ url, isLast: i === file.forms.length - 1, headers: headersAt(plan, file, own, url) })),
   )
   const shared = (urls[0]?.headers ?? []).filter(
     ([name, value]) => !own.names.has(name.toLowerCase()) && urls.every(({ headers }) => headers.some((h) => h[0] === name && h[1] === value)),
