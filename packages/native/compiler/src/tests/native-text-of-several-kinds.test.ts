@@ -44,6 +44,32 @@ describe('lists of several kinds and their texts', () => {
   }, 900_000)
 })
 
+describe('a `null` in a place of the type `unknown`', () => {
+  // Natively it is the one empty value, which is read as `undefined` there: the text would be "undefined" for the web's "null".
+  const SHOW = 'function show(v: unknown): string { return `<${v}>` }\n'
+
+  it.each([
+    ['an argument', `${SHOW}export function f(): string { return show(null) }`],
+    ['a value that may be one', `${SHOW}export function f(name: string | null): string { return show(name) }`],
+    ['a variable', 'export function f(): string { let v: unknown = 1; v = null; return `${v}` }'],
+    ['a field', 'type Row = { v: unknown }\nexport function f(): Row { return { v: null } }'],
+    ['a signal', "import { signal } from '@pyreon/reactivity'\nimport { Text } from '@pyreon/primitives'\nexport function App() { const v = signal<unknown>(null); return <Text>{String(v())}</Text> }"],
+  ])('is named: %s', (_where, source) => {
+    for (const target of TARGETS) expect(transform(source, { target }).warnings.join('\n'), target).toContain('A `null` goes to a place of the type `unknown`')
+  })
+
+  it.each([
+    ['`undefined`', `${SHOW}export function f(name?: string): string { return show(undefined) + show(name) }`],
+    ['a type that says it', 'function show(v: string | number | null): string { return `<${v}>` }\nexport function f(): string { return show(null) }'],
+  ])('and nothing else is: %s', (_what, source) => {
+    for (const target of TARGETS) emit(source, target)
+  })
+
+  it('and `=== null`, which is false on the web for an `unknown` that is `undefined`, stops the build', () => {
+    for (const target of TARGETS) expect(() => transform('export function f(v: unknown): boolean { return v === null }', { target }), target).toThrow('Compare loosely')
+  })
+})
+
 describe('a component with a list of several kinds', () => {
   const SOURCE = `
 import { computed, signal } from '@pyreon/reactivity'
@@ -58,7 +84,7 @@ export function Table() {
   const count = signal(2)
   const names = signal<string[] | undefined>(undefined)
   const size = signal<Size>('small')
-  const rows = signal<Row[]>([{ id: 1, cells: ['a', 1], note: null }])
+  const rows = signal<Row[]>([{ id: 1, cells: ['a', 1], note: undefined }])
   const label = computed(() => ['row', open() && 'open', size()].filter(Boolean).join(' '))
 
   return (

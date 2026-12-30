@@ -24,6 +24,7 @@ import { isShape, typeByValue, type TypeObserver } from './literal-type'
 import type { ImportedDeclarations } from './module-index'
 import { declaredNames, shadowingNames } from './module-state'
 import { authorsNames } from './own-names'
+import { nilKindsOf, nilLiteralKind } from './nil-only'
 import { primitiveHandlerValue } from './primitive-handlers'
 import { unparenExpr } from './render-slots'
 import { effectsOf } from './statement-operators'
@@ -44,6 +45,10 @@ interface ItemCallback {
   readonly takes: number
   readonly isCondition: boolean
 }
+
+const NULL_INTO_UNKNOWN =
+  'A `null` goes to a place of the type `unknown`. iOS and Android have one empty value for `null` and `undefined`, and what is read from there is ' +
+  '`undefined`: its text is "undefined". Give the place a type that says `null`: `string | number | null`.'
 
 const UNTOLD: Result = { kind: 'value', type: undefined }
 
@@ -282,6 +287,7 @@ class Pass {
 
   private place(e: ExprIR, expected: TypeIR | undefined, ctx: InferenceCtx, isOfVariable = false): void {
     if (expected !== undefined && isAny(expected)) holdsAnything(e)
+    if (expected?.kind === 'unknown' && expected.isAny === true && (nilLiteralKind(e) === 'null' || nilKindsOf(typeOf(e, ctx)).null)) this.places.warn(e, NULL_INTO_UNKNOWN)
     if (!isKnown(expected)) return
     const isShapeOnly = isOfVariable && isShape(expected)
     if (!isShapeOnly) this.meet(e, expected, ctx)

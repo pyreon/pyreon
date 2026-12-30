@@ -101,6 +101,8 @@ function nilKindsOfExpr(x: ExprIR, infer: (x: ExprIR) => TypeIR): { readonly nul
   const lit = nilLiteralKind(x)
   if (lit !== undefined) return { null: lit === 'null', undefined: lit === 'undefined' }
   const t = infer(x)
+  // An `unknown` that holds nothing is `undefined`: a `null` that goes there is named (contextual-callbacks.ts).
+  if (t.kind === 'unknown' && t.isAny === true) return { null: false, undefined: true }
 
   return { null: nilKindsOf(t).null, undefined: t.kind === 'undefined' || (t.kind === 'union' && t.branches.some((b) => b.kind === 'undefined')) }
 }
