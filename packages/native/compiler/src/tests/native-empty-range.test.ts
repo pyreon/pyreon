@@ -26,6 +26,44 @@ export function c_literals(): string { let c = 0; for (let i = 3; i < 1; i++) c 
 export function c_start_once(): string { let c = 0; for (let i = take(); i < 3; i++) c = c + 1; return c + ':' + taken }
 `
 
+/** A bound of a loop, or a length, that is a fraction, below zero, or not a number. */
+const BROKEN = `
+function half(n: number): string { let out = ''; for (let i = 1; i <= n / 2; i++) out += String(i); return out + ';' }
+function belowHalf(n: number): string { let out = ''; for (let i = 0; i < n / 2; i++) out += String(i); return out + ';' }
+function root(n: number): string { let out = ''; for (let i = 1; i <= Math.sqrt(n); i++) out += String(i); return out + ';' }
+function downHalf(n: number): string { let out = ''; for (let i = n; i >= n / 2; i--) out += String(i); return out + ';' }
+function downAbove(n: number): string { let out = ''; for (let i = n; i > n / 2; i--) out += String(i); return out + ';' }
+function twos(n: number): string { let out = ''; for (let i = 0; i <= n / 2; i += 2) out += String(i); return out + ';' }
+function twosDown(n: number): string { let out = ''; for (let i = n; i > n / 4; i -= 2) out += String(i); return out + ';' }
+function pages(total: number, size: number): string { let c = 0; for (let p = 0; p < total / size; p++) c += 1; return c + ';' }
+function pagesTo(total: number, size: number): string { let c = 0; for (let p = 0; p <= total / size; p++) c += 1; return c + ';' }
+function fromPage(total: number, size: number): string { let c = 0; for (let p = Math.floor(total / size); p < 3; p++) c += 1; return c + ';' }
+function downTo(total: number, size: number): string { let c = 0; for (let p = 3; p > total / size; p--) c += 1; for (let p = 3; p >= total / size; p--) c += 1; return c + ';' }
+function numbers(total: number, size: number): string { return Array.from({ length: Math.ceil(total / size) }, (_, i) => i + 1).join('-') + ';' }
+function halves(n: number): string { return Array.from({ length: n / 2 }, (_, i) => 'h' + i).join('-') + ';' }
+function stars(rating: number): string { return '*'.repeat(Math.round(rating)) + '.'.repeat(5 - Math.round(rating)) + ';' }
+function pad(s: string, n: number): string { return s.padStart(n, '0') + ';' + s.padEnd(n) + ';' }
+function padHalf(s: string, n: number): string { return s.padStart(n / 2, '0') + ';' + s.padEnd(n / 2) + ';' }
+export function c_up_to_half(): string { return half(5) + half(4) + half(1) + half(0) + half(-3) }
+export function c_below_half(): string { return belowHalf(5) + belowHalf(4) + belowHalf(0) + belowHalf(-3) }
+export function c_up_to_a_root(): string { return root(9) + root(8) + root(0) }
+export function c_up_to_the_root_of_minus_one(): string { return root(-1) }
+export function c_down_to_half(): string { return downHalf(5) + downHalf(1) + downAbove(5) + downAbove(4) }
+export function c_steps(): string { return twos(9) + twos(-1) + twosDown(5) + twosDown(4) }
+export function c_pages(): string { return pages(5, 2) + pages(4, 2) + pagesTo(5, 2) + pagesTo(4, 2) }
+export function c_no_pages_of_none(): string { return pages(0, 0) + pagesTo(0, 0) + fromPage(0, 0) + downTo(0, 0) + downTo(3, 2) }
+export function c_page_numbers(): string { return numbers(5, 2) + numbers(0, 2) + numbers(0, 0) + numbers(-5, 2) }
+export function c_half_a_list(): string { return halves(5) + halves(1) + halves(0) + halves(-4) }
+export function c_stars(): string { return stars(3.4) + stars(0) + stars(5) }
+export function c_pad(): string { return pad('ab', 4) + pad('ab', 1) + pad('ab', 0) + pad('ab', 'ab'.length - 5) + padHalf('ab', 7) + padHalf('ab', -7) }
+`
+
+const FILLED = `
+function zeros(n: number): string { return Array(n).fill(0).join('') + ';' }
+function halfOf(n: number): string { return Array(Math.floor(n / 2)).fill('x').join('') + ';' }
+export function c_filled(): string { return zeros(3) + zeros(0) + halfOf(5) + halfOf(1) }
+`
+
 const loop = (head: string): string =>
   /for i in (.*) \{/.exec(
     transform(`export function f(xs: number[], n: number): number { let c = 0; for (${head}) c = c + i; return c }`, { target: 'swift' }).code ?? '',
@@ -51,13 +89,25 @@ describe('a count loop with its end below its start', () => {
     expect(code).toContain('for _ in 0..<Swift.max(0, size.length) {')
   })
 
-  it('no case warns', () => {
-    expect(emitCorpus(CORPUS, 'swift').warnings).toEqual([])
-    expect(emitCorpus(CORPUS, 'kotlin').warnings).toEqual([])
+  it('a bound that is a fraction is made whole when the app runs', () => {
+    expect(loop('let i = 1; i <= n / 2; i++')).toBe('stride(from: 1, through: pyreonLastTurn(Double(Double(n) / Double(2)), inclusive: true), by: 1)')
+    const kotlin = emitCorpus(BROKEN, 'kotlin').code
+    expect(kotlin).toContain('for (i in 1L..pyreonLastTurn(')
+    expect(kotlin).toContain('(0L until pyreonLength(')
+    expect(kotlin).toContain('s.padEnd(pyreonLength(n))')
+    // A length that is written down, and one that a list or a text has, needs no function.
+    const plain = emitCorpus(`export function c_plain(): string { const s = 'ab'; return '-'.repeat(3) + '-'.repeat(s.length) + s.padStart(4, '0') + Array(2).fill('x').join('') }`, 'kotlin').code
+    expect(plain).not.toContain('pyreonLength')
   })
 
-  const web = Object.fromEntries(caseNames(CORPUS).map((n, i) => [n, runWeb(CORPUS)[i]]))
-  const named = (out: string[]): Record<string, string | undefined> => Object.fromEntries(caseNames(CORPUS).map((n, i) => [n, out[i]]))
-  it.runIf(canRunSwift())('Swift runs as many turns as the web', () => expect(named(runSwift(CORPUS))).toEqual(web), 180_000)
-  it.runIf(canRunKotlin())('Kotlin runs as many turns as the web', () => expect(named(runKotlin(CORPUS))).toEqual(web), 240_000)
+  for (const [name, corpus] of Object.entries({ whole: CORPUS, broken: BROKEN, filled: FILLED })) {
+    const web = Object.fromEntries(caseNames(corpus).map((n, i) => [n, runWeb(corpus)[i]]))
+    const named = (out: string[]): Record<string, string | undefined> => Object.fromEntries(caseNames(corpus).map((n, i) => [n, out[i]]))
+    it.skipIf(corpus === FILLED)(`no case warns: ${name}`, () => {
+      expect(emitCorpus(corpus, 'swift').warnings).toEqual([])
+      expect(emitCorpus(corpus, 'kotlin').warnings).toEqual([])
+    })
+    it.runIf(canRunSwift())(`Swift runs as many turns as the web: ${name}`, () => expect(named(runSwift(corpus))).toEqual(web), 180_000)
+    it.runIf(canRunKotlin())(`Kotlin runs as many turns as the web: ${name}`, () => expect(named(runKotlin(corpus))).toEqual(web), 240_000)
+  }
 })

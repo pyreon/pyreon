@@ -1,7 +1,9 @@
 /**
- * The ranges a count loop runs over on Swift. `a..<b` and `a...b` stop the app when `b` is below `a`, where the loop
- * on the web runs no turn: `for (let i = 1; i < xs.length; i++)` over an empty list, `for (let i = 1; i <= n; i++)`
- * with `n` 0, `Array.from({ length: n - 1 }, …)`. Kotlin's `until` and `..` are empty there.
+ * The ranges a count loop runs over on Swift, and the lengths. `a..<b` and `a...b` stop the app when `b` is below `a`,
+ * where the loop on the web runs no turn: `for (let i = 1; i < xs.length; i++)` over an empty list, `for (let i = 1;
+ * i <= n; i++)` with `n` 0, `Array.from({ length: n - 1 }, …)`. Kotlin's `until` and `..` are empty there. A bound that is
+ * a fraction or not a number (`i <= n / 2`, `total / size` with two zeros) is turned into a whole one when the app runs
+ * (PyreonSlice.swift).
  */
 
 import type { ExprIR, TypeIR } from './types'
@@ -10,6 +12,17 @@ import type { ExprIR, TypeIR } from './types'
 export interface RangeBound {
   expr: ExprIR
   text: string
+  /** The text is a `Double`. */
+  isFraction?: boolean
+}
+
+export interface CountLoop {
+  from: RangeBound
+  to: RangeBound
+  inclusive: boolean
+  down: boolean
+  /** The step as text, when it is not 1. */
+  step: string | undefined
 }
 
 /** A whole number written in the source, `-1` included. */
@@ -49,7 +62,7 @@ function isPlain(e: ExprIR): boolean {
 }
 
 /** What `for i in …` counts through from `from` to `to`, one by one: nothing when `to` is below `from`. */
-export function swiftCountRange(from: RangeBound, to: RangeBound, inclusive: boolean): string {
+function swiftCountRange(from: RangeBound, to: RangeBound, inclusive: boolean): string {
   const start = writtenNumber(from.expr)
   const end = leastValue(to)
   if (start !== undefined && end !== undefined && start <= end) return `${from.text}${inclusive ? '...' : '..<'}${to.text}`
@@ -57,4 +70,28 @@ export function swiftCountRange(from: RangeBound, to: RangeBound, inclusive: boo
   if (isPlain(from.expr)) return `${from.text}..<Swift.max(${from.text}, ${to.text})`
 
   return `stride(from: ${from.text}, to: ${to.text}, by: 1)`
+}
+
+/** What `for i in …` counts through. */
+export function swiftCountLoop({ from, to, inclusive, down, step }: CountLoop): string {
+  const start = from.isFraction === true ? `pyreonFirstTurn(Double(${from.text})${down ? ', down: true' : ''})` : from.text
+  const by = `${down ? '-' : ''}${step ?? '1'}`
+  if (to.isFraction === true) {
+    return `stride(from: ${start}, through: pyreonLastTurn(Double(${to.text}), inclusive: ${inclusive}${down ? ', down: true' : ''}), by: ${by})`
+  }
+  if (down || step !== undefined || from.isFraction === true) return `stride(from: ${start}, ${inclusive ? 'through' : 'to'}: ${to.text}, by: ${by})`
+
+  return swiftCountRange({ expr: from.expr, text: start }, to, inclusive)
+}
+
+/** How many entries, or turns, a length stands for: `Array(n)`, `repeat(n)`. */
+export function swiftLength(length: RangeBound): string {
+  const least = leastValue(length)
+
+  return length.isFraction !== true && least !== undefined && least >= 0 ? length.text : `pyreonLength(${length.text})`
+}
+
+/** The indices of `Array.from({ length: n }, …)`. */
+export function swiftIndices(length: RangeBound): string {
+  return length.isFraction === true ? `0..<pyreonLength(${length.text})` : swiftCountRange({ expr: { kind: 'literal', value: 0 }, text: '0' }, length, false)
 }

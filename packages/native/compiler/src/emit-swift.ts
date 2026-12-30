@@ -41,7 +41,7 @@ import {
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
-import { declaresLength, swiftCountRange } from './swift-range'
+import { declaresLength, swiftCountLoop, swiftIndices, swiftLength, type RangeBound } from './swift-range'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
@@ -1624,6 +1624,13 @@ function paramEscapes(name: string, body: unknown): boolean {
 }
 
 /** number+float OR the source-spelled `Double`/`Float` alias typeRef. */
+/** A bound of a count loop, or a length, for swift-range.ts. */
+const swiftRangeBound = (expr: ExprIR, indent: number, text = emitSwiftExpr(expr, indent)): RangeBound => ({
+  expr,
+  text,
+  isFraction: isFloatTypeIR(inferType(expr, _activeInferCtx)),
+})
+
 function isFloatTypeIR(t: TypeIR): boolean {
   return (
     (t.kind === 'number' && t.float === true) ||
@@ -4916,30 +4923,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // `0...n`); a literal step > 1 → `stride(from:to:by:)`
       // (inclusive → `through:`). Ranges keep break/continue semantics.
       const pad = ' '.repeat(indent)
-      const fromT = inferType(s.from, _activeInferCtx)
-      const fromRaw = emitSwiftExpr(s.from, indent)
-      // A float FROM bound cannot seed an Int range/stride (and a Double
-      // stride would type the counter Double, breaking the Int-counter
-      // contract the body coercion relies on). Identity for integral-valued
-      // Doubles — the dominant shape, a Math.ceil/max result typed Double by
-      // JS `number`. Descending starts at floor(f), ascending at ceil(f).
-      const from = isFloatTypeIR(fromT)
-        ? s.down === true
-          ? `Int(floor(Double(${fromRaw})))`
-          : `Int(ceil(Double(${fromRaw})))`
-        : fromRaw
-      const toT = inferType(s.to, _activeInferCtx)
-      const toRaw = emitSwiftExpr(s.to, indent)
-      // A Double TO-bound makes `0..<n` a Range<Double> — not a Sequence at
-      // all. JS `i < n` trips ceil(n) times for fractional n (identity for
-      // integral), so the bound wraps `Int(ceil(...))`.
-      // Descending mirror: exclusive `i > n` stops ABOVE n (floor), the
-      // inclusive `i >= n` reaches down to ceil(n).
-      const to = isFloatTypeIR(toT)
-        ? s.down === true && s.inclusive !== true
-          ? `Int(floor(Double(${toRaw})))`
-          : `Int(ceil(Double(${toRaw})))`
-        : toRaw
+      // The counter is an Int, also from or to a Double: JS `i < n / 2` takes whole numbers all the same.
+      const from = swiftRangeBound(s.from, indent)
+      const to = swiftRangeBound(s.to, indent)
       // The counter is an Int in the body's scope — registering it lets the
       // binary-op coercion wrap `Double(i)` when it meets a Double
       // (`first + step * i` was 'Int * Double' on the charts engine; an
@@ -4950,14 +4936,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
       if (hadItem) _activeInferCtx.locals.set(s.item, prevItem!)
       else _activeInferCtx.locals.delete(s.item)
-      // Swift has no descending range literal — a `down` loop is always a
-      // negative-step stride (`stride(from: n, through: 0, by: -1)`).
-      const head =
-        s.down === true
-          ? `stride(from: ${from}, ${s.inclusive === true ? 'through' : 'to'}: ${to}, by: ${s.step !== undefined ? `-${emitSwiftExpr(s.step, indent)}` : '-1'})`
-          : s.step !== undefined
-            ? `stride(from: ${from}, ${s.inclusive === true ? 'through' : 'to'}: ${to}, by: ${emitSwiftExpr(s.step, indent)})`
-            : swiftCountRange({ expr: s.from, text: from }, { expr: s.to, text: to }, s.inclusive === true)
+      const step = s.step === undefined ? undefined : emitSwiftExpr(s.step, indent)
+      const head = swiftCountLoop({ from, to, inclusive: s.inclusive === true, down: s.down === true, step })
 
       return `for ${swiftLoopBinding(s.item, lines)} in ${head} {\n${lines}\n${pad}}`
     }
@@ -6180,11 +6160,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             // type-dependent lowering there sees it as unknown (`'row ' + i`,
             // and an object literal `{ id: i, label: … }`, which became a
             // labelled TUPLE, whose key paths break `ForEach(id: \\.id)`).
-            const turns = swiftCountRange(
-              { expr: { kind: 'literal', value: 0 }, text: '0' },
-              { expr: range.lenExpr, text: emitSwiftExpr(range.lenExpr, indent) },
-              false,
-            )
+            const turns = swiftIndices(swiftRangeBound(range.lenExpr, indent))
             const body = withSwiftLocals([[range.indexParam, { kind: 'number' }]], () => emitSwiftExpr(range.body, indent))
 
             return `(${turns}).map({ ${swiftIdent(range.indexParam)} in ${body} })`
@@ -6977,7 +6953,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 typeof padArg.value === 'string' &&
                 padArg.value.length === 1)
             if (e.args.length >= 1 && okPad) {
-              const len = argExprs[0]!
+              const len = isFloatTypeIR(inferType(e.args[0]!, _activeInferCtx)) ? `pyreonLength(${argExprs[0]!})` : argExprs[0]!
               const pad = e.args.length >= 2 ? argExprs[1]! : '" "'
               // The target length is in UTF-16 units, like `.length`.
               const fill = `String(repeating: ${pad}, count: max(0, (${len}) - ${obj}${objDot}utf16.count))`
@@ -6989,7 +6965,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           case 'repeat':
             // JS `str.repeat(n)` → Swift `String(repeating:count:)`.
             // Kotlin's `String.repeat(n)` matches JS as-is.
-            if (e.args.length === 1) return `String(repeating: ${obj}, count: ${argExprs[0]!})`
+            if (e.args.length === 1) return `String(repeating: ${obj}, count: ${swiftLength(swiftRangeBound(e.args[0]!, indent, argExprs[0]!))})`
             break
           case 'concat':
             // JS `arr.concat(other)` → Swift `arr + other` (immutable
@@ -7012,7 +6988,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
                 objExpr.callee.name === 'Array' &&
                 objExpr.args.length === 1
               ) {
-                const count = emitSwiftExpr(objExpr.args[0]!, indent)
+                const count = swiftLength(swiftRangeBound(objExpr.args[0]!, indent))
                 return `Array(repeating: ${argExprs[0]!}, count: ${count})`
               }
 

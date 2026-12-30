@@ -106,7 +106,7 @@ export function App(){
 `)
     expect(code).toContain('step * Double(i)')
     // and a Double bound cannot be a Range<Double> — it wraps to Int
-    expect(code).toContain('0..<Int(ceil(Double(n)))')
+    expect(code).toContain('through: pyreonLastTurn(Double(n), inclusive: false)')
   })
 
   it('Kotlin: array index by Math.floor re-wraps toInt()', () => {
