@@ -237,7 +237,7 @@ Same source. Three idiomatic outputs (web rendered live; iOS/Android emitted as 
 | `@pyreon/dnd` | `@atlaskit/pragmatic-drag-and-drop` (HTML5 drag events on `HTMLElement`) |
 | `@pyreon/document` / `@pyreon/document-primitives` | pdfmake/docx/exceljs/pptxgenjs + `Blob`/`document` download |
 | `@pyreon/query` | TanStack Query core + the `EventSource`-based `useSSE` hook — but `useQuery` lowers to `PyreonQuery` and **`useStream` over `@pyreon/http/stream` lowers to `PyreonStream`** (SSE + NDJSON); use **`useFetch`** for simple data |
-| `@pyreon/table` — ONLY the TanStack-backed `useTable` render surface (`getRowModel` / `flexRender`) | `createTableState` (sort / filter / paginate / select) lowers to the native `PyreonTableState` engine; render its `rows()` with `<For>` |
+| `@pyreon/table` — ONLY the TanStack-backed `useTable` render surface (`getRowModel` / `flexRender`) | `createTableState` (sort / filter / paginate / select) lowers to the native `PyreonTableState` engine; render its `rows()` with `<For>`. Its options can stand in constants, spreads and functions of your app, and its functions follow the props and state they read ([details](/docs/table#multiplatform)) |
 | `@pyreon/virtual` | TanStack headless core bound to scroll containers |
 | `@pyreon/hotkeys` | `window` keyboard listeners |
 | `@pyreon/kinetic`, `@pyreon/unistyle`, `@pyreon/ui-components` | DOM transitions and the responsive CSS engine — use `<Transition>` / `<TransitionGroup>` from `@pyreon/primitives` for animation on native |
