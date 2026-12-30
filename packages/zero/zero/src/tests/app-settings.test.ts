@@ -109,7 +109,7 @@ const config = (mode: 'ssr' | 'ssg'): InlineConfig => ({
   ssr: { noExternal: ['needs-word', 'some-word', 'has-conditions'], resolve: { conditions: ['special'] } },
 })
 
-const wordsOf = (html: string): string[] => [...html.replace(/<!--.*?-->/gs, '').matchAll(/<li[^>]*>([^<]*)/g)].map(([, word]) => word!)
+const wordsOf = (html: string): string[] => [...html.replace(/<!--.*?-->/gs, '').matchAll(/<li(?: [^>]*)?>([^<]*)/g)].map(([, word]) => word!)
 
 describe('the settings of an app', () => {
   it('count on a built server', async () => {
