@@ -8,7 +8,8 @@
 //   a prop, or a `const` made from props  → the generated `init` (a stored property's initializer cannot read another member)
 //   a signal, a computed, a function      → no place reads it before the screen exists: the build stops and says so
 //
-// Compose reads all of them in `remember { }`. Whatever cannot be passed on stops the build with the hook and the option.
+// Compose reads all of them in `remember { }`, and has the same rule: an app builds for both platforms or for none. Whatever
+// cannot be passed on stops the build with the hook and the option.
 
 import {
   type CallRecognizer,
@@ -19,6 +20,7 @@ import {
   type ExtDecl,
   type ExtDeclSpec,
   type ExtPayload,
+  substituteIdentifier,
   type SwiftEmitContext,
   type TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
@@ -27,11 +29,15 @@ import type { UseDatabaseOptions } from '../useDatabase'
 import type { UseGeolocationOptions } from '../useGeolocation'
 import type { UseMapOptions } from '../useMap'
 import type { UseWebSocketOptions } from '../useWebSocket'
+import { writtenProperties, writtenValue } from './written-object'
 
 type RecognizerCtx = Parameters<CallRecognizer>[1]
 type AstNode = Parameters<RecognizerCtx['expr']>[0]
 
-/** How a value is written natively. `recognizer`: no argument of the constructor, the hook's own recognizer reads it. */
+/**
+ * How a value is written natively. `recognizer`: no argument of the constructor, the hook's own recognizer reads it. It puts
+ * an expression into the payload under the option's name, so that {@link optionArguments} checks it like the others.
+ */
 type OptionKind = 'number' | 'boolean' | 'camera' | 'markers' | 'recognizer'
 type Options<T> = Readonly<Record<keyof T, OptionKind>>
 
@@ -46,18 +52,18 @@ export const HOOK_OPTIONS = {
 
 export type HookWithOptions = keyof typeof HOOK_OPTIONS
 
-/** The options a call passes, by name. */
+/** The options that go into the native constructor, by name. */
 type Passed = Record<string, ExprIR>
 
 const kindsOf = (hook: HookWithOptions): Readonly<Record<string, OptionKind>> => HOOK_OPTIONS[hook]
 /** The hook and the binding a message is about. */
-const call = (hook: string, name: string): string => `${hook}() \`${name}\``
+export const call = (hook: string, name: string): string => `${hook}() \`${name}\``
 
 const isUndefined = (node: { type?: string; name?: unknown }): boolean => node.type === 'Identifier' && node.name === 'undefined'
 
 /** Every option written at the call, `undefined` values left out as on the web; anything unreadable stops the build. */
 export function readOptions(hook: HookWithOptions, arg: AstNode | undefined, ctx: RecognizerCtx): Record<string, AstNode> {
-  const written = ctx.unwrap(ctx.resolveStatic(ctx.unwrap(arg)))
+  const written = writtenValue(arg, ctx)
   const options: Record<string, AstNode> = {}
   if (written === undefined || isUndefined(written)) return options
   const where = call(hook, ctx.declName)
@@ -65,11 +71,9 @@ export function readOptions(hook: HookWithOptions, arg: AstNode | undefined, ctx
     return ctx.fail(`${where}: write its options as an object, in the call or as a constant of this file. iOS and Android must know at build time which options are set.`)
   }
   const kinds = kindsOf(hook)
-  for (const prop of (written.properties ?? []) as AstNode[]) {
-    const key = prop.type === 'Property' || prop.type === 'ObjectProperty' ? ctx.propKey(prop) : undefined
-    if (key === undefined) {
-      return ctx.fail(`${where}: write each option by name. A spread or a computed name hides from iOS and Android which options are set.`)
-    }
+  for (const prop of writtenProperties(written, where, 'option', ctx)) {
+    const key = ctx.propKey(prop)
+    if (key === undefined) return ctx.fail(`${where}: write each option by name. A computed name hides from iOS and Android which options are set.`)
     if (!Object.hasOwn(kinds, key)) {
       return ctx.fail(`${where}: there is no option \`${key}\`. It takes ${Object.keys(kinds).map((k) => `\`${k}\``).join(', ')}.`)
     }
@@ -88,7 +92,7 @@ export function constructorOptions(hook: HookWithOptions, options: Readonly<Reco
     const kind = kinds[name]
     if (kind === 'recognizer') continue
     // A camera or a marker list is built field by field, so a constant holding one is read here.
-    passed[name] = ctx.expr(kind === 'camera' || kind === 'markers' ? (ctx.unwrap(ctx.resolveStatic(node)) ?? node) : node)
+    passed[name] = ctx.expr(kind === 'camera' || kind === 'markers' ? (writtenValue(node, ctx) ?? node) : node)
   }
 
   return passed
@@ -103,11 +107,7 @@ export function optionsSpec(type: string, hook: HookWithOptions, passed: Passed,
 export const recognizeOptions = (type: string, hook: HookWithOptions): CallRecognizer => (_call, ctx) =>
   optionsSpec(type, hook, constructorOptions(hook, readOptions(hook, ctx.args[0], ctx), ctx))
 
-const passedOf = (d: ExtDecl): { hook: HookWithOptions; options: Passed } | undefined => {
-  const payload = d.payload as unknown as { hook?: HookWithOptions; options?: Passed } | undefined
-
-  return payload?.options === undefined || payload.hook === undefined ? undefined : { hook: payload.hook, options: payload.options }
-}
+const optionsOf = (d: ExtDecl): Passed => (d.payload as unknown as { options?: Passed } | undefined)?.options ?? {}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // values
@@ -132,11 +132,16 @@ function wholeNumber(e: ExprIR): number | undefined {
 const isOptionalNumber = (t: TypeIR): boolean =>
   t.kind === 'union' && t.branches.some((b) => b.kind === 'number') && t.branches.every((b) => b.kind === 'number' || b.kind === 'undefined' || b.kind === 'null')
 
-/** A number as a `Double` on both targets: a whole-number literal gets its `.0`, any other whole number is converted. */
+/**
+ * A number as a `Double` on both targets: a whole-number literal gets its `.0`, any other whole number is converted, and so
+ * is one whose type the compiler does not know (`counter.count()`), since converting a `Double` changes nothing.
+ */
 export function asDouble(e: ExprIR, ctx: EmitContext): string {
   const whole = wholeNumber(e)
   if (whole !== undefined) return `${whole}.0`
-  if (!isOptionalNumber(ctx.inferType(e))) return ctx.argument(e, DOUBLE)
+  const type = ctx.inferType(e)
+  if (type.kind === 'unknown') return ctx.target === 'swift' ? `Double(${ctx.expr(e)})` : `(${ctx.expr(e)}).toDouble()`
+  if (!isOptionalNumber(type)) return ctx.argument(e, DOUBLE)
 
   return ctx.target === 'swift' ? `(${ctx.expr(e)}).map { Double($0) }` : `(${ctx.expr(e)})?.toDouble()`
 }
@@ -201,26 +206,39 @@ function optionValue(kind: OptionKind, value: ExprIR, where: string, ctx: EmitCo
 const later = (hook: HookWithOptions): string =>
   hook === 'useMap' ? 'Pass a constant or a prop, or set it in onMount with `setCamera({ … })` or `addMarker({ … })`.' : 'Pass a constant or a prop.'
 
-/** On SwiftUI the options are read before the screen exists: only props and constants have a value there. */
+/** `value` with each `const` of the component replaced by what it holds, down to props, signals and other hooks. */
+function withoutConsts(value: ExprIR, ctx: EmitContext): ExprIR {
+  const { valueConsts } = ctx.component()
+  let held = value
+  // A `const` names only those above it, so none is left after one turn for each.
+  for (let turn = 0; turn < valueConsts.size; turn++) {
+    for (const [name, definition] of valueConsts) held = substituteIdentifier(held, name, definition) ?? held
+  }
+
+  return held
+}
+
+/** The options are read once, before the screen exists: only props and constants have a value there. */
 function refuseLaterValues(name: string, value: ExprIR, d: ExtDecl, hook: HookWithOptions, ctx: EmitContext): void {
-  if (ctx.target !== 'swift') return
-  for (const [read, owner] of ctx.component().reads(value, [])) {
+  for (const [read, owner] of ctx.component().reads(withoutConsts(value, ctx), [])) {
     if (owner === 'prop') continue
-    throw new Error(`[Pyreon] ${call(hook, d.name)}: the option \`${name}\` reads \`${read}\`, which has no value yet when iOS creates the screen, and the option is read then. ${later(hook)}`)
+    throw new Error(`[Pyreon] ${call(hook, d.name)}: the option \`${name}\` reads \`${read}\`, which has no value yet when the screen is created, and the option is read then. ${later(hook)}`)
   }
 }
 
 /** The constructor's arguments for the options the app passed, in the order of the table. */
 export function optionArguments(d: ExtDecl, ctx: EmitContext): string[] {
-  const passed = passedOf(d)
-  if (passed === undefined) return []
+  const payload = d.payload as unknown as { hook?: HookWithOptions } & Record<string, unknown>
+  const { hook } = payload
+  if (hook === undefined) return []
 
-  return Object.entries(kindsOf(passed.hook)).flatMap(([name, kind]) => {
-    const written = passed.options[name]
-    if (written === undefined) return []
+  return Object.entries(kindsOf(hook)).flatMap(([name, kind]) => {
+    const written = (kind === 'recognizer' ? payload[name] : optionsOf(d)[name]) as ExprIR | boolean | undefined
+    if (written === undefined || typeof written === 'boolean') return []
+    refuseLaterValues(name, written, d, hook, ctx)
+    if (kind === 'recognizer') return []
     const value = ctx.target === 'swift' ? (ctx as SwiftEmitContext).inlineConsts(written) : written
-    refuseLaterValues(name, value, d, passed.hook, ctx)
-    const text = optionValue(kind, value, `${call(passed.hook, d.name)}: the option \`${name}\``, ctx)
+    const text = optionValue(kind, value, `${call(hook, d.name)}: the option \`${name}\``, ctx)
 
     return [`${name}${ctx.target === 'swift' ? ':' : ' ='} ${text}`]
   })
@@ -271,8 +289,7 @@ export function seedFromProps(module: CompilerModule): void {
     for (const d of c.decls) if ('name' in d && typeof d.name === 'string') own.add(d.name)
     for (const [i, d] of c.decls.entries()) {
       if (d.kind !== 'ext' || d.plugin !== '@pyreon/hooks' || plainType(d.type) !== d.type) continue
-      const passed = passedOf(d)
-      if (passed !== undefined && readsAny(passed.options, own)) c.decls[i] = { ...d, type: d.type + SEEDED }
+      if (readsAny(optionsOf(d), own)) c.decls[i] = { ...d, type: d.type + SEEDED }
     }
   }
 }

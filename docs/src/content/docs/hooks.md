@@ -207,6 +207,8 @@ A Zero app lets its own pages use the camera, the microphone and the location, s
 Since 0.63, `useClipboard`, `useDatabase`, `useGeolocation`, `useMap` and `useWebSocket` take the same options in a native app as in a browser. The native build has to know a value before the screen exists:
 
 - Write the options in the call: `useWebSocket(url, { maxMessages: 200 })`. A value can be a constant of the file or a prop.
+- The options can also be a constant of the file, and you can spread one: `useFetch(url, { ...POST, body })`. This is the same for every hook that takes options in a native app. A spread of anything else stops the build.
+- A signal cannot be an option. Pass a prop, or change the value later: `map.setCamera(…)`.
 - The `camera` and the `markers` of `useMap` are written out in the call, or are a constant of the file. Add markers from your data with `addMarker` in `onMount`.
 - If the build cannot keep an option, it stops and names the option.
 

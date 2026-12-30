@@ -6,6 +6,7 @@ import {
   type ExtPayload,
   type StatementIR,
 } from '@pyreon/native-compiler/plugin-api'
+import { writtenProperties, writtenValue } from './written-object'
 
 /**
  * `useKeyboard(key, handler, options?)` — a hardware-keyboard binding. It lowers to exactly what `useHotkey` does
@@ -68,14 +69,14 @@ export const recognizeKeyboard: CallRecognizer = (_call, ctx) => {
 
     return null
   }
-  const optionsNode = ctx.unwrap(ctx.args[2] as AnyNode | undefined) as AnyNode | undefined
+  const optionsNode = writtenValue(ctx.args[2], ctx) as AnyNode | undefined
   if (optionsNode !== undefined) {
     if (optionsNode.type !== 'ObjectExpression') {
       ctx.report(`${where} ('${keyValue}') needs its options as an object literal to lower, so it was DROPPED.`)
       return null
     }
-    for (const prop of (optionsNode.properties as AnyNode[] | undefined) ?? []) {
-      const name = prop.type === 'Property' || prop.type === 'ObjectProperty' ? ctx.propKey(prop) : undefined
+    for (const prop of writtenProperties(optionsNode, `${where} ('${keyValue}')`, 'option', ctx) as AnyNode[]) {
+      const name = ctx.propKey(prop)
       if (name === undefined || name === null || !OPTION_KEYS.has(name)) {
         ctx.report(`${where} ('${keyValue}') has an option that is not event, target or ignoreInputs, so it was DROPPED.`)
         return null

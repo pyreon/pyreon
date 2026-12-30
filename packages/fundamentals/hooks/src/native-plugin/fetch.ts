@@ -14,6 +14,7 @@
 import {
   classifyHeaderValue,
   hasDynamicKey,
+  isNullishLiteral,
   kotlinHttpRequestArgs,
   kotlinSendLines,
   swiftHttpRequestArgs,
@@ -32,6 +33,8 @@ import {
   type ReceiverSite,
   type TypeIR,
 } from '@pyreon/native-compiler/plugin-api'
+import { call } from './hook-options'
+import { writtenProperties, writtenValue } from './written-object'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
 type AnyNode = any
@@ -145,7 +148,8 @@ export const recognizeFetch: CallRecognizer = (_call, ctx) => {
       `useFetch without a response type lowers to decode(Any.self, ...) on Swift, which does NOT compile - Any cannot conform to Decodable. Give it the shape you expect: useFetch<Response>('${url}') with a type/interface declared alongside the component. Kotlin compiles either way, so this breaks iOS only.`,
     )
   }
-  const initArg = ctx.args[1] as AnyNode | undefined
+  const initArg = writtenValue(ctx.args[1], ctx) as AnyNode | undefined
+  const where = call('useFetch', ctx.declName)
   const req: {
     method?: string
     headers?: Record<string, string>
@@ -171,23 +175,25 @@ export const recognizeFetch: CallRecognizer = (_call, ctx) => {
     if (initArg.type !== 'ObjectExpression') {
       ctx.warn(`useFetch init must be an object literal to lower to native; got ${initArg.type}. The request will be a plain GET on iOS and Android.`)
     } else {
-      for (const prop of (initArg.properties as AnyNode[] | undefined) ?? []) {
-        if (prop.type !== 'Property') continue
+      for (const prop of writtenProperties(initArg, where, 'option', ctx) as AnyNode[]) {
         if (hasDynamicKey(prop)) {
           ctx.warnDynamicKey(prop, `Declaration ${ctx.declName}: useFetch init`)
           continue
         }
         const key = staticPropKey(prop)
         if (!key) continue
-        const value = prop.value as AnyNode
+        const value = ctx.unwrap(prop.value) as AnyNode
+        // As on the web: an option that is `undefined` was not passed.
+        if (isNullishLiteral(value)) continue
+        const written = writtenValue(value, ctx) as AnyNode
         if (key === 'method') {
-          if (!isStringLiteral(value)) {
+          if (!isStringLiteral(written)) {
             ctx.warn(
               `useFetch method must be a string literal to lower to native; got ${value?.type ?? 'nothing'}. The request will be a plain GET on iOS and Android.`,
             )
             continue
           }
-          req.method = String(value.value).toUpperCase()
+          req.method = String(written.value).toUpperCase()
         } else if (key === 'body') {
           delete req.body
           delete req.bodyExpr
@@ -200,7 +206,7 @@ export const recognizeFetch: CallRecognizer = (_call, ctx) => {
             req.bodyExpr = ctx.expr(value)
           }
         } else if (key === 'headers') {
-          if (value?.type !== 'ObjectExpression') {
+          if (written?.type !== 'ObjectExpression') {
             ctx.warn(
               `useFetch headers must be an object literal of string literals to lower to native; got ${value?.type ?? 'nothing'}. The request will be sent with NO headers on iOS and Android.`,
             )
@@ -209,8 +215,7 @@ export const recognizeFetch: CallRecognizer = (_call, ctx) => {
           // An endpoint's literal headers are the defaults; an explicit header of the same name wins.
           const headers: Record<string, string> = { ...req.headers }
           const headerExprs: Record<string, ExprIR> = { ...req.headerExprs }
-          for (const h of (value.properties as AnyNode[] | undefined) ?? []) {
-            if (h.type !== 'Property') continue
+          for (const h of writtenProperties(written, where, 'header', ctx) as AnyNode[]) {
             if (hasDynamicKey(h)) {
               ctx.warnDynamicKey(h, `Declaration ${ctx.declName}: useFetch headers`)
               continue

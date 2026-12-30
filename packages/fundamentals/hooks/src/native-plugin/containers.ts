@@ -33,6 +33,7 @@ import {
 import {
   asDouble,
   bothTypes,
+  call,
   constructorOptions,
   mapValue,
   optionArguments,
@@ -42,6 +43,7 @@ import {
   readOptions,
   recognizeOptions,
 } from './hook-options'
+import { writtenProperties, writtenValue } from './written-object'
 
 export const WEBSOCKET_TYPE = 'websocket'
 export const DATABASE_TYPE = 'database'
@@ -94,17 +96,17 @@ export const recognizeWebSocket: CallRecognizer = (_call, ctx) => {
   }
   const options = readOptions('useWebSocket', ctx.args[1], ctx)
   const written = options.autoConnect
-  const value = written === undefined ? undefined : (ctx.unwrap(ctx.resolveStatic(written)) as { type?: string; value?: unknown } | undefined)
+  const value = writtenValue(written, ctx)
   const autoConnect: AutoConnect =
     written === undefined ? true : value?.type === 'Literal' && typeof value.value === 'boolean' ? value.value : ctx.expr(written)
 
-  return optionsSpec(WEBSOCKET_TYPE, 'useWebSocket', constructorOptions('useWebSocket', options, ctx), { url, autoConnect } as unknown as Record<string, never>)
+  return optionsSpec(WEBSOCKET_TYPE, 'useWebSocket', constructorOptions('useWebSocket', options, ctx), { hook: 'useWebSocket', url, autoConnect } as unknown as Record<string, never>)
 }
 
 /** `useDatabase({ perUser: false })` is what both runtimes do: a native record belongs to the app, not to a user. */
 export const recognizeDatabase: CallRecognizer = (_call, ctx) => {
   const { perUser } = readOptions('useDatabase', ctx.args[0], ctx)
-  const value = ctx.unwrap(ctx.resolveStatic(perUser)) as { type?: string; value?: unknown } | undefined
+  const value = writtenValue(perUser, ctx)
   if (perUser !== undefined && (value?.type !== 'Literal' || value.value !== false)) {
     return ctx.fail(
       `useDatabase() \`${ctx.declName}\`: on iOS and Android the option \`perUser\` can only be \`false\`. Their records stay when \`resetScope('user')\` runs, so delete them in the app's own sign-out.`,
@@ -127,14 +129,12 @@ type RecognizerCtx = Parameters<CallRecognizer>[1]
 
 /** The `accessibility` literal of a `useSecureStorage` options argument: the class, `undefined` for the default, or `null` when it cannot be read. */
 function readAccessibility(arg: unknown, ctx: RecognizerCtx): string | undefined | null {
-  const opts = ctx.unwrap(arg as never) as { type?: string; properties?: unknown[] } | undefined
+  const opts = writtenValue(arg, ctx)
   if (opts === undefined) return undefined
   if (opts.type !== 'ObjectExpression') return null
-  const props = (opts.properties ?? []) as { type?: string; value?: unknown }[]
-  const named = props.map((p) => (p.type === 'Property' || p.type === 'ObjectProperty' ? ctx.propKey(p as never) : undefined))
-  if (named.some((n) => n !== 'accessibility')) return null
-  const found = props.find((_p, i) => named[i] === 'accessibility')
-  const value = found === undefined ? undefined : (ctx.unwrap(found.value as never) as { type?: string; value?: unknown; name?: string } | undefined)
+  const props = writtenProperties(opts, call('useSecureStorage', ctx.declName), 'option', ctx)
+  if (props.some((p) => ctx.propKey(p) !== 'accessibility')) return null
+  const value = props[0] === undefined ? undefined : writtenValue(props[0].value, ctx)
   // Absent, or `{ accessibility: undefined }`: the default, as on the web.
   if (value === undefined || (value.type === 'Identifier' && value.name === 'undefined')) return undefined
   const literal = value.type === 'Literal' && typeof value.value === 'string' ? value.value : undefined
@@ -145,7 +145,8 @@ function readAccessibility(arg: unknown, ctx: RecognizerCtx): string | undefined
 /**
  * `useSecureStorage({ accessibility? })`: the class must be one of the string literals, so it can be written into the
  * native constructor. Anything the compiler cannot read is named and the runtime default
- * (`afterFirstUnlockThisDeviceOnly`) is kept — never a class that lets the secret leave the device.
+ * (`afterFirstUnlockThisDeviceOnly`) is kept — never a class that lets the secret leave the device. A spread of anything but
+ * a constant of the file stops the build, as in every hook.
  */
 export const recognizeSecureStorage: CallRecognizer = (_call, ctx) => {
   const accessibility = readAccessibility(ctx.args[0], ctx)

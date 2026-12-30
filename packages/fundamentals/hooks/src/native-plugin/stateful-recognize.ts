@@ -1,4 +1,6 @@
 import type { CallRecognizer } from '@pyreon/native-compiler/plugin-api'
+import { call as callOf } from './hook-options'
+import { writtenProperties, writtenValue } from './written-object'
 import { spec, type AnyNode, type PureStateData } from './stateful-types'
 
 export const recognizeStateful: CallRecognizer = (call, ctx) => {
@@ -40,8 +42,7 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
     // The clamp is baked into every mutator at the use site, so it has to be
     // literal. A computed bound would silently stop clamping on device.
     const bounds: { min?: number; max?: number } = {}
-    const optsNode = init.arguments?.[1] as AnyNode | undefined
-    const opts = optsNode ? unwrapTypeLayers(optsNode) : undefined
+    const opts = writtenValue(init.arguments?.[1], ctx)
     if (opts !== undefined) {
       if (opts.type !== 'ObjectExpression') {
         ctx.report(
@@ -50,10 +51,9 @@ export const recognizeStateful: CallRecognizer = (call, ctx) => {
 
         return null
       }
-      for (const prop of (opts.properties as AnyNode[] | undefined) ?? []) {
-        if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
+      for (const prop of writtenProperties(opts, callOf('useCounter', name), 'option', ctx) as AnyNode[]) {
         const key = ctx.propKey(prop)
-        const val = unwrapTypeLayers(prop.value as AnyNode | undefined)
+        const val = writtenValue(prop.value, ctx)
         if (
           (key !== 'min' && key !== 'max') ||
           val?.type !== 'Literal' ||

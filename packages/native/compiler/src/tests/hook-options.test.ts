@@ -94,6 +94,25 @@ describe('every option of every hook with a native version', () => {
     expect(without.refused).toBeUndefined()
     expect(named ? 'named' : result.code === without.code ? 'always' : 'kept').toBe(native)
   })
+
+  it.each(cases)('$hook `$option` from a constant of the file is the same on $target', ({ hook, option, value, native, target }) => {
+    const module = `const GIVEN = { ${option}: ${value} }`
+    const written = compile(target, CALLS[hook](`{ ${option}: ${value} }`), { module })
+    for (const options of ['GIVEN', '{ ...GIVEN }', '{ ...{ ...GIVEN } }']) {
+      const result = compile(target, CALLS[hook](options), { module })
+      if (native === 'named') expect([...result.warnings, result.refused ?? ''].join('\n'), options).toContain(option)
+      else expect(result, options).toEqual(written)
+    }
+  })
+
+  it.each(Object.keys(CALLS).flatMap((hook) => TARGETS.map((target) => ({ hook: hook as WithOptions, target }))))(
+    'a spread that only exists while the app runs stops the $target build of $hook',
+    ({ hook, target }) => {
+      const text = stops(target, CALLS[hook]('{ ...props.given }'), { props: 'props: { given: Record<string, never> }' })
+      expect(text).toContain(`${hook}()`)
+      expect(text).toContain('write each option by name. A spread can only be a constant object of this file')
+    },
+  )
 })
 
 describe('where an option gets its value from', () => {
@@ -142,9 +161,41 @@ describe('where an option gets its value from', () => {
     expect(lineOf('kotlin', 'DisposableEffect(', body)).toBe('DisposableEffect(clip.text) {')
   })
 
+  it('of two values for one option the later one counts, as in JavaScript', () => {
+    const module = 'const FIND = { timeout: 1500, maximumAge: 5 }'
+    expect(lineOf('swift', 'PyreonGeolocation(', 'const geo = useGeolocation({ ...FIND, timeout: 2000 })', { module })).toBe(
+      '@State private var geo = PyreonGeolocation(timeout: 2000.0, maximumAge: 5.0)',
+    )
+    expect(lineOf('kotlin', 'PyreonGeolocation(', 'const geo = useGeolocation({ timeout: 2000, ...FIND, maximumAge: undefined })', { module })).toBe(
+      'val geo = rememberPyreonGeolocation(timeout = 1500.0)',
+    )
+  })
+
   it('an option that is undefined is left out', () => {
     expect(lineOf('swift', 'PyreonGeolocation(', 'const geo = useGeolocation({ timeout: undefined })')).toBe('@State private var geo = PyreonGeolocation()')
     expect(lineOf('kotlin', 'PyreonGeolocation(', 'const geo = useGeolocation(undefined)')).toBe('val geo = rememberPyreonGeolocation()')
+  })
+})
+
+describe('useFetch', () => {
+  const module = `const POST = { method: 'POST', headers: { a: '0' }, body: 'x' }
+const PLAIN = { a: '1', b: '2' }
+const VERB = 'PUT'`
+  const call = (init: string): string => `const r = useFetch<{ a: string }>('https://example.com/a', ${init})`
+  const request = (target: Target, init: string): string => lineOf(target, 'PyreonHttpRequest(', call(init), { module })
+
+  it.each(TARGETS)('sends what constants of the file and spreads add up to on %s', (target) => {
+    const post = request(target, "{ method: 'POST', headers: { a: '0' }, body: 'y' }")
+    expect(post).toMatch(/method(:| =) (\.post|PyreonHttpMethod\.POST)/)
+    expect(request(target, "{ ...POST, body: 'y' }")).toBe(post)
+    expect(request(target, "{ ...POST, headers: { ...PLAIN, b: 'c' } }")).toBe(request(target, "{ method: 'POST', headers: { a: '1', b: 'c' }, body: 'x' }"))
+    // An option that is `undefined` was not passed, and the later value is the one that counts.
+    expect(request(target, '{ ...POST, method: VERB, headers: PLAIN, body: undefined }')).toBe(request(target, "{ method: 'PUT', headers: { a: '1', b: '2' } }"))
+  })
+
+  it.each(TARGETS)('headers that only exist while the app runs stop the %s build', (target) => {
+    const text = stops(target, call('{ headers: { ...props.headers } }'), { props: 'props: { headers: Record<string, string> }' })
+    expect(text).toContain('useFetch() `r`: write each header by name. A spread can only be a constant object of this file')
   })
 })
 
@@ -167,6 +218,11 @@ describe('useMap', () => {
     expect(text).toContain('addMarker({ … })')
   })
 
+  it.each(TARGETS)('moveTo takes the number of another hook on %s', (target) => {
+    const line = lineOf(target, 'moveTo', 'const map = useMap(); const lat = useCounter(50); const go = () => { map.moveTo(lat.count(), 14, lat.count()) }')
+    expect(line).toBe(target === 'swift' ? 'map.moveTo(latitude: Double(lat), longitude: 14, zoom: Double(lat))' : 'map.moveTo((lat).toDouble(), 14.0, (lat).toDouble())')
+  })
+
   it.each(TARGETS)('moveTo takes whole numbers from props on %s', (target) => {
     const line = lineOf(target, 'moveTo', 'const map = useMap(); const go = () => { map.moveTo(props.lat, props.lng, 5) }', { props: 'props: { lat: number; lng: number }' })
     expect(line).toBe(target === 'swift' ? 'map.moveTo(latitude: Double(lat), longitude: Double(lng), zoom: 5)' : 'map.moveTo((lat).toDouble(), (lng).toDouble(), 5.0)')
@@ -175,7 +231,7 @@ describe('useMap', () => {
 
 describe('useWebSocket `autoConnect`', () => {
   const connects = (target: Target, options: string, rest?: Parameters<typeof component>[1]): string[] => {
-    const result = compile(target, `const live = signal(true); const ws = useWebSocket('wss://example.com', ${options})`, rest)
+    const result = compile(target, `const ws = useWebSocket('wss://example.com', ${options})`, rest)
     expect(result.refused).toBeUndefined()
     expect(result.warnings).toEqual([])
     const lines = result.code.split('\n').map((l) => l.trim())
@@ -189,7 +245,6 @@ describe('useWebSocket `autoConnect`', () => {
     expect(connects(target, '{ autoConnect: ON }', { module })).toEqual(['always'])
     expect(connects(target, '{ autoConnect: OFF }', { module })).toEqual([])
     const test = (name: string): string[] => [target === 'swift' ? `if ${name} != false {` : `if (${name} != false) {`]
-    expect(connects(target, '{ autoConnect: live() }')).toEqual(test('live'))
     // Left out by the caller, the prop is not `false`: the socket connects, as on the web.
     expect(connects(target, '{ autoConnect: props.on }', { props: 'props: { on?: boolean }' })).toEqual(test('on'))
   })
@@ -209,10 +264,24 @@ describe('what cannot be read stops the build, with the hook and the option', ()
     expect(stops(target, 'const db = useDatabase({ perUser: true })')).toContain('useDatabase() `db`: on iOS and Android the option `perUser` can only be `false`.')
   })
 
-  it('a signal in an option stops the iOS build: SwiftUI reads the options before the screen exists', () => {
-    const body = 'const ms = signal(5000); const geo = useGeolocation({ timeout: ms() })'
-    expect(stops('swift', body)).toContain('useGeolocation() `geo`: the option `timeout` reads `ms`, which has no value yet when iOS creates the screen')
-    expect(lineOf('kotlin', 'rememberPyreonGeolocation(', body)).toBe('val geo = rememberPyreonGeolocation(timeout = (ms).toDouble())')
+  it.each(TARGETS)('a value that changes while the screen is open, in any option, on %s', (target) => {
+    const later = 'which has no value yet when the screen is created, and the option is read then.'
+    const geo = (value: string, before = 'const ms = signal(5000)'): string => stops(target, `${before}; const geo = useGeolocation({ timeout: ${value} })`)
+    expect(geo('ms()')).toContain(`useGeolocation() \`geo\`: the option \`timeout\` reads \`ms\`, ${later} Pass a constant or a prop.`)
+    expect(geo('twice()', 'const ms = signal(5000); const twice = computed(() => ms() * 2)')).toContain(`the option \`timeout\` reads \`twice\`, ${later}`)
+    expect(geo('twice', 'const ms = signal(5000); const twice = ms() * 2')).toContain(`the option \`timeout\` reads \`ms\`, ${later}`)
+    expect(geo('ms.count()', 'const ms = useCounter(5000)')).toContain(`the option \`timeout\` reads \`ms\`, ${later}`)
+    expect(stops(target, "const live = signal(true); const ws = useWebSocket('wss://example.com', { autoConnect: live() })")).toContain(
+      `useWebSocket() \`ws\`: the option \`autoConnect\` reads \`live\`, ${later} Pass a constant or a prop.`,
+    )
+    expect(stops(target, "const lat = signal(50); const map = useMap({ markers: [{ id: 'a', latitude: lat(), longitude: 14 }] })")).toContain(
+      `useMap() \`map\`: the option \`markers\` reads \`lat\`, ${later} Pass a constant or a prop, or set it in onMount`,
+    )
+  })
+
+  it.each(TARGETS)('a const of the component that holds a number is no such value on %s', (target) => {
+    const body = 'const ms = 5; const more = ms * 100; const geo = useGeolocation({ timeout: more })'
+    expect(compile(target, body).refused).toBeUndefined()
   })
 
   it('useDatabase({ perUser: false }) is what both platforms do', () => {
@@ -234,18 +303,32 @@ describe('the output compiles', () => {
   const ws = useWebSocket('wss://example.com', { maxMessages: 50 })
   const go = () => { geo.start(); clip.copy('a') }`
   const jsx = "<Button onPress={go}>Go</Button><Text>{geo.latitude}{clip.text()}{ws.lastMessage()}</Text><Text>{clip.copied() ? 'copied' : ''}</Text>"
+  const CONSTANTS = `const geo = useGeolocation({ ...FIND, timeout: 2000 })
+  const clip = useClipboard(COPY)
+  const lat = useCounter(50, { ...EARTH, max: 80 })
+  const map = useMap()
+  const ws = useWebSocket('wss://example.com', { ...LIVE })
+  const sent = useFetch<{ a: string }>('https://example.com/a', { ...POST, headers: { ...PLAIN, 'x-a': 'b' }, body: 'text' })
+  const go = () => { geo.start(); clip.copy('a'); lat.inc(); map.moveTo(lat.count(), 14) }`
   const cases = [
     ['from props', EVERY, PROPS],
     ['as literals', LITERALS, ''],
+    ['from constants', CONSTANTS, ''],
   ] as const
+  const module = `const FIND = { enableHighAccuracy: true, timeout: 1500 }
+const COPY = { timeoutMs: 500 }
+const EARTH = { min: 0, max: 90 }
+const LIVE = { maxMessages: 50 }
+const POST = { method: 'POST' } as const
+const PLAIN = { accept: 'text/plain' }`
 
   it.skipIf(!isSwiftcAvailable()).each(cases)('Swift, options %s', (_name, body, props) => {
-    const res = validateSwiftWithStubs(transform(component(body, { props, jsx }), { target: 'swift' }).code)
+    const res = validateSwiftWithStubs(transform(component(body, { props, jsx, module }), { target: 'swift' }).code)
     expect(res.ok, res.error ?? '').toBe(true)
   })
 
   it.skipIf(!isKotlincAvailable()).each(cases)('Kotlin, options %s', (_name, body, props) => {
-    const res = validateKotlin(transform(component(body, { props, jsx }), { target: 'kotlin' }).code)
+    const res = validateKotlin(transform(component(body, { props, jsx, module }), { target: 'kotlin' }).code)
     expect(res.ok, res.error ?? '').toBe(true)
   })
 })
