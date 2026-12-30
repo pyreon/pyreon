@@ -3007,6 +3007,16 @@ const geometry = () => props.shape
     }),
   },
   {
+    // The dev hint of `hintUntrackedField` in @pyreon/runtime-dom's visitor-changes.ts.
+    pattern: /What a visitor types into this <\w+> before the page is hydrated is lost/,
+    diagnose: () => ({
+      cause:
+        'A page of the server can be filled in before its JavaScript has loaded. Hydration keeps that only in an app that has asked for it: the compiler does so when it sees a field in the source, like `<input>`, `h("textarea")`, `<Element tag="select">` or a field component of a Pyreon package. It cannot see a tag that is only known when the app runs.',
+      fix: 'Call `trackVisitorChanges()` once, before `hydrateRoot()`.',
+      fixCode: "import { trackVisitorChanges } from '@pyreon/runtime-dom'\n\ntrackVisitorChanges()",
+    }),
+  },
+  {
     // zero's `<Script>`: the URL guard refused `src`, reported through `onError`.
     pattern: /<Script> did not load/,
     diagnose: () => ({
@@ -3390,7 +3400,7 @@ export const collections = {
     }),
   },
   {
-    // @pyreon/runtime-dom `logFailure`: a component failed on mount, and no boundary and no `onErrorCaptured` took the error.
+    // @pyreon/runtime-dom `logFailure`: a component failed on mount, and no boundary took the error.
     pattern: /\[Pyreon\] <([^<>]*)> threw during (?!hydration)([^:]*):/,
     diagnose: (m) => ({
       cause:

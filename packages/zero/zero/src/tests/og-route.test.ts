@@ -75,10 +75,23 @@ describe('rasterizeOgSvg without sharp', () => {
   it('throws a [Pyreon] install hint', async () => {
     vi.resetModules()
     vi.doMock('sharp', () => {
-      throw new Error('Cannot find module sharp')
+      throw new Error("Cannot find package 'sharp' imported from /app/a.js")
     })
     const { rasterizeOgSvg } = await import('../og-route-shared')
     await expect(rasterizeOgSvg('<svg/>', 1, 1)).rejects.toThrow(/\[Pyreon\].*sharp.*bun add sharp`/)
+    vi.doUnmock('sharp')
+  })
+
+  it('shows the real error when sharp is installed and does not load', async () => {
+    vi.resetModules()
+    const real = new Error('Could not load the "sharp" module using the linux-x64 runtime')
+    vi.doMock('sharp', () => {
+      throw real
+    })
+    const { rasterizeOgSvg } = await import('../og-route-shared')
+    const error = await rasterizeOgSvg('<svg/>', 1, 1).catch((reason: Error) => reason)
+    expect((error as Error).message).not.toContain('Install it')
+    expect((error as Error).cause).toBe(real)
     vi.doUnmock('sharp')
   })
 })

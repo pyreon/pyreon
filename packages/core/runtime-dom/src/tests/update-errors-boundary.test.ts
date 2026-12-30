@@ -410,12 +410,11 @@ describe('the fallback', () => {
   })
 
   it('reset() builds the content again, and the boundary takes the next error too', async () => {
-    let reset = (): void => {}
     const page = `<ErrorBoundary fallback={(error, again) => { keep(again); return <Failed error={error} /> }}><p>{user().name}</p></ErrorBoundary>`
     const w = world('compiled', page, 'const keep = (again) => { log.push(again) }')
     stop = mount(Core.h(w.App, null), host)
     w.user.set(null)
-    reset = w.log.at(-1) as unknown as () => void
+    const reset = w.log.at(-1) as unknown as () => void
     reset()
     expect(hasFailed(), 'nothing is repaired').toBe(NO_USER)
     w.user.set({ name: 'Bob' })

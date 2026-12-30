@@ -17,7 +17,7 @@ import { h } from '@pyreon/core'
 import { safeAttrText } from '@pyreon/core/internal'
 import type { VNode } from '@pyreon/core'
 import { effect, runUntracked } from '@pyreon/reactivity'
-import { collectPassthroughAttrs } from './passthrough'
+import { passthrough } from './passthrough'
 import {
   parseWebHostGroupMessage,
   webViewSrcdoc,
@@ -59,6 +59,7 @@ function joinHostGroup(member: HostGroupMember, group: string, current: string |
     hostGroups.set(group, members)
   }
   members.add(member)
+
   return group
 }
 
@@ -110,7 +111,7 @@ function webViewStyle(grow: boolean): string {
 
 export function WebView(props: WebViewProps): VNode {
   const attrs: Record<string, unknown> = {
-    ...collectPassthroughAttrs(props as Record<string, unknown>),
+    ...passthrough(props as Record<string, unknown>),
     // Read reactively: the sizing contract is the same expression on every
     // render, and a web build can flip it (native reads it at compile time).
     style: (): string => webViewStyle(props.grow === true),
@@ -121,7 +122,7 @@ export function WebView(props: WebViewProps): VNode {
   // `srcdoc` starts with the bridge prelude, so an `html` page finds
   // `window.pyreonPostMessage` from its first script, as on iOS and Android
   // (#4958); a `src` page gets it on load, announced with `pyreonready`.
-  if (props.html !== undefined || props.src !== undefined) {
+  if ('html' in props || 'src' in props) {
     attrs.srcdoc = (): string | undefined => (props.html === undefined ? undefined : webViewSrcdoc(props.html))
     attrs.src = (): string | undefined => (props.html === undefined ? props.src : undefined)
   }
@@ -262,5 +263,6 @@ export function WebView(props: WebViewProps): VNode {
       })
     }
   }
+
   return h('iframe', attrs)
 }

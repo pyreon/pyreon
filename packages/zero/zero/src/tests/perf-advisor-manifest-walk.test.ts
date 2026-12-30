@@ -22,7 +22,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { collectRouteInputsFromManifest, routeLabelForChunk } from '../perf-advisor/manifest-inputs'
-import type { ViteManifest } from '../ssg-modulepreload'
+import type { ViteManifest } from '../client-files'
 
 const collect = (manifest: ViteManifest, sizes: Record<string, number> = {}, css = '') =>
   collectRouteInputsFromManifest({

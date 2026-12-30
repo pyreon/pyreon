@@ -10,6 +10,7 @@
  * import it are unaffected -- the detector would have returned nothing for them
  * anyway -- so a pure-web user sees no change and no noise.
  */
+import { isPackageMissing } from '@pyreon/ansi/missing-package'
 import type { NativePatternDiagnostic } from '@pyreon/native-compiler/audit'
 
 export interface NativeDetectorModule {
@@ -21,15 +22,7 @@ export const NATIVE_CHECKS_SKIPPED_NOTE =
   '`@pyreon/native-compiler` is not installed. Install it (`bun add -D @pyreon/native-compiler`, or npm/pnpm/yarn) ' +
   'to also catch web-only imports and unsupported enum/class declarations that break the iOS/Android build.'
 
-// Only a miss of the PEER ITSELF is "not installed": the message names the
-// missing specifier, so a transitive miss inside the audit (say `oxc-parser`)
-// names a different package and surfaces as the defect it is.
 const PEER = '@pyreon/native-compiler'
-
-const isPeerMissing = (err: unknown, peer: string): boolean =>
-  new RegExp(`Cannot find (?:module|package) '${peer}(?:/[^']*)?'`).test(
-    String((err as Error | null)?.message),
-  )
 
 /**
  * Dynamic import of the audit subpath; `undefined` when the optional peer is
@@ -46,7 +39,7 @@ export async function loadNativeDetector(
         : await import(/* @vite-ignore */ specifier)
     return mod as NativeDetectorModule
   } catch (err) {
-    if (isPeerMissing(err, specifier === undefined ? PEER : specifier.split('/').slice(0, 2).join('/'))) {
+    if (isPackageMissing(err, specifier === undefined ? PEER : specifier.split('/').slice(0, 2).join('/'))) {
       return undefined
     }
     throw err

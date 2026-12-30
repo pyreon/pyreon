@@ -43,6 +43,11 @@
       "import": "./lib/ssr.js",
       "types": "./lib/types/ssr.d.ts"
     },
+    "./internal": {
+      "bun": "./src/internal.ts",
+      "import": "./lib/internal.js",
+      "types": "./lib/types/internal.d.ts"
+    },
     "./native-plugin": {
       "bun": "./src/native-plugin.ts",
       "import": "./lib/native-plugin.js",

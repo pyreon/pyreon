@@ -295,10 +295,10 @@ export const _pendingSearches = (matched: readonly RouteRecord[]): RouteRecord[]
 
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
-export type NavigationGuardResult = boolean | string | undefined
+export type NavigationGuardResult = boolean | string | undefined | void
 
 /**
- * A route guard (`beforeEnter`, `beforeEach`). Returns `true` / `undefined`
+ * A route guard (`beforeEnter`, `beforeEach`). Returns `true` or nothing
  * to allow, `false` to cancel, or a path to redirect. Any other value (`null`,
  * an object) cancels and is reported through `onError`, with a warning in
  * development. A leave guard (`beforeLeave`, `onBeforeRouteLeave`) decides
@@ -1133,6 +1133,11 @@ export interface RouterInstance extends Router {
   _reportFailure: (error: unknown, path: string) => unknown
   _linkConfig: LinkConfig | undefined
   _maxCacheSize: number
+  /**
+   * What each RouterView shows, by its route: set by a server that asks for it
+   * before it renders (`_shownRoutes`), absent in a browser.
+   */
+  _views?: Map<RouteRecord, { readonly boundaryErrored: boolean }> | undefined
   /** Why the code of a lazy route did not load (all retries failed). The next visit tries again. */
   _erroredChunks: Map<RouteRecord, unknown>
   /** Loader data keyed by route record — populated before each navigation commits */

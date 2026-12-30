@@ -1617,6 +1617,7 @@ export function sameMatchedRoute(a: ResolvedRoute, b: ResolvedRoute): boolean {
 
 /** `record`, in its path or an alias, names a path param that differs between `a` and `b`. */
 const ownParamDiffers = (record: RouteRecord, a: ResolvedRoute, b: ResolvedRoute): boolean =>
+  !sameParams(a.params, b.params) &&
   // A plain segment has the name '', which no route has a param for.
   [record.path, record.alias].flat().join('/').split('/').map(compileSegment).some(({ paramName }) => a.params[paramName] !== b.params[paramName])
 
@@ -1643,9 +1644,9 @@ export function leftRecords(there: RouteRecord[], from: ResolvedRoute, to: Resol
   const first = there.findIndex(
     (record, depth) =>
       record !== to.matched[depth] ||
+      !staysMounted(from, to, depth) ||
       ownParamDiffers(record, from, to) ||
-      keyOf(record, from) !== keyOf(record, to) ||
-      !staysMounted(from, to, depth),
+      keyOf(record, from) !== keyOf(record, to),
   )
 
   return first < 0 ? [] : there.slice(first)

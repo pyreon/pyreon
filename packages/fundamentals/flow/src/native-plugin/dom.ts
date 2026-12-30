@@ -22,6 +22,7 @@
  *
  * Shared by both emitters so iOS and Android lower the same set.
  */
+import { madeElement } from '@pyreon/native-compiler/plugin-api'
 import type { ExprIR } from '@pyreon/native-compiler/plugin-api'
 
 type JsxElement = Extract<ExprIR, { kind: 'jsx-element' }>
@@ -36,20 +37,17 @@ export function lowerFlowPlainElement(e: JsxElement): JsxElement | undefined {
   const children = e.children.filter((c) => !(c.kind === 'text' && c.value.trim() === ''))
   const isElement = (c: (typeof children)[number]) => c.kind === 'expr' && c.expr.kind === 'jsx-element'
   if (children.length > 0 && children.every((c) => !isElement(c) && !(c.kind === 'expr' && c.expr.kind === 'jsx-fragment'))) {
-    return { ...e, tag: 'Text' }
+    return madeElement('Text', e.attrs, e.children, e)
   }
   if (e.tag === 'span') return undefined
   const elements = children.filter(isElement).map((c) => (c as { expr: JsxElement }).expr)
   if (elements.length !== children.length) return undefined
   if (elements.length > 1 && !elements.every((c) => BLOCK_CHILDREN.has(c.tag))) return undefined
-  return {
-    ...e,
-    tag: 'Stack',
-    attrs: [
-      ...e.attrs,
-      { kind: 'attr', name: 'align', value: { kind: 'literal', value: 'start' } },
-      { kind: 'attr', name: 'gap', value: { kind: 'literal', value: 0 } },
-    ],
-    children,
-  }
+  const attrs: JsxElement['attrs'] = [
+    ...e.attrs,
+    { kind: 'attr', name: 'align', value: { kind: 'literal', value: 'start' } },
+    { kind: 'attr', name: 'gap', value: { kind: 'literal', value: 0 } },
+  ]
+
+  return madeElement('Stack', attrs, children, e)
 }

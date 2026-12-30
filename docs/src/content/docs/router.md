@@ -1791,7 +1791,7 @@ router.beforeEach(async (to, from) => {
 #### Navigation Guard Types
 
 ```ts
-type NavigationGuardResult = boolean | string | undefined
+type NavigationGuardResult = boolean | string | undefined | void
 
 type NavigationGuard = (
   to: ResolvedRoute,
@@ -3189,7 +3189,7 @@ router.push({ name: 'user', params: { id: '42' } })
 
 <APICard name="NavigationGuard" type="type" signature={"type NavigationGuard = (to: ResolvedRoute, from: ResolvedRoute) => NavigationGuardResult | Promise<NavigationGuardResult>"} description="Guard function called before navigation commits." />
 
-<APICard name="NavigationGuardResult" type="type" signature="type NavigationGuardResult = boolean | string | undefined" description="Guard return type: true/undefined to allow, false to cancel, string to redirect." />
+<APICard name="NavigationGuardResult" type="type" signature="type NavigationGuardResult = boolean | string | undefined | void" description="Guard return type: true or nothing to allow, false to cancel, string to redirect." />
 
 <APICard name="RoutePath / ExternalHref / LinkKind" type="type" signature={"type RoutePath; type ExternalHref; type LinkKind = 'internal' | 'external' | 'hash' | 'protocol' | 'unsafe'"} description="RoutePath is the union of registered route paths (string when RegisteredRoutes is not augmented); ExternalHref is the template-literal type of hrefs Link treats as external (scheme://…, mailto:, tel:, …); LinkKind is the result of classifyHref." />
 

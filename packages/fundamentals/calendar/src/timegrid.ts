@@ -61,6 +61,12 @@ export function visibleMinutes(options: TimeGridOptions = {}, fn = 'visibleMinut
   return { from, to }
 }
 
+/** The hours of a calendar's options. */
+export const hoursOf = ({ dayStart, dayEnd }: TimeGridOptions): TimeGridOptions => ({ ...(dayStart === undefined ? {} : { dayStart }), ...(dayEnd === undefined ? {} : { dayEnd }) })
+
+/** The minutes of a slot: 30 unless a calendar's options say otherwise. */
+export const slotMinutes = ({ slot }: TimeGridOptions): number => Math.max(1, Math.round((slot?.hours ?? 0) * 60 + (slot?.minutes ?? 0) || 30))
+
 const pad = (n: number): string => String(n).padStart(2, '0')
 
 /** The start times of the rows of the grid between `dayStart` and `dayEnd`. */
@@ -103,6 +109,18 @@ function cutOn(o: EventOccurrence, bounds: DayBounds, zone: TimeZone, window: { 
   return { o, startMinute, endMinute, continuesBefore: before || startMinute < window.from, continuesAfter: after || endMinute > window.to }
 }
 
+/** The first block from `at` on that starts below `block` and shares some of its width. `blocks` are sorted by their top. */
+function nextBelow(block: TimedBlock, blocks: readonly TimedBlock[], at: number): TimedBlock | undefined {
+  // thirds do not add up to one exactly
+  const hair = 1e-9
+  for (let i = at; i < blocks.length; i++) {
+    const other = blocks[i] as TimedBlock
+    if (other.top > block.top && other.left < block.left + block.width - hair && block.left < other.left + other.width - hair) return other
+  }
+
+  return undefined
+}
+
 /**
  * The blocks of one day of a time grid: the timed occurrences that touch the day, cut at its edges (an event across midnight
  * is one block on each day), clipped to `dayStart` to `dayEnd`, and packed into columns. Positions are fractions of the
@@ -122,7 +140,7 @@ export function layoutDay(date: PlainDate, occurrences: readonly EventOccurrence
   const clipped = cuts.map((c) => ({ ...c, startMinute: Math.max(c.startMinute, window.from), endMinute: Math.min(c.endMinute, window.to) }))
   const packed = new Map(packColumns(clipped.map((c) => ({ key: c.o.key, start: c.startMinute, end: c.endMinute })), { minMinutes: min, ...(options.pinned === undefined ? {} : { pinned: options.pinned }) }).map((p) => [p.key, p]))
 
-  return clipped
+  const blocks = clipped
     .map((c): TimedBlock => {
       const p = packed.get(c.o.key) as { column: number; columns: number; span: number }
       const top = (c.startMinute - window.from) / span
@@ -137,6 +155,7 @@ export function layoutDay(date: PlainDate, occurrences: readonly EventOccurrence
         span: p.span,
         left: p.column / p.columns,
         width: p.span / p.columns,
+        room: 1 - top,
         startMinute: c.startMinute,
         endMinute: c.endMinute,
         continuesBefore: c.continuesBefore,
@@ -144,6 +163,12 @@ export function layoutDay(date: PlainDate, occurrences: readonly EventOccurrence
       }
     })
     .sort((a, b) => a.top - b.top || a.column - b.column || (a.key < b.key ? -1 : 1))
+  for (const [i, block] of blocks.entries()) {
+    const below = nextBelow(block, blocks, i + 1)
+    if (below) block.room = below.top - block.top
+  }
+
+  return blocks
 }
 
 /** Where the "now" line is on a day, as a fraction of the visible day; `null` when `now` is not on that day or is outside the visible hours. */

@@ -1,6 +1,7 @@
 import { createUniqueId, onUnmount, useContext } from '@pyreon/core'
 import type { ReadonlySignal, Signal } from '@pyreon/reactivity'
 import { batch, computed, effect, isServer, signal, untrack } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import type { SchemaValidateFn } from '@pyreon/validation'
 import { isStandardSchema, standardSchemaToValidator } from '@pyreon/validation'
 import { PostedFormContext } from './context'
@@ -375,6 +376,10 @@ export function isRealError(err: FieldError): boolean {
 export function useForm<TValues extends Record<string, unknown> = Record<string, unknown>>(
   options: UseFormOptions<TValues>,
 ): FormState<TValues> {
+  return _lastingWith(useForm, options, makeForm<TValues>)
+}
+
+function makeForm<TValues extends Record<string, unknown>>(options: UseFormOptions<TValues>): FormState<TValues> {
   const opts = options as UseFormOptions<Record<string, unknown>>
   const { initialValues: rawInitialValues, onSubmit, validators, schema: schemaInput, validateOn = 'blur', debounceMs, focusOnError = true } = opts
   const issues = options.issues

@@ -1,7 +1,16 @@
 import { createContext, onUnmount, useContext } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { batch, computed, isClient, signal, untrack } from '@pyreon/reactivity'
-import { _address, _holdsInstance, _lasting, _onPopstate, _writeHistory, type Holder, type WithUsers } from '@pyreon/reactivity/internal'
+import {
+  _address,
+  _holdsInstance,
+  _lasting,
+  _lastingWith,
+  _onPopstate,
+  _writeHistory,
+  type Holder,
+  type WithUsers,
+} from '@pyreon/reactivity/internal'
 import { SizedMap } from '@pyreon/sized-map'
 import {
   buildNameIndex,
@@ -704,15 +713,25 @@ function removeRouterUnloadBlockers(router: RouterInstance): void {
 }
 
 export function useBlocker(fn: BlockerFn, options?: BlockerOptions): Blocker {
+  return _lastingWith(useBlocker, { fn, options }, makeBlocker)
+}
+
+function makeBlocker(given: { fn: BlockerFn; options: BlockerOptions | undefined }): Blocker {
   const router = resolveRouter()
   if (!router)
     throw new Error(
       '[Pyreon] No router installed. Wrap your app in <RouterProvider router={router}>.',
     )
   // Its own function: two that got the same one are two blockers, and the end of one leaves the other.
-  const own: BlockerFn = (to, from) => fn(to, from)
+  const own: BlockerFn = (to, from) => given.fn(to, from)
   router._blockers.add(own)
-  const entry: UnloadBlocker = { fn: own, router, beforeUnload: options?.beforeUnload }
+  const entry: UnloadBlocker = {
+    fn: own,
+    router,
+    get beforeUnload() {
+      return given.options?.beforeUnload
+    },
+  }
   addUnloadBlocker(entry)
 
   const remove = () => {
@@ -801,6 +820,10 @@ function matchSegments(current: string, pattern: string, exact: boolean): boolea
  * ```
  */
 export function useSearch<S = Record<string, unknown>>(): () => InferSearch<S> {
+  return _lasting(useSearch, null, makeSearch) as () => InferSearch<S>
+}
+
+function makeSearch(): () => Record<string, unknown> {
   const router = _getRouter()
   // Structural sharing: a change of a parameter outside the route's `search`
   // gives the same object again, so its readers do not run.
@@ -810,7 +833,7 @@ export function useSearch<S = Record<string, unknown>>(): () => InferSearch<S> {
     const next = router.currentRoute().search ?? {}
     if (!prev || !shallowEqual(prev, next)) prev = next
 
-    return prev as InferSearch<S>
+    return prev
   }
 }
 
@@ -1640,8 +1663,11 @@ export function createRouter<TNames extends string = string>(
    * `pos`: how many records have run their steps. Without it, nobody but `onBeforeRouteLeave`, which is about the page that
    * goes: it has no place among the steps of `to`.
    */
-  function* globalSteps(to: ResolvedRoute, walk: Walk, pos?: number, left = leftBy(to, walk)): Generator<Step, void> {
+  function* globalSteps(to: ResolvedRoute, walk: Walk, pos?: number, hasLeft = true): Generator<Step, void> {
     const { from, asked } = walk
+    // Everybody has answered: the usual case behind the first round.
+    if (guards.every((fn) => !fn._isLeft && asked.has(fn))) return
+    const left = hasLeft ? leftBy(to, walk) : []
     const list = (): GlobalGuard[] => guards.filter((fn) => (fn._isLeft ? fn._isLeft(left, asked, guards) : pos !== undefined))
     for (const fn of eachOnce(list, asked)) {
       yield { fn, call: () => fn(to, from), ...(!fn._isLeft && { pos: pos!, nth: walk.nth++ }) }
@@ -2943,7 +2969,7 @@ export function createRouter<TNames extends string = string>(
     return {
       href,
       // Who goes for the not-found page is asked behind the loaders, as for every page that another one brings.
-      runGlobals: (to) => runSteps(globalSteps(to, walk, 0, []), to, walk),
+      runGlobals: (to) => runSteps(globalSteps(to, walk, 0, false), to, walk),
       page: (to, guard) => resolveLoaderNotFound(to, routes, guard),
     }
   }
