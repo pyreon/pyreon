@@ -308,3 +308,39 @@ describe('--pm is not an alias for the import strategy', () => {
     expect(parseArgs(['my-app', '--packages', 'individual']).packageStrategy).toBe('individual')
   })
 })
+
+describe('runPrompts: --preset brings its mode and its target', () => {
+  const PICKS: [string, Partial<CliArgs>, string, string][] = [
+    ['app, minimal', { template: 'app', preset: 'minimal' }, 'spa', 'static'],
+    ['app, standard', { template: 'app', preset: 'standard' }, 'ssr-stream', 'vercel'],
+    ['monorepo, minimal', { template: 'monorepo', preset: 'minimal' }, 'spa', 'static'],
+    ['another target', { template: 'app', preset: 'minimal', adapter: 'node' }, 'spa', 'node'],
+    ['another mode, which a static host cannot serve', { template: 'app', preset: 'minimal', mode: 'ssr-string' }, 'ssr-string', 'vercel'],
+    ['another mode, which it can', { template: 'app', preset: 'minimal', mode: 'ssg' }, 'ssg', 'static'],
+    ['--features instead of the preset', { template: 'app', preset: 'minimal', features: ['store'] }, 'ssr-stream', 'vercel'],
+    ['blog has one mode, and its own target', { template: 'blog', preset: 'full' }, 'ssg', 'static'],
+    ['dashboard has one mode, and its own target', { template: 'dashboard', preset: 'minimal' }, 'ssr-stream', 'vercel'],
+    ['no preset', { template: 'app' }, 'ssr-stream', 'vercel'],
+  ]
+  it.each(PICKS)('%s', async (_label, over, mode, adapter) => {
+    const cfg = await runPrompts(interactiveArgs({ name: 'cz-preset-does-not-exist', yes: true, ...over }))
+    expect([cfg.renderMode, cfg.adapter]).toEqual([mode, adapter])
+  })
+
+  it('offers them as the answers that are already chosen', async () => {
+    const p = await import('../ui')
+    const select = p.select as ReturnType<typeof vi.fn>
+    select.mockClear()
+    Object.assign(selectReturns, {
+      'Rendering mode': 'spa',
+      'Deployment target': 'static',
+      'Package imports': 'meta',
+      'Migrating from': 'none',
+    })
+    Object.assign(multiselectReturns, { 'Backend integrations': [], 'AI tooling': [] })
+    await runPrompts(interactiveArgs({ template: 'app', preset: 'minimal' }))
+    const chosen = select.mock.calls.map(([asked]) => [asked.message, asked.initialValue])
+    expect(chosen).toContainEqual(['Rendering mode', 'spa'])
+    expect(chosen).toContainEqual(['Deployment target', 'static'])
+  })
+})

@@ -179,7 +179,7 @@ Each level pushes its overrides into the context; children read the merged stack
 - **coolgrid has no provider of its own** — it reads the theme `<PyreonUI>` (from `@pyreon/ui-core`) provides. When the theme has no grid keys, coolgrid falls back to its defaults (12 columns, xs–xl breakpoints, and the default container widths when the theme has no breakpoints of its own).
 - **`size: 0` is meaningful** — it hides the column at that breakpoint by moving it off-screen (`position: fixed; left: -9999px` — not `display: none`), not "zero-width but still in flow".
 - **`gutter` is the vertical space between rows**, not a padding of the container. Without a numeric `gap` it does nothing; `gap={0}` is enough.
-- **The layout props are read once**, when the component is created: `size`, `gap`, `padding`, `columns`, `gutter`, `contentAlignX`, `width` and `css`. `class`, `title`, `id` and `aria-*` follow a signal. To change a layout with state, build the `Col` in an accessor: `<Row>{() => <Col size={wide() ? 12 : 6}>…</Col>}</Row>`.
+- **The layout props follow a signal** (since 0.62): `size`, `gap`, `padding`, `columns`, `gutter`, `contentAlignX`, `width` and `css`, also from the Row or Container above. `<Col size={wide() ? 12 : 6}>` gets a new class; the element stays. A prop that is `undefined` counts as not set. The tag (`component`, `as`) is chosen once.
 - **Set `columns` on the Container.** A Row can have its own count, for that Row only, but the cascade is easier to follow with one count for the whole grid.
 - **A nested `<PyreonUI theme={…}>` starts fresh.** The inner one uses its own theme — it does not merge the outer theme's overrides.
 

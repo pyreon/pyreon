@@ -118,7 +118,7 @@ describe('the published shape', () => {
       'components.tsx': ['@pyreon/core', '@pyreon/reactivity'],
       'parts.tsx': ['@pyreon/core'],
       'virtual-list.tsx': ['@pyreon/core', '@pyreon/reactivity'],
-      'context.ts': ['@pyreon/core', '@pyreon/reactivity', '@pyreon/reactivity/internal'],
+      'context.ts': ['@pyreon/core', '@pyreon/reactivity/internal'],
       'index.ts': ['@pyreon/reactivity'],
     }
 

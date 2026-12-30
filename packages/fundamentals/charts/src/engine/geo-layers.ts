@@ -8,6 +8,7 @@ import { geoSeamLon, geoSphereRing } from './geo-projection'
 import type { GeoCoordinate, GeoOverlayPoint } from './geo-overlay'
 import { geoOverlayPointRadii } from './geo-overlay'
 import { withAlpha } from './radar'
+import { clamp01 } from './scale'
 import type { Double, DrawCmd, Pt, Rect } from './types'
 
 const GEO_RAD = 0.017453292519943295
@@ -140,8 +141,7 @@ export function greatCircleDegrees(a: GeoCoordinate, b: GeoCoordinate): Double {
  */
 export function renderGeoFlows(layout: GeoLayout, flows: readonly GeoFlow[], options?: GeoFlowOptions): DrawCmd[] {
   const out: DrawCmd[] = []
-  const rawP = options?.progress ?? 1.0
-  const progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
+  const progress = clamp01(options?.progress ?? 1.0)
   if (progress <= 0.0) return out
   const hi = largestFlow(flows)
   const minW = options?.minWidth ?? 1.0

@@ -216,3 +216,8 @@ export function barThickness(slot: Double, k: Double, gap: Double, barWidth?: Do
 
   return w > 0.0 && w < natural ? w : natural
 }
+
+/** A share, held between 0 and 1. */
+export function clamp01(v: Double): Double {
+  return v < 0.0 ? 0.0 : v > 1.0 ? 1.0 : v
+}
