@@ -3,6 +3,7 @@ import { injectIntoTemplate } from "./ssr-build-shared";
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
+import { appSettingsPlugin } from './app-settings'
 import { generateActionManifest, isActionSourceFile, mayDefineActions } from './action-manifest'
 import { transformServerActions } from './actions-transform'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
@@ -1111,6 +1112,7 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 	// the chain entirely for clarity — one less closeBundle to call.
 	const plugins: Plugin[] = [
 		mainPlugin,
+		appSettingsPlugin(),
 		clientFlagsPlugin(userConfig, config.mode ?? "ssr"),
 		routeServerExportsPlugin(),
 	];

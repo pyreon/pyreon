@@ -4,15 +4,14 @@
  * installed library that is built on Pyreon has the app's copy of it, and what
  * the app says under `ssr` in its Vite config counts.
  */
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import pyreon from '@pyreon/vite-plugin'
 import { build, type InlineConfig } from 'vite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { ZeroConfig } from '../types'
 import { zeroPlugin } from '../vite-plugin'
+import { askBuiltServer } from './built-server'
 import { testCacheDir } from './vite-test-cache'
 
 const pack = (name: string, more: object, files: Record<string, string>): Record<string, string> => ({
@@ -60,15 +59,6 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 const run = (zero: ZeroConfig, ssr: InlineConfig['ssr']): Promise<unknown> =>
   build({ cacheDir: testCacheDir(), configFile: false, root, logLevel: 'silent', ...(ssr && { ssr }), plugins: [pyreon(), zeroPlugin(zero)] })
 
-/** Ask the built server in a process of its own: this one has a server renderer already. */
-function ask(): string {
-  const entry = pathToFileURL(join(root, 'dist/server/entry-server.js')).href
-  const script = `const handler = (await import(${JSON.stringify(entry)})).default
-process.stdout.write(await (await handler(new Request('http://localhost/'))).text())`
-
-  return execFileSync('node', ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'production' } })
-}
-
 /** The packages that the files of the server load from outside. */
 function outside(): string[] {
   const dir = join(root, 'dist/server')
@@ -83,7 +73,7 @@ const PAGE = /<ul title="dark"><li[^>]*>a<\/li><li[^>]*>b<\/li><\/ul><b>kept wor
 describe('zero build', () => {
   it('renders the library on the server, and leaves outside what the app says', async () => {
     await run({ mode: 'ssr', adapter: 'node' }, { external: ['kept-out'], noExternal: ['no-extension'] })
-    expect(words(ask())).toMatch(PAGE)
+    expect(words(askBuiltServer(root))).toMatch(PAGE)
     expect(outside()).toEqual(['kept-out'])
   }, 120_000)
 
@@ -94,7 +84,7 @@ describe('zero build', () => {
 
   it('holds every package when the app says `noExternal: true`', async () => {
     await run({ mode: 'ssr', adapter: 'node' }, { noExternal: true })
-    expect(words(ask())).toMatch(PAGE)
+    expect(words(askBuiltServer(root))).toMatch(PAGE)
     expect(outside()).toEqual([])
   }, 120_000)
 })

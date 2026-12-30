@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { withSilent } from '@pyreon/reactivity'
-import { _appResolve } from '@pyreon/zero/internal'
+import { type AppSettings, appSettings } from '@pyreon/zero/internal-server'
 import type { EnvironmentModuleGraph, Plugin, ResolvedConfig, ViteDevServer } from 'vite'
 import { compileJsx } from './pipeline/compile-jsx'
 import { compileMarkdown } from './pipeline/parse'
@@ -377,6 +377,8 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
   // single in-flight scan promise so concurrent virtual-module loads
   // don't trigger N concurrent scans.
   let resolvedConfig: ResolvedConfig | null = null
+  // The app's Vite config for the runner that loads `content.config.ts` in a build.
+  let settings: Partial<AppSettings> = {}
   let viteServer: ViteDevServer | null = null
   /** Files the last config load read (see `loadContentConfig`). */
   let configDependencies = new Set<string>()
@@ -540,7 +542,7 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
 
   /** The build's loader: a standalone Vite module runner, resolving like the app. */
   const runnerLoaderFor = (config: ResolvedConfig, tracker: ConfigLoadTracker) =>
-    viteRunnerLoader(config.root, _appResolve(config), tracker)
+    viteRunnerLoader(config.root, settings, tracker)
 
   /**
    * Mark stale, before a dev reload, only what the reload must re-evaluate:
@@ -670,6 +672,14 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
   const plugin: Plugin = {
     name: 'pyreon-zero-content',
     enforce: 'pre',
+
+    // Last, because no other plugin runs in that runner: an alias that one of them sets is in it already.
+    config: {
+      order: 'post',
+      handler(config) {
+        settings = appSettings(config)
+      },
+    },
 
     async configResolved(config) {
       resolvedConfig = config

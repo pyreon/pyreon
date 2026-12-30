@@ -56,7 +56,7 @@ import { term } from '@pyreon/ansi'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
+import type { Plugin, PluginOption, ResolvedConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { settingsForServer } from './app-settings'
 import { collectDeployTargets } from './adapters/deploy-scan'
@@ -147,7 +147,6 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // (which always sets `build.ssr` — see `buildInnerBuildOptions`).
   let isSsrTargetBuild = false
   let assetsDir: string | undefined
-  let userCss: UserConfig['css']
   // The ASSET base: Vite's resolved base verbatim (a path, `./` or a CDN
   // URL). Asset URLs zero writes read it, and the inner SSR sub-build gets it
   // so it emits assets exactly as the outer build did. Route URLs read
@@ -223,7 +222,6 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
 
     config(userViteConfig) {
       declaredPlugins = userViteConfig.plugins
-      userCss = userViteConfig.css
     },
 
     configResolved(resolved) {
@@ -379,7 +377,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       }
 
       try {
-        const settings = settingsForServer(thisBuild, userCss)
+        const settings = settingsForServer(thisBuild)
         await buildSsrBundle({
           root,
           entryPath,

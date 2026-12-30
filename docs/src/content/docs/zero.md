@@ -170,6 +170,38 @@ export default {
 
 **Options are validated.** An unknown key (`adaptor`) or a bad value (`mode: 'ssgg'`) fails at startup with one `[Pyreon] Invalid zero() config` error listing every problem, with a did-you-mean suggestion. `zero()` also requires `pyreon()` (the JSX plugin) before it — a missing one is a single clear error rather than a JSX parse error per route.
 
+### Your Vite config on the server
+
+For `ssr`, `isr` and `ssg`, `zero build` runs Vite twice: once for the browser, once for the server. Since 0.63 both runs use everything you write in `vite.config.ts`, as the dev server does: `resolve.alias`, `define`, `css`, `json`, `assetsInclude`, `ssr`, your plugins and the rest. You write each setting once.
+
+A value for one side only goes under `environments`:
+
+```ts title="vite.config.ts"
+import pyreon from '@pyreon/vite-plugin'
+import zero from '@pyreon/zero/server'
+
+export default {
+  plugins: [pyreon(), zero({ mode: 'ssr' })],
+  define: { __VERSION__: JSON.stringify('1.4.0') },
+  environments: {
+    client: { define: { __SIDE__: JSON.stringify('browser') } },
+    ssr: { define: { __SIDE__: JSON.stringify('server') } },
+  },
+}
+```
+
+Two groups of settings stay with the browser and the dev server:
+
+- **`build` and `input`** describe the files of the browser. The server build takes only `assetsInlineLimit`, `assetsDir`, `cssTarget` and `cssMinify` from `build`, so that both sides write the same file addresses. A package that the server should load from `node_modules` belongs in `ssr.external`, not in `build.rolldownOptions.external`.
+- **`server`, `preview` and `optimizeDeps`** are for the dev server and the preview.
+
+Zero decides four things itself, because they depend on the [adapter](#deployment-adapters):
+
+- `ssr.target` follows the adapter.
+- The export conditions of its runtime are added to your `ssr.resolve.conditions`.
+- A bundle for an edge runtime holds every package, also one that you name in `ssr.external`.
+- `process.env.NODE_ENV` is `'production'`.
+
 ## Build Output
 
 Every production build ends with a summary of what it produced, printed after the SSG prerender, SSR bundle and deploy-adapter staging have all finished. A real `zero build` of `examples/fixtures/cpa/blog` (with `NO_COLOR`), from the route-mode table to the last line:

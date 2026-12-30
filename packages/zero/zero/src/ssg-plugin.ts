@@ -33,7 +33,7 @@ import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-conv
 import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
 import { safeRedirectLocation } from '@pyreon/router'
 import { _stylesheetLinks } from '@pyreon/server/internal'
-import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
+import type { Plugin, PluginOption, ResolvedConfig } from 'vite'
 import { resolveAdapter } from './adapters'
 import { settingsForServer } from './app-settings'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
@@ -1353,7 +1353,6 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   let cacheDir = ''
   let distDir = ''
   let assetsDir: string | undefined
-  let userCss: UserConfig['css']
   // The ASSET base: Vite's resolved base verbatim (a path, `./` or a CDN
   // URL). Asset URLs zero writes read it, and the inner SSR sub-build gets it
   // so it emits assets exactly as the outer build did. Route URLs read
@@ -1438,7 +1437,6 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
     config(userViteConfig, env) {
       declaredPlugins = userViteConfig.plugins
-      userCss = userViteConfig.css
       // Enable Vite's build manifest on the OUTER client build so closeBundle
       // can map each route → its chunk graph: the stylesheets that its page
       // links, and the per-route modulepreload.
@@ -1588,7 +1586,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           outputFilename: 'entry-server.mjs',
           envFlag: SSG_BUILD_FLAG,
           userConfig,
-          ...settingsForServer(thisBuild, userCss),
+          ...settingsForServer(thisBuild),
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           ...pageStyles,
         })
