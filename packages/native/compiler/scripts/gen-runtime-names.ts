@@ -65,11 +65,11 @@ export function scanRuntimeNames(repo: string = REPO): string[] {
   return [...new Set([...swift, ...kotlin])].sort()
 }
 
-/** The generated module's text for the `declared` names and the functions of the platforms. */
-export function renderRuntimeNames(declared: readonly string[]): string {
+/** The generated module's text for the names that the runtimes declare and the functions of the platforms. */
+export function renderRuntimeNames(runtimeNames: readonly string[]): string {
   const rows: string[] = []
   let row = ''
-  for (const name of [...new Set([...declared, ...PLATFORM_FUNCTIONS])].sort()) {
+  for (const name of [...new Set([...runtimeNames, ...PLATFORM_FUNCTIONS])].sort()) {
     if (row.length + name.length + 1 > 116) {
       rows.push(row)
       row = ''
