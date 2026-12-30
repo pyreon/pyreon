@@ -2740,8 +2740,11 @@ export function createRouter<TNames extends string = string>(
     _chain = chain
   }
 
-  /** Somebody waits for the first page. That of the server is there before the first view is. */
-  const isAwaited = (): boolean => isWanted || !!router._shows
+  /**
+   * Somebody waits for the first page: a view, `isReady()`, a provider (an app can read the route without a view), or the page
+   * of the server. So does an app whose page was taken away.
+   */
+  const isAwaited = (): boolean => isWanted || router._providers > 0 || !!router._shows || _isEmptied
 
   /** Nobody left the first page, before its steps had answered. */
   function askForFirst(): void {
@@ -2751,7 +2754,7 @@ export function createRouter<TNames extends string = string>(
       // Whoever waits for the first time does not wait for a redirect of it that is still on its way.
       _answerInitial?.({ kind: 'superseded' })
       _initialNav = router._lastNavPath = null
-      // Else the first view asks for it: no guard runs for a page that nobody waits for.
+      // Else the first view or provider asks for it: no guard runs for a page that nobody waits for.
       if (isAwaited()) startInitialNavigation().catch(() => {})
     }
   }

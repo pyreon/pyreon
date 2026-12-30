@@ -2,11 +2,11 @@
  * The first page is refused, and there is no page to stay on (#5495): the route's error state shows, never a blank
  * page. One rule for every way a first navigation ends with nothing shown (`endNavigation` in router.ts).
  */
-import { h } from '@pyreon/core'
+import { h, Show } from '@pyreon/core'
 import { resetScope } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRouter, lazySearch, notFound, RouterProvider, RouterView } from '../index'
+import { createRouter, lazySearch, notFound, RouterProvider, RouterView, useRoute } from '../index'
 import { _asDocument, _beforeHydration } from '../internal'
 import type { RouteRecord, RouterInstance, RouterOptions } from '../types'
 
@@ -290,6 +290,44 @@ describe('a navigation that starts while the first page is undecided, with nothi
     expect(page.text()).toBe('ORDERS')
     expect(guard).toHaveBeenCalledTimes(1)
     expect(refusals()).toEqual([])
+  })
+
+  it.each([
+    ['reads the route and has no view', (isThere: () => boolean) => h('p', null, () => (isThere() ? 'ORDERS' : 'LOADING'))],
+    ['shows its view once there is a page', (isThere: () => boolean) => h(Show, { when: isThere, fallback: 'LOADING' }, h(RouterView, null))],
+  ])('is refused in an app that %s: the first page is asked for again', async (_, render) => {
+    const App = () => {
+      const route = useRoute()
+
+      return render(() => route().matched.length > 0)
+    }
+    const guard = vi.fn(async () => (await settle(3), true))
+    const page = open({ beforeEnter: guard })
+    const el = document.createElement('div')
+    cleanups.push(mount(h(RouterProvider, { router: page.router }, h(App, null)), el))
+    await settle(1)
+    expect(await page.router.push('/admin')).toBe('cancelled')
+    expect(el.textContent).toBe('LOADING')
+    await settle()
+    expect(el.textContent).toBe('ORDERS')
+    expect(guard).toHaveBeenCalledTimes(2)
+  })
+
+  it('is refused before there is a provider, in an app without a view: the provider asks for the first page', async () => {
+    const guard = vi.fn(() => true)
+    const page = open({ beforeEnter: guard })
+    await page.router.push('/admin')
+    const App = () => {
+      const route = useRoute()
+
+      return h('p', null, () => (route().matched.length > 0 ? 'ORDERS' : 'LOADING'))
+    }
+    const el = document.createElement('div')
+    cleanups.push(mount(h(RouterProvider, { router: page.router }, h(App, null)), el))
+    expect(guard).not.toHaveBeenCalled()
+    await settle()
+    expect(el.textContent).toBe('ORDERS')
+    expect(guard).toHaveBeenCalledTimes(1)
   })
 
   it('is refused before there is a view: `isReady()` waits for the first page', async () => {
