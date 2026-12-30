@@ -186,6 +186,73 @@ describe.each(pages)('%s', (_name, make) => {
 
 const only = compiled(backends[0]![1], `() => <ul>{${MAP}}</ul>`)
 
+describe.each(backends)('%s: in a table', (_name, compile) => {
+  /** Where a parser puts rows that are written straight into a `<table>`, and the comments behind them. */
+  const parsed = (server: string): string => server.replace(/(<tr class.*)<\/table>/s, '<tbody>$1</tbody></table>')
+  const TR = '<tr key={row.id} class="row"><td><input /><b>{row.text}</b><button onClick={() => clicked(row.text)}>x</button></td></tr>'
+  const TRS = `{rows().map((row) => ${TR})}`
+
+  it.each<[string, string, (server: string) => string, boolean]>([
+    ['with a <tbody>', `<table><tbody>${TRS}</tbody></table>`, (server) => server, true],
+    ['without one', `<table>${TRS}</table>`, parsed, true],
+    // A template whose content the parser has moved is not taken over: its rows are right, and new.
+    ['without one, behind a caption', `<table><caption>c</caption>${TRS}</table>`, parsed, false],
+    ['<For> without one', `<table><For each={rows()} by={(row) => row.id}>{(row) => ${TR}}</For></table>`, parsed, true],
+  ])('%s', async (_what, table, change, stays) => {
+    const make: Make = (side, scope) => evalApp(compile(`const App = () => ${table}`, side), { ...scope, For } as unknown as Scope)
+    for (const now of [[1, 2, 3], [3, 5, 1]]) {
+      const r = await visit(make, [1, 2, 3].map(toRow), now.map(toRow), change)
+      const all = now.map((id) => `row ${id}`)
+      expect(texts(r.page)).toEqual(all)
+      expect(r.page.textContent).not.toContain('object')
+      expect(r.kept()).toEqual(all.filter((text) => stays && text !== 'row 5'))
+      expect(r.click()).toEqual(all)
+      r.rows.set([7, 3].map(toRow))
+      expect(texts(r.page)).toEqual(['row 7', 'row 3'])
+      expect(r.kept()).toEqual(stays ? ['row 3'] : [])
+      r.rows.set([])
+      expect(r.page.querySelector('tr')).toBeNull()
+    }
+  })
+})
+
+describe.each(backends)('%s: the server saw keys, the browser does not', (_name, compile) => {
+  const inside = '<input /><b>{row.text}</b><button onClick={() => clicked(row.text)}>x</button>'
+
+  it.each([
+    ['a key in a spread', `<ul>{rows().map((row) => <li {...{ key: row.id, class: 'row' }}>${inside}</li>)}</ul>`],
+    ['between other children', `<ul><li>a</li>{rows().map((row) => <li {...{ key: row.id, class: 'row' }}>${inside}</li>)}<li>z</li></ul>`],
+  ])('%s: the rows are walked by position', async (_what, list) => {
+    const make = compiled(compile, `() => ${list}`)
+    let server = ''
+    const r = await visit(make, [1, 2, 3].map(toRow), [1, 2, 3].map(toRow), (text) => (server = text))
+    expect(server).toContain('<!--pyreon-for-->')
+    expect(r.page.innerHTML).not.toContain('pyreon-for')
+    expect(r.kept()).toEqual(['row 1', 'row 2', 'row 3'])
+    expect(r.reports).toEqual([])
+    expect(r.click()).toEqual(['row 1', 'row 2', 'row 3'])
+    r.rows.set([3, 4].map(toRow))
+    expect(texts(r.page)).toEqual(['row 3', 'row 4'])
+    expect(r.click()).toEqual(['row 3', 'row 4'])
+    const none = await visit(make, [1, 2].map(toRow), [])
+    expect(texts(none.page)).toEqual([])
+  })
+})
+
+it('a <select>: each <option> that was sent stays', async () => {
+  for (const [, compile] of backends) {
+    const make = compiled(compile, '() => <select>{rows().map((row) => <option key={row.id} class="row" value={row.id}>{row.text}</option>)}</select>')
+    const page = document.createElement('div')
+    page.innerHTML = await renderToString(h(make('templates', { rows: () => [1, 2, 3].map(toRow), clicked: () => {} }) as core.ComponentFn, null))
+    const sent = [...page.querySelectorAll('option')]
+    const rows = signal([3, 5, 1].map(toRow))
+    open.push(hydrateRoot(page, h(make('client', { rows, clicked: () => {} }) as core.ComponentFn, null)))
+    expect([...page.querySelectorAll('option')].map((el) => sent.indexOf(el))).toEqual([2, -1, 0])
+    rows.set([1].map(toRow))
+    expect([...page.querySelectorAll('option')]).toEqual([sent[0]])
+  }
+})
+
 it('any two lists: the rows of both are the same elements, the others are new', async () => {
   let seed = 5533
   const random = (n: number): number => {

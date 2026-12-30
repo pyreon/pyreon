@@ -1598,7 +1598,7 @@ function smallKPlace(
  * same document; anything else (a detached parent, a fragment, a DOM without
  * the method) takes `insertBefore`, as does any move the browser rejects.
  */
-function moveNode(parent: Node, node: Node, before: Node | null): void {
+export function moveNode(parent: Node, node: Node, before: Node | null): void {
   const move = (parent as { moveBefore?: (node: Node, child: Node | null) => void }).moveBefore
   if (move !== undefined && parent.isConnected && node.isConnected && node.ownerDocument === parent.ownerDocument) {
     try {

@@ -4066,7 +4066,7 @@ let _recordSingleEl = false
  *
  * Hydration (`@pyreon/runtime-dom`) still verifies EVERY key before adopting
  * anything. A typical keyed table becomes half as many DOM nodes to parse and
- * walk and ~10% less HTML. Keys are `safeKeyForMarker`-encoded (`[\w.:]` or
+ * walk and ~10% less HTML. Keys are `safeKeyForMarker`-encoded (`[\w.:]` with single dashes, or
  * percent-escaped), so the space separator can never occur inside one.
  */
 function isComponentVNode(row: unknown): row is VNode {
@@ -4979,9 +4979,21 @@ export function _ssrMapKeyed<T>(
     return item(x, index, all)
   })
   if (rows.length === 0 || rows.length !== keys.length || !keys.every(isRowKey)) return _ssrChildren(rows)
-  let at = 0
+  // The rows are rendered: join them, unless one is still on its way.
+  let html = '<!--pyreon-for-->'
+  let texts = ''
+  for (let at = 0; at < rows.length; at++) {
+    const row = rows[at]
+    if (typeof row !== 'string' && !(row instanceof RawHtml)) {
+      let next = 0
 
-  return _ssrForKeyed(rows, () => keys[at++], itself)
+      return _ssrForKeyed(rows, () => keys[next++], itself)
+    }
+    html += typeof row === 'string' ? row : row.value
+    texts += at === 0 ? safeKeyForMarker(keys[at]) : ` ${safeKeyForMarker(keys[at])}`
+  }
+
+  return new RawHtml(html + forCloseMarker(texts))
 }
 
 /**
@@ -5370,16 +5382,17 @@ function normalizeStyle(value: unknown): string {
  * marker `<!--k:KEY-->`. If a user-supplied key contains `-->` the naive
  * form breaks out of the comment and may inject markup. Per-byte URL
  * encoding with an extra `-` substitution makes `-->` impossible in the
- * output: `%2D%2D>` no longer terminates the comment. Hydration reads the
+ * output: `%2D%2D>` no longer terminates the comment. Only single dashes inside
+ * a plain key (a UUID) stay as they are. Hydration reads the
  * keys and decodes them (`placesOf` in runtime-dom), and a space, which
  * separates them on the closing marker, is never in one.
  */
-// Keys made only of [\w.:] can never form `--` (no dash at all), so they are
-// comment-safe verbatim, and `%` is excluded so decodeURIComponent round-trips
+// Keys made only of [\w.:], with single dashes between them (a UUID), can never form `--`,
+// also not with the end of the comment, so they are comment-safe verbatim, and `%` is excluded so decodeURIComponent round-trips
 // them. Number.prototype.toString likewise never emits consecutive dashes. Both
 // fast paths skip the encodeURIComponent + replace pair, ~7% of non-GC SSR time
 // on list-heavy pages (numeric ids dominate <For> keys).
-const SIMPLE_KEY_RE = /^[\w.:]+$/
+const SIMPLE_KEY_RE = /^[\w.:]+(?:-[\w.:]+)*$/
 
 function safeKeyForMarker(key: unknown): string {
   if (typeof key === 'number') return String(key)

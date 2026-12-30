@@ -793,7 +793,7 @@ configureStoreIsolation(setStoreRegistryProvider)
 
 import { decodeKeyFromMarker } from "@pyreon/runtime-server"
 
-decodeKeyFromMarker("a%2Db") // "a-b"
+decodeKeyFromMarker("a%2D%2Db") // "a--b"
 ```
 
 > **One render on the server**: Signals are read once, while the page renders: a `{count()}` expression gives the value of that moment and becomes live after hydration. An `effect()` in a component body runs on the server too, `onMount` does not. Put work for the browser into `onMount`.

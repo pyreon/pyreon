@@ -29,6 +29,18 @@ export const Beside = (props: Ids) => (
   </main>
 )
 
+export const Table = (props: Ids) => (
+  <table>
+    {props.ids().map((id) => (
+      <tr key={id}>
+        <td>
+          <input id={`row-${id}`} />
+        </td>
+      </tr>
+    ))}
+  </table>
+)
+
 const Row = (props: { id: number }) => (
   <>
     <dt>{props.id}</dt>

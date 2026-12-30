@@ -110,6 +110,7 @@ import {
   type ListKey,
   mountKeyedList,
   mountReactive,
+  moveNode,
   rowEnd,
   runRowCallback,
   withRowScope,
@@ -768,6 +769,23 @@ interface KeyedRows {
   props: () => VNode[]
 }
 
+const mountRows = (vnode: VNode | KeyedRows, parent: Node, anchor: Node | null): Cleanup =>
+  typeof vnode.props === 'function' ? mountKeyedList(vnode.props, parent, anchor, mountOwned) : mountChild(vnode as VNode, parent, anchor)
+
+/**
+ * Rows written straight into a `<table>`: the parser put them in a `<tbody>` of its own, and the end of the range with
+ * them. The tree has none, so it leaves. `open`: the marker of a range that has no end beside it.
+ */
+function unwrapRows(open: ChildNode): boolean {
+  let body = open.nextSibling
+  while (body && !isNamed(body, 'tbody')) body = body.nextSibling
+  if (!body) return false
+  while (body.firstChild) moveNode(open.parentNode!, body.firstChild, body)
+  body.remove()
+
+  return true
+}
+
 /** Take over the rows of a keyed accessor. `null`: the server wrote no keys. */
 function adoptKeyedRows(
   child: () => VNodeChild,
@@ -842,6 +860,19 @@ function adoptReactiveRange(
     for (const n of stale) n.remove()
 
     return keyed
+  }
+
+  // The server saw a key in each row, and here they have none (`<li {...row}>`: a compiled template does not know it). They are
+  // walked by position, like other rows without a key, so the marks leave. In front of an element they are not those of a `<For>`.
+  if (Array.isArray(initial) && rangeFirst && opens(rangeFirst, 'pyreon-for')) {
+    const type = (initial.find(Boolean) as Partial<VNode> | undefined)?.type
+    // A compiled template has no type.
+    if (!type || typeof type === 'string') {
+      const open = rangeFirst
+      lastOf(open)?.remove()
+      rangeFirst = open.nextSibling
+      open.remove()
+    }
   }
 
   // `mountReactive`'s own boundary, which it puts last in the region. No marker at the START (#4764): what is adopted has the
@@ -944,15 +975,12 @@ function hydrateReactiveChild(
       ? (domNode as Comment)
       : null
   let end = open && findRangeClose(open)
+  if (open && !end) {
+    unwrapRows(open)
+    end = findRangeClose(open)
+  }
   const first = open?.nextSibling
   const isEmpty = isUnsent(first)
-  if (isEmpty && !end) {
-    // Rows written straight into a <table>: the parser put them in a <tbody>
-    // of its own, and the end of the range with them. The tree has none.
-    const added = first.nextSibling as Element | null
-    added?.replaceWith(...added.childNodes)
-    end = findRangeClose(open!)
-  }
   const boundary = (source as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
   if (boundary) adoptServerFallback(boundary, open)
   if (!open || !end) return hydrateUnmarked(source, domNode, parent, anchor as ChildNode | null, path)
@@ -1497,13 +1525,13 @@ function hydrateVNode(
             return found
           }),
         })
-        const { props } = vnode as VNode | KeyedRows
-        const cleanup = typeof props === 'function' ? mountKeyedList(props, parent, end, mountOwned) : mountChild(vnode, parent, end)
+        const cleanup = mountRows(vnode, parent, end)
         // A row failed: the list knows the rows before it. Its next run clears the block, its end does not.
         if (isHalf) keep(domNode.nextSibling, end as Comment)
 
         return [cleanup, after ? firstReal(after) : null]
       }
+      if (unwrapRows(domNode)) return hydrateVNode(vnode, domNode, parent, anchor, path)
     }
     const inRange = hydrateInUnownedRange(vnode, domNode, parent, path)
     if (inRange !== null) return inRange
@@ -1511,7 +1539,7 @@ function hydrateVNode(
     // there, as an element of another name is; what no sibling takes of it leaves with the region.
     const expected = 'For'
     warnHydrationMismatch('tag', expected, domNode?.nodeType === 1 ? (domNode as Element).localName : (domNode?.nodeType ?? 'null'), path)
-    const cleanup = mountChild(vnode, parent, domNode ?? anchor)
+    const cleanup = mountRows(vnode, parent, domNode ?? anchor)
     refuse(domNode)
 
     return [cleanup, domNode]

@@ -1240,6 +1240,7 @@ A `.map()` gets no markers, and its rows are built again in the browser, when on
 | `_esc` / `_escSole`                             | Serialize ONE text-position hole value; `_escSole` additionally elides hydration-range markers for a sole-child hole |
 | `_ssrAttr` / `_ssrAttrGen` / `_ssrAttrUrl`      | Serialize ONE dynamic attribute fragment (name-tag-aware / generic / URL-guarded variants) |
 | `_ssrChildren` / `_ssrItem` / `_ssrForKeyed`    | List-rendering fast paths (a `.map()`/`<For>` row, and the keyed-`<For>` marker variant) |
+| `_ssrMapKeyed` / `_ssrRows`                     | The same for a keyed `.map()`: as a template, and for the value of an accessor (a list whose rows all have a key is written as a `<For>`) |
 | `_ssrNode`                                      | Render a nested VNode from within a fast-path hole                              |
 | `_ssrDeferred`                                  | An element that is rendered where it is placed: it holds a component, or is the only child of one |
 | `decodeKeyFromMarker`                           | Decode a `<For>` key back out of its SSR marker comment                         |

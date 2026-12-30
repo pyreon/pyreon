@@ -110,10 +110,10 @@ configureStoreIsolation(setStoreRegistryProvider)`,
       kind: 'function',
       signature: 'decodeKeyFromMarker(encoded: string): string',
       summary:
-        "Inverse of the internal For-list key encoder. `<For>` SSR, and that of a keyed `.map()` in an accessor, carries each item's key in a comment — on the closing marker (`<!--/pyreon-for:k0 k1 …-->`, space-separated) for a leading run of rows that each render one element (an element row, or a component that renders one), and as a per-item `<!--k:KEY-->` marker from the first row of any other shape on; the encoder URL-encodes the key and replaces every `-` with `%2D` so a user-supplied key can never form `-->` and break out of the HTML comment (an injection vector), and never contains the space that separates the list. `decodeKeyFromMarker` reverses that. The keys are read at hydration: hydration finds the client's item of each server row by its key and reuses its DOM, comparing the raw form and decoding only escaped keys, so it does not call this function — it is exported for devtools and other consumers that need the original key back.",
+        "Inverse of the internal For-list key encoder. `<For>` SSR, and that of a keyed `.map()` in an accessor, carries each item's key in a comment — on the closing marker (`<!--/pyreon-for:k0 k1 …-->`, space-separated) for a leading run of rows that each render one element (an element row, or a component that renders one), and as a per-item `<!--k:KEY-->` marker from the first row of any other shape on; the encoder writes a plain key (letters, digits, `_`, `.`, `:`, with single dashes between them, so also a UUID) as it is; every other key is URL-encoded, each `-` as `%2D`. So a user-supplied key can never form `-->` and break out of the HTML comment (an injection vector), and never contains the space that separates the list. `decodeKeyFromMarker` reverses that. The keys are read at hydration: hydration finds the client's item of each server row by its key and reuses its DOM, comparing the raw form and decoding only escaped keys, so it does not call this function — it is exported for devtools and other consumers that need the original key back.",
       example: `import { decodeKeyFromMarker } from "@pyreon/runtime-server"
 
-decodeKeyFromMarker("a%2Db") // "a-b"`,
+decodeKeyFromMarker("a%2D%2Db") // "a--b"`,
       mistakes: [
         'Assuming the runtime consumes this — it does not yet; it exists for forward-compat / devtools symmetry with the marker encoder',
       ],
