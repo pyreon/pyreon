@@ -44,7 +44,7 @@ import { parseSync } from 'oxc-parser'
 import { importedModuleState } from './imported-module-state'
 import { collectConstStringLists, indexedConstListCases } from './const-type'
 import { applyEdits, type Edit, writtenName } from './source-trace'
-import { AS_WRITTEN, createModuleIndex, importedDeclarations, importedItemNames, MAX_REEXPORT_DEPTH, notFoundReason, pathKey, withImportedItems, type ImportResolution, type ModuleIndex, type ReexportTrail } from './module-index'
+import { AS_WRITTEN, createModuleIndex, importedDeclarations, importedItemNames, MAX_REEXPORT_DEPTH, notFoundReason, pathKey, withImportedItems, type ImportResolution, type ModuleIndex, type ReexportTrail, type SourceView } from './module-index'
 import { isAppImport, isRelative, mayImportAppModule, resolveModule, type ReadModule } from './module-resolve'
 import { parseModule } from './module-language'
 
@@ -209,9 +209,13 @@ export function inlineCustomHooks(source: string, filename: string, options: Inl
     for (const w of remainingImportedHookCalls(code, filename, warnings, index, options.resolution)) warnings.push(w)
   }
   if (!changed && warnings.length === 0) return null
+  const written = view === undefined ? warnings : warnings.map((w) => inAuthorsWords(w, view))
 
-  return externalTypes.size > 0 ? { code, warnings, externalTypes: [...externalTypes] } : { code, warnings }
+  return externalTypes.size > 0 ? { code, warnings: written, externalTypes: [...externalTypes] } : { code, warnings: written }
 }
+
+/** `message` with the author's name for what another file of the app declares, which was read with its native name. */
+const inAuthorsWords = (message: string, view: SourceView): string => message.replace(/`([\w$]+)`/g, (_, name: string) => `\`${view.written(name)}\``)
 
 /** One compiled file as its own compile inlines it: the resulting source, and the outside types it copies in. */
 export interface InlinedSibling {
