@@ -341,6 +341,12 @@ public class FileDatabaseBackend private constructor(
         return if (isMoved) file else old
     }
 
+    /** What a write of the collection goes into before it takes the place of the file. The app may have ended in the
+     * middle of one, so it can lie there. Not longer than the name of the file, which can be as long as the disk allows.
+     * Swift has none: `Data.write(options: .atomic)` makes its own. */
+    private fun temporaryFileFor(collection: String): File =
+        File(directory, fileFor(collection).nameWithoutExtension + ".tmp")
+
     // A collection name is app data, so it can contain "/" or ".." and must
     // never be pasted into a path. Escaping everything outside a conservative
     // allowlist makes traversal structurally impossible while keeping ordinary
@@ -460,8 +466,7 @@ public class FileDatabaseBackend private constructor(
     /** Throws when they are not on the disk. Then the file is as it was. */
     private fun write(collection: String, records: List<PyreonRecord>) {
         val target = fileFor(collection)
-        // Not longer than the name of the file, which may be as long as the disk allows.
-        val tmp = File(directory, target.nameWithoutExtension + ".tmp")
+        val tmp = temporaryFileFor(collection)
         try {
             // The app may have deleted it.
             directory.mkdirs()
