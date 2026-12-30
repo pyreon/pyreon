@@ -372,9 +372,11 @@ import {
   concatUnknownArgWarning,
   ignoredTrailingArgs,
   isFold,
+  callsOwnField,
   methodReceiverKind,
   type MethodReceiver,
   uncoveredMethodShapeWarning,
+  unknownReceiverWarning,
 } from './method-shapes'
 import type {
   AttrIR,
@@ -5422,7 +5424,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // The warning count after the method arms' operands are emitted — an arm
       // that already named its shape suppresses the generic shape warning.
       let warningsBeforeArms = -1
-      if (e.callee.kind === 'member') {
+      if (e.callee.kind === 'member' && !callsOwnField(e, _kotlinExprInferCtx)) {
         const obj = emitKotlinExpr(e.callee.object, indent)
         // A method call whose RECEIVER chain is optional must keep the chain
         // optional: `m?.handles?.filter(…)`. The member emit already
@@ -5560,7 +5562,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           const inPlace = emitKotlinInPlace({ e, prop, obj, argExprs, recvKind, indent })
           if (inPlace !== undefined) return inPlace
         }
-        switch (prop) {
+        const unknownReceiver = unknownReceiverWarning(prop, recvKind)
+        if (unknownReceiver !== undefined && !_emitWarnings.includes(unknownReceiver)) _emitWarnings.push(unknownReceiver)
+        switch (unknownReceiver === undefined ? prop : '') {
           case 'some': {
             // 2-param INDEX callback `.some((el, idx) => …)`: `withIndex()`
             // yields `IndexedValue(index, value)` (destructured `(idx, el)`,

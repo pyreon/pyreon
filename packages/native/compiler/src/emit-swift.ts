@@ -389,9 +389,11 @@ import {
   concatUnknownArgWarning,
   ignoredTrailingArgs,
   isFold,
+  callsOwnField,
   methodReceiverKind,
   type MethodReceiver,
   uncoveredMethodShapeWarning,
+  unknownReceiverWarning,
 } from './method-shapes'
 import type {
   AttrIR,
@@ -6701,7 +6703,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // Each rewrite preserves the semantic intent. Methods with the
       // same name AND semantics on both targets (`.filter`, `.map`,
       // `.reduce`) pass through unchanged.
-      if (e.callee.kind === 'member') {
+      if (e.callee.kind === 'member' && !callsOwnField(e, _activeInferCtx)) {
         const obj = swiftCallReceiver(e.callee.object, indent)
         // A method call on an OPTIONAL receiver keeps the chain optional:
         // `m.handles?.filter(…)`. The member-READ emit decides this per link,
@@ -6816,7 +6818,9 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           const inPlace = emitSwiftInPlace({ e, prop, obj, argExprs, recvKind, indent })
           if (inPlace !== undefined) return inPlace
         }
-        switch (prop) {
+        const unknownReceiver = unknownReceiverWarning(prop, recvKind)
+        if (unknownReceiver !== undefined && !_emitWarnings.includes(unknownReceiver)) _emitWarnings.push(unknownReceiver)
+        switch (unknownReceiver === undefined ? prop : '') {
           case 'toString':
             // JS `x.toString()` on a NUMBER → Swift `String(x)` (Int has no
             // `toString` member — a SILENT fail). Kotlin's `toString()` is

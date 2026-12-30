@@ -154,6 +154,44 @@ export function methodReceiverKind(t: TypeIR): MethodReceiver | undefined {
   return undefined
 }
 
+/** The methods that are written another way only on a receiver that is known to have them: elsewhere the name may be the app's own. */
+const NEEDS_A_KNOWN_RECEIVER: Readonly<Record<string, MethodReceiver>> = {
+  substr: 'string',
+  codePointAt: 'string',
+  normalize: 'string',
+  toLocaleLowerCase: 'string',
+  toLocaleUpperCase: 'string',
+  toPrecision: 'number',
+  toSpliced: 'array',
+  with: 'array',
+  toReversed: 'array',
+  toSorted: 'array',
+  findLastIndex: 'array',
+  reduceRight: 'array',
+}
+
+/** Why `x.method(…)` stays as it is written: it has a native form for one kind of `x`, and `x` is not known to be of that kind. */
+export function unknownReceiverWarning(method: string, receiver: MethodReceiver | undefined): string | undefined {
+  const needed = Object.hasOwn(NEEDS_A_KNOWN_RECEIVER, method) ? NEEDS_A_KNOWN_RECEIVER[method] : undefined
+  if (needed === undefined || needed === receiver) return undefined
+  const example = { array: 'number[]', string: 'string', number: 'number' }[needed]
+
+  return (
+    `\`.${method}(…)\` is a method of ${needed === 'array' ? 'an array' : `a ${needed}`}, and the compiler does not see that it is called on one, so it writes the ` +
+    `call as it stands, which builds on iOS and Android only if the method is your own. State the type of what it is called on: \`const x: ${example} = …\`.`
+  )
+}
+
+/** Whether `call` calls a function that the app keeps in its own type (`type Tools = { normalize: () => string }`), whatever JavaScript calls so. */
+export function callsOwnField(call: ExprIR & { kind: 'call' }, ctx: InferenceCtx): boolean {
+  if (call.callee.kind !== 'member') return false
+  const { object, property } = call.callee
+  const owner = unwrapOptionalType(inferType(object, ctx))
+  const field = owner.kind === 'typeRef' ? ctx.structs.get(owner.name)?.get(property) : owner.kind === 'object' ? owner.fields.find((f) => f.name === property)?.type : undefined
+
+  return field !== undefined && unwrapOptionalType(field).kind === 'function'
+}
+
 /** JS parameter names per mapped method, by receiver — used to NAME an uncovered argument. */
 const JS_METHOD_PARAMS: Readonly<Record<MethodReceiver, Readonly<Record<string, readonly string[]>>>> = {
   array: {
