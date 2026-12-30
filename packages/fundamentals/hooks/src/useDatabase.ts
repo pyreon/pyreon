@@ -104,10 +104,11 @@ function parseCollection(text: string | null | undefined): PyreonRecord[] {
   if (!Array.isArray(parsed)) return []
 
   // Tolerate hand-edited or foreign data rather than throwing: a corrupt
-  // entry should cost one record, not crash the app on load.
-  return parsed.filter(
-    (r): r is PyreonRecord => typeof r === 'object' && r !== null && typeof (r as PyreonRecord).id === 'string',
-  )
+  // entry should cost one record, not crash the app on load. One without
+  // fields has none, as on iOS and Android.
+  return parsed
+    .filter((r: Partial<PyreonRecord> | null): r is PyreonRecord => typeof r?.id === 'string')
+    .map((r) => (r.fields ? r : { id: r.id, fields: {} }))
 }
 
 function readCollection(key: string, options: UseDatabaseOptions): PyreonRecord[] {
