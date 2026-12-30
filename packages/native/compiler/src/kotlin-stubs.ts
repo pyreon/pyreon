@@ -1736,8 +1736,9 @@ class PyreonHaptics(haptic: HapticFeedback) {
 }
 // PyreonLinking / PyreonNotifications / PyreonShare — all Context-constructed,
 // mirroring the real single-argument constructors.
+class PyreonOpenUrlOptions(val schemes: List<String>? = null)
 class PyreonLinking(context: Context) {
-  fun openUrl(url: String) {}
+  fun openUrl(url: String, options: PyreonOpenUrlOptions = PyreonOpenUrlOptions()): Boolean = true
 }
 class PyreonNotifications(context: Context) {
   fun requestPermission() {}

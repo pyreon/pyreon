@@ -1536,10 +1536,22 @@ function Contact() {
 ```
 
 ```ts
-function useLinking(): { openUrl: (url: string) => void }
+function useLinking(): {
+  openUrl: (url: string, options?: { schemes?: readonly string[] }) => void
+}
 ```
 
 It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. In a browser the link opens in a new tab. On a web page, prefer a normal `<a href>`.
+
+Since 0.63, one call can open another app through its own scheme. Name the scheme without the colon; upper and lower case do not matter:
+
+```ts
+openUrl('myapp://orders/42', { schemes: ['myapp'] })
+```
+
+`schemes` adds to the list above for this call only, and works the same on the web, iOS and Android. `javascript:`, `data:`, `file:`, `content:` and `intent:` URLs are never opened, even when a call names them. Write the names in your code; do not take them from the same place as the URL.
+
+On iOS, `openUrl` needs no entry in `Info.plist`. Only if your own Swift code asks `canOpenURL` first, add the scheme to `LSApplicationQueriesSchemes`.
 
 ### useNotifications
 

@@ -36,6 +36,50 @@ describe('useLinking', () => {
     warn.mockRestore()
   })
 
+  // "url|the schemes the call names|what happens". The same rows as PyreonLinkingTest.kt and PyreonLinkingTests.swift
+  // (`linking-schemes-parity.test.ts` compares them).
+  const schemeRows = [
+    'myapp://orders/42|myapp|opened',
+    'MyApp://orders/42|myapp|opened',
+    'myapp://orders/42|MYAPP|opened',
+    'myapp://orders/42|other,myapp|opened',
+    'https://pyreon.dev|myapp|opened',
+    'myapp://orders/42||refused',
+    'myapp://orders/42|other|refused',
+    'myapp://orders/42|myapp:|refused',
+    'javascript:void(0)|javascript|refused',
+    ' JavaScript:void(0)|JavaScript|refused',
+    'data:text/html,x|data|refused',
+    'file:///x|file|refused',
+    'content://x/y|content|refused',
+    'intent:#Intent;end|intent|refused',
+  ]
+
+  it.each(schemeRows)('the schemes option: %s', (row) => {
+    const open = vi.fn()
+    Object.defineProperty(window, 'open', { value: open, writable: true, configurable: true })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const [url, names, result] = row.split('|') as [string, string, string]
+    useLinking().openUrl(url, { schemes: names === '' ? [] : names.split(',') })
+    expect(open.mock.calls).toEqual(result === 'opened' ? [[url, '_blank', 'noopener,noreferrer']] : [])
+    expect(warn).toHaveBeenCalledTimes(result === 'opened' ? 0 : 1)
+    warn.mockRestore()
+  })
+
+  it('the schemes of one call do not count for the next one', () => {
+    const open = vi.fn()
+    Object.defineProperty(window, 'open', { value: open, writable: true, configurable: true })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { openUrl } = useLinking()
+    openUrl('myapp://orders/42', { schemes: ['myapp'] })
+    openUrl('myapp://orders/42')
+    openUrl('myapp://orders/42', {})
+    openUrl('myapp://orders/42', { schemes: undefined })
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]?.[0]).toContain("openUrl(url, { schemes: ['myapp'] })")
+    warn.mockRestore()
+  })
+
   it('openUrl() hands the URL to window.open with the noopener security posture', () => {
     const open = vi.fn()
     Object.defineProperty(window, 'open', {

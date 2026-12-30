@@ -123,10 +123,11 @@ export function serviceCallArguments(
   if (params === undefined) return undefined
   const where = `\`${call}(…)\``
   if (args.some((a) => a.kind === 'spread')) refuse(where, 'an argument is spread', 'Pass each argument on its own.')
-  if (args.length !== params.length) {
+  const required = params.filter((p) => p.optional !== true).length
+  if (args.length < required || args.length > params.length) {
     refuse(
       where,
-      `it is passed ${args.length} argument${args.length === 1 ? '' : 's'} and declares ${params.length}`,
+      `it is passed ${args.length} argument${args.length === 1 ? '' : 's'} and declares ${required === params.length ? '' : `${required} to `}${params.length}`,
       'Pass exactly the arguments it declares.',
     )
   }
@@ -270,6 +271,13 @@ function callThroughClosure(callee: ExprIR, taken: number, t: FunctionType): Exp
 
 const typeLabel = (t: TypeIR): string => (t.kind === 'typeRef' ? t.name : t.kind)
 
+/**
+ * Whether the method can be passed on by name (`onOpen={linking.openUrl}`): its required parameters are text or yes/no
+ * values, which need nothing built. Any other parameter is built at the call, so there the name alone is refused.
+ */
+const isPlainMethod = (params: readonly ServiceParam[]): boolean =>
+  params.every((p) => p.optional === true || p.type.kind === 'string' || p.type.kind === 'boolean')
+
 /** The expression a block body only returns (`{ return x }`), or undefined when it does anything else. */
 function returnedOnly(stmts: readonly StatementIR[]): ExprIR | undefined {
   const only = stmts.length === 1 ? stmts[0]! : undefined
@@ -329,8 +337,9 @@ export const hidesService = (ref: object): boolean => hiddenServiceNames.has(ref
  *    `const actions = { … }` passed as `pay.connect(() => actions)` is a `PyreonPaymentActions`, exactly as if it were
  *    annotated. Only an un-annotated component `const` whose value is an object literal is typed; any other value keeps
  *    its own type, and the argument check decides.
- *  - The method read as a value (`const c = pay.connect`) or called on a fresh hook result
- *    (`usePayments().connect(…)`) is a compile error: the argument building needs the call on the bound service.
+ *  - The method read as a value (`onReady={pay.connect}`) or called on a fresh hook result
+ *    (`usePayments().connect(…)`) is a compile error: the argument building needs the call on the bound service. A
+ *    method with nothing to build may be read as a value (`isPlainMethod`).
  */
 export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMap<string, ServiceDescriptor>): void {
   const values = new Map<string, Extract<ComponentIR['decls'][number], { kind: 'value' }>>()
@@ -435,12 +444,15 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
         return
       }
     }
-    if (e.kind === 'member' && e.object.kind === 'identifier' && declared(serviceAt(e.object), e.property) !== undefined) {
-      refuse(
-        `\`${e.object.name}.${e.property}\``,
-        'the method is read as a value instead of called',
-        `Call it where it is used (\`${e.object.name}.${e.property}(…)\`).`,
-      )
+    if (e.kind === 'member' && e.object.kind === 'identifier') {
+      const params = declared(serviceAt(e.object), e.property)
+      if (params !== undefined && !isPlainMethod(params)) {
+        refuse(
+          `\`${e.object.name}.${e.property}\``,
+          'the method is read as a value instead of called',
+          `Call it where it is used (\`${e.object.name}.${e.property}(…)\`).`,
+        )
+      }
     }
     for (const v of Object.values(n)) visit(v)
   }

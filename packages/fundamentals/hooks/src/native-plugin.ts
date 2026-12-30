@@ -75,6 +75,9 @@ const OPTIONAL_ERROR = { kind: 'union' as const, branches: [ERROR_OBJECT, { kind
 /** A picker's `pick()` / the camera's `capture()`: the URI, or `null` when the user cancelled. */
 const OPTIONAL_URI = { kind: 'union' as const, branches: [str, { kind: 'null' as const }] }
 
+/** `string[] | undefined`: an option that may be left out. */
+const OPTIONAL_STRINGS = { kind: 'union' as const, branches: [{ kind: 'array' as const, element: str }, { kind: 'undefined' as const }] }
+
 /**
  * The iOS lowering of `useBackgroundTasks()` runs tasks in-process (the main queue and a main-run-loop timer) while
  * the screen is shown: iOS background execution is `BGTaskScheduler`, which needs an Info.plist allow-list and a
@@ -223,6 +226,9 @@ const nativePlugin = {
         'val {id}Ctx = LocalContext.current',
         'val {id} = remember { PyreonLinking({id}Ctx) }',
       ],
+      // `linking.openUrl(url, { schemes: ['myapp'] })`: the options are the runtime's struct.
+      methodParams: { openUrl: [{ type: str }, { type: ref('PyreonOpenUrlOptions'), optional: true }] },
+      structs: [{ name: 'PyreonOpenUrlOptions', fields: [{ name: 'schemes', type: OPTIONAL_STRINGS, optional: true }] }],
     },
     // M3.1 — haptics. Fire-and-forget. Compose's `LocalHapticFeedback` is a
     // composition-local (no permission, no Context), hoisted to a sibling val for
