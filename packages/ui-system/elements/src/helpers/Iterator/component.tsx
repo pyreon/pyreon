@@ -176,6 +176,7 @@ const Component = (props: LooseProps) => {
     const renderContent = (child: unknown, given: Record<string, unknown> | undefined): VNodeChild => {
       if (isBare(child)) return follow(child, (value) => renderContent(value, given))
       if (Array.isArray(child)) return child.map((one) => renderContent(one, given))
+      if (_isVNode(child) && child.type === Fragment) return child.children.map((one) => renderContent(one, given))
       if (process.env.NODE_ENV !== 'production' && itemProps && child && child !== true && typeof child !== 'function') {
         warnOnce(
           '[Pyreon] <List itemProps> does not reach a child that is written out, such as <li>…</li>: that one is made ' +

@@ -5,7 +5,7 @@
  */
 import { h, onMount, onUnmount } from '@pyreon/core'
 import type { Props, VNodeChild } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
+import { effect, onCleanup, signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -67,6 +67,25 @@ const CASES: { name: string; child: string; want: Record<keyof typeof GIVEN, str
       wrap: '<li title="1"><i>x</i></li><li title="2 last"><b>row</b><b>row</b></li>',
     },
   },
+  {
+    name: 'an element and a fragment of components: two places',
+    child: '<i>x</i><>{Row}{Row}</>',
+    want: {
+      none: '<i>x</i><b>row</b><b>row</b>',
+      props: '<i>x</i><b>2</b><b>2</b>',
+      wrap: '<li title="1"><i>x</i></li><li title="2 last"><b>row</b><b>row</b></li>',
+    },
+  },
+  {
+    name: 'a condition that gives a fragment, beside an element',
+    child: '<i>x</i>{yes() ? <>{Row}{Row}</> : null}',
+    want: {
+      none: '<i>x</i><b>row</b><b>row</b>',
+      props: '<i>x</i><b>2</b><b>2</b>',
+      wrap: '<li title="1"><i>x</i></li><li title="2 last"><b>row</b><b>row</b></li>',
+    },
+  },
+  { name: 'a fragment in a fragment', child: '<><>{Row}</>{Row}</>', want: rows },
   {
     name: 'one element',
     child: '<i>x</i>',
@@ -163,6 +182,14 @@ describe.each(BROWSER)('what changes later, %s', (written: Written) => {
     expect(html(root)).toBe('<u>given</u>')
   })
 
+  it('a component whose parameter has a default gets the props with a displayName, or as `component`', () => {
+    const Item = (props: Props = {}) => h('b', null, String(props.at))
+    const Named = Object.assign((props: Props = {}) => h('b', null, String(props.at)), { displayName: 'Named' })
+    expect(html(setup('<List itemProps={{ at: 1 }}>{[Item]}</List>', { Item }))).toBe('<b>undefined</b>')
+    expect(html(setup('<List itemProps={{ at: 1 }}>{[Named]}</List>', { Named }))).toBe('<b>1</b>')
+    expect(html(setup('<List data={[{ id: 1 }]} component={Item} itemProps={{ at: 1 }} />', { Item }))).toBe('<b>1</b>')
+  })
+
   it('the hooks of a component without parameters run, wherever it stands', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const calls: string[] = []
@@ -211,6 +238,49 @@ describe.each(BROWSER)('what changes later, %s', (written: Written) => {
     expect(html(root)).toBe('<b>a</b><b>b</b>')
   })
 
+  it.each([
+    '<List>{Panel}</List>',
+    '<List><i/>{Panel}</List>',
+    '<List itemProps={{ at: 1 }}><i/>{Panel}</List>',
+    '<List wrapComponent="li"><i/>{Panel}</List>',
+    '<Util className="hot">{Panel}</Util>',
+    '<Overlay isOpen type="modal" trigger={<i>t</i>}>{Panel}</Overlay>',
+  ])('what a function sets up ends when it runs again, and with the page: %s', async (source) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const turn = signal(0)
+    const clock = signal(0)
+    const ended: number[] = []
+    let runs = 0
+
+    const Panel = () => {
+      const mine = turn()
+      onCleanup(() => ended.push(mine))
+      effect(() => {
+        clock()
+        runs++
+      })
+
+      return h('hr', null)
+    }
+    const root = document.body.appendChild(document.createElement('div'))
+    const stop = mount(h(compile(`const App = () => ${source}`, { Panel }, written), null), root)
+    await settled()
+    for (const next of [1, 2, 3]) {
+      turn.set(next)
+      await settled()
+    }
+    expect(ended).toEqual([0, 1, 2])
+    runs = 0
+    clock.set(1)
+    await settled()
+    expect(runs).toBe(1)
+    stop()
+    expect(ended).toEqual([0, 1, 2, 3])
+    clock.set(2)
+    await settled()
+    expect(runs).toBe(1)
+  })
+
   it('children win over data, and children that are nothing do not', async () => {
     const some = signal<string | null>(null)
     const root = setup(`<List data={['a']} component="b">${child('some()')}</List>`, { some })
@@ -219,6 +289,59 @@ describe.each(BROWSER)('what changes later, %s', (written: Written) => {
     await settled()
     expect(html(root)).toBe('child')
   })
+})
+
+it('what a function sets up on the server ends with the request, also when it fails', async () => {
+  const clock = signal(0)
+  let runs = 0
+
+  const watch = () =>
+    effect(() => {
+      clock()
+      runs++
+    })
+
+  const Panel = () => {
+    watch()
+
+    return h('hr', null)
+  }
+
+  const Broken = () => {
+    watch()
+    throw new Error('broken')
+  }
+  const app = (source: string) => h(compile(`const App = () => ${source}`, { Broken, Panel }, 'server'), null)
+  expect(html(page(await renderToString(app('<List>{Panel}</List>'))))).toBe('<hr>')
+  await expect(renderToString(app('<List>{Broken}</List>'))).rejects.toThrow('broken')
+  runs = 0
+  clock.set(1)
+  expect(runs).toBe(0)
+})
+
+it.each([0, 1])('a function that throws in run %s: the boundary shows it, and what it had set up is over', async (failing) => {
+  const clock = signal(0)
+  const turn = signal(0)
+  let runs = 0
+
+  const Broken = () => {
+    effect(() => {
+      clock()
+      runs++
+    })
+    if (turn() === failing) throw new Error('broken')
+
+    return h('hr', null)
+  }
+  const source = `const App = () => <ErrorBoundary fallback={(error) => <u>{error.message}</u>}><List><i/>{Broken}</List></ErrorBoundary>`
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const root = show(h(compile(source, { Broken }, 'client'), null))
+  turn.set(failing)
+  await Promise.resolve()
+  expect(html(root)).toBe('<u>broken</u>')
+  runs = 0
+  clock.set(1)
+  expect(runs).toBe(0)
 })
 
 it('says how to show each item when a function for it is the child', async () => {
