@@ -331,6 +331,16 @@ describe('a navigation that starts while the first page is undecided, with nothi
     expect(guard).toHaveBeenCalledTimes(1)
   })
 
+  it('a router that a test wrote by hand loads nothing', () => {
+    const later = vi.spyOn(globalThis, 'queueMicrotask')
+    const router = { currentRoute: () => ({ matched: [] }), push: async () => 'committed' } as unknown as RouterInstance
+    const el = document.createElement('div')
+    cleanups.push(mount(h(RouterProvider, { router }, 'the unit'), el))
+    expect(el.textContent).toBe('the unit')
+    expect(later).toHaveBeenCalled()
+    for (const [step] of later.mock.calls) expect(step).not.toThrow()
+  })
+
   it('is refused before there is a view: `isReady()` waits for the first page', async () => {
     const page = open({ beforeEnter: async () => (await settle(3), true) })
     const ready = page.router.isReady()

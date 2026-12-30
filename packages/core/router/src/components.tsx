@@ -50,7 +50,7 @@ export function provideRouter(router: Router): void {
   provide(RouterContext, instance)
   instance._providers++
   // For an app that reads the route without a view, when a navigation was refused before this. Else it has been asked for.
-  queueMicrotask(() => void instance._startInitialNavigation().catch(() => {}))
+  queueMicrotask(() => void instance._startInitialNavigation?.().catch(() => {}))
   onUnmount(() => {
     // Event listeners and caches go with the last provider: until then another
     // one still shows the page.
