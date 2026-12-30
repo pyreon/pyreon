@@ -1,6 +1,7 @@
 /**
  * Every prop of the components of a flow follows a value that changes after mount: the page then looks like a page
  * mounted with the new value, written as JSX (through the real compiler) and with `h()` (`@pyreon/test-utils/follows`).
+ * `<Controls>` has a file of its own, `controls-follow.test.ts`.
  */
 import { h } from '@pyreon/core'
 import type { ComponentFn } from '@pyreon/core'
@@ -8,7 +9,6 @@ import { follows, type Samples, summary } from '@pyreon/test-utils/follows'
 import { expect, it } from 'vitest'
 import { BaseEdge, type BaseEdgeProps, EdgeText, type EdgeTextProps } from '../components/edge-base'
 import { Background } from '../components/background'
-import { Controls } from '../components/controls'
 import { Flow, type FlowComponentProps } from '../components/flow-component'
 import { Handle } from '../components/handle'
 import { MiniMap } from '../components/minimap'
@@ -16,7 +16,7 @@ import { NodeResizer, type NodeResizerProps } from '../components/node-resizer'
 import { NodeToolbar, type NodeToolbarProps } from '../components/node-toolbar'
 import { Panel } from '../components/panel'
 import { createFlow } from '../flow'
-import { type BackgroundProps, type ControlsProps, type HandleProps, type MiniMapProps, type PanelProps, Position } from '../types'
+import { type BackgroundProps, type HandleProps, type MiniMapProps, type PanelProps, Position } from '../types'
 
 const flowOf = () =>
   createFlow({
@@ -37,7 +37,7 @@ const sweep = async <P>(component: unknown, samples: Samples<P>, props: Record<s
   summary(await follows<P>(component, samples, { props }))
 
 const html = { class: ['one', 'two'], style: ['color: red', 'color: blue'], children: ['one', 'two'] } as const
-const { class: names, style: styles, children } = html
+const { class: names, style: styles } = html
 const corner = ['top-left', 'bottom-right'] as const
 
 it('<Flow>', async () => {
@@ -54,20 +54,9 @@ it('<Flow>', async () => {
   expect(await sweep(own, flow)).toEqual([])
 })
 
-it('<Background>, <Controls>, <MiniMap> and <Panel>', async () => {
+it('<Background>, <MiniMap> and <Panel>', async () => {
   const background: Samples<BackgroundProps> = { variant: ['dots', 'lines'], gap: [10, 20], size: [1, 3], color: ['red', 'blue'] }
   expect(await sweep(inFlow(Background), background)).toEqual([])
-  const once = 'read once, see the note in Controls'
-  const controls: Samples<ControlsProps> = {
-    children,
-    instance: 'the flow that it controls',
-    showZoomIn: once,
-    showZoomOut: once,
-    showFitView: once,
-    showLock: once,
-    position: once,
-  }
-  expect(await sweep(inFlow(Controls), controls)).toEqual([])
   const map: Samples<MiniMapProps> = {
     class: names,
     style: styles,
