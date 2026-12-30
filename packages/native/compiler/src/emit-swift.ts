@@ -13902,6 +13902,7 @@ function resetSwiftEmitState(): void {
   _componentSynth = new Map()
   _propSeededSignals = new Set()
   _propSeedInits = new Map()
+  _keptReads = new Map()
   _keptStarts = new Map()
   _activeMemberReceiver = undefined
   _activePropsParamName = undefined
