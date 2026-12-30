@@ -383,6 +383,29 @@ describe('a navigation that starts while the first page is undecided, with nothi
       })
     })
 
+    it.each([
+      ['is refused', () => false, 0],
+      ['fails', thrower(() => failure), 1],
+    ])('%s, and it went to the address of the document, which had redirected: the page at the address shows', async (_name, answer, errors) => {
+      const first = vi.fn<() => unknown>(() => '/account')
+      const guard = vi.fn(async () => (await settle(5), true))
+      const page = open({ beforeEnter: first as never }, { routes: [{ path: '/account', component: () => 'ACCOUNT', beforeEnter: guard }] })
+      page.show()
+      await settle(20)
+      expect(page.text()).toBe('ACCOUNT')
+      cleanups.pop()!()
+      first.mockImplementation(answer)
+      guard.mockClear()
+      page.show()
+      await settle(1)
+      // The first navigation that the app starts itself.
+      expect(await page.router.push('/orders')).toBe('cancelled')
+      await settle(20)
+      expect(page.text()).toBe('ACCOUNT')
+      expect(guard).toHaveBeenCalledTimes(2)
+      expect(page.onError).toHaveBeenCalledTimes(errors)
+    })
+
     it('is refused beside a page that shows its own error: that stays', async () => {
       const loader = vi.fn(async () => thrower(() => failure)())
       const page = open({ beforeEnter: () => true, loader, errorComponent: () => 'ERROR OF ORDERS' })

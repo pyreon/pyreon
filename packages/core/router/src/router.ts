@@ -2830,8 +2830,9 @@ export function createRouter<TNames extends string = string>(
     // A fresh document's first navigation, which loads its first page (zero
     // starts so, with the fragment of the URL), and the redirects that follow
     // it. Not a redirect hop (`hops`), even when it started while the initial
-    // pipeline ran, and not a click on the link of a page that is shown.
-    const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && !router._shows && isUrl(path, initialPath))
+    // pipeline ran, not a click on the link of a page that is shown, and not
+    // one that leaves the page at the address for the document's first one.
+    const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && !router._shows && isOwnUrl(path))
     let failed: { error: unknown } | undefined
     try {
       const to = resolvePage(path, routes)
