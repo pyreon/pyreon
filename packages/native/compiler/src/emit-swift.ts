@@ -265,6 +265,7 @@ import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNi
 import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf, thrownIn } from './source-location'
+import { groupRuns, textRuns } from './text-runs'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
@@ -8902,7 +8903,51 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   return `\\(${emitted})`
 }
 
+/** While the runs of a text are written: the weight of the text around them, which a run with a size of its own has to repeat. */
+let _textRun: { readonly weight: string | undefined } | null = null
+
+/** The runs of a text (`text-runs.ts`) in one `Text`. Each is `verbatim:`, so no word of it is read as Markdown. */
+function emitSwiftTextRuns(runs: readonly ChildIR[], weight: string | undefined, indent: number): string {
+  const outer = _textRun
+  _textRun = { weight: weight ?? outer?.weight }
+  try {
+    const groups = groupRuns(runs)
+    const parts = groups.map((run) => {
+      if (!Array.isArray(run)) return emitSwiftExpr(run, indent)
+      const words = emitSwiftTextCore(madeElement('Text', [], run), indent)
+
+      return words.startsWith('Text("') ? `Text(verbatim: "${words.slice('Text("'.length)}` : words
+    })
+
+    return parts.length === 0 ? 'Text("")' : parts.length === 1 && Array.isArray(groups[0]) ? parts[0]! : `Text("${parts.map((part) => `\\(${part})`).join('')}")`
+  } finally {
+    _textRun = outer
+  }
+}
+
+/** A `<Text>` inside a text: what it says about itself holds, everything else comes from the text around it. */
+function emitSwiftTextRun(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  const color = swiftStylingValue(e, 'color', (v) => resolveColor(String(v), 'swift'))
+  const size = swiftStylingValue(e, 'size', (v) => String(TEXT_SIZE_PT[String(v)] ?? TEXT_SIZE_PT.md))
+  const weight = swiftTextWeight(e)
+  // A font replaces the one around it, its weight included. Its own weight is no part of the font: `.bold()` of a heading
+  // wins over that.
+  const around = _textRun?.weight
+  const font = size === undefined ? '' : `.font(.system(size: ${size}${around === undefined ? '' : `, weight: ${around}`}))`
+
+  return `${emitSwiftTextRuns(e.children, weight, indent)}${color === undefined ? '' : `.foregroundColor(${color})`}${font}${weight === undefined ? '' : `.fontWeight(${weight})`}`
+}
+
+const swiftTextWeight = (e: Extract<ExprIR, { kind: 'jsx-element' }>): string | undefined => swiftStylingValue(e, 'weight', (v) => TEXT_WEIGHT_SWIFT[String(v)] ?? '.regular')
+
 function emitSwiftTextCore(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  const runs = textRuns(e.children, { target: 'swift', read: resolveAccessorChild, typeOf: (x) => inferType(x, _exprInferCtx) })
+  if (runs !== undefined) {
+    const said = _emitWarnings.length
+    const weight = e.tag === 'Text' ? swiftTextWeight(e) : undefined
+    _emitWarnings.length = said // The caller reads the weight too, and says what is wrong with it.
+    return emitSwiftTextRuns(runs, weight, indent)
+  }
   if (e.children.length === 0) return 'Text("")'
   if (e.children.length === 1 && e.children[0]!.kind === 'text') {
     return `Text(${swiftStr(e.children[0]!.value)})`
@@ -8985,6 +9030,7 @@ function emitSwiftTextCore(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: 
 }
 
 function emitSwiftText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  if (_textRun !== null) return emitSwiftTextRun(e, indent)
   // `<Text>Hello</Text>` → `Text("Hello")`
   // `<Text>{count}</Text>` → `Text("\(count)")`
   // mixed text + expr is built as an interpolated Swift string.

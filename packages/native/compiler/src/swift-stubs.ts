@@ -419,6 +419,12 @@ public struct Text: View {
   public init(_ s: String) {}
   public init(verbatim: String) {}
   public typealias Body = Never
+  // The runs of a text: these four give a \`Text\` again, where the ones of \`View\` give \`some View\`, so a run that is no
+  // \`Text\` cannot be added to one.
+  public static func + (lhs: Text, rhs: Text) -> Text { lhs }
+  public func foregroundColor(_ color: Color?) -> Text { self }
+  public func font(_ font: Font?) -> Text { self }
+  public func fontWeight(_ weight: Font.Weight?) -> Text { self }
 }
 public struct Button<Label: View>: View {
   public init(action: @escaping () -> Void, @ViewBuilder label: () -> Label) {}
