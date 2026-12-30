@@ -1180,10 +1180,11 @@ export function createRouter<TNames extends string = string>(
    * on screen yet (the initial gate is shut, nothing committed): this
    * navigation IS the first one (zero's cold-start replay of the URL on
    * screen supersedes the router's own initial pipeline), so the error state
-   * shows too.
+   * shows too. Not for one that leaves the page the server drew: that page is
+   * there to stay on, and is asked for again (`endNavigation`).
    */
   function navigationFailed(error: unknown, path: string, coldStart: boolean, kind: FailureKind): 'cancelled' {
-    if (isClient && _commitCount === 0 && initialGate.peek()) firstNavigationFailed(error, path, coldStart, kind)
+    if (isClient && _commitCount === 0 && initialGate.peek() && (coldStart || router._shows !== 'drawn')) firstNavigationFailed(error, path, coldStart, kind)
     else reportNavigationFailure(error, path, kind)
 
     return 'cancelled'
@@ -1250,6 +1251,8 @@ export function createRouter<TNames extends string = string>(
         `[Pyreon Router] The first page "${path}" was refused, and there is no page to stay on. Return where to go instead, from the guard or route middleware: return '/login'. Without the server's HTML on the page, <RouterView> shows the route's errorComponent, or a short message. See https://pyreon.dev/docs/router#a-first-page-that-is-refused`,
       )
     }
+    // Also not the one that the server drew.
+    router._shows = undefined
     initialError.set(failed ?? { error: new Error('[Pyreon Router] The page was refused'), path, isRefused: true })
   }
 
@@ -2743,7 +2746,11 @@ export function createRouter<TNames extends string = string>(
     if (gen !== _navGen) return
     // Whoever waits for the end loads a page itself.
     if (router._onIdle) router._onIdle()
-    else endFirst(failed)
+    else if (router._shows === 'drawn' && gen !== firstGen && initialGate.peek() && !initialError.peek() && !isLeaving && firstRuns++ < 10) {
+      // Nobody left the page that the server drew, before its steps had answered: they are asked again.
+      _initialNav = router._lastNavPath = null
+      startInitialNavigation().catch(() => {})
+    } else endFirst(failed)
   }
 
   async function navigate(
@@ -3128,6 +3135,8 @@ export function createRouter<TNames extends string = string>(
       return _initialNav
     }
     if (!hasWork) {
+      // Shut for a lazy `search` that is there by now.
+      initialGate.set(false)
       _initialNav = Promise.resolve({ kind: 'continue' })
       return _initialNav
     }

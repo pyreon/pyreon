@@ -37,6 +37,10 @@ export function _askAgain(router: Pick<Router, 'beforeEach'>, guard: NavigationG
  * Unless there is no page to keep: the server refused it as well, or sent none
  * (a client-only app with something in its container while it starts).
  *
+ * A navigation away that starts meanwhile and comes to nothing leaves the page
+ * where it was, so the router asks for it again (`endNavigation`), and it is
+ * hydrated then.
+ *
  * `false`: the markup is not the page's any more, because the visitor signed
  * out or went elsewhere, or the app is gone. Mount afresh.
  */
@@ -50,18 +54,23 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
   // pyreon-lint-disable-next-line pyreon/no-dom-in-setup, pyreon/no-window-in-ssr -- called by a client entry, never during a render
   const isDrawn = document.querySelector('[data-pyreon-router-view]:not(:empty)') !== null
   if (isDrawn) router._shows = 'drawn'
-  await Promise.allSettled([router.preloadComponents(at), hasData || router._loadFirst()])
+  let isSame = true
+  while (isSame) {
+    await Promise.allSettled([router.preloadComponents(at), hasData || router._loadFirst()])
+    if (!isHeld()) break
+    if (isDrawn) {
+      await new Promise<void>((resolve) => {
+        const look = (): void => void (isHeld() || resolve())
+        // The signals are the router's own, so this ends with it.
+        gate.subscribe(look)
+        failure.subscribe(look)
+      })
+    }
+    // It is still the page of the server, unless its own steps refused it, or another one has come.
+    isSame = router._shows === 'drawn' && path.peek() === at
+  }
   // The views take it over, and say what they show: this page, another one, or nothing.
   if (router._shows === 'drawn') router._shows = undefined
-  if (!isHeld()) return isAlive() && path.peek() === at
-  if (isDrawn) {
-    await new Promise<void>((resolve) => {
-      const look = (): void => void (isHeld() || resolve())
-      // The signals are the router's own, so this ends with it.
-      gate.subscribe(look)
-      failure.subscribe(look)
-    })
-  }
 
-  return false
+  return isSame && isAlive() && path.peek() === at
 }

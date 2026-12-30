@@ -6,7 +6,8 @@ import { h } from '@pyreon/core'
 import { resetScope } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRouter, notFound, redirect, RouterProvider, RouterView } from '../index'
+import { createRouter, lazySearch, notFound, redirect, RouterProvider, RouterView } from '../index'
+import { _asDocument, _beforeHydration } from '../internal'
 import type { RouteRecord, RouterInstance, RouterOptions } from '../types'
 
 const settle = (ms = 15) => new Promise<void>((r) => setTimeout(r, ms))
@@ -247,5 +248,110 @@ describe('a step that sends the document elsewhere', () => {
     await settle()
     expect(page.text()).toBe(BUILT_IN)
     expect(assigned).not.toHaveBeenCalled()
+  })
+})
+
+describe('a navigation that starts before the page of the server is taken over', () => {
+  /** The page of the server at `/orders`. Its guard answers in the browser when `decide` is called. */
+  async function drawn(record: Partial<RouteRecord> = {}, routes: RouteRecord[] = []) {
+    const container = document.body.appendChild(document.createElement('div'))
+    container.innerHTML = '<div data-pyreon-router-view><p>ORDERS</p></div>'
+    cleanups.push(() => container.remove())
+    let decide!: (answer: boolean) => void
+    const decision = new Promise<boolean>((done) => (decide = done))
+    const guard = vi.fn((): unknown => decision)
+    const page = open({ beforeEnter: guard as never, ...record }, { routes })
+    const answered = vi.fn()
+    void _beforeHydration(page.router, false).then(answered)
+    // The guard has been asked, and thinks.
+    await settle(2)
+
+    return { ...page, guard, decide, answered }
+  }
+  const failure = new Error('stock is down')
+  const further: RouteRecord[] = [{ path: '/stock', component: () => 'STOCK', beforeEnter: thrower(() => failure) }]
+
+  it.each([
+    ['is refused', '/admin', 0],
+    ['fails', '/stock', 1],
+  ])('%s: the page is asked for again, loads its data once and is hydrated', async (_name, address, errors) => {
+    const page = await drawn({}, further)
+    expect(await page.router.push(address)).toBe('cancelled')
+    await settle()
+    expect(page.answered).not.toHaveBeenCalled()
+    page.decide(true)
+    await settle()
+    expect(page.answered.mock.calls).toEqual([[true]])
+    expect(ran).toEqual(['loader'])
+    expect(page.guard).toHaveBeenCalledTimes(2)
+    expect(page.onError).toHaveBeenCalledTimes(errors)
+    page.show()
+    expect(page.text()).toBe('ORDERS')
+    expect(refusals()).toEqual([])
+  })
+
+  it('twice in a row', async () => {
+    const page = await drawn({}, further)
+    expect(await page.router.push('/admin')).toBe('cancelled')
+    expect(await page.router.push('/stock')).toBe('cancelled')
+    page.decide(true)
+    await settle()
+    expect(page.answered.mock.calls).toEqual([[true]])
+  })
+
+  it('and comes to a page: that one is mounted', async () => {
+    const page = await drawn()
+    expect(await page.router.push('/open')).toBe('committed')
+    page.decide(true)
+    await settle()
+    expect(page.answered.mock.calls).toEqual([[false]])
+    page.show()
+    expect(page.text()).toBe('OPEN')
+  })
+
+  it('is refused, and then the page itself: the page of the server stays until there is another one', async () => {
+    const page = await drawn()
+    expect(await page.router.push('/admin')).toBe('cancelled')
+    page.decide(false)
+    await settle()
+    expect(page.answered).not.toHaveBeenCalled()
+    expect(refusals()).toEqual([expect.stringContaining('The first page "/orders" was refused')])
+    expect(await page.router.push('/admin')).toBe('cancelled')
+    await settle()
+    expect(page.answered).not.toHaveBeenCalled()
+    expect(await page.router.push('/open')).toBe('committed')
+    await settle()
+    expect(page.answered.mock.calls).toEqual([[false]])
+    expect(ran).toEqual([])
+  })
+
+  it('is refused while a lazy `search` loads, the only step of the page', async () => {
+    let load!: () => void
+    const code = new Promise<void>((done) => (load = done))
+    const page = await drawn({ beforeEnter: [], search: lazySearch(async () => (await code, (raw: Record<string, string>) => raw)) })
+    const end = page.router.push('/admin')
+    load()
+    expect(await end).toBe('cancelled')
+    await settle()
+    expect(page.answered.mock.calls).toEqual([[true]])
+  })
+
+  it('goes to another document: the page is not asked for again', async () => {
+    vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    const page = await drawn({}, [{ path: '/shop', component: () => 'SHOP', beforeEnter: () => _asDocument('/shop') }])
+    await page.router.push('/shop')
+    await settle()
+    expect(page.guard).toHaveBeenCalledTimes(1)
+    expect(page.answered).not.toHaveBeenCalled()
+  })
+
+  it('from its own guard, each time, and is refused: that has an end', async () => {
+    const page = await drawn({ beforeEnter: () => (void page.router.push('/admin').catch(() => {}), false) })
+    await settle(60)
+    expect(refusals().length).toBeLessThanOrEqual(1)
+    const { length } = warnings
+    await settle(60)
+    expect(warnings).toHaveLength(length)
+    expect(ran).toEqual([])
   })
 })

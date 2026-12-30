@@ -1682,11 +1682,13 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
 
 #### A first page that is refused
 
-`false` means "stay where you are". On the first page there is no such place, so return where to go: `'/login'`. When a guard or route middleware refuses it all the same (Since 0.62):
+`false` means "stay where you are". On the first page there is no such place, so return where to go: `'/login'`. When a guard or route middleware refuses it all the same (Since 0.63):
 
 - **Nothing is on the page yet** (a client-only app): `<RouterView>` shows the route's `errorComponent`, or a short message, inside the rest of your app.
 - **The server's HTML is on the page** (the guard refuses in the browser only): `@pyreon/zero` and `startClient` of `@pyreon/server` leave it as the server sent it. Its links and forms work as in any document. No component, effect or loader of the app runs, until a navigation has a page to show.
 - **The server refused it as well** (a 403 with your app around an empty place): the app starts and shows the `errorComponent` or the message in that place.
+
+A navigation that starts before the app has taken over the server's page, and is refused or fails, leaves that page as it is. The guards of the page are asked again, and the app starts on it as usual.
 
 It is the same when a redirect leads to a page that is refused. Development names the page in the console. `onError` is not called: a refusal is no error.
 

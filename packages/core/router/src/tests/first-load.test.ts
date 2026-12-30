@@ -625,8 +625,10 @@ describe.each(['', 'Loading…', '<div data-pyreon-router-view><p>another page</
     if (html) {
       const container = document.body.appendChild(document.createElement('div'))
       container.innerHTML = html
-      await _beforeHydration(made.router, true)
+      const isOver = await Promise.race([_beforeHydration(made.router, true).then(() => true), settle(50)])
       container.remove()
+      // The page of the server stays, and nothing is mounted.
+      if (!isOver) return { ...made, shows: () => html, result: 'held' }
     }
     const shows = show(made.router)
     if (isReady) await made.router.isReady()
@@ -651,13 +653,14 @@ describe.each(['', 'Loading…', '<div data-pyreon-router-view><p>another page</
     expect([loader.mock.calls.length, onError.mock.calls.length]).toEqual([1, 1])
   })
 
-  it('its guard refuses: the error state, nothing of the page, no loader, and no second question', async () => {
+  it('its guard refuses: the error state, or the page of the server; nothing of the refused page, no loader', async () => {
     const loader = slow(1)
     const beforeEnter = vi.fn(async () => false as const)
     const { result, shows, onError } = await load({ loader, beforeEnter })
-    expect([result, shows()]).toEqual(['cancelled', 'ERROR'])
+    const isHeld = html.startsWith('<')
+    expect([result, shows()]).toEqual(isHeld ? ['held', html] : ['cancelled', 'ERROR'])
     // The navigation asks again after a wait that has ended with the first no.
-    expect([beforeEnter.mock.calls.length, loader.mock.calls.length, onError.mock.calls.length]).toEqual([html ? 2 : 1, 0, 0])
+    expect([beforeEnter.mock.calls.length, loader.mock.calls.length, onError.mock.calls.length]).toEqual([html && !isHeld ? 2 : 1, 0, 0])
   })
 
   it('its guard has thrown before the address is replaced: one report, and the guard does not run again', async () => {
