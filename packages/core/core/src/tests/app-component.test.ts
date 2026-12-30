@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _appComponent, _renderAppComponent, _setAppComponent } from '../app-component'
+import { effect, signal } from '@pyreon/reactivity'
+import { _AppChild, _appComponent, _childInLayer, _renderAppComponent, _runBody, _setAppComponent } from '../app-component'
 import { nativeCompat } from '../compat-marker'
 import { h } from '../h'
 import type { VNode } from '../types'
@@ -52,6 +53,37 @@ describe('_renderAppComponent', () => {
     const out = _renderAppComponent(Own, props) as VNode
     expect(out.type).toBe(wrapped)
     expect(out.props).toBe(props)
+  })
+})
+
+describe('_childInLayer', () => {
+  const read = () => 'value'
+  const show = (value: unknown) => h('p', null, String(value))
+
+  it('is nothing in an app without a layer', () => {
+    expect(_childInLayer(read, show)).toBeNull()
+  })
+
+  it('is the body of a component that the layer runs, and shows what the function gives', () => {
+    const asked = vi.fn((component: unknown) => (component === _AppChild ? wrapped : component))
+    _setAppComponent('test', asked)
+    const out = _childInLayer(read, show) as VNode
+    expect(out.type).toBe(wrapped)
+    expect(_AppChild(out.props as never)).toEqual(h('p', null, 'value'))
+  })
+})
+
+describe('_runBody', () => {
+  it.each([
+    ['a component of the app: its signals are not followed', () => null, 1],
+    ['the function of a child: they are', _AppChild, 2],
+  ])('%s', (_name, component, times) => {
+    const turn = signal(0)
+    const body = vi.fn(() => turn())
+    const { dispose } = effect(() => void _runBody(component, body))
+    turn.set(1)
+    expect(body).toHaveBeenCalledTimes(times)
+    dispose()
   })
 })
 

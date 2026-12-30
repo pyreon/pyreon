@@ -1,0 +1,157 @@
+/**
+ * A function without parameters among the children, in an app that is written for React, Preact, Vue, Solid or Svelte. It can
+ * be a component of the app with the hooks of its framework, or a value to follow, which the compiler makes of a condition
+ * in a package that is written for Pyreon.
+ */
+import { h, type VNodeChild } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { mount } from '@pyreon/runtime-dom'
+import { renderToString } from '@pyreon/runtime-server'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { compile, type Scope } from './_compiled-app'
+
+/** The state `a` of a component, as an app of the framework writes it. `change` gives it another value. */
+interface Layer {
+  state: () => string
+  change: (next: string) => void
+}
+
+/** The layer that is loaded last is the one that the framework asks. So each is loaded in front of its tests. */
+const LAYERS: Record<string, () => Promise<Layer>> = {
+  React: async () => {
+    const { useState } = await import('@pyreon/react-compat')
+
+    return withSetter(() => useState('a'))
+  },
+  Preact: async () => {
+    await import('@pyreon/preact-compat')
+    const { useState } = await import('@pyreon/preact-compat/hooks')
+
+    return withSetter(() => useState('a'))
+  },
+  Vue: async () => {
+    const { ref } = await import('@pyreon/vue-compat')
+    await import('@pyreon/vue-compat/jsx-runtime')
+
+    return withSetter(() => {
+      const state = ref('a')
+
+      return [state.value, (next) => (state.value = next)]
+    })
+  },
+  Solid: async () => {
+    const { createSignal } = await import('@pyreon/solid-compat')
+    await import('@pyreon/solid-compat/jsx-runtime')
+
+    return withSetter(() => {
+      const [state, set] = createSignal('a')
+
+      return [state(), set]
+    })
+  },
+}
+
+function withSetter(use: () => readonly [string, (next: string) => unknown]): Layer {
+  let last: ((next: string) => unknown) | undefined
+
+  return {
+    state: () => {
+      const [now, set] = use()
+      last = set
+
+      return now
+    },
+    change: (next) => last?.(next),
+  }
+}
+
+const stops: (() => void)[] = []
+let errors: ReturnType<typeof vi.spyOn>
+
+beforeEach(() => {
+  // Development builds warn about a second layer on the page.
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  errors = vi.spyOn(console, 'error')
+})
+
+afterEach(() => {
+  for (const stop of stops.splice(0)) stop()
+  document.body.innerHTML = ''
+  vi.restoreAllMocks()
+})
+
+const html = (root: Element) => root.innerHTML.replace(/<!--.*?-->/g, '')
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+const show = async (source: string, scope: Scope): Promise<HTMLElement> => {
+  const root = document.body.appendChild(document.createElement('div'))
+  stops.push(mount(h(compile(`const App = () => ${source}`, scope, 'client'), null), root))
+  await settled()
+
+  return root
+}
+
+/** Where a component without parameters can stand, and the page for it when it shows `value`. */
+const PLACES: [source: string, page: (value: string) => string][] = [
+  ['<List>{Panel}</List>', (value) => `<b>${value}</b>`],
+  ['<List itemProps={{ at: 1 }}>{[Panel]}</List>', (value) => `<b>${value}</b>`],
+  ['<List wrapComponent="li"><i/>{Panel}</List>', (value) => `<li><i></i></li><li><b>${value}</b></li>`],
+  ['<Util className="hot">{Panel}</Util>', (value) => `<b class="hot">${value}</b>`],
+]
+
+describe.each(Object.entries(LAYERS))('in an app of %s', (_name, load) => {
+  let layer: Layer
+
+  beforeAll(async () => {
+    layer = await load()
+  })
+
+  it.each(PLACES)('a component keeps its state: %s', async (source, page) => {
+    const turn = signal(0)
+    const seen: number[] = []
+
+    const Panel = (): VNodeChild => {
+      seen.push(turn())
+
+      return h('b', null, layer.state())
+    }
+    const root = await show(source, { Panel })
+    expect(html(root)).toBe(page('a'))
+    layer.change('b')
+    await settled()
+    expect(html(root)).toBe(page('b'))
+    // A signal of Pyreon that the body reads runs it again, as a component: the state is still there.
+    turn.set(1)
+    await settled()
+    expect(seen.at(-1)).toBe(1)
+    expect(html(root)).toBe(page('b'))
+    expect(html(await rendered(source, { Panel }))).toBe(page('a'))
+    expect(errors).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['<List>{open() ? <b>yes</b> : <s>no</s>}</List>', '<b>yes</b>', '<s>no</s>'],
+    ['<List itemProps={{ at: 1 }}><i/>{open() ? Row : null}</List>', '<i></i><u>1</u>', '<i></i>'],
+    ['<Util className="hot">{open() ? <b>yes</b> : <s>no</s>}</Util>', '<b class="hot">yes</b>', '<s class="hot">no</s>'],
+  ])('a condition follows its signal: %s', async (source, yes, no) => {
+    const open = signal(true)
+    const Row = (props: { at?: number }) => h('u', null, String(props.at))
+    const root = await show(source, { open, Row })
+    expect(html(root)).toBe(yes)
+    open.set(false)
+    await settled()
+    expect(html(root)).toBe(no)
+    open.set(true)
+    await settled()
+    expect(html(root)).toBe(yes)
+    expect(errors).not.toHaveBeenCalled()
+  })
+})
+
+/** The page of the server. */
+async function rendered(source: string, scope: Scope): Promise<HTMLElement> {
+  const root = document.createElement('div')
+  root.innerHTML = await renderToString(h(compile(`const App = () => ${source}`, scope, 'server'), null))
+
+  return root
+}

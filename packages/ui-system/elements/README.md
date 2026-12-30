@@ -150,7 +150,9 @@ Without `data` the children are the items. Since 0.63 it does not matter if one 
 - A component that is not made yet, `<List itemProps={…}>{Row}</List>`, is made with what `itemProps` gives.
 - A function without parameters is a value that can change. The compiler makes one of `{open() ? <A /> : <B />}`, and the list shows the value of now.
 
-`Util` and `Overlay` read their children by the same rule. Write `<Panel />` for a component. `{Panel}` without parameters is a function that is read, so the panel is made again when a signal changes that it reads in its setup.
+`Util` and `Overlay` read their children by the same rule. Write `<Panel />` for a component. `{Panel}` without parameters is a function that is read, so the panel is made again when a signal changes that it reads in its setup. Its effects and `onCleanup` callbacks of the time before end then; `onMount` and `onUnmount` in it are for the first time only.
+
+JavaScript counts no parameter in `(props = {}) => …` and `(...all) => …`. Such a component is read as a value too and gets no props from `itemProps`. Remove the default, give it a `displayName`, or pass it as `component`.
 
 ## `Iterator` — lower-level data iterator
 

@@ -7,7 +7,7 @@
  * `nativeCompat()` — the marker a Pyreon-style component applies to itself so
  * compat layers leave it unwrapped — is user API and stays on `@pyreon/core`.
  */
-export { _setAppComponent } from './app-component'
+export { _AppChild, _runBody, _setAppComponent } from './app-component'
 export { WRITTEN_CHECKED } from './checked'
 export { isNativeCompat, NATIVE_COMPAT_MARKER } from './compat-marker'
 export { createRerender, elementRef, inElementRef } from './compat-rerender'

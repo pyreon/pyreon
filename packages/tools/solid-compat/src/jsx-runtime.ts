@@ -8,7 +8,7 @@
  * accessor — enabling Solid-style re-renders on state change while Pyreon's
  * existing renderer handles all DOM work.
  *
- * The component body runs inside `runUntracked` to prevent signal reads (from
+ * The component body runs untracked (`_runBody`) to prevent signal reads (from
  * createSignal getters) from being tracked by the reactive accessor. Only the
  * version signal triggers re-renders.
  *
@@ -39,8 +39,8 @@ import {
   Suspense,
   Switch,
 } from '@pyreon/core'
-import { _compatRuns, type CompatRun, _instanceScope, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
-import { type EffectScope, runUntracked, signal } from '@pyreon/reactivity'
+import { _compatRuns, type CompatRun, _instanceScope, _runBody, _setAppComponent, blanksOff, createRerender, elementRef, isNativeCompat } from '@pyreon/core/compat'
+import { type EffectScope, signal } from '@pyreon/reactivity'
 import { _disposeAll, _requestOwner } from '@pyreon/reactivity/internal'
 import { trackVisitorChanges } from '@pyreon/runtime-dom'
 import { type LiveProps, liveProps } from './live-props'
@@ -376,10 +376,10 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
 
     const body = (): VNodeChild => {
       beginRender(ctx)
-      // runUntracked prevents signal reads (from createSignal getters) from
-      // being tracked by this accessor — only the version signal should trigger re-renders
+      // Signal reads (from createSignal getters) are not tracked by this accessor — only the version signal should
+      // trigger re-renders
       try {
-        const result = runUntracked(() => (solidComponent as ComponentFn)(ownProps as Props))
+        const result = _runBody(solidComponent, () => (solidComponent as ComponentFn)(ownProps as Props))
         takeReads(ctx, false)
 
         return result

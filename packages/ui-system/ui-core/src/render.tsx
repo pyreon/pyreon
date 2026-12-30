@@ -1,7 +1,8 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
-import { _appComponent, _isVNode } from '@pyreon/core/internal'
-import { computed } from '@pyreon/reactivity'
+import { _appComponent, _childInLayer, _isVNode } from '@pyreon/core/internal'
+import { computed, type EffectScope, effectScope, getContextOwner } from '@pyreon/reactivity'
+import { _ownerScope } from '@pyreon/reactivity/internal'
 import { hasMarker } from './isPyreonComponent'
 import { withProps } from './withProps'
 
@@ -62,21 +63,45 @@ interface Followed {
 }
 
 const Follow = ({ read, put }: Followed): VNodeChild => {
-  // In an array, so that a list which was changed in place counts as a new one.
-  const child = computed(() => [read()])
+  let scope: EffectScope | undefined
+  const end = (): void => scope?.dispose()
+  // On a server this is the scope of the request.
+  _ownerScope()?.add(end)
+  // A function that gives the child: a list which was changed in place counts as a new one, and an error is thrown where the
+  // child belongs, not in the computed.
+  const child = computed((): (() => unknown) => {
+    // What the function sets up, an effect or a cleanup, is over when it runs again.
+    end()
+    scope = effectScope()
+    scope._parent = getContextOwner()
+    try {
+      const value = scope.runInScope(read)
+
+      return () => value
+    } catch (error) {
+      end()
+
+      return () => {
+        throw error
+      }
+    }
+  })
   // The first run is part of this setup: if the function is a component after all, its hooks work.
-  child()
+  child()()
 
-  return () => {
-    const [value] = child()
-
-    // From an async component. Only a component may give a promise.
-    return put(value instanceof Promise ? h((() => value) as unknown as ComponentFn, null) : value)
-  }
+  return () => put(child()())
 }
 
-/** The child of a bare function (see `isBare`): `put` shows what it gives, and again when a signal that it read changes. */
-export const follow = (read: Followed['read'], put: Followed['put']): VNodeChild => h(Follow, { read, put })
+/**
+ * The child of a bare function (see `isBare`): `put` shows what it gives, and again when a signal that it read changes.
+ * In a compat app the layer runs it, because it can be a component with the hooks of that layer.
+ */
+export const follow = (read: Followed['read'], put: Followed['put']): VNodeChild => {
+  // A promise is from an async component. Only a component may give one.
+  const shown: Followed['put'] = (value) => put(value instanceof Promise ? h((() => value) as unknown as ComponentFn, null) : value)
+
+  return _childInLayer(read, shown) ?? h(Follow, { read, put: shown })
+}
 
 /** What a parent gives to its children. */
 export interface Given {

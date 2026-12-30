@@ -12,6 +12,7 @@
  *
  * `check-app-components` keeps the list of places complete.
  */
+import { runUntracked } from '@pyreon/reactivity'
 import { isNativeCompat } from './compat-marker'
 import { h } from './h'
 import type { ComponentFn, Props, VNodeChild } from './types'
@@ -58,6 +59,28 @@ export function _setAppComponent(name: string, wrap: Adapt | null): void {
   adapt = wrap && ((component) => (typeof component === 'function' && !isNativeCompat(component) ? wrap(component) : component))
   layer = name
 }
+
+interface AppChildProps {
+  /** The function that the app handed over. */
+  read: () => unknown
+  /** What to put on the page for its value. */
+  show: (value: unknown) => VNodeChild
+}
+
+/**
+ * A function without parameters among the children of the app: a value to follow, or a component of the layer, with its
+ * hooks. As the body of a component it can be both, if the layer runs that again for every signal the function reads. A
+ * component of the app is asked again only for its state, so each layer knows this one: see {@link _runBody} for Vue, Solid
+ * and Svelte, and `wrapComponent` in `@pyreon/runtime-dom` for React and Preact.
+ */
+export const _AppChild = ({ read, show }: AppChildProps): VNodeChild => show(read())
+
+/** @internal {@link _AppChild} for `read`, wrapped by the layer. Null in an app without one, which then does not carry it. */
+export const _childInLayer = (read: AppChildProps['read'], show: AppChildProps['show']): VNodeChild =>
+  adapt && h(adapt(_AppChild as never) as ComponentFn<AppChildProps>, { read, show })
+
+/** @internal For a layer: run the `body` of `component`. The signals it reads are not followed, but those of {@link _AppChild}. */
+export const _runBody = <T>(component: unknown, body: () => T): T => (component === _AppChild ? body() : runUntracked(body))
 
 /** Dev only: the name the loaded layer gave, for messages. */
 export const _layerName = (): string => layer
