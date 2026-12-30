@@ -35,10 +35,11 @@ const OTHER_ENGINES = new Set([
 /**
  * Known to Chromium and without a key: written with their CSS name (`'row-rule'`).
  * A line between rows and columns and `view-transition-group` follow when another
- * browser has them. The others are old names, or no style of an element.
+ * browser has them. The others are old names, or no style of an element. `size` is
+ * the paper of `@page`; as a key it is our short form for width and height.
  */
 const WITHOUT_KEY =
-  /^(?:(?:(?:column|row)-)?rule(?:-(?:break|inset|visibility-items|overlap).*)?|(?:row-)?rule-(?:color|style|width)|view-transition-group|app-region|buffered-rendering|speak|overlay|page-(?:margin-safety|orientation))$/
+  /^(?:(?:(?:column|row)-)?rule(?:-(?:break|inset|visibility-items|overlap).*)?|(?:row-)?rule-(?:color|style|width)|view-transition-group|app-region|buffered-rendering|speak|overlay|size|page-(?:margin-safety|orientation))$/
 
 const written = new Set(['animation', 'background-image'])
 
