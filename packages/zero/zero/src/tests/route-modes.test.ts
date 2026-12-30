@@ -9,7 +9,8 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { describe, expect, it } from 'vitest'
-import { matchesRouteGlob, matchRouteRules, formatRouteModeTable,
+import { matchesServedPath, ruleSpecificity } from '../route-globs'
+import { matchesRouteGlob, matchRouteRule, matchRouteRules, formatRouteModeTable,
   assertModesSupported,
   collectRouteModes,
   resolveRenderModeForPath,
@@ -234,6 +235,66 @@ describe('routeRules (Tier-4)', () => {
         expect(matchRouteRules(table, '/about')).toBe('ssr')
       }
     })
+    it('between patterns, the one with more segments that are named or `*` wins, then the one with more names', () => {
+      const winner = (path: string, ...globs: string[]): (string | undefined)[] =>
+        [globs, globs.toReversed()].map((keys) => matchRouteRule(Object.fromEntries(keys.map((glob) => [glob, { renderMode: 'spa' as const }])), path, 'renderMode')?.glob)
+      expect(winner('/about', '/*', '/*/**')).toEqual(['/*', '/*'])
+      expect(winner('/docs/a', '/docs/*', '/docs/*/**', '/docs/**', '/**/docs/**', '/**')).toEqual(['/docs/*', '/docs/*'])
+      expect(winner('/docs/a', '/docs/**', '/**/docs/**')).toEqual(['/docs/**', '/docs/**'])
+      expect(winner('/docs/a', '/*/*', '/docs/**')).toEqual(['/*/*', '/*/*'])
+      expect(winner('/docs/a', '/*/a', '/*/*')).toEqual(['/*/a', '/*/a'])
+      // For the same paths: the one that is written first.
+      expect(winner('/about', '/**/*', '/*/**')).toEqual(['/**/*', '/*/**'])
+    })
+
+    it('a pattern whose paths are all paths of another is above it: every pair of up to four segments', () => {
+      const upTo = (length: number, names: string[]): string[] => {
+        const all = ['']
+        for (const path of all) if (path.split('/').length <= length) all.push(...names.map((name) => `${path}/${name}`))
+
+        return all.map((path) => path || '/')
+      }
+      // `z` stands for every other name.
+      const paths = upTo(7, ['a', 'b', 'z'])
+      const globs = upTo(4, ['a', 'b', '*', '**']).map((glob) => {
+        const bits = paths.map((path) => (matchesRouteGlob(glob, path) ? '1' : '0')).join('')
+
+        return { glob, paths: BigInt(`0b${bits}`), place: ruleSpecificity(glob) }
+      })
+      const wrong: string[] = []
+      let inside = 0
+      for (const one of globs) {
+        for (const other of globs) {
+          if ((one.paths & other.paths) !== one.paths) continue
+          inside++
+          const isRight = one.paths === other.paths ? one.place === other.place : one.place > other.place
+          if (!isRight) wrong.push(`${one.glob} in ${other.glob}`)
+        }
+      }
+      expect(wrong).toEqual([])
+      expect(inside).toBeGreaterThan(1000)
+    })
+
+    it('a key for one page decides for the files of that page too, beside every pattern of up to four segments', () => {
+      const globs = ['/']
+      for (const glob of globs) if (glob.split('/').length < 5) globs.push(...['a', 'b', '*', '**'].map((segment) => `${glob === '/' ? '' : glob}/${segment}`))
+      const wrong: string[] = []
+      let both = 0
+      for (const page of globs.filter((glob) => !glob.includes('*'))) {
+        const files = page === '/' ? ['/index.html'] : [`${page}/index.html`, `${page}.html`]
+        for (const file of files) {
+          expect([page, file, matchesServedPath(page, file)]).toEqual([page, file, true])
+          for (const glob of globs) {
+            if (!glob.includes('*') || !matchesServedPath(glob, file)) continue
+            both++
+            if (ruleSpecificity(page) <= ruleSpecificity(glob)) wrong.push(`${glob} beside ${page} at ${file}`)
+          }
+        }
+      }
+      expect(wrong).toEqual([])
+      expect(both).toBeGreaterThan(1000)
+    })
+
     it('undefined without rules or without a match carrying renderMode', () => {
       expect(matchRouteRules(undefined, '/x')).toBeUndefined()
       expect(matchRouteRules({ '/a/**': {} }, '/a/b')).toBeUndefined()

@@ -264,7 +264,7 @@ export function urlKinds(patterns: readonly Parts[], limit = 4000): string[] | n
 }
 
 /** The paths both `a` and `b`, which have no `REST`, are for. */
-function common(a: Parts, b: Parts): Parts[] {
+export function common(a: Parts, b: Parts): Parts[] {
   const [x, ...restOfA] = a
   const [y, ...restOfB] = b
   if (y === NAMES && x !== NAMES) return common(b, a)

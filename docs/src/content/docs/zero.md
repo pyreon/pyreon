@@ -690,7 +690,7 @@ When no route declares a divergent mode, the pipeline is byte-identical to the a
 
 **Name every route export.** Zero reads the exports of a route file by name. `export * from './auth'` does not say what it exports, so a `middleware`, `guard` or `loader` behind it has no effect in any mode; the build and `zero dev` print the line to write instead, such as `export { middleware } from './auth'`.
 
-**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins. Since 0.63 an exact key wins over every pattern: with `'/'` and `'/**'`, the home page has the rule of `'/'`. Of two patterns the one with more segments wins, and `*` before `**`. To be sure about a page, write its exact address, which always wins:
+**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins. Since 0.63 this is the order: an exact key wins over a pattern. Between patterns, the one with more segments that are named or `*` wins; `**` does not count. With `'/'` and `'/**'`, the home page has the rule of `'/'`, and with `'/*'` and `'/*/**'`, the page `/about` has the rule of `'/*'`. To be sure about a page, write its exact address, which always wins:
 
 ```ts
 zero({
@@ -701,6 +701,8 @@ zero({
   },
 })
 ```
+
+Two patterns can share pages while each has some of its own: `'/embed/*'` and `'/**/admin/**'` are both for `/embed/admin`. Since 0.63, when two such keys have a different `frame`, the build and `zero dev` stop and name the key to add for the pages they share. For `renderMode` and `hydrate` they print a warning that names the key that decides.
 
 Precedence is always: route-file `export const renderMode` (closest to the code) > `routeRules` > app `mode`. Rule-sourced modes appear in the build mode table and count as declarations for the impossible-combo build errors (the error names the offending rule).
 
