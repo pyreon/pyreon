@@ -225,16 +225,16 @@ function keeperOf(shared: string, types: readonly OneType[]): OneType | undefine
 }
 
 /** A name for each of `types`, which cannot be called `shared`: with the shortest part of its path that tells them apart. */
-function namedByFile(shared: string, types: readonly OneType[], isTaken: (name: string) => boolean): Map<OneType, string> {
+function namedByFile(shared: string, types: readonly OneType[], taken: ReadonlySet<string>): Map<OneType, string> {
   const stem = shared.replace(/_+$/, '')
   for (let count = 1; count <= 8; count++) {
     const names = new Map(types.map((type) => [type, `${stem}_${fileName(type.path, count)}`]))
-    if (new Set(names.values()).size === types.length && ![...names.values()].some(isTaken)) return names
+    if (new Set(names.values()).size === types.length && ![...names.values()].some((name) => taken.has(name))) return names
   }
   const names = new Map<OneType, string>()
   let number = 2
   for (const type of types) {
-    while (isTaken(`${stem}_${number}`)) number++
+    while (taken.has(`${stem}_${number}`)) number++
     names.set(type, `${stem}_${number++}`)
   }
 
@@ -262,28 +262,27 @@ function typeNames(files: readonly AppFile[], target: string): TypeNames {
       byName.set(native, [...(byName.get(native) ?? []), { path, name, isExported }])
     }
   }
-  let words: Set<string> | undefined
-  const isTaken = (name: string): boolean => (words ??= new Set(files.flatMap(({ source }) => source.match(WORDS) ?? []))).has(name)
+  const taken = new Set([...byName.keys(), ...(parsed.length === 0 ? [] : files.flatMap(({ source }) => source.match(WORDS) ?? []))])
   const nativeOf = new Map<string, string>()
   const nativeOfValue = new Map<string, string>()
   const others = new Set(files.flatMap(({ source }) => namesIn(source, EXPORT_LISTS).flatMap((list) => namesIn(list, /\bas\s+([\p{ID_Continue}$]+)/gu))))
   for (const [native, types] of byName) {
     const keeper = values.has(native) ? undefined : types.length === 1 ? types[0] : keeperOf(native, types)
-    const byFile = namedByFile(native, types.filter((type) => type !== keeper), isTaken)
+    const byFile = namedByFile(native, types.filter((type) => type !== keeper), taken)
     for (const type of types) {
       const name = byFile.get(type) ?? native
       nativeOf.set(`${pathKey(type.path)}#${type.name}`, name)
+      taken.add(name)
       if (name !== type.name) others.add(type.name)
     }
   }
-  const constants = new Set<string>()
   for (const { path, names } of parsed) {
     for (const [name, { isConstant }] of names.values) {
       if (!isConstant || !byName.has(nativeName(name, target))) continue
       const stem = `${localBase(name)}Value`
       let native = stem
-      for (let number = 2; isTaken(native) || constants.has(native); number++) native = `${stem}${number}`
-      constants.add(native)
+      for (let number = 2; taken.has(native); number++) native = `${stem}${number}`
+      taken.add(native)
       nativeOfValue.set(`${pathKey(path)}#${name}`, native)
       others.add(name)
     }
