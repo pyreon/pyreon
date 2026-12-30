@@ -33,8 +33,8 @@ function pascal(field: string): string {
 }
 
 /**
- * The name of a type that the compiler makes from what it is part of: `FontWeightShape` for the object `weight` of an
- * interface `Font`, as Compose has a `FontWeight`.
+ * The name of a type that the compiler makes from what it is part of: `BorderStrokeShape` for the object `stroke` of an
+ * interface `Border`, as Compose has a `BorderStroke`.
  */
 export const shapeName = (name: string): string => (KOTLIN_RESERVED_NAMES.has(name) ? `${name}Shape` : name)
 

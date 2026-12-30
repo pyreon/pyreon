@@ -23,7 +23,7 @@ const REPO = resolve(import.meta.dirname, '../../../..')
 const OUT = join(import.meta.dirname, '../src/kotlin-reserved-names.ts')
 
 /** The names of the language that generated code can spell. */
-const LANGUAGE_NAMES = `Any Array ArrayDeque Boolean Comparator Error Exception List Map Math MutableList MutableMap MutableSet Pair Regex
+const LANGUAGE_NAMES = `Any Array ArrayDeque Boolean Comparator Error Exception List Map Math MutableList MutableMap MutableSet Number Pair Regex
   RegexOption Set System Throwable Triple Unit`.split(/\s+/)
 
 const topLevel = topLevelNames('class|object|interface|fun|val|var|typealias', '[A-Z]')

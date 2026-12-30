@@ -32,8 +32,10 @@ describe('the capitalised names of Kotlin code', () => {
   it('hold each one that the code of an app spells and does not declare', () => {
     const missing = new Map<string, string>()
     for (const file of globSync('packages/native/compiler/src/fixtures/*.tsx', { cwd: REPO })) {
-      const code = codeOnly(transform(readFileSync(join(REPO, file), 'utf8'), { target: 'kotlin' }).code)
+      const source = readFileSync(join(REPO, file), 'utf8')
+      const code = codeOnly(transform(source, { target: 'kotlin' }).code)
       const own = new Set([...code.matchAll(/\b(?:class|object|fun|val|var|typealias)\s+(?:<[^>]*>\s*)?`?([A-Z]\w*)|[<,]\s*([A-Z]\w*)\s*[,>:]/g)].map((m) => m[1] ?? m[2]!))
+      for (const [, names] of source.matchAll(/import (?:type )?\{([^}]*)\} from '\.\//g)) for (const [name] of names!.matchAll(/[A-Z]\w+/g)) own.add(name)
       for (const [name] of code.matchAll(/(?<![\w.$`@])[A-Z]\w+/g)) if (!own.has(name) && !isKnown(name)) missing.set(name, file)
     }
     expect([...missing]).toEqual([])

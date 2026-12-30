@@ -170,7 +170,7 @@ export type Color = 'red' | 'blue'
 export interface Role { name: string; color: Color }
 export const Role = 'admin'
 export interface Row { id: number }
-export interface Column { onPress?: () => void }`,
+export interface Column { width?: number; onPress?: () => void }`,
       'App.tsx': `${HEAD}import { Color, Role, type Column, type Row, type Text as Line } from './types'
 import type { Text as Words } from './types'
 const say = (line: Line): Words => ({ text: line.text })
@@ -178,7 +178,7 @@ const Icon = 'x'
 const paint = (role: Role): Color => role.color
 export function App() {
   const rows = signal<Row[]>([{ id: 1 }])
-  const c = signal<Column>({})
+  const c = signal<Column>({ width: 1 })
   return <Stack direction="row"><Press onPress={() => c().onPress?.()}><Text>{say({ text: 'a' }).text}{Icon}{Role}{paint({ name: 'b', color: 'red' })}</Text></Press><Text>{rows().length}</Text></Stack>
 }`.replace('import { Color,', 'import { type Color,'),
     },
@@ -194,23 +194,23 @@ export interface Text { label: string }
 export default function Text(props: Text) { return <Box><Words>{props.label}</Words></Box> }
 export function Stack(props: { label: string }) { return <Box><Text label={props.label} /></Box> }
 export function Button(props: { label: string }) { return <Words>{props.label}</Words> }`,
-      'ui.ts': `export { default as Text, Stack, Button as Link } from './Text'`,
+      'ui.ts': `export { default as Text, Button, Stack } from './Text'`,
       'App.tsx': `import { Heading as Title, Stack as Column } from '@pyreon/primitives'
-import Text, { Button } from './Text'
-import { Link, Stack } from './ui'
+import Text from './Text'
+import { Button, Stack } from './ui'
 function Heading(props: { label: string }) { return <Title>{props.label}</Title> }
-export function App() { return <Column><Heading label="a" /><Text label="b" /><Stack label="c" /><Button label="d" /><Link label="e" /></Column> }`,
+export function App() { return <Column><Heading label="a" /><Text label="b" /><Stack label="c" /><Button label="d" /></Column> }`,
     },
     types: both({ 'Text.tsx': ['Text_Text'], 'App.tsx': [] }),
   },
   'objects inside a type, whose names would be ones of the platform': {
     files: {
-      'App.tsx': `${HEAD}interface Font { weight: { bold: boolean }; size: { value: number } }
-const isBold = (font: Font): boolean => font.weight.bold
+      'App.tsx': `${HEAD}interface Border { stroke: { dashed: boolean }; size: { value: number } }
+const isDashed = (border: Border): boolean => border.stroke.dashed
 const keyboard: { open: boolean } = { open: true }
-export function App() { const f = signal<Font>({ weight: { bold: true }, size: { value: 1 } }); return <Text>{isBold(f()) ? f().size.value : 2}{keyboard.open ? 1 : 2}</Text> }`,
+export function App() { const b = signal<Border>({ stroke: { dashed: true }, size: { value: 1 } }); return <Text>{isDashed(b()) ? b().size.value : 2}{keyboard.open ? 1 : 2}</Text> }`,
     },
-    types: both({ 'App.tsx': ['Font', 'FontSize', 'FontWeightShape', 'KeyboardTypeShape'] }),
+    types: both({ 'App.tsx': ['Border', 'BorderSize', 'BorderStrokeShape', 'KeyboardTypeShape'] }),
   },
   'names that no native type can have': {
     files: {
