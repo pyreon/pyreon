@@ -133,6 +133,8 @@ function toContent(fn: Content): Content {
   let content = contents.get(fn)
   if (!content) {
     content = (...args) => (args.length ? jsx(Shown, { of: () => fn(...args) }) : read(fn))
+    // A component of Pyreon calls a function without parameters as a value, and gives its props to any other.
+    Object.defineProperty(content, 'length', { value: fn.length })
     contents.set(fn, content)
   }
 

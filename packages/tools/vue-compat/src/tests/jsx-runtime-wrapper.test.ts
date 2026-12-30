@@ -2,7 +2,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { createContext, h, nativeCompat, provide, useContext } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { describe, expect, it, vi } from 'vitest'
-import { onMounted, onUnmounted } from '../index'
+import { onMounted, onUnmounted, ref } from '../index'
 import { jsx } from '../jsx-runtime'
 
 // Coverage gap closed in PR #323. Exercises the Vue-compat wrapper
@@ -154,5 +154,29 @@ describe('vue-compat — wrapCompatComponent (jsx-runtime)', () => {
     const span = el.querySelector('span')
     expect(span?.getAttribute('data-value')).toBe('native')
     expect(span?.textContent).toBe('native')
+  })
+
+  it.each<[string, (count: () => number) => unknown, string]>([
+    ['without parameters', (count) => () => `of ${count()}`, 'of'],
+    ['with one', (count) => (at: { size: number }) => `${at.size} of ${count()}`, '3 of'],
+    ['with two', (count) => (at: { size: number }, step: number) => `${at.size + step} of ${count()}`, '4 of'],
+  ])('a component of Pyreon sees how many parameters its function child has: %s', async (_name, child, text) => {
+    // `<Overlay>` of @pyreon/elements: a function without parameters is a value, any other is called with what it needs.
+    const Slot: ComponentFn = (props) => {
+      const give = props.children as unknown as (...args: unknown[]) => never
+
+      return h('p', null, () => (give.length ? give({ size: 3 }, 1) : give()))
+    }
+    nativeCompat(Slot)
+    const count = ref(1)
+    const App = () => jsx(Slot, { children: child(() => count.value) as never })
+    const el = container()
+    const stop = mount(jsx(App, {}), el)
+    expect(el.textContent).toBe(`${text} 1`)
+    count.value = 2
+    await tick()
+    await tick()
+    expect(el.textContent).toBe(`${text} 2`)
+    stop()
   })
 })
