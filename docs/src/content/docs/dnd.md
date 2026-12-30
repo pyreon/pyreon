@@ -668,7 +668,9 @@ The generic only constrains what *this* draggable produces. A drop handler (`use
 
 ## Multiplatform
 
-`useSortable` lowers to the native `PyreonSortableState` engine on iOS and Android (PMTC) — list reorder through SwiftUI `.draggable` / `.dropDestination` and a Compose long-press drag. `useDraggable`, `useDroppable`, `useDragMonitor` and `useFileDrop` are DOM-shaped and stay web.
+`useSortable` lowers to the native `PyreonSortableState` engine on iOS and Android (PMTC) — list reorder through SwiftUI `.draggable` / `.dropDestination` and a Compose long-press drag. `useDraggable` and `useDroppable` become the drag source and the drop target of the platform. `useDragMonitor` and `useFileDrop` stay web.
+
+Since 0.63, `axis` and `disabled` of `useSortable` can be a prop or a signal there too, and the list follows them. On iOS a row of a disabled list can still be lifted, but no drop changes the order. The options for boards with several lists (`groupId`, `onCrossListDrop`, `onCrossListReceive`) and the texts for screen readers (`label`, `messages`) have no native form: the build names them.
 
 ## API Reference
 

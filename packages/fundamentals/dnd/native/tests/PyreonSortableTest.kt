@@ -116,5 +116,20 @@ fun main() {
     val horizontal = PyreonSortableState<String>(PyreonSortAxis.HORIZONTAL)
     check(horizontal.axis == PyreonSortAxis.HORIZONTAL, "axis round-trips")
 
+    // ── 8. axis and disabled can change while the list is shown ────────────
+    val changing = Harness(seed)
+    changing.state.axis = PyreonSortAxis.HORIZONTAL
+    changing.state.pickUp("a")
+    changing.state.dragBy(40f, 40f)
+    check(changing.state.currentEdge == PyreonDropEdge.RIGHT, "the edge follows the axis")
+    changing.state.disabled = true
+    check(!changing.state.drop() && changing.live == seed, "a list that is disabled now refuses the drop")
+    changing.state.pickUp("a")
+    check(changing.state.activeKey == null, "a disabled list lifts nothing")
+    changing.state.disabled = false
+    changing.state.pickUp("a")
+    changing.state.dragBy(40f, 40f)
+    check(changing.state.drop() && changing.live == listOf("b", "a", "c", "d"), "and is reordered again")
+
     println("PyreonSortableTest: OK")
 }
