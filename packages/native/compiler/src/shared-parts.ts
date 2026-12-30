@@ -8,17 +8,20 @@
 // anything else reads the file: a name keeps its meaning, whatever holds it (`const { t } = i18n`, `const say = i18n.t`,
 // `import i18n from './i18n'`, a name passed on by another file).
 //
-// The object keeps the name it is exported under. An object without one gets a name of the compiler's own, which no other
-// file of the build can have.
+// The object keeps the author's name where other files import it by that name, and where nothing outside its file reads it.
+// Any other object gets a name of the compiler's own, which no other file of the build has: an effect in another file that
+// calls `isOpen()` depends on the machine behind it, and has to find it.
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { activeRegistries } from './active-registries'
+import { containsJsx } from './component-forms'
 import { withJsonImports } from './json-imports'
-import type { ModuleIndex } from './module-index'
+import { placeInBuild, type ModuleIndex } from './module-index'
 import { parseModule } from './module-language'
 import { mayImportAppModule } from './module-resolve'
-import { nameTable, type Declaration, type NameTable, type Reference } from './name-table'
+import { isComponentTag, nameTable, type Declaration, type NameTable, type Reference } from './name-table'
 import { staticPropKey, unwrapTypeLayers } from './plugin-ast'
 import { isFunctionNode, namesBoundBy } from './request-scope'
+import { madeName } from './shared-name'
 import { applyEdits, writtenLocation, type Edit } from './source-trace'
 
 // oxlint-disable-next-line typescript/no-explicit-any -- a parser node
@@ -63,6 +66,13 @@ class SharedApp {
     const at = this.home(from, spec, name)
 
     return at === undefined ? undefined : this.file(at.path)?.declared(at.name)
+  }
+
+  /** The names of the file at `path` that other files of the build import; `undefined` when the build's files are not known. */
+  taken(path: string): ReadonlySet<string> | undefined {
+    const { index } = this
+
+    return index?.compiledModules === undefined ? undefined : index.importedNames(path, withJsonImports(index))
   }
 
   /** Whether the file at `path` becomes native code. One that does not makes no object natively: an import from it is refused. */
@@ -110,6 +120,7 @@ class SharedFile {
   private readonly bound = new Map<Node, Bound>()
   private readonly objects = new Map<Node, SharedObject>()
   private readonly parts = new Map<Node, Part | undefined>()
+  private readonly called = new Map<SharedObject, string>()
   /** How many declarations the file has of a name. */
   private readonly declarations = new Map<string, number>()
 
@@ -218,19 +229,30 @@ class SharedFile {
   // ─── What the object is called ─────────────────────────────────────────────
 
   nameOf(object: SharedObject): string {
-    const { own } = object
-    if (own !== undefined) {
-      const handedOut = this.exports().filter(({ part }) => part.object === object)
-      if (handedOut.some(({ as, part }) => as === own && part.path === '')) return own
-      if (handedOut.length === 0 && !this.isHidden(own)) return own
-    }
+    const known = this.called.get(object)
+    if (known !== undefined) return known
+    const name = this.keepsName(object) ? object.own! : madeName(placeInBuild(this.path, this.app.index), this.original, object.number)
+    this.called.set(object, name)
 
-    return `pyreonShared_${hashOf(this.original)}${object.number === 0 ? '' : `_${object.number + 1}`}`
+    return name
   }
 
-  /** Whether the file exports the object, or a part of it, under some name. */
-  handsOut(object: SharedObject): boolean {
-    return this.exports().some(({ part }) => part.object === object)
+  private keepsName(object: SharedObject): boolean {
+    const { own } = object
+    if (own === undefined) return false
+    const isOwn = ({ as, part }: { readonly as: string; readonly part: Part }): boolean => as === own && part.path === ''
+    const [taken, handedOut] = [this.app.taken(this.path), this.exports().filter(({ part }) => part.object === object)]
+    if (handedOut.some(isOwn) && (taken === undefined || taken.has(own))) return true
+
+    return handedOut.every(isOwn) && !this.isHidden(own) && ![...(taken ?? [])].some((name) => this.canRead(name))
+  }
+
+  /** Whether a file that imports `name` can read an instance through it. Through a type and a component it cannot. */
+  private canRead(name: string): boolean {
+    const declaration = this.names.top(name, 'value')
+    if (declaration === undefined) return this.names.top(name, 'type') === undefined
+
+    return declaration.kind !== 'top' || !isComponentTag(name) || !containsJsx(declaration.by)
   }
 
   /** Whether some part of the file calls something else `name`. */
@@ -281,13 +303,6 @@ function pathsIn(pattern: Node, path = ''): Map<Node, string> | undefined {
   return out
 }
 
-function hashOf(text: string): string {
-  let h = 0x811c9dc5
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0
-
-  return h.toString(36)
-}
-
 /** `source`, with each name that holds a part of a shared instance read as that part of it. */
 export function readSharedParts(source: string, original: string, filename: string | undefined, index: ModuleIndex | undefined): string {
   const { sharedCalls } = activeRegistries().scan
@@ -308,7 +323,7 @@ class PartEdits {
   private readonly edits: Edit[] = []
   /** The ranges that go: nothing inside them is edited. */
   private readonly gone: { readonly start: number; readonly end: number }[] = []
-  /** The objects that need an export statement: their parts were exported, and they were not. */
+  /** The objects that need an export statement: other files read them by the compiler's name. */
   private readonly toExport = new Set<string>()
 
   constructor(private readonly file: SharedFile) {}
@@ -350,7 +365,7 @@ class PartEdits {
       const [name, written] = [file.nameOf(object), file.source.slice(d.id.start, d.id.end)]
       if (object.own === undefined) this.remove(d.id.start, Math.max(d.id.end, d.id.typeAnnotation?.end ?? 0), name, { names: new Map([[name, written]]) })
       else if (object.own !== name) this.replace(d.id.start, d.id.start + object.own.length, name)
-      if (object.own !== name && statement.type !== 'ExportNamedDeclaration' && file.handsOut(object)) this.toExport.add(name)
+      if (object.own !== name && statement.type !== 'ExportNamedDeclaration') this.toExport.add(name)
     }
   }
 

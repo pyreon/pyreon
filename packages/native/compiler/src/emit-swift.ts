@@ -2074,6 +2074,7 @@ function swiftEffectRead(r: EffectRead): { readonly code: string; readonly type:
 
     return { code: `${r.file.stateOwner}.shared.${swiftIdent(r.decl.name)}`, type: known ?? { kind: 'unknown' } }
   }
+  if (r.kind === 'container') return { code: `${swiftIdent(r.name)}.${r.property}`, type: { kind: 'string' } }
   const code = r.kind === 'item' ? lowerItemRead(r.item, r.expr, 'swift', () => swiftEmitContext(0)) : emitSwiftExpr(r.expr, 0)
 
   return { code: code ?? '', type: inferType(r.expr, _activeInferCtx) }

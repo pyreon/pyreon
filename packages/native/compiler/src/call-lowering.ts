@@ -379,6 +379,8 @@ export interface DeclEmitter {
    * reads, in this file and in those that import it. Without it such a call lowers in a component only.
    */
   readonly shared?: SharedDeclaration | undefined
+  /** What stands for everything the container answers, for an effect that asks it something. */
+  readonly state?: ContainerState | undefined
   /** Lifecycle contributions of this declaration type. */
   readonly lifecycle?: DeclLifecycle | undefined
   /** Lines this declaration seeds in the component's generated SwiftUI `init()` (see {@link DeclSwiftInit}). */
@@ -408,6 +410,17 @@ export interface DeclEmitter {
    * has no prior output to preserve and omits it.
    */
   readonly legacyKind?: string | undefined
+}
+
+/**
+ * The one value all answers of a container follow: `state` for `door()`, `door.matches('open')` and `door.can('CLOSE')`.
+ * An effect that asks the container anything runs again when it changes.
+ */
+export interface ContainerState {
+  /** A property of the container on both targets, a string. */
+  readonly property: string
+  /** The methods that change it, and read nothing. */
+  readonly changedBy?: readonly string[] | undefined
 }
 
 /**

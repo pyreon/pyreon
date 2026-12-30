@@ -27,7 +27,7 @@
  * is never a module-level cache.
  */
 import { platform } from 'node:os'
-import { isAbsolute, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { freshDiskReader, isAppImport, isRelative, resolveJson, resolveModule, type ReadModule } from './module-resolve'
 import { scanStateOf, type ImportedBinding } from './module-scan'
 import { namesBoundBy } from './request-scope'
@@ -155,6 +155,23 @@ export function compareBuildPaths(a: string, b: string): number {
   return ka < kb ? -1 : ka > kb ? 1 : 0
 }
 
+/** Where the file at `path` is among those of the build, the same on every machine. A file compiled alone has its name only. */
+export function placeInBuild(path: string, index: ModuleIndex | undefined): string {
+  const files = index?.compiledModules ?? []
+  // As the build spells it: an import can write the letters of a path in another case.
+  const file = files.find((one) => pathKey(one) === pathKey(path))
+
+  return file === undefined ? basename(path) : relative(folderOf(files), file).split(sep).join('/')
+}
+
+/** The folder that holds all of `files`. */
+function folderOf(files: readonly string[]): string {
+  let folder = dirname(files[0]!)
+  for (const file of files) while (relative(folder, file).split(sep)[0] === '..') folder = dirname(folder)
+
+  return folder
+}
+
 /** A new, empty index. Its caches live as long as the returned object. */
 export function createModuleIndex(options: ModuleIndexOptions = {}): ModuleIndex {
   // A reader of its own (not a shared module-level one): the alias table `module-resolve.ts` caches per reader then
@@ -263,8 +280,9 @@ function importGraph(index: ModuleIndex, view: SourceView, body: (p: string) => 
       for (const sp of imp.specifiers as Node[]) {
         if (sp.type === 'ImportNamespaceSpecifier' || sp.importKind === 'type' || !used.has(sp.local.name)) continue
         const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
-        const found = index.resolveExport(mod.path, exportName, view)
-        if ('reason' in found || pathKey(found.path) === pathKey(file)) continue
+        const answer = index.resolveExport(mod.path, exportName, view)
+        const found = 'reason' in answer ? answer.declaredAt : answer
+        if (found === undefined || pathKey(found.path) === pathKey(file)) continue
         const names = out.get(pathKey(found.path)) ?? new Set<string>()
         names.add(found.name)
         out.set(pathKey(found.path), names)

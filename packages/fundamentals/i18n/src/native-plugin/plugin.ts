@@ -308,6 +308,7 @@ const i18nDecl: DeclEmitter = {
   // derives from a declaration's shape hash it under that name, so emitted names did not move.
   legacyKind: I18N_TYPE,
   shared: { calls: ['createI18n'], ...instance },
+  state: { property: 'locale' },
   swift: (decl, ctx) => `@State private var ${ctx.ident(decl.name)} = ${instance.swift(decl, ctx)}`,
   kotlin: (decl, ctx) => `val ${ctx.ident(decl.name)} = remember { ${instance.kotlin(decl, ctx)} }`,
 }

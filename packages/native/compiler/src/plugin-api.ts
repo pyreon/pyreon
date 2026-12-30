@@ -60,6 +60,7 @@ export type {
   SignalDeclSpec,
   SignalSpec,
   CallSite,
+  ContainerState,
   DeclEmitter,
   DeclValueBinding,
   DeclLifecycle,

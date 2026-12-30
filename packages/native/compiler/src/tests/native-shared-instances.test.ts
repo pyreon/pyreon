@@ -55,8 +55,8 @@ export function Page() {
 
 /** The object's declaration and the read of its text, whichever way the page was given it. */
 const DECLARED = {
-  swift: { shared: /^let (\w+) = PyreonI18n\(locale: "en", messages: \["en": \["hello": "Hello"\], "cs": \["hello": "Ahoj"\]\]\)$/m, own: /^private let (\w+) = PyreonI18n\(/m },
-  kotlin: { shared: /^internal val (\w+) = PyreonI18n\(initialLocale = "en", messages = mapOf\("en" to mapOf\("hello" to "Hello"\), "cs" to mapOf\("hello" to "Ahoj"\)\)\)$/m, own: /^private val (\w+) = PyreonI18n\(/m },
+  swift: /^let (\w+) = PyreonI18n\(locale: "en", messages: \["en": \["hello": "Hello"\], "cs": \["hello": "Ahoj"\]\]\)$/m,
+  kotlin: /^internal val (\w+) = PyreonI18n\(initialLocale = "en", messages = mapOf\("en" to mapOf\("hello" to "Hello"\), "cs" to mapOf\("hello" to "Ahoj"\)\)\)$/m,
 }
 
 const GIVEN: Record<string, Files> = {
@@ -106,14 +106,14 @@ describe('one object for the app', () => {
   for (const target of TARGETS) {
     it.each(Object.entries(GIVEN))(`${target}: a page is given it %s`, (_, files) => {
       const { code, warnings } = build(files, target)
-      const [, name] = DECLARED[target].shared.exec(code['i18n.tsx']!) ?? []
+      const [, name] = DECLARED[target].exec(code['i18n.tsx']!) ?? []
       expect(name, code['i18n.tsx']).toBeDefined()
       expect(code['Page.tsx']).toContain(`${name}.t("hello")`)
       expect(code['Page.tsx']).not.toContain('PyreonI18n(')
       expect(warnings).toEqual([])
     })
 
-    it(`${target}: in one file, read by two components, it is the file's own`, () => {
+    it(`${target}: in one file, read by two components`, () => {
       const { code, warnings } = build(
         {
           'App.tsx': `import { Button, Stack, Text } from '@pyreon/primitives'
@@ -126,7 +126,7 @@ export function App() {
         },
         target,
       )
-      const [, name] = DECLARED[target].own.exec(code['App.tsx']!) ?? []
+      const [, name] = DECLARED[target].exec(code['App.tsx']!) ?? []
       expect(name).toMatch(/^pyreonShared_\w+$/)
       expect(code['App.tsx']!.match(/PyreonI18n\(/g)).toHaveLength(1)
       expect(code['App.tsx']).toContain(`${name}.locale = "cs"`)
@@ -148,6 +148,80 @@ export const door = createMachine(DOOR)`
       expect(warnings).toEqual([])
     })
   }
+})
+
+/** `code` with the kind of its declarations left out: `private let door` and `let door` are both `let door`. */
+const declares = (code: string, name: string): boolean => new RegExp(`^(?:internal )?(?:let|val) ${name} = `, 'm').test(code)
+
+describe('an instance that another file reads through a function', () => {
+  const machine = (initial: string): string => `import { createMachine } from '@pyreon/machine'
+const machine = createMachine({ initial: '${initial}', states: { on: { on: { PRESS: 'off' } }, off: { on: { PRESS: 'on' } } } })`
+  const files: Files = {
+    'door.tsx': `${machine('on')}\nexport function isOpen(): boolean { return machine.matches('on') }`,
+    'light.tsx': `${machine('off')}\nexport function isLit(): boolean { return machine() === 'on' }`,
+    'Page.tsx': `import { Text } from '@pyreon/primitives'
+import { effect, signal } from '@pyreon/reactivity'
+import { isOpen } from './door'
+import { isLit } from './light'
+export function Page() {
+  const count = signal(0)
+  effect(() => { if (isOpen() && isLit()) count.set(1) })
+  return <Text>{count()}</Text>
+}
+`,
+  }
+
+  for (const target of TARGETS) {
+    it(`${target}: has a name that the effect of that file finds`, () => {
+      const { code, warnings } = build(files, target)
+      const triggers = [...new Set([...code['Page.tsx']!.matchAll(/(\w+)\.state\b/g)].map(([, name]) => name!))]
+      expect(triggers).toHaveLength(2)
+      expect(declares(code['door.tsx']!, triggers[0]!), code['door.tsx']).toBe(true)
+      expect(declares(code['light.tsx']!, triggers[1]!), code['light.tsx']).toBe(true)
+      expect(warnings).toEqual([])
+    })
+
+    it(`${target}: a component is no such function, so the name of the author stays`, () => {
+      const { code } = build({ ...files, 'door.tsx': `import { Text } from '@pyreon/primitives'\n${machine('on')}\nexport function Door() { return <Text>{machine()}</Text> }`, 'Page.tsx': `import { Door } from './door'\nexport function Page() { return <Door /> }` }, target)
+      expect(code['door.tsx']).toMatch(/^private (?:let|val) machine = PyreonMachine\(/m)
+    })
+  }
+
+  it('its pages compile', () => {
+    const swift = validateSwiftFilesWithStubs(Object.values(build(files, 'swift').code))
+    expect(swift.ok, swift.error).toBe(true)
+    const kotlin = validateKotlinFiles(Object.values(build(files, 'kotlin').code))
+    expect(kotlin.ok, kotlin.error).toBe(true)
+  })
+})
+
+describe('two folders with the same i18n file, and texts of their own beside it', () => {
+  const feature = (name: string, hello: string): Files => ({
+    [`${name}/en.json`]: JSON.stringify({ hello }),
+    [`${name}/i18n.tsx`]: `${I18N}import en from './en.json'\nexport const { t } = createI18n({ locale: 'en', messages: { en } })`,
+    [`${name}/${name}Page.tsx`]: `import { Text } from '@pyreon/primitives'\nimport { t } from './i18n'\nexport function ${name}Page() { return <Text>{t('hello')}</Text> }`,
+  })
+  const files = { ...feature('Cart', 'Your cart'), ...feature('Orders', 'Your orders') }
+
+  for (const target of TARGETS) {
+    it(`${target}: each page reads the object of its folder, and a second build gives the same names`, () => {
+      const [{ code, warnings }, again] = [build(files, target), build(files, target)]
+      const names = ['Cart', 'Orders'].map((name) => /^(?:internal )?(?:let|val) (\w+) = PyreonI18n\(/m.exec(code[`${name}/i18n.tsx`]!)?.[1])
+      expect(new Set(names).size).toBe(2)
+      expect(code['Cart/i18n.tsx']).toContain('"Your cart"')
+      expect(code['Cart/CartPage.tsx']).toContain(`${names[0]}.t("hello")`)
+      expect(code['Orders/OrdersPage.tsx']).toContain(`${names[1]}.t("hello")`)
+      expect(again.code).toEqual(code)
+      expect(warnings).toEqual([])
+    })
+  }
+
+  it('both compile in one app', () => {
+    const swift = validateSwiftFilesWithStubs(Object.values(build(files, 'swift').code))
+    expect(swift.ok, swift.error).toBe(true)
+    const kotlin = validateKotlinFiles(Object.values(build(files, 'kotlin').code))
+    expect(kotlin.ok, kotlin.error).toBe(true)
+  })
 })
 
 const LIBRARY: Files = {

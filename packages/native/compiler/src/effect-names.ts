@@ -2,8 +2,9 @@
 // is not in the source. `effect-deps.ts` asks this while it follows what the effect does.
 
 import { madeIdentifier } from './binding'
-import { pluginItemScopes } from './registry-lookup'
+import { containerState, pluginItemScopes } from './registry-lookup'
 import { unwrap } from './value-alias'
+import type { ContainerState } from './call-lowering'
 import type { MemberEmitScope } from './emit-context'
 import type { StateDecl } from './module-state'
 import type { ComponentIR, DeclIR, ExprIR, ExtModuleItem, StatementIR } from './types'
@@ -41,6 +42,16 @@ export interface Callable {
 export interface Place {
   readonly expr: ExprIR
   readonly item?: ExtModuleItem | undefined
+}
+
+/** A container of a library (`createMachine(…)`) that is asked something. */
+export interface Container {
+  readonly name: string
+  /** `matches` for `door.matches`; none for `door()`. */
+  readonly method: string | undefined
+  readonly state: ContainerState
+  /** The property that stands for what it answers. */
+  readonly at: Place
 }
 
 /** A list or object written in the source: `[() => a(), b]`, `{ save: () => … }`. */
@@ -304,7 +315,7 @@ export class EffectNames {
     for (; root.kind === 'member'; depth++) root = root.object
     if (root.kind === 'call') root = root.callee
 
-    return root.kind === 'identifier' && depth < 4 && (depth === 0 || this.itemOf(at) !== undefined)
+    return root.kind === 'identifier' && depth < 4 && (depth === 0 || this.itemOf(at) !== undefined || this.containerOf(at) !== undefined)
   }
 
   private each(bound: Bound, of: (held: Held) => Bound): Bound {
@@ -382,6 +393,29 @@ export class EffectNames {
     const kind = this.declOf(at)?.decl.kind
 
     return kind === 'signal' || kind === 'computed'
+  }
+
+  /** The container that a call of the function at `at` asks, one of the component or of a file. */
+  containerOf({ expr, item }: Place): Container | undefined {
+    const [root, method] = expr.kind === 'member' ? [expr.object, expr.property] : [expr, undefined]
+    if (root.kind !== 'identifier') return undefined
+    const { name } = root
+    const made = item ?? this.own.get(name)
+    const state = made !== undefined && 'plugin' in made ? containerState(made) : undefined
+    if (state === undefined) return undefined
+    if (item !== undefined && this.isHidden(name)) {
+      throw new Error(
+        `[Pyreon] Component ${this.c.name}: effect() calls a function that reads \`${name}\` of its file, and the component calls something else \`${name}\`. ` +
+          'On iOS and Android the effect finds what it depends on by its name, so give one of the two another name.',
+      )
+    }
+
+    return { name, method, state, at: memberAt({ expr: root, item }, state.property) }
+  }
+
+  /** Whether the component calls something of its own `name`. A prop hides a name only when it was taken apart. */
+  private isHidden(name: string): boolean {
+    return this.own.has(name) || (this.c.propsParamName === undefined && this.c.props.some((p) => p.name === name))
   }
 
   /** `const pick = choose(…)` in the component: whatever that call gave. */

@@ -8,6 +8,7 @@ import type { DeclEmitter } from './call-lowering'
 import type { EmitContext } from './emit-context'
 import type { ReceiverLowering, ReceiverSite } from './expr-lowering'
 import type { ModuleItemEmitter, ModuleReceiverSite } from './module-items'
+import { isMadeName } from './shared-name'
 import type { ExtDecl, ExtModuleItem } from './types'
 
 /** How a declaration is written at the top level of a file. */
@@ -51,8 +52,8 @@ function siteOf({ expr, receiver }: ModuleReceiverSite): ReceiverSite {
 }
 
 function sharedItem(shared: SharedDeclaration, receiver: ReceiverLowering | undefined): ModuleItemEmitter {
-  // Another file reaches it only when one imports it: two files may each have a `machine` of their own.
-  const visibility = (item: ExtModuleItem, own: string, everywhere: string): string => (item.visible === true ? everywhere : own)
+  // Under the author's name it is the file's own until another file imports it: two files may each have a `machine`.
+  const visibility = (item: ExtModuleItem, own: string, everywhere: string): string => (item.visible === true || isMadeName(item.name) ? everywhere : own)
 
   return {
     after: 'instances',

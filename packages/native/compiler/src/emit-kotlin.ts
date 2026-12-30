@@ -2474,6 +2474,7 @@ let _effectFileKt: EffectFile = NO_FILE
 
 function kotlinEffectRead(r: EffectRead): string {
   if (r.kind === 'state') return `${r.file.stateOwner}.${kotlinIdent(r.decl.name)}`
+  if (r.kind === 'container') return `${kotlinIdent(r.name)}.${r.property}`
   if (r.kind === 'item') return lowerItemRead(r.item, r.expr, 'kotlin', () => kotlinEmitContext(0)) ?? ''
 
   return emitKotlinExpr(r.expr, 0)

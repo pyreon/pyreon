@@ -243,6 +243,7 @@ export function assertPluginExtensions(name: string, plugin: object): void {
         rename?: unknown
         valueBinding?: unknown
         shared?: unknown
+        state?: unknown
         lifecycle?: { earlyOrder?: unknown; midOrder?: unknown; tailOrder?: unknown }
       }
       for (const key of ['iteration', 'rename'] as const) {
@@ -267,6 +268,12 @@ export function assertPluginExtensions(name: string, plugin: object): void {
         const known = new Set(Object.keys((calls as object | undefined) ?? {}))
         if (!isStringArray(parts?.calls) || !parts.calls.every((call) => known.has(call)) || typeof parts.swift !== 'function' || typeof parts.kotlin !== 'function') {
           throw new Error(`[Pyreon] Plugin "${name}" decl "${type}" shared needs swift and kotlin functions, and calls that name the plugin's own calls.`)
+        }
+      }
+      if (extensions.state !== undefined) {
+        const state = extensions.state as { property?: unknown; changedBy?: unknown } | null
+        if (typeof state?.property !== 'string' || !/^[A-Za-z_]\w*$/.test(state.property) || (state.changedBy !== undefined && !isStringArray(state.changedBy))) {
+          throw new Error(`[Pyreon] Plugin "${name}" decl "${type}" state needs the name of a property, and changedBy a list of method names.`)
         }
       }
       const early = extensions.lifecycle?.earlyOrder

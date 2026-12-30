@@ -19,6 +19,7 @@ import {
   stampExtDecl,
   lowerMemberCall,
   type AsyncState,
+  type ContainerState,
   type DeclLifecycle,
   type DeclSwiftInit,
 } from './call-lowering'
@@ -896,6 +897,9 @@ export function moduleFieldValidators(items: readonly ExtModuleItem[], name: str
 export function moduleFieldValidatorsAdvice(): string | undefined {
   return fieldValidatorsAdvice(activeRegistries().items)
 }
+
+/** What stands for everything a container answers (`DeclEmitter.state`), in a component or at the top level of a file. */
+export const containerState = ({ plugin, type }: ExtDecl | ExtModuleItem): ContainerState | undefined => activeRegistries().calls.emitter(plugin, type)?.state
 
 /** Generic declaration features shared by target dispatchers. */
 export function pluginDeclFeatures(d: DeclIR): import('./call-lowering').DeclEmitter | undefined {
