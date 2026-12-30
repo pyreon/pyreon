@@ -116,6 +116,9 @@ const NAMES = '/names'
 /** Any text: one name or more, or only the `/` before it. */
 const REST = '/rest'
 
+/** Whether a part is no name but one of the three above. */
+export const isWildcard = (part: string): boolean => part.startsWith('/')
+
 /** `path` with its encoded names as a person writes them, as in the globs. */
 export const decodedPath = (path: string): string =>
   path.replace(/[^/]*%[^/]*/g, (name) => {
@@ -263,20 +266,24 @@ export function urlKinds(patterns: readonly Parts[], limit = 4000): string[] | n
   return urls
 }
 
-/** The paths both `a` and `b`, which have no `REST`, are for. */
-export function common(a: Parts, b: Parts): Parts[] {
+/**
+ * The paths both `a` and `b`, which have no `REST`, are for. With `allows`: only where it says yes to what the two have in
+ * each place of the path.
+ */
+export function common(a: Parts, b: Parts, allows: (x: string, y: string) => boolean = () => true): Parts[] {
   const [x, ...restOfA] = a
   const [y, ...restOfB] = b
-  if (y === NAMES && x !== NAMES) return common(b, a)
+  if (y === NAMES && x !== NAMES) return common(b, a, (its, theirs) => allows(theirs, its))
   if (x === NAMES) {
-    const one = y === NAMES ? common(a, restOfB).map((parts) => [NAMES, ...parts]) : y === undefined || y === '' ? [] : common(a, restOfB).map((parts) => [y, ...parts])
+    const isTaken = y !== undefined && y !== '' && allows(x, y)
+    const one = isTaken ? common(a, restOfB, allows).map((parts) => [y, ...parts]) : []
 
-    return [...common(restOfA, b).map((parts) => (y === NAMES ? [NAMES, ...parts] : parts)), ...one]
+    return [...common(restOfA, b, allows).map((parts) => (y === NAMES ? [NAMES, ...parts] : parts)), ...one]
   }
   if (x === undefined || y === undefined) return x === y ? [[]] : []
   const name = x === y || (y === ONE && x !== '') ? x : x === ONE && y !== '' ? y : null
 
-  return name === null ? [] : common(restOfA, restOfB).map((parts) => [name, ...parts])
+  return name === null || !allows(x, y) ? [] : common(restOfA, restOfB, allows).map((parts) => [name, ...parts])
 }
 
 const listOf = (parts: Parts): string => parts.join('\n')

@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RawResponse } from './runner-harness'
 import { raw, startRunner, which } from './runner-harness'
+import { seeded } from './random'
 import { bunAdapter } from '../adapters/bun'
 import { cloudflareAdapter } from '../adapters/cloudflare'
 import { denoAdapter } from '../adapters/deno'
@@ -974,6 +975,8 @@ describe.each(HOSTS)('a frame policy beside the own headers of the app: $name', 
   })
 })
 
+type HeaderSet = Record<string, string>
+
 describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (host) => {
   beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
   const isCloudflare = host.name.startsWith('Cloudflare')
@@ -983,17 +986,41 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
   const deciding = (csp = ''): string => listsOf(isCloudflare ? csp : csp.split(', ').at(-1)).join()
   const policiesOf = (csp = ''): string[] => [...new Set(csp.split(', ').map((policy) => policy.replace(/;? ?frame-ancestors .*$/, '')).filter(Boolean))].sort()
 
-  it('every URL has the headers of the file, and the ones of zero for what the file leaves out', async () => {
-    // Of its own (mulberry32), so that a failure comes back.
-    let seed = 5510
-    const random = (): number => {
-      seed = (seed + 0x6d2b79f5) | 0
-      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  /** What is wrong with the headers `sent`, for a file that sends `theirs` alone and a server that sends `zero`. */
+  function differences(rules: readonly OwnRule[], url: string, theirs: HeaderSet, sent: HeaderSet, zero: HeaderSet): string[] {
+    const others = Object.keys(zero).filter((name) => name !== 'content-security-policy' && name !== 'x-frame-options')
 
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    return [...others.filter((name) => sent[name] !== (theirs[name] ?? zero[name])), ...policyDifferences(rules, url, theirs, sent, zero)]
+  }
+
+  function policyDifferences(rules: readonly OwnRule[], url: string, theirs: HeaderSet, sent: HeaderSet, zero: HeaderSet): string[] {
+    const [policy, want, has] = [theirs, zero, sent].map((headers) => headers['content-security-policy'])
+    const isRemoved = isCloudflare && rules.some(({ path, name, value }) => value === null && name === 'Content-Security-Policy' && rulePattern(path).test(url))
+    const isSame = policiesOf(has).join() === policiesOf(policy ?? want).join()
+    const isRight = isSame || (policy === undefined && isRemoved && has === undefined)
+    const isFrameLeft = (policy !== undefined || isRemoved) && deciding(has) === deciding(want)
+
+    return [
+      ...(isRight ? [] : [policy === undefined ? 'the policy of zero' : 'the policies']),
+      ...frameDifferences(theirs, sent, { isRule: deciding(has) === deciding(want), isFrameLeft, xfo: zero['x-frame-options'] }),
+    ]
+  }
+
+  function frameDifferences(theirs: HeaderSet, sent: HeaderSet, { isRule, isFrameLeft, xfo }: { isRule: boolean; isFrameLeft: boolean; xfo: string | undefined }): string[] {
+    const [own, lists] = [listsOf(theirs['content-security-policy']), listsOf(sent['content-security-policy'])]
+    const said = (kind: string, isRight: boolean): string[] => (isRight ? [] : [kind])
+    if (own.length > 0) return said('the frame of the file', own.every((list) => lists.includes(list)))
+    // Where the file sets or removes a policy, a printed line says the frame of the rule.
+    if (theirs['x-frame-options'] !== undefined) {
+      return said('the X-Frame-Options of the file', sent['x-frame-options'] === theirs['x-frame-options'] && (lists.length === 0 || isFrameLeft))
     }
-    const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)] as T
+    if (xfo === undefined) return said('the list', isRule && sent['x-frame-options'] === undefined)
+
+    return said('the frame', isRule || (lists.length === 0 && sent['x-frame-options'] === xfo))
+  }
+
+  it('every URL has the headers of the file, and the ones of zero for what the file leaves out', async () => {
+    const { random, pick } = seeded(5510)
     const some = <T>(most: number, make: (i: number) => T): T[] => Array.from({ length: Math.floor(random() * (most + 1)) }, (_, i) => make(i))
     const path = (): string => `/${[pick(['docs', 'embed', ':p0']), ...some(2, (i) => pick(['docs', 'embed', `:p${i + 1}`]))].join('/')}${pick(['', '', '/', '/*'])}`
     const rule = (path: string, i: number): OwnRule => {
@@ -1039,20 +1066,7 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
       const all = await host.answers()
       for (const url of urls) {
         const [theirs, sent, zero] = [alone(url), all(url), served(config, url)]
-        const is = (kind: string, isRight: boolean): void => { if (!isRight) note(kind, { url, theirs, sent, zero, error }) }
-        for (const name of Object.keys(zero)) {
-          if (name !== 'content-security-policy' && name !== 'x-frame-options') is(name, sent[name] === (theirs[name] ?? zero[name]))
-        }
-        const [policy, want, has] = [theirs, zero, sent].map((headers) => headers['content-security-policy']) as [string | undefined, string, string | undefined]
-        const isRemoved = isCloudflare && rules.some(({ path, name, value }) => value === null && name === 'Content-Security-Policy' && rulePattern(path).test(url))
-        if (policy !== undefined) is('the policies', policiesOf(has).join() === policiesOf(policy).join())
-        else is('the policy of zero', policiesOf(has).join() === policiesOf(want).join() || (isRemoved && has === undefined))
-        const [isRule, xfo] = [deciding(has) === deciding(want), zero['x-frame-options']]
-        if (listsOf(policy).length > 0) is('the frame of the file', listsOf(policy).every((own) => listsOf(has).includes(own)))
-        // Where the file sets or removes a policy, a printed line says the frame of the rule.
-        else if (theirs['x-frame-options'] !== undefined) is('the X-Frame-Options of the file', sent['x-frame-options'] === theirs['x-frame-options'] && (listsOf(has).length === 0 || ((policy !== undefined || isRemoved) && isRule)))
-        else if (xfo === undefined) is('the list', isRule && sent['x-frame-options'] === undefined)
-        else is('the frame', isRule || (listsOf(has).length === 0 && sent['x-frame-options'] === xfo))
+        for (const kind of differences(rules, url, theirs, sent, zero)) note(kind, { url, theirs, sent, zero, error })
       }
     }
     expect(Object.fromEntries(Object.entries(wrong).map(([kind, cases]) => [kind, [cases.length, cases[0]]]))).toEqual({})
