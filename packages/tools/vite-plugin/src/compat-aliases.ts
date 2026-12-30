@@ -51,7 +51,7 @@ export const COMPAT_ALIASES: Record<CompatFramework, Record<string, string>> = {
     'solid-js/web': '@pyreon/solid-compat',
     'solid-js/store': '@pyreon/solid-compat',
     'solid-js/jsx-runtime': '@pyreon/solid-compat/jsx-runtime',
-    'solid-js/jsx-dev-runtime': '@pyreon/solid-compat/jsx-runtime',
+    'solid-js/jsx-dev-runtime': '@pyreon/solid-compat/jsx-dev-runtime',
   },
   svelte: {
     svelte: '@pyreon/svelte-compat',
