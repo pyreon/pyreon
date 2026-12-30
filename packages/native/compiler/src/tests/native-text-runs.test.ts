@@ -32,6 +32,10 @@ const emitted = (jsx: string, target: 'swift' | 'kotlin'): string => {
   return code.slice(start).replace(/\s+/g, ' ')
 }
 
+/** The colours of the default theme in Swift. */
+const DANGER = 'Color(red: 0.8627450980392157, green: 0.14901960784313725, blue: 0.14901960784313725)'
+const PRIMARY = 'Color(red: 0.1450980392156863, green: 0.38823529411764707, blue: 0.9215686274509803)'
+
 const RUNS: readonly [name: string, jsx: string, swift: string, kotlin: string][] = [
   ['a text without props joins the words around it', '<Text>a <Text>b</Text> c</Text>', 'Text(verbatim: "a b c")', 'Text(text = "a b c")'],
   ['so does a fragment', '<Text>a <>b {n()}</></Text>', 'Text(verbatim: "a b \\(n)")', 'Text(text = "a b ${n}")'],
@@ -40,7 +44,7 @@ const RUNS: readonly [name: string, jsx: string, swift: string, kotlin: string][
   [
     'a colour',
     '<Text>a <Text color="danger">b</Text> c</Text>',
-    'Text("\\(Text(verbatim: "a "))\\(Text(verbatim: "b").foregroundColor(.red))\\(Text(verbatim: " c"))")',
+    `Text("\\(Text(verbatim: "a "))\\(Text(verbatim: "b").foregroundColor(${DANGER}))\\(Text(verbatim: " c"))")`,
     'Text(text = buildAnnotatedString { append("a ") run { pushStyle(SpanStyle(color = MaterialTheme.colors.error)) append("b") pop() } append(" c") })',
   ],
   [
@@ -58,13 +62,13 @@ const RUNS: readonly [name: string, jsx: string, swift: string, kotlin: string][
   [
     'a run in a run',
     '<Text>a <Text weight="bold">b <Text size="lg" color="danger">c</Text></Text></Text>',
-    'Text("\\(Text(verbatim: "a "))\\(Text("\\(Text(verbatim: "b "))\\(Text(verbatim: "c").foregroundColor(.red).font(.system(size: 20, weight: .bold)))").fontWeight(.bold))")',
+    `Text("\\(Text(verbatim: "a "))\\(Text("\\(Text(verbatim: "b "))\\(Text(verbatim: "c").foregroundColor(${DANGER}).font(.system(size: 20, weight: .bold)))").fontWeight(.bold))")`,
     'append("a ") run { pushStyle(SpanStyle(fontWeight = FontWeight.Bold)) append("b ") run { pushStyle(SpanStyle(color = MaterialTheme.colors.error, fontSize = 20.sp)) append("c") pop() } pop() }',
   ],
   [
     'a prop that follows a signal',
     '<Text>a <Text color={on() ? "danger" : "primary"}>b</Text></Text>',
-    '.foregroundColor((on ? .red : .accentColor))',
+    `.foregroundColor((on ? ${DANGER} : ${PRIMARY}))`,
     'pushStyle(SpanStyle(color = (if (on) MaterialTheme.colors.error else MaterialTheme.colors.primary)))',
   ],
   [
@@ -91,11 +95,11 @@ const RUNS: readonly [name: string, jsx: string, swift: string, kotlin: string][
 ]
 
 const STOPS: readonly [name: string, jsx: string, says: RegExp][] = [
-  ['an image', '<Heading>t<Image src="https://e.com/a.png" alt="a" /></Heading>', /input\.tsx:18:16: .*`<Image>` stands inside a text.*beside the text in an `<Inline>`/],
+  ['an image', '<Heading>t<Image src="https://e.com/a.png" alt="a" /></Heading>', /input\.tsx:16:15: .*`<Image>` stands inside a text.*beside the text in an `<Inline>`/],
   ['an icon in a condition', '<Text>a {on() ? <Icon name="check" /> : null}</Text>', /`<Icon>` stands inside a text/],
   ['a link', '<Text>see <Link to="/x">docs</Link></Text>', /`<Link>` stands inside a text.*does not wrap like a text/],
   ['a component', '<Text>a <Badge /></Text>', /`<Badge>` stands inside a text/],
-  ['a list', '<Text>{xs().map((x) => <Text>{x}</Text>)}</Text>', /input\.tsx:18:12: .*A list of elements.*\.join\(', '\)/],
+  ['a list', '<Text>{xs().map((x) => <Text>{x}</Text>)}</Text>', /input\.tsx:16:12: .*A list of elements.*\.join\(', '\)/],
   ['<For>', '<Text><For each={xs()} by={(x) => x}>{(x) => <Text>{x}</Text>}</For></Text>', /`<For>` stands inside a text.*\.join\(', '\)/],
   ['<b>', '<Text>a <b>c</b></Text>', /`<b>` stands inside a text.*`<Text weight="bold">`/],
   ['a prop of the whole text', '<Text>a <Text truncate>b</Text></Text>', /`truncate` on a `<Text>` stands inside a text.*Give the prop to the text around it/],

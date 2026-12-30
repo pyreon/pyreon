@@ -73,7 +73,9 @@ export function groupRuns(runs: readonly ChildIR[]): (ChildIR[] | ExprIR)[] {
 }
 
 function runsOf(written: ExprIR, ctx: TextRunsContext): ChildIR[] {
-  if (!exprContainsJsx(written)) return isNothing(unwrapped(written)) ? [] : [child(written)]
+  const plain = unwrapped(written)
+  if (plain.kind === 'literal' && typeof plain.value === 'string') return [{ kind: 'text', value: plain.value }]
+  if (!exprContainsJsx(written)) return isNothing(plain) ? [] : [child(written)]
   const e = unwrapped(ctx.read(written))
   const all = (children: readonly ChildIR[]): ChildIR[] => children.flatMap((c) => (c.kind === 'text' ? [c] : runsOf(c.expr, ctx)))
   const choice = (cond: ExprIR, then: ChildIR[], otherwise: ChildIR[]): ChildIR[] =>

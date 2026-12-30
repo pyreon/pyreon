@@ -8927,6 +8927,9 @@ function emitSwiftTextRuns(runs: readonly ChildIR[], weight: string | undefined,
 
 /** A `<Text>` inside a text: what it says about itself holds, everything else comes from the text around it. */
 function emitSwiftTextRun(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
+  // A branch of a condition that is one run.
+  const [only] = e.children
+  if (e.attrs.length === 0 && e.children.length === 1 && only?.kind === 'expr' && only.expr.kind === 'jsx-element') return emitSwiftExpr(only.expr, indent)
   const color = swiftStylingValue(e, 'color', (v) => resolveColor(String(v), 'swift'))
   const size = swiftStylingValue(e, 'size', (v) => String(TEXT_SIZE_PT[String(v)] ?? TEXT_SIZE_PT.md))
   const weight = swiftTextWeight(e)
