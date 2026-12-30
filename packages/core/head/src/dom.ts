@@ -1,4 +1,4 @@
-import { HEAD_ATTR as ATTR, type HeadContextValue, type HeadTag } from './context'
+import { HEAD_ATTR as ATTR, type HeadContextValue } from './context'
 import { _serverParts } from '@pyreon/core/internal'
 import { _holds } from '@pyreon/reactivity/internal'
 import { headAttrs } from './attr-guard'
@@ -7,15 +7,32 @@ import { applyTitleTemplate } from './title'
 /** Tracks managed elements by key — avoids querySelectorAll on every sync */
 const managedElements = new Map<string, Element>()
 
+/** Attributes by name. The text of a tag is under `''`, which is no attribute's name. */
+type Attrs = Record<string, string>
+
+/** What a head says, ready to be written. */
+interface Said {
+  tags: Map<string, readonly [name: string, has: Attrs]>
+  title?: string | undefined
+  html?: Attrs
+  body?: Attrs
+}
+
 /**
- * The heads of the document that have something to say, in the order of their first `useHead()`. Several can be there: two
- * apps, a `<HeadProvider>` with a context of its own, islands. They count like the components of one head: of a tag that
- * two of them set, the later one's is written, and the earlier one's is back when that is gone.
+ * The heads of the document that have something to say, and what. Several can be there: two apps, a `<HeadProvider>` with a
+ * context of its own, islands. In the order of their first `useHead()` they count like the components of one head: of a tag
+ * that two of them set, the later one's is written, and the earlier one's is back when that is gone.
  */
-const heads = /* @__PURE__ */ new Set<HeadContextValue>()
+const heads = /* @__PURE__ */ new Map<HeadContextValue, Said>()
 
 /** What a head wrote: the keys of tags, and the attributes and class names on <html> and <body>. */
 const written = /* @__PURE__ */ new Set<string>()
+
+/**
+ * What the heads wrote last on an element. Only a difference to it is written, so what something else changes there stays:
+ * the class name of a theme switcher, the `lang` of a page that the browser translates, the `media` of a stylesheet.
+ */
+const last = /* @__PURE__ */ new WeakMap<Element, Attrs>()
 
 /**
  * Whether something goes that no head asks for. What a head wrote goes. What the server wrote belongs to the app, but
@@ -31,43 +48,67 @@ function goes(what: string, ctx: HeadContextValue): boolean {
 }
 
 /**
- * Who wrote the title of the tab. It stays when the component that set it is
+ * Who wrote the title of the tab, and its text while a head asks for it. The title stays when the component that set it is
  * gone, until another one sets the next: after a sign-out it goes.
  */
 const titled = /* @__PURE__ */ (() => {
-  const last: { by?: HeadContextValue } = {}
-  _holds((kit) => kit.title(last.by))
+  const now: { by?: HeadContextValue; text?: string | undefined } = {}
+  _holds((kit) => kit.title(now.by))
 
-  return last
+  return now
 })()
 
-function writeAttrs(el: Element, attrs: Record<string, string>): void {
-  for (const [name, value] of Object.entries(attrs)) if (el.getAttribute(name) !== value) el.setAttribute(name, value)
-}
-
 /**
- * Writes the attributes and the text of a tag, so that it ends up as a fresh render of the same props. The guard is the one
- * `serializeHead` runs: a page must not write here what the server refused. A handler name would be a live listener, and a
- * malformed name makes `setAttribute` throw, which takes the whole head down.
+ * Reads what a head says. This is where the code of the app runs (a `titleTemplate`). The guard is the one `serializeHead` runs: a page must not write what the server refused. A handler
+ * name would be a live listener, and a malformed name makes `setAttribute` throw.
  *
  * A tag may have no props (`noscript`) and no children (`meta`, `link`): an absent one is "none", never the text "undefined".
  */
-function writeTag(el: Element, tag: HeadTag): void {
-  const attrs = headAttrs(tag.props ?? {}, el.localName)
-  const content = tag.children ?? ''
+function read(head: HeadContextValue): Said {
+  const tags: Said['tags'] = new Map()
+  let title: string | undefined
+  for (const { tag, key, props, children } of head.resolve()) {
+    if (tag === 'title') title = applyTitleTemplate(String(children), head.resolveTitleTemplate())
+    else tags.set(key as string, [tag, { ...headAttrs(props ?? {}, tag), [ATTR]: key as string, '': `${children ?? ''}` }])
+  }
 
-  for (const { name } of [...el.attributes]) if (name !== ATTR && !(name in attrs)) el.removeAttribute(name)
-  writeAttrs(el, attrs)
-  if (el.textContent !== content) el.textContent = content
+  return { tags, title, html: headAttrs(head.resolveHtmlAttrs(), 'html'), body: headAttrs(head.resolveBodyAttrs(), 'body') }
 }
+
+function attrsOf(el: Element): Attrs {
+  const attrs: Attrs = {}
+  for (const { name, value } of el.attributes) attrs[name] = value
+
+  return attrs
+}
+
+/** Writes what `next` has in another way than `had`. */
+function writeAttrs(el: Element, had: Attrs, next: Attrs): void {
+  for (const [name, value] of Object.entries(next)) {
+    if (had[name] === value) continue
+    if (name) el.setAttribute(name, value)
+    else el.textContent = value
+  }
+}
+
+/** Writes a tag, so that a new one, and one of the server, ends up as a fresh render of the same props. */
+function writeTag(el: Element, next: Attrs): void {
+  const had = last.get(el) ?? { ...attrsOf(el), '': el.textContent ?? '' }
+  for (const name in had) if (!(name in next)) el.removeAttribute(name)
+  writeAttrs(el, had, next)
+  last.set(el, next)
+}
+
+/** What the head started with at the last write. */
+let first: Element | null = null
 
 /** Forgets the tags that something else took out of the document, and finds those that the server wrote. */
 function readTags(from: HTMLHeadElement): void {
   const known = managedElements.size
-  for (const [key, el] of managedElements) if (!el.isConnected) managedElements.delete(key)
+  for (const [key, el] of managedElements) if (!el.isConnected && managedElements.delete(key)) written.delete(key)
   if (managedElements.size === 0) {
-    // All of them gone at once: the document was emptied, as between two tests. Another head writes when it changes.
-    if (known) {
+    // Not only these: the document was emptied, as between two tests. Another head writes when it changes.
+    if (known && !first?.isConnected) {
       heads.clear()
       written.clear()
     }
@@ -92,34 +133,60 @@ export function syncDom(ctx: HeadContextValue): void {
 
   readTags(document.head)
   if (ctx.empty?.()) heads.delete(ctx)
-  else heads.add(ctx)
-  const asking = [...heads].sort((a, b) => (a.since as number) - (b.since as number))
-  const tags = new Map<string, HeadTag>()
-  let title: string | undefined
-
-  for (const head of asking) {
-    for (const tag of head.resolve()) {
-      if (tag.tag !== 'title') tags.set(tag.key as string, tag)
-      else {
-        title = applyTitleTemplate(String(tag.children), head.resolveTitleTemplate())
-        titled.by = head
-      }
+  else if (!heads.has(ctx)) heads.set(ctx, { tags: new Map() })
+  const failed: unknown[] = []
+  for (const head of heads.keys()) {
+    try {
+      heads.set(head, read(head))
+    } catch (error) {
+      // What it said before stays, and the others go on. A mistake of another head was reported when that one changed.
+      if (head === ctx) failed.push(error)
     }
   }
+  try {
+    write(ctx)
+  } catch (error) {
+    // Such as an attribute name that this browser refuses: the next head that writes does not meet it again.
+    heads.delete(ctx)
+    failed.push(error)
+  }
+  first = document.head.firstElementChild
+  if (failed.length > 0) throw failed[0]
+}
 
-  if (title !== undefined) document.title = title
+let turn = 0
 
-  for (const [key, tag] of tags) {
+/** Writes what all heads say. `ctx` is the one that changed. */
+function write(ctx: HeadContextValue): void {
+  const mine = ++turn
+  const asking = [...heads].sort(([a], [b]) => (a.since as number) - (b.since as number))
+  const tags: Said['tags'] = new Map()
+  let title: string | undefined
+  let by = titled.by
+
+  for (const [head, says] of asking) {
+    for (const [key, tag] of says.tags) tags.set(key, tag)
+    if (says.title === undefined) continue
+    title = says.title
+    by = head
+  }
+
+  if (title !== undefined && (title !== titled.text || by !== titled.by)) document.title = title
+  Object.assign(titled, { by, text: title })
+
+  for (const [key, [name, has]] of tags) {
     const found = managedElements.get(key)
 
-    if (found?.localName === tag.tag) writeTag(found, tag)
+    if (found?.localName === name) writeTag(found, has)
     else {
-      const el = document.createElement(tag.tag)
-      el.setAttribute(ATTR, key)
-      writeTag(el, tag)
+      const el = document.createElement(name)
+      writeTag(el, has)
       found?.remove()
-      document.head.appendChild(el)
       managedElements.set(key, el)
+      written.add(key)
+      document.head.appendChild(el)
+      // An inline script runs in there. If it changed a head, all is written already, and newer than what is here.
+      if (turn !== mine) return
     }
     written.add(key)
   }
@@ -132,9 +199,11 @@ export function syncDom(ctx: HeadContextValue): void {
     }
   }
 
-  syncElementAttrs(document.documentElement, asking.map((head) => head.resolveHtmlAttrs()), ctx)
-  syncElementAttrs(document.body, asking.map((head) => head.resolveBodyAttrs()), ctx)
+  syncElementAttrs(document.documentElement, asking.map(([, says]) => says.html ?? {}), ctx)
+  syncElementAttrs(document.body, asking.map(([, says]) => says.body ?? {}), ctx)
 }
+
+const words = (text: string | undefined): string[] => (text ?? '').split(/\s+/).filter(Boolean)
 
 /**
  * Sync the attributes that the heads ask for on <html> or <body>. The marker lists what a head or the server wrote, so
@@ -142,11 +211,12 @@ export function syncDom(ctx: HeadContextValue): void {
  *
  * `class` is a token list shared with the template (a no-js marker) and the app (a theme switcher writing `classList`):
  * head owns only the tokens it ADDED, recorded in `data-pyreon-head-class`, and removes only those. A token that was
- * already present when head first asked for it belongs to whoever put it there and is never removed by head. The server
- * writes the same marker (`applyDocumentAttrs`): a server `light` the client replaces with `dark` is removed, not
- * orphaned. Of several heads the tokens add up.
+ * already present when head first asked for it belongs to whoever put it there and is never removed by head. One that
+ * something else took away stays away while a head goes on asking for it. The server writes the same marker
+ * (`applyDocumentAttrs`): a server `light` the client replaces with `dark` is removed, not orphaned. Of several heads the
+ * tokens add up.
  */
-function syncElementAttrs(el: Element, asked: Record<string, string>[], ctx: HeadContextValue): void {
+function syncElementAttrs(el: Element, asked: Attrs[], ctx: HeadContextValue): void {
   /** Writes the marker. What it listed and nobody asks for now goes, or stays in it for its owner. */
   const mark = (name: string, between: string, next: string[], remove: (what: string) => void): void => {
     const marker = ATTR + name
@@ -161,16 +231,20 @@ function syncElementAttrs(el: Element, asked: Record<string, string>[], ctx: Hea
     else el.removeAttribute(marker)
   }
 
-  const all = asked.map((next) => headAttrs(next, el.localName))
-  const attrs: Record<string, string> = Object.assign({}, ...all)
+  const attrs: Attrs = Object.assign({}, ...asked)
   const names = Object.keys(attrs)
-  const had = (el.getAttribute(`${ATTR}-class`) ?? '').split(' ')
-  const tokens = new Set(all.flatMap((next) => (next.class ?? '').split(/\s+/)).filter(Boolean))
-  const owned = [...tokens].filter((token) => had.includes(token) || !el.classList.contains(token))
+  const has = attrsOf(el)
+  // Without the marker somebody cleaned the element: what was written last is gone.
+  const before = has[`${ATTR}-attrs`] === undefined ? undefined : last.get(el)
+  const added = words(has[`${ATTR}-class`])
+  const known = words(before?.class)
+  const tokens = [...new Set(asked.flatMap((one) => words(one.class)))]
+  const owned = tokens.filter((token) => added.includes(token) || !(known.includes(token) || el.classList.contains(token)))
 
   delete attrs.class
-  writeAttrs(el, attrs)
-  for (const token of owned) el.classList.add(token)
+  writeAttrs(el, { ...has, ...before }, attrs)
+  last.set(el, { ...attrs, class: tokens.join(' ') })
+  for (const token of owned) if (!added.includes(token)) el.classList.add(token)
   mark('-class', ' ', owned, (token) => el.classList.remove(token))
   mark('-attrs', ',', names, (name) => {
     if (name !== 'class' || el.classList.length === 0) el.removeAttribute(name)

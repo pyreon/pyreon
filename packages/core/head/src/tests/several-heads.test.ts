@@ -1,10 +1,11 @@
 /**
  * Several heads in one document (#5510): a `<HeadProvider>` with a context of its own, nested or beside the first one, or
  * another app. They count like the components of one head: of a tag that two of them set, the later one's is written, and
- * the earlier one's is back when that is gone.
+ * the earlier one's is back when that is gone. What something else changes on the page stays.
  */
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { ErrorBoundary, Fragment, h, Show } from '@pyreon/core'
+import { _serverParts } from '@pyreon/core/internal'
 import { signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -60,6 +61,10 @@ const hydrate = async (view: VNodeChild, sent?: () => void): Promise<void> => {
   }
   sent?.()
   ends.push(hydrateRoot(document.body.firstElementChild as HTMLElement, view))
+}
+
+const fail = (): never => {
+  throw new Error('no value')
 }
 
 const SENT = ['Page | Shop', 'All we sell', 'https://shop.test/', 'en', 'light']
@@ -167,6 +172,24 @@ describe('which head is the later one', () => {
     expect(head().slice(0, 2)).toEqual(['(2) Inbox', '2 unread'])
   })
 
+  it('a context that is opened again comes after the one that opened meanwhile', () => {
+    const context = createHeadContext()
+    const open = (title: string) => show(h(HeadProvider, { context }, h(Says, { head: { title } })))
+    const first = open('X')
+    show(own({ title: 'Y' }))
+    expect(document.title).toBe('Y')
+    first()
+    open('X again')
+    expect(document.title).toBe('X again')
+  })
+
+  it('stays the earlier one when its page is replaced below an open dialog', () => {
+    const path = signal('one')
+    show([h(HeadProvider, null, () => h(Says, { head: { title: path() } })), own({ title: 'Dialog' })])
+    path.set('two')
+    expect(document.title).toBe('Dialog')
+  })
+
   it('keeps its place while it says nothing', () => {
     const page = signal<UseHeadInput>({ title: 'Page' })
     show([h(HeadProvider, null, h(Says, { head: page })), own({ title: 'Second' })])
@@ -196,6 +219,129 @@ it('a tag that something else removed is there again with the next change, and t
   document.head.querySelector('meta[name="author"]')!.remove()
   text.set('b')
   expect([...document.head.querySelectorAll('meta')].map((el) => el.getAttribute('content')).sort()).toEqual(['Ada', 'b'])
+})
+
+it('the only tag, removed by something else, takes no attribute of the first head with it', () => {
+  const text = signal('a')
+  document.head.append(document.createElement('base'))
+  show(own({ meta: [{ name: 'author', content: 'Ada' }], htmlAttrs: { lang: 'cs', class: 'light' } }))
+  show(own(() => ({ bodyAttrs: { 'data-text': text() } })))
+  document.head.querySelector('meta')!.remove()
+  text.set('b')
+  expect(head().slice(3)).toEqual(['cs', 'light'])
+  expect(document.body.dataset.text).toBe('b')
+})
+
+it('what an inline script changes in another head while it is added is not written over', () => {
+  const text = signal('before')
+  const opened = signal(false)
+  show(own(() => ({ meta: [{ name: 'description', content: text() }] })))
+  show(h(Show, { when: () => opened() }, () => own({ script: [{ children: 'run()' }], link: [{ rel: 'canonical', href: 'https://shop.test/' }] })))
+  const append = document.head.appendChild.bind(document.head)
+  // An inline script runs at once, inside `appendChild`.
+  const spy = vi.spyOn(document.head, 'appendChild').mockImplementation((el) => {
+    const added = append(el)
+    if (el.nodeName === 'SCRIPT') text.set('from the script')
+
+    return added
+  })
+  opened.set(true)
+  spy.mockRestore()
+  expect(head().slice(1, 3)).toEqual(['from the script', 'https://shop.test/'])
+  expect(document.head.querySelectorAll('script')).toHaveLength(1)
+})
+
+describe('what something else changes on the page', () => {
+  const { documentElement: root } = document
+  const page = (lang: string) => ({ ...PAGE, style: [{ children: 'p{}', media: 'all' }], htmlAttrs: { lang, class: 'light' } })
+  const style = () => document.head.querySelector('style') as HTMLStyleElement
+  const now = () => [document.title, root.lang, [...root.classList].join(' '), style().media]
+
+  const change = () => {
+    document.title = 'Obchod'
+    root.lang = 'cs'
+    root.classList.replace('light', 'dark')
+    root.classList.add('extension')
+    style().media = 'print'
+  }
+
+  it.each<[string, (view: VNodeChild) => Promise<void>]>([
+    ['a mounted page', async (view) => void show(view)],
+    ['a page of the server', hydrate],
+  ])('stays when another head comes, changes and goes: %s', async (_kind, start) => {
+    const lang = signal('en')
+    const opened = signal(false)
+    const text = signal('a')
+    const dialog = () => own(() => ({ meta: [{ name: 'author', content: text() }], htmlAttrs: { class: 'dialog' } }))
+    await start([h(HeadProvider, null, h(Says, { head: () => page(lang()) })), h(Show, { when: () => opened() }, dialog)])
+    change()
+    opened.set(true)
+    expect(now()).toEqual(['Obchod', 'cs', 'dark extension dialog', 'print'])
+    text.set('b')
+    expect(now()).toEqual(['Obchod', 'cs', 'dark extension dialog', 'print'])
+    opened.set(false)
+    expect(now()).toEqual(['Obchod', 'cs', 'dark extension', 'print'])
+    // A new value is written, and only that one.
+    lang.set('de')
+    expect(now()).toEqual(['Obchod', 'de', 'dark extension', 'print'])
+  })
+
+  it('stays when it happened before the app started', async () => {
+    await hydrate(h(HeadProvider, null, h(Says, { head: page('en') })), () => root.classList.replace('light', 'dark'))
+    expect(root.className).toBe('dark')
+  })
+
+  it('goes when the head asks for something else, and for the first value again', () => {
+    const said = signal<UseHeadInput>(page('en'))
+    show(h(HeadProvider, null, h(Says, { head: said })))
+    change()
+    said.set({ ...page('de'), title: 'Next', style: [{ children: 'p{}', media: 'screen' }], htmlAttrs: { lang: 'de' } })
+    expect(now()).toEqual(['Next | Shop', 'de', 'dark extension', 'screen'])
+    said.set(page('en'))
+    expect(now()).toEqual(['Page | Shop', 'en', 'dark extension light', 'all'])
+  })
+})
+
+it.each<[string, (broken: () => boolean) => UseHeadInput]>([
+  ['a title template', (broken) => ({ title: 'First', titleTemplate: (title) => (broken() ? fail() : title) })],
+  ['a value', (broken) => ({ title: 'First', bodyAttrs: { id: { toString: () => (broken() ? fail() : 'id') } as unknown as string } })],
+])('%s that throws costs only its own head, and is reported once', (_kind, input) => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const reported = () => log.mock.calls.flat().filter((part) => part instanceof Error)
+  const broken = signal(false)
+  const text = signal('a')
+  show(own(() => ({ ...input(broken), htmlAttrs: { lang: broken() ? 'de' : 'en' } })))
+  broken.set(true)
+  expect(reported()).toEqual([new Error('no value')])
+  // What it said before stays, and the other heads go on.
+  show(own(() => ({ title: text(), meta: [{ name: 'description', content: text() }] })))
+  text.set('b')
+  expect([document.title, ...head().slice(1, 4)]).toEqual(['b', 'b', undefined, 'en'])
+  broken.set(false)
+  text.set('c')
+  expect([document.title, document.documentElement.lang, reported().length]).toEqual(['c', 'en', 1])
+  log.mockRestore()
+})
+
+it('a provider whose child throws while the page starts keeps no tag of the server for itself', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  let broken = false
+  const Part: ComponentFn = () => {
+    useHead({ meta: [{ name: 'author', content: 'Ada' }] })
+    if (broken) throw new Error('the part is broken')
+
+    return null
+  }
+  const part = () => h(HeadProvider, null, h(Part, null))
+  const view = [h(HeadProvider, null, h(Says, { head: PAGE })), h(ErrorBoundary, { fallback: () => 'closed' }, part)]
+  await hydrate(view, () => {
+    broken = true
+    expect(document.head.querySelector('meta[name="author"]')).not.toBe(null)
+  })
+  expect(_serverParts.waiting).toBe(0)
+  expect(document.head.querySelector('meta[name="author"]')).toBe(null)
+  expect(head()).toEqual(SENT)
+  log.mockRestore()
 })
 
 it('a render on the server in the same process writes nothing into the document', async () => {

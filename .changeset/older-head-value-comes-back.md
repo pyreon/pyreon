@@ -8,6 +8,8 @@ When a head goes, the values it covered are back. A page with a title and a desc
 
 A component that throws after its `useHead()` leaves nothing behind: its title and its tags go, and those of the page are back.
 
+What something else changes on the page stays until `useHead()` has another value for it: a class name that a theme switcher swaps on `<html>`, the title and the `lang` of a page that the browser translates, the `media` of a stylesheet. Before, each change of a head wrote all of its values again.
+
 A part of a server-rendered page whose code still loads keeps its class names on `<html>` and `<body>` when the page around it sets one too, such as the class of a theme.
 
 Upgrade: none

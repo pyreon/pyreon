@@ -883,12 +883,14 @@ A provider with a context of its own has a head of its own, and so has a second 
 
 - A tag stays as long as the head that sets it.
 - If two heads set the same tag, title or attribute, the value of the later head is written. The later head is the one whose first `useHead()` ran later, so a dialog wins over the page that opened it.
-- When a head goes, its tags go with it, and the older value is back.
+- When a head goes, its tags go with it, and the value of the older `useHead()` is back. A value that only `index.html` had is not.
 - Class names on `<html>` and `<body>` add up.
 
 On the server the result has only the tags of the context that `renderWithHead()` or the handler made. Tags in a context of its own appear in the browser.
 
-In 0.62.0 and older the older value did not come back: a tag that both heads had set was gone with the later head, and the title of the later head stayed.
+Since 0.63 the value of the older `useHead()` is back. Before, a tag that both heads had set was gone with the later head, and the title of the later head stayed.
+
+Something else can change the page as well: a theme switcher swaps a class name on `<html>`, a browser translates the page. Since 0.63 such a change stays until `useHead()` has another value for it, also when another head opens or closes.
 
 ## createHeadContext
 

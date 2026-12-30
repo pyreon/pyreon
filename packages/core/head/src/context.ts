@@ -346,7 +346,6 @@ export function createHeadContext(): HeadContextValue {
 
   function rebuild(): void {
     if (!dirty) return
-    dirty = false
 
     const keyed = new Map<string, HeadTag>()
     const unkeyed: HeadTag[] = []
@@ -368,6 +367,7 @@ export function createHeadContext(): HeadContextValue {
     cachedTitleTemplate = titleTemplate
     cachedHtmlAttrs = htmlAttrs
     cachedBodyAttrs = bodyAttrs
+    dirty = false
   }
 
   return {
