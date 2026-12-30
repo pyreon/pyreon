@@ -38,7 +38,10 @@ const deviceText = read(DEVICE)
 const CLASSIFIER = read('scripts/native-surface-touched.ts')
 
 /** The shard jobs that fail when they were planned but select no app; `app` is any app key. */
-const SELECT_GUARDS = [{ job: 'android-shard', v: 'ANDROID', planned: 'android-shards', app: 'todomvc' }]
+const SELECT_GUARDS = [
+  { job: 'ios-shard', v: 'IOS', planned: 'ios-shards', app: 'tasks' },
+  { job: 'android-shard', v: 'ANDROID', planned: 'android-shards', app: 'todomvc' },
+]
 
 const same = (file: string, text: string): SelfWorkflow => ({ file, head: text, base: text })
 const edited = (file: string, base: string, head: string): SelfWorkflow => ({ file, head, base })
@@ -483,6 +486,9 @@ const COMMON_AGG: Row[] = [
   ['success', 'true', '["b"]', 'all', 1],
   ['success', 'true', '["a"]', 'bogus', 1],
   ['skipped', 'false', '', 'none', 0],
+  // A plan next to SELECTED=false: the two disagree, so the skip is red.
+  ['skipped', 'false', '["a","b"]', 'all', 1],
+  ['skipped', 'false', '["a"]', 'tasks', 1],
   ['skipped', 'true', '', '', 1],
   ['skipped', '', '', '', 1],
   ['failure', 'false', '', '', 1],
@@ -516,19 +522,20 @@ const LANES: Lane[] = [
       ['all', '["a","b"]'],
       ['none', ''],
       ['tasks', '["a"]'],
-      ['router-demo finance', '["a"]'],
+      ['router-demo tasks', '["a"]'],
+      ['counter finance', '["b"]'],
       ['counter', '["b"]'],
       ['tasks counter', '["a","b"]'],
     ],
     select: [
-      ['all', 'a', 'finance router-demo tasks', 'IOS_SWIFT_UNIT=false\n'],
-      ['all', 'b', 'counter showcase todomvc', 'IOS_SWIFT_UNIT=true\n'],
+      ['all', 'a', 'router-demo tasks', 'IOS_SWIFT_UNIT=false\n'],
+      ['all', 'b', 'counter finance showcase todomvc', 'IOS_SWIFT_UNIT=true\n'],
       ['none', 'a', 'none', 'IOS_SWIFT_UNIT=false\n'],
       ['none', 'b', 'none', 'IOS_SWIFT_UNIT=false\n'],
       ['tasks', 'a', 'tasks', 'IOS_SWIFT_UNIT=true\n'],
       ['tasks', 'b', 'none', 'IOS_SWIFT_UNIT=false\n'],
-      ['counter finance', 'a', 'finance', 'IOS_SWIFT_UNIT=false\n'],
-      ['counter finance', 'b', 'counter', 'IOS_SWIFT_UNIT=true\n'],
+      ['counter tasks', 'a', 'tasks', 'IOS_SWIFT_UNIT=false\n'],
+      ['counter tasks', 'b', 'counter', 'IOS_SWIFT_UNIT=true\n'],
     ],
     twice: 'tasks',
     missing: 'finance',
@@ -558,9 +565,6 @@ const LANES: Lane[] = [
       ['success', 'true', '["a"]', 'counter todomvc', 1],
       ['success', 'true', '["a","b"]', 'tasks', 1],
       ['skipped', 'true', '["a"]', 'todomvc', 1],
-      // A plan next to SELECTED=false: the two disagree, so the skip is red.
-      ['skipped', 'false', '["a","b"]', 'all', 1],
-      ['skipped', 'false', '["a"]', 'todomvc', 1],
       ['failure', 'true', '["a"]', 'todomvc', 1],
     ],
     plan: [
@@ -862,6 +866,20 @@ describe("the changes job's timeout", () => {
 
 // The gates between the plan and the shards. Each of these, lost, would let a
 // required device check pass without building anything.
+describe('the Rust half of the web compiler', () => {
+  it.each([
+    [VALIDATE, validateText],
+    [DEVICE, deviceText],
+  ])('is compiled by no step of %s that builds lib/', (_file, text) => {
+    const off = "PYREON_BOOTSTRAP_SKIP_NATIVE: '1'"
+    const everywhere = /^env:\n((?: {2}.*\n)*)/m.exec(text)?.[1]?.includes(off) === true
+    const steps = text.split(/\n {6}- (?=name:|uses:)/).filter((step) => /^ +(?:run: |\()?.*bun scripts\/bootstrap\.ts/m.test(step.replace(/^ *#.*$/gm, '')))
+
+    expect(steps.length).toBeGreaterThan(1)
+    expect(steps.filter((step) => !everywhere && !step.includes(off))).toEqual([])
+  })
+})
+
 describe('the plan reaches the shards (native-device.yml)', () => {
   const code = deviceText.replace(/^\s*#.*$/gm, '')
 

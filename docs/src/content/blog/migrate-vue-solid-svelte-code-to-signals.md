@@ -157,7 +157,7 @@ export const Filters = nativeCompat((props: { label: string }) => (
 
 **Symptom with the signal inside:** the panel you opened is closed again after something above it changed.
 
-Pyreon's hooks work in the components of these layers too. Those of `@pyreon/hooks`, `useSubscription()` and `useSSE()` last as long as the component calls them. `onMount()`, `effect()`, `useHead()` and `useQuery()` of Pyreon begin and end with each run of the body, so give `useQuery()` a `staleTime`, or it asks the server again on every run.
+Pyreon's hooks work in the components of these layers too. What a `use…` makes, such as a form or a query, lasts as long as the component calls it (since 0.62). `onMount()` and `effect()` of Pyreon begin and end with each run of the body, and a bare `signal()` starts over.
 
 One more rule for native code in a compat app: its JSX goes to the compat runtime, not Pyreon's compiler. A signal passed as a child, `{label}`, stays live; a called one, `{label()}`, is read once and never updates.
 

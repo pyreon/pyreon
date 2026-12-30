@@ -74,8 +74,8 @@ describe('gen-docs — runtime-dom snapshot', () => {
   it('renders @pyreon/runtime-dom to MCP api-reference entries — one per api[] item', () => {
     const record = renderApiReferenceEntries(runtimeDomManifest)
     // +1: __PYREON_DEVTOOLS__ (reactive-devtools hook surface); +1: onHydrationMismatch;
-    // +2: trackInputLimits, trackSelectOptions. +1: _tplNs.
-    expect(Object.keys(record).length).toBe(13)
+    // +2: trackInputLimits, trackSelectOptions. +1: _tplNs. +1: trackVisitorChanges.
+    expect(Object.keys(record).length).toBe(14)
     expect(Object.keys(record)).toContain('runtime-dom/mount')
     expect(record['runtime-dom/onHydrationMismatch']?.notes).toContain('production')
     // Spot-check the flagship API — mount is the primary entry point

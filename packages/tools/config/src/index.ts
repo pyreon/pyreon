@@ -70,21 +70,83 @@ export interface LoomSection {
   severity?: Record<string, "error" | "warning" | "info">;
 }
 
-/** Atlas's configuration — see `@pyreon/atlas`'s `AtlasConfig` for the field docs. */
+/**
+ * What the `wrapper` of Atlas and the `wrap` of an extension get. All optional:
+ * `atlas scan` passes `children` only. See `@pyreon/atlas`'s `AtlasWrapperProps`.
+ */
+export interface AtlasSectionWrapperProps {
+  children?: unknown;
+  mode?: () => "light" | "dark";
+  dark?: () => boolean;
+  brand?: () => { id: string; name: string; accent: string };
+}
+
+/** A scenario that is written by hand — see `@pyreon/atlas`'s `AuthoredScenario`. */
+export interface AtlasSectionScenario {
+  name: string;
+  args?: Record<string, unknown>;
+  play?: (ctx: {
+    root: Element;
+    step(name: string, run: () => void | Promise<void>): Promise<void>;
+  }) => void | Promise<void>;
+}
+
+/**
+ * Atlas's configuration — see `@pyreon/atlas`'s `atlas.config.*` for the field docs.
+ *
+ * A copy, because this package has no dependencies. `config-section-parity.test.ts`
+ * in `@pyreon/atlas` fails the typecheck when the two have different fields.
+ */
 export interface AtlasSection {
+  /** The name of the site. */
   title?: string;
-  wrapper?: (props: { children?: unknown }) => unknown;
+  /** Wraps every scenario: theme, router, i18n, a query client. */
+  wrapper?: (props: AtlasSectionWrapperProps) => unknown;
+  /** The theme that the dimensions of rocketstyle components are read with. */
   theme?: unknown;
-  presets?: unknown;
+  /** What the pickers of the workbench offer. */
+  presets?: {
+    viewports?: readonly { id: string; label: string; width: number | null }[];
+    backgrounds?: readonly { id: string; label: string; color?: string }[];
+    locales?: readonly { id: string; label: string; dir?: "ltr" | "rtl" }[];
+    roles?: readonly {
+      id: string;
+      label: string;
+      hint?: string;
+      verbs?: readonly string[];
+      grants?: readonly string[];
+      defaultGrant?: boolean;
+    }[];
+  };
+  /** Scenarios that are written by hand, by component name. */
+  scenarios?: Record<string, readonly AtlasSectionScenario[]>;
+  /** One scenario per value of a dimension (`axes`, the default), or every combination (`full`). */
+  matrix?: "axes" | "full";
+  /** Parts of paths to skip, added to the defaults. */
+  ignore?: readonly string[];
+  /** Components that render nothing outside a browser, by name. */
+  browserOnly?: readonly string[];
+  /** Components that are parts of another: `{ TabPanel: "Tabs" }`. */
+  parts?: Record<string, string>;
+  /** Title, group, order and summary of a component, by its name. */
   pages?: Record<
     string,
     { title?: string; group?: string; order?: number; summary?: string }
   >;
+  /** Several packages in one site. */
   projects?: readonly { name: string; dir: string }[];
-  scenarios?: Record<
-    string,
-    readonly { name: string; args?: Record<string, unknown>; play?: unknown }[]
-  >;
+  /** Module aliases that the Vite config of the project does not have. */
+  alias?:
+    | Record<string, string>
+    | readonly { find: string | RegExp; replacement: string }[];
+  /** Layers around every scenario, and work to do once at the start. */
+  extensions?: readonly {
+    name: string;
+    wrap?: (props: AtlasSectionWrapperProps) => unknown;
+    setup?: () => void | (() => void);
+  }[];
+  /** Where components may send requests while they are verified: origins, `"self"`, or `true` for everywhere. */
+  allowRequests?: boolean | readonly string[];
 }
 
 /**

@@ -765,7 +765,7 @@ function readDeclarations(styles: Record<string, unknown>, style: CSSStyleDeclar
 }
 
 /** `setProperty` takes `!important` as an argument of its own, and ignores a value that has it. */
-function setDeclaration(style: CSSStyleDeclaration, name: string, css: string): void {
+export function _setDeclaration(style: CSSStyleDeclaration, name: string, css: string): void {
   const plain = css.includes('!') ? css.replace(/!\s*important\s*$/i, '') : css
   style.setProperty(name, plain, plain === css ? '' : 'important')
 }
@@ -815,7 +815,7 @@ function writeStyle(el: HTMLElement, value: unknown): void {
   const next = typeof value === 'object' && value !== null ? readDeclarations(value as Record<string, unknown>, style) : NO_KEYS
   // What goes, goes first: removing `margin` takes a `margin-top` along.
   if (prev) for (const name of prev.keys()) if (!next.has(name)) style.removeProperty(name)
-  for (const [name, css] of next) setDeclaration(style, name, css)
+  for (const [name, css] of next) _setDeclaration(style, name, css)
   if (prev !== next) _prevStyleKeys.set(el, next)
 }
 

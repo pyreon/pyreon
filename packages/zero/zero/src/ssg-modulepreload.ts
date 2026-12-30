@@ -21,96 +21,7 @@
  * `modulepreload` is a non-load-bearing hint, so the page always still works.
  */
 
-import { joinBase } from './join-base'
-
-/** A single chunk record in Vite's `build.manifest` output. */
-export interface ViteManifestChunk {
-  /** The emitted asset path relative to outDir, e.g. `assets/about-Bx2.js`. */
-  file: string
-  /** The original source key, when present (mirrors the manifest key for source entries). */
-  src?: string
-  isEntry?: boolean
-  isDynamicEntry?: boolean
-  /** STATIC imports — manifest KEYS (not files). Safe to preload. */
-  imports?: string[]
-  /** DYNAMIC imports — manifest KEYS. NEVER preload (islands / lazy / deferred). */
-  dynamicImports?: string[]
-  css?: string[]
-}
-
-export type ViteManifest = Record<string, ViteManifestChunk>
-
-const toPosix = (p: string): string => p.replace(/\\/g, '/')
-
-/**
- * Map a route component's source module path (the router record's `_hmrId`,
- * an absolute `${routesDir}/${filePath}`) to its key in the Vite manifest.
- *
- * Primary lookup: `relative(root, hmrId)` in posix form — Vite keys source
- * entries by their root-relative posix path (`src/routes/about.tsx`). Robust
- * fallbacks cover manifest-key-format variance across Vite/Rolldown versions:
- * a `src`-field match, then a longest-suffix match on the route file path.
- *
- * @returns the manifest KEY, or null when no chunk corresponds (→ no preload).
- */
-export function resolveManifestKey(
-  manifest: ViteManifest,
-  hmrId: string,
-  root: string,
-  relativeFn: (from: string, to: string) => string,
-): string | null {
-  const rel = toPosix(relativeFn(root, hmrId))
-  if (rel && !rel.startsWith('..')) {
-    if (manifest[rel]) return rel
-    // Some setups key with a leading `./` or a normalized variant.
-    const noDot = rel.replace(/^\.\//, '')
-    if (manifest[noDot]) return noDot
-  }
-  // Fallback 1 — a chunk whose `src` field matches the relative path.
-  for (const key of Object.keys(manifest)) {
-    if (manifest[key]?.src && toPosix(manifest[key]!.src!) === rel) return key
-  }
-  // Fallback 2 — longest-suffix match on the absolute source path. Guards
-  // against key formats that retain more (or less) of the path prefix.
-  const absPosix = toPosix(hmrId)
-  let best: string | null = null
-  for (const key of Object.keys(manifest)) {
-    const kPosix = toPosix(key)
-    if (absPosix.endsWith('/' + kPosix) && (!best || kPosix.length > best.length)) {
-      best = key
-    }
-  }
-
-  return best
-}
-
-/**
- * The closed set of emitted chunk FILES reachable from `entryKeys` via STATIC
- * imports only. `dynamicImports` are deliberately NOT followed — that exclusion
- * is what keeps island / lazy chunks off the critical path.
- */
-export function collectStaticChunkClosure(
-  manifest: ViteManifest,
-  entryKeys: readonly string[],
-): Set<string> {
-  const files = new Set<string>()
-  const visited = new Set<string>()
-  const stack = [...entryKeys]
-  while (stack.length > 0) {
-    const key = stack.pop()!
-    if (visited.has(key)) continue
-    visited.add(key)
-    const chunk = manifest[key]
-    if (!chunk) continue
-    if (chunk.file) files.add(chunk.file)
-    // STATIC imports only — NEVER chunk.dynamicImports.
-    for (const imp of chunk.imports ?? []) {
-      if (!visited.has(imp)) stack.push(imp)
-    }
-  }
-
-  return files
-}
+import { type FileAddress, type ViteManifest, computeClientStartKeys, entryKeyOf, resolveManifestKey, staticFiles } from './client-files'
 
 /** Extract the set of `href`s already declared as modulepreload in the template. */
 export function parseExistingModulePreloads(templateHtml: string): Set<string> {
@@ -128,7 +39,7 @@ export function parseExistingModulePreloads(templateHtml: string): Set<string> {
 
 /**
  * Compute the per-route modulepreload hrefs for a rendered path: the static
- * chunk closure of every matched route module, base-prefixed, minus the hrefs
+ * chunk closure of every matched route module, as addresses, minus the hrefs
  * the template's entry graph already preloads (the browser would dedup, but
  * not re-emitting keeps the head lean). Deterministically sorted.
  */
@@ -136,25 +47,18 @@ export function computeRoutePreloadHrefs(args: {
   manifest: ViteManifest
   routeModules: readonly string[]
   root: string
-  base: string
+  address: FileAddress
   alreadyPreloaded: ReadonlySet<string>
   relativeFn: (from: string, to: string) => string
 }): string[] {
-  const { manifest, routeModules, root, base, alreadyPreloaded, relativeFn } = args
+  const { manifest, routeModules, root, address, alreadyPreloaded, relativeFn } = args
   const keys: string[] = []
   for (const mod of routeModules) {
     const key = resolveManifestKey(manifest, mod, root, relativeFn)
     if (key) keys.push(key)
   }
-  if (keys.length === 0) return []
-  const files = collectStaticChunkClosure(manifest, keys)
-  const hrefs: string[] = []
-  for (const file of files) {
-    const href = joinBase(base, file)
-    if (!alreadyPreloaded.has(href)) hrefs.push(href)
-  }
 
-  return hrefs.sort()
+  return computeKeysPreloadHrefs(manifest, keys, address, alreadyPreloaded)
 }
 
 /**
@@ -165,62 +69,23 @@ export function computeRoutePreloadHrefs(args: {
  * key — inside each route's `imports`, so without this subtraction every route
  * would re-declare the whole entry graph.)
  */
-export function computeEntryHrefs(manifest: ViteManifest, base: string): Set<string> {
-  const entryKey = Object.keys(manifest).find((k) => manifest[k]?.isEntry)
-  if (!entryKey) return new Set()
-  const files = collectStaticChunkClosure(manifest, [entryKey])
+export function computeEntryHrefs(manifest: ViteManifest, address: FileAddress): Set<string> {
+  const entryKey = entryKeyOf(manifest)
 
-  return new Set([...files].map((f) => joinBase(base, f)))
+  return new Set(entryKey === undefined ? [] : staticFiles(manifest, [entryKey]).js.map(address))
 }
 
-/**
- * The chunks a page's client STARTS from that are not in the entry's static
- * graph (#4371). Both are dynamic imports of the entry, so without a preload
- * the browser discovers them only once the entry has run:
- *
- *   - `app`: with `startClientLazy` (an entry whose dynamic imports include
- *     `virtual:zero/routes`), the routes module and zero's app client. An
- *     app page preloads their static closure.
- *   - `islands`: zero's islands runtime (`client-islands`). An islands-only
- *     page with at least one island to hydrate preloads its closure.
- *
- * Matched by module path, as the manifest keys them (`…virtual:zero/routes`,
- * `…/zero/src/client.ts`, `node_modules/@pyreon/zero/lib/client.js`,
- * `…/_chunks/client-islands-<hash>.js`). A miss only loses the hint.
- */
-export function computeClientStartKeys(manifest: ViteManifest): { app: string[]; islands: string[] } {
-  const entryKey = Object.keys(manifest).find((k) => manifest[k]?.isEntry)
-  const dynamic = (entryKey ? manifest[entryKey]?.dynamicImports : undefined) ?? []
-  // `client-islands` by its module path, or the `islands-runtime` chunk zero
-  // groups it into (client-flags-plugin.ts), which the manifest keys by file.
-  const islands = dynamic.filter((k) =>
-    /(?:^|\/)client-islands(?:-[\w-]+)?\.[cm]?[jt]s$|(?:^|\/)_islands-runtime-[\w-]+\.js$/.test(k),
-  )
-  // The virtual module's key can carry a relative prefix
-  // (`../../virtual:zero/routes`), depending on the build root.
-  const isRoutes = (k: string): boolean => /(?:^|\/)virtual:zero\/routes$/.test(k)
-  const app = dynamic.some(isRoutes)
-    ? dynamic.filter((k) => isRoutes(k) || /(?:^|\/)client\.[cm]?[jt]s$/.test(k))
-    : []
-
-  return { app, islands }
-}
-
-/** Base-prefixed hrefs of the static closure of `keys`, minus `alreadyPreloaded`. Sorted. */
+/** The addresses of the static closure of `keys`, minus `alreadyPreloaded`. Sorted. */
 export function computeKeysPreloadHrefs(
   manifest: ViteManifest,
   keys: readonly string[],
-  base: string,
+  address: FileAddress,
   alreadyPreloaded: ReadonlySet<string>,
 ): string[] {
-  if (keys.length === 0) return []
-  const hrefs: string[] = []
-  for (const file of collectStaticChunkClosure(manifest, keys)) {
-    const href = joinBase(base, file)
-    if (!alreadyPreloaded.has(href)) hrefs.push(href)
-  }
-
-  return hrefs.sort()
+  return staticFiles(manifest, keys)
+    .js.map(address)
+    .filter((href) => !alreadyPreloaded.has(href))
+    .sort()
 }
 
 /** Render `<link rel="modulepreload" … crossorigin>` tags for the hrefs. */
@@ -241,13 +106,13 @@ export function renderModulePreloadLinks(hrefs: readonly string[]): string {
 export function computeClientStartPreload(
   manifest: ViteManifest,
   templateHtml: string,
-  base: string,
+  address: FileAddress,
 ): { app: string[]; islands: string[] } {
-  const already = new Set([...computeEntryHrefs(manifest, base), ...parseExistingModulePreloads(templateHtml)])
+  const already = new Set([...computeEntryHrefs(manifest, address), ...parseExistingModulePreloads(templateHtml)])
   const keys = computeClientStartKeys(manifest)
 
   return {
-    app: computeKeysPreloadHrefs(manifest, keys.app, base, already),
-    islands: computeKeysPreloadHrefs(manifest, keys.islands, base, already),
+    app: computeKeysPreloadHrefs(manifest, keys.app, address, already),
+    islands: computeKeysPreloadHrefs(manifest, keys.islands, address, already),
   }
 }

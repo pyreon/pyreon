@@ -1,4 +1,4 @@
-import type { Router, RouterInstance } from './types'
+import type { NavigationGuard, Router, RouterInstance } from './types'
 
 /**
  * @internal Ask before the first wait, and call the answer before anything is
@@ -19,6 +19,15 @@ export function _lifeOf(router: Router | RouterInstance): () => boolean {
 }
 
 /**
+ * @internal A global guard that is asked twice: with the others, and when the steps of
+ * the records have run, before any loader. By then it is known what they did.
+ */
+export function _askAgain(router: Pick<Router, 'beforeEach'>, guard: NavigationGuard): void {
+  router.beforeEach(guard)
+  ;(router as RouterInstance)._askAgain = guard
+}
+
+/**
  * @internal What a client waits for before it hydrates the page the server
  * sent: the guards have decided, the code of the route is there, and a loader
  * whose data did not come along has answered (`hasData`: the data is another
@@ -31,7 +40,12 @@ export function _lifeOf(router: Router | RouterInstance): () => boolean {
 export async function _beforeHydration(router: RouterInstance, hasData: boolean): Promise<boolean> {
   const isAlive = _lifeOf(router)
   const at = router._currentPath.peek()
+  // Nothing is on the screen when the markup is not of a page: a text that says that the app loads.
+  // pyreon-lint-disable-next-line pyreon/no-dom-in-setup, pyreon/no-window-in-ssr -- called by a client entry, never during a render
+  if (document.querySelector('[data-pyreon-router-view]:not(:empty)')) router._shows = 'drawn'
   await Promise.allSettled([router.preloadComponents(at), hasData || router._loadFirst()])
+  // The views take it over, and say what they show: this page, another one, or nothing.
+  if (router._shows === 'drawn') router._shows = undefined
 
   return isAlive() && router._currentPath.peek() === at
 }

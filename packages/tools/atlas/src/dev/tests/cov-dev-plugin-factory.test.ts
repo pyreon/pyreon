@@ -74,7 +74,7 @@ describe('when the tools are not installed', () => {
     // that does not tell a library author why a workbench needed one, and the
     // fix is not obvious from it.
     vi.doMock('vite', () => {
-      throw new Error('Cannot find package')
+      throw new Error("Cannot find package 'vite' imported from /app/a.js")
     })
     await expect(startDevServer({ cwd: root, port: await freePort() })).rejects.toThrow(
       /atlas dev needs Vite[\s\S]*bun add -D vite @pyreon\/vite-plugin @pyreon\/zero[\s\S]*`atlas scan` needs none of them/,
@@ -85,7 +85,7 @@ describe('when the tools are not installed', () => {
     // The same message with the subject swapped — an install failure must not
     // send someone to install the package they already have.
     vi.doMock('@pyreon/vite-plugin', () => {
-      throw new Error('Cannot find package')
+      throw new Error("Cannot find package '@pyreon/vite-plugin' imported from /app/a.js")
     })
     await expect(startDevServer({ cwd: root, port: await freePort() })).rejects.toThrow(
       /atlas dev needs @pyreon\/vite-plugin, which is not installed/,
@@ -95,10 +95,27 @@ describe('when the tools are not installed', () => {
   it('names zero when THAT is what is missing', async () => {
     // The workbench is a zero app, so zero is as required as the compiler.
     vi.doMock('@pyreon/zero/server', () => {
-      throw new Error('Cannot find package')
+      throw new Error("Cannot find package '@pyreon/zero' imported from /app/a.js")
     })
     await expect(startDevServer({ cwd: root, port: await freePort() })).rejects.toThrow(
       /atlas dev needs @pyreon\/zero, which is not installed/,
     )
   }, 120_000)
+
+  it.each(['vite', '@pyreon/vite-plugin', '@pyreon/zero/server'])(
+    'shows the real error when %s is installed and does not load',
+    async (name) => {
+      const real = new Error(`Cannot find package 'needed-by-it' imported from /app/node_modules/${name}/index.js`)
+      vi.doMock(name, () => {
+        throw real
+      })
+      const error = await startDevServer({ cwd: root, port: await freePort() }).then(
+        () => expect.unreachable('started'),
+        (reason: Error) => reason,
+      )
+      expect(error.message).not.toContain('not installed')
+      expect(error.cause).toBe(real)
+    },
+    120_000,
+  )
 })

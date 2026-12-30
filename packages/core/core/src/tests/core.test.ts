@@ -13,10 +13,8 @@ import {
   Match,
   MatchSymbol,
   mapArray,
-  onErrorCaptured,
   onMount,
   onUnmount,
-  onUpdate,
   Portal,
   popContext,
   provide,
@@ -33,7 +31,6 @@ import { nearestErrorBoundary } from '../component'
 import {
   dispatchToErrorBoundary,
   PortalSymbol,
-  propagateError,
   runWithHooks,
 } from '../internal'
 import { jsxDEV } from '../jsx-dev-runtime'
@@ -163,14 +160,10 @@ describe('runWithHooks()', () => {
   test('captures lifecycle hooks registered during component execution', () => {
     const mountFn = () => undefined
     const unmountFn = () => {}
-    const updateFn = () => {}
-    const errorFn = () => true
 
     const Comp: ComponentFn = () => {
       onMount(mountFn)
       onUnmount(unmountFn)
-      onUpdate(updateFn)
-      onErrorCaptured(errorFn)
       return h('div', null)
     }
 
@@ -180,10 +173,6 @@ describe('runWithHooks()', () => {
     expect(hooks.mount![0]).toBe(mountFn)
     expect(hooks.unmount!).toHaveLength(1)
     expect(hooks.unmount![0]).toBe(unmountFn)
-    expect(hooks.update!).toHaveLength(1)
-    expect(hooks.update![0]).toBe(updateFn)
-    expect(hooks.error!).toHaveLength(1)
-    expect(hooks.error![0]).toBe(errorFn)
   })
 
   test('returns null vnode when component returns null', () => {
@@ -199,8 +188,6 @@ describe('runWithHooks()', () => {
     // Calling lifecycle hooks outside a component should not throw
     onMount(() => undefined)
     onUnmount(() => {})
-    onUpdate(() => {})
-    onErrorCaptured(() => true)
   })
 
   test('multiple hooks of the same type are all captured', () => {
@@ -223,58 +210,6 @@ describe('runWithHooks()', () => {
     }
     runWithHooks(Comp, { msg: 'hello' })
     expect(received).toEqual({ msg: 'hello' })
-  })
-})
-
-// ─── propagateError ──────────────────────────────────────────────────────────
-
-describe('propagateError()', () => {
-  test('returns true when handler marks error as handled', () => {
-    const hooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [(_err: unknown) => true as boolean | undefined],
-    }
-    expect(propagateError(new Error('test'), hooks)).toBe(true)
-  })
-
-  test('returns false when no handlers', () => {
-    const hooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [] as ((err: unknown) => boolean | undefined)[],
-    }
-    expect(propagateError(new Error('test'), hooks)).toBe(false)
-  })
-
-  test('returns false when handler does not return true', () => {
-    const hooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [(_err: unknown) => undefined as boolean | undefined],
-    }
-    expect(propagateError(new Error('test'), hooks)).toBe(false)
-  })
-
-  test('stops at first handler that returns true', () => {
-    let secondCalled = false
-    const hooks = {
-      mount: [],
-      unmount: [],
-      update: [],
-      error: [
-        (_err: unknown) => true as boolean | undefined,
-        (_err: unknown) => {
-          secondCalled = true
-          return true as boolean | undefined
-        },
-      ],
-    }
-    propagateError(new Error('test'), hooks)
-    expect(secondCalled).toBe(false)
   })
 })
 
@@ -598,7 +533,8 @@ describe('Suspense', () => {
 
     const node = Suspense({ fallback, children: child })
     const getter = node.children[0] as () => VNodeChild
-    expect(getter()).toBe(fallback)
+    // In a component of its own, which takes the fallback out of this boundary.
+    expect((getter() as VNode).children).toEqual([fallback])
   })
 
   test('renders children when __loading returns false', () => {
@@ -981,24 +917,6 @@ describe('lifecycle hooks', () => {
     )
     warnSpy.mockRestore()
   })
-
-  test('onUpdate outside component warns and is a no-op', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(() => onUpdate(() => {})).not.toThrow()
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('onUpdate() called outside component setup'),
-    )
-    warnSpy.mockRestore()
-  })
-
-  test('onErrorCaptured outside component warns and is a no-op', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(() => onErrorCaptured(() => true)).not.toThrow()
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('onErrorCaptured() called outside component setup'),
-    )
-    warnSpy.mockRestore()
-  })
 })
 
 // ─── Edge cases ──────────────────────────────────────────────────────────────
@@ -1239,7 +1157,7 @@ describe('Suspense — advanced', () => {
 
     const node = Suspense({ fallback: () => fallbackVNode, children: child })
     const getter = node.children[0] as () => VNodeChild
-    expect(getter()).toBe(fallbackVNode)
+    expect((getter() as VNode).children).toEqual([fallbackVNode])
   })
 
   test('handles null children', () => {

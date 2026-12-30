@@ -1,4 +1,5 @@
-import { _enterCleanupFrame, _exitCleanupFrame } from '@pyreon/reactivity/internal'
+import { getContextOwner } from '@pyreon/reactivity'
+import { _claimContextOwner, _enterCleanupFrame, _exitCleanupFrame } from '@pyreon/reactivity/internal'
 import { createContext, useContext } from './context'
 import { _peekCurrentHooks, EMPTY_HOOKS, PENDING_HOOKS, setCurrentHooks } from './lifecycle'
 import type { ComponentFn, LifecycleHooks, VNodeChild } from './types'
@@ -13,7 +14,7 @@ export function defineComponent<P extends object>(fn: ComponentFn<P>): Component
 
 /**
  * Run a component function in a tracked context so that lifecycle hooks
- * registered inside it (onMount, onUnmount, onErrorCaptured, etc.) are captured.
+ * registered inside it (onMount, onUnmount) are captured.
  *
  * Called by the renderer — not intended for user code.
  *
@@ -36,9 +37,9 @@ let _lastHooks: LifecycleHooks = EMPTY_HOOKS
  * after the call, before running any other component.
  *
  * Hooks are allocated LAZILY. The frame starts as the shared `PENDING_HOOKS`
- * and the first `onMount` / `onUnmount` / `onUpdate` / `onErrorCaptured` (or a
- * setup-time `onCleanup`) materialises a real object; a component that
- * registers nothing gets the shared frozen `EMPTY_HOOKS`. History: this was
+ * and the first `onMount` / `onUnmount` (or a setup-time `onCleanup`)
+ * materialises a real object; a component that registers nothing gets the
+ * shared frozen `EMPTY_HOOKS`. History: this was
  * built and rejected in 2026-08 as a SPEED lever (−0.07% on the 2,047-component
  * deep-tree mount, inside noise). It is kept for RETAINED HEAP: the per-instance
  * object lives as long as the component (28 B each), and the deep tree's
@@ -70,7 +71,7 @@ export function _runHooked<P extends object>(fn: ComponentFn<P>, props: P): VNod
     if (mine !== PENDING_HOOKS && mine !== null) hooks = mine
     const collected = _exitCleanupFrame(cleanupToken)
     if (collected !== null) {
-      if (hooks === EMPTY_HOOKS) hooks = { mount: null, unmount: collected, update: null, error: null }
+      if (hooks === EMPTY_HOOKS) hooks = { mount: null, unmount: collected }
       else if (hooks.unmount === null) hooks.unmount = collected
       else for (const c of collected) hooks.unmount.push(c)
     }
@@ -86,20 +87,6 @@ export function _takeHooks(): LifecycleHooks {
   const h = _lastHooks
   _lastHooks = EMPTY_HOOKS
   return h
-}
-
-/**
- * Walk up error handlers collected during component rendering.
- * Returns true if any handler marked the error as handled.
- *
- * @internal
- */
-export function propagateError(err: unknown, hooks: LifecycleHooks): boolean {
-  if (!hooks.error) return false
-  for (const handler of hooks.error) {
-    if (handler(err) === true) return true
-  }
-  return false
 }
 
 // ─── Error boundaries ────────────────────────────────────────────────────────
@@ -167,4 +154,16 @@ export function dispatchToErrorBoundary(err: unknown, isReported?: boolean): boo
   const handler = nearestErrorBoundary()
 
   return handler ? handler(err, isReported) : false
+}
+
+/**
+ * @internal For a component that keeps content on the page, or in it, after it is no longer shown (a `<Transition>` that
+ * leaves, a hidden `<KeepAlive>`). While `isOut` says so, what fails in there does not replace the page around it: no
+ * boundary outside hears of it, and the error handler does. Called in the setup of that component.
+ */
+export function _keepErrorsIn(isOut: () => boolean): void {
+  const outer = nearestErrorBoundary()
+  if (!outer) return
+  _claimContextOwner()
+  getContextOwner()?.provideContext(ErrorBoundaryContext.id, ((err, isReported) => !isOut() && outer(err, isReported)) satisfies ErrorBoundaryHandler)
 }

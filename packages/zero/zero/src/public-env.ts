@@ -22,10 +22,11 @@ import { PUBLIC_ENV_PREFIX, type SchemaEntry, validateEnv } from './env'
  */
 export async function loadPublicEnvVars(
   mode: string,
-  root: string,
+  /** The folder with the files (`envFolder`). */
+  folder: string | false,
 ): Promise<Record<string, string>> {
   const { loadEnv } = await import('vite')
-  const raw = loadEnv(mode, root, PUBLIC_ENV_PREFIX)
+  const raw = loadEnv(mode, folder, PUBLIC_ENV_PREFIX)
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(raw)) {
     if (key.startsWith(PUBLIC_ENV_PREFIX)) out[key.slice(PUBLIC_ENV_PREFIX.length)] = value

@@ -909,6 +909,15 @@ Decorative background pattern that moves with the viewport. `variant` is `'dots'
 <Background variant="cross" gap={20} />
 ```
 
+Each `<Background>` paints its own pattern. Two in one flow draw a fine and a coarse grid:
+
+```tsx
+<Background variant="lines" gap={10} color="#eee" />
+<Background variant="lines" gap={100} color="#ccc" />
+```
+
+In 0.62.0 and older all backgrounds of one `variant` on a page looked like the first one.
+
 ### `<MiniMap>`
 
 Scaled overview with a viewport indicator. Clicks recenter the main viewport.
@@ -930,7 +939,9 @@ Zoom in / zoom out / fit-view button cluster (plus a live zoom-% readout). All b
 <Controls showFitView showZoomIn showZoomOut showLock position="bottom-left" />
 ```
 
-Props (all optional): `showZoomIn` (default `true`), `showZoomOut` (default `true`), `showFitView` (default `true`), `showLock` (default `false`), `position` (default `'bottom-left'`).
+Props (all optional): `showZoomIn` (default `true`), `showZoomOut` (default `true`), `showFitView` (default `true`), `showLock` (default `false`), `position` (default `'bottom-left'`), and `children` after the buttons.
+
+They follow a signal, for example `showLock={canEdit()}`. In 0.62.0 and older they are read once, when the controls are made.
 
 ### Overlay child order
 
@@ -1448,7 +1459,7 @@ State that lives only in memory, flow graphs included, is lost when the app is c
 | `<Flow>`        | `instance` (required), `nodeTypes?`, `edgeTypes?`, `style?`, `class?`, `children?` |
 | `<Background>`  | `variant?` (`'dots'`/`'lines'`/`'cross'`), `gap?`, `size?`, `color?`               |
 | `<MiniMap>`     | `nodeColor?`, `maskColor?`, `width?`, `height?`, `style?`, `class?`                |
-| `<Controls>`    | `showZoomIn?`, `showZoomOut?`, `showFitView?`, `showLock?`, `position?`            |
+| `<Controls>`    | `instance?`, `showZoomIn?`, `showZoomOut?`, `showFitView?`, `showLock?`, `position?`, `children?` |
 | `<Panel>`       | `position?`, `style?`, `class?`, `children`                                        |
 | `<Handle>`      | `type` (`'source'`/`'target'`), `position` (`Position`), `id?`, `style?`, `class?` |
 | `<NodeResizer>` | `nodeId` (required), `instance` (required), `minWidth?`, `minHeight?`, `handleSize?`, `showEdgeHandles?` |

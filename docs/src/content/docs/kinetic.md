@@ -222,6 +222,20 @@ const Notice = kinetic('div')
 | `onLeave` | Immediately when the leave phase begins |
 | `onAfterLeave` | When the leave animation completes (right before unmount) |
 
+### Content that leaves rests
+
+From the start of a leave until its end nothing in the content runs: no text, no attribute, no `effect()`. So it keeps showing what it showed, also when the value that it reads is gone:
+
+```tsx
+<FadeBox show={() => user() !== null}>
+  <p>{user().name}</p>
+</FadeBox>
+```
+
+After `user.set(null)` the box fades out with the name in it. When the leave is cancelled, everything that has missed a change runs once, with the values of that moment. When it ends, the content is unmounted and its cleanups run. The same holds in collapse, stagger and group mode.
+
+Content that was hidden at the start is on the page all the time, so it does not rest. Neither does an element that you animate yourself with [`useTransitionState`](#usetransitionstate): it follows `stage()`.
+
 ### Unmount vs. hide
 
 By default a transition-mode component **unmounts** its child after the leave animation finishes. Pass `unmount={false}` (or `.config({ unmount: false })`) to keep the element in the DOM with `display: none` instead — useful when you need to preserve scroll position or focus state across a hide/show cycle:
@@ -334,6 +348,8 @@ function TodoList() {
 ```
 
 Every child **should carry a unique, stable `key`** — group mode keys its enter/exit diff on it. A child without a key is tracked by its position (with a dev warning), which animates the wrong row when the list changes; a duplicate key renders once.
+
+A row that leaves [rests](#content-that-leaves-rests), so the data of an item may go together with its key.
 
 Rows that stay are kept, not rebuilt: a reorder moves them, and each keeps its own transition state. As with `<For>`, a row keeps the element from the render that introduced its key, so drive content that changes inside a row from signals (`{() => t.done() ? '✓' : ''}`), not by returning a new element for the same key.
 

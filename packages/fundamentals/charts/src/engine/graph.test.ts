@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { layoutGraph, renderGraph } from './graph'
 import { hitGraph } from './graph-hit'
 import { graphToSvg } from './family-svg'
+import { approxTextWidth } from './treemap'
 
 const box = { x: 0, y: 0, w: 400, h: 300 }
 const nodes = [{ id: 'a', value: 10 }, { id: 'b', value: 5 }, { id: 'c' }, { id: 'd' }, { id: 'e' }, { id: 'f' }]
@@ -105,6 +106,42 @@ describe('graph layout', () => {
     expect(renderGraph(l, box, { showLabels: true }).filter((c) => c.kind === 'text')).toHaveLength(6)
     const start = renderGraph(l, box, { progress: 0 }).filter((c) => c.kind === 'circle')
     for (const c of start) if (c.kind === 'circle') expect(c.center).toEqual({ x: 200, y: 150 })
+  })
+  it('a name stands right of its node, and left of it where the right side has no room', () => {
+    // Every letter is 6 px wide. The box starts at 50, so its own edges count and not those of the picture.
+    const place = (x: number, name: string) => {
+      const node = { id: 'n', name, index: 0, at: { x, y: 40 }, radius: 5, color: '#000', category: undefined, value: undefined }
+      const cmds = renderGraph({ mode: 'none', nodes: [node], links: [], dropped: [] }, { x: 50, y: 0, w: 200, h: 80 }, { showLabels: true }, (text) => text.length * 6)
+      const text = cmds.find((c) => c.kind === 'text')
+      if (text?.kind !== 'text') throw new Error('no name drawn')
+
+      return `${text.align} ${text.at.x}`
+    }
+    expect(place(100, 'ten chars.')).toBe('start 108')
+    // 60 px of room, exactly the width of the name, and one pixel less.
+    expect(place(182, 'ten chars.')).toBe('start 190')
+    expect(place(183, 'ten chars.')).toBe('end 175')
+    // Too long for both sides: the side with more room.
+    expect(place(140, 'a name that is far too long for it')).toBe('start 148')
+    expect(place(160, 'a name that is far too long for it')).toBe('end 152')
+  })
+  it('no name of a spread graph leaves the box when it has room on one side', () => {
+    const named = Array.from({ length: 40 }, (_, i) => ({ id: `n${i}`, name: ['Sales', 'Customer retention', 'Quarterly report 2026'][i % 3]! }))
+    const tree = Array.from({ length: 39 }, (_, i) => ({ source: `n${Math.floor(i / 3)}`, target: `n${i + 1}` }))
+    const small = { x: 0, y: 0, w: 360, h: 240 }
+    const names = renderGraph(layoutGraph(named, tree, small), small, { showLabels: true }).filter((c) => c.kind === 'text')
+    expect(names).toHaveLength(40)
+    for (const c of names) {
+      const wide = approxTextWidth(c.text, c.size)
+      const from = c.align === 'end' ? c.at.x - wide : c.at.x
+      expect(from, c.text).toBeGreaterThanOrEqual(0)
+      expect(from + wide, c.text).toBeLessThanOrEqual(360)
+    }
+  })
+  it('graphToSvg places the names by the measure it was given', () => {
+    const svg = (wide: number) => graphToSvg({ nodes: [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 1, y: 1 }], links: [], width: 300, height: 200, graph: { layout: 'none', showLabels: true }, measure: () => wide })
+    expect(svg(2)).not.toContain('text-anchor="end"')
+    expect(svg(40).split('text-anchor="end"')).toHaveLength(2)
   })
   it('hit-testing finds the symbol under the point', () => {
     const l = layoutGraph(nodes, links, box)

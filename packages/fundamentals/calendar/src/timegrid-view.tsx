@@ -3,8 +3,10 @@ import { For } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { computed } from '@pyreon/reactivity'
 import type { TimeGridDay, TimeGridModel } from './calendar-types'
-import { dayLabel, eventLabel } from './labels'
-import { Handles, colorStyle, dayWeekday, editState, followCursor, isRtl, usePointer } from './month-view'
+import { dayLabel } from './labels'
+import { occurrencesByKey, placedEvent } from './live-event'
+import type { PlacedProps } from './live-event'
+import { Handles, colorStyle, dayWeekday, followCursor, isRtl, segmentStyle, usePointer } from './month-view'
 import type { ResolvedView, ViewProps } from './month-view'
 import type { EventOccurrence, EventSegment, TimedBlock } from './types'
 import { formatDate, formatTime } from '@pyreon/format'
@@ -19,77 +21,73 @@ function blockStyle(block: TimedBlock, slotStart: number, slot: number, from: nu
   const offset = (block.startMinute - slotStart) / slot
   // percentages are of the slot cell: top inside it, height in slots, left and width of the column
   const height = (block.height * span) / slot
+  const room = (block.room * span) / slot
 
-  return `top:${(offset * 100).toFixed(4)}%;height:${(height * 100).toFixed(4)}%;inset-inline-start:${(block.left * 100).toFixed(4)}%;inline-size:${(block.width * 100).toFixed(4)}%;--pyreon-calendar-slots:${height.toFixed(3)}`
+  return `top:${(offset * 100).toFixed(4)}%;height:${(height * 100).toFixed(4)}%;inset-inline-start:${(block.left * 100).toFixed(4)}%;inline-size:${(block.width * 100).toFixed(4)}%;--pyreon-calendar-slots:${height.toFixed(3)};--pyreon-calendar-room:${(room * 100).toFixed(4)}%`
 }
 
-function Block<Meta>(props: { block: TimedBlock; slotStart: number; occurrences: () => Map<string, EventOccurrence<Meta>>; view: ResolvedView<Meta> }): VNodeChild {
-  const o = props.occurrences().get(props.block.occurrenceKey)
-  if (o === undefined) return null
+function Block<Meta>(props: PlacedProps<Meta, TimedBlock> & { slotStart: number }): VNodeChild {
+  const placed = placedEvent(props)
+  if (placed === null) return null
+  const { key, place, event } = placed
   const calendar = props.view.calendar
-  const grid = calendar.timeGrid()
-  const state = editState(calendar, o.key)
+  const { slot, from, to } = calendar.timeGrid()
 
   // the time drawn in the block follows the drag; only the block being dragged reads the target, so the others are not re-run by a move
-  const shownStart = computed(() => (calendar.isEditing(o.key) ? (calendar.editing()?.target.start ?? o.start) : o.start))
-
-  const label = (): string => eventLabel(o as EventOccurrence, calendar.locale(), calendar.messages())
-  const slot = props.view.renderEvent
+  const shownStart = computed(() => (calendar.isEditing(key) ? (calendar.editing()?.target.start ?? event().start) : event().start))
 
   return (
     <button
       type="button"
       class="pcal-event pcal-block"
-      style={`${blockStyle(props.block, props.slotStart, grid.slot, grid.from, grid.to)}${colorStyle(o.event.color)}`}
-      data-short={props.block.endMinute - props.block.startMinute < 45 ? '' : undefined}
-      data-editable={state.editable}
-      data-dragging={state.dragging}
-      data-pending={state.pending}
-      data-recurring={o.recurring ? '' : undefined}
-      data-continues-before={props.block.continuesBefore ? '' : undefined}
-      data-continues-after={props.block.continuesAfter ? '' : undefined}
-      data-key={o.key}
-      aria-label={() => label()}
+      style={() => `${blockStyle(place(), props.slotStart, slot, from, to)}${colorStyle(event().event.color)}`}
+      data-short={() => (place().endMinute - place().startMinute < 45 ? '' : undefined)}
+      data-editable={placed.editable}
+      data-dragging={placed.dragging}
+      data-pending={placed.pending}
+      data-recurring={() => (event().recurring ? '' : undefined)}
+      data-continues-before={placed.before}
+      data-continues-after={placed.after}
+      data-key={key}
+      aria-label={placed.label}
       onClick={(e: MouseEvent) => {
         e.stopPropagation()
-        calendar.eventClick(o.key)
+        calendar.eventClick(key)
       }}
     >
       <span class="pcal-block-in">
-        {slot === undefined ? <span class="pcal-event-title">{o.title}</span> : slot({ occurrence: o, label: label(), continuesBefore: props.block.continuesBefore, continuesAfter: props.block.continuesAfter })}
+        {placed.content}
         <span class="pcal-block-time" aria-hidden="true" data-time={() => formatTime(shownStart(), { locale: calendar.locale(), timeStyle: 'short' })} />
       </span>
-      <Handles calendar={calendar} occurrenceKey={o.key} startEdge={!props.block.continuesBefore} endEdge={!props.block.continuesAfter} />
+      <Handles start={placed.startEdge} end={placed.endEdge} />
     </button>
   )
 }
 
-function AllDayEvent<Meta>(props: { segment: EventSegment; occurrences: () => Map<string, EventOccurrence<Meta>>; view: ResolvedView<Meta> }): VNodeChild {
-  const o = props.occurrences().get(props.segment.occurrenceKey)
-  if (o === undefined) return null
-
-  const label = (): string => eventLabel(o as EventOccurrence, props.view.calendar.locale(), props.view.calendar.messages())
-  const state = editState(props.view.calendar, o.key)
+function AllDayEvent<Meta>(props: PlacedProps<Meta, EventSegment>): VNodeChild {
+  const placed = placedEvent(props)
+  if (placed === null) return null
+  const { key, place, event } = placed
 
   return (
     <button
       type="button"
       class="pcal-event pcal-allday-event"
-      data-editable={state.editable}
-      data-dragging={state.dragging}
-      data-pending={state.pending}
-      style={`--pyreon-calendar-span:${props.segment.endColumn - props.segment.startColumn + 1};--pyreon-calendar-lane:${props.segment.lane}${colorStyle(o.event.color)}`}
-      data-continues-before={props.segment.continuesBefore ? '' : undefined}
-      data-continues-after={props.segment.continuesAfter ? '' : undefined}
-      data-key={o.key}
-      aria-label={() => label()}
+      data-editable={placed.editable}
+      data-dragging={placed.dragging}
+      data-pending={placed.pending}
+      style={() => segmentStyle(place(), event().event.color)}
+      data-continues-before={placed.before}
+      data-continues-after={placed.after}
+      data-key={key}
+      aria-label={placed.label}
       onClick={(e: MouseEvent) => {
         e.stopPropagation()
-        props.view.calendar.eventClick(o.key)
+        props.view.calendar.eventClick(key)
       }}
     >
-      {props.view.renderEvent === undefined ? <span class="pcal-event-title">{o.title}</span> : props.view.renderEvent({ occurrence: o, label: label(), continuesBefore: props.segment.continuesBefore, continuesAfter: props.segment.continuesAfter })}
-      <Handles calendar={props.view.calendar} occurrenceKey={o.key} startEdge={!props.segment.continuesBefore} endEdge={!props.segment.continuesAfter} />
+      {placed.content}
+      <Handles start={placed.startEdge} end={placed.endEdge} />
     </button>
   )
 }
@@ -134,7 +132,7 @@ function SlotCell<Meta>(props: { ctx: GridContext<Meta>; day: TimeGridDay; minut
     >
       <span class="pcal-sr">{() => `${dayLabel(day.date, calendar.locale())}, ${formatTime(`${day.date}T${timeText(minute)}` as never, { locale: calendar.locale(), timeStyle: 'short' })}`}</span>
       <For each={() => day.blocks().filter((b) => b.startMinute >= minute && b.startMinute < minute + grid().slot)} by={(b: TimedBlock) => b.key}>
-        {(block: TimedBlock) => <Block block={block} slotStart={minute} occurrences={ctx.occurrences} view={ctx.view} />}
+        {(block: TimedBlock) => <Block first={block} find={() => day.blocks().find((b) => b.key === block.key)} slotStart={minute} occurrences={ctx.occurrences} view={ctx.view} />}
       </For>
       {() => {
         const offset = day.nowOffset()
@@ -169,19 +167,21 @@ function SlotRow<Meta>(props: { ctx: GridContext<Meta>; index: number }): VNodeC
 function AllDayRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
   const ctx = props.ctx
   const calendar = ctx.view.calendar
+  const segments = computed(() => new Map(ctx.grid().allDay().lanes.flat().map((s) => [s.key, s])))
 
   return (
     <div class="pcal-allday" role="row" style={() => `--pyreon-calendar-lanes:${Math.max(1, ctx.grid().allDay().lanes.length)}`}>
       <div class="pcal-gutter-cell" role="rowheader">{() => calendar.messages().allDayRow}</div>
       <For each={() => ctx.grid().days} by={(d: TimeGridDay) => d.key}>
         {(day: TimeGridDay) => {
-          const index = ctx.grid().days.findIndex((d) => d.date === day.date)
+          // a day keeps its cell when the shown days move, so its column is asked for again
+          const index = computed(() => ctx.grid().days.findIndex((d) => d.date === day.date))
 
           return (
             <div class="pcal-allday-cell" role="gridcell" data-date={day.date} tabIndex={-1}>
               <span class="pcal-sr">{() => `${dayLabel(day.date, calendar.locale())}, ${calendar.messages().allDayRow}`}</span>
-              <For each={() => ctx.grid().allDay().lanes.flat().filter((s) => s.startColumn === index)} by={(s: EventSegment) => s.key}>
-                {(segment: EventSegment) => <AllDayEvent segment={segment} occurrences={ctx.occurrences} view={ctx.view} />}
+              <For each={() => ctx.grid().allDay().lanes.flat().filter((s) => s.startColumn === index())} by={(s: EventSegment) => s.key}>
+                {(segment: EventSegment) => <AllDayEvent first={segment} find={() => segments().get(segment.key)} occurrences={ctx.occurrences} view={ctx.view} />}
               </For>
             </div>
           )
@@ -203,8 +203,8 @@ function HeaderRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
       <For each={() => ctx.grid().days} by={(d: TimeGridDay) => d.key}>
         {(day: TimeGridDay) => (
           <div class="pcal-colhead" role="columnheader" data-weekend={day.weekend ? '' : undefined} data-today={() => (calendar.todayDate() === day.date ? '' : undefined)} aria-current={() => (calendar.todayDate() === day.date ? 'date' : undefined)} aria-label={() => dayLabel(day.date, calendar.locale())}>
-            <span class="pcal-colhead-weekday">{dayWeekday(Number(new Date(`${day.date}T00:00:00Z`).getUTCDay() || 7), calendar.locale(), 'short')}</span>
-            <span class="pcal-colhead-date">{formatDate(day.date, { locale: calendar.locale(), day: 'numeric' })}</span>
+            <span class="pcal-colhead-weekday">{() => dayWeekday(Number(new Date(`${day.date}T00:00:00Z`).getUTCDay() || 7), calendar.locale(), 'short')}</span>
+            <span class="pcal-colhead-date">{() => formatDate(day.date, { locale: calendar.locale(), day: 'numeric' })}</span>
           </div>
         )}
       </For>
@@ -222,7 +222,7 @@ function HeaderRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
 export function TimeGridView<Meta = unknown>(props: TimeGridViewProps<Meta>): VNodeChild {
   const calendar = props.calendar
   let root: HTMLElement | null = null
-  const occurrences = computed(() => new Map(calendar.occurrences().map((o) => [o.key, o as EventOccurrence<Meta>])))
+  const occurrences = occurrencesByKey(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   const grid = computed(() => calendar.timeGrid())
   const view = props
   const ctx: GridContext<Meta> = { view, grid: () => grid(), occurrences: () => occurrences() }

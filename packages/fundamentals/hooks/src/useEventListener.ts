@@ -1,5 +1,6 @@
 import { onMount } from '@pyreon/core'
 import { isClient } from '@pyreon/reactivity'
+import { _lasting } from '@pyreon/reactivity/internal'
 import { onHookCleanup } from './lifecycle'
 
 /** Where to listen: an `EventTarget`, or a getter resolved at mount (a ref). */
@@ -45,10 +46,16 @@ export function useEventListener<K extends keyof WindowEventMap>(
   // A boolean is `capture`, as for `addEventListener`.
   const { target, ...listener } = typeof options === 'boolean' ? { capture: options, target: undefined } : options
   let bound: EventTarget | null = null
+  // Once is once, for a body that runs again as well.
+  const told = listener.once ? _lasting([useEventListener, event], null, () => ({ is: false })) : undefined
   // The browser takes the same function only once: two components that share a handler, or the next run of one body, would end
   // each other's.
-  const own = (e: Event): void => handler(e as WindowEventMap[K])
+  const own = (e: Event): void => {
+    if (told) told.is = true
+    handler(e as WindowEventMap[K])
+  }
   const bind = (el: EventTarget): void => {
+    if (told?.is) return
     bound = el
     el.addEventListener(event, own, listener)
   }

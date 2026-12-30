@@ -84,7 +84,7 @@ The `TData` generic flows through to `FlowNode<TData>` and `NodeComponentProps<T
 | Component | Notes |
 |---|---|
 | `<Flow instance={flow} nodeTypes={...} edgeTypes={...}>` | Main container — pan/zoom, mounts nodes/edges |
-| `<Background variant?="dots" \| "lines">` | Grid background |
+| `<Background variant?="dots" \| "lines" \| "cross">` | Grid background |
 | `<MiniMap>` | Overview minimap with viewport indicator |
 | `<Controls>` | Zoom in/out + fit-view buttons |
 | `<Handle type="source" \| "target" position={Position.Top}>` | Connection handle on nodes |

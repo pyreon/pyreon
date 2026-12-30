@@ -7,6 +7,7 @@ import { effect, onScopeDispose, signal } from '@pyreon/reactivity'
 import { _lasting } from '@pyreon/reactivity/internal'
 import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
+import { lastingOptionsCases } from '@pyreon/test-utils/compat'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { flushSync, use } from '../compat'
 import { useLayoutEffect, useRef, useState } from '../hooks'
@@ -295,3 +296,5 @@ describe('the hooks of Pyreon in a body', () => {
     expect([made, open]).toEqual([2, []])
   })
 })
+
+lastingOptionsCases({ jsx, useCount, changes })

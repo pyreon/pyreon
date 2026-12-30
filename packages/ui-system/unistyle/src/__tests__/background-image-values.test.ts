@@ -13,6 +13,7 @@ const mockCss = (strings: TemplateStringsArray, ...vals: unknown[]) => {
     r += strings[i]
     if (i < vals.length) r += String(vals[i])
   }
+
   return r
 }
 
@@ -59,12 +60,39 @@ describe('backgroundImage values', () => {
     })
   })
 
+  describe('an address that needs quotes gets them', () => {
+    it.each([
+      ['a bracket', '/img/photo(1).png', 'url("/img/photo(1).png")'],
+      ['a space', '/my photo (1).png', 'url("/my photo (1).png")'],
+      ['a double quote', '/a"b.png', String.raw`url("/a\"b.png")`],
+      ['an apostrophe', "/it's.png", `url("/it's.png")`],
+      ['a backslash', String.raw`/a\b.png`, String.raw`url("/a\\b.png")`],
+      ['a line break', '/a\nb.png', String.raw`url("/a\a b.png")`],
+      ['quotes of its own', '"/a b.png"', 'url("/a b.png")'],
+      [
+        'a data URI with markup',
+        `data:image/svg+xml,<svg a='1, 2'/>`,
+        `url("data:image/svg+xml,<svg a='1, 2'/>")`,
+      ],
+    ])('%s', (_label, value, expected) => {
+      expect(emit(value)).toContain(decl(expected))
+    })
+  })
+
+  it('a comma behind an escaped quote does not split a layer', () => {
+    const quoted = String.raw`"/a\", b.png"`
+    expect(emit(`${quoted}, /c.png`)).toContain(decl(`url(${quoted}), url(/c.png)`))
+  })
+
+  it('a comma too many adds no layer', () => {
+    expect(emit('/a.png, , /b.png,')).toContain(decl('url(/a.png), url(/b.png)'))
+  })
+
   describe('bare path / URL → wrapped in url() (unchanged behaviour)', () => {
     it.each([
       ['root-relative path', '/img/a.png'],
       ['relative path', 'img/a.png'],
       ['absolute URL', 'https://example.com/img.png'],
-      ['path whose name contains parentheses', '/img/photo(1).png'],
       ['file named like a keyword', '/none.png'],
       ['data URI containing a comma', 'data:image/png;base64,iVBORw0KGgo='],
     ])('%s', (_label, value) => {
