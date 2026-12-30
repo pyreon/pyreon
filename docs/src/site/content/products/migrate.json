@@ -256,7 +256,7 @@
  "faq": [
   {
    "q": "Will my app behave exactly as it does on React?",
-   "a": "No. It is near-full parity with each framework's public API, and each package's README lists where it differs: concurrent mode and effect timing in React, for example, or what a parent re-render keeps in Vue, Solid and Svelte."
+   "a": "No. It is near-full parity with each framework's public API, and each package's README lists where it differs: concurrent mode and effect timing in React, for example, or what a parent re-render keeps in Solid and Svelte."
   },
   {
    "q": "Will my React libraries work?",
