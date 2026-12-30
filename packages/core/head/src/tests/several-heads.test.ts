@@ -141,6 +141,39 @@ it.each<[string, (head: UseHeadInput) => UseHeadInput | (() => UseHeadInput)]>([
   log.mockRestore()
 })
 
+describe('a value of a tag that is no text', () => {
+  const written = () => [...document.head.querySelectorAll('meta, script')].map((el) => el.getAttribute('content') ?? el.textContent)
+
+  it('is written as text, also a bigint, and follows when only its text changes', () => {
+    const price = signal(1)
+    const text = { toString: () => `${price()} EUR` } as unknown as string
+    const stock = 12n as unknown as string
+    show(own(() => ({ meta: [{ name: 'price', content: text }, { name: 'stock', content: stock }], script: [{ type: 'text/plain', children: stock }] })))
+    expect(written()).toEqual(['1 EUR', '12', '12'])
+    price.set(2)
+    expect(written()).toEqual(['2 EUR', '12', '12'])
+  })
+
+  it('and that throws from the start does not stop the write of the other heads', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const title = signal('Page')
+    show(own(() => ({ meta: [{ name: 'author', content: { toString: fail } as unknown as string }] })))
+    show(own(() => ({ title: title(), meta: [{ name: 'description', content: title() }] })))
+    title.set('Next')
+    expect([document.title, ...written()]).toEqual(['Next', 'Next'])
+    expect(log.mock.calls.flat().filter((part) => part instanceof Error)).toEqual([new Error('no value')])
+    log.mockRestore()
+  })
+
+  it('and means "no attribute" leaves none, on the server too', async () => {
+    const link = { rel: 'canonical', href: null, hreflang: false, 'data-on': true } as unknown as { rel: string }
+    const { head: tags } = await renderWithHead(h(Says, { head: { link: [link] } }))
+    show(own({ link: [link] }))
+    expect(tags).toBe('<link rel="canonical" data-on="" data-pyreon-head="link-canonical" />')
+    expect(query(document.head, 'link').getAttributeNames().sort()).toEqual(['data-on', 'data-pyreon-head', 'rel'])
+  })
+})
+
 it('two heads of one server page both take their tags over', async () => {
   const say = (name: string) => h(HeadProvider, null, h(Says, { head: { meta: [{ name, content: name }], bodyAttrs: { [`data-${name}`]: name } } }))
   const tags = () => [...document.head.querySelectorAll('meta')]
@@ -173,15 +206,49 @@ describe('which head is the later one', () => {
     expect(head().slice(0, 2)).toEqual(['(2) Inbox', '2 unread'])
   })
 
-  it('a context that is opened again comes after the one that opened meanwhile', () => {
+  it('a context that is opened again comes after the one that opened meanwhile', async () => {
     const context = createHeadContext()
     const open = (title: string) => show(h(HeadProvider, { context }, h(Says, { head: { title } })))
     const first = open('X')
     show(own({ title: 'Y' }))
     expect(document.title).toBe('Y')
     first()
+    await Promise.resolve()
     open('X again')
     expect(document.title).toBe('X again')
+  })
+
+  it.each<[string, () => (view: VNodeChild) => VNodeChild]>([
+    ['a provider', () => (view) => h(HeadProvider, null, view)],
+    ['a context of its own', () => (view) => h(HeadProvider, { context: createHeadContext() }, view)],
+  ])('two apps: a click to another page keeps the place of the app, also when only its pages say something (%s)', async (_kind, provider) => {
+    const route = signal('Home')
+    const said = (title: string): UseHeadInput => ({ title, meta: [{ name: 'description', content: title }], htmlAttrs: { lang: title } })
+    const page = () => h(Says, { head: said(route()) }, h('p', null, route()))
+    show(provider()([h('button', { onClick: () => route.set('About') }, 'About'), page]))
+    const close = show(own(said('Cart')))
+    const now = () => [document.body.querySelector('p')?.textContent, document.title, head()[1], document.documentElement.lang]
+    expect(now()).toEqual(['Home', 'Cart', 'Cart', 'Cart'])
+    document.body.querySelector('button')!.click()
+    expect(now()).toEqual(['About', 'Cart', 'Cart', 'Cart'])
+    await Promise.resolve()
+    route.set('Contact')
+    expect(now()).toEqual(['Contact', 'Cart', 'Cart', 'Cart'])
+    close()
+    expect(now()).toEqual(['Contact', 'Contact', 'Contact', 'Contact'])
+  })
+
+  it('the end of an app writes nothing later, and its head is forgotten', async () => {
+    const context = createHeadContext()
+    const resolve = vi.spyOn(context, 'resolve')
+    show(own({ title: 'Page' }))
+    show(h(HeadProvider, { context }, h(Says, { head: { title: 'App' } })))()
+    document.head.innerHTML = '<title>Theirs</title>'
+    resolve.mockClear()
+    await Promise.resolve()
+    expect(document.head.innerHTML).toBe('<title>Theirs</title>')
+    show(own({ title: 'Next' }))
+    expect(resolve).not.toHaveBeenCalled()
   })
 
   it('keeps its place while it says nothing', () => {
@@ -282,6 +349,8 @@ describe('what something else changes on the page', () => {
 it.each<[string, (broken: () => boolean) => UseHeadInput]>([
   ['a title template', (broken) => ({ title: 'First', titleTemplate: (title) => (broken() ? fail() : title) })],
   ['a value', (broken) => ({ title: 'First', bodyAttrs: { id: { toString: () => (broken() ? fail() : 'id') } as unknown as string } })],
+  ['a value of a tag', (broken) => ({ title: 'First', meta: [{ name: 'author', content: { toString: () => (broken() ? fail() : 'Ada') } as unknown as string }] })],
+  ['the text of a tag', (broken) => ({ title: 'First', style: [{ children: { toString: () => (broken() ? fail() : 'p{}') } as unknown as string }] })],
 ])('%s that throws costs only its own head, and is reported once', (_kind, input) => {
   const log = vi.spyOn(console, 'error').mockImplementation(() => {})
   const reported = () => log.mock.calls.flat().filter((part) => part instanceof Error)

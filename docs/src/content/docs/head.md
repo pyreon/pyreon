@@ -882,7 +882,7 @@ A `HeadProvider` nested inside another one (or inside `renderWithHead`) **inheri
 A provider with a context of its own has a head of its own, and so has a second app on the page. The document shows all heads together:
 
 - A tag stays as long as the head that sets it.
-- If two heads set the same tag, title or attribute, the value of the later head is written. The later head is the one whose first `useHead()` ran later, so a dialog wins over the page that opened it.
+- If two heads set the same tag, title or attribute, the value of the later head is written. The later head is the one whose first `useHead()` ran later, so a dialog wins over the page that opened it. It keeps its place when one page of its app replaces another.
 - When a head goes, its tags go with it, and the value of the older `useHead()` is back. A value that only `index.html` had is not.
 - Class names on `<html>` and `<body>` add up.
 

@@ -101,6 +101,8 @@ function readTags(from: HTMLHeadElement): void {
  * No-op on the server (typeof document === "undefined").
  */
 export function syncDom(ctx: HeadContextValue): void {
+  // Not at once: when the page of a route goes, the next one says something in the same go, and the head keeps its place.
+  if (ctx.empty?.()) queueMicrotask(() => ctx.empty?.() && heads.delete(ctx))
   if (ctx.waits) {
     // `HeadProvider` calls it. It does not import this file, so an app that never calls `useHead` does not carry it.
     ctx.waits = () => syncDom(ctx)
@@ -110,7 +112,7 @@ export function syncDom(ctx: HeadContextValue): void {
 
   enter(ctx)
   readTags(document.head)
-  const asking = [...heads].filter((head) => !head.waits && !(head.empty?.() && heads.delete(head)))
+  const asking = [...heads].filter((head) => !head.waits)
   const tags = new Map<string, HeadTag>()
   let title: string | undefined
 
@@ -119,7 +121,7 @@ export function syncDom(ctx: HeadContextValue): void {
       if (tag.tag !== 'title') tags.set(tag.key as string, tag)
       else {
         // Each head calls its own `titleTemplate` only: one that throws does not stop the others.
-        if (head === ctx) head.title = applyTitleTemplate(String(tag.children), head.resolveTitleTemplate())
+        if (head === ctx) head.title = applyTitleTemplate(tag.children ?? '', head.resolveTitleTemplate())
         title = head.title
         titled.by = head
       }
