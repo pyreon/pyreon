@@ -52,6 +52,18 @@ describe('a key that names a CSS property and draws nothing', () => {
     expect(render({ 'future-gap': '8px' })).toBe('future-gap: 8px;')
   })
 
+  it.each([
+    ['lineClamp', '-webkit-line-clamp'],
+    ['boxOrient', '-webkit-box-orient'],
+    ['fontSmooth', '-webkit-font-smoothing'],
+  ])('`%s`, which no browser has, is reported with `%s`', async (key, name) => {
+    const render = await load()
+    render({ [key]: 3 })
+    expect(said()).toEqual([
+      `[Pyreon] The style key \`${key}\` draws nothing. Write the CSS name: \`'${name}'\`.`,
+    ])
+  })
+
   it('a key of the app is never reported', async () => {
     const own = { toneFill: 'red', hover: { color: 'red' }, compact: true, borderWidthTopmost: 1 }
     const known = await load((name) => KNOWN.has(name))

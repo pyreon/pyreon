@@ -3,6 +3,13 @@ import camelToKebab from './camelToKebab'
 
 const OLD_NAME = /^border(Width|Style|Color|Radius)(X|Y|Top|Right|Bottom|Left)(Left|Right)?$/
 
+// In no browser. What does the work has a prefix.
+const PREFIXED: Record<string, string> = {
+  lineClamp: '-webkit-line-clamp',
+  boxOrient: '-webkit-box-orient',
+  fontSmooth: '-webkit-font-smoothing',
+}
+
 const warned = new Set<string>()
 
 let isCssName: ((name: string) => boolean) | undefined
@@ -21,8 +28,9 @@ const readCssNames = (): ((name: string) => boolean) => {
 export const warnUnknownKey = (key: string): void => {
   const old = OLD_NAME.exec(key)
   // `WebkitLineClamp` and `webkitLineClamp` → `-webkit-line-clamp`
-  const name = camelToKebab(key).replace(/^(?=(?:webkit|moz)-)/, '-')
-  if (warned.has(key) || (!old && !(isCssName ??= readCssNames())(name))) return
+  const prefixed = Object.hasOwn(PREFIXED, key) ? PREFIXED[key] : undefined
+  const name = prefixed ?? camelToKebab(key).replace(/^(?=(?:webkit|moz)-)/, '-')
+  if (warned.has(key) || (!old && !prefixed && !(isCssName ??= readCssNames())(name))) return
   warned.add(key)
   const write = old
     ? `\`${key.replace(OLD_NAME, 'border$2$3$1')}\``

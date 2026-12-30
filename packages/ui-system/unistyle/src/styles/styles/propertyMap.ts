@@ -104,7 +104,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   ...convert(
     'containIntrinsicSize containIntrinsicWidth containIntrinsicHeight containIntrinsicInlineSize containIntrinsicBlockSize',
   ),
-  ...simple('fieldSizing interpolateSize zoom'),
+  ...simple('fieldSizing interpolateSize frameSizing zoom'),
 
   // Spacing
   edge('margin'),
@@ -123,7 +123,9 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
     'placeItems placeContent placeSelf alignContent alignItems alignSelf justifyContent justifyItems justifySelf flex',
   ),
   ...convert('flexBasis'),
-  ...simple('flexFlow flexDirection flexWrap flexGrow flexShrink order'),
+  ...simple(
+    'flexFlow flexDirection flexWrap flexLineCount flexGrow flexShrink order readingFlow readingOrder',
+  ),
 
   // Grid
   ...simple(
@@ -136,7 +138,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   ...simple('font lineHeight fontFamily'),
   ...convert('fontSize'),
   ...simple(
-    'fontSizeAdjust fontStretch fontWidth fontStyle fontWeight fontVariant fontVariantAlternates fontVariantCaps fontVariantEastAsian fontVariantEmoji fontVariantLigatures fontVariantNumeric fontVariantPosition fontKerning fontFeatureSettings fontLanguageOverride fontVariationSettings fontOpticalSizing fontPalette fontSynthesis fontSynthesisWeight fontSynthesisStyle fontSynthesisSmallCaps',
+    'fontSizeAdjust fontStretch fontWidth fontStyle fontWeight fontVariant fontVariantAlternates fontVariantCaps fontVariantEastAsian fontVariantEmoji fontVariantLigatures fontVariantNumeric fontVariantPosition fontKerning fontFeatureSettings fontLanguageOverride fontVariationSettings fontOpticalSizing fontPalette fontSynthesis fontSynthesisWeight fontSynthesisStyle fontSynthesisSmallCaps fontSynthesisPosition',
   ),
   ...simple(
     'textAlign textAlignLast textTransform textDecoration textDecorationColor textDecorationLine textDecorationStyle',
@@ -147,13 +149,13 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   ),
   ...convert('letterSpacing wordSpacing textIndent'),
   ...simple(
-    'textJustify textOverflow textShadow textRendering whiteSpace whiteSpaceCollapse textWrap textWrapMode textWrapStyle textBox textBoxTrim textBoxEdge textAutospace textOrientation textCombineUpright lineBreak unicodeBidi verticalAlign baselineSource rubyAlign rubyOverhang rubyPosition mathDepth mathShift mathStyle wordBreak wordWrap overflowWrap writingMode direction hyphens hyphenateCharacter hyphenateLimitChars tabSize quotes',
+    'textJustify textOverflow textShadow textRendering whiteSpace whiteSpaceCollapse textWrap textWrapMode textWrapStyle textBox textBoxTrim textBoxEdge textFit textSpacingTrim hangingPunctuation textAutospace textOrientation textCombineUpright lineBreak unicodeBidi verticalAlign baselineSource rubyAlign rubyOverhang rubyPosition mathDepth mathShift mathStyle wordBreak wordWrap overflowWrap writingMode direction hyphens hyphenateCharacter hyphenateLimitChars tabSize quotes',
   ),
   ...simple('boxDecorationBreak textSizeAdjust initialLetter', true),
 
   // Lists and counters
   ...simple(
-    'listStyle listStyleImage listStylePosition listStyleType content counterIncrement counterReset counterSet',
+    'listStyle listStyleImage listStylePosition listStyleType speakAs content counterIncrement counterReset counterSet',
   ),
 
   // Background and colours
@@ -171,7 +173,9 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
       'top bottom left right topLeft topRight bottomLeft bottomRight',
     ),
   },
-  ...convert('borderStartStartRadius borderStartEndRadius borderEndStartRadius borderEndEndRadius'),
+  ...convert(
+    'borderStartStartRadius borderStartEndRadius borderEndStartRadius borderEndEndRadius borderBlockStartRadius borderBlockEndRadius borderInlineStartRadius borderInlineEndRadius',
+  ),
   ...simple(
     'cornerShape cornerTopShape cornerRightShape cornerBottomShape cornerLeftShape cornerBlockStartShape cornerBlockEndShape cornerInlineStartShape cornerInlineEndShape cornerTopLeftShape cornerTopRightShape cornerBottomRightShape cornerBottomLeftShape cornerStartStartShape cornerStartEndShape cornerEndStartShape cornerEndEndShape',
   ),
@@ -189,7 +193,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
     'borderInlineStyle borderInlineStartStyle borderInlineEndStyle borderBlockStyle borderBlockStartStyle borderBlockEndStyle borderInlineColor borderInlineStartColor borderInlineEndColor borderBlockColor borderBlockStartColor borderBlockEndColor',
   ),
   ...simple(
-    'borderImage borderImageOutset borderImageRepeat borderImageSlice borderImageSource borderImageWidth borderCollapse',
+    'borderImage borderImageOutset borderImageRepeat borderImageSlice borderImageSource borderImageWidth borderShape borderCollapse',
   ),
   ...convert('borderSpacing'),
   ...simple('outline outlineColor outlineStyle'),
@@ -198,7 +202,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
 
   // Effects
   ...simple(
-    'opacity visibility boxShadow filter backdropFilter mixBlendMode isolation clip clipPath mask maskImage maskSize maskPosition maskRepeat maskOrigin maskClip maskComposite maskMode maskType shapeOutside shapeImageThreshold',
+    'opacity visibility boxShadow filter backdropFilter mixBlendMode isolation clip clipPath mask maskImage maskSize maskPosition maskRepeat maskOrigin maskClip maskComposite maskMode maskType maskBorder maskBorderOutset maskBorderRepeat maskBorderSlice maskBorderSource maskBorderWidth shapeOutside shapeImageThreshold',
   ),
   ...convert('shapeMargin'),
   ...simple(
@@ -212,7 +216,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   ),
   ...convert('viewTimelineInset'),
   ...simple(
-    'timelineScope transition transitionDelay transitionDuration transitionProperty transitionTimingFunction transitionBehavior viewTransitionName viewTransitionClass',
+    'animationTrigger triggerScope timelineTrigger timelineTriggerName timelineTriggerSource timelineTriggerActivationRange timelineTriggerActivationRangeStart timelineTriggerActivationRangeEnd timelineTriggerActiveRange timelineTriggerActiveRangeStart timelineTriggerActiveRangeEnd timelineScope transition transitionDelay transitionDuration transitionProperty transitionTimingFunction transitionBehavior viewTransitionName viewTransitionClass viewTransitionScope',
   ),
 
   // Transform and motion path
@@ -224,7 +228,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
 
   // Scrolling and overflow
   ...simple(
-    'overflow overflowX overflowY overflowInline overflowBlock overflowAnchor scrollBehavior scrollSnapType scrollSnapAlign scrollSnapStop overscrollBehavior overscrollBehaviorX overscrollBehaviorY overscrollBehaviorInline overscrollBehaviorBlock scrollbarWidth scrollbarColor scrollbarGutter',
+    'overflow overflowX overflowY overflowInline overflowBlock overflowAnchor scrollBehavior scrollSnapType scrollSnapAlign scrollSnapStop overscrollBehavior overscrollBehaviorX overscrollBehaviorY overscrollBehaviorInline overscrollBehaviorBlock scrollbarWidth scrollbarColor scrollbarGutter scrollAxisLock scrollInitialTarget scrollMarkerGroup scrollTargetGroup',
   ),
   ...convert('overflowClipMargin'),
   ...convert(
@@ -234,15 +238,15 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
   // Interaction
   ...simple('userSelect', true),
   ...simple(
-    'cursor pointerEvents touchAction resize appearance caretColor accentColor colorScheme forcedColorAdjust',
+    'cursor pointerEvents touchAction resize appearance caretColor caretShape caretAnimation accentColor colorScheme forcedColorAdjust interactivity interestDelay interestDelayStart interestDelayEnd linkParameters windowDrag',
   ),
 
   // Tables, columns and pages
-  ...simple('captionSide emptyCells tableLayout columns columnCount'),
-  ...convert('columnWidth'),
+  ...simple('captionSide emptyCells tableLayout columns columnCount columnWrap'),
+  ...convert('columnWidth columnHeight'),
   ...simple('columnRule columnRuleStyle columnRuleColor columnFill columnSpan'),
   ...convert('columnRuleWidth', 'px'),
-  ...simple('breakBefore breakAfter breakInside orphans widows printColorAdjust page'),
+  ...simple('breakBefore breakAfter breakInside pageBreakBefore pageBreakAfter pageBreakInside orphans widows printColorAdjust page'),
   ...simple('clear contentVisibility zIndex'),
 
   // Anchor positioning
@@ -252,7 +256,7 @@ const buildPropertyMap = (): PropertyDescriptor[] => [
 
   // SVG. A plain number is valid for a stroke, not for the geometry.
   ...simple(
-    'fill fillOpacity fillRule stroke strokeWidth strokeOpacity strokeDasharray strokeDashoffset strokeLinecap strokeLinejoin strokeMiterlimit paintOrder vectorEffect clipRule shapeRendering stopColor stopOpacity floodColor floodOpacity lightingColor colorInterpolation colorInterpolationFilters marker markerStart markerMid markerEnd textAnchor dominantBaseline alignmentBaseline d',
+    'fill fillOpacity fillRule stroke strokeColor strokeWidth strokeOpacity strokeDasharray strokeDashoffset strokeLinecap strokeLinejoin strokeMiterlimit paintOrder vectorEffect clipRule shapeRendering stopColor stopOpacity floodColor floodOpacity lightingColor colorInterpolation colorRendering colorInterpolationFilters marker markerStart markerMid markerEnd textAnchor dominantBaseline alignmentBaseline d',
   ),
   ...convert('baselineShift x y r cx cy rx ry'),
 

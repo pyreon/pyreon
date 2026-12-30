@@ -58,7 +58,9 @@ describe('style modifier typing', () => {
     const group = Base.theme((_t, m) => ({ color: 'red', hover: { borderColorX: m('red', 'blue') } }))
     // @ts-expect-error with a value per breakpoint
     const wide = Base.theme({ borderStyleTop: { xs: 'solid', md: 'none' } })
-    expect([look, base, callback, group, wide]).toHaveLength(5)
+    // @ts-expect-error `'-webkit-line-clamp'` is the key
+    const prefix = Base.theme({ WebkitLineClamp: 3, color: 'red' })
+    expect([look, base, callback, group, wide, prefix]).toHaveLength(6)
   })
 
   it('a base look takes the CSS names, a variable, and keys of its own', () => {

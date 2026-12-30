@@ -74,7 +74,7 @@ theme object
 
 ## `styles` — data-driven CSS processor
 
-Reads a theme object and outputs CSS. Every CSS property has a camelCase key, next to short forms (`paddingX`, `size`, `borderTopRadius`) and special keys (`fullScreen`, `clearFix`, `hideEmpty`, `extendCss`). Used internally by `makeItResponsive`; callable directly when you have a non-responsive theme.
+Reads a theme object and outputs CSS. Every CSS property that more than one browser or the CSS types know has a camelCase key, next to short forms (`paddingX`, `size`, `borderTopRadius`) and special keys (`fullScreen`, `clearFix`, `hideEmpty`, `extendCss`). Used internally by `makeItResponsive`; callable directly when you have a non-responsive theme.
 
 `backgroundImage` wraps only a bare path or URL in `url()` (`'/img/a.png'` → `url(/img/a.png)`). A value that is already a CSS image passes through verbatim: gradients (including `repeating-*` and `conic-gradient`), `url()`, `image-set()`, `cross-fade()`, `element()`, `var()` / `env()`, `none` and the CSS-wide keywords. In a comma-separated layer list each layer is handled on its own (`'linear-gradient(…), /img/a.png'` → `linear-gradient(…), url(/img/a.png)`).
 

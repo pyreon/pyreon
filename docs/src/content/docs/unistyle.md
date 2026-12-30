@@ -238,7 +238,7 @@ CSS with a function inside (`` css`color: ${(p) => p.theme.colors.primary};` ``)
 
 Converts a unistyle theme object (camelCase CSS properties plus shorthands such as `paddingX`, `borderTopRadius` and `fullScreen`) into CSS. Rocketstyle `.theme()` values are rendered by passing it to `makeItResponsive` as the `styles` callback, so it runs once per breakpoint with that breakpoint's values. Numeric lengths go through `value()`, so they become rem.
 
-**Every CSS property has a key** in camel case: `scrollMarginTop`, `maskImage`, `strokeWidth`, `anchorName`.
+**Every CSS property has a key** in camel case: `scrollMarginTop`, `maskImage`, `strokeWidth`, `anchorName`. That is every property that more than one browser or the CSS types know. Write a newer one with its CSS name: `'row-rule': '1px solid'`. A name that a newer one replaced has no key: write `printColorAdjust`, not `colorAdjust`.
 
 **A key with a hyphen is a CSS name already.** It is written as it is, with the value you give. Use it to set a CSS variable, or a property that only one browser has:
 
@@ -257,7 +257,7 @@ A plain number gets no unit there, because a variable can hold a plain number: w
 
 **The later key wins,** as in a stylesheet. `{ font: '1rem serif', lineHeight: 2 }` has the line height of 2, and the other way round `font` resets it. The keys of a variant or a state come after those of the base look.
 
-Since 0.62. In 0.61 about 200 properties have no key and are left out without a message, a key with a hyphen writes nothing, and of `font` and `lineHeight` the later key wins.
+Since 0.62. In 0.61 about 200 properties have no key and are left out without a message, a key with a hyphen writes nothing, and of `font` and `lineHeight` the later key wins. About 55 rarely used properties, such as `pageBreakBefore`, `strokeColor` and `hangingPunctuation`, have their key since 0.63.
 
 #### Names of the sides
 

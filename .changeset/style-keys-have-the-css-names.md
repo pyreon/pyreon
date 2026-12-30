@@ -25,6 +25,8 @@ The old names draw nothing. They are a type error, also in the base look of a co
 // now:  no line on top, in both orders
 ```
 
-In development the console also names a key that is a CSS property under a name nobody draws, such as `WebkitLineClamp`, and says what to write.
+About 55 more CSS properties have a key, among them `pageBreakBefore`, `strokeColor`, `hangingPunctuation`, `maskBorder`, `columnWrap` and `caretShape`.
+
+`WebkitLineClamp`, `MozAppearance`, `lineClamp`, `boxOrient` and `fontSmooth` never drew anything. They are a type error now. In development the console names a key that draws nothing and says what to write, here `'-webkit-line-clamp'`.
 
 Upgrade: codemod unistyle-css-names — it renames the keys in the styles of your components and lists what may be something else, a style with both names, and a side written before the whole.

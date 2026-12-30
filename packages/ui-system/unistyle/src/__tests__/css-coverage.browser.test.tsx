@@ -11,12 +11,34 @@ import propertyMap from '../styles/styles/propertyMap'
 
 /** Known to WebKit or Firefox, not to Chromium. */
 const OTHER_ENGINES = new Set([
+  'border-block-end-radius',
+  'border-block-start-radius',
+  'border-inline-end-radius',
+  'border-inline-start-radius',
+  'font-synthesis-position',
   'font-width',
+  'hanging-punctuation',
+  'link-parameters',
   'margin-trim',
   'mask-border',
+  'mask-border-outset',
+  'mask-border-repeat',
+  'mask-border-slice',
+  'mask-border-source',
+  'mask-border-width',
   'math-shift',
+  'speak-as',
+  'stroke-color',
   'text-justify',
 ])
+
+/**
+ * Known to Chromium and without a key: written with their CSS name (`'row-rule'`).
+ * A line between rows and columns and `view-transition-group` follow when another
+ * browser has them. The others are old names, or no style of an element.
+ */
+const WITHOUT_KEY =
+  /^(?:(?:(?:column|row)-)?rule(?:-(?:break|inset|visibility-items|overlap).*)?|(?:row-)?rule-(?:color|style|width)|view-transition-group|app-region|buffered-rendering|speak|overlay|page-(?:margin-safety|orientation))$/
 
 const written = new Set(['animation', 'background-image'])
 
@@ -30,6 +52,21 @@ describe('unistyle property list in a real browser', () => {
   it('names real properties only', () => {
     const unknown = [...written].filter((name) => !CSS.supports(name, 'inherit'))
     expect(unknown.filter((name) => !OTHER_ENGINES.has(name))).toEqual([])
+  })
+
+  it('has a key for what this browser knows', () => {
+    const names: string[] = []
+    // oxlint-disable-next-line guard-for-in -- the names are on the prototype
+    for (const key in document.body.style) {
+      const name = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+      if (!/^-|^webkit|^css-|^length$/.test(name) && CSS.supports(name, 'inherit')) names.push(name)
+    }
+    const sides = /^border-(?:top|right|bottom|left)-(?:width|style|color|(?:left|right)-radius)$|^(?:margin|padding)-(?:top|right|bottom|left)$|^(?:top|right|bottom|left)$/
+    const drawnByShorthand = (name: string) => sides.test(name)
+    expect(names.length).toBeGreaterThan(400)
+    expect(
+      names.filter((name) => !written.has(name) && !WITHOUT_KEY.test(name) && !drawnByShorthand(name)),
+    ).toEqual([])
   })
 
   it('a later key wins, whichever of the two is the shorthand', () => {

@@ -207,3 +207,7 @@ export const accepted: ITheme[] = [
 export const refused: ITheme = { paddng: 8 }
 // @ts-expect-error — `borderTopWidth` is the key
 export const refusedOrder: ITheme = { borderWidthTop: 1 }
+// @ts-expect-error — `'-webkit-line-clamp'` is the key
+export const refusedPrefix: ITheme = { WebkitLineClamp: 3 }
+// @ts-expect-error — no browser has it
+export const refusedClamp: ITheme = { lineClamp: 3 }

@@ -3,10 +3,10 @@ type Color = string | null | undefined
 type NumberOrText = string | number
 
 /**
- * Names that are no style key any more: nothing is written for them. As `never`
- * they are a type error, also where a theme may hold keys of its own.
+ * Names that look like a style key: nothing is written for them. As `never` they
+ * are a type error, also where a theme may hold keys of its own.
  */
-interface OldNames {
+interface NoKeys {
   /** @deprecated Write `borderTopRadius`. */
   borderRadiusTop?: never
   /** @deprecated Write `borderBottomRadius`. */
@@ -59,9 +59,19 @@ interface OldNames {
   borderColorBottom?: never
   /** @deprecated Write `borderRightColor`. */
   borderColorRight?: never
+  /** @deprecated No browser has it. Write `'-webkit-line-clamp'`. */
+  lineClamp?: never
+  /** @deprecated No browser has it. Write `'-webkit-box-orient'`. */
+  boxOrient?: never
+  /** @deprecated No browser has it. Write `'-webkit-font-smoothing'`. */
+  fontSmooth?: never
+  /** @deprecated Write the CSS name: `'-webkit-line-clamp'`. */
+  [name: `Webkit${string}`]: never
+  /** @deprecated Write the CSS name: `'-moz-osx-font-smoothing'`. */
+  [name: `Moz${string}`]: never
 }
 
-export interface ITheme extends OldNames {
+export interface ITheme extends NoKeys {
   // Special
   fullScreen?: boolean
   hideEmpty?: boolean
@@ -97,6 +107,7 @@ export interface ITheme extends OldNames {
   maxSize?: PropertyValue
   gap?: PropertyValue
   aspectRatio?: NumberOrText
+  frameSizing?: string
   contain?: string
   containerType?: string
   containerName?: string
@@ -166,6 +177,7 @@ export interface ITheme extends OldNames {
   flexGrow?: NumberOrText
   flexShrink?: NumberOrText
   flexWrap?: string
+  flexLineCount?: NumberOrText
   justifyContent?: string
   justifyItems?: string
   justifySelf?: string
@@ -199,6 +211,8 @@ export interface ITheme extends OldNames {
   objectFit?: string
   objectPosition?: string
   order?: NumberOrText
+  readingFlow?: string
+  readingOrder?: NumberOrText
   opacity?: number | string
   resize?: string
   verticalAlign?: string
@@ -231,6 +245,7 @@ export interface ITheme extends OldNames {
   fontSynthesisWeight?: string
   fontSynthesisStyle?: string
   fontSynthesisSmallCaps?: string
+  fontSynthesisPosition?: string
   textAlign?: string
   textAlignLast?: string
   textTransform?: string
@@ -259,6 +274,9 @@ export interface ITheme extends OldNames {
   textBox?: string
   textBoxTrim?: string
   textBoxEdge?: string
+  textFit?: string
+  textSpacingTrim?: string
+  hangingPunctuation?: string
   textAutospace?: string
   textOrientation?: string
   textCombineUpright?: string
@@ -289,6 +307,7 @@ export interface ITheme extends OldNames {
   listStyleImage?: string
   listStylePosition?: string
   listStyleType?: string
+  speakAs?: string
 
   // Background & colors
   color?: Color
@@ -318,6 +337,11 @@ export interface ITheme extends OldNames {
   borderStartEndRadius?: PropertyValue
   borderEndStartRadius?: PropertyValue
   borderEndEndRadius?: PropertyValue
+  borderBlockStartRadius?: PropertyValue
+  borderBlockEndRadius?: PropertyValue
+  borderInlineStartRadius?: PropertyValue
+  borderInlineEndRadius?: PropertyValue
+  borderShape?: string
   cornerShape?: string
   cornerTopShape?: string
   cornerRightShape?: string
@@ -433,6 +457,17 @@ export interface ITheme extends OldNames {
   viewTimelineName?: string
   viewTimelineAxis?: string
   viewTimelineInset?: PropertyValue
+  animationTrigger?: string
+  triggerScope?: string
+  timelineTrigger?: string
+  timelineTriggerName?: string
+  timelineTriggerSource?: string
+  timelineTriggerActivationRange?: string
+  timelineTriggerActivationRangeStart?: string
+  timelineTriggerActivationRangeEnd?: string
+  timelineTriggerActiveRange?: string
+  timelineTriggerActiveRangeStart?: string
+  timelineTriggerActiveRangeEnd?: string
   timelineScope?: string
   transition?: string
   transitionDelay?: string
@@ -442,6 +477,7 @@ export interface ITheme extends OldNames {
   transitionBehavior?: string
   viewTransitionName?: string
   viewTransitionClass?: string
+  viewTransitionScope?: string
 
   // Transform
   transform?: string
@@ -500,10 +536,22 @@ export interface ITheme extends OldNames {
   scrollbarWidth?: string
   scrollbarColor?: string
   scrollbarGutter?: string
+  scrollAxisLock?: string
+  scrollInitialTarget?: string
+  scrollMarkerGroup?: string
+  scrollTargetGroup?: string
   caretColor?: Color
+  caretShape?: string
+  caretAnimation?: string
   accentColor?: Color
   colorScheme?: string
   forcedColorAdjust?: string
+  interactivity?: string
+  interestDelay?: string
+  interestDelayStart?: string
+  interestDelayEnd?: string
+  linkParameters?: string
+  windowDrag?: string
 
   // Other
   captionSide?: string
@@ -548,6 +596,12 @@ export interface ITheme extends OldNames {
   maskComposite?: string
   maskMode?: string
   maskType?: string
+  maskBorder?: string
+  maskBorderOutset?: NumberOrText
+  maskBorderRepeat?: string
+  maskBorderSlice?: NumberOrText
+  maskBorderSource?: string
+  maskBorderWidth?: NumberOrText
 
   // Shapes
   shapeOutside?: string
@@ -557,6 +611,8 @@ export interface ITheme extends OldNames {
   // Columns
   columnCount?: number | string
   columnWidth?: PropertyValue
+  columnHeight?: PropertyValue
+  columnWrap?: string
   columnRule?: string
   columnRuleWidth?: PropertyValue
   columnRuleStyle?: string
@@ -569,6 +625,9 @@ export interface ITheme extends OldNames {
   breakBefore?: string
   breakAfter?: string
   breakInside?: string
+  pageBreakBefore?: string
+  pageBreakAfter?: string
+  pageBreakInside?: string
   orphans?: NumberOrText
   widows?: NumberOrText
   printColorAdjust?: string
@@ -589,6 +648,7 @@ export interface ITheme extends OldNames {
   fillOpacity?: NumberOrText
   fillRule?: string
   stroke?: Color
+  strokeColor?: Color
   strokeWidth?: NumberOrText
   strokeOpacity?: NumberOrText
   strokeDasharray?: NumberOrText
@@ -606,6 +666,7 @@ export interface ITheme extends OldNames {
   floodOpacity?: NumberOrText
   lightingColor?: Color
   colorInterpolation?: string
+  colorRendering?: string
   colorInterpolationFilters?: string
   marker?: string
   markerStart?: string
@@ -633,11 +694,12 @@ export interface ITheme extends OldNames {
 }
 
 type CssName = `${string}-${string}`
+type Prefixed = `${'Webkit' | 'Moz'}${string}`
 
-// `unknown` for the CSS names: a responsive styles callback is handed a theme
-// whose values nobody checked yet (`Record<string, unknown>`).
+// `unknown` for the names with a pattern: a responsive styles callback is handed
+// a theme whose values nobody checked yet (`Record<string, unknown>`).
 export type InnerTheme = {
-  [K in keyof ITheme]?: K extends CssName ? unknown : ITheme[K] | null | undefined
+  [K in keyof ITheme]?: K extends CssName | Prefixed ? unknown : ITheme[K] | null | undefined
 }
 
 export type Theme = {
