@@ -112,25 +112,13 @@ export function Playground(props: PlaygroundProps): VNodeChild {
           </label>
         )}
       </div>
-      {(() => {
-        // `srcdoc` isn't declared on `IframeAttributes` in
-        // `@pyreon/core`'s JSX types yet — use a data-* prop +
-        // setAttribute via ref to bypass. Renders the iframe with a
-        // reactive srcdoc that rebuilds on every signal change.
-        return (
-          <iframe
-            class="pyreon-playground__preview"
-            title="Preview"
-            sandbox="allow-scripts"
-            ref={(el: HTMLIFrameElement | null) => {
-              if (el !== null) {
-                el.setAttribute('srcdoc', buildSrcdoc(html(), css(), js()))
-              }
-            }}
-            style={`height: ${height}px;`}
-          />
-        )
-      })()}
+      <iframe
+        class="pyreon-playground__preview"
+        title="Preview"
+        sandbox="allow-scripts"
+        srcdoc={buildSrcdoc(html(), css(), js())}
+        style={`height: ${height}px;`}
+      />
     </div>
   )
 }
