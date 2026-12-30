@@ -14,12 +14,15 @@ type R = { name: string; age: number; nick?: string }
 const NAME = 'name'
 const AGE = 'age' as const
 const FIELDS = { first: 'name', second: 'age' } as const
+const FROZEN = Object.freeze({ first: NAME, second: 'age' as const })
+const TYPED: { first: 'name' } = { first: 'name' }
 const make = (n: number): R => ({ name: 'n' + String(n), age: n })
 function maybe(n: number): R | undefined { return n > 0 ? make(n) : undefined }
 export function c_a_text(): string { const r = make(1); return r['name'] + String(r['age']) + (r['nick'] ?? 'none') }
 export function c_a_constant(): string { const r = make(2); return r[NAME] + String(r[AGE] + 1) }
 export function c_a_constant_of_the_function(): string { const key = 'name'; const r = make(3); return r[key] }
 export function c_a_constant_in_an_object(): string { const r = make(4); return r[FIELDS.first] + String(r[FIELDS.second] * 2) }
+export function c_a_constant_in_a_frozen_object(): string { const r = make(4); const same = FROZEN; return r[same.first] + String(r[FROZEN.second] * 2) + r[TYPED.first] }
 export function c_a_name_twice(): string { const NAME = 'age'; const r = make(5); return String(r[NAME]) }
 export function c_a_missing_value(): string { return (maybe(0)?.['name'] ?? 'none') + (maybe(6)?.[NAME] ?? 'none') }
 export function c_a_missing_field(): string { const r = make(7); return r['nick'] === undefined ? 'none' : r['nick'] }
@@ -118,6 +121,35 @@ export function App(props: { rows: Row[]; row: Row }) {
   it('a key that is written again is not known', () => {
     const { warnings } = emit("type R = { name: string; age: number }\nexport function f(r: R): string { let k: 'name' | 'age' = 'name'; k = 'age'; return String(r[k]) }")
     expect(warnings).toHaveLength(1)
+  })
+
+  // A `const` holds the same object for ever, and a field of it can be written: here, through another name, in a function.
+  it.each([
+    ["const F: { a: 'name' | 'nick' } = { a: 'name' }", 'F'],
+    ["const F = { a: 'name' as 'name' | 'nick' }", 'F'],
+    ["const F = { a: 'name' } as { a: 'name' | 'nick' }", 'F'],
+    ["const F = { a: 'name' } as const; const G: { a: 'name' | 'nick' } = F", 'G'],
+    ["const F: { a: 'name' | 'nick' } = { a: 'name' } as const", 'F'],
+  ])('a field of an object that can be written is not a known key: %s', (object, name) => {
+    const { code, warnings } = emit(`type R = { name: string; nick: string }\n${object}\nexport function f(r: R): string { ${name}.a = 'nick'; return r[${name}.a] }`)
+    expect(warnings.join('\n')).toContain('with a key that is only known when the app runs (`r[key]`)')
+    expect(code).not.toContain('r.name')
+  })
+
+  it('names that stand for each other have no value', () => {
+    const { warnings } = emit(`type R = { name: string }
+const a: string = b
+const b: string = a
+const F = { k: G.k } as const
+const G = { k: F.k } as const
+export function f(r: R): string { return String((r as any)[a]) + String((r as any)[F.k]) }`)
+    expect(warnings.join('\n')).toContain('with a key that is only known when the app runs (`r[key]`)')
+  })
+
+  it('a field of a value whose type nothing says is the field', () => {
+    const { code } = emit("export function f(rows: any): string { return rows['first'] + rows['content-type'] }")
+    expect(code).toContain('rows.first')
+    expect(code).toContain('rows["content-type"]')
   })
 
   it('a key that no field has is named', () => {

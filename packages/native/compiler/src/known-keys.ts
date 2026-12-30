@@ -2,6 +2,7 @@
 // known when the code is compiled becomes the field, and any other key is reported. A `Record`, a list and a text keep the
 // subscript: they have one.
 
+import { constInitializer, frozenLiteral } from './const-type'
 import { forEachExpr } from './expr-walk'
 import { type InferenceCtx, inferType, unwrapOptionalType } from './infer-type'
 import { placeOf } from './parsed-binding'
@@ -15,7 +16,7 @@ type Node = any
 type IndexRead = Extract<ExprIR, { kind: 'index' }>
 type FieldRead = Extract<ExprIR, { kind: 'member' }>
 
-/** What each `const` of a file is set to, by the place of its name. */
+/** The declaration of each `const` of a file (`KEY = 'name'`), by the place of its name. */
 const constants = new WeakMap<object, ReadonlyMap<number, Node>>()
 
 function constantsOf(program: Node): ReadonlyMap<number, Node> {
@@ -25,7 +26,7 @@ function constantsOf(program: Node): ReadonlyMap<number, Node> {
   const visit = (node: Node): void => {
     if (node === null || typeof node !== 'object') return
     if (node.type === 'VariableDeclaration' && node.kind === 'const') {
-      for (const { id, init } of node.declarations as Node[]) if (id.type === 'Identifier' && init != null) found.set(id.start, init)
+      for (const one of node.declarations as Node[]) if (one.id.type === 'Identifier' && one.init != null) found.set(one.id.start, one)
     }
     for (const part of Object.values(node)) visit(part)
   }
@@ -35,25 +36,60 @@ function constantsOf(program: Node): ReadonlyMap<number, Node> {
   return found
 }
 
-/** What a name stands for when it is a `const` of this file; the node itself when it is anything else. */
-function valueOf(written: Node, program: Node): Node {
-  const node = unwrapTypeLayers(written)
-  const place = node?.type === 'Identifier' ? placeOf(node) : undefined
-  const at = place === undefined || 'made' in place ? undefined : place.declaration?.id.start
-  const value = at === undefined ? undefined : constantsOf(program).get(at)
+/** What was followed so far: `const a = b; const b = a` ends. */
+type Followed = ReadonlySet<Node>
 
-  return value === undefined ? node : valueOf(value, program)
+/** `written` without the layers that only say a type, through the names of `const`s, and the declarations on the way. */
+function valueOf(written: Node, program: Node, followed: Followed): { readonly node: Node; readonly through: readonly Node[] } {
+  const through: Node[] = []
+  let node = unwrapTypeLayers(written)
+  while (node?.type === 'Identifier') {
+    const place = placeOf(node)
+    const at = place === undefined || 'made' in place ? undefined : place.declaration?.id.start
+    const next = at === undefined ? undefined : constantsOf(program).get(at)
+    if (next === undefined || followed.has(next) || through.includes(next)) break
+    through.push(next)
+    node = unwrapTypeLayers(next.init)
+  }
+
+  return { node, through }
+}
+
+/** The text of the field `name` in a type that allows no other: `{ first: 'name' }`. */
+function onlyText(type: Node, name: string): string | undefined {
+  const members = type?.type === 'TSTypeLiteral' ? (type.members as Node[]) : []
+  const field = members.find((m) => m.type === 'TSPropertySignature' && m.computed !== true && (m.key.name ?? m.key.value) === name)
+  const text = field?.typeAnnotation?.typeAnnotation
+
+  return text?.type === 'TSLiteralType' && typeof text.literal.value === 'string' ? (text.literal.value as string) : undefined
+}
+
+/**
+ * The text that the field `name` of a constant object always has. A `const` holds the same object for ever, but its fields
+ * can be written: `as const`, `Object.freeze(…)` and a type that allows one text say that they are not.
+ */
+function constantField(object: Node, name: string, program: Node, followed: Followed): string | undefined {
+  const { through } = valueOf(object, program, followed)
+  const type = through.map((one) => one.id.typeAnnotation?.typeAnnotation).find((one) => one != null)
+  const text = onlyText(type, name)
+  if (text !== undefined) return text
+  const init = through.at(-1)?.init ?? object
+  const { node, literal } = constInitializer(init)
+  const fields = unwrapTypeLayers(frozenLiteral(unwrapTypeLayers(init))) ?? (literal && type === undefined ? node : undefined)
+  if (fields?.type !== 'ObjectExpression') return undefined
+  const field = (fields.properties as Node[]).findLast((prop) => prop.type === 'SpreadElement' || staticPropKey(prop) === name)
+
+  return field?.type === 'Property' ? knownKey(field.value, program, new Set([...followed, ...through])) : undefined
 }
 
 /** The text of a key that is known when the code is compiled: `'name'`, `KEY`, `KEYS.name`. */
-export function knownKey(written: Node, program: Node): string | undefined {
-  const key = valueOf(written, program)
+export function knownKey(written: Node, program: Node, followed: Followed = new Set()): string | undefined {
+  const { node: key, through } = valueOf(written, program, followed)
   if (key?.type === 'MemberExpression') {
-    const name = key.computed === true ? knownKey(key.property, program) : (key.property.name as string)
-    const holder = valueOf(key.object, program)
-    const field = holder?.type === 'ObjectExpression' ? (holder.properties as Node[]).findLast((prop) => prop.type === 'SpreadElement' || staticPropKey(prop) === name) : undefined
+    const inside = new Set([...followed, ...through])
+    const name = key.computed === true ? knownKey(key.property, program, inside) : (key.property.name as string)
 
-    return field?.type === 'Property' ? knownKey(field.value, program) : undefined
+    return name === undefined ? undefined : constantField(key.object, name, program, inside)
   }
   if (key?.type !== 'TemplateLiteral' && typeof key?.value !== 'string') return undefined
 
@@ -86,6 +122,15 @@ function hasFields(object: ExprIR, ctx: InferenceCtx): boolean {
 
 function isFieldsType(type: TypeIR, ctx: InferenceCtx): boolean {
   return type.kind === 'object' || (type.kind === 'typeRef' && ctx.structs.has(type.name))
+}
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+
+/** `x['name']` as `x.name` where nothing says the type of `x`: most often a row that a library gives to a callback. */
+export function plainField(e: IndexRead, ctx: InferenceCtx): FieldRead | undefined {
+  if (e.key === undefined || !IDENTIFIER.test(e.key) || inferType(e.object, ctx).kind !== 'unknown') return undefined
+
+  return { kind: 'member', object: e.object, property: e.key, ...(e.optional === true ? { optional: true } : {}) }
 }
 
 /** Whether something in a node is read by a known key. Asked once for each node: few files have such a read. */
