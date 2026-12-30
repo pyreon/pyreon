@@ -12,14 +12,16 @@
  * A place with two function types says nothing about a parameter, as in TypeScript: that is named and not guessed.
  */
 
-import { recordArgumentTypes } from './argument-types'
+import { recordArgumentTypes, recordPlaceType } from './argument-types'
+import { collectionArguments, isCollection } from './collection-arguments'
 import { bindingOf, madeIdentifier } from './binding'
 import { optionalLiteralCasts } from './expr-utils'
 import { forEachChildExpr } from './expr-walk'
 import { functionTypes, holdsFunctions } from './function-types'
 import { callbackProp } from './handler-call'
-import { inferType, localBindingType, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { inferType, localBindingType, namedEnum, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { shadowingNames } from './module-state'
+import { primitiveHandlerValue } from './primitive-handlers'
 import { unparenExpr } from './render-slots'
 import { effectsOf } from './statement-operators'
 import { fullyKnown, isAny } from './type-unify'
@@ -45,11 +47,14 @@ const ITEM_CALLBACKS: ReadonlyMap<string, 'condition' | 'value'> = new Map([
   ...['flatMap', 'forEach', 'map'].map((name) => [name, 'value'] as const),
 ])
 
+/** The methods that give a list of the elements they are called on. */
+const SAME_ELEMENTS: ReadonlySet<string> = new Set(['concat', 'filter', 'reverse', 'slice', 'sort', 'toReversed', 'toSorted'])
+
 /** The functions of JavaScript that turn a value into another kind. */
 const CONVERSIONS: ReadonlySet<string> = new Set(['Boolean', 'Number', 'String'])
 
 /** `Boolean` handed on (`xs.filter(Boolean)`) as the arrow that calls it. */
-const conversionOf = (name: ExprIR): Arrow => ({ kind: 'arrow', params: ['value'], body: { kind: 'call', callee: name, args: [madeIdentifier('value')] } })
+const conversionOf = (name: ExprIR): Arrow => ({ kind: 'arrow', params: ['pyreonValue'], body: { kind: 'call', callee: name, args: [madeIdentifier('pyreonValue')] } })
 
 /** The type of `e`; of objects no declared type describes, the one their literal shows. */
 function typeOf(e: ExprIR, ctx: InferenceCtx): TypeIR {
@@ -172,13 +177,32 @@ class Pass {
         return
       case 'array': {
         const list = unwrapOptionalType(expected)
-        if (list.kind === 'array' || list.kind === 'set') for (const el of e.elements) this.place(el, list.element, ctx)
+        if (list.kind === 'array' || list.kind === 'set') for (const el of e.elements) this.place(el.kind === 'spread' ? el.argument : el, el.kind === 'spread' ? list : list.element, ctx)
 
         return
       }
+      case 'call':
+        this.list(e, unwrapOptionalType(expected), ctx)
+
+        return
       case 'object':
+        this.literal(e, unwrapOptionalType(expected), ctx)
         for (const f of e.fields) this.place(f.value, fieldType(expected, f.name, ctx), ctx)
     }
+  }
+
+  /** `{ … }` where a declared record or a map is wanted. Two types can have the same fields: the place says which it is. */
+  private literal(e: Extract<ExprIR, { kind: 'object' }>, expected: TypeIR, ctx: InferenceCtx): void {
+    if (expected.kind === 'map' || (expected.kind === 'typeRef' && ctx.structs.has(expected.name))) recordPlaceType(e, expected)
+  }
+
+  /** A call that makes the list wanted: what its callback gives is an element of it (`rows.map((row) => ({ … }))`). */
+  private list(e: Call, expected: TypeIR, ctx: InferenceCtx): void {
+    if (expected.kind !== 'array' || !isKnown(expected.element) || e.callee.kind !== 'member') return
+    const { object, property } = e.callee
+    if (SAME_ELEMENTS.has(property)) this.place(object, expected, ctx)
+    const callback = property === 'map' ? e.args[0] : property === 'from' && object.kind === 'identifier' && object.name === 'Array' ? e.args[1] : undefined
+    if (callback?.kind === 'arrow' && !isKnown(callback.returnAnnot) && callback.async !== true) callback.returnAnnot = expected.element
   }
 
   private arrow(e: Arrow, expected: TypeIR): void {
@@ -244,6 +268,7 @@ class Pass {
 
       return
     }
+    if (callee.kind === 'member' && types.some((type) => isWrittenForItsPlace(type, ctx)) && isCollection(inferType(callee.object, ctx))) return recordArgumentTypes(e, types)
     if (!isLocal && functionTypes(inferType(callee, ctx)).length !== 1) return
     // Natively a function value is given every argument it takes.
     while (e.args.length < types.length && typeIsOptional(types[e.args.length] ?? { kind: 'unknown' })) e.args.push({ kind: 'literal', value: null, undefined: true })
@@ -259,8 +284,8 @@ class Pass {
     }
     if (callee.kind === 'member') {
       if (callee.property === 'set' && callee.object.kind === 'identifier' && ctx.signals.has(callee.object.name) && !ctx.locals.has(callee.object.name)) return [ctx.signals.get(callee.object.name)]
-      const receiver = callee.property === 'push' || callee.property === 'unshift' ? unwrapOptionalType(inferType(callee.object, ctx)) : undefined
-      if (receiver?.kind === 'array') return e.args.map(() => receiver.element)
+      const ofCollection = collectionArguments(callee.property, unwrapOptionalType(inferType(callee.object, ctx)), e.args, (arg) => inferType(arg, ctx))
+      if (ofCollection !== undefined) return ofCollection
     }
     const [type, ...others] = functionTypes(inferType(callee, ctx))
 
@@ -291,8 +316,10 @@ class Pass {
       if (a.kind === 'attr') this.place(a.value, props?.find((p) => p.name === a.name)?.type, ctx)
       else if (a.kind === 'event') {
         // An element runs its handlers and reads nothing of them; a component says so in its props.
-        if (props === undefined) runs(a.handler)
-        else this.place(a.handler, callbackProp(a.name, props).type, ctx)
+        if (props === undefined) {
+          givenValue(a.handler, primitiveHandlerValue(tag, a.name, () => selectedType(attrs, ctx)))
+          runs(a.handler)
+        } else this.place(a.handler, callbackProp(a.name, props).type, ctx)
       }
     }
   }
@@ -385,6 +412,15 @@ class Pass {
   }
 }
 
+/** Whether a value is spelled for the type of its place natively: a text, a case of an enum, a declared record, a list of them. */
+function isWrittenForItsPlace(type: TypeIR | undefined, ctx: InferenceCtx): boolean {
+  if (type === undefined) return false
+  const own = unwrapOptionalType(type)
+  if (own.kind === 'array') return isWrittenForItsPlace(own.element, ctx)
+
+  return own.kind === 'string' || own.kind === 'map' || namedEnum(own, ctx.enums) !== undefined || (own.kind === 'typeRef' && ctx.structs.has(own.name))
+}
+
 /** The type of the field `name` of an object of type `expected`. */
 function fieldType(expected: TypeIR, name: string, ctx: InferenceCtx): TypeIR | undefined {
   const type = unwrapOptionalType(expected)
@@ -401,6 +437,21 @@ function runs(e: ExprIR): void {
   if (stmts === null) return
   e.stmts = stmts
   e.body = { kind: 'literal', value: '' }
+}
+
+/** The type of the `value` an element has; of a signal handed on by its name, the one of its value. */
+function selectedType(attrs: readonly AttrIR[], ctx: InferenceCtx): TypeIR {
+  const value = attrs.find((a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'value')?.value
+  if (value === undefined) return { kind: 'unknown' }
+  const read = value.kind === 'arrow' ? value.body : value
+
+  return (read.kind === 'identifier' && !ctx.locals.has(read.name) ? ctx.signals.get(read.name) : undefined) ?? inferType(read, ctx)
+}
+
+/** `e` is called with a value of type `type`. */
+function givenValue(e: ExprIR, type: TypeIR | undefined): void {
+  if (type === undefined || e.kind !== 'arrow' || e.params.length === 0 || isKnown(e.paramTypes?.[0])) return
+  e.paramTypes = [type, ...(e.paramTypes ?? []).slice(1)]
 }
 
 /** Give `e` the parameters its place has beyond those it names. */

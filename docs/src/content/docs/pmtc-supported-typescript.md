@@ -147,6 +147,8 @@ function deleteAt(items: string[], index: number): string[] {
 | `const fn = function (a: number) { ... }`, in a file or in a component | ✅ Full | Since 0.63; the same function as the arrow |
 | `const fmt: (n: number) => string = (n) => ...`, `const fmt: Format = (n) => ...` | ✅ Full | Since 0.63. The type of the variable gives the parameters and the result their types, for an interface or an alias too |
 | A callback without types of its own: an argument, a field, an element of a list, a value of a `Record`, a returned function | ✅ Full | Since 0.63. The place it is written for gives the types: `run((n) => 'x' + n)`, `{ format: (n) => 'x' + n }` |
+| A handler of a primitive (`<Field onChangeText={(v) => …}>`, `<Tabs onChange>`, `<Toggle onChange>`, `<WebView onMessage>`) | ✅ Full | Since 0.63 its parameter has a type, so `v \|\| 'none'` and `'on: ' + v` build. A function given by its name gets the text or the case that it takes |
+| An object literal where two declared types have the same fields (`type User`, `type Team`) | ✅ Full | Since 0.63 it is the type of its place, also in `teams.push({ … })` and `ids.map((id) => ({ … }))`. Before, it was the first type with those fields |
 | A callback with fewer parameters than its place (`run(() => 'x')`, `xs.map(() => 0)`) | ✅ Full | Since 0.63 |
 | A function of the file handed on by its name (`xs.map(label)`, `const all = [open, close]`) | ✅ Full | Also one without a result, since 0.63 |
 | A place that takes one of two function types (`((n: number) => string) \| ((s: string) => string)`) | ⚠️ Warns | The compiler does not guess which one is meant. Write the types on the function |

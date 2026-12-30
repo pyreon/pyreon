@@ -34,7 +34,7 @@ function hostsValues(tag: string): boolean {
 }
 
 /** Every `return` expression of a statement list, not descending into nested arrows (their returns are their own). */
-function returnExprs(stmts: readonly StatementIR[]): (ExprIR | undefined)[] {
+export function returnExprs(stmts: readonly StatementIR[]): (ExprIR | undefined)[] {
   const out: (ExprIR | undefined)[] = []
   const visit = (node: unknown): void => {
     if (node === null || typeof node !== 'object') return

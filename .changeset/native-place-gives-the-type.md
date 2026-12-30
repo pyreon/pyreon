@@ -10,6 +10,9 @@ Native: the place that a value or a function is written for gives it its type, a
 - `&&` and `||` give one of their operands: `props.name || 'Untitled'`, `v || undefined`, `` `${on() && 'open'}` ``, `rows.filter((row) => row.name && row.count)`. They lowered for booleans only.
 - `open() && close()` as a statement of a handler or a function runs. So do `||`, `??` and a ternary there.
 - A value of several kinds is a type: `type Cell = string | number`, `unknown`, `[1, 'a', true]`, `count() && 'some'`, `n > 2 ? n : 'few'`. It is `Any?` in Swift and in Kotlin, and its text, its truth and `===` are those of the web. It can be the key of a `<For>`.
+- The parameter of a primitive's handler has a type: `<Field onChangeText={(v) => name.set(v || 'none')} />`, `<Toggle onChange={(v) => text.set('on: ' + v)} />`. `<Select>`, `<Field>` and `<Tabs>` take a union of texts as their value, and a handler given by its name gets what it takes (`<Tabs value={mode} onChange={save}>`).
+- A union of texts is written as a text wherever a text is wanted, and a text as the union: a variable, a field, `{ ...view, label: mode }`, a list and its methods, a `Record`, a `Map`, a `Set`, a whole list (`const names: string[] = modes`), and beside another text (`on ? mode : 'none'`, `mode ?? 'none'`, `[mode, 'none']`). Before, most of these did not build, and a missing one in `on ? mode : 'none'` became the text `undefined`.
+- Of two types with the same fields, an object literal is the one that its place names. Before, it was the first.
 - A method after `?.` has the type of what it is called on: `names()?.map((name) => name.length)`. So `price?.toString()` and `price?.toFixed(2)` build.
 - `const label = function (n: number) { … }` is the function that the arrow is.
 

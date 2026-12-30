@@ -33,6 +33,9 @@ describe('functions, methods after `?.` and `&&` / `||`', () => {
     expect(at('c_and_number')).toBe('0572')
     expect(at('c_called_once')).toBe('a22')
     expect(at('c_union_as_text')).toBe('grid|list-view|grid|no|yes|list-view')
+    expect(at('c_mode_in_fields')).toBe('list-viewlist-viewlist-viewgrid')
+    expect(at('c_missing_mode_stays_missing')).toBe('x,grid,nonetrue')
+    expect(at('c_objects_of_one_shape')).toBe('e5,b2,c3,d4')
   })
 
   it('every case lowers without a warning', () => {
@@ -132,6 +135,45 @@ export function Actions(props: { onDone?: () => void; onPick?: (n: number) => vo
   )
 }`
 
+const HANDLERS = `import { signal } from '@pyreon/reactivity'
+import { Audio, Button, Field, Select, Stack, Tab, Tabs, Text, Toggle, Video, WebView } from '@pyreon/primitives'
+type Mode = 'list-view' | 'grid'
+type Opt = { value: Mode; label: string }
+const MODES: Mode[] = ['grid', 'list-view']
+function save(s: string): void { console.log(s) }
+export function Pick(props: { onMode: (m: Mode) => void }) { return <Button onPress={() => props.onMode('grid')}>x</Button> }
+export function Inputs(props: { onText: (s: string) => void; onMode: (m: Mode) => void; opts: Opt[] }) {
+  const name = signal('')
+  const count = signal(0)
+  const on = signal(false)
+  const mode = signal<Mode>('grid')
+  const mine = (s: string) => name.set(s)
+
+  return (
+    <Stack>
+      <Field value={name()} onChangeText={(v) => count.set(v ? 1 : 0)} />
+      <Field value={name()} onChangeText={(v) => { const w = v || 'none'; name.set(w) }} />
+      <Field value={mode()} onChangeText={(v) => mode.set(v as Mode)} />
+      <Toggle value={on()} onChange={(v) => name.set('is ' + v)} />
+      <Video src="a.mp4" onStatusChange={(s) => { if (s) name.set('s' + s.length) }} />
+      <Audio src="a.mp3" onStatusChange={(s) => name.set(s || 'none')} />
+      <WebView src="https://a.b" onMessage={(m) => name.set(m || 'none')} onError={(e) => name.set('e' + e.code)} />
+      <Select value={mode()} options={MODES.map((m) => ({ value: m, label: m }))} onChange={(v) => mode.set(v as Mode)} />
+      <Select value={mode()} options={props.opts} onChange={(v) => props.onMode(v as Mode)} />
+      <Select value={mode()} options={[{ value: mode(), label: mode() }]} onChange={props.onText} />
+      <Tabs value={mode} onChange={(v) => props.onText(v)}><Tab value="grid" label="G"><Text>a</Text></Tab><Tab value="list-view" label="L"><Text>b</Text></Tab></Tabs>
+      <Tabs value={mode()} onChange={save}><Tab value="grid" label="G"><Text>a</Text></Tab></Tabs>
+      <Tabs value={mode()} onChange={mine}><Tab value="grid" label="G"><Text>a</Text></Tab></Tabs>
+      <Pick onMode={save} />
+      <Pick onMode={mine} />
+      <Pick onMode={props.onText} />
+      <Pick onMode={mode.set} />
+      <Pick onMode={name.set} />
+      <Text>{on() ? mode() : 'none'}{name()}{count()}</Text>
+    </Stack>
+  )
+}`
+
 describe('a component with functions and operators in every place', () => {
   it('a function has the parameters and the result of its place, and is called with what the place takes', () => {
     const swift = emit(FUNCTIONS, 'swift')
@@ -153,7 +195,20 @@ describe('a component with functions and operators in every place', () => {
     for (const text of ['Text(text = "${(if (on) "open" else "")}")', 'Text(text = "${(if (count != 0L) "some" else (count).toString())}")', 'if ((state.rawValue).isNotEmpty()) {', 'if (!on) {\n      say("b")']) expect(kotlin).toContain(text)
   })
 
-  for (const [name, source] of [['functions', FUNCTIONS], ['operators', OPERATORS]] as const) {
+  it('a handler of a primitive knows what it is given, and what it hands on is written for its place', () => {
+    const swift = emit(HANDLERS, 'swift')
+    for (const text of [
+      'count = !(v).isEmpty ? 1 : 0', 'name = "is " + String(v)', 'selection: Binding(get: { mode.rawValue }', 'PyreonSelectOption(value: $0.value.rawValue, label: $0.label)',
+      'onText(newValue.rawValue)', 'save(newValue.rawValue)', 'mine(newValue.rawValue)', 'mode = newValue', 'name = newValue.rawValue', 'on ? mode.rawValue : "none"',
+    ]) expect(swift).toContain(text)
+    const kotlin = emit(HANDLERS, 'kotlin')
+    for (const text of [
+      'count = if ((v).isNotEmpty()) 1L else 0L', 'PyreonSelect(value = mode.rawValue', 'PyreonSelectOption(value = it.value.rawValue, label = it.label)',
+      'onText(newValue.rawValue)', 'save(newValue.rawValue)', 'mine(newValue.rawValue)', 'mode = newValue', 'name = newValue.rawValue', 'if (on) mode.rawValue else "none"',
+    ]) expect(kotlin).toContain(text)
+  })
+
+  for (const [name, source] of [['functions', FUNCTIONS], ['operators', OPERATORS], ['handlers', HANDLERS]] as const) {
     it.runIf(isSwiftcAvailable())(`${name} compile for iOS`, () => {
       expect(validateSwiftWithStubs(emit(source, 'swift'))).toMatchObject({ ok: true })
     }, 600_000)

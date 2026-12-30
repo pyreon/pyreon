@@ -167,3 +167,49 @@ type Priced = { price: number; count?: number; tag?: string; marks?: number[]; o
 function priced(p?: Priced): string { return (p?.price.toString() ?? 'n') + '|' + (p?.count?.toString() ?? 'n') + '|' + (p?.count?.toFixed(1) ?? 'n') + '|' + (p?.count?.toString(2) ?? 'n') + '|' + (p?.tag?.toString() ?? 'n') + '|' + (p?.marks?.toString() ?? 'n') + '|' + (p?.on?.toString() ?? 'n') }
 function countOf(p: Priced): string | undefined { return p.count?.toString() }
 export function c_text_after_optional(): string { return priced({ price: 1, count: 3, tag: 't', marks: [1, 2], on: false }) + ' ' + priced({ price: 2 }) + ' ' + priced() + ' ' + (countOf({ price: 1, count: 2 }) ?? 'none') + (countOf({ price: 1 }) ?? 'none') }
+
+// A union of texts written where a text is wanted, and a text where the union is: at every write.
+type View = { mode: Mode; label: string; note?: string }
+const FIRST_MODE: Mode = 'grid'
+const FIRST_TEXT: string = FIRST_MODE
+const MODE_TEXTS: string[] = [FIRST_MODE, 'x']
+const MODE_NAMES: Record<string, string> = { a: FIRST_MODE }
+const MODES: Mode[] = ['list-view', 'grid']
+function modeAt(n: number): Mode { return n > 0 ? 'grid' : 'list-view' }
+function modeOr(n: number): Mode | undefined { return n > 1 ? undefined : modeAt(n) }
+function joinTexts(xs: string[]): string { return xs.join('+') }
+export function c_mode_in_constants(): string { return FIRST_TEXT + MODE_TEXTS.join('') + MODE_NAMES['a'] }
+export function c_mode_in_fields(): string { const m = modeAt(0); const o: View = { mode: m, label: m, note: m }; o.label += m; o.note = m; o.mode = 'grid'; return o.label + o.note + o.mode }
+export function c_mode_in_copies(): string { const o: View = { mode: 'grid', label: 'a' }; const p = { ...o, label: modeAt(0), mode: 'list-view' as Mode }; const q: View = { ...o, mode: 'list-view' }; return p.label + p.mode + q.mode + q.label }
+export function c_mode_in_variables(): string { let s: string = 'a'; s = modeAt(0); s += modeAt(1); const t: string = modeAt(1); return s + t.toUpperCase() + s.length }
+export function c_mode_in_lists(): string { const xs: string[] = [modeAt(0), 'a']; xs.push(modeAt(1)); xs[1] = modeAt(0); return xs.join() + xs.includes(modeAt(1)) + xs.indexOf(modeAt(1)) }
+export function c_mode_in_maps(): string { const r: Record<string, string> = { a: modeAt(0) }; r['b'] = modeAt(1); const m = new Map<string, string>(); m.set('a', modeAt(0)); m.set('b', modeAt(1)); return `${r['a']}${r['b']}${m.get('a')}${m.get('b')}` }
+export function c_mode_counted_in_a_record(): string { const n: Record<string, number> = {}; for (const m of [...MODES, 'grid' as Mode]) n[m] = (n[m] ?? 0) + 1; return `${n['grid']}${n['list-view']}` }
+export function c_mode_in_a_set(): string { const s = new Set<string>([modeAt(0)]); s.add(modeAt(1)); return `${s.has(modeAt(0))}${s.has('grid')}${s.size}` }
+export function c_modes_as_texts(): string { const xs: string[] = MODES; const ys: string[] = MODES.map((m) => m); return joinTexts(MODES) + joinTexts(MODES.slice(1)) + joinTexts(xs.length > 5 ? ['q'] : MODES) + xs.filter((x) => x.length > 4).length + ys.join() }
+export function c_texts_as_modes(): string { const names: string[] = ['grid', 'list-view']; const ms = names as Mode[]; return ms.filter((m) => m === 'grid').length + ms.join() + MODES.includes(names[0] as Mode) }
+export function c_mode_methods(): string { return MODES.map((m) => m.toUpperCase()).join() + MODES.map((m) => m.length).reduce((a, b) => a + b, 0) + MODES.filter((m) => m.startsWith('g')).length + MODES.map((m) => m.slice(1)).join() }
+export function c_modes_made(): string { const at: Mode[] = [1, 2].map((n) => (n > 1 ? 'grid' : 'list-view')); at.push('list-view'); const all = at.concat(['grid']); const more = Array.from({ length: 2 }, (_, i): Mode => (i > 0 ? 'grid' : 'list-view')); return all.join() + at.filter((m) => m === 'grid').length + more.join() }
+export function c_modes_written_later(): string { let at: Mode[] = []; at = ['grid']; at.unshift('list-view'); at = [...at, at.length > 5 ? 'grid' : 'list-view']; let one: Mode = 'grid'; one = at.length > 2 ? 'list-view' : 'grid'; return at.join() + one }
+
+// A conditional and a `??` of a union of texts and a text.
+export function c_mode_or_another_text(): string { return [0, 1].map((n) => { const s = n > 0 ? modeAt(n) : 'x'; const t = n > 0 ? 'y' : n > 5 ? 'z' : modeAt(n); return s.toUpperCase() + t.length + `${n > 0 ? modeAt(n) : 'none'}` }).join() }
+export function c_mode_or_its_member(): string { return [0, 1].map((n) => { const s = n > 0 ? modeAt(0) : 'grid'; return `${s === 'grid'}${s}` }).join() }
+export function c_mode_or_nil(): string { return [0, 1, 2].map((n) => { const s = modeOr(n) ?? 'none'; const t = modeOr(n) ?? 'grid'; return s.toUpperCase() + (s === 'none') + t + (modeOr(n) ?? 'none').length }).join() }
+function modeText(n: number): string | undefined { return n > 0 ? modeOr(n) : 'x' }
+export function c_missing_mode_stays_missing(): string { return [0, 1, 2].map((n) => modeText(n) ?? 'none').join() + (modeText(2) === undefined) }
+type Shown = { mode?: Mode }
+function shownText(o: Shown): string { return (o.mode ? o.mode : 'x') + (o.mode === undefined ? 'y' : o.mode) + (o.mode || 'z') }
+export function c_tested_mode_or_a_text(): string { return shownText({}) + shownText({ mode: 'grid' }) + [0, 2].map((n) => { const m = modeOr(n); return (m || 'x') + (m !== undefined ? m : 'y') }).join() }
+export function c_mode_or_text_compared(): string { return [0, 1].map((n) => { const m = modeAt(n); return `${(n > 0 ? m : 'none') === m}${(n > 0 ? 'none' : m) === 'none'}` }).join() }
+type Side = 'left' | 'right'
+export function c_two_unions(): string { const side: Side = 'left'; const pick = (n: number): Side => (n > 0 ? 'right' : side); return [0, 1].map((n) => { const s = n > 0 ? modeAt(n) : pick(n); return s + '.' }).join('') }
+
+// Two types of one shape: an object has the type of its place, not the first type of its shape.
+type User = { id: number; name: string }
+type Team = { id: number; name: string }
+function teamText(t: Team): string { return t.name + t.id }
+function userText(u: User): string { return u.name + u.id }
+export function c_objects_of_one_shape(): string { let at: Team[] = []; at = [{ id: 1, name: 'a' }]; at.push({ id: 2, name: 'b' }); at = [...at, { id: 3, name: 'c' }]; at = at.concat([{ id: 4, name: 'd' }]); at[0] = { id: 5, name: 'e' }; return at.map(teamText).join() }
+export function c_made_objects_of_one_shape(): string { const at: Team[] = [1, 2].map((id) => ({ id, name: 'm' })); let one: Team | null = null; if (at.length > 1) one = { id: 7, name: 'o' }; const u: User = { id: 8, name: 'u' }; return at.map((t) => teamText(t)).join() + (one === null ? '' : teamText(one)) + userText(u) }
+export function c_record_written_later(): string { let at: Record<string, number> = {}; at = { a: 3 }; at['b'] = 4; let by: Record<string, Team> = {}; by = { x: { id: 1, name: 'x' } }; by['y'] = { id: 2, name: 'y' }; return `${at['a']}${at['b']}${teamText(by['x']!)}${teamText(by['y']!)}` }

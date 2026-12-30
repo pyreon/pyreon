@@ -79,6 +79,7 @@ import { detectPlain, transformPlain } from '@pyreon/compiler/plain'
 import {
   typeIsOptional,
   buildInferenceCtx,
+  enumTyping,
   computedReturnsDisagree,
   buildModuleConstTypes,
   inferReturnType,
@@ -973,7 +974,7 @@ function parsePyreonClassic(
     helperFns: ctx.helperFns,
     moduleDecls,
     imported: { functions: reader.importedFunctions ?? [], components: reader.importedComponents ?? [] },
-    inferenceCtx: (c) => (c === null ? defaultCtx : componentCtx(c)),
+    inferenceCtx: (c) => ({ ...(c === null ? defaultCtx : componentCtx(c)), enums: enumTyping(enums, moduleDecls) }),
     warn: (at, message) => ctx.warnings.push(`[${writtenLocation(ctx.source, sourceOffsetOf(at) ?? 0)}] ${message}`),
   })
 
@@ -9951,7 +9952,10 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
             )
           }
 
-          return { kind: 'new-collection', collection: 'set', seed }
+          // `new Set<string>(modes)`: the elements have the type that is written.
+          const written = typeArgs.length === 1 ? parseTypeAnnotation(typeArgs[0]!, ctx) : undefined
+
+          return { kind: 'new-collection', collection: 'set', seed, ...(written !== undefined && isNativeScalarType(written) ? { elementType: written } : {}) }
         }
       }
       if (calleeName === 'Map' || calleeName === 'Set') {

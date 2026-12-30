@@ -14,9 +14,9 @@
  * a case literal directly, any other String by a lookup of its raw value (`enumFromRawValue`).
  */
 import { madeIdentifier } from './binding'
-import { inferType, isNearerName, unwrapOptionalType } from './infer-type'
-import type { InferenceCtx } from './infer-type'
-import type { ExprIR } from './types'
+import { inferType, isNearerName, isTextOfEnum, namedEnum, spellsEnumCase, typeIsOptional, unwrapOptionalType } from './infer-type'
+import type { EnumTyping, InferenceCtx } from './infer-type'
+import type { ExprIR, TypeIR } from './types'
 
 /**
  * The case of the enum `enumName` whose raw value is the String `raw.text` (already emitted), for a String written into an
@@ -87,49 +87,55 @@ export function enumRawValue(emitted: string, optional: boolean): string {
   return `${receiver}${optional ? '?.' : '.'}rawValue`
 }
 
+/**
+ * `e`, a list of unions of texts where a list of Strings is wanted (`const texts: string[] = modes`), or the other way
+ * round (`modes: names as Mode[]`), as the list of its elements written for `element`: `modes.map((mode) => mode)`. In a
+ * conditional, a `??` and a `||` each side that needs it. Undefined where nothing does. A list literal writes its elements
+ * for their place already.
+ */
+export function listForPlace(e: ExprIR, element: TypeIR, typeOf: (x: ExprIR) => TypeIR, enums: EnumTyping | undefined): ExprIR | undefined {
+  const side = (x: ExprIR): ExprIR | undefined => listForPlace(x, element, typeOf, enums)
+  if (e.kind === 'paren') {
+    const inner = side(e.inner)
+
+    return inner === undefined ? undefined : { ...e, inner }
+  }
+  if (e.kind === 'ternary') {
+    const [then, otherwise] = [side(e.then), side(e.otherwise)]
+
+    return then === undefined && otherwise === undefined ? undefined : { ...e, then: then ?? e.then, otherwise: otherwise ?? e.otherwise }
+  }
+  if (e.kind === 'logical') {
+    const [left, right] = [side(e.left), side(e.right)]
+
+    return left === undefined && right === undefined ? undefined : { ...e, left: left ?? e.left, right: right ?? e.right }
+  }
+  const type = typeOf(e)
+  const list = unwrapOptionalType(type)
+  if (e.kind === 'array' || list.kind !== 'array') return undefined
+  if (!isTextOfEnum(element, list.element, enums) && !isTextOfEnum(list.element, element, enums)) return undefined
+
+  return {
+    kind: 'call',
+    callee: { kind: 'member', object: e, property: 'map', ...(typeIsOptional(type) ? { optional: true } : {}) },
+    args: [{ kind: 'arrow', params: ['pyreonElement'], paramTypes: [list.element], returnAnnot: element, body: madeIdentifier('pyreonElement') }],
+  }
+}
+
 /** `e` as the String TypeScript reads it: `String(e)`, which each target lowers to the raw value of an enum. */
 export function asStringExpr(e: ExprIR): ExprIR {
   return { kind: 'call', callee: madeIdentifier('String'), args: [e] }
 }
 
 /**
- * A conditional read as a String whose branches mix an enum and a String (`s === '' ? 'none' : s`): each enum branch
- * as `String(branch)`, its raw value, so both branches are Strings natively as they are on the web. Undefined when no
- * branch (through parens and nested conditionals) is an enum.
- */
-export function enumBranchesAsString(e: ExprIR, enumOf: (x: ExprIR) => string | undefined): ExprIR | undefined {
-  const branch = (b: ExprIR): ExprIR | undefined => (enumOf(b) !== undefined ? asStringExpr(b) : enumBranchesAsString(b, enumOf))
-  if (e.kind === 'paren') {
-    const inner = enumBranchesAsString(e.inner, enumOf)
-    return inner === undefined ? undefined : { ...e, inner }
-  }
-  if (e.kind !== 'ternary') return undefined
-  const then = branch(e.then)
-  const otherwise = branch(e.otherwise)
-
-  return then === undefined && otherwise === undefined ? undefined : { ...e, then: then ?? e.then, otherwise: otherwise ?? e.otherwise }
-}
-
-/**
- * `m ?? 'none'` (through parens) with an optional enum `m` and a string-literal fallback, read as a String: TypeScript
- * types it `Mode | 'none'`, a String on the web. Emitted against the enum it spelled a case the enum may not have
- * (`m ?? .none`), which did not compile; read as a String it is `m?.rawValue ?? "none"`. The parts, else undefined.
- */
-export function enumWithStringFallback(e: ExprIR, enumOf: (x: ExprIR) => string | undefined): { left: ExprIR; text: string } | undefined {
-  if (e.kind === 'paren') return enumWithStringFallback(e.inner, enumOf)
-  if (e.kind !== 'logical' || e.op !== '??' || e.right.kind !== 'literal' || typeof e.right.value !== 'string') return undefined
-
-  return enumOf(e.left) === undefined ? undefined : { left: e.left, text: e.right.value }
-}
-
-/**
  * A member read or call on a value of an enum (`m.length`, `m.toUpperCase()`), rewritten onto `String(receiver)`:
  * TypeScript has no member on a string-literal union but String's, so the receiver is its raw value and the member
- * lowers exactly as it does on any String. Undefined when `e` is not such a member (an optional receiver is left alone).
+ * lowers exactly as it does on any String. Undefined when `e` is not such a member (an optional receiver is left alone, and
+ * so is the raw value itself).
  */
 export function stringMemberOfEnum(e: ExprIR, enumOf: (x: ExprIR) => string | undefined): ExprIR | undefined {
   const onString = (m: Extract<ExprIR, { kind: 'member' }>): Extract<ExprIR, { kind: 'member' }> | undefined =>
-    m.optional !== true && enumOf(m.object) !== undefined ? { ...m, object: asStringExpr(m.object) } : undefined
+    m.optional !== true && m.property !== 'rawValue' && enumOf(m.object) !== undefined ? { ...m, object: asStringExpr(m.object) } : undefined
   if (e.kind === 'member') return onString(e)
   if (e.kind !== 'call' || e.callee.kind !== 'member') return undefined
   const callee = onString(e.callee)

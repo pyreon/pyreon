@@ -4,7 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
-import { argumentTypes } from './argument-types'
+import { argumentTypes, placeType } from './argument-types'
 import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { describeAccess, freshArrayCall } from './value-alias'
@@ -74,7 +74,7 @@ import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
-import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { callbackProp, calledCallback, calledHandler, componentParameters, functionParameters, type FunctionParameters, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
 import { anyType, givesFunctions, holdsFunctions, listElementType } from './function-types'
 import { logicalValue, type LogicalValue } from './logical-value'
 import { mixedValue, type MixedPlace } from './mixed-text'
@@ -232,16 +232,16 @@ import type { EnumTyping, InferenceCtx } from './infer-type'
 import { enterSubmit } from './enter-submit'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import {
-  enumBranchesAsString,
   enumFromRawValue,
   enumRawValue,
-  enumWithStringFallback,
   isSignalRef,
   isStringKeyedIndex,
   knownNonMemberString,
+  listForPlace,
   nonMemberEnumWarning,
   stringMemberOfEnum,
 } from './enum-string'
+import { choiceAsText, elementOfTexts, listOfTextsType } from './enum-beside-text'
 import {
   enumCaseNames,
   kotlinEnumEntryDeclaration,
@@ -450,9 +450,6 @@ function kotlinArrayText(t: Extract<TypeIR, { kind: 'array' }>, v: string, sep =
 function kotlinTemplatePart(expr: ExprIR, indent: number): string {
   const mixed = kotlinMixedText(expr, indent)
   if (mixed !== undefined) return mixed
-  // `${m ?? 'none'}` over an optional enum: its raw-value form (`kotlinEnumRaw`), never `m ?: Mode.none`.
-  const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
-  if (fallback !== undefined) return fallback
   const emitted = emitKotlinExpr(expr, indent)
   // An optional interpoland prints `null` under Kotlin interpolation where the web prints `undefined`.
   const spelling = interpolandAbsentSpelling(expr, (x) => inferType(x, _kotlinExprInferCtx))
@@ -721,16 +718,15 @@ function isIntegerOperand(x: ExprIR): boolean {
 
 /** A `.copy(…)` override of a spread SOURCE's field, coerced into that field's type like a constructor argument. */
 function kotlinSpreadOverride(source: ExprIR, f: { name: string; value: ExprIR }, indent: number): string {
-  const raw = emitKotlinExpr(f.value, indent)
   const st = unwrapOptionalType(inferType(source, _kotlinExprInferCtx))
-  if (st.kind !== 'typeRef') return raw
+  if (st.kind !== 'typeRef') return emitKotlinExpr(f.value, indent)
   const def =
     _declaredStructs.find((s) => s.name === st.name) ??
     _synthExprStructs.find((s) => s.name === st.name) ??
     _synthStateClassesKotlin.get(st.name)
   const ft = def?.fields.find((x) => x.name === f.name)?.type
 
-  return kotlinIntoIntegerField(st.name, f.name, ft, f.value, raw)
+  return kotlinIntoIntegerField(st.name, f.name, ft, f.value, emitKotlinAgainst(ft, f.value, indent))
 }
 
 /** The integer value of a literal (or a negated one), else undefined. */
@@ -907,7 +903,7 @@ const outerFunction = (v: ExprIR): Extract<TypeIR, { kind: 'function' }> | undef
 
 /** Mirror of emit-swift's `emitSwiftAgainst`: THE funnel for a value written into an enum-typed position (#4972). */
 function emitKotlinAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
-  return kotlinIntoEnum(expected, value, indent) ?? withExpectedTypeKotlin(expected, () => emitKotlinExpr(value, indent))
+  return kotlinIntoEnum(expected, value, indent) ?? kotlinAtStringPosition(expected, value, withExpectedTypeKotlin(expected, () => emitKotlinExpr(value, indent)))
 }
 
 /** Mirror of emit-swift's `swiftMapEntry`: the key against the map's key type, the value through the enum funnel. */
@@ -937,16 +933,13 @@ function kotlinMapSpread(e: Extract<ExprIR, { kind: 'object' }>, indent: number)
   return `mutableMapOf<${kotlinType(mt.key)}, ${kotlinType(mt.value)}>().also { __pyreonMap -> ${steps.join('; ')} }`
 }
 
-/**
- * The value written by `target = value` where the target is an element (`r['a'] = 'list-view'`, `xs[0] = m`): against
- * the element's enum type, as an object literal, `new Map` and `.set` already write it. Undefined for any other write.
- */
-function kotlinElementWrite(target: ExprIR, op: string, value: ExprIR, indent: number): string | undefined {
-  if (op !== '=' || target.kind !== 'index') return undefined
-  const element = unwrapOptionalType(inferType(target, _kotlinExprInferCtx))
-  if (namedEnum(element, _enumTypingKotlin) === undefined) return undefined
+/** Mirror of emit-swift's `swiftWrittenValue`. */
+function kotlinWrittenValue(target: ExprIR, op: string, value: ExprIR, indent: number): string | undefined {
+  const type = inferType(target, _kotlinExprInferCtx)
+  if (type.kind === 'unknown') return undefined
+  if (op === '=') return emitKotlinAgainst(target.kind === 'index' ? unwrapOptionalType(type) : type, value, indent)
 
-  return emitKotlinAgainst(element, value, indent)
+  return op === '+=' ? kotlinAtStringPosition(type, value, emitKotlinExpr(value, indent)) : undefined
 }
 
 /**
@@ -993,26 +986,31 @@ function kotlinIntoEnum(expected: TypeIR | undefined, value: ExprIR, indent: num
 
 /** Mirror of emit-swift's `swiftEnumRaw`: an enum where a String is read is its raw value, `.rawValue` (enum-string.ts). */
 function kotlinEnumRaw(sub: ExprIR, emitted: string): string | undefined {
-  const fallback = enumWithStringFallback(sub, enumTypeOfExpr)
-  if (fallback !== undefined) {
-    const sure = coalesceNeverFires(fallback.left, _kotlinExprInferCtx, _hiddenNamesKt)
-    if (sure !== null) return enumRawValue(emitKotlinExpr(sure, 0), false)
+  return enumTypeOfExpr(sub) === undefined ? undefined : enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx)))
+}
 
-    return `(${enumRawValue(emitKotlinExpr(fallback.left, 0), true)} ?: ${kotlinStr(fallback.text)})`
-  }
-  if (enumTypeOfExpr(sub) === undefined) {
-    const branches = enumBranchesAsString(sub, enumTypeOfExpr)
-    return branches === undefined ? undefined : emitKotlinExpr(branches, 0)
-  }
+/** Mirror of emit-swift's `swiftEnumOrText`. */
+function kotlinEnumOrText(e: ExprIR, indent: number): string | undefined {
+  const name = enumTypeOfExpr(e)
+  if (name !== undefined) return _activeEnumType === name ? undefined : withExpectedTypeKotlin({ kind: 'typeRef', name, args: [] }, () => emitKotlinExpr(e, indent))
+  const texts = choiceAsText(e, _kotlinExprInferCtx)
 
-  return enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx)))
+  return texts === undefined ? undefined : emitAtStringPosition(() => emitKotlinExpr(texts, indent))
 }
 
 /** Mirror of emit-swift's `swiftAtStringPosition`. */
 function kotlinAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emitted: string): string {
-  if (expected === undefined || unwrapOptionalType(expected).kind !== 'string') return emitted
+  const own = expected === undefined ? undefined : unwrapOptionalType(expected)
+  if (own?.kind === 'string') return kotlinEnumRaw(value, emitted) ?? emitted
 
-  return kotlinEnumRaw(value, emitted) ?? emitted
+  const list = own?.kind === 'array' ? listForPlace(value, own.element, (x) => inferType(x, _kotlinExprInferCtx), _enumTypingKotlin) : undefined
+
+  return list === undefined ? emitted : withExpectedTypeKotlin(own, () => emitKotlinExpr(list, 0))
+}
+
+/** Mirror of emit-swift's `swiftTextExpr`. */
+function kotlinTextExpr(e: ExprIR, indent: number): string {
+  return kotlinAtStringPosition({ kind: 'string' }, e, emitKotlinExpr(e, indent))
 }
 
 /** Mirror of `withEnumReturnCtx` in emit-swift.ts — see that copy. */
@@ -1328,7 +1326,6 @@ let _moduleConstTypes: Map<string, TypeIR> = new Map()
 /** The file-scope `const`s and `let`s by name, those a sibling exports included; rebuilt per file. */
 let _moduleConsts: ReadonlyMap<string, ModuleDeclIR> = new Map()
 let _helperParamTypesKotlin: Map<string, TypeIR[]> = new Map()
-const _argExpectedTypesKotlin: WeakMap<object, TypeIR> = new WeakMap()
 /**
  * Mirror of emit-swift's `_zeroArgFnNames` — see its doc comment. Kotlin is
  * the LOUD half of that bug: a bare zero-arg fn reference in a Text
@@ -1339,10 +1336,10 @@ const _argExpectedTypesKotlin: WeakMap<object, TypeIR> = new WeakMap()
 let _zeroArgFnNames: Set<string> = new Set()
 /** File-scope half of `_zeroArgFnNames`, re-seeded per component. */
 let _zeroArgHelperNames: Set<string> = new Set()
-/** Per-component: the how many parameters each function in scope takes (`handler-call.ts`). */
-let _fnArities: Map<string, number> = new Map()
-/** File-scope half of `_fnArities`. */
-let _helperArities: Map<string, number> = new Map()
+/** Per-component: the parameters each function in scope takes (`handler-call.ts`). */
+let _fnParameters: FunctionParameters = new Map()
+/** File-scope half of `_fnParameters`. */
+let _helperParameters: FunctionParameters = new Map()
 /**
  * C5.3: per-component map from router-decl name → its routes array.
  * Populated at the start of each `emitKotlinComponent` from the
@@ -1540,8 +1537,8 @@ function kotlinTypedArgument(arg: ExprIR, expected: TypeIR | undefined, indent: 
     actual.element.float !== true
   )
     return `(${text}).map { it.toDouble() }`
-  // An enum into a `string` parameter is its raw value (enum-string.ts).
-  return kotlinAtStringPosition(expected, arg, text)
+
+  return text
 }
 
 export function emitKotlin(
@@ -1596,7 +1593,7 @@ export function emitKotlin(
   _helperDecls = new Map(typedHelpers.map((h) => [h.name, h]))
   _helperParamTypesKotlin = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _zeroArgHelperNames = new Set(typedHelpers.filter((h) => h.params.length === 0).map((h) => h.name))
-  _helperArities = functionArities(typedHelpers)
+  _helperParameters = functionParameters(typedHelpers)
   _constStringMapKotlin = new Map()
   _enumTypingKotlin = enumTyping(enums, moduleDecls)
   // Declared structs for per-component inference (typed object-array
@@ -2145,7 +2142,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   _activeMemberProps = new Map(c.propsParamName === undefined ? [] : c.props.map((p) => [nativeNames(p.name), p.type]))
   _componentFunNamesK = new Set(c.decls.flatMap((d) => (d.kind === 'function' ? [d.name] : [])))
   _zeroArgFnNames = new Set(_zeroArgHelperNames)
-  _fnArities = componentArities(c, _helperArities)
+  _fnParameters = componentParameters(c, _helperParameters)
   _serviceBindingsKotlin = bindServices(c.decls)
   _asyncDeclsKotlin = []
   // M4.5: fresh per component — set by emitKotlinAction if an async handler emits.
@@ -3733,7 +3730,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         const kw = kotlinListKeyword(s)
         // A spread is not an element: the list it builds, made mutable.
         if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `${kw} ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
-        const els = s.expr.elements.map((el2) => kotlinMixedText(el2, indent, 'value') ?? emitKotlinExpr(el2, indent)).join(', ')
+        const list = s.declaredType === undefined ? inferType(s.expr, _kotlinExprInferCtx) : listOfTextsType(s.declaredType, s.expr, _kotlinExprInferCtx)
+        const element = list.kind === 'array' ? list.element : undefined
+        const els = s.expr.elements.map((el2) => kotlinMixedText(el2, indent, 'value') ?? emitKotlinAgainst(element, el2, indent)).join(', ')
 
         return `${kw} ${kotlinIdent(s.name)} = mutableListOf${withExpectedTypeKotlin(s.declaredType, () => kotlinAnyElement(s.expr))}(${els})`
       }
@@ -3769,7 +3768,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // mirror of the Swift let emit (see there for the two failure shapes).
       const steer =
         s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
-          ? s.declaredType
+          ? listOfTextsType(s.declaredType, s.expr, _kotlinExprInferCtx)
           : undefined
       try {
         const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(s.expr, indent))
@@ -3780,7 +3779,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
-      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
+      const value = kotlinWrittenValue(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
       const coerced =
@@ -4494,7 +4493,7 @@ function emitKotlinPlainCallback(arg: ExprIR, indent: number, label: string): st
     return emitKotlinExpr(arg, indent)
   }
   const head = arg.params.length > 0 ? `${arg.params.map(kotlinIdent).join(', ')} ->` : ''
-  return `{ ${head}${emitKotlinIndexedBody(arg, indent, label)}}`
+  return withKotlinArrowTypes(arg, undefined, () => `{ ${head}${emitKotlinIndexedBody(arg, indent, label)}}`)
 }
 
 /** True when the inferencer proves the operand is a fractional number. */
@@ -4874,14 +4873,6 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       )
       if (rooted !== undefined) return rooted
       if (e.callee.kind === 'identifier') {
-        const paramTypes = argumentTypes(e) ?? helperParamTypes(e.callee)
-        if (paramTypes !== undefined) {
-          e.args.forEach((arg, idx) => {
-            const pt = paramTypes[idx]
-            if (pt !== undefined && pt.kind === 'typeRef' && arg.kind === 'object')
-              _argExpectedTypesKotlin.set(arg, pt)
-          })
-        }
         // A plain `name(args)` call a plugin claims (a library helper function).
         const helper = ownerHere(e.callee.name, e.callee) === 'module' ? lowerPluginFunction(e.callee.name, e.args, 'kotlin', () => kotlinEmitContext(indent)) : undefined
         if (helper !== undefined) return helper
@@ -5141,7 +5132,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             const prev = _kotlinExprInferCtx.locals.get(range.indexParam)
             _kotlinExprInferCtx.locals.set(range.indexParam, { kind: 'number' })
             try {
-              return `(0 until ${emitKotlinExpr(range.lenExpr, indent)}).map({ ${kotlinIdent(range.indexParam)} -> ${emitKotlinExpr(range.body, indent)} })`
+              return `(0 until ${emitKotlinExpr(range.lenExpr, indent)}).map({ ${kotlinIdent(range.indexParam)} -> ${emitKotlinAgainst(range.result, range.body, indent)} })`
             } finally {
               if (had) _kotlinExprInferCtx.locals.set(range.indexParam, prev!)
               else _kotlinExprInferCtx.locals.delete(range.indexParam)
@@ -5407,7 +5398,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         // The enum ↔ String boundary (enum-string.ts): a String set on an enum signal is looked up by its raw value, an
         // enum set on a String signal is its raw value.
         const value = e.args[0]
-          ? kotlinAtStringPosition(targetType, e.args[0], emitKotlinAgainst(targetType.kind === 'unknown' ? undefined : targetType, e.args[0], indent))
+          ? emitKotlinAgainst(targetType.kind === 'unknown' ? undefined : targetType, e.args[0], indent)
           : '0'
         _activeEnumType = outerEnumType
 
@@ -6460,6 +6451,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // where JS's `??` binds looser: the whole is parenthesized, and so is an
       // operand whose own top-level operator is one of those (coalesce-operand.ts).
       if (e.op === '??') {
+        const oneOfTexts = kotlinEnumOrText(e, indent)
+        if (oneOfTexts !== undefined) return oneOfTexts
         // `x ?? null` (the web's undefined → null) is just `x` natively: one nullable stands for both, and kotlinc
         // flags `x ?: null` ("right operand of elvis operator is useless if it is null").
         if (e.right.kind === 'literal' && e.right.value === null) return emitKotlinExpr(e.left, indent)
@@ -6499,6 +6492,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
 
       return `${emitKotlinExpr(e.left, indent)} ${e.op} ${emitKotlinExpr(e.right, indent)}`
     case 'ternary': {
+      const oneOfTexts = kotlinEnumOrText(e, indent)
+      if (oneOfTexts !== undefined) return oneOfTexts
       {
         // `a !== undefined && b !== undefined ? a > b : false` on subjects kotlinc does not smart-cast: one nested
         // ternary per test, each narrowing what follows (#5078).
@@ -6626,7 +6621,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
 
         return `mutableMapOf<${kotlinType(e.keyType!)}, ${kotlinType(e.valueType!)}>()`
       }
-      if (e.seed !== undefined) return `(${emitKotlinExpr(e.seed, indent)}).toMutableSet()`
+      if (e.seed !== undefined) return `(${emitKotlinAgainst(e.elementType === undefined ? undefined : { kind: 'array', element: e.elementType }, e.seed, indent)}).toMutableSet()`
       return `mutableSetOf<${kotlinType(e.elementType!)}>()`
     }
     case 'jsx-element':
@@ -6663,9 +6658,12 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           el.kind === 'spread' && inferType(el.argument, _kotlinExprInferCtx).kind === 'string' ? [el.argument] : [],
         ),
       )
+      // What is added has the type of the list: the one of the place, or of the lists it goes on with.
+      const listType = _expectedTypeKotlin ?? inferType(e, _kotlinExprInferCtx)
+      const ofList = listType.kind === 'array' && listType.element.kind !== 'unknown' ? listType : undefined
       const spreadConcat = buildArraySpreadConcat(
         e.elements,
-        (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitKotlinExpr(el, indent)})` : emitKotlinExpr(el, indent)),
+        (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitKotlinExpr(el, indent)})` : emitKotlinAgainst(e.elements.includes(el) ? ofList?.element : ofList, el, indent)),
         (r) => `listOf(${r})`,
       )
       // `[...a]` alone is a COPY on the web; bare `a` would share a `MutableList` (written by index or a mutator). A
@@ -6676,7 +6674,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // one JS number, so the list is a `List<Double>`, not a `List<Number>` that arithmetic and `filter` reject.
       const own = inferType(e, _kotlinExprInferCtx)
       const ownFloat = own.kind === 'array' && own.element.kind === 'number' && own.element.float === true ? own.element : undefined
-      const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : ownFloat
+      const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : (ownFloat ?? elementOfTexts(e.elements, _kotlinExprInferCtx))
 
       // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an
       // enum-typed element goes through the String → enum funnel.
@@ -6701,7 +6699,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
 
       return emitKotlinExpr(e.argument, indent)
     case 'object': {
-      const argExpected = _argExpectedTypesKotlin.get(e)
+      const argExpected = placeType(e)
       if (_expectedTypeKotlin === undefined && argExpected !== undefined)
         return withExpectedTypeKotlin(argExpected, () => emitKotlinExpr(e, indent))
       // Swift twin's rationale: a MAP-typed expectation wants a dictionary, not
@@ -7538,9 +7536,6 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   // Same unwrap the `<Show when>` / modifier paths apply; unwrapping before
   // inferType also fixes optional inference (an arrow's type is never optional).
   const expr = resolveAccessorChild(e)
-  // `{m ?? 'none'}` over an optional enum: its raw-value form, as a template part takes it, never `m ?: Mode.none`.
-  const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
-  if (fallback !== undefined) return `\${${fallback}}`
   const mixed = kotlinMixedText(expr, indent, 'child')
   if (mixed !== undefined) return `\${${mixed}}`
   const emitted = emitKotlinExpr(expr, indent)
@@ -7739,10 +7734,10 @@ function kotlinJson(fn: 'encode' | 'stringify', use: string, value: ExprIR, inde
 
 /** What the active component knows about the names a handler reads (handler-call.ts). */
 const kotlinHandlerScope = (): HandlerScope => ({
-  arity: (ref) => {
+  parameters: (ref) => {
     const name = typeof ref === 'string' ? ref : ref.name
 
-    return isFunctionInScope(name, typeof ref === 'string' ? undefined : ref) ? _fnArities.get(name) : undefined
+    return isFunctionInScope(name, typeof ref === 'string' ? undefined : ref) ? _fnParameters.get(name) : undefined
   },
   isState: isStateRef,
   isProps: isPropsRef,
@@ -10472,11 +10467,14 @@ function emitKotlinTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   const valueAttr = e.attrs.find(
     (a): a is Extract<AttrIR, { kind: 'attr' }> => a.kind === 'attr' && a.name === 'value',
   )
+  // A selection typed by a string-literal union is a native enum class here,
+  // so the tab values must be its entries (the runtime is generic over it).
+  const enumType = valueAttr === undefined ? undefined : enumTypeOfExpr(unwrapAccessorArrow(valueAttr.value))
   const onChange = kotlinValueChangeEvent(
     e.attrs.find(
       (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'change',
     ),
-    { kind: 'string' },
+    enumType === undefined ? { kind: 'string' } : { kind: 'typeRef', name: enumType, args: [] },
   )
   const { tabs, warnings } = planTabs(e)
   for (const w of warnings) pushKotlinNavWarning(w)
@@ -10494,9 +10492,6 @@ function emitKotlinTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
     : emitKotlinExpr(unwrapAccessorArrow(valueAttr.value), indent + 2)
   const onSelect = onChange !== undefined ? emitKotlinAction(onChange.handler, indent + 2) : `{ ${selected} = it }`
   if (tabs.length === 0) return '// <Tabs> with no <Tab> entries renders nothing on Android'
-  // A selection typed by a string-literal union is a native enum class here,
-  // so the tab values must be its entries (the runtime is generic over it).
-  const enumType = enumTypeOfExpr(unwrapAccessorArrow(valueAttr.value))
   const tabValue = (v: string): string => (enumType === undefined ? kotlinStr(v) : `${enumType}.${kotlinEntryName(enumType, v)}`)
   const p = ' '.repeat(indent)
   const a1 = ' '.repeat(indent + 2)
@@ -11085,7 +11080,7 @@ function emitKotlinField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: nu
     : ''
   const valueExpr =
     formBinding?.value ??
-    (isBareSignal ? sig : emitKotlinExpr(unwrapAccessorArrow(valueAttr!.value), indent))
+    (isBareSignal && onChangeText === undefined ? sig : kotlinTextExpr(unwrapAccessorArrow(valueAttr!.value), indent))
   const onValueChange =
     formBinding?.onChange ??
     (onChangeText ? emitKotlinAction(onChangeText.handler, indent + 2) : `{ ${sig} = it }`)
@@ -11193,7 +11188,7 @@ function emitKotlinSelect(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
     const t = inferType(optionsExpr, _kotlinExprInferCtx)
     return t.kind === 'array' ? t.element : undefined
   })()
-  const shape = resolveSelectOptions(optionsExpr, elementType, (name) => _kotlinStructDefs.find((d) => d.name === name))
+  const shape = resolveSelectOptions(optionsExpr, elementType, (name) => _kotlinStructDefs.find((d) => d.name === name), (name) => _enumNames.has(name))
   _emitWarnings.push(...shape.warnings)
   let options: string
   if (shape.options === null) {
@@ -11201,7 +11196,7 @@ function emitKotlinSelect(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
   } else if (shape.options.kind === 'literal') {
     const items = shape.options.items.map((it) => {
       const disabled = it.disabled !== undefined ? `, disabled = ${emitKotlinExpr(it.disabled, indent + 2)}` : ''
-      return `PyreonSelectOption(value = ${emitKotlinExpr(it.value, indent + 2)}, label = ${emitKotlinExpr(it.label, indent + 2)}${disabled})`
+      return `PyreonSelectOption(value = ${kotlinTextExpr(it.value, indent + 2)}, label = ${kotlinTextExpr(it.label, indent + 2)}${disabled})`
     })
     options = items.length === 0 ? 'emptyList()' : `listOf(${items.join(', ')})`
   } else if (shape.options.kind === 'passthrough') {
@@ -11213,10 +11208,10 @@ function emitKotlinSelect(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: n
         : shape.options.disabled === 'required'
           ? ', disabled = it.disabled'
           : ''
-    options = `(${emitKotlinExpr(shape.options.source, indent + 2)}).map { PyreonSelectOption(value = it.value, label = it.label${disabled}) }`
+    options = `(${emitKotlinExpr(shape.options.source, indent + 2)}).map { PyreonSelectOption(value = it.${shape.options.value}, label = it.${shape.options.label}${disabled}) }`
   }
   const args = [
-    `value = ${emitKotlinExpr(unwrapAccessorArrow(valueAttr.value), indent + 2)}`,
+    `value = ${kotlinTextExpr(unwrapAccessorArrow(valueAttr.value), indent + 2)}`,
     `options = ${options}`,
     `onChange = ${emitKotlinAction(onChange.handler, indent + 2)}`,
   ]
@@ -12355,8 +12350,8 @@ function resetKotlinEmitState(): void {
   _helperParamTypesKotlin = new Map()
   _zeroArgFnNames = new Set()
   _zeroArgHelperNames = new Set()
-  _fnArities = new Map()
-  _helperArities = new Map()
+  _fnParameters = new Map()
+  _helperParameters = new Map()
   _routerRoutes = new Map()
   _routerTabs = new Map()
   _guardedRouters = new Set()
@@ -12531,7 +12526,7 @@ function emitKotlinInPlace(c: InPlaceCall): string | undefined {
   if (prop === 'push' || prop === 'unshift') {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` list.
     warnPushFit(receiver, e.args, _kotlinExprInferCtx)
-    args = e.args.map((a) => emitKotlinExpr(a, c.indent))
+    args = e.args.map((a, i) => emitKotlinAgainst(argumentTypes(e)?.[i], a, c.indent))
   }
   if (direct) {
     // A `MutableList`: its own in-place methods, and `run` for the web's result.

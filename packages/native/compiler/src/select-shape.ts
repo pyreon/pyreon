@@ -26,8 +26,11 @@ export type SelectOptions =
       kind: 'literal'
       items: Array<{ value: ExprIR; label: ExprIR; disabled?: ExprIR }>
     }
-  /** `disabled`: whether the element type declares the field, and whether it is optional. */
-  | { kind: 'mapped'; source: ExprIR; disabled: 'none' | 'required' | 'optional' }
+  /**
+   * `value` and `label`: how the text of an element is read, `value` or, of a union of texts, `value.rawValue`.
+   * `disabled`: whether the element type declares the field, and whether it is optional.
+   */
+  | { kind: 'mapped'; source: ExprIR; value: string; label: string; disabled: 'none' | 'required' | 'optional' }
   /** The elements already ARE the runtime's `SelectOption` (`@pyreon/primitives`' type). */
   | { kind: 'passthrough'; source: ExprIR }
 
@@ -41,11 +44,13 @@ type Fields = readonly { name: string; type: TypeIR }[] | undefined
 /**
  * @param resolveStruct the emitter's own struct table (the element type of a
  *   mapped source is usually a declared or synthesized struct).
+ * @param isEnum whether a type of that name is an enum natively (`type Mode = 'list' | 'grid'`).
  */
 export function resolveSelectOptions(
   options: ExprIR | undefined,
   elementType: TypeIR | undefined,
   resolveStruct: (name: string) => StructIR | undefined,
+  isEnum: (name: string) => boolean,
 ): SelectShape {
   const warnings: string[] = []
   if (options === undefined) {
@@ -93,7 +98,7 @@ export function resolveSelectOptions(
     warnings.push(
       '<Select options>: the element type of `options` is not known to the compiler, so the native pickers read `value` and `label` only — a `disabled` flag would be IGNORED. Type the list (`signal<SelectOption[]>(…)`, a typed prop) or write it as a literal.',
     )
-    return { options: { kind: 'mapped', source: src, disabled: 'none' }, warnings }
+    return { options: { kind: 'mapped', source: src, value: 'value', label: 'label', disabled: 'none' }, warnings }
   }
   const has = (n: string) => fields!.some((f) => f.name === n)
   if (!has('value') || !has('label')) {
@@ -102,13 +107,18 @@ export function resolveSelectOptions(
     )
     return { options: null, warnings }
   }
+  const text = (name: 'value' | 'label'): string => {
+    const type = fields!.find((f) => f.name === name)?.type
+
+    return type?.kind === 'typeRef' && isEnum(type.name) ? `${name}.rawValue` : name
+  }
   const d = fields.find((f) => f.name === 'disabled')
   const optional =
     d !== undefined &&
     d.type.kind === 'union' &&
     d.type.branches.some((b) => b.kind === 'undefined' || b.kind === 'null')
   return {
-    options: { kind: 'mapped', source: src, disabled: d === undefined ? 'none' : optional ? 'optional' : 'required' },
+    options: { kind: 'mapped', source: src, value: text('value'), label: text('label'), disabled: d === undefined ? 'none' : optional ? 'optional' : 'required' },
     warnings,
   }
 }
