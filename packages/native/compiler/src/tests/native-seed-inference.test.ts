@@ -34,8 +34,8 @@ describe('P1 — seeding + inference gaps (charts-engine shapes)', () => {
   }
   export function P() { return <Text>{String(ticks(0.0, 10.0, 5.0).length)}</Text> }
 `, { target: 'swift' }).code
-    expect(out).toContain('step * Double(i)')
-    expect(out).not.toContain('Double(step * i)')
+    expect(out).toContain('step_ * Double(i)')
+    expect(out).not.toContain('Double(step_ * i)')
   })
 
   it('String(x) locals infer string — indexOf takes the string (UTF-16 offset) form', () => {

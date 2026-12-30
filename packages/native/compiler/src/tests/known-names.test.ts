@@ -101,7 +101,7 @@ describe('an export that is known by its name', () => {
         if (node.type !== 'BinaryExpression' || !/^[!=]==$/.test(node.operator)) return
         const [value, compared] = node.left.type === 'Literal' ? [node.right, node.left] : [node.left, node.right]
         const text = source.slice(value.start, value.end)
-        if (compared.type === 'Literal' && /^[a-z]\w*$/.test(compared.value) && /(?:callee\)?\??\.name(?: as string\))?|callee|calleeName)$/i.test(text)) names.add(compared.value)
+        if (compared.type === 'Literal' && typeof compared.value === 'string' && /^[a-z]\w*$/.test(compared.value) && /(?:callee\)?\??\.name(?: as string\))?|callee|calleeName)$/i.test(text)) names.add(compared.value)
       })
     }
 
@@ -127,8 +127,8 @@ describe('an export that is known by its name', () => {
   }
 
   it('is another one than what an app calls by that name', () => {
-    // Words and functions of JavaScript, a function of another package, and one that is compared together with where it comes from.
-    const NO_EXPORTS = words('fetch isFinite isNaN null parseFloat parseInt setInterval setTimeout type webSocketChannel')
+    // Functions of JavaScript, a function of another package, and one that is compared together with where it comes from.
+    const NO_EXPORTS = words('fetch isFinite isNaN parseFloat parseInt setInterval setTimeout type webSocketChannel')
     const names = [...comparedNames()].filter((name) => !NO_EXPORTS.has(name))
     expect(names.length).toBeGreaterThan(40)
     const own = new Set(ownNamesOf(names))

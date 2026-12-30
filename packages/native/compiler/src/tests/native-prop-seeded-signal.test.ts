@@ -74,8 +74,8 @@ export function App() { return <Field value="a" onSave={(text) => console.log(te
   })
 
   it('leaves a literal-seeded signal as a plain stored initializer', () => {
-    expect(out.code).toContain('@State private var fixed: Int = 0')
-    expect(out.code).not.toContain('_fixed = State(')
+    expect(out.code).toContain('@State private var fixed_: Int = 0')
+    expect(out.code).not.toContain('_fixed_ = State(')
   })
 
   it('keeps the call site unchanged — the init reproduces the memberwise one', () => {

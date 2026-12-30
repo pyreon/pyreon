@@ -73,7 +73,7 @@ describe('<Select> — the option-list shapes', () => {
     expect(req.swift.code).toContain('disabled: $0.disabled)')
     expect(req.kotlin.code).toContain('disabled = it.disabled)')
     const none = both(`<Select value={fruit()} options={plain()} onChange={(v) => fruit.set(v)} />`)
-    expect(none.swift.code).toContain('(plain).map { PyreonSelectOption(value: $0.value, label: $0.label) }')
+    expect(none.swift.code).toContain('(plain_).map { PyreonSelectOption(value: $0.value, label: $0.label) }')
     expect(none.swift.warnings).toEqual([])
   })
 
