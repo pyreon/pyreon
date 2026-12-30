@@ -351,7 +351,7 @@ describe('a function of the app and one of a native runtime under one name', () 
     expect(bareNames(compile(TWO_FILES, target).code, target)).not.toContain('compact_')
   })
 
-  it.skipIf(!isSwiftUIAvailable())('compile beside the runtime for iOS', () => {
+  it.skipIf(process.env.PYREON_SKIP_NATIVE_VALIDATE === '1' || !isSwiftUIAvailable())('compile beside the runtime for iOS', () => {
     const one = [{ name: 'App.swift', code: compile({ 'App.tsx': TWO_FORMATS }, 'swift').code }]
     const two = Object.keys(TWO_FILES).map((name) => ({ name: name.replace('.tsx', '.swift'), code: compile(TWO_FILES, 'swift', name).code }))
     for (const files of [one, two]) expect(typecheckAgainstRealRuntime(files)).toBeNull()

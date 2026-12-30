@@ -5,6 +5,7 @@
 "@pyreon/elements": patch
 "@pyreon/flow": patch
 "@pyreon/store": patch
+"@pyreon/sync": patch
 "@pyreon/ui-core": patch
 "@pyreon/vite-plugin": patch
 ---
@@ -18,7 +19,11 @@ An element, and a function of a Pyreon package, lowers for iOS and Android as wh
 
 What your app itself calls like an export is yours, in every scope: a prop `effect`, a store key `batch`, a constant `signal`, a function `announce`, a type `useOnline`. It keeps its name in Swift and Kotlin, and an alias of the export beside it (`announce as say`) is lowered.
 
-Where a native runtime has a function of that name itself (`compact`, `step`, `date`, `useParams`), yours has a `_` at its end in Swift and Kotlin: `compact_`. So `format={compact}` with your own function and `format={short}` with `import { compact as short } from '@pyreon/charts'` are two formats. A prop, a store key and a type keep their name. Swift or Kotlin that you write by hand and that calls such a function of your app needs the `_`.
+Where a native runtime or the platform has a function of that name itself (`compact`, `step`, `useParams`; `max`, `print`, `run`, `listOf`), yours has a `_` at its end in Swift and Kotlin: `compact_`. So `format={compact}` with your own function and `format={short}` with `import { compact as short } from '@pyreon/charts'` are two formats, and a `max` of yours can use `Math.max`. Swift or Kotlin that you write by hand and that calls such a function of your app needs the `_`.
+
+A prop, a store key and a type keep their name. A prop `max` or a store key `print` can stand beside `Math.max` and `console.log`. Where a component has a prop, or a store or model a key, with the name of a runtime's function that its own native code calls (a prop `compact` beside an axis with `format={compact}`), the build stops and says which one to rename.
+
+A prop with the name of an array or signal method (`reverse`, `join`, `peek`) is the function that the component gets: `props.reverse()` calls it.
 
 A component that takes its props apart with another name or a default (`function Card({ label: title = 'a' }: Props)`) lowers also where a function or a block inside declares `title` again.
 

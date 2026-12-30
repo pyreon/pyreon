@@ -7,8 +7,8 @@
  * app declares under one of these names has another one in native code (`own-names.ts`): in `function max(a, b)` that
  * uses `Math.max`, the Swift `max` would be the function itself.
  *
- * `runtime-names.test.ts` reads the runtime sources again and fails when the committed file is stale, and it collects the
- * calls that the emitters, the plugins and the co-located Swift runtimes write, and fails at one that no list has.
+ * `runtime-names.test.ts` reads the runtime sources again and fails when the committed file is stale. `known-names.test.ts`
+ * collects the calls that the emitters, the plugins and the co-located Swift runtimes write, and fails at one that is not here.
  *
  * Run: `bun packages/native/compiler/scripts/gen-runtime-names.ts`
  */
@@ -21,16 +21,17 @@ import { shippedRuntimeSwift, swiftCode } from './gen-swift-reserved-names'
 const REPO = resolve(import.meta.dirname, '../../../..')
 const OUT = join(import.meta.dirname, '../src/runtime-names.ts')
 
-/** The functions of the platforms that native code calls by their bare names: Swift's and Foundation's, then the ones of Kotlin, Compose and Android. */
+/** The functions of the platforms that native code calls by their bare names: Swift's and Foundation's, then those of Kotlin, Compose, Android and Apple's C libraries. */
 export const PLATFORM_FUNCTIONS: readonly string[] = [
   ...Object.values(SWIFT_MODULES).flat(),
   ...`
-  arrayOf awaitEachGesture awaitFirstDown delay derivedStateOf detectDragGestures
-  detectHorizontalDragGestures detectTapGestures detectTransformGestures detectVerticalDragGestures drag emptyList emptyMap
-  fadeIn fadeOut heading isSystemInDarkTheme listOf mapOf maxOf minOf mutableListOf mutableMapOf mutableSetOf mutableStateOf
-  onDispose painterResource println remember rememberCoroutineScope rememberLauncherForActivityResult rememberScrollState
-  repeat run runCatching scaleIn scaleOut setOf slideInHorizontally slideInVertically slideOutHorizontally slideOutVertically
-  spring tween withContext
+  arrayOf awaitEachGesture awaitFirstDown delay derivedStateOf detectDragGestures detectHorizontalDragGestures
+  detectTapGestures detectTransformGestures detectVerticalDragGestures drag emptyList emptyMap fadeIn fadeOut heading
+  isSystemInDarkTheme listOf mapOf maxOf minOf mutableListOf mutableMapOf mutableSetOf mutableStateOf
+  objc_setAssociatedObject onDispose painterResource println remember rememberCoroutineScope
+  rememberLauncherForActivityResult rememberScrollState repeat run runCatching scaleIn scaleOut setOf
+  slideInHorizontally slideInVertically slideOutHorizontally slideOutVertically spring tween uname withCheckedContinuation
+  withCheckedThrowingContinuation withContext withTaskCancellationHandler withUnsafePointer
   `
     .trim()
     .split(/\s+/),

@@ -5,9 +5,11 @@
  * whatever the scope. A property key, a member and a type stay as they are.
  *
  * What the compiler writes has the author's name again: the code, a message, the tag of a file, and the parse of a file
- * that another one reads. Only a name that a runtime has too (`runtime-names.ts`) is another one in native code: an app's
- * `compact` is `compact_` there, in every scope and file, because the code calls the runtime's `compact` wherever it needs
- * it, and the files of an app share one module. A prop, a key of a store and a type have the author's name there as well.
+ * that another one reads. Only a name that a native runtime declares, or that is a function of the platform (`max`,
+ * `listOf`), is another one in native code (`runtime-names.ts`): an app's `compact` is `compact_` there, in every scope and
+ * file, because the code calls the runtime's `compact` wherever it needs it, and the files of an app share one module. A
+ * prop, a key of a store and a type have the author's name there as well. What a prop or a key then hides, and what happens
+ * to it, is `hidden-functions.ts`.
  */
 import type { ImportedDeclarations } from './module-index'
 import { RUNTIME_NAMES } from './runtime-names'
@@ -89,7 +91,11 @@ export function inOwnNames(imported: ImportedDeclarations, own: ReadonlySet<stri
   }
 }
 
-/** The items of other files under the names that a file with the own names `own` has for them. */
+/**
+ * The items of other files under the names that a file with the own names `own` has for them. In a payload only the item's
+ * own name changes: every other name in it belongs to the file that declares the item, and that file writes the code for
+ * it. An item type whose expressions the importing file writes has to give them the names of that file itself.
+ */
 export const itemsInOwnNames = (items: readonly ExtModuleItem[], own: ReadonlySet<string>): ExtModuleItem[] =>
   items.map((item) => {
     if (!own.has(item.name)) return item

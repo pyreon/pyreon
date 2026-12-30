@@ -145,9 +145,10 @@ const recognizeSyncedSignal: CallRecognizer = (_call, ctx) => {
 function channelUrl(node: AnyNode, ctx: Parameters<CallRecognizer>[1]): ExprIR | undefined {
   if (node?.type !== 'CallExpression' || node.callee.name !== 'webSocketChannel' || node.arguments.length !== 1) return undefined
   const channel = ctx.expr(node)
-  if (channel.kind !== 'call' || channel.callee.kind !== 'identifier' || bindingOf(channel.callee)?.kind === 'app') return undefined
+  if (channel.kind !== 'call' || channel.callee.kind !== 'identifier') return undefined
+  const kind = bindingOf(channel.callee)?.kind
 
-  return channel.args[0]
+  return kind === 'app' || kind === 'local' ? undefined : channel.args[0]
 }
 
 /**
