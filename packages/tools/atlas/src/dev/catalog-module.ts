@@ -346,8 +346,11 @@ export function generateCatalogModule(
     "import { h } from '@pyreon/core'",
     // A component of a compat project runs in the wrapper of its layer, which the layer's own JSX runtime hands to core
     // when it loads. In a plain project the second line is core's runtime, and `__app` gives the component back.
+    // `atlas dev` loads it here, before the workbench is on the page. A build leaves the line out: there it comes with
+    // the components, which is early enough.
     "import { _appComponent as __app } from '@pyreon/core/internal'",
-    "import '@pyreon/core/jsx-runtime'",
+    "import { jsx as __jsx } from '@pyreon/core/jsx-runtime'",
+    'void __jsx',
     // The SAME materializer the verify harness uses — one implementation, so a
     // seed that verified renders identically on the canvas.
     // `__merge` / `__set` / `__arg` keep the workbench's LIVE args live: an
