@@ -3,43 +3,18 @@
  * `**` any depth. Separate from `route-modes.ts` so the request pipeline does
  * not load the build-table code with it.
  */
+import { _readPath } from '@pyreon/router/internal'
 import { matchWildcards } from './wildcards'
 
 /** The segments of a glob or a path: empty ones say nothing. */
 export const globSegments = (path: string): string[] => path.split('/').filter(Boolean)
 
 /**
- * A name in the path of a request as a person reads it. One that does not decode counts as it is written. Two signs stay
- * encoded, so that no two names have the same text: `%` is `%25`, and a `/` in a name is `%2F`, no segment boundary.
- * Reading a text again changes nothing.
- */
-export function readableName(name: string): string {
-  if (!name.includes('%')) return name
-  let text = name
-  try {
-    text = decodeURIComponent(name)
-  } catch {
-    // As it is written.
-  }
-
-  return text.replaceAll('%', '%25').replaceAll('/', '%2F')
-}
-
-/**
- * {@link readableName} for a name that an app wrote. It has one form for `é`, the one that keyboards and browsers send
- * (NFC); the name of a file can have the other. The address of a request is compared as it came. Look for the signs of a
- * pattern (`*`, `:id`) BEFORE this: `%2A` is a name.
- */
-export const ownName = (name: string): string => readableName(name).normalize('NFC')
-
-/**
  * The path of a request as a person writes it: each name read, and no empty segment inside. THE form in which it is compared
- * with what an app wrote (a key of `routeRules`, a pattern of a middleware), which {@link ownPath} reads.
+ * with what an app wrote (a key of `routeRules`, a pattern of a middleware), which is `_readPath(pattern, true)`. The signs of
+ * a pattern (`*`, `:id`) are looked for BEFORE that: `%2A` is a name.
  */
-export const readablePath = (pathname: string): string => pathname.replace(/\/{2,}/g, '/').split('/').map(readableName).join('/')
-
-/** {@link readablePath} for a path that an app wrote. */
-export const ownPath = (path: string): string => readablePath(path).normalize('NFC')
+export const readablePath = (pathname: string): string => _readPath(pathname.replace(/\/{2,}/g, '/'))
 
 /** `path` for `matchGlob`, in which `*` and `?` of a name are not the ones of a pattern. */
 export const withoutWildcards = (path: string): string => path.replaceAll('*', '%2A').replaceAll('?', '%3F')
@@ -48,7 +23,7 @@ export const withoutWildcards = (path: string): string => path.replaceAll('*', '
 export const pagePath = (path: string): string => readablePath(path).replace(/\/index\.html$/, '') || '/'
 
 /** The segments of a key: names as a person reads them, `*` and `**`. */
-export const keySegments = (glob: string): string[] => globSegments(ownPath(pagePath(glob)))
+export const keySegments = (glob: string): string[] => globSegments(_readPath(pagePath(glob), true))
 
 /** One segment (`*`) / any-depth (`**`) glob match against a path (from {@link readablePath}). Pure. */
 export function matchesRouteGlob(glob: string, path: string): boolean {

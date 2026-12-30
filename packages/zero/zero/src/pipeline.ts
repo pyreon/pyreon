@@ -28,6 +28,7 @@ import {
   _underBase,
   _withRequestCookies,
 } from '@pyreon/server/internal'
+import { _readPath } from '@pyreon/router/internal'
 import type { CreateActionMiddlewareOptions } from './actions-core'
 import { _actionDeclaringRoute, _createActionEndpoint, _isKnownAction, resolveActionOptions } from './actions-core'
 import { ACTION_QUERY_PARAM } from './form'
@@ -64,7 +65,6 @@ import {
   hasSharedIslandSecret,
 } from './server-island-token'
 import { onDemandLookup } from './route-revalidate'
-import { ownName, readableName } from './route-globs'
 import type { RouteMiddlewareEntry, ZeroConfig } from './types'
 
 export const DATA_ENDPOINT = '/_pyreon/data'
@@ -861,7 +861,7 @@ export function matchPattern(pattern: string, path: string): boolean {
     if (pp.startsWith(':')) continue
 
     // Static segment must match exactly
-    if (ownName(pp) !== readableName(pathParts[i]!)) return false
+    if (_readPath(pp, true) !== _readPath(pathParts[i]!)) return false
   }
 
   // All pattern parts consumed — path must also be fully consumed

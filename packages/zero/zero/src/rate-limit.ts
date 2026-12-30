@@ -1,10 +1,11 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { _grantsSharedCache, _isPromiseLike, _logNoResponse } from '@pyreon/server/internal'
+import { _readPath } from '@pyreon/router/internal'
 import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
 import { exemptPathnames, requestPathnames } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
-import { ownPath, readablePath } from './route-globs'
+import { readablePath } from './route-globs'
 
 // ─── Rate limiting middleware ───────────────────────────────────────────────
 
@@ -263,8 +264,8 @@ function makeDefaultKeyFn(trustProxy: boolean | number): (ctx: MiddlewareContext
 /** Simple glob matching for path patterns. Supports trailing `*`. `path` is from {@link readablePath}. */
 function matchSimpleGlob(pattern: string, path: string): boolean {
   if (pattern.endsWith('/*')) {
-    return path.startsWith(ownPath(pattern.slice(0, -1)))
+    return path.startsWith(_readPath(pattern.slice(0, -1), true))
   }
 
-  return ownPath(pattern) === path
+  return _readPath(pattern, true) === path
 }

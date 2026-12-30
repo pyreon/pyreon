@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { _readPath } from '@pyreon/router/internal'
 import type { RawResponse } from './runner-harness'
 import { raw, startRunner, which } from './runner-harness'
 import { bunAdapter } from '../adapters/bun'
@@ -36,7 +37,7 @@ import { declaredInHeadersFile, declaredInNetlifyToml, declaredInVercelJson, hea
 import { SECURED_ANSWERS_RUNTIME, securityRuntime } from '../adapters/security-runtime'
 import { staticAdapter } from '../adapters/static'
 import { vercelAdapter } from '../adapters/vercel'
-import { matchesServedPath, readableName } from '../route-globs'
+import { matchesServedPath } from '../route-globs'
 import type { FramePolicy, SecurityPlan } from '../security-headers'
 import { addSecurityHeaders, resolveSecurity } from '../security-headers'
 import type { Adapter, ZeroConfig } from '../types'
@@ -283,7 +284,7 @@ describe('names with signs that a URL has encoded', () => {
   })
 
   it('zero reads its own expressions back', () => {
-    for (const name of NAMES.map(readableName)) {
+    for (const name of NAMES.map((name) => _readPath(name))) {
       for (const glob of [`/${name}`, `/${name}/**`, `/*/${name}`, `/**/${name}/*`]) {
         const source = `/(${globTail('', glob)})`
         expect([source, vercelParts(source)]).toEqual([source, globParts(glob, true)])

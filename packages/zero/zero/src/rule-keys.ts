@@ -2,7 +2,8 @@
  * What a key of `routeRules` may be made of: names, `*` and `**`. `/shop/:id` and `/shop/[id]` are the name of a route in the
  * table of a build, and no address a visitor opens, so such a key would say one thing there and another on the server.
  */
-import { globSegments, readableName } from './route-globs'
+import { _readPath } from '@pyreon/router/internal'
+import { globSegments } from './route-globs'
 
 /**
  * What a key needs in place of `segment`, which is itself when it says the same to the server, to the build and to every
@@ -13,7 +14,7 @@ function keySegment(segment: string): string {
   // `[...path]`, `[[id]]`, `:path*` and `:id?` can be more than one segment, or none.
   if (/^\[(?:\.\.\.|\[).*\]$|^:.*[*+?]$/.test(segment)) return '**'
 
-  return /^:|\*|\[.+\]/.test(readableName(segment)) ? '*' : segment
+  return /^:|\*|\[.+\]/.test(_readPath(segment)) ? '*' : segment
 }
 
 /** One sentence for each key that has a parameter, with the key to write. */

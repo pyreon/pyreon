@@ -3,15 +3,16 @@
  * read back: `_headers` and `netlify.toml` (`*`, `:name`), `vercel.json`
  * (`path-to-regexp`) and Vercel's `routes` (regular expressions).
  */
-import { escapeRegExp, globSegments, readableName } from '../route-globs'
+import { _readPath } from '@pyreon/router/internal'
+import { escapeRegExp, globSegments } from '../route-globs'
 import { requestedPath } from './static-files'
 
 // ─── Written ────────────────────────────────────────────────────────────────
 
-/** What `readableName` keeps encoded, except for a `/`, as a person writes it. */
+/** What `_readPath` keeps encoded, except for a `/`, as a person writes it. */
 export const writtenName = (name: string): string => name.replaceAll('%25', '%')
 
-/** `name` (from `readableName`) as browsers send it in a path, and with every sign encoded: `@a` and `%40a`. */
+/** `name` (from `_readPath`) as browsers send it in a path, and with every sign encoded: `@a` and `%40a`. */
 const encodedNames = (name: string): string[] =>
   // Both encode the `%` that `name` has for a sign it keeps encoded.
   [requestedPath(`/${name}`).slice(1), encodeURIComponent(name)].map((form) => form.replaceAll('%25', '%'))
@@ -20,7 +21,7 @@ const encodedNames = (name: string): string[] =>
 const withNames = (path: string, write: (name: string) => string): string =>
   path
     .split('/')
-    .map((part) => (part === '' || part === '*' || part.startsWith(':') ? part : write(readableName(part))))
+    .map((part) => (part === '' || part === '*' || part.startsWith(':') ? part : write(_readPath(part))))
     .join('/')
 
 /**
@@ -71,7 +72,7 @@ export function splatPaths(base: string, glob: string): string[] {
  * `vercel.json`, which takes an expression in parentheses only.
  */
 export function globTail(base: string, glob: string): string {
-  const segments = [...globSegments(base).map(readableName), ...globSegments(glob)]
+  const segments = [...globSegments(_readPath(base)), ...globSegments(glob)]
   if (segments.length === 0) return '(?:index\\.html)?'
   const named = segments.findIndex((segment) => segment !== '**')
   if (named === -1) return '.*'
@@ -87,18 +88,15 @@ export function globTail(base: string, glob: string): string {
 
 const NEVER = /(?!)/
 
-/** The names in a part of a path as a person writes them, as in the globs. */
-const decodedPath = (path: string): string => path.split('/').map(readableName).join('/')
-
-/** The same for a path of `vercel.json`, where a sign that was encoded is no part of an expression. */
+/** A path of `vercel.json` with its names as in the globs. A sign that was encoded is no part of an expression. */
 const decodedSource = (source: string): string =>
-  source.replace(/(?:%[\da-f]{2})+|%/gi, (encoded) => literal(readableName(encoded)))
+  source.replace(/(?:%[\da-f]{2})+|%/gi, (encoded) => literal(_readPath(encoded)))
 
 /** A path of `_headers` or `netlify.toml`. */
 export function splatPattern(path: string): RegExp {
   const parts = path.split(/(\*|:\w+)/)
 
-  return new RegExp(`^${parts.map((part, i) => (i % 2 === 0 ? escapeRegExp(decodedPath(part)) : part === '*' ? '.*' : '[^/]+')).join('')}$`)
+  return new RegExp(`^${parts.map((part, i) => (i % 2 === 0 ? escapeRegExp(_readPath(part)) : part === '*' ? '.*' : '[^/]+')).join('')}$`)
 }
 
 /** The index of the `)` that closes the `(` at `open`, or -1. */
@@ -174,7 +172,7 @@ function readParts(path: string, read: (part: string) => string | null): Parts |
 
 /** A path of `_headers` or `netlify.toml`; `null` for one with a wildcard inside a name. */
 export const splatParts = (path: string): Parts | null =>
-  readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : readableName(part)))
+  readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : _readPath(part)))
 
 /** The forms of one name ({@link nameSource}), decoded. */
 const SAME_NAMES = String.raw`\((?:\?:)?((?:[^.*+?^{}$()|[\]\\]|\\.)+)(?:\|\1)+\)`
@@ -255,7 +253,7 @@ export function startOf(path: string): { start: string; parts: readonly Parts[] 
   // What `?`, `{0,1}` and, in a regular expression, `*` stand behind may be missing. In a
   // `source` the `/` in front of a group is missing with it: `/a/:b?` is for `/a` too.
   const isOptional = next === '?' || next === '{' || (isRegExp ? next === '*' : text.endsWith('/') && hasOptionalGroup(path, text.length))
-  const start = decodedPath(isRegExp && path.includes('|') ? '' : isOptional ? text.slice(0, -1) : text)
+  const start = _readPath(isRegExp && path.includes('|') ? '' : isOptional ? text.slice(0, -1) : text)
   const names = start.split('/').slice(1)
   const last = names.pop() ?? ''
   const cut = `${last}${ANY_SEGMENT}`

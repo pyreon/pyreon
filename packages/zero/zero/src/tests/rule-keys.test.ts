@@ -4,6 +4,7 @@
  * the patterns of the middleware.
  */
 import { resolveRoute } from '@pyreon/router'
+import { _readPath } from '@pyreon/router/internal'
 import { describe, expect, it } from 'vitest'
 import { matchApiRoute } from '../api-routes'
 import { cacheMiddleware } from '../cache'
@@ -12,7 +13,7 @@ import { createServer, type CreateServerOptions } from '../entry-server'
 import { loggerMiddleware } from '../logger'
 import { matchPattern } from '../pipeline'
 import { rateLimitMiddleware } from '../rate-limit'
-import { readableName, ruleSpecificity } from '../route-globs'
+import { ruleSpecificity } from '../route-globs'
 import { matchRouteRule, resolveRenderModeForPath, type RouteRules } from '../route-modes'
 import { ruleKeyProblems } from '../rule-keys'
 import type { RenderMode, ZeroConfig } from '../types'
@@ -136,7 +137,7 @@ describe('the path of a request is compared as a person reads it', () => {
 
   it('two names never have the same text', () => {
     for (const [one, other] of [['a%2Fb', 'a%252Fb'], ['a%2Ab', 'a%252Ab'], ['100%25', '100%2525'], ['caf%E9', 'caf%C3%A9'], ['a', 'A']] as const) {
-      expect([one, other, readableName(one) === readableName(other)]).toEqual([one, other, false])
+      expect([one, other, _readPath(one) === _readPath(other)]).toEqual([one, other, false])
       expect(matchRouteRule({ [`/${one}`]: { renderMode: 'spa' } }, `/${other}`, 'renderMode')).toBeUndefined()
     }
   })
@@ -165,8 +166,8 @@ describe('the path of a request is compared as a person reads it', () => {
     for (const name of ['caf%C3%A9', 'a%20b', '%40acme', 'a%2Fb', 'a%252Fb', '100%25', 'caf%E9', '100%', '%zz', '%C3x', 'caf%E9%20b']) {
       // The text has two signs that stay encoded; the param is the name itself.
       const param = resolveRoute(`/blog/${name}`, routes).params['slug'] as string
-      expect([name, readableName(name)]).toEqual([name, param.replaceAll('%', '%25').replaceAll('/', '%2F')])
-      expect(readableName(readableName(name))).toBe(readableName(name))
+      expect([name, _readPath(name)]).toEqual([name, param.replaceAll('%', '%25').replaceAll('/', '%2F')])
+      expect(_readPath(_readPath(name))).toBe(_readPath(name))
       expect([name, matchRouteRule({ [`/blog/${name}`]: { renderMode: 'spa' } }, `/blog/${name}`, 'renderMode')?.value]).toEqual([name, 'spa'])
       expect([name, matchRouteRule({ '/blog/*': { renderMode: 'spa' } }, `/blog/${name}`, 'renderMode')?.value]).toEqual([name, 'spa'])
     }

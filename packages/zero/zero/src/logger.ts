@@ -20,10 +20,11 @@
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { oncePerRequest } from '@pyreon/server/internal-shared'
+import { _readPath } from '@pyreon/router/internal'
 import { requestUrl } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 import { onResponse } from './response-hooks'
-import { ownPath, readablePath } from './route-globs'
+import { readablePath } from './route-globs'
 import { _doesNotProtect } from './shared-cache-gate'
 
 export interface LoggerConfig {
@@ -210,7 +211,7 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
     // logged as what it is.
     const sent = requestUrl(ctx)
     const path = readablePath(sent.pathname)
-    if (skip.some((p) => path.startsWith(ownPath(p)))) return
+    if (skip.some((p) => path.startsWith(_readPath(p, true)))) return
 
     const start = performance.now()
     const entry: LogEntry = {
