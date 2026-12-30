@@ -283,7 +283,7 @@ What we repaired costs something again. These are the same small production buil
 | a small Zero app, what its first page loads | 38,015 B | |
 | a counter in React mode | 24,957 B | |
 
-In speed, most things are where they were. We ran our own tests twice against 0.61.1, in Chromium on an M3 Max, and most steps take the same time. Adding those 50 nodes to a flow diagram went from 14.3 to 5.9 ms. Some take a little longer, for example a page change by 2 to 16 µs, because the router asks the page you leave first, dragging a node in a large flow diagram by about 5 %, and the first drawing of a line chart by about 3 %, because slanted names are measured one by one now, so that none is cut.
+In speed, most things are where they were. We ran our own tests twice against 0.61.1, in Chromium on an M3 Max, and most steps take the same time. Adding those 50 nodes to a flow diagram went from 14.3 to 5.9 ms. Other steps take a little longer: for example a page change by 2 to 16 µs, because the router asks the page you leave first, dragging a node in a large flow diagram by about 5 %, and the first drawing of a line chart by about 3 %, because slanted names are measured one by one now, so that none is cut.
 
 There are no new speed numbers against other frameworks in this post. Where others are ahead of us, in the memory of a deep tree or in making a signal, for example, the [benchmarks](https://pyreon.dev/docs/benchmarks) say so.
 
