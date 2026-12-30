@@ -5,6 +5,7 @@
  */
 import { h } from '@pyreon/core'
 import type { ComponentFn } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { queryAll } from '@pyreon/test-utils'
 import { type Act, follows, followsActs, type Samples, summary } from '@pyreon/test-utils/follows'
 import { expect, it } from 'vitest'
@@ -30,12 +31,15 @@ import { createPalette } from '../palette'
 import type { Palette, ResultItem } from '../palette-types'
 
 const commands = createCommands()
+const subtitle = signal('')
+const reason = signal('')
 
 commands.register([
   { id: 'copy', title: 'Copy', group: 'edit' },
   { id: 'paste', title: 'Paste', group: 'edit' },
   { id: 'slow', title: 'Slow', children: () => new Promise(() => {}) },
   { id: 'broken', title: 'Broken', children: () => Promise.reject(new Error('offline')) },
+  { id: 'locked', title: 'Locked', subtitle, enabled: false, disabledReason: reason },
 ])
 
 /** The part inside a palette that is open, on `page` if there is one, with `query` typed. */
@@ -132,6 +136,8 @@ it('an open palette shows what happens to it, also in a list of which only the r
       'a query': palette(after, (shown) => shown.setQuery('past')),
       'a query without a result': palette(after, (shown) => shown.setQuery('zzz')),
       'a page that loads': palette(after, (shown) => shown.open('slow')),
+      'another subtitle': palette(after, () => subtitle.set(`since ${after}`)),
+      'another reason': palette(after, () => reason.set(`since ${after}`)),
       'a new command': palette(after, () => {
         unregister = commands.register({ id: 'new', title: 'New', group: 'edit' })
       }),
