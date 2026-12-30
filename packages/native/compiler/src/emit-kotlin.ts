@@ -368,6 +368,7 @@ import {
   sortComparator,
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
+import { keepsUntypedCall } from './untyped-call'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -1217,8 +1218,11 @@ function isFunctionInScope(name: string, ref?: IdentifierIR): boolean {
  * signal is called inside its function and the signal is read outside it.
  */
 function isCallableLocal(name: string): boolean {
-  return typeIsFunctionOrOptionalFunction(_kotlinExprInferCtx.locals.get(name))
+  return typeIsFunctionOrOptionalFunction(typeOfLocal(name))
 }
+
+/** The type of the innermost TYPED binding of `name`. */
+const typeOfLocal = (name: string): TypeIR | undefined => _kotlinExprInferCtx.locals.get(name)
 
 /** The file-scope alias of a module callable a prop hides (`__pyreonFn_fmt`). */
 const moduleAliasName = (name: string): string => `__pyreonFn_${name}`
@@ -5419,7 +5423,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // identifiers continue to round-trip via Kotlin's auto-read
       // delegated `var by` shape.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (isFunctionInScope(e.callee.name, e.callee)) {
+        if (isFunctionInScope(e.callee.name, e.callee) || (isNestedName(e.callee) && keepsUntypedCall(e.callee, typeOfLocal(e.callee.name), _emitWarnings))) {
           // `cb?.()` on an optional callback invokes through `?.invoke()`, like the general call tail.
           return `${kotlinModuleCallableRef(e.callee)}${e.optional === true ? '?.invoke' : ''}()`
         }

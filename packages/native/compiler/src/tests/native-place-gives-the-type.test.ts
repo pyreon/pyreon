@@ -291,6 +291,23 @@ describe('a place without one type', () => {
     }
   })
 
+  it('a call of a parameter that has no type stays, and is named', () => {
+    const FOO = "function Foo(props: { wrap: any }) { return <Text>{String(props.wrap(() => 'x'))}</Text> }\n"
+    const app = (wrap: string): string => `${HEAD}${FOO}export function A() { const make = signal(0); return <Stack><Foo wrap={${wrap}} /><Text>{make()}</Text></Stack> }`
+    for (const [target, arrow, optional] of [['swift', ' in', '?'], ['kotlin', ' ->', '?.invoke']] as const) {
+      for (const [wrap, call] of [['(make) => make()', 'make()'], ['(make: any) => make()', 'make()'], ['(make) => make?.()', `make${optional}()`]] as const) {
+        const { code, warnings } = transform(app(wrap), { target })
+        expect(code, target).toContain(`{ make${arrow} ${call} }`)
+        expect(warnings.join('\n'), target).toContain('`make()`: the native build does not know what `make` is, a function or a value. Give it a type where it is declared (`(make: () => string) => …`), or give one to the place that its function is written for.')
+      }
+      for (const typed of [app('(make: () => string) => make()'), app('(make) => make()').replace('wrap: any', 'wrap: (make: () => string) => string')]) {
+        const { code, warnings } = transform(typed, { target })
+        expect(code, target).toContain(`{ make${arrow} make() }`)
+        expect(warnings, target).toEqual([])
+      }
+    }
+  })
+
   it('an operator whose value no native type holds is named', () => {
     for (const target of TARGETS) {
       expect(warningsOf('export function A() { const on = signal(true); const row = signal({ n: 1 }); const x = on() && row(); return <Text>{String(x)}</Text> }', target).join('\n'), target).toMatch(/does NOT lower to iOS or Android/)

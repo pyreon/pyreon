@@ -8,7 +8,7 @@
 
 Native: the place that a value or a function is written for gives it its type, as in TypeScript.
 
-- A function without types of its own has those of its place: an argument, a field, a list, a `Record`, a variable, a result. `run((n) => 'x' + n)`, `const format: Format = (n) => 'x' + n`, `{ run: (n) => save(n) }`. A function with fewer parameters fits too: `run(() => 'x')`.
+- A function without types of its own has those of its place: an argument, a field, a list, a `Record`, a variable, a result. `run((n) => 'x' + n)`, `const format: Format = (n) => 'x' + n`, `{ run: (n) => save(n) }`. A function with fewer parameters fits too: `run(() => 'x')`. A parameter that is a function is called: `wrap={(make) => make()}` lost the call. Where nothing says what `make` is, the call stays and a warning asks for a type.
 - `&&` and `||` give one of their operands: `props.name || 'Untitled'`, `v || undefined`, `` `${on() && 'open'}` ``, `rows.filter((row) => row.name && row.count)`. They lowered for booleans only.
 - `open() && close()` as a statement of a handler or a function runs. So do `||`, `??` and a ternary there.
 - A value of several kinds is a type: `type Cell = string | number`, `unknown`, `[1, 'a', true]`, `count() && 'some'`, `n > 2 ? n : 'few'`. It is `Any?` in Swift and in Kotlin, and its text, its truth and `===` are those of the web. It can be the key of a `<For>`.

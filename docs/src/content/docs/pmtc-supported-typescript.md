@@ -152,6 +152,7 @@ function deleteAt(items: string[], index: number): string[] {
 | The same in a variable first (`const t = { id: 1, name: 'a' }; return t`), in a signal, a list, a constant of the file or the result of a function | ✅ Full | Since 0.63 it is the type that the places of the variable name. Where they name two types, or none, the build stops: write the type, `const t: Team = …` |
 | A callback with fewer parameters than its place (`run(() => 'x')`, `xs.map(() => 0)`) | ✅ Full | Since 0.63 |
 | A function of the file handed on by its name (`xs.map(label)`, `const all = [open, close]`) | ✅ Full | Also one without a result, since 0.63 |
+| A parameter that is called and has no type (`<Row wrap={(make) => make()} />`, where `wrap` is `any`) | ⚠️ Warns | Since 0.63 the call stays and is named. Write the type on the parameter or on the prop |
 | A place that takes one of two function types (`((n: number) => string) \| ((s: string) => string)`) | ⚠️ Warns | The compiler does not guess which one is meant. Write the types on the function |
 
 Types that the function has itself always win over the types of its place.

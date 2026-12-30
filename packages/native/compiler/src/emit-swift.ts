@@ -383,6 +383,7 @@ import type { InPlaceCall, InPlaceForm } from './in-place-methods'
 import { collectionWriteError, collectionWrittenLets, describeAccess, judgedCollectionLets, unjudgedCollectionWarning, unprovenCollectionCalls } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { SWIFTUI_VIEW_MEMBERS } from './swiftui-view-members'
+import { keepsUntypedCall } from './untyped-call'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -1085,9 +1086,11 @@ function isFunctionInScope(name: string, ref?: IdentifierIR): boolean {
  * signal is called inside its function and the signal is read outside it.
  */
 function isCallableLocal(name: string): boolean {
-  // A callback parameter is seeded into the active context only (`emitSwiftMemberCallArgs`); a parameter into both.
-  return typeIsFunctionOrOptionalFunction(_activeInferCtx.locals.get(name) ?? _exprInferCtx.locals.get(name))
+  return typeIsFunctionOrOptionalFunction(typeOfLocal(name))
 }
+
+/** The type of the innermost TYPED binding of `name`. A callback parameter is seeded into the active context only (`emitSwiftMemberCallArgs`); a parameter into both. */
+const typeOfLocal = (name: string): TypeIR | undefined => _activeInferCtx.locals.get(name) ?? _exprInferCtx.locals.get(name)
 
 /**
  * The alias of a file-scope constant: a second name for the value, or for the variable where the value changes in place
@@ -6617,7 +6620,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // type-mapper doesn't yet handle) keep the pre-G2 bare-emit so
       // the snapshot doesn't expose lurking gaps prematurely.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (isFunctionInScope(e.callee.name, e.callee)) {
+        if (isFunctionInScope(e.callee.name, e.callee) || (isNestedName(e.callee) && keepsUntypedCall(e.callee, typeOfLocal(e.callee.name), _emitWarnings))) {
           // `cb?.()` on an optional callback is Swift's optional call (`cb?()`), like the general call tail.
           return `${swiftModuleCallableRef(e.callee)}${e.optional === true ? '?' : ''}()`
         }
