@@ -233,6 +233,7 @@ describe.each(layers)('in a %s app', (_, jsx, { useContext, useEffect, useId, us
 
   it.each<[string, unknown[], (n: number) => Props, (el: HTMLElement) => unknown, unknown[]]>([
     ['title', both, (n) => ({ title: `t${n}` }), (el) => el.title, ['t0', 't1', 't2']],
+    ['one that is `undefined` at first', both, (n) => ({ title: n ? `t${n}` : undefined }), (el) => el.title, ['', 't1', 't2']],
     ['className', both, (n) => ({ className: `c${n}` }), (el) => /c\d/.exec(el.className)?.[0], ['c0', 'c1', 'c2']],
     ['style', both, (n) => ({ style: { top: `${n}px` } }), (el) => el.style.top, ['0px', '1px', '2px']],
     ['onClick', both, (n) => ({ onClick: () => clicks.push(n) }), click, ['0', '1', '2']],

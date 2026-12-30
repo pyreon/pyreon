@@ -248,7 +248,9 @@ As in Preact, a component keeps its state, its effects and its DOM nodes as long
 - `false` and `null` hold their place: `{open && <Panel />}` never touches what comes after it.
 - In a list with keys, items keep their state when the order changes. Without keys, state goes by the index.
 - State below `<Suspense>`, `<ErrorBoundary>`, a portal and the router's view is kept as well.
-- What stands in a component of `@pyreon/elements` or `@pyreon/coolgrid` is kept, also in one that you built on them with `styled()`, `attrs()` or `rocketstyle()`. Since 0.63. The content of an `Element` starts new when its `tag` changes, or when `beforeContent` or `afterContent` comes or goes: it stands in other elements then.
+- What stands in a component of `@pyreon/elements` or `@pyreon/coolgrid` is kept, also in one that you built on them with `styled()`, `attrs()` or `rocketstyle()`. Since 0.63.
+
+What stands in one of these components still starts new in four cases. The `tag` of an `Element` changes, or its `beforeContent` or `afterContent` comes or goes: the content stands in other elements then. The component gets a prop it did not have before; one that was `undefined` counts as one it had. The content of an `Element` is a function that is another one with each render. And it stands in a row of a `kinetic()` stagger or group.
 
 Where Preact and React differ, `@pyreon/preact-compat` and `@pyreon/react-compat` both do as React does:
 
