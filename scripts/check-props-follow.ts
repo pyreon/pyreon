@@ -9,11 +9,15 @@
 //   - `{ ...props }`, which reads every prop. Write `mergeProps(props, { … })`.
 // The same goes for a child: `h('p', null, props.label)`. Write `() => props.label`.
 //
-// It knows the props by where they come from: a first parameter called `props` (or `…Props`), and what `splitProps`,
-// `mergeProps`, `omit` or `pick` make of it. A destructured parameter is found by `pyreon/no-props-destructure`. It does
-// not see a value on its way through a `const` (`const size = props.size`), which is how a component reads a setting.
+// It knows the props by where they come from: a first parameter that is called `props` or `…Props`, or whose type is, and
+// what `splitProps`, `mergeProps`, `omit` or `pick` make of it. It does NOT see a value on its way through a `const`
+// (`const size = props.size`, `const { size } = props`), which is how a component reads a setting.
 //
-// Static: it parses the shipped source, and runs in `validate-fast` in about a second.
+// The follow tests see that too, and more: a row of a list that keeps what it was made with, a part that follows beside a
+// part that does not. So every component that a compiled package exports is in a `*follow*.test.ts` of the package
+// (`@pyreon/test-utils/follows`), or in NOT_SWEPT with a reason.
+//
+// Static: it parses the shipped source, and runs in `validate-fast` in about two seconds.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -44,6 +48,7 @@ export const JSX_WITHOUT_COMPILER: Readonly<Record<string, { why: string; tests:
 
 /** Places that read a prop once on purpose: `file#prop`, with the reason. */
 export const READ_ONCE: Readonly<Record<string, string>> = {
+  'packages/fundamentals/calendar/src/once.ts#calendar': 'a view belongs to one calendar as long as it is on the page, and the docs say so',
   'packages/fundamentals/charts/src/engine/Chart.tsx#accessibleTable': 'decides what the chart is made of, as its interaction settings do; the docs say that they are read when it mounts',
   'packages/fundamentals/charts/src/engine/Chart.tsx#tooltip': 'an interaction setting: it decides which listeners the chart gets when it mounts, and the docs say so',
   'packages/fundamentals/form/src/form-component.tsx#form': 'a <Form> belongs to one form as long as it is on the page',
@@ -51,6 +56,13 @@ export const READ_ONCE: Readonly<Record<string, string>> = {
   'packages/ui-system/elements/src/helpers/Content/component.tsx#$contentType': 'the slot (before, content, after) that <Element> makes it for',
   'packages/ui-system/elements/src/helpers/Wrapper/component.tsx#dangerouslySetInnerHTML': 'a guard that no element reaches: one with inner HTML has no second wrapper',
   'packages/ui-system/styler/src/globalStyle.ts#...props': 'a global style is resolved once per mount, and the docs say so: a value that changes is a CSS variable',
+}
+
+/** Exported components of compiled packages that no follow test names: `folder#Name`, with the reason. */
+export const NOT_SWEPT: Readonly<Record<string, string>> = {
+  'packages/fundamentals/calendar#Handles': 'a part of the views, which are swept; it takes two functions, not values',
+  'packages/fundamentals/command#Virtual': 'the rows of a long <CommandList>, whose test turns it on with virtualizeAfter',
+  'packages/zero/zero-content#Search': 'its props are settings that are read when it mounts, and two texts that it asks for after a search',
 }
 
 interface Node {
@@ -69,6 +81,14 @@ export interface Finding {
 
 const DERIVE = new Set(['mergeProps', 'splitProps', 'omit', 'pick', '_pickProps', '_mergePropsExcept', '_mergePropsOmit', 'removeUndefinedProps'])
 const isNode = (value: unknown): value is Node => typeof value === 'object' && value !== null && typeof (value as Node).type === 'string'
+
+/** The name of the type of a parameter: `BoxProps` for `(p: BoxProps<T>)`. */
+const typeNameOf = (param: unknown): string => {
+  const type = ((param as { typeAnnotation?: { typeAnnotation?: Node } | null }).typeAnnotation)?.typeAnnotation
+
+  return type?.type === 'TSTypeReference' ? (nameOf(type.typeName) ?? '') : ''
+}
+
 const isFunction = (node: Node): boolean => /^(?:Arrow)?Function(?:Expression|Declaration)$/.test(node.type)
 
 /** `x as T`, `x!`, `(x)` and `x satisfies T` are `x`. */
@@ -105,9 +125,11 @@ function* runsWith(node: Node): Generator<Node> {
 /** The names that hold the props of a component, or a part of them. */
 function carriersOf(component: Node): Set<string> {
   const names = new Set<string>()
-  const first = (component.params as Node[] | undefined)?.[0]
+  const param = (component.params as Node[] | undefined)?.[0]
+  // `(props: P = {})` is `props`.
+  const first = param?.type === 'AssignmentPattern' ? (param.left as Node) : param
   const own = nameOf(first)
-  if (own === undefined || !/props$/i.test(own)) return names
+  if (own === undefined || !(/props$/i.test(own) || /Props$/.test(typeNameOf(first)))) return names
   names.add(own)
   for (const node of runsWith(component)) {
     if (node.type !== 'VariableDeclarator') continue
@@ -123,6 +145,12 @@ function carriersOf(component: Node): Set<string> {
   names.delete('')
 
   return names
+}
+
+const isObjectAssign = (callee: unknown): boolean => {
+  const at = bare(callee)
+
+  return at?.type === 'MemberExpression' && nameOf(at.object) === 'Object' && nameOf(at.property) === 'assign'
 }
 
 const keyOf = (property: Node): string => {
@@ -190,6 +218,12 @@ function readsOnce(component: Node): { at: Node; kind: Finding['kind']; prop: st
       const name = nameOf(node.argument)
       if (name !== undefined && carriers.has(name)) found.push({ at: node, kind: 'spread', prop: `...${name}` })
     }
+    if (node.type === 'CallExpression' && isObjectAssign(node.callee)) {
+      for (const from of (node.arguments as Node[]).slice(1)) {
+        const name = nameOf(from)
+        if (name !== undefined && carriers.has(name)) found.push({ at: from, kind: 'spread', prop: `...${name}` })
+      }
+    }
     if (node.type !== 'CallExpression' || nameOf(node.callee) !== 'h') continue
     for (const child of (node.arguments as Node[]).slice(2)) {
       const prop = readIn(child)
@@ -198,6 +232,9 @@ function readsOnce(component: Node): { at: Node; kind: Finding['kind']; prop: st
   }
   for (const object of propsObjects(component)) {
     for (const property of object.properties as Node[]) {
+      const spread = property.type === 'SpreadElement' ? bare(property.argument) : null
+      // `{ ...props.attrs }`. A spread of the props themselves is found above.
+      if (spread?.type === 'MemberExpression' && readIn(spread) !== undefined) found.push({ at: property, kind: 'spread', prop: `...props.${readIn(spread)}` })
       // An object in the props (`style: { width: props.width }`) is looked at on its own.
       if (property.type !== 'Property' || property.kind === 'get' || bare(property.value)?.type === 'ObjectExpression') continue
       const name = keyOf(property)
@@ -237,6 +274,26 @@ export function hasJsx(file: string, text: string): boolean {
   return look(parseSync(file, text).program as unknown as Node)
 }
 
+/** The components that a file exports: its functions with a capital letter. Pure: unit-tested. */
+export function componentsOf(file: string, text: string): string[] {
+  if (!file.endsWith('.tsx')) return []
+
+  return (parseSync(file, text).program.body as unknown as Node[]).flatMap((statement) => {
+    const made = statement.type === 'ExportNamedDeclaration' ? (statement.declaration as Node | null) : null
+    const name = made !== null && isFunction(made) ? nameOf(made.id) : undefined
+
+    return name !== undefined && /^[A-Z]/.test(name) ? [name] : []
+  })
+}
+
+/** The text of the follow tests of a package. */
+const followTests = (folder: string): string =>
+  ['src/tests', 'src/__tests__']
+    .map((dir) => join(folder, dir))
+    .filter((dir) => existsSync(dir))
+    .flatMap((dir) => readdirSync(dir).filter((name) => /follow.*\.test\.tsx?$/.test(name)).map((name) => readFileSync(join(dir, name), 'utf8')))
+    .join('\n')
+
 function walk(dir: string, out: string[]): void {
   for (const name of readdirSync(dir)) {
     if (/^(?:node_modules|tests|__tests__|__stories__|stories)$/.test(name)) continue
@@ -267,12 +324,15 @@ export interface Report {
   readonly files: number
   readonly reads: Finding[]
   readonly notCompiled: string[]
+  /** Exported components of compiled packages that no follow test names. */
+  readonly notSwept: string[]
   readonly problems: string[]
 }
 
 export function report(repo = REPO): Report {
   const reads: Finding[] = []
   const notCompiled: string[] = []
+  const notSwept: string[] = []
   const problems: string[] = []
   const used = new Set<string>()
   let files = 0
@@ -280,6 +340,8 @@ export function report(repo = REPO): Report {
     const all: string[] = []
     walk(join(repo, folder, 'src'), all)
     let jsx = false
+    const isCompiled = usesOwnJsx(join(repo, folder))
+    const tests = isCompiled ? followTests(join(repo, folder)) : ''
     for (const path of all) {
       const file = relative(repo, path).split(sep).join('/')
       const text = readFileSync(path, 'utf8')
@@ -290,21 +352,28 @@ export function report(repo = REPO): Report {
         if (id in READ_ONCE) used.add(id)
         else reads.push(finding)
       }
+      for (const name of isCompiled ? componentsOf(file, text) : []) {
+        const id = `${folder}#${name}`
+        if (new RegExp(`\\b${name}\\b`).test(tests)) continue
+        if (id in NOT_SWEPT) used.add(id)
+        else notSwept.push(id)
+      }
     }
     const known = JSX_WITHOUT_COMPILER[folder]
-    if (jsx && !usesOwnJsx(join(repo, folder)) && !known) notCompiled.push(folder)
-    if (known && (!jsx || usesOwnJsx(join(repo, folder)))) problems.push(`JSX_WITHOUT_COMPILER lists ${folder}, which needs no entry. Remove it.`)
+    if (jsx && !isCompiled && !known) notCompiled.push(folder)
+    if (known && (!jsx || isCompiled)) problems.push(`JSX_WITHOUT_COMPILER lists ${folder}, which needs no entry. Remove it.`)
     for (const test of known?.tests ?? []) {
       if (!existsSync(join(repo, folder, test))) problems.push(`JSX_WITHOUT_COMPILER names ${test} of ${folder}, which is not there.`)
     }
   }
   for (const id of Object.keys(READ_ONCE)) if (!used.has(id)) problems.push(`READ_ONCE lists ${id}, which reads nothing once. Remove the entry.`)
+  for (const id of Object.keys(NOT_SWEPT)) if (!used.has(id)) problems.push(`NOT_SWEPT lists ${id}, which needs no entry. Remove it.`)
 
-  return { files, reads, notCompiled, problems }
+  return { files, reads, notCompiled, notSwept, problems }
 }
 
 function main(): void {
-  const { files, reads, notCompiled, problems } = report()
+  const { files, reads, notCompiled, notSwept, problems } = report()
   if (files === 0) problems.push('it scanned NO files: the scan is broken, not clean')
   for (const folder of notCompiled) {
     problems.push(
@@ -312,8 +381,11 @@ function main(): void {
         'vl-tools.config.mjs (`.agents/rules/architecture.md`, "The JSX of our own packages").',
     )
   }
+  for (const id of notSwept) {
+    problems.push(`${id} is in no follow test. Give it a sample for each prop (\`@pyreon/test-utils/follows\`), or name the reason in NOT_SWEPT.`)
+  }
   for (const { file, line, kind, prop, text } of reads) {
-    const fix = kind === 'spread' ? 'write `mergeProps(…)` or `splitProps(…)`' : kind === 'child' ? 'write the child as a function' : `write \`${prop}: () => …\``
+    const fix = kind === 'spread' ? 'write `mergeProps(…)` or `splitProps(…)`, or a function for each attribute' : kind === 'child' ? 'write the child as a function' : `write \`${prop}: () => …\``
     problems.push(`${file}:${line} reads a prop once, ${fix}, or name the reason in READ_ONCE:  ${text}`)
   }
   if (problems.length === 0) {
