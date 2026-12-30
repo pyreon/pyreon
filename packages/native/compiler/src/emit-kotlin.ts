@@ -12007,9 +12007,8 @@ function emitKotlinSignalRead(e: ExprIR): string {
   // `<Image src={() => url()} />`) must READ the value, not emit a Kotlin
   // lambda `{ url }` (→ `model = { url }`, which Coil renders wrong).
   // Idempotent for the callers that already pre-unwrap.
-  const expr = unwrapAccessorArrow(e)
-  if (expr.kind === 'identifier') return kotlinIdent(expr.name)
-  return emitKotlinExpr(expr, 0)
+  // A bare name is read as everywhere else — see emit-swift's emitSwiftSignalRead.
+  return emitKotlinExpr(unwrapAccessorArrow(e), 0)
 }
 
 function extractStaticText(children: ChildIR[]): string | null {

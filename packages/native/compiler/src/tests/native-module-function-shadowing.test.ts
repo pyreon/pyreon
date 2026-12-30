@@ -209,6 +209,38 @@ export function Sum(props: { total: number }) { return <Text>{add(1)}{total}{pro
     for (const target of ['swift', 'kotlin'] as const) expect(out[target].entry, target).toMatch(/__pyreonFn_total[)}].*\btotal[)}]/)
   })
 
+  it('a list and a condition, given to an element by name', () => {
+    const out = compile(
+      {
+        'App.tsx': `import { For, Show } from '@pyreon/core'
+${HEAD}const items = ['a', 'b']
+const wide = true
+const open = signal(false)
+export function List(props: { items: string[]; wide: boolean }) {
+  return (
+    <Stack>
+      <For each={items} by={(i) => i}>{(i) => <Text>{i}</Text>}</For>
+      <For each={props.items} by={(i) => i}>{(i) => <Text>{i}</Text>}</For>
+      <Show when={wide}><Text>{props.wide ? 'a' : 'b'}</Text></Show>
+      <Show when={open}><Text>open</Text></Show>
+    </Stack>
+  )
+}
+export function App() { return <Press onPress={() => open.set(true)}><List items={['c']} wide={false} /></Press> }
+`,
+      },
+      'App.tsx',
+    )
+    expect(out.swift.entry).toContain('ForEach(__pyreonFn_items, id: \\.self)')
+    expect(out.swift.entry).toContain('ForEach(items, id: \\.self)')
+    expect(out.swift.entry).toContain('if __pyreonFn_wide {')
+    expect(out.swift.entry).toMatch(/if PyreonModuleState_\w+\.shared\.open \{/)
+    expect(out.kotlin.entry).toContain('items(__pyreonFn_items, key = { it })')
+    expect(out.kotlin.entry).toContain('items(items, key = { it })')
+    expect(out.kotlin.entry).toContain('if (__pyreonFn_wide) {')
+    expect(out.kotlin.entry).toMatch(/if \(PyreonModuleState_\w+\.open\) \{/)
+  })
+
   it('shared state, read and written', () => {
     const out = compile(
       {

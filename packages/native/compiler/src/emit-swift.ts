@@ -13564,13 +13564,9 @@ function emitSwiftSignalRead(e: ExprIR): string {
   // unwrapping HERE makes the un-pre-unwrapped callers (Image src) correct too
   // and removes the "caller must remember to unwrap" footgun. Idempotent —
   // unwrapAccessorArrow returns a non-arrow unchanged.
-  const expr = unwrapAccessorArrow(e)
-  // In Pyreon JSX, a bare identifier in a prop position like `when={visible}`
-  // refers to the signal accessor. In Swift, the @State variable is read by
-  // name. So `visible` → `visible`. Keyword-escape via `swiftIdent` —
-  // a user-defined signal named `class` should emit as `` `class` ``.
-  if (expr.kind === 'identifier') return swiftIdent(expr.name)
-  return emitSwiftExpr(expr, 0)
+  // A bare name (`when={visible}`) is read as everywhere else: a signal by its name, shared state through its class, a
+  // module constant beside a prop of its name through the alias.
+  return emitSwiftExpr(unwrapAccessorArrow(e), 0)
 }
 
 /** Extract a static text body if all children are JSXText / single text child. */
