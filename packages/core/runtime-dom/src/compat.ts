@@ -51,7 +51,7 @@ export {
 } from './compat-instance'
 export { rootKids } from './compat-kind'
 export { isPlainFunction } from './compat-props'
-export { setUp } from './compat-run'
+export { runAgain, setUp } from './compat-run'
 export { showValue } from './compat-field'
 export type {
   AriaOf,

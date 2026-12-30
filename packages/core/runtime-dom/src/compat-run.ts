@@ -408,3 +408,20 @@ export function startHooks(x: CompatInstance): void {
   if (x.dead) stop()
   else x.stops = stop
 }
+
+/** On a server the output of a body that waits is the promise of the next one: this is that one. */
+export function runAgain(x: CompatInstance): VNodeChild {
+  x.waits = false
+  let out: VNodeChild
+  const hooks = _hooksOfRun(() => {
+    try {
+      out = x.render(x, { ...x.props })
+    } catch (err) {
+      if (!x.waits) throw err
+      out = x.out
+    }
+  })
+  if (x.waits) endRun(x, hooks)
+
+  return out
+}

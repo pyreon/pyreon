@@ -12,14 +12,14 @@ import {
   SuspenseBoundaryContext,
   useContext as coreUseContext,
 } from '@pyreon/core'
-import { _hooksOfRun, type HostVNode, isNativeCompat, shallowEqualProps } from '@pyreon/core/compat'
+import { type HostVNode, isNativeCompat, shallowEqualProps } from '@pyreon/core/compat'
 import { _createVNode, _isFlowControl, _isVNode, _takesUpdateErrors, ErrorBoundaryContext } from '@pyreon/core/internal'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { hostVNode } from './compat-dom'
 import { type CompatEffect, endEffect, INSERTION, LAYOUT, PASSIVE } from './compat-effects'
 import { ANSWER, compatComponent, type CompatInstance, type CompatState } from './compat-instance'
 import { rootKids } from './compat-kind'
-import { endRun, keep, type Keeper } from './compat-run'
+import { keep, type Keeper, runAgain } from './compat-run'
 import type {
   ComponentType,
   DependencyList,
@@ -579,22 +579,10 @@ export function use<T>(resource: CompatContext<T> | Context<T> | PromiseLike<T>)
   throw answer
 }
 
-/** On a server the output of a body that waits is the promise of the next one. */
 function bodyAgain(x: CompatInstance): VNodeChild {
-  x.waits = false
   startAfresh(x)
-  let out: VNodeChild
-  const hooks = _hooksOfRun(() => {
-    try {
-      out = x.render(x, { ...x.props })
-    } catch (err) {
-      if (!x.waits) throw err
-      out = x.out
-    }
-  })
-  if (x.waits) endRun(x, hooks)
 
-  return out
+  return runAgain(x)
 }
 
 // ─── Stores ──────────────────────────────────────────────────────────────────

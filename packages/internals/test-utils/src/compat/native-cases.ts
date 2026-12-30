@@ -17,7 +17,7 @@ import {
 } from '@pyreon/core'
 import { _showsChildren } from '@pyreon/core/internal'
 import { computed, effect, resetScope, signal } from '@pyreon/reactivity'
-import { KeepAlive, Transition } from '@pyreon/runtime-dom'
+import { KeepAlive, mount, Transition } from '@pyreon/runtime-dom'
 import type { FunctionComponent } from '@pyreon/runtime-dom/compat'
 import { renderToString } from '@pyreon/runtime-server'
 import { describe, expect, it } from 'vitest'
@@ -35,6 +35,29 @@ export interface PyreonParts {
 export function nativeCases(layer: CompatLayer & PyreonParts): void {
   const { act, createPortal, ErrorBoundary, h, hydrate, memo, root, Suspense, useEffect, useRef, useState } = layer
   const { page, a, div, html, show } = stage(layer)
+
+  it('a ref and a layout effect find their element in the document, also inside an element of Pyreon', async () => {
+    const { useLayoutEffect } = layer
+    function Field({ name }: { name: string }): VNode {
+      const input = useRef<HTMLInputElement>(null)
+      const [ready, setReady] = useState(false)
+      useLayoutEffect(() => {
+        page.log.push(`${name} ${input.current?.isConnected}`)
+        setReady(true)
+      }, [])
+
+      return h('input', { ref: input, title: `ready ${ready}` })
+    }
+    let stop!: () => void
+    await act(() => {
+      stop = mount(coreH('section', null, h(Field, { name: 'a' }), coreH('p', null, h(Field, { name: 'b' }))), page.el)
+      page.log.push('mounted')
+    })
+    expect(page.log).toEqual(['a true', 'b true', 'mounted'])
+    expect([...page.el.querySelectorAll('input')].map((input) => input.title)).toEqual(['ready true', 'ready true'])
+    stop()
+    expect(page.el.innerHTML).toBe('')
+  })
 
   describe('a component keeps its instance below a component of Pyreon', () => {
     const Tab: ComponentFn = nativeCompat(((props: { open: () => boolean; children?: VNodeChild }) =>

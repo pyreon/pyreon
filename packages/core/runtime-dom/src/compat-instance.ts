@@ -57,6 +57,7 @@ import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
 import { endHooks, endRun, nameOf, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
+import { whenBuilt } from './on-mount'
 import { clearContent } from './portal-targets'
 import { releaseRef } from './teardown'
 
@@ -97,8 +98,24 @@ export function queueEffect(e: CompatEffect): void {
   wake()
 }
 
-/** Run `fn` as part of one pass; the outermost pass commits its effects and refs. */
-function pass<T>(fn: () => T): T {
+/** The DOM is in place: the effects and refs of the pass. */
+function commit(): void {
+  runUntracked(() => {
+    // What a new component waits for is done before its first effects.
+    for (const x of dirty) while (x.turn?.());
+    runQueue(INSERTION)
+    runQueue(LAYOUT)
+  })
+  // An effect that sets state in every run goes on forever, as in the
+  // original, but it must not hold the page up.
+  if (queues[PASSIVE].length) {
+    if (++turns % 50) queueMicrotask(runPassive)
+    else setTimeout(runPassive)
+  }
+}
+
+/** Run `fn` as part of one pass; the outermost pass commits its effects and refs. `when`: a mount below a Pyreon element waits for that. */
+function pass<T>(fn: () => T, when: (commit: () => void) => void = (run) => run()): T {
   depth++
   try {
     return runUntracked(fn)
@@ -107,18 +124,7 @@ function pass<T>(fn: () => T): T {
       // One that wrote a state and threw may be gone by now.
       for (const x of later) if (!x.dead) dirty.add(x)
       later.clear()
-      runUntracked(() => {
-        // What a new component waits for is done before its first effects.
-        for (const x of dirty) while (x.turn?.());
-        runQueue(INSERTION)
-        runQueue(LAYOUT)
-      })
-      // An effect that sets state in every run goes on forever, as in the
-      // original, but it must not hold the page up.
-      if (queues[PASSIVE].length) {
-        if (++turns % 50) queueMicrotask(runPassive)
-        else setTimeout(runPassive)
-      }
+      when(commit)
     }
   }
 }
@@ -479,7 +485,7 @@ class Slot extends Live {
           const ours = parent.insertBefore(document.createElement('i'), at)
           queueMicrotask(() => ours.remove())
         }
-      })
+      }, whenBuilt)
 
       return [end, at]
     } finally {
@@ -520,7 +526,7 @@ function keep(s: Slot, open: Comment, close: Comment, h: Hydrate, [, next, walki
       }
       open.remove()
       close.remove()
-    })
+    }, whenBuilt)
   if (!s.x!.waits) s.t()
 
   return after
