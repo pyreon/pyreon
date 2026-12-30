@@ -1,5 +1,5 @@
 import type { NativeItem, VNodeChild } from '@pyreon/core'
-import { NATIVE_MARK } from '@pyreon/core/internal'
+import { _serverParts, NATIVE_MARK } from '@pyreon/core/internal'
 import { clearContent, isPortalStart } from './portal-targets'
 import { _markServerText, rangeText, reportTextWrite } from './hydration-debug'
 import { tplAdoptVerify, type TplHoles } from './hydration-plan'
@@ -77,22 +77,28 @@ export function _setHydrationActive(v: boolean): boolean {
 }
 
 /**
- * Keep `_tpl` deferring until the returned release runs: called by hydration
- * for an async component whose output is still pending. The release is
- * idempotent, and hydration calls it on every settle path and on unmount, so a
- * hold cannot outlive its component (a promise that never settles holds until
- * the component unmounts; deferral is only slower then, never wrong).
+ * Hydration calls it for a part of the server's page whose code is still pending, and the result on every settle path and
+ * on unmount: only the first call counts, so a hold cannot outlive its part. `tpl` is 1 for an async component: it also keeps
+ * `_tpl` deferring until then (a promise that never settles holds until the component unmounts; deferral is only slower
+ * then, never wrong).
  */
-export function _holdTplDeferral(): () => void {
-  _asyncPending++
-  _hydrationActive = true
-  let held = true
+export function _holdServerPart(tpl: 0 | 1): () => void {
+  let held = 1
+  const count = (by: number): void => {
+    _asyncPending += by * tpl
+    _hydrationActive = _hydration.walks || _asyncPending > 0
+    _serverParts.waiting += by
+    const { done } = _serverParts
+    if (_serverParts.waiting || !done) return
+    _serverParts.done = undefined
+    done()
+  }
+  count(1)
 
   return () => {
-    if (!held) return
-    held = false
-    _asyncPending--
-    _hydrationActive = _hydration.walks || _asyncPending > 0
+    const by = held
+    held = 0
+    count(-by)
   }
 }
 

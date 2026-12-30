@@ -33,6 +33,7 @@ const RENDERER = [
   'reportStreamContained',
   'streamErrorBoundary',
   'streamSuspenseBoundary',
+  'writeBeforePart', // only asks whether a late boundary is rendered
 ]
 
 const dir = new URL('../', import.meta.url)
