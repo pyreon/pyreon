@@ -11,9 +11,6 @@ import { Virtual } from './virtual-list'
 export { CommandEmpty, CommandError, CommandGroup, CommandItem, CommandLoading, CommandShortcut, Highlight, usePalette } from './parts'
 export type { CommandErrorProps, CommandGroupProps, CommandItemProps, HighlightProps } from './parts'
 
-// This file is published without Pyreon's compiler: `class={props.class}` and `<Part {...props} />` would read the props once.
-// So a prop is read in a function, and a component hands its props on with `h(Part, props)`.
-
 /** Hidden from sight, still read by screen readers. */
 const VISUALLY_HIDDEN = 'position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0'
 

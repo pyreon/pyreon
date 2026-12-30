@@ -781,10 +781,12 @@ describe('the parts on their own', () => {
   })
 
   it('Highlight wraps each matched run in a mark, keeping the text between and after', () => {
+    // Without the comment that marks the place of a text that can change.
+    const html = (root: HTMLElement) => root.innerHTML.replace(/<!--.*?-->/g, '')
     const root = render(<Highlight text="open file" ranges={[[0, 2], [5, 7]]} markClass="hit" />)
-    expect(root.innerHTML).toBe('<mark class="hit">op</mark>en <mark class="hit">fi</mark>le')
+    expect(html(root)).toBe('<mark class="hit">op</mark>en <mark class="hit">fi</mark>le')
     const plain = render(<Highlight text="abc" ranges={[[1, 3]]} />)
-    expect(plain.innerHTML).toBe('a<mark class="pcmd-mark">bc</mark>')
+    expect(html(plain)).toBe('a<mark class="pcmd-mark">bc</mark>')
   })
 
   it('CommandShortcut shows its shortcut or its children', () => {

@@ -1,9 +1,10 @@
 /**
  * Every prop of the parts of the palette follows a value that changes after mount: the page then looks like a page
  * mounted with the new value, written as JSX (through the real compiler) and with `h()` (`@pyreon/test-utils/follows`).
+ * `<CommandPalette>` has a file of its own, `palette-follows.test.ts`.
  */
 import { h } from '@pyreon/core'
-import type { ComponentFn, Props } from '@pyreon/core'
+import type { ComponentFn } from '@pyreon/core'
 import { follows, type Samples, summary } from '@pyreon/test-utils/follows'
 import { expect, it } from 'vitest'
 import { createCommands } from '../commands'
@@ -20,13 +21,12 @@ import {
   type CommandListProps,
   CommandLoading,
   CommandPalette,
-  type CommandPaletteProps,
   CommandShortcut,
   Highlight,
   type HighlightProps,
 } from '../components'
 import { createPalette } from '../palette'
-import type { PaletteOptions, ResultItem } from '../palette-types'
+import type { ResultItem } from '../palette-types'
 
 const commands = createCommands()
 
@@ -110,35 +110,4 @@ it('<CommandList>', async () => {
     rowHeight: { values: [40, 60], with: { virtualizeAfter: 0 } },
   }
   expect(await sweep(inPalette(CommandList), list)).toEqual([])
-})
-
-it('<CommandPalette>', async () => {
-  const options = 'an option of createPalette, read when the palette is made'
-  const samples: Samples<Omit<CommandPaletteProps, keyof PaletteOptions>> & Record<keyof PaletteOptions, string> = {
-    ...word,
-    palette: 'the palette that it shows, provided once',
-    panelClass: ['one', 'two'],
-    virtualizeAfter: [0, 300],
-    rowHeight: { values: [40, 60], with: { virtualizeAfter: 0 } },
-    dir: 'set on the dialog when the palette opens',
-    commands: options,
-    hotkey: options,
-    placeholder: options,
-    label: options,
-    messages: options,
-    onOpenChange: options,
-    filter: options,
-    emptyQuery: options,
-    showDisabled: options,
-    debounceMs: options,
-    pageSize: options,
-    restoreFocus: options,
-  }
-  const open: ComponentFn = (props) => {
-    const palette = createPalette({ commands, hotkey: false })
-    palette.open()
-
-    return h(CommandPalette, Object.defineProperties({ palette }, Object.getOwnPropertyDescriptors(props)) as Props)
-  }
-  expect(await sweep(open, samples as Samples<CommandPaletteProps>)).toEqual([])
 })

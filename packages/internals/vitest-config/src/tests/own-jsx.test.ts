@@ -7,6 +7,7 @@ import { ownJsxInTests } from '../own-jsx.ts'
 const REPO = resolve(import.meta.dirname, '../../../../..')
 const listed = packagesWithOwnJsx(REPO)
 const source = "export const Row = (props) => <div class={props.class ?? 'row'} />\n"
+
 const plugin = ownJsxInTests(REPO) as unknown as {
   name: string
   transform: { filter: { id: RegExp }; handler: (code: string, id: string) => Promise<{ code: string } | null> }
