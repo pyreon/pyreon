@@ -1,5 +1,7 @@
 ---
 '@pyreon/native-compiler': minor
+'@pyreon/native-runtime-swift': patch
+'@pyreon/native-runtime-kotlin': patch
 ---
 
 Every loop and assignment gives the web's value on iOS and Android: `for` with any start, test and step, labels on every loop, `for…of` with a pattern and over the pairs of a `Map`, `list.entries()` and `Object.entries(record)`, `for…in` over a record, functions declared inside a function, nested patterns in a function body, `x = v` used as a value, `[a, b] = [b, a]`, `**=`, `??=`, `||=`, `&&=`, the bit operators, and `Object.is`. `Object.keys`, `Object.values` and `Object.entries` also take an object that is written out in the function. A loop asks for its limit before each turn, as on the web, unless nothing in the turn can change it. A `var` of a loop can be read after it, and a `case` without a `break` runs on into the next one.
