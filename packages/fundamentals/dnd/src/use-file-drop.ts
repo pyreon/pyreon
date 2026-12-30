@@ -3,6 +3,7 @@ import { monitorForExternal } from '@atlaskit/pragmatic-drag-and-drop/adapter/mo
 import { containsFiles } from '@atlaskit/pragmatic-drag-and-drop/utils/contains-files'
 import { getFiles } from '@atlaskit/pragmatic-drag-and-drop/utils/get-files'
 import { batch, isServer, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { bindElement } from './element-binding'
 
 /** Why a dropped file was not delivered to `onDrop`. */
@@ -80,6 +81,10 @@ function matchesAccept(file: File, accept: string[]): boolean {
 export function useFileDrop(options: UseFileDropOptions): UseFileDropResult {
   if (isServer) return { isOver: () => false, isDraggingFiles: () => false, ref: () => {} }
 
+  return _lastingWith(useFileDrop, options, makeFileDrop)
+}
+
+function makeFileDrop(options: UseFileDropOptions, now: () => UseFileDropOptions): UseFileDropResult {
   const isOver = signal(false)
   const isDraggingFiles = signal(false)
 
@@ -144,7 +149,7 @@ export function useFileDrop(options: UseFileDropOptions): UseFileDropResult {
     }
   }
 
-  const { ref } = bindElement('useFileDrop', options.element, register)
+  const { ref } = bindElement('useFileDrop', now, register)
 
   return { isOver, isDraggingFiles, ref }
 }

@@ -274,9 +274,15 @@ test.describe('islands-only pages under the dev server (HMR)', () => {
 
 // `fixture-islands-locale`: islands-only pages with `zero({ i18n })`, built as
 // an SSG site (the fourth web server of the config). No router runs on these
-// pages, so the island root provides the locale of the URL.
+// pages, so the island root provides the locale of the URL. Its index.html has
+// none of the placeholder comments.
 test.describe('islands-only pages with zero({ i18n })', () => {
   const site = 'http://localhost:5219'
+
+  test('index.html without placeholder comments: the head tags and the page stand in their places', async ({ request }) => {
+    const html = await (await request.get(`${site}/price`)).text()
+    expect(html).toMatch(/<meta name="pyreon-hydrate" content="islands">[^]*<\/head>[^]*<div id="app">[^]*data-testid="price"[^]*<\/body>\s*<\/html>\s*$/)
+  })
 
   for (const [path, locale] of [['/price', 'en'], ['/de/price', 'de'], ['/ar/price', 'ar']] as const) {
     test(`${path}: the first client render of the island is its server HTML, and no router loads`, async ({ page, request }) => {

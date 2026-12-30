@@ -1086,6 +1086,7 @@ export function runtimeEndpoint(
     '  return v === undefined || Object.keys(v).length === 0',
     '}',
     ...(lossless ? runtimeKeySafe() : []),
+    ...runtimeBodyKey(lossless),
     '',
     'export const api = {',
     '  /**',
@@ -1123,9 +1124,11 @@ export function runtimeEndpoint(
     '    const kind: ResponseKind = config?.responseType ?? "json"',
     '    const prefix: EndpointKey = KEY_SCOPE === undefined ? [method, path] : [KEY_SCOPE, method, path]',
     '',
-    '    const buildKey = (args?: EndpointArgs): EndpointKey => {',
-    '      if (isEmpty(args?.params) && isEmpty(args?.query)) return prefix',
-    '      const scope: Record<string, unknown> = {}',
+    '    const bodyOf = (args?: EndpointArgs) => args && bodyScope(args, config?.formEncoding)',
+    '',
+    '    const buildKey = (args: EndpointArgs | undefined, body = bodyOf(args)): EndpointKey => {',
+    '      if (isEmpty(args?.params) && isEmpty(args?.query) && !body) return prefix',
+    '      const scope: Record<string, unknown> = { ...body }',
     ...(lossless
       ? [
           '      if (args?.params !== undefined && !isEmpty(args.params)) scope.params = keySafeScope(args.params)',
@@ -1188,16 +1191,29 @@ export function runtimeEndpoint(
     '    }',
     '',
     '    const key = Object.assign((args?: EndpointArgs) => buildKey(args), { prefix })',
+    '    let warnedBody = false',
     '',
     '    return Object.assign(call, {',
     '      method,',
     '      path,',
     '      errors: config?.errors,',
     '      key,',
-    '      query: (args?: EndpointArgs, options?: { key?: ((base: EndpointKey) => EndpointKey) | undefined }) => ({',
-    '        queryKey: options?.key ? options.key(buildKey(args)) : buildKey(args),',
-    '        queryFn: ({ signal }: { signal: AbortSignal }) => call({ ...args, signal }),',
-    '      }),',
+    '      query: (args?: EndpointArgs, options?: { key?: ((base: EndpointKey) => EndpointKey) | undefined }) => {',
+    '        const body = bodyOf(args)',
+    '        if (process.env.NODE_ENV !== "production" && body === null && !options?.key && !warnedBody) {',
+    '          warnedBody = true',
+    '          console.warn(',
+    '            `[lathe] the body of "${method} ${path}" is not in its query key, because a file, a stream or bytes cannot be compared. ` +',
+    '              "Two queries that send different bodies share one answer. Name what makes the body different: " +',
+    '              "`endpoint.query(args, { key: (base) => [...base, { file: id }] })`.",',
+    '          )',
+    '        }',
+    '        const base = buildKey(args, body)',
+    '        return {',
+    '          queryKey: options?.key ? options.key(base) : base,',
+    '          queryFn: ({ signal }: { signal: AbortSignal }) => call({ ...args, signal }),',
+    '        }',
+    '      },',
     '      mutation: (options?: {',
     '        invalidates?: readonly { readonly key: { readonly prefix: EndpointKey } }[]',
     '      }) => ({',
@@ -1226,6 +1242,45 @@ export function runtimeEndpoint(
  * passes it, an own strict parser elsewhere. A bigint is encoded as JSON
  * NUMBER text (`JSON.rawJSON`, or a counted placeholder swap).
  */
+/**
+ * `@pyreon/http`'s `body-key.ts`, ported: a query key holds the body that is
+ * sent. Held to the same examples as the original (`body-key-vectors.json`) by
+ * `adapter-url-parity.test.ts`.
+ */
+function runtimeBodyKey(lossless: boolean): string[] {
+  return [
+    '',
+    '// For the development warning in `query()`: a project may not have the types of Node.',
+    'declare const process: { env: { NODE_ENV?: string } }',
+    '',
+    '/** The body as it stands in a query key: nothing without one, `null` for one that cannot be compared. */',
+    'function bodyScope(args: EndpointArgs, encoding: Readonly<Record<string, FormFieldEncoding>> | undefined): Record<string, unknown> | null | undefined {',
+    '  try {',
+    '    if (args.json !== undefined) {',
+    `      const text = ${lossless ? 'stringifyJsonLossless' : 'JSON.stringify'}(args.json)`,
+    ...(lossless
+      ? ['      // The text, with every digit.', '      return { jsonText: text }']
+      : [
+          '      // A query client drops a field named `__proto__` when it compares keys, so the text stands for it.',
+          "      return text.includes('\"__proto__\"') ? { jsonText: text } : { json: JSON.parse(text) }",
+        ]),
+    '    }',
+    '    if (args.form !== undefined) return { form: encodeForm(args.form, encoding).toString() }',
+    '    if (args.multipart !== undefined) {',
+    '      const fields: [string, unknown][] = []',
+    '      encodeMultipart(args.multipart).forEach((value, name) => fields.push([name, value]))',
+    '      return fields.every(([, value]) => typeof value === "string") ? { multipart: fields } : null',
+    '    }',
+    '    if (args.body === undefined || args.body === null) return undefined',
+    '    return typeof args.body === "string" ? { body: args.body } : null',
+    '  } catch {',
+    "    // The request rejects with the encoder's own error.",
+    '    return null',
+    '  }',
+    '}',
+  ]
+}
+
 /**
  * `@pyreon/http`'s `keySafeScope`, ported: a cache key with every `bigint`
  * replaced by its digits. `@pyreon/query` hashes a key with `JSON.stringify`,

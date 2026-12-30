@@ -1317,6 +1317,58 @@ fun main() {
         PyreonDeepLink.reset()
     }
 
+    // The order of the web router (#5372), on every way to a page: the global
+    // guards (of the config, appended, added), then the `beforeEnter` of each
+    // matched route, parent first. The first refusal ends it. Twin of the Swift
+    // router's testEveryWayToAPageRunsTheGuardsInOneOrder.
+    runTest("every way to a page runs the guards in one order") {
+        val page = "/admin/users"
+        val atLaunch = listOf("config", "parent", "child")
+        val later = listOf("config", "appended", "added", "parent", "child")
+        val tabs = listOf(PyreonRouterTab("feed", "/feed"), PyreonRouterTab("users", page))
+        class Way(
+            val name: String,
+            // The guards that can be there when the page is asked for.
+            val steps: List<String>,
+            val tabs: List<PyreonRouterTab> = emptyList(),
+            val link: String? = null,
+            val go: (PyreonRouter) -> Unit = {},
+        )
+        val ways = listOf(
+            Way("push", later) { it.push(page) },
+            Way("replace", later) { it.replace(page) },
+            Way("a link to the running app", later) { PyreonDeepLink.receive(page) },
+            Way("a tab", later, tabs) { it.selectTab("users") },
+            Way("a link that launches the app", atLaunch, link = page),
+            Way("the root page", atLaunch, tabs.takeLast(1)),
+        )
+        for (way in ways) {
+            for (refusing in way.steps + null) {
+                val calls = mutableListOf<String>()
+                val step = { name: String ->
+                    { path: String ->
+                        if (path == page) calls.add(name)
+                        path != page || name != refusing
+                    }
+                }
+                PyreonDeepLink.reset()
+                way.link?.let { PyreonDeepLink.receive(it) }
+                val users = RouteRecord(path = page, component = {}, beforeEnter = step("child"))
+                val admin = RouteRecord(path = "/admin", component = {}, beforeEnter = step("parent"), children = listOf(users))
+                val r = PyreonRouter(routes = listOf(admin), tabs = way.tabs, beforeEach = listOf<(String) -> Boolean>(step("config")))
+                r.beforeEachGuards.add(step("appended"))
+                r.addBeforeEach(step("added"))
+                way.go(r)
+
+                val what = "${way.name}, refused by ${refusing ?: "nobody"}"
+                val ran = if (refusing == null) way.steps else way.steps.take(way.steps.indexOf(refusing) + 1)
+                expectEq(calls.toList(), ran, what)
+                expectEq(r.currentPath == page && !r.rootRefused(), refusing == null, what)
+            }
+        }
+        PyreonDeepLink.reset()
+    }
+
     // Guards and hooks receive the path the page is chosen by, however the URL
     // is written and however it arrives.
     runTest("guards and hooks receive the path the page is chosen by") {

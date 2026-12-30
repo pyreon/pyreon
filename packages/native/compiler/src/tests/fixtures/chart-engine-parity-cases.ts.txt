@@ -115,6 +115,39 @@ export function c_layout_graph(): string {
   return l.nodes.map((n) => r3(n.at.x) + '/' + r3(n.at.y)).join(',')
 }
 
+export function c_layout_graph_force(): string {
+  const nodes: GraphNode[] = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }]
+  const links: GraphLink[] = [{ source: 'a', target: 'b' }, { source: 'b', target: 'c' }, { source: 'a', target: 'd' }]
+  const l = layoutGraph(nodes, links, { x: 10.0, y: 20.0, w: 360.0, h: 240.0 }, { layout: 'force' })
+  return l.nodes.map((n) => r3(n.at.x) + '/' + r3(n.at.y)).join(',')
+}
+
+/** Which way a name runs and from where. A command's `at` is optional in the native struct, hence the fallback. */
+function nameText(c: DrawCmd): string {
+  const p: Pt = c.at ?? { x: 0.0, y: 0.0 }
+  return c.align + ' ' + r3(p.x)
+}
+
+export function c_graph_names(): string {
+  // Room on the right, room only on the left, room on neither side.
+  const nodes: GraphNode[] = [
+    { id: 'a', name: 'North', x: 0.0, y: 0.0 },
+    { id: 'b', name: 'Customer retention', x: 1.0, y: 1.0 },
+    { id: 'c', name: 'Customer retention and support in the north', x: 0.6, y: 2.0 },
+  ]
+  const box: Rect = { x: 10.0, y: 20.0, w: 200.0, h: 100.0 }
+  const options: GraphOptions = { layout: 'none', showLabels: true }
+  return renderGraph(layoutGraph(nodes, [], box, options), box, options).filter((c) => c.kind === 'text').map((c) => nameText(c)).join(',')
+}
+
+/** The names of points on a map of 20 by 10 degrees, 200 px wide: room on the right, room only on the left, and a point that was moved out of the map. */
+export function c_map_names(): string {
+  const land: GeoShape = { name: 'land', rings: [[{ x: 0.0, y: 0.0 }, { x: 20.0, y: 0.0 }, { x: 20.0, y: 10.0 }, { x: 0.0, y: 10.0 }, { x: 0.0, y: 0.0 }]] }
+  const points: GeoOverlayPoint[] = [{ name: 'Port', lon: 2.0, lat: 5.0 }, { name: 'Port of the north', lon: 14.0, lat: 5.0 }, { name: 'Port of the east', lon: 20.0, lat: 5.0 }]
+  const layout = layoutGeoShapes([land], { x: 10.0, y: 20.0, w: 200.0, h: 100.0 }, { padding: 0.0, panX: 20.0 })
+  return renderGeoOverlayPoints(layout, points, { showLabels: true }).filter((c) => c.kind === 'text').map((c) => nameText(c)).join(',')
+}
+
 export function c_heat_grid(): string {
   const g = buildHeatGrid(['a', 'b'], ['x', 'y', 'z'], [0.0, 1.0, 1.0], [0.0, 2.0, 1.0], [1.0, 5.0, 3.0])
   return String(g.cells.length) + '|' + r3(g.min) + ':' + r3(g.max)
@@ -195,6 +228,32 @@ export function c_heat_render_and_hit(): string {
   return String(cmds.length) + '|' + hits.map((h) => String(h)).join(',')
 }
 
+/** The rule for names under a plot: enough room, too little for upright names, too little for slanted ones, the other modes, and names at places of their own. */
+export function c_fit_names(): string {
+  const names = ['Customer retention', 'Warehouse', 'Payment service', 'Support', 'Quarterly report', 'Logistics']
+  const wide = (t: string, s: Double): Double => t.length * s * 0.5
+  const show = (f: NameFit): string => [f.rotate, f.slantH, f.left].map((v) => r3(v)).join('/') + '/' + String(f.every)
+  const fit = (room: Double, mode: string, at: Double[]): NameFit => fitNames({ names: names, at: at, left: 20.0, room: room, fontSize: 11.0, mode: mode }, wide)
+  return [
+    fit(900.0, 'auto', []),
+    fit(300.0, 'auto', []),
+    fit(50.0, 'auto', []),
+    fit(300.0, 'thin', []),
+    fit(50.0, 'all', []),
+    fit(300.0, 'rotate', [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]),
+  ].map((f) => show(f)).join(',')
+}
+
+export function c_fit_rows(): string {
+  return [fitRows(5, 100.0, 11.0), fitRows(24, 177.0, 11.0), fitRows(200, 177.0, 11.0), fitRows(0, 177.0, 11.0), fitRows(5, 0.0, 11.0)].map((k) => String(k)).join(',')
+}
+
+export function c_heat_plot_with_slanted_names(): string {
+  const grid = buildHeatGrid(['Customer retention', 'Warehouse', 'Payment service'], ['Mon', 'Tue'], [0.0, 1.0, 2.0], [0.0, 1.0, 0.0], [1.0, 5.0, 3.0])
+  const p = heatPlotFor(grid, 160.0, 200.0, 11.0, (t: string, s: Double): Double => t.length * s * 0.5)
+  return [p.x, p.y, p.w, p.h].map((v) => r3(v)).join(',')
+}
+
 export function c_view_annotation(): string {
   const a = viewAnnotation({ x: 10.0, y: 100.0, xFrom: 1.0, xTo: -1.0 }, 'log', 1.0, true)
   const show = (v: Double | undefined): string => (v === undefined ? 'u' : isFiniteNumber(v) ? r3(v) : 'gap')
@@ -223,8 +282,36 @@ function halfGrown(kind: string, horizontal: boolean, b: Double): string {
   return renderChart(spec, (t: string, s: Double): Double => 10.0).filter((c) => c.kind === 'rect').map((c) => rectText(c)).join(' ')
 }
 
+/** The finished bars of a chart with only negative values: -100 is full, -50 is half, both from zero. */
+function negativeBars(kind: string, horizontal: boolean): string {
+  const series: Series[] = [{ kind: kind, label: 'a', values: [-100.0, -50.0], color: '#111', width: 1.0, radius: 1.0 }]
+  const spec: ChartSpec = { width: 400.0, height: 300.0, series: series, categories: ['p', 'q'], theme: defaultTheme, showXAxis: false, showYAxis: false, showGrid: false, horizontal: horizontal }
+  return renderChart(spec, (t: string, s: Double): Double => 10.0).filter((c) => c.kind === 'rect').map((c) => rectText(c)).join(' ')
+}
+
+export function c_negative_bars(): string {
+  return negativeBars('bars', false) + '|' + negativeBars('bars', true) + '|' + negativeBars('grouped', false) + '|' + negativeBars('grouped', true)
+}
+
 export function c_stacked_half_grown(): string {
   return halfGrown('stacked', false, 100.0) + '|' + halfGrown('stacked', true, 100.0) + '|' + halfGrown('stacked', true, -60.0)
+}
+
+/** The values of two bars beside each other, one of them a gap in the second row: number, place and side. */
+function barValues(kind: string, horizontal: boolean, reversed: boolean, scale: 'linear' | 'log'): string {
+  const series: Series[] = [
+    { kind: kind, label: 'a', values: [10.0, 200.0], color: '#111', width: 1.0, radius: 1.0, showValues: true },
+    { kind: kind, label: 'b', values: [1000.0, NaN], color: '#222', width: 1.0, radius: 1.0, showValues: true },
+  ]
+  const spec: ChartSpec = { width: 400.0, height: 300.0, series: series, categories: ['p', 'q'], theme: defaultTheme, showXAxis: false, showYAxis: false, showGrid: false, horizontal: horizontal, yInverse: reversed, yScale: scale }
+  return renderChart(spec, (t: string, s: Double): Double => 10.0).filter((c) => c.kind === 'text').map((c) => {
+    const at = c.at ?? { x: 0.0, y: 0.0 }
+    return (c.text ?? '') + '@' + r3(at.x) + '/' + r3(at.y)
+  }).join(' ')
+}
+
+export function c_bar_values(): string {
+  return barValues('grouped', true, false, 'linear') + '|' + barValues('grouped', true, true, 'linear') + '|' + barValues('grouped', false, true, 'log') + '|' + barValues('stacked', false, false, 'log')
 }
 
 export function c_grouped_half_grown(): string {

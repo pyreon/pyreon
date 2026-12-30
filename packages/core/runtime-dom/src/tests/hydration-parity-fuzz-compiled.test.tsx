@@ -53,11 +53,13 @@ import {
   hydrateRoot,
   mount,
   onHydrationMismatch,
+  trackVisitorChanges,
 } from '../index'
 import { bindPolymorphicText } from '../mount'
 import { cmp, flip, genSpec, makeSignals, mulberry32, toSource, type SigInst, type SigSpec, type Spec } from './_hydration-fuzz-grammar'
 
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl, _dispose2, _dispose3, _dispose4, _disposeN,
   _bind,
   renderEffect,

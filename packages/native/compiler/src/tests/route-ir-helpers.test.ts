@@ -3,11 +3,13 @@
 // emit pipeline — so the flattening contract is verified in isolation before
 // either target's dispatch consumes it.
 
+import { madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { flattenRouteTree, joinRoutePath, planRoutes } from '../route-ir-helpers'
 import type { ExprIR, RouteGuardIR, RouteIR } from '../types'
 
-const comp = (name: string): ExprIR => ({ kind: 'identifier', name })
+const comp = (name: string): ExprIR => madeIdentifier(name)
+
 /** Compact view of a flattened entry for assertions. */
 const view = (routes: RouteIR[]) =>
   flattenRouteTree(routes).map((e) => ({

@@ -13,6 +13,7 @@
  * String reaches an enum-TYPED position (a parameter, prop, struct field, `.set`, a return) and becomes the case there:
  * a case literal directly, any other String by a lookup of its raw value (`enumFromRawValue`).
  */
+import { madeIdentifier } from './binding'
 import { inferType, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import type { ExprIR } from './types'
@@ -88,7 +89,7 @@ export function enumRawValue(emitted: string, optional: boolean): string {
 
 /** `e` as the String TypeScript reads it: `String(e)`, which each target lowers to the raw value of an enum. */
 export function asStringExpr(e: ExprIR): ExprIR {
-  return { kind: 'call', callee: { kind: 'identifier', name: 'String' }, args: [e] }
+  return { kind: 'call', callee: madeIdentifier('String'), args: [e] }
 }
 
 /**

@@ -12,7 +12,7 @@ export const PostedFormContext = createContext<object | null>(null)
 
 const FormContext = createContext<FormState<Record<string, unknown>> | null>(null)
 
-export interface FormProviderProps<TValues extends Record<string, unknown>> extends Props {
+export interface FormProviderProps<TValues extends object> extends Props {
   form: FormState<TValues>
   children?: VNodeChild
 }
@@ -27,7 +27,7 @@ export interface FormProviderProps<TValues extends Record<string, unknown>> exte
  *   return <form>{props.children}</form>
  * }
  */
-export function provideForm<TValues extends Record<string, unknown>>(form: FormState<TValues>): void {
+export function provideForm<TValues extends object>(form: FormState<TValues>): void {
   provide(FormContext, form as FormState<Record<string, unknown>>)
 }
 
@@ -43,7 +43,7 @@ export function provideForm<TValues extends Record<string, unknown>>(form: FormS
  *   <SubmitButton />
  * </FormProvider>
  */
-function FormProvider<TValues extends Record<string, unknown>>(
+function FormProvider<TValues extends object>(
   props: FormProviderProps<TValues>,
 ): VNodeChild {
   provideForm(props.form)
@@ -72,7 +72,7 @@ export { _FormProvider as FormProvider }
  * }
  */
 export function useFormContext<
-  TValues extends Record<string, unknown> = Record<string, unknown>,
+  TValues extends object = Record<string, unknown>,
 >(): FormState<TValues> {
   const form = useContext(FormContext)
   if (!form) {

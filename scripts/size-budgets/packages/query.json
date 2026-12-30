@@ -1,9 +1,9 @@
 {
   "package": "@pyreon/query",
-  "bundle": 6619,
+  "bundle": 7129,
   "imports": {
-    "browser": 2757,
-    "server": 6445,
-    "server-barrel": 10291
+    "browser": 3103,
+    "server": 6745,
+    "server-barrel": 10559
   }
 }

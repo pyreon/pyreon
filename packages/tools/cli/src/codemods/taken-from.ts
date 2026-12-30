@@ -12,7 +12,7 @@ export interface Taken {
   by: 'name' | 'member' | 'key'
 }
 
-/** Where the file gets one of `names` from one of `modules`, also through `import * as zero` and `await import(…)`. */
+/** Where the file gets one of `names` from one of `modules`, also through `import * as zero`, `await import(…)` and `require(…)`. */
 export function takenFrom(ctx: Ctx, modules: ReadonlySet<string>, names: ReadonlySet<string>): Taken[] {
   const { ts, sf } = ctx
   const found: Taken[] = []
@@ -30,7 +30,11 @@ export function takenFrom(ctx: Ctx, modules: ReadonlySet<string>, names: Readonl
   const isModule = (node: Node | undefined): boolean => {
     if (node === undefined) return false
     if (ts.isAwaitExpression(node) || ts.isParenthesizedExpression(node)) return isModule(node.expression)
-    if (ts.isCallExpression(node)) return node.expression.kind === ts.SyntaxKind.ImportKeyword && modules.has(moduleOf(ts, node.arguments[0]))
+    if (ts.isCallExpression(node)) {
+      const { expression: by } = node
+
+      return (by.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(by) && by.text === 'require')) && modules.has(moduleOf(ts, node.arguments[0]))
+    }
 
     return ts.isIdentifier(node) && namespaces.has(node.text)
   }

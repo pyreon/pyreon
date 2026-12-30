@@ -2,25 +2,54 @@ import type { config } from '@pyreon/ui-core'
 
 export type Css = typeof config.css
 
-export type Defaults = 'initial' | 'inherit'
-export type Units = 'px' | 'rem' | 'em' | '%' | 'vh' | 'vw' | 'vmin' | 'vmax' | 'ex'
+export type Defaults = 'initial' | 'inherit' | 'unset' | 'revert' | 'revert-layer'
+
+export type Units =
+  // font-relative
+  | 'rem'
+  | 'em'
+  | 'ex'
+  | 'ch'
+  | 'cap'
+  | 'ic'
+  | 'lh'
+  | 'rlh'
+  // absolute
+  | 'px'
+  | 'cm'
+  | 'mm'
+  | 'Q'
+  | 'in'
+  | 'pt'
+  | 'pc'
+  // of the container, or of the viewport
+  | '%'
+  | `cq${'w' | 'h' | 'i' | 'b' | 'min' | 'max'}`
+  | `${'' | 's' | 'l' | 'd'}v${'w' | 'h' | 'i' | 'b' | 'min' | 'max'}`
+
 export type UnitValue = number | `${number}${Units}`
-export type PropertyValue = UnitValue | 'auto' | Defaults | `calc(${string | number})`
+/** A reference to a CSS variable, written as given. */
+export type CssVar = `var(--${string})` | `env(${string})`
+/** A CSS math function, written as given. */
+export type CssMath = `${'calc' | 'clamp' | 'min' | 'max' | 'round'}(${string})`
+export type PropertyValue = UnitValue | 'auto' | Defaults | CssVar | CssMath
 
 export type Size = 'max-content' | 'min-content' | 'fit-content'
+
+type ColorFunction =
+  | `${'rgb' | 'hsl'}${'' | 'a'}`
+  | 'hwb'
+  | `${'' | 'ok'}${'lab' | 'lch'}`
+  | 'color'
+  | 'color-mix'
+  | 'light-dark'
 
 export type Color =
   | `#${string | number}`
   | 'currentColor'
   | 'transparent'
-  | `rgb(${number}, ${number}, ${number})`
-  | `rgb(${number},${number},${number})`
-  | `rgba(${number}, ${number}, ${number}, ${number})`
-  | `rgba(${number},${number},${number},${number})`
-  | `hsl(${number}, ${number}%, ${number}%)`
-  | `hsl(${number},${number}%,${number}%)`
-  | `hsla(${number}, ${number}%, ${number}%, ${number})`
-  | `hsla(${number},${number}%,${number}%,${number})`
+  | `${ColorFunction}(${string})`
+  | CssVar
   | BrowserColors
   | Defaults
 

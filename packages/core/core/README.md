@@ -4,7 +4,7 @@
 
 Component model, JSX runtime, lifecycle, context, and control-flow components for Pyreon.
 
-`@pyreon/core` provides `h()`, the JSX automatic runtime, lifecycle hooks (`onMount`/`onUnmount`/`onUpdate`/`onErrorCaptured`), a two-tier context system (static vs reactive), control-flow components (`Show`, `Switch`/`Match`, `For`, `Suspense`, `ErrorBoundary`, `Portal`, `Dynamic`), code-splitting via `lazy()`, and props utilities that preserve reactivity through HOC pipelines. **Components run ONCE** — re-rendering on signal change is not the model; reactivity is per-binding via accessors read inside JSX text thunks, effects, or computeds. Sits one layer above `@pyreon/reactivity` and is consumed by both `runtime-dom` (CSR) and `runtime-server` (SSR).
+`@pyreon/core` provides `h()`, the JSX automatic runtime, lifecycle hooks (`onMount`/`onUnmount`), a two-tier context system (static vs reactive), control-flow components (`Show`, `Switch`/`Match`, `For`, `Suspense`, `ErrorBoundary`, `Portal`, `Dynamic`), code-splitting via `lazy()`, and props utilities that preserve reactivity through HOC pipelines. **Components run ONCE** — re-rendering on signal change is not the model; reactivity is per-binding via accessors read inside JSX text thunks, effects, or computeds. Sits one layer above `@pyreon/reactivity` and is consumed by both `runtime-dom` (CSR) and `runtime-server` (SSR).
 
 ## Install
 
@@ -112,7 +112,6 @@ onMount(() => {
 })
 
 onUnmount(() => { /* … */ })
-onUpdate(() => { /* after an effect of this component has run again */ })
 ```
 
 `onMount`'s return value is the cleanup function — there's no separate `useEffect`-style pair. Hook arrays are lazy-allocated; components with no hooks pay zero cost.
@@ -202,7 +201,7 @@ declare const todos: AsyncLike<{ id: number; title: string }[]>
 
 - `of={[a, b]}` shows several sources together and hands the content one accessor each.
 - Without `empty`, an empty array goes to the content, so a list can render its own empty state.
-- Pass `error`: `<ErrorBoundary>` does not catch a request that fails after the mount. Without it, a failure shows nothing and warns once in development.
+- Pass `error`: the source reports its error and does not throw it, so an `<ErrorBoundary>` does not show it. Without `error`, a failure shows nothing and warns once in development.
 
 ## Props utilities
 

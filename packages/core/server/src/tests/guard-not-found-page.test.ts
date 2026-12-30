@@ -171,13 +171,16 @@ test("renderPage: a global guard's denial runs each global guard once", async ()
   expect(runs).toEqual(['g0', 'g1*', 'g2*'])
 })
 
-// The not-found page's OWN guards refuse it with a cancel (sync or async;
-// here a layout's `beforeEnter`, the global guards are in the router's
-// tests): the denial stays bare, the same 404 as a router without the option,
-// never a blank 200. One that THROWS is the request's error, as on any route:
-// a 500, never a silent 404.
-describe("the not-found page's own guards refuse it: the denier's bare 404", () => {
+// The layout of the not-found page refuses first: its answer is the request's
+// (#5372). The page inside it is not asked, so nothing renders its not-found
+// page, never a blank 200. One that THROWS is the request's error, as on any
+// route: a 500, never a silent 404.
+describe('the layout of the not-found page refuses: its answer, and no step of the page in it', () => {
   const sleep = (): Promise<void> => new Promise((r) => setTimeout(r, 1))
+  const denies = vi.fn(() => {
+    throw notFound()
+  })
+  afterEach(() => denies.mockClear())
   const refusals: Record<string, () => boolean | Promise<boolean>> = {
     'returns false': () => false,
     'resolves false': async () => (await sleep(), false),
@@ -201,9 +204,7 @@ describe("the not-found page's own guards refuse it: the denier's bare 404", () 
         {
           path: 'p/:id',
           component: () => h('p', null, 'project'),
-          middleware: () => {
-            throw notFound()
-          },
+          middleware: denies,
         },
       ],
     },
@@ -212,11 +213,12 @@ describe("the not-found page's own guards refuse it: the denier's bare 404", () 
   for (const [what, refuse] of Object.entries(refusals)) {
     for (const mode of ['string', 'stream'] as const) {
       const threw = what.includes('Error')
-      test(`its layout's beforeEnter ${what} (${mode}): ${threw ? '500, the error' : '404, bare, private'}`, async () => {
+      test(`its layout's beforeEnter ${what} (${mode}): ${threw ? '500, the error' : '403, private'}`, async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const error = vi.spyOn(console, 'error').mockImplementation(() => {})
         const res = await createHandler({ App, routes: appRoutes(refuse), mode })(new Request('http://localhost/app/p/1'))
-        expect(res.status).toBe(threw ? 500 : 404)
+        expect(res.status).toBe(threw ? 500 : 403)
+        expect(denies).not.toHaveBeenCalled()
         if (!threw) expect(res.headers.get('Cache-Control')).toBe('private, no-store')
         const body = await res.text()
         expect(body).not.toContain('APP-NF')

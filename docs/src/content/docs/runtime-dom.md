@@ -228,11 +228,50 @@ A **reactive child** — an accessor (`{() => cond() ? <A/> : <B/>}`), a compone
 
 Both hydration paths for a reactive accessor — the marker-delimited range path and the sole-child path used when an accessor is the ONLY child of its element (whose tag boundary already delimits the extent, so SSR elides the markers entirely) — now **adopt** the server's existing nodes instead, exactly when the client's first render *agrees* with what the server produced. Concretely: if you reload a page whose reactive region rendered `<b>hello</b>` on the server and the client's first render also produces `<b>hello</b>`, hydration reuses that very DOM node rather than removing it and mounting a new one. The practical difference is real and observable:
 
-- Text a user typed into an uncontrolled input *before* the JS bundle finished loading is **not** wiped by hydration.
+- Text a user typed into an uncontrolled input *before* the JS bundle finished loading is **not** wiped by hydration. For fields that your app gives a value, see [What a visitor did before hydration](#what-a-visitor-did-before-hydration).
 - Focus and scroll position inside the adopted region are preserved.
 - Any DOM listener a non-Pyreon script attached to that region before hydration survives.
 
 **The client's first render is still the source of truth.** Adoption is an optimization that fires only when server and client agree — if the client's first render produces something DIFFERENT (or renders nothing, e.g. an accessor guarded by client-only state), the server's range is discarded and rebuilt exactly as before. You don't configure this; it's automatic and falls back safely. `_tpl()`-compiled component-root templates get the same treatment — a component whose entire output is one compiled template can adopt its SSR nodes rather than clone a fresh template instance.
+
+#### What a visitor did before hydration
+
+On a slow connection a visitor can fill in a form before your JavaScript is there. What they typed, ticked or chose counts as if they did it right after hydration: the field keeps it, and gets its `input` and `change` events once your handlers are attached. So a signal behind the field has it too.
+
+```tsx
+const email = signal('')
+
+// The visitor has typed "ada@" by the time this hydrates: the field and the signal both have it.
+return <input type="email" value={email()} onInput={(e) => email.set(e.currentTarget.value)} />
+```
+
+- **The visitor wins.** Over the value the server rendered, and over a stored value that the app sets while it hydrates.
+- **A text that is still being typed** keeps its caret. It gets `input` now, and `change` when the visitor leaves the field, as always.
+- **A part that hydrates later**, an island, a `lazy` or an async component, does the same when its own turn comes. Every handler of your app hears of a change once: those around the part when the page is hydrated, those inside when the part is.
+- **A choice that your app does not have**, an `<option>` that only the server rendered, is dropped, without an event.
+
+The compiler turns this on when it sees a field in your source: `<input>`, `<textarea>` and `<select>`, the same with `h('input')`, `<Element tag="input">`, `<Dynamic component="input">` or `styled('input')`, and a component of `@pyreon/*` that is a field: `Field`, `Select` and `Toggle` of `@pyreon/primitives`, or the `Field` of a feature. A compat package turns it on by itself, whatever your source looks like.
+
+It cannot see a tag that is only known when the app runs, like `<Dynamic component={question.kind} />`, or a field inside a package that was built without the compiler. If your app has no other field, call it yourself, once before `hydrateRoot()`. An app that is not compiled does the same. In development a warning names such a field.
+
+If you write a package that is built without the compiler, call `trackVisitorChanges()` at the top of the module that holds the field. An app that uses the field then needs nothing.
+
+```tsx
+import { hydrateRoot, trackVisitorChanges } from '@pyreon/runtime-dom'
+
+trackVisitorChanges()
+hydrateRoot(document.getElementById('app')!, <App />)
+```
+
+The events are new ones, so a listener that was on the page before hydration, such as a script for statistics, hears the change a second time. `event.isTrusted` is `false` for them.
+
+Not carried over:
+
+- A field that does not look changed: one that ends with the value it began with, or that the browser filled in again after Reload or Back.
+- A text in a `contenteditable` element. It stays or goes with the element, and no event is sent for it.
+- A click. A checkbox whose handler only listens to `click` keeps its tick, but the handler does not run: use `onChange`.
+- A field in a part that is mounted new because it does not match the server's HTML.
+- Anything in a browser without the CSS selector `:user-valid` (before Chrome 119, Firefox 88 and Safari 16.5). There the field gets the value of the app.
 
 #### DOM Cursor Helpers
 
@@ -1135,11 +1174,37 @@ Override individual class names for integration with CSS utility frameworks:
 
 If `show` flips back to `true` during a leave animation, Transition cancels the leave and immediately starts an enter animation. This prevents visual glitches when users rapidly toggle visibility.
 
+### Content That Leaves Rests
+
+An element that leaves stays on the page until its animation ends. Until then nothing in it runs: no text, no attribute, no list, no `effect()`. So it keeps showing what it showed, also when the value that it reads is gone:
+
+```tsx
+<Transition name="fade" show={() => user() !== null}>
+  <div class="card">{user().name}</div>
+</Transition>
+```
+
+After `user.set(null)` the card fades out with the name on it.
+
+- **The leave is cancelled:** everything in the content that has missed a change runs once, with the values of that moment.
+- **The leave ends:** the content is unmounted and its cleanups run. What it has missed never runs.
+- The class and the style of the element rest as well. Event handlers in the content still work, and the rest of the page follows its signals as always.
+
+The class names of the animation are read when an enter or a leave starts. So what the animation depends on, such as a direction, belongs in `name` and not in a class on the content. It may change together with `show`:
+
+```tsx
+<Transition name={isForward() ? 'slide-left' : 'slide-right'} show={() => isOpen()}>
+  <div class="panel">…</div>
+</Transition>
+```
+
+In a `<TransitionGroup>` the same holds for each item that leaves. The other items go on.
+
 ### TransitionProps
 
 | Prop            | Type                        | Default                         | Description                             |
 | --------------- | --------------------------- | ------------------------------- | --------------------------------------- |
-| `name`          | `string`                    | `"pyreon"`                      | CSS class name prefix                   |
+| `name`          | `string`                    | `"pyreon"`                      | CSS class name prefix, read when an enter or a leave starts |
 | `show`          | `() => boolean`             | required                        | Reactive boolean controlling visibility |
 | `appear`        | `boolean`                   | `false`                         | Run enter animation on initial mount (not for a server-rendered element) |
 | `enterFrom`     | `string`                    | `{name}-enter-from`   | Override enter-from class               |
@@ -1324,7 +1389,7 @@ function AnimatedTodoList() {
 | Prop            | Type                                           | Default                         | Description                         |
 | --------------- | ---------------------------------------------- | ------------------------------- | ----------------------------------- |
 | `tag`           | `string`                                       | `"div"`                         | Wrapper element tag                 |
-| `name`          | `string`                                       | `"pyreon"`                      | CSS class prefix                    |
+| `name`          | `string`                                       | `"pyreon"`                      | CSS class prefix, read when an enter, a leave or a move starts |
 | `appear`        | `boolean`                                      | `false`                         | Animate items on initial mount      |
 | `items`         | `() => T[]`                                    | required                        | Reactive list source                |
 | `by`         | `(item: T, index: number) => string \| number` | required                        | Stable key extractor                |
@@ -1374,6 +1439,8 @@ function App() {
 1. **First activation**: Children are mounted into a wrapper `<div>` with `display: contents` (transparent to CSS layout).
 2. **Deactivation**: The wrapper's `display` is set to `none`. Children remain in the DOM with all effects running.
 3. **Reactivation**: The wrapper's `display` is set back to `""` (which becomes `contents`). No re-mounting occurs.
+
+Hidden content still follows its signals. When it fails in an update, the error is reported, and a boundary around the `<KeepAlive>` does not replace the page for it. Put an `<ErrorBoundary>` inside: its `fallback` is there when the content comes back.
 
 The `display: contents` wrapper means KeepAlive is invisible to CSS layout -- children behave as if they were direct children of the parent element.
 

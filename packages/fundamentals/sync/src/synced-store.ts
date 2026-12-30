@@ -6,7 +6,7 @@ import { DEFAULT_MAP, type SyncedSignal, syncedSignal } from './synced-signal'
  * map. `dispose` is a reserved field name (it tears down every field's
  * observer); a store key literally named `dispose` is not supported.
  */
-export type SyncedStore<T extends Record<string, unknown>> = {
+export type SyncedStore<T extends object> = {
   readonly [K in keyof T]: SyncedSignal<T[K]>
 } & {
   /** Detach every field's CRDT observer. Idempotent. */
@@ -38,7 +38,7 @@ export interface SyncedStoreOptions {
  * store.title.set('Roadmap')
  * store.dispose()      // tear down when done (or rely on onCleanup in-scope)
  */
-export function syncedStore<T extends Record<string, unknown>>(
+export function syncedStore<T extends object>(
   initial: T,
   options: SyncedStoreOptions,
 ): SyncedStore<T> {

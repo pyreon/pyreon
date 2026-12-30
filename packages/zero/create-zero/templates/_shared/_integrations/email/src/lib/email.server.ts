@@ -6,8 +6,8 @@ import { Resend } from 'resend'
 const FROM = process.env.EMAIL_FROM || 'noreply@example.com'
 
 const NO_API_KEY =
-  'RESEND_API_KEY is not set. In development, copy .env.example to .env.local, fill it in and ' +
-  'restart the dev server. For a deployed app, set it on your host.'
+  'RESEND_API_KEY is not set. In development, copy .env.example to .env.local and fill ' +
+  'it in. For a deployed app, set it on your host.'
 
 /**
  * The app's public address, for links in emails. It comes from `APP_URL`, not

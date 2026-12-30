@@ -254,75 +254,66 @@ describe("a guard's notFound() in the browser (#5114)", () => {
     })
   })
 
-  describe("the page's own guards decide (MF1)", () => {
-    it('a layout above a denying middleware: its beforeEnter runs, with the page as `to`; a redirect wins', async () => {
-      const { routes } = probe({ groupDenies: false })
-      routes[0]!.children![1]!.children![0]!.middleware = deny
+  describe("the page's layouts and the global guards decide first (#5372)", () => {
+    it.each(['a middleware', 'a guard'])('%s denies: the layout above it approved already, and does not run again for the page', async (what) => {
+      const { routes, RootNf } = probe({ groupDenies: false })
+      const page = routes[0]!.children![1]!.children![0]!
+      if (what === 'a guard') page.beforeEnter = deny
+      else page.middleware = deny
       const seen: Array<boolean | undefined> = []
-      routes[0]!.beforeEnter = (to) => (seen.push(to.isNotFound), to.path === '/dash' ? '/login' : true)
+      routes[0]!.beforeEnter = (to) => (seen.push(to.isNotFound), true)
       const router = await at(routes)
       seen.length = 0
-      await router.push('/dash')
-      expect(router.currentRoute().path).toBe('/login')
-      expect(seen).toEqual([true])
+      expect(await router.push('/dash')).toBe('committed')
+      expect(chain(router)).toEqual([routes[0]!.component, RootNf])
+      expect(seen).toEqual([undefined])
       noDocumentLoad()
     })
 
-    it('a cancel wins: nothing commits, no loader runs', async () => {
+    it.each([
+      ['a redirect', '/login', '/login'],
+      ['a cancel', false, '/home'],
+    ])('%s of a layout above: the step that denies never runs, and no loader does', async (_what, answer, path) => {
       const { routes, loaders } = probe({ groupDenies: false })
-      routes[0]!.children![1]!.middleware = deny
-      routes[0]!.beforeEnter = (to) => to.path !== '/dash'
+      const denied = vi.fn(deny)
+      routes[0]!.children![1]!.middleware = denied
+      routes[0]!.beforeEnter = (to) => (to.path === '/dash' ? answer : true)
       const router = await at(routes)
       loaders.length = 0
-      expect(await router.push('/dash')).toBe('cancelled')
-      expect(router.currentRoute().path).toBe('/home')
+      await router.push('/dash')
+      expect(router.currentRoute().path).toBe(path)
+      expect(denied).not.toHaveBeenCalled()
       expect(loaders).toEqual([])
+      noDocumentLoad()
     })
 
-    it("one run: the root's beforeEnter that approved the route does not run again; the global guards, not yet run, run once for the page", async () => {
-      const { routes } = probe()
-      let rootRuns = 0
-      routes[0]!.beforeEnter = () => (rootRuns++, true)
+    it('the global guards approved the address before the group denies it, and are not asked again for the page', async () => {
+      const { routes, RootNf } = probe()
       const router = await at(routes)
-      rootRuns = 0
       const globals: Array<boolean | undefined> = []
       router.beforeEach((to) => (globals.push(to.isNotFound), to.isNotFound === true ? '/login' : true))
-      await router.push('/dash')
-      expect(router.currentRoute().path).toBe('/login')
-      // The group's beforeEnter denied before the global guards: they run
-      // once, for the page (`true`); the redirect's own navigation to /login
-      // runs them again (`undefined`).
-      expect(globals).toEqual([true, undefined])
-      expect(rootRuns).toBe(1)
-    })
-
-    it("another notFound() from the page's guards moves the denier up", async () => {
-      const { routes, RootNf } = probe()
-      const shop = routes[0]!.children![2]!
-      // The item's middleware denies first, so the shop's guard runs for the page.
-      shop.children![0]!.middleware = deny
-      shop.beforeEnter = (to) => (to.isNotFound === true ? notFound() : true)
-      const router = await at(routes)
-      expect(await router.push('/shop/item')).toBe('committed')
+      expect(await router.push('/dash')).toBe('committed')
       expect(chain(router)).toEqual([routes[0]!.component, RootNf])
+      expect(globals).toEqual([undefined])
     })
 
-    it("a page guard that throws anything else: the navigation's error, as on any route (reported, cancelled)", async () => {
-      const { routes } = probe()
-      const boom = new Error('boom')
-      routes[0]!.children![2]!.children![0]!.middleware = deny
-      routes[0]!.children![2]!.beforeEnter = (to) => {
-        if (to.isNotFound === true) throw boom
-        return true
+    it.each([
+      ['redirects', '/login', '/login'],
+      ['refuses', false, '/home'],
+    ])('a global guard that a step registers is asked for the page, and %s it', async (_what, answer, path) => {
+      const { routes } = probe({ groupDenies: false })
+      const seen: string[] = []
+      let router: RouterInstance
+      // The layout approves, so what it does is part of the page.
+      routes[0]!.middleware = (ctx) => {
+        if (ctx.to.path !== '/dash') return
+        router.beforeEach((to) => (seen.push(`${to.path} ${to.isNotFound}`), to.isNotFound === true ? answer : true))
       }
-      const onError = vi.fn()
-      window.history.replaceState(null, '', '/home')
-      const router = createRouter({ routes, mode: 'history', onError, guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
-      await router.preloadComponents('/home')
-      expect(await router.push('/shop/item')).toBe('cancelled')
-      expect(onError).toHaveBeenCalledTimes(1)
-      expect(onError.mock.calls[0]![0]).toBe(boom)
-      expect(router.currentRoute().path).toBe('/home')
+      routes[0]!.children![1]!.beforeEnter = deny
+      router = await at(routes)
+      await router.push('/dash')
+      expect(router.currentRoute().path).toBe(path)
+      expect(seen[0]).toBe('/dash true')
     })
   })
 
@@ -471,7 +462,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       url: '/a',
       guardNotFound: guardNotFoundPages(),
     })
-    await router.preloadComponents('/a')
+    await router.push('/a')
     expect(await router.push('/b')).toBe('cancelled')
     expect(router.currentRoute().path).toBe('/a')
     expect(warn).toHaveBeenCalled()
