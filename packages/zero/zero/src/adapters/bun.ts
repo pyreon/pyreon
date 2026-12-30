@@ -131,7 +131,7 @@ async function serveStatic(pathname, acceptEncoding) {
     return file !== null && (await Bun.file(file).exists().catch(() => false)) ? file : null
   }
   // Hybrid static-first: prerendered route → serve its file.
-  const pageFile = __pyreonPageFile(prerenderedPaths, path)
+  const pageFile = __pyreonPageFile(prerenderedPaths, path, pathname)
   if (pageFile !== null) {
     const page = await find(pageFile)
     if (page !== null) {

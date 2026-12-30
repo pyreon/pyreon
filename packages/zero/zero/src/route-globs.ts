@@ -12,6 +12,13 @@ export function matchesRouteGlob(glob: string, path: string): boolean {
   return matchWildcards(globSegments(glob), globSegments(path), '**', (wanted, segment) => wanted === '*' || wanted === segment)
 }
 
+/** Does the glob name every page, at any depth? `/**` does, with or without a `*` beside it; `/*` names one level. */
+export function namesEveryPage(glob: string): boolean {
+  const segments = globSegments(glob)
+
+  return segments.includes('**') && segments.every((segment) => segment === '*' || segment === '**')
+}
+
 /** The segments of a glob or a path: empty ones say nothing. */
 export const globSegments = (path: string): string[] => path.split('/').filter(Boolean)
 

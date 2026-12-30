@@ -8,12 +8,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { bunAdapter } from '../adapters/bun'
 import { denoAdapter } from '../adapters/deno'
 import { netlifyAdapter } from '../adapters/netlify'
 import { nodeAdapter } from '../adapters/node'
-import { pageFileRuntime, filesOfPage, type SsgFormat } from '../adapters/page-files'
+import { filesOfPage, listedPages, pageFileRuntime, type SsgFormat } from '../adapters/page-files'
+import { requestedPath } from '../adapters/static-files'
 import { vercelAdapter } from '../adapters/vercel'
 import type { DeployTargets } from '../adapters/deploy-targets'
 import type { Adapter, ZeroConfig } from '../types'
@@ -23,11 +24,12 @@ import { send, startDenoRunner, startRunner, which } from './runner-harness'
 const root = await mkdtemp(join(tmpdir(), 'zero-pages-from-files-'))
 afterAll(() => rm(root, { recursive: true, force: true }))
 
-const PAGES = ['/', '/posts/1', '/two words', '/feed.html']
+// `/notes/` as `ssg.paths` may say it, and the page `a%2Fb.tsx`, not `a/b.tsx`.
+const PAGES = ['/', '/posts/1', '/two words', '/feed.html', '/notes/', '/a%2Fb']
 let count = 0
 
-/** Builds an app with `pages` prerendered. The server names itself in its answers, and each file the path it has. */
-async function build(adapter: Adapter, config: ZeroConfig = {}, pages: readonly string[] = PAGES, deploy?: Partial<DeployTargets>): Promise<string> {
+/** Builds an app with `pages` prerendered. The server names itself in its answers, and each file the path it has. Without files: the pages are in the list only. */
+async function build(adapter: Adapter, config: ZeroConfig = {}, pages: readonly string[] = PAGES, deploy?: Partial<DeployTargets>, withFiles = true): Promise<string> {
   const dir = join(root, `app-${count++}`)
   const outDir = join(dir, 'dist')
   const server = join(dir, 'server')
@@ -37,8 +39,8 @@ async function build(adapter: Adapter, config: ZeroConfig = {}, pages: readonly 
     [join(outDir, 'index.html')]: '<!--pyreon-app-->',
     [join(outDir, 'assets', 'app.js')]: 'asset',
   }
-  for (const page of pages) for (const file of filesOfPage(page, config.ssg?.format)) files[join(outDir, file)] = `file ${file}`
-  if (pages.length > 0) files[join(outDir, '_pyreon-ssg-paths.json')] = JSON.stringify({ paths: pages })
+  for (const page of withFiles ? pages : []) for (const file of filesOfPage(page, config.ssg?.format)) files[join(outDir, file)] = `file ${file}`
+  if (pages.length > 0) files[join(outDir, '_pyreon-ssg-paths.json')] = JSON.stringify({ paths: listedPages(pages) })
   for (const [file, text] of Object.entries(files)) {
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, text)
@@ -110,11 +112,17 @@ describe.each(HOSTS.filter(({ missing }) => !missing))('$name', { timeout: 60_00
       expect(await ask('/posts/1/')).toBe(`file ${post}`)
       expect(await ask('/two%20words')).toBe(`file ${words}`)
       expect(await ask('/feed.html')).toBe('file /feed.html')
+      for (const path of ['/notes', '/notes/']) expect(await ask(path), path).toBe(`file ${filesOfPage('/notes', format)[0]}`)
     })
 
     it('leaves any other page, and what is posted to one of these, to the server', async () => {
-      for (const path of ['/posts/2', '/posts', '/posts/1/edit', '/posts/11', '/Posts/1']) expect(await ask(path), path).toBe('server')
+      for (const path of ['/posts/2', '/posts', '/posts/1/edit', '/x/posts/1', '/posts/11', '/Posts/1']) expect(await ask(path), path).toBe('server')
       for (const path of ['/', '/posts/1', '/posts/1/', '/two%20words']) expect(await ask(path, 'POST'), path).toBe('server')
+    })
+
+    it('leaves an address with an encoded slash or an empty part to the server, which finds another page there or none', async () => {
+      for (const path of ['/posts%2F1', '/posts%2f1', '/posts%2F1/', '/a%2Fb', '//', '//posts/1', '/posts//1', '/posts/1//']) expect(await ask(path), path).toBe('server')
+      expect(await ask('/a%252Fb')).toBe(`file ${filesOfPage('/a%2Fb', format)[0]}`)
     })
   })
 
@@ -130,11 +138,19 @@ describe.each(HOSTS.filter(({ missing }) => !missing))('$name', { timeout: 60_00
 
 describe('the file of a page', () => {
   it.each(['directory', 'file', 'both', undefined] satisfies (SsgFormat | undefined)[])('is the same in a server that a build writes (%s)', (format) => {
-    const fileOf = new Function(`${pageFileRuntime(format)}; return __pyreonPageFile`)() as (pages: Set<string>, path: string) => string | null
-    const pages = new Set(PAGES)
-    for (const page of PAGES) expect(fileOf(pages, page), page).toBe(filesOfPage(page, format)[0])
-    expect(fileOf(pages, '/posts/1/')).toBe(filesOfPage('/posts/1', format)[0])
-    expect(fileOf(pages, '/posts/2')).toBeNull()
+    const fileOf = new Function(`${pageFileRuntime(format)}; return __pyreonPageFile`)() as (pages: Set<string>, path: string, pathname: string) => string | null
+    const pages = new Set(listedPages(PAGES))
+    const ask = (pathname: string): string | null => fileOf(pages, decodeURIComponent(pathname), pathname)
+    for (const page of PAGES) expect(ask(requestedPath(page)), page).toBe(filesOfPage(page, format)[0])
+    expect(ask('/posts/1/')).toBe(filesOfPage('/posts/1', format)[0])
+    for (const path of ['/posts/2', '/posts%2F1', '//']) expect(ask(path), path).toBeNull()
+  })
+
+  it('is the same with a slash at the end, and the list has the page once', () => {
+    for (const format of ['directory', 'file', 'both'] as const) {
+      for (const [path, page] of [['/about/', '/about'], ['/a/b//', '/a/b'], ['//', '/'], ['/feed.html/', '/feed.html']] as const) expect(filesOfPage(path, format), path).toEqual(filesOfPage(page, format))
+    }
+    expect(listedPages(['/', '/about/', '/about', '/a/b/', '/a//b'])).toEqual(['/', '/about', '/a/b'])
   })
 })
 
@@ -171,6 +187,28 @@ describe('vercel', () => {
     const host = vercelHost(dirname(outDir))
     expect(pages.filter((page) => !JSON.stringify(host(page)).includes(`${page}/index.html`))).toEqual([])
     expect(Math.max(...host.patterns.map(({ length }) => length))).toBeLessThanOrEqual(4096)
+  }, 60_000)
+
+  it('names each file and each page by its whole path', async () => {
+    const outDir = await build(vercelAdapter(), { base: '/app/' }, ['/', '/posts/1'])
+    const { patterns } = vercelHost(dirname(outDir))
+    const named = patterns.filter((pattern) => pattern !== '/(.*)' && !pattern.startsWith('/app/assets/'))
+    expect(named.length).toBeGreaterThan(2)
+    expect(named.filter((pattern) => !pattern.startsWith('^') || !pattern.endsWith('$'))).toEqual([])
+  })
+
+  it('says when a build has more routes than Vercel takes', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      // A route has room for one address of this length. Twice: a page has a route for its headers, too.
+      const pages = (count: number): string[] => Array.from({ length: count }, (_, i) => `/${`${'x'.repeat(200)}/`.repeat(15)}${i}`)
+      await build(vercelAdapter(), {}, pages(1000), {}, false)
+      expect(warn).not.toHaveBeenCalled()
+      await build(vercelAdapter(), {}, pages(1030), {}, false)
+      expect(warn.mock.calls.flat()).toEqual([expect.stringMatching(/^\[Pyreon\] vercelAdapter: this build has 20\d\d routes, and Vercel takes 2048 .*1030 prerendered pages/)])
+    } finally {
+      warn.mockRestore()
+    }
   }, 60_000)
 })
 

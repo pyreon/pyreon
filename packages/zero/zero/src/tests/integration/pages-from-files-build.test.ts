@@ -15,7 +15,7 @@ import { netlifyAdapter } from '../../adapters/netlify'
 import { nodeAdapter } from '../../adapters/node'
 import { vercelAdapter } from '../../adapters/vercel'
 import type { Adapter } from '../../types'
-import { zeroPlugin } from '../../vite-plugin'
+import { zeroPlugin, type ZeroUserConfig } from '../../vite-plugin'
 import { netlifyHost, vercelHost } from '../host-answers'
 import { raw, startDenoRunner, startRunner, which } from '../runner-harness'
 import { testCacheDir } from '../vite-test-cache'
@@ -39,14 +39,14 @@ afterAll(() => {
   rmSync(join(FIXTURE, '.vercel'), { recursive: true, force: true })
 })
 
-async function buildFor(adapter: Adapter): Promise<string> {
+async function buildFor(adapter: Adapter, ssg: ZeroUserConfig['ssg'] = {}): Promise<string> {
   const outDir = mkdtempSync(join(scratch, 'dist-'))
   await build({
     cacheDir: testCacheDir(),
     root: FIXTURE,
     configFile: false,
     logLevel: 'error',
-    plugins: [pyreon(), ...zeroPlugin({ mode: 'ssr', adapter })],
+    plugins: [pyreon(), ...zeroPlugin({ mode: 'ssr', adapter, ssg })],
     resolve: { conditions: ['bun'] },
     build: { outDir, emptyOutDir: true },
   })
@@ -84,4 +84,12 @@ it.skipIf(node === null).each([
   } finally {
     await stop()
   }
+})
+
+it('a page that `ssg.paths` lists with a slash at its end', { timeout: 120_000 }, async () => {
+  await buildFor(vercelAdapter(), { format: 'file', paths: ['/', '/posts/1/'] })
+  const host = vercelHost(FIXTURE)
+
+  for (const path of ['/posts/1', '/posts/1/']) expect(host(path), path).toMatchObject({ file: '/posts/1.html' })
+  expect(readFileSync(join(FIXTURE, '.vercel/output/static/posts/1.html'), 'utf8')).toContain('Post 1, loaded in the build')
 })

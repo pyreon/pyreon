@@ -268,3 +268,9 @@ it("mode 'ssg' with ssg.paths: only the listed pages", async () => {
   expect(home.html('/')).toContain('HOME')
   expect(home.gates).toEqual([])
 }, BUILD_MS)
+
+it('an address with a _layout and no page stops the build when the layout has middleware', async () => {
+  const files = { 'routes/index.tsx': page('HOME'), 'routes/dash/_layout.tsx': LAYOUT + MIDDLEWARE, 'routes/dash/[id].tsx': page('ONE') }
+  const config = { mode: 'ssg', ssg: { paths: ['/', '/dash'] } } satisfies ZeroUserConfig
+  await expect(buildApp(config, files)).rejects.toThrow(/no page of their own[^]*• \/dash: middleware in dash\/_layout\.tsx[^]*Add the page \(dash\/index\.tsx\)/)
+}, BUILD_MS)

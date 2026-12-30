@@ -71,6 +71,13 @@ export const requestedPath = (path: string): string =>
 export const pathForms = (path: string): string[] => [...new Set([path, requestedPath(path)])]
 
 /**
+ * {@link pathForms} for a rule that sends the file at `path`. A name that holds an
+ * escape has one form: a request for `/a%2Fb` is not for the file `a%2Fb`, which
+ * is asked for as `/a%252Fb`.
+ */
+export const fileForms = (path: string): string[] => (/%[\da-f]{2}/i.test(path) ? [requestedPath(path)] : pathForms(path))
+
+/**
  * `parts` as the alternatives of a pattern (`a|b|c`), or of several: Vercel
  * documents 4096 characters for the `src` of a route, and a site can have
  * thousands of pages.

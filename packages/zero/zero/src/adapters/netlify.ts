@@ -8,7 +8,7 @@ import { writeSecurityHeadersFile } from './host-headers'
 import { prerenderedPages } from './page-files'
 import { materialize, stageClientThenServer } from './stage'
 import { securityRuntime } from './security-runtime'
-import { listStaticFiles, pathForms } from './static-files'
+import { fileForms, listStaticFiles } from './static-files'
 import { staticBasePrefix } from './static-path'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
@@ -56,7 +56,7 @@ export async function dropUnrenderedTemplate(indexPath: string): Promise<boolean
 }
 
 /** The address of a prerendered page. A slash at its end makes no difference. */
-const pagePatterns = (page: string): string[] => (page === '/' ? ['^/$'] : pathForms(page).map((path) => `^${escapeRegExp(path)}/?$`))
+const pagePatterns = (page: string): string[] => (page === '/' ? ['^/$'] : fileForms(page).map((path) => `^${escapeRegExp(path)}/?$`))
 
 /** The SSR template's app slot — present only while the page is unrendered. */
 const SSR_APP_PLACEHOLDER = '<!--pyreon-app-->'
@@ -230,7 +230,7 @@ export const config = {
         const pages = staticBasePrefix(options.config.base) === '' ? await prerenderedPages(options.outDir) : []
         const excluded = [
           `^${escapeRegExp(assetPrefix)}/.*$`,
-          ...staticFiles.flatMap(pathForms).map((path) => `^${escapeRegExp(path)}$`),
+          ...staticFiles.flatMap(fileForms).map((path) => `^${escapeRegExp(path)}$`),
           ...pages.flatMap(pagePatterns),
           ...nodePatterns,
         ]

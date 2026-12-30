@@ -796,8 +796,9 @@ export interface ZeroConfig {
      * Middleware runs for a request, and a prerendered page is sent from its
      * file. So the build stops at a prerendered page with a `middleware` in its
      * own file or in a `_layout` above it, until the page renders per request
-     * (`export const renderMode = 'ssr'`) or a pattern here names it. `'/**'`
-     * is refused: the build asks again for a page that comes later.
+     * (`export const renderMode = 'ssr'`) or a pattern here names it. A
+     * pattern for every page, such as `'/**'`, is refused: the build asks again
+     * for a page that comes later.
      *
      * @example
      * ssg: { withoutMiddleware: ['/docs/**'] }

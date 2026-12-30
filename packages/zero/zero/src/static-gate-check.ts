@@ -13,7 +13,9 @@
  * host: it renders per request, or `ssg.withoutMiddleware` names it. The rest
  * is a warning, because the page may well be the same for every visitor: a
  * guard that let it through, app-wide middleware, and the middleware of a shell,
- * whose file holds nothing of the page.
+ * whose file holds nothing of the page. An address with no page of its own, only
+ * a `_layout` (`/dash` for `dash/_layout.tsx` and `dash/[id].tsx`), counts as the
+ * layouts that the router answers it with.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -21,8 +23,8 @@ import { findServerEntry, readEntryMiddleware } from './entry-source'
 import { createLayoutChain, scanRouteFilesWithExports } from './fs-router'
 import { hasServer } from './has-server'
 import { expandRoutesForLocales } from './i18n-routing'
-import { createPageFinder } from './page-paths'
-import { matchesRouteGlob } from './route-globs'
+import { createFileFinder } from './page-paths'
+import { globSegments, matchesRouteGlob, namesEveryPage } from './route-globs'
 import { stripLocalePrefix } from './seo-internals'
 import type { FileRoute, ZeroConfig } from './types'
 
@@ -36,8 +38,10 @@ export interface WrittenPaths {
 
 /** The written paths of one page file, and the files whose code does not decide about them. */
 export interface StaticGate {
-  /** The page's file, relative to the routes dir. */
+  /** The page's file, relative to the routes dir. The layout's when the address has no page. */
   filePath: string
+  /** The router has no page at these paths, only layouts. */
+  hasNoPage: boolean
   paths: string[]
   /** An empty shell: see {@link WrittenPaths.shells}. */
   isShell: boolean
@@ -47,31 +51,37 @@ export interface StaticGate {
   guards: string[]
 }
 
-/** Does `ssg.withoutMiddleware` name the page at `path`, as it is written or without the prefix of its language? */
-function goesWithout({ ssg, i18n }: ZeroConfig, path: string): boolean {
-  const names = i18n ? [path, stripLocalePrefix(path, i18n.locales, i18n.defaultLocale, 'prefix').unPrefixed] : [path]
+/** `path` without the prefix of its language. */
+const inNoLanguage = ({ i18n }: ZeroConfig, path: string): string => (i18n ? stripLocalePrefix(path, i18n.locales, i18n.defaultLocale, 'prefix').unPrefixed : path)
 
-  return ssg?.withoutMiddleware?.some((pattern) => names.some((name) => matchesRouteGlob(pattern, name))) === true
+/** Does `ssg.withoutMiddleware` name the page at `path`, as it is written or without the prefix of its language? */
+function goesWithout(config: ZeroConfig, path: string): boolean {
+  const names = [path, inNoLanguage(config, path)]
+
+  return config.ssg?.withoutMiddleware?.some((pattern) => names.some((name) => matchesRouteGlob(pattern, name))) === true
 }
 
 /** Group the written paths by page file, and keep the pages that middleware or a guard covers. */
 export function findStaticGates(routes: readonly FileRoute[], written: WrittenPaths, config: ZeroConfig): StaticGate[] {
-  const pageOf = createPageFinder(routes)
+  const fileAt = createFileFinder(routes)
   const layoutsAbove = createLayoutChain(routes)
   const gates = new Map<string, StaticGate>()
   const add = (path: string, isShell: boolean): void => {
-    const page = pageOf(path)
-    if (!page) return
+    const file = fileAt(path)
+    // The app's not-found page, or an app without file routes.
+    if (!file) return
+    // A layout is the first of its own folder's.
+    const chain = file.isLayout ? layoutsAbove(file) : [file, ...layoutsAbove(file)]
     // One line per file: its locales and enumerated paths have the same layouts.
     const isNamed = goesWithout(config, path)
-    const key = JSON.stringify([page.filePath, isShell, isNamed])
+    const key = JSON.stringify([file.filePath, isShell, isNamed])
     let gate = gates.get(key)
     if (!gate) {
-      const chain = [page, ...layoutsAbove(page)]
       const filesWith = (name: 'hasMiddleware' | 'hasGuard'): string[] =>
         chain.filter((route) => route.exports?.[name]).map((route) => route.filePath)
       gate = {
-        filePath: page.filePath,
+        filePath: file.filePath,
+        hasNoPage: file.isLayout,
         paths: [],
         isShell,
         middleware: isNamed ? [] : filesWith('hasMiddleware'),
@@ -111,27 +121,61 @@ function describeGate(gate: StaticGate): string {
   return `    • ${listPaths(gate.paths)} (${gate.filePath}): ${from}`
 }
 
-/** Patterns of `ssg.withoutMiddleware` that name the pages of a file: `team/[id].tsx` is `/team/*`, in every language. */
-function patternsFor(gate: StaticGate, scanned: readonly FileRoute[]): string[] {
+/** The pattern that names the pages of a file, in every language: `/team/*` for `team/[id].tsx`. */
+function patternOf(gate: StaticGate, scanned: readonly FileRoute[]): string {
   const { urlPath = '/' } = scanned.find(({ filePath }) => filePath === gate.filePath) ?? {}
-  const pattern = urlPath.replace(/:[^/]*\*$/, '**').replace(/:[^/]+/g, '*')
 
-  // `/**` is no pattern of the option: it would name the pages that come later, too.
-  return pattern === '/**' ? gate.paths : [pattern]
+  return urlPath.replace(/:[^/]*\*$/, '**').replace(/:[^/]+/g, '*')
+}
+
+/**
+ * The written pages of a file that answers every address, `[...slug].tsx`: its
+ * own pattern is none of the option, because it would name the pages that come
+ * later too. Few are named one by one, many by their folders.
+ */
+function patternsOfPaths(gate: StaticGate, config: ZeroConfig): string[] {
+  const paths = [...new Set(gate.paths.map((path) => inNoLanguage(config, path)))]
+  if (paths.length <= PATHS_SHOWN) return paths
+  const folders = new Set(paths.map(globSegments).filter(({ length }) => length > 1).map(([folder]) => folder))
+  const nameFor = (path: string): string => {
+    const [folder] = globSegments(path)
+
+    return folders.has(folder) ? `/${folder}/**` : path
+  }
+
+  return [...new Set(paths.map(nameFor))]
+}
+
+/** Addresses without a page. No answer of a page fits them. */
+function formatNoPage(gates: readonly StaticGate[]): string[] {
+  if (gates.length === 0) return []
+  const pages = gates.map(({ filePath }) => filePath.replace(/[^/]+$/, 'index.tsx'))
+
+  return [
+    '[Pyreon] SSG: these prerendered addresses have no page of their own, only a _layout, and its middleware does not run for a file:',
+    ...gates.map((gate) => `    • ${listPaths(gate.paths)}: middleware in ${gate.middleware.join(', ')}`),
+    `  Add the page (${pages.join(', ')}), or take the address out of ssg.paths or getStaticPaths.`,
+  ]
 }
 
 /** Why the build stops, and what to do. `isStaticApp`: the build has no server. */
-function formatStop(gates: readonly StaticGate[], scanned: readonly FileRoute[], isStaticApp: boolean): string {
-  const patterns = [...new Set(gates.flatMap((gate) => patternsFor(gate, scanned)))]
+function formatStop(gates: readonly StaticGate[], scanned: readonly FileRoute[], config: ZeroConfig, isStaticApp: boolean): string {
+  const pages = gates.filter((gate) => !gate.hasNoPage)
+  const isForAll = (gate: StaticGate): boolean => namesEveryPage(patternOf(gate, scanned))
+  const patterns = [...new Set(pages.flatMap((gate) => (isForAll(gate) ? patternsOfPaths(gate, config) : patternOf(gate, scanned))))]
+  const noPage = formatNoPage(gates.filter((gate) => gate.hasNoPage))
+  if (pages.length === 0) return noPage.join('\n')
 
   return [
     '[Pyreon] SSG: these prerendered pages have a middleware of their own or of a _layout above them. Middleware runs for a request, and a prerendered page is sent from its file, so it does not run for them:',
-    ...gates.map((gate) => describeGate({ ...gate, guards: [] })),
+    ...pages.map((gate) => describeGate({ ...gate, guards: [] })),
     '  Say for each page which one it is:',
     isStaticApp
       ? "    • the middleware has to run: the app needs a server, zero({ mode: 'ssr' }) with an adapter that deploys one"
       : "    • the middleware has to run: export const renderMode = 'ssr' in the page, or 'isr' (it runs in front of the cache)",
-    `    • the page is for everybody and needs none: zero({ ssg: { withoutMiddleware: [${listPaths(patterns.map((pattern) => `'${pattern}'`))}] } })`,
+    `    • the page is for everybody and needs none: zero({ ssg: { withoutMiddleware: [${patterns.map((pattern) => JSON.stringify(pattern)).join(', ')}] } })`,
+    ...pages.filter(isForAll).map((gate) => `      ${gate.filePath} answers every address, so name its pages, or their folders ("/docs/**"). A pattern for every page, "/**", is not taken.`),
+    ...noPage,
   ].join('\n')
 }
 
@@ -181,7 +225,7 @@ export async function checkStaticGates(root: string, config: ZeroConfig, written
   const isStaticApp = !hasServer(config._autoMode ? { ...config, mode: 'ssr' } : config)
   const gates = findStaticGates(routes, written, config)
   const stopped = gates.filter((gate) => !gate.isShell && gate.middleware.length > 0)
-  if (stopped.length > 0) throw new Error(formatStop(stopped, scanned, isStaticApp))
+  if (stopped.length > 0) throw new Error(formatStop(stopped, scanned, config, isStaticApp))
   const asked = paths.filter((path) => !goesWithout(config, path))
   const text = formatStaticGateWarning(gates, isStaticApp, entry !== undefined && app?.mayRefuse && asked.length > 0 ? { entry, paths: asked } : undefined)
   // oxlint-disable-next-line no-console

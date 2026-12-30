@@ -24,7 +24,7 @@ interface VercelRoute {
   caseSensitive?: boolean
 }
 
-/** `vercelAdapter`: the first route whose `src` and `methods` match decides, and one with `continue` only adds its headers. */
+/** `vercelAdapter`: the first route whose `src` and `methods` match decides, and one with `continue` only adds its headers. `src` is taken as it is written: the documentation does not say that it is for the whole path. */
 export function vercelHost(projectRoot: string): Host & { patterns: string[] } {
   const out = join(projectRoot, ...VERCEL_ADAPTER_OUTPUT.outputDir.split('/'))
   const { routes } = JSON.parse(readFileSync(join(out, 'config.json'), 'utf8')) as { routes: VercelRoute[] }
@@ -32,7 +32,7 @@ export function vercelHost(projectRoot: string): Host & { patterns: string[] } {
   const host: Host = (path, method = 'GET') => {
     const headers: Record<string, string> = {}
     for (const route of routes) {
-      const match = new RegExp(`^${route.src}$`, route.caseSensitive ? '' : 'i').exec(path)
+      const match = new RegExp(route.src, route.caseSensitive ? '' : 'i').exec(path)
       if (!match || (route.methods && !route.methods.includes(method))) continue
       Object.assign(headers, route.headers)
       if (route.continue) continue

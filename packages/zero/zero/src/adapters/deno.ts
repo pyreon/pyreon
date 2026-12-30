@@ -120,7 +120,7 @@ async function serveStatic(pathname) {
       },
     })
   }
-  const pageFile = __pyreonPageFile(PRERENDERED, path)
+  const pageFile = __pyreonPageFile(PRERENDERED, path, pathname)
   return (pageFile === null ? undefined : await answer(pageFile)) ?? answer(path)
 }
 

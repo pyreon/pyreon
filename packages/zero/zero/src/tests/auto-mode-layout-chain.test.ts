@@ -9,6 +9,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { validateZeroConfig } from '../config-validation'
 import {
   applyModeInference,
   collectFileRouteModes,
@@ -228,7 +229,7 @@ describe('written pages that middleware or a guard covers', () => {
       '/own/a, /own/b (own/[id].tsx): middleware in own/[id].tsx, own/_layout.tsx',
     ])
     expect(stop).toContain("export const renderMode = 'ssr'")
-    expect(stop).toContain("zero({ ssg: { withoutMiddleware: ['/team/handbook', '/own/*'] } })")
+    expect(stop).toContain('zero({ ssg: { withoutMiddleware: ["/team/handbook", "/own/*"] } })')
 
     // The answer it proposes: the guards are left.
     const text = await warningFor(written, { mode: 'ssr', ssg: { withoutMiddleware: ['/team/handbook', '/own/*'] } })
@@ -254,7 +255,55 @@ describe('written pages that middleware or a guard covers', () => {
     const stop = await stopFor(['/', '/faq/a', '/faq/a/b', '/team/1/notes', '/any/x', '/any/y'])
 
     // A page for every other URL is named by its paths: `/**` is no pattern of the option.
-    expect(stop).toContain("withoutMiddleware: ['/', '/faq/**', '/team/*/notes', '/any/x', '/any/y']")
+    expect(stop).toContain('withoutMiddleware: ["/", "/faq/**", "/team/*/notes", "/any/x", "/any/y"]')
+    expect(stop).toMatch(/\n {6}\[\.\.\.rest\]\.tsx answers every address, so name its pages, or their folders/)
+  })
+
+  it('the answer it prints is code that zero() takes, and it answers for every page that it names', async () => {
+    routes({
+      '_layout.tsx': LAYOUT + MIDDLEWARE,
+      'index.tsx': PAGE,
+      ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`p${i}.tsx`, PAGE])),
+      "it's.tsx": PAGE,
+      '[top]/[...rest].tsx': PAGE,
+      '[...slug].tsx': PAGE,
+    })
+    const many = Array.from({ length: 12 }, (_, i) => `/docs/part-${i}/a`)
+    const flat = Array.from({ length: 12 }, (_, i) => `/flat-${i}`)
+    const written = [...Array.from({ length: 12 }, (_, i) => `/p${i}`), "/it's", ...many, '/', ...flat, '/de/docs/part-1/a']
+    const config: ZeroConfig = { mode: 'ssr', i18n: { locales: ['en', 'de'], defaultLocale: 'en' } }
+    const stop = await stopFor(written, config)
+    const printed = /zero\(\{ ssg: \{ withoutMiddleware: (\[.*\]) \} \}\)/.exec(stop)![1]!
+    const withoutMiddleware = JSON.parse(printed) as string[]
+
+    expect(withoutMiddleware.filter((pattern) => !/^\/(?:p|flat-)\d+$/.test(pattern)).sort()).toEqual(['/', '/docs/**', "/it's"])
+    const answered: ZeroConfig = { ...config, ssg: { withoutMiddleware } }
+    expect(() => validateZeroConfig(answered)).not.toThrow()
+    expect(await stopFor(written, answered)).toBe('')
+    expect(lines(await stopFor([...written, '/later'], answered))).toEqual(['/later ([...slug].tsx): middleware in _layout.tsx'])
+  })
+
+  it('an address with a _layout and no page of its own stops the build too, and asks for the page', async () => {
+    routes({
+      'index.tsx': PAGE,
+      'dash/_layout.tsx': LAYOUT + MIDDLEWARE,
+      'dash/[id].tsx': PAGE,
+      'dash/inner/_layout.tsx': LAYOUT,
+      'dash/inner/[...rest].tsx': PAGE,
+      'open/_layout.tsx': LAYOUT,
+      'open/[id].tsx': PAGE,
+      '_404.tsx': PAGE,
+    })
+    const stop = await stopFor(['/', '/dash', '/dash/inner', '/open', '/typo'])
+    expect(stop).toMatch(/^\[Pyreon\] SSG: these prerendered addresses have no page of their own/)
+    expect(lines(stop)).toEqual(['/dash: middleware in dash/_layout.tsx', '/dash/inner: middleware in dash/_layout.tsx'])
+    expect(stop).toContain('Add the page (dash/index.tsx, dash/inner/index.tsx), or take the address out of ssg.paths or getStaticPaths.')
+    // The answers for a page do not fit.
+    expect(stop).not.toMatch(/withoutMiddleware|renderMode/)
+    expect(lines(await stopFor(['/dash', '/dash/1']))).toEqual(['/dash/1 (dash/[id].tsx): middleware in dash/_layout.tsx', '/dash: middleware in dash/_layout.tsx'])
+
+    routes({ 'dash/index.tsx': PAGE })
+    expect(lines(await stopFor(['/dash']))).toEqual(['/dash (dash/index.tsx): middleware in dash/_layout.tsx'])
   })
 
   it('a guard alone: the ISR cache is no way out', async () => {
@@ -274,7 +323,7 @@ describe('written pages that middleware or a guard covers', () => {
       const text = await stopFor(written, config)
       const english = strategy === 'prefix' ? '/en/team' : '/team'
       expect(lines(text)).toEqual([`${english}, /de/team/ (team/index.tsx): middleware in team/_layout.tsx`])
-      expect(text).toContain("withoutMiddleware: ['/team']")
+      expect(text).toContain('withoutMiddleware: ["/team"]')
 
       expect(await stopFor(written, { ...config, ssg: { withoutMiddleware: ['/team'] } })).toBe('')
       expect(lines(await stopFor(written, { ...config, ssg: { withoutMiddleware: [english] } }))).toEqual(

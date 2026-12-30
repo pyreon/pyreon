@@ -37,7 +37,7 @@ import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } f
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
 import { HostConfigError } from './adapters/host-config-error'
-import { filesOfPage, type SsgFormat } from './adapters/page-files'
+import { filesOfPage, listedPages, type SsgFormat } from './adapters/page-files'
 import { PRERENDERED_PATHS } from './adapters/stage'
 import {
   SSG_BUILD_FLAG,
@@ -2166,7 +2166,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // list after this plugin. It holds nothing else: on some hosts the file is
       // deployed. Without a server nothing reads it, so there is none.
       if (served && writtenPaths.length > 0) {
-        await writeFileAtomic(join(distDir, PRERENDERED_PATHS), `${JSON.stringify({ paths: writtenPaths }, null, 2)}\n`)
+        await writeFileAtomic(join(distDir, PRERENDERED_PATHS), `${JSON.stringify({ paths: listedPages(writtenPaths) }, null, 2)}\n`)
       }
 
       // PR C — Auto-emit dist/404.html from _404.tsx convention.

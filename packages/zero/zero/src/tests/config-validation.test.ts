@@ -25,9 +25,9 @@ describe('zero() config validation', () => {
   })
 
   it('`ssg.withoutMiddleware` is a list of patterns, and none of them is for every page', () => {
-    for (const good of [['/'], ['/docs/**', '/team/*'], ['/**/print'], []]) expect(() => validateZeroConfig({ ssg: { withoutMiddleware: good } })).not.toThrow()
+    for (const good of [['/'], ['/docs/**', '/team/*'], ['/**/print'], ['/*', '/*/*'], []]) expect(() => validateZeroConfig({ ssg: { withoutMiddleware: good } })).not.toThrow()
     for (const bad of [true, '/docs', ['docs'], [1], null]) expect(() => validateZeroConfig({ ssg: { withoutMiddleware: bad } })).toThrow(/must be a list of path patterns/)
-    for (const all of ['/**', '/**/**', '/**/']) expect(() => validateZeroConfig({ ssg: { withoutMiddleware: ['/a', all] } })).toThrow(/does not take '\/\*\*'/)
+    for (const all of ['/**', '/**/**', '/**/', '/**/*', '/*/**', '//']) expect(() => validateZeroConfig({ ssg: { withoutMiddleware: ['/a', all] } })).toThrow(/does not take a pattern for every page/)
   })
 
   it('reports every problem in one error', () => {

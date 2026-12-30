@@ -172,7 +172,7 @@ async function serveStatic(pathname, acceptEncoding) {
   })
   // Hybrid static-first: prerendered route → serve its file. File missing →
   // the lookups below, then SSR.
-  const pageFile = __pyreonPageFile(prerenderedPaths, path)
+  const pageFile = __pyreonPageFile(prerenderedPaths, path, pathname)
   if (pageFile !== null) {
     const page = await read(pageFile)
     if (page !== null) return answer(page, "text/html", __pyreonCacheControl(pageFile))
