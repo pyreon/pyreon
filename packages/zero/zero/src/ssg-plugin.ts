@@ -1580,10 +1580,10 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       const i18nLocales = config.i18n?.locales ?? []
       await materializeEntry(entryPath, renderSsgEntrySource(i18nLocales, config.mode ?? 'ssg', config.routeRules))
 
-      const clientManifest = await readClientManifest(distDir, thisBuild.build.manifest, ofClient?.routeChunks)
+      const clientManifest = await readClientManifest(distDir, thisBuild.build.manifest, ofClient?.chunks)
       const address = fileAddress(assetBase, thisBuild.experimental.renderBuiltUrl)
       const nonce = thisBuild.html?.cspNonce
-      const client = { root, outDir: distDir, files: ofClient?.files, manifest: clientManifest, address, nonce }
+      const client = { root, outDir: distDir, built: ofClient, manifest: clientManifest, graph: this, address, nonce }
       const { pageFiles, ...pageStyles } = await serverPageStyles(client, config, config.mode ?? 'ssg')
 
       // Inner SSR sub-build via the shared helper. Owns the env-flag

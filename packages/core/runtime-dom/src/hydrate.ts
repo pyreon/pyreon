@@ -115,7 +115,7 @@ import {
 import { keepsContent } from './regions'
 import { _park, _takeParked } from './parked-text'
 import {
-  _holdTplDeferral,
+  _holdServerPart,
   _installAdoption,
   _setHydrationActive,
   _setTplAdoptTarget,
@@ -2253,9 +2253,11 @@ function hydrateDeferredLazy(
   // The walk needs the range: unmounted by what it builds, the end waits for it.
   let walking = false
   const expected = _expected.on
+  // The head keeps the tags of the part until then.
+  const release = _holdServerPart(0)
   settled.then(() => withVisitorChanges(open.parentNode, () => runMount(null, () => {
     const parent = open.parentNode
-    if (underOwners === null || parent === null) return
+    if (underOwners === null || parent === null) return release()
     const outside = _expected.on
     const prev = setHydrating(true, expected)
     walking = true
@@ -2275,6 +2277,7 @@ function hydrateDeferredLazy(
       walking = false
       // Unmounted while it was built: nobody else will end it.
       if (underOwners === null) inner?.()
+      release()
     }
     // A successful adoption consumes both markers; one still standing means
     // the render did not claim the range. Drop it rather than leave server
@@ -2291,6 +2294,7 @@ function hydrateDeferredLazy(
       if (walking) return
       inner?.()
       removeRange(open, close)
+      release()
     },
     after ? firstReal(after) : null,
   ]
@@ -2500,9 +2504,9 @@ function hydrateComponent(
 
       // The body's code after an `await` builds its templates once the walk
       // has ended; keep `_tpl` deferring until the `.then` below has hydrated
-      // them against the range (#4353). Released on every settle path and on
-      // unmount.
-      const releaseDeferral = _holdTplDeferral()
+      // them against the range (#4353), and the head the tags of the server.
+      // Released on every settle path and on unmount.
+      const release = _holdServerPart(1)
 
       output
         .then((resolved) => withVisitorChanges(endMarker.parentNode, () => runMount(null, () => {
@@ -2512,7 +2516,7 @@ function hydrateComponent(
           // Where the range is now: an enclosing `<Suspense>` may have parked it.
           const live = endMarker.parentNode
           if (!live) {
-            releaseDeferral()
+            release()
             return
           }
           // Hydrate the resolved subtree against the SSR DOM range.
@@ -2541,18 +2545,18 @@ function hydrateComponent(
             )
           } finally {
             setHydrating(prev, outside)
-            releaseDeferral()
             walking = false
             // Unmounted while it was built: nobody else will end it.
             if (underOwners === null) {
               resolvedCleanup()
               removeRange(startMarker, endMarker, (n) => n.remove())
             }
+            release()
           }
           owners(() => enqueue(mounted))
         }), [startMarker, endMarker]))
         .catch((error) => {
-          releaseDeferral()
+          release()
           if (underOwners) asyncFailed({ component: componentName, phase, error, props: vnode.props }, underOwners)
         })
 
@@ -2562,10 +2566,10 @@ function hydrateComponent(
 
       subtreeCleanup = () => {
         underOwners = null
-        releaseDeferral()
         if (!walking) {
           resolvedCleanup()
           removeRange(startMarker, endMarker)
+          release()
         }
         endMounted(mounted)
         // So that the promise can let go of them.

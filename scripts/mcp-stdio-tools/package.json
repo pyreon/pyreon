@@ -1,0 +1,9 @@
+{
+  "name": "pyreon-mcp-stdio-tools",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "pnpm": "12.31.0"
+  }
+}

@@ -36,7 +36,7 @@ export interface CellContext<TValues> {
   row: TValues
 }
 
-export interface TableProps<TValues extends Record<string, unknown>> {
+export interface TableProps<TValues extends object> {
   /** The result of `feature.useTable()`. */
   of: FeatureTableResult<TValues>
   /** Class for the `<table>` element. */
@@ -49,7 +49,7 @@ export interface TableProps<TValues extends Record<string, unknown>> {
   empty?: VNodeChild
 }
 
-export function createTableComponent<TValues extends Record<string, unknown>>(): (
+export function createTableComponent<TValues extends object>(): (
   props: TableProps<TValues>,
 ) => VNodeChild {
   return function Table(props: TableProps<TValues>): VNodeChild {

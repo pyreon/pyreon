@@ -272,7 +272,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       } catch {
         builtTemplate = undefined
       }
-      clientManifest = await readClientManifest(outputOptions.dir ?? distDir, thisBuild.build.manifest, ofClient.routeChunks)
+      clientManifest = await readClientManifest(outputOptions.dir ?? distDir, thisBuild.build.manifest, ofClient.chunks)
     },
 
     async closeBundle() {
@@ -376,7 +376,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           ? computeClientStartPreload(clientManifest, builtTemplate, address)
           : undefined
       const styles = await serverPageStyles(
-        { root, outDir: distDir, files: ofClient?.files, manifest: clientManifest, address, nonce: thisBuild.html?.cspNonce },
+        { root, outDir: distDir, built: ofClient, manifest: clientManifest, graph: this, address, nonce: thisBuild.html?.cspNonce },
         config,
         mode,
       )

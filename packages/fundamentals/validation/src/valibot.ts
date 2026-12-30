@@ -74,11 +74,11 @@ export function valibotSchema<S extends StandardTypedV1<unknown, Record<string, 
   schema: S,
   safeParseFn: GenericSafeParseFn,
 ): TypedSchemaAdapter<InferSchema<S>>
-export function valibotSchema<TValues extends Record<string, unknown>>(
+export function valibotSchema<TValues extends object>(
   schema: unknown,
   safeParseFn: GenericSafeParseFn,
 ): TypedSchemaAdapter<TValues>
-export function valibotSchema<TValues extends Record<string, unknown>>(
+export function valibotSchema<TValues extends object>(
   schema: unknown,
   safeParseFn: GenericSafeParseFn,
 ): TypedSchemaAdapter<TValues> {

@@ -23,6 +23,8 @@ import { deriveIslandName, islandRelPath } from '@pyreon/compiler'
 import {
   type Argument,
   type CallExpression,
+  type ImportDeclarationSpecifier,
+  type ImportExpression,
   type ObjectExpression,
   type ObjectProperty,
   type Program,
@@ -44,6 +46,7 @@ export interface IslandCall {
 /** The module's `island()` calls, in the order of the text. `root` is Vite's root. */
 export function islandCalls(module: ModuleSyntax, root: string): IslandCall[] {
   if (!module.code.includes('island') || !module.program) return []
+  const callees = localNames(module.program, 'island')
   const isImported = importsIsland(module.program)
   const derive = (variable: string): string =>
     deriveIslandName(variable, islandRelPath(root, module.id.split('?')[0]!))
@@ -54,7 +57,7 @@ export function islandCalls(module: ModuleSyntax, root: string): IslandCall[] {
       if (init && id.type === 'Identifier') variables.set(bareValue(init), id.name)
     },
     CallExpression(call) {
-      if (call.callee.type !== 'Identifier' || call.callee.name !== 'island') return
+      if (call.callee.type !== 'Identifier' || !callees.has(call.callee.name)) return
       const source = call.arguments[0] && importedBy(call.arguments[0])
       // An app may have an `island()` of its own that does something else.
       if (!isImported && source === undefined) return
@@ -65,14 +68,77 @@ export function islandCalls(module: ModuleSyntax, root: string): IslandCall[] {
   return calls
 }
 
+/** A call that loads a component on demand: `island(() => import('…'), { name })`, `lazy(() => import('…'))`. */
+export interface LoaderCall {
+  /** The `name` in its options, when it is written down there. */
+  readonly name: string | undefined
+  /** The `hydrate` in its options, `'load'` without one, `undefined` when the call does not tell. */
+  readonly hydrate: string | undefined
+  /** Every `import('…')` in its loader, as it is written. */
+  readonly imports: readonly string[]
+}
+
+/** The calls of `callee` in the module that load something, in the order of the text. */
+export function loaderCalls(module: ModuleSyntax, callee: 'island' | 'lazy'): LoaderCall[] {
+  if (!module.code.includes(callee) || !module.program) return []
+  const callees = localNames(module.program, callee)
+  const calls: (Omit<LoaderCall, 'imports'> & { loader: Argument })[] = []
+  const imports: ImportExpression[] = []
+  new Visitor({
+    CallExpression({ callee: fn, arguments: [loader, second] }) {
+      if (!loader || fn.type !== 'Identifier' || !callees.has(fn.name)) return
+      const options = second && bareValue(second)
+      calls.push({ loader, ...(options?.type === 'ObjectExpression' ? writtenOptions(options) : { name: undefined, hydrate: options ? undefined : 'load' }) })
+    },
+    ImportExpression(node) {
+      imports.push(node)
+    },
+  }).visit(module.program)
+
+  return calls
+    .map(({ loader, ...options }) => ({
+      ...options,
+      imports: imports.filter((node) => loader.start <= node.start && node.end <= loader.end).flatMap((node) => textOf(node.source) ?? []),
+    }))
+    .filter((call) => call.imports.length > 0)
+}
+
+function writtenOptions(options: ObjectExpression): Omit<LoaderCall, 'imports'> {
+  const hydrate = propertyOf(options, 'hydrate')
+  const isOpen = options.properties.some((p) => p.type === 'SpreadElement')
+
+  return { name: textOf(propertyOf(options, 'name')), hydrate: hydrate || isOpen ? textOf(hydrate) : 'load' }
+}
+
+/** What a module calls the export `name` of a package. The plain name counts without an import: a build can add that later. */
+function localNames(program: Program, name: string): Set<string> {
+  const names = new Set([name])
+  for (const statement of program.body) {
+    if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue
+    for (const specifier of statement.specifiers) {
+      if (importedName(specifier) === name) names.add(specifier.local.name)
+      else names.delete(specifier.local.name)
+    }
+  }
+
+  return names
+}
+
 function importsIsland(program: Program): boolean {
   return program.body.some(
     (s) =>
       s.type === 'ImportDeclaration' &&
       s.importKind !== 'type' &&
       s.source.value.startsWith('@pyreon/') &&
-      s.specifiers.some((sp) => sp.local.name === 'island'),
+      s.specifiers.some((specifier) => importedName(specifier) === 'island'),
   )
+}
+
+function importedName(specifier: ImportDeclarationSpecifier): string | undefined {
+  if (specifier.type !== 'ImportSpecifier') return undefined
+  const { imported } = specifier
+
+  return imported.type === 'Identifier' ? imported.name : imported.value
 }
 
 /** The module that a loader `() => import('…')` gives as it is. */
