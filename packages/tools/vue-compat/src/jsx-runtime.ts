@@ -9,8 +9,20 @@
  * child in them says which one it continues at the next render.
  */
 
-import type { ComponentFn, Props, VNode, VNodeChild } from '@pyreon/core'
-import { For, Fragment, h, Match, Show, Switch } from '@pyreon/core'
+import {
+  type ClassValue,
+  type ComponentFn,
+  cx,
+  For,
+  Fragment,
+  h,
+  Match,
+  type Props,
+  Show,
+  Switch,
+  type VNode,
+  type VNodeChild,
+} from '@pyreon/core'
 import { _setAppComponent, isNativeCompat } from '@pyreon/core/compat'
 import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { runUntracked } from '@pyreon/reactivity'
@@ -175,6 +187,39 @@ function toNative(type: ComponentFn, props: Props, key: string | number | null |
   return given.length ? { ...own, ...Object.fromEntries(given) } : own
 }
 
+// ─── Class and style ─────────────────────────────────────────────────────────
+
+/** `style` as one object. A list gives its entries one after the other, so a later one wins, and an entry can be CSS text. */
+function styleOf(style: unknown, own: Record<string, unknown> = {}): Record<string, unknown> {
+  if (Array.isArray(style)) for (const part of style) styleOf(part, own)
+  else if (typeof style !== 'string') Object.assign(own, style)
+  else {
+    // A `;` in brackets is part of a value: `url(data:image/png;base64,…)`.
+    for (const declaration of style.replace(/\/\*[^]*?\*\//g, '').split(/;(?![^(]*\))/)) {
+      const [, name, value] = /^([^:]+):([^]+)$/.exec(declaration) ?? []
+      if (name && value) own[name.trim()] = value.trim()
+    }
+  }
+
+  return own
+}
+
+const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null
+
+/**
+ * A class and a style can be objects, and lists of them. As in Vue they are read where the element is made: the render follows
+ * what it reads there, and an object that changes in place is another value at the next one.
+ */
+function withLooks(props: Props): Props {
+  const { class: names, style } = props
+  if (!isObject(names) && !isObject(style)) return props
+  const own = { ...props }
+  if (isObject(names)) own.class = cx(names as ClassValue)
+  if (isObject(style)) own.style = styleOf(style)
+
+  return own
+}
+
 // ─── JSX functions ───────────────────────────────────────────────────────────
 
 /** An error in an event handler goes to the components above the one that renders the element. */
@@ -204,9 +249,10 @@ export function jsx(
 ): VNode
 export function jsx(
   type: string | ComponentFn | symbol,
-  props: Props & { children?: VNodeChild | VNodeChild[] },
+  given: Props & { children?: VNodeChild | VNodeChild[] },
   key?: string | number | null,
 ): VNode {
+  const props = withLooks(given)
   if (typeof type === 'function') {
     // Native Pyreon framework components (context Provider, RouterView,
     // QueryClientProvider, etc.) skip compat wrapping — they manage their
@@ -219,7 +265,7 @@ export function jsx(
     return _createVNode(wrapComponent(type), props, [], key ?? null)
   }
 
-  const { children, ...rest } = props
+  const { children, ...rest } = props as typeof given
   if (typeof type === 'string') {
     if (rest.ref != null) rest.ref = toElementRef(rest.ref)
     if (capturesErrors && currentInstance()) guardHandlers(rest)

@@ -103,6 +103,8 @@ It does not make an app smaller. A page with one counter is about 30 KB (gzip) w
 | A component that asks for a render in every render | Development stops it after 100 renders, production goes on | Stopped after 100 renders, with an error |
 | Hooks when several components of a list come, go or change at once | Vue compares the lists from both ends | For one component the order is the same. Between them it can differ: `onBeforeUnmount` of one that goes runs before the others render, and the place of each is done before the next one |
 | `onBeforeUnmount` of the components in a page that goes | All of them still find the whole page | A component leaves the page after its hook, so the next one does not find it there |
+| Order of the watchers of a component | The order in which they were made | The same, but after a change that only some of them follow, those can have another place in the order |
+| A `computed` that a watcher follows | Evaluated once per tick | Evaluated at each write. The watcher runs once |
 | A render that throws, no boundary | Production shows nothing in its place, development keeps the old content | Keeps the old content and reports the error |
 
 ## How a component updates
@@ -2070,7 +2072,8 @@ const MyComp = defineComponent({
 | `v-for="item in items"` | `{items.map((item) => <Comp key={item.id} />)}` |
 | `v-model="name"` | `value={name.value} onInput={(e) => (name.value = e.currentTarget.value)}` |
 | `v-on:click="fn"` | `onClick={fn}` |
-| `v-bind:class="cls"` | `class={cls}` |
+| `v-bind:class="cls"` | `class={cls}`, text, an object or a list |
+| `v-bind:style="[base, { color }]"` | `style={[base, { color }]}`, a list since 0.63 |
 
 **4. Replace Options API with Composition API:**
 

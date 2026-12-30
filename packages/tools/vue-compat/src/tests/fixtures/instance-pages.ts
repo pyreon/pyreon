@@ -80,6 +80,30 @@ const pages: Record<string, (page: Element) => Page> = {
       () => void (rows.value = []),
     ]
   },
+  'a class and a style can be lists, and their objects change in place': () => ({ make, ref, reactive, h }) => {
+    const [on, late] = [ref(false), ref<unknown>(null)]
+    const [look, names] = [reactive<Props>({ color: 'red' }), reactive<Props>({ a: true, b: false })]
+    const Panel = make(['class', 'style'], (props) => () => h('section', { title: JSON.stringify([props.class, props.style]), class: props.class, style: props.style }))
+
+    return [
+      make([], () => () =>
+        h('div', null, [
+          h('p', { class: ['x', names, on.value && 'on', [null, 'deep']], style: [{ color: 'blue', margin: '1px' }, look, late.value] }),
+          h('i', { class: names, style: look }),
+          h('b', { class: [], style: [] }),
+          h('u', { style: ['color: red; /* no; */ margin: 2px', null, false, [{ color: 'green' }], 'background: url(data:image/png;base64,AA==)'] }),
+          h(Panel, { class: [names, 'panel'], style: [look, { margin: '3px' }] }),
+        ])),
+      () => void (look.color = 'black'),
+      () => void (names.b = true),
+      () => void (on.value = true),
+      () => void (late.value = { color: 'white', padding: '1px' }),
+      () => void (late.value = 'color: gray'),
+      () => void (late.value = undefined),
+      () => void delete look.color,
+      () => void (names.a = false),
+    ]
+  },
   'a list without keys goes on by its places': (page) => (kit) => {
     const { make, ref, h } = kit
     const Counter = counter(kit)
