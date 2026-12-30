@@ -13,9 +13,6 @@ const BUILT_IN_FROM: ReadonlySet<string> = new Set(JSX_AUTO_IMPORTS.map(({ sourc
 
 const OF_CORE: ReadonlySet<string> = new Set(['For', 'Show', 'Suspense', 'ErrorBoundary'])
 
-/** The built-in elements of the renderer for the web. A file that iOS and Android have too does not import that package. */
-const OF_RENDERER: ReadonlySet<string> = new Set(['KeepAlive', 'Transition', 'TransitionGroup'])
-
 /** The elements of a router that are built-in ones. */
 const OF_ROUTER: ReadonlySet<string> = new Set(['Link', 'RouterView'])
 
@@ -31,12 +28,12 @@ function isBuiltInFrom(module: string, tag: string): boolean {
   return known.length === 0 || known.includes(module)
 }
 
-/** What a message calls the built-in element `tag`: with the package that a file for all targets imports it from. */
-function builtIn(tag: string): string {
-  if (OF_RENDERER.has(tag)) return `Pyreon's \`${tag}\``
-  if (OF_CORE.has(tag)) return `\`${tag}\` from @pyreon/core`
+/** The package that a file for all targets imports the built-in element `tag` from: none has `KeepAlive`, which only the web's renderer exports. */
+function packageOf(tag: string): string | undefined {
+  if (tag === 'KeepAlive') return undefined
+  if (OF_CORE.has(tag)) return '@pyreon/core'
 
-  return `\`${tag}\` from ${tag === 'RouterView' ? routers()[0] : '@pyreon/primitives'}`
+  return tag === 'RouterView' ? routers()[0] : '@pyreon/primitives'
 }
 
 /**
@@ -48,8 +45,10 @@ export function refuseNameOfBuiltIn(e: JsxElementIR, isInFile: (name: string) =>
   const { tag } = e
   const binding = elementBinding(e)
   if (binding.kind === 'package' && isBuiltInTag(tag) && !isBuiltInFrom(packageRoot(binding.module), tag)) {
+    const from = packageOf(tag)
+    const repair = from === undefined ? 'Put' : `Import \`${tag}\` from ${from} for iOS and Android, or put`
     throw new Error(
-      `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`${tag}\` in its place. Import ${builtIn(tag)} for iOS and Android, or put this element in \`<Web>\`.`,
+      `[Pyreon] \`<${binding.written}>\` is \`${binding.name}\` of ${binding.module}, which has no native lowering, and a native build would show the built-in \`${tag}\` in its place. ${repair} this element in \`<Web>\`.`,
     )
   }
   if (!isInFile(tag)) return

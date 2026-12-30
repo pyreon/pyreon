@@ -439,7 +439,7 @@ it('the parse of a file, for a tool, has the names of its author', () => {
 describe('the package a message names for a built-in element', () => {
   const app = (tag: string): string => `import { ${tag} } from '@pyreon/ui-components'\nexport function App() { return <${tag} /> }`
 
-  it.each(['Button', 'CanvasRect', 'ErrorBoundary', 'For', 'RouterView', 'Show', 'Suspense', 'Text', 'WebView'])('exports <%s>', (tag) => {
+  it.each(['Button', 'CanvasRect', 'ErrorBoundary', 'For', 'RouterView', 'Show', 'Suspense', 'Text', 'Transition', 'TransitionGroup', 'WebView'])('exports <%s>', (tag) => {
     let message = ''
     try {
       transform(app(tag), { target: 'swift' })
@@ -452,8 +452,8 @@ describe('the package a message names for a built-in element', () => {
     expect(readFileSync(join(REPO, entry[0]!), 'utf8')).toMatch(new RegExp(`(?<!type )\\b${tag}\\b`))
   })
 
-  it.each(['KeepAlive', 'Transition', 'TransitionGroup'])('is none for <%s>: a file for all targets does not import the renderer', (tag) => {
-    expect(() => transform(app(tag), { target: 'swift' })).toThrow(`Import Pyreon's \`${tag}\` for iOS and Android`)
+  it('is none for <KeepAlive>: a file for all targets does not import the renderer', () => {
+    expect(() => transform(app('KeepAlive'), { target: 'swift' })).toThrow(/the built-in `KeepAlive` in its place\. Put this element in `<Web>`\.$/)
   })
 })
 
