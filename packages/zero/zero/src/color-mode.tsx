@@ -64,6 +64,7 @@ function resolve(): 'light' | 'dark' {
 
   return _osPrefersDark() ? 'dark' : 'light'
 }
+
 // On the server the whole framework follows the theme of the request, and the
 // page tells the browser which one it was.
 _setServerMode(resolve)

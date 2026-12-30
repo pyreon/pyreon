@@ -90,6 +90,7 @@ export function ensureNoindexMeta(html: string): string {
 	const headCloseMatch = html.match(/<\/head\s*>/i);
 	if (!headCloseMatch || headCloseMatch.index === undefined) return html;
 	const idx = headCloseMatch.index;
+
 	return html.slice(0, idx) + `  ${NOINDEX_META}\n  ` + html.slice(idx);
 }
 

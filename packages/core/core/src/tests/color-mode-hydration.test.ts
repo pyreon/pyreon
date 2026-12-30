@@ -5,6 +5,7 @@
 // `@pyreon/ui-core`.
 let changed: ((e: { matches: boolean }) => void) | undefined
 const g = globalThis as Record<string, unknown>
+
 g.window = {
   matchMedia: () => ({
     matches: true,
@@ -13,8 +14,10 @@ g.window = {
     },
   }),
 }
+
 g.document = { documentElement: {}, querySelector: () => null }
 g.getComputedStyle = () => ({ colorScheme: '' })
+
 g.MutationObserver = class {
   observe(): void {}
 }
@@ -65,7 +68,7 @@ describe('the mode while a page hydrates, on a dark system', () => {
   test('is the one of the server, then the one of the browser', async () => {
     const shown = walk(() => part(systemColorMode()))
     expect(shown).toEqual(['light'])
-    await null
+    await Promise.resolve()
     expect(shown).toEqual(['light', 'dark'])
     changed!({ matches: false })
     expect(shown).toEqual(['light', 'dark', 'light'])
@@ -76,7 +79,7 @@ describe('the mode while a page hydrates, on a dark system', () => {
     expect(first).toEqual(['dark'])
     const late = walk(() => part(systemColorMode()))
     expect(late).toEqual(['light'])
-    await null
+    await Promise.resolve()
     expect(late).toEqual(['light', 'dark'])
     expect(first).toEqual(['dark'])
   })
@@ -86,7 +89,7 @@ describe('the mode while a page hydrates, on a dark system', () => {
     expect(mode()).toBe('dark')
     const late = walk(() => part(mode))
     expect(late).toEqual(['light'])
-    await null
+    await Promise.resolve()
     expect(late).toEqual(['light', 'dark'])
   })
 
@@ -98,14 +101,14 @@ describe('the mode while a page hydrates, on a dark system', () => {
       return { mode: read, late: part(read) }
     })
     expect(late).toEqual(['light'])
-    await null
+    await Promise.resolve()
     expect(late).toEqual(['light', 'dark'])
     expect(mode()).toBe('dark')
   })
 
   test('a provider with a fixed mode has it at once', async () => {
     const shown = walk(() => part(below(() => provideColorMode('dark'))))
-    await null
+    await Promise.resolve()
     expect(shown).toEqual(['dark'])
   })
 
@@ -123,7 +126,7 @@ describe('the mode while a page hydrates, on a dark system', () => {
     expect(shown).toEqual(['light'])
     expect(mode()).toBe('dark')
     const drawn = part(mode)
-    await null
+    await Promise.resolve()
     expect(shown).toEqual(['light', 'dark'])
     expect(mode()).toBe('dark')
     expect(drawn).toEqual(['dark'])
@@ -134,13 +137,13 @@ describe('the mode while a page hydrates, on a dark system', () => {
   test('what is not on the page of the server can ask for the mode of the browser', async () => {
     const read = _hydratesAsServed(_osColorMode)
     const shown = walk(() => part(() => _inBrowserMode(read)))
-    await null
+    await Promise.resolve()
     expect(shown).toEqual(['dark'])
   })
 
   test('a part that is only mounted has the mode of the browser', async () => {
     const shown = part(systemColorMode())
-    await null
+    await Promise.resolve()
     expect(shown).toEqual(['dark'])
   })
 
@@ -152,7 +155,7 @@ describe('the mode while a page hydrates, on a dark system', () => {
       part(below(() => provideColorMode('system'))),
       part(() => [_hydratesAsServed(_osColorMode)(), other()].join()),
     ])
-    await null
+    await Promise.resolve()
     expect(shown).toEqual([['light'], ['light'], ['light,0']])
   })
 })

@@ -48,6 +48,7 @@ let _pageMode: ColorMode | undefined
 
 /** The mode the server used for this page. */
 function pageMode(): ColorMode {
+  // pyreon-lint-disable-next-line pyreon/no-dom-in-setup, pyreon/no-window-in-ssr -- asked only while a page hydrates, and the tag is there before the app starts
   return (_pageMode ??= document.querySelector('meta[name="pyreon-color-mode"]') ? 'dark' : 'light')
 }
 
@@ -168,6 +169,7 @@ function systemSignal(): Signal<ColorMode> {
       const cs = getComputedStyle(document.documentElement).colorScheme.trim()
       if (cs === 'dark' || cs === 'only dark') return 'dark'
       if (cs === 'light' || cs === 'only light') return 'light'
+
       return null
     }
     const update = (): void => s.set(pageScheme() ?? os.peek())
@@ -277,6 +279,7 @@ export function provideColorMode(mode: ColorModeInput | (() => ColorModeInput)):
   }
   const read = _hydratesAsServed(resolve, computed(resolve))
   provide(ColorModeContext, read)
+
   return read
 }
 
@@ -291,6 +294,7 @@ function ColorModeProviderImpl(props: ColorModeProviderProps): VNodeChild {
     const m = props.mode
     return typeof m === 'function' ? m() : m
   })
+
   return props.children
 }
 

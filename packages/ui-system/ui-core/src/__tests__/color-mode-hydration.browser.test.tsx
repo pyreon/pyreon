@@ -18,6 +18,7 @@ const root = document.documentElement
 
 let systemIs: 'light' | 'dark' = 'dark'
 const listeners: Array<(e: { matches: boolean }) => void> = []
+
 const setSystem = (mode: 'light' | 'dark'): void => {
   systemIs = mode
   for (const tell of listeners) tell({ matches: mode === 'dark' })
@@ -102,6 +103,7 @@ const Badge: ComponentFn = () => {
     h('input', { name: 'q' }),
   )
 }
+
 const BADGE = '<section><b class="light">light</b><!--$--><u>day</u><!--/$--><input name="q" /></section>'
 
 describe('a page from the server on a dark system', () => {
@@ -196,6 +198,7 @@ describe('a page from the server on a dark system', () => {
       look()
       onMount(() => {
         look()
+        // pyreon-lint-disable-next-line pyreon/no-effect-in-mount -- the test is about an effect that is made here
         effect(() => void drawn.push(mode()))
       })
 

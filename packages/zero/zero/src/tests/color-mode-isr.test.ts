@@ -14,6 +14,7 @@ import { render404Page } from '../not-found'
 const TAG = '<meta name="pyreon-color-mode" content="dark">'
 
 const Shown: ComponentFn = () => h('p', null, useColorMode()())
+
 const FromCookie: ComponentFn = () => {
   if (currentRequest()?.headers.get('cookie')?.includes('theme=dark')) setColorMode('dark')
 

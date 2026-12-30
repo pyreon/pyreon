@@ -4,6 +4,7 @@
 const asked: string[] = []
 const g = globalThis as Record<string, unknown>
 g.window = { matchMedia: () => ({ matches: false, addEventListener: () => {} }) }
+
 g.document = {
   documentElement: {},
   querySelector: (selector: string) => {
@@ -12,7 +13,9 @@ g.document = {
     return {}
   },
 }
+
 g.getComputedStyle = () => ({ colorScheme: '' })
+
 g.MutationObserver = class {
   observe(): void {}
 }
@@ -29,7 +32,7 @@ test('hydration starts with the mode in the tag of the page', async () => {
   effect(() => void shown.push(systemColorMode()()))
   _setSuspenseHydrating(false)
   expect(shown).toEqual(['dark'])
-  await null
+  await Promise.resolve()
   expect(shown).toEqual(['dark', 'light'])
   expect(asked).toEqual(['meta[name="pyreon-color-mode"]'])
 })
