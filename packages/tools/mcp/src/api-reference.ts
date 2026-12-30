@@ -15060,7 +15060,7 @@ Use **signals** for fine-grained reactivity. See [reactivity rules](/docs/reacti
 
 // In JSX (when used directly):
 <Callout type="warning" title="Breaking change">…</Callout>`,
-    notes: 'Built-in callout box. Emitted automatically by the `:::tip` / `:::warning` / `:::note` / `:::danger` / `:::info` container syntax in markdown. Each type carries a default icon + title; pass `title` to override. Body content renders through the full markdown pipeline (bold, links, code, lists all work inside).',
+    notes: 'Built-in callout box. Emitted automatically by the `:::tip` / `:::warning` / `:::note` / `:::danger` / `:::info` container syntax in markdown. Each type carries a default icon + title; write another one in brackets or as `title`. Since 0.63 `:::caution` is a `warning` and `:::important` an `info` callout. A block with any other name shows its content, and the build names it. Body content renders through the full markdown pipeline (bold, links, code, lists all work inside).',
     mistakes: `- Forgetting the closing \`:::\` line — the rest of the markdown file becomes part of the callout silently.
 - Using \`:::tip\` to highlight code — Shiki + dual themes already make code blocks visually distinct; callouts are for prose context (warnings, tips, side-notes).
 - Putting a \`:::code-group\` inside a \`:::tip\` — directives don't nest reliably; refactor to sibling blocks.`,

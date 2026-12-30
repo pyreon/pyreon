@@ -217,15 +217,17 @@ A title is optional; without one the callout uses the type's default title.
 
 The body renders through the entire markdown pipeline, so links, emphasis, inline code, and lists all work inside a callout.
 
-:::warning{title="Titles come ONLY from the brace form"}
-A custom title MUST be the brace attribute: `:::tip{title="Pro tip"}`. The space form `:::tip Pro tip` is parsed as ordinary body text and the title is silently dropped. (The space form is fine for the **fence itself** — `::: tip` with spaces between `:::` and the name is normalized to `:::tip` — but it cannot carry a title.)
+:::warning{title="A title needs brackets or braces"}
+Write `:::tip[Pro tip]` or `:::tip{title="Pro tip"}`. The space form `:::tip Pro tip` is no valid syntax: the whole line is shown as text, and the build warns. (Spaces before the name are fine: `::: tip` is `:::tip`.)
 :::
 
 :::warning{title="Close every callout"}
 Forgetting the closing `:::` line silently makes the rest of the file part of the callout body. The plugin's unclosed-fence heuristic catches the common case — it warns when a callout's body extends within 3 lines of the file end AND spans ≥ 2 headings (or ≥ 30 child blocks). Add the closing `:::`.
 :::
 
-Unknown callout names get a Levenshtein "did you mean…?" suggestion at build time — `:::warn` warns `did you mean :::warning?`. The suggestion fires for plausibly-close typos (small edit distance, or an edit distance under half the longer name); a wildly-different name just lists the valid types.
+Two names that texts bring along from other tools work since 0.63: `:::caution` looks like `:::warning`, and `:::important` like `:::info`. The title is the name, `Caution` and `Important`.
+
+Of a block with any other name, such as `:::success`, a page shows what is inside it (since 0.63), and the build names it once. For a name that is close to one of ours it says which one is meant: `:::warn` gives `Did you mean :::warning?`.
 
 ### Math, diagrams, and disclosures
 
@@ -632,7 +634,7 @@ content({
 - `sitemap: true` emits `sitemap.xml`; `rss` (object form, scoped to one collection) emits `rss.xml`; `llms` emits `llms.txt`.
 - Unpublished entries (drafts, and future-dated entries of a `publishDate` collection) are left out of all three in a production build.
 - `llms.txt` follows the [llmstxt.org](https://llmstxt.org/) shape — an H1 title, a `>` summary, then one `##` section per collection listing `- [title](url): description` — which is what Lighthouse's **Agentic Browsing** `llms-txt` audit checks (an H1 and at least one Markdown link). With no published entry in any collection the file is not written (a build warning says so): a title with no link fails that audit, while a missing `llms.txt` is not applicable to it.
-- `rss` options: `path` (default `'rss.xml'`; e.g. `'blog/rss.xml'`, also used for `<atom:link rel="self">`), `content: 'full'` (adds each entry's whole body as HTML in `<content:encoded>`, with absolute URLs — what feed readers and importers such as dev.to's "Publishing from RSS" use as the article; default `'summary'` = `description` only; the text is that of the page, a component is what is written inside it, a formula or a diagram its source, and an expression such as `{props.name}` is left out), `limit` (newest N). When the collection declares `publishDate`, items carry `pubDate` and are ordered newest first; a string-array `tags` field becomes `<category>` elements; the `guid` is the absolute item URL.
+- `rss` options: `path` (default `'rss.xml'`; e.g. `'blog/rss.xml'`, also used for `<atom:link rel="self">`), `content: 'full'` (adds each entry's whole body as HTML in `<content:encoded>`, with absolute URLs — what feed readers and importers such as dev.to's "Publishing from RSS" use as the article; default `'summary'` = `description` only; the text is that of the page: a callout is its title and its text, a component what is written inside it, a formula or a diagram its source, and an expression such as `{props.name}` is left out; a link or an image has an address of the site, or one with `http(s)`, `mailto` or `tel`, any other address is left out), `limit` (newest N). When the collection declares `publishDate`, items carry `pubDate` and are ordered newest first; a string-array `tags` field becomes `<category>` elements; the `guid` is the absolute item URL.
 
 Outside the plugin, use `@pyreon/zero`: `generateRssFeed` (from the main entry), and `seoPlugin` / `aiPlugin` (from `@pyreon/zero/server`) for the sitemap and `llms.txt`.
 
@@ -640,7 +642,7 @@ Outside the plugin, use `@pyreon/zero`: `generateRssFeed` (from the main entry),
 
 The plugin surfaces non-fatal compile warnings via Vite (with a clickable, root-relative file path):
 
-- **Unknown callout name** — `:::warn` warns `Unknown callout directive :::warn — did you mean :::warning?` (Levenshtein-based).
+- **Unknown block** — `:::warn` warns ``zero-content does not know the block `:::warn` ``, with the name that is meant or the list of callouts. Once for a name in a build.
 - **Unclosed `:::` fence** — when a callout body extends near the file end across many headings, the plugin warns and asks for the closing `:::`.
 - **Unknown component name** — `<Unknown />` fails the build with a "did you mean…?" hint from the union of built-ins + the `src/mdx/` scan.
 - **Unknown code-fence meta token** — e.g. `highlight=2-3` warns rather than silently doing nothing (use `{2-3}`).

@@ -32,6 +32,7 @@ import type { Heading } from '../types'
 let _currentCalloutContext: {
   source: string
   warnings: string[]
+  onUnknown: (name: string) => void
 } | null = null
 
 /** Internal — thin wrapper around `remarkCallout` that pulls its
@@ -53,10 +54,7 @@ function remarkCalloutThreadLocal(this: unknown) {
         '[@pyreon/zero-content] internal: remarkCalloutThreadLocal invoked without context — compileMarkdown contract violated',
       )
     }
-    const innerTransformer = remarkCallout({
-      source: ctx.source,
-      warnings: ctx.warnings,
-    })
+    const innerTransformer = remarkCallout(ctx)
     ;(innerTransformer as (t: Root) => void)(tree)
   }
 }
@@ -162,6 +160,8 @@ export interface CompileResult {
    * when highlighting is disabled.
    */
   unknownLangs: string[]
+  /** Names of `:::name` blocks that nothing here knows. The page shows what is inside them. The Vite plugin says each once. */
+  unknownBlocks: string[]
 }
 
 export interface CompileOptions {
@@ -254,7 +254,12 @@ export async function compileMarkdown(
   // the synchronous `processor.parse`.
   // The plugins cut text out by position, so they need the string that is parsed.
   const normalized = normalizeDirectiveFences(body)
-  _currentCalloutContext = { source: normalized, warnings: compileWarnings }
+  const unknownBlocks = new Set<string>()
+  _currentCalloutContext = {
+    source: normalized,
+    warnings: compileWarnings,
+    onUnknown: (name) => unknownBlocks.add(name),
+  }
   let raw: Root
   let tree: Root
   try {
@@ -363,6 +368,7 @@ export async function compileMarkdown(
     hoistedEsm: [...hoistedEsm],
     warnings: compileWarnings,
     unknownLangs: [...unknownLangs],
+    unknownBlocks: [...unknownBlocks],
   }
 }
 

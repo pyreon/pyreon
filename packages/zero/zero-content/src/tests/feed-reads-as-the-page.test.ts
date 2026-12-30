@@ -21,10 +21,15 @@ const feed = (md: string) => markdownToFeedHtml(md, 'https://x.dev/post')
 
 const CHARACTERS: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x26': '&', '#x3C': '<' }
 
-/** The words of a piece of HTML, without its tags. */
+const BOX =
+  'address|article|aside|blockquote|br|button|dd|details|div|dl|dt|figcaption|figure|footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|summary|table|tbody|td|tfoot|th|thead|tr|ul'
+
+/** The words that HTML shows. Only the tag of a box is a space between two of them, as in a browser. */
 const words = (html: string) =>
   html
-    .replace(/<[^>]*>/g, ' ')
+    .replace(/<(\w+)[^>]* aria-hidden="true"[^>]*>[^<]*<\/\1>/g, '')
+    .replace(new RegExp(`</?(?:${BOX})(?![\\w-])[^>]*>`, 'g'), ' ')
+    .replace(/<[^>]*>/g, '')
     .replace(/&(#?\w+);/g, (whole, name: string) => CHARACTERS[name] ?? whole)
     .replace(/\s+/g, ' ')
     .trim()
@@ -43,17 +48,26 @@ const SAMPLES: Array<[what: string, md: string, text: string, onPage?: string]> 
   ['quotes and a rule', '> a\n>\n> > b\n\n---\n\nc', 'a b c'],
   ['code', '```js [a.js]\nconst a = "<b>"\n```', 'const a = "<b>"', 'const a = "<b>" Copy'],
   ['a table', '| a | b |\n| :- | -: |\n| 1 | `x\\|y` |', 'a b 1 x|y'],
-  ['a footnote', 'a[^n]\n\n[^n]: the note', 'a 1 Footnotes the note ↩', 'a n the note ↩'],
+  ['a footnote', 'a[^n]\n\n[^n]: the note', 'a1 Footnotes the note ↩', 'an the note ↩'],
   ['a time and a script name', 'At 10:30 run test:e2e on localhost:app[x].', 'At 10:30 run test:e2e on localhost:app[x].'],
   ['a leaf directive nobody knows', '::youtube[A film]\n\nafter', '::youtube[A film] after'],
-  ['callouts', ':::tip[Mine]\nin **it**\n:::\n\n::: note\nn\n:::', 'Mine in it n', '★ Mine in it ✎ Note n'],
-  ['one callout in another', '::::tip[Out]\nout\n\n:::note[In]\nin\n:::\n::::', 'Out out In in', '★ Out out ✎ In in'],
+  ['callouts', ':::tip[Mine]\nin **it**\n:::\n\n::: note\nn\n:::', 'Mine in it Note n'],
+  ['a callout with its title in braces', ':::tip{title="Use `by`"}\na\n:::\n\n:::note[b]{title="c"}\nd\n:::', 'Use by a c d'],
+  ['the callouts of other tools', ':::caution\na\n:::\n\n:::important[Mine]\nb\n:::', 'Caution a Mine b'],
+  ['one callout in another', '::::tip[Out]\nout\n\n:::note[In]\nin\n:::\n::::', 'Out out In in'],
+  ['a block nobody knows', 'a\n\n::::success[Done]\nin **it**\n\n:::tip\nb\n:::\n::::\n\nc', 'a Done in it Tip b c'],
   ['a code group', ':::code-group\n```js [a.js]\na1\n```\n```ts [b.ts]\nb1\n```\n:::', 'a1 b1', 'a.js b.ts a1 Copy b1 Copy'],
   ['details', '::: details[Why?]\nBecause.\n:::\n\nafter', 'Why? Because. after'],
   ['a diagram', ':::mermaid\ngraph TD; A-->B{x}\n:::', 'graph TD; A-->B{x}'],
   ['an import and an export', "import { a } from './a'\n\nexport const b = 1\n\ntext", 'text'],
   ['comments', 'before {/* not for readers */}after\n\n{/* nor this */}\n', 'before after'],
   ['a character written as a string', "a {'<'} b and {4} c", 'a < b and 4 c'],
+  ['a table of tags', '<table>\n  <tr><td>a</td><td>b</td></tr>\n  <tr><td>c</td><td>*d*</td></tr>\n</table>', 'a b c d'],
+  ['a table in one line', '<table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>', 'a b'],
+  ['a list of tags', '<ul>\n  <li>a</li>\n  <li>b</li>\n</ul>\n\n<dl><dt>c</dt><dd>d</dd></dl>', 'a b c d'],
+  ['two paragraphs in one line', '<p>a</p><p>b</p>', 'a b'],
+  ['details of tags', '<details>\n<summary>a</summary>\n\nb\n\n</details>', 'a b'],
+  ['tags in a word', 'H<sub>2</sub>O and <b>b</b>old', 'H2O and bold'],
   ['tags', 'Press <kbd>Esc</kbd> now<br />or later\n\n<div>\n\nin **it**\n\n</div>', 'Press Esc now or later in it'],
 ]
 
@@ -97,6 +111,48 @@ describe('a link and an image by name', () => {
     expect(await page(md)).toMatch(/<img [^>]*src="https:\/\/x\.dev\/i\.png"/)
     expect(feed(md)).toMatch(/<a href="https:\/\/x\.dev\/first"[^>]*>site<\/a>/)
     expect(feed(md)).toMatch(/<img [^>]*src="https:\/\/x\.dev\/i\.png"/)
+  })
+})
+
+describe('a tag in the text', () => {
+  it('stays, with the attributes that need no site', () => {
+    expect(feed('<ul class="x" onClick={go}>\n  <li style="color:red">a</li>\n  <li>b</li>\n</ul>')).toBe(
+      '<ul><li>a</li><li>b</li></ul>',
+    )
+    expect(feed('a <a href="/x" title="T" class="y">link</a> <img src="/i.png" alt="pic" width={20} />')).toBe(
+      '<p>a <a href="https://x.dev/x" title="T">link</a> <img src="https://x.dev/i.png" alt="pic" width="20"></p>',
+    )
+  })
+
+  it('that a reader of feeds does not know is what is inside it', () => {
+    expect(feed('<Badge>new</Badge><Badge>beta</Badge> and <button>go</button>')).toBe('<p>new beta and go</p>')
+    expect(feed('<Card>\na\n</Card>\n<Card>{"b"}</Card>')).toBe('<p>a</p>\n<div>b</div>')
+  })
+})
+
+describe('an address in the feed', () => {
+  it.each([
+    ['https://y.dev/a?b', 'https://y.dev/a?b'],
+    ['http://y.dev/', 'http://y.dev/'],
+    ['mailto:me@x.dev', 'mailto:me@x.dev'],
+    ['tel:+420123', 'tel:+420123'],
+    ['/a', 'https://x.dev/a'],
+    ['b', 'https://x.dev/b'],
+    ['#c', 'https://x.dev/post#c'],
+    ['//y.dev/a', 'https://y.dev/a'],
+  ])('%s', (address, inFeed) => {
+    expect(feed(`[t](${address})`)).toBe(`<p><a href="${inFeed}">t</a></p>`)
+    expect(feed(`<a href="${address}">t</a>`)).toContain(`<a href="${inFeed}">t</a>`)
+  })
+
+  it('is one of these or of the site, any other is left out with its text kept', () => {
+    for (const address of ['ftp://y.dev/a', 'data:text/plain,a', 'javascript:a', 'vscode://file/a']) {
+      expect(feed(`[t](<${address}>)`), address).toBe('<p><a>t</a></p>')
+      expect(feed(`<a href={${JSON.stringify(address)}}>t</a> b`), address).toBe('<p><a>t</a> b</p>')
+      expect(feed(`![t](<${address}>)`), address).toBe('<p><img alt="t"></p>')
+    }
+    // as a browser reads it, without the space and the tab
+    expect(feed('<a href={" java\\tscript:a"}>t</a> b')).toBe('<p><a>t</a> b</p>')
   })
 })
 
