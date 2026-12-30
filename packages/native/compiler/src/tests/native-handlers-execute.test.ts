@@ -53,6 +53,7 @@ const arrows = [save, close]
 const fileRows = [{ name: 'one', run: top }, { name: 'two', run: say }]
 function place(name: string, i: number): string { return name + '-' + String(i) }
 function shout(name: string): string { return name + '!' }
+type Tell = (name: string) => string
 type Picks = { pick: (name: string) => void }
 const picks: Picks = { pick: () => { console.log('picked') } }
 const steps: ((name: string) => void)[] = [() => { console.log('step') }, (name) => { console.log(name) }]
@@ -468,6 +469,19 @@ export function LeavesOutTyped() {
     third = () => 'third'
     console.log(third('c'))
   }}>x</Button>
+}
+export function LeavesOutByName() {
+  const loud: Tell = (name) => name + '!'
+  const none: Tell = () => 'none'
+  const press: (event: string) => void = () => { console.log(loud('a') + none('b')) }
+  return <Button onPress={press}>x</Button>
+}
+export function LeavesOutTheTypes() {
+  return <Button onPress={() => { console.log(told((name) => { if (name === 'told') return 'early'; return name })) }}>x</Button>
+}
+export function LeavesOutTheFirst() {
+  const second = (_: string, name: string) => name
+  return <Button onPress={() => console.log(second('a', 'b'))}>x</Button>
 }
 export function LeavesOutChosen(props: { isNew?: boolean }) {
   const pick: (name: string) => string = props.isNew === true ? () => 'new' : () => 'old'

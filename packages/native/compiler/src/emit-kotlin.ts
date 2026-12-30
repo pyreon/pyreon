@@ -2558,9 +2558,10 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
       d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array')
         ? d.type
         : undefined
-    const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(namingParameters(d.expr, d.type), 0))
+    const typed = namingParameters(d.expr, d.type)
+    const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(typed, 0))
 
-    return `val ${kotlinIdent(d.name)} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
+    return `val ${kotlinIdent(d.name)}${typed === d.expr ? '' : `: ${kotlinType(d.type!)}`} = ${kotlinAtStringPosition(d.type, d.expr, value)}`
   }
   if (d.kind === 'signal') {
     // When the signal's declared type is a known enum, set the active-
@@ -3678,8 +3679,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
             ? kotlinType(s.declaredType)
             : ''
       // (Its value is an optional string now that `flag ? undefined : 'off'` is typed, so it is kept for the enum too.)
+      const typed = namingParameters(s.expr, s.declaredType)
       const ann =
-        (emptyLiteral || keepsOptional || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
+        (emptyLiteral || keepsOptional || typed !== s.expr || (optionalEnumString && typeIsOptional(s.declaredType!))) && s.declaredType !== undefined
           ? `: ${annType}`
           : ''
       const prevTyped = _typedLambdaLet
@@ -3691,7 +3693,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
           ? s.declaredType
           : undefined
       try {
-        const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(namingParameters(s.expr, s.declaredType), indent))
+        const value = withExpectedTypeKotlin(steer, () => emitKotlinExpr(typed, indent))
         return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)}${ann} = ${kotlinAtStringPosition(s.declaredType, s.expr, value)}`
       } finally {
         _typedLambdaLet = prevTyped

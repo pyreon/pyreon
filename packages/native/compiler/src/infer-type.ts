@@ -2526,9 +2526,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // → Array<fieldType> when the element is object-typed. Falls
               // back to Array<unknown> when the body can't be inferred.
               const cb = expr.args[0]
-              if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
+              if (cb !== undefined && cb.kind === 'arrow') {
                 const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
+                if (cb.params[0] !== undefined) scratch.locals.set(cb.params[0], objType.element)
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -2551,9 +2551,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // `.length` / typed use failed). The `cond ? [x] : []` filter-map
               // idiom infers through the ternary case's empty-array unification.
               const cb = expr.args[0]
-              if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
+              if (cb !== undefined && cb.kind === 'arrow') {
                 const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
+                if (cb.params[0] !== undefined) scratch.locals.set(cb.params[0], objType.element)
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)

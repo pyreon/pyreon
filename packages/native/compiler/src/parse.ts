@@ -3235,7 +3235,7 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
   // is called as one (`total()`). Routing it like a zero-parameter `function` (#5044) drops what the return
   // inference cannot type (a factory returning a callback, `() => openEventStream(…)`), so that needs a fallback first.
   if (((arrow.params as AnyNode[] | undefined)?.length ?? 0) === 0) return false
-  const decl = tryFunctionDecl(d.id.name as string, arrow, ctx)
+  const decl = tryFunctionDecl(d.id.name as string, arrow, ctx, statedFunction(d, ctx))
   // A COMPONENT arrow returns JSX (directly or through a conditional root) —
   // NOT a helper. If ANY top-level return in the body resolves to JSX, leave it.
   const topLevelReturns = decl.body.filter(
@@ -5325,7 +5325,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   // OR a single expression (concise arrow); we normalize both to
   // StatementIR[] so the emitter has one shape to handle.
   if (init.type === 'ArrowFunctionExpression') {
-    return tryFunctionDecl(name, init, ctx)
+    return tryFunctionDecl(name, init, ctx, statedFunction(node, ctx))
   }
 
   // Phase 5b — a plain VALUE const: `const a = 5 + 3` / `const label = 'x'` /
@@ -7127,14 +7127,28 @@ function tryFunctionDecl(
   name: string,
   arrow: AnyNode,
   ctx: ParseCtx,
+  stated?: FunctionTypeIR,
 ): Extract<DeclIR, { kind: 'function' }> {
-  return recordingLosses(ctx, () => withoutAliases((arrow.params as AnyNode[] | undefined) ?? [], ctx, () => tryFunctionDeclBody(name, arrow, ctx)))
+  return recordingLosses(ctx, () => withoutAliases((arrow.params as AnyNode[] | undefined) ?? [], ctx, () => tryFunctionDeclBody(name, arrow, ctx, stated)))
 }
+
+type FunctionTypeIR = Extract<TypeIR, { kind: 'function' }>
+
+/** The type a const states for its function: `const label: (name: string) => string = (name) => …`. */
+function statedFunction(declarator: AnyNode, ctx: ParseCtx): FunctionTypeIR | undefined {
+  const annotation = declarator.id?.typeAnnotation?.typeAnnotation as AnyNode | undefined
+  const type = annotation === undefined || annotation === null ? undefined : unwrapOptionalType(parseTypeAnnotation(annotation, ctx))
+
+  return type?.kind === 'function' ? type : undefined
+}
+
+const UNSTATED: TypeIR = { kind: 'unknown' }
 
 function tryFunctionDeclBody(
   name: string,
   arrow: AnyNode,
   ctx: ParseCtx,
+  stated: FunctionTypeIR | undefined,
 ): Extract<DeclIR, { kind: 'function' }> {
   // Parse parameters with optional type annotations. TS params shape:
   // `(id: T, id2: T2)` where each param is an Identifier with
@@ -7152,11 +7166,15 @@ function tryFunctionDeclBody(
   const params: { name: string; type: TypeIR; defaultValue?: ExprIR | undefined }[] = []
   const destructurePrelude: StatementIR[] = []
   let synthParamIdx = 0
-  for (const p of (arrow.params as AnyNode[] | undefined) ?? []) {
+  const written = (arrow.params as AnyNode[] | undefined) ?? []
+  for (const [i, p] of written.entries()) {
+    const statedType = stated?.params[i]?.type ?? UNSTATED
     if (p?.type === 'Identifier') {
-      const paramName = p.name as string
+      // Kotlin keeps `_` for itself, so a parameter that says it is not read is spelled `_1`.
+      const isUnread = /^_+$/.test(p.name as string) && !containsNode(arrow.body, (n) => n.type === 'Identifier' && n.name === p.name)
+      const paramName = isUnread ? `_${i + 1}` : (p.name as string)
       const annot = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
-      const base: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : { kind: 'unknown' }
+      const base: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : statedType
       if (p.optional === true && base.kind !== 'unknown' && !typeIsOptional(base)) {
         // A `format?: Formatter` param is OPTIONAL-typed and omittable at the
         // call site. Dropping the `?` emitted a required non-optional param —
@@ -7188,7 +7206,7 @@ function tryFunctionDeclBody(
     } else if (p?.type === 'ObjectPattern') {
       const synthName = `__p${synthParamIdx++}`
       const annot = p.typeAnnotation?.typeAnnotation as AnyNode | undefined
-      const type: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : { kind: 'unknown' }
+      const type: TypeIR = annot ? parseTypeAnnotation(annot, ctx) : statedType
       params.push({ name: synthName, type })
       const props = (p.properties as AnyNode[] | undefined) ?? []
       const allSimple =
@@ -7221,12 +7239,18 @@ function tryFunctionDeclBody(
     }
     // Array patterns + other shapes: skip (unchanged behavior).
   }
+  // What the type gives and the function leaves out: a call may pass it, and what calls it with nothing need not.
+  if (params.length === written.length) {
+    for (const [i, { type }] of (stated?.params ?? []).entries()) {
+      if (i >= written.length) params.push({ name: `_${i + 1}`, type: { kind: 'union', branches: [type, { kind: 'undefined' }] }, defaultValue: { kind: 'literal', value: null } })
+    }
+  }
 
   // Return type annotation, if any. oxc carries it on `arrow.returnType.typeAnnotation`.
   const returnTypeNode = arrow.returnType?.typeAnnotation as AnyNode | undefined
   const returnType: TypeIR = returnTypeNode
     ? parseTypeAnnotation(returnTypeNode, ctx)
-    : { kind: 'unknown' }
+    : (stated?.returnType ?? { kind: 'unknown' })
 
   const body = arrow.body as AnyNode
   let stmts: StatementIR[]

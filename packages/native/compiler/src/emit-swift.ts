@@ -772,9 +772,10 @@ function enumAnnotation(t: TypeIR | undefined): TypeIR | undefined {
  */
 function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number): string {
   const steer = d.type !== undefined && (d.expr.kind === 'object' || d.expr.kind === 'array') ? d.type : undefined
-  const value = withExpectedType(steer, () => emitSwiftExpr(namingParameters(d.expr, d.type), indent))
+  const typed = namingParameters(d.expr, d.type)
+  const value = withExpectedType(steer, () => emitSwiftExpr(typed, indent))
 
-  return `let ${swiftIdent(d.name)} = ${swiftAtStringPosition(d.type, d.expr, value)}`
+  return `let ${swiftIdent(d.name)}${typed === d.expr ? '' : `: ${swiftType(d.type!)}`} = ${swiftAtStringPosition(d.type, d.expr, value)}`
 }
 
 /** A module function or store action where it is named as a value (`ServiceArgumentEmit.outerFunction`). */
@@ -4718,8 +4719,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // "may be unexpected".
       const absentInit = s.declaredType === undefined && !nilInit && nilOnlyKind(inferType(s.expr, _activeInferCtx)) !== undefined
       const bindsAnnotated = optionalEnumString || keepsWrittenOptional(s, inferType(s.expr, _activeInferCtx), _activeInferCtx)
+      const typed = namingParameters(s.expr, s.declaredType)
       const spelledType =
-        (emptyLiteral || nilInit) && s.declaredType !== undefined ? s.declaredType : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
+        (emptyLiteral || nilInit || typed !== s.expr) && s.declaredType !== undefined ? s.declaredType : bindsAnnotated ? annotatedBindingType(s.declaredType!, _enumTyping) : undefined
       const absentAnn = absentInit ? ': Never?' : ''
       const ann = spelledType === undefined ? absentAnn : `: ${swiftType(spelledType)}`
       // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.
@@ -4743,7 +4745,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
             : s.declaredType
           : undefined
       try {
-        const value = withExpectedType(steer, () => emitSwiftExpr(namingParameters(s.expr, s.declaredType), indent))
+        const value = withExpectedType(steer, () => emitSwiftExpr(typed, indent))
         return `${kw} ${swiftIdent(s.name)}${ann} = ${swiftAtStringPosition(s.declaredType, s.expr, value)}`
       } finally {
         _typedClosureLet = prevTyped

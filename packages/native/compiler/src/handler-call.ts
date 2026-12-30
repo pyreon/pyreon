@@ -170,7 +170,7 @@ export function calledCallback(handler: ExprIR, type: TypeIR | undefined, scope:
   const fn = type === undefined ? undefined : unwrapOptionalType(type)
   const slot = fn?.kind === 'function' ? fn.params.map((p) => p.type) : NO_ARGUMENTS
   const called = calledHandler(handler, slot, scope)
-  if (called.kind === 'arrow') return namingAll(called, slot.length, slot)
+  if (called.kind === 'arrow') return namingParameters(called, fn)
   if (slot.length === 0) return called
 
   return { kind: 'arrow', params: parameterNames(handler, slot.length, VALUE_PARAM), body: { kind: 'call', callee: called, args: [] } }
@@ -227,31 +227,42 @@ const CALLED_WITH_ITEMS = new Set(['every', 'filter', 'find', 'findIndex', 'find
 /** Those that call it with two values: what it gave before and an element, or two elements. */
 const CALLED_WITH_TWO = new Set(['reduce', 'reduceRight', 'sort', 'toSorted'])
 
-/**
- * `value`, a function that is given `given` values, with a `_` for each one that its arrows leave out: `(x) => x * 2`,
- * `() => 0`. JavaScript drops those values; a native closure names them all.
- */
-export function namingAll(value: ExprIR, given: number, types: readonly (TypeIR | undefined)[] = []): ExprIR {
+/** `value` with each arrow it may give changed by `change`; `value` itself where none is. */
+function mapArrows(value: ExprIR, change: (fn: Arrow) => Arrow): ExprIR {
+  if (value.kind === 'arrow') return change(value)
   const inside = <E extends ExprIR, K extends keyof E>(e: E, ...keys: K[]): E => {
-    const parts = keys.map((key) => [key, namingAll(e[key] as ExprIR, given, types)] as const)
+    const parts = keys.map((key) => [key, mapArrows(e[key] as ExprIR, change)] as const)
 
     return parts.every(([key, part]) => part === e[key]) ? e : withFactsOf(e, { ...e, ...Object.fromEntries(parts) })
   }
   if (value.kind === 'paren') return inside(value, 'inner')
   if (value.kind === 'ternary') return inside(value, 'then', 'otherwise')
-  if (value.kind === 'logical') return inside(value, 'left', 'right')
-  if (value.kind !== 'arrow' || value.params.length >= given) return value
-  const params = Array.from({ length: given }, (_, i) => value.params[i] ?? '_')
 
-  return withFactsOf(value, { ...value, params, paramTypes: params.map((_, i) => value.paramTypes?.[i] ?? types[i]) })
+  return value.kind === 'logical' ? inside(value, 'left', 'right') : value
 }
 
-/** The same for a value written where one of type `expected` stands. */
+/**
+ * `value`, a function that is given `given` values, with a `_` for each one that its arrows leave out: `(x) => x * 2`,
+ * `() => 0`. JavaScript drops those values; a native closure names them all.
+ */
+export const namingAll = (value: ExprIR, given: number): ExprIR =>
+  mapArrows(value, (fn) => (fn.params.length >= given ? fn : withFactsOf(fn, { ...fn, params: Array.from({ length: given }, (_, i) => fn.params[i] ?? '_') })))
+
+const isStated = (t: TypeIR | undefined): boolean => t !== undefined && t.kind !== 'unknown'
+
+/** The same for a value written where one of type `expected` stands, which also says what the arrows leave untyped. */
 export function namingParameters(value: ExprIR, expected: TypeIR | undefined): ExprIR {
   const type = expected === undefined ? undefined : unwrapOptionalType(expected)
-  const params = type?.kind === 'function' ? type.params.map((p) => p.type) : []
+  if (type?.kind !== 'function') return value
 
-  return params.length === 0 ? value : namingAll(value, params.length, params)
+  return mapArrows(namingAll(value, type.params.length), (fn) => {
+    const own = fn.paramTypes ?? []
+    const paramTypes = fn.params.map((_, i) => (isStated(own[i]) ? own[i] : (type.params[i]?.type ?? own[i])))
+    const returnAnnot = isStated(fn.returnAnnot) || !isStated(type.returnType) ? fn.returnAnnot : type.returnType
+    if (paramTypes.every((t, i) => t === own[i]) && returnAnnot === fn.returnAnnot) return fn
+
+    return withFactsOf(fn, { ...fn, paramTypes, ...(returnAnnot === undefined ? {} : { returnAnnot }) })
+  })
 }
 
 /** `fn` as an arrow of `count` parameters that gives it the first `taken`: neither target has a bare name for every method. */
