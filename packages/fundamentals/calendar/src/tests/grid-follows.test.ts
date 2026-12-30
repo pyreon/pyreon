@@ -80,7 +80,7 @@ it.each(['month', 'week', 'agenda', 'timeline'] as const)('<Calendar>, %s: what 
   expect(root.querySelector('.pcal-event')).toBe(first)
 })
 
-it('<Calendar> draws all the rows of a timeline when `windowed` says so', async () => {
+it('<Calendar> draws all the rows of a timeline when `windowed` says so, in the same grid', async () => {
   const resources = Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, title: `Room ${i}` }))
   const calendar = createCalendar({ events: () => [], resources: () => resources, date: '2026-11-18', view: 'timeline' })
   const windowed = signal<boolean | undefined>(true)
@@ -88,7 +88,9 @@ it('<Calendar> draws all the rows of a timeline when `windowed` says so', async 
   const rows = () => root.querySelectorAll('.pcal-tl-row').length
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(rows()).toBeLessThan(40)
+  const grid = root.querySelector('[role=grid]')
   windowed.set(undefined)
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(rows()).toBe(40)
+  expect(root.querySelector('[role=grid]')).toBe(grid)
 })
