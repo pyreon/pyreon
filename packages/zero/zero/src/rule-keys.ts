@@ -1,0 +1,31 @@
+/**
+ * What a key of `routeRules` may be made of: names, `*` and `**`. `/shop/:id` and `/shop/[id]` are the name of a route in the
+ * table of a build, and no address a visitor opens, so such a key would say one thing there and another on the server.
+ */
+import { globSegments, readableName } from './route-globs'
+
+/**
+ * What a key needs in place of `segment`, which is itself when it says the same to the server, to the build and to every
+ * host. The name of a parameter, and a name with a wildcard in it, do not: some read it as text, some as a pattern.
+ */
+function keySegment(segment: string): string {
+  if (segment === '*' || segment === '**') return segment
+  // `[...path]`, `[[id]]`, `:path*` and `:id?` can be more than one segment, or none.
+  if (/^\[(?:\.\.\.|\[).*\]$|^:.*[*+?]$/.test(segment)) return '**'
+
+  return /^:|\*|\[.+\]/.test(readableName(segment)) ? '*' : segment
+}
+
+/** One sentence for each key that has a parameter, with the key to write. */
+export function ruleKeyProblems(rules: object | null | undefined): string[] {
+  return Object.keys(rules ?? {}).flatMap((key) => {
+    const segments = globSegments(key)
+    const needed = segments.map(keySegment)
+    if (needed.every((segment, i) => segment === segments[i])) return []
+
+    return (
+      `\`routeRules[${JSON.stringify(key)}]\` has the name of a parameter or a \`*\` inside a name. A key has names, \`*\` for any one ` +
+      `segment and \`**\` for any number. Write ${JSON.stringify(`/${needed.join('/')}`)}.`
+    )
+  })
+}

@@ -29,15 +29,15 @@ import {
   writeSecurityHeadersFile,
 } from '../adapters/host-headers'
 import type { Parts } from '../adapters/host-paths'
-import { globParts, globTail, isEverything, splatParts, splatPattern, startOf, urlKinds, vercelParts, vercelPattern } from '../adapters/host-paths'
+import { decodedSource, globParts, globTail, isEverything, sourceOfParts, splatParts, splatPattern, startOf, urlKinds, vercelParts, vercelPattern } from '../adapters/host-paths'
 import { netlifyAdapter } from '../adapters/netlify'
 import { nodeAdapter } from '../adapters/node'
-import { declaredInHeadersFile, declaredInNetlifyToml, declaredInVercelJson, NO_OWN_HEADERS } from '../adapters/own-host-files'
+import { declaredInHeadersFile, declaredInNetlifyToml, declaredInVercelJson, headersFile, NO_OWN_HEADERS, readOwnHeaders } from '../adapters/own-host-files'
 import { SECURED_ANSWERS_RUNTIME, securityRuntime } from '../adapters/security-runtime'
 import { staticAdapter } from '../adapters/static'
 import { vercelAdapter } from '../adapters/vercel'
 import { matchesServedPath } from '../route-globs'
-import type { SecurityPlan } from '../security-headers'
+import type { FramePolicy, SecurityPlan } from '../security-headers'
 import { addSecurityHeaders, resolveSecurity } from '../security-headers'
 import type { Adapter, ZeroConfig } from '../types'
 
@@ -49,6 +49,18 @@ const RULES: ZeroConfig = {
     '/embed/admin': { frame: 'deny' },
     '/docs/*': { frame: 'same-origin' },
     '/open': { frame: false },
+  },
+}
+
+/** Exact keys inside patterns that are for their pages too. */
+const EXACT: ZeroConfig = {
+  routeRules: {
+    '/**': { frame: false },
+    '/': { frame: 'deny' },
+    '/embed/**': { frame: ["'self'", PARTNER] },
+    '/embed': { frame: 'deny' },
+    '/docs/*': { frame: false },
+    '/docs': { frame: 'same-origin' },
   },
 }
 
@@ -156,6 +168,31 @@ describe('globTail is the language of matchesServedPath', () => {
   })
 })
 
+describe('an exact key of `routeRules` wins over a pattern', () => {
+  it('on the server', () => {
+    const xfo = (path: string): string | undefined => served(EXACT, path)['x-frame-options']
+    for (const path of ['/', '/index.html', '/embed', '/embed/', '/embed.html', '/embed/index.html']) expect([path, xfo(path)]).toEqual([path, 'DENY'])
+    for (const path of ['/docs', '/docs/', '/docs.html', '/docs/index.html']) expect([path, xfo(path)]).toEqual([path, 'SAMEORIGIN'])
+    for (const path of ['/about', '/embed/a', '/docs/intro', '/docs/intro/index.html']) expect([path, xfo(path)]).toEqual([path, undefined])
+    expect(served(EXACT, '/embed/a')['content-security-policy']).toContain(`frame-ancestors 'self' ${PARTNER}`)
+  })
+
+  it.each(URLS)('in the files of the hosts: %s', (path) => {
+    const answer = served(EXACT, path)
+    expect(onCloudflare(cloudflareHeaders(planOf(EXACT), NO_OWN_HEADERS), path)).toEqual(answer)
+    expect(onVercel(vercelHeaderRoutes(planOf(EXACT), NO_OWN_HEADERS), path)).toEqual(answer)
+  })
+
+  it('where a host serves a page by the name of its file too', () => {
+    const routes = vercelHeaderRoutes(planOf(EXACT), NO_OWN_HEADERS)
+    const text = portableHeaders(planOf(EXACT), NO_OWN_HEADERS, [...FILES, '/docs/index.html'])
+    for (const path of ['/index.html', '/embed/index.html', '/docs/index.html', '/docs/intro/index.html', '/embed/a/b/index.html']) {
+      expect([path, onVercel(routes, path)]).toEqual([path, served(EXACT, path)])
+      expect([path, onUnknownHost(text, path)]).toEqual([path, served(EXACT, path)])
+    }
+  })
+})
+
 describe('Cloudflare Pages `_headers`', () => {
   it.each(URLS)('%s gets what the server gives it', (path) => {
     expect(onCloudflare(cloudflareHeaders(planOf(RULES), NO_OWN_HEADERS), path)).toEqual(served(RULES, path))
@@ -202,6 +239,63 @@ describe('Vercel routes', () => {
   })
 })
 
+describe('names with signs that a URL has encoded', () => {
+  const NAMES = ['café', 'a b', '@acme', '東京', 'c++', 'Talk:Main', '(old)', 'plain']
+  /** As browsers send it, and with every sign encoded. */
+  const formsOf = (name: string): string[] => [new URL(`http://a.example/${name}`).pathname.slice(1), encodeURIComponent(name)]
+  const configFor = (key: string, base = '/'): ZeroConfig => ({ base, routeRules: { [`/${key}/**`]: { frame: [PARTNER] }, [`/${key}/own`]: { frame: 'deny' }, [`/*/${key}`]: { frame: 'same-origin' } } })
+  const PAGES = ['', '/', '/a/b', '/own', '/own/']
+
+  it.each(NAMES)('%s: every form of the address has the headers that the server gives it, on each host', (name) => {
+    for (const base of ['', '/app', '/größe']) {
+      for (const key of new Set([name, ...formsOf(name)])) {
+        const config = configFor(key, `${base}/`)
+        const plan = planOf(config)
+        const pages = [...PAGES.map((page) => [name, page] as const), ['x', `/${name}`] as const]
+        const files = pages.filter(([, page]) => !page.endsWith('/')).map(([first, page]) => `/${first}${page}/index.html`)
+        const texts = { cloudflare: cloudflareHeaders(plan, NO_OWN_HEADERS), any: portableHeaders(plan, NO_OWN_HEADERS, files) }
+        for (const [first, page] of pages) {
+          const written = `${base}/${first}${page}`
+          const encoded = written.split('/').map((part) => encodeURIComponent(part)).join('/')
+          const sent = new URL(`http://a.example${written}`).pathname
+          const answer = served(config, sent)
+          expect([key, encoded, served(config, encoded)]).toEqual([key, encoded, answer])
+          // The start of a placeholder there, so a `:` is only there as `%3A`, which is how the host has the file.
+          for (const path of name.includes(':') ? [encoded] : [sent, encoded]) expect([key, path, onCloudflare(texts.cloudflare, path)]).toEqual([key, path, answer])
+          for (const path of [written, sent, encoded]) expect([key, path, onVercel(vercelHeaderRoutes(plan, NO_OWN_HEADERS), path)]).toEqual([key, path, answer])
+          for (const path of [written, sent]) expect([key, path, onUnknownHost(texts.any, path)]).toEqual([key, path, answer])
+        }
+        expect(served(config, `${base}/${name}/a`)['content-security-policy']).toContain(PARTNER)
+        expect(served(config, `${base}/x/${name}`)['x-frame-options']).toBe('SAMEORIGIN')
+      }
+    }
+  })
+
+  it('a header that no browser reads as a list has one form of the address', () => {
+    const own = { ...configFor('café'), security: { headers: { 'Cross-Origin-Resource-Policy': 'same-site' } } } satisfies ZeroConfig
+    // A page with a value of its own, so that the others are written for each address.
+    const text = portableHeaders(planOf(own), readOwnHeaders(planOf(own), [headersFile('/x\n  Cross-Origin-Resource-Policy: same-origin\n  Referrer-Policy: no-referrer\n', 'portable')]), ['/café/index.html', '/x/index.html'])
+    const both = parseHeadersFile(text)
+    const names = (path: string): string[] => both.filter((rule) => rule.path === path).flatMap((rule) => rule.set.map(([name]) => name))
+    expect(names('/caf%C3%A9')).toEqual(expect.arrayContaining(['referrer-policy', 'cross-origin-resource-policy']))
+    expect(names('/café')).toContain('referrer-policy')
+    expect(names('/café')).not.toContain('cross-origin-resource-policy')
+  })
+
+  it('zero reads its own expressions back', () => {
+    for (const name of NAMES) {
+      for (const glob of [`/${name}`, `/${name}/**`, `/*/${name}`, `/**/${name}/*`]) {
+        const source = decodedSource(`/(${globTail('', glob)})`)
+        expect([source, vercelParts(source)]).toEqual([source, globParts(glob, true)])
+        const parts = globParts(glob, false)[0] as Parts
+        expect([glob, vercelParts(decodedSource(sourceOfParts(parts)))]).toEqual([glob, [parts]])
+      }
+    }
+    // One of two names is still an expression of the app.
+    expect(vercelParts(decodedSource('/(café|cafe)'))).toBeNull()
+  })
+})
+
 interface VercelRule {
   source: string
   headers: { key: string; value: string }[]
@@ -213,7 +307,7 @@ interface VercelRule {
  * group inside them.
  */
 function expectVercelSource(source: string): void {
-  expect(source).toMatch(/^(?:\/(?:[\w.-]+|:\w+\*?))*\/?(?:\((?!\?).*\))?$/)
+  expect(source).toMatch(/^(?:\/(?:[\w.-]+|:\w+\*?|\((?!\?)[^()]*\)))*\/?(?:\((?!\?).*\))?$/)
   expect(source.slice(source.indexOf('(') + 1, -1).replace(/\\./g, '')).not.toMatch(/\((?!\?)/)
 }
 
@@ -597,9 +691,9 @@ describe("the app's own host file wins", () => {
 // ─── A frame policy beside the app's own headers ────────────────────────────
 
 interface OwnRule {
-  /** `/*` or a path with `*` at its end. */
+  /** A path with one `*` at most. */
   path: string
-  name: 'Content-Security-Policy' | 'X-Frame-Options'
+  name: 'Content-Security-Policy' | 'X-Frame-Options' | 'Referrer-Policy'
   /** `null`: `! Name`, which only Cloudflare has. */
   value: string | null
 }
@@ -792,6 +886,34 @@ describe.each(HOSTS)('a frame policy beside the own headers of the app: $name', 
     expect((await host.sent('/embed/admin/two'))['content-security-policy']).not.toContain(B)
   })
 
+  it.each<[string, string, string[]]>([
+    ['one for a page, inside the pages below it', '/docs/**', ['/docs/']],
+    ['one for every first part of an address, inside all pages below them', '/*/**', ['/:any/']],
+    ['two that cross at one page', '/*/**', ['/docs/:page', '/:any/embed']],
+    ['two that cross, with the pages below them', '/*/**', ['/docs/:page/*', '/:any/embed/*']],
+    ['three that cross', '/**/x', ['/docs/*', '/:any/embed/*', '/:any/:page/x']],
+  ])('own rules in the printed lines of a rule inside a list: %s', async (_name, glob, paths) => {
+    const policies = ["script-src 'self'", "img-src 'none'", "font-src 'self'"]
+    const rules = [own('/*', CSP), ...paths.map((path, i) => own(path, policies[i] as string))]
+    const config: ZeroConfig = { security: { frame: [PARTNER] }, routeRules: { [glob]: { frame: ["'self'"] } } }
+    await start(rules)
+    await write({ [host.file]: host.pasted(await read(host.file), await printedBy(config)) })
+    await host.build(config)
+    const names = ['docs', 'embed', 'x']
+    const two = names.flatMap((a) => names.map((b) => `/${a}/${b}`))
+    const pages = [...names.map((a) => `/${a}`), ...two, ...two.flatMap((path) => names.map((c) => `${path}/${c}`))]
+    for (const url of ['/', ...pages, ...pages.map((page) => `${page}/`)]) {
+      const csp = (await host.sent(url))['content-security-policy'] ?? ''
+      const theirs = rules.filter(({ path }) => rulePattern(path).test(url)).map(({ value }) => value as string)
+      // Vercel sends the last one only.
+      const wanted = host.file === 'vercel.json' ? theirs.slice(-1) : theirs
+      expect([url, [CSP, ...policies].filter((policy) => csp.includes(policy))]).toEqual([url, [CSP, ...policies].filter((policy) => wanted.includes(policy))])
+      // Every policy of the page has its list, or the last one alone would be open.
+      const list = /frame-ancestors [^;,]*/.exec(served(config, url)['content-security-policy'] ?? '')?.[0]
+      expect([url, csp.split(', ').at(-1)]).toEqual([url, expect.stringContaining(list as string)])
+    }
+  })
+
   it('the printed lines are enough: with them the build passes, every list is on its pages, and no policy of the file is lost', async () => {
     const B = "script-src 'self'"
     const paths = ['/', '/embed', '/embed/', '/docs', '/*', '/docs/*', '/embed/*', '/:any/embed', '/:any/*', '/docs/:page', '/*/embed', '/docs/*/embed']
@@ -907,6 +1029,92 @@ describe.each(HOSTS)('a frame policy beside the own headers of the app: $name', 
     expect(lines).toMatch(/\[Pyreon\] \S+ has framing headers of its own, so `routeRules\["\/embed\/\*\*"\]\.frame` does not decide/)
     expect(lines).not.toContain('/docs/')
   })
+})
+
+describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (host) => {
+  beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
+  const isCloudflare = host.name.startsWith('Cloudflare')
+  const ANCESTORS = /frame-ancestors [^;,]*/g
+  const listsOf = (csp = ''): string[] => [...new Set(csp.match(ANCESTORS))].sort()
+  // Where a host may send one rule only, it is the last.
+  const deciding = (csp = ''): string => listsOf(isCloudflare ? csp : csp.split(', ').at(-1)).join()
+  const policiesOf = (csp = ''): string[] => [...new Set(csp.split(', ').map((policy) => policy.replace(/;? ?frame-ancestors .*$/, '')).filter(Boolean))].sort()
+
+  it('every URL has the headers of the file, and the ones of zero for what the file leaves out', async () => {
+    // Of its own (mulberry32), so that a failure comes back.
+    let seed = 5510
+    const random = (): number => {
+      seed = (seed + 0x6d2b79f5) | 0
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+    const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)] as T
+    const some = <T>(most: number, make: (i: number) => T): T[] => Array.from({ length: Math.floor(random() * (most + 1)) }, (_, i) => make(i))
+    const path = (): string => `/${[pick(['docs', 'embed', ':p0']), ...some(2, (i) => pick(['docs', 'embed', `:p${i + 1}`]))].join('/')}${pick(['', '', '/', '/*'])}`
+    const rule = (path: string, i: number): OwnRule => {
+      const kind = random()
+      if (kind < 0.1) return { path, name: 'Referrer-Policy', value: pick(['no-referrer', 'origin']) }
+      if (kind < 0.13) return { path, name: 'X-Frame-Options', value: 'SAMEORIGIN' }
+      const policy = `${['default', 'script', 'img', 'font', 'style', 'media'][i]}-src 'self'`
+
+      return { path, name: 'Content-Security-Policy', value: kind < 0.2 ? null : kind < 0.3 ? `${policy}; frame-ancestors 'self'` : policy }
+    }
+    const frame = (): FramePolicy => pick([[PARTNER], ["'self'"], [PARTNER], ["'self'", PARTNER], 'deny', 'same-origin', false] as const) as FramePolicy
+    const glob = (): string => {
+      const segments = some(3, () => pick(['docs', 'embed', '*']))
+      if (random() < 0.5) segments.splice(pick([0, segments.length, segments.length]), 0, '**')
+
+      return `/${segments.join('/')}`
+    }
+    const pages = ['docs', 'embed', 'x'].flatMap((a) => [`/${a}`, ...['docs', 'embed', 'x'].map((b) => `/${a}/${b}`)])
+    pages.push('/docs/embed/x', '/docs/x/embed', '/x/embed/docs', '/embed/docs/embed', '/x/x/x', '/docs/docs/x')
+    const urls = ['/', ...pages, ...pages.map((page) => `${page}/`)]
+    await write(Object.fromEntries(pages.map((page) => [`dist${page}/index.html`, page])))
+    const wrong: Record<string, unknown[]> = {}
+    let printed = 0
+    for (let run = 0; run < 800; run++) {
+      const rules = [rule(pick(['/*', '/*', '/', '/*/embed']), 0), ...some(4, (i) => rule(path(), i + 1))]
+      const config: ZeroConfig = { security: { frame: frame() }, routeRules: Object.fromEntries(some(3, () => [glob(), { frame: frame() }])) }
+      const note = (kind: string, more: object): void => void (wrong[kind] ??= []).push({ rules, config, ...more })
+      await write({ 'dist/_headers': '', 'routes.json': '[]', [host.file]: host.text(rules) })
+      const alone = await host.answers()
+      const error = await host.build(config).then(() => null, (e: Error) => e.message)
+      if (error !== null && !error.includes('Add at the end of')) {
+        if (!/sets X-Frame-Options|zero does not print it|cannot tell which pages/.test(error)) note('stops without a reason', { error })
+        continue
+      }
+      if (error !== null) {
+        printed++
+        await write({ [host.file]: host.pasted(await read(host.file), error.split('\n\n').slice(1).join('\n\n')) })
+        const again = await host.build(config).then(() => null, (e: Error) => e.message)
+        // An own `X-Frame-Options` on a page that has no own policy stops it on its own.
+        if (again !== null && !again.includes('sets X-Frame-Options')) note('stops with its own lines', { error, again })
+        if (again !== null) continue
+      }
+      const all = await host.answers()
+      for (const url of urls) {
+        const [theirs, sent, zero] = [alone(url), all(url), served(config, url)]
+        const is = (kind: string, isRight: boolean): void => { if (!isRight) note(kind, { url, theirs, sent, zero, error }) }
+        for (const name of Object.keys(zero)) {
+          if (name !== 'content-security-policy' && name !== 'x-frame-options') is(name, sent[name] === (theirs[name] ?? zero[name]))
+        }
+        const [policy, want, has] = [theirs, zero, sent].map((headers) => headers['content-security-policy']) as [string | undefined, string, string | undefined]
+        const isRemoved = isCloudflare && rules.some(({ path, name, value }) => value === null && name === 'Content-Security-Policy' && rulePattern(path).test(url))
+        if (policy !== undefined) is('the policies', policiesOf(has).join() === policiesOf(policy).join())
+        else is('the policy of zero', policiesOf(has).join() === policiesOf(want).join() || (isRemoved && has === undefined))
+        const [isRule, xfo] = [deciding(has) === deciding(want), zero['x-frame-options']]
+        if (listsOf(policy).length > 0) is('the frame of the file', listsOf(policy).every((own) => listsOf(has).includes(own)))
+        // Where the file sets or removes a policy, a printed line says the frame of the rule.
+        else if (theirs['x-frame-options'] !== undefined) is('the X-Frame-Options of the file', sent['x-frame-options'] === theirs['x-frame-options'] && (listsOf(has).length === 0 || ((policy !== undefined || isRemoved) && isRule)))
+        else if (xfo === undefined) is('the list', isRule && sent['x-frame-options'] === undefined)
+        else is('the frame', isRule || (listsOf(has).length === 0 && sent['x-frame-options'] === xfo))
+      }
+    }
+    expect(Object.fromEntries(Object.entries(wrong).map(([kind, cases]) => [kind, [cases.length, cases[0]]]))).toEqual({})
+    expect(printed).toBeGreaterThan(100)
+  }, 60_000)
 })
 
 describe('every pair of own rules ends in their policy or ours, never in neither', () => {
@@ -1094,10 +1302,40 @@ describe('a build passes only when it is proven that a frame list is on every pa
     expect(await cloudflare(`/embed/caf%C3%A9\n  Content-Security-Policy: ${CSP}\n`, EMBED_LIST)).toContain(`/embed/caf%C3%A9\n  Content-Security-Policy: ${CSP}; frame-ancestors ${PARTNER}\n`)
   })
 
+  it('the printed lines have each form of a name that a host may compare, and are enough', async () => {
+    const list: ZeroConfig = { routeRules: { '/@acme/**': { frame: [PARTNER] }, '/@acme/a b': { frame: 'deny' } } }
+    const linesOf = (message: string): string => message.split('\n\n').slice(1).join('\n\n')
+    const file = `/*\n  Content-Security-Policy: ${CSP}\n`
+    for (const [dialect, forms, others] of [['cloudflare', ['/@acme/*', '/%40acme/*', '/@acme/a%20b', '/%40acme/a%20b'], ['/@acme/a b']], ['portable', ['/@acme/*', '/@acme/a b', '/@acme/a%20b'], ['/%40acme/*']]] as const) {
+      const printed = linesOf(await cloudflare(file, list, dialect))
+      const paths = parseHeadersFile(printed).map(({ path }) => path)
+      expect(paths).toEqual(expect.arrayContaining([...forms]))
+      for (const path of others) expect(paths).not.toContain(path)
+      expect(await cloudflare(`${file}${printed}`, list, dialect)).toBe('built')
+    }
+    const source = { source: '/(.*)', headers: csp(CSP) }
+    const printed = JSON.parse(`[${linesOf(await vercel([source], list))}]`) as VercelRule[]
+    expect(printed.map(({ source: path }) => path)).toContain(`/(${globTail('', '/@acme/**')})`)
+    expect(await vercel([source, ...printed], list)).toBe('built')
+  })
+
   it('a page under the name of its file, where the host has it', async () => {
     const config: ZeroConfig = { routeRules: { '/embed': { frame: [PARTNER] } } }
     const text = `/embed.html\n  Content-Security-Policy: ${CSP}\n`
     expect(await cloudflare(text, config, 'portable')).toContain(`/embed.html\n  Content-Security-Policy: ${CSP}; frame-ancestors ${PARTNER}\n`)
+  })
+
+  it('own rules that share more pages than it prints lines for: it names them', async () => {
+    const names = ['a', 'b', 'c', 'd', 'e', 'f']
+    const paths = names.map((name, i) => `/${names.map((_, k) => (k === i ? name : `:p${k}`)).join('/')}`)
+    const config: ZeroConfig = { security: { frame: [PARTNER] }, routeRules: { '/*/**': { frame: ["'self'"] } } }
+    const text = (of: string[]): string => ['/*', ...of].map((path, i) => `${path}\n  Content-Security-Policy: ${CSP}; report-uri /${i}\n`).join('')
+    expect(await cloudflare(text(paths), config)).toContain(
+      `zero does not print it, because the rules for ${paths.join(', ')} have too many pages in common, and what two of them share needs a rule of its own. Use fewer of them.`,
+    )
+    const message = await cloudflare(text(paths.slice(0, 5)), config)
+    expect(message).toContain('Add at the end of _headers')
+    expect(message).toContain('/a/b/c/d/e/:s5\n  ! Content-Security-Policy\n')
   })
 
   it('more rules than can be compared: it says so', async () => {
@@ -1149,6 +1387,16 @@ describe('the lines the build prints for each file', () => {
 `)
   })
 
+  it('_headers on Cloudflare: where the file removes a policy and sets others below, the page has all of those', async () => {
+    const rules = [policy('/*', null), policy('/docs/*', "img-src 'self'"), policy('/:page', null), policy('/docs', "script-src 'self'")]
+    const lines = (await messageOf(cloudflare, rules, { security: { frame: [PARTNER] } })).split('Add at the end of _headers:\n\n')[1] ?? ''
+    const text = `${headersText(rules)}${lines}`
+    const sent = (url: string): string | undefined => onCloudflare(text, url)['content-security-policy']
+    expect(sent('/docs/a')).toBe(`img-src 'self'; frame-ancestors ${PARTNER}`)
+    expect(sent('/docs')).toBe(`script-src 'self'; frame-ancestors ${PARTNER}`)
+    expect(sent('/about')).toContain(`form-action 'self'; base-uri 'self'; frame-ancestors ${PARTNER}`)
+  })
+
   it('_headers elsewhere: without `!`, which only Cloudflare reads', async () => {
     const message = await messageOf(portable)
     expect(message).toContain("/embed/admin\n  Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\n")
@@ -1191,9 +1439,10 @@ const evaluate = (config: ZeroConfig): HeadersOf =>
   new Function(`${securityRuntime(config)}\nreturn __pyreonSecurityHeaders`)() as HeadersOf
 
 describe('securityRuntime', () => {
-  const CONFIGS: ZeroConfig[] = [{}, RULES, { ...RULES, base: '/app/' }, { ...RULES, base: '/café/' }, { security: { hsts: false, frame: 'same-origin' } }]
+  const CONFIGS: ZeroConfig[] = [{}, RULES, EXACT, { ...RULES, base: '/app/' }, { ...RULES, base: '/café/' }, { security: { hsts: false, frame: 'same-origin' } }]
   const PATHS = [
     ...URLS, '/app', '/app/embed/x', '/%65mbed/x', '//embed//x', '/%zz', '/%65mbed/%zz', '/embed/%2561', '/embed/index.html', '/embed.html', '/embed/admin.html',
+    '/docs/index.html', '/docs/intro/index.html', '/docs/intro/deep/index.html', '/index.html', '/app/index.html', '/app/embed/admin/index.html', '/embed%2Findex.html',
     '/embed%2Fx', '/embed%2Fadmin', '/embed%2fadmin', '/docs/a%2Fb', '/app/embed%2Fadmin', '/caf%C3%A9', '/caf%c3%a9/embed/x', '/caf%C3%A9/embed/%zz', '/café/embed/admin',
   ]
 

@@ -127,7 +127,7 @@ function urlsOf(file: string): string[] {
 
 /** Every URL of the static `files` (as `listStaticFiles` lists them), with its frame. */
 const fileUrls = (plan: SecurityPlan, files: readonly string[]): { url: string; frame: FrameHeaders }[] =>
-  [...new Set(files.flatMap(urlsOf))].map((path) => ({ url: `${plan.base}${path}`, frame: frameOf(plan, path) }))
+  [...new Set(files.flatMap(urlsOf))].map((path) => ({ url: `${plan.readableBase}${path}`, frame: frameOf(plan, path) }))
 
 /**
  * Whether a header says nothing any more when a host sends the same value twice, which makes a list of it. Browsers read

@@ -21,10 +21,10 @@ const withNames = (path: string, write: (name: string) => string): string =>
 
 /**
  * A path of {@link splatPaths} as Cloudflare compares it. It reads the path of a rule as a URL, and asks for a file by the
- * address with every sign of its name encoded: `/@a` is at `/%40a`.
+ * address with every sign of its name encoded: `/@a` is at `/%40a`. A `:` inside a name would be the start of a placeholder.
  */
 export const cloudflareForms = (path: string): string[] => [
-  ...new Set([0, 1].map((form) => withNames(path, (name) => encodedNames(name)[form] as string))),
+  ...new Set([0, 1].map((form) => withNames(path, (name) => (encodedNames(name)[form] as string).replaceAll(':', '%3A')))),
 ]
 
 /** `path` as it is written and as it is requested, for a host that does not say which one it compares. */
@@ -301,7 +301,7 @@ export function urlKinds(patterns: readonly Parts[], limit = 4000): string[] | n
 }
 
 /** The paths both `a` and `b`, which have no `REST`, are for. */
-function common(a: Parts, b: Parts): Parts[] {
+export function common(a: Parts, b: Parts): Parts[] {
   const [x, ...restOfA] = a
   const [y, ...restOfB] = b
   if (y === NAMES && x !== NAMES) return common(b, a)

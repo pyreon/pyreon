@@ -46,32 +46,6 @@ export function matchesRouteGlob(glob: string, path: string): boolean {
 }
 
 /**
- * What a key needs in place of `segment`, which is itself when it says the same to the server, to the build and to every
- * host. The name of a parameter, and a name with a wildcard in it, do not: some read it as text, some as a pattern.
- */
-function keySegment(segment: string): string {
-  if (segment === '*' || segment === '**') return segment
-  // `[...path]`, `[[id]]`, `:path*` and `:id?` can be more than one segment, or none.
-  if (/^\[(?:\.\.\.|\[).*\]$|^:.*[*+?]$/.test(segment)) return '**'
-
-  return /\*|\[.+\]|:[a-z_]/i.test(segment) ? '*' : segment
-}
-
-/** What is wrong with the keys of `routeRules`: one sentence for each that has a parameter, with the key to write. */
-export function ruleKeyProblems(rules: object | null | undefined): string[] {
-  return Object.keys(rules ?? {}).flatMap((key) => {
-    const segments = globSegments(key)
-    const needed = segments.map(keySegment)
-    if (needed.every((segment, i) => segment === segments[i])) return []
-
-    return (
-      `\`routeRules[${JSON.stringify(key)}]\` has the name of a parameter or a \`*\` inside a name. A key has names, \`*\` for any one ` +
-      `segment and \`**\` for any number. Write ${JSON.stringify(`/${needed.join('/')}`)}.`
-    )
-  })
-}
-
-/**
  * {@link matchesRouteGlob} for a path a file is served at: a glob that names
  * the page names its file (`/a/index.html`, `/a.html`) as well.
  */
@@ -85,16 +59,38 @@ export function matchesServedPath(glob: string, path: string): boolean {
   )
 }
 
-/** Specificity sort: exact > more segments > `*` over `**`. Pure. */
+/** What each segment that is a name or `*` counts, and what a name counts more. Both are more than a path has segments. */
+const SEGMENT = 1e6
+const NAME = 1e3
+/** A key without a wildcard is above every pattern, however long the pattern is. */
+const EXACT = 1e12
+
+/**
+ * Where a key stands among the ones that match the same path, higher first. Pure.
+ *
+ * One without wildcards names its page, so it is before every pattern: `/a/*` is for the file `/a/index.html` that `/a` is
+ * served from, too. Of two patterns the one with more segments that are a name or `*` is first, then the one with more
+ * names. `**` can stand for nothing, so it only counts against its pattern, once between two names.
+ *
+ * So a pattern whose paths are all paths of another is above it, and two for the same paths are equal. The files of the
+ * hosts need that as well: there the narrower rule comes last.
+ */
 export function ruleSpecificity(glob: string): number {
-  const segs = glob.split('/').filter(Boolean)
-  let score = segs.length * 100
-  for (const s of segs) {
-    if (s === '**') score -= 50
-    else if (s === '*') score -= 10
+  let score = 0
+  let isExact = true
+  let isOpen = false
+  for (const segment of keySegments(glob)) {
+    if (segment === '**') {
+      if (!isOpen) score -= 1
+      isOpen = true
+    } else {
+      score += segment === '*' ? SEGMENT : SEGMENT + NAME
+      isOpen &&= segment === '*'
+    }
+    isExact &&= segment !== '**' && segment !== '*'
   }
 
-  return score
+  return isExact ? EXACT + score : score
 }
 
 /** Every rule that sets `key`, most specific first (the order `matchRouteRule` tries them in). */

@@ -87,6 +87,7 @@ import {
 	assertRouteFileShapes,
 } from "./fs-router";
 import { validateZeroConfig } from "./config-validation";
+import { ruleWarnings } from "./rule-conflicts";
 import { expandRoutesForLocales } from "./i18n-routing";
 import { writeRouteTypes } from "./route-types-gen";
 import { render404Page } from "./not-found";
@@ -391,7 +392,9 @@ function pluginsOf(userConfig: ZeroConfig): Plugin[] {
 				__ZERO_BASE__: config.base,
 				__ZERO_SERVER_CONFIG__: serializeServerConfig(config).value,
 			});
-			if (isBuild && !innerBuildFlagSet()) checkOtherBuild(config, resolvedConfig);
+			if (innerBuildFlagSet()) return;
+			for (const text of ruleWarnings(config.routeRules)) resolvedConfig.logger.warnOnce(`[Pyreon] ${text}`);
+			if (isBuild) checkOtherBuild(config, resolvedConfig);
 		},
 
 		// Server actions: give every `defineAction()` a build-time id derived

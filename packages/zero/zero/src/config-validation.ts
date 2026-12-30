@@ -1,7 +1,7 @@
 import { ALL_ENCODINGS } from './compression-engine'
 import { validateIsrConfig } from './isr-config'
-import { ruleKeyProblems } from './route-globs'
 import { isRoutePath } from './route-path'
+import { ruleProblems } from './rule-conflicts'
 import { resolveSecurity } from './security-headers'
 import type { ISRConfig, ZeroConfig } from './types'
 
@@ -189,8 +189,8 @@ export function validateZeroConfig(input: unknown): void {
       problems.push((err as Error).message.replace('[Pyreon] Invalid isr config: ', '`isr`: '))
     }
   }
-  problems.push(...ruleKeyProblems((cfg as ZeroConfig).routeRules))
   try {
+    problems.push(...ruleProblems((cfg as ZeroConfig).routeRules))
     resolveSecurity(cfg as ZeroConfig)
   } catch (err) {
     problems.push((err as Error).message.replace('[Pyreon] ', ''))

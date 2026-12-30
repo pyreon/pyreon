@@ -1,0 +1,181 @@
+// @vitest-environment node
+/**
+ * What a key of `routeRules` is made of, and the one form in which the path of a request is compared with it and with
+ * the patterns of the middleware.
+ */
+import { resolveRoute } from '@pyreon/router'
+import { describe, expect, it } from 'vitest'
+import { matchApiRoute } from '../api-routes'
+import { cacheMiddleware } from '../cache'
+import { validateZeroConfig } from '../config-validation'
+import { createServer, type CreateServerOptions } from '../entry-server'
+import { loggerMiddleware } from '../logger'
+import { matchPattern } from '../pipeline'
+import { rateLimitMiddleware } from '../rate-limit'
+import { readableName, ruleSpecificity } from '../route-globs'
+import { matchRouteRule, resolveRenderModeForPath, type RouteRules } from '../route-modes'
+import { ruleKeyProblems } from '../rule-keys'
+import type { RenderMode, ZeroConfig } from '../types'
+import { zeroPlugin } from '../vite-plugin'
+
+const page = (() => null) as unknown as CreateServerOptions['routes'][number]['component']
+const says = (key: string, needed: string): string =>
+  `\`routeRules["${key}"]\` has the name of a parameter or a \`*\` inside a name. A key has names, \`*\` for any one segment and \`**\` for any number. Write "${needed}".`
+
+describe('a key has names, `*` and `**`', () => {
+  it.each([
+    ['/shop/:id', '/shop/*'],
+    ['/shop/[id]', '/shop/*'],
+    ['/shop/[id]/reviews/:page', '/shop/*/reviews/*'],
+    ['/shop/item-[id]', '/shop/*'],
+    ['/files/[...path]', '/files/**'],
+    ['/files/[[path]]', '/files/**'],
+    ['/files/:path*', '/files/**'],
+    ['/files/:path?', '/files/**'],
+    ['/docs-*', '/*'],
+    ['/docs/*.html', '/docs/*'],
+    ['/a/***', '/a/*'],
+    ['/a/x%2A', '/a/*'],
+  ])('%s: the build, `zero dev` and the server stop and name the key to write', (key, needed) => {
+    const config = { routeRules: { '/about': { renderMode: 'spa' }, [key]: { frame: 'deny' } } } satisfies ZeroConfig
+    expect(ruleKeyProblems(config.routeRules)).toEqual([says(key, needed)])
+    expect(() => validateZeroConfig(config)).toThrow(says(key, needed))
+    expect(() => zeroPlugin(config)).toThrow(says(key, needed))
+    expect(() => createServer({ routes: [], config })).toThrow(`[Pyreon] ${says(key, needed)}`)
+    // The key it names is one.
+    expect(ruleKeyProblems({ [needed]: {} })).toEqual([])
+  })
+
+  it('a name has any other sign', () => {
+    const names = ['about', 'v1.2', 'a b', 'café', 'caf%C3%A9', '@acme', 'a_b', 'a-b', '~me', 'Talk:Main', 'c++', 'what?', '東京']
+    const rules: RouteRules = Object.fromEntries(['/', '/*', '/**', '/**/a/*', ...names.map((name) => `/${name}`)].map((key) => [key, { renderMode: 'spa' as const }]))
+    expect(ruleKeyProblems(rules)).toEqual([])
+    expect(() => validateZeroConfig({ routeRules: rules })).not.toThrow()
+    expect(ruleKeyProblems(undefined)).toEqual([])
+  })
+})
+
+describe('the path of a request is compared as a person reads it', () => {
+  // As it is written, as a browser sends it, and with every sign encoded.
+  const NAMES = [
+    ['café', 'caf%C3%A9', 'caf%c3%a9', '%63af%C3%A9'],
+    ['a b', 'a%20b'],
+    ['@acme', '%40acme'],
+    ['東京', '%E6%9D%B1%E4%BA%AC'],
+    ['a+b', 'a%2Bb'],
+    ['about', '%61bout'],
+  ]
+
+  it('with a key of `routeRules`, whichever form either has', () => {
+    for (const forms of NAMES) {
+      for (const key of forms) {
+        const rules: RouteRules = { [`/${key}/**`]: { renderMode: 'spa' }, '/**': { renderMode: 'ssg' } }
+        for (const form of forms) for (const path of [`/${form}`, `/${form}/x`, `//${form}//x`]) expect([key, path, matchRouteRule(rules, path, 'renderMode')?.glob]).toEqual([key, path, `/${key}/**`])
+        expect(matchRouteRule(rules, '/other', 'renderMode')?.glob).toBe('/**')
+      }
+      // For the same pages, so of the same rank.
+      expect(new Set(forms.map((form) => ruleSpecificity(`/${form}/*`))).size).toBe(1)
+    }
+  })
+
+  it('with the names in the address of an API route and of a route middleware', () => {
+    for (const forms of NAMES) {
+      for (const pattern of forms) {
+        for (const form of forms) {
+          expect([pattern, form, matchApiRoute(`/api/${pattern}/:id`, `/api/${form}/7`)]).toEqual([pattern, form, { id: '7' }])
+          expect([pattern, form, matchPattern(`/${pattern}/:id`, `/${form}/7`)]).toEqual([pattern, form, true])
+        }
+        expect(matchApiRoute(`/api/${pattern}/:id`, '/api/other/7')).toBeNull()
+        expect(matchPattern(`/${pattern}/:id`, '/other/7')).toBe(false)
+      }
+    }
+  })
+
+  it('with the patterns of the rate limit, of the cache headers and of the log', async () => {
+    for (const forms of NAMES) {
+      for (const pattern of forms) {
+        const logged: string[] = []
+        const handler = createServer({
+          routes: [{ path: '/:first/:second', component: page }],
+          middleware: [
+            loggerMiddleware({ skip: [`/${pattern}/`], format: (entry) => (logged.push(entry.path), null) }),
+            rateLimitMiddleware({ max: 100, include: [`/${pattern}/*`] }),
+            cacheMiddleware({ rules: [{ match: `/${pattern}/*`, control: 'private, max-age=7' }] }),
+          ],
+          config: { mode: 'ssr' },
+        })
+        const get = (path: string): Promise<Response> => handler(new Request(`http://localhost${path}`))
+        for (const form of forms) {
+          const path = new URL(`http://localhost/${form}/x`).pathname
+          // An address that has a canonical form leads there first.
+          const first = await get(path)
+          const location = first.headers.get('location')
+          const answer = location === null ? first : await get(new URL(location, 'http://localhost').pathname)
+          expect([pattern, path, answer.status, answer.headers.get('x-ratelimit-limit'), answer.headers.get('cache-control')]).toEqual([pattern, path, 200, '100', 'private, max-age=7'])
+        }
+        expect(logged).toEqual([])
+        const other = await get('/other/x')
+        expect([other.headers.get('x-ratelimit-limit'), other.headers.get('cache-control'), logged]).toEqual([null, expect.not.stringContaining('max-age=7'), ['/other/x']])
+      }
+    }
+  })
+
+  it('a name that does not decode stays as it is, for the rules and for the router', () => {
+    const routes: CreateServerOptions['routes'] = [{ path: '/blog/:slug', component: page }]
+    for (const name of ['caf%C3%A9', 'a%20b', '%40acme', 'caf%E9', '100%', '%zz', '%C3x', 'caf%E9%20b']) {
+      expect([name, readableName(name)]).toEqual([name, resolveRoute(`/blog/${name}`, routes).params['slug']])
+      expect([name, matchRouteRule({ [`/blog/${name}`]: { renderMode: 'spa' } }, `/blog/${name}`, 'renderMode')?.value]).toEqual([name, 'spa'])
+      expect([name, matchRouteRule({ '/blog/*': { renderMode: 'spa' } }, `/blog/${name}`, 'renderMode')?.value]).toEqual([name, 'spa'])
+    }
+  })
+
+  it('the name of the file of a page is the address of the page', () => {
+    const keys = ['/', '/docs', '/docs/index.html', '/docs/*', '/docs/*/*', '/docs/**', '/**', '/*', '/*/b']
+    for (const one of keys) {
+      for (const other of keys) {
+        const rules: RouteRules = { [one]: { renderMode: 'spa' }, [other]: { renderMode: 'ssr' } }
+        for (const path of ['', '/docs', '/docs/a', '/docs/a/b', '/x/b']) {
+          expect([one, other, path, matchRouteRule(rules, `${path}/index.html`, 'renderMode')]).toEqual([one, other, path, matchRouteRule(rules, path || '/', 'renderMode')])
+        }
+      }
+    }
+  })
+})
+
+describe('an encoded `/`', () => {
+  const routes: CreateServerOptions['routes'] = [
+    { path: '/files/:path*', component: page },
+    { path: '/kept/:path*', component: page, meta: { renderMode: 'isr' } },
+  ] as CreateServerOptions['routes']
+  const modeOf = (path: string, appMode: RenderMode, routeRules: RouteRules): RenderMode => resolveRenderModeForPath(routes, path, appMode, routeRules)
+
+  it('is no boundary for a key, and a page is only kept where it would be as one too', () => {
+    const rules: RouteRules = { '/files/**': { renderMode: 'isr' }, '/files/own/**': { renderMode: 'ssr' }, '/files/own/open': { renderMode: 'isr' } }
+    for (const app of ['ssr', 'isr'] as const) {
+      const modes = ['/files/a', '/files/a%2Fb', '/files/own/a', '/files/own%2Fa', '/files/own%2fa', '/files/own/open', '/files/own%2Fopen'].map((path) => modeOf(path, app, rules))
+      expect(modes).toEqual(['isr', 'isr', 'ssr', 'ssr', 'ssr', 'isr', 'isr'])
+    }
+    // With the mode of the app in place of the first rule.
+    expect(modeOf('/files/own%2Fa', 'isr', { '/files/own/**': { renderMode: 'ssr' } })).toBe('ssr')
+    expect(modeOf('/files/own%2Fa', 'ssr', { '/files/own/**': { renderMode: 'isr' } })).toBe('ssr')
+    // What the route file says is about the route.
+    expect(modeOf('/kept/own%2Fa', 'ssr', { '/kept/**': { renderMode: 'ssr' } })).toBe('isr')
+  })
+
+  it('on the server', async () => {
+    const handler = createServer({ routes, config: { mode: 'ssr', isr: { revalidate: 60 }, routeRules: { '/files/**': { renderMode: 'isr' }, '/files/own/**': { renderMode: 'ssr' }, '/files/café/**': { renderMode: 'ssr' } } } })
+    const twice = async (path: string): Promise<(string | null)[]> => {
+      const states: (string | null)[] = []
+      for (let i = 0; i < 2; i++) {
+        const answer = await handler(new Request(`http://localhost${path}`))
+        await answer.text()
+        states.push(answer.headers.get('x-isr-cache'))
+      }
+
+      return states
+    }
+    expect(await twice('/files/a')).toEqual(['MISS', 'HIT'])
+    expect(await twice('/files/a%2Fb')).toEqual(['MISS', 'HIT'])
+    for (const path of ['/files/own/a', '/files/own%2Fa', '/files/caf%C3%A9/a', '/files/caf%C3%A9%2Fa']) expect([path, await twice(path)]).toEqual([path, [null, null]])
+  })
+})
