@@ -43,7 +43,7 @@ export const memberName = (name: string): string => (isRuntimeName(name) ? ownNa
 const paramsOf = (type: TypeIR): readonly TypeIR[] | undefined => {
   const fn = unwrapOptionalType(type)
 
-  return fn.kind === 'function' ? fn.params : undefined
+  return fn.kind === 'function' ? fn.params.map((param) => param.type) : undefined
 }
 
 /** What `emit` writes for `c`, with every function in reach. */

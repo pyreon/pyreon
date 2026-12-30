@@ -87,6 +87,9 @@ export interface SourceView {
   readonly isRuntime: boolean
 }
 
+/** The files as written: what a package's name and a type's own name are is the same for every target. */
+export const AS_WRITTEN: SourceView = { key: 'as-written', rewrite: (source) => source, written: (name) => name, spelled: (name) => name, isRuntime: false }
+
 export interface ModuleIndex {
   /** Read a module by absolute path; `undefined` when it does not exist. */
   readonly readModule: ReadModule

@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { EmitTarget } from '../types'
+import type { EmitTarget } from '../emit-context'
 import { isKotlincAvailable, isSwiftUIAvailable } from '../validate'
 import { transform, validateKotlin } from './first-party-plugins'
 import { typecheckAgainstRealRuntime } from './real-runtime-swift'
@@ -121,6 +121,16 @@ describe('a prop or a key that hides a function of the platform', () => {
     expect(props).toContain('print("own")')
     expect(props).toMatch(/\brun\b(?!_)/)
     for (const code of [emit(STORE, 'kotlin'), emit(MODEL, 'kotlin')]) expect(code).toContain('println("max")')
+  })
+
+  it('stops the build for Android where the member takes the block that the platform's one takes', () => {
+    const source = (run: string, given: string): string => `export function Bar(props: { text: string; run: ${run} }) {
+  return <Button onPress={() => { if (props.text.startsWith('b', 1)) console.log('b') }}>{props.text}</Button>
+}
+export function App() { return <Bar text="abc" run={${given}} /> }
+`
+    expect(() => emit(source('(work: () => void) => void', '(work) => work()'), 'kotlin')).toThrow('The prop `run` of `Bar` hides the function `run` that it uses')
+    expect(emit(source('(text: string) => void', '(text) => console.log(text)'), 'kotlin')).toContain('run { val __pyRecv = text;')
   })
 
   it.skipIf(!canTypecheck)('compiles beside the runtime for iOS', () => {
