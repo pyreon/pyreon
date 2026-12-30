@@ -5,9 +5,11 @@ import { NETLIFY_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { patternToRegex } from './deploy-targets'
 import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
 import { writeSecurityHeadersFile } from './host-headers'
+import { prerenderedPages } from './page-files'
 import { materialize, stageClientThenServer } from './stage'
 import { securityRuntime } from './security-runtime'
 import { listStaticFiles, pathForms } from './static-files'
+import { staticBasePrefix } from './static-path'
 import { validateBuildInputs } from './validate'
 import { warnMissingEnv } from './warn-missing-env'
 
@@ -52,6 +54,9 @@ export async function dropUnrenderedTemplate(indexPath: string): Promise<boolean
   await rm(indexPath)
   return true
 }
+
+/** The address of a prerendered page. A slash at its end makes no difference. */
+const pagePatterns = (page: string): string[] => (page === '/' ? ['^/$'] : pathForms(page).map((path) => `^${escapeRegExp(path)}/?$`))
 
 /** The SSR template's app slot — present only while the page is unrendered. */
 const SSR_APP_PLACEHOLDER = '<!--pyreon-app-->'
@@ -220,10 +225,14 @@ export const config = {
         // publish dir must be excluded by name — otherwise `/robots.txt`,
         // `/humans.txt`, … are answered by the SSR function as an HTML page.
         const staticFiles = await listStaticFiles(publishDir, { assetsDir: options.assetsDir })
+        const nodePatterns = defaultEdge ? (deploy?.nodeRoutes ?? []).map((r) => patternToRegex(r.pattern)) : []
+        // And every prerendered page. Not below a base: there the publish dir has no file at the address of a page.
+        const pages = staticBasePrefix(options.config.base) === '' ? await prerenderedPages(options.outDir) : []
         const excluded = [
           `^${escapeRegExp(assetPrefix)}/.*$`,
           ...staticFiles.flatMap(pathForms).map((path) => `^${escapeRegExp(path)}$`),
-          ...(defaultEdge ? (deploy?.nodeRoutes ?? []).map((r) => patternToRegex(r.pattern)) : []),
+          ...pages.flatMap(pagePatterns),
+          ...nodePatterns,
         ]
         await writeFile(
           join(edgeDir, `${name}.js`),
@@ -238,6 +247,22 @@ ${EDGE_HANDLER_BODY}
 export const config = ${JSON.stringify({ pattern: edgePatterns, excludedPattern: excluded }, null, 2)}
 `,
         )
+        // A form posts to the address of its page. An exclusion holds for every
+        // method, so these requests have a function of their own.
+        const isMatch = (patterns: readonly string[], page: string): boolean => patterns.some((pattern) => new RegExp(pattern).test(page))
+        const posted = pages.filter((page) => isMatch(edgePatterns, page) && !isMatch(nodePatterns, page))
+        if (posted.length > 0) {
+          const post = NETLIFY_ADAPTER_OUTPUT.edgePostFunctionName
+          const postDir = join(edgeDir, '..', post)
+          await mkdir(postDir, { recursive: true })
+          await writeFile(
+            join(postDir, `${post}.js`),
+            `export { default } from "../${name}/${name}.js"
+
+export const config = ${JSON.stringify({ pattern: posted.flatMap(pagePatterns), method: ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] }, null, 2)}
+`,
+          )
+        }
       }
 
       // `export const schedule` on API routes → Netlify Scheduled Functions.

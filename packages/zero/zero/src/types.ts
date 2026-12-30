@@ -788,6 +788,21 @@ export interface ZeroConfig {
      * }
      */
     splitChunks?: boolean
+    /**
+     * Prerendered pages that need no middleware, as patterns of their paths:
+     * `*` is one segment, `**` any depth, as in the keys of `routeRules`. With
+     * `i18n`, `/docs` names `/de/docs` too.
+     *
+     * Middleware runs for a request, and a prerendered page is sent from its
+     * file. So the build stops at a prerendered page with a `middleware` in its
+     * own file or in a `_layout` above it, until the page renders per request
+     * (`export const renderMode = 'ssr'`) or a pattern here names it. `'/**'`
+     * is refused: the build asks again for a page that comes later.
+     *
+     * @example
+     * ssg: { withoutMiddleware: ['/docs/**'] }
+     */
+    withoutMiddleware?: readonly string[]
   }
 
   /** ISR config — only used when mode is "isr". */

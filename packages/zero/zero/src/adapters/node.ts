@@ -3,6 +3,7 @@ import { NODE_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { stageClientThenServer, stagePrerenderedPaths } from './stage'
 import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
+import { pageFileRuntime } from './page-files'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { writeSecurityHeadersFile } from './host-headers'
 import { nodeStaticReadRuntime, precompressOptions, precompressStaticFiles } from './precompress'
@@ -118,6 +119,7 @@ try {
 
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
 ${cacheControlRuntime(assetPrefix)}
+${pageFileRuntime(options.config.ssg?.format)}
 ${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(join(__dirname, "${NODE_ADAPTER_OUTPUT.clientDir}"), realpath)
 ${nodeStaticReadRuntime(precompress !== null)}
@@ -168,11 +170,12 @@ async function serveStatic(pathname, acceptEncoding) {
       ...file.headers,
     },
   })
-  // Hybrid static-first: prerendered route → serve its index.html. File
-  // missing → the lookups below, then SSR.
-  if (prerenderedPaths.has(path)) {
-    const page = await read(path + "/index.html")
-    if (page !== null) return answer(page, "text/html", __pyreonCacheControl("/index.html"))
+  // Hybrid static-first: prerendered route → serve its file. File missing →
+  // the lookups below, then SSR.
+  const pageFile = __pyreonPageFile(prerenderedPaths, path)
+  if (pageFile !== null) {
+    const page = await read(pageFile)
+    if (page !== null) return answer(page, "text/html", __pyreonCacheControl(pageFile))
   }
   const file = await read(path)
   if (file === null) return null

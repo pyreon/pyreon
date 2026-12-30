@@ -1,15 +1,19 @@
 /**
  * Build-time check: pages the prerender WROTE although code that decides per
- * visitor stands in front of them.
+ * request stands in front of them.
  *
  * A written page is a file, which the emitted server, a static host or a CDN
  * serves as it is. Middleware (the route's, a layout's or the server entry's)
  * never sees the request, and a guard that let the page through ran once,
  * during the build, for everybody. (One that did not decides again for each
  * visitor: see `_guardedInBuild`.) `mode: 'auto'` does not infer 'ssg' for a
- * page with route middleware or a guard, but a declared mode always wins, and
- * the page may well be the same for every visitor. So this is a warning, not
- * an error.
+ * page with route middleware or a guard, but a declared mode always wins.
+ *
+ * A page with a middleware of its own or of a layout stops the build, on every
+ * host: it renders per request, or `ssg.withoutMiddleware` names it. The rest
+ * is a warning, because the page may well be the same for every visitor: a
+ * guard that let it through, app-wide middleware, and the middleware of a shell,
+ * whose file holds nothing of the page.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,6 +22,8 @@ import { createLayoutChain, scanRouteFilesWithExports } from './fs-router'
 import { hasServer } from './has-server'
 import { expandRoutesForLocales } from './i18n-routing'
 import { createPageFinder } from './page-paths'
+import { matchesRouteGlob } from './route-globs'
+import { stripLocalePrefix } from './seo-internals'
 import type { FileRoute, ZeroConfig } from './types'
 
 /** The URL paths a prerender wrote. */
@@ -33,14 +39,23 @@ export interface StaticGate {
   /** The page's file, relative to the routes dir. */
   filePath: string
   paths: string[]
-  /** Files with a `middleware` that covers the page: itself, then its layouts, nearest first. */
+  /** An empty shell: see {@link WrittenPaths.shells}. */
+  isShell: boolean
+  /** Files with a `middleware` that covers the page: itself, then its layouts, nearest first. None for paths of `ssg.withoutMiddleware`. */
   middleware: string[]
   /** Files with a `guard` that covers the page, in the same order. */
   guards: string[]
 }
 
+/** Does `ssg.withoutMiddleware` name the page at `path`, as it is written or without the prefix of its language? */
+function goesWithout({ ssg, i18n }: ZeroConfig, path: string): boolean {
+  const names = i18n ? [path, stripLocalePrefix(path, i18n.locales, i18n.defaultLocale, 'prefix').unPrefixed] : [path]
+
+  return ssg?.withoutMiddleware?.some((pattern) => names.some((name) => matchesRouteGlob(pattern, name))) === true
+}
+
 /** Group the written paths by page file, and keep the pages that middleware or a guard covers. */
-export function findStaticGates(routes: readonly FileRoute[], written: WrittenPaths): StaticGate[] {
+export function findStaticGates(routes: readonly FileRoute[], written: WrittenPaths, config: ZeroConfig): StaticGate[] {
   const pageOf = createPageFinder(routes)
   const layoutsAbove = createLayoutChain(routes)
   const gates = new Map<string, StaticGate>()
@@ -48,7 +63,8 @@ export function findStaticGates(routes: readonly FileRoute[], written: WrittenPa
     const page = pageOf(path)
     if (!page) return
     // One line per file: its locales and enumerated paths have the same layouts.
-    const key = `${page.filePath}\0${isShell}`
+    const isNamed = goesWithout(config, path)
+    const key = JSON.stringify([page.filePath, isShell, isNamed])
     let gate = gates.get(key)
     if (!gate) {
       const chain = [page, ...layoutsAbove(page)]
@@ -57,7 +73,8 @@ export function findStaticGates(routes: readonly FileRoute[], written: WrittenPa
       gate = {
         filePath: page.filePath,
         paths: [],
-        middleware: filesWith('hasMiddleware'),
+        isShell,
+        middleware: isNamed ? [] : filesWith('hasMiddleware'),
         guards: isShell ? [] : filesWith('hasGuard'),
       }
       gates.set(key, gate)
@@ -94,6 +111,30 @@ function describeGate(gate: StaticGate): string {
   return `    • ${listPaths(gate.paths)} (${gate.filePath}): ${from}`
 }
 
+/** Patterns of `ssg.withoutMiddleware` that name the pages of a file: `team/[id].tsx` is `/team/*`, in every language. */
+function patternsFor(gate: StaticGate, scanned: readonly FileRoute[]): string[] {
+  const { urlPath = '/' } = scanned.find(({ filePath }) => filePath === gate.filePath) ?? {}
+  const pattern = urlPath.replace(/:[^/]*\*$/, '**').replace(/:[^/]+/g, '*')
+
+  // `/**` is no pattern of the option: it would name the pages that come later, too.
+  return pattern === '/**' ? gate.paths : [pattern]
+}
+
+/** Why the build stops, and what to do. `isStaticApp`: the build has no server. */
+function formatStop(gates: readonly StaticGate[], scanned: readonly FileRoute[], isStaticApp: boolean): string {
+  const patterns = [...new Set(gates.flatMap((gate) => patternsFor(gate, scanned)))]
+
+  return [
+    '[Pyreon] SSG: these prerendered pages have a middleware of their own or of a _layout above them. Middleware runs for a request, and a prerendered page is sent from its file, so it does not run for them:',
+    ...gates.map((gate) => describeGate({ ...gate, guards: [] })),
+    '  Say for each page which one it is:',
+    isStaticApp
+      ? "    • the middleware has to run: the app needs a server, zero({ mode: 'ssr' }) with an adapter that deploys one"
+      : "    • the middleware has to run: export const renderMode = 'ssr' in the page, or 'isr' (it runs in front of the cache)",
+    `    • the page is for everybody and needs none: zero({ ssg: { withoutMiddleware: [${listPaths(patterns.map((pattern) => `'${pattern}'`))}] } })`,
+  ].join('\n')
+}
+
 /** The build warning, or `undefined` when no written page is concerned. `isStaticApp`: the build has no server. */
 export function formatStaticGateWarning(gates: readonly StaticGate[], isStaticApp: boolean, app?: EntryGate): string | undefined {
   const hasMiddleware = app !== undefined || gates.some((gate) => gate.middleware.length > 0)
@@ -123,8 +164,11 @@ export function formatStaticGateWarning(gates: readonly StaticGate[], isStaticAp
   ].join('\n')
 }
 
-/** Print the warning for what this build wrote. `logInfo` hears what the build cannot tell. */
-export async function warnStaticGates(root: string, config: ZeroConfig, written: WrittenPaths, logInfo: (text: string) => void): Promise<void> {
+/**
+ * Stop when a page of this build has a middleware that cannot run for it, and
+ * print the warning for the rest. `logInfo` hears what the build cannot tell.
+ */
+export async function checkStaticGates(root: string, config: ZeroConfig, written: WrittenPaths, logInfo: (text: string) => void): Promise<void> {
   const paths = [...written.rendered, ...written.shells]
   if (paths.length === 0) return
   const routesDir = join(root, 'src', 'routes')
@@ -133,12 +177,13 @@ export async function warnStaticGates(root: string, config: ZeroConfig, written:
   const routes = config.i18n ? expandRoutesForLocales(scanned, config.i18n) : scanned
   const entry = findServerEntry(root, config)
   const app = entry === undefined ? undefined : readEntryMiddleware(readFileSync(join(root, entry), 'utf-8'), entry)
-  const text = formatStaticGateWarning(
-    findStaticGates(routes, written),
-    // In `mode: 'auto'` a page's own mode decides whether there is a server, if the adapter can deploy one.
-    !hasServer(config._autoMode ? { ...config, mode: 'ssr' } : config),
-    entry !== undefined && app?.mayRefuse ? { entry, paths } : undefined,
-  )
+  // In `mode: 'auto'` a page's own mode decides whether there is a server, if the adapter can deploy one.
+  const isStaticApp = !hasServer(config._autoMode ? { ...config, mode: 'ssr' } : config)
+  const gates = findStaticGates(routes, written, config)
+  const stopped = gates.filter((gate) => !gate.isShell && gate.middleware.length > 0)
+  if (stopped.length > 0) throw new Error(formatStop(stopped, scanned, isStaticApp))
+  const asked = paths.filter((path) => !goesWithout(config, path))
+  const text = formatStaticGateWarning(gates, isStaticApp, entry !== undefined && app?.mayRefuse && asked.length > 0 ? { entry, paths: asked } : undefined)
   // oxlint-disable-next-line no-console
   if (text !== undefined) console.warn(text)
   if (app?.open && !app.mayRefuse) {

@@ -37,6 +37,7 @@ import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } f
 import { resolveAdapter } from './adapters'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
 import { HostConfigError } from './adapters/host-config-error'
+import { filesOfPage, type SsgFormat } from './adapters/page-files'
 import { PRERENDERED_PATHS } from './adapters/stage'
 import {
   SSG_BUILD_FLAG,
@@ -80,7 +81,7 @@ import {
   renderModulePreloadLinks,
 } from './ssg-modulepreload'
 import { ensureNoindexMeta } from './not-found'
-import { warnStaticGates } from './static-gate-check'
+import { checkStaticGates } from './static-gate-check'
 import { createSsgWorkerPool, type SsgWorkerPool } from './ssg-worker-pool'
 import {
   absoluteOgUrl,
@@ -963,55 +964,17 @@ function formatPathCollisionError(duplicates: readonly string[]): string {
 }
 
 function resolveOutputPath(distDir: string, path: string): string {
-  if (path === '/') return join(distDir, 'index.html')
-  if (path.endsWith('.html')) return join(distDir, path)
-  return join(distDir, path, 'index.html')
+  return join(distDir, filesOfPage(path)[0]!)
 }
 
 /**
- * The file-form output target for a NORMAL route — `/resume` →
- * `dist/resume.html`, `/blog/post` → `dist/blog/post.html`. Callers
- * (`selectSsgTargets`) exclude `/` (no `dist/.html`) and already-`.html`
- * paths (those ARE the file form already), so this only ever sees a
- * leading-slash route with ≥1 segment.
- */
-function resolveFileOutputPath(distDir: string, path: string): string {
-  return join(distDir, `${path.replace(/^\/+/, '')}.html`)
-}
-
-export type SsgFormat = 'file' | 'directory' | 'both'
-
-/**
- * Resolve the on-disk file target(s) a route writes under `ssg.format`.
- * Pure — exposed via `_internal.selectSsgTargets` for unit tests.
- *
- * - The root route (`/`) and any path that already ends in `.html` have
- *   exactly ONE canonical target regardless of format: there is no
- *   `dist/.html`, and a `.html` path IS the file form. (`'file'` on root
- *   therefore still writes `dist/index.html`, never a sibling.)
- * - A normal route resolves to the directory form (`dist/<route>/index.html`),
- *   the file form (`dist/<route>.html`), or both — per `format`.
+ * The files that a route writes under `ssg.format`. Exposed via
+ * `_internal.selectSsgTargets` for unit tests.
  *
  * @internal
  */
-export function selectSsgTargets(
-  distDir: string,
-  path: string,
-  format: SsgFormat,
-): string[] {
-  if (path === '/' || path.endsWith('.html')) {
-    return [resolveOutputPath(distDir, path)]
-  }
-  const dir = resolveOutputPath(distDir, path)
-  const file = resolveFileOutputPath(distDir, path)
-  switch (format) {
-    case 'file':
-      return [file]
-    case 'both':
-      return [dir, file]
-    default:
-      return [dir]
-  }
+export function selectSsgTargets(distDir: string, path: string, format: SsgFormat): string[] {
+  return filesOfPage(path, format).map((file) => join(distDir, file))
 }
 
 /**
@@ -2185,7 +2148,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         rendered: [...writtenPaths.filter((p) => !spaShellPaths.includes(p)), ...notFoundPages, ...redirects.map((r) => r.from)],
         shells: [...spaShellPaths, ...guardedShells],
       }
-      await warnStaticGates(root, config, written, logInfo)
+      await checkStaticGates(root, config, written, logInfo)
 
       // Clean up the Vite build manifest — it's an internal artifact this
       // plugin enabled (via `config()`) only to drive per-route modulepreload;

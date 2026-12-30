@@ -71,6 +71,22 @@ export const requestedPath = (path: string): string =>
 export const pathForms = (path: string): string[] => [...new Set([path, requestedPath(path)])]
 
 /**
+ * `parts` as the alternatives of a pattern (`a|b|c`), or of several: Vercel
+ * documents 4096 characters for the `src` of a route, and a site can have
+ * thousands of pages.
+ */
+export function alternatives(parts: readonly string[], limit = 4000): string[] {
+  const patterns: string[] = []
+  for (const part of parts) {
+    const last = patterns.at(-1)
+    if (last !== undefined && last.length + part.length < limit) patterns[patterns.length - 1] = `${last}|${part}`
+    else patterns.push(part)
+  }
+
+  return patterns
+}
+
+/**
  * Strip every leading and trailing `/` — `'//assets/'` → `'assets'`.
  *
  * An index scan, deliberately not `replace(/^\/+|\/+$/g, '')`: the `\/+$`

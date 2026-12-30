@@ -1,6 +1,7 @@
 /**
- * Real builds: the warning about middleware and guards names the pages the
- * prerender wrote, and only those. The texts and the grouping are covered in
+ * Real builds: the build stops at a page the prerender wrote that has
+ * middleware, and the warning about guards names the pages it wrote, and only
+ * those. The texts and the grouping are covered in
  * `../auto-mode-layout-chain.test.ts`.
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -59,7 +60,7 @@ async function buildApp(config: ZeroUserConfig, files: Record<string, string>, m
     cwd.mockRestore()
   }
   const infos: string[] = []
-  const logger = createLogger('error')
+  const logger = createLogger('silent')
   logger.info = (text) => void infos.push(text)
   await build({
     cacheDir: testCacheDir(),
@@ -93,9 +94,33 @@ async function buildApp(config: ZeroUserConfig, files: Record<string, string>, m
   }
 }
 
+const TEAM = {
+  'routes/index.tsx': page('HOME'),
+  'routes/team/_layout.tsx': LAYOUT + MIDDLEWARE,
+  'routes/team/index.tsx': page('TEAM') + STATIC,
+}
+
+it.each(['node', 'bun', 'vercel', 'cloudflare', 'netlify', 'deno', 'static'] as const)('%s: a prerendered page with middleware stops the build, until the app says what it is', async (adapter) => {
+  // Without a server every page is a file, and a page cannot ask for one.
+  const config = { mode: adapter === 'static' ? 'ssg' : 'ssr', adapter } satisfies ZeroUserConfig
+  const line = '• /team (team/index.tsx): middleware in team/_layout.tsx'
+  await expect(buildApp(config, TEAM)).rejects.toThrow(line)
+
+  const named = await buildApp({ ...config, ssg: { withoutMiddleware: ['/team'] } }, TEAM)
+  expect(named.html('/team')).toContain('TEAM')
+  if (adapter !== 'static') {
+    const rendered = await buildApp(config, { ...TEAM, 'routes/team/index.tsx': `${page('TEAM')}export const renderMode = 'ssr'\n` })
+    expect(rendered.html('/team')).toBeUndefined()
+  }
+
+  // A page that comes later is asked again.
+  const later = buildApp({ ...config, ssg: { withoutMiddleware: ['/team'] } }, { ...TEAM, 'routes/team/plans.tsx': page('PLANS') + STATIC })
+  await expect(later).rejects.toThrow('• /team/plans (team/plans.tsx): middleware in team/_layout.tsx')
+}, BUILD_MS)
+
 it("mode 'auto': written pages under middleware or a guard, however they became static", async () => {
   const app = await buildApp(
-    { mode: 'auto' },
+    { mode: 'auto', ssg: { withoutMiddleware: ['/team'] } },
     {
       'auth.ts': MIDDLEWARE,
       'routes/index.tsx': page('HOME'),
@@ -126,10 +151,7 @@ it("mode 'auto': written pages under middleware or a guard, however they became 
   expect([app.html('/away'), app.html('/closed')]).toEqual([undefined, undefined])
   expect(app.said('did not let the page through')).toEqual([expect.stringMatching(/Not prerendered.*: \/away, \/closed\. The server asks it again/)])
   expect(app.html('/gated')).toBeUndefined()
-  expect([...app.gates].sort()).toEqual([
-    '/open (open.tsx): guard in open.tsx',
-    '/team (team/index.tsx): middleware in team/_layout.tsx',
-  ])
+  expect(app.gates).toEqual(['/open (open.tsx): guard in open.tsx'])
   expect(app.warnings.filter((text) => text.includes("export { middleware } from '../../auth'"))).toHaveLength(1)
 }, BUILD_MS)
 
@@ -175,9 +197,9 @@ it('without a server, a page that its guard did not let through is a file whose 
   expect([...app.gates].sort()).toEqual(['/moved (moved.tsx): guard in moved.tsx', '/open (open.tsx): guard in open.tsx'])
 }, BUILD_MS)
 
-it('app-wide middleware of the server entry: every written page, in every locale', async () => {
+it('app-wide middleware of the server entry: every written page, in every locale, but those the app names', async () => {
   const app = await buildApp(
-    { mode: 'auto', i18n: { locales: ['en', 'de'], defaultLocale: 'en' } },
+    { mode: 'auto', i18n: { locales: ['en', 'de'], defaultLocale: 'en' }, ssg: { withoutMiddleware: ['/team'] } },
     {
       'entry-server.ts': `import { createServer } from '@pyreon/zero/server'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
@@ -194,11 +216,8 @@ export default createServer({ routes, routeMiddleware, middleware: [gate] })
 
   expect(app.html('/de/team')).toContain('TEAM')
   expect(app.html('/live')).toBeUndefined()
-  expect(app.gates).toHaveLength(2)
+  expect(app.gates).toEqual([expect.stringMatching(/^every prerendered page \((?:\/, \/de|\/de, \/)\): middleware in src\/entry-server\.ts$/)])
   expect(app.cannotTell).toBe(0)
-  const [team, every] = app.gates.map((line) => line.split(/[ ,():]+/))
-  expect(team?.slice(0, 2).sort()).toEqual(['/de/team', '/team'])
-  expect(every?.filter((word) => word.startsWith('/')).sort()).toEqual(['/', '/de', '/de/team', '/team'])
 }, BUILD_MS)
 
 it('a prerendered page is a file: the built server sends it without the policy of cspMiddleware, and the build says so', async () => {
@@ -242,16 +261,10 @@ export default createServer({ routes, routeMiddleware, middleware })
 }, BUILD_MS)
 
 it("mode 'ssg' with ssg.paths: only the listed pages", async () => {
-  const app = await buildApp(
-    { mode: 'ssg', ssg: { paths: ['/', '/team'] } },
-    {
-      'routes/index.tsx': page('HOME'),
-      'routes/team/_layout.tsx': LAYOUT + MIDDLEWARE,
-      'routes/team/index.tsx': page('TEAM'),
-      'routes/team/other.tsx': page('OTHER'),
-    },
-  )
+  const app = (paths: string[]) => buildApp({ mode: 'ssg', ssg: { paths } }, { ...TEAM, 'routes/team/other.tsx': page('OTHER') })
+  await expect(app(['/', '/team'])).rejects.toThrow(/^(?=[\s\S]*• \/team \(team\/index\.tsx\))(?![\s\S]*other\.tsx)/)
 
-  expect(app.html('/team')).toContain('TEAM')
-  expect(app.gates).toEqual(['/team (team/index.tsx): middleware in team/_layout.tsx'])
+  const home = await app(['/'])
+  expect(home.html('/')).toContain('HOME')
+  expect(home.gates).toEqual([])
 }, BUILD_MS)

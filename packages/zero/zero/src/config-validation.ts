@@ -1,5 +1,6 @@
 import { ALL_ENCODINGS } from './compression-engine'
 import { validateIsrConfig } from './isr-config'
+import { globSegments } from './route-globs'
 import { isRoutePath } from './route-path'
 import { resolveSecurity } from './security-headers'
 import type { ISRConfig, ZeroConfig } from './types'
@@ -134,6 +135,16 @@ function checkCompression(value: unknown, problems: string[]): void {
   }
 }
 
+function checkWithoutMiddleware(ssg: unknown, problems: string[]): void {
+  const value = (ssg as Record<string, unknown> | null | undefined)?.withoutMiddleware
+  if (value === undefined) return
+  if (!Array.isArray(value) || value.some((pattern) => typeof pattern !== 'string' || !pattern.startsWith('/'))) {
+    problems.push(`\`ssg.withoutMiddleware\` must be a list of path patterns such as ['/docs/**'] — got ${JSON.stringify(value)}.`)
+  } else if (value.some((pattern: string) => pattern !== '/' && globSegments(pattern).every((segment) => segment === '**'))) {
+    problems.push("`ssg.withoutMiddleware` names the pages one by one or by their folder ('/docs/**'), so that the build asks again for a page that comes later. It does not take '/**'.")
+  }
+}
+
 /**
  * Validate the object passed to `zero({...})`. An unknown key is a typo that
  * would otherwise be silently ignored (the setting just never takes effect),
@@ -194,6 +205,7 @@ export function validateZeroConfig(input: unknown): void {
     problems.push((err as Error).message.replace('[Pyreon] ', ''))
   }
   checkCompression(cfg.compression, problems)
+  checkWithoutMiddleware(cfg.ssg, problems)
   if (problems.length > 0) {
     throw new Error(
       `[Pyreon] Invalid zero() config:\n${problems.map((p) => `  - ${p}`).join('\n')}`,
