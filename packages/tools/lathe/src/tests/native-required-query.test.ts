@@ -1,11 +1,9 @@
 /**
- * A native data component SENDS a GET's required query parameters.
+ * The generated native components SEND the query parameters of their operation: reads, writes and streams.
  *
- * It used to pass path parameters only: a `GET /search?q=` with `q` required
- * lowered with zero warnings and was reported `web+native`, and every native
- * request left `q` out (a 400 on any API that enforces it). A required query
- * parameter is now a prop and travels as `query`, the way a path parameter
- * travels as `params`; one the native component cannot send names the reason.
+ * A required one is a required prop, an optional one an optional prop. What a component cannot send is never dropped
+ * in silence: an optional one is named above the component and in the reach report, and a required one keeps the
+ * operation web-only, with the reason. All three components ask one function (`emit/native-props.ts`).
  */
 import {
   isKotlincAvailable,
@@ -16,6 +14,8 @@ import {
 } from './native-plugins'
 import { resolveConfig } from '../core/config'
 import { generate } from '../core/generate'
+import { requestProps, type NativeComponentKind } from '../emit/native-props'
+import type { IrOperation, IrParam, IrType } from '../core/ir'
 import { cleanTypecheck, typecheckSpec } from './helpers/typecheck'
 
 const list = { description: 'x', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Hit' } } } } }
@@ -41,12 +41,12 @@ const mod = out.files.find((f) => f.path === 's.native.tsx')?.contents ?? ''
 
 afterAll(() => cleanTypecheck('native-required-query'))
 
-describe('a GET with a required query parameter', () => {
-  it('takes it as a prop and sends it as `query`; an optional one is left to the web hook', () => {
+describe('a GET with query parameters', () => {
+  it('takes them as props and sends them as `query`; an optional one is an optional prop', () => {
     expect(out.reach.get('search')).toEqual({ reach: 'web+native' })
-    expect(mod).toContain('export function SearchData(props: { scope: string; q: string; limit: number; children:')
-    expect(mod).toContain("search.query({ params: { scope: props.scope }, query: { q: props.q, limit: props.limit } })")
-    expect(mod).not.toContain('props.page')
+    expect(mod).toContain('export function SearchData(props: { scope: string; q: string; limit: Int; page?: Int | undefined; children:')
+    expect(mod).toContain('search.query({ params: { scope: props.scope }, query: { q: props.q, limit: props.limit, page: props.page } })')
+    expect(mod).toContain('`page` is optional, and left out of the request while `undefined`.')
   })
 
   it('names what the native component cannot send', () => {
@@ -61,7 +61,7 @@ describe('a GET with a required query parameter', () => {
       const r = transform(mod, { target })
       expect(r.warnings).toEqual([])
       expect(r.code).toContain('PyreonQuery<')
-      expect(r.code).toContain('PyreonURL.query("?", "q", q, "limit", limit)')
+      expect(r.code).toContain('PyreonURL.query("?", "q", q, "limit", limit, "page", page)')
     })
   }
 
@@ -79,6 +79,187 @@ describe('a GET with a required query parameter', () => {
 
   it('the native module typechecks as ordinary TypeScript', () => {
     const { errors } = typecheckSpec('native-required-query', SPEC, { target: 'multiplatform' }, { extra: { 's.native.tsx': mod } })
+    expect(errors).toEqual([])
+  })
+})
+
+const op = (more: Partial<Record<'path' | 'query' | 'header' | 'cookie', IrParam[]>>): IrOperation => ({
+  id: 'find', method: 'GET', path: '/find', tags: [], pathParams: more.path ?? [], queryParams: more.query ?? [], headerParams: more.header ?? [], cookieParams: more.cookie ?? [], response: { kind: 'unknown' },
+}) as unknown as IrOperation
+
+const param = (name: string, type: IrType, required = false): IrParam => ({ name, type, required })
+const text: IrType = { kind: 'string' }
+
+const models = new Map<string, IrType>([
+  ['State', { kind: 'enum', values: ['open', 'done'] }],
+  ['Range', { kind: 'object', fields: [] }],
+] as [string, IrType][])
+
+describe('which parameters are props', () => {
+  const asked = (more: Parameters<typeof op>[0], kind: NativeComponentKind = 'data') => {
+    const answer = requestProps(op(more), models, kind)
+
+    return 'blocker' in answer ? answer.blocker : { query: answer.query.map((p) => p.name), leftOut: answer.leftOut.map((p) => `${p.name}: ${p.why}`) }
+  }
+
+  it.each<[string, IrType, string | undefined]>([
+    ['a text', text, undefined],
+    ['a number', { kind: 'number' } as IrType, undefined],
+    ['an int64', { kind: 'bigint' } as IrType, undefined],
+    ['a boolean', { kind: 'boolean' }, undefined],
+    ['a list of values', { kind: 'enum', values: ['a', 'b'] } as IrType, undefined],
+    ['a model that is one', { kind: 'ref', name: 'State' }, undefined],
+    ['a text or null', { kind: 'nullable', inner: text }, undefined],
+    ['an array', { kind: 'array', items: text } as IrType, 'an array'],
+    ['an array or null', { kind: 'nullable', inner: { kind: 'array', items: text } as IrType }, 'an array'],
+    ['an object', { kind: 'ref', name: 'Range' }, 'an object'],
+    ['a union', { kind: 'union', options: [text, { kind: 'boolean' }] } as IrType, 'a union'],
+    ['no type', { kind: 'unknown', reason: 'none' }, 'a value without a declared type'],
+  ])('%s', (_, type, why) => {
+    expect(asked({ query: [param('it', type)] })).toEqual(why === undefined ? { query: ['it'], leftOut: [] } : { query: [], leftOut: [`it: ${why}`] })
+    const required = asked({ query: [param('it', type, true)] })
+    if (why === undefined) expect(required).toEqual({ query: ['it'], leftOut: [] })
+    else expect(required).toBe(`its required query parameter \`it\` is ${why}, and the native data component sends scalar query values only.`)
+  })
+
+  it('a name the component cannot use', () => {
+    const names = ['children', 'enabled', 'json', 'body', 'x-page', 'taken']
+    const unusable = (kind: NativeComponentKind): string[] => {
+      const answer = requestProps(op({ path: [param('taken', text, true)], query: names.map((name) => param(name, text)) }), models, kind)
+
+      return 'blocker' in answer ? [answer.blocker] : answer.leftOut.map((p) => p.name)
+    }
+    expect(unusable('data')).toEqual(['children', 'body', 'x-page', 'taken'])
+    expect(unusable('mutation')).toEqual(['children', 'json', 'body', 'x-page', 'taken'])
+    expect(unusable('stream')).toEqual(names)
+    expect(asked({ query: [param('json', text, true)] }, 'stream')).toBe('its required query parameter `json` cannot be a prop of the native stream component (the name is taken).')
+    expect(asked({ path: [param('body', text, true)] })).toBe('its path parameter `body` cannot be a prop of the native data component (a SwiftUI view has a `body` of its own).')
+  })
+
+  it('a required one gets its name before an optional one', () => {
+    expect(asked({ query: [param('b', text), param('a', text, true)] })).toEqual({ query: ['a', 'b'], leftOut: [] })
+  })
+
+  it('a header is left out, a required header or cookie stops', () => {
+    expect(asked({ header: [param('x-trace', text)], cookie: [param('sid', text)] })).toEqual({ query: [], leftOut: ['x-trace: a header'] })
+    expect(asked({ header: [param('x-trace', text, true)] }, 'mutation')).toContain('its required header parameter `x-trace` is not sent by the native mutation component')
+    expect(asked({ cookie: [param('sid', text, true)] }, 'stream')).toContain('its required cookie parameter `sid`')
+  })
+})
+
+describe('reads, writes and streams in one module', () => {
+  const hit = { 'application/json': { schema: { $ref: '#/components/schemas/Hit' } } }
+  const events = { 200: { description: 'x', content: { 'text/event-stream': { schema: { $ref: '#/components/schemas/Hit' } } } } }
+  const spec = JSON.stringify({
+    openapi: '3.0.3',
+    info: { title: 'Hits', version: '1' },
+    servers: [{ url: 'https://hits.test' }],
+    paths: {
+      '/hits': {
+        get: {
+          operationId: 'listHits',
+          tags: ['h'],
+          parameters: [
+            qp('q', { type: 'string' }, false), qp('limit', { type: 'integer' }, false), qp('ratio', { type: 'number' }, false), qp('open', { type: 'boolean' }, false),
+            qp('state', { type: 'string', enum: ['in-progress', 'done'] }, false), qp('tags', { type: 'array', items: { type: 'string' } }, false), qp('x-trace', { type: 'string' }, false, 'header'),
+          ],
+          responses: { 200: list },
+        },
+        post: {
+          operationId: 'addHit',
+          tags: ['h'],
+          parameters: [qp('mode', { type: 'string' }), qp('dryRun', { type: 'boolean' }, false), qp('ids', { type: 'array', items: { type: 'string' } }, false)],
+          requestBody: { required: true, content: hit },
+          responses: { 201: { description: 'x', content: hit } },
+        },
+      },
+      '/live': { get: { operationId: 'live', tags: ['h'], parameters: [qp('topic', { type: 'string' }), qp('since', { type: 'integer' }, false)], responses: events } },
+      '/watch': { get: { operationId: 'watch', tags: ['h'], parameters: [qp('ids', { type: 'array', items: { type: 'string' } })], responses: events } },
+    },
+    components: { schemas: { Hit: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } },
+  })
+  const hits = generate(spec, resolveConfig({ input: 'x', target: 'multiplatform' }))
+  const module = hits.files.find((f) => f.path === 'h.native.tsx')?.contents ?? ''
+  const app = `${module}
+import { signal } from '@pyreon/reactivity'
+import { Button, Stack, Text } from '@pyreon/primitives'
+export function Screen() {
+  const limit = signal<number | undefined>(undefined)
+  return (
+    <Stack>
+      <ListHitsData limit={limit()} ratio={0.5} q="" open={false} state="in-progress">
+        {(items, error, refetch) => {
+          if (items) return <Text>{items.length}</Text>
+          if (error) return <Button onPress={refetch}>Try again</Button>
+
+          return <Text>Loading…</Text>
+        }}
+      </ListHitsData>
+      <ListHitsData>{(items) => <Text>{items?.length ?? 0}</Text>}</ListHitsData>
+      <AddHitMutation mode="fast" json={{ id: 'a' }}>{(add) => <Button onPress={add}>Add</Button>}</AddHitMutation>
+      <LiveStream topic="news">{(events) => <Text>{events.length}</Text>}</LiveStream>
+    </Stack>
+  )
+}
+`
+
+  it('says what is left out, above the component and in the report', () => {
+    expect(hits.reach.get('listHits')).toEqual({ reach: 'web+native', leftOut: ['tags', 'x-trace'] })
+    expect(module).toContain('Not sent: `tags` (an array), `x-trace` (a header). To send them, use `useQuery` with `listHits`.')
+    expect(hits.reach.get('addHit')).toEqual({ reach: 'web+native', leftOut: ['ids'] })
+    expect(module).toContain('Not sent: `ids` (an array). To send it, use `useMutation` with `addHit`.')
+    expect(hits.reach.get('live')).toEqual({ reach: 'web+native' })
+  })
+
+  it('a stream sends them, and a required one it cannot send keeps it on the web', () => {
+    expect(module).toContain('live({ query: { topic: props.topic, since: props.since }, signal: c.signal, headers: c.headers })')
+    expect(hits.reach.get('watch')).toEqual({ reach: 'web-only', reason: 'its required query parameter `ids` is an array, and the native stream component sends scalar query values only.' })
+    expect(module).not.toContain('WatchStream')
+  })
+
+  it('a write sends them', () => {
+    expect(module).toContain('useMutation<Hit, Error, { query: { mode: string; dryRun?: boolean | undefined }; json: Hit }>')
+    expect(module).toContain('__m.mutate({ query: { mode: props.mode, dryRun: props.dryRun }, json: props.json })')
+  })
+
+  for (const target of ['swift', 'kotlin'] as const) {
+    it(`lowers on ${target}, with an app that uses it`, () => {
+      const r = transform(app, { target })
+      expect(r.warnings).toEqual([])
+      // `open` is a word of Swift.
+      const open = target === 'swift' ? '`open`' : 'open'
+      expect(r.code).toContain(`PyreonURL.query("?", "q", q, "limit", limit, "ratio", ratio, "open", ${open}, "state", state)`)
+      // The spec says which number is a whole one.
+      expect(r.code).toMatch(target === 'swift' ? /var limit: Int\? = nil\s+var ratio: Double\? = nil/ : /limit: Long\? = null, ratio: Double\? = null/)
+      expect(r.code).toContain('PyreonURL.query("?", "mode", mode, "dryRun", dryRun)')
+      expect(r.code).toContain('PyreonURL.query("?", "topic", topic, "since", since)')
+    })
+  }
+
+  it('swiftc accepts it', { skip: !isSwiftcAvailable() }, () => {
+    expect(validateSwiftWithStubs(transform(app, { target: 'swift' }).code).error ?? '').toBe('')
+  })
+
+  it('kotlinc accepts it', { skip: !isKotlincAvailable() }, () => {
+    expect(validateKotlin(transform(app, { target: 'kotlin' }).code).error ?? '').toBe('')
+  })
+
+  it('typechecks as ordinary TypeScript, the app too', () => {
+    const screen = `import { AddHitMutation, ListHitsData, LiveStream } from './h.native'
+export function Screen(props: { limit?: number }) {
+  return (
+    <div>
+      <ListHitsData limit={props.limit} ratio={0.5} q="" state="in-progress">
+        {(items, error, refetch) => (items ? <p>{items.length}</p> : error ? <button onClick={refetch}>{error.message}</button> : <p>Loading…</p>)}
+      </ListHitsData>
+      <ListHitsData>{(items) => <p>{items?.length ?? 0}</p>}</ListHitsData>
+      <AddHitMutation mode="fast" json={{ id: 'a' }}>{(add) => <button onClick={add}>Add</button>}</AddHitMutation>
+      <LiveStream topic="news">{(events) => <p>{events.length}</p>}</LiveStream>
+    </div>
+  )
+}
+`
+    const { errors } = typecheckSpec('native-required-query', spec, { target: 'multiplatform' }, { native: true, extra: { 'Screen.tsx': screen } })
     expect(errors).toEqual([])
   })
 })

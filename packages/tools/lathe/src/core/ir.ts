@@ -603,3 +603,12 @@ export interface IrNote {
 
 /** Where an operation can run once generated. Decided by {@link verify}. */
 export type Reach = "web+native" | "web-only";
+
+/** What the generated code of one operation reaches. */
+export interface OperationReach {
+  reach: Reach;
+  /** Why it is `web-only`. */
+  reason?: string;
+  /** The optional parameters its native component does not send, by name. */
+  leftOut?: readonly string[];
+}

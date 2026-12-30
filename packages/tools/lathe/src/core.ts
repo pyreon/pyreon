@@ -30,6 +30,7 @@ export type {
   IrType,
   IrValidateMode,
   IrWebhook,
+  OperationReach,
   Reach,
   StringFormat,
 } from "./core/ir";

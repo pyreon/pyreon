@@ -523,7 +523,8 @@ export function defineEndpoint<
     const { params, query } = args ?? {}
     const scope: Record<string, unknown> = { ...body }
     if (params && !isEmpty(params)) scope.params = keySafeScope(params)
-    if (query && !isEmpty(query)) scope.query = keySafeScope(query)
+    // A value that is `undefined` is not sent, so it does not make another key.
+    if (query && Object.values(query).some((v) => v !== undefined)) scope.query = keySafeScope(query)
 
     return isEmpty(scope) ? prefix : [...prefix, scope]
   }

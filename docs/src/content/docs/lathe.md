@@ -1248,6 +1248,39 @@ send byte-identical requests. Mocks sit at the BOTTOM of every library — the
 fetch client's fetch, axios's `adapter`, ky's `fetch` option — so interceptors
 and auth run on a mocked request exactly as on a real one.
 
+### Components for iOS and Android
+
+With `target: 'multiplatform'` each tag also gets a `<tag>.native.tsx` with one
+component per operation: `<Op>Data` for a read, `<Op>Mutation` for a write,
+`<Op>Stream` for a stream. The same components run on the web.
+
+```tsx
+import { ListItemsData } from './gen/items.native'
+
+<ListItemsData limit={limit()}>
+  {(items, error, refetch) => {
+    if (items) return <For each={items} by={(item) => item.id}>{(item) => <Text>{item.name}</Text>}</For>
+    if (error) return <Button onPress={refetch}>Try again</Button>
+
+    return <Text>Loading…</Text>
+  }}
+</ListItemsData>
+```
+
+- **`children(data, error, refetch)`** (`error` and `refetch` since 0.63): while
+  the request is on its way, `data` and `error` are both `undefined`. `error` is
+  set when there is no data because the request failed, and goes away when you
+  ask again. A refresh that fails while there is data leaves everything on the
+  screen as it is. To show such a failure too, use `useQuery` with the exported
+  endpoint (`listItems`).
+- **Parameters are props.** Path parameters and required query parameters are
+  required, optional query parameters are optional (since 0.63). A value of
+  `undefined` is not sent; `''`, `0` and `false` are. A changed prop asks again.
+- **What a component does not send** is named in the comment above it: an
+  optional header, and an optional query parameter that is an array or an
+  object. `lathe generate` counts them under "native reach". A *required*
+  parameter of this kind leaves the operation web-only.
+
 ### Native credentials
 
 A native module (`target: 'multiplatform'`) is compiled ahead of time, so it
@@ -1855,13 +1888,14 @@ never touched. Commit the manifest with the rest of the output.
   key (HTTP digest, mutual TLS) gets no `auth` helper and is reported as a loss.
 - **A read with no typed JSON response** gets a web hook typed `unknown` and no
   native data component.
-- **A native write sends path parameters and a JSON body only.** A form,
-  multipart or raw body, a non-JSON response, or a required query, header or
-  cookie parameter leaves that write `web-only`, with the reason in the report.
+- **A native write sends path parameters, scalar query parameters and a JSON
+  body.** A form, multipart or raw body, a non-JSON response, or a required
+  header, cookie, array or object parameter leaves that write `web-only`, with
+  the reason in the report.
 - **A relative `baseUrl` makes every operation web-only** — PMTC bakes the
   request URL at compile time.
 - **The generated data components need PMTC render-prop support.** Each one
-  returns an accessor, `() => props.children(__q.data())`, so it re-renders on
+  returns an accessor, `() => props.children(__q.data(), …)`, so it re-renders on
   the web when the query settles. A body that ran once would stay at its
   loading state. Only a `@pyreon/native-compiler` with render-prop support
   lowers that shape. The verifier compiles each module when `swiftc` /

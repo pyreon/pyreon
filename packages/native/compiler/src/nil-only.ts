@@ -296,7 +296,7 @@ function refuseNilSearch(e: Extract<ExprIR, { kind: 'call' }>, infer: (x: ExprIR
  */
 export function refuseNilKindDependentRead(e: ExprIR, infer: (x: ExprIR) => TypeIR): void {
   if (e.kind === 'unary') refuseSignOnNonNumber(e, infer)
-  else if (e.kind === 'json-stringify') refuseStringifiedUndefined(e.arg, infer)
+  else if (e.kind === 'json-stringify' && e.undefinedIsNull !== true) refuseStringifiedUndefined(e.arg, infer)
   else if (e.kind === 'call') {
     if (e.callee.kind === 'identifier' && e.callee.name === 'Number' && e.args.length === 1) refuseNumberOfNil(e.args[0]!, infer)
     refuseNilSearch(e, infer)

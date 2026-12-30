@@ -103,6 +103,15 @@ describe('endpoint — cache keys', () => {
     ])
   })
 
+  it('has the key of the same request, when a query value is `undefined`', () => {
+    const { api } = makeApi()
+    const listUsers = api.endpoint('GET /users')
+    expect(listUsers.key({ query: { page: undefined } })).toEqual(listUsers.key())
+    expect(listUsers.key({ query: {} })).toEqual(listUsers.key())
+    // What is sent makes a key, also when it is empty, zero or `false`.
+    for (const page of ['', 0, false]) expect(listUsers.key({ query: { page } })).toEqual(['GET', '/users', { query: { page } }])
+  })
+
   it('exposes method and path for tooling', () => {
     const { api } = makeApi()
     const getUser = api.endpoint('GET /users/:id')

@@ -173,6 +173,18 @@ fun testQueryKeyChangeDropsTheOldKeysResponse() {
     check(PyreonQueryCache.lookup<Int>("b") == null) { "nor cached under the new key" }
 }
 
+fun testQueryKeyChangeDropsTheOldKeysError() {
+    PyreonQueryCache.clearAll()
+    PyreonQueryCache.write("b", 2)
+    val q = PyreonQuery<Int>("a", staleMillis = 60_000)
+    q.runNow { throw IllegalStateException("key a failed") }
+    check(q.error.value != null && q.data.value == null) { "key a failed" }
+    q.setKey("b")
+    q.runNow { 3 }
+    check(q.data.value == 2) { "key b is served from the cache" }
+    check(q.error.value == null) { "the error of key a is not shown for key b" }
+}
+
 fun testInvalidateRefetchesLiveQueriesUnderTheRootOnly() {
     PyreonQueryCache.clearAll()
     var calls = 0
@@ -498,6 +510,7 @@ fun main() {
     testQueryRefetchInFlightThenFailureKeepsData()
     testQueryStaleResponseNeverOverwritesANewerOne()
     testQueryKeyChangeDropsTheOldKeysResponse()
+    testQueryKeyChangeDropsTheOldKeysError()
     testInvalidateRefetchesLiveQueriesUnderTheRootOnly()
     testInvalidatedEntryIsServedButStale()
     testInvalidateExactAndAll()

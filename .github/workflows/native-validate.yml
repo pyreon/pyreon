@@ -772,7 +772,7 @@ jobs:
             echo "::error::kotlinc is not on PATH; the lathe real-runtime Kotlin compile would not run"
             exit 1
           }
-          bunx vitest run src/tests/native-mutations.test.ts src/tests/native-required-query.test.ts src/tests/native-triggered-streams.test.ts
+          bunx vitest run src/tests/native-mutations.test.ts src/tests/native-required-query.test.ts src/tests/native-data-moments.test.ts src/tests/native-triggered-streams.test.ts
 
       - name: Verify co-located native runtime sources
         # Each cross-platform package ships its native runtime beside its src/

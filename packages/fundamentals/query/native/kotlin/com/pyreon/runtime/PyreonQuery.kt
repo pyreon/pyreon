@@ -358,6 +358,7 @@ public class PyreonQuery<T>(
         isPending.value = false
         queryKey = key
         data.value = PyreonQueryCache.lookup<T>(key)?.first
+        error.value = null // the old key's
         PyreonQueryCache.rekey(this, key)
     }
 
