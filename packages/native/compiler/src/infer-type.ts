@@ -575,6 +575,8 @@ export function buildInferenceCtx(
   enums?: EnumTyping | undefined,
   isNested?: InferenceCtx['isNested'],
 ): InferenceCtx {
+  // Behind a receiver (`self.total`) a bare name is the file's.
+  const bare = signalReceiver === undefined ? decls : []
   const ctx: InferenceCtx = {
     isNested,
     signalReceiver,
@@ -602,8 +604,8 @@ export function buildInferenceCtx(
     // 3 vs 4), so a nested helper made the same source answer differently on
     // iOS than on web and Android. A component-local name SHADOWS a
     // file-scope one, as in JS.
-    helperReturns: componentFnReturns(decls, helperReturns),
-    functions: functionNames(decls, props, helperReturns),
+    helperReturns: componentFnReturns(bare, helperReturns),
+    functions: functionNames(bare, props, helperReturns),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -1610,6 +1612,11 @@ export function isNearerName(ref: IdentifierIR, ctx: InferenceCtx): boolean {
   return ctx.locals.has(ref.name) || ctx.isNested?.(ref) === true
 }
 
+/** The type of the signal or computed that a bare `name` reads. A model reads its own through its receiver only. */
+function bareStateType(name: string, ctx: InferenceCtx): TypeIR | undefined {
+  return ctx.signalReceiver === undefined ? (ctx.signals.get(name) ?? ctx.computeds.get(name)) : undefined
+}
+
 /** `ctx` inside the callback of an array's method: its first parameter is an element, its second the index. */
 function arrayCallbackCtx(ctx: InferenceCtx, cb: Extract<ExprIR, { kind: 'arrow' }>, element: TypeIR): InferenceCtx {
   const [item, index] = cb.params
@@ -2268,10 +2275,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       if (loc === undefined && isNumberGlobal(expr.name)) return { kind: 'number', float: true }
       if (loc) return loc
       if (isNearerName(expr, ctx)) return { kind: 'unknown' }
-      const sig = ctx.signals.get(expr.name)
-      if (sig) return sig
-      const cmp = ctx.computeds.get(expr.name)
-      if (cmp) return cmp
+      const state = bareStateType(expr.name, ctx)
+      if (state) return state
       const vc = ctx.valueConsts.get(expr.name)
       if (vc) return vc
       // Component props read BARE (`qty` in a destructured component, or
@@ -2342,10 +2347,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // computed read shape: `count()` reads signal `count`. Walk the
       // callee identifier and look up the type.
       if (expr.callee.kind === 'identifier' && expr.args.length === 0 && !isNearerName(expr.callee, ctx)) {
-        const sig = ctx.signals.get(expr.callee.name)
-        if (sig) return sig
-        const cmp = ctx.computeds.get(expr.callee.name)
-        if (cmp) return cmp
+        const state = bareStateType(expr.callee.name, ctx)
+        if (state) return state
         // …and the bare call of a CALLABLE plugin declaration (`tags()` on a `useUrlState`), typed by its owner.
         const ext = ctx.extDecls?.get(expr.callee.name)
         const declared = ext === undefined ? undefined : pluginValueType(ext)

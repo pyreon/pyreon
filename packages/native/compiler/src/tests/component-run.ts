@@ -2,7 +2,7 @@
 // its buttons was pressed once, in order. The same source runs as JavaScript and through PMTC with the real swiftc and
 // kotlinc, each over a stand-in for the UI framework that keeps the texts and the buttons a render makes.
 //
-// It covers `Text`, `Stack`, `Button`, `For`, signals, computeds, constants, functions, props and module state. A
+// It covers `Text`, `Stack`, `Button`, `For`, signals, computeds, constants, functions, props, module state and models. A
 // component keeps its state between renders by the order it declares it in, as Compose does; effects do not run.
 import ts from 'typescript'
 import { runKotlinProgram, runSwiftProgram } from './differential-harness'
@@ -10,6 +10,7 @@ import { transform } from './first-party-plugins'
 
 const SWIFT_UI = `
 import Observation
+protocol PyreonModelProtocol: AnyObject {}
 enum Screen {
   nonisolated(unsafe) static var texts: [String] = []
   nonisolated(unsafe) static var presses: [() -> Void] = []
@@ -59,6 +60,7 @@ struct ForEach<Item, Key>: View { let items: [Item]; let content: (Item) -> Leaf
 
 const COMPOSE = `
 import kotlin.reflect.KProperty
+interface PyreonModelProtocol
 annotation class Composable
 annotation class Serializable
 object Screen {
@@ -147,8 +149,22 @@ export function runWebComponents(source: string): Record<string, string[]> {
 
     return () => (tag as (props: unknown) => Draw)(props ?? {})()
   }
+  // `model({ state }).views(…).actions(…).create()`: the state as signals, and what the two functions add to it.
+  type Members = Record<string, unknown>
+  const model = ({ state }: { state: Members }): unknown => {
+    const self: Members = Object.fromEntries(Object.entries(state).map(([name, first]) => [name, signal(first)]))
+    const add = (members: (self: Members) => Members): unknown => {
+      Object.assign(self, members(self))
+
+      return built
+    }
+    const built = { views: add, actions: add, create: () => self }
+
+    return built
+  }
   const modules: Record<string, unknown> = {
     '@pyreon/reactivity': { signal, computed: (read: () => unknown) => read },
+    '@pyreon/state-tree': { model },
     '@pyreon/primitives': { Text: 'Text', Button: 'Button', Stack: 'Stack' },
     '@pyreon/core': { For: 'For' },
   }

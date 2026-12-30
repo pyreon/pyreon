@@ -7,6 +7,7 @@ import { transform, validateKotlin, validateSwiftWithStubs } from './first-party
 
 const CASES = `import { computed, signal } from '@pyreon/reactivity'
 import { For, type VNodeChild } from '@pyreon/core'
+import { model } from '@pyreon/state-tree'
 import { Button, Stack, Text } from '@pyreon/primitives'
 
 interface Row { id: number; name: string }
@@ -181,7 +182,22 @@ function Named(props: { compact: number; effect: number }) {
 
   return <Stack><Text>{all(3, 4)}</Text><Text>{[1].map((effect) => effect + props.effect).join(',')}</Text></Stack>
 }
-export function CaseNamed() { return <Named compact={1} effect={2} /> }`
+export function CaseNamed() { return <Named compact={1} effect={2} /> }
+
+// What the file declares beside the members of a model with the same names: a model reads its own through \`self\`.
+const rate = 100
+const shown = signal(7)
+function plus(x: number): number { return x + 1 }
+const bag = model({ state: { out: 0, rate: 2, shown: 3 } })
+  .views((self) => ({ all: () => self.out() + rate + shown() + plus(1) + self.rate() + self.shown() }))
+  .actions((self) => ({
+    plus: (by: number): void => { self.rate.set(self.rate() + by) },
+    take: (): void => { self.out.set(plus(rate) + shown()) },
+  }))
+  .create()
+export function CaseModel() {
+  return <Stack><Text>{bag.all()}</Text><Button onPress={() => { bag.plus(10) }}>x</Button><Button onPress={() => { bag.take() }}>y</Button></Stack>
+}`
 
 const web = runWebComponents(CASES)
 
@@ -202,6 +218,7 @@ describe('a name means the nearest binding on every target', () => {
       CaseNearer: ['|51|52|3|6|4|8', '50 1 60 in50 bad50 51|51|52|3|6|4|8'],
       CaseCertain: ['24 0'],
       CaseNamed: ['316|3'],
+      CaseModel: ['114', '124', '232'],
     })
   })
   it.skipIf(!canRunSwift())('on iOS', () => {
@@ -221,17 +238,18 @@ const self = 5
 const total = 100
 function plus(x: number): number { return x + self }
 const bag = model({ state: { count: 1, total: 2 } })
-  .views((self) => ({ twice: () => self.count() * 2 }))
+  .views((self) => ({ twice: () => self.count() * 2, all: () => self.total() + total }))
   .actions((self) => ({
     add: (count: number): void => { self.count.set(self.count() + count) },
     addAll: (list: number[]): void => { list.forEach((total) => { self.total.set(self.total() + total) }) },
   }))
   .create()
+const first = bag.all()
 
 export function App() {
   const id = signal(1)
 
-  return <Stack><Text>{bag.count() + plus(1) + self + total}</Text><Button onPress={() => { bag.add(id()) }}>x</Button></Stack>
+  return <Stack><Text>{bag.count() + plus(1) + self + total + first}</Text><Button onPress={() => { bag.add(id()) }}>x</Button></Stack>
 }`
 
 describe('a name of the app beside a native member of its name', () => {
@@ -243,6 +261,13 @@ describe('a name of the app beside a native member of its name', () => {
     expect(swift.code).toContain('self.total = pyreonAdd(self.total, total)')
     expect(kotlin.code).toContain('this@PyreonModel_bag.count = pyreonAdd(this@PyreonModel_bag.count, count)')
     expect(kotlin.code).toContain('this@PyreonModel_bag.total = pyreonAdd(this@PyreonModel_bag.total, total)')
+  })
+  it('reads what the file declares, also while the file starts', () => {
+    expect(swift.code).toContain('var all: Int { pyreonAdd(total, __pyreonFn_total) }')
+    expect(swift.code).toContain('private let __pyreonFn_total = total')
+    expect(kotlin.code).toContain('val all get() = pyreonAdd(total, __pyreonFn_total)')
+    // `first` gets its value before the alias does, so the alias is one that has none of its own.
+    expect(kotlin.code).toContain('private val __pyreonFn_total get() = total')
   })
   it('builds', () => {
     expect([...swift.warnings, ...kotlin.warnings]).toEqual([])

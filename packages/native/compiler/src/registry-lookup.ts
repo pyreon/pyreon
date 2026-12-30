@@ -279,6 +279,11 @@ export function pluginItemScopes(item: ExtModuleItem): readonly MemberEmitScope[
   return activeRegistries().items.emitter(item.plugin, item.type)?.typing?.scopes?.(item) ?? []
 }
 
+/** Whether the code of `item` reads its members by their bare names: a store's does, a model's reads them through its parameter. */
+export function hasBareMembers(item: ExtModuleItem): boolean {
+  return pluginItemScopes(item).some(({ receiver }) => receiver === undefined)
+}
+
 /** The actual field nodes owned by an item; refinement mutates them in place. */
 export function pluginItemFields(
   item: ExtModuleItem,

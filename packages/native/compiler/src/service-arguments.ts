@@ -18,6 +18,7 @@ import { madeIdentifier } from './binding'
 import { rootReceiverName } from './expr-lowering'
 import { mayHaveEffect, reorderChangesEffects } from './expr-utils'
 import { inferType, type InferenceCtx } from './infer-type'
+import { pluginDeclIsCallable } from './registry-lookup'
 import { resolveComponentScopes, type ScopeBinding } from './scope-resolve'
 import type { RuntimeStruct, ServiceDescriptor, ServiceParam } from './services'
 import type { ComponentIR, DeclIR, ExprIR, IdentifierIR, StatementIR, TypeIR } from './types'
@@ -392,7 +393,7 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
     svc?.methodParams?.[method]
   // A name in a nested scope may hide the service (`rows.forEach((pay) => pay.connect)`): only a reference to the
   // component's own binding is the service.
-  const scopes = resolveComponentScopes(c, () => false)
+  const scopes = resolveComponentScopes(c, pluginDeclIsCallable)
   const serviceAt = (ref: Extract<ExprIR, { kind: 'identifier' }>): ServiceDescriptor | undefined => {
     const svc = services.get(ref.name)
 

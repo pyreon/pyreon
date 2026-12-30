@@ -18,6 +18,7 @@
 
 import { madeIdentifier } from './binding'
 import { syncThrowingPluginExpr } from './registry-lookup'
+import type { Owner } from './scope-resolve'
 import type { DeclIR, ExprIR, IdentifierIR, StatementIR, TypeIR } from './types'
 
 /** Every nested statement list of `s` — the one place that knows which statement kinds own a body. */
@@ -100,7 +101,7 @@ export interface ThrowingFunctions {
 }
 
 /** The functions among `decls` whose call can throw: an `async` one is fire-and-forget. */
-export const syncFunctions = (decls: readonly DeclIR[]): Extract<DeclIR, { kind: 'function' }>[] =>
+const syncFunctions = (decls: readonly DeclIR[]): Extract<DeclIR, { kind: 'function' }>[] =>
   decls.filter((d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.async !== true)
 
 /** Whether `arrow` (a callback) lets an error escape its own body. */
@@ -235,6 +236,43 @@ export function computeThrowingFunctions(
   }
 
   return throwing
+}
+
+/** The functions of the file being written that can throw: its helpers, and those of the component. */
+export class ThrowingScopes implements ThrowingFunctions {
+  /** Callbacks of a rethrowing array method that keep the enclosing throw context. */
+  readonly rethrowing = new Set<ExprIR>()
+  private helpers: ReadonlySet<string> = new Set()
+  private own: ReadonlySet<string> = new Set()
+  private readonly ownerOf: (name: string, callee?: IdentifierIR) => Owner
+
+  constructor(ownerOf: (name: string, callee?: IdentifierIR) => Owner) {
+    this.ownerOf = ownerOf
+  }
+
+  has(name: string, callee?: IdentifierIR): boolean {
+    const owner = this.ownerOf(name, callee)
+
+    return owner === 'module' ? this.helpers.has(name) : owner === 'own' && this.own.has(name)
+  }
+
+  hasHelper(name: string): boolean {
+    return this.helpers.has(name)
+  }
+
+  enterModule(helpers: readonly DeclIR[]): void {
+    this.helpers = computeThrowingFunctions(syncFunctions(helpers), (callee) => this.ownerOf(callee.name, callee) === 'module')
+  }
+
+  enterComponent(decls: readonly DeclIR[]): void {
+    this.own = computeThrowingFunctions(syncFunctions(decls), (callee) => this.ownerOf(callee.name, callee) === 'own', this)
+  }
+
+  reset(): void {
+    this.rethrowing.clear()
+    this.helpers = new Set()
+    this.own = new Set()
+  }
 }
 
 /**

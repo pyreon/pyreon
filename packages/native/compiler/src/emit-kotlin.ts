@@ -20,14 +20,13 @@ import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { looseNilComparison, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
-import { callableNames, functionNames, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
+import { callableNames, functionNames, membersBehindReceiver, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
 import { bindingAt, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
 import { NO_FILE, type EffectFile } from './effect-names'
 import { effectRings, kotlinRingEffect, kotlinRingLines, type KotlinEffect } from './effect-ring'
 import {
-  computeThrowingFunctions,
   anonymousCatchBinder,
   containsAwait,
   ERROR_MESSAGE_FN,
@@ -37,8 +36,7 @@ import {
   rethrowingCallbackArgs,
   KOTLIN_THROWN_PREAMBLE,
   statementsThrowUncaught,
-  syncFunctions,
-  type ThrowingFunctions,
+  ThrowingScopes,
   breaksSwitch,
   uncaughtThrowWarning,
 } from './throw-lowering'
@@ -111,6 +109,7 @@ import {
   lowerPluginRefModifiers,
   pluginAsyncState,
   persistenceFor,
+  hasBareMembers,
   pluginDeclIsCallable,
   pluginDeclIsSnapshot,
   kotlinLifecycleLines,
@@ -336,7 +335,7 @@ import {
   type ViewBlock,
   viewHelperFromDecl,
   viewHelperFromModuleDecl,
-  slotUse,
+  usedSlot,
   type SlotProp,
   type SlotUse,
   type ViewHelper,
@@ -1123,8 +1122,11 @@ function isNestedName(ref: IdentifierIR): boolean {
 /** Whether `ref` is the parameter that holds the component's props: a nearer binding may have its name. */
 const isPropsRef = (ref: ExprIR): boolean => ref.kind === 'identifier' && _activePropsParamName !== undefined && ref.name === _activePropsParamName && ownerHere(ref.name, ref) !== 'nested'
 
-/** The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value. */
-const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && !isNestedName(ref)
+/**
+ * The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value,
+ * and a model reads its own through `self`.
+ */
+const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && _activeMemberReceiverKotlin === undefined && !isNestedName(ref)
 
 /** The parameter types of the file's function that `callee` names where it is written. */
 const helperParamTypes = (callee: IdentifierIR): readonly TypeIR[] | undefined => (ownerHere(callee.name, callee) === 'module' ? _helperParamTypesKotlin.get(callee.name) : undefined)
@@ -1163,13 +1165,15 @@ function kotlinOwnedRead(owner: IdentifierIR, name: string): string {
 }
 
 /**
- * The active component's props (name → type) when it reads them as `props.x`. Natively each is a parameter of the
- * composable, so what the module declares by the same name is reached through its file-scope alias there
- * (`kotlinModuleCallableRef`).
+ * The active component's props (name → type) when it reads them as `props.x`, and a model's members, which it reads
+ * through `self`. Natively each is a parameter of the composable or a member of the object, so what the module declares
+ * by the same name is reached through its file-scope alias there (`kotlinModuleCallableRef`).
  */
 let _activeMemberProps: ReadonlyMap<string, TypeIR> = new Map()
 /** Module callables referenced through their alias in this file: each gets one `private val` at file scope. */
 let _kotlinModuleAliases: Set<string> = new Set()
+/** The ones that code outside the components reads: a value of the file can start from it before the aliases have theirs. */
+let _kotlinEarlyAliases: Set<string> = new Set()
 
 /**
  * Whether `name` is CALLED where it is read (`ref`, the identifier node, says where): a function in scope, unless the
@@ -1212,8 +1216,9 @@ function isViewHelperRefKotlin(x: ExprIR): x is Extract<ExprIR, { kind: 'identif
  */
 function kotlinModuleCallableRef(ref: IdentifierIR): string {
   const prop = _activeMemberProps.get(nativeNames(ref.name))
-  if (prop === undefined || _componentScopes === undefined || ownerHere(ref.name, ref) !== 'module' || !propHides(prop, ref)) return kotlinIdent(ref.name)
+  if (prop === undefined || ownerHere(ref.name, ref) !== 'module' || !propHides(prop, ref)) return kotlinIdent(ref.name)
   _kotlinModuleAliases.add(ref.name)
+  if (_componentScopes === undefined) _kotlinEarlyAliases.add(ref.name)
 
   return moduleAliasName(ref.name)
 }
@@ -1223,7 +1228,7 @@ function kotlinModuleCallableRef(ref: IdentifierIR): string {
  * what can be called: a parameter hides it only if it takes as many arguments. A constant is hidden by any parameter.
  */
 function propHides(prop: TypeIR, ref: IdentifierIR): boolean {
-  const arity = _componentScopes?.arity(ref)
+  const arity = (_componentScopes ?? _moduleScopes)?.arity(ref)
   if (_moduleConsts.has(ref.name) && !(arity !== undefined && _scopeModuleFunctions.has(ref.name))) return true
 
   return _scopeModuleFunctions.has(ref.name) && prop.kind === 'function' && (arity === undefined || arity === prop.params.length)
@@ -1290,7 +1295,7 @@ function kotlinModuleAlias(name: string): string {
   const md = _moduleConsts.get(name)
   if (md?.mutable === true) return `private var ${moduleAliasName(name)}\n    get() = ${kotlinIdent(name)}\n    set(value) { ${kotlinIdent(name)} = value }`
 
-  return `private val ${moduleAliasName(name)} = ${md === undefined ? '::' : ''}${kotlinIdent(name)}`
+  return `private val ${moduleAliasName(name)} ${_kotlinEarlyAliases.has(name) ? 'get() =' : '='} ${md === undefined ? '::' : ''}${kotlinIdent(name)}`
 }
 
 /** File-scope helper name → return type (parity with the Swift path; Kotlin's
@@ -1429,18 +1434,8 @@ function namedIn(scope: ShapeScope | undefined, name: () => string): string {
  */
 let _emitWarnings: string[] = []
 
-/** The file's helpers that can let an error escape (see throw-lowering.ts). */
-let _moduleThrowing: ReadonlySet<string> = new Set()
-/** The functions of the active component that can throw. */
-let _componentThrowing: ReadonlySet<string> = new Set()
-/** Whether a function can throw, asked where its name is written. */
-const _kotlinThrowingFns: ThrowingFunctions = {
-  has(name, callee) {
-    const owner = ownerHere(name, callee)
-
-    return owner === 'module' ? _moduleThrowing.has(name) : owner === 'own' && _componentThrowing.has(name)
-  },
-}
+/** The functions that can throw (throw-lowering.ts), asked where a name is written. */
+const _kotlinThrowingFns = new ThrowingScopes(ownerHere)
 /** Whether the statement being emitted may throw without terminating the app — the Swift twin's `_swiftThrowCtx`. */
 let _kotlinThrowCtx: 'none' | 'throws' | 'do' = 'none'
 /** Callbacks of a rethrowing array method that keep the enclosing throw context, and the calls carrying them. */
@@ -1546,6 +1541,7 @@ export function emitKotlin(
   const typedHelpers = [...helperFns, ...(crossFile?.helperFns ?? [])]
   _exportedNames = new Set(crossFile?.exported ?? [])
   _kotlinModuleAliases = new Set()
+  _kotlinEarlyAliases = new Set()
   _emitWarnings = []
   _kotlinLayout.reset()
   _elementNames.reset()
@@ -1666,10 +1662,10 @@ export function emitKotlin(
   // `k` — a swiftc and kotlinc error with no warning.
   _functionNames = moduleFunctionNamesKotlin()
   _scopeModuleFunctions = new Set()
-  _moduleScopes = resolveModuleScopes({ decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems })
+  _moduleScopes = resolveModuleScopes({ decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems, hasBareMembers })
   // Kotlin exceptions are unchecked, so no signature changes — the set only names the calls that can fail where
   // nothing catches them (the warning the Swift twin also gives). See throw-lowering.ts.
-  _moduleThrowing = computeThrowingFunctions(syncFunctions(typedHelpers), (callee) => ownerHere(callee.name, callee) === 'module')
+  _kotlinThrowingFns.enterModule(typedHelpers)
   _viewHelpersKotlin = new Map(_moduleViewHelpersKotlin)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -1769,6 +1765,7 @@ export function emitKotlin(
   for (const name of _kotlinModuleAliases) parts.push(kotlinModuleAlias(name))
   if (alwaysPrelude || parts.some((part) => /\.length\b/.test(part))) parts.splice(preludeAt, 0, KOTLIN_TS_COMPAT_PRELUDE)
   _kotlinModuleAliases = new Set()
+  _kotlinEarlyAliases = new Set()
   _enumNames = new Set()
   _enumCasesKotlin = new Map()
   _structFieldsToName = new Map()
@@ -2096,7 +2093,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   _activeComponentName = c.name
   _componentScope = componentScope(c, pluginDeclIsSnapshot)
   _componentScopes = resolveComponentScopes(c, pluginDeclIsCallable)
-  _componentThrowing = computeThrowingFunctions(syncFunctions(c.decls), (callee) => ownerHere(callee.name, callee) === 'own', _kotlinThrowingFns)
+  _kotlinThrowingFns.enterComponent(c.decls)
   // Component-scope const literals → static-attr resolution (mirror of Swift).
   _componentConstMapKotlin = buildComponentConstMap(c.decls)
   _componentObjectConstsKotlin = buildObjectConstFields(c.decls)
@@ -3242,7 +3239,7 @@ function kotlinAccessorViewBlock(e: ExprIR): ViewBlock | null {
   return planViewBlock(x.stmts)
 }
 
-const activeSlotRefKotlin = (e: ExprIR): SlotUse | undefined => slotUse(e, _activeSlotsKotlin, { isProps: isPropsRef, isNested: isNestedName, owned: kotlinOwnedRead, ident: kotlinIdent })
+const activeSlotRefKotlin = (e: ExprIR): SlotUse | undefined => usedSlot(e, _activeSlotsKotlin, { isProps: isPropsRef, isNested: isNestedName, owned: kotlinOwnedRead, ident: kotlinIdent })
 
 function kotlinCallRendersView(e: ExprIR): boolean {
   const x = e.kind === 'paren' ? e.inner : e
@@ -6911,6 +6908,8 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   const savedContext = _activeKotlinCtx
   const savedMember = _memberFunctionsKotlin
   const savedShadow = _moduleStateShadowKt
+  const savedModuleFunctions = _scopeModuleFunctions
+  const savedMembers = _activeMemberProps
   const decls = [...scope.declarations]
   const inference = buildInferenceCtx(
     decls,
@@ -6927,19 +6926,23 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   _signalNames = new Set(
     decls.flatMap((d) => (d.kind === 'signal' || d.kind === 'computed' ? [d.name] : [])),
   )
-  _functionNames = callableNames(decls, scope.leftOut, moduleFunctionNamesKotlin())
+  _functionNames = callableNames(scope, moduleFunctionNamesKotlin())
+  _activeMemberProps = membersBehindReceiver(scope)
   _kotlinExprInferCtx = inference
-  _helperParamTypesKotlin = new Map([
-    ...savedParams,
-    ...decls.flatMap((d) =>
-      d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : [],
-    ),
-  ])
+  if (scope.receiver === undefined) {
+    _helperParamTypesKotlin = new Map([
+      ...savedParams,
+      ...decls.flatMap((d) =>
+        d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : [],
+      ),
+    ])
+  } else {
+    _scopeModuleFunctions = _functionNames
+  }
   _activePropsParamName = scope.receiver
   _activeMemberReceiverKotlin = scope.receiver
   _activeKotlinCtx = { componentName: scope.name, synthesizedDataClasses: [] }
-  // Behind a receiver (`self.add`) a bare name is the file's.
-  _moduleStateShadowKt = scope.receiver === undefined ? namesDeclared(decls, scope.leftOut) : new Set()
+  _moduleStateShadowKt = namesDeclared(scope)
   _memberFunctionsKotlin = scope.receiver === undefined ? { owner: scope.name, names: new Set(functionNames(decls)) } : undefined
   try {
     return scopeInReach(run(), scope, 'kotlin')
@@ -6953,6 +6956,8 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     _activeKotlinCtx = savedContext
     _memberFunctionsKotlin = savedMember
     _moduleStateShadowKt = savedShadow
+    _scopeModuleFunctions = savedModuleFunctions
+    _activeMemberProps = savedMembers
   }
 }
 
@@ -12310,6 +12315,7 @@ function resetKotlinEmitState(): void {
   _moduleScopes = undefined
   _activeMemberProps = new Map()
   _kotlinModuleAliases = new Set()
+  _kotlinEarlyAliases = new Set()
   _helperReturns = new Map()
   _helperDecls = new Map()
   _moduleConsts = new Map()
@@ -12328,8 +12334,7 @@ function resetKotlinEmitState(): void {
   _hasAsyncHandler = false
   _needsAndroidContext = false
   _emitWarnings = []
-  _moduleThrowing = new Set()
-  _componentThrowing = new Set()
+  _kotlinThrowingFns.reset()
   _kotlinThrowCtx = 'none'
   _needsKotlinThrown = false
   _constStringMapKotlin = new Map()

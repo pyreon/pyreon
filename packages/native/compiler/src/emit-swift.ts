@@ -23,7 +23,7 @@ import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
-import { callableNames, functionNames, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
+import { callableNames, functionNames, membersBehindReceiver, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames, type StateDecl } from './module-state'
 import { bindingAt, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
@@ -88,6 +88,7 @@ import {
   tailLifecycleDecls,
   swiftLifecycleLines,
   persistenceFor,
+  hasBareMembers,
   pluginDeclIsCallable,
   pluginDeclIsSnapshot,
   pluginDeclUsesRouter,
@@ -172,15 +173,13 @@ import {
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
 import {
-  computeThrowingFunctions,
   ERROR_MESSAGE_FN,
   ERROR_STRING_FN,
   exprCallsThrowing,
   isErrorObjectType,
   rethrowingCallbackArgs,
   statementsThrowUncaught,
-  syncFunctions,
-  type ThrowingFunctions,
+  ThrowingScopes,
   SWIFT_THROWN_PREAMBLE,
   uncaughtThrowWarning,
 } from './throw-lowering'
@@ -353,7 +352,7 @@ import {
   unlowerableRenderValueWarning,
   viewHelperFromDecl,
   viewHelperFromModuleDecl,
-  slotUse,
+  usedSlot,
   type SlotProp,
   type SlotUse,
   type ViewHelper,
@@ -1015,8 +1014,11 @@ function isNestedName(ref: IdentifierIR): boolean {
 /** Whether `ref` is the parameter that holds the component's props: a nearer binding may have its name. */
 const isPropsRef = (ref: ExprIR): boolean => ref.kind === 'identifier' && _activePropsParamName !== undefined && ref.name === _activePropsParamName && ownerHere(ref.name, ref) !== 'nested'
 
-/** The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value. */
-const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && !isNestedName(ref)
+/**
+ * The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value,
+ * and a model reads its own through `self`.
+ */
+const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && _activeMemberReceiver === undefined && !isNestedName(ref)
 
 /** The parameter types of the file's function that `callee` names where it is written. */
 const helperParamTypes = (callee: IdentifierIR): readonly TypeIR[] | undefined => (ownerHere(callee.name, callee) === 'module' ? _helperParamTypes.get(callee.name) : undefined)
@@ -1026,20 +1028,16 @@ const serviceOf = (ref: IdentifierIR) => (isNestedName(ref) ? undefined : _servi
 
 /**
  * The prop that `props.x` reads, or the member that a model's `self.x` does: a property of the struct or the class,
- * written with `self.` where a nearer binding has its name. A model's own members hide nothing: they are read through
- * `self` too.
+ * written with `self.` where a nearer binding has its name.
  */
 function swiftOwnedRead(owner: IdentifierIR, name: string): string {
-  const nearest = ownerOfKey(name, owner)
-  const isHidden = nearest === 'nested' || (nearest === 'own' && _activeMemberReceiver === undefined)
-
-  return `${isHidden ? 'self.' : ''}${swiftIdent(name)}`
+  return `${ownerOfKey(name, owner) === 'module' ? '' : 'self.'}${swiftIdent(name)}`
 }
 
 /**
- * The active component's props when it reads them as `props.x`. Natively each is a stored property of the struct, so
- * inside it a bare `fmt` names the prop, and a module function of the same name is reached through its file-scope
- * alias (`swiftModuleCallableRef`).
+ * The active component's props when it reads them as `props.x`, and a model's members, which it reads through `self`.
+ * Natively each is a property of the struct or the class, so inside it a bare `fmt` names that, and what the module
+ * declares under the name is reached through its file-scope alias (`swiftModuleCallableRef`).
  */
 let _activeMemberPropNames: ReadonlySet<string> = new Set()
 /** Module callables referenced through their alias in this file: each gets one `private let` at file scope. */
@@ -1091,7 +1089,7 @@ function swiftModuleAlias(name: string): string {
   const fn = vh === undefined ? _helperDecls.get(name) : undefined
   if (fn !== undefined && fn.async !== true) {
     const ret = fn.returnType.kind === 'unknown' ? '' : ` -> ${swiftType(fn.returnType)}`
-    const throwing = _moduleThrowing.has(name)
+    const throwing = _swiftThrowingFns.hasHelper(name)
     const call = `${throwing ? 'try ' : ''}${swiftIdent(name)}(${fn.params.map((p) => swiftIdent(p.name)).join(', ')})`
     const discardable = nilOnlyKind(fn.returnType) !== undefined ? '@discardableResult ' : ''
 
@@ -1128,9 +1126,8 @@ function swiftModuleCallableRef(ref: IdentifierIR): string {
   // struct itself, in backticks too.
   const native = nativeNames(ref.name)
   if (
-    (_activeMemberPropNames.has(native) || SWIFTUI_VIEW_MEMBERS.has(native) || native === 'self') &&
+    (_activeMemberPropNames.has(native) || (_componentScopes !== undefined && (SWIFTUI_VIEW_MEMBERS.has(native) || native === 'self'))) &&
     (_scopeModuleFunctions.has(ref.name) || _moduleConsts.has(ref.name)) &&
-    _componentScopes !== undefined &&
     ownerHere(ref.name, ref) === 'module'
   ) {
     _swiftModuleAliases.add(ref.name)
@@ -1951,10 +1948,10 @@ export function emitSwift(
   // `k` — a swiftc and kotlinc error with no warning.
   _functionNames = moduleFunctionNamesSwift()
   _scopeModuleFunctions = new Set()
-  _moduleScopes = resolveModuleScopes({ decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems })
+  _moduleScopes = resolveModuleScopes({ decls: [...helperFns, ...moduleState], values: moduleDecls.map((md) => md.initial), items: moduleItems, hasBareMembers })
   // Which helpers' Swift signatures carry `throws` — a fixed point over every helper in the file (see
   // throw-lowering.ts). An `async` function is fire-and-forget, so its own signature never throws.
-  _moduleThrowing = computeThrowingFunctions(syncFunctions(typedHelpers), (callee) => ownerHere(callee.name, callee) === 'module')
+  _swiftThrowingFns.enterModule(typedHelpers)
   _viewHelpersSwift = new Map(_moduleViewHelpersSwift)
   // Per-file library preparations (`CompilerPlugin.prepareEmit`): a plugin records what it learns about the
   // file's components and may add components of its own, emitted after the file's.
@@ -2571,7 +2568,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   _activeComponentName = c.name
   _componentScope = componentScope(c, pluginDeclIsSnapshot)
   _componentScopes = resolveComponentScopes(c, pluginDeclIsCallable)
-  _componentThrowing = computeThrowingFunctions(syncFunctions(c.decls), (callee) => ownerHere(callee.name, callee) === 'own', _swiftThrowingFns)
+  _swiftThrowingFns.enterComponent(c.decls)
   warnSwiftViewMemberCollision(c)
   // Store field types thread into the inference ctx so computeds over
   // store reads (`useApp().store.tasks().filter(...).length`) infer a
@@ -4340,7 +4337,7 @@ function emitSwiftOptionalSlotInits(
 }
 
 /** The slot of the component being emitted that `e` references, if any. */
-const activeSlotRef = (e: ExprIR): SlotUse | undefined => slotUse(e, _activeSlots, { isProps: isPropsRef, isNested: isNestedName, owned: swiftOwnedRead, ident: swiftIdent })
+const activeSlotRef = (e: ExprIR): SlotUse | undefined => usedSlot(e, _activeSlots, { isProps: isPropsRef, isNested: isNestedName, owned: swiftOwnedRead, ident: swiftIdent })
 
 /** Is `e` a call to something that renders — a render prop of this component, or a view helper? */
 function swiftCallRendersView(e: ExprIR): boolean {
@@ -8372,9 +8369,10 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   const savedProps = _activePropsParamName
   const savedReceiver = _activeMemberReceiver
   const savedShadow = _moduleStateShadow
+  const savedModuleFunctions = _scopeModuleFunctions
+  const savedMembers = _activeMemberPropNames
   const decls = [...scope.declarations]
-  // Behind a receiver (`self.count`) a bare name is the file's.
-  _moduleStateShadow = scope.receiver === undefined ? namesDeclared(decls, scope.leftOut) : new Set()
+  _moduleStateShadow = namesDeclared(scope)
   const inference = buildInferenceCtx(
     decls,
     _structDefs,
@@ -8390,15 +8388,20 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   _signalNames = new Set(
     decls.flatMap((d) => (d.kind === 'signal' || d.kind === 'computed' ? [d.name] : [])),
   )
-  _functionNames = callableNames(decls, scope.leftOut, moduleFunctionNamesSwift())
+  _functionNames = callableNames(scope, moduleFunctionNamesSwift())
+  _activeMemberPropNames = new Set(membersBehindReceiver(scope).keys())
   _activeInferCtx = inference
   _exprInferCtx = inference
-  _helperParamTypes = new Map([
-    ...savedParams,
-    ...decls.flatMap((d) =>
-      d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : [],
-    ),
-  ])
+  if (scope.receiver === undefined) {
+    _helperParamTypes = new Map([
+      ...savedParams,
+      ...decls.flatMap((d) =>
+        d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : [],
+      ),
+    ])
+  } else {
+    _scopeModuleFunctions = _functionNames
+  }
   _activePropsParamName = scope.receiver
   _activeMemberReceiver = scope.receiver
   try {
@@ -8416,6 +8419,8 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     _activePropsParamName = savedProps
     _activeMemberReceiver = savedReceiver
     _moduleStateShadow = savedShadow
+    _scopeModuleFunctions = savedModuleFunctions
+    _activeMemberPropNames = savedMembers
   }
 }
 
@@ -9965,20 +9970,10 @@ private struct PyreonKeepAliveWrapper<Content: View>: View {
 
 let _needsSwiftKeepAliveWrapper = false
 
-/** The file's helpers whose Swift signature is `throws`. */
-let _moduleThrowing: ReadonlySet<string> = new Set()
-/** The functions of the active component that can throw. */
-let _componentThrowing: ReadonlySet<string> = new Set()
-/** Whether a function can throw, asked where its name is written. */
-const _swiftThrowingFns: ThrowingFunctions = {
-  has(name, callee) {
-    const owner = ownerHere(name, callee)
-
-    return owner === 'module' ? _moduleThrowing.has(name) : owner === 'own' && _componentThrowing.has(name)
-  },
-}
+/** The functions that can throw (throw-lowering.ts), asked where a name is written. */
+const _swiftThrowingFns = new ThrowingScopes(ownerHere)
 /** Callbacks of a rethrowing array method that keep the enclosing throw context (`case 'call'`). */
-const _swiftRethrowingArrows = new Set<ExprIR>()
+const _swiftRethrowingArrows = _swiftThrowingFns.rethrowing
 /**
  * Whether the statement being emitted may throw: inside a `throws` helper, inside a `do` body, or neither (a closure
  * that cannot throw — an event handler, an effect, a callback). Saved and restored around every scope that changes it.
@@ -13910,8 +13905,7 @@ function resetSwiftEmitState(): void {
   _activeSynth = undefined
   _typeSynthesisSuppressed = false
   _needsSwiftKeepAliveWrapper = false
-  _moduleThrowing = new Set()
-  _componentThrowing = new Set()
+  _swiftThrowingFns.reset()
   _swiftThrowCtx = 'none'
   _needsSwiftThrown = false
   _needsSwiftSameReads = false
@@ -13921,7 +13915,6 @@ function resetSwiftEmitState(): void {
   _swiftHostStateSeq = 0
   _colorScope = null
   _hostStateDecls = []
-  _swiftRethrowingArrows.clear()
   _swiftLayout.reset()
   _elementNames.reset()
   _effectFile = NO_FILE

@@ -99,7 +99,7 @@ export type SlotUse = SlotProp & { readonly written: string }
  * The slot that `e` names: `props.render`, spelled by `owned` (a nearer binding may have the slot's name), or a bare
  * `render` that `isNested` does not claim.
  */
-export function slotUse(
+export function usedSlot(
   e: ExprIR,
   slots: ReadonlyMap<string, SlotProp>,
   by: { isProps(ref: ExprIR): boolean; isNested(ref: IdentifierIR): boolean; owned(owner: IdentifierIR, name: string): string; ident(name: string): string },

@@ -175,18 +175,20 @@ export interface ModuleCode {
   readonly decls: readonly DeclIR[]
   /** The initial values of its constants. */
   readonly values: readonly ExprIR[]
-  /** What plugins declare: a store, a model. Their named members hide a module callable of the same name. */
+  /** What plugins declare: a store, a model. */
   readonly items: readonly ExtModuleItem[]
+  /** Whether the code of an item reads its members by their bare names, which then hide the module's. */
+  readonly hasBareMembers: (item: ExtModuleItem) => boolean
 }
 
 /** Resolve every reference outside the components (`resolveComponentScopes` does theirs). */
 export function resolveModuleScopes(module: ModuleCode): ComponentScopes {
-  const items = module.items.map(({ payload }) => ({ payload, members: memberFrame(payload) }))
+  const items = module.items.map((item) => ({ payload: item.payload, own: module.hasBareMembers(item) ? [memberFrame(item.payload)] : [] }))
 
   return resolvedIn(new Map(), (walker, chain) => {
     for (const d of module.decls) walker.decl(d, chain)
     for (const v of module.values) walker.expr(v, chain)
-    for (const { payload, members } of items) walker.any(payload, [...chain, members])
+    for (const { payload, own } of items) walker.any(payload, [...chain, ...own])
   })
 }
 
