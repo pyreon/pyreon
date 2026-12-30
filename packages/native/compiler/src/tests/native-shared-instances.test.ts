@@ -43,7 +43,9 @@ const linesWith = (code: string, ...words: string[]): string[] => code.split('\n
 
 const I18N = `import { createI18n } from '@pyreon/i18n'
 `
+
 const MESSAGES = `{ locale: 'en', messages: { en: { hello: 'Hello' }, cs: { hello: 'Ahoj' } } }`
+
 const PAGE = (imports: string, text: string): string => `import { Text } from '@pyreon/primitives'
 ${imports}
 export function Page() {

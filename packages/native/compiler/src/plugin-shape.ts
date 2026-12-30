@@ -265,8 +265,9 @@ export function assertPluginExtensions(name: string, plugin: object): void {
       if (shared !== undefined) {
         const parts = shared as { calls?: unknown; swift?: unknown; kotlin?: unknown } | null
         const known = new Set(Object.keys((calls as object | undefined) ?? {}))
-        if (!isStringArray(parts?.calls) || !parts.calls.every((call) => known.has(call)) || typeof parts.swift !== 'function' || typeof parts.kotlin !== 'function')
+        if (!isStringArray(parts?.calls) || !parts.calls.every((call) => known.has(call)) || typeof parts.swift !== 'function' || typeof parts.kotlin !== 'function') {
           throw new Error(`[Pyreon] Plugin "${name}" decl "${type}" shared needs swift and kotlin functions, and calls that name the plugin's own calls.`)
+        }
       }
       const early = extensions.lifecycle?.earlyOrder
       if (
