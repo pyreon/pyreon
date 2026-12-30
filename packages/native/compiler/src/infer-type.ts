@@ -2131,6 +2131,9 @@ export function inferType(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   return { kind: 'union', branches: [resolved, { kind: 'undefined' }] }
 }
 
+/** `locals` and one name more, where there is one: a callback may leave its parameter out. */
+const withLocal = (locals: ReadonlyMap<string, TypeIR>, name: string | undefined, type: TypeIR): Map<string, TypeIR> => new Map(name === undefined ? locals : [...locals, [name, type]])
+
 /** The type of what a list, a field or a signal holds: a function named there is still something to call. */
 export const heldType = (e: ExprIR, ctx: InferenceCtx): TypeIR => functionTypeOf(e, ctx, inferType) ?? inferType(e, ctx)
 
@@ -2527,8 +2530,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // back to Array<unknown> when the body can't be inferred.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow') {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                if (cb.params[0] !== undefined) scratch.locals.set(cb.params[0], objType.element)
+                const scratch: InferenceCtx = { ...ctx, locals: withLocal(ctx.locals, cb.params[0], objType.element) }
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -2552,8 +2554,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // idiom infers through the ternary case's empty-array unification.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow') {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                if (cb.params[0] !== undefined) scratch.locals.set(cb.params[0], objType.element)
+                const scratch: InferenceCtx = { ...ctx, locals: withLocal(ctx.locals, cb.params[0], objType.element) }
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)

@@ -46,8 +46,9 @@ export function functionsInScope(
 /** The nil that `e` writes. */
 function nilOf(e: ExprIR): 'null' | 'undefined' | undefined {
   if (e.kind === 'identifier' && e.name === 'undefined') return 'undefined'
+  if (e.kind !== 'literal' || e.value !== null) return undefined
 
-  return e.kind === 'literal' && e.value === null ? (e.undefined === true ? 'undefined' : 'null') : undefined
+  return e.undefined === true ? 'undefined' : 'null'
 }
 
 const givesValue = (stmts: readonly StatementIR[]): boolean => {
@@ -175,5 +176,9 @@ export function signalFunctionType(d: { readonly name: string; readonly type: Ty
 }
 
 /** Whether a function in `t` is one of which nothing is known. */
-const holdsAnyFunction = (t: TypeIR): boolean =>
-  t === ANY_FUNCTION || (t.kind === 'array' || t.kind === 'set' ? holdsAnyFunction(t.element) : t.kind === 'map' ? holdsAnyFunction(t.value) : t.kind === 'union' && t.branches.some(holdsAnyFunction))
+const holdsAnyFunction = (t: TypeIR): boolean => {
+  if (t.kind === 'array' || t.kind === 'set') return holdsAnyFunction(t.element)
+  if (t.kind === 'map') return holdsAnyFunction(t.value)
+
+  return t === ANY_FUNCTION || (t.kind === 'union' && t.branches.some(holdsAnyFunction))
+}

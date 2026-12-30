@@ -40,7 +40,7 @@ describe('a set of functions', () => {
   it('builds for Android', () => {
     const { code, warnings } = transform(source, { target: 'kotlin' })
     expect(warnings).toEqual([])
-    expect(code).toMatch(/for \(step in \w*[sS]etOf\(/)
+    expect(code).toContain('for (step in (listOf(::save, ::close)).toMutableSet())')
     expect(code).toContain('step()')
   })
 })

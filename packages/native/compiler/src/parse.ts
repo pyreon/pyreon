@@ -134,7 +134,7 @@ import { ParsedNames, tagBinding } from './binding-resolve'
 import { parsedBinding } from './parsed-binding'
 import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
-import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
+import { cloneIr, placeIn, recordParsedText, recordSourceLocation, recordSourceOffset } from './source-location'
 import { noteSameLines, writtenLocation } from './source-trace'
 import { parseModule } from './module-language'
 
@@ -875,7 +875,15 @@ function parsePyreonClassic(
   // before refineHelperReturns, because a helper's return type is inferred over
   // its (possibly widened) parameter; a post-parse `transformIR` pass would see
   // the return already inferred over the Int one.
-  const callbacks = namedCallbacks({ helperFns: ctx.helperFns, components, module: [moduleDecls, moduleItems], imported: reader.importedFunctions ?? [], warnings: ctx.warnings })
+  const callbacks = namedCallbacks({
+    helperFns: ctx.helperFns,
+    components,
+    module: [moduleDecls, moduleItems],
+    imported: reader.importedFunctions ?? [],
+    warnings: ctx.warnings,
+    isForeign: (t) => t.kind === 'typeRef' && typeImports.has(t.name) && !activeRegistries().runtimeTypes.has(t.name),
+    placeOf: (node) => [ctx.filename ?? 'input.tsx', placeIn(ctx.source, node)].filter((part) => part !== undefined).join(':'),
+  })
   for (const { refine } of activeRegistries().parseRefinements)
     refine({ components, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf })
   callbacks.settle()

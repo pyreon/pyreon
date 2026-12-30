@@ -59,6 +59,13 @@ export function recordSourceOffset(node: object, offset: number | undefined): vo
   if (offset !== undefined) offsets.set(node, offset)
 }
 
+/** The `line:col` in the file as written where `node`, parsed from `text`, starts. */
+export function placeIn(text: string, node: object): string | undefined {
+  const offset = offsets.get(node)
+
+  return offset === undefined ? undefined : writtenLocation(text, offset)
+}
+
 /** By error, the offset of the innermost node whose emit threw it. */
 const thrownAt = new WeakMap<Error, number>()
 
