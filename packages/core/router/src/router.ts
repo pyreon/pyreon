@@ -2214,6 +2214,8 @@ export function createRouter<TNames extends string = string>(
   let firstGen: number | undefined
   /** How often they have started, or the page was asked for again, since a navigation committed. */
   let firstRuns = 0
+  /** A view, or `isReady()`, has asked for the first page. */
+  let isWanted = false
   /** `isReady()`: one promise, however often it is asked. */
   let ready: Promise<void> | undefined
 
@@ -2225,6 +2227,7 @@ export function createRouter<TNames extends string = string>(
    */
   const loadFirst = (): Promise<void> =>
     (firstLoad ??= (async () => {
+      isWanted = true
       // A failure is reported there, and leaves the gate shut.
       await startInitialNavigation().catch(() => {})
       while (
@@ -2723,7 +2726,8 @@ export function createRouter<TNames extends string = string>(
    * The ONE end of a navigation (`gen`), however it ended; `failed`: what it threw.
    * When nothing was ever shown there is no page to stay on (#5495): the first page is asked for again, and one that
    * was asked for (`isFirst`) shows the error state, for what it threw or because its steps refused it. Not in a
-   * document that is about to go, and not while no provider shows the router: the next one loads the page (`_enter`).
+   * document that is about to go, and not while nothing shows the router: the first view loads the page (`loadFirst`),
+   * or the next provider (`_enter`).
    */
   function endNavigation(gen: number, isFirst: boolean, failed?: { error: unknown }): void {
     if (_stepGen === gen) _stepGen = -1
@@ -2734,14 +2738,17 @@ export function createRouter<TNames extends string = string>(
       const next = router._onIdle
       next?.()
       if (isClient && (isFirst || !next) && initialGate.peek() && !initialError.peek() && !isLeaving && !router._destroyed) {
-        if (!isFirst && firstRuns++ < 10) {
+        // The page of the server is there before the first view is.
+        const isAwaited = isWanted || router._shows
+        if (!isFirst && (!isAwaited || firstRuns++ < 10)) {
           // Nobody left the first page, before its steps had answered. After a provider had left, it is the page that was there then.
           if (_isEmptied) void router._visit()
           else {
             // Whoever waits for the first time does not wait for a redirect of it that is still on its way.
             _answerInitial?.({ kind: 'superseded' })
             _initialNav = router._lastNavPath = null
-            startInitialNavigation().catch(() => {})
+            // Else the first view asks for it: no guard runs for a page that nobody waits for.
+            if (isAwaited) startInitialNavigation().catch(() => {})
           }
         } else {
           const path = router._lastNavPath ?? initialPath
