@@ -756,7 +756,7 @@ function attach(s: Slot): void {
   if (!ref) return detach(s)
   const el = s.n
   const when = (ref as { when?: 0 | 1 }).when ?? LAYOUT
-  const e = ((s.w!.ref as CompatEffect | undefined) ??= s.w!.ref = { when, owner: null, fn: noop })
+  const e = ((s.w!.ref as CompatEffect | undefined) ??= s.w!.ref = { when, owner: null, at: getContextOwner(), fn: noop })
   e.fn = () => {
     const cleanup = typeof ref === 'function' ? ref(el) : void (ref.current = el)
     return typeof cleanup === 'function' ? cleanup : () => releaseRef(ref)

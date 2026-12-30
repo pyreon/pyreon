@@ -97,11 +97,12 @@ describe('onErrorCaptured()', () => {
     ['watcher callback', () => watchEffect(() => fail())],
     ['watcher getter', () => watch(() => fail(), () => {})],
     ['watcher getter', () => watch([() => fail()], () => {})],
+    ['ref function', () => () => h('b', { ref: () => fail() }, 'child')],
   ])('is asked for an error in a %s', async (info, setup) => {
     const Child = component(() => {
       const render = setup()
 
-      return typeof render === 'function' && info === 'render function' ? render : () => h('b', null, 'child')
+      return typeof render === 'function' && /render|ref/.test(info) ? render : () => h('b', null, 'child')
     })
     show(guard(Child))
     await settle()

@@ -18,7 +18,7 @@ import { _replayReads, _requestOwner, _sampleReads } from '@pyreon/reactivity/in
 import { _liveSpread, trackVisitorChanges } from '@pyreon/runtime-dom'
 import { INSERTION, isPlainFunction } from '@pyreon/runtime-dom/compat'
 import { currentInstance } from './current'
-import { capturesErrors, guardedHook } from './errors'
+import { capturesErrors, guarded, guardedHook } from './errors'
 import { wrapComponent } from './instance'
 import { isRef, type Ref } from './reactive'
 
@@ -56,10 +56,12 @@ const elementRef = (set: (el: Element | null) => () => void): ElementRef => Obje
 function toElementRef(ref: unknown): unknown {
   if (typeof ref === 'function') {
     // Called again after every render, as in Vue, and with `null` only when the element goes.
-    return elementRef((el) => {
-      ref(el)
+    const set = guarded('ref function', ref as (el: Element | null) => unknown)
 
-      return Object.assign(() => ref(null), { last: true } as const)
+    return elementRef((el) => {
+      set(el)
+
+      return Object.assign(() => void set(null), { last: true } as const)
     })
   }
   if (!isRef(ref)) return ref

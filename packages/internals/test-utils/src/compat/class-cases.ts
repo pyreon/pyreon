@@ -448,6 +448,18 @@ export function classCases(layer: CompatLayer): void {
       expect(html()).toBe('<b>near: end</b>')
     })
 
+    it('of the ref of an element, also of one it makes itself', async () => {
+      const ref = (el: Element | null) => void (el && broken('ref'))
+      class Own extends Takes {
+        override render(): VNodeChild {
+          return this.state.error ? super.render() : h('u', { ref }, 'own')
+        }
+      }
+      await show([() => div(h(Takes, { name: 'near', children: h('i', { ref }, 'x') }), h(Own, { name: 'own' }))])
+      expect(html()).toBe('<div><b>near: ref</b><b>own: ref</b></div>')
+      expect(page.log).toEqual(['near caught ref', 'own caught ref'])
+    })
+
     it('with componentDidCatch alone', async () => {
       class Catches extends Component<{ children?: VNodeChild }, { failed: boolean }> {
         override state = { failed: false }
