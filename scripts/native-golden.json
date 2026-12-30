@@ -3162,8 +3162,8 @@
       "warnings": 0
     },
     "golden-fixture:hooks-containers-05.tsx|swift": {
-      "sha": "5dbd18f5d65e05777663549d2f991388a6025f1200b4adf70985990c7c710096",
-      "bytes": 896,
+      "sha": "c1d34fdc1075fdae28e8577581f1ec31e27e3baea74b3610ecdeb24b4a23b1a0",
+      "bytes": 893,
       "warnings": 0
     },
     "golden-fixture:hooks-containers-05.tsx|kotlin": {
