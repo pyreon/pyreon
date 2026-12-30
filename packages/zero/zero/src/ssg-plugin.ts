@@ -1749,11 +1749,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
 
       // Read the user's built index.html template. Vite has just produced it
       // with hashed asset URLs (`/assets/index-XYZ.js`), preload links, etc.
-      // We inject the rendered head/body/loader-data into the placeholder
-      // comments, as dev and the server do (`injectIntoTemplate`).
       const template = await readFile(indexHtmlPath, 'utf-8')
-      const compose = (page: Parameters<typeof injectIntoTemplate>[1] & { stylesheets?: string[] }): string =>
-        injectIntoTemplate(template, { ...page, styles: _stylesheetLinks(page.stylesheets ?? [], nonce) })
 
       // Per-route modulepreload: each route's STATIC chunk closure, from the
       // client build manifest (enabled via the `config()` hook), can be
@@ -1920,6 +1916,20 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             })()
           : null
 
+      // Every rendered page becomes its file's HTML here, the not-found pages
+      // too, so none misses a step: `cssMode: 'asset'` links the CSS of the
+      // styler's tags in their place, and the head, body and loader data go into
+      // the placeholder comments, as in dev and on the server.
+      const compose = async (page: Parameters<typeof injectIntoTemplate>[1] & { stylesheets?: string[] }): Promise<string> => {
+        const { head, stylesheets = [] } = page
+
+        return injectIntoTemplate(template, {
+          ...page,
+          head: cssAsset ? await linkStylerCss(head, cssAsset.write, stylesheets.length > 0) : head,
+          styles: _stylesheetLinks(stylesheets, nonce),
+        })
+      }
+
       // Phase 6 — per-path stylesheets and modulepreload hrefs for `Link:`
       // headers (`ssg.earlyHints`). Append-only under the concurrent worker pool
       // (single-threaded mutations — same safety rationale as errors[]).
@@ -2044,11 +2054,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
             earlyHints.set(p, { stylesheets, modules })
           }
 
-          // Phase 6 — cssMode 'asset': the CSS of the styler's tags is written
-          // ONCE as content-hashed shared files, linked in the place of the tags.
-          if (cssAsset) result.head = await linkStylerCss(result.head, cssAsset.write, stylesheets.length > 0)
-
-          let html = compose(result)
+          let html = await compose(result)
           // Route OG image: rasterize the SVG the entry rendered from the
           // route's `og` export, write it as a content-hashed PNG, and point
           // this page's og:image at it.
@@ -2268,7 +2274,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
               // passes the HTML through unchanged. Same helper that
               // render404Page uses, so the contract is identical across
               // build-time SSG emit and runtime dev/SSR emit paths.
-              const rendered = ensureNoindexMeta(compose(isAlsoShell ? { ...result, head: result.head.replace(ISLANDS_ONLY_MARKER, '') } : result))
+              const rendered = ensureNoindexMeta(await compose(isAlsoShell ? { ...result, head: result.head.replace(ISLANDS_ONLY_MARKER, '') } : result))
               // The host reuses this HTML at arbitrary missing URLs. Tell the
               // client it is a fallback, rather than SSR for the requested route.
               const fallbackMeta = '<meta name="pyreon-ssg-fallback" content="404">'
