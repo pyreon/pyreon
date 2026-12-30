@@ -176,7 +176,7 @@ export default function NotFound() {
 }
 ```
 
-The 404 page is rendered **through the router** so it gets full layout chrome — the same headers, footer, and navigation as regular pages (`resolveRoute` walks the tree, finds the deepest parent `notFoundComponent`, and builds a matched chain `[...ancestorLayouts, syntheticLeaf]`). Parent-layout loaders are **skipped** during the 404 build — auth/cookie loaders shouldn't fire when generating a static error page, since the build has no real request context — but lazy components still resolve so the chain renders cleanly.
+The 404 page is rendered **through the router** so it gets full layout chrome — the same headers, footer, and navigation as regular pages (a matched chain of `[...layouts, not-found page]`). It is the not-found page of the site's root, whatever other pages there are: since 0.63 also beside a `routes/[slug].tsx` or `routes/[...all].tsx`, which has a page for every address. While it renders, `useRoute()` has the path `/404.html`. With a `_404.tsx` only in a folder below, the file has no content of its own: the app starts in it and shows that page for an address in the folder, and an empty page for any other. So put one in the root as well. Parent-layout loaders are **skipped** during the 404 build — auth/cookie loaders shouldn't fire when generating a static error page, since the build has no real request context — but lazy components still resolve so the chain renders cleanly.
 
 Disable with `ssg.emit404: false`. Skipped silently when no `_404.tsx` exists. Per-locale 404s are covered in [i18n](#per-locale-404).
 
