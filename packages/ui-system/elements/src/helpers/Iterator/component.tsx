@@ -5,13 +5,20 @@
  * and optional injected props via `itemProps`. Items can be individually
  * wrapped with `wrapComponent`. Children always take priority over the
  * component+data prop pattern.
+ *
+ * What a child is, alone or among others, with `itemProps` and `wrapComponent` or without:
+ *
+ * - A component that is not made yet, `{Row}`: it is made, with `itemProps`.
+ * - A function without parameters, `{() => …}`: the compiler makes one of `{open() ? … : …}`. Its value is the child,
+ *   and the next value when a signal in it changes. See `isBare` and `follow` in ui-core.
+ * - Everything else, an element or text, is on the page as it is.
  */
 
 import type { VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { _appComponent, _isVNode } from '@pyreon/core/internal'
 import { isEmpty, omit } from '@pyreon/ui-core'
-import { renderPlain } from '@pyreon/ui-core/internal'
+import { follow, isBare, renderPlain } from '@pyreon/ui-core/internal'
 import { hasGetterProps } from '../../utils'
 import type {
   ChildrenProps,
@@ -125,29 +132,29 @@ const fieldsFor = (component: ElementType | undefined, item: ObjectValue): Objec
 const Component = (props: LooseProps) => {
   // ── Two-path reactive gate ─────────────────────────────────────────────
   // A getter-shaped RESERVED prop (`data={items()}` compiled to `_rp(() =>
-  // items())` → getter via `makeReactiveProps`) or a function-valued
-  // `children` (the compiler's `() => x.children` accessor wrap, which can
-  // read signals) means the list must RE-RENDER when the underlying signals
-  // change. Pre-fix, the full body destructure fired every getter ONCE and
-  // `return renderItems()` was a one-shot — `<List data={items()}
-  // component={Row}/>` rendered the initial array and never updated.
+  // items())` → getter via `makeReactiveProps`) means the list must RE-RENDER
+  // when the underlying signals change. Pre-fix, the full body destructure
+  // fired every getter ONCE and `return renderItems()` was a one-shot —
+  // `<List data={items()} component={Row}/>` rendered the initial array and
+  // never updated.
   //
-  // Static case (no getters, non-function children — the dominant shape):
-  // `renderBody()` is invoked once at setup, byte-equivalent to the old
-  // body. Reactive case: the body runs inside a `mountReactive` effect via
-  // the returned accessor — every prop read (the destructure below runs
-  // PER RUN) is tracked, so a signal flip re-renders the list.
+  // Static case (no getters — the dominant shape): `renderBody()` is invoked
+  // once at setup, byte-equivalent to the old body. Reactive case: the body
+  // runs inside a `mountReactive` effect via the returned accessor — every
+  // prop read (the destructure below runs PER RUN) is tracked, so a signal
+  // flip re-renders the list. Children that are a function follow their own
+  // signals (`follow`).
   //
   // Re-render semantics are WHOLE-LIST REPLACEMENT (Iterator items carry no
   // vnode keys — see the renderChild note below): correct, never-stale; for
   // large lists with surgical keyed reconciliation use `<For by={...}>`.
-  const reactive = hasGetterProps(props, RESERVED_PROPS) || typeof props.children === 'function'
+  const reactive = hasGetterProps(props, RESERVED_PROPS)
 
   const renderBody = (): VNodeChild => {
     const {
       by: itemKey,
       valueName,
-      children: rawChildren,
+      children,
       component,
       data,
       wrapComponent,
@@ -155,20 +162,6 @@ const Component = (props: LooseProps) => {
       itemProps,
     } = props
     const Wrapper = _appComponent(wrapComponent)
-
-    // Unwrap the Pyreon compiler's `() => x` accessor wrap. When the parent
-    // emits `<Iterator>{items}</Iterator>` and the compiler-emitted form is
-    // `Iterator({ children: () => items })`, the downstream `Array.isArray`
-    // check returns false, the Fragment check returns false (function is not
-    // an object), and the fallthrough `renderChild(function)` calls
-    // `render(function, props)` which interprets the function as a component
-    // function — wrong shape, lost per-item metadata. Resolving INSIDE the
-    // body (per run, so a signal-reading thunk is re-read reactively — the
-    // eager-at-setup unwrap froze it) keeps every downstream branch correct.
-    // Mirrors the kinetic Stagger / TransitionItem fix.
-    const children = typeof rawChildren === 'function'
-      ? (rawChildren as () => VNodeChild)()
-      : rawChildren
 
     const injectItemProps = typeof itemProps === 'function' ? itemProps : () => itemProps
 
@@ -179,8 +172,10 @@ const Component = (props: LooseProps) => {
       return index
     }
 
-    const renderChild = (child: VNodeChild, total = 1, i = 0) => {
-      if (!itemProps && !Wrapper) return child
+    /** What stands at one place among the children. */
+    const renderContent = (child: unknown, given: Record<string, unknown> | undefined): VNodeChild => {
+      if (isBare(child)) return follow(child, (value) => renderContent(value, given))
+      if (Array.isArray(child)) return child.map((one) => renderContent(one, given))
       if (process.env.NODE_ENV !== 'production' && itemProps && child && child !== true && typeof child !== 'function') {
         warnOnce(
           '[Pyreon] <List itemProps> does not reach a child that is written out, such as <li>…</li>: that one is made ' +
@@ -189,58 +184,31 @@ const Component = (props: LooseProps) => {
         )
       }
 
-      const extendedProps = attachItemProps({
-        i,
-        length: total,
-      })
-
-      const finalItemProps = itemProps ? injectItemProps({}, extendedProps) : {}
-
-      if (Wrapper) {
-        const finalWrapProps = wrapProps ? injectWrapItemProps({}, extendedProps) : {}
-
-        // NO `key` on the wrapper vnode (removed alongside the reactive-body
-        // fix): a fully-keyed array returned from the reactive accessor routes
-        // to `mountKeyedList`, which NEVER re-renders an entry whose key
-        // survives — with the old index keys a data flip left every row
-        // FROZEN. Iterator rows bake plain props (no per-row signals), so
-        // whole-list replacement is the only correct reactive semantic. The
-        // static path never used the keys (`mountChildren` is positional).
-        return <Wrapper {...finalWrapProps}>{renderPlain(child, finalItemProps)}</Wrapper>
-      }
-
-      return renderPlain(child, {
-        key: i,
-        ...finalItemProps,
-      })
+      return renderPlain(child, given)
     }
 
-    // --------------------------------------------------------
-    // render children
-    // --------------------------------------------------------
-    const renderChildren = () => {
-      // Defensive: `renderChildren` is only invoked from `renderItems` behind
-      // `if (children) return renderChildren()`, so `children` is always truthy
-      // here and this guard is unreachable via the public Iterator() API. Kept
-      // so the closure is safe to call standalone in a future refactor.
-      /* v8 ignore next */
-      if (!children) return null
+    const renderChild = (child: unknown, total = 1, i = 0): VNodeChild => {
+      if (!itemProps && !Wrapper) return renderContent(child, undefined)
+      const extendedProps = attachItemProps({ i, length: total })
+      const content = renderContent(child, itemProps ? injectItemProps({}, extendedProps) : undefined)
+      if (!Wrapper) return content
 
-      // if children is Array
-      if (Array.isArray(children)) {
-        return children.map((item, i) => renderChild(item, children.length, i))
-      }
+      // NO `key` on the wrapper vnode (removed alongside the reactive-body
+      // fix): a fully-keyed array returned from the reactive accessor routes
+      // to `mountKeyedList`, which NEVER re-renders an entry whose key
+      // survives — with the old index keys a data flip left every row
+      // FROZEN. Iterator rows bake plain props (no per-row signals), so
+      // whole-list replacement is the only correct reactive semantic. The
+      // static path never used the keys (`mountChildren` is positional).
+      return <Wrapper {...(wrapProps ? injectWrapItemProps({}, extendedProps) : {})}>{content}</Wrapper>
+    }
 
-      // if children is Fragment — check VNode type
-      if (_isVNode(children) && children.type === Fragment) {
-        const fragmentChildren = children.children
-        const childrenLength = fragmentChildren.length
+    const renderChildren = (list: unknown): VNodeChild => {
+      if (Array.isArray(list)) return list.map((item, i) => renderChild(item, list.length, i))
+      // A fragment stands for what is in it.
+      if (_isVNode(list) && list.type === Fragment) return renderChildren(list.children)
 
-        return fragmentChildren.map((item, i) => renderChild(item, childrenLength, i))
-      }
-
-      // if single child
-      return renderChild(children)
+      return renderChild(list)
     }
 
     // --------------------------------------------------------
@@ -335,9 +303,17 @@ const Component = (props: LooseProps) => {
     // --------------------------------------------------------
     // render list items
     // --------------------------------------------------------
-    const renderItems = (): VNodeChild => {
+    const renderItems = (list: unknown): VNodeChild => {
+      // `{open() ? … : …}`, or `{props.children}` of a component that hands them on: its value are the children.
+      if (isBare(list)) return follow(list, renderItems)
+      if (process.env.NODE_ENV !== 'production' && typeof list === 'function' && data && !component) {
+        warnOnce(
+          '[Pyreon] <List data={…}> does not call a function among its children for each item. Pass it as `component`: it gets the ' +
+            'fields of an item as its props, and what `itemProps` gives for its position.',
+        )
+      }
       // children have priority over props component + data
-      if (children) return renderChildren() as VNodeChild
+      if (list || list === 0) return renderChildren(list)
 
       // render props component + data
       if (component && Array.isArray(data)) {
@@ -351,7 +327,7 @@ const Component = (props: LooseProps) => {
       return null
     }
 
-    return renderItems()
+    return renderItems(children)
   }
 
   return reactive ? () => renderBody() : renderBody()
