@@ -3,7 +3,8 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { withSilent } from '@pyreon/reactivity'
-import type { InlineConfig, Plugin, ResolvedConfig } from 'vite'
+import type { _appResolve } from '@pyreon/zero/internal'
+import type { InlineConfig, Plugin } from 'vite'
 import { jsIdentifier, RESERVED_BINDING_WORDS } from './_shared/codegen-identifier'
 import { levenshtein } from './_shared/levenshtein'
 import { isBrandedComponentsRegistry } from './config'
@@ -278,11 +279,8 @@ export function unknownConfigKeysWarning(loaded: LoadedConfig, root: string): st
   return `[Pyreon] zero-content: ${path.relative(root, loaded.configFile)} has unknown top-level key${unknown.length > 1 ? 's' : ''} ${named.join(', ')}. defineConfig reads only ${CONFIG_KEYS.join(', ')}; any other key is ignored.`
 }
 
-/** The parts of the app's resolution a config load reuses. */
-export type ConfigResolveOptions = Pick<
-  ResolvedConfig['resolve'],
-  'alias' | 'preserveSymlinks' | 'tsconfigPaths'
->
+/** The parts of the app's resolution a config load reuses: the same ones as the server build of zero. */
+export type ConfigResolveOptions = ReturnType<typeof _appResolve>
 
 /** Node's require cache (`Module._cache`), shared by every `createRequire`. */
 const requireCache = createRequire(import.meta.url).cache
@@ -410,7 +408,7 @@ const untracked: ConfigLoadTracker = {
  */
 export function viteRunnerLoader(
   root: string,
-  resolve: Partial<ConfigResolveOptions> = {},
+  resolve: ConfigResolveOptions = {},
   tracker: ConfigLoadTracker = untracked,
 ): (file: string) => Promise<{ default?: unknown }> {
   return async (file) => {
@@ -419,11 +417,7 @@ export function viteRunnerLoader(
       root,
       logLevel: 'error',
       plugins: [configGraphPlugin(tracker)],
-      resolve: {
-        ...(resolve.alias !== undefined ? { alias: resolve.alias } : {}),
-        ...(resolve.preserveSymlinks !== undefined ? { preserveSymlinks: resolve.preserveSymlinks } : {}),
-        ...(resolve.tsconfigPaths !== undefined ? { tsconfigPaths: resolve.tsconfigPaths } : {}),
-      },
+      resolve,
     }
     tracker.addDependency(file)
     // The runner leaves packages to Vite's resolver with Node conditions. In

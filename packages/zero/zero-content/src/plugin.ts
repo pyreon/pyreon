@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { withSilent } from '@pyreon/reactivity'
+import { _appResolve } from '@pyreon/zero/internal'
 import type { EnvironmentModuleGraph, Plugin, ResolvedConfig, ViteDevServer } from 'vite'
 import { compileJsx } from './pipeline/compile-jsx'
 import { compileMarkdown } from './pipeline/parse'
@@ -538,17 +539,8 @@ export default function content(options: ContentPluginOptions = {}): Plugin {
   }
 
   /** The build's loader: a standalone Vite module runner, resolving like the app. */
-  const runnerLoaderFor = (config: ResolvedConfig, tracker: ConfigLoadTracker) => {
-    // A hand-built config (programmatic callers, tests) may carry no `resolve`.
-    const resolve = (config as Partial<ResolvedConfig>).resolve
-    return viteRunnerLoader(
-      config.root,
-      resolve
-        ? { alias: resolve.alias, preserveSymlinks: resolve.preserveSymlinks, tsconfigPaths: resolve.tsconfigPaths }
-        : {},
-      tracker,
-    )
-  }
+  const runnerLoaderFor = (config: ResolvedConfig, tracker: ConfigLoadTracker) =>
+    viteRunnerLoader(config.root, _appResolve(config), tracker)
 
   /**
    * Mark stale, before a dev reload, only what the reload must re-evaluate:

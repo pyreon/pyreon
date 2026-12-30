@@ -33,8 +33,9 @@ import { apiFilePathToPattern, isApiRoute } from '@pyreon/compiler/fs-route-conv
 import { allowSecondCopyOfRegistered, withSilent } from '@pyreon/reactivity'
 import { safeRedirectLocation } from '@pyreon/router'
 import { _stylesheetLinks } from '@pyreon/server/internal'
-import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
+import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
+import { settingsForServer } from './app-settings'
 import { HYBRID_BUILD_OUTPUTS, SSG_RENDERER_SUBDIR, SSR_SERVER_SUBDIR, EDGE_SERVER_SUBDIR } from './adapters/contract'
 import { HostConfigError } from './adapters/host-config-error'
 import { PRERENDERED_PATHS } from './adapters/stage'
@@ -1351,15 +1352,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
   // Vite's resolved cacheDir — where the synthetic entry is written.
   let cacheDir = ''
   let distDir = ''
-  // Captured from the OUTER build's resolved config so the inner SSR
-  // sub-build (which runs `configFile: false`) emits assets identically —
-  // otherwise small images inline as `data:` URIs in SSG HTML while the
-  // client build emits hashed files. See `buildInnerBuildOptions`.
-  let assetsInlineLimit: BuildOptions['assetsInlineLimit']
   let assetsDir: string | undefined
-  let publicDir: string | undefined
-  let cssTarget: BuildOptions['cssTarget']
-  let cssMinify: BuildOptions['cssMinify']
   let userCss: UserConfig['css']
   // The ASSET base: Vite's resolved base verbatim (a path, `./` or a CDN
   // URL). Asset URLs zero writes read it, and the inner SSR sub-build gets it
@@ -1468,11 +1461,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       cacheDir = resolved.cacheDir
       distDir = resolve(root, resolved.build.outDir)
       isSsrTargetBuild = Boolean(resolved.build.ssr)
-      assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
-      publicDir = resolved.publicDir
-      cssTarget = resolved.build.cssTarget
-      cssMinify = resolved.build.cssMinify
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
       adoptRouteBase(config, userConfig.base, resolved.base)
       assetBase = resolved.base
@@ -1599,16 +1588,8 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           outputFilename: 'entry-server.mjs',
           envFlag: SSG_BUILD_FLAG,
           userConfig,
-          assetsInlineLimit,
-          assetsDir,
-          publicDir,
-          cssTarget,
-          cssMinify,
-          css: userCss,
+          ...settingsForServer(thisBuild, userCss),
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
-          base: assetBase,
-          env: thisBuild,
-          ssr: thisBuild.ssr,
           ...pageStyles,
         })
       } finally {

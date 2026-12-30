@@ -56,8 +56,9 @@ import { term } from '@pyreon/ansi'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { BuildOptions, Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
+import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from 'vite'
 import { resolveAdapter } from './adapters'
+import { settingsForServer } from './app-settings'
 import { collectDeployTargets } from './adapters/deploy-scan'
 import { checkDeployCapabilities, EDGE_SERVER_SUBDIR, needsEdgeBundle } from './adapters/deploy-targets'
 import { SSR_SERVER_SUBDIR } from './adapters/contract'
@@ -145,14 +146,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
   // (custom server-bundle pipelines) AND every genuine inner sub-build
   // (which always sets `build.ssr` — see `buildInnerBuildOptions`).
   let isSsrTargetBuild = false
-  // Captured from the OUTER build's resolved config so the inner SSR
-  // sub-build (which runs `configFile: false`) emits assets identically.
-  // See `buildInnerBuildOptions` / `ssg-plugin.ts`.
-  let assetsInlineLimit: BuildOptions['assetsInlineLimit']
   let assetsDir: string | undefined
-  let publicDir: string | undefined
-  let cssTarget: BuildOptions['cssTarget']
-  let cssMinify: BuildOptions['cssMinify']
   let userCss: UserConfig['css']
   // The ASSET base: Vite's resolved base verbatim (a path, `./` or a CDN
   // URL). Asset URLs zero writes read it, and the inner SSR sub-build gets it
@@ -241,11 +235,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       // Informational output honours `logLevel` (see ssg-plugin).
       logInfo = (msg) => resolved.logger.info(msg)
       logWarn = (msg) => resolved.logger.warn(msg)
-      assetsInlineLimit = resolved.build.assetsInlineLimit
       assetsDir = resolved.build.assetsDir
-      publicDir = resolved.publicDir
-      cssTarget = resolved.build.cssTarget
-      cssMinify = resolved.build.cssMinify
       // From here on `config.base` is the ROUTE base (see adoptRouteBase).
       adoptRouteBase(config, userConfig.base, resolved.base)
       assetBase = resolved.base
@@ -389,6 +379,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       }
 
       try {
+        const settings = settingsForServer(thisBuild, userCss)
         await buildSsrBundle({
           root,
           entryPath,
@@ -396,16 +387,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           outputFilename: SSR_OUTPUT_FILENAME,
           envFlag: SSR_BUILD_FLAG,
           userConfig,
-          assetsInlineLimit,
-          assetsDir,
-          publicDir,
-          cssTarget,
-          cssMinify,
-          css: userCss,
+          ...settings,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
-          base: assetBase,
-          env: thisBuild,
-          ssr: thisBuild.ssr,
           selfContained: adapter.capabilities?.selfContained === true,
           conditions: runtimeConditions(adapter.capabilities),
           warn: logWarn,
@@ -420,15 +403,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
             outputFilename: SSR_OUTPUT_FILENAME,
             envFlag: SSR_BUILD_FLAG,
             userConfig,
-            assetsInlineLimit,
-            assetsDir,
-            publicDir,
-            cssTarget,
-            cssMinify,
-            css: userCss,
+            ...settings,
             outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
-            base: assetBase,
-            env: thisBuild,
             edge: true,
             define,
             plugins: styles.plugins,

@@ -214,6 +214,8 @@ export interface BuildSsrBundleOptions {
    * same in the server's bundle as in the browser's.
    */
   env?: Pick<ResolvedConfig, 'mode' | 'envDir' | 'envPrefix'> | undefined
+  /** How the app finds its files, as the OUTER build does: its aliases, the paths of its tsconfig, and what a link is. */
+  resolve?: UserConfig['resolve']
   /** The OUTER build's resolved `ssr`: which packages the app itself puts into the server bundle or leaves outside. */
   ssr?: Pick<ResolvedConfig['ssr'], 'external' | 'noExternal'> | undefined
   assetsInlineLimit?: BuildOptions['assetsInlineLimit']
@@ -829,12 +831,7 @@ export async function buildSsrBundle(options: BuildSsrBundleOptions): Promise<vo
         ...userPlugins,
       ] as Plugin[],
       ssr: packagesOf(options),
-      // NOTE the user's `resolve` block is not carried over, so a
-      // `resolve.alias` from their vite.config does not reach this build. That
-      // is an un-threaded surface, NOT a known failure — if an alias ever turns
-      // out to be load-bearing for a prerendered route, thread it the way
-      // `base` / `assetsInlineLimit` / `assetsDir` are threaded above, each
-      // with the bug that motivated it.
+      ...(options.resolve ? { resolve: options.resolve } : {}),
       ...(options.css !== undefined ? { css: options.css } : {}),
       // Vite leaves `process.env.NODE_ENV` as a RUNTIME read in SSR builds,
       // and the scaffolded Dockerfiles / wrangler config never set it — so
