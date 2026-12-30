@@ -172,8 +172,8 @@ function write(data: Data, name: PropertyKey, value: unknown, isGone = false): v
   if ((before === undefined) !== (value === undefined)) tell(presence.get(key))
   if (Array.isArray(data) && data.length !== length) {
     if (key !== 'length') tell(values.get('length'))
-    // Who reads a place that was cut off.
-    else for (const [at, held] of values) if (Number(at as string) >= data.length) tell(held)
+    // Who reads a place that was cut off. A symbol is no place, and one behind the old end was empty before.
+    else for (const [at, held] of values) if (typeof at === 'string' && Number(at) >= data.length && Number(at) < length) tell(held)
   }
   tell(values.get(ALL))
 }
