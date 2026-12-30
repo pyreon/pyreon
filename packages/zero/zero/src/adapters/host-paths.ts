@@ -24,17 +24,27 @@ const withNames = (path: string, write: (name: string) => string): string =>
     .map((part) => (part === '' || part === '*' || part.startsWith(':') ? part : write(_readPath(part))))
     .join('/')
 
-/**
- * A path of {@link splatPaths} as Cloudflare compares it. It reads the path of a rule as a URL, and asks for a file by the
- * address with every sign of its name encoded: `/@a` is at `/%40a`. A `:` inside a name would be the start of a placeholder.
- */
-export const cloudflareForms = (path: string): string[] => [
-  ...new Set([0, 1].map((form) => withNames(path, (name) => (encodedNames(name)[form] as string).replaceAll(':', '%3A')))),
-]
+/** Writes a path in one form. */
+type WritePath = (path: string) => string
 
-/** `path` as it is written and as it is requested, for a host that does not say which one it compares. */
-export const writtenForms = (path: string): string[] => [
-  ...new Set([withNames(path, writtenName), withNames(path, (name) => encodedNames(name)[0] as string)]),
+/**
+ * The two forms in which Cloudflare has the names of a path: as a browser sends it, and, for the file of a page, with every
+ * sign encoded: `/@a` is at `/%40a`. A `:` inside a name would be the start of a placeholder.
+ */
+export const CLOUDFLARE_FORMS: readonly WritePath[] = [0, 1].map(
+  (form) => (path) => withNames(path, (name) => (encodedNames(name)[form] as string).replaceAll(':', '%3A')),
+)
+
+/** A path of {@link splatPaths} in each form that Cloudflare compares with a rule. */
+export const cloudflareForms = (path: string): string[] => [...new Set(CLOUDFLARE_FORMS.map((write) => write(path)))]
+
+/** The path of a rule as Cloudflare reads it: as a URL. A name in it is one of the two forms then, or no address of a file. */
+export const cloudflareRulePath = (path: string): string => (path.startsWith('/') ? new URL(`http://host${path}`).pathname : path)
+
+/** A path as it is written and as a browser sends it, for a host that does not say which one it compares. */
+export const WRITTEN_FORMS: readonly WritePath[] = [
+  (path) => withNames(path, writtenName),
+  (path) => withNames(path, (name) => encodedNames(name)[0] as string),
 ]
 
 /** `text` for a regular expression, also for one in a `source` of `vercel.json`, where a `:` starts a parameter. */
@@ -50,7 +60,7 @@ function nameSource(name: string): string {
 /**
  * A glob as `_headers` paths: `*` is a `:placeholder` (one segment), `**` is
  * any text, and nothing at all, which is a path of its own. The names are as a
- * person reads them: {@link cloudflareForms} and {@link writtenForms} encode them.
+ * person reads them, or in one of the forms of {@link CLOUDFLARE_FORMS} and {@link WRITTEN_FORMS}.
  */
 export function splatPaths(base: string, glob: string): string[] {
   const path = (parts: readonly string[]): string =>
@@ -96,11 +106,11 @@ const NEVER = /(?!)/
 const decodedSource = (source: string): string =>
   source.replace(/(?:%[\da-f]{2})+|%/gi, (encoded) => literal(_readPath(encoded)))
 
-/** A path of `_headers` or `netlify.toml`. */
+/** A path of `_headers` or `netlify.toml`, for addresses in the form it is written in. */
 export function splatPattern(path: string): RegExp {
   const parts = path.split(/(\*|:\w+)/)
 
-  return new RegExp(`^${parts.map((part, i) => (i % 2 === 0 ? escapeRegExp(_readPath(part)) : part === '*' ? '.*' : '[^/]+')).join('')}$`)
+  return new RegExp(`^${parts.map((part, i) => (i % 2 === 0 ? escapeRegExp(part) : part === '*' ? '.*' : '[^/]+')).join('')}$`)
 }
 
 /** The index of the `)` that closes the `(` at `open`, or -1. */
@@ -179,7 +189,7 @@ function readParts(path: string, read: (part: string) => string | null): Parts |
 
 /** A path of `_headers` or `netlify.toml`; `null` for one with a wildcard inside a name. */
 export const splatParts = (path: string): Parts | null =>
-  readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : _readPath(part)))
+  readParts(path, (part) => (part === '*' ? REST : /^:\w+$/.test(part) ? ONE : /[*:]/.test(part) ? null : part))
 
 /** The forms of one name ({@link nameSource}), decoded. */
 const SAME_NAMES = String.raw`\((?:\?:)?((?:[^.*+?^{}$()|[\]\\]|\\.)+)(?:\|\1)+\)`
@@ -252,15 +262,16 @@ function hasOptionalGroup(source: string, at: number): boolean {
 
 /**
  * Of a path that cannot be read, the text all its URLs start with, and URLs
- * under it as parts: together they stand for more than the path is for.
+ * under it as parts: together they stand for more than the path is for. `read`
+ * is for the names in it.
  */
-export function startOf(path: string): { start: string; parts: readonly Parts[] } {
+export function startOf(path: string, read: (name: string) => string): { start: string; parts: readonly Parts[] } {
   const isRegExp = path.startsWith('^')
   const [, text = '', next = ''] = (isRegExp ? /^\^([^(:*^$.\\{?+[|]*)(.?)/ : /^([^(:*.\\{?+]*)(.?)/).exec(path) ?? []
   // What `?`, `{0,1}` and, in a regular expression, `*` stand behind may be missing. In a
   // `source` the `/` in front of a group is missing with it: `/a/:b?` is for `/a` too.
   const isOptional = next === '?' || next === '{' || (isRegExp ? next === '*' : text.endsWith('/') && hasOptionalGroup(path, text.length))
-  const start = _readPath(isRegExp && path.includes('|') ? '' : isOptional ? text.slice(0, -1) : text)
+  const start = read(isRegExp && path.includes('|') ? '' : isOptional ? text.slice(0, -1) : text)
   const names = start.split('/').slice(1)
   const last = names.pop() ?? ''
   const cut = `${last}${ANY_SEGMENT}`

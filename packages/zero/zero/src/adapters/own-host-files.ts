@@ -13,12 +13,13 @@
  * the files of this build, but for one URL of every kind that the file's rules
  * and ours can tell apart (`urlKinds`).
  */
+import { _readPath } from '@pyreon/router/internal'
 import { globSegments, matchesServedPath, specificityOf } from '../route-globs'
 import type { FrameHeaders, SecurityPlan } from '../security-headers'
-import { frameAncestorsIn, frameOf } from '../security-headers'
+import { frameAncestorsIn } from '../security-headers'
 import { HostConfigError } from './host-config-error'
 import type { Parts } from './host-paths'
-import { cloudflareForms, commonPaths, globOf, globParts, globTail, isEverything, splatParts, splatPaths, splatPattern, splatsOf, sourceOfParts, startOf, urlKinds, vercelParts, vercelPattern, writtenForms } from './host-paths'
+import { CLOUDFLARE_FORMS, cloudflareRulePath, commonPaths, globOf, globParts, globTail, isEverything, splatParts, splatPaths, splatPattern, splatsOf, sourceOfParts, startOf, urlKinds, vercelParts, vercelPattern, WRITTEN_FORMS } from './host-paths'
 
 /** The two headers `frame` decides, the only ones that differ between paths. */
 export const FRAMING = ['X-Frame-Options', 'Content-Security-Policy'] as const
@@ -35,6 +36,8 @@ export interface DeclaredHeader {
   value: string | null
   /** Only for some requests to the path: `has` and `missing` in `vercel.json`, a host name in a `_headers` path. */
   conditional?: true
+  /** The path in the file, where `path` is the way zero writes it ({@link inWrittenForms}). */
+  written?: string
 }
 
 /** The lines of a `_headers` file (`! Name` removes a header). */
@@ -101,6 +104,17 @@ export function declaredInVercelJson(text: string): DeclaredHeader[] {
   ].filter((h) => h.name !== '')
 }
 
+/**
+ * The lines for a host that does not say how it compares names. One with a name in neither of the two forms, as `/caf%c3%a9`,
+ * may be for the pages of both, or for none.
+ */
+const inWrittenForms = (declared: readonly DeclaredHeader[]): DeclaredHeader[] =>
+  declared.flatMap((line) => {
+    const forms = [...new Set(WRITTEN_FORMS.map((write) => write(line.path)))]
+
+    return forms.includes(line.path) ? [line] : forms.map((path): DeclaredHeader => ({ ...line, path, written: line.path, conditional: true }))
+  })
+
 // ─── One host file ──────────────────────────────────────────────────────────
 
 /** A host file of the app: what it says, how its host reads it, and how a rule is written in it. */
@@ -110,6 +124,15 @@ export interface OwnHostFile {
   pattern: (path: string) => RegExp
   /** The same path as parts, for {@link urlKinds}. `null`: it has an expression zero does not read. */
   parts: (path: string) => readonly Parts[] | null
+  /** What is known of a path with such an expression. */
+  startOf: (path: string) => { start: string; parts: readonly Parts[] }
+  /**
+   * The forms of an address: a rule is for the one it is written in. A host has a page at each, or does not say at which
+   * one. Vercel says it, so one `source` is for all, and there the names are as a person reads them.
+   */
+  addresses: readonly ((path: string) => string)[]
+  /** The path of a rule as the host reads it. */
+  read: (path: string) => string
   /** The host serves a page at `/a/index.html` and `/a.html` too. Elsewhere those lead to `/a`. */
   fileNames: boolean
   /** Of two rules that set one header the last alone counts (Vercel). Elsewhere both may. */
@@ -120,8 +143,6 @@ export interface OwnHostFile {
   paths: (glob: string) => string[]
   /** The paths of a rule for `parts` and nothing else. */
   exact: (parts: Parts) => string[]
-  /** One of these as the host has to have it: a rule for each of the forms it may compare. */
-  forms: (path: string) => string[]
   /** A rule that sets the CSP of `path`. `instead`: in place of what the rules above it set, where they would add up. */
   rule: (path: string, policy: string, instead: boolean) => string
 }
@@ -137,37 +158,41 @@ function fewestPaths(glob: string, fileNames: boolean): string[] {
   return all.filter((path) => !all.some((other) => other !== path && other.endsWith('/*') && path.startsWith(other.slice(0, -1))))
 }
 
-const readSplat = (path: string): readonly Parts[] | null => {
-  const parts = splatParts(path)
+const asItIs = (text: string): string => text
 
-  return parts === null ? null : [parts]
-}
+/** How the paths of `_headers` and `netlify.toml` are read and written. */
+const splats = (read: OwnHostFile['read'], addresses: OwnHostFile['addresses']) => ({
+  read,
+  addresses,
+  pattern: (path: string): RegExp => splatPattern(read(path)),
+  parts: (path: string): readonly Parts[] | null => {
+    const parts = splatParts(read(path))
+
+    return parts === null ? null : [parts]
+  },
+  startOf: (path: string) => startOf(read(path), asItIs),
+  exact: splatsOf,
+})
 
 export const headersFile = (text: string, dialect: 'cloudflare' | 'portable'): OwnHostFile => ({
+  ...(dialect === 'cloudflare' ? splats(cloudflareRulePath, CLOUDFLARE_FORMS) : splats(asItIs, WRITTEN_FORMS)),
   name: '_headers',
-  declared: declaredInHeadersFile(text),
-  pattern: splatPattern,
-  parts: readSplat,
+  declared: dialect === 'cloudflare' ? declaredInHeadersFile(text) : inWrittenForms(declaredInHeadersFile(text)),
   fileNames: dialect === 'portable',
   paste: { at: 'the end of _headers', between: '\n' },
   paths: (glob) => fewestPaths(glob, dialect === 'portable'),
-  exact: splatsOf,
-  forms: dialect === 'cloudflare' ? cloudflareForms : writtenForms,
   // Cloudflare sends what every matching rule sets; `!` takes back the ones above.
   rule: (path, policy, instead) =>
     `${path}\n${instead && dialect === 'cloudflare' ? '  ! Content-Security-Policy\n' : ''}  Content-Security-Policy: ${policy}`,
 })
 
 export const netlifyTomlFile = (text: string): OwnHostFile => ({
+  ...splats(asItIs, WRITTEN_FORMS),
   name: 'netlify.toml',
-  declared: declaredInNetlifyToml(text),
-  pattern: splatPattern,
-  parts: readSplat,
+  declared: inWrittenForms(declaredInNetlifyToml(text)),
   fileNames: true,
   paste: { at: 'the end of netlify.toml', between: '\n' },
   paths: (glob) => fewestPaths(glob, true),
-  exact: splatsOf,
-  forms: writtenForms,
   rule: (path, policy) =>
     `[[headers]]\n  for = ${JSON.stringify(path)}\n  [headers.values]\n    Content-Security-Policy = ${JSON.stringify(policy)}`,
 })
@@ -177,13 +202,14 @@ export const vercelJsonFile = (text: string): OwnHostFile => ({
   declared: declaredInVercelJson(text),
   pattern: vercelPattern,
   parts: vercelParts,
+  startOf: (path) => startOf(path, _readPath),
+  addresses: [asItIs],
+  read: asItIs,
   fileNames: true,
   lastWins: true,
   paste: { at: 'the end of `headers` in vercel.json', between: ',\n' },
   paths: (glob) => [`/(${globTail('', glob)})`],
   exact: (parts) => [sourceOfParts(parts)],
-  // One `source` has them all.
-  forms: (source) => [source],
   rule: (source, policy) => JSON.stringify({ source, headers: [{ key: 'Content-Security-Policy', value: policy }] }),
 })
 
@@ -253,7 +279,7 @@ function combine(hostFiles: readonly OwnHostFile[], ours: ReadonlySet<string>, k
         // A known one is made of our globs, which are told apart anyway.
         const parts = file.parts(path) ?? (known.has(path) ? [] : null)
 
-        return parts === null ? { ...read, ...startOf(path) } : { ...read, parts }
+        return parts === null ? { ...read, ...file.startOf(path) } : { ...read, parts }
       }),
   )
   const setting = lines.filter(({ value }) => value !== null)
@@ -290,9 +316,26 @@ function combine(hostFiles: readonly OwnHostFile[], ours: ReadonlySet<string>, k
 
 export const NO_OWN_HEADERS: OwnHeaders = combine([], new Set())
 
-/** Whether `url` is a page of `glob`, which has no base. */
-const isUnder = (plan: SecurityPlan, glob: string, url: string): boolean =>
-  (url === plan.readableBase || url.startsWith(`${plan.readableBase}/`)) && matchesServedPath(glob, url.slice(plan.readableBase.length))
+/** One form of the addresses of a key's pages: the base path of the app, and the key for the rest. */
+interface Address {
+  base: string
+  glob: string
+}
+
+const wholeGlob = ({ base, glob }: Address): string => `${base}${glob}`
+
+/** The forms of `glob` at the host of `file`. */
+function addressesOf(file: OwnHostFile, base: string, glob: string): Address[] {
+  const all = file.addresses.map((write) => ({ base: write(base), glob: write(glob) }))
+
+  return all.filter((one, i) => all.findIndex((other) => wholeGlob(other) === wholeGlob(one)) === i)
+}
+
+const isAt = ({ base, glob }: Address, url: string): boolean =>
+  (url === base || url.startsWith(`${base}/`)) && matchesServedPath(glob, url.slice(base.length), globSegments)
+
+/** Whether `url` is a page of a key. */
+const isUnder = ({ addresses }: { addresses: readonly Address[] }, url: string): boolean => addresses.some((address) => isAt(address, url))
 
 export interface OwnFilesOptions {
   /** The host can give a header to every path or to none, so one the app sets for some is left to it on all. */
@@ -307,19 +350,21 @@ export function readOwnHeaders(plan: SecurityPlan, hostFiles: readonly OwnHostFi
   const own = combine(hostFiles, new Set(ours.map((name) => name.toLowerCase())), new Set(options.known))
   if (options.allOrNone === true) warnForSomePaths(own)
   const framing = own.lines.filter(({ name }) => name === CSP || name === XFO)
-  if (framing.length === 0) return own
+  const [first] = framing
+  if (first === undefined) return own
   const fileNames = framing.some(({ file }) => file.fileNames)
-  const kinds = urlKinds([
-    ...['/**', ...plan.rules.map(({ glob }) => glob)].flatMap((glob) => globParts(`${plan.readableBase}${glob}`, fileNames)),
-    ...framing.flatMap(({ parts }) => parts),
-  ])
   // Least specific first, as the files read them.
   const scopes = [
     { glob: '/**', frame: plan.frame, key: '`security.frame`' },
     ...plan.rules.map((rule) => ({ ...rule, key: `\`routeRules[${JSON.stringify(rule.key)}].frame\`` })).reverse(),
-  ]
+  ].map((scope) => ({ ...scope, addresses: addressesOf(first.file, plan.readableBase, scope.glob) }))
+  const kinds = urlKinds([
+    ...scopes.flatMap(({ addresses }) => addresses.flatMap((address) => globParts(wholeGlob(address), fileNames))),
+    ...framing.flatMap(({ parts }) => parts),
+  ])
   const under = scopes.map((scope): Scope => {
-    const urls = (kinds ?? []).filter((url) => isUnder(plan, scope.glob, url) && frameOf(plan, url.slice(plan.readableBase.length)) === scope.frame)
+    // The last key that is for a page decides there.
+    const urls = (kinds ?? []).filter((url) => scopes.findLast((other) => isUnder(other, url)) === scope)
     const isOpen = (url: string): boolean => {
       const now = own.framing(url, true)
 
@@ -341,6 +386,7 @@ const withAncestors = (policy: string, { ancestors }: FrameHeaders): string =>
 /** The paths of one frame policy. */
 interface Scope {
   glob: string
+  addresses: readonly Address[]
   frame: FrameHeaders
   /** Its name in the config. */
   key: string
@@ -397,8 +443,14 @@ const listed = (lists: readonly Scope[]): string => `${lists.map(({ key }) => ke
 const ancestorsOf = (lists: readonly Scope[]): string =>
   lists.map(({ key, frame }) => `\`; frame-ancestors ${frame.ancestors}\` for the pages of ${key}`).join(', ')
 
-const pathsOf = (lines: readonly OwnLine[]): string =>
-  lines.map(({ path, conditional }) => (conditional === true ? `${path} (for some requests only)` : path)).join(', ')
+function pathsOf(lines: readonly OwnLine[]): string {
+  // The first form of a name is the one that people read.
+  const seen = lines.filter(({ written }, i) => written === undefined || lines.findIndex((line) => line.written === written) === i)
+
+  return seen
+    .map(({ path, written, conditional }) => (written !== undefined ? `${written} (write ${path})` : conditional === true ? `${path} (for some requests only)` : path))
+    .join(', ')
+}
 
 /**
  * The policies that may be the one of a page at `urls` while zero cannot tell
@@ -456,12 +508,12 @@ interface PastedPaths {
 }
 
 /** What the rules have to be for when `lost` do not reach their pages, the widest first. */
-function pathsToPaste({ plan, policies }: Paste, scopes: readonly Scope[], lost: readonly Scope[]): PastedPaths[] {
+function pathsToPaste({ policies }: Paste, scopes: readonly Scope[], lost: readonly Scope[]): PastedPaths[] {
   // A rule inside the paths of a printed line needs a line as well, or the wider one is for its pages too.
   const near = new Set(lost)
 
   return scopes.flatMap((scope): PastedPaths[] => {
-    const around = [...near].filter(({ glob }) => scope.open.some((url) => isUnder(plan, glob, url)))
+    const around = [...near].filter((other) => scope.open.some((url) => isUnder(other, url)))
     if (around.length === 0) return []
     near.add(scope)
     // Where the file removes a policy and sets another one below, the printed rule for the first would take the second back.
@@ -491,16 +543,9 @@ const withoutLater = (rules: readonly PastedRule[], later: readonly PastedRules[
   return rules.filter(({ path }) => !paths.has(path)).map(({ text }) => text)
 }
 
-/** The rule for `path`, once for each form of it. A path of the file stays as it is there. */
-function ruleFor({ file, policies }: Paste, path: string, policy: string, instead: boolean): PastedRule {
-  const forms = policies.some((line) => line.path === path) ? [path] : file.forms(path)
-
-  return { path, text: forms.map((form) => file.rule(form, policy, instead)).join(file.paste.between) }
-}
-
-/** The paths of rules for what a path, read as `all`, has in common with the pages of `glob`. */
-function pathsUnder(file: OwnHostFile, all: readonly Parts[], glob: string): string[] {
-  const both = all.map((parts) => commonPaths(parts, glob, file.fileNames))
+/** The paths of rules for what a path, read as `all`, has in common with the pages at `address`. */
+function pathsUnder(file: OwnHostFile, all: readonly Parts[], address: Address): string[] {
+  const both = all.map((parts) => commonPaths(parts, wholeGlob(address), file.fileNames))
 
   return [...both.flatMap(({ globs }) => globs).flatMap(file.paths), ...both.flatMap(({ paths }) => paths).flatMap(file.exact)]
 }
@@ -512,25 +557,27 @@ function pathsUnder(file: OwnHostFile, all: readonly Parts[], glob: string): str
  */
 function pastedRules(paste: Paste, { scope, isWhole }: PastedPaths): PastedRules {
   const { plan, file, kinds, policies } = paste
-  const { glob, frame, open } = scope
-  const whole = `${plan.readableBase}${glob}`
+  const { addresses, frame, open } = scope
   const lines = policies.filter(isCertain)
   const written = new Map<string, PastedRule>()
   const write = (path: string, policy: string, instead: boolean): void => {
     // A later rule for the same path takes the place of the first, at the end.
     written.delete(path)
-    if (policy !== '') written.set(path, ruleFor(paste, path, policy, instead))
+    if (policy !== '') written.set(path, { path, text: file.rule(path, policy, instead) })
   }
-  if (open.some((url) => !lines.some((line) => line.on.test(url)))) {
-    for (const path of file.paths(whole)) write(path, withAncestors(plan.csp, frame), isWhole)
+  for (const address of addresses) {
+    if (!open.some((url) => isAt(address, url) && !lines.some((line) => line.on.test(url)))) continue
+    for (const path of file.paths(wholeGlob(address))) write(path, withAncestors(plan.csp, frame), isWhole)
   }
   for (const line of lines) {
     const its = kinds.filter((url) => line.on.test(url))
-    const here = its.filter((url) => isUnder(plan, glob, url))
+    const here = its.filter((url) => isUnder(scope, url))
     // One that loses nothing only where a printed rule would take its place.
     const isReplaced = file.lastWins === true ? written.size > 0 : isWhole
-    if (here.length === 0 || !(isReplaced || (!hasAncestors(line) && here.some((url) => open.includes(url))))) continue
-    const paths = here.length === its.length ? [line.path] : pathsUnder(file, line.parts, whole)
+    const isNeeded = (url: string): boolean => isReplaced || (!hasAncestors(line) && open.includes(url))
+    if (!here.some(isNeeded)) continue
+    const needed = addresses.filter((address) => here.some((url) => isAt(address, url) && isNeeded(url)))
+    const paths = here.length === its.length ? [file.read(line.path)] : needed.flatMap((address) => pathsUnder(file, line.parts, address))
     for (const path of paths) write(path, hasAncestors(line) ? (line.value ?? '') : withAncestors(line.value ?? plan.csp, frame), line.value === null)
   }
 
@@ -547,9 +594,9 @@ interface TakenFiles extends PastedPaths {
  * rule of `/docs/:a`. So the files that a printed rule takes with it need one of their own below, each from the key for its
  * page. Where the last rule alone counts, the paths do not have them.
  */
-function filesTaken({ plan, file }: Paste, scopes: readonly Scope[], printed: readonly (PastedPaths & PastedRules)[]): TakenFiles[] {
+function filesTaken({ file }: Paste, scopes: readonly Scope[], printed: readonly (PastedPaths & PastedRules)[]): TakenFiles[] {
   if (!file.fileNames || file.lastWins === true) return []
-  const globs = scopes.flatMap(({ glob }) => globParts(`${plan.readableBase}${glob}`, true))
+  const globs = scopes.flatMap(({ addresses }) => addresses.flatMap((address) => globParts(wholeGlob(address), true)))
   const taken = new Map<string, readonly { url: string; owner: Scope | undefined }[]>()
   for (const { scope, rules } of printed) {
     for (const { path } of rules) {
@@ -559,8 +606,8 @@ function filesTaken({ plan, file }: Paste, scopes: readonly Scope[], printed: re
       // Too many to look at: a rule of every key then.
       if (urls === undefined) taken.set(name, scopes.map((owner) => ({ url: '', owner })))
       // The last key that is for a page decides there.
-      else if (!urls.every((url) => isUnder(plan, scope.glob, url))) {
-        taken.set(name, urls.map((url) => ({ url, owner: scopes.findLast(({ glob }) => isUnder(plan, glob, url)) })))
+      else if (!urls.every((url) => isUnder(scope, url))) {
+        taken.set(name, urls.map((url) => ({ url, owner: scopes.findLast((other) => isUnder(other, url)) })))
       }
     }
   }
@@ -574,8 +621,8 @@ function filesTaken({ plan, file }: Paste, scopes: readonly Scope[], printed: re
 }
 
 function fileRules(paste: Paste, { scope, paths }: TakenFiles): PastedRules {
-  const { plan, file, policies } = paste
-  const its = paths.flatMap((path) => pathsUnder(file, file.parts(path) ?? [], `${plan.readableBase}${scope.glob}`))
+  const { file, policies } = paste
+  const its = paths.flatMap((path) => scope.addresses.flatMap((address) => pathsUnder(file, file.parts(path) ?? [], address)))
   // And for the files among them for which a line of the app's file sets one more policy.
   const shared = its.flatMap((path) => policies.filter(isCertain).flatMap((line) => sharedPaths(file, readPath(file, path), line)))
 
@@ -595,7 +642,7 @@ function wholeRules(paste: Paste, frame: FrameHeaders, written: Iterable<string>
     const url = its.sort((a, b) => rulesAt(a) - rulesAt(b))[0] ?? ''
     const policy = own.valuesAt(url, CSP).join(', ')
 
-    return ruleFor(paste, path, frameAncestorsIn(policy) === null ? withAncestors(policy || plan.csp, frame) : policy, true)
+    return { path, text: file.rule(path, frameAncestorsIn(policy) === null ? withAncestors(policy || plan.csp, frame) : policy, true) }
   })
 
   return { rules, crossing }
@@ -662,7 +709,7 @@ function warnForSomePaths(own: OwnHeaders): void {
   for (const name of own.names) {
     if (own.everywhere.has(name)) continue
     const lines = own.lines.filter((line) => line.name === name && line.value !== null)
-    const paths = `${lines[0]?.file.name} sets ${name} for ${lines.map(({ path }) => path).join(', ')} only`
+    const paths = `${lines[0]?.file.name} sets ${name} for ${pathsOf(lines)} only`
     // oxlint-disable-next-line no-console
     console.warn(
       name === XFO

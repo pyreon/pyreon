@@ -17,6 +17,9 @@ function keySegment(segment: string): string {
   return /^:|\*|\[.+\]/.test(_readPath(segment)) ? '*' : segment
 }
 
+/** The key for the pages of a route: `/shop/*` for `/shop/:id`. */
+export const keyOfRoute = (pattern: string): string => `/${globSegments(pattern).map(keySegment).join('/')}`
+
 /** One sentence for each key that has a parameter, with the key to write. */
 export function ruleKeyProblems(rules: object | null | undefined): string[] {
   return Object.keys(rules ?? {}).flatMap((key) => {

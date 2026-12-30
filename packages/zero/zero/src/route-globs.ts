@@ -32,21 +32,26 @@ export const pagePath = (path: string): string => withoutIndexFile(readablePath(
 /** The segments of a key: names as a person reads them, `*` and `**`. */
 export const keySegments = (glob: string): string[] => globSegments(_readPath(pagePath(glob), true))
 
-/** One segment (`*`) / any-depth (`**`) glob match against a path (from {@link readablePath}). Pure. */
-export function matchesRouteGlob(glob: string, path: string): boolean {
+/** Whether `path` is one of the paths that `wanted` (names, `*` and `**`) is for. */
+function matchesSegments(wanted: readonly string[], path: string): boolean {
   // A route-pattern param segment (`:slug`) in `path` is a concrete segment
   // here: only wildcards match it.
-  return matchWildcards(keySegments(glob), globSegments(path), '**', (wanted, segment) => wanted === '*' || wanted === segment)
+  return matchWildcards(wanted, globSegments(path), '**', (one, segment) => one === '*' || one === segment)
 }
+
+/** One segment (`*`) / any-depth (`**`) glob match against a path (from {@link readablePath}). Pure. */
+export const matchesRouteGlob = (glob: string, path: string): boolean => matchesSegments(keySegments(glob), path)
 
 /**
  * {@link matchesRouteGlob} for a path a file is served at. `/a/index.html` is the page `/a`, so it is none of `/a/*`. A name
- * can have a `.html` of its own: a glob for `/a.html` and one for `/a` are both for that file.
+ * can have a `.html` of its own: a glob for `/a.html` and one for `/a` are both for that file. With {@link globSegments} as
+ * `segmentsOf` the names of the glob are written as those of `path`, whatever form that is.
  */
-export function matchesServedPath(glob: string, path: string): boolean {
+export function matchesServedPath(glob: string, path: string, segmentsOf: (glob: string) => string[] = keySegments): boolean {
   const page = withoutIndexFile(path)
+  const wanted = segmentsOf(glob)
 
-  return matchesRouteGlob(glob, page) || (page.endsWith('.html') && matchesRouteGlob(glob, page.slice(0, -'.html'.length)))
+  return matchesSegments(wanted, page) || (page.endsWith('.html') && matchesSegments(wanted, page.slice(0, -'.html'.length)))
 }
 
 /** What each segment that is a name or `*` counts, and what a name counts more. Both are more than a path has segments. */

@@ -17,6 +17,10 @@ type RuleKey = keyof RouteRule
 /** `true`: with the other value a page may be open to somebody who is not meant to have it. */
 const PROTECTS: Record<RuleKey, boolean> = { frame: true, renderMode: false, hydrate: false }
 
+/** Whether a rule says something that protects its pages. */
+export const protectsPages = (rule: RouteRule | undefined): boolean =>
+  (Object.keys(PROTECTS) as RuleKey[]).some((key) => PROTECTS[key] && rule?.[key] !== undefined && rule[key] !== null)
+
 /** Two keys with a different value for `key`. */
 interface RuleConflict {
   key: RuleKey

@@ -19,7 +19,7 @@
  * The app's own host file wins, path by path (`own-host-files.ts`): where it
  * sets a header, that is the only one; everywhere else it is ours.
  */
-import { globSegments, readablePath } from '../route-globs'
+import { globSegments } from '../route-globs'
 import type { FrameHeaders, SecurityPlan } from '../security-headers'
 import { frameOf, missingHeaders, resolveSecurity } from '../security-headers'
 import type { ZeroConfig } from '../types'
@@ -58,15 +58,22 @@ function fileHeaders(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, t
 const besideOwn = (own: OwnHeaders, frame: FrameHeaders): FrameHeaders =>
   own.names.has(XFO.toLowerCase()) && frame.xfo !== null ? { ...frame, ancestors: null } : frame
 
-/** Our headers for the file at `url`: what the server would add to an answer with the headers of the app's file. */
-function headersAt(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, url: string): HeaderList {
+/**
+ * Our headers for the page at `url`: what the server would add to an answer with the headers of the app's file. A header that
+ * the file has for the page in another of its `forms` only has the same value here, whichever of them the host compares.
+ */
+function headersAt(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, url: string, forms: readonly string[]): HeaderList {
   const answer = new Headers()
+  const same: [string, string][] = []
   for (const name of own.names) {
-    const values = own.valuesAt(url, name)
-    if (values.length > 0) answer.set(name, values.join(', '))
+    const here = own.valuesAt(url, name)
+    const values = here.length > 0 ? here : forms.map((form) => own.valuesAt(form, name)).find((other) => other.length > 0)
+    if (values === undefined) continue
+    answer.set(name, values.join(', '))
+    if (here.length === 0 && !isHarmedTwice(name)) same.push([name, values.join(', ')])
   }
 
-  return missingHeaders(plan, frame, answer)
+  return [...same, ...missingHeaders(plan, frame, answer)]
 }
 
 const isFraming = ([name]: readonly [string, string]): boolean => (FRAMING as readonly string[]).includes(name)
@@ -125,31 +132,22 @@ function urlsOf(file: string): string[] {
   return file.endsWith('.html') ? [file.slice(0, -'.html'.length), file] : [file]
 }
 
-/** The URL of a static file: as it is compared, and as it can be written in a file of the host. */
+/** The URL of a static file, as it is written and as it is requested, where these differ. */
 interface FileUrl {
-  url: string
   forms: readonly string[]
   frame: FrameHeaders
 }
 
 /** Every URL of the static `files` (as `listStaticFiles` lists them), with its frame. */
 const fileUrls = (plan: SecurityPlan, files: readonly string[]): FileUrl[] =>
-  [...new Set(files.flatMap(urlsOf))].map((path) => ({
-    url: readablePath(`${plan.base}${path}`),
-    forms: pathForms(`${writtenName(plan.readableBase)}${path}`),
-    frame: frameOf(plan, path),
-  }))
+  [...new Set(files.flatMap(urlsOf))].map((path) => ({ forms: pathForms(`${writtenName(plan.readableBase)}${path}`), frame: frameOf(plan, path) }))
 
 /**
  * Whether a header says nothing any more when a host sends the same value twice, which makes a list of it. Browsers read
  * two equal values of all our others like one: `X-Frame-Options`, the two of the CSP, `X-Content-Type-Options`,
  * `Referrer-Policy` and `Permissions-Policy`.
  */
-const isHarmedTwice = (name: string): boolean => name.startsWith('Cross-Origin-')
-
-/** The rules for a URL: for the path as it is written and as it is requested, where these differ. */
-const urlBlocks = (forms: readonly string[], headers: HeaderList): string[] =>
-  forms.map((form, i) => block(form, headerLines(i === forms.length - 1 ? headers : headers.filter(([name]) => !isHarmedTwice(name)))))
+const isHarmedTwice = (name: string): boolean => /^cross-origin-/i.test(name)
 
 /**
  * The `_headers` rules for a host whose rule for overlapping paths is unknown.
@@ -163,14 +161,18 @@ export function portableHeaders(plan: SecurityPlan, own: OwnHeaders, files: read
 
     return block('/*', headerLines(fileHeaders(plan, besideOwn(own, plan.frame), own, new Set(theirs))))
   }
-  const urls = fileUrls(plan, files).map(({ url, forms, frame }) => ({ forms, headers: headersAt(plan, frame, own, url) }))
+  const urls = fileUrls(plan, files).flatMap(({ forms, frame }) =>
+    forms.map((url, i) => ({ url, isLast: i === forms.length - 1, headers: headersAt(plan, frame, own, url, forms) })),
+  )
   const shared = (urls[0]?.headers ?? []).filter(
     ([name, value]) => !own.names.has(name.toLowerCase()) && urls.every(({ headers }) => headers.some((h) => h[0] === name && h[1] === value)),
   )
 
   return [
     block('/*', headerLines(shared)),
-    ...urls.flatMap(({ forms, headers }) => urlBlocks(forms, headers.filter(([name]) => !shared.some((h) => h[0] === name)))),
+    ...urls.map(({ url, isLast, headers }) =>
+      block(url, headerLines(headers.filter(([name]) => (isLast || !isHarmedTwice(name)) && !shared.some((h) => h[0] === name)))),
+    ),
   ].join('')
 }
 
