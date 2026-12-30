@@ -25,12 +25,16 @@ import { collectAllIdentifierNames, lineEnd, walkRefs } from './inline-hooks'
 import { applyEdits, type Edit } from './source-trace'
 import { parseModule } from './module-language'
 import { nameTable, type NameTable } from './name-table'
+import { authorsNames } from './own-names'
+import type { ComponentIR } from './types'
 
 type Node = any
 
 export interface PropsDestructureResult {
   readonly code: string
   readonly warnings: string[]
+  /** The components whose parameter took the props apart: each of these reads is the value that was there at the start. */
+  readonly takenApart: ReadonlySet<string>
 }
 
 interface Entry {
@@ -53,12 +57,22 @@ export function rewritePropsDestructuring(source: string, filename: string, isTa
   if (parsed.errors.length > 0) return null
   const edits: Edit[] = []
   const warnings: string[] = []
+  const takenApart = new Set<string>()
   const exports = exportsRead(parsed.program as Node)
   let table: NameTable | undefined
   const file = { text: source, isTaken: (name: string) => isTaken(name) || exports.has(name), names: () => (table ??= nameTable(parsed.program)) }
-  for (const { name, fn } of components(parsed.program as Node)) rewriteComponent(name, fn, file, edits, warnings)
+  for (const { name, fn } of components(parsed.program as Node)) {
+    const before = edits.length
+    rewriteComponent(name, fn, file, edits, warnings)
+    if (edits.length > before && fn.params[0].type === 'ObjectPattern') takenApart.add(name)
+  }
   if (edits.length === 0 && warnings.length === 0) return null
-  return { code: edits.length > 0 ? applyEdits(source, edits) : source, warnings }
+  return { code: edits.length > 0 ? applyEdits(source, edits) : source, warnings, takenApart }
+}
+
+/** Say in the components of the `parsed` file which of them `rewritten` found taken apart. */
+export function markTakenApart(parsed: readonly ComponentIR[], rewritten: PropsDestructureResult | null): void {
+  for (const c of parsed) if (rewritten?.takenApart.has(authorsNames(c.name)) === true) c.propsTakenApart = true
 }
 
 /** Top-level PascalCase functions: declarations (exported or not) and `const X = (…) => …` / function expressions. */
