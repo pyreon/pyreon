@@ -248,8 +248,7 @@ function tagPage(
     if (op.summary) lines.push(md(op.summary), "");
 
     lines.push(`- **Reach** — ${reachLabel(info)}`);
-    if (info?.reason) lines.push(`  - ${prose(info.reason)}`);
-    if (info?.leftOut) lines.push(`  - ${prose(leftOutText(info.leftOut))}`);
+    for (const note of reachNotes(info)) lines.push(`  - ${prose(note)}`);
     if (!isStreamOnly(op))
       lines.push(`- **Response** — ${typeCell(op.response)}`);
     if (op.stream) {
@@ -454,9 +453,14 @@ function reachLabel(
   return info.reach === "web+native" ? "web · iOS · Android" : "web only";
 }
 
-/** An operation that reaches native, but not with every parameter. */
-function leftOutText(names: readonly string[]): string {
-  return `On iOS and Android its component does not send ${names.map((n) => `\`${n}\``).join(", ")}.`;
+/** Why an operation is web only, and which parameters its native component does not send. */
+function reachNotes(info: OperationReach | undefined): readonly string[] {
+  const sentWithout = info?.leftOut?.map((n) => `\`${n}\``).join(", ");
+
+  return [
+    ...(info?.reason ? [info.reason] : []),
+    ...(sentWithout ? [`On iOS and Android its component does not send ${sentWithout}.`] : []),
+  ];
 }
 
 function countReach(
