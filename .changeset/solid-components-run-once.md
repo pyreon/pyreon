@@ -14,6 +14,7 @@ The layer is compared with Solid 1.9 by pages that run in both. With that, more 
 - The page of a server shows the data of its resources, and `hydrate` keeps the elements.
 - `startTransition` and `useTransition` keep the page while a resource asks.
 - `setState` writes into the objects of a store, so a row of a `<For>` stays when one of its fields changes, and `state.users.indexOf(user)` finds it.
+- A file with `@jsxImportSource solid-js` gets the runtime for development, so a warning about JSX that the plugin did not compile names the file.
 - An element takes `onClick={[select, row]}`, `ref={box}`, `on:`, `oncapture:`, `prop:`, `attr:`, `bool:` and `use:`, also in TypeScript.
 - A small app is about 1 KB (gzip) smaller than with 0.61, a larger one 2 KB.
 
