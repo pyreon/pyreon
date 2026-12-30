@@ -51,7 +51,9 @@ export type SvgComponent = (props: SvgAttributes) => VNodeChild
  * straight through and overriding the container-fill defaults — plus the
  * two source props.
  */
-export interface IconProps extends SvgAttributes {
+export interface IconProps extends Omit<SvgAttributes, 'fill'> {
+  /** Default `currentColor`. `null` leaves it out, as `style={null}` leaves the default style out. */
+  fill?: SvgAttributes['fill'] | null
   /**
    * An imported SVG component, e.g. `import X from './icon.svg?component'`.
    * Rendered directly with no host wrapper. Recommended over `svg`.
@@ -137,10 +139,10 @@ export function Icon(props: IconProps): VNodeChild {
  */
 export function createIcon(
   source: string | SvgComponent,
-): (props: SvgAttributes) => VNodeChild {
+): (props: Omit<IconProps, 'as' | 'svg'>) => VNodeChild {
   const loaded = typeof source === 'string' ? { svg: source } : { as: source }
 
-  return (props: SvgAttributes) => h(Icon, mergeProps(loaded, props))
+  return (props: Omit<IconProps, 'as' | 'svg'>) => h(Icon, mergeProps(loaded, props))
 }
 
 // ─── createNamedIcon — typed icon-set runtime ────────────────────────────────
