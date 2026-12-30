@@ -1640,6 +1640,18 @@ fun <T> pyreonSlice(a: List<T>, start: Long, end: Long? = null): List<T> = a
 fun pyreonSlice(s: String, start: Long, end: Long? = null): String = s
 fun <T> pyreonAt(xs: List<T>, i: Double): T? = null
 fun pyreonSubstring(s: String, start: Long, end: Long? = null): String = s
+fun pyreonStringAt(s: String, i: Long): String? = null
+fun pyreonCodePointAt(s: String, i: Long): Long? = null
+fun pyreonSubstr(s: String, start: Long, length: Long? = null): String = s
+fun pyreonNormalize(s: String, form: String = "NFC"): String = s
+fun pyreonLastIndexOf(s: String, search: String): Long = 0L
+fun <T> pyreonSplice(xs: MutableList<T>, start: Long, deleteCount: Long? = null, items: List<T> = emptyList()): List<T> = xs
+fun <T> pyreonSpliceRemoved(xs: List<T>, start: Long, deleteCount: Long? = null): List<T> = xs
+fun <T> pyreonToSpliced(xs: List<T>, start: Long, deleteCount: Long? = null, items: List<T> = emptyList()): List<T> = xs
+fun <T> pyreonWith(xs: List<T>, i: Long, value: T): List<T> = xs
+fun <T> pyreonFilled(xs: List<T>, value: T, start: Long = 0, end: Long? = null): List<T> = xs
+fun <T> pyreonCopiedWithin(xs: List<T>, target: Long, start: Long, end: Long? = null): List<T> = xs
+fun <T> pyreonAssignAll(xs: MutableList<T>, next: List<T>) {}
 fun pyreonSplit(s: String, separator: String, limit: Long? = null): List<String> = listOf(s)
 fun pyreonPadStart(s: String, length: Long, pad: String = " "): String = s
 fun pyreonPadEnd(s: String, length: Long, pad: String = " "): String = s

@@ -214,52 +214,31 @@ export function nonBooleanLogicalWarning(
  * `padStart` / `repeat` all compile as emitted. A blanket warning would fire on
  * every one of them. `unmapped-methods.test.ts` keeps the set honest in the
  * other direction: it fails if any name here gains a `case` in either emitter.
- *
- * `codePointAt` is the sharp one and is in the set even though Kotlin compiles
- * it (`java.lang.String.codePointAt` exists): JS returns `number | undefined`
- * and is out-of-bounds-safe, Java returns `int` and THROWS. A silent semantic
- * divergence is worse than a silent compile failure, not better.
  */
 export const UNMAPPED_ARRAY_METHODS: readonly string[] = [
   'copyWithin',
   'entries',
   'keys',
   'pop',
-  'reduceRight',
   'shift',
   'splice',
-  'toSpliced',
   'unshift',
   'values',
-  'with',
 ]
 
-export const UNMAPPED_STRING_METHODS: readonly string[] = [
-  'codePointAt',
-  'normalize',
-  'substr',
-  'toLocaleLowerCase',
-  'toLocaleUpperCase',
-]
+/** Every String method PMTC meets has a lowering today; the set stays so a new gap is named the same way. */
+export const UNMAPPED_STRING_METHODS: readonly string[] = []
 
 /** Per-method remedy, so the warning says what to write instead. */
 const UNMAPPED_METHOD_REMEDY: Readonly<Record<string, string>> = {
-  copyWithin: 'build the result with `.map()` or a `<For>`-friendly derivation',
+  copyWithin: 'copy the array into a local first (`const ys = [...xs]`) and change that — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
   entries: 'use `.map((v, i) => …)`, whose index form DOES lower',
   keys: 'use `.map((v, i) => i)`',
   pop: 'read `xs[xs.length - 1]` and set the shortened array explicitly — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
-  reduceRight: 'use `.reduce()` over a reversed copy — note the callback arg ORDER differs on Kotlin',
   shift: 'read `xs[0]` and set the shortened array explicitly — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
-  splice: 'use `.filter()` / `.slice()` to build the new array',
-  toSpliced: 'use `.filter()` / `.slice()` to build the new array',
+  splice: 'use `.toSpliced()` for a changed copy — `splice` lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
   unshift: 'build the new array explicitly (`[x, ...xs]`) — it lowers on a local array or an array field of one (in-place-methods.ts), which this receiver is not',
   values: 'iterate the array directly',
-  with: 'use `.map((v, i) => (i === n ? next : v))`',
-  codePointAt: 'use `.charCodeAt()` — and note JS is out-of-bounds-SAFE where the native forms throw',
-  normalize: 'normalize before the value reaches shared source',
-  substr: 'use `.slice(start, end)` (`substr` is deprecated in JS too)',
-  toLocaleLowerCase: 'use `.toLowerCase()` — the locale-aware form has no cross-target equivalent',
-  toLocaleUpperCase: 'use `.toUpperCase()` — the locale-aware form has no cross-target equivalent',
 }
 
 /** `undefined` when the call is not an unmapped array/string method. */

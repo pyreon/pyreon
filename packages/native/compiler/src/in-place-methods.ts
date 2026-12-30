@@ -54,8 +54,8 @@ export function receiverRootName(e: ExprIR): string | undefined {
 }
 
 
-/** The in-place methods PMTC lowers on a place receiver (`splice` and `copyWithin` stay named, see unlowered-props.ts). */
-export const IN_PLACE_METHODS: ReadonlySet<string> = new Set(['push', 'unshift', 'pop', 'shift', 'reverse', 'sort', 'fill'])
+/** The in-place methods PMTC lowers on a place receiver (on any other receiver the removing ones are named, see unlowered-props.ts). */
+export const IN_PLACE_METHODS: ReadonlySet<string> = new Set(['push', 'unshift', 'pop', 'shift', 'reverse', 'sort', 'fill', 'splice', 'copyWithin'])
 
 /** Methods whose result is the receiver itself: a value use of the result is a value use of the receiver. */
 export const RECEIVER_RESULT_METHODS: ReadonlySet<string> = new Set(['reverse', 'sort', 'fill', 'copyWithin'])

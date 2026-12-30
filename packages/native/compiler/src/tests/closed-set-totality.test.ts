@@ -36,9 +36,9 @@ describe('the unmapped-method sets stay in sync with the emitters', () => {
   const kotlin = readFileSync(join(SRC, 'emit-kotlin.ts'), 'utf8')
   const all = [...UNMAPPED_ARRAY_METHODS, ...UNMAPPED_STRING_METHODS]
 
-  it('is non-empty on both halves', () => {
+  // Every String method PMTC meets lowers today, so only the array half has names left.
+  it('the array half is non-empty', () => {
     expect(UNMAPPED_ARRAY_METHODS.length).toBeGreaterThan(5)
-    expect(UNMAPPED_STRING_METHODS.length).toBeGreaterThan(3)
   })
 
   // The direction that rots: someone MAPS one of these and forgets to remove
