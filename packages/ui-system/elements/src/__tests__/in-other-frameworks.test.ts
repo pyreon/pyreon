@@ -104,7 +104,7 @@ const PLACES: [source: string, page: (value: string) => string][] = [
   ['<Util className="hot">{Panel}</Util>', (value) => `<b class="hot">${value}</b>`],
 ]
 
-describe.each(Object.entries(LAYERS))('in an app of %s', (_name, load) => {
+describe.each(Object.entries(LAYERS))('in an app of %s', (name, load) => {
   let layer: Layer
 
   beforeAll(async () => {
@@ -131,6 +131,43 @@ describe.each(Object.entries(LAYERS))('in an app of %s', (_name, load) => {
     expect(seen.at(-1)).toBe(1)
     expect(html(root)).toBe(page('b'))
     expect(html(await rendered(source, { Panel }))).toBe(page('a'))
+    expect(errors).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['<List>{open() ? One : Two}</List>', (tag: string, value: string) => `<${tag}>${value}</${tag}>`],
+    ['<List wrapComponent="li"><i/>{open() ? One : Two}</List>', (tag: string, value: string) => `<li><i></i></li><li><${tag}>${value}</${tag}></li>`],
+    ['<Util className="hot">{open() ? One : Two}</Util>', (tag: string, value: string) => `<${tag} class="hot">${value}</${tag}>`],
+  ])('two components at one place do not share their state: %s', async (source, page) => {
+    const open = signal(true)
+    const One = (): VNodeChild => layer.jsx('b', { children: layer.state() })
+    const Two = (): VNodeChild => layer.jsx('s', { children: layer.state() })
+    const root = await show(source, { open, One, Two })
+    layer.change('b')
+    await settled()
+    expect(html(root)).toBe(page('b', 'b'))
+    open.set(false)
+    await settled()
+    expect(html(root)).toBe(page('s', 'a'))
+    layer.change('c')
+    await settled()
+    expect(html(root)).toBe(page('s', 'c'))
+    open.set(true)
+    await settled()
+    expect(html(root)).toBe(page('b', 'a'))
+    expect(errors).not.toHaveBeenCalled()
+  })
+
+  // The body of a component of Vue or Solid runs once, so its JSX makes no function again.
+  it.runIf(['React', 'Preact'].includes(name))('a function in the JSX is a new one in each render, and what it shows keeps its state', async () => {
+    const turn = signal(0)
+    const Panel = (): VNodeChild => layer.jsx('b', { children: layer.state() })
+    const root = await show('<List>{[turn(), () => <Util>{Panel}</Util>]}</List>', { turn, Panel })
+    layer.change('b')
+    await settled()
+    turn.set(1)
+    await settled()
+    expect(html(root)).toBe('1<b>b</b>')
     expect(errors).not.toHaveBeenCalled()
   })
 

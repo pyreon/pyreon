@@ -67,21 +67,41 @@ interface AppChildProps {
   show: (value: unknown) => VNodeChild
 }
 
+/** See {@link appChildOf}. One for each text, so there are never more than functions in the source of the app. */
+const appChildren = /* @__PURE__ */ new Map<string, ComponentFn<AppChildProps>>()
+const isAppChild = /* @__PURE__ */ new WeakSet<object>()
+
 /**
  * A function without parameters among the children of the app: a value to follow, or a component of the layer, with its
  * hooks. As the body of a component it can be both, if the layer runs that again for every signal the function reads. A
- * component of the app is asked again only for its state, so each layer knows this one: see {@link _runBody} for Vue, Solid
- * and Svelte, and `wrapComponent` in `@pyreon/runtime-dom` for React and Preact.
+ * component of the app is asked again only for its state, so each layer knows this one (`_isAppChild`): see {@link _runBody}
+ * for Vue, Solid and Svelte, and `wrapComponent` in `@pyreon/runtime-dom` for React and Preact.
+ *
+ * A layer keeps the state of a place as long as the same component stands there, so each function has a component of its own:
+ * `B` of `{flag ? A : B}` must not go on with the state of `A`. The function itself does not say which one it is. One that
+ * stands in the JSX is new in each render, and so is the one that the compiler makes of a condition. Its text is the same.
  */
-export const _AppChild = ({ read, show }: AppChildProps): VNodeChild => show(read())
+function appChildOf(read: AppChildProps['read']): ComponentFn<AppChildProps> {
+  const text = String(read)
+  const known = appChildren.get(text)
+  if (known) return known
+  const AppChild: ComponentFn<AppChildProps> = (props) => props.show(props.read())
+  appChildren.set(text, AppChild)
+  isAppChild.add(AppChild)
 
-/** @internal {@link _AppChild} for `read`, wrapped by the layer. Null in an app without one, which then does not carry it. */
+  return AppChild
+}
+
+/** @internal For a layer: whether `component` runs a function from among the children, whose signals are followed. */
+export const _isAppChild = (component: unknown): boolean => isAppChild.has(component as object)
+
+/** @internal The component for `read` (see `appChildOf`), wrapped by the layer. Null in an app without one, which then does not carry it. */
 export const _childInLayer = (read: AppChildProps['read'], show: AppChildProps['show']): VNodeChild =>
   // door: the wrapper of the layer itself
-  adapt && h(adapt(_AppChild as never) as ComponentFn<AppChildProps>, { read, show })
+  adapt && h(adapt(appChildOf(read) as never) as ComponentFn<AppChildProps>, { read, show })
 
-/** @internal For a layer: run the `body` of `component`. The signals it reads are not followed, but those of {@link _AppChild}. */
-export const _runBody = <T>(component: unknown, body: () => T): T => (component === _AppChild ? body() : runUntracked(body))
+/** @internal For a layer: run the `body` of `component`. The signals it reads are not followed, but those of an {@link _isAppChild}. */
+export const _runBody = <T>(component: unknown, body: () => T): T => (_isAppChild(component) ? body() : runUntracked(body))
 
 /** Dev only: the name the loaded layer gave, for messages. */
 export const _layerName = (): string => layer
