@@ -12129,7 +12129,11 @@ function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number, 
 
 /** A function that is called where it stands, written with the types it states. */
 function emitKotlinCalledArrow(arrow: Extract<ExprIR, { kind: 'arrow' }>, result: TypeIR, args: readonly ExprIR[], indent: number): string {
+  const outer = _typedLambdaLet
+  // Nothing around a lambda that is called at once gives its parameters a type.
+  _typedLambdaLet = true
   const fn = emitKotlinArrow(arrow, indent, result)
+  _typedLambdaLet = outer
 
   return `(${fn})(${args.map((arg) => emitKotlinExpr(arg, indent)).join(', ')})`
 }
