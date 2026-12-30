@@ -5391,7 +5391,7 @@ public func fitNames(_ row: NameRow, _ measure: @escaping (String, Double) -> Do
       return slantNames(row, measure)
     }
     let sample = fitLine(row.names, n < SAMPLED_FROM ? 1 : floorRatio(Double(n), 40.0), WHOLE, row.fontSize, measure)
-    if row.mode == "auto" && !standUpright(row, sample) {
+    if row.mode == "auto" && !standUpright(row, sample, measure) {
       return slantNames(row, measure)
     }
     var every = 1
@@ -5419,13 +5419,13 @@ public func standApart(_ row: NameRow, _ sample: NameLine, _ every: Int) -> Bool
     return true
   }
 
-public func standUpright(_ row: NameRow, _ sample: NameLine) -> Bool {
+public func standUpright(_ row: NameRow, _ sample: NameLine, _ measure: (String, Double) -> Double) -> Bool {
     let n = row.names.count
     if n < 2 {
       return true
     }
     let band = row.room / Double(n)
-    return standApart(row, sample, 1) && sample.widths[0] <= band + row.left * 2.0 && sample.widths[pyreonSub(sample.widths.count, 1)] <= band + row.right * 2.0
+    return standApart(row, sample, 1) && sample.widths[0] <= band + row.left * 2.0 && measure(row.names[pyreonSub(n, 1)], row.fontSize) <= band + row.right * 2.0
   }
 
 public func slantNames(_ row: NameRow, _ measure: @escaping (String, Double) -> Double) -> NameFit {
@@ -5456,45 +5456,73 @@ public func slantNames(_ row: NameRow, _ measure: @escaping (String, Double) -> 
   }
 
 public func fitLine(_ names: [String], _ every: Int, _ room: Double, _ fontSize: Double, _ measure: @escaping (String, Double) -> Double) -> NameLine {
+    var drawn: [String] = []
     var widths: [Double] = []
+    var shared: [Int] = []
     var widest = 0.0
     var next = 0
     while next < names.count {
       let width = measure(names[next], fontSize)
+      drawn.append(names[next])
       widths.append(width)
+      shared.append(0)
       if width > widest {
         widest = width
       }
       next = pyreonAdd(next, every)
     }
-    var length = room
-    var middle = false
-    while length < widest {
-      let short = names.enumerated().map({ (i, name) in (i % every == 0 && measure(name, fontSize) > length ? shortName(name, length, middle, fontSize, measure) : name) })
-      if !sameNames(names, short, every) {
-        return NameLine(names: short, widths: widths, room: length)
-      }
-      if middle {
-        length = max(length, fontSize) * 1.2
-      }
-      middle = !middle
+    if widest <= room {
+      return NameLine(names: names, widths: widths, room: widest)
     }
-    return NameLine(names: names, widths: widths, room: widest)
+    var line = drawn
+    var length = room
+    for round in 0..<8 {
+      let before = shared
+      let limit = round < 4 ? room : room * 1.5
+      let short = drawn.enumerated().map({ (i, name) in (widths[i] > limit ? shortName(name, limit, before[i], fontSize, measure) : name) })
+      let alike = sharedStarts(drawn, short)
+      if round < 4 || alike.count == 0 {
+        line = short
+        length = limit
+      }
+      if alike.count == 0 {
+        break
+      }
+      shared = before.enumerated().map({ (i, count) in (alike[i] > 0 ? alike[i] : count) })
+    }
+    let fitted = line
+    return NameLine(names: every == 1 ? fitted : names.enumerated().map({ (i, name) in (i % every == 0 ? fitted[floorRatio((Double(i) ?? 0), Double(every))] : name) }), widths: widths, room: length)
   }
 
-public func sameNames(_ names: [String], _ short: [String], _ every: Int) -> Bool {
-    var i = every
-    while i < names.count {
-      var k = 0
-      while k < i {
-        if short[i] == short[k] && names[i] != names[k] {
-          return true
-        }
-        k = pyreonAdd(k, every)
+public func sharedStarts(_ names: [String], _ short: [String]) -> [Int] {
+    var first = PyreonMap<String, Int>()
+    var shared: [Int] = []
+    var some = false
+    for i in 0..<names.count {
+      let name = names[i]
+      let k = (first[short[i]] ?? i)
+      let other = names[k]
+      shared.append(0)
+      if k == i {
+        first[short[i]] = i
       }
-      i = pyreonAdd(i, every)
+      if name == other {
+        continue
+      }
+      var count = 0
+      var over = pyreonAdd(name.utf16.count, 1)
+      while pyreonAdd(count, 1) < over {
+        let half = floorRatio(Double(pyreonAdd(count, over)), 2.0)
+        if pyreonSlice(name, 0, half) == pyreonSlice(other, 0, half) {
+          count = half
+        } else {
+          over = half
+        }
+      }
+      shared[k] = shared[k] > 0 ? min(shared[k], count) : count
+      some = true
     }
-    return false
+    return some ? short.map({ text in shared[(first[text] ?? 0)] }) : []
   }
 
 public func startOf(_ text: String, _ count: Int) -> String {
@@ -5502,23 +5530,32 @@ public func startOf(_ text: String, _ count: Int) -> String {
     return pyreonSlice(text, 0, cut ? pyreonSub(count, 1) : count)
   }
 
-public func cutName(_ name: String, _ count: Int, _ middle: Bool) -> String {
-    let end = middle ? floorRatio(Double(count), 2.0) : 0
-    return "\(startOf(name, pyreonSub(count, end)))...\(pyreonSlice(name, startOf(name, pyreonSub(name.utf16.count, end)).utf16.count))"
+public func cutName(_ name: String, _ count: Int, _ shared: Int) -> String {
+    let third = floorRatio(Double(count), 3.0)
+    var from = shared
+    while from > 0 && pyreonSub(shared, from) < third && Double(Array(name.utf16)[Int(pyreonSub(from, 1))]) >= 48.0 {
+      from = pyreonSub(from, 1)
+    }
+    let rest = pyreonSlice(name, startOf(name, from).utf16.count)
+    let part = startOf(rest, min(rest.utf16.count, pyreonSub(count, third)))
+    if shared == 0 || part == "" {
+      return "\(startOf(name, count))..."
+    }
+    return "\(startOf(name, min(from, pyreonSub(count, part.utf16.count))))...\(part)\(part.utf16.count < rest.utf16.count ? "..." : "")"
   }
 
-public func shortName(_ name: String, _ room: Double, _ middle: Bool, _ fontSize: Double, _ measure: (String, Double) -> Double) -> String {
+public func shortName(_ name: String, _ room: Double, _ shared: Int, _ fontSize: Double, _ measure: (String, Double) -> Double) -> String {
     var fits = 0
     var over = name.utf16.count
     while pyreonAdd(fits, 1) < over {
       let half = floorRatio(Double(pyreonAdd(fits, over)), 2.0)
-      if measure(cutName(name, half, middle), fontSize) <= room {
+      if measure(cutName(name, half, shared), fontSize) <= room {
         fits = half
       } else {
         over = half
       }
     }
-    return cutName(name, fits, middle)
+    return cutName(name, fits, shared)
   }
 
 public func labelsBelow(_ ticks: [Tick], _ every: Int, _ rotate: Double, _ y: Double, _ theme: ChartTheme) -> [PyreonDrawCmd] {
@@ -13221,7 +13258,8 @@ public func heatFrameFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize:
     let left = colNames.left
     let bottom = fontSize + 8.0 + colNames.slantH
     let plot = PyreonChartRect(x: left, y: 4.0, w: max(0.0, w - left - 4.0), h: max(0.0, h - 4.0 - bottom))
-    return HeatFrame(plot: plot, rowNames: left > before ? fitLine(grid.rows, every, left - 8.0, fontSize, measure).names : rows.names, everyRow: pyreonMul(every, fitRows(count, plot.h * Double(every), fontSize)), colNames: colNames)
+    let wider = fitLine(grid.rows, every, left - 8.0, fontSize, measure)
+    return HeatFrame(plot: plot, rowNames: wider.room > left - 8.0 ? rows.names : wider.names, everyRow: pyreonMul(every, fitRows(count, plot.h * Double(every), fontSize)), colNames: colNames)
   }
 
 public func heatPlotFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: Double, _ measure: @escaping (String, Double) -> Double) -> PyreonChartRect { heatFrameFor(grid, w, h, fontSize, measure).plot }

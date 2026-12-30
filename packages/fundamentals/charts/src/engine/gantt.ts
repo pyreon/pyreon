@@ -108,7 +108,7 @@ export interface GanttRange {
 
 export interface GanttOptions {
   rowHeight?: Double | undefined
-  /** Max label column width as a fraction of the box; default 0.35. A longer task name ends in an ellipsis. */
+  /** Max label column width as a fraction of the box; default 0.35. A longer task name is cut. Up to half as much again where two names would look the same. */
   labelFraction?: Double | undefined
   fontSize?: Double | undefined
   labelColor?: string | undefined

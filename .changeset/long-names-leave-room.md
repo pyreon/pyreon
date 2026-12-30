@@ -9,7 +9,7 @@ Long names in a chart no longer lie over each other, and no longer push the bars
 
 - Two long names beside each other slant (or are left out, with `xLabels="thin"`), also when the other names are short. They were drawn over one another.
 - Names beside a `horizontal` chart take 40 percent of its width at most, and slanted names 40 percent of the height. A longer name ends in `...`. The tooltip and the table for screen readers keep the whole name.
-- Different names stay different: names that begin the same are cut in the middle (`Produ...ine 7`), and names that differ only in their middle get more room.
+- Names that begin the same are cut before the word that differs too: `Production...7`, `https:...104/reviews...`. Where two different names would still look the same, they take up to 60 percent of the chart. Past that the bars win.
 - Names of a boxplot and of `candlestickToSvg` slant as in every other chart.
 - The same holds for the rows and columns of a heatmap.
 - Task names of a Gantt chart end before the bars; they ran over them. A row of `layoutGantt` holds the drawn text in `shortLabel`; `label` is still the whole name.

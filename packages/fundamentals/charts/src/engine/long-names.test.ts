@@ -126,6 +126,12 @@ describe('names on an axis fit as pairs of neighbours', () => {
     expect(step - l.plot.w / 200).toBeLessThan(measure('Warehouse', size) + 6)
   })
 
+  it('a long last name is seen in a long row, also when no sample holds it', () => {
+    const row = Array.from({ length: 99 }, () => 'A')
+    expect(layoutChart(specOf([...row, 'A'], 2000), measure).xLabelRotate).toBe(0)
+    expect(layoutChart(specOf([...row, 'A rather long name'], 2000), measure).xLabelRotate).toBe(-45)
+  })
+
   it('numbers are compared by their own places', () => {
     const at = [1_000_000, 1_250_000, 1_500_000, 1_750_000, 2_000_000]
     const spec: ChartSpec = { ...specOf([], 420), series: resolveMarks(at, [line<number>((v) => v)]), xValues: at, xTicks: 8, xFormat: (v) => `${v} EUR` }
@@ -261,7 +267,7 @@ describe('a cut never makes two different names equal', () => {
   const drawings: [string, string[], (names: string[]) => DrawCmd[]][] = [
     ['slanted', lines, (names) => slanted(renderChart(specOf(names, 320, { height: 160 }), measure))],
     ['slanted days', days, (names) => slanted(renderChart(specOf(names, 320, { height: 100 }), measure))],
-    ['slanted, in a very low chart', ['Warehouse', 'Support', 'Payments', 'Logistics'], (names) => slanted(renderChart(specOf(names, 240, { height: 40 }), measure))],
+    ['slanted, in a very low chart', ['Warehouse', 'Support', 'Payments', 'Logistics'], (names) => slanted(renderChart(specOf(names, 240, { height: 60 }), measure))],
     ['beside the bars', lines, (names) => beside(renderChart(specOf(names, 160, { horizontal: true }), measure))],
     ['columns of a heatmap', lines, (names) => slanted(heat(names, names.map(() => 'Mon'), 320, 160))],
     ['rows of a heatmap', lines, (names) => beside(heat(names.map(() => 'Mon'), names, 160, 200))],
@@ -278,17 +284,38 @@ describe('a cut never makes two different names equal', () => {
   })
 
   it('names that differ at their ends keep start and end, and the plot keeps its room', () => {
-    expect(slanted(renderChart(specOf(days, 320, { height: 100 }), measure)).slice(0, 2).map((c) => c.text)).toEqual(['2026...-01', '2026...-02'])
+    expect(slanted(renderChart(specOf(days, 320, { height: 100 }), measure)).slice(0, 2).map((c) => c.text)).toEqual(['2026-...01', '2026-...02'])
     expect(layoutChart(specOf(lines, 160, { horizontal: true }), measure).plot.x).toBeCloseTo(160 * 0.4 + 10, 9)
     // Where the starts are enough, the names are cut at their ends.
     expect(beside(renderChart(specOf(customers, 320, { horizontal: true }), measure)).some((c) => /\.\.\.\S/.test(c.text))).toBe(false)
   })
 
-  it('names that differ in the middle take more room, but not more than they need', () => {
-    const { plot } = layoutChart(specOf(inside, 240, { horizontal: true }), measure)
-    expect(plot.x).toBeGreaterThan(240 * 0.4 + 10)
-    // The shortest cut that shows the number, and a fifth more at most.
-    expect(plot.x).toBeLessThan(measure('The warehouse of customer 0...', size) * 1.2 + 10)
+  it('names that differ in the middle show the word that differs, and the plot keeps its room', () => {
+    const links = Array.from({ length: 6 }, (_, i) => `https://shop.example.com/en/products/garden/${100 + i}/reviews-and-questions-of-customers`)
+    const flat = specOf(links, 320, { horizontal: true })
+    expect(layoutChart(flat, measure).plot.x).toBeCloseTo(320 * 0.4 + 10, 9)
+    for (const [i, c] of beside(renderChart(flat, measure)).entries()) expect(c.text).toMatch(new RegExp(`^https:.*\\.\\.\\.10${i}/.*\\.\\.\\.$`))
+    const upright = layoutChart(specOf(links, 320, { height: 240 }), measure)
+    expect(upright.xLabelRotate).toBe(-45)
+    expect(upright.plot.h).toBeGreaterThan(240 * 0.4)
+  })
+
+  it('names that differ in two places take up to 60 percent, and look the same where that is not enough', () => {
+    const groups = (between: string, after = ''): string[] => ['north', 'south'].flatMap((side) => [1, 2, 3].map((i) => `Customers of the ${side} ${between} ${i}, all of the articles${after}`))
+    const near = specOf(groups('region, shop'), 420, { horizontal: true })
+    expect(new Set(beside(renderChart(near, measure)).map((c) => c.text)).size).toBe(6)
+    expect(layoutChart(near, measure).plot.x).toBeCloseTo(420 * 0.6 + 10, 9)
+    const far = specOf(groups('region and of all the shops that belong to it, shop', ' that they bought there in the last two years'), 420, { horizontal: true })
+    expect(new Set(beside(renderChart(far, measure)).map((c) => c.text)).size).toBeLessThan(6)
+    expect(layoutChart(far, measure).plot.x).toBeCloseTo(420 * 0.4 + 10, 9)
+  })
+
+  it('5,000 long names are compared in one pass', () => {
+    let reads = 0
+    const tasks = Array.from({ length: 5000 }, (_, i) => ({ id: String(i), name: `Installation of the machine in production hall number ${i}`, start: '2026-12-01', end: '2026-12-20' }))
+    const { rows } = layoutGantt(tasks, { x: 0, y: 0, w: 800, h: 5000 * 24 }, undefined, (text, fontSize) => { reads++; return measure(text, fontSize) })
+    expect(new Set(rows.map((r) => r.shortLabel)).size).toBe(5000)
+    expect(reads).toBeLessThan(5000 * 25)
   })
 
   it('names that are equal from the start take no room for it', () => {
@@ -308,17 +335,21 @@ it('a shortened name takes its room, and is not cut through an emoji', () => {
   // Widths as uneven as those of a real font.
   const uneven = (text: string): number => [...text].reduce((w, c) => w + ('il.,\' '.includes(c) ? 3 : 'mwMW🚀'.includes(c) ? 10 : 6), 0)
   for (const name of [...customers, 'Team 🚀🚀🚀 rockets and others 🚀🚀🚀🚀', 'illimitable illicit illnesses, mmm wwww MMM', 'mmm wwww MMM illimitable illicit illnesses']) {
-    for (const middle of [false, true]) {
-      for (let room = 12; room < uneven(name); room++) {
-        const got = shortName(name, room, middle, 11, uneven)
-        const [start, end] = got.split('...') as [string, string]
+    // At its end, and before each of its characters as if another name differed there.
+    for (let shared = 0; shared < name.length; shared++) {
+      for (let room = 12; room < uneven(name); room += shared === 0 ? 1 : 7) {
+        const got = shortName(name, room, shared, 11, uneven)
+        const [start, part] = got.split('...') as [string, string]
         expect(uneven(got), `${got} in ${room}`).toBeLessThanOrEqual(room)
         expect(got.isWellFormed(), got).toBe(true)
-        expect(name.startsWith(start) && name.endsWith(end), got).toBe(true)
-        expect(middle ? Math.abs(start.length - end.length) : end.length, got).toBeLessThanOrEqual(middle ? 2 : 0)
+        expect(name.startsWith(start), got).toBe(true)
+        if (part === '') continue
+        const from = name.lastIndexOf(part, shared)
+        expect(from, `${got} shows what differs at ${shared}`).toBeGreaterThanOrEqual(start.length)
+        expect(from + part.length).toBeGreaterThan(shared)
       }
-      // The next character is 10 px at most, and an emoji is dropped whole.
-      if (uneven(name) > 100) expect(uneven(shortName(name, 100, middle, 11, uneven))).toBeGreaterThanOrEqual(middle ? 80 : 90)
+      // The next character is 10 px at most, an emoji is dropped whole, and a second ellipsis takes 9.
+      if (uneven(name) > 100) expect(uneven(shortName(name, 100, shared, 11, uneven))).toBeGreaterThanOrEqual(shared === 0 ? 90 : 75)
     }
   }
 })

@@ -2349,7 +2349,7 @@ fun fitNames(row: NameRow, measure: (String, Double) -> Double): NameFit {
       return slantNames(row, measure)
     }
     val sample = fitLine(row.names, if (n < SAMPLED_FROM) 1L else floorRatio((n).toDouble(), 40.0), WHOLE, row.fontSize, measure)
-    if (row.mode == "auto" && !standUpright(row, sample)) {
+    if (row.mode == "auto" && !standUpright(row, sample, measure)) {
       return slantNames(row, measure)
     }
     var every = 1L
@@ -2377,13 +2377,13 @@ fun standApart(row: NameRow, sample: NameLine, every: Long): Boolean {
     return true
   }
 
-fun standUpright(row: NameRow, sample: NameLine): Boolean {
+fun standUpright(row: NameRow, sample: NameLine, measure: (String, Double) -> Double): Boolean {
     val n = row.names.length
     if (n < 2L) {
       return true
     }
     val band = row.room / (n).toDouble()
-    return standApart(row, sample, 1L) && sample.widths[0] <= band + row.left * 2.0 && sample.widths[(pyreonSub(sample.widths.length, 1L)).toInt()] <= band + row.right * 2.0
+    return standApart(row, sample, 1L) && sample.widths[0] <= band + row.left * 2.0 && measure(row.names[(pyreonSub(n, 1L)).toInt()], row.fontSize) <= band + row.right * 2.0
   }
 
 fun slantNames(row: NameRow, measure: (String, Double) -> Double): NameFit {
@@ -2414,45 +2414,73 @@ fun slantNames(row: NameRow, measure: (String, Double) -> Double): NameFit {
   }
 
 fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, measure: (String, Double) -> Double): NameLine {
+    val drawn: MutableList<String> = mutableListOf()
     val widths: MutableList<Double> = mutableListOf()
+    var shared: MutableList<Long> = mutableListOf()
     var widest = 0.0
     var next = 0L
     while (next < names.length) {
       val width = measure(names[(next).toInt()], fontSize)
+      drawn.add(names[(next).toInt()])
       widths.add(width)
+      shared.add(0L)
       if (width > widest) {
         widest = width
       }
       next = pyreonAdd(next, every)
     }
-    var length = room
-    var middle = false
-    while (length < widest) {
-      val short = names.mapIndexed({ pyreonIdx, name -> val i = pyreonIdx.toLong(); (if (pyreonRem(i, every) == 0L && measure(name, fontSize) > length) shortName(name, length, middle, fontSize, measure) else name) })
-      if (!sameNames(names, short, every)) {
-        return NameLine(names = short, widths = widths, room = length)
-      }
-      if (middle) {
-        length = Math.max(length, fontSize) * 1.2
-      }
-      middle = !middle
+    if (widest <= room) {
+      return NameLine(names = names, widths = widths, room = widest)
     }
-    return NameLine(names = names, widths = widths, room = widest)
+    var line = drawn
+    var length = room
+    for (round in 0L until 8L) {
+      val before = shared
+      val limit = if (round < 4L) room else room * 1.5
+      val short = drawn.mapIndexed({ pyreonIdx, name -> val i = pyreonIdx.toLong(); (if (widths[(i).toInt()] > limit) shortName(name, limit, before[(i).toInt()], fontSize, measure) else name) })
+      val alike = sharedStarts(drawn, short)
+      if (round < 4L || alike.length == 0L) {
+        line = short
+        length = limit
+      }
+      if (alike.length == 0L) {
+        break
+      }
+      shared = (before.mapIndexed({ pyreonIdx, count -> val i = pyreonIdx.toLong(); (if (alike[(i).toInt()] > 0L) alike[(i).toInt()] else count) })).toMutableList()
+    }
+    val fitted = line
+    return NameLine(names = if (every == 1L) fitted else names.mapIndexed({ pyreonIdx, name -> val i = pyreonIdx.toLong(); (if (pyreonRem(i, every) == 0L) fitted[(floorRatio((i).toDouble(), (every).toDouble())).toInt()] else name) }), widths = widths, room = length)
   }
 
-fun sameNames(names: List<String>, short: List<String>, every: Long): Boolean {
-    var i = every
-    while (i < names.length) {
-      var k = 0L
-      while (k < i) {
-        if (short[(i).toInt()] == short[(k).toInt()] && names[(i).toInt()] != names[(k).toInt()]) {
-          return true
-        }
-        k = pyreonAdd(k, every)
+fun sharedStarts(names: List<String>, short: List<String>): List<Long> {
+    val first = mutableMapOf<String, Long>()
+    val shared: MutableList<Long> = mutableListOf()
+    var some = false
+    for (i in 0L until names.length) {
+      val name = names[(i).toInt()]
+      val k = (first[short[(i).toInt()]] ?: i)
+      val other = names[(k).toInt()]
+      shared.add(0L)
+      if (k == i) {
+        first[short[(i).toInt()]] = i
       }
-      i = pyreonAdd(i, every)
+      if (name == other) {
+        continue
+      }
+      var count = 0L
+      var over = pyreonAdd(name.length.toLong(), 1L)
+      while (pyreonAdd(count, 1L) < over) {
+        val half = floorRatio((pyreonAdd(count, over)).toDouble(), 2.0)
+        if (pyreonSlice(name, 0L, half) == pyreonSlice(other, 0L, half)) {
+          count = half
+        } else {
+          over = half
+        }
+      }
+      shared[(k).toInt()] = if (shared[(k).toInt()] > 0L) Math.min(shared[(k).toInt()], count) else count
+      some = true
     }
-    return false
+    return if (some) short.map({ text -> shared[((first[text] ?: 0L)).toInt()] }) else listOf()
   }
 
 fun startOf(text: String, count: Long): String {
@@ -2460,23 +2488,32 @@ fun startOf(text: String, count: Long): String {
     return pyreonSlice(text, 0L, if (cut) pyreonSub(count, 1L) else count)
   }
 
-fun cutName(name: String, count: Long, middle: Boolean): String {
-    val end = if (middle) floorRatio((count).toDouble(), 2.0) else 0L
-    return "${startOf(name, pyreonSub(count, end))}...${pyreonSlice(name, startOf(name, pyreonSub(name.length.toLong(), end)).length.toLong())}"
+fun cutName(name: String, count: Long, shared: Long): String {
+    val third = floorRatio((count).toDouble(), 3.0)
+    var from = shared
+    while (from > 0L && pyreonSub(shared, from) < third && name[(pyreonSub(from, 1L)).toInt()].code.toDouble() >= 48.0) {
+      from = pyreonSub(from, 1L)
+    }
+    val rest = pyreonSlice(name, startOf(name, from).length.toLong())
+    val part = startOf(rest, Math.min(rest.length.toLong(), pyreonSub(count, third)))
+    if (shared == 0L || part == "") {
+      return "${startOf(name, count)}..."
+    }
+    return "${startOf(name, Math.min(from, pyreonSub(count, part.length.toLong())))}...${part}${if (part.length.toLong() < rest.length.toLong()) "..." else ""}"
   }
 
-fun shortName(name: String, room: Double, middle: Boolean, fontSize: Double, measure: (String, Double) -> Double): String {
+fun shortName(name: String, room: Double, shared: Long, fontSize: Double, measure: (String, Double) -> Double): String {
     var fits = 0L
     var over = name.length.toLong()
     while (pyreonAdd(fits, 1L) < over) {
       val half = floorRatio((pyreonAdd(fits, over)).toDouble(), 2.0)
-      if (measure(cutName(name, half, middle), fontSize) <= room) {
+      if (measure(cutName(name, half, shared), fontSize) <= room) {
         fits = half
       } else {
         over = half
       }
     }
-    return cutName(name, fits, middle)
+    return cutName(name, fits, shared)
   }
 
 fun labelsBelow(ticks: List<Tick>, every: Long, rotate: Double, y: Double, theme: ChartTheme): List<PyreonDrawCmd> {
@@ -10186,7 +10223,8 @@ fun heatFrameFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure
     val left = colNames.left
     val bottom = fontSize + 8.0 + colNames.slantH
     val plot = PyreonChartRect(x = left, y = 4.0, w = Math.max(0.0, w - left - 4.0), h = Math.max(0.0, h - 4.0 - bottom))
-    return HeatFrame(plot = plot, rowNames = if (left > before) fitLine(grid.rows, every, left - 8.0, fontSize, measure).names else rows.names, everyRow = pyreonMul(every, fitRows(count, plot.h * (every).toDouble(), fontSize)), colNames = colNames)
+    val wider = fitLine(grid.rows, every, left - 8.0, fontSize, measure)
+    return HeatFrame(plot = plot, rowNames = if (wider.room > left - 8.0) rows.names else wider.names, everyRow = pyreonMul(every, fitRows(count, plot.h * (every).toDouble(), fontSize)), colNames = colNames)
   }
 
 fun heatPlotFor(grid: HeatGrid, w: Double, h: Double, fontSize: Double, measure: (String, Double) -> Double): PyreonChartRect = heatFrameFor(grid, w, h, fontSize, measure).plot

@@ -79,11 +79,12 @@ export function heatFrameFor(grid: HeatGrid, w: Double, h: Double, fontSize: Dou
   const left = colNames.left
   const bottom = fontSize + 8.0 + colNames.slantH
   const plot: Rect = { x: left, y: 4.0, w: Math.max(0.0, w - left - 4.0), h: Math.max(0.0, h - 4.0 - bottom) }
+  // Slanted names under the plot move it to the right: the names of the rows use that room too.
+  const wider = fitLine(grid.rows, every, left - 8.0, fontSize, measure)
 
   return {
     plot,
-    // Slanted names under the plot move it to the right: the names of the rows use that room too.
-    rowNames: left > before ? fitLine(grid.rows, every, left - 8.0, fontSize, measure).names : rows.names,
+    rowNames: wider.room > left - 8.0 ? rows.names : wider.names,
     // They also take height, so more rows may be left out: of the ones that are fitted, every second or third is drawn.
     everyRow: every * fitRows(count, plot.h * Number(every), fontSize),
     colNames,

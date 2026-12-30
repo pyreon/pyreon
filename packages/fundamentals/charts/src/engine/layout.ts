@@ -218,7 +218,7 @@ export function fitNames(row: NameRow, measure: MeasureText): NameFit {
   const crowded = n > 1 && row.room <= LABEL_GAP * Number(n)
   if ((row.mode === 'rotate' && n > 0) || (row.mode === 'auto' && crowded)) return slantNames(row, measure)
   const sample = fitLine(row.names, n < SAMPLED_FROM ? 1 : floorRatio(Number(n), 40.0), WHOLE, row.fontSize, measure)
-  if (row.mode === 'auto' && !standUpright(row, sample)) return slantNames(row, measure)
+  if (row.mode === 'auto' && !standUpright(row, sample, measure)) return slantNames(row, measure)
   let every = 1
   while (row.mode === 'thin' && every < n && !standApart(row, sample, every)) every = every + 1
 
@@ -246,12 +246,12 @@ function standApart(row: NameRow, sample: NameLine, every: number): boolean {
 }
 
 /** Whether all names of bands have room upright: beside each other, and the outer two inside the chart. */
-function standUpright(row: NameRow, sample: NameLine): boolean {
+function standUpright(row: NameRow, sample: NameLine, measure: MeasureText): boolean {
   const n = row.names.length
   if (n < 2) return true
   const band = row.room / Number(n)
 
-  return standApart(row, sample, 1) && sample.widths[0]! <= band + row.left * 2.0 && sample.widths[sample.widths.length - 1]! <= band + row.right * 2.0
+  return standApart(row, sample, 1) && sample.widths[0]! <= band + row.left * 2.0 && measure(row.names[n - 1]!, row.fontSize) <= band + row.right * 2.0
 }
 
 /**
@@ -308,45 +308,72 @@ export interface NameLine {
 }
 
 /**
- * Every k-th name, in lines of `room` pixels. Names that are longer are cut at
- * their end, or in the middle where two different names would look the same
- * without their ends. Where they still would, the lines are longer.
+ * Every k-th name, in lines of `room` pixels. A longer name is cut at its end.
+ * Where two different names would look the same then, they are cut before the
+ * place where they differ too, and where that is not enough, the lines are up
+ * to half as long again.
  */
 export function fitLine(names: string[], every: number, room: Double, fontSize: Double, measure: MeasureText): NameLine {
+  const drawn: string[] = []
   const widths: Double[] = []
+  // How much of each name others share that look the same.
+  let shared: number[] = []
   let widest = 0.0
   let next = 0
   while (next < names.length) {
     const width = measure(names[next]!, fontSize)
+    drawn.push(names[next]!)
     widths.push(width)
+    shared.push(0)
     if (width > widest) widest = width
     next = next + every
   }
+  if (widest <= room) return { names, widths, room: widest }
+  let line = drawn
   let length = room
-  let middle = false
-  while (length < widest) {
-    const short = names.map((name, i) => (i % every === 0 && measure(name, fontSize) > length ? shortName(name, length, middle, fontSize, measure) : name))
-    if (!sameNames(names, short, every)) return { names: short, widths, room: length }
-    if (middle) length = Math.max(length, fontSize) * 1.2
-    middle = !middle
+  // Names in groups, and groups in these, take a round each.
+  for (let round = 0; round < 8; round++) {
+    const before = shared
+    const limit = round < 4 ? room : room * 1.5
+    const short = drawn.map((name, i) => (widths[i]! > limit ? shortName(name, limit, before[i]!, fontSize, measure) : name))
+    const alike = sharedStarts(drawn, short)
+    if (round < 4 || alike.length === 0) {
+      line = short
+      length = limit
+    }
+    if (alike.length === 0) break
+    shared = before.map((count, i) => (alike[i]! > 0 ? alike[i]! : count))
   }
+  const fitted = line
 
-  return { names, widths, room: widest }
+  return { names: every === 1 ? fitted : names.map((name, i) => (i % every === 0 ? fitted[floorRatio(Number(i), Number(every))]! : name)), widths, room: length }
 }
 
-/** Whether two different names of those that are drawn became the same text. */
-function sameNames(names: string[], short: string[], every: number): boolean {
-  let i = every
-  while (i < names.length) {
-    let k = 0
-    while (k < i) {
-      if (short[i]! === short[k]! && names[i]! !== names[k]!) return true
-      k = k + every
+/** For each name that looks like a different one: how many code units these names share at their start. Empty when there is none. */
+function sharedStarts(names: string[], short: string[]): number[] {
+  // The first name with each text, and at its place how much the others share with it.
+  const first = new Map<string, number>()
+  const shared: number[] = []
+  let some = false
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i]!
+    const k = first.get(short[i]!) ?? i
+    const other = names[k]!
+    shared.push(0)
+    if (k === i) first.set(short[i]!, i)
+    if (name === other) continue
+    let count = 0
+    let over = name.length + 1
+    while (count + 1 < over) {
+      const half = floorRatio(Number(count + over), 2.0)
+      if (name.slice(0, half) === other.slice(0, half)) count = half
+      else over = half
     }
-    i = i + every
+    shared[k] = shared[k]! > 0 ? Math.min(shared[k]!, count) : count
+    some = true
   }
 
-  return false
+  return some ? short.map((text) => shared[first.get(text) ?? 0]!) : []
 }
 
 /** The first `count` code units of a text, or one less: an emoji takes two, and the first of them alone is not a character. */
@@ -356,25 +383,34 @@ export function startOf(text: string, count: number): string {
   return text.slice(0, cut ? count - 1 : count)
 }
 
-/** `count` code units of a name with an ellipsis behind them, or in the middle of them. */
-function cutName(name: string, count: number, middle: boolean): string {
-  const end = middle ? floorRatio(Number(count), 2.0) : 0
+/**
+ * `count` code units of a name with an ellipsis: its start, or two parts of it
+ * when other names share the first `shared` units. The second part begins with
+ * the word in which they differ.
+ */
+function cutName(name: string, count: number, shared: number): string {
+  const third = floorRatio(Number(count), 3.0)
+  let from = shared
+  // The characters between the words of a name, a link or a date come before the digits and letters.
+  while (from > 0 && shared - from < third && name.charCodeAt(from - 1) >= 48.0) from = from - 1
+  const rest = name.slice(startOf(name, from).length)
+  const part = startOf(rest, Math.min(rest.length, count - third))
+  if (shared === 0 || part === '') return `${startOf(name, count)}...`
 
-  // The end begins where a start would stop, so no emoji is cut there either.
-  return `${startOf(name, count - end)}...${name.slice(startOf(name, name.length - end).length)}`
+  return `${startOf(name, Math.min(from, count - part.length))}...${part}${part.length < rest.length ? '...' : ''}`
 }
 
-/** As much of a name as fits into `room` with an ellipsis. */
-export function shortName(name: string, room: Double, middle: boolean, fontSize: Double, measure: MeasureText): string {
+/** As much of a name as fits into `room` with an ellipsis; `shared` as in `cutName`. */
+export function shortName(name: string, room: Double, shared: number, fontSize: Double, measure: MeasureText): string {
   let fits = 0
   let over = name.length
   while (fits + 1 < over) {
     const half = floorRatio(Number(fits + over), 2.0)
-    if (measure(cutName(name, half, middle), fontSize) <= room) fits = half
+    if (measure(cutName(name, half, shared), fontSize) <= room) fits = half
     else over = half
   }
 
-  return cutName(name, fits, middle)
+  return cutName(name, fits, shared)
 }
 
 /**

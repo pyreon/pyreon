@@ -446,9 +446,9 @@ iOS and Android as a literal.
   Since 0.63, `auto` and `thin` look at each two neighbours: a short label no longer
   counts as room for a long one. Names take 40 percent of the chart at most, of its
   height when they are slanted and of its width beside the plot, and a longer name
-  ends in `...`. Names that begin the same are cut in the middle (`Produ...ine 7`), so
-  different names never look the same; names that differ only in their middle get more
-  room. The tooltip and the accessible table keep the whole name.
+  ends in `...`. Names that begin the same are cut before the word that differs too:
+  `Production...7`, `https:...104/reviews...`. Where two names would still look the same,
+  they take up to 60 percent, and past that the bars win. The tooltip and the accessible table keep the whole name.
 - **Locale** — `locale="de-DE"` formats numbers (and, under a time axis, the
   dates) through `Intl` on every surface: `1.234,5`, `12. Mär.`. An explicit
   `format` / `xFormat` wins; `registerLocale` refines what Intl produces.
