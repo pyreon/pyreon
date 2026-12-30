@@ -20,7 +20,7 @@
 
 import { bodyReturnsValue } from './async-function'
 import { isSignalWrite } from './callback-body'
-import { completedBody, runsOffEnd } from './function-results'
+import { completedBody, runsOffEnd, unsureEndWarning } from './function-results'
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
@@ -536,7 +536,8 @@ export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): 
   for (const d of local) {
     if (d.kind !== 'function') continue
     if (d.returnType !== undefined && d.returnType.kind !== 'unknown') continue
-    const inferred = bodyReturnsValue(d.body) ? inferReturnType(d.params, d.body, ctx) : NO_RESULT
+    // An async function without a value still gives a promise.
+    const inferred = bodyReturnsValue(d.body) || d.async === true ? inferReturnType(d.params, d.body, ctx) : NO_RESULT
     if (isKnownResult(inferred)) map.set(d.name, inferred)
   }
   ctx.helperReturns = map
@@ -925,7 +926,7 @@ export function givesNothing(e: ExprIR, ctx: InferenceCtx): boolean {
 }
 
 /** The returned expressions of a body that have no value ({@link givesNothing}). */
-export function returnedNothing(params: readonly { name: string; type: TypeIR }[], body: readonly StatementIR[], ctx: InferenceCtx): ReadonlySet<ExprIR> {
+function returnedNothing(params: readonly { name: string; type: TypeIR }[], body: readonly StatementIR[], ctx: InferenceCtx): ReadonlySet<ExprIR> {
   const nothing = new Set<ExprIR>()
   const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals), objectLocals: new Map(ctx.objectLocals) }
   for (const p of params) scratch.locals.set(p.name, p.type)
@@ -948,7 +949,28 @@ export function settledArrow(e: Extract<ExprIR, { kind: 'arrow' }>, ctx: Inferen
   if (params.some((p) => p.type.kind === 'unknown')) return undefined
   const result = e.returnAnnot !== undefined && e.returnAnnot.kind !== 'unknown' ? e.returnAnnot : inferReturnType(params, e.stmts, ctx)
 
-  return { result, body: completedBody(e.stmts, result, returnedNothing(params, e.stmts, ctx)) }
+  return { result, body: bodyOfFunction(params, e.stmts, result, ctx) }
+}
+
+/** The kinds of a type that is a value and never `null` or `undefined`. */
+const VALUES: ReadonlySet<TypeIR['kind']> = new Set(['number', 'string', 'boolean', 'array', 'map', 'set', 'object', 'function'])
+
+/** Whether a value of type `t` is proven never to be `null` or `undefined`. A name says so where its declaration is known. */
+function isAlwaysThere(t: TypeIR, ctx: InferenceCtx): boolean {
+  if (t.kind === 'typeRef') return ctx.structs.has(t.name) || ctx.enums?.cases.has(t.name) === true
+
+  return t.kind === 'union' ? t.branches.every((branch) => isAlwaysThere(branch, ctx)) : VALUES.has(t.kind)
+}
+
+/** `stmts`, the body of a function that gives `type`, as its native function needs it. */
+export const bodyOfFunction = (params: readonly { name: string; type: TypeIR }[], stmts: readonly StatementIR[], type: TypeIR, ctx: InferenceCtx): StatementIR[] =>
+  completedBody(stmts, { type, isAlwaysThere: isAlwaysThere(type, ctx), nothing: returnedNothing(params, stmts, ctx) })
+
+/** What to say about a function whose end is left open ({@link unsureEndWarning}); `undefined` where it is settled. */
+export function unsureEnd(name: string, stmts: readonly StatementIR[], type: TypeIR, ctx: InferenceCtx): string | undefined {
+  if (type.kind !== 'typeRef' || isAlwaysThere(type, ctx) || !runsOffEnd(stmts)) return undefined
+
+  return unsureEndWarning(name, type.name)
 }
 
 /**

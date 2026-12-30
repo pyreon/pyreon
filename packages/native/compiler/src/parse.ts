@@ -3175,8 +3175,8 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
   const topLevelReturns = decl.body.filter(
     (s): s is Extract<StatementIR, { kind: 'return' }> => s.kind === 'return',
   )
-  // Without a `return` at the top level, no JSX anywhere tells a helper (`(s) => { say(s) }`) from a component.
-  if (topLevelReturns.length === 0 && astContainsJsx(arrow.body)) return false
+  // Without a `return` at the top level, a small letter and no JSX anywhere tell a helper (`(s) => { say(s) }`) from a component.
+  if (topLevelReturns.length === 0 && (!startsSmall(d.id.name as string) || astContainsJsx(arrow.body))) return false
   if (topLevelReturns.some((r) => r.expr !== undefined && returnContainsJsx(r.expr))) return false
   // Returns views some other way (`xs.map((s) => <Text>{s}</Text>)`): no value helper and no closure can hold that
   // natively, so it is not emitted, and named; its calls render nothing with their own warning.
@@ -4107,14 +4107,16 @@ function collectPatternNames(pattern: AnyNode | undefined, out: Set<string>): vo
   }
 }
 
+/** Whether `name` begins with a small letter: one with a capital letter is a component by convention. */
+const startsSmall = (name: string): boolean => name.charAt(0) !== name.charAt(0).toUpperCase()
+
 /**
  * A top-level function that returns no value: a lowercase name (a PascalCase one is a component by convention, and one
  * with no return is a component missing its JSX, which keeps its warning), no JSX anywhere in the body, and no
  * `return` carrying a value in its own body (a bare `return;` is fine; nested functions' returns are theirs).
  */
 function isVoidHelper(fn: AnyNode, name: string): boolean {
-  const first = name.charAt(0)
-  if (first !== first.toLowerCase() || first === first.toUpperCase()) return false
+  if (!startsSmall(name)) return false
   if (astContainsJsx(fn.body)) return false
   let valueReturn = false
   const visit = (node: unknown): void => {

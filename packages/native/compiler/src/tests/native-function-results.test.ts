@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { NO_CASE_MATCHES } from '../function-results'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { jvmPath } from './differential-harness'
 import { transform } from './first-party-plugins'
@@ -175,5 +176,33 @@ describe('a function that gives a value on some paths only', () => {
 
   it.skipIf(!isKotlincAvailable() || jvmPath() === undefined)('in Kotlin', () => {
     expect(pressInKotlin(SRC)).toEqual(web)
+  })
+})
+
+describe.each(['swift', 'kotlin'] as const)('what is not known about a function keeps its plain form, on %s', (target) => {
+  const emitted = (top: string) => transform(`${top}\nexport function App() { return <Text>x</Text> }`, { target })
+  const pick = (type: string): string => `function pick(k: string): ${type} { switch (k) { case 'a': return 'x' } }`
+
+  it.each([
+    ['imported from a file that is not read', `import type { Maybe } from './types'\n${pick('Maybe')}`, 'Maybe'],
+    ['of another type', `type Opt<T> = T | undefined\n${pick('Opt<string>')}`, 'Opt'],
+  ])('a result type %s: the end stays open and is named', (_what, src, name) => {
+    const { code, warnings } = emitted(src)
+
+    expect(code).not.toContain(NO_CASE_MATCHES)
+    expect(warnings).toContainEqual(expect.stringContaining(`function \`pick\` does not \`return\` on every path, and its result type \`${name}\` is declared nowhere`))
+  })
+
+  it('a result type that is a value: an unknown case reports itself', () => {
+    const { code, warnings } = emitted(pick('string'))
+
+    expect(code).toContain(NO_CASE_MATCHES)
+    expect(warnings).toEqual([])
+  })
+
+  it('an arrow with a capital letter and no JSX is no helper', () => {
+    const { code } = emitted(`const Gate = (props: { on: boolean; name: string }) => { if (props.on) { console.log(props.name) } }`)
+
+    expect(code).not.toMatch(/fun[c]? Gate\((_ )?props/)
   })
 })

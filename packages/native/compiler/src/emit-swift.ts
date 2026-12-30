@@ -12,8 +12,8 @@ import { madeElement, madeIdentifier } from './binding'
 import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
-import { completedBody, givesAbsent, NO_CASE_MATCHES } from './function-results'
-import { helperResults, returnedNothing, settledArrow } from './infer-type'
+import { givesAbsent, NO_CASE_MATCHES } from './function-results'
+import { bodyOfFunction, helperResults, settledArrow, unsureEnd } from './infer-type'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
@@ -4547,7 +4547,9 @@ function emitSwiftFunctionIn(
     // value-consts emit as (`if step < steps.count` where `const steps = […]`
     // → "cannot find 'steps' in scope"). Same inline the computed path uses.
     const statements = inlineValueConstsInStmts(d.body)
-    const inlinedBody = isAsync ? statements : completedBody(statements, returnType, returnedNothing(d.params, statements, inferCtx ?? _activeInferCtx))
+    const inlinedBody = isAsync ? statements : bodyOfFunction(d.params, statements, returnType, inferCtx ?? _activeInferCtx)
+    const unsure = isAsync ? undefined : unsureEnd(d.name, statements, returnType, inferCtx ?? _activeInferCtx)
+    if (unsure !== undefined) _pushSwiftEmitWarning(unsure)
     // Seed this function's LOCAL `const`/`let` types into the infer ctx so a
     // later type-dependent emit in the body resolves them — the named-handler
     // analog of the inline-handler seeding in emitSwiftAction. Restored after.

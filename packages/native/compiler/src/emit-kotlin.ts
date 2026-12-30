@@ -9,8 +9,8 @@ import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope
 import { describeAccess, freshArrayCall } from './value-alias'
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
-import { completedBody, NO_CASE_MATCHES } from './function-results'
-import { helperResults, returnedNothing, settledArrow } from './infer-type'
+import { NO_CASE_MATCHES } from './function-results'
+import { bodyOfFunction, helperResults, settledArrow, unsureEnd } from './infer-type'
 import { leftEarly, withNamedContinue } from './switch-lowering'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
@@ -3471,7 +3471,9 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
   // type-dependent emit in the body resolves them (named-handler analog of the
   // inline seeding in emitKotlinAction). Restored after. Mirror of the Swift
   // function-decl seeding.
-  const body = completedBody(d.body, blockRet, returnedNothing(d.params, d.body, _kotlinExprInferCtx))
+  const body = bodyOfFunction(d.params, d.body, blockRet, _kotlinExprInferCtx)
+  const unsure = unsureEnd(d.name, d.body, blockRet, _kotlinExprInferCtx)
+  if (unsure !== undefined) _pushKotlinEmitWarning(unsure)
   const savedLocals = seedHandlerLocals(body, _kotlinExprInferCtx)
   const bodyLines = emitKotlinStmtLines(body, 4, ctx).join('\n')
   _kotlinExprInferCtx.locals = savedLocals

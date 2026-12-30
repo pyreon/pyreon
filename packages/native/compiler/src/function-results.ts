@@ -71,18 +71,25 @@ const withoutLastReturn = (stmts: StatementIR[]): StatementIR[] => {
   return last?.kind === 'return' && last.expr === undefined ? stmts.slice(0, -1) : stmts
 }
 
-/**
- * The body as its native function needs it. `result` is `unknown` when the function gives nothing or its type is not
- * known. `nothing` are the returned expressions without a value (`return word.set('x')`): each is evaluated, then the
- * function returns `undefined`.
- */
-export function completedBody(stmts: readonly StatementIR[], result: TypeIR, nothing: ReadonlySet<ExprIR>): StatementIR[] {
-  if (result.kind === 'unknown') {
+/** What a function gives. */
+export interface Result {
+  /** `unknown` when the function gives nothing or its type is not known. */
+  readonly type: TypeIR
+  /** Proven never to be `null` or `undefined`: false for a type that is declared nowhere the compiler can see. */
+  readonly isAlwaysThere: boolean
+  /** The returned expressions without a value (`return word.set('x')`): each is evaluated, then the function returns `undefined`. */
+  readonly nothing: ReadonlySet<ExprIR>
+}
+
+/** The body as its native function needs it. */
+export function completedBody(stmts: readonly StatementIR[], { type, isAlwaysThere, nothing }: Result): StatementIR[] {
+  if (type.kind === 'unknown') {
     if (nothing.size === 0) return [...stmts]
 
     return withoutLastReturn(mapReturns(stmts, (s) => (s.expr !== undefined && nothing.has(s.expr) ? [{ kind: 'expr', expr: s.expr }, { kind: 'return' }] : [s])))
   }
-  if (!givesAbsent(result)) return withClosedSwitch(stmts)
+  if (isAlwaysThere) return withClosedSwitch(stmts)
+  if (!givesAbsent(type)) return [...stmts]
   const body = mapReturns(stmts, (s) => {
     if (s.expr === undefined) return [{ ...s, expr: absent() }]
 
@@ -92,3 +99,7 @@ export function completedBody(stmts: readonly StatementIR[], result: TypeIR, not
   // One `return` too many is only unreachable; one too few does not build.
   return runsOffEnd(body) ? [...body, { kind: 'return', expr: absent() }] : body
 }
+
+/** The warning for a function that can end without a `return` and whose result type says nothing about `undefined`. */
+export const unsureEndWarning = (name: string, type: string): string =>
+  `function \`${name}\` does not \`return\` on every path, and its result type \`${type}\` is declared nowhere that the compiler reads, so it is not known whether the function may give \`undefined\` there. The native build stops at it. Write the type out, or end the function with a \`return\` and its \`switch\` with a \`default\`.`
