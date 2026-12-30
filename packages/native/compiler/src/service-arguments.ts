@@ -278,6 +278,12 @@ const typeLabel = (t: TypeIR): string => (t.kind === 'typeRef' ? t.name : t.kind
 const isPlainMethod = (params: readonly ServiceParam[]): boolean =>
   params.every((p) => p.optional === true || p.type.kind === 'string' || p.type.kind === 'boolean')
 
+/** Stops at `method`, read as a value, when its arguments need the call to be built. `params`: undefined for no method of a service. */
+function refuseMethodAsValue(method: string, params: readonly ServiceParam[] | undefined): void {
+  if (params === undefined || isPlainMethod(params)) return
+  refuse(`\`${method}\``, 'the method is read as a value instead of called', `Call it where it is used (\`${method}(…)\`).`)
+}
+
 /** The expression a block body only returns (`{ return x }`), or undefined when it does anything else. */
 function returnedOnly(stmts: readonly StatementIR[]): ExprIR | undefined {
   const only = stmts.length === 1 ? stmts[0]! : undefined
@@ -445,14 +451,7 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
       }
     }
     if (e.kind === 'member' && e.object.kind === 'identifier') {
-      const params = declared(serviceAt(e.object), e.property)
-      if (params !== undefined && !isPlainMethod(params)) {
-        refuse(
-          `\`${e.object.name}.${e.property}\``,
-          'the method is read as a value instead of called',
-          `Call it where it is used (\`${e.object.name}.${e.property}(…)\`).`,
-        )
-      }
+      refuseMethodAsValue(`${e.object.name}.${e.property}`, declared(serviceAt(e.object), e.property))
     }
     for (const v of Object.values(n)) visit(v)
   }
