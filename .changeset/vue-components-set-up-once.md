@@ -27,7 +27,7 @@ const Counter = defineComponent({
 - New: `app.unmount()`.
 - A component that asks for a render in every render is stopped after 100, and the message names it.
 
-The layer is compared with Vue 3.5 by pages that run in both. It is made for moving an app over step by step and does not save bytes: a page with one counter is about 28 KB (gzip) with it, 22 KB with Vue and 17 KB written in Pyreon.
+The layer is compared with Vue 3.5 by pages that run in both. It is made for moving an app over step by step and does not save bytes: a page with one counter is about 30 KB (gzip) with it, 22 KB with Vue and 17 KB written in Pyreon.
 
 Upgrade: manual — three things are as in Vue now, so code that was written for Vue has them already.
 

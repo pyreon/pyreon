@@ -86,7 +86,7 @@ Pyreon's own hooks work in these components too: see [Pyreon's own hooks in a co
 
 Moving an app to Pyreon step by step. The components you have go on working, with JSX instead of templates, while new ones are written in Pyreon, on the same page.
 
-It does not make an app smaller. A page with one counter is about 28 KB (gzip) with this layer and about 22 KB with Vue 3.5. The layer brings Pyreon's renderer and, on top, the part that updates a page the way Vue does. The same counter written in Pyreon is about 17 KB.
+It does not make an app smaller. A page with one counter is about 30 KB (gzip) with this layer and about 22 KB with Vue 3.5. The layer brings Pyreon's renderer and, on top, the part that updates a page the way Vue does. The same counter written in Pyreon is about 17 KB.
 
 ## Key Differences from Vue 3
 

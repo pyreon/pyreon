@@ -6,7 +6,7 @@ Vue 3 Composition API shim — write Vue-style code that runs on Pyreon's reacti
 
 `@pyreon/vue-compat` provides the Vue 3 Composition API surface (`ref`, `shallowRef`, `computed`, `reactive`, `shallowReactive`, `readonly`, `shallowReadonly`, `toRef`, `toRefs`, `toRaw`, `toValue`, `unref`, `isRef`, `isReactive`, `isReadonly`, `isProxy`, `markRaw`, `triggerRef`, `watch`, `watchEffect`, lifecycle hooks `onMounted` / `onUnmounted` / `onUpdated` / `onBeforeUpdate` / `onBeforeMount` / `onBeforeUnmount` / `onServerPrefetch`, `nextTick`, `provide` / `inject` / `hasInjectionContext`, `defineComponent`, `defineAsyncComponent`, `createApp`, `effectScope` / `getCurrentScope` / `onScopeDispose`, error/render-track hooks, `<Teleport>`, `<KeepAlive>`, `<Transition>`) all running on Pyreon's reactive engine. **This is a runtime shim, not Vue** — it covers what code imports, NOT the Single-File Component compiler. `.vue` files require a separate SFC compiler.
 
-**What it is for:** moving a Vue app to Pyreon step by step. The components you have go on working while new ones are written in Pyreon. It does not make an app smaller: a page with one counter is about 28 KB (gzip) with this layer, about 22 KB with Vue 3.5, and about 17 KB written in Pyreon.
+**What it is for:** moving a Vue app to Pyreon step by step. The components you have go on working while new ones are written in Pyreon. It does not make an app smaller: a page with one counter is about 30 KB (gzip) with this layer, about 22 KB with Vue 3.5, and about 17 KB written in Pyreon.
 
 ## Install
 
