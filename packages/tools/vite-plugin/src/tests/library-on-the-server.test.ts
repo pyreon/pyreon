@@ -12,7 +12,8 @@ import { dirname, join } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
 import { build, createServer, type InlineConfig, type ViteDevServer } from 'vite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { librariesOn } from '../libraries'
+import { appPackages } from '../app-packages'
+import { isPyreon, librariesOn } from '../libraries'
 
 let folder = ''
 let server: ViteDevServer | undefined
@@ -96,8 +97,7 @@ async function whenBuilt(dir: string): Promise<{ seen: unknown; outside: string[
   return { seen, outside: [...new Set([...code.matchAll(/^import .*?["']([^"']+)["'];?$/gm)].map((m) => m[1]!))].filter((id) => !id.startsWith('node:')).sort() }
 }
 
-const isPyreon = (name: string): boolean => name.startsWith('@pyreon/')
-const found = (dir: string): string[] => librariesOn(isPyreon, join(folder, dir)).map(({ way }) => way)
+const found = (dir: string): string[] => librariesOn(isPyreon, appPackages(join(folder, dir))).map(({ way }) => way.join(' > ')).sort()
 
 describe('a library that is built on Pyreon', () => {
   it('has the copy of the app when npm installed it', async () => {
@@ -174,10 +174,12 @@ describe('librariesOn', () => {
       // Two that need each other, and one of them the library, as a peer.
       ...pack('node_modules/a', 'a', { dependencies: on('b') }, ''),
       ...pack('node_modules/b', 'b', { dependencies: on('a'), peerDependencies: on('demo-ui') }, ''),
-      'node_modules/cjs-user/package.json': JSON.stringify({ name: 'cjs-user', main: 'index.js', dependencies: on('demo-ui') }),
+      // Node loads this one, and what only it needs.
+      'node_modules/cjs-user/package.json': JSON.stringify({ name: 'cjs-user', main: 'index.js', dependencies: on('demo-ui', 'behind-cjs') }),
+      ...pack('node_modules/behind-cjs', 'behind-cjs', { dependencies: on('@pyreon/core') }, ''),
     })
 
-    expect(found('.').sort()).toEqual(['a', 'a > b', 'widgets', 'widgets > demo-ui'])
+    expect(found('.')).toEqual(['a', 'a > b', 'widgets', 'widgets > demo-ui'])
   })
 
   it('finds one that only the version of another library brings along', () => {
@@ -188,7 +190,7 @@ describe('librariesOn', () => {
       ...pack('node_modules/widgets/node_modules/words', 'words', { dependencies: on('@pyreon/core') }, ''),
     })
 
-    expect(found('.').sort()).toEqual(['widgets', 'widgets > words'])
+    expect(found('.')).toEqual(['widgets', 'widgets > words'])
   })
 
   it('finds nothing without a package.json', () => {

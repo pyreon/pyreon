@@ -2,10 +2,9 @@
 import { readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { appFolder } from './installed-packages'
+import { isPyreon } from './libraries'
 import { bareSpecifierPackage } from './optional-peers'
 import { dependencyNames, findInDependencies, type FoundPackage, packageDir, readPackageJson } from './project-files'
-
-const isPyreon = (name: string): boolean => name.startsWith('@pyreon/')
 
 /**
  * The names in each `node_modules/@pyreon` from `root` up. An app in a monorepo can have some of its own and find the others

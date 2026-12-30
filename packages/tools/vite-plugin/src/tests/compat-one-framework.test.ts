@@ -94,7 +94,7 @@ describe('a compat app with the real framework installed', () => {
   it('finds the framework, the libraries on top of it, and which of them are CommonJS', () => {
     const found = compatPackages('react', root)
     expect(found.noExternal.sort()).toEqual(['cjs-lib', 'cjs-parts', 'deep-lib', 'esm-lib', 'react', 'react-dom'])
-    expect(found.commonjs(['node'])).toEqual(['esm-lib > cjs-parts', 'esm-lib > cjs-parts/shim', 'esm-lib > cjs-parts/native.js', 'cjs-lib'])
+    expect(found.commonjs(['node'])).toEqual(['cjs-lib', 'esm-lib > cjs-parts', 'esm-lib > cjs-parts/shim', 'esm-lib > cjs-parts/native.js'])
   })
 
   it('renders with the layer in the dev server', async () => {

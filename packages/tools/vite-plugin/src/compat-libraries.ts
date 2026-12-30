@@ -13,10 +13,12 @@
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { _compatAliasTable, type CompatFramework } from './compat-aliases'
+import { appPackages } from './app-packages'
 import { isInstalled } from './installed-packages'
-import { librariesOn } from './libraries'
+import { isModule, librariesOn, nameOf } from './libraries'
 import { bareSpecifierPackage } from './optional-peers'
 import { keepOutside, type PrebundlePlugin } from './prebundle-outside'
+import type { FoundPackage } from './project-files'
 
 export interface CompatPackages {
   /** What the server transforms: the framework's packages and the libraries on top of it. */
@@ -85,19 +87,19 @@ function pathsOf(
   })
 }
 
-export function compatPackages(compat: CompatFramework, root: string): CompatPackages {
+export function compatPackages(compat: CompatFramework, root: string, packages: readonly FoundPackage[] = appPackages(root)): CompatPackages {
   const framework = new Set(Object.keys(_compatAliasTable(compat)).map((id) => bareSpecifierPackage(id)!))
-  const libraries = librariesOn((name) => framework.has(name), root)
-  const commonjs = libraries.filter(({ isModule, dir }) => !isModule && isInstalled(dir))
+  const libraries = librariesOn((name) => framework.has(name), packages)
+  const commonjs = libraries.filter(({ dir, pkg }) => !isModule(pkg) && isInstalled(dir))
 
   return {
-    noExternal: [...framework, ...new Set(libraries.map(({ name }) => name))],
+    noExternal: [...framework, ...new Set(libraries.map(nameOf))],
     commonjs: (names) => {
       // Vite has one name for the two modes, and adds the last two itself.
       const mode = process.env.NODE_ENV === 'production' ? 'production' : 'development'
       const conditions = new Set([...names.map((name) => (name === 'development|production' ? mode : name)), 'import', 'default'])
 
-      return commonjs.flatMap(({ way, dir, pkg }) => pathsOf(way, dir, pkg, conditions))
+      return commonjs.flatMap(({ way, dir, pkg }) => pathsOf(way.join(' > '), dir, pkg, conditions))
     },
   }
 }

@@ -106,7 +106,7 @@ import { buildLpihClientScript, registerLpihMiddleware } from './lpih-bridge'
 import { ModuleSyntax } from './module-syntax'
 import { exportedSignals, importedSignals } from './signal-exports'
 import { isPyreonPackageFile } from './pyreon-package-file'
-import { librariesOn } from './libraries'
+import { isPyreon, librariesOn, nameOf } from './libraries'
 import { ownVersions } from './own-version'
 import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptionalPeersOf } from './optional-peers'
 import { serverConditionFor } from './server-condition'
@@ -824,7 +824,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // they resolve to workspace packages via our resolveId hook, not node_modules.
       const compatExclude = compat ? Object.keys(COMPAT_ALIASES[compat]) : []
       // The server must not hand the framework, or a library that imports it, to Node: see `compat-libraries.ts`.
-      compatServer = compat ? compatPackages(compat, projectRoot) : undefined
+      const packages = appPackages(projectRoot)
+      compatServer = compat ? compatPackages(compat, projectRoot, packages) : undefined
       // Every `@pyreon/*` package that is installed for the app goes to
       // optimizeDeps.exclude, listed in its package.json or not. Vite's deps
       // optimizer pre-bundles node_modules deps, but a linked `@pyreon/*`
@@ -835,9 +836,8 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // while the other packages of the app load theirs from their own files.
       // Excluded, all of them are resolved on demand via the plugin's resolveId
       // hook + Vite's normal source pipeline.
-      // A build bundles nothing ahead, so it needs none of this.
-      const packages = isBuild ? [] : appPackages(projectRoot)
-      installedIn = pyreonFolders(packages)
+      // A build bundles nothing ahead, so no file of it needs the folders.
+      installedIn = isBuild ? new Map() : pyreonFolders(packages)
       const pyreonExclude = installedPyreonPackages(projectRoot, packages)
       const optimizeDepsExclude = Array.from(new Set([...compatExclude, ...pyreonExclude]))
 
@@ -920,7 +920,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
           noExternal: [
             /@pyreon\//,
             /^@atlaskit\/pragmatic-drag-and-drop/,
-            ...new Set([...librariesOn((name) => name.startsWith('@pyreon/'), projectRoot).map(({ name }) => name), ...(compatServer?.noExternal ?? [])]),
+            ...new Set([...librariesOn(isPyreon, packages).map(nameOf), ...(compatServer?.noExternal ?? [])]),
           ],
         },
         worker: { plugins: () => [linkedSourcePlugin(linked)] },
