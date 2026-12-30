@@ -2,7 +2,7 @@
 "@pyreon/reactivity": minor
 ---
 
-A value that was set on a `linked()` stays until something its source reads changes, also when the source builds a new array or object each time:
+A value that was set on a `linked()` stays until a signal that its source reads, directly or through a `computed()`, changes. That is so now also when the source builds a new array or object each time:
 
 ```ts
 const items = signal([1, 2, 3])
@@ -14,7 +14,7 @@ items.set([5, 6])
 first() // 5, as before
 ```
 
-`.set()` and `.update()` do not run the source again. A write also counts when the source has only thrown so far.
+`.set()` and `.update()` do not run the source again. A write also counts after a `compute` that threw, and `equals` is asked about values only, never about `undefined`.
 
 Upgrade: manual, only for code that called `.set()` to run such a source again. Change a signal that the source reads instead:
 

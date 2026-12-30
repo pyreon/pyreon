@@ -6,6 +6,8 @@ import {
   computed,
   createResource,
   effect,
+  linked,
+  type LinkedSignal,
   registerReset,
   renderEffect,
   resetScope,
@@ -881,6 +883,34 @@ describe('a part of the page that is still broken when the reset is over', () =>
       expect(name()).toBe('ada')
       user.set(null)
       expect(name()).toBe('ada')
+    })
+  })
+
+  describe('a linked starts again with its scope', () => {
+    const made: Record<string, (user: () => User) => LinkedSignal<string>> = {
+      'over a function': (user) => linked(() => user()!.name),
+      'over a function, with a compute': (user) => linked(() => [user()!.name], (list) => list[0]!),
+      'over a computed': (user) => linked(computed(() => user()!.name)),
+      'one that compares': (user) => linked(() => user()!.name, { equals: (a, b) => a.trim() === b.trim() }),
+      'one that compares, over a computed': (user) => linked(computed(() => user()!.name), { equals: (a, b) => a.trim() === b.trim() }),
+    }
+
+    it.each(Object.keys(made).flatMap((kind) => [[kind, 'a write'], [kind, 'a write before the last change'], [kind, 'nothing']] as const))('%s, after %s', async (kind, before) => {
+      const user = signal<User>({ name: 'start' })
+      const name = made[kind]!(user)
+      on(registerReset(() => user.set(null)))
+      if (before !== 'nothing') {
+        name.set('written')
+        expect(name()).toBe('written')
+      }
+      if (before === 'a write before the last change') user.set({ name: 'ada' })
+      name()
+      await resetScope('user')
+      expect(name()).toBeUndefined()
+      user.set({ name: 'start' })
+      expect(name()).toBe('start')
+      name.set('written again')
+      expect(name()).toBe('written again')
     })
   })
 

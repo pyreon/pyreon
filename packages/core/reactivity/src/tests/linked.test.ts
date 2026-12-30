@@ -1,7 +1,7 @@
 import { batch } from '../batch'
 import { computed } from '../computed'
-import { effect } from '../effect'
-import { linked } from '../linked'
+import { effect, setErrorHandler } from '../effect'
+import { linked, type LinkedPrevious } from '../linked'
 import { effectScope } from '../scope'
 import { signal } from '../signal'
 
@@ -265,7 +265,7 @@ describe('linked()', () => {
     fx.dispose()
   })
 
-  it('a source that throws gives compute nothing, and a write still counts', () => {
+  it('compute does not run for a source that throws', () => {
     const fails = signal(true)
     const sources: unknown[] = []
     const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -280,12 +280,95 @@ describe('linked()', () => {
       },
     )
     expect(v()).toBeUndefined()
-    v.set(5)
-    expect(v()).toBe(5)
+    expect(sources).toEqual([])
     fails.set(false)
     expect(v()).toBe(1)
     expect(sources).toEqual([[1]])
-    expect(reported).toHaveBeenCalled()
+    expect(reported).toHaveBeenCalledOnce()
+    reported.mockRestore()
+  })
+
+  describe('with a compute that throws', () => {
+    type Items = { id: number }[]
+    let told: string[] = []
+    beforeEach(() => {
+      told = []
+      setErrorHandler((err) => told.push((err as Error).message))
+    })
+    afterEach(() => {
+      setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+    })
+
+    /** The id of the first item, and what `compute` got as the previous value. */
+    function firstOf(items: () => Items) {
+      const previous: (LinkedPrevious<Items, number> | undefined)[] = []
+      const first = linked(items, (list, prev): number => {
+        previous.push(prev)
+        if (list.length === 0) throw new Error('empty')
+        return list[0]!.id
+      })
+
+      return { first, previous }
+    }
+
+    it.each([[[]], [[{ id: 1 }]]])('a write counts until the source changes, first source %j', (start) => {
+      const items = signal<Items>(start)
+      const { first, previous } = firstOf(items)
+      first()
+      const empty: Items = []
+      items.set(empty)
+      first()
+      first.set(5)
+      expect(first()).toBe(5)
+      first.update((n) => n + 1)
+      expect(first()).toBe(6)
+      items.set([{ id: 9 }])
+      expect(first()).toBe(9)
+      expect(previous.at(-1)).toEqual({ source: empty, value: 6 })
+    })
+
+    it('without a write, the previous value is the last one there was', () => {
+      const one: Items = [{ id: 1 }]
+      const items = signal(one)
+      const { first, previous } = firstOf(items)
+      first()
+      items.set([])
+      first()
+      items.set([{ id: 2 }])
+      expect(first()).toBe(2)
+      expect(previous.at(-1)).toEqual({ source: one, value: 1 })
+    })
+
+    it('runs again, and tells, when nobody needed the value the first time', () => {
+      const items = signal<Items>([{ id: 1 }])
+      const { first } = firstOf(items)
+      const open = signal(true)
+      const fx = effect(() => {
+        if (open()) first()
+      })
+      batch(() => {
+        items.set([])
+        open.set(false)
+      })
+      expect(told).toEqual([])
+      first()
+      expect(told).toEqual(['empty'])
+      fx.dispose()
+    })
+  })
+
+  it('equals is asked about values only', () => {
+    const reported = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const user = signal<{ item: { id: number; n: number } } | null>(null)
+    const item = linked(() => user()!.item, { equals: (a, b) => a.id === b.id })
+    expect(item()).toBeUndefined()
+    const one = { id: 1, n: 1 }
+    user.set({ item: one })
+    expect(item()).toBe(one)
+    user.set({ item: { id: 1, n: 2 } })
+    expect(item()).toBe(one)
+    user.set({ item: { id: 2, n: 3 } })
+    expect(item()).toEqual({ id: 2, n: 3 })
     reported.mockRestore()
   })
 

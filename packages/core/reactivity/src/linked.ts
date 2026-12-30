@@ -28,7 +28,8 @@ export interface LinkedPrevious<S, T> {
 export interface LinkedOptions<T> {
   /**
    * Gate for downstream notifications, as in `computed`. Defaults to
-   * `Object.is`. The SOURCE is always compared with `Object.is`.
+   * `Object.is`. Not asked about `undefined`, which equals no other value.
+   * The SOURCE is always compared with `Object.is`.
    */
   equals?: (prev: T, next: T) => boolean
 }
@@ -75,8 +76,9 @@ function dispose<T>(this: LinkedFn<T>): void {
  *
  * The source is compared with `Object.is`: a recomputation that yields the
  * same source value keeps a local override. A write is the newest value until
- * the source changes again, and it does not run the source: a source that builds
- * a new array or object each time keeps a write until something it reads changes.
+ * the source changes again, and it does not run the source: with one that builds
+ * a new array or object each time a write stays until a signal that it reads,
+ * directly or through a `computed`, changes.
  *
  * @example
  * const options = signal(['a', 'b'])
@@ -106,33 +108,35 @@ export function linked<S, T>(
   // A plain function runs in a computed of its own, so that a write does not run
   // it again: a new array each time would look like a changed source. A signal
   // or a computed keeps its value by itself. The box tells a source that is
-  // `undefined` from one that has only thrown so far.
+  // `undefined` from one that has no value.
   const boxed = (): { v: S } => ({ v: source() })
   const own = 'direct' in source ? undefined : computed(boxed)
   const from: () => { v: S } | undefined = own ?? boxed
-  let state: { source: S; value: T; consumed: { v: T } | undefined } | undefined
+  // What the last evaluation saw, and `last`: the last value with the source it
+  // belongs to. They differ after a `compute` that threw.
+  let state: { source: S; written: { v: T } | undefined; last: LinkedPrevious<S, T> | undefined } | undefined
 
   const evaluate: StatefulFn<T> = () => {
     const now = from()
-    const m = manual()
-    // Nothing but errors from the source so far, and they are reported already.
-    if (now === undefined) return m?.v as T
+    const written = manual()
+    // The source threw, and that is reported already. It starts from nothing when it has a value.
+    if (now === undefined) return (state = undefined) as T
     const s = now.v
-    if (state === undefined || !Object.is(s, state.source)) {
-      // An override written since the last evaluation is the previous value:
-      // `set` settles the source before writing, so it belongs to the previous
-      // source.
-      if (state !== undefined && m !== state.consumed) state.value = m!.v
-      const prev = state && { source: state.source, value: state.value }
+    if (state === undefined) state = { source: s, written, last: undefined }
+    // `set` settles the source before it writes, so a new write belongs to the
+    // source of the last evaluation.
+    else if (written !== state.written) state.last = { source: state.source, value: written!.v }
+    state.source = s
+    state.written = written
+    if (state.last === undefined || !Object.is(s, state.last.source)) {
+      const prev = state.last
+      // When this throws, `last` stays as it is: the next evaluation runs it
+      // again, unless a write came since.
       const value = compute ? runUntracked(() => compute(s, prev)) : (s as unknown as T)
-      // `consumed`: the override already applied or superseded by a source change.
-      state = { source: s, value, consumed: m }
-    } else if (m !== state.consumed) {
-      state.value = m!.v
-      state.consumed = m
+      state.last = { source: s, value }
     }
 
-    return state.value
+    return state.last.value
   }
   evaluate._swap = (next) => {
     const held = state
@@ -141,9 +145,10 @@ export function linked<S, T>(
     return held
   }
 
+  const equals = options?.equals
   const c = computed<T>(
     evaluate,
-    options?.equals ? { equals: options.equals } : undefined,
+    equals && { equals: (a, b) => (a === undefined || b === undefined ? a === b : equals(a, b)) },
   )
 
   const read = (() => c()) as LinkedFn<T>
