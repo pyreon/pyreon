@@ -335,6 +335,7 @@ import {
   unparenExpr,
 } from './render-slots'
 import {
+  addedElements,
   assignedLets,
   copiedReceiverWarning,
   discardedCalls,
@@ -12610,8 +12611,8 @@ function emitKotlinInPlace(c: InPlaceCall): string | undefined {
   if (gate !== 'go') return undefined
   if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _kotlinExprInferCtx).kind === 'array')) return undefined
   let args = c.argExprs
-  const added = prop === 'push' || prop === 'unshift' ? e.args : prop === 'splice' ? e.args.slice(2) : prop === 'fill' ? e.args.slice(0, 1) : []
-  if (added.length > 0 && !e.args.some((a) => a.kind === 'spread')) {
+  const added = addedElements(c)
+  if (added.length > 0) {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` list.
     warnPushFit(receiver, added, _kotlinExprInferCtx)
     args = e.args.map((a) => emitKotlinExpr(a, c.indent))

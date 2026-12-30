@@ -355,6 +355,7 @@ import {
 } from './render-slots'
 import { expressionWrites } from './write-sites'
 import {
+  addedElements,
   copiedReceiverWarning,
   copyingShape,
   discardedCalls,
@@ -1596,8 +1597,8 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   if (gate !== 'go') return undefined
   if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _activeInferCtx).kind === 'array')) return undefined
   let args = c.argExprs
-  const added = prop === 'push' || prop === 'unshift' ? e.args : prop === 'splice' ? e.args.slice(2) : prop === 'fill' ? e.args.slice(0, 1) : []
-  if (added.length > 0 && !e.args.some((a) => a.kind === 'spread')) {
+  const added = addedElements(c)
+  if (added.length > 0) {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` array.
     warnPushFit(receiver, added, _exprInferCtx)
     args = e.args.map((a) => emitSwiftExpr(a, c.indent))
@@ -1669,6 +1670,24 @@ function warnUnjudgedCollectionLet(s: Extract<StatementIR, { kind: 'let' }>, kw:
   throw thrownIn(s.expr, new Error(unjudgedCollectionWarning(s.name, t.kind === 'map' ? 'Map' : 'Set')))
 }
 
+/** `xs.fill(value, start?, end?)`. */
+function swiftFillForm({ e, obj }: InPlaceCall, args: readonly string[]): InPlaceForm | undefined {
+  if (args.length === 1) return { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj }
+  if (args.length !== 2 && args.length !== 3) return undefined
+  const bounds = e.args.slice(1).map((a, i) => swiftIndexArg(a, args[i + 1]!))
+
+  return { stmt: `pyreonFill(&${obj}, ${[args[0]!, ...bounds].join(', ')})`, value: obj }
+}
+
+/** `xs.copyWithin(target, start?, end?)`. */
+function swiftCopyWithinForm({ e, obj }: InPlaceCall, args: readonly string[]): InPlaceForm | undefined {
+  if (args.length < 1 || args.length > 3) return undefined
+  const idx = e.args.map((a, i) => swiftIndexArg(a, args[i]!))
+  if (idx.length === 1) idx.push('0')
+
+  return { stmt: `pyreonCopyWithin(&${obj}, ${idx.join(', ')})`, value: obj }
+}
+
 /** The Swift statement of an in-place call on a place, and the value the web's call gives. */
 function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm | undefined {
   const { obj } = c
@@ -1689,22 +1708,12 @@ function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm 
       return args.length === 0 ? { stmt: `if !${obj}.isEmpty { ${obj}.removeFirst() }`, value: undefined } : undefined
     case 'reverse':
       return args.length === 0 ? { stmt: `${obj}.reverse()`, value: obj } : undefined
-    case 'fill': {
-      if (args.length === 1) return { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj }
-      if (args.length !== 2 && args.length !== 3) return undefined
-      const bounds = c.e.args.slice(1).map((a, i) => swiftIndexArg(a, args[i + 1]!))
-
-      return { stmt: `pyreonFill(&${obj}, ${[args[0]!, ...bounds].join(', ')})`, value: obj }
-    }
+    case 'fill':
+      return swiftFillForm(c, args)
     case 'splice':
       return c.e.args.some((a) => a.kind === 'spread') ? undefined : { stmt: `pyreonSplice(&${obj}, ${swiftSpliceArgs(c.e, args)})`, value: undefined }
-    case 'copyWithin': {
-      if (args.length < 1 || args.length > 3) return undefined
-      const idx = c.e.args.map((a, i) => swiftIndexArg(a, args[i]!))
-      if (idx.length === 1) idx.push('0')
-
-      return { stmt: `pyreonCopyWithin(&${obj}, ${idx.join(', ')})`, value: obj }
-    }
+    case 'copyWithin':
+      return swiftCopyWithinForm(c, args)
     case 'sort': {
       const order = swiftSortOrder(c.e, c.indent)
 

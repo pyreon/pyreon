@@ -122,6 +122,22 @@ export interface InPlaceForm {
   readonly value: string | undefined
 }
 
+/** The values that an in-place call puts into the list; none where they are spread into it. */
+export function addedElements({ e, prop }: InPlaceCall): readonly ExprIR[] {
+  if (e.args.some((a) => a.kind === 'spread')) return []
+  switch (prop) {
+    case 'push':
+    case 'unshift':
+      return e.args
+    case 'splice':
+      return e.args.slice(2)
+    case 'fill':
+      return e.args.slice(0, 1)
+    default:
+      return []
+  }
+}
+
 /**
  * Whether the call lowers in place. `'skip'`: not an in-place method, or a receiver known to be something other than
  * an array (a `Map`, a string). `'copy'`: its root is not a local the emitter declares writable (`writable` says
