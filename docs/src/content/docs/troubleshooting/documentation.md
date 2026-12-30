@@ -55,7 +55,13 @@ Reactive attributes use `attr={() => …}`. If an attr's type in `packages/core/
 
 ### Matching a hook by its bare callee name misclassifies a same-named user function, a foreign import and an aliased import
 
-PMTC compared `callee.name === 'useOnline'` at about sixty sites, so a user's own `useOnline` lowered to the framework container, `import { useOnline } from './my-hooks'` was claimed as `@pyreon/hooks`, and an aliased import matched nothing and dropped the declaration with no warning. Fixed once at the AST seam all sites read: `canonical-names.ts` renames the AST (alias to canonical, non-framework bindings to `<name>_`). A name that is neither imported nor declared still lowers, deliberately, since snippets omit imports. Resolve what a name is bound to before a recognizer keys on it. Reference: `packages/native/compiler/src/canonical-names.ts`; tests `canonical-names.test.ts`, `hook-binding.test.ts` and the `check-native-golden` corpus.
+PMTC compared `callee.name === 'useOnline'` at about sixty sites, so a user's own `useOnline` lowered to the framework container, `import { useOnline } from './my-hooks'` was claimed as `@pyreon/hooks`, and an aliased import matched nothing and dropped the declaration with no warning. Fixed once at the AST seam all sites read: `canonical-names.ts` renames the AST (alias to canonical, and what the app declares under such a name to an own name, `own-names.ts`). A name that is neither imported nor declared still lowers, deliberately, since snippets omit imports. Resolve what a name is bound to before a recognizer keys on it. Reference: `packages/native/compiler/src/canonical-names.ts`; tests `canonical-names.test.ts`, `hook-binding.test.ts` and the `check-native-golden` corpus.
+
+---
+
+### Making room for a name by asking about the file, not about the scope
+
+An alias (`announce as say`) was written back to the export's own name, and what the app had under that name gave way only where it was a function that is called somewhere in the file. A local `announce` then called the framework, a prop `effect` that the component called lost its key, and a constant `signal` kept the alias from being lowered. Two things that can have one name need two spellings for every scope: `own-names.ts` gives whatever the app declares under the name of an export a spelling of its own, and takes it back in what the compiler writes. Lock such a rule with the product of the names and the kinds of declarations, against the output for a free name (`native-own-names.test.ts`): a corpus of real files holds almost none of these pairs.
 
 ---
 
