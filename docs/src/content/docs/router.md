@@ -1624,7 +1624,7 @@ Leaving a page is no access decision, so there an unknown value does not hold th
 
 The table is the same for the first navigation, the server render and the data request.
 
-`redirect('/login')` and `return '/login'` do the same, on every navigation in the browser too (Since 0.62). It throws, so it also ends a guard from inside a function that the guard calls. On the server it keeps its status: `redirect('/login', 303)` answers 303.
+`redirect('/login')` and `return '/login'` do the same, on every navigation in the browser too (Since 0.63). It throws, so it also ends a guard from inside a function that the guard calls. On the server it keeps its status: `redirect('/login', 303)` answers 303.
 
 ```ts
 async function requireUser() {
