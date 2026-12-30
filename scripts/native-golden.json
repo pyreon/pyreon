@@ -3212,14 +3212,14 @@
       "warnings": 0
     },
     "golden-fixture:hooks-fetch-02.tsx|swift": {
-      "sha": "71c39db5612246e4f48e37af3ecfe5e6a527dd0427e527a71cf46c7e66e4d653",
-      "bytes": 5954,
-      "warnings": 8
+      "sha": "6647d55665237e01d7fe076dc20af8821c5f7c370462f30968abb16153607136",
+      "bytes": 5955,
+      "warnings": 6
     },
     "golden-fixture:hooks-fetch-02.tsx|kotlin": {
-      "sha": "61fad1ff148cf662177a84a3789f7df817fe21645e193e7cdde4011f4d968d62",
-      "bytes": 6901,
-      "warnings": 8
+      "sha": "1b7f5ad8bad42773577159fdba551a685acbf26856bc7ec10f184b47977a7ce1",
+      "bytes": 6902,
+      "warnings": 6
     },
     "golden-fixture:hooks-fetch-03.tsx|swift": {
       "sha": "99ee8df9e43298c61151724311f92e2af1f2d41071394515f6b53e37aa70bdff",
@@ -7632,12 +7632,12 @@
       "warnings": 0
     },
     "example:native-router-demo/RouterApp.tsx|swift": {
-      "sha": "2ea7d497300324355ed19f992561db808794ec9591c53a7482d9b73e1653e62b",
+      "sha": "621c28fbd740c81ebbf62ad53256f751c163edd71737aa2b042213463217e5b2",
       "bytes": 45946,
       "warnings": 1
     },
     "example:native-router-demo/RouterApp.tsx|kotlin": {
-      "sha": "f93bebe9e5cd9dfb1f0b00362439e7e01132039240b965518209fe65caead641",
+      "sha": "384e2b835b83caffe28b4e495721400c8b534b3c5ab991d932b4aeee0f632688",
       "bytes": 38268,
       "warnings": 1
     },
