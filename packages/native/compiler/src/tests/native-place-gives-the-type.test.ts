@@ -29,6 +29,7 @@ describe('functions, methods after `?.` and `&&` / `||`', () => {
     const web = runWeb(CASES)
     const at = (name: string): string | undefined => web[NAMES.indexOf(name)]
     expect(at('c_callback_text')).toBe('x1')
+    expect(at('c_callback_given_functions')).toBe('m1xm2x')
     expect(at('c_text_method_length')).toBe('2-1')
     expect(at('c_and_number')).toBe('0572')
     expect(at('c_called_once')).toBe('a22')
@@ -66,6 +67,9 @@ function textFor(f: (m: Mode) => string): string { return f('grid') }
 export function Line(props: { row: Row; format: Fmt; onPick: (id: number, name: string) => void; onMode: (m: Mode) => void; onLabel: (m: Mode) => string; onDone?: () => void }) {
   return <Button onPress={() => { props.onPick(props.row.id, props.row.name); props.onMode('grid') }}>{props.format(props.row.id)}{props.onLabel('grid')}</Button>
 }
+function Wrap(props: { wrap: (make: () => string) => string }) {
+  return <Text>{props.wrap(() => 'x')}</Text>
+}
 export function List() {
   const rows = signal<Row[]>([{ id: 1, name: 'a' }])
   const last = signal('')
@@ -89,6 +93,7 @@ export function List() {
       <Button onPress={() => { write('z', 1); chosen.set((n) => 'w' + n) }}>write</Button>
       <Text>{own[0]!(1) + FMTS[1]!(2) + BY['a']!(3) + by['x']!(1) + all()[0]!(4) + how()(2)}</Text>
       <Text>{chosen()?.(2)}</Text>
+      <Wrap wrap={(make) => make()} />
       <Text>{textFor((m) => m)}{last()}{mode()}{labelOf('grid')}</Text>
     </Stack>
   )
@@ -179,12 +184,12 @@ describe('a component with functions and operators in every place', () => {
     const swift = emit(FUNCTIONS, 'swift')
     for (const text of [
       'let FMTS: [(Int) -> String] = [{ n in "a" + String(n) }, { _ in "b" }]', 'f(.grid)', 'onMode(.grid)', 'format: { n in "nr " + String(n) }', 'onPick: { id, _ in last = "p" + String(id) }', 'onLabel: { m in m.rawValue }',
-      'run: { n in last = "add" + String(n) }', 'labelOf(.grid)', 'textFor({ m in m.rawValue })', 'chosen = { n in "w" + String(n) }',
+      'run: { n in last = "add" + String(n) }', 'labelOf(.grid)', 'textFor({ m in m.rawValue })', 'chosen = { n in "w" + String(n) }', 'wrap: { make in make() }',
     ]) expect(swift).toContain(text)
     const kotlin = emit(FUNCTIONS, 'kotlin')
     for (const text of [
       'val FMTS: List<(Long) -> String> = listOf({ n -> "a" + (n).toString() }, { _ -> "b" })', 'f(Mode.grid)', 'onMode(Mode.grid)', 'format = { n -> "nr " + (n).toString() }',
-      'onPick = { id, _ -> last = "p" + (id).toString() }', 'onLabel = { m -> m.rawValue }', 'run = { n -> last = "add" + (n).toString() }', 'labelOf(Mode.grid)', 'textFor({ m -> m.rawValue })', 'chosen = { n -> "w" + (n).toString() }',
+      'onPick = { id, _ -> last = "p" + (id).toString() }', 'onLabel = { m -> m.rawValue }', 'run = { n -> last = "add" + (n).toString() }', 'labelOf(Mode.grid)', 'textFor({ m -> m.rawValue })', 'chosen = { n -> "w" + (n).toString() }', 'wrap = { make -> make() }',
     ]) expect(kotlin).toContain(text)
   })
 

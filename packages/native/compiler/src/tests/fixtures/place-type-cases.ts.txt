@@ -55,6 +55,8 @@ export function c_two_params(): string { return pair((a, b) => a.length + b) }
 type Row = { name: string; n: number }
 function each(f: (r: Row) => string): string { return f({ name: "a", n: 1 }) }
 export function c_struct_param(): string { return each((r) => r.name + r.n) }
+function called(f: (make: (n: number) => string, none: () => string) => string): string { return f((n) => 'm' + n, () => 'x') }
+export function c_callback_given_functions(): string { return called((make, none) => make(1) + none()) + called((make) => make(2)) + called((_, none) => none()) }
 function opt(f?: (n: number) => string): string { return f ? f(1) : 'none' }
 export function c_optional_callback(): string { return opt() + opt((n) => 'c' + n) }
 export function c_local_union(): string { const m: Mode = 'grid'; const n: Mode | undefined = 'list-view'; return m + n }
