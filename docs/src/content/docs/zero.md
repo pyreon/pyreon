@@ -254,6 +254,7 @@ Routes live in `src/routes/`. The file path maps directly to the URL:
 | ------------------------------- | ------------ |
 | `src/routes/index.tsx`          | `/`          |
 | `src/routes/about.tsx`          | `/about`     |
+| `src/routes/café.tsx`           | `/café`      |
 | `src/routes/users/[id].tsx`     | `/users/:id` |
 | `src/routes/blog/[...slug].tsx` | `/blog/*`    |
 
@@ -2239,12 +2240,12 @@ How each way to write a path is read:
 | `/./about`, `/x/../about`, `/\about` | resolved when the URL is parsed | the resolved path |
 | `/users/%40me`, `users/[id].tsx` | `id` is `@me` | runs twice: `/users/%40me`, then `/users/@me`. The same for `! $ & ' ( ) * + , : ; = [ ]` and the vertical bar, which a URL may carry encoded or not. Write a path rule with the character itself: a visitor can always send that form, and a rule in the escaped form alone does not cover it |
 | `/docs/a%2Fb`, `docs/[...slug].tsx` | `slug` is `a/b` | runs twice: `/docs/a%2Fb`, then `/docs/a/b`. In any other segment `%2F` is data and is not split |
-| `/caf%C3%A9`, `/a%20b` (a character a URL has to encode) | decoded in a param | encoded, with upper-case digits |
+| `/caf%C3%A9`, `/a%20b` (a character a URL has to encode) | the decoded character | encoded, with upper-case digits |
 | `/about/` | the same page as `/about` | as sent, so middleware can add or remove the slash: compare a prefix, or both forms. `rateLimitMiddleware` rules cover both |
 | `/About` | another path: matching is case-sensitive | as sent |
 | `/about` in an app with `base: '/app'` | the page `/app/about` | runs twice: `/about`, then `/app/about`. An action sent that way runs it three times: the endpoint in both forms, then the page |
 
-"Runs twice" follows the rule above: from the first middleware that reads the path. The router compares a route's own path as text, so write it with the character itself (`/u/~x`, not `/u/%7Ex`).
+"Runs twice" follows the rule above: from the first middleware that reads the path. The path of a route itself can be written either way since 0.63: `/u/~x` and `/u/%7Ex` name the same page.
 
 To compare without `base` and the locale prefix, use `routingPathname(ctx.url, config)` from `@pyreon/zero/pipeline`.
 

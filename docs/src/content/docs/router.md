@@ -336,6 +336,18 @@ The router supports several path pattern types:
 { path: "/contact", component: Contact }
 ```
 
+Write a name as text. Since 0.63 the router compares names decoded, so each of these pages answers every way to write its address:
+
+```ts
+{ path: "/café", component: Cafe }
+// /café, /caf%C3%A9
+
+{ path: "/docs/@acme", component: AcmeDocs }
+// /docs/@acme, /docs/%40acme
+```
+
+A slash or a percent sign that belongs to a name is written `%2F` or `%25`: `/a%2Fb` is one segment. Upper and lower case are different names.
+
 **Dynamic param segments:**
 
 Segments prefixed with `:` capture the corresponding path segment as a named parameter.
