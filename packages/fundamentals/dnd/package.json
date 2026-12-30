@@ -14,6 +14,63 @@
   },
   "type": "module",
   "sideEffects": false,
+  "imports": {
+    "#drag/adapter/drop-target-for-external": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/adapter/drop-target-for-external",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/adapter/drop-target-for-external.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/adapter/drop-target-for-external"
+    },
+    "#drag/adapter/element-adapter": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/adapter/element-adapter.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter"
+    },
+    "#drag/adapter/monitor-for-external": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/adapter/monitor-for-external",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/adapter/monitor-for-external.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/adapter/monitor-for-external"
+    },
+    "#drag/auto-scroll/element": {
+      "module": "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element",
+      "node": "@atlaskit/pragmatic-drag-and-drop-auto-scroll/dist/cjs/entry-point/element.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element"
+    },
+    "#drag/utils/center-under-pointer": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/utils/center-under-pointer",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/public-utils/element/custom-native-drag-preview/center-under-pointer.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/utils/center-under-pointer"
+    },
+    "#drag/utils/combine": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/utils/combine",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/public-utils/combine.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/utils/combine"
+    },
+    "#drag/utils/contains-files": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/utils/contains-files",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/public-utils/external/contains-files.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/utils/contains-files"
+    },
+    "#drag/utils/get-files": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/utils/get-files",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/public-utils/external/get-files.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/utils/get-files"
+    },
+    "#drag/utils/pointer-outside-of-preview": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/utils/pointer-outside-of-preview",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/public-utils/element/custom-native-drag-preview/pointer-outside-of-preview.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/utils/pointer-outside-of-preview"
+    },
+    "#drag/utils/preserve-offset-on-source": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/utils/preserve-offset-on-source",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/public-utils/element/custom-native-drag-preview/preserve-offset-on-source.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/utils/preserve-offset-on-source"
+    },
+    "#drag/utils/set-custom-native-drag-preview": {
+      "module": "@atlaskit/pragmatic-drag-and-drop/utils/set-custom-native-drag-preview",
+      "node": "@atlaskit/pragmatic-drag-and-drop/dist/cjs/public-utils/element/custom-native-drag-preview/set-custom-native-drag-preview.js",
+      "default": "@atlaskit/pragmatic-drag-and-drop/utils/set-custom-native-drag-preview"
+    }
+  },
   "exports": {
     ".": {
       "bun": "./src/index.ts",
@@ -80,7 +137,9 @@
   },
   "pyreon": {
     "stability": "stable",
-    "experimentalSubpaths": ["./native-plugin"],
+    "experimentalSubpaths": [
+      "./native-plugin"
+    ],
     "native": {
       "swift": "native/swift",
       "kotlin": "native/kotlin",
