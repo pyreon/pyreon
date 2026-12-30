@@ -3,7 +3,7 @@ import { SuspenseBoundaryContext, useContext } from '@pyreon/core'
 import { ErrorBoundaryContext } from '@pyreon/core/internal'
 import { computed, effect, onCleanup as endWithRun, runUntracked, signal } from '@pyreon/reactivity'
 import { _effectOwned, _errorHandler, _reportLater, _requestOwner, _t } from '@pyreon/reactivity/internal'
-import { _afterPage } from '@pyreon/runtime-dom/compat'
+import { _afterPage } from '@pyreon/runtime-dom/internal'
 import { currentOwner, runAtEnd, runOwned, Runs } from './owner'
 import { noteRead } from './reads'
 

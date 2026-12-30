@@ -113,7 +113,7 @@ export const PACKAGE_REEXPORTS: Readonly<Record<string, Readonly<Record<string, 
     '@pyreon/time': 'Weekday',
   },
   '@pyreon/solid-compat': {
-    '@pyreon/core': 'ErrorBoundary Suspense',
+    '@pyreon/core': 'Suspense',
     '@pyreon/reactivity': 'batch untrack',
   },
   '@pyreon/solid-compat/jsx-dev-runtime': {

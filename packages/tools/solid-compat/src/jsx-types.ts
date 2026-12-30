@@ -1,5 +1,5 @@
 /** The JSX types of the Solid layer: core's, with what Solid takes on an element. */
-import type { CSSProperties as CoreCSSProperties, PyreonHTMLAttributes, Ref as RefObject, TargetedEvent, VNodeChild } from '@pyreon/core'
+import type { CSSProperties, PyreonHTMLAttributes, Ref as RefObject, TargetedEvent, VNodeChild } from '@pyreon/core'
 
 type CoreElement = globalThis.JSX.Element
 type CoreElementType = globalThis.JSX.ElementType
@@ -55,12 +55,15 @@ export namespace TagJSX {
   export interface IntrinsicAttributes extends CoreAttributes {}
 }
 
-/** `import type { JSX } from 'solid-js'`. */
-export namespace JSX {
+/**
+ * `import type { JSX } from 'solid-js'`. The build puts all types into one file, where `export type CSSProperties = …` would mean
+ * itself. Only a `declare namespace` can give a name from outside.
+ */
+export declare namespace JSX {
   /** What a component gives and takes as `children`: also a text, a list, a function or nothing. */
   export type Element = VNodeChild
   export type IntrinsicElements = TagJSX.IntrinsicElements
-  export type CSSProperties = CoreCSSProperties
+  export type { CSSProperties }
   export type EventHandler<T extends globalThis.Element, E extends Event> = (event: TargetedEvent<T, E>) => void
   export type EventHandlerUnion<T extends globalThis.Element, E extends Event> = EventHandler<T, E> | Bound<EventHandler<T, E>>
   export type HTMLAttributes<T extends HTMLElement> = SolidAttributes<PyreonHTMLAttributes<T>, T>

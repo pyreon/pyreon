@@ -1,5 +1,5 @@
 import { defineNodeConfig } from '@pyreon/vitest-config'
-import { jsx, solidReads } from './vitest.solid'
+import { jsx, solidReads } from './vitest.shared.config.ts'
 
 export default defineNodeConfig({
   category: 'tools',

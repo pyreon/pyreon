@@ -2,7 +2,7 @@
 import { h, onMount, type VNodeChild } from '@pyreon/core'
 import { effect, setErrorHandler, signal } from '@pyreon/reactivity'
 import { _errorHandler } from '@pyreon/reactivity/internal'
-import { _afterPage } from '../compat'
+import { _afterPage } from '../internal'
 import { mount } from '../index'
 import { runMount } from '../on-mount'
 

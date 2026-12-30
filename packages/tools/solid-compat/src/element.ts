@@ -1,0 +1,143 @@
+/**
+ * What `jsx()` makes in the layer for Solid. A component runs once. `@pyreon/vite-plugin` makes a function of every expression in
+ * JSX that calls something or reads a member, as Solid's compiler does (`solid-reads.ts` there), so what an expression reads
+ * updates the place where it stands. What arrives here is Pyreon's own form: `() => value` for an element, a branded
+ * `_live(() => value)` for a prop, which the component gets as a getter.
+ */
+import { type ComponentFn, h, type Props, Suspense, type VNode, type VNodeChild } from '@pyreon/core'
+import { _compatProps, _setAppComponent, blanksOff, BOOLEAN_PROP_RE, elementRef, isBlank, isNativeCompat } from '@pyreon/core/compat'
+import { runUntracked } from '@pyreon/reactivity'
+import { trackVisitorChanges } from '@pyreon/runtime-dom'
+import type { Spread } from './compiled'
+import { ownExpression, runBody } from './owner'
+import { Awaits, isHeld, runHeld } from './resource'
+import { inBody } from './unseen'
+
+// What a visitor typed before the page was hydrated stays. The compiler writes this call for a module with a field, and
+// it does not see an app in Solid mode. Here, because every element comes by: also in a Zero app, an island and a built library.
+trackVisitorChanges()
+
+export type Content = VNodeChild | VNodeChild[]
+export type Given = Props & { children?: Content }
+
+// ─── Components ──────────────────────────────────────────────────────────────
+
+const wrapped = new WeakMap<Function, ComponentFn>()
+
+/** `lazy()` tells `<Suspense>` and a server through these how far it is. */
+const LAZY = ['__loading', '__load', '__view'] as const
+
+/** What to mount for a component of the app: one that ends what its body makes, and that waits for its data on a server. */
+export function toCompatComponent<P extends object>(component: ComponentFn<P>): ComponentFn<P> {
+  if (isNativeCompat(component)) return component
+  const known = wrapped.get(component)
+  if (known) return known as unknown as ComponentFn<P>
+  const run = (given: P): VNodeChild => {
+    const props = _compatProps(given)
+    const body = (): VNodeChild =>
+      process.env.NODE_ENV !== 'production' ? inBody(component, () => component(props)) : component(props)
+
+    return ownChild(runBody(isHeld() ? () => runHeld(body) : body))
+  }
+  Object.defineProperty(run, 'name', { value: component.name })
+  for (const key of LAZY) {
+    if (key in component) Object.assign(run, { [key]: (component as unknown as Record<string, unknown>)[key] })
+  }
+  const made = run as unknown as ComponentFn
+  wrapped.set(component, made)
+  // One that comes back (a `lazy()` given to a route) is not wrapped again.
+  wrapped.set(run, made)
+
+  return run as ComponentFn<P>
+}
+
+// The framework asks here for the components it mounts itself: pages, `lazy()`, slots.
+_setAppComponent('solid', toCompatComponent)
+
+// ─── Elements ────────────────────────────────────────────────────────────────
+
+const read = (value: unknown): unknown => (typeof value === 'function' ? (value as () => unknown)() : value)
+
+/** Solid's `classList` adds its names to `class`. */
+function joinClasses(props: Props): void {
+  const { class: own, classList } = props
+  const names = (): unknown[] => [read(own), read(classList)]
+  props.class = typeof own === 'function' || typeof classList === 'function' ? names : names()
+  delete props.classList
+}
+
+/** `use:model={value()}`: the directive gets the element, and a function for its value. */
+type Directive = readonly [call: (el: Element, value: () => unknown) => void, value: () => unknown]
+
+/** Solid calls a ref with an element, never with `null` when that goes. */
+function refOf(ref: unknown, directives: Directive[]): unknown {
+  const isCall = typeof ref === 'function'
+  if (!isCall && directives.length === 0) return ref
+
+  return elementRef<Element>(ref, (el) => {
+    if (!el) return
+    for (const [call, value] of directives) runUntracked(() => call(el, value))
+    if (isCall) (ref as (el: Element) => void)(el)
+  })
+}
+
+const asText = (value: unknown): unknown => (typeof value === 'boolean' ? String(value) : value)
+const blankIsOff = (value: unknown): unknown => (isBlank(value) ? false : value)
+
+/**
+ * An empty text in a boolean attribute is off, as an expression is in Solid. A `data-` attribute says `true` or `false`, and is
+ * never left out for it.
+ */
+function solidValues(tag: string, props: Props): void {
+  blanksOff(tag, props, /^(?:allowFullS|auto[FP]|itemScope)/)
+  for (const name in props) {
+    const value = props[name]
+    const change = name.startsWith('data-') ? asText : typeof value === 'function' && !tag.includes('-') && BOOLEAN_PROP_RE.test(name) ? blankIsOff : undefined
+    if (change) props[name] = typeof value === 'function' ? () => change(value()) : change(value)
+  }
+}
+
+/** Solid writes the value of a field after its limits and its type, wherever it stands: a browser cuts it down to those it has. */
+function valueLast(props: Props): void {
+  const { value } = props
+  delete props.value
+  props.value = value
+}
+
+/** The props of an element as the renderer takes them. */
+export function elementProps(tag: string | symbol, props: Props): Props {
+  if (typeof tag === 'string') solidValues(tag, props)
+  if ('classList' in props) joinClasses(props)
+  if (tag === 'input' && 'value' in props) valueLast(props)
+  const directives: Directive[] = []
+  for (let at = 0; `_use${at}` in props; at++) {
+    directives.push(props[`_use${at}`] as Directive)
+    delete props[`_use${at}`]
+  }
+  if (typeof tag === 'string' && ('ref' in props || directives.length > 0)) props.ref = refOf(props.ref, directives)
+
+  return props
+}
+
+export const ownChild = (child: VNodeChild): VNodeChild =>
+  typeof child === 'function' ? (ownExpression(child as () => VNodeChild) as VNodeChild) : child
+
+/** `jsx()` without the note for development. */
+export function element(type: string | ComponentFn | symbol, { children, ...rest }: Given, key?: string | number | null): VNode {
+  const props = rest as Props
+  const spread = props._spread0 as Spread | undefined
+  if (typeof type === 'function') {
+    if (type === Suspense && isHeld()) return h(Suspense, { ...props, children: h(Awaits, { children }) } as never)
+    if (children !== undefined) props.children = children
+    if (key != null) props.key = key
+    const made = h(toCompatComponent(type), spread ? spread.props(props) : props)
+    // A prop like any other in Solid. The renderer would keep an old component for it.
+    made.key = null
+
+    return made
+  }
+  const content = children === undefined ? [] : Array.isArray(children) ? children.map(ownChild) : [ownChild(children)]
+  if (spread && typeof type === 'string') return spread.element(type, props, content)
+
+  return h(type, elementProps(type, props), ...content)
+}

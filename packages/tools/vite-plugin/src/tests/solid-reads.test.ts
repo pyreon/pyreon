@@ -93,14 +93,14 @@ describe('the edits', () => {
 
   it('import what they call at the end, and nothing when they call nothing', () => {
     expect(edited('export const it = <p>{a()}</p>')).toBe('export const it = <p>{() => (a())}</p>')
-    expect(edited('export const it = <Kid of={a()} />').split('\n')[1]).toBe("import { _live as _$live } from '@pyreon/solid-compat/jsx-runtime'")
+    expect(edited('export const it = <Kid of={a()} />').split('\n')[1]).toBe("import { _live as _$live } from '@pyreon/solid-compat/internal'")
   })
 
   it('in development the file says before its first statement that it was read', () => {
     expect(edited('// a\nexport const it = <p />', true).split('\n')).toEqual([
       '// a',
       '_$seen("app/a.jsx");export const it = <p />',
-      "import { _seen as _$seen } from '@pyreon/solid-compat/jsx-dev-runtime'",
+      "import { _seen as _$seen } from '@pyreon/solid-compat/internal'",
     ])
     expect(edited('export const it = 1', true)).toBe('export const it = 1')
   })

@@ -2,7 +2,7 @@
  * `@pyreon/solid-compat`: the API of Solid 1 on Pyreon.
  *
  * A component runs once. What an expression in JSX reads updates the place where it stands: the build makes a function of it
- * (`compat: 'solid'` of `@pyreon/vite-plugin`), see `jsx-runtime.ts`.
+ * (`compat: 'solid'` of `@pyreon/vite-plugin`), see `element.ts`.
  *
  * `solid-js`, `solid-js/web` and `solid-js/store` all lead here.
  */
@@ -27,7 +27,9 @@ import { _takesUpdateErrors, ErrorBoundaryContext } from '@pyreon/core/internal'
 import { batch, computed, createSelector as coreCreateSelector, effect, runUntracked, signal } from '@pyreon/reactivity'
 import { _hasSubscribers, _requestOwner, _t } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
-import { _spread, jsx, toCompatComponent } from './jsx-runtime'
+import { _spread } from './compiled'
+import { toCompatComponent } from './element'
+import { jsx } from './jsx-runtime'
 import type { JSX } from './jsx-types'
 import { createRoot, derived, runAtEnd, runInPart, runOwned } from './owner'
 import { type Accessor, createEffect, createMemo, createSignal, type EffectOptions, onCleanup } from './primitives'

@@ -15,7 +15,7 @@ type Jsx = JSXElement | JSXFragment
 type Attribute = Extract<JSXAttributeItem, { type: 'JSXAttribute' }>
 type Spread = Extract<JSXAttributeItem, { type: 'JSXSpreadAttribute' }>
 
-/** What the edits call, from the JSX runtime of the layer. */
+/** What the edits call, from the layer. */
 const HELPERS = {
   live: '_$live',
   spread: '_$spread',
@@ -28,8 +28,7 @@ const HELPERS = {
 
 /** The name that a condition gets its tests by. It is a parameter, so one inside another is no conflict. */
 const TEST = '_$test'
-const RUNTIME = '@pyreon/solid-compat/jsx-runtime'
-const DEV_RUNTIME = '@pyreon/solid-compat/jsx-dev-runtime'
+const RUNTIME = '@pyreon/solid-compat/internal'
 
 export interface SolidReads {
   edits: TextEdit[]
@@ -74,7 +73,7 @@ export function solidReads(module: ModuleSyntax, isDev: boolean): SolidReads {
   if (isDev && first && found.length > 0) {
     // Before the first statement, as a page may be shown while the file still runs.
     edits.unshift({ start: first.start, end: first.start, text: `_$seen(${JSON.stringify(module.id.split('?')[0])});` })
-    tail += `\nimport { _seen as _$seen } from '${DEV_RUNTIME}'`
+    tail += `\nimport { _seen as _$seen } from '${RUNTIME}'`
   }
 
   return { edits, tail }

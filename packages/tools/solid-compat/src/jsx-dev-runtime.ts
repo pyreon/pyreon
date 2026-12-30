@@ -3,7 +3,7 @@
 // `lib/jsx-dev-runtime.js`, sharing one module instance with
 // `lib/jsx-runtime.js` through a common chunk.
 import type { ComponentFn, VNode } from '@pyreon/core'
-import { element, type Given } from './jsx-runtime'
+import { element, type Given } from './element'
 import { noteJsx } from './unseen'
 
 interface Source {
@@ -24,5 +24,4 @@ export function jsxDEV(
 }
 
 export { Fragment, jsx, jsxs } from './jsx-runtime'
-export { _seen } from './unseen'
 export type { TagJSX as JSX } from './jsx-types'

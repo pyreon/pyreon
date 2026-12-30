@@ -16,8 +16,8 @@ import * as Solid from 'solid-js/dist/solid.js'
 import * as SolidStore from 'solid-js/store/dist/store.js'
 import * as SolidWeb from 'solid-js/web/dist/web.js'
 import * as Layer from '../index'
-import * as devRuntime from '../jsx-dev-runtime'
-import * as runtime from '../jsx-runtime'
+import * as compiled from '../internal'
+import * as runtime from '../jsx-dev-runtime'
 import { printer } from './fixtures/printer'
 import { randomPage } from './fixtures/random-page'
 
@@ -63,8 +63,8 @@ function forLayer(source: string): () => Page {
   return moduleOf(code, {
     'solid-js': Layer,
     'solid-js/store': Layer,
-    '@pyreon/solid-compat/jsx-runtime': runtime,
-    '@pyreon/solid-compat/jsx-dev-runtime': devRuntime,
+    '@pyreon/solid-compat/internal': compiled,
+    '@pyreon/solid-compat/jsx-dev-runtime': runtime,
   })
 }
 

@@ -6,8 +6,11 @@
  * docs/src/content/docs/stability-and-direction.md). Application code must not
  * import from this subpath.
  *
- * It holds `_STORE_SIGNAL_CACHE`, the symbol tests use to read a store's
- * per-path signal cache.
+ * It holds what `@pyreon/vite-plugin` writes into the files of an app, and
+ * `_STORE_SIGNAL_CACHE`, the symbol tests use to read a store's per-path
+ * signal cache.
  */
 
+export { _bound, _cond, _kids, _live, _on, _prop, _spread } from './compiled'
 export { _STORE_SIGNAL_CACHE } from './store-signal-cache'
+export { _seen } from './unseen'
