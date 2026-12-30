@@ -238,7 +238,7 @@ export function Row(props: { across: boolean; axis: 'vertical' | 'horizontal'; l
       for (const property of ['axis', 'disabled']) {
         const set = options.includes(`${property}:`)
         // `initial: true` sets the first value; the comparison is made in `body`, so a prop is the current one.
-        expect(new RegExp(`\\.onChange\\(of: .+, initial: true\\) \\{ _, now in s\\.${property} = now`).test(ios.code)).toBe(set)
+        expect(new RegExp(`\\.onChange\\(of: .+, initial: true\\) \\{ _, pyreonNow in s\\.${property} = pyreonNow`).test(ios.code)).toBe(set)
         expect(android.code.includes(`s.${property} = `)).toBe(set)
       }
     })

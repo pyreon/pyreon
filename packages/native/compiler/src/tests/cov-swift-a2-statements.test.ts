@@ -207,13 +207,15 @@ describe('for-range bounds that are FLOAT-typed are coerced to Int', () => {
     // all — and a Double FROM bound would type the counter Double, breaking
     // the Int-counter contract the body coercion relies on.
     const { code } = sw(`    let s = 0
-    for (let i = 0; i < props.f; i++) { s += i }
-    for (let j = 0; j < props.d; j++) { s += j }
+    const wide = props.f
+    const high = props.d
+    for (let i = 0; i < wide; i++) { s += i }
+    for (let j = 0; j < high; j++) { s += j }
     for (let k = props.f; k >= 0; k--) { s += k }
     n.set(s)`, 'props: { f: Float; d: Double }')
     // JS `i < n` trips ceil(n) times for a fractional n
-    expect(code).toContain('for i in 0..<Int(ceil(Double(f))) {')
-    expect(code).toContain('for j in 0..<Int(ceil(Double(d))) {')
+    expect(code).toContain('for i in 0..<Int(ceil(Double(wide))) {')
+    expect(code).toContain('for j in 0..<Int(ceil(Double(high))) {')
     // descending starts at floor(f)
     expect(code).toContain('for k in stride(from: Int(floor(Double(f))), through: 0, by: -1) {')
   })

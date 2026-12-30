@@ -27,6 +27,22 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   forLimitIsWritten: ['let n = 3; let turns = 0; for (let i = 0; i < n; i++) { if (i === 0) n = 5; turns += 1 } return String(turns)', '5'],
   forLimitStays: ['const xs = [1, 2, 3]; const out: number[] = []; for (let i = 0; i < xs.length; i++) { out.push(xs[i] * 2) } return out.join()', '2,4,6'],
   forListIsWritten: ['const xs = [1, 2, 3]; for (let i = 0; i < xs.length; i++) { xs[i] = xs[i] * 2 } return xs.join()', '2,4,6'],
+  forLimitIsSwapped: ['let n = 6; let m = 2; let turns = 0; for (let i = 0; i < n; i++) { [n, m] = [m, n]; turns += 1 } return String(turns)', '3'],
+  forLimitIsInAPattern: ['let n = 6; const p = { n: 2 }; let turns = 0; for (let i = 0; i < n; i++) { ({ n } = p); turns += 1 } return String(turns)', '2'],
+  forLimitIsTheItemOfALoop: ['let n = 6; let turns = 0; for (let i = 0; i < n; i++) { for (n of [2, 1]) { turns += 1 } } return String(turns)', '2'],
+  forLimitIsACall: ['const xs = [1, 2, 3, 4, 5, 6]; const left = (): number => { xs.pop(); return xs.length }; let turns = 0; for (let i = 0; i < left(); i++) { turns += 1 } return String(turns)', '3'],
+  forLimitReadsAnEntry: ['const xs = [3, 1, 1]; let turns = 0; for (let i = 0; i < xs[0]; i++) { xs[i] = 0; turns += 1 } return String(turns)', '1'],
+  forLimitReadsAllEntries: ['const xs = [1, 2, 6]; let turns = 0; for (let i = 0; i < Math.max(...xs); i++) { if (i < 3) xs[i] = 0; turns += 1 } return String(turns)', '3'],
+  forLimitWithACachedName: ['const xs = [1, 2, 3, 4, 5, 6]; let gone = 0; let turns = 0; for (let i = 0, n = xs.length; i < n - gone; i++) { gone += 1; turns += 1 } return String(turns)', '3'],
+  forLimitIsCached: ['const xs = [1, 2]; for (let i = 0, n = xs.length; i < n; i++) { xs.push(i) } return xs.join()', '1,2,0,1'],
+  forLimitDownwards: ['const xs = [1, 2, 3]; let s = 0; for (let i = xs.length - 1; i >= 0; i--) { s = s * 10 + xs[i] } return String(s)', '321'],
+  forCounterIsSwapped: ['let j = 4; let turns = 0; for (let i = 0; i < 6; i++) { [i, j] = [j, i]; turns += 1 } return String(turns)', '3'],
+  forCounterIsTheItemOfALoop: ['let turns = 0; for (let i = 0; i < 6; i++) { for (i of [4, 5]) { turns += 1 } } return String(turns)', '2'],
+  forCounterDeclaredAgain: ['let s = 0; for (let i = 0; i !== 3; i += 1) { const i = 5; s += i } return String(s)', '15'],
+  forCounterOfTwoLoops: ["let s = ''; outer: for (let i = 0; i !== 3; i += 1) { for (let i = 0; i !== 3; i += 1) { if (i === 1) continue outer; s += String(i) } } return s", '000'],
+  forContinueInATry: ['let s = 0; for (let i = 0; i !== 4; i += 1) { try { if (i === 1) continue; s += i } finally { s += 10 } } return String(s)', '45'],
+  forVarAfterTheLoop: ['let s = 0; for (var i = 0; i < 3; i++) { s += i } return String(s * 10 + i)', '33'],
+  forVarTwice: ['let s = 0; for (var i = 0; i < 3; i++) { s += i } for (var i = 5; i < 7; i++) { s += i } return String(s)', '14'],
   forTwice: ["let s = ''; for (let i = 0; i !== 2; i += 1) { s += String(i) } for (let i = 5; i !== 7; i += 1) { s += String(i) } return s", '0156'],
   forSameNameOutside: ["let i = 7; let s = ''; for (let i = 0; i !== 2; i += 1) { s += String(i) } i += 1; return s + String(i)", '018'],
   forKeepsEachTurn: ['const fs: (() => number)[] = []; for (let i = 0; i !== 3; i += 1) { fs.push(() => i) } let s = 0; for (const f of fs) { s = s * 10 + f() } return String(s)', '12'],
@@ -38,6 +54,10 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   whilePrefix: ['let i = 3; let s = 0; while (--i) { s += i } return String(s)', '3'],
   whileNumber: ['let n = 3; let s = 0; while (n) { s += n; n -= 1 } return String(s)', '6'],
   whileAssigns: ['const xs = [3, 2, 1]; let x = 0; let s = 0; let i = 0; while ((x = xs[i] ?? 0) > 1) { s += x; i += 1 } return String(s)', '5'],
+  // switch
+  switchRunsOn: ["let s = ''; for (const n of [1, 2, 3, 4]) { switch (n) { case 1: s += 'a'; case 2: s += 'b'; break; default: s += 'd'; case 3: s += 'c' } } return s", 'abbcdc'],
+  switchRunsOnInBlocks: ['let s = 0; for (const n of [1, 2]) { switch (n) { case 1: { const by = 1; s += by } case 2: { const by = 10; s += by; break } default: s = 0 } } return String(s)', '21'],
+  switchLastIsEmpty: ["let s = ''; for (const n of [1, 2, 3]) { switch (n) { case 1: s += 'a'; break; default: s += 'd'; break; case 2: } } return s", 'ad'],
   // for…of, for…in
   ofPattern: ['const xs = [{ a: 1, b: 2 }, { a: 3, b: 4 }]; let s = 0; for (const { a, b } of xs) { s = s * 10 + a + b } return String(s)', '37'],
   ofNestedPattern: ["const xs = [{ at: { x: 1 }, tag: 'p' }]; let s = ''; for (const { at: { x }, tag } of xs) { s += tag + String(x) } return s", 'p1'],
@@ -59,6 +79,7 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   inRecord: ["const r: Record<string, number> = { b: 1, a: 2 }; let s = ''; for (const k in r) { s += k + String(r[k]) } return s", 'b1a2'],
   inObject: ["const p = { x: 1, y: 2 }; let s = ''; for (const k in p) { s += k } return s", 'xy'],
   // functions and blocks
+  innerTypes: ['type Count = number; interface Box { n: Count } const box: Box = { n: 4 }; return String(box.n)', '4'],
   innerFunction: ['function twice(x: number): number { return x * 2 } return String(twice(4))', '8'],
   innerFunctionFirst: ['const r = twice(4); function twice(x: number): number { return x * 2 } return String(r)', '8'],
   innerFunctionsInOrder: ['const r = four(1); function four(x: number): number { return two(two(x)) } function two(x: number): number { return x * 2 } return String(r)', '4'],
@@ -115,12 +136,12 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['for await', 'const g = async (): Promise<void> => { for await (const x of xs) { xs.at(x) } }; g()', /Wait for the whole list first/],
     ['for…in of a list', 'let s = 0; for (const i in xs) { s += 1 }', /for \(const \[i, x\] of list\.entries\(\)\)/],
     ['a function in a loop that keeps a counter the body changes', 'const fs: (() => number)[] = []; for (let i = 0; i < 9; i++) { fs.push(() => i); i += 1 }', /keeps `i`.*const now = i/],
-    ['a second declaration of a counter in the body', 'for (let i = 0; i !== 3; i += 1) { const i = 5; xs.at(i) }', /declares `i` again.*another name/],
-    ['continue in a try with a finally', 'for (let i = 0; i !== 3; i += 1) { try { if (i === 1) continue } finally { xs.at(i) } }', /`continue` in a `try` with a `finally`/],
+    ['a var of a loop that something around the loop reads', 'let s = 0; if (xs.length > 0) { for (var i = 0; i < 3; i++) { s += 1 } } s += i', /`var i` of this `for`.*`let i = 0`/],
     ['a function that calls itself, in a function', 'function down(n: number): number { return n > 0 ? down(n - 1) : 0 } down(3)', /`down` calls itself.*top level of the file/],
     ['a function that is called before what it reads', 'const r = next(); let n = 1; function next(): number { return n + r }', /called before .* is declared/],
     ['a generator', 'function* numbers() { yield 1 } numbers()', /`numbers` is a generator.*Return a list/],
     ['a class', 'class Box { n = 1 } new Box()', /the class `Box`.*top level of the file/],
+    ['an enum', 'enum Size { S, L } xs.push(Size.L)', /the enum `Size`.*top level of the file/],
     ['a default in a pattern', 'const p: { a?: number } = {}; const { a = 1 } = p; xs.at(a)', /a default .*const a = o\.a \?\? 1/],
     ['the rest of an object', 'const p = { a: 1, b: 2 }; const { a, ...others } = p; xs.at(a)', /an object `\.\.\.rest`/],
     ['an operator that reads a call twice', 'const boxes = [{ n: 1 }]; const box = (): { n: number } => boxes[0]!; box().n **= 2', /reading it runs code.*into a `const` first/],
@@ -138,23 +159,22 @@ describe('what no platform can say stops the build, with the line and what to wr
   })
 })
 
-describe('a loop that only counts stays a range', () => {
+describe('a loop is a range only when no turn can change its limit', () => {
   const emitted = (body: string, target: 'swift' | 'kotlin'): string => transform(inFunction(body), { target }).code
 
   it.each([
-    ['a method that changes another list', 'const out: number[] = []; for (let i = 0; i < xs.length; i++) { out.push(xs[i]!) }'],
-    ['a call that changes nothing', 'for (let i = 0; i < xs.length; i++) { Math.max(i, 1) }'],
-    ['a name that nothing assigns to', 'const n = xs.length; for (let i = 0; i < n; i++) { xs.push(i) }'],
-    ['an item that is written', 'for (let i = 0; i < xs.length; i++) { xs[i] = 1 }'],
+    ['a number', 'for (let i = 0; i < 3; i++) { xs.push(i) }'],
+    ['a name that nothing writes', 'const n = xs.length; for (let i = 0; i < n; i++) { xs.push(i) }'],
+    ['a parameter that nothing writes', 'const fill = (n: number): void => { for (let i = 0; i < n; i++) { xs.push(i) } }; fill(3)'],
+    ['a length that the head of the loop caches', 'for (let i = 0, n = xs.length; i < n; i++) { xs.push(i) }'],
+    ['the length of any list, when the body only reads and counts', 'let s = 0; for (let i = 0; i < xs.length; i++) { s += Math.max(xs[i]!, 1) }'],
     ['a loop in a loop', 'let s = 0; for (let i = 0; i < xs.length; i++) { for (let j = 0; j < xs.length; j++) { s += i * j } }'],
-    ['a list of its own that is returned', 'const own = [1, 2]; const out: number[] = []; const all = (): number[] => { for (let i = 0; i < own.length; i++) { out.push(own[i]!) } return out }; all()'],
-    ['a count for each key', 'const seen: Record<string, number> = {}; for (let i = 0; i < xs.length; i++) { seen[String(xs[i])] = 1 }'],
-    ['a field of another object', 'const total = { n: 0 }; for (let i = 0; i < xs.length; i++) { total.n += xs[i]! }'],
-    ['a field of an item', 'const rows = [{ on: false }]; for (let i = 0; i < rows.length; i++) { const row = rows[i]!; row.on = true }'],
-    ['a copy that changes', 'const copy = [...xs]; for (let i = 0; i < xs.length; i++) { copy.pop() }'],
-    ['a function that gets an item', 'const twice = (x: number): number => x * 2; let s = 0; for (let i = 0; i < xs.length; i++) { s += twice(xs[i]!) }'],
-    ['a function that gets the list and reads it', 'const sum = (list: number[]): number => list.reduce((a, b) => a + b, 0); let s = 0; for (let i = 0; i < xs.length; i++) { s += sum(xs) }'],
-    ['an item of a list with two names', 'const same = xs; for (let i = 0; i < xs.length; i++) { same[i] = 1 }'],
+    ['the length of a list that is made here', 'const own = [1, 2]; for (let i = 0; i < own.length; i++) { xs.push(own[i]!) }'],
+    ['the same list, and an item that is written', 'const own = [1, 2]; for (let i = 0; i < own.length; i++) { own[i] = own.indexOf(i) }'],
+    ['the same list, when it changes before the loop', 'const own = Array.from(xs); own.push(1); own.sort((a, b) => a - b); for (let i = 0; i < own.length; i++) { xs.push(own[i]!) }'],
+    ['the same list, when a function reads it', 'const own = [1, 2]; const sum = (): number => own.reduce((a, b) => a + b, 0); for (let i = 0; i < own.length; i++) { xs.push(sum()) }'],
+    ['one less than a length', 'const own = [1, 2]; for (let i = 0; i < own.length - 1; i++) { xs.push(own[i + 1]!) }'],
+    ['the keys of an object', 'const keys = Object.keys({ a: 1, b: 2 }); for (let i = 0; i < keys.length; i++) { xs.push(keys[i]!.length) }'],
   ])('%s', (_name, body) => {
     // `_` where the body does not read the counter.
     expect(emitted(body, 'swift')).toMatch(/for (?:i|_) in 0\.\.</)
@@ -162,25 +182,41 @@ describe('a loop that only counts stays a range', () => {
     expect(emitted(body, 'kotlin')).toMatch(/for \(i in 0L until /)
   })
 
+  const OWN = 'const own = [1, 2, 3, 4]; '
   it.each([
     ['a method that changes the list', 'for (let i = 0; i < xs.length; i++) { if (i > 3) xs.pop() }'],
-    ['a function that changes it', 'const drop = (): void => { xs.pop() }; for (let i = 0; i < xs.length; i++) { drop() }'],
+    ['a call, when something else can have the list', 'const drop = (): void => { xs.pop() }; for (let i = 0; i < xs.length; i++) { drop() }'],
     ['a limit that is assigned to', 'let n = 3; for (let i = 0; i < n; i++) { n -= 1 }'],
-    ['a second name of the list', 'const same = xs; for (let i = 0; i < xs.length; i++) { same.pop() }'],
-    ['a list that is a field of an object', 'const o = { items: [1, 2] }; const own = o.items; for (let i = 0; i < own.length; i++) { o.items.pop() }'],
-    ['a field that has a name', 'const o = { items: [1, 2] }; const own = o.items; for (let i = 0; i < o.items.length; i++) { own.pop() }'],
-    ['a second name of the object', 'const o = { items: [1, 2] }; const p = o; for (let i = 0; i < o.items.length; i++) { p.items = [] }'],
-    ['a function that gets the list and changes it', 'const add = (list: number[], x: number): void => { if (list.length < 9) list.push(x) }; for (let i = 0; i < xs.length; i++) { add(xs, i) }'],
-    ['a function that hands it to another one', 'const cut = (l: number[]): void => { l.pop() }; const pass = (l: number[]): void => { cut(l) }; for (let i = 0; i < xs.length; i++) { pass(xs) }'],
-    ['a function that gets an object with the list', 'const cut = (o: { list: number[] }): void => { o.list.pop() }; for (let i = 0; i < xs.length; i++) { cut({ list: xs }) }'],
-    ['two parameters that can be the same list', 'const both = (a: number[], b: number[]): void => { for (let i = 0; i < a.length; i++) { b.pop() } }; both(xs, xs)'],
-    ['a list in a list', 'const all = [xs]; for (let i = 0; i < xs.length; i++) { all[0]!.pop() }'],
-    ['a list that a method gives back', 'const own = [2, 1]; const same = own.sort(); for (let i = 0; i < own.length; i++) { same.pop() }'],
-    ['a list that a function keeps', 'const own = [2, 1]; const kept: number[][] = []; kept.push(own); for (let i = 0; i < own.length; i++) { kept[0]!.pop() }'],
-    ['a function that the list is walked with', 'const cut = (): void => { xs.pop() }; const ys = [1]; for (let i = 0; i < xs.length; i++) { ys.forEach(cut) }'],
-    ['a function of the file that gives the limit', 'let n = 3; const last = (): number => n; for (let i = 0; i < last(); i++) { n -= 1 }'],
+    ['a limit that a function assigns to', 'let n = 3; const less = (): void => { n -= 1 }; for (let i = 0; i < n; i++) { less() }'],
+    ['a limit that a swap writes', 'let n = 6; let m = 2; for (let i = 0; i < n; i++) { [n, m] = [m, n] }'],
+    ['a limit that a pattern writes', 'let n = 6; const p = { n: 2 }; for (let i = 0; i < n; i++) { ({ n } = p) }'],
+    ['a limit that another loop writes', 'let n = 6; for (let i = 0; i < n; i++) { for (n of [2, 1]) { xs.push(n) } }'],
+    ['a limit that is worked out', 'let gone = 0; for (let i = 0, n = xs.length; i < n - gone; i++) { gone += 1 }'],
+    ['a limit that is a call', `${OWN}const left = (): number => { own.pop(); return own.length }; for (let i = 0; i < left(); i++) { xs.push(i) }`],
+    ['a limit that reads the items', `${OWN}for (let i = 0; i < Math.max(...own); i++) { own[i] = 0 }`],
+    ['a limit that is an item', `${OWN}for (let i = 0; i < own[0]!; i++) { own[i] = 0 }`],
+    ['a limit that is a field', 'const o = { n: 6 }; for (let i = 0; i < o.n; i++) { o.n -= 1 }'],
+    ['a list that a function of the body changes', `${OWN}const cut = (): void => { own.pop() }; for (let i = 0; i < own.length; i++) { cut() }`],
+    ['a list that a made function changes', `${OWN}const make = () => (): void => { own.pop() }; const cut = make(); for (let i = 0; i < own.length; i++) { cut() }`],
+    ['a list that a function returns', `${OWN}const get = (): number[] => own; for (let i = 0; i < own.length; i++) { get().pop() }`],
+    ['a list with a second name', `${OWN}const same = own; for (let i = 0; i < own.length; i++) { same.pop() }`],
+    ['a list that a method gives back', `${OWN}const same = own.sort(); for (let i = 0; i < own.length; i++) { same.pop() }`],
+    ['a list in a list', `${OWN}const all = [own]; for (let i = 0; i < own.length; i++) { all[0]!.pop() }`],
+    ['a list that a function gets', `${OWN}const cut = (list: number[]): void => { list.pop() }; for (let i = 0; i < own.length; i++) { cut(own) }`],
+    ['a list whose own method hands it on', `${OWN}const cut = (_x: number, k: number, all: number[]): void => { if (k === 0) all.pop() }; for (let i = 0; i < own.length; i++) { own.forEach(cut) }`],
+    ['an item behind the end that is written', `${OWN}for (let i = 0; i < own.length; i++) { if (i < 2) own[i + 4] = 1; xs.push(i) }`],
   ])('and is a while with %s', (_name, body) => {
-    expect(emitted(body, 'swift')).toContain('while i < ')
+    // `Double(i)` where the limit can be a fraction.
+    expect(emitted(body, 'swift')).toMatch(/while (?:i|Double\(i\)) < /)
     expect(emitted(body, 'kotlin')).toContain('while (i < ')
+  })
+
+  it.each([
+    ['a swap', 'let j = 4; for (let i = 0; i < 6; i++) { [i, j] = [j, i] }'],
+    ['another loop', 'for (let i = 0; i < 6; i++) { for (i of [4, 5]) { xs.push(i) } }'],
+    ['an assignment', 'for (let i = 0; i < 6; i++) { if (i === 2) i = 4 }'],
+  ])('a counter that %s writes is a variable', (_name, body) => {
+    expect(emitted(body, 'swift')).toContain('while i < 6')
+    expect(emitted(body, 'kotlin')).toContain('while (i < 6')
   })
 })

@@ -26,6 +26,19 @@ export function someNode(root: AnyNode, holds: (node: AnyNode) => boolean, into:
   return holds(root) || (into(root) && childrenOf(root).some(([, child]) => someNode(child, holds, into)))
 }
 
+/** The innermost function of `program` around `node`, or `program`. */
+export function functionAround(program: AnyNode, node: AnyNode): AnyNode {
+  let around = program
+  const holds = (at: AnyNode): boolean => at.start <= node.start && at.end >= node.end
+  someNode(program, (at) => {
+    if (FUNCTIONS.has(at.type as string) && holds(at)) around = at
+
+    return false
+  }, (at) => at.start === undefined || holds(at))
+
+  return around
+}
+
 /** `a.name`, `{ name: … }`: a name, and no read of a variable. */
 export const isPropertyName = (parent: AnyNode | undefined, key: string | undefined): boolean =>
   parent !== undefined &&
@@ -58,8 +71,33 @@ export function rootNameOf(target: AnyNode): string | undefined {
   return node?.type === 'Identifier' ? (node.name as string) : undefined
 }
 
-export const writtenBy = (node: AnyNode): AnyNode | undefined =>
-  node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : undefined
+/** Around an expression, and the same value. */
+const WRAPPED = new Set(['ParenthesizedExpression', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression', 'TSTypeAssertion'])
+
+/** A value without the type or the parentheses around it. */
+export const unwrapped = (value: AnyNode): AnyNode => (WRAPPED.has(value?.type as string) ? unwrapped(value.expression) : value)
+
+/** The variables and the places in an object that a target (`x`, `p.x`, `[a, xs[0]]`, `{ a: p.x }`) stands for. */
+function placesIn(target: AnyNode): AnyNode[] {
+  const at = unwrapped(target)
+  if (at == null) return []
+  if (at.type === 'AssignmentPattern') return placesIn(at.left)
+  if (at.type === 'RestElement') return placesIn(at.argument)
+  if (at.type === 'ArrayPattern') return (at.elements as AnyNode[]).flatMap(placesIn)
+
+  return at.type === 'ObjectPattern' ? (at.properties as AnyNode[]).flatMap((prop) => placesIn(prop.type === 'RestElement' ? prop : prop.value)) : [at]
+}
+
+/** What `node` itself writes to: `x = 1`, `p.x++`, `[a, b] = [b, a]`, `for (x of xs)`. */
+export function targetsOf(node: AnyNode): AnyNode[] {
+  if (node.type === 'AssignmentExpression') return placesIn(node.left)
+  if (node.type === 'UpdateExpression') return placesIn(node.argument)
+
+  return /^For(?:In|Of)Statement$/.test(node.type as string) && node.left.type !== 'VariableDeclaration' ? placesIn(node.left) : []
+}
+
+/** Does anything in `root` write to the variable `name` itself, after its declaration? */
+export const writesTo = (root: AnyNode, name: string): boolean => someNode(root, (node) => targetsOf(node).some((target) => target.type === 'Identifier' && target.name === name))
 
 /** The names that a pattern (`x`, `{ a, b: c }`, `[d]`) declares. */
 export function namesIn(pattern: AnyNode): string[] {

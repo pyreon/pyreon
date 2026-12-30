@@ -175,8 +175,6 @@ const ROWS: Record<string, Row> = {
     app: guard("(to) => { let ok = false; switch (count()) { case 1: ok = to.path === '/admin'; case 2: ok = ok && authed(); break; default: ok = false } return ok }"),
     states: ['count.set(1); authed.set(false)', 'count.set(1); authed.set(true)', 'count.set(2)', 'count.set(3)'],
     answers: ['-', 'Admin', '-', '-'],
-    refused: /`case 1` can run on into the next case/,
-    instead: guard("(to) => { let ok = false; switch (count()) { case 1: ok = to.path === '/admin'; ok = ok && authed(); break; case 2: ok = ok && authed(); break; default: ok = false } return ok }"),
   },
   'cases that end, and labels that share one': {
     app: guard("(to) => { switch (count()) { case 1: case 2: return authed(); case 3: { if (to.path === '/x') return false; return true } default: return false } }"),

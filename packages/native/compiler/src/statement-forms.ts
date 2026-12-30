@@ -4,10 +4,11 @@
 //
 // The rule: the value of the web, or the build stops and says what to write instead. Nothing is left out.
 
-import { limitMoves, type NamePlace } from './loop-limit'
+import { isFixedLimit, type NamePlace } from './loop-limit'
 import { madeName } from './parsed-binding'
 import {
   childrenOf,
+  functionAround,
   FUNCTIONS,
   identifiersRead,
   isPropertyName,
@@ -15,7 +16,9 @@ import {
   NOT_A_CHILD,
   rootNameOf,
   someNode,
-  writtenBy,
+  targetsOf,
+  unwrapped,
+  writesTo,
   type AnyNode,
 } from './statement-tree'
 import { COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
@@ -54,15 +57,6 @@ function substituteIdentifiers(root: AnyNode, replaced: (name: AnyNode) => AnyNo
 
 /** `root` with every variable `from` called `to`. */
 const renamed = (root: AnyNode, from: string, to: string): AnyNode => substituteIdentifiers(root, (name) => (name.name === from ? { ...name, name: to } : undefined))
-
-/** Does any node under `root` write to the variable `name` itself? */
-export function astReassignsIdent(root: AnyNode, name: string): boolean {
-  return someNode(root, (node) => {
-    const target = writtenBy(node)
-
-    return target?.type === 'Identifier' && target.name === name
-  })
-}
 
 /** Whether control can reach the end of a statement list: no statement of it always returns, throws, breaks or continues. */
 export function runsPastEnd(statements: readonly AnyNode[]): boolean {
@@ -130,6 +124,10 @@ const statement = (at: AnyNode, expression: AnyNode): AnyNode => node(at, 'Expre
 const declare = (at: AnyNode, kind: string, id: AnyNode, init: AnyNode): AnyNode =>
   node(at, 'VariableDeclaration', { kind, declarations: [node(at, 'VariableDeclarator', { id, init })] })
 
+const bool = (at: AnyNode, value: boolean): AnyNode => node(at, 'Literal', { value, raw: String(value) })
+const assign = (at: AnyNode, name: string, value: AnyNode): AnyNode => statement(at, node(at, 'AssignmentExpression', { operator: '=', left: nameNode(at, name), right: value }))
+const turns = (at: AnyNode, test: AnyNode | null | undefined, body: AnyNode): AnyNode => node(at, 'WhileStatement', { test: test ?? bool(at, true), body })
+
 const objectCall = (at: AnyNode, method: string, argument: AnyNode): AnyNode =>
   node(at, 'CallExpression', {
     callee: node(at, 'MemberExpression', { object: nameNode(at, 'Object'), property: nameNode(at, method), computed: false, optional: false }),
@@ -189,9 +187,36 @@ function rangeEnd(test: AnyNode, item: string): Pick<CountLoop, 'to' | 'inclusiv
   return /^[<>]=?$/.test(operator) ? { to: test.right, inclusive: operator.endsWith('='), down: operator.startsWith('>') } : undefined
 }
 
-/** `loop` as a range, or undefined when it does more than count: the caller writes it as a `while` then. */
-function countLoopOf(written: AnyNode, place: StatementPlace): CountLoop | undefined {
-  const loop = withCachedBoundsInlined(written)
+/** The names that `var` declares in the head of a loop. */
+const varsOf = (loop: AnyNode): string[] => (loop.init?.kind === 'var' ? declaredBy(loop.init) : [])
+
+/**
+ * Where is the `var` of a head used outside of its loop? `nowhere`: also when other loops start it anew. `after`: only in
+ * what follows the loop in its block, so a variable in front of the loop is the same one. `around`: anywhere else.
+ */
+function usedOutside(loop: AnyNode, name: string, place: StatementPlace): 'nowhere' | 'after' | 'around' {
+  const isPart = (at: AnyNode, whole: AnyNode): boolean => at.start >= whole.start && at.end <= whole.end
+  const uses = (root: AnyNode): number => identifiersRead(root).filter((used) => used === name).length
+  const own = functionAround(place.program, loop)
+  const others: AnyNode[] = []
+  const isOther = (at: AnyNode): boolean => varsOf(at).includes(name) && !isPart(at, loop) && !isPart(loop, at)
+  someNode(own, (at) => isOther(at) && others.push(at) < 0, (at) => !isOther(at))
+  const outside = uses(own) - uses(loop) - others.reduce((sum, other) => sum + uses(other), 0)
+  if (outside <= 0) return 'nowhere'
+
+  return others.length === 0 && uses(place.block.filter((at) => at.start >= loop.end)) === outside ? 'after' : 'around'
+}
+
+/** Has the counter `item` of a range one value in each turn, which nothing else sees or writes? */
+function countsAlone(loop: AnyNode, item: string, place: StatementPlace): boolean {
+  if (writesTo(loop.body, item)) return false
+  if (loop.init.kind !== 'var') return true
+
+  return !keptByFunction(loop.body, item) && !someNode(loop.body, (at) => varsOf(at).includes(item)) && varsOf(loop).every((name) => usedOutside(loop, name, place) === 'nowhere')
+}
+
+/** What the head of `loop` says, when it counts one variable to an end in whole steps. */
+function headOf(loop: AnyNode): CountLoop | undefined {
   const [counter, ...more] = loop.init?.type === 'VariableDeclaration' ? (loop.init.declarations as AnyNode[]) : []
   if (counter?.id?.type !== 'Identifier' || !counter.init || more.length > 0) return undefined
   const item = counter.id.name as string
@@ -199,12 +224,21 @@ function countLoopOf(written: AnyNode, place: StatementPlace): CountLoop | undef
   const step = end && stepOf(loop.update, item, end.down)
   const from = numberOf(counter.init)
   if (end === undefined || step === undefined || (from !== undefined && !Number.isInteger(from))) return undefined
-  // A range has a fixed counter and reads its limit once.
-  if (astReassignsIdent(loop.body, item) || identifiersRead(end.to).includes(item)) return undefined
-  // A limit that was cached in a variable is read once on the web too.
-  if (loop === written && limitMoves(end.to, item, loop.body, place)) return undefined
 
   return { item, from: counter.init, step: step === 1 ? undefined : step, ...end }
+}
+
+/** `loop` as a range, or undefined when it does more than count: the caller writes it as a `while` then. */
+function countLoopOf(written: AnyNode, place: StatementPlace): CountLoop | undefined {
+  const loop = withCachedBoundsInlined(written)
+  const head = headOf(loop)
+  if (head === undefined || !countsAlone(written, head.item, place) || identifiersRead(head.to).includes(head.item)) return undefined
+  // `i < n` with `n = xs.length` in the head: the web reads that once too.
+  if (loop !== written) return unwrapped(written.test.right).type === 'Identifier' ? head : undefined
+  // `list[i] = …` is below the end of `list`, unless the last turn is at its end or another `i` stands in the body.
+  const isBelowEnd = !head.inclusive && !head.down && !declaredInBlocks(loop.body).has(head.item)
+
+  return isFixedLimit(head.to, loop, isBelowEnd ? head.item : undefined, place) ? head : undefined
 }
 
 /** Does anything in `root` run, so that reading it twice is not the same as once? */
@@ -212,17 +246,25 @@ export const runsSomething = (root: AnyNode): boolean => someNode(root, (at) => 
 
 // ---- every other `for` --------------------------------------------------------------------------------------------------
 
-/** Where a `continue` of the loop stands in a `try` with a `finally`, or undefined. */
-function continueBeforeFinally(body: AnyNode, label: string | undefined): AnyNode | undefined {
-  let found: AnyNode | undefined
-  const visit = (at: AnyNode, own: boolean, inFinally: boolean): void => {
-    if (FUNCTIONS.has(at.type as string)) return
-    if (at.type === 'ContinueStatement' && inFinally && (at.label ? at.label.name === label : own)) found ??= at
-    for (const [key, child] of childrenOf(at)) visit(child, own && !LOOPS.has(at.type as string), inFinally || (at.type === 'TryStatement' && at.finalizer != null && key !== 'finalizer'))
-  }
-  visit(body, true, false)
+/**
+ * Can `update` stand at the end of the body and in front of each `continue` of the loop? Not where the body declares one of
+ * its names again, and not in a `try` with a `finally`, which the web runs before the loop counts on.
+ */
+function updateFitsInBody(body: AnyNode, update: AnyNode, label: string | undefined): boolean {
+  const names = new Set(identifiersRead(update))
+  const isTaken = (at: AnyNode): boolean => [...declaredBy(at), ...(at.type === 'CatchClause' ? namesIn(at.param) : [])].some((name) => names.has(name))
+  // `fits`: nothing around the place is in its way.
+  const visit = (at: AnyNode, own: boolean, fits: boolean): boolean => {
+    if (FUNCTIONS.has(at.type as string)) return true
+    if (at.type === 'ContinueStatement') return fits || !(at.label ? at.label.name === label : own)
+    const children = childrenOf(at)
+    const inside = fits && !isTaken(at) && !children.some(([, child]) => isTaken(child))
+    const isLoop = LOOPS.has(at.type as string)
 
-  return found
+    return children.every(([key, child]) => visit(child, own && !isLoop, inside && !(at.type === 'TryStatement' && at.finalizer != null && key !== 'finalizer')))
+  }
+
+  return !statementsOf(body).some(isTaken) && visit(body, true, true)
 }
 
 /** `body` with `update` in front of every `continue` that goes to the next turn of this loop. */
@@ -248,7 +290,7 @@ const keptByFunction = (root: AnyNode, name: string): boolean => someNode(root, 
 
 /** `loop` with names of its own: the block around it can have, or read, another variable that is called like a counter. */
 function withOwnCounters(loop: AnyNode, counters: readonly string[], place: StatementPlace): AnyNode {
-  if (loop.init?.kind === 'var') return loop
+  if (varsOf(loop).some((name) => usedOutside(loop, name, place) === 'after')) return loop
   const elsewhere = new Set(identifiersRead(place.block.filter((other) => other !== loop && other.body !== loop)))
   let { init, test, update, body } = loop
   for (const name of counters) {
@@ -263,14 +305,9 @@ function withOwnCounters(loop: AnyNode, counters: readonly string[], place: Stat
 /** `for (init; test; update) body`: the start, then a `while` whose every turn ends with the update. */
 function anyFor(loop: AnyNode, label: string | undefined, place: StatementPlace): StatementForm {
   const counters = loop.init?.type === 'VariableDeclaration' ? declaredBy(loop.init) : []
-  const head = new Set([...counters, ...identifiersRead([loop.test, loop.update])])
-  const again = [...declaredInBlocks(loop.body)].find((name) => head.has(name))
-  if (again !== undefined) {
-    return { stop: `a \`for\` loop whose body declares \`${again}\` again, a name that the head of the loop uses, has no form there. Give the inner \`${again}\` another name.`, at: loop }
-  }
-  const early = loop.update == null ? undefined : continueBeforeFinally(loop.body, label)
-  if (early !== undefined) {
-    return { stop: 'a `continue` in a `try` with a `finally` runs the `finally` before the loop counts on, which has no form there. Put the `try` into a function, or use `while`.', at: early }
+  const shared = varsOf(loop).find((name) => usedOutside(loop, name, place) === 'around')
+  if (shared !== undefined) {
+    return { stop: `\`var ${shared}\` of this \`for\` is used before the loop, in a block around it, or by another loop as well. Declare it once in front of them, \`let ${shared} = 0\`, and leave the \`var\` out.`, at: loop }
   }
   const { init, test, update, body: named } = withOwnCounters(loop, counters, place)
   let body = named
@@ -278,7 +315,7 @@ function anyFor(loop: AnyNode, label: string | undefined, place: StatementPlace)
   for (const name of init?.kind === 'let' ? declaredBy(init) : []) {
     // A function that is made in a turn keeps the counter of that turn.
     if (!keptByFunction(body, name)) continue
-    if (astReassignsIdent(body, name)) {
+    if (writesTo(body, name)) {
       return { stop: `a function in the body of a \`for\` loop keeps \`${name}\`, which the body changes as well. Copy it for the function: \`const now = ${name}\`.`, at: loop }
     }
     const now = place.fresh()
@@ -286,12 +323,18 @@ function anyFor(loop: AnyNode, label: string | undefined, place: StatementPlace)
     body = renamed(body, name, now)
   }
   const step = update == null ? undefined : statement(update, update)
-  const written = statementsOf(step === undefined ? body : updateBeforeContinue(body, step, label))
-  const whole = block(loop.body, [...turn, ...written, ...(step !== undefined && runsPastEnd(written) ? [step] : [])])
-  const turns = node(loop, 'WhileStatement', { test: test ?? node(loop, 'Literal', { value: true, raw: 'true' }), body: whole })
   const start = init == null ? [] : [init.type === 'VariableDeclaration' ? init : statement(init, init)]
+  if (step !== undefined && !updateFitsInBody(body, update, label)) {
+    const first = place.fresh()
+    const count = [node(loop, 'IfStatement', { test: nameNode(loop, first), consequent: block(loop, [assign(loop, first, bool(loop, false))]), alternate: block(loop, [step]) })]
+    const own = block(loop.body, [...turn, ...statementsOf(body)])
+    const asked = test == null ? own : node(loop, 'IfStatement', { test, consequent: own, alternate: block(loop, [node(loop, 'BreakStatement', { label: null })]) })
 
-  return { statements: [...start, labelled(turns, label)] }
+    return { statements: [...start, declare(loop, 'let', nameNode(loop, first), bool(loop, true)), labelled(turns(loop, undefined, block(loop.body, [...count, asked])), label)] }
+  }
+  const written = statementsOf(step === undefined ? body : updateBeforeContinue(body, step, label))
+
+  return { statements: [...start, labelled(turns(loop, test, block(loop.body, [...turn, ...written, ...(step !== undefined && runsPastEnd(written) ? [step] : [])])), label)] }
 }
 
 const labelled = (loop: AnyNode, label: string | undefined): AnyNode =>
@@ -302,8 +345,8 @@ const labelled = (loop: AnyNode, label: string | undefined): AnyNode =>
 /** Does the body change `source` in a way that the web's walk would see? The entry of this turn (`source[key]`) has had its turn. */
 export function changesWhatItWalks(body: AnyNode, source: string, key: string | undefined): boolean {
   return someNode(body, (at) => {
-    const target = at.type === 'UnaryExpression' && at.operator === 'delete' ? at.argument : writtenBy(at)
-    if (target !== undefined) return rootNameOf(target) === source && !(key !== undefined && target.type === 'MemberExpression' && target.computed && target.property.name === key)
+    const targets = at.type === 'UnaryExpression' && at.operator === 'delete' ? [at.argument] : targetsOf(at)
+    if (targets.some((target) => rootNameOf(target) === source && !(key !== undefined && target.type === 'MemberExpression' && target.computed && target.property.name === key))) return true
     if (at.type !== 'CallExpression' || at.callee.type !== 'MemberExpression' || rootNameOf(at.callee.object) !== source) return false
     const method = at.callee.property.name as string
     if (key !== undefined && (method === 'delete' || method === 'set') && at.arguments[0]?.name === key) return false
@@ -435,11 +478,9 @@ function patternAssigned(assignment: AnyNode, place: StatementPlace): StatementF
   return { statements: [...reads, ...sets] }
 }
 
-const withoutParens = (expression: AnyNode): AnyNode => (expression.type === 'ParenthesizedExpression' ? withoutParens(expression.expression) : expression)
-
 /** `i++, j--`, and an assignment to a pattern. */
 function severalInOne(written: AnyNode, place: StatementPlace): StatementForm | undefined {
-  const inner = withoutParens(written.expression)
+  const inner = unwrapped(written.expression)
   if (inner.type === 'SequenceExpression') return { statements: (inner.expressions as AnyNode[]).map((part) => statement(part, part)) }
 
   if (inner.type === 'UnaryExpression' && inner.operator === 'delete') {

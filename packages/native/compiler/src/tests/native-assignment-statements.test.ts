@@ -76,10 +76,13 @@ describe('assignment statements', () => {
     expect(transform(app(body), { target: 'kotlin' }).code).toContain('val k = 5')
   })
 
-  it('an exotic compound op (**=) keeps the warn-fallback (not lowered)', () => {
+  it('`**=` is an assignment like the others', () => {
     const body = `  const f = () => { let s = 2; s **= 3; return s }`
-    const r = transform(app(body), { target: 'swift' })
-    expect(r.warnings.some((w) => w.includes('AssignmentExpression'))).toBe(true)
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transform(app(body), { target })
+      expect(r.warnings).toEqual([])
+      expect(r.code).toMatch(/\bs = .*\bs\b.*3/)
+    }
   })
 
   it.skipIf(!isSwiftcAvailable())('Swift: loop-with-accumulator parses via swiftc -parse', () => {

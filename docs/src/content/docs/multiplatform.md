@@ -1710,10 +1710,9 @@ instead. None is left out.
 
 - **Loops**: `for`, `for…of`, `for…in`, `while`, `do…while`, with labels,
   `break` and `continue`. A `for` that only counts
-  (`for (let i = 0; i < n; i++)`, also downwards, `<=`/`>=`, a whole step) is a
-  native range. Any other one is a `while`: several counters, a step or a test
-  of any kind, a body that changes the counter, or one that changes the length
-  of the list it counts over.
+  (`for (let i = 0; i < n; i++)`, also downwards, `<=`/`>=`, a whole step) to an
+  end that no turn can change is a native range. Any other one is a `while`,
+  which asks for its limit before each turn.
 - **`for…of`** takes a pattern (`for (const { id } of rows)`) and walks over
   pairs: a `Map`, `list.entries()`, `Object.entries(record)`. **`for…in`** walks
   over the keys of a `Record<string, …>` or of an object of a known type, also one
@@ -1723,12 +1722,14 @@ instead. None is left out.
   `&&=`, the bit operators), also as a value (`while ((x = next()) > 0)`,
   `a = b = 0`) and to a pattern (`[a, b] = [b, a]`).
 - **Patterns**: `const { a, b: { c } } = o`, `const [d, , ...e] = list`.
-- **Functions** declared inside a function, `if`/`else`, `switch`, `return`,
-  `{ … }` blocks, and several names in one `const`.
+- **Functions** declared inside a function, `if`/`else`, `switch` (also a
+  `case` that runs on into the next one), `return`, `{ … }` blocks, `type` and
+  `interface`, and several names in one `const`.
 
 What stops the build: a label on something other than a loop, `for await`, a
 generator, `delete` (keep the entries in a `Map`, and write
-`map.delete(key)`), a class inside a function, an inner function that calls itself, a
+`map.delete(key)`), a class or an `enum` inside a function, a `var` of a loop that is
+also used before the loop or in a block around it, an inner function that calls itself, a
 default or an object `...rest` in a pattern, a `for…of` over pairs, or with a
 pattern, whose body changes what it walks over (`list[i] = …` for the entry of
 this turn is fine), and `Object.is` with `0` or with two unknown numbers, because a whole

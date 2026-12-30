@@ -7,9 +7,8 @@ import { transform } from './first-party-plugins'
 // wrong (post-loop reads saw initial values). The canonical count-loop
 // lowers to a native RANGE (Swift `0..<n` / stride, Kotlin `0 until n`
 // / step) — ranges keep break/continue semantics intact (a while-desugar
-// would skip the update on `continue`). Non-canonical shapes (decrement,
-// non-literal step, counter reassigned in the body — Swift's range
-// binding is immutable) warn by name.
+// would skip the update on `continue`). Every other `for` is a `while`
+// that takes care of that (`statement-forms.ts`).
 
 const CANONICAL = `
 import { signal } from '@pyreon/reactivity'
@@ -55,7 +54,8 @@ describe('canonical C-style count-loops lower to native ranges', () => {
     expect(out.code).toContain('for i in 0..<5 {')
     expect(out.code).toContain('for j in 1...3 {')
     expect(out.code).toContain('for k in stride(from: 0, to: 10, by: 2) {')
-    expect(out.code).toContain('for m in 0..<items.count {')
+    // Setting a signal can run code that changes `items`.
+    expect(out.code).toContain('while m < items.count {')
     expect(out.warnings ?? []).toEqual([])
   })
 
@@ -64,7 +64,7 @@ describe('canonical C-style count-loops lower to native ranges', () => {
     expect(out.code).toContain('for (i in 0L until 5L) {')
     expect(out.code).toContain('for (j in 1L..3L) {')
     expect(out.code).toContain('for (k in 0L until 10L step 2L) {')
-    expect(out.code).toContain('for (m in 0L until items.length) {')
+    expect(out.code).toContain('while (m < items.length) {')
     expect(out.warnings ?? []).toEqual([])
   })
 

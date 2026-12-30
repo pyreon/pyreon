@@ -195,7 +195,7 @@ const sortableDecl: DeclEmitter = {
         `    }`,
         `  )`,
         `}`,
-        ...follows.map((f) => `.onChange(of: ${f.value}, initial: true) { _, now in ${name}.${f.property} = ${f.set('now')} }`),
+        ...follows.map((f) => `.onChange(of: ${f.value}, initial: true) { _, pyreonNow in ${name}.${f.property} = ${f.set('pyreonNow')} }`),
       ]
     },
     kotlin(decl, ctx) {

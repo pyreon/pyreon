@@ -27,7 +27,8 @@ import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
-import { astReassignsIdent, runsPastEnd, runsSomething, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
+import { writesTo } from './statement-tree'
+import { runsPastEnd, runsSomething, statementForm, withFunctionsFirst, type CountLoop, type StatementPlace } from './statement-forms'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
@@ -263,8 +264,6 @@ interface ParseCtx {
   viewFns?: ReadonlySet<string> | undefined
   /** How many statement blocks enclose the one being parsed (1: a function or handler body). */
   statementBlockDepth?: number
-  /** Whether anything in the file assigns to a variable of this name, once asked (`statementPlace`). */
-  assignedNames?: Map<string, boolean>
   /** The parameters of the function whose body is being parsed (a handler or a component's callback has none). */
   blockParams?: ReadonlySet<string> | undefined
   /** Bindings holding a native reference handle (`collectReferenceHandles`): writes through them are not judged. */
@@ -7655,17 +7654,12 @@ const statementPlace = (block: readonly AnyNode[], ctx: ParseCtx): StatementPlac
 
     return found && { ...found, local: found.node !== file.declared.get(name) }
   },
-  assigned: (name) => {
-    const known = (ctx.assignedNames ??= new Map())
-    if (!known.has(name)) known.set(name, astReassignsIdent(ctx.programAst!, name))
-
-    return known.get(name)!
-  },
   seenFrom(name, at) {
     const { scopes, program } = ownSource(ctx)
 
     return (scopes === undefined || at.start === undefined ? undefined : scopeWith(scopes, name, at)?.at) ?? program
   },
+  program: ownSource(ctx).program,
   fresh: () => `__pyLoop${ctx.hookDestructureCounter++}`,
 })
 
@@ -7698,6 +7692,35 @@ function refusedHere(why: string, at: AnyNode, ctx: ParseCtx): ExprIR {
   ctx.warnings.push(message)
 
   return refusedCall(new DeferredRefusal(message, []), ctx)
+}
+
+/** Types that a function declares for itself. Nothing of them is left on the web either. */
+const LOCAL_TYPES = new Set(['TSDeclareFunction', 'TSInterfaceDeclaration', 'TSTypeAliasDeclaration'])
+const DECLARED_KINDS = new Map([['ClassDeclaration', 'class'], ['TSEnumDeclaration', 'enum']])
+
+/** The statements of a `case`. Its braces go: Swift and Kotlin scope every case on their own. */
+const caseStatements = (part: AnyNode): AnyNode[] => ((part.consequent as AnyNode[] | undefined) ?? []).flatMap((st) => (st.type === 'BlockStatement' ? ((st.body as AnyNode[] | undefined) ?? []) : [st]))
+
+/** `statements` without the `break` that ends their `case`, and what stands after it. */
+function untilBreak(statements: readonly AnyNode[]): readonly AnyNode[] {
+  const end = statements.findIndex((st) => st.type === 'BreakStatement' && !st.label)
+
+  return end === -1 ? statements : statements.slice(0, end)
+}
+
+/** What runs from the case at `at` on. A native case ends where the next begins, so one that runs on has the statements of the next ones too. */
+function caseBody(cases: readonly AnyNode[], at: number): readonly AnyNode[] {
+  const own = caseStatements(cases[at]!)
+  if (at === cases.length - 1 || !runsPastEnd(own)) return untilBreak(own)
+  const blocks: AnyNode[] = []
+  for (const part of cases.slice(at)) {
+    const statements = caseStatements(part)
+    // Each in a block of its own: two cases can declare one name.
+    blocks.push({ ...part, type: 'BlockStatement', body: untilBreak(statements) })
+    if (!runsPastEnd(statements)) break
+  }
+
+  return blocks
 }
 
 function parseStatement(node: AnyNode, ctx: ParseCtx): StatementIR | null {
@@ -7819,11 +7842,8 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
     case 'SwitchStatement': {
       // `switch (x) { case 'a': …; break; default: … }`. Consecutive empty
       // `case` labels share the following body (label grouping → Swift
-      // `case "a", "b":` / Kotlin `"a", "b" ->`). A trailing `break` per
-      // case is stripped — Swift/Kotlin don't fall through, so JS
-      // fall-through beyond label-grouping is NOT modeled, and NAMED
-      // (`runsPastEnd`): the common break-terminated shape is what real
-      // code writes.
+      // `case "a", "b":` / Kotlin `"a", "b" ->`). What else a case runs
+      // is `caseBody`: Swift and Kotlin have no fall-through.
       const discriminant = parseExpr(node.discriminant, ctx)
       const cases: { tests: ExprIR[]; body: StatementIR[] }[] = []
       let pendingTests: ExprIR[] = []
@@ -7833,53 +7853,27 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         const isDefault = sc.test === null || sc.test === undefined
         if (isDefault) pendingDefault = true
         else pendingTests.push(parseExpr(sc.test, ctx))
-        const consequent = (sc.consequent as AnyNode[] | undefined) ?? []
-        if (consequent.length === 0) continue // empty label — share next body
-        // A braced case body (`case 1: { … }`) is the idiomatic way to scope a
-        // `const` to one case; Swift and Kotlin scope every case body on their
-        // own, so the braces flatten away. The flattened statements then go
-        // through the BLOCK walker, not one `parseStatement` at a time, so the
-        // shapes only it handles (a multi-declarator `const a = 1, b = 2`, a
-        // destructuring declaration) work in a case exactly as in a function
-        // body. Both used to be dropped here.
-        const flat: AnyNode[] = []
-        for (const st of consequent) {
-          if (st.type === 'BlockStatement') flat.push(...((st.body as AnyNode[] | undefined) ?? []))
-          else flat.push(st)
-        }
-        if (at < written.length - 1 && runsPastEnd(flat)) {
-          ctx.warnings.push(
-            `\`case ${isDefault ? 'default' : sourceOf(sc.test, ctx)}\` can run on into the next case, and a native \`switch\` / \`when\` ends each case where the next begins. End it with \`break\` or \`return\`, and repeat what both cases do.`,
-          )
-        }
-        // A case-level `break` ends the case (no fall-through on either target); nothing after it runs.
-        const end = flat.findIndex((st) => st.type === 'BreakStatement' && !st.label)
-        const kept = end === -1 ? flat : flat.slice(0, end)
-        const body = parseStatementBlock({ type: 'BlockStatement', body: kept }, ctx)
+        // An empty label shares the next body.
+        if (((sc.consequent as AnyNode[] | undefined) ?? []).length === 0 && at < written.length - 1) continue
+        const body = parseStatementBlock({ type: 'BlockStatement', body: caseBody(written, at) }, ctx)
         cases.push({ tests: pendingDefault ? [] : pendingTests, body })
         pendingTests = []
         pendingDefault = false
       }
-      // Labels at the end with no statements do nothing; left out, their values would take the `default`.
-      if (pendingTests.length > 0 && !pendingDefault && cases.some((c) => c.tests.length === 0)) {
-        ctx.warnings.push('The last `case` of a `switch` has no statements, and natively its value would run the `default`. Give it a `break`, and write `default` last.')
-      }
+      // Swift and Kotlin want the `default` last. No case runs on any more, so the order is free.
+      const isDefault = (c: (typeof cases)[number]): boolean => c.tests.length === 0
 
-      return { kind: 'switch', discriminant, cases }
+      return { kind: 'switch', discriminant, cases: [...cases.filter((c) => !isDefault(c)), ...cases.filter(isDefault)] }
     }
     case 'ThrowStatement':
       return parseThrow(node.argument as AnyNode | undefined, ctx)
     case 'TryStatement':
       return parseTry(node, ctx)
     default:
-      // A type is gone on the web as well: only its name is missing, which the build says where it is read.
-      if ((node.type as string).startsWith('TS')) {
-        ctx.warnings.push(`Unsupported statement: ${node.type}.`)
+      // A type is gone on the web as well.
+      if (LOCAL_TYPES.has(node.type as string)) return null
 
-        return null
-      }
-
-      return refusedStatement(`${node.type === 'ClassDeclaration' ? `the class \`${node.id?.name}\` is` : `a ${node.type} is`} declared or used inside a function. Move it to the top level of the file, or write it with functions.`, node, ctx)
+      return refusedStatement(`${DECLARED_KINDS.has(node.type as string) ? `the ${DECLARED_KINDS.get(node.type as string)} \`${node.id?.name}\` is` : `a ${node.type} is`} declared or used inside a function. Move it to the top level of the file, or write it with functions.`, node, ctx)
   }
 }
 
@@ -10160,7 +10154,7 @@ function isStoreRead(e: ExprIR, ctx: ParseCtx): boolean {
 
 /** The names of a `let` or `var` that the scope writes again. */
 const writtenAgain = (names: readonly string[], kind: string, scope: AnyNode | readonly AnyNode[]): ReadonlySet<string> =>
-  new Set(kind === 'const' ? [] : names.filter((name) => astReassignsIdent(scope as AnyNode, name)))
+  new Set(kind === 'const' ? [] : names.filter((name) => writesTo(scope as AnyNode, name)))
 
 /**
  * `const add = cart.store.add`, `const { store } = useCart()`, `const out = auth.signOut`: names for parts of a store or

@@ -86,18 +86,20 @@ describe('Kotlin statements: labelled loops', () => {
 
 describe('Kotlin statements: for-range rounding when a bound is a Double', () => {
   it('ASCENDING: exclusive `i < n` is ceil(n); inclusive `i <= n` is floor(n)', () => {
-    const out = kt(`    for (let i = 0; i < lim(); i++) { n.set(i) }
-    for (let i = 0; i <= lim(); i++) { n.set(i) }`)
+    const out = kt(`    const end = lim()
+    for (let i = 0; i < end; i++) { n.set(i) }
+    for (let i = 0; i <= end; i++) { n.set(i) }`)
     // JS `i < n` trips ceil(n) times for fractional n
-    expect(out).toContain('for (i in 0L until Math.ceil(lim).toInt())')
-    expect(out).toContain('for (i in 0L..Math.floor(lim).toInt())')
+    expect(out).toContain('for (i in 0L until Math.ceil(end).toInt())')
+    expect(out).toContain('for (i in 0L..Math.floor(end).toInt())')
   })
 
   it('DESCENDING: `i >= n` bottoms at ceil(n); `i > n` at floor(n)+1 (downTo is inclusive-only)', () => {
-    const out = kt(`    for (let i = 5; i >= lim(); i--) { n.set(i) }
-    for (let i = 5; i > lim(); i--) { n.set(i) }`)
-    expect(out).toContain('5L downTo Math.ceil(lim).toInt()')
-    expect(out).toContain('5L downTo (Math.floor(lim).toInt() + 1)')
+    const out = kt(`    const end = lim()
+    for (let i = 5; i >= end; i--) { n.set(i) }
+    for (let i = 5; i > end; i--) { n.set(i) }`)
+    expect(out).toContain('5L downTo Math.ceil(end).toInt()')
+    expect(out).toContain('5L downTo (Math.floor(end).toInt() + 1)')
   })
 
   it('a Double FROM bound walks as an Int: floor when descending, ceil when ascending', () => {

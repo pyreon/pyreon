@@ -137,6 +137,12 @@ describe('parse.ts — parseStatement: helper-body loops', () => {
     expect(r.code).not.toContain('for i in')
   })
 
+  it('a counter without a value is named: it has none on the web either', () => {
+    const r = swift(body('for (let i; i < 3; i++) { a += 1 }'))
+    expect(r.warnings.join('\n')).toMatch(/`let i` has no initializer/)
+    expect(r.code).not.toContain('for i in')
+  })
+
   it('a second variable that the test does not read is declared before the loop', () => {
     const r = swift(body('for (let i = 0, j = 1; i < 3; i++) { a += 1 }'))
     expect(r.warnings).toEqual([])
