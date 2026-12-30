@@ -1,0 +1,277 @@
+// An app's files compile into one Swift module and one Kotlin package, and TypeScript lets each file have its types to
+// itself. So each type gets one native name for the whole app (`type-names.ts`): two files can both have an
+// `interface Props`, a type can have a component's name, and an import can call a type something else.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { kotlinIdent, swiftIdent } from '../identifier-safety'
+import { createModuleIndex } from '../module-index'
+import { typeNamesOfApp, withNativeTypeNames } from '../type-names'
+import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
+import { transform, transformOrRefusal, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
+
+const root = mkdtempSync(join(tmpdir(), 'pyreon-type-names-'))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+const TARGETS = ['swift', 'kotlin'] as const
+type Target = (typeof TARGETS)[number]
+type Files = Record<string, string>
+
+const HEAD = `import { computed, signal } from '@pyreon/reactivity'
+import { Press, Stack, Text } from '@pyreon/primitives'
+`
+
+let seq = 0
+
+/** What each `.tsx` file of an app compiles to, by its path. */
+function compile(files: Files, target: Target): Record<string, { code: string; warnings: string[] }> {
+  const dir = join(root, `app${seq++}`)
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true })
+    writeFileSync(join(dir, name), text)
+  }
+  const compiledModules = Object.keys(files).filter((name) => name.endsWith('.tsx')).map((name) => join(dir, name))
+  const moduleIndex = createModuleIndex({ compiledModules })
+
+  return Object.fromEntries(compiledModules.map((filename) => [filename.slice(dir.length + 1), transform(files[filename.slice(dir.length + 1)]!, { target, filename, moduleIndex, compiledModules })]))
+}
+
+const typesIn = (code: string): string[] => [...code.matchAll(/^(?:struct|enum class|enum|data class) ([^\s(:]+)(?!.*: View\b)/gm)].map((m) => m[1]!)
+
+const APPS: Record<string, { files: Files; types: Record<Target, Record<string, string[]>> }> = {
+  'two files with a type of the same name': {
+    files: {
+      'Cart.tsx': `${HEAD}interface Row { title: string }
+export function Cart() { const r = signal<Row>({ title: 'x' }); return <Text>{r().title}</Text> }`,
+      'Total.tsx': `${HEAD}interface Row { count: number }
+const next = (row: Row): Row => ({ count: row.count + 1 })
+export function Total() { const r = signal<Row>({ count: 1 }); return <Press onPress={() => r.set(next(r()))}><Text>{r().count}</Text></Press> }`,
+      'App.tsx': `${HEAD}import { Cart } from './Cart'
+import { Total } from './Total'
+export function App() { return <Stack><Cart /><Total /></Stack> }`,
+    },
+    types: both({ 'Cart.tsx': ['Row_Cart'], 'Total.tsx': ['Row_Total'], 'App.tsx': [] }),
+  },
+  'the exported one of them keeps its name': {
+    files: {
+      'models.tsx': `export interface Row { title: string }
+export const first: Row = { title: 'a' }`,
+      'List.tsx': `${HEAD}import { first, type Row } from './models'
+export function List() { const r = signal<Row>(first); return <Text>{r().title}</Text> }`,
+      'Grid.tsx': `${HEAD}type Row = { cells: number }
+export function Grid() { const r = signal<Row>({ cells: 2 }); return <Text>{r().cells}</Text> }`,
+    },
+    types: both({ 'models.tsx': ['Row'], 'List.tsx': [], 'Grid.tsx': ['Row_Grid'] }),
+  },
+  'two pages called index': {
+    files: {
+      'routes/index.tsx': `${HEAD}interface Props { a: string }
+export const home = (props: Props): string => props.a
+export function Home() { return <Text>{home({ a: 'x' })}</Text> }`,
+      'routes/posts/index.tsx': `${HEAD}interface Props { b: string }
+export const posts = (props: Props): string => props.b
+export function Posts() { return <Text>{posts({ b: 'x' })}</Text> }`,
+    },
+    types: both({ 'routes/index.tsx': ['Props_routes_index'], 'routes/posts/index.tsx': ['Props_posts_index'] }),
+  },
+  'a type and a component of the same name': {
+    files: {
+      'Card.tsx': `${HEAD}export interface Card { title: string }
+export function Card(props: { card: Card }) { return <Text>{props.card.title}</Text> }`,
+      'App.tsx': `${HEAD}import { Card } from './Card'
+export function App() { const c = signal<Card>({ title: 'x' }); return <Card card={c()} /> }`,
+    },
+    types: both({ 'Card.tsx': ['Card_Card'], 'App.tsx': [] }),
+  },
+  'a type under other names, through a barrel and in an import': {
+    files: {
+      'types.ts': `export interface Row { title: string }
+export enum Kind { New = 'new', Old = 'old' }`,
+      'index.ts': `export { type Row as Item, Kind as State } from './types'`,
+      'App.tsx': `${HEAD}import { type Item as Entry, State as Phase } from './index'
+import type { Row } from './types'
+const title = (row: Row): string => row.title
+export function App() {
+  const r = signal<Entry>({ title: 'x' })
+  const k = signal<Phase>(Phase.New)
+  return <Text>{title(r())}{k() === Phase.Old ? 'old' : 'new'}</Text>
+}`,
+    },
+    types: both({ 'App.tsx': ['Kind', 'Row'] }),
+  },
+  'names that no native type can have': {
+    files: {
+      'types.tsx': `export type Mode$ = 'a' | 'b'
+export type Row$ = { mode: Mode$; id: number }
+export const first: Row$ = { mode: 'a', id: 1 }`,
+      'App.tsx': `${HEAD}import { first, type Mode$, type Row$ } from './types'
+interface open { n: number }
+type val = 'x' | 'y'
+export function App() {
+  const m = signal<Mode$>('a')
+  const rows = signal<Row$[]>([first, { mode: 'b', id: 2 }])
+  const o = signal<open>({ n: 1 })
+  const v = signal<val>('x')
+  const isB = computed(() => m() === 'b')
+  return <Press onPress={() => { m.set('b'); v.set('y') }}><Text>{m()}{isB() ? 1 : 2}{rows().filter((r) => r.mode === 'b').length}{o().n}{v()}</Text></Press>
+}`,
+    },
+    types: {
+      swift: { 'types.tsx': ['Mode_', 'Row_'], 'App.tsx': ['open_', 'val'] },
+      kotlin: { 'types.tsx': ['Mode_', 'Row_'], 'App.tsx': ['open', 'val_'] },
+    },
+  },
+  'two names of one file that only differ in such a character': {
+    files: {
+      'App.tsx': `${HEAD}type Book$ = { title: string }
+type Book_ = { pages: number }
+export function App() { const a = signal<Book$>({ title: 'x' }); const b = signal<Book_>({ pages: 1 }); return <Text>{a().title}{b().pages}</Text> }`,
+    },
+    types: both({ 'App.tsx': ['Book_', 'Book_App'] }),
+  },
+  'a hook of another file, with a type that this file has too': {
+    files: {
+      'useRow.tsx': `${HEAD}interface Row { title: string }
+export function useRow() { const r = signal<Row>({ title: 'x' }); return r }`,
+      'App.tsx': `${HEAD}import { useRow } from './useRow'
+interface Row { n: number }
+export function App() { const r = useRow(); const s = signal<Row>({ n: 1 }); return <Text>{r().title}{s().n}</Text> }`,
+    },
+    types: both({ 'useRow.tsx': ['Row_useRow'], 'App.tsx': ['Row_App'] }),
+  },
+}
+
+/** The same types for both targets. */
+function both(types: Record<string, string[]>): Record<Target, Record<string, string[]>> {
+  return { swift: types, kotlin: types }
+}
+
+describe('each type of an app has one native name', () => {
+  describe.each(Object.entries(APPS))('%s', (_, { files, types }) => {
+    it.each(TARGETS)('%s declares each type once, and has nothing to say', (target) => {
+      const out = compile(files, target)
+      expect(Object.values(out).flatMap(({ warnings }) => warnings)).toEqual([])
+      expect(Object.fromEntries(Object.entries(out).map(([file, { code }]) => [file, typesIn(code).sort()]))).toEqual(types[target])
+    })
+
+    it.runIf(isSwiftcAvailable())('swiftc compiles its files together', () => {
+      const v = validateSwiftFilesWithStubs(Object.values(compile(files, 'swift')).map(({ code }) => code))
+      expect(v.ok, v.error).toBe(true)
+    }, 180_000)
+
+    it.runIf(isKotlincAvailable())('kotlinc compiles its files together', async () => {
+      const v = await validateKotlinFiles(Object.values(compile(files, 'kotlin')).map(({ code }) => code))
+      expect(v.ok, v.error).toBe(true)
+    }, 180_000)
+  })
+
+  it('the code says which name a type has, and a message has the one in the file', () => {
+    const files = {
+      'A.tsx': `${HEAD}type Mode$ = 'a' | 'b'\nconst show = (mode: Mode$): string => mode\nexport function A() { return <Text>{show('c' as Mode$)}</Text> }`,
+    }
+    for (const target of TARGETS) {
+      const { code, warnings } = compile(files, target)['A.tsx']!
+      expect(code).toContain('// Pyreon: `Mode$` → `Mode_`.')
+      expect(warnings.join('\n')).toContain('Mode$')
+      expect(warnings.join('\n')).not.toContain('Mode_')
+    }
+  })
+
+  it('a file compiled alone, from memory, has its own types', () => {
+    for (const target of TARGETS) {
+      const r = transformOrRefusal(APPS['two names of one file that only differ in such a character']!.files['App.tsx']!, { target })
+      expect(typesIn(r.code!).sort()).toEqual(['Book_', 'Book_input'])
+    }
+  })
+})
+
+// ─── Any app ─────────────────────────────────────────────────────────────────
+
+/** A stream of numbers that a seed decides. */
+function random(seed: number): (below: number) => number {
+  let state = seed
+
+  return (below) => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
+
+    return Math.floor((state / 2_147_483_648) * below)
+  }
+}
+
+const NAMES = ['Row', 'Row$', 'Row_', 'Row_b', 'open', 'val', 'Ítem', 'Card']
+
+/** Three files that declare, import and pass on types under a few names that get in each other's way. */
+function anyApp(seed: number): Files {
+  const next = random(seed)
+  const pick = <T>(list: readonly T[]): T => list[next(list.length)]!
+  const files: Files = {}
+  const exports = new Map<string, string[]>()
+  for (const file of ['a', 'b', 'c']) {
+    const lines: string[] = []
+    const own: string[] = []
+    const out: string[] = []
+    const taken = new Set<string>()
+    for (const [from, names] of exports) {
+      for (const name of names) {
+        const local = next(2) === 0 ? name : `${pick(NAMES)}`
+        if (taken.has(local) || next(3) === 0) continue
+        taken.add(local)
+        lines.push(`import ${pick(['type { ', '{ type ', '{ '])}${name === local ? name : `${name} as ${local}`} } from './${from}'`)
+        lines.push(`export const use${lines.length} = (x: ${local}): ${local}[] => [x]`)
+      }
+      if (next(2) === 0 && names.length > 0 && !out.includes('Passed')) {
+        lines.push(`export ${pick(['', 'type '])}{ ${names[0]} as Passed } from './${from}'`)
+        out.push('Passed')
+      }
+    }
+    for (const name of new Set(Array.from({ length: 3 }, () => pick(NAMES)))) {
+      if (taken.has(name)) continue
+      taken.add(name)
+      own.push(name)
+      const isExported = next(2) === 0
+      if (isExported) out.push(name)
+      lines.push(`${isExported ? 'export ' : ''}${pick([`interface ${name} { ${file}: string }`, `type ${name} = { ${file}: number }`, `enum ${name} { ${file} = '${file}' }`])}`)
+    }
+    if (!taken.has('Card') && next(2) === 0) lines.push('export function Card() { return null }')
+    files[`/app/${file}.tsx`] = `${lines.join('\n')}\n`
+    exports.set(file, out)
+  }
+
+  return files
+}
+
+describe('in any app', () => {
+  it.each(TARGETS)('%s: no two declarations share a name, each is a native one, and each import finds its type', (target) => {
+    let renamed = 0
+    for (let seed = 1; seed <= 400; seed++) {
+      const files = anyApp(seed)
+      const index = createModuleIndex({ readModule: (path) => files[path], compiledModules: Object.keys(files) })
+      const after = Object.fromEntries(
+        Object.entries(files).map(([path, source]) => {
+          const typed = withNativeTypeNames(source, path, typeNamesOfApp(source, path, target, index), index)
+          if (typed !== undefined) renamed++
+
+          return [path, typed?.code ?? source]
+        }),
+      )
+      const shown = JSON.stringify({ seed, files, after }, null, 1)
+      const declared = Object.entries(after).flatMap(([path, code]) => [...code.matchAll(/^(?:export )?(?:interface|type|enum|function) ([^\s({]+)/gm)].map((m) => ({ path, name: m[1]! })))
+      expect(new Set(declared.map(({ name }) => name)).size, shown).toBe(declared.length)
+      for (const { name } of declared) expect(target === 'swift' ? swiftIdent(name) : kotlinIdent(name), shown).toBe(name)
+      const again = createModuleIndex({ readModule: (path) => after[path], compiledModules: Object.keys(after) })
+      const view = { key: 'after', rewrite: (source: string) => source, written: (name: string) => name, spelled: (name: string) => name, isRuntime: false }
+      for (const [path, code] of Object.entries(after)) {
+        for (const [, clause, from] of code.matchAll(/^(?:import|export) (?:type )?\{ ([^}]*) \} from '\.\/(\w)'/gm)) {
+          for (const part of clause!.split(', ').filter((text) => text !== '')) {
+            const name = part.replace(/^type /, '')
+            const home = again.resolveExport(`/app/${from}.tsx`, name, view)
+            expect(home, `${path}: ${part}\n${shown}`).not.toHaveProperty('reason')
+            expect(declared, `${path}: ${part}\n${shown}`).toContainEqual({ path: (home as { path: string }).path, name })
+          }
+        }
+      }
+    }
+    expect(renamed).toBeGreaterThan(400)
+  })
+})

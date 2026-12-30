@@ -5,7 +5,7 @@
 // @pyreon/store).
 import { isAbsolute, resolve } from 'node:path'
 import { isCanonicalPrimitive } from './canonical-primitives'
-import type { ImportedFrom, ModuleIndex, SourceView } from './module-index'
+import { AS_WRITTEN, type ImportedFrom, type ModuleIndex } from './module-index'
 import { parseModule } from './module-language'
 import { mayImportAppModule } from './module-resolve'
 import { declaredExport, type PackageExport, passesPackagesOn } from './package-exports'
@@ -13,9 +13,6 @@ import { applyEdits, type Edit } from './source-trace'
 
 // oxlint-disable-next-line typescript/no-explicit-any -- a parser node
 type Node = any
-
-/** The files as written: the names of a package are the same for every target. */
-const AS_WRITTEN: SourceView = { key: 'as-written', rewrite: (source) => source, written: (name) => name, spelled: (name) => name }
 
 /** A module without one of these passes nothing on. */
 const PASSES_ON = /\bexport\s*(?:\*|\{|default\b|const\b)/

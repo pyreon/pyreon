@@ -85,12 +85,15 @@ function mentionsReserved(source: string): boolean {
   return false
 }
 
-/** What a file's top level binds under a reserved name, by namespace. */
-interface Bindings {
+/** What a file's top level binds under a name that is renamed, by namespace: each name with its new one. */
+export interface RenamedBindings {
   /** Names bound in the type namespace (an interface, a type alias, a class, an enum, an import). */
-  readonly types: Set<string>
+  readonly types: Map<string, string>
   /** Names bound in the value namespace (a function, a variable, a class, an enum, a value import). */
-  readonly values: Set<string>
+  readonly values: Map<string, string>
+}
+
+interface Bindings extends RenamedBindings {
   /** Namespace imports of the app's own modules: `M.Task` names the sibling's `Task`. */
   readonly namespaces: Set<string>
   /**
@@ -102,8 +105,8 @@ interface Bindings {
 
 function bind(b: Bindings, name: string | undefined, type: boolean, value: boolean): void {
   if (!isSwiftReservedName(name)) return
-  if (type) b.types.add(name!)
-  if (value) b.values.add(name!)
+  if (type) b.types.set(name!, swiftRenamed(name!))
+  if (value) b.values.set(name!, swiftRenamed(name!))
 }
 
 function bindImport(b: Bindings, top: Node): void {
@@ -134,7 +137,7 @@ function bindDeclaration(b: Bindings, decl: Node): void {
 
 /** The reserved names `body` binds at top level. */
 function collectBindings(body: readonly Node[]): Bindings {
-  const b: Bindings = { types: new Set(), values: new Set(), namespaces: new Set(), siblingExports: false }
+  const b: Bindings = { types: new Map(), values: new Map(), namespaces: new Set(), siblingExports: false }
   for (const top of body) {
     if (top.type === 'ImportDeclaration') bindImport(b, top)
     else if (top.type === 'ExportNamedDeclaration' && top.source) {
@@ -166,13 +169,13 @@ const OPAQUE_NODES: ReadonlySet<string> = new Set([
   'BreakStatement', 'ContinueStatement', 'TSModuleDeclaration', 'ExportAllDeclaration',
 ])
 
-/** One walk over a file, collecting the edits that rename its reserved bindings. */
-class Renamer {
+/** One walk over a file, collecting the edits that rename some of its bindings. What an import, an export or a namespace names is left to the kind of rename. */
+export abstract class Renamer {
   readonly edits = new Map<number, { end: number; text: string }>()
   readonly renamed = new Set<string>()
   private readonly handlers: Record<string, (n: Node) => void>
 
-  constructor(private readonly b: Bindings) {
+  constructor(protected readonly b: RenamedBindings) {
     const { types, values } = b
     this.handlers = {
       Identifier: (n) => {
@@ -237,20 +240,25 @@ class Renamer {
 
   // The edit covers the NAME only: oxc's span for a binding identifier includes its type annotation
   // (`NO_GRADIENT: SeriesGradient`), which has its own edits and must survive.
-  private edit(id: Node, name: string, text = swiftRenamed(name)): void {
+  protected edit(id: Node, name: string, text: string): void {
     this.renamed.add(name)
     this.edits.set(id.start, { end: id.start + name.length, text })
   }
 
-  private renameIf(id: Node, set: ReadonlySet<string>): void {
-    if ((id?.type === 'Identifier' || id?.type === 'JSXIdentifier') && set.has(id.name)) this.edit(id, id.name)
+  protected renameIf(id: Node, names: ReadonlyMap<string, string>): void {
+    if ((id?.type === 'Identifier' || id?.type === 'JSXIdentifier') && names.has(id.name)) this.edit(id, id.name, names.get(id.name)!)
   }
 
   /** `M.Task` where `M` is a namespace import of an app module: the member is the sibling's (renamed) name. */
-  private namespaceMember(object: Node, member: Node): void {
-    if (object?.type !== 'Identifier' || !this.b.namespaces.has(object.name)) return
-    if (member?.type === 'Identifier' && isSwiftReservedName(member.name)) this.edit(member, member.name)
-  }
+  protected abstract namespaceMember(object: Node, member: Node): void
+
+  /** `import('./models').Task`: the sibling's export, renamed as an import of it is. `head` is the name after the import. */
+  protected abstract importTypeName(spec: string, head: Node): void
+
+  protected abstract importDeclaration(n: Node): void
+
+  /** `export { … }`, with or without a module: an export of a declaration is a declaration. */
+  protected abstract exportList(n: Node): void
 
   /**
    * A type position: the leftmost name of a (qualified) type reference. An `extends` / `implements` clause holds an
@@ -282,51 +290,66 @@ class Renamer {
     // `{ Task }` / `{ Task = x }`: key and value share one span, so the edit spells both.
     const id = n.value?.type === 'AssignmentPattern' ? n.value.left : n.value
     if (n.shorthand && id?.type === 'Identifier' && this.b.values.has(id.name)) {
-      this.edit(id, id.name, `${id.name}: ${swiftRenamed(id.name)}`)
+      this.edit(id, id.name, `${id.name}: ${this.b.values.get(id.name)}`)
       if (n.value.type === 'AssignmentPattern') this.visit(n.value.right)
       return
     }
     this.visit(n.value)
   }
 
-  /** `import('./models').Task`: the sibling's export, renamed by name like an import of it. */
   private importType(n: Node): void {
-    if (typeof n.source?.value === 'string' && isAppModule(n.source.value)) {
+    if (typeof n.source?.value === 'string') {
       let head = n.qualifier
       while (head?.type === 'TSQualifiedName') head = head.left
-      if (head?.type === 'Identifier' && isSwiftReservedName(head.name)) this.edit(head, head.name)
+      if (head?.type === 'Identifier') this.importTypeName(n.source.value, head)
     }
     this.visit(n.typeArguments)
   }
 
-  private importDeclaration(n: Node): void {
+  private exportNamed(n: Node): void {
+    if (n.declaration) this.visit(n.declaration)
+    else this.exportList(n)
+  }
+}
+
+/** Every reserved name with one more underscore, whichever file declares it. */
+class ReservedRenamer extends Renamer {
+  constructor(private readonly reserved: Bindings) {
+    super(reserved)
+  }
+
+  private renameReserved(id: Node): void {
+    if (id?.type === 'Identifier' && isSwiftReservedName(id.name)) this.edit(id, id.name, swiftRenamed(id.name))
+  }
+
+  protected namespaceMember(object: Node, member: Node): void {
+    if (object?.type === 'Identifier' && this.reserved.namespaces.has(object.name)) this.renameReserved(member)
+  }
+
+  protected importTypeName(spec: string, head: Node): void {
+    if (isAppModule(spec)) this.renameReserved(head)
+  }
+
+  protected importDeclaration(n: Node): void {
     if (!isAppModule(n.source.value)) return
     for (const sp of n.specifiers ?? []) {
       if (sp.type === 'ImportNamespaceSpecifier') continue
       // The sibling's export is renamed by the sibling, whatever this file calls it.
-      if (sp.type === 'ImportSpecifier' && sp.imported?.type === 'Identifier' && isSwiftReservedName(sp.imported.name)) {
-        this.edit(sp.imported, sp.imported.name)
-      }
+      if (sp.type === 'ImportSpecifier') this.renameReserved(sp.imported)
       this.renameIf(sp.local, this.b.types.has(sp.local.name) ? this.b.types : this.b.values)
     }
   }
 
-  private exportNamed(n: Node): void {
-    if (n.declaration) {
-      this.visit(n.declaration)
-      return
-    }
+  protected exportList(n: Node): void {
     const fromSibling = n.source !== null && n.source !== undefined
     if (fromSibling && !isAppModule(n.source.value)) return
     for (const sp of n.specifiers ?? []) {
       const local = sp.local
       const own = this.b.types.has(local?.name) || this.b.values.has(local?.name)
-      if (local?.type === 'Identifier' && (fromSibling ? isSwiftReservedName(local.name) : own)) this.edit(local, local.name)
+      if (fromSibling || own) this.renameReserved(local)
       // An `as Task` export name: every importer spells it `Task_`, so the export must too.
       const exported = sp.exported
-      if (exported?.type === 'Identifier' && exported.start !== local?.start && isSwiftReservedName(exported.name)) {
-        this.edit(exported, exported.name)
-      }
+      if (exported?.start !== local?.start) this.renameReserved(exported)
     }
   }
 }
@@ -358,7 +381,7 @@ function renameReserved(source: string, filename: string): SwiftReservedRename |
   // An import type (`import('./models').Task`) binds nothing either, so only the walk can find it.
   const importTypes = /\bimport\s*\(/.test(source)
   if (b.types.size === 0 && b.values.size === 0 && b.namespaces.size === 0 && !b.siblingExports && !importTypes) return undefined
-  const renamer = new Renamer(b)
+  const renamer = new ReservedRenamer(b)
   renamer.visit(body)
   if (renamer.edits.size === 0) return undefined
 
