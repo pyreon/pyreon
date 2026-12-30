@@ -50,7 +50,7 @@ describe('the plugin', () => {
 describe('the list', () => {
   it('is every package whose build has the plugin', () => {
     write('packages/core/one/vl-tools.config.mjs', CONFIG)
-    write('packages/zero/two/vl-tools.config.mjs', 'export default { build: { splitting: true } }\n')
+    write('packages/zero/two/vl-tools.config.mjs', '// not ownJsx()\n/* nor\nownJsx() */ export default { build: { splitting: true } }\n')
     write('packages/zero/three/package.json', '{}')
     write('packages/zero/four/vl-tools.config.mjs', CONFIG)
     expect(packagesWithOwnJsx(root).map((folder) => basename(folder))).toEqual(['one', 'four'])

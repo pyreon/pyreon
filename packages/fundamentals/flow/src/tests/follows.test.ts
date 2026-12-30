@@ -5,10 +5,12 @@
  */
 import { h } from '@pyreon/core'
 import type { ComponentFn } from '@pyreon/core'
-import { follows, type Samples, summary } from '@pyreon/test-utils/follows'
+import { type Act, follows, followsActs, type Samples, summary } from '@pyreon/test-utils/follows'
 import { expect, it } from 'vitest'
-import { BaseEdge, type BaseEdgeProps, EdgeText, type EdgeTextProps } from '../components/edge-base'
+import { BaseEdge, type BaseEdgeProps, EdgeText, type EdgeTextProps, ViewportPortal } from '../components/edge-base'
 import { Background } from '../components/background'
+import { Controls } from '../components/controls'
+import { EdgeLabelRenderer } from '../components/edge-label-renderer'
 import { Flow, type FlowComponentProps } from '../components/flow-component'
 import { Handle } from '../components/handle'
 import { MiniMap } from '../components/minimap'
@@ -43,7 +45,7 @@ const corner = ['top-left', 'bottom-right'] as const
 it('<Flow>', async () => {
   const flow: Samples<FlowComponentProps> = {
     ...html,
-    instance: 'the flow that it shows, provided once',
+    instance: 'the flow that it shows: the test below',
     nodeTypes: 'read when a node is made',
     edgeTypes: 'read when an edge is made',
     connectionLine: 'called while a connection is drawn',
@@ -52,6 +54,36 @@ it('<Flow>', async () => {
   }
   const own: ComponentFn = (props) => h(Flow, Object.defineProperties({ instance: flowOf() }, Object.getOwnPropertyDescriptors(props)) as never)
   expect(await sweep(own, flow)).toEqual([])
+  const other = createFlow({ nodes: [{ id: 'c', position: { x: 0, y: 0 }, data: { label: 'C' } }] })
+  const parts = [h(Background, {}), h(MiniMap, {}), h(Controls, {})]
+  expect(summary(await follows<FlowComponentProps>(Flow, { instance: { once: [flowOf(), other], with: { children: parts } } }))).toEqual([])
+})
+
+it('a flow shows what happens to its nodes and edges, with its map', async () => {
+  const flow = (act: (flow: ReturnType<typeof flowOf>) => unknown): Act => {
+    const instance = flowOf()
+
+    return { page: () => h(Flow, { instance }, h(Background, {}), h(MiniMap, {}), h(Controls, {})), act: () => act(instance) }
+  }
+  expect(
+    await followsActs({
+      'a node is chosen': flow((shown) => shown.selectNode('a')),
+      'an edge is chosen': flow((shown) => shown.selectEdge('ab')),
+      'a node moves': flow((shown) => shown.updateNodePosition('b', { x: 300, y: 300 })),
+      'a node has other data': flow((shown) => shown.updateNodeData('a', { label: 'New' })),
+      'a node has another class': flow((shown) => shown.updateNode('a', { class: 'new' })),
+      'a new node': flow((shown) => shown.addNode({ id: 'c', position: { x: 0, y: 300 }, data: { label: 'C' } })),
+      'a node leaves': flow((shown) => shown.removeNode('a')),
+      'an edge has a label': flow((shown) => shown.updateEdge('ab', { label: 'new' })),
+      'an edge is animated': flow((shown) => shown.updateEdge('ab', { animated: true })),
+      'the page is moved': flow((shown) => shown.setViewport({ x: 10, y: 10, zoom: 2 })),
+    }),
+  ).toEqual([])
+})
+
+it('<EdgeLabelRenderer> and <ViewportPortal>', async () => {
+  expect(await sweep<{ children?: unknown }>(inFlow(EdgeLabelRenderer), { children: ['one', 'two'] })).toEqual([])
+  expect(await sweep<{ children?: unknown }>(inFlow(ViewportPortal), { children: ['one', 'two'] })).toEqual([])
 })
 
 it('<Background>, <MiniMap> and <Panel>', async () => {

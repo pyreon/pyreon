@@ -8,7 +8,7 @@ import { newest, placedEvent, useOccurrences } from './live-event'
 import type { PlacedProps } from './live-event'
 import type { EventOccurrence, EventSegment, PlainDate } from './types'
 import { formatDate } from '@pyreon/format'
-import { once } from './once'
+import { once, useOneCalendar } from './once'
 import { attachPointer } from './pointer'
 
 export interface EventSlotContext<Meta = unknown> {
@@ -249,8 +249,8 @@ function WeekRow<Meta>(props: { first: MonthWeek; find: () => MonthWeek | undefi
  * marked in the markup and in the cell's name; focus stays on the cursor cell across moves, view changes and range changes.
  */
 export function MonthView<Meta = unknown>(props: MonthViewProps<Meta>): VNodeChild {
-  const view = props
-  const { calendar } = once(props)
+  const view = useOneCalendar(props)
+  const { calendar } = view
   let root: HTMLElement | null = null
   const occurrences = useOccurrences(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   followCursor(

@@ -6,7 +6,7 @@ import type { PlainDate } from './types'
 import type { CalendarMessages } from './messages'
 import { AgendaView } from './agenda-view'
 import { MonthView } from './month-view'
-import { once } from './once'
+import { once, useOneCalendar } from './once'
 import type { MonthViewProps, ViewProps } from './month-view'
 import { DayPopover } from './popover'
 import type { PopoverState } from './popover'
@@ -110,7 +110,7 @@ export interface CalendarProps<Meta = unknown> extends CalendarViewProps<Meta> {
  */
 export function Calendar<Meta = unknown>(props: CalendarProps<Meta>): VNodeChild {
   const { calendar } = once(props)
-  const [shared] = splitProps(props, ['calendar', 'renderEvent', 'renderDay', 'renderMore'])
+  const [shared] = splitProps(useOneCalendar(props), ['calendar', 'renderEvent', 'renderDay', 'renderMore'])
   const popover = signal<PopoverState | null>(null)
   let root: HTMLElement | null = null
 

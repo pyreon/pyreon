@@ -12,7 +12,7 @@ import type { Calendar } from './calendar-types'
 import type { TimelineBlock, TimelineRow } from './timeline'
 import type { TimelineModel } from './view-models'
 import type { EventOccurrence, PlainDate } from './types'
-import { once } from './once'
+import { once, useOneCalendar } from './once'
 import { windowRows } from './window'
 import type { RowWindow } from './window'
 
@@ -209,7 +209,8 @@ const WINDOW_ABOVE = 100
  * in place when the grid scrolls. Drag a bar to another row to give the event to that resource.
  */
 export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VNodeChild {
-  const { calendar } = once(props)
+  const view = useOneCalendar(props)
+  const { calendar } = view
   const scroll = signal(0)
   const viewport = signal(560)
   const model = computed(() => calendar.timeline())
@@ -301,7 +302,7 @@ export function TimelineView<Meta = unknown>(props: TimelineViewProps<Meta>): VN
                     row={() => byId().get(row.resource.id)?.row ?? row}
                     index={() => (byId().get(row.resource.id)?.index ?? 0) + 2}
                     occurrences={() => occurrences()}
-                    view={props}
+                    view={view}
                     model={() => model()}
                     focus={() => focus()}
                   />

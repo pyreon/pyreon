@@ -10,7 +10,7 @@ import { Handles, colorStyle, dayWeekday, followCursor, isRtl, segmentStyle, use
 import type { ResolvedView, ViewProps } from './month-view'
 import type { EventOccurrence, EventSegment, TimedBlock } from './types'
 import { formatDate, formatTime } from '@pyreon/format'
-import { once } from './once'
+import { once, useOneCalendar } from './once'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 const timeText = (minute: number): string => `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`
@@ -218,11 +218,11 @@ function HeaderRow<Meta>(props: { ctx: GridContext<Meta> }): VNodeChild {
  * columns, Shift with them selects a range of slots, Enter selects, Escape clears.
  */
 export function TimeGridView<Meta = unknown>(props: TimeGridViewProps<Meta>): VNodeChild {
-  const { calendar } = once(props)
+  const view = useOneCalendar(props)
+  const { calendar } = view
   let root: HTMLElement | null = null
   const occurrences = useOccurrences(() => calendar.occurrences() as readonly EventOccurrence<Meta>[])
   const grid = computed(() => calendar.timeGrid())
-  const view = props
   const ctx: GridContext<Meta> = { view, grid: () => grid(), occurrences: () => occurrences() }
   followCursor(
     () => root,

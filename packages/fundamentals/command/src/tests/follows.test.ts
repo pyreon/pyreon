@@ -5,7 +5,8 @@
  */
 import { h } from '@pyreon/core'
 import type { ComponentFn } from '@pyreon/core'
-import { follows, type Samples, summary } from '@pyreon/test-utils/follows'
+import { queryAll } from '@pyreon/test-utils'
+import { type Act, follows, followsActs, type Samples, summary } from '@pyreon/test-utils/follows'
 import { expect, it } from 'vitest'
 import { createCommands } from '../commands'
 import {
@@ -26,7 +27,7 @@ import {
   type HighlightProps,
 } from '../components'
 import { createPalette } from '../palette'
-import type { ResultItem } from '../palette-types'
+import type { Palette, ResultItem } from '../palette-types'
 
 const commands = createCommands()
 
@@ -92,12 +93,11 @@ it('<CommandInput>, <CommandEmpty>, <CommandLoading> and <CommandError>', async 
 })
 
 it('<CommandItem> and <CommandGroup>', async () => {
-  const once = 'read once: a changed one is a new row'
-  const row: Samples<CommandItemProps> = { ...word, item: once, style: ['color: red', 'color: blue'] }
+  const row: Samples<CommandItemProps> = { ...word, item: { once: [item('copy'), item('paste')] }, style: ['color: red', 'color: blue'] }
   expect(await sweep(inPalette(CommandItem), row, { item: item('copy') })).toEqual([])
   const list: Samples<CommandGroupProps> = {
     ...word,
-    group: once,
+    group: { once: [{ id: 'edit', title: 'Edit', items: [item('copy')] }, { id: 'more', title: 'More', items: [item('paste')] }] },
     headingClass: ['one', 'two'],
   }
   expect(await sweep(inPalette(CommandGroup), list, { group: { id: 'edit', title: 'Edit', items: [item('copy')] } })).toEqual([])
@@ -110,4 +110,33 @@ it('<CommandList>', async () => {
     rowHeight: { values: [40, 60], with: { virtualizeAfter: 0 } },
   }
   expect(await sweep(inPalette(CommandList), list)).toEqual([])
+})
+
+it('an open palette shows what happens to it, also in a list of which only the rows in view are drawn', async () => {
+  const palette = (virtualizeAfter: number, act: (palette: Palette, root: HTMLElement) => unknown): Act => {
+    const shown = createPalette({ commands, hotkey: false, debounceMs: 0, showDisabled: true })
+    const page = () => {
+      // One palette is open at a time: opening the next one closes this one.
+      if (!shown.isOpen()) shown.open()
+
+      return h(CommandPalette, { palette: shown, virtualizeAfter })
+    }
+
+    return { page, act: (root) => act(shown, root) }
+  }
+  let unregister = () => {}
+  for (const after of [0, 300]) {
+    const acts = {
+      'the next row': palette(after, (shown) => shown.move(1)),
+      'a pointer on a row': palette(after, () => queryAll(document, '[role=option]')[2]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))),
+      'a query': palette(after, (shown) => shown.setQuery('past')),
+      'a query without a result': palette(after, (shown) => shown.setQuery('zzz')),
+      'a page that loads': palette(after, (shown) => shown.open('slow')),
+      'a new command': palette(after, () => {
+        unregister = commands.register({ id: 'new', title: 'New', group: 'edit' })
+      }),
+    }
+    expect(await followsActs(acts)).toEqual([])
+    unregister()
+  }
 })
