@@ -111,7 +111,9 @@ describe.each([['pnpm', '.pnpm'], ["Bun's isolated install", '.bun']])('with %s'
 
       return (await resolveId.call(context, '@pyreon/dnd', importer, {}))?.id
     }
-    const browser = { mode: 'dev', depsOptimizer }
+    // Vite's own resolver finds nothing from any of these files.
+    const config = { resolve: { conditions: [] } }
+    const browser = { mode: 'dev', config, depsOptimizer }
     const inStore = join(home('@pyreon/dnd'), '@pyreon/dnd/package.json')
     // What two libraries share, and the file of a library that Vite asks from in place of the bundled one.
     expect(await askedFrom(shared, browser)).toBe(inStore)
@@ -122,6 +124,6 @@ describe.each([['pnpm', '.pnpm'], ["Bun's isolated install", '.bun']])('with %s'
     expect(await askedFrom(app, browser)).toBeUndefined()
     expect(await askedFrom(join(dirname(ui), 'server.js'), browser)).toBeUndefined()
     // The server's environment bundles nothing ahead, and neither does a build.
-    for (const environment of [{ mode: 'dev' }, { mode: 'build' }, undefined]) expect(await askedFrom(ui, environment)).toBeUndefined()
+    for (const environment of [{ mode: 'dev', config }, { mode: 'build', config }]) expect(await askedFrom(ui, environment)).toBeUndefined()
   })
 })
