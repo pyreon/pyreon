@@ -3119,6 +3119,7 @@ const routes = [
 
 On the server, `getUser` sends the visitor's cookie from `request` to the API; in the browser `request` is `undefined`, and the browser adds the cookie to the `fetch` itself.
 
+- **The API checks every request itself.** This loader decides which page shows. It does not protect the data: anybody can call the API without the page.
 - **Every loader checks for itself.** The loaders of a page run at the same time. One that returns private data does not wait for the check of the layout.
 - **Without `gcTime: 0`** the router keeps the answer for five minutes and does not ask again.
 - **A loader that reads the `request`** [makes the page per visitor](#loadercontext): neither the ISR cache nor a shared one keeps it.
