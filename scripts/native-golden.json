@@ -152,14 +152,14 @@
       "warnings": 0
     },
     "fixture:every-primitive.tsx|swift": {
-      "sha": "cf207cce36debbdaa5bbd2409c4154b2e8afb25c16f663883f03817d70705873",
-      "bytes": 7637,
-      "warnings": 1
+      "sha": "e6cb598ddbb729f9dd8e029e9ee5aaebbc6dbad19be5580063b564c9d7d109cc",
+      "bytes": 7786,
+      "warnings": 0
     },
     "fixture:every-primitive.tsx|kotlin": {
-      "sha": "678cc94085a8a5e5424457c0a808f5cca1e6c91edc2a825e850bb2b18e5d2cbb",
-      "bytes": 7559,
-      "warnings": 1
+      "sha": "cc1dcb4c55599f8742c82c21fb20fb5bb4bc25a70d48b89f991668d8e03ff9ce",
+      "bytes": 7692,
+      "warnings": 0
     },
     "fixture:lifecycle-errorboundary.tsx|swift": {
       "sha": "7da7b116a6a83fa49ed8235a2b295e608fb3c32070c68dc0b404869e1cdc117d",
@@ -257,8 +257,8 @@
       "warnings": 0
     },
     "fixture:showcase-analytics.tsx|kotlin": {
-      "sha": "60ef6ad89d062055f0f0f73b4a6491ef02fd06c1b161957f8b7e521a800f9c52",
-      "bytes": 3265,
+      "sha": "0be0815204763526a1647c15e638bd20c8162c166e6ea1fa587f71e24bdfa76f",
+      "bytes": 3270,
       "warnings": 0
     },
     "fixture:showcase-viz.tsx|swift": {
@@ -1197,8 +1197,8 @@
       "warnings": 0
     },
     "golden-fixture:chart-kotlin-56.tsx|kotlin": {
-      "sha": "9ced9dadd4d001c606776f4a2661e5ac978bee0872c292d40571f3e2d826e72c",
-      "bytes": 4259,
+      "sha": "8dac0060cb0979bac036d49eacee7a8ab82ebbf4415f3fdfee47b0afd1a883be",
+      "bytes": 4269,
       "warnings": 0
     },
     "golden-fixture:chart-map-holes.tsx|swift": {
@@ -2787,13 +2787,13 @@
       "warnings": 0
     },
     "golden-fixture:flow-45.tsx|kotlin": {
-      "sha": "58a3d5e4be2c6fe6545a3cdc34a43650dc0e6e2c6bf9ae6fb239de3ba7eaa906",
-      "bytes": 19632,
+      "sha": "ad5e098de2116d408cdba71b7a4a5643e895c96ef7697a329bb4fd1e85bfb4ca",
+      "bytes": 19637,
       "warnings": 0
     },
     "golden-fixture:flow-46.tsx|swift": {
-      "sha": "e64b6a70d4e13cd94cba681969e8cf46c8d8151322a08300c7a2f5e56466c69a",
-      "bytes": 162661,
+      "sha": "12e80a2b8694c231afc939f595c44dacbce39b3ee8db8908dc5b8172b5a49306",
+      "bytes": 162737,
       "warnings": 8
     },
     "golden-fixture:flow-46.tsx|kotlin": {
@@ -3252,8 +3252,8 @@
       "warnings": 1
     },
     "golden-fixture:http-01.tsx|swift": {
-      "sha": "4ad1bc254e4d6e8ac49fe784525e7b347b72021b014205547ea7c8c7503fed0d",
-      "bytes": 13742,
+      "sha": "a0547aa03fb132459cfe59cc1ad68e28df4238f05e0582c41e0383cd852627a6",
+      "bytes": 13818,
       "warnings": 2
     },
     "golden-fixture:http-01.tsx|kotlin": {
@@ -7497,8 +7497,8 @@
       "warnings": 0
     },
     "example:native-counter/Counter.tsx|kotlin": {
-      "sha": "52b9c04b1b491faeb62f75b5e4511ce2ac10c89ff52aa328eb0293a0949a2170",
-      "bytes": 22672,
+      "sha": "0542287e872912792d2ae9382a501dcd1156a4cc9c7598a4e3ac6f1331c747d0",
+      "bytes": 22677,
       "warnings": 0
     },
     "example:native-finance/FinanceApp.tsx|swift": {
@@ -7637,8 +7637,8 @@
       "warnings": 1
     },
     "example:native-router-demo/RouterApp.tsx|kotlin": {
-      "sha": "7188417ab7c4dc1c03f82482d70d10710d5325e61061548bc6efe7f07c7c4086",
-      "bytes": 38272,
+      "sha": "43f28bc691e21017b6b5ad53d315d24b1de0c1dcd78f68fd5da9ffb89533d8ba",
+      "bytes": 38282,
       "warnings": 1
     },
     "example:native-router-demo/SignInApp.tsx|swift": {
@@ -7677,8 +7677,8 @@
       "warnings": 0
     },
     "example:native-showcase/TodayApp.tsx|kotlin": {
-      "sha": "40f7722867207bfc9e09e792370393242deede354c061f405df9bd5c90e9af4d",
-      "bytes": 4735,
+      "sha": "962d5a41142888bfa92ff51f139918038820e5f4f7c54765b65aff940e9a985a",
+      "bytes": 4755,
       "warnings": 0
     },
     "example:native-tasks/CrashScreen.tsx|swift": {
@@ -7702,8 +7702,8 @@
       "warnings": 0
     },
     "example:native-tasks/TasksApp.tsx|swift": {
-      "sha": "0c69a16e7189dc322e0ef35fab0178a5b502f33a46e433e20ca544c3b4e2f3ef",
-      "bytes": 193217,
+      "sha": "b3080641b115710895363f50e360e1d1c884c39585cd85b379025653f28fd44e",
+      "bytes": 193293,
       "warnings": 3
     },
     "example:native-tasks/TasksApp.tsx|kotlin": {
