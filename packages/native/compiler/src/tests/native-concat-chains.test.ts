@@ -92,7 +92,8 @@ describe('concat, and methods lowered around their receiver', () => {
   // The host is newer than the oldest iOS an app supports, so the calls themselves are checked against iOS 17: Swift
   // only warns there about an API that came later, and an app then crashes on the older system.
   it.runIf(process.platform === 'darwin' && canRunSwift())('Swift: find and findLast with an index need nothing newer than iOS 17', () => {
-    const src = `export function c_find(): string { const us = [{ n: 5 }, { n: 6 }]; return String(us.find((u, i) => i === 1)?.n ?? -1) + String(us.findLast((u, i) => i < 1)?.n ?? -1) }`
+    const read = (call: string): string => `{ const us = [{ n: 5 }, { n: 6 }]; return String(us.${call}?.n ?? -1) }`
+    const src = `export function c_find(): string ${read('find((u, i) => i === 1)')}\nexport function c_findLast(): string ${read('findLast((u, i) => i < 1)')}`
     const dir = mkdtempSync(join(tmpdir(), 'pyreon-ios17-'))
     try {
       const file = join(dir, 'find.swift')
