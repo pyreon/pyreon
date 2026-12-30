@@ -3536,7 +3536,7 @@ export const collections = {
     pattern: /\[Pyreon\] Stopped .+ after .+ renders in a row/,
     diagnose: () => ({
       cause:
-        'A component of a compat layer (`@pyreon/react-compat`, `@pyreon/vue-compat` and the others) set state every time it rendered: in its body, in a `ref` callback, in a layout effect without a dependency list, or in `onUpdated`. Each render asked for the next one, so it never settled, and Pyreon stopped it. What the page shows is the last render.',
+        'A component of a compat layer (@pyreon/react-compat, @pyreon/vue-compat and the others) set state every time it rendered: in its body, in a `ref` callback, in a layout effect without a dependency list, or in `onUpdated`. Each render asked for the next one, so it never settled, and Pyreon stopped it. What the page shows is the last render.',
       fix: 'Set the state only when the value differs, or give the effect a dependency list. A value computed from props or other state needs no state: compute it in the body. A new object on every render is never equal to the last one; store its numbers or strings instead.',
       fixCode:
         '// In a layout effect: the same number again renders nothing.\nsetHeight(box.current.offsetHeight)\n\n// In the body: only when it differs.\nif (count !== items.length) setCount(items.length)',
