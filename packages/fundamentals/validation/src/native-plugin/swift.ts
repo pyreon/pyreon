@@ -509,7 +509,8 @@ export function emitSwiftZodSchema(zs: ZodSchemaDefnIR): string {
     const n = names[i]!
     const t = swiftFieldType(f.type, f.integer === true)
     if (f.optional) {
-      lines.push(`    var ${n.swift}: ${t}? = nil`)
+      // A `null` is written into JSON as `null`; a field that may be absent too is left out (`PyreonNullable`).
+      lines.push(`    ${f.nulls === 'nullable' ? '@PyreonNullable ' : ''}var ${n.swift}: ${t}? = nil`)
     } else {
       const initial = swiftFieldInitial(f.type)
       lines.push(`    var ${n.swift}: ${t} = ${initial}`)

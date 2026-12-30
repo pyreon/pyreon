@@ -9302,7 +9302,7 @@ function emitSwiftCallbackArg(handler: ExprIR, indent: number, isRead: boolean):
 /** A value written as JSON by the runtime. A type that holds a function cannot be, and is named (function-in-json.ts). */
 function swiftJson(fn: 'encode' | 'stringify', use: string, value: ExprIR, indent: number): string {
   const type = inferType(value, _exprInferCtx)
-  const eitherNil = fn === 'stringify' ? eitherNilWarning(type, (name) => _declaredStructs.find((s) => s.name === name)?.fields) : undefined
+  const eitherNil = eitherNilWarning(use, type, (name) => _declaredStructs.find((s) => s.name === name)?.fields)
   for (const warning of [functionInJsonWarning(use, type, _declaredStructs), eitherNil]) {
     if (warning !== undefined && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
   }

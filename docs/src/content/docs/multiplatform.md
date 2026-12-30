@@ -1918,7 +1918,10 @@ natively, so a fractional value throws too; the compiler names such fields (see
 empty value for `null` and `undefined`, so the type of a field decides: since
 0.63 a field typed `note: string | null` is written as `"note":null`, and one
 typed `note?: string` is left out. A field typed `note?: string | null` can hold
-both. It is left out, with a warning that names it.
+both, and so can a field that only some members of a union have. It is left out,
+with a warning that names it. One difference stays: an entry of a
+`Record<string, T | undefined>` that is `undefined` is written as `null`, where
+the web leaves the key out.
 
 **JSX**: the 22 canonical primitives, `<For each by>`, `<Show when>`,
 `<Suspense fallback>`, `<ErrorBoundary fallback>`, `<KeepAlive when>`,
