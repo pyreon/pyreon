@@ -328,16 +328,16 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
     const Page = () => {
       const who = user()
 
-      return <p onClick={() => clicks.hit()}>{who()?.name}</p>
+      return <button onClick={() => clicks.hit()}>{who()?.name}</button>
     }
     // A component that adds nothing: the server renders the boundary itself.
     const Root = nativeCompat(() => <Suspense fallback={<i>wait</i>}><Page /></Suspense>)
     load(await renderPage(Root))
-    const node = page.querySelector('p')
+    const node = page.querySelector('button')
     const stop = hydrate(() => <Suspense fallback={<i>wait</i>}><Page /></Suspense>, page)
-    expect(await phases()).toEqual(['<p>Ann</p>'])
+    expect(await phases()).toEqual(['<button>Ann</button>'])
     node?.click()
-    expect([page.querySelector('p') === node, clicks.count()]).toEqual([true, 1])
+    expect([page.querySelector('button') === node, clicks.count()]).toEqual([true, 1])
 
     stop()
     expect(page.textContent).toBe('')
@@ -356,27 +356,27 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
       const [who, { mutate }] = createResource(() => cache ?? ask({ id: 1, name: 'Ann' }))
       rename = mutate
 
-      return [<Late />, <p onClick={() => clicks.hit()}>{who()?.name}</p>]
+      return [<Late />, <button onClick={() => clicks.hit()}>{who()?.name}</button>]
     }
     // Async on both sides, as a component of `lazy()` data loading may be.
     const Late = nativeCompat(async () => {
       await later()
 
-      return <b onClick={() => clicks.hit()}>late</b>
+      return <button onClick={() => clicks.hit()}>late</button>
     }) as unknown as Component
     const App = () => around(<Name />)
     load(await renderPage(App))
     const nodes = [...page.querySelectorAll('*')]
-    expect(plain(page.innerHTML)).toContain('<b>late</b><p>Ann</p>')
+    expect(plain(page.innerHTML)).toContain('<button>late</button><button>Ann</button>')
     cache = { id: 1, name: 'Ann' }
     const stop = hydrate(() => <App />, page)
     await phases()
     expect([...page.querySelectorAll('*')].every((el, i) => el === nodes[i])).toBe(true)
-    for (const node of page.querySelectorAll<HTMLElement>('b, p')) node.click()
+    for (const node of page.querySelectorAll('button')) node.click()
     expect(clicks.count()).toBe(2)
     rename({ id: 1, name: 'Bob' })
     await phases()
-    expect(plain(page.innerHTML)).toContain('<b>late</b><p>Bob</p>')
+    expect(plain(page.innerHTML)).toContain('<button>late</button><button>Bob</button>')
 
     stop()
     expect(page.textContent).toBe('')

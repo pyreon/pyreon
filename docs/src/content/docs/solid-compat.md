@@ -107,7 +107,7 @@ The same goes for an early return, `if (user.loading) return …`, and for props
 
 `/*@once*/` in front of an expression reads it once, as in Solid.
 
-:::tip Changed in 0.63
+:::tip[Changed in 0.63]
 Until 0.62 the whole body ran again after a change, so ``const label = `${count()} items` `` followed the signal. Now it keeps its first value, as in Solid: make a function of it, ``const label = () => `${count()} items` ``.
 :::
 
@@ -134,6 +134,7 @@ The layer is compared with Solid 1.9 by a set of pages that run in both: the pag
 | `ref` on content that comes with an update | Before the element is in the page | The element is in the page already |
 | A memo in content that the same update takes away | May not run | May run once more |
 | A component in content that one update brings and takes away again | May start and end | Does not start |
+| `<select value="b">` with a value that never changes | The first option | The option with that value |
 
 **Waiting.** Effects in an inner `<Suspense>` wait until the outer one shows its content, so they always find their elements on the page. In a transition the page stays as it is, and `resource.state` says `refreshing` during it. See [Transitions](#transitions) and [Resources and Suspense](#resources-and-suspense).
 
@@ -1639,7 +1640,7 @@ bob.name // 'Bobby'
 state.users.indexOf(bob) // 1
 ```
 
-:::tip Changed in 0.63
+:::tip[Changed in 0.63]
 Until 0.62 a changed object was a new one, the store kept a copy of what you gave it, and `unwrap()` returned a copy. Now all three are as in Solid:
 
 - The store writes into the object you give it. Give it a copy when you need the old one: `createStore(structuredClone(defaults))`.

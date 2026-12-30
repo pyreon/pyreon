@@ -3,7 +3,6 @@ import { nativeCompat } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { describe, expect, it } from 'vitest'
-import { jsx } from '../jsx-runtime'
 
 // `makeReactiveProps` builds a NULL-prototype props object when a component
 // receives a reactive prop (a V8 hidden-class win). Third-party code written

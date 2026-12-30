@@ -1,13 +1,9 @@
 /** @jsxImportSource @pyreon/solid-compat */
 import { h } from '@pyreon/core'
 import {
-  batch,
   children,
-  createComputed,
   createContext,
-  createEffect,
   createMemo,
-  createRenderEffect,
   createResource,
   createRoot,
   createSelector,
@@ -21,7 +17,6 @@ import {
   mapArray,
   Match,
   mergeProps,
-  on,
   onCleanup,
   onMount,
   produce,
@@ -31,7 +26,6 @@ import {
   Suspense,
   Switch,
   splitProps,
-  untrack,
   useContext,
   useTransition,
 } from '../index'

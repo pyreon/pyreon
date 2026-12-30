@@ -26,7 +26,7 @@ export default function App() {
     <p title={null} lang={undefined} data-n={n()} data-on={on()} aria-hidden={on()} tabindex={n()}>attributes</p>
     <button disabled={!on()} hidden={false} onClick={() => log.push('click ' + n())}>button</button>
     <button name="native" on:click={(event) => log.push('native ' + event.type)} onClick={[(data, event) => log.push(data + ' ' + event.type), 'bound']}>two</button>
-    <span onClick={() => log.push('outer')}><button name="inner" onClick={(event) => { log.push('inner'); if (n() > 1) event.stopPropagation() }}>inner</button></span>
+    <span role="presentation" onClick={() => log.push('outer')}><button name="inner" onClick={(event) => { log.push('inner'); if (n() > 1) event.stopPropagation() }}>inner</button></span>
     <input type="checkbox" checked={on()} />
     <input name="live" value={text()} onInput={(event) => setText(event.currentTarget.value)} />
     <input name="model" use:model={[text, setText]} />
@@ -37,7 +37,7 @@ export default function App() {
     {on() && <i ref={late}>late</i>}
     <select value={text()}><option value="start">start</option><option value="end">end</option></select>
     <textarea value={text()} />
-    <a textContent={text()} />
+    <b textContent={text()} />
     <label for="x" attr:custom={n()} bool:inert={on()} prop:lang={'l' + n()}>label</label>
     <svg viewBox="0 0 10 10"><circle r={n()} class={on() ? 'on' : 'off'} /></svg>
   </div>

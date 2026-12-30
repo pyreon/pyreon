@@ -1,16 +1,13 @@
 /** @jsxImportSource @pyreon/solid-compat */
 /** The exports of the package one by one. What needs a signal that changes is in `pages/`, next to the real Solid. */
 
-import type { ComponentFn, Props } from '@pyreon/core'
+import type { Props } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import {
-  batch,
-  createEffect,
   createMemo,
   createResource,
   createRoot,
-  createSelector,
   createSignal,
   createStore,
   indexArray,
@@ -28,10 +25,8 @@ import {
   DEV,
   hydrate,
   mergeProps,
-  on,
   reconcile,
   render,
-  Show,
   splitProps,
   unwrap,
   useContext,

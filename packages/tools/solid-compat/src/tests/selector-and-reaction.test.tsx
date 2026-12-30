@@ -5,7 +5,6 @@ import { _hasSubscribers } from '@pyreon/reactivity/internal'
 import { settle } from '@pyreon/test-utils/render-counter'
 import * as Solid from 'solid-js/dist/solid.js'
 import * as Layer from '../index'
-import { jsx } from '../jsx-runtime'
 
 type Api = Pick<typeof Solid, 'createReaction' | 'createRenderEffect' | 'createRoot' | 'createSelector' | 'createSignal'>
 

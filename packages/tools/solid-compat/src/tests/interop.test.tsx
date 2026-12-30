@@ -3,7 +3,6 @@
 import { settle } from '@pyreon/test-utils/render-counter'
 import * as Solid from 'solid-js/dist/solid.js'
 import * as Layer from '../index'
-import { jsx } from '../jsx-runtime'
 
 type Api = Pick<
   typeof Solid,

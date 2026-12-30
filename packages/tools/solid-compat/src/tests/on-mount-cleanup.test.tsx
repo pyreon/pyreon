@@ -1,7 +1,6 @@
 /** @jsxImportSource @pyreon/solid-compat */
 /** `onMount` runs with the component as its owner, as in Solid: what it starts ends with the component (#5435). */
 import { createEffect, createMemo, createSignal, onCleanup, onMount, render } from '../index'
-import { jsx } from '../jsx-runtime'
 
 const later = () => new Promise<void>((resolve) => setTimeout(resolve, 2))
 

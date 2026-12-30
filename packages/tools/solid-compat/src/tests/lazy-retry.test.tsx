@@ -5,7 +5,6 @@ import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { spyOnErrors } from '@pyreon/test-utils/reported-errors'
 import { createSignal, ErrorBoundary as Boundary, lazy, Suspense as Waiting } from '../index'
-import { jsx } from '../jsx-runtime'
 
 /** `jsx()` takes a component with untyped props. */
 const ErrorBoundary = Boundary as unknown as ComponentFn

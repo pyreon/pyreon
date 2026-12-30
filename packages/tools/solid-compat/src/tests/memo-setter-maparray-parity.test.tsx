@@ -9,7 +9,6 @@
 import { h } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { createEffect, createMemo, createRoot, createSignal, mapArray } from '../index'
-import { jsx } from '../jsx-runtime'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 10))
 
