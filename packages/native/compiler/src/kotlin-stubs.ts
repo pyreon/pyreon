@@ -2507,7 +2507,7 @@ interface PyreonDatabaseBackend
 fun PyreonDatabase(context: Context): PyreonDatabase =
   PyreonDatabase(object : PyreonDatabaseBackend {})
 class PyreonDatabase(backend: PyreonDatabaseBackend) {
-  fun insert(collection: String, record: PyreonRecord) {}
+  fun insert(collection: String, record: PyreonRecord): Boolean = true
   fun get(collection: String, id: String): PyreonRecord? = null
   fun all(collection: String): List<PyreonRecord> = emptyList()
   fun delete(collection: String, id: String): Boolean = true

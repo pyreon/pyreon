@@ -73,7 +73,9 @@ import android.location.provider.ProviderProperties
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.pyreon.runtime.FileDatabaseBackend
 import com.pyreon.runtime.PyreonDatabase
+import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -611,10 +613,11 @@ class CounterInstrumentedTest {
     // every record died with the process — silently).
     //
     // Method: after the UI writes through the app's own store, the test builds
-    // a SECOND `PyreonDatabase(context)` over the same `filesDir`. A fresh
-    // instance carries no in-memory state, so anything it reads came off the
-    // filesystem. That eliminates the cache explanation entirely — the exact
-    // thing the previous Android "persistence" assertion could not do.
+    // a `FileDatabaseBackend` of its own over the same directory. It carries no
+    // in-memory state (a second `PyreonDatabase(context)` would: those share
+    // what they know), so anything it reads came off the filesystem. That
+    // eliminates the cache explanation entirely — the exact thing the previous
+    // Android "persistence" assertion could not do.
     //
     // WHY NOT A REAL PROCESS KILL. `am force-stop` is the honest equivalent of
     // the iOS `terminate()` + relaunch, but AndroidJUnitRunner executes
@@ -647,12 +650,13 @@ class CounterInstrumentedTest {
         // no androidTest dependency — `androidx.test:monitor` arrives only
         // transitively here, and a device gate is an expensive place to
         // discover a missing artifact.
-        val coldReader = PyreonDatabase(composeRule.activity.applicationContext)
+        val directory = File(composeRule.activity.applicationContext.filesDir, "PyreonDatabase")
+        val coldReader = PyreonDatabase(FileDatabaseBackend(directory))
         val onDisk = coldReader.count("notes")
 
         if (onDisk != (before + 1).toLong()) {
             throw AssertionError(
-                "A freshly-constructed PyreonDatabase over the app's filesDir saw " +
+                "A backend that knows nothing yet over the app's filesDir saw " +
                     "$onDisk records, expected ${before + 1}. The UI reported the write, " +
                     "so the record exists in memory but was never persisted.",
             )
