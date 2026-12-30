@@ -104,6 +104,18 @@ export function Barrel() { const m = signal<Mode>(Mode); return <Text>{m()}{twic
     },
     types: both({ 'mode.tsx': ['Limits', 'Mode'], 'Named.tsx': [], 'Barrel.tsx': [] }),
   },
+  'types that a file reads through a namespace import': {
+    files: {
+      'models.ts': `export interface Row { title: string; at?: Side }
+export type Side = 'left' | 'right'`,
+      'App.tsx': `${HEAD}import type * as models from './models'
+import type { Side } from './models'
+interface Wide { row: models.Row; side: models.Side }
+export function App() { const r = signal<models.Row>({ title: 'x' }); const all = signal<models.Row[]>([{ title: 'y' }]); const s = signal<Side>('left'); const side = signal<models.Side>('right'); const w = signal<Wide>({ row: { title: 'z' }, side: 'left' }); return <Text>{r().title}{all()[0]!.title}{s()}{side()}{w().row.title}</Text> }`,
+    },
+    // A file without a component has no code of its own.
+    types: both({ 'App.tsx': ['Row', 'Side', 'Wide'] }),
+  },
   'a constant with the name of a type of another file': {
     files: {
       'types.tsx': `export interface Row { title: string }
@@ -216,6 +228,8 @@ describe('each type of an app has one native name', () => {
       const out = compile(files, target)
       expect(Object.values(out).flatMap(({ warnings }) => warnings)).toEqual([])
       expect(Object.fromEntries(Object.entries(out).map(([file, { code }]) => [file, typesIn(code).sort()]))).toEqual(types[target])
+      // Native code has no `models.Row`.
+      for (const { code } of Object.values(out)) expect(code).not.toMatch(/\b(?:models|All)\./)
     })
 
     it.runIf(isSwiftcAvailable())('swiftc compiles its files together', () => {
