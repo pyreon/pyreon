@@ -189,8 +189,8 @@ describe('parse.ts — tryHelperFnFromArrowConst', () => {
   })
 
   it('takes an arrow that gives nothing: it is a function of its inputs too', () => {
-    const r = swift(`const log = (x: number) => { console.log(x) }` + APP)
-    expect(r.code).toContain('func log(_ x: Int) {\n')
+    const r = swift(`const say = (x: number) => { console.log(x) }` + APP)
+    expect(r.code).toContain('func say(_ x: Int) {\n')
   })
 })
 

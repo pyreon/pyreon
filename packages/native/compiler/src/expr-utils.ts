@@ -9,6 +9,7 @@
 import { madeIdentifier } from './binding'
 import { mentions } from './expr-walk'
 import { swiftIdent } from './identifier-safety'
+import { authorsNames } from './own-names'
 import { irSideTable } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
 import { ROUTE_PARAMS } from './route-ir-helpers'
@@ -394,9 +395,10 @@ export function moduleTag(parsed: ParseResult): string {
     ],
     hashServiceDeclsAsLegacy,
   )
+  const text = authorsNames(key)
   let h = 0x811c9dc5
-  for (let i = 0; i < key.length; i++) {
-    h ^= key.charCodeAt(i)
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
     h = Math.imul(h, 0x01000193) >>> 0
   }
 
@@ -1847,4 +1849,12 @@ export function isLiteralOfParts(e: ExprIR): boolean {
   if (e.kind === 'paren') return isLiteralOfParts(e.inner)
 
   return e.kind === 'object' || e.kind === 'array'
+}
+
+/** `base`, or the first of `base2`, `base3`, … that is not taken. */
+export function nextFreeName(base: string, isTaken: (name: string) => boolean): string {
+  let name = base
+  for (let n = 2; isTaken(name); n++) name = `${base}${n}`
+
+  return name
 }

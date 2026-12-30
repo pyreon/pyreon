@@ -46,7 +46,7 @@ describe.each(targets)('package frontend seams (%s)', (target) => {
   it('does not retain a factory binding across files or compiler instances', () => {
     const compiler = createCompiler({ plugins: [factoryPlugin] })
     compiler.transform('const Crate = box(); function App() { return <Crate>first</Crate> }', { target })
-    const source = 'function App() { return <Crate>second</Crate> }'
+    const source = "import { Crate } from './crate'; function App() { return <Crate>second</Crate> }"
     expect(compiler.transform(source, { target })).toEqual(
       createCompiler().transform(source, { target }),
     )

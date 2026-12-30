@@ -1,4 +1,4 @@
-import type { DeclIR, ExprIR, ExtModuleItem, MemberEmitScope, StatementIR, TypeIR } from '@pyreon/native-compiler/plugin-api'
+import { authorsNames, type DeclIR, type ExprIR, type ExtModuleItem, type MemberEmitScope, type StatementIR, type TypeIR } from '@pyreon/native-compiler/plugin-api'
 
 /**
  * A derived member of the store: an expression body (`computed(() => expr)`) or a statement body
@@ -23,6 +23,11 @@ export interface StoreIR {
   leftOut?: string[]
 }
 export const storeOf = (item: ExtModuleItem): StoreIR => item.payload as unknown as StoreIR
+
+/** What the store has under `key`: a declaration of its setup can be an own name of the file, and the key is the author's. */
+export const memberOf = <T extends { readonly name: string }>(members: readonly T[] | undefined, key: string): T | undefined =>
+  members?.find((member) => authorsNames(member.name) === key)
+
 export function storeScope(item: ExtModuleItem): MemberEmitScope {
   const store = storeOf(item)
   return {

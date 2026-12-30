@@ -1,6 +1,8 @@
 // Public API for @pyreon/native-compiler.
 import { createCompiler } from './compiler'
-import type { EmitOptions, TransformResult } from './types'
+import { authorsNames, restoreAuthorsNames } from './own-names'
+import { parsePyreon as parseFile, type ParseOptions } from './parse'
+import type { EmitOptions, ParseResult, TransformResult } from './types'
 
 export { createCompiler, BUILT_IN_PLUGINS } from './compiler'
 export { swiftBackend, kotlinBackend } from './backends'
@@ -22,7 +24,7 @@ export type {
 export type { CompilerRegistries } from './active-registries'
 export { createElementRegistry } from './element-lowering'
 export type {
-  ElementClaimGuard,
+  ElementClaims,
   ElementLowering,
   ElementRegistry,
   RegisteredElementLowering,
@@ -77,8 +79,8 @@ export type { StubAugmentation } from './stub-augmentation'
 export { verifyServiceTypes, swiftTypeOf, kotlinNamesOf } from './plugin-verify'
 export type { PluginSources, ServiceTypeFinding } from './plugin-verify'
 export { renderKotlinService } from './services'
-export { parsePyreon } from './parse'
 export { createModuleIndex } from './module-index'
+export { packagesBehind } from './package-exports'
 export type { ModuleIndex, ModuleIndexOptions } from './module-index'
 export type { ParseOptions } from './parse'
 export type { RuntimeStruct, ServiceDescriptor, ServiceParam } from './services'
@@ -87,6 +89,16 @@ export type { ParseRefinement, ParseRefinementTarget } from './parse-extensions'
 export type * from './types'
 
 const defaultCompiler = createCompiler()
+
+/** What a file declares, under the names that its author gave. So is an error about the file. */
+export function parsePyreon(source: string, filename?: string, options?: ParseOptions): ParseResult {
+  try {
+    return restoreAuthorsNames(parseFile(source, filename, options))
+  } catch (error) {
+    if (error instanceof Error) error.message = authorsNames(error.message)
+    throw error
+  }
+}
 
 /** Compile with the built-in Swift/Kotlin pipeline. */
 export function transform(source: string, options: EmitOptions): TransformResult {

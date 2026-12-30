@@ -19,6 +19,7 @@ import { forEachChildExpr } from './expr-walk'
 import { functionTypes, holdsFunctions } from './function-types'
 import { callbackProp } from './handler-call'
 import { inferType, localBindingType, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { shadowingNames } from './module-state'
 import { unparenExpr } from './render-slots'
 import { effectsOf } from './statement-operators'
 import { fullyKnown, isAny } from './type-unify'
@@ -116,7 +117,7 @@ class Pass {
       else if (d.kind === 'value' && !isKnown(d.type)) ctx.valueConsts.set(d.name, typeOf(d.expr, ctx))
     }
     const own = c.decls.flatMap((d) => (d.kind === 'function' ? [[d.name, d] as const] : []))
-    const hidden = new Set([...c.props, ...c.decls].flatMap((d) => ('name' in d && typeof d.name === 'string' ? [d.name] : [])))
+    const hidden = shadowingNames(c)
     this.functions = new Map([...[...this.fileFunctions].filter(([name]) => !hidden.has(name)), ...own])
     for (const d of c.decls) this.declaration(d, ctx)
     this.visit(c.returnExpr, ctx)
@@ -373,7 +374,8 @@ class Pass {
 
         return
       case 'try':
-        for (const body of [s.body, s.catchBody, s.finallyBody]) if (body !== undefined) nested(body)
+        for (const body of [s.body, s.finallyBody]) if (body !== undefined) nested(body)
+        if (s.catchBody !== undefined) nested(s.catchBody, (own) => s.catchParam !== undefined && own.locals.set(s.catchParam, { kind: 'unknown' }))
     }
   }
 }

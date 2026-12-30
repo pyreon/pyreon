@@ -30,8 +30,8 @@ import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
-import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
-import { rootReceiverName } from './expr-lowering'
+import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, IdentifierIR, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
+import { rootReceiver } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
 import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, pluginDeclIsCallable, pluginValueType, pluginExprMemberType, pluginMemberReadType, pluginMethodReturnType, pluginExprSeedsModuleConst, pluginExprType, pluginResultTypeMember, pluginItemStructs } from './registry-lookup'
@@ -121,6 +121,8 @@ export interface InferenceCtx {
   propsParamName?: string | undefined
   /** A declaration scope whose parameter exposes its own signal/computed members. */
   signalReceiver?: string | undefined
+  /** Whether a name is one of a nested scope where it is written, typed or not (`isNearerName`). */
+  isNested?: ((ref: IdentifierIR) => boolean) | undefined
   /**
    * FILE-SCOPE `const` / `let` name → type (`const NAMES = ['a', 'b']` above
    * the component). Looked up LAST for a bare identifier, so every narrower
@@ -192,7 +194,7 @@ export function spellsEnumCase(init: ExprIR, enumName: string, ctx: InferenceCtx
     if (e.kind === 'literal') return (typeof e.value === 'string' && cases.has(e.value)) || e.value === null
     if (e.kind === 'ternary') return leaf(e.then, false) && leaf(e.otherwise, false)
     if (e.kind === 'logical' && e.op === '??') return leaf(e.left, false) && leaf(e.right, false)
-    if (e.kind === 'identifier' && !ctx.locals.has(e.name) && !ctx.signals.has(e.name)) {
+    if (e.kind === 'identifier' && !isNearerName(e, ctx) && !ctx.signals.has(e.name)) {
       const value = ctx.enums?.constStrings.get(e.name)
       if (value !== undefined && cases.has(value)) return true
     }
@@ -574,8 +576,12 @@ export function buildInferenceCtx(
   moduleItems: readonly ExtModuleItem[] = [],
   signalReceiver?: string | undefined,
   enums?: EnumTyping | undefined,
+  isNested?: InferenceCtx['isNested'],
 ): InferenceCtx {
+  // Behind a receiver (`self.total`) a bare name is the file's.
+  const bare = signalReceiver === undefined ? decls : []
   const ctx: InferenceCtx = {
+    isNested,
     signalReceiver,
     enums,
     // Before Pass 1.5/2 below, so a component const or computed over a
@@ -601,8 +607,8 @@ export function buildInferenceCtx(
     // 3 vs 4), so a nested helper made the same source answer differently on
     // iOS than on web and Android. A component-local name SHADOWS a
     // file-scope one, as in JS.
-    helperReturns: componentFnReturns(decls, helperReturns),
-    functions: functionNames(decls, props, helperReturns),
+    helperReturns: componentFnReturns(bare, helperReturns),
+    functions: functionNames(bare, props, helperReturns),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -665,6 +671,9 @@ export function buildInferenceCtx(
       ctx.computeds.set(d.name, inferComputedReturnType(d, ctx))
     }
   }
+  // What a computed's body declares ends with it.
+  ctx.locals = new Map()
+  ctx.objectLocals = new Map()
 
   return ctx
 }
@@ -1590,18 +1599,36 @@ export function keepsWrittenOptional(s: Extract<StatementIR, { kind: 'let' }>, i
 /** `const xs: (string | number)[] = [1]`, which takes a string later. */
 const isListOfAny = (t: TypeIR): boolean => t.kind === 'array' && isAny(t.element)
 
-/**
- * The types of an arrow's parameters while its body is emitted. One that nothing types is still a name of its own: a
- * signal of the component by the same name is not what it reads.
- */
-export function arrowParamTypes(e: Extract<ExprIR, { kind: 'arrow' }>, ctx: InferenceCtx): readonly (readonly [string, TypeIR])[] {
+/** The types of an arrow's parameters while its body is emitted. */
+export function arrowParamTypes(e: Extract<ExprIR, { kind: 'arrow' }>): readonly (readonly [string, TypeIR])[] {
   return e.params.flatMap((name, i) => {
     const type = e.paramTypes?.[i]
-    if (type !== undefined && (type.kind !== 'unknown' || isAny(type))) return [[name, type] as const]
-    const hides = !ctx.locals.has(name) && (ctx.signals.has(name) || ctx.computeds.has(name))
 
-    return hides ? [[name, { kind: 'unknown' }] as const] : []
+    return type !== undefined && (type.kind !== 'unknown' || isAny(type)) ? [[name, type] as const] : []
   })
+}
+
+/**
+ * Whether `ref` names a parameter or a local of a nested scope: what the component or the module declares by that name
+ * is not meant. A local whose type is not known is one too.
+ */
+export function isNearerName(ref: IdentifierIR, ctx: InferenceCtx): boolean {
+  return ctx.locals.has(ref.name) || ctx.isNested?.(ref) === true
+}
+
+/** The type of the signal or computed that a bare `name` reads. A model reads its own through its receiver only. */
+function bareStateType(name: string, ctx: InferenceCtx): TypeIR | undefined {
+  return ctx.signalReceiver === undefined ? (ctx.signals.get(name) ?? ctx.computeds.get(name)) : undefined
+}
+
+/** `ctx` inside the callback of an array's method: its first parameter is an element, its second the index. */
+function arrayCallbackCtx(ctx: InferenceCtx, cb: Extract<ExprIR, { kind: 'arrow' }>, element: TypeIR): InferenceCtx {
+  const [item, index] = cb.params
+  const locals = new Map(ctx.locals)
+  if (item !== undefined) locals.set(item, element)
+  if (index !== undefined) locals.set(index, { kind: 'number' })
+
+  return { ...ctx, locals }
 }
 
 /** The type a `let` binds: its value's (`initial`), or its annotation's where the value has none or a write needs it. */
@@ -2188,7 +2215,7 @@ function elementTypeOf(e: ExprIR, ctx: InferenceCtx): TypeIR {
   const own = inferType(e, ctx)
   if (own.kind !== 'unknown') return own
   if (e.kind === 'arrow') return ANY_FUNCTION
-  if (e.kind !== 'identifier' || ctx.functions?.has(e.name) !== true || ctx.locals.has(e.name)) return own
+  if (e.kind !== 'identifier' || ctx.functions?.has(e.name) !== true || isNearerName(e, ctx)) return own
 
   return { kind: 'function', params: [], returnType: ctx.helperReturns?.get(e.name) ?? { kind: 'unknown' } }
 }
@@ -2206,8 +2233,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   const cast = optionalLiteralCasts.get(expr)
   if (cast !== undefined) return cast
   if (ctx.moduleItems?.size && (expr.kind === 'call' || expr.kind === 'member')) {
-    const root = rootReceiverName(expr)
-    if (root !== undefined && !ctx.locals.has(root) && !ctx.signals.has(root) &&
+    const receiver = rootReceiver(expr)
+    const root = receiver?.name
+    if (receiver !== undefined && root !== undefined && !isNearerName(receiver, ctx) && !ctx.signals.has(root) &&
       !ctx.computeds.has(root) && !ctx.valueConsts.has(root) && !ctx.extDecls?.has(root) &&
       !ctx.props?.has(root) && root !== ctx.propsParamName) {
       const item = ctx.moduleItems.get(root)
@@ -2294,10 +2322,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       const loc = ctx.locals.get(expr.name)
       if (loc === undefined && isNumberGlobal(expr.name)) return { kind: 'number', float: true }
       if (loc) return loc
-      const sig = ctx.signals.get(expr.name)
-      if (sig) return sig
-      const cmp = ctx.computeds.get(expr.name)
-      if (cmp) return cmp
+      if (isNearerName(expr, ctx)) return { kind: 'unknown' }
+      const state = bareStateType(expr.name, ctx)
+      if (state) return state
       const vc = ctx.valueConsts.get(expr.name)
       if (vc) return vc
       // Component props read BARE (`qty` in a destructured component, or
@@ -2311,7 +2338,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
     }
     case 'call': {
       // A plugin-lowered function declares what it returns (`FunctionLowering.returns`). Not when a local of the same name shadows it.
-      if (expr.callee.kind === 'identifier' && !ctx.locals.has(expr.callee.name)) {
+      if (expr.callee.kind === 'identifier' && !isNearerName(expr.callee, ctx)) {
         const returns = findFunctionLowering(expr.callee.name)?.lowering.returns
         if (returns !== undefined) return returns
       }
@@ -2319,21 +2346,21 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       if (
         expr.callee.kind === 'member' &&
         expr.callee.object.kind === 'identifier' &&
-        !ctx.locals.has(expr.callee.object.name)
+        !isNearerName(expr.callee.object, ctx)
       ) {
         const svcKey = ctx.services.get(expr.callee.object.name)
         const returns = svcKey === undefined ? undefined : findService(svcKey)?.methodReturns?.[expr.callee.property]
         if (returns !== undefined) return returns
       }
       // A bare call of a service container (`net()`, `motion()`) — the value its `callRead` property holds.
-      if (expr.args.length === 0 && expr.callee.kind === 'identifier' && !ctx.locals.has(expr.callee.name)) {
+      if (expr.args.length === 0 && expr.callee.kind === 'identifier' && !isNearerName(expr.callee, ctx)) {
         const svcKey = ctx.services.get(expr.callee.name)
         const readType = svcKey === undefined ? undefined : findService(svcKey)?.callReadType
         if (readType !== undefined) return readType
       }
       if (expr.args.length === 0 && expr.callee.kind === 'member' &&
         expr.callee.object.kind === 'identifier' && expr.callee.object.name === ctx.signalReceiver &&
-        !ctx.locals.has(expr.callee.object.name)) {
+        !isNearerName(expr.callee.object, ctx)) {
         const type = ctx.signals.get(expr.callee.property) ?? ctx.computeds.get(expr.callee.property)
         if (type !== undefined) return type
       }
@@ -2376,11 +2403,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // Zero-arg call on a bare identifier is the canonical signal /
       // computed read shape: `count()` reads signal `count`. Walk the
       // callee identifier and look up the type.
-      if (expr.callee.kind === 'identifier' && expr.args.length === 0 && functionTypes(ctx.locals.get(expr.callee.name)).length === 0) {
-        const sig = ctx.signals.get(expr.callee.name)
-        if (sig) return sig
-        const cmp = ctx.computeds.get(expr.callee.name)
-        if (cmp) return cmp
+      if (expr.callee.kind === 'identifier' && expr.args.length === 0 && !isNearerName(expr.callee, ctx)) {
+        const state = bareStateType(expr.callee.name, ctx)
+        if (state) return state
         // …and the bare call of a CALLABLE plugin declaration (`tags()` on a `useUrlState`), typed by its owner.
         const ext = ctx.extDecls?.get(expr.callee.name)
         const declared = ext === undefined ? undefined : pluginValueType(ext)
@@ -2594,8 +2619,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // back to Array<unknown> when the body can't be inferred.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
+                const scratch = arrayCallbackCtx(ctx, cb, objType.element)
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -2619,8 +2643,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // idiom infers through the ternary case's empty-array unification.
               const cb = expr.args[0]
               if (cb !== undefined && cb.kind === 'arrow' && cb.params.length >= 1) {
-                const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals) }
-                scratch.locals.set(cb.params[0]!, objType.element)
+                const scratch = arrayCallbackCtx(ctx, cb, objType.element)
                 let bodyType: TypeIR = { kind: 'unknown' }
                 if (cb.stmts !== undefined) {
                   const ret = findFirstReturnExpr(cb.stmts, scratch)
@@ -2764,7 +2787,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
     }
     case 'member': {
       if (expr.object.kind === 'identifier' && expr.object.name === ctx.signalReceiver &&
-        !ctx.locals.has(expr.object.name)) {
+        !isNearerName(expr.object, ctx)) {
         const type = ctx.signals.get(expr.property) ?? ctx.computeds.get(expr.property)
         if (type !== undefined) return type
       }
@@ -2818,7 +2841,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         ctx.props !== undefined &&
         ctx.propsParamName !== undefined &&
         expr.object.kind === 'identifier' &&
-        expr.object.name === ctx.propsParamName
+        expr.object.name === ctx.propsParamName &&
+        !isNearerName(expr.object, ctx)
       ) {
         const pt = ctx.props.get(expr.property)
         if (pt) return pt

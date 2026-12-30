@@ -59,7 +59,7 @@ type Fmt = (n: number) => string
 type Act = { label: string; run: (n: number) => void }
 const FMTS: Fmt[] = [(n) => 'a' + n, () => 'b']
 const BY: Record<string, Fmt> = { a: (n) => 'a' + n }
-function run(f: (m: Mode) => string): string { return f('grid') }
+function textFor(f: (m: Mode) => string): string { return f('grid') }
 export function Line(props: { row: Row; format: Fmt; onPick: (id: number, name: string) => void; onMode: (m: Mode) => void; onLabel: (m: Mode) => string; onDone?: () => void }) {
   return <Button onPress={() => { props.onPick(props.row.id, props.row.name); props.onMode('grid') }}>{props.format(props.row.id)}{props.onLabel('grid')}</Button>
 }
@@ -85,7 +85,7 @@ export function List() {
       <Button onPress={() => { write('z', 1); chosen.set((n) => 'w' + n) }}>write</Button>
       <Text>{own[0]!(1) + FMTS[1]!(2) + BY['a']!(3) + by['x']!(1) + all()[0]!(4) + how()(2)}</Text>
       <Text>{chosen()?.(2)}</Text>
-      <Text>{run((m) => m)}{last()}{mode()}</Text>
+      <Text>{textFor((m) => m)}{last()}{mode()}</Text>
     </Stack>
   )
 }`
@@ -93,7 +93,7 @@ export function List() {
 const OPERATORS = `${HEAD}
 type State = '' | 'done'
 type Kind = 'a' | 'b'
-function log(s: string): void { console.log(s) }
+function say(s: string): void { console.log(s) }
 export function Actions(props: { onDone?: () => void; onPick?: (n: number) => void }) {
   const on = signal(true)
   const busy = signal<boolean | undefined>(undefined)
@@ -104,15 +104,15 @@ export function Actions(props: { onDone?: () => void; onPick?: (n: number) => vo
   const kind = signal<Kind>('a')
   const go = () => {
     on() && name.set('a')
-    on() || log('b')
-    on() ? log('c') : name.set('d')
-    found() ?? log('e')
-    on() && count() > 1 && log('f')
+    on() || say('b')
+    on() ? say('c') : name.set('d')
+    found() ?? say('e')
+    on() && count() > 1 && say('f')
     if (state()) state.set('')
     if (kind()) kind.set('b')
   }
   const pick = (id: number) => on() && name.set('p' + id)
-  effect(() => { on() && log(name()) })
+  effect(() => { on() && say(name()) })
 
   return (
     <Stack>
@@ -123,8 +123,8 @@ export function Actions(props: { onDone?: () => void; onPick?: (n: number) => vo
       <Text>{state() ? 'on' : 'off'}{kind() ? 'on' : 'off'}</Text>
       {state() && <Text>done</Text>}
       <Button disabled={busy() && on()} onPress={() => on() && name.set('q')}>one</Button>
-      <Button disabled={busy()} onPress={() => { count() && log('t'); go(); pick(2) }}>two</Button>
-      <Button disabled={name()} onPress={() => found() && log(found()!)}>three</Button>
+      <Button disabled={busy()} onPress={() => { count() && say('t'); go(); pick(2) }}>two</Button>
+      <Button disabled={name()} onPress={() => found() && say(found()!)}>three</Button>
       <Button onPress={() => props.onDone && props.onDone()}>four</Button>
       <Button onPress={() => props.onPick && props.onPick(1)}>five</Button>
     </Stack>
@@ -136,20 +136,20 @@ describe('a component with functions and operators in every place', () => {
     const swift = emit(FUNCTIONS, 'swift')
     for (const text of [
       'let FMTS: [(Int) -> String] = [{ n in "a" + String(n) }, { _ in "b" }]', 'f(.grid)', 'onMode(.grid)', 'format: { n in "nr " + String(n) }', 'onPick: { id, _ in last = "p" + String(id) }', 'onLabel: { m in m.rawValue }',
-      'run: { n in last = "add" + String(n) }', 'run({ m in m.rawValue })', 'chosen = { n in "w" + String(n) }',
+      'run: { n in last = "add" + String(n) }', 'textFor({ m in m.rawValue })', 'chosen = { n in "w" + String(n) }',
     ]) expect(swift).toContain(text)
     const kotlin = emit(FUNCTIONS, 'kotlin')
     for (const text of [
       'val FMTS: List<(Long) -> String> = listOf({ n -> "a" + (n).toString() }, { _ -> "b" })', 'f(Mode.grid)', 'onMode(Mode.grid)', 'format = { n -> "nr " + (n).toString() }',
-      'onPick = { id, _ -> last = "p" + (id).toString() }', 'onLabel = { m -> m.rawValue }', 'run = { n -> last = "add" + (n).toString() }', 'run({ m -> m.rawValue })', 'chosen = { n -> "w" + (n).toString() }',
+      'onPick = { id, _ -> last = "p" + (id).toString() }', 'onLabel = { m -> m.rawValue }', 'run = { n -> last = "add" + (n).toString() }', 'textFor({ m -> m.rawValue })', 'chosen = { n -> "w" + (n).toString() }',
     ]) expect(kotlin).toContain(text)
   })
 
   it('an operator gives an operand, or runs one', () => {
     const swift = emit(OPERATORS, 'swift')
-    for (const text of ['Text(verbatim: "\\((on ? "open" : ""))")', 'Text(verbatim: "\\((count != 0 ? "some" : String(count)))")', 'if !(state.rawValue).isEmpty {', 'if let onDone {\n            onDone()', 'if !on {\n      log("b")']) expect(swift).toContain(text)
+    for (const text of ['Text(verbatim: "\\((on ? "open" : ""))")', 'Text(verbatim: "\\((count != 0 ? "some" : String(count)))")', 'if !(state.rawValue).isEmpty {', 'if let onDone {\n            onDone()', 'if !on {\n      say("b")']) expect(swift).toContain(text)
     const kotlin = emit(OPERATORS, 'kotlin')
-    for (const text of ['Text(text = "${(if (on) "open" else "")}")', 'Text(text = "${(if (count != 0L) "some" else (count).toString())}")', 'if ((state.rawValue).isNotEmpty()) {', 'if (!on) {\n      log("b")']) expect(kotlin).toContain(text)
+    for (const text of ['Text(text = "${(if (on) "open" else "")}")', 'Text(text = "${(if (count != 0L) "some" else (count).toString())}")', 'if ((state.rawValue).isNotEmpty()) {', 'if (!on) {\n      say("b")']) expect(kotlin).toContain(text)
   })
 
   for (const [name, source] of [['functions', FUNCTIONS], ['operators', OPERATORS]] as const) {
@@ -170,18 +170,18 @@ describe('a place in another file', () => {
   const FILES = {
     'Shared.tsx': `import { Button } from '@pyreon/primitives'
 export type Mode = 'list-view' | 'grid'
-export function run(f: (n: number, m: Mode) => string): string { return f(1, 'grid') }
+export function textFor(f: (n: number, m: Mode) => string): string { return f(1, 'grid') }
 export function Pick(props: { format: (n: number) => string; onPick: (m: Mode, at: number) => void }) {
   return <Button onPress={() => props.onPick('grid', 1)}>{props.format(1)}</Button>
 }
 `,
     'App.tsx': `import { signal } from '@pyreon/reactivity'
 import { Stack, Text } from '@pyreon/primitives'
-import { Pick, run } from './Shared'
+import { Pick, textFor } from './Shared'
 import type { Mode } from './Shared'
 export function App() {
   const mode = signal<Mode>('list-view')
-  return <Stack><Pick format={(n) => 'nr ' + n} onPick={(m) => mode.set(m)} /><Text>{run((n, m) => m + n)}{run((n) => 'x' + n)}{mode()}</Text></Stack>
+  return <Stack><Pick format={(n) => 'nr ' + n} onPick={(m) => mode.set(m)} /><Text>{textFor((n, m) => m + n)}{textFor((n) => 'x' + n)}{mode()}</Text></Stack>
 }
 `,
   }
@@ -200,9 +200,9 @@ export function App() {
 
   it('an imported function and an imported component give their types too', () => {
     const [, swift] = compile('swift')
-    for (const text of ['format: { n in "nr " + String(n) }', 'onPick: { m, _ in mode = m }', 'run({ n, m in m.rawValue + String(n) })', 'run({ n, _ in "x" + String(n) })']) expect(swift).toContain(text)
+    for (const text of ['format: { n in "nr " + String(n) }', 'onPick: { m, _ in mode = m }', 'textFor({ n, m in m.rawValue + String(n) })', 'textFor({ n, _ in "x" + String(n) })']) expect(swift).toContain(text)
     const [, kotlin] = compile('kotlin')
-    for (const text of ['format = { n -> "nr " + (n).toString() }', 'onPick = { m, _ -> mode = m }', 'run({ n, m -> m.rawValue + (n).toString() })', 'run({ n, _ -> "x" + (n).toString() })']) expect(kotlin).toContain(text)
+    for (const text of ['format = { n -> "nr " + (n).toString() }', 'onPick = { m, _ -> mode = m }', 'textFor({ n, m -> m.rawValue + (n).toString() })', 'textFor({ n, _ -> "x" + (n).toString() })']) expect(kotlin).toContain(text)
   })
 
   it.runIf(isSwiftcAvailable())('compiles for iOS', () => {
@@ -219,7 +219,7 @@ describe('a place without one type', () => {
 
   it('a function for one of two function types is named, unless it says its own', () => {
     const VARIABLE = "type F = ((n: number) => string) | ((s: string) => string)\nconst f: F = (n) => 'a' + n\nexport function A() { return <Text>{f(1 as never)}</Text> }"
-    const ARGUMENT = "function run(f: ((n: number) => string) | ((s: string) => string)): string { return typeof f }\nexport function A() { return <Text>{run((n) => 'a' + n)}</Text> }"
+    const ARGUMENT = "function textFor(f: ((n: number) => string) | ((s: string) => string)): string { return typeof f }\nexport function A() { return <Text>{textFor((n) => 'a' + n)}</Text> }"
     for (const target of TARGETS) {
       expect(warningsOf(VARIABLE, target).join('\n'), target).toContain('the type of `f` is not one function type. Write the types on the function: `(n: …) =>`.')
       expect(warningsOf(ARGUMENT, target).join('\n'), target).toContain('takes functions of 2 types, so `n` has no type natively. Write it on the parameter: `(n: …) =>`.')

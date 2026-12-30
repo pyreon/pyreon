@@ -13,16 +13,18 @@
  * default becomes `(props.key ?? <default>)` — `??` because native has one nullish value, so an omitted optional prop
  * and an explicit `null` reach the default alike.
  *
- * The rewrite is lexical, so it refuses — with a named warning — what it cannot reproduce faithfully: a rest element, a
- * nested pattern, a computed key, a default that reads another destructured name, or a destructured name re-declared in
- * a nested function or block. Plain-Mode files never reach this pass with a destructure left (the Plain pre-pass rewrites
- * them the same way, for the same reason). The plain `{ a, b }` parameter with no rename and no default is already
- * lowered by the parser and is left untouched.
+ * It follows the scopes of the file (`name-table.ts`): where a nested function or block declares a destructured name again,
+ * the name stays. It refuses, with a named warning, what it cannot reproduce faithfully: a rest element, a nested pattern,
+ * a computed key, or a default that reads another destructured name. Plain-Mode files never reach this pass with a
+ * destructure left (the Plain pre-pass rewrites them the same way, for the same reason). The plain `{ a, b }` parameter
+ * with no rename and no default is already lowered by the parser and is left untouched, unless a name in it can mean
+ * something else in the compiled file (`own-names.ts`).
  */
 
-import { collectAllIdentifierNames, collectNestedBindings, lineEnd, walkRefs } from './inline-hooks'
+import { collectAllIdentifierNames, lineEnd, walkRefs } from './inline-hooks'
 import { applyEdits, type Edit } from './source-trace'
 import { parseModule } from './module-language'
+import { nameTable, type NameTable } from './name-table'
 
 type Node = any
 
@@ -34,6 +36,8 @@ export interface PropsDestructureResult {
 interface Entry {
   readonly key: string
   readonly local: string
+  /** What declares `local` in the pattern. */
+  readonly id: Node
   /** Source text of the default, when the entry has one. */
   readonly defaultText: string | undefined
   readonly defaultNode: Node | undefined
@@ -41,15 +45,18 @@ interface Entry {
 
 const COMPONENT_NAME = /^[A-Z]/
 
-/** Rewrite props destructuring in every component of the file; `null` when there is nothing to rewrite. */
-export function rewritePropsDestructuring(source: string, filename: string): PropsDestructureResult | null {
+/** Rewrite props destructuring in every component of the file; `null` when there is nothing to rewrite. `isTaken` says which names the compiler knows as something else. */
+export function rewritePropsDestructuring(source: string, filename: string, isTaken: (name: string) => boolean = () => false): PropsDestructureResult | null {
   // Cheap gate: no destructuring pattern anywhere means nothing to do.
   if (!/[({,]\s*\{/.test(source) && !/(const|let)\s*\{/.test(source)) return null
   const parsed = parseModule(filename, source)
   if (parsed.errors.length > 0) return null
   const edits: Edit[] = []
   const warnings: string[] = []
-  for (const { name, fn } of components(parsed.program as Node)) rewriteComponent(name, fn, source, edits, warnings)
+  const exports = exportsRead(parsed.program as Node)
+  let table: NameTable | undefined
+  const file = { text: source, isTaken: (name: string) => isTaken(name) || exports.has(name), names: () => (table ??= nameTable(parsed.program)) }
+  for (const { name, fn } of components(parsed.program as Node)) rewriteComponent(name, fn, file, edits, warnings)
   if (edits.length === 0 && warnings.length === 0) return null
   return { code: edits.length > 0 ? applyEdits(source, edits) : source, warnings }
 }
@@ -80,11 +87,38 @@ function components(program: Node): { name: string; fn: Node }[] {
   return out
 }
 
-function rewriteComponent(name: string, fn: Node, source: string, edits: Edit[], warnings: string[]): void {
+/** What the file takes from other modules, by the names that those give it (`toast` in `{ toast as notify }`, and in `T.toast` of a namespace import). */
+function exportsRead(program: Node): Set<string> {
+  const names = new Set<string>()
+  const namespaces = new Set<string>()
+  for (const { type, specifiers } of program.body as Node[]) {
+    if (type !== 'ImportDeclaration') continue
+    for (const { imported, local } of specifiers) {
+      if (imported === undefined) namespaces.add(local.name)
+      else names.add(imported.name ?? imported.value)
+    }
+  }
+  const visit = (node: Node): void => {
+    if (node === null || typeof node !== 'object') return
+    if (node.type === 'MemberExpression' && namespaces.has(node.object.name)) names.add(node.property.name)
+    for (const key of Object.keys(node)) visit(node[key])
+  }
+  if (namespaces.size > 0) visit(program.body)
+
+  return names
+}
+
+interface ReadFile {
+  readonly text: string
+  /** Whether a name means something of another module, or may. */
+  readonly isTaken: (name: string) => boolean
+  readonly names: () => NameTable
+}
+
+function rewriteComponent(name: string, fn: Node, { text: source, isTaken, names }: ReadFile, edits: Edit[], warnings: string[]): void {
   const param = (fn.params as Node[] | undefined)?.[0]
   if (!param) return
   const statements: Node[] = fn.body?.type === 'BlockStatement' ? (fn.body.body as Node[]) : []
-  const replacements = new Map<string, string>()
   const localEdits: Edit[] = []
   const allEntries: Entry[] = []
   const removed = new Set<Node>()
@@ -97,7 +131,7 @@ function rewriteComponent(name: string, fn: Node, source: string, edits: Edit[],
       return
     }
     // The plain `{ a, b }` shape is lowered by the parser directly.
-    if (entries.every((e) => e.key === e.local && e.defaultText === undefined)) return
+    if (entries.every((e) => e.key === e.local && e.defaultText === undefined && !isTaken(e.local))) return
     const annotation = param.typeAnnotation
     if (!annotation) {
       warnings.push(refusal(name, 'its destructured props parameter has no type annotation'))
@@ -105,7 +139,6 @@ function rewriteComponent(name: string, fn: Node, source: string, edits: Edit[],
     }
     propsName = freshName(fn, 'props')
     localEdits.push({ start: param.start, end: param.end, text: propsName + source.slice(annotation.start, annotation.end) })
-    for (const e of entries) replacements.set(e.local, read(propsName, e))
     allEntries.push(...entries)
   } else if (param.type === 'Identifier') {
     propsName = param.name
@@ -121,17 +154,16 @@ function rewriteComponent(name: string, fn: Node, source: string, edits: Edit[],
         warnings.push(refusal(name, `its \`const { … } = ${propsName}\` ${entries}`))
         return
       }
-      for (const e of entries) replacements.set(e.local, read(propsName, e))
       allEntries.push(...entries)
       localEdits.push({ start: stmt.start, end: lineEnd(source, stmt.end), text: '' })
       removed.add(stmt)
     }
-    if (replacements.size === 0) return
+    if (allEntries.length === 0) return
   } else {
     return
   }
 
-  const locals = new Set(replacements.keys())
+  const locals = new Set(allEntries.map((e) => e.local))
   // A default that reads another destructured name would need that name substituted inside copied text.
   for (const e of allEntries) {
     if (!e.defaultNode) continue
@@ -144,18 +176,15 @@ function rewriteComponent(name: string, fn: Node, source: string, edits: Edit[],
       return
     }
   }
-  const shadowed = [...collectNestedBindings(statements)].find((n) => locals.has(n))
-  if (shadowed !== undefined) {
-    warnings.push(refusal(name, `\`${shadowed}\` is declared again in a nested function or block`))
-    return
-  }
-
+  const texts = new Map(allEntries.map((e) => [e.id, read(propsName, e)]))
+  // By its place in the text: a shorthand property has one node for its key and one for its value.
+  const reads = new Map(names().references.map(({ node, declaration }) => [node.start as number, declaration === null ? undefined : texts.get(declaration.id)]))
   const refEdits: Edit[] = []
   // The removed `const { … } = props` statements are not walked: their names are the bindings being replaced.
   const scope = fn.body?.type === 'BlockStatement' ? statements.filter((st) => !removed.has(st)) : fn.body
   walkRefs(scope, (id, kind) => {
-    const replacement = replacements.get(id.name)
-    if (replacement === undefined || kind === 'binding') return
+    const replacement = reads.get(id.start)
+    if (replacement === undefined) return
     refEdits.push(
       kind === 'shorthand'
         ? { start: id.start, end: id.end, text: `${id.name}: ${replacement}` }
@@ -175,10 +204,10 @@ function readPattern(pattern: Node, source: string): Entry[] | string {
     const key = p.key?.type === 'Identifier' ? (p.key.name as string) : undefined
     if (key === undefined) return 'uses a key that is not a plain name'
     if (p.value?.type === 'Identifier') {
-      entries.push({ key, local: p.value.name, defaultText: undefined, defaultNode: undefined })
+      entries.push({ key, local: p.value.name, id: p.value, defaultText: undefined, defaultNode: undefined })
     } else if (p.value?.type === 'AssignmentPattern' && p.value.left?.type === 'Identifier') {
       const right = p.value.right
-      entries.push({ key, local: p.value.left.name, defaultText: source.slice(right.start, right.end), defaultNode: right })
+      entries.push({ key, local: p.value.left.name, id: p.value.left, defaultText: source.slice(right.start, right.end), defaultNode: right })
     } else {
       return `destructures \`${key}\` into a nested pattern`
     }

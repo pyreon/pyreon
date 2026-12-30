@@ -273,13 +273,13 @@ export function App() {
 describe('Heading dynamic level — ternary lowers per branch, static byte-identical, fully-dynamic warns', () => {
   it('Swift: dynamic level lowers to a native conditional of fonts; static unchanged', () => {
     const out = transform(LEVEL, { target: 'swift' }).code
-    expect(out).toContain('.font((compact ? .title2 : .largeTitle)).bold()')
+    expect(out).toContain('.font((compact_ ? .title2 : .largeTitle)).bold()')
     expect(out).toContain('.font(.title).bold()') // static level 2
   })
   it('Kotlin: dynamic level lowers to an if-expression of typography styles; static unchanged', () => {
     const out = transform(LEVEL, { target: 'kotlin' }).code
     expect(out).toContain(
-      'style = (if (compact) MaterialTheme.typography.h6 else MaterialTheme.typography.h4)',
+      'style = (if (compact_) MaterialTheme.typography.h6 else MaterialTheme.typography.h4)',
     )
     expect(out).toContain('style = MaterialTheme.typography.h5') // static level 2
   })

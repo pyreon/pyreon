@@ -50,11 +50,9 @@ import {
   pluginItemScopes,
   findUnloweredModule,
   hookClaimsSource,
-  isElementLoweringTag,
   pluginCallReadType,
   pluginExprReduce,
 } from './registry-lookup'
-import { createImportReferenceQuery } from './import-reference'
 import { childStatementLists, rewriteCaughtMessage } from './throw-lowering'
 import { followGuard, recordUnlowered, type GuardRead, type GuardReads } from './guard-reach'
 import { typeJsonParse, typeJsonParseReturns, typedJsonParseTargets, untypedJsonParse, unwrapJsonParse, warnUntypedJsonParse } from './json-parse'
@@ -89,8 +87,9 @@ import {
   type InferenceCtx,
   unwrapOptionalType,
 } from './infer-type'
-import { canonicalizeHookBindings } from './hook-binding'
+import { canonicalizeNames } from './canonical-names'
 import { importedBindings, importedItems } from './module-index'
+import { authorsNames, isRuntimeName, itemsInOwnNames, messagesInOwnNames, nativeNames, ownName } from './own-names'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -133,11 +132,12 @@ import { optionalLiteralCasts, propertyWrittenLocals, typeShapeKey, lowerRoutePa
 import { bodyReturnsValue } from './async-function'
 import { type Binding, BOUND, bindingOf, boundIdentifier, madeIdentifier } from './binding'
 import { ParsedNames, tagBinding } from './binding-resolve'
-import { parsedBinding } from './parsed-binding'
+import { declaredExport } from './package-exports'
+import { elementTag, parsedBinding } from './parsed-binding'
 import { withoutReturnedValues } from './callback-body'
 import { fileFunctionGives, holdsFunction, runDecls, type CleanupScope, type PendingRun } from './returned-cleanup'
 import { cloneIr, recordParsedText, recordSourceLocation, recordSourceOffset, sourceOffsetOf } from './source-location'
-import { noteSameLines, writtenLocation } from './source-trace'
+import { noteSameLines, noteWrittenNames, writtenLocation } from './source-trace'
 import { parseModule } from './module-language'
 
 // oxc-parser's typed AST is rich; for Phase 0 we walk it loosely via
@@ -165,6 +165,10 @@ interface ParseCtx {
   scopeShadows?: Set<string>
   /** What each name of the file stands for (`binding.ts`). */
   names: ParsedNames
+  /** The module items the file imports from its siblings, under the names it has for them. */
+  importedItems: readonly ExtModuleItem[]
+  /** The author's names that the program has as own ones (own-names.ts). */
+  ownNames: ReadonlySet<string>
   /** The file's program, and where each name a request lookup asked about is bound in it (`request-scope.ts`). */
   programAst?: AnyNode
   requestReferences?: Map<string, Reference[]>
@@ -236,12 +240,6 @@ interface ParseCtx {
    */
   destructuredParamSeq: number
   aliasFactories: Map<string, { alias: ExprIR; destructureDiagnostic?: string | undefined }>
-  /**
-   * `const RevenueBar = Bar<Row>` — a TypeScript instantiation expression that
-   * only fixes a component's type argument. It compiles to the component
-   * itself, so the alias is a TAG rename: `<RevenueBar>` lowers as `<Bar>`.
-   */
-  typedComponentAliases: Map<string, string>
   /** Module `const X = ['a', 'b'] as const` lists of string literals, for `(typeof X)[number]` (#5017). */
   constStringLists?: ReadonlyMap<string, readonly string[]>
   /**
@@ -410,7 +408,7 @@ function parsePyreonWithPlain(source: string, filename: string, readModule: Modu
 export function prepareForInlining(source: string, filename: string): string {
   const plained = plainStage(source, filename)?.code ?? source
   const forms = normalizeComponentForms(plained, filename)
-  const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename)
+  const destructured = rewritePropsDestructuring(forms?.code ?? plained, filename, namesTaken(false))
 
   return destructured?.code ?? forms?.code ?? plained
 }
@@ -425,12 +423,12 @@ function parseWithInlinedHooks(source: string, filename: string, readModule: Mod
   // then hook inlining. Each is a property of how a component is WRITTEN, so each normalises the source into the one
   // form the parser lowers.
   const forms = normalizeComponentForms(source, filename)
-  const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
+  const destructured = rewritePropsDestructuring(forms?.code ?? source, filename, namesTaken(readModule.resolution?.view.isRuntime))
   const code = destructured?.code ?? forms?.code ?? source
   const inlined = inlineCustomHooks(code, filename, inlineOptionsOf(readModule))
   const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule)
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
-  if (prepended.length > 0) result.warnings.unshift(...prepended)
+  if (prepended.length > 0) result.warnings.unshift(...messagesInOwnNames(prepended, result.ownNames))
 
   return result
 }
@@ -448,7 +446,7 @@ function parsePyreonPlainStage(source: string, filename: string, readModule: Mod
     (w) => `${w.message} (${filename}:${w.line}:${w.column})`,
   )
   const result = parseWithInlinedHooks(plained.code, filename, readModule)
-  if (plainWarnings.length > 0) result.warnings.unshift(...plainWarnings)
+  if (plainWarnings.length > 0) result.warnings.unshift(...messagesInOwnNames(plainWarnings, result.ownNames))
 
   return result
 }
@@ -518,6 +516,8 @@ function parsePyreonClassic(
     // The scopes are the author's: read them before any step below renames or replaces a node.
     names: new ParsedNames(ast.program, source, filename, resolution && { ...resolution, prepare: prepareForInlining }),
     programAst: ast.program as unknown as AnyNode,
+    importedItems: importedItems(),
+    ownNames: new Set(),
     importedElsewhere: reader.importedElsewhere ?? new Set(),
     collectDecodeEvidence: reader.collectDecodeEvidence,
     warnings: [],
@@ -532,7 +532,6 @@ function parsePyreonClassic(
     pluginDecls: new WeakMap(),
     destructuredParamSeq: 0,
     aliasFactories: new Map(),
-    typedComponentAliases: new Map(),
     componentDeclRequests: new Map(),
     hookFieldAliases: new Map(),
     hookDestructureCounter: 0,
@@ -550,36 +549,34 @@ function parsePyreonClassic(
     loweredRouters: new Set(),
     stringConsts: new Map(),
   }
-  // Resolve hook BINDINGS before any recognizer reads a callee name: an aliased
-  // framework hook is renamed to its canonical export, and a same-named user
-  // function or foreign import stops being claimed (see hook-binding.ts).
   // TS `enum`s reduce to shapes the recognizers already lower (a string-literal union / `number`, members to their
-  // literals) — see ts-enum-desugar.ts. Before any extractor reads the AST, like the hook bindings below.
+  // literals) — see ts-enum-desugar.ts. Before any extractor reads the AST, like the canonical names below.
   ctx.warnings.push(...desugarTsEnums(ast.program as AnyNode))
   // `window.setTimeout(…)` / `globalThis.setInterval(…)` are the bare timers (global-timers-desugar.ts).
   desugarGlobalTimers(ast.program as AnyNode)
+  // Before any recognizer reads a name: an export of the framework has its own one, and a function of the app has another.
+  const canonical = canonicalizeNames(ast.program, ctx.names, {
+    names: knownFunctions(),
+    isTaken: namesTaken(resolution?.view.isRuntime),
+    isFrom: (name, module) =>
+      name === 'signal' || name === 'computed'
+        ? hookClaimsSource(name, module)
+        : CORE_FUNCTIONS.has(name)
+          ? module === '@pyreon/reactivity'
+          : module.startsWith('@pyreon/') || hookClaimsSource(name, module),
+    unloadedOwner: unloadedPluginModule,
+  })
+  ctx.warnings.push(...canonical.warnings)
+  noteWrittenNames(source, canonical.written)
+  ctx.ownNames = canonical.ownNames
+  ctx.importedItems = itemsInOwnNames(ctx.importedItems, ctx.ownNames)
+  // Each of these has names of the file, as it calls them from here on.
   ctx.viewFns = collectViewFunctions(ast.program as AnyNode)
   ctx.referenceHandles = collectReferenceHandles(ast.program as AnyNode)
   ctx.collectionBindings = collectCollectionBindings(ast.program as AnyNode)
   ctx.freshCollectionFunctions = collectFreshCollectionFunctions(ast.program as AnyNode)
   ctx.handedOnCollections = collectHandedOnCollections(ast.program as AnyNode, ctx.collectionBindings)
   ctx.arrayBindings = collectArrayBindings(ast.program as AnyNode)
-  ctx.warnings.push(
-    ...canonicalizeHookBindings(
-      ast.program as AnyNode,
-      // Core operation spellings remain valid in unimported snippets. An imported
-      // or locally declared function with that spelling still needs its owner's
-      // mapping; otherwise the generic operation would claim unrelated code.
-      new Set(['signal', 'computed', 'effect', ...nativeLoweredHooks()]),
-      (hook, module) =>
-        hook === 'effect'
-          ? module === '@pyreon/reactivity'
-          : hook === 'signal' || hook === 'computed'
-            ? hookClaimsSource(hook, module)
-            : module.startsWith('@pyreon/') || hookClaimsSource(hook, module),
-      unloadedPluginModule,
-    ),
-  )
   for (const node of ast.program.body as AnyNode[]) {
     if (node.type === 'ImportDeclaration') {
       for (const spec of (node.specifiers as AnyNode[] | undefined) ?? []) {
@@ -599,7 +596,9 @@ function parsePyreonClassic(
       }
     } else {
       const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node
-      if (typeof declaration?.id?.name === 'string')
+      // A type hides no import: `type signal = …` beside `import { signal } from …`.
+      const isType = declaration?.type === 'TSTypeAliasDeclaration' || declaration?.type === 'TSInterfaceDeclaration'
+      if (typeof declaration?.id?.name === 'string' && !(isType && ctx.moduleBindings.has(declaration.id.name)))
         ctx.moduleBindings.set(declaration.id.name as string, { kind: 'local' })
       for (const decl of topLevelDeclarators(node as AstNode) as readonly AnyNode[])
         if (typeof decl.id?.name === 'string')
@@ -643,8 +642,6 @@ function parsePyreonClassic(
   // that fails the native build with a cryptic `Cannot find 'Chart' in
   // scope`, far from the cause. Name the package + the escape-hatch fix.
   warnWebOnlyImports(ast.program.body as AnyNode[], ctx)
-  collectTypedComponentAliases(ast.program.body as AnyNode[], ctx)
-  collectRenamedPyreonComponents(ast.program.body as AnyNode[], ctx)
   // Plugin pre-passes (`CompilerPlugin.scanModule`): a library records the facts its top-level
   // declarations carry (an `@pyreon/http` client and its endpoints) before any hook that reads
   // them is parsed, regardless of where the declaration sits relative to the component.
@@ -747,7 +744,6 @@ function parsePyreonClassic(
     // native runtime, so it must not fall through to the module-decl catch-all and emit an
     // unresolved binding that fails the native build (the same treatment defineTheme gets).
     if (ctx.skipTopLevel.some((skip) => skip(node))) continue
-    if (isTypedAliasNode(node, ctx)) continue
     // Phase 2 follow-up: module-level mutable / immutable bindings.
     // `let nextId = 1`, `const APP_VERSION = '1.0.0'` etc. Closes the
     // TodoMVC `nextId undefined` typecheck blocker by emitting these
@@ -1009,6 +1005,7 @@ function parsePyreonClassic(
     helperFns: ctx.helperFns,
     refusals: ctx.refusals,
     warnings: ctx.warnings,
+    ...(ctx.ownNames.size > 0 ? { ownNames: ctx.ownNames } : {}),
     ...(guardReads !== undefined ? { guardReads } : {}),
   }
   // What this file's plugin scans recorded, for a file that imports from it (`ModuleScan.importedBindings`).
@@ -1296,102 +1293,30 @@ function warnDynamicKey(prop: AnyNode, where: string, ctx: ParseCtx): void {
   )
 }
 
-/** The component an instantiation expression names: `Bar<Row>` → `'Bar'`, following an alias of an alias. */
-function instantiatedComponent(init: AnyNode | undefined, ctx: ParseCtx): string | undefined {
-  if (init?.type !== 'TSInstantiationExpression') return undefined
-  const base = init.expression as AnyNode | undefined
-  if (base?.type !== 'Identifier' || typeof base.name !== 'string') return undefined
+/** The functions of @pyreon/reactivity that the parser and the emitters know themselves. */
+const CORE_FUNCTIONS: ReadonlySet<string> = new Set(['signal', 'computed', 'effect', 'batch', 'untrack'])
 
-  return ctx.typedComponentAliases.get(base.name) ?? base.name
-}
+/** The functions of the framework that the compiler and the loaded plugins lower by name. */
+const knownFunctions = (): ReadonlySet<string> => new Set([...CORE_FUNCTIONS, ...nativeLoweredHooks()])
 
-function collectTypedComponentAliases(body: AnyNode[], ctx: ParseCtx): void {
-  for (const node of body) {
-    for (const d of topLevelDeclarators(node)) {
-      const name = d.id?.name as string | undefined
-      const target = instantiatedComponent(d.init as AnyNode | undefined, ctx)
-      if (typeof name === 'string' && target !== undefined)
-        ctx.typedComponentAliases.set(name, target)
-    }
-  }
-}
+/** What the compiler itself reads by name beside them: a call that belongs to another one, or whose function runs later. */
+const READ_FUNCTIONS = ['createRouter', 'defineTheme', 'nextTick', 'onCleanup', 'onMount', 'onUnmount', 'routerTabs', 'watch']
 
-/**
- * `import { Video as Clip } from '@pyreon/primitives'`: `<Clip>` is the `Video` element, and `<When>` is `Show` after
- * `import { Show as When } from '@pyreon/core'` (#5268). Every element lowering and the emitters' dispatch key on the
- * exported name, so the local name was emitted as an unresolved `Clip(…)`. A renamed import is read as its exported
- * name, unless the file binds that name to something else, which is named. Importing the component under both names
- * (`import { Text, Text as T }`) is not a clash: both are the one element.
- */
-function collectRenamedPyreonComponents(body: AnyNode[], ctx: ParseCtx): void {
-  const renamed = new Map<string, { imported: string; from: string }>()
-  const bound = new Set<string>()
-  for (const node of body) {
-    if (node.type !== 'ImportDeclaration') {
-      for (const name of topLevelNames(node)) bound.add(name)
-      continue
-    }
-    for (const spec of (node.specifiers as AnyNode[]) ?? []) {
-      const local = spec?.local?.name as string | undefined
-      if (typeof local !== 'string') continue
-      if (!isOwnNameImport(node, spec)) bound.add(local)
-      const imported = renamedPyreonComponent(node, spec)
-      if (imported !== undefined) renamed.set(local, { imported, from: node.source.value as string })
-    }
-  }
-  for (const [local, { imported, from }] of renamed) {
-    if (bound.has(imported)) {
-      ctx.warnings.push(
-        `\`${imported} as ${local}\` is imported from ${from}, but this file also binds \`${imported}\`, so \`<${local}>\` cannot be lowered as \`<${imported}>\` and is emitted as written, which does not build on iOS or Android. Import it under its own name, or rename the other binding.`,
-      )
-      continue
-    }
-    ctx.typedComponentAliases.set(local, imported)
-  }
-}
+/** Which names an app has for its own things as own names alone: what the compiler and the plugins look for, and what the native runtimes declare. */
+function namesTaken(isRuntime: boolean | undefined): (name: string) => boolean {
+  const lowered = knownFunctions()
+  // The source of a runtime declares the others itself.
+  if (isRuntime === true) return (name) => lowered.has(name)
+  const { calls, exprs, exportRoles, unlowered } = activeRegistries()
+  const read = new Set([
+    ...READ_FUNCTIONS,
+    ...calls.tier2Calls.keys(),
+    ...exprs.identifiers.keys(),
+    ...[...exportRoles.values()].flatMap((roles) => [...roles.keys()]),
+    ...[...unlowered.values()].flatMap(({ supported }) => [...(supported ?? [])]).filter((name) => /^[a-z]/.test(name)),
+  ])
 
-/** The packages whose components the emitters lower by their exported name. */
-function isElementPackage(src: unknown): boolean {
-  return typeof src === 'string' && ['@pyreon/primitives', '@pyreon/core'].some((p) => src === p || src.startsWith(`${p}/`))
-}
-
-/** `import { Text } from '@pyreon/primitives'`: the element under its own name. */
-function isOwnNameImport(decl: AnyNode, spec: AnyNode): boolean {
-  return spec.type === 'ImportSpecifier' && isElementPackage(decl.source?.value) && (spec.imported?.name ?? spec.imported?.value) === spec.local?.name
-}
-
-/**
- * The exported name of `spec` when it renames a component (capitalized, not type-only) imported from
- * `@pyreon/primitives` or `@pyreon/core`. A package whose plugin owns its element lowering decides for itself whether an alias is
- * claimed (`ElementLowering.aliasable`).
- */
-function renamedPyreonComponent(decl: AnyNode, spec: AnyNode): string | undefined {
-  if (spec?.type !== 'ImportSpecifier' || !isElementPackage(decl.source?.value)) return undefined
-  if ((decl as { importKind?: string }).importKind === 'type' || (spec as { importKind?: string }).importKind === 'type') return undefined
-  const local = spec.local?.name as string | undefined
-  const imported = (spec.imported?.name ?? spec.imported?.value) as string | undefined
-  if (typeof local !== 'string' || typeof imported !== 'string' || local === imported) return undefined
-
-  return /^[A-Z]/.test(imported) ? imported : undefined
-}
-
-/** The names a top-level statement declares (a function, a class, each variable of a declaration, exported or not). */
-function topLevelNames(node: AnyNode): string[] {
-  const decl = node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration' ? (node.declaration as AnyNode | undefined) : node
-  if (decl === undefined || decl === null) return []
-  if ((decl.type === 'FunctionDeclaration' || decl.type === 'ClassDeclaration') && typeof decl.id?.name === 'string') return [decl.id.name as string]
-  if (decl.type === 'VariableDeclaration') return ((decl.declarations as AnyNode[]) ?? []).map((d) => d.id?.name).filter((n): n is string => typeof n === 'string')
-
-  return []
-}
-
-function isTypedAliasNode(node: AnyNode, ctx: ParseCtx): boolean {
-  const decls = topLevelDeclarators(node)
-  if (decls.length === 0) return false
-  return decls.every((d) => {
-    const n = d.id?.name as string | undefined
-    return typeof n === 'string' && ctx.typedComponentAliases.has(n)
-  })
+  return (name) => lowered.has(name) || read.has(name) || isRuntimeName(name)
 }
 
 /**
@@ -1784,9 +1709,7 @@ function collectAliasImports(body: AnyNode[]): Map<string, { source: string; imp
         continue
       }
       if (typeof local !== 'string' || typeof imported !== 'string') continue
-      if (isElementLoweringTag(imported)) {
-        map.set(local, { source: pkg, imported })
-      } else if (
+      if (
         (THIRD_PARTY_SCHEMA_LIBRARIES.has(pkg) ||
           (pkg.startsWith('@pyreon/') && !warnedAtImport(imported))) &&
         !typeOnlyImport &&
@@ -2964,6 +2887,8 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
   const scratch: ParseCtx = {
     warnings: [],
     names: ctx.names,
+    importedItems: ctx.importedItems,
+    ownNames: ctx.ownNames,
     source: ctx.source,
     // Shared, not copied: this scratch ctx exists only to keep the alias pass's
     // warnings from double-firing, and the consts are read-only lookup either way.
@@ -2982,7 +2907,6 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     // Scratch ctx: deliberately isolated from the main pass (see the doc
     // comment above) and it never parses a JSX tag, so empty sets are correct
     // here rather than sharing the parent's.
-    typedComponentAliases: new Map(),
     componentDeclRequests: new Map(),
     hookFieldAliases: new Map(),
     hookDestructureCounter: 0,
@@ -3905,7 +3829,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // silently: it used to emit as a View around its raw body (`useQuery(` verbatim), which at least failed to build.
   if (/^use[A-Z0-9]/.test(name) && !returnContainsJsx(returnExpr) && ctx.viewFns?.has(name) !== true) {
     ctx.componentDeclRequests.clear()
-    if (ctx.importedElsewhere?.has(name) !== true) {
+    if (ctx.importedElsewhere?.has(authorsNames(name)) !== true) {
       ctx.warnings.push(
         `${name}() is a hook that is not inlined into any component of ${ctx.filename ?? 'input.tsx'}, so it is not ` +
           `lowered: native code has no standalone hook — it inlines one only where a component calls it as a whole ` +
@@ -3978,7 +3902,7 @@ function warnLocalShadowsProp(
   const seen = new Set<string>()
   for (const d of decls) {
     if (d.kind !== 'function' && d.kind !== 'signal' && d.kind !== 'computed') continue
-    if (!propNames.has(d.name) || seen.has(d.name)) continue
+    if (!propNames.has(nativeNames(d.name)) || seen.has(d.name)) continue
     seen.add(d.name)
     ctx.warnings.push(
       `Component \`${component}\`: the local \`${d.name}\` has the same name as the prop \`${d.name}\`. Props and locals share one namespace natively, ` +
@@ -4090,7 +4014,7 @@ const callbackStatements = (cb: AnyNode, ctx: ParseCtx): StatementIR[] =>
   cb.body?.type === 'BlockStatement' ? parseStatementBlock(cb.body, ctx) : [{ kind: 'return', expr: parseExpr(cb.body, ctx) }]
 
 function cleanupScope(decls: readonly DeclIR[], props: import('./types').PropIR[], propsParamName: string | undefined, ctx: ParseCtx, receiver?: string): CleanupScope {
-  const items = [...importedItems(), ...ctx.moduleItems]
+  const items = [...ctx.importedItems, ...ctx.moduleItems]
   let inference: InferenceCtx | undefined
 
   return {
@@ -4100,7 +4024,7 @@ function cleanupScope(decls: readonly DeclIR[], props: import('./types').PropIR[
     action: (callee) => {
       const owner = rootReceiverName(callee)
       for (const own of items.filter((item) => item.name === owner).flatMap(pluginItemScopes)) {
-        const fn = own.declarations.find((d) => d.kind === 'function' && d.name === callee.property)
+        const fn = own.declarations.find((d) => d.kind === 'function' && authorsNames(d.name) === callee.property)
         if (fn?.kind === 'function') return { fn, scope: cleanupScope(own.declarations, [], undefined, ctx, own.receiver) }
       }
 
@@ -5066,7 +4990,6 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
         constants.set(spec.local.name as string, { module, name, value: resolve(name) })
     }
   }
-  let importReference: ReturnType<typeof createImportReferenceQuery> | undefined
   let bindings: ModuleScan['importedBindings'] | undefined
   const scan: ModuleScan = {
     program: program as AstNode,
@@ -5074,8 +4997,12 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
       node.type === 'Identifier' ? constants.get(node.name as string) : undefined,
     body: body as readonly AstNode[],
     source,
-    isImportedReference: (node, module, imported) =>
-      (importReference ??= createImportReferenceQuery(program as AstNode))(node, module, imported),
+    isImportedReference: (node, module, imported) => {
+      const binding = parsedBinding(node)
+      const asked = declaredExport(module, imported)
+
+      return binding?.kind === 'package' && binding.module === asked.module && binding.name === asked.name
+    },
     staticString: (node) => staticStringArg(node as AnyNode | null | undefined, ctx),
     fileState: <T>(key: string, init: () => T): T => {
       if (!ctx.pluginState.has(key)) ctx.pluginState.set(key, init())
@@ -5103,7 +5030,7 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
     report: (message) => {
       ctx.warnings.push(message)
     },
-    importedItems: importedItems(),
+    importedItems: ctx.importedItems,
     get importedBindings() {
       return (bindings ??= importedBindings(program, ctx.filename, ctx.resolution))
     },
@@ -5121,32 +5048,28 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
 }
 
 /** Try to extract a signal / computed / function declaration from a `const x = …`. */
-/** Whether `name` is assigned (`=`, `+=`, `++`, …) inside a function nested in `body` — a closure over it. */
+/**
+ * Whether a function nested in `body` assigns (`=`, `+=`, `++`, …) the `name` that `body` declares: a closure over it. An
+ * assignment to a parameter or a local of the function with that name is not one.
+ */
 function reassignedInClosure(name: string, body: readonly AnyNode[]): boolean {
-  const walk = (n: unknown, inFn: boolean): boolean => {
-    if (Array.isArray(n)) return n.some((x) => walk(x, inFn))
-    if (n === null || typeof n !== 'object') return false
-    const node = n as AnyNode
-    const fn =
-      inFn ||
-      node.type === 'ArrowFunctionExpression' ||
-      node.type === 'FunctionExpression' ||
-      node.type === 'FunctionDeclaration'
-    if (
-      fn &&
-      ((node.type === 'AssignmentExpression' && node.left?.type === 'Identifier' && node.left.name === name) ||
-        (node.type === 'UpdateExpression' && node.argument?.type === 'Identifier' && node.argument.name === name))
-    )
-      return true
-    for (const k of Object.keys(node)) {
-      if (k === 'loc' || k === 'range' || k === 'start' || k === 'end') continue
-      if (walk(node[k], fn)) return true
-    }
+  let found = false
+  const written = new Set<unknown>()
+  const collectWritten = (node: { readonly type: string; readonly [key: string]: unknown }): boolean => {
+    if (node.type === 'AssignmentExpression') written.add(node.left)
+    else if (node.type === 'UpdateExpression') written.add(node.argument)
+
+    return true
+  }
+  const enter = (node: { readonly type: string }): boolean => {
+    if (!isFunctionNode(node)) return !found
+    walkFree(node, (free, at) => (found ||= free === name && written.has(at)), collectWritten)
 
     return false
   }
+  for (const statement of body) walkFree(statement, () => {}, enter)
 
-  return walk(body, false)
+  return found
 }
 
 function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
@@ -5396,7 +5319,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
     const arg = init.arguments?.[0]
     if (!arg || arg.type !== 'ArrowFunctionExpression') {
       ctx.warnings.push(
-        `Declaration ${name}: computed expected an arrow function argument; got ${arg?.type ?? 'nothing'}.`,
+        `Declaration ${name}: computed() expected an arrow function argument; got ${arg?.type ?? 'nothing'}.`,
       )
 
       return null
@@ -6833,12 +6756,13 @@ function checkGuardBodies(
       }
     }
   }
-  for (const root of roots) {
+  for (const { name: asExported, words } of roots) {
+    const name = ctx.ownNames.has(asExported) ? ownName(asExported) : asExported
     const refuse = (why: string): never => {
-      throw new Error(`[Pyreon] ${ctx.filename ?? 'input.tsx'}: \`${root.name}\`, which a route guard reads, cannot be lowered to iOS/Android: ${why}`)
+      throw new Error(`[Pyreon] ${ctx.filename ?? 'input.tsx'}: \`${name}\`, which a route guard reads, cannot be lowered to iOS/Android: ${why}`)
     }
-    if (!declared.has(root.name)) refuse('it has no native form. Declare it as a function or a constant the compiler lowers.')
-    follow({ kind: 'identifier', name: root.name }, NO_LOCALS, refuse, root)
+    if (!declared.has(name)) refuse('it has no native form. Declare it as a function or a constant the compiler lowers.')
+    follow({ kind: 'identifier', name }, NO_LOCALS, refuse, { name, words })
   }
   for (const component of file.components) {
     const local = new Map<string, object>()
@@ -10067,14 +9991,13 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
 function parseJsxElement(node: AnyNode, ctx: ParseCtx): ExprIR {
   const opening = node.openingElement
   const tagNode = opening.name
-  let tag = 'unknown'
-  if (tagNode.type === 'JSXIdentifier') tag = tagNode.name as string
+  let written = 'unknown'
+  if (tagNode.type === 'JSXIdentifier') written = tagNode.name as string
   else if (tagNode.type === 'JSXMemberExpression') {
-    tag = `${tagNode.object.name}.${tagNode.property.name}`
+    written = `${tagNode.object.name}.${tagNode.property.name}`
   }
-  const written = tag
   const binding = tagBinding(tagNode)
-  tag = ctx.typedComponentAliases.get(tag) ?? tag
+  const tag = elementTag(written, binding)
 
   const attrs: AttrIR[] = []
   for (const attr of opening.attributes as AnyNode[]) {
@@ -10669,7 +10592,7 @@ function readPath(from: ExprIR, path: readonly DestructureStep[]): ExprIR {
 
 /** Whether a `function` expression reads its own `this`, `arguments` or name, which an arrow would not give it. */
 function functionNeedsOwnBinding(fn: AnyNode): boolean {
-  const ownName = (fn.id as AnyNode | null | undefined)?.name as string | undefined
+  const itsName = (fn.id as AnyNode | null | undefined)?.name as string | undefined
   let found = false
   const visit = (n: unknown, nested: boolean): void => {
     if (found || n === null || typeof n !== 'object') return
@@ -10684,7 +10607,7 @@ function functionNeedsOwnBinding(fn: AnyNode): boolean {
       found = true
       return
     }
-    if (ownName !== undefined && node.type === 'Identifier' && node.name === ownName) {
+    if (itsName !== undefined && node.type === 'Identifier' && node.name === itsName) {
       found = true
       return
     }

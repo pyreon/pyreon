@@ -8,7 +8,7 @@
  */
 import { isAny } from './type-unify'
 import type { ExprIR, TypeIR } from './types'
-import { inferType, namedEnum, normalizeNumericAlias, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { inferType, isNearerName, namedEnum, normalizeNumericAlias, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { isNarrowablePath } from './optional-narrowing'
 import { unparenExpr } from './render-slots'
 
@@ -93,7 +93,7 @@ function literalTruth(e: ExprIR, ctx: InferenceCtx): boolean | undefined {
   // -0, `+[]` is 0), so it is not folded.
   if (e.kind === 'unary' && (e.op === '-' || e.op === '+')) return signedLiteralTruth(unparenExpr(e.argument), ctx)
   // The global names, unless a local shadows them.
-  if (e.kind === 'identifier' && !ctx.locals.has(e.name)) {
+  if (e.kind === 'identifier' && !isNearerName(e, ctx)) {
     if (e.name === 'undefined' || e.name === 'NaN') return false
     if (e.name === 'Infinity') return true
   }
