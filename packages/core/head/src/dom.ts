@@ -102,7 +102,7 @@ function readTags(from: HTMLHeadElement): void {
  */
 export function syncDom(ctx: HeadContextValue): void {
   // Not at once: when the page of a route goes, the next one says something in the same go, and the head keeps its place.
-  if (ctx.empty?.()) queueMicrotask(() => ctx.empty?.() && heads.delete(ctx))
+  queueMicrotask(() => ctx.empty?.() && heads.delete(ctx))
   if (ctx.waits) {
     // `HeadProvider` calls it. It does not import this file, so an app that never calls `useHead` does not carry it.
     ctx.waits = () => syncDom(ctx)
