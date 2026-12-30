@@ -855,7 +855,8 @@ const HOSTS = ([
       JSON.stringify({
         headers: rules
           .filter(({ value }) => value !== null)
-          .map(({ path, name, value }) => ({ source: path.replace('*', '(.*)'), headers: [{ key: name, value }] })),
+          // A `+` is a part of an expression there.
+          .map(({ path, name, value }) => ({ source: path.replaceAll('+', String.raw`\+`).replace('*', '(.*)'), headers: [{ key: name, value }] })),
       }),
     pasted: (text, printed) => {
       const added = JSON.parse(`[${printed}]`) as VercelRule[]
