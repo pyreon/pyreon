@@ -3162,13 +3162,13 @@
       "warnings": 0
     },
     "golden-fixture:hooks-containers-05.tsx|swift": {
-      "sha": "9dbb753f883f20f28965245a4d25debcf24bdf29eb221a81f14892990973e3eb",
-      "bytes": 857,
+      "sha": "5dbd18f5d65e05777663549d2f991388a6025f1200b4adf70985990c7c710096",
+      "bytes": 896,
       "warnings": 0
     },
     "golden-fixture:hooks-containers-05.tsx|kotlin": {
-      "sha": "489f696c3b032acc7cec44039f763adc91206d3754abd49514832ade32ce45a4",
-      "bytes": 855,
+      "sha": "b6a75d1e749bb03ac91dbff5add63b7f89273b86a1915104c171fe78b5a0ca52",
+      "bytes": 860,
       "warnings": 0
     },
     "golden-fixture:hooks-containers-06.tsx|swift": {
