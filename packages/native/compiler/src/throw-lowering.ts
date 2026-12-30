@@ -18,7 +18,7 @@
 
 import { madeIdentifier } from './binding'
 import { syncThrowingPluginExpr } from './registry-lookup'
-import type { ExprIR, StatementIR, TypeIR } from './types'
+import type { DeclIR, ExprIR, IdentifierIR, StatementIR, TypeIR } from './types'
 
 /** Every nested statement list of `s` — the one place that knows which statement kinds own a body. */
 export function childStatementLists(s: StatementIR): StatementIR[][] {
@@ -91,8 +91,20 @@ export const RETHROWING_ARRAY_METHODS: ReadonlySet<string> = new Set([
   'flatMap',
 ])
 
+/**
+ * The functions that can throw. `callee` is where the name is written: a parameter or a local of that name is another
+ * function, and so is one of another component.
+ */
+export interface ThrowingFunctions {
+  has(name: string, callee?: IdentifierIR): boolean
+}
+
+/** The functions among `decls` whose call can throw: an `async` one is fire-and-forget. */
+export const syncFunctions = (decls: readonly DeclIR[]): Extract<DeclIR, { kind: 'function' }>[] =>
+  decls.filter((d): d is Extract<DeclIR, { kind: 'function' }> => d.kind === 'function' && d.async !== true)
+
 /** Whether `arrow` (a callback) lets an error escape its own body. */
-export function arrowThrowsUncaught(arrow: unknown, throwingFns: ReadonlySet<string>): boolean {
+export function arrowThrowsUncaught(arrow: unknown, throwingFns: ThrowingFunctions): boolean {
   const a = arrow as { kind?: string; body?: unknown; stmts?: StatementIR[]; async?: boolean }
   if (a.kind !== 'arrow' || a.async === true) return false
   if (a.stmts !== undefined && a.stmts.length > 0) return statementsThrowUncaught(a.stmts, throwingFns)
@@ -101,7 +113,7 @@ export function arrowThrowsUncaught(arrow: unknown, throwingFns: ReadonlySet<str
 }
 
 /** The callback arguments of `<recv>.<rethrowing method>(cb…)` whose body throws, or `[]`. */
-export function rethrowingCallbackArgs(expr: unknown, throwingFns: ReadonlySet<string>): readonly unknown[] {
+export function rethrowingCallbackArgs(expr: unknown, throwingFns: ThrowingFunctions): readonly unknown[] {
   const n = expr as { kind?: string; callee?: { kind?: string; property?: string }; args?: unknown[] }
   if (n.kind !== 'call' || n.callee?.kind !== 'member' || n.callee.property === undefined) return []
   if (!RETHROWING_ARRAY_METHODS.has(n.callee.property)) return []
@@ -110,7 +122,7 @@ export function rethrowingCallbackArgs(expr: unknown, throwingFns: ReadonlySet<s
 }
 
 /** Whether `expr` calls one of `throwingFns` (or `JSON.parse`, or a plugin call that throws) OUTSIDE any nested arrow (an arrow's body is its own throw context). */
-export function exprCallsThrowing(expr: unknown, throwingFns: ReadonlySet<string>): boolean {
+export function exprCallsThrowing(expr: unknown, throwingFns: ThrowingFunctions): boolean {
   const walk = (n: unknown): boolean => {
     if (Array.isArray(n)) return n.some(walk)
     if (n === null || typeof n !== 'object') return false
@@ -126,9 +138,9 @@ export function exprCallsThrowing(expr: unknown, throwingFns: ReadonlySet<string
       node.kind === 'call' &&
       node.callee?.kind === 'identifier' &&
       node.callee.name !== undefined &&
-      throwingFns.has(node.callee.name)
+      throwingFns.has(node.callee.name, node.callee as IdentifierIR)
     )
-      {return true}
+      return true
 
     return Object.values(n).some(walk)
   }
@@ -170,7 +182,7 @@ function ownExprs(s: StatementIR): unknown[] {
  */
 export function statementsThrowUncaught(
   body: readonly StatementIR[],
-  throwingFns: ReadonlySet<string>,
+  throwingFns: ThrowingFunctions,
 ): boolean {
   for (const s of body) {
     if (s.kind === 'throw') return true
@@ -196,20 +208,26 @@ export function statementsUseThrow(body: readonly StatementIR[]): boolean {
 }
 
 /**
- * The helpers whose Swift signature needs `throws`: those whose body lets an error escape, closed over calls — a
- * helper that calls a throwing helper without catching throws too. Iterates to a fixed point; each pass can only
- * ADD a name, so it terminates in at most `fns.length` passes.
+ * The functions of `fns` whose Swift signature needs `throws`: those whose body lets an error escape, closed over calls —
+ * a function that calls a throwing one without catching throws too. Iterates to a fixed point; each pass can only ADD a
+ * name, so it terminates in at most `fns.length` passes. `isOneOf` says whether a callee names one of `fns` where it is
+ * written, `others` whether any other callee can throw.
  */
 export function computeThrowingFunctions(
   fns: readonly { name: string; body: readonly StatementIR[] }[],
+  isOneOf: (callee: IdentifierIR) => boolean = () => true,
+  others: ThrowingFunctions = new Set<string>(),
 ): Set<string> {
   const throwing = new Set<string>()
+  const known: ThrowingFunctions = {
+    has: (name, callee) => (callee === undefined || isOneOf(callee) ? throwing.has(name) : others.has(name, callee)),
+  }
   let changed = true
   while (changed) {
     changed = false
     for (const f of fns) {
       if (throwing.has(f.name)) continue
-      if (statementsThrowUncaught(f.body, throwing)) {
+      if (statementsThrowUncaught(f.body, known)) {
         throwing.add(f.name)
         changed = true
       }

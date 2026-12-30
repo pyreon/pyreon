@@ -1,0 +1,204 @@
+// The value a name has on iOS and Android is the one it has on the web, where two bindings have the same name: the nearer
+// one is meant. Each case is a component that runs as JavaScript, as Swift and as Kotlin (component-run.ts).
+import { describe, expect, it } from 'vitest'
+import { runKotlinComponents, runSwiftComponents, runWebComponents } from './component-run'
+import { canRunKotlinLite, canRunSwift } from './differential-harness'
+import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+
+const CASES = `import { computed, signal } from '@pyreon/reactivity'
+import { For } from '@pyreon/core'
+import { Button, Stack, Text } from '@pyreon/primitives'
+
+interface Row { id: number; name: string }
+
+const width = 100
+const label = 'module'
+const picked = signal(1)
+let count = 7
+
+// A prop beside a parameter of its name.
+function Card(props: { id: number; name: string }) {
+  const sum = signal(0)
+  const add = (id: number): void => { sum.set(id + props.id) }
+
+  return <Stack><Text>{sum()}</Text><Text>{[1, 2].map((id) => id + props.id).join(',')}</Text><Button onPress={() => { add(10) }}>x</Button></Stack>
+}
+export function CaseProp() { return <Card id={5} name="a" /> }
+
+// A constant of the component beside a parameter of its name.
+function Box(props: { n: number }) {
+  const size = props.n * 2
+  const grow = (size: number): number => size + 1
+
+  return <Stack><Text>{size}</Text><Text>{grow(1)}</Text></Stack>
+}
+export function CaseConstant() { return <Box n={50} /> }
+
+// A constant and a signal of the module beside a parameter, a local and a loop variable of their names.
+export function CaseModule() {
+  const out = signal('')
+  const wide = (width: number): number => width + 1
+  const press = (): void => {
+    const width = 3
+    const picked = [10, 20]
+    let text = ''
+    for (const label of ['a', 'b']) text += label + String(width) + String(picked.length)
+    out.set(text)
+  }
+
+  return <Stack><Text>{out()}</Text><Text>{String(wide(1)) + label + String(width) + String(picked())}</Text><Button onPress={press}>x</Button></Stack>
+}
+
+// A signal beside a parameter of its name: the function gives the parameter back.
+export function CaseSignal() {
+  const total = signal(3)
+  const twice = (total: number): number => total * 2
+
+  return <Stack><Text>{total()}</Text><Text>{twice(4)}</Text><Button onPress={() => { total.update((total) => total + 1) }}>x</Button></Stack>
+}
+
+// A \`let\` of the module beside a local of its name.
+export function CaseLet() {
+  const out = signal(0)
+
+  return <Stack><Text>{out()}</Text><Button onPress={() => { let count = 1; count += 1; out.set(count) }}>x</Button><Button onPress={() => { count += 1; out.set(count) }}>y</Button></Stack>
+}
+
+// Rows of a list beside a constant of the component.
+export function CaseRows() {
+  const row = 'none'
+  const rows = signal<Row[]>([{ id: 1, name: 'a' }, { id: 2, name: 'b' }])
+
+  return <Stack><Text>{row}</Text><For each={rows()} by={(row) => row.id}>{(row) => <Text>{row.name + String(row.id)}</Text>}</For></Stack>
+}
+
+// A computed beside the parameter of a callback.
+export function CaseComputed() {
+  const base = signal(2)
+  const item = computed(() => base() * 10)
+
+  return <Stack><Text>{[1, 2].map((item) => item + 1).join(',')}</Text><Text>{item()}</Text><Button onPress={() => { const item = base(); base.set(item + 1) }}>x</Button></Stack>
+}
+
+// A signal that starts from a prop, beside a parameter of the prop's name; the component also takes a function.
+function Counter(props: { id: number; onPick: (n: number) => void }) {
+  const first = signal<number>(props.id)
+  const next = computed(() => [first()].map((id) => id + props.id).join(','))
+  const pick = (id: number): void => { first.set(id + props.id); props.onPick(id) }
+
+  return <Stack><Text>{next()}</Text><Button onPress={() => { pick(3) }}>x</Button></Stack>
+}
+export function CaseSeed() {
+  const n = signal(1)
+
+  return <Stack><Text>{n()}</Text><Counter id={n()} onPick={(k) => n.set(k)} /></Stack>
+}
+
+// The bodies of two computeds and a callback's index, beside signals and a constant of their names.
+const i = 'module'
+export function CaseTypes() {
+  const first = computed(() => {
+    const rows = 'abc'
+    return rows.length
+  })
+  const second = computed(() => {
+    const first = [1, 2]
+    const words = 'a b'
+    return first.length + words.length
+  })
+  const rows = signal([1, 2])
+  const words = signal(['x'])
+  const places = computed(() => rows().map((row, i) => i + 1))
+
+  return <Stack><Text>{String(first() + second())}</Text><Text>{String(rows().length + words().length) + i}</Text><Text>{places().join(',')}</Text><Button onPress={() => { rows.set([...rows(), 3]) }}>x</Button></Stack>
+}
+
+// A name the compiler makes up is another one than the app's own.
+function Marked(props: { id: number }) {
+  const __pyreonProp_id = 1000
+  const add = (id: number): number => id + props.id + __pyreonProp_id
+
+  return <Text>{add(1)}</Text>
+}
+export function CaseMarked() {
+  const id = signal(5)
+
+  return <Stack><Marked id={id()} /><Button onPress={() => { id.set(6) }}>x</Button></Stack>
+}
+
+// A function that can throw, and one of the component with its name that cannot.
+function half(x: number): number {
+  if (x > 9) throw new Error('large')
+  return x * 2
+}
+export function CaseThrowing() {
+  const out = signal('')
+  const half = (x: number): number => x + 1
+
+  return <Stack><Text>{out()}</Text><Button onPress={() => { out.set(String(half(50))) }}>x</Button></Stack>
+}`
+
+const web = runWebComponents(CASES)
+
+describe('a name means the nearest binding on every target', () => {
+  it('on the web', () => {
+    expect(web).toEqual({
+      CaseProp: ['0|6,7', '15|6,7'],
+      CaseConstant: ['100|2'],
+      CaseModule: ['|2module1001', 'a32b32|2module1001'],
+      CaseSignal: ['3|8', '4|8'],
+      CaseLet: ['0', '2', '8'],
+      CaseRows: ['none|a1|b2'],
+      CaseComputed: ['2,3|20', '2,3|30'],
+      CaseSeed: ['1|2', '3|7'],
+      CaseTypes: ['8|3module|1,2', '8|4module|1,2,3'],
+      CaseMarked: ['1006', '1007'],
+      CaseThrowing: ['', '51'],
+    })
+  })
+  it.skipIf(!canRunSwift())('on iOS', () => {
+    expect(runSwiftComponents(CASES)).toEqual(web)
+  }, 180_000)
+  it.skipIf(!canRunKotlinLite())('on Android', () => {
+    expect(runKotlinComponents(CASES)).toEqual(web)
+  }, 180_000)
+})
+
+// Members that a view or a model has on its own natively, beside bindings of the app with their names.
+const MEMBERS = `import { signal } from '@pyreon/reactivity'
+import { model } from '@pyreon/state-tree'
+import { Button, Stack, Text } from '@pyreon/primitives'
+
+const self = 5
+const total = 100
+function plus(x: number): number { return x + self }
+const bag = model({ state: { count: 1, total: 2 } })
+  .views((self) => ({ twice: () => self.count() * 2 }))
+  .actions((self) => ({
+    add: (count: number): void => { self.count.set(self.count() + count) },
+    addAll: (list: number[]): void => { list.forEach((total) => { self.total.set(self.total() + total) }) },
+  }))
+  .create()
+
+export function App() {
+  const id = signal(1)
+
+  return <Stack><Text>{bag.count() + plus(1) + self + total}</Text><Button onPress={() => { bag.add(id()) }}>x</Button></Stack>
+}`
+
+describe('a name of the app beside a native member of its name', () => {
+  const swift = transform(MEMBERS, { target: 'swift', filename: 'App.tsx' })
+  const kotlin = transform(MEMBERS, { target: 'kotlin', filename: 'App.tsx' })
+
+  it('reads the member of the model through its receiver', () => {
+    expect(swift.code).toContain('self.count = pyreonAdd(self.count, count)')
+    expect(swift.code).toContain('self.total = pyreonAdd(self.total, total)')
+    expect(kotlin.code).toContain('this@PyreonModel_bag.count = pyreonAdd(this@PyreonModel_bag.count, count)')
+    expect(kotlin.code).toContain('this@PyreonModel_bag.total = pyreonAdd(this@PyreonModel_bag.total, total)')
+  })
+  it('builds', () => {
+    expect([...swift.warnings, ...kotlin.warnings]).toEqual([])
+    expect(validateSwiftWithStubs(swift.code).error ?? '').toBe('')
+    expect(validateKotlin(kotlin.code).error ?? '').toBe('')
+  }, 180_000)
+})

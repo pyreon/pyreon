@@ -5096,32 +5096,28 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
 }
 
 /** Try to extract a signal / computed / function declaration from a `const x = …`. */
-/** Whether `name` is assigned (`=`, `+=`, `++`, …) inside a function nested in `body` — a closure over it. */
+/**
+ * Whether a function nested in `body` assigns (`=`, `+=`, `++`, …) the `name` that `body` declares: a closure over it. An
+ * assignment to a parameter or a local of the function with that name is not one.
+ */
 function reassignedInClosure(name: string, body: readonly AnyNode[]): boolean {
-  const walk = (n: unknown, inFn: boolean): boolean => {
-    if (Array.isArray(n)) return n.some((x) => walk(x, inFn))
-    if (n === null || typeof n !== 'object') return false
-    const node = n as AnyNode
-    const fn =
-      inFn ||
-      node.type === 'ArrowFunctionExpression' ||
-      node.type === 'FunctionExpression' ||
-      node.type === 'FunctionDeclaration'
-    if (
-      fn &&
-      ((node.type === 'AssignmentExpression' && node.left?.type === 'Identifier' && node.left.name === name) ||
-        (node.type === 'UpdateExpression' && node.argument?.type === 'Identifier' && node.argument.name === name))
-    )
-      return true
-    for (const k of Object.keys(node)) {
-      if (k === 'loc' || k === 'range' || k === 'start' || k === 'end') continue
-      if (walk(node[k], fn)) return true
-    }
+  let found = false
+  const written = new Set<unknown>()
+  const collectWritten = (node: { readonly type: string; readonly [key: string]: unknown }): boolean => {
+    if (node.type === 'AssignmentExpression') written.add(node.left)
+    else if (node.type === 'UpdateExpression') written.add(node.argument)
+
+    return true
+  }
+  const enter = (node: { readonly type: string }): boolean => {
+    if (!isFunctionNode(node)) return !found
+    walkFree(node, (free, at) => (found ||= free === name && written.has(at)), collectWritten)
 
     return false
   }
+  for (const statement of body) walkFree(statement, () => {}, enter)
 
-  return walk(body, false)
+  return found
 }
 
 function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
