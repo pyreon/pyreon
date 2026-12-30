@@ -36,7 +36,7 @@ import { declaredInHeadersFile, declaredInNetlifyToml, declaredInVercelJson, hea
 import { SECURED_ANSWERS_RUNTIME, securityRuntime } from '../adapters/security-runtime'
 import { staticAdapter } from '../adapters/static'
 import { vercelAdapter } from '../adapters/vercel'
-import { matchesServedPath } from '../route-globs'
+import { matchesServedPath, readableName } from '../route-globs'
 import type { FramePolicy, SecurityPlan } from '../security-headers'
 import { addSecurityHeaders, resolveSecurity } from '../security-headers'
 import type { Adapter, ZeroConfig } from '../types'
@@ -240,7 +240,7 @@ describe('Vercel routes', () => {
 })
 
 describe('names with signs that a URL has encoded', () => {
-  const NAMES = ['café', 'a b', '@acme', '東京', 'c++', 'Talk:Main', '(old)', 'plain']
+  const NAMES = ['café', 'a b', '@acme', '東京', 'c++', 'Talk:Main', '(old)', '100%', 'plain']
   /** As browsers send it, and with every sign encoded. */
   const formsOf = (name: string): string[] => [new URL(`http://a.example/${name}`).pathname.slice(1), encodeURIComponent(name)]
   const configFor = (key: string, base = '/'): ZeroConfig => ({ base, routeRules: { [`/${key}/**`]: { frame: [PARTNER] }, [`/${key}/own`]: { frame: 'deny' }, [`/*/${key}`]: { frame: 'same-origin' } } })
@@ -260,8 +260,8 @@ describe('names with signs that a URL has encoded', () => {
           const sent = new URL(`http://a.example${written}`).pathname
           const answer = served(config, sent)
           expect([key, encoded, served(config, encoded)]).toEqual([key, encoded, answer])
-          // The start of a placeholder there, so a `:` is only there as `%3A`, which is how the host has the file.
-          for (const path of name.includes(':') ? [encoded] : [sent, encoded]) expect([key, path, onCloudflare(texts.cloudflare, path)]).toEqual([key, path, answer])
+          // A `:` is the start of a placeholder there, so it is only there as `%3A`, which is how the host has the file. So is a `%`.
+          for (const path of /[:%]/.test(name) ? [encoded] : [sent, encoded]) expect([key, path, onCloudflare(texts.cloudflare, path)]).toEqual([key, path, answer])
           for (const path of [written, sent, encoded]) expect([key, path, onVercel(vercelHeaderRoutes(plan, NO_OWN_HEADERS), path)]).toEqual([key, path, answer])
           for (const path of [written, sent]) expect([key, path, onUnknownHost(texts.any, path)]).toEqual([key, path, answer])
         }
@@ -283,7 +283,7 @@ describe('names with signs that a URL has encoded', () => {
   })
 
   it('zero reads its own expressions back', () => {
-    for (const name of NAMES) {
+    for (const name of NAMES.map(readableName)) {
       for (const glob of [`/${name}`, `/${name}/**`, `/*/${name}`, `/**/${name}/*`]) {
         const source = `/(${globTail('', glob)})`
         expect([source, vercelParts(source)]).toEqual([source, globParts(glob, true)])
@@ -1447,7 +1447,7 @@ describe('securityRuntime', () => {
   const PATHS = [
     ...URLS, '/app', '/app/embed/x', '/%65mbed/x', '//embed//x', '/%zz', '/%65mbed/%zz', '/embed/%2561', '/embed/index.html', '/embed.html', '/embed/admin.html',
     '/docs/index.html', '/docs/intro/index.html', '/docs/intro/deep/index.html', '/index.html', '/app/index.html', '/app/embed/admin/index.html', '/embed%2Findex.html',
-    '/embed%2Fx', '/embed%2Fadmin', '/embed%2fadmin', '/docs/a%2Fb', '/app/embed%2Fadmin', '/caf%C3%A9', '/caf%c3%a9/embed/x', '/caf%C3%A9/embed/%zz', '/café/embed/admin',
+    '/embed%2Fx', '/embed%2Fadmin', '/embed%2fadmin', '/docs/a%2Fb', '/app/embed%2Fadmin', '/caf%C3%A9', '/caf%c3%a9/embed/x', '/caf%C3%A9/embed/%zz', '/café/embed/admin', '/cafe\u0301/embed/admin', '/embed%252Fadmin', '/embed/100%25',
   ]
 
   it('gives what the request pipeline gives in production', () => {

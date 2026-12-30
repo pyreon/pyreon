@@ -3,34 +3,36 @@
  * `**` any depth. Separate from `route-modes.ts` so the request pipeline does
  * not load the build-table code with it.
  */
-import { _canonicalPathname } from '@pyreon/server/internal'
 import { matchWildcards } from './wildcards'
 
 /** The segments of a glob or a path: empty ones say nothing. */
 export const globSegments = (path: string): string[] => path.split('/').filter(Boolean)
 
 /**
- * A name in a path as a person reads it. One that does not decode stays as it is, as the router leaves it. An encoded `/`
- * stays encoded: it is no segment boundary.
+ * A name in a path as a person reads it, in one form (NFC). One that does not decode counts as it is written. Two signs stay
+ * encoded, so that no two names have the same text: `%` is `%25`, and a `/` in a name is `%2F`, no segment boundary.
+ * Reading a text again changes nothing. The signs of a pattern (`*`, `:id`) are looked for BEFORE this: `%2A` is a name.
  */
 export function readableName(name: string): string {
-  if (!name.includes('%')) return name
+  if (/^[ -$&-~]*$/.test(name)) return name
+  let text = name
   try {
-    return decodeURIComponent(name.replace(/%2f/gi, '%252F'))
+    text = decodeURIComponent(name)
   } catch {
-    return name
+    // As it is written.
   }
+
+  return text.normalize('NFC').replaceAll('%', '%25').replaceAll('/', '%2F')
 }
 
 /**
- * `pathname` as a person writes it: the canonical path, each name decoded. THE form in which the path of a request is
+ * `pathname` as a person writes it: each name read, and no empty segment inside. THE form in which the path of a request is
  * compared with what an app wrote (a key of `routeRules`, a pattern of a middleware); the pattern is read by it, too.
  */
-export function readablePath(pathname: string): string {
-  const path = _canonicalPathname(pathname)
+export const readablePath = (pathname: string): string => pathname.replace(/\/{2,}/g, '/').split('/').map(readableName).join('/')
 
-  return path.includes('%') ? path.split('/').map(readableName).join('/') : path
-}
+/** {@link readablePath} for `matchGlob`, in which `*` and `?` of a name are not the ones of a pattern. */
+export const readableText = (text: string): string => readablePath(text).replaceAll('*', '%2A').replaceAll('?', '%3F')
 
 /** {@link readablePath} for the rules of a page: `/a/index.html` is the file that `/a` is served from. */
 export const pagePath = (pathname: string): string => readablePath(pathname).replace(/\/index\.html$/, '') || '/'

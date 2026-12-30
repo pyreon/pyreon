@@ -8,9 +8,13 @@ import { requestedPath } from './static-files'
 
 // ─── Written ────────────────────────────────────────────────────────────────
 
-/** `name`, which has no `/`, as browsers send it in a path, and with every sign encoded: `@a` and `%40a`. */
+/** What `readableName` keeps encoded, except for a `/`, as a person writes it. */
+export const writtenName = (name: string): string => name.replaceAll('%25', '%')
+
+/** `name` (from `readableName`) as browsers send it in a path, and with every sign encoded: `@a` and `%40a`. */
 const encodedNames = (name: string): string[] =>
-  [requestedPath(`/${name}`).slice(1), encodeURIComponent(name)].map((form) => form.replaceAll('%252F', '%2F'))
+  // Both encode the `%` that `name` has for a sign it keeps encoded.
+  [requestedPath(`/${name}`).slice(1), encodeURIComponent(name)].map((form) => form.replaceAll('%25', '%'))
 
 /** `path` of `_headers` with `write` for each name in it. */
 const withNames = (path: string, write: (name: string) => string): string =>
@@ -29,7 +33,7 @@ export const cloudflareForms = (path: string): string[] => [
 
 /** `path` as it is written and as it is requested, for a host that does not say which one it compares. */
 export const writtenForms = (path: string): string[] => [
-  ...new Set([withNames(path, (name) => name), withNames(path, (name) => encodedNames(name)[0] as string)]),
+  ...new Set([withNames(path, writtenName), withNames(path, (name) => encodedNames(name)[0] as string)]),
 ]
 
 /** `text` for a regular expression, also for one in a `source` of `vercel.json`, where a `:` starts a parameter. */
@@ -37,7 +41,7 @@ const literal = (text: string): string => escapeRegExp(text).replaceAll(':', '\\
 
 /** A name as part of a regular expression: each form a host may have it in. One rule is for all, so nothing is sent twice. */
 function nameSource(name: string): string {
-  const forms = [...new Set([name, ...encodedNames(name)])].map(literal)
+  const forms = [...new Set([writtenName(name), ...encodedNames(name)])].map(literal)
 
   return forms.length === 1 ? (forms[0] as string) : `(?:${forms.join('|')})`
 }
@@ -88,11 +92,7 @@ const decodedPath = (path: string): string => path.split('/').map(readableName).
 
 /** The same for a path of `vercel.json`, where a sign that was encoded is no part of an expression. */
 const decodedSource = (source: string): string =>
-  source.replace(/(?:%[\da-f]{2})+/gi, (encoded) => {
-    const text = readableName(encoded)
-
-    return text === encoded ? text : literal(text)
-  })
+  source.replace(/(?:%[\da-f]{2})+|%/gi, (encoded) => literal(readableName(encoded))).normalize('NFC')
 
 /** A path of `_headers` or `netlify.toml`. */
 export function splatPattern(path: string): RegExp {

@@ -19,15 +19,15 @@
  * The app's own host file wins, path by path (`own-host-files.ts`): where it
  * sets a header, that is the only one; everywhere else it is ours.
  */
-import { globSegments } from '../route-globs'
+import { globSegments, readablePath } from '../route-globs'
 import type { FrameHeaders, SecurityPlan } from '../security-headers'
 import { frameOf, missingHeaders, resolveSecurity } from '../security-headers'
 import type { ZeroConfig } from '../types'
 import { HostConfigError } from './host-config-error'
-import { cloudflareForms, globTail, splatPaths, writtenForms } from './host-paths'
+import { cloudflareForms, globTail, splatPaths, writtenName } from './host-paths'
 import type { OwnHeaders } from './own-host-files'
 import { declaredInVercelJson, FRAMING, headersFile, netlifyTomlFile, NO_OWN_HEADERS, readOwnHeaders, vercelJsonFile } from './own-host-files'
-import { listStaticFiles } from './static-files'
+import { listStaticFiles, pathForms } from './static-files'
 
 type HeaderList = readonly (readonly [name: string, value: string])[]
 
@@ -125,9 +125,20 @@ function urlsOf(file: string): string[] {
   return file.endsWith('.html') ? [file.slice(0, -'.html'.length), file] : [file]
 }
 
+/** The URL of a static file: as it is compared, and as it can be written in a file of the host. */
+interface FileUrl {
+  url: string
+  forms: readonly string[]
+  frame: FrameHeaders
+}
+
 /** Every URL of the static `files` (as `listStaticFiles` lists them), with its frame. */
-const fileUrls = (plan: SecurityPlan, files: readonly string[]): { url: string; frame: FrameHeaders }[] =>
-  [...new Set(files.flatMap(urlsOf))].map((path) => ({ url: `${plan.readableBase}${path}`, frame: frameOf(plan, path) }))
+const fileUrls = (plan: SecurityPlan, files: readonly string[]): FileUrl[] =>
+  [...new Set(files.flatMap(urlsOf))].map((path) => ({
+    url: readablePath(`${plan.base}${path}`),
+    forms: pathForms(`${writtenName(plan.readableBase)}${path}`),
+    frame: frameOf(plan, path),
+  }))
 
 /**
  * Whether a header says nothing any more when a host sends the same value twice, which makes a list of it. Browsers read
@@ -136,12 +147,9 @@ const fileUrls = (plan: SecurityPlan, files: readonly string[]): { url: string; 
  */
 const isHarmedTwice = (name: string): boolean => name.startsWith('Cross-Origin-')
 
-/** The rules for `url`: for the path as it is written and as it is requested, where these differ. */
-function urlBlocks(url: string, headers: HeaderList): string[] {
-  const forms = writtenForms(url)
-
-  return forms.map((form, i) => block(form, headerLines(i === forms.length - 1 ? headers : headers.filter(([name]) => !isHarmedTwice(name)))))
-}
+/** The rules for a URL: for the path as it is written and as it is requested, where these differ. */
+const urlBlocks = (forms: readonly string[], headers: HeaderList): string[] =>
+  forms.map((form, i) => block(form, headerLines(i === forms.length - 1 ? headers : headers.filter(([name]) => !isHarmedTwice(name)))))
 
 /**
  * The `_headers` rules for a host whose rule for overlapping paths is unknown.
@@ -155,14 +163,14 @@ export function portableHeaders(plan: SecurityPlan, own: OwnHeaders, files: read
 
     return block('/*', headerLines(fileHeaders(plan, besideOwn(own, plan.frame), own, new Set(theirs))))
   }
-  const urls = fileUrls(plan, files).map(({ url, frame }) => ({ url, headers: headersAt(plan, frame, own, url) }))
+  const urls = fileUrls(plan, files).map(({ url, forms, frame }) => ({ forms, headers: headersAt(plan, frame, own, url) }))
   const shared = (urls[0]?.headers ?? []).filter(
     ([name, value]) => !own.names.has(name.toLowerCase()) && urls.every(({ headers }) => headers.some((h) => h[0] === name && h[1] === value)),
   )
 
   return [
     block('/*', headerLines(shared)),
-    ...urls.flatMap(({ url, headers }) => urlBlocks(url, headers.filter(([name]) => !shared.some((h) => h[0] === name)))),
+    ...urls.flatMap(({ forms, headers }) => urlBlocks(forms, headers.filter(([name]) => !shared.some((h) => h[0] === name)))),
   ].join('')
 }
 

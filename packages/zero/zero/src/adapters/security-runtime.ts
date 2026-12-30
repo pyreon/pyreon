@@ -40,11 +40,11 @@ function __pyreonFrameRule(path) {
 }
 function __pyreonFrameHeaders(pathname) {
   let path = pathname.replace(/\\/{2,}/g, "/").split("/").map((segment) => {
+    let text = segment
     try {
-      return decodeURIComponent(segment.replace(/%2f/gi, "%252F"))
-    } catch {
-      return segment
-    }
+      text = decodeURIComponent(segment)
+    } catch {}
+    return text.normalize("NFC").replaceAll("%", "%25").replaceAll("/", "%2F")
   }).join("/").replace(/\\/index\\.html$/, "") || "/"
   if (__PYREON_SECURITY_BASE !== "" && path === __PYREON_SECURITY_BASE) path = "/"
   else if (__PYREON_SECURITY_BASE !== "" && path.startsWith(__PYREON_SECURITY_BASE + "/")) path = path.slice(__PYREON_SECURITY_BASE.length)

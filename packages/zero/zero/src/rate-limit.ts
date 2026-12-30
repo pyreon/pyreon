@@ -164,7 +164,7 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     // action) is a request for that page AND for its endpoint: an `include`
     // rule on either path applies (#5084).
     const hits = (patterns: string[], pathnames: string[]): boolean =>
-      patterns.some((p) => pathnames.some((n) => matchSimpleGlob(readablePath(p), readablePath(n))))
+      patterns.some((p) => pathnames.some((n) => matchSimpleGlob(p, readablePath(n))))
     // One request counts once, however many pages it acts for.
     if (counted.has(ctx)) return
     if (include && !hits(include, requestPathnames(ctx))) return
@@ -260,11 +260,11 @@ function makeDefaultKeyFn(trustProxy: boolean | number): (ctx: MiddlewareContext
   }
 }
 
-/** Simple glob matching for path patterns. Supports trailing `*`. */
+/** Simple glob matching for path patterns. Supports trailing `*`. `path` is from {@link readablePath}. */
 function matchSimpleGlob(pattern: string, path: string): boolean {
   if (pattern.endsWith('/*')) {
-    return path.startsWith(pattern.slice(0, -1))
+    return path.startsWith(readablePath(pattern.slice(0, -1)))
   }
 
-  return pattern === path
+  return readablePath(pattern) === path
 }

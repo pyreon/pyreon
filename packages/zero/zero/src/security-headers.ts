@@ -322,7 +322,10 @@ function resolveHsts(hsts: SecurityConfig['hsts']): string | null {
 
 /** The frame policy of a base-stripped path, written as the globs are. */
 export function frameOf(plan: SecurityPlan, path: string): FrameHeaders {
-  return plan.rules.find((rule) => matchesServedPath(rule.glob, path))?.frame ?? plan.frame
+  if (plan.rules.length === 0) return plan.frame
+  const address = readablePath(path)
+
+  return plan.rules.find((rule) => matchesServedPath(rule.glob, address))?.frame ?? plan.frame
 }
 
 /** How much a policy forbids. */

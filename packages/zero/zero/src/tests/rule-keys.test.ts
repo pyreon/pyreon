@@ -64,6 +64,11 @@ describe('the path of a request is compared as a person reads it', () => {
     ['東京', '%E6%9D%B1%E4%BA%AC'],
     ['a+b', 'a%2Bb'],
     ['about', '%61bout'],
+    // The same letter as one sign and as two.
+    ['caf\u00e9', 'cafe\u0301', 'cafe%CC%81'],
+    ['100%', '100%25'],
+    ['a%2Fb', 'a%2fb'],
+    ['a%2Bb%2Cc', 'a%2bb%2cc'],
   ]
 
   it('with a key of `routeRules`, whichever form either has', () => {
@@ -120,10 +125,39 @@ describe('the path of a request is compared as a person reads it', () => {
     }
   })
 
-  it('a name that does not decode stays as it is, for the rules and for the router', () => {
+  it('two names never have the same text', () => {
+    for (const [one, other] of [['a%2Fb', 'a%252Fb'], ['a%2Ab', 'a%252Ab'], ['100%25', '100%2525'], ['caf%E9', 'caf%C3%A9'], ['a', 'A']] as const) {
+      expect([one, other, readableName(one) === readableName(other)]).toEqual([one, other, false])
+      expect(matchRouteRule({ [`/${one}`]: { renderMode: 'spa' } }, `/${other}`, 'renderMode')).toBeUndefined()
+    }
+  })
+
+  it('a sign of a pattern that is encoded is a part of a name', async () => {
+    const handler = createServer({
+      routes: [{ path: '/:first/:second', component: page }],
+      middleware: [rateLimitMiddleware({ max: 100, include: ['/one/%2A'] }), cacheMiddleware({ rules: [{ match: '/one/%2A', control: 'private, max-age=7' }] })],
+      config: { mode: 'ssr' },
+    })
+    const headersAt = async (path: string): Promise<unknown[]> => {
+      const { headers } = await handler(new Request(`http://localhost${path}`))
+
+      return [headers.get('x-ratelimit-limit'), headers.get('cache-control') === 'private, max-age=7']
+    }
+    expect(await headersAt('/one/%2A')).toEqual(['100', true])
+    expect(await headersAt('/one/*')).toEqual(['100', true])
+    expect(await headersAt('/one/two')).toEqual([null, false])
+    expect(matchApiRoute('/api/%3Aid', '/api/7')).toBeNull()
+    expect(matchPattern('/%3Aid', '/7')).toBe(false)
+    expect(matchPattern('/%3Aid', '/%3Aid')).toBe(true)
+  })
+
+  it('a name that does not decode counts as it is written, for the rules and for the router', () => {
     const routes: CreateServerOptions['routes'] = [{ path: '/blog/:slug', component: page }]
-    for (const name of ['caf%C3%A9', 'a%20b', '%40acme', 'caf%E9', '100%', '%zz', '%C3x', 'caf%E9%20b']) {
-      expect([name, readableName(name)]).toEqual([name, resolveRoute(`/blog/${name}`, routes).params['slug']])
+    for (const name of ['caf%C3%A9', 'a%20b', '%40acme', 'a%2Fb', 'a%252Fb', '100%25', 'caf%E9', '100%', '%zz', '%C3x', 'caf%E9%20b']) {
+      // The text has two signs that stay encoded; the param is the name itself.
+      const param = resolveRoute(`/blog/${name}`, routes).params['slug'] as string
+      expect([name, readableName(name)]).toEqual([name, param.replaceAll('%', '%25').replaceAll('/', '%2F')])
+      expect(readableName(readableName(name))).toBe(readableName(name))
       expect([name, matchRouteRule({ [`/blog/${name}`]: { renderMode: 'spa' } }, `/blog/${name}`, 'renderMode')?.value]).toEqual([name, 'spa'])
       expect([name, matchRouteRule({ '/blog/*': { renderMode: 'spa' } }, `/blog/${name}`, 'renderMode')?.value]).toEqual([name, 'spa'])
     }
