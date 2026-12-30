@@ -1327,6 +1327,8 @@ Keyboard:
 
 Animation frames (`animateViewport`, `fitView`, an animated `layout`) reach your listeners on the main thread on both platforms. On Android the flow view arranges this the first time it renders. Hand-written Kotlin that animates a `PyreonFlowState` before any flow view exists should call `pyreonFlowUseMainThreadFrames()` first.
 
+Since 0.63, the values of an options object run in the order you write them, each once, as on the web: `flow.addEdge({ target: next(), source: next() })`. One difference remains: the values you give to `updateNode`, `updateNodeData` and `updateEdge` run only when the node or edge exists.
+
 ### What does not cross, and what to use instead
 
 A few parts of the web package are tied to the DOM, and the compiler names
