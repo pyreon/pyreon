@@ -94,7 +94,7 @@ Read before touching `packages/zero/**`, a build adapter, SSG/SSR/ISR output, or
 
 ### `routeRules`
 
-- `zero({ routeRules: { '/blog/**': { renderMode: 'isr' } } })` — glob overrides (`*` = one segment, `**` = any depth, most specific wins).
+- `zero({ routeRules: { '/blog/**': { renderMode: 'isr' } } })` — glob overrides (`*` = one segment, `**` = any depth). One order for every key of a rule, and for the hosts' files: `route-globs.ts:ruleSpecificity`. A key without wildcards is above every pattern (`/**` is for `/` too, and `/a/*` for the file `/a/index.html` of `/a`), then more segments, then `*` over `**`.
 - `hydrate: 'islands' | 'app'` in a rule (#4371) has the same precedence as `renderMode` (page export > nearest `_layout` export > rule) and is applied at route generation (`applyHydrateRules`), not at runtime.
 - Precedence: file export > `routeRules` > app mode. Applied the same way in `resolveRenderModeForPath`, `collectRouteModes` and `collectFileRouteModes`, with `via: 'file' | 'rule'` provenance.
 

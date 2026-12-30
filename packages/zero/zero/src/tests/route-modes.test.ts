@@ -216,6 +216,24 @@ describe('routeRules (Tier-4)', () => {
       expect(matchRouteRules(rules, '/blog/post-1')).toBe('isr')
       expect(matchRouteRules(rules, '/about')).toBe('ssr')
     })
+    it('an exact key wins over every pattern that is for its page too, whatever the order they are written in', () => {
+      const exact = {
+        '/**': { renderMode: 'ssr' as const },
+        '/docs/**': { renderMode: 'ssg' as const },
+        '/docs/*/**': { renderMode: 'ssg' as const },
+        '/**/docs/**': { renderMode: 'ssg' as const },
+        '/': { renderMode: 'spa' as const },
+        '/docs': { renderMode: 'isr' as const },
+        '/docs/api': { renderMode: 'spa' as const },
+      }
+      for (const table of [exact, Object.fromEntries(Object.entries(exact).reverse())]) {
+        expect(matchRouteRules(table, '/')).toBe('spa')
+        expect(matchRouteRules(table, '/docs')).toBe('isr')
+        expect(matchRouteRules(table, '/docs/api')).toBe('spa')
+        expect(matchRouteRules(table, '/docs/intro')).toBe('ssg')
+        expect(matchRouteRules(table, '/about')).toBe('ssr')
+      }
+    })
     it('undefined without rules or without a match carrying renderMode', () => {
       expect(matchRouteRules(undefined, '/x')).toBeUndefined()
       expect(matchRouteRules({ '/a/**': {} }, '/a/b')).toBeUndefined()

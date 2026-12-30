@@ -29,16 +29,26 @@ export function matchesServedPath(glob: string, path: string): boolean {
   )
 }
 
-/** Specificity sort: exact > more segments > `*` over `**`. Pure. */
+/** A key without a wildcard is above every pattern, however long the pattern is. */
+const EXACT = 1e9
+
+/**
+ * Where a key stands among the ones that match the same path, higher first. One
+ * without wildcards names its page, so it is before every pattern: `**` stands
+ * for no segment too, so `/a/**` is for `/a` as well, and `/a/*` is for the file
+ * that `/a` is served from. Then more segments > `*` over `**`. Pure.
+ */
 export function ruleSpecificity(glob: string): number {
-  const segs = glob.split('/').filter(Boolean)
-  let score = segs.length * 100
-  for (const s of segs) {
-    if (s === '**') score -= 50
-    else if (s === '*') score -= 10
+  const segments = globSegments(glob)
+  let score = segments.length * 100
+  let isExact = true
+  for (const segment of segments) {
+    if (segment !== '**' && segment !== '*') continue
+    isExact = false
+    score -= segment === '**' ? 50 : 10
   }
 
-  return score
+  return isExact ? EXACT + score : score
 }
 
 /** Every rule that sets `key`, most specific first (the order `matchRouteRule` tries them in). */

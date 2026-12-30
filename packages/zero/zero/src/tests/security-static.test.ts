@@ -52,6 +52,18 @@ const RULES: ZeroConfig = {
   },
 }
 
+/** Exact keys inside patterns that are for their pages too. */
+const EXACT: ZeroConfig = {
+  routeRules: {
+    '/**': { frame: false },
+    '/': { frame: 'deny' },
+    '/embed/**': { frame: ["'self'", PARTNER] },
+    '/embed': { frame: 'deny' },
+    '/docs/*': { frame: false },
+    '/docs': { frame: 'same-origin' },
+  },
+}
+
 const FILES = [
   '/index.html', '/404.html', '/robots.txt', '/open.html', '/open/index.html',
   '/embed/index.html', '/embed/a/b/index.html', '/embed/admin/index.html', '/docs/intro/index.html', '/docs/intro/deep/index.html',
@@ -152,6 +164,31 @@ describe('globTail is the language of matchesServedPath', () => {
         expect([served, underBase.test(`/app${served}`)]).toEqual([served, matchesServedPath(glob, served)])
       }
       if (matchesServedPath(glob, path)) expect(matchesServedPath(glob, `${page}/index.html`)).toBe(true)
+    }
+  })
+})
+
+describe('an exact key of `routeRules` wins over a pattern', () => {
+  it('on the server', () => {
+    const xfo = (path: string): string | undefined => served(EXACT, path)['x-frame-options']
+    for (const path of ['/', '/index.html', '/embed', '/embed/', '/embed.html', '/embed/index.html']) expect([path, xfo(path)]).toEqual([path, 'DENY'])
+    for (const path of ['/docs', '/docs/', '/docs.html', '/docs/index.html']) expect([path, xfo(path)]).toEqual([path, 'SAMEORIGIN'])
+    for (const path of ['/about', '/embed/a', '/docs/intro', '/docs/intro/index.html']) expect([path, xfo(path)]).toEqual([path, undefined])
+    expect(served(EXACT, '/embed/a')['content-security-policy']).toContain(`frame-ancestors 'self' ${PARTNER}`)
+  })
+
+  it.each(URLS)('in the files of the hosts: %s', (path) => {
+    const answer = served(EXACT, path)
+    expect(onCloudflare(cloudflareHeaders(planOf(EXACT), NO_OWN_HEADERS), path)).toEqual(answer)
+    expect(onVercel(vercelHeaderRoutes(planOf(EXACT), NO_OWN_HEADERS), path)).toEqual(answer)
+  })
+
+  it('where a host serves a page by the name of its file too', () => {
+    const routes = vercelHeaderRoutes(planOf(EXACT), NO_OWN_HEADERS)
+    const text = portableHeaders(planOf(EXACT), NO_OWN_HEADERS, [...FILES, '/docs/index.html'])
+    for (const path of ['/index.html', '/embed/index.html', '/docs/index.html', '/docs/intro/index.html', '/embed/a/b/index.html']) {
+      expect([path, onVercel(routes, path)]).toEqual([path, served(EXACT, path)])
+      expect([path, onUnknownHost(text, path)]).toEqual([path, served(EXACT, path)])
     }
   })
 })
@@ -792,6 +829,17 @@ describe.each(HOSTS)('a frame policy beside the own headers of the app: $name', 
     expect((await host.sent('/embed/admin/two'))['content-security-policy']).not.toContain(B)
   })
 
+  it('a rule for one page keeps its policy beside a printed one for the pages below it', async () => {
+    const B = "script-src 'self'"
+    const config: ZeroConfig = { security: { frame: [PARTNER] }, routeRules: { '/docs/**': { frame: ["'self'"] } } }
+    await start([own('/*', CSP), own('/docs/', B)])
+    await write({ [host.file]: host.pasted(await read(host.file), await printedBy(config)) })
+    await host.build(config)
+    expect((await host.sent('/docs/'))['content-security-policy']).toContain(B)
+    expect((await host.sent('/docs/'))['content-security-policy']).toContain("frame-ancestors 'self'")
+    expect((await host.sent('/docs/intro'))['content-security-policy']).not.toContain(B)
+  })
+
   it('the printed lines are enough: with them the build passes, every list is on its pages, and no policy of the file is lost', async () => {
     const B = "script-src 'self'"
     const paths = ['/', '/embed', '/embed/', '/docs', '/*', '/docs/*', '/embed/*', '/:any/embed', '/:any/*', '/docs/:page', '/*/embed', '/docs/*/embed']
@@ -1191,7 +1239,7 @@ const evaluate = (config: ZeroConfig): HeadersOf =>
   new Function(`${securityRuntime(config)}\nreturn __pyreonSecurityHeaders`)() as HeadersOf
 
 describe('securityRuntime', () => {
-  const CONFIGS: ZeroConfig[] = [{}, RULES, { ...RULES, base: '/app/' }, { ...RULES, base: '/café/' }, { security: { hsts: false, frame: 'same-origin' } }]
+  const CONFIGS: ZeroConfig[] = [{}, RULES, EXACT, { ...RULES, base: '/app/' }, { ...RULES, base: '/café/' }, { security: { hsts: false, frame: 'same-origin' } }]
   const PATHS = [
     ...URLS, '/app', '/app/embed/x', '/%65mbed/x', '//embed//x', '/%zz', '/%65mbed/%zz', '/embed/%2561', '/embed/index.html', '/embed.html', '/embed/admin.html',
     '/embed%2Fx', '/embed%2Fadmin', '/embed%2fadmin', '/docs/a%2Fb', '/app/embed%2Fadmin', '/caf%C3%A9', '/caf%c3%a9/embed/x', '/caf%C3%A9/embed/%zz', '/café/embed/admin',
