@@ -76,8 +76,8 @@ public func pyreonToFixed(_ x: Double, _ digits: Int) -> String {
         intPart = [0]
         frac = []
     } else {
-        // Foundation cuts a format off after 510 characters. A value with more than 400 fraction digits is below 1e-104,
-        // so every digit read here is a zero.
+        // Foundation cuts a format off after 510 characters, and 400 fraction digits are enough: a number that still
+        // counts at the hundredth place has its last bit before about the 390th.
         let exact = max(f + 1, min(400, 52 - Int(a.exponent)))
         let text = String(format: "%.\(exact)f", a)
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
