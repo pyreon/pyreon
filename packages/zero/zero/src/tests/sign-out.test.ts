@@ -545,7 +545,7 @@ describe('a navigation after a sign-out zero did not send itself', () => {
     const assign = vi.spyOn(location, 'assign').mockImplementation(() => {})
     await getActiveRouter()!.push('/account')
 
-    expect(assign.mock.calls).toEqual([['/account']])
+    expect(assign.mock.calls).toEqual([[`${location.origin}/account`]])
     expect(loader).not.toHaveBeenCalled()
     expect(log).toEqual(['home for A'])
   })
