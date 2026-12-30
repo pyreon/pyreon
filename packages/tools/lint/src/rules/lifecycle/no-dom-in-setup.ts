@@ -1,5 +1,5 @@
 import type { Rule, VisitorCallbacks } from '../../types'
-import { getSpan, isCallTo } from '../../utils/ast'
+import { getSpan, isCallTo, isCallToAny } from '../../utils/ast'
 import { browserCalls } from '../../utils/browser-calls'
 import { compatLayerOf } from '../../utils/compat-layer'
 import { collectEventOnlyFunctions } from '../../utils/deferred-callbacks'
@@ -12,6 +12,13 @@ const DOM_METHODS = new Set([
   'getElementsByClassName',
   'getElementsByTagName',
 ])
+
+/**
+ * Calls whose function runs when the component is on the page: lifecycle and effect hooks in a browser, and what follows
+ * the setup. `requestAnimationFrame` calls back in a frame of the browser. `nextTick` runs on a server as well, and
+ * `no-window-in-ssr` reports that in a project with one.
+ */
+const RUNS_LATER = new Set(['onMount', 'onUnmount', 'onCleanup', 'effect', 'renderEffect', 'nextTick', 'requestAnimationFrame'])
 
 export const noDomInSetup: Rule = {
   meta: {
@@ -30,24 +37,6 @@ export const noDomInSetup: Rule = {
     // `exemptPaths` option is applied by the runner, for every rule.
     if (isTestFile(context.getFilePath())) return {}
     let safeDepth = 0
-    function isSafeContextCall(node: any): boolean {
-      // Lifecycle + effect hooks only run post-mount in a browser.
-      // `onUnmount` / `onCleanup` fire after the component has mounted so
-      // the DOM exists. `renderEffect` is the signal-system equivalent of
-      // `effect`. `requestAnimationFrame` only schedules its callback
-      // inside a browser frame, so its body is always post-setup execution.
-      // `nextTick` calls back when the component is on the page. A server runs
-      // it as well: `no-window-in-ssr` reports that in a project with one.
-      return (
-        isCallTo(node, 'onMount') ||
-        isCallTo(node, 'onUnmount') ||
-        isCallTo(node, 'onCleanup') ||
-        isCallTo(node, 'effect') ||
-        isCallTo(node, 'renderEffect') ||
-        isCallTo(node, 'nextTick') ||
-        isCallTo(node, 'requestAnimationFrame')
-      )
-    }
     // `if (typeof document === 'undefined') return|throw` at the head of a
     // function makes the rest of the body implicitly browser-safe — the
     // SSR path bailed out. Same heuristic as `no-window-in-ssr`.
@@ -130,7 +119,7 @@ export const noDomInSetup: Rule = {
       ArrowFunctionExpression: pushFunctionScope,
       'ArrowFunctionExpression:exit': popFunctionScope,
       CallExpression(node: any) {
-        if (isSafeContextCall(node)) safeDepth++
+        if (isCallToAny(node, RUNS_LATER)) safeDepth++
         if (isCallTo(node, 'watch') && node.arguments[1]) watchCallbacks.add(node.arguments[1])
 
         if (safeDepth > 0) return
@@ -151,7 +140,7 @@ export const noDomInSetup: Rule = {
         }
       },
       'CallExpression:exit'(node: any) {
-        if (isSafeContextCall(node)) safeDepth--
+        if (isCallToAny(node, RUNS_LATER)) safeDepth--
       },
     }
 
