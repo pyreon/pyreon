@@ -30,7 +30,6 @@ export {
   ErrorBoundaryContext,
   type ErrorBoundaryHandler,
   nearestErrorBoundary,
-  propagateError,
   runWithHooks,
 } from './component'
 export {

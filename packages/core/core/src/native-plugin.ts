@@ -11,7 +11,7 @@ export const corePlugin: CompilerPlugin = {
   name: '@pyreon/core',
   apiVersion: 2,
   modules: ['@pyreon/core'],
-  exportRoles: { onMount: 'later', onUpdate: 'later', onUnmount: 'later' },
+  exportRoles: { onMount: 'later', onUnmount: 'later' },
   calls: { useColorMode: () => ({ type: 'color-mode' }) },
   destructureCalls: ['useColorMode'],
   scanModule(scan) {
