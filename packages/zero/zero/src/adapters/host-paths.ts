@@ -47,6 +47,9 @@ export const WRITTEN_FORMS: readonly WritePath[] = [
   (path) => withNames(path, (name) => encodedNames(name)[0] as string),
 ]
 
+/** Whether every name of `path` is in the same one of the {@link WRITTEN_FORMS}, as in each address of a page. */
+export const isInOneForm: (path: string) => boolean = (path) => WRITTEN_FORMS.some((write) => write(path) === path)
+
 /** `text` for a regular expression, also for one in a `source` of `vercel.json`, where a `:` starts a parameter. */
 const literal = (text: string): string => escapeRegExp(text).replaceAll(':', '\\:')
 

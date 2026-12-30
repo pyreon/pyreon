@@ -19,7 +19,7 @@ import type { FrameHeaders, SecurityPlan } from '../security-headers'
 import { frameAncestorsIn } from '../security-headers'
 import { HostConfigError } from './host-config-error'
 import type { Parts } from './host-paths'
-import { CLOUDFLARE_FORMS, cloudflareRulePath, commonPaths, globOf, globParts, globTail, isEverything, splatParts, splatPaths, splatPattern, splatsOf, sourceOfParts, startOf, urlKinds, vercelParts, vercelPattern, WRITTEN_FORMS } from './host-paths'
+import { CLOUDFLARE_FORMS, cloudflareRulePath, commonPaths, globOf, globParts, globTail, isEverything, isInOneForm, splatParts, splatPaths, splatPattern, splatsOf, sourceOfParts, startOf, urlKinds, vercelParts, vercelPattern, WRITTEN_FORMS } from './host-paths'
 
 /** The two headers `frame` decides, the only ones that differ between paths. */
 export const FRAMING = ['X-Frame-Options', 'Content-Security-Policy'] as const
@@ -105,15 +105,15 @@ export function declaredInVercelJson(text: string): DeclaredHeader[] {
 }
 
 /**
- * The lines for a host that does not say how it compares names. One with a name in neither of the two forms, as `/caf%c3%a9`,
- * may be for the pages of both, or for none.
+ * The lines for a host that does not say how it compares names. One that is in neither of the two forms, as `/caf%c3%a9`, may
+ * be for the pages of both, or for none.
  */
 const inWrittenForms = (declared: readonly DeclaredHeader[]): DeclaredHeader[] =>
-  declared.flatMap((line) => {
-    const forms = [...new Set(WRITTEN_FORMS.map((write) => write(line.path)))]
-
-    return forms.includes(line.path) ? [line] : forms.map((path): DeclaredHeader => ({ ...line, path, written: line.path, conditional: true }))
-  })
+  declared.flatMap((line) =>
+    isInOneForm(line.path)
+      ? [line]
+      : [...new Set(WRITTEN_FORMS.map((write) => write(line.path)))].map((path) => ({ ...line, path, written: line.path, conditional: true })),
+  )
 
 // ─── One host file ──────────────────────────────────────────────────────────
 
@@ -131,6 +131,8 @@ export interface OwnHostFile {
    * one. Vercel says it, so one `source` is for all, and there the names are as a person reads them.
    */
   addresses: readonly ((path: string) => string)[]
+  /** Whether a page can have this address. */
+  isAddress: (url: string) => boolean
   /** The path of a rule as the host reads it. */
   read: (path: string) => string
   /** The host serves a page at `/a/index.html` and `/a.html` too. Elsewhere those lead to `/a`. */
@@ -159,11 +161,13 @@ function fewestPaths(glob: string, fileNames: boolean): string[] {
 }
 
 const asItIs = (text: string): string => text
+const always = (): boolean => true
 
 /** How the paths of `_headers` and `netlify.toml` are read and written. */
-const splats = (read: OwnHostFile['read'], addresses: OwnHostFile['addresses']) => ({
+const splats = ({ read, addresses, isAddress }: Pick<OwnHostFile, 'read' | 'addresses' | 'isAddress'>) => ({
   read,
   addresses,
+  isAddress,
   pattern: (path: string): RegExp => splatPattern(read(path)),
   parts: (path: string): readonly Parts[] | null => {
     const parts = splatParts(read(path))
@@ -174,8 +178,11 @@ const splats = (read: OwnHostFile['read'], addresses: OwnHostFile['addresses']) 
   exact: splatsOf,
 })
 
+const CLOUDFLARE_SPLATS = splats({ read: cloudflareRulePath, addresses: CLOUDFLARE_FORMS, isAddress: always })
+const OTHER_SPLATS = splats({ read: asItIs, addresses: WRITTEN_FORMS, isAddress: isInOneForm })
+
 export const headersFile = (text: string, dialect: 'cloudflare' | 'portable'): OwnHostFile => ({
-  ...(dialect === 'cloudflare' ? splats(cloudflareRulePath, CLOUDFLARE_FORMS) : splats(asItIs, WRITTEN_FORMS)),
+  ...(dialect === 'cloudflare' ? CLOUDFLARE_SPLATS : OTHER_SPLATS),
   name: '_headers',
   declared: dialect === 'cloudflare' ? declaredInHeadersFile(text) : inWrittenForms(declaredInHeadersFile(text)),
   fileNames: dialect === 'portable',
@@ -187,7 +194,7 @@ export const headersFile = (text: string, dialect: 'cloudflare' | 'portable'): O
 })
 
 export const netlifyTomlFile = (text: string): OwnHostFile => ({
-  ...splats(asItIs, WRITTEN_FORMS),
+  ...OTHER_SPLATS,
   name: 'netlify.toml',
   declared: inWrittenForms(declaredInNetlifyToml(text)),
   fileNames: true,
@@ -204,6 +211,7 @@ export const vercelJsonFile = (text: string): OwnHostFile => ({
   parts: vercelParts,
   startOf: (path) => startOf(path, _readPath),
   addresses: [asItIs],
+  isAddress: always,
   read: asItIs,
   fileNames: true,
   lastWins: true,
@@ -358,10 +366,12 @@ export function readOwnHeaders(plan: SecurityPlan, hostFiles: readonly OwnHostFi
     { glob: '/**', frame: plan.frame, key: '`security.frame`' },
     ...plan.rules.map((rule) => ({ ...rule, key: `\`routeRules[${JSON.stringify(rule.key)}].frame\`` })).reverse(),
   ].map((scope) => ({ ...scope, addresses: addressesOf(first.file, plan.readableBase, scope.glob) }))
-  const kinds = urlKinds([
+  const all = urlKinds([
     ...scopes.flatMap(({ addresses }) => addresses.flatMap((address) => globParts(wholeGlob(address), fileNames))),
     ...framing.flatMap(({ parts }) => parts),
   ])
+  // `null`: too many to compare, which stops the build for a list.
+  const kinds = all === null ? null : all.filter(first.file.isAddress)
   const under = scopes.map((scope): Scope => {
     // The last key that is for a page decides there.
     const urls = (kinds ?? []).filter((url) => scopes.findLast((other) => isUnder(other, url)) === scope)
@@ -602,7 +612,7 @@ function filesTaken({ file }: Paste, scopes: readonly Scope[], printed: readonly
     for (const { path } of rules) {
       if (!/\/(?::\w+|\*)$/.test(path)) continue
       const { path: name, parts, on } = readPath(file, path.replace(/[^/]+$/, 'index.html'))
-      const urls = urlKinds([...parts, ...globs])?.filter((url) => on.test(url))
+      const urls = urlKinds([...parts, ...globs])?.filter((url) => on.test(url) && file.isAddress(url))
       // Too many to look at: a rule of every key then.
       if (urls === undefined) taken.set(name, scopes.map((owner) => ({ url: '', owner })))
       // The last key that is for a page decides there.
@@ -701,7 +711,7 @@ function sharedPaths(file: OwnHostFile, one: ReadPath, other: ReadPath): ReadPat
   const all = both.flatMap(({ globs, paths }) => [...globs.flatMap((glob) => globParts(glob, file.fileNames)), ...paths]).flatMap(file.exact)
 
   // Some are for a little more.
-  return all.map((path) => readPath(file, path)).filter((path) => isInside(path, one) && isInside(path, other))
+  return all.map((path) => readPath(file, path)).filter((path) => file.isAddress(path.path) && isInside(path, one) && isInside(path, other))
 }
 
 /** Say which headers the app's files set for some paths only, on a host where the other paths cannot get ours. */

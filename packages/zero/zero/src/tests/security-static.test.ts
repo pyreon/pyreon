@@ -1182,8 +1182,8 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
 
   it.each([
     ['docs', 'embed', 300],
-    ['@acme', 'docs', 150],
-    ['a b', '@acme', 150],
+    ['@acme', 'c++', 150],
+    ['a b', 'café', 150],
     ['café', 'embed', 150],
   ] as const)('pages under %s and %s: every URL has the headers of the file, and the ones of zero for what the file leaves out', async (docs, embed, runs) => {
     const { random, pick } = seeded(5510)
@@ -1533,11 +1533,23 @@ describe('a build passes only when it is proven that a frame list is on every pa
     expect(await cloudflare(`${own}\n`, { routeRules: { '/café/**': { frame: 'deny' } } }, 'portable')).toBe('built')
   })
 
+  it('an address has each of its names in the same form, and so have the printed lines', async () => {
+    const config: ZeroConfig = { routeRules: { '/café/**': { frame: [PARTNER] } } }
+    for (const [own, path] of [['/:page/a b', '/café/a b'], ['/:page/a%20b', '/caf%C3%A9/a%20b']]) {
+      const text = `${own}\n  Content-Security-Policy: ${CSP}\n`
+      const printed = (await cloudflare(text, config, 'portable')).split('\n\n').slice(1).join('\n\n')
+      expect(parseHeadersFile(printed)).toEqual([{ path, set: [['content-security-policy', `${CSP}; frame-ancestors ${PARTNER}`]], unset: [] }])
+      expect(await cloudflare(`${text}${printed}`, config, 'portable')).toBe('built')
+    }
+  })
+
   it('Cloudflare: a name that has one form is one address, however the line has it', async () => {
+    const config: ZeroConfig = { routeRules: { '/café/**': { frame: [PARTNER] } } }
     const LISTED = `${CSP}; frame-ancestors ${PARTNER}`
     for (const path of ['/café/*', '/caf%C3%A9/*']) {
       const text = `${path.slice(0, -2)}\n  Content-Security-Policy: ${LISTED}\n${path}\n  Content-Security-Policy: ${LISTED}\n`
-      expect([path, await cloudflare(text, { routeRules: { '/café/**': { frame: [PARTNER] } } })]).toEqual([path, 'built'])
+      expect([path, await cloudflare(text, config)]).toEqual([path, 'built'])
+      expect(await cloudflare(`${path}\n  Content-Security-Policy: ${CSP}\n`, config)).toContain(`/caf%C3%A9/*\n  Content-Security-Policy: ${LISTED}`)
     }
   })
 
