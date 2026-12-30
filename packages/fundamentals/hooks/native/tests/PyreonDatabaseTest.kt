@@ -204,7 +204,7 @@ fun testFileBackendKeepsTheFileWhenAWriteFails() {
     try {
         FileDatabaseBackend(dir).insert("notes", PyreonRecord("1"))
         // The write goes to this name first, and cannot.
-        val tmp = File(dir, "notes.json.tmp")
+        val tmp = File(dir, "notes.tmp")
         check(tmp.mkdirs() && File(tmp, "x").createNewFile()) { "setup" }
         val db = FileDatabaseBackend(dir)
         check(!db.insert("notes", PyreonRecord("2"))) { "not saved" }
@@ -438,7 +438,7 @@ fun testEachCollectionHasAFileOfItsOwn() {
     // PyreonDatabaseTests.swift has the same steps. The first three had one file before 0.63, `%0D.json`.
     val dir = tempDbDir("names")
     try {
-        val names = listOf("\u540D", "\u010D", "\r", "\uD83D\uDE00", "\uD83D\uDE01", "my list", "my=0020list", "my%20list", "my\u0420list", "list", "a/b", "a.b")
+        val names = listOf("\u540D", "\u010D", "\r", "\uD83D\uDE00", "\uD83D\uDE01", "my list", "my=0020list", "my%20list", "my\u0420list", "list", "a/b", "a.b", "\u540D".repeat(50))
         val db = FileDatabaseBackend(dir)
         for ((i, name) in names.withIndex()) check(db.insert(name, PyreonRecord("$i"))) { "$name is saved" }
         val relaunched = FileDatabaseBackend(dir)

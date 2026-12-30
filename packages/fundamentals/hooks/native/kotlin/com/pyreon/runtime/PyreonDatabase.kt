@@ -331,7 +331,7 @@ public class FileDatabaseBackend private constructor(
     /** Where this backend stores its collection files. */
     public val directoryFile: File get() = directory
 
-    /** The file of a collection: no other name has it. Mirrors Swift. */
+    /** The file of a collection. No other name has it, but the empty one has that of `_`. Mirrors Swift. */
     private fun fileFor(collection: String): File {
         val file = fileNamed(collection) { String.format("=%04X", it.code) }
         // Before 0.63 two names could have one file, because only the last two digits of a code were in it. It goes to
@@ -460,7 +460,8 @@ public class FileDatabaseBackend private constructor(
     /** Throws when they are not on the disk. Then the file is as it was. */
     private fun write(collection: String, records: List<PyreonRecord>) {
         val target = fileFor(collection)
-        val tmp = File(directory, target.name + ".tmp")
+        // Not longer than the name of the file, which may be as long as the disk allows.
+        val tmp = File(directory, target.nameWithoutExtension + ".tmp")
         try {
             // The app may have deleted it.
             directory.mkdirs()

@@ -225,7 +225,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return base.appendingPathComponent("PyreonDatabase", isDirectory: true)
     }
 
-    /// The file of a collection: no other name has it. Mirrors Kotlin.
+    /// The file of a collection. No other name has it, but the empty one has that of `_`. Mirrors Kotlin.
     private func fileURL(_ collection: String) -> URL {
         let url = fileNamed(collection.utf16.map(UInt32.init)) { String(format: "=%04X", $0) }
         // Before 0.63 two names could have one file, because only the last two digits of a code were in it. It goes to
@@ -236,7 +236,7 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
             try fileManager.moveItem(at: old, to: url)
             return url
         } catch {
-            return old
+            return fileManager.fileExists(atPath: old.path) ? old : url
         }
     }
 

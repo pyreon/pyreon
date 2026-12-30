@@ -343,7 +343,7 @@ enum PyreonDatabaseTests {
     // PyreonDatabaseTest.kt has the same steps. The first three had one file before 0.63, `%0D.json`.
     static func eachCollectionHasAFileOfItsOwn() {
         withDirectory { dir in
-            let names = ["\u{540D}", "\u{010D}", "\r", "\u{1F600}", "\u{1F601}", "my list", "my=0020list", "my%20list", "my\u{0420}list", "list", "../list", "a/b", "a.b"]
+            let names = ["\u{540D}", "\u{010D}", "\r", "\u{1F600}", "\u{1F601}", "my list", "my=0020list", "my%20list", "my\u{0420}list", "list", "../list", "a/b", "a.b", String(repeating: "\u{540D}", count: 50)]
             let db = FileDatabaseBackend(directory: dir)
             for (i, name) in names.enumerated() { expect(db.insert(name, PyreonRecord(id: "\(i)")), "\(name) is saved") }
             let relaunched = FileDatabaseBackend(directory: dir)
