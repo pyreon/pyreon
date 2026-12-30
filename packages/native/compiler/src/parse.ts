@@ -10586,7 +10586,7 @@ function readPath(from: ExprIR, path: readonly DestructureStep[]): ExprIR {
 
 /** Whether a `function` expression reads its own `this`, `arguments` or name, which an arrow would not give it. */
 function functionNeedsOwnBinding(fn: AnyNode): boolean {
-  const ownName = (fn.id as AnyNode | null | undefined)?.name as string | undefined
+  const itsName = (fn.id as AnyNode | null | undefined)?.name as string | undefined
   let found = false
   const visit = (n: unknown, nested: boolean): void => {
     if (found || n === null || typeof n !== 'object') return
@@ -10601,7 +10601,7 @@ function functionNeedsOwnBinding(fn: AnyNode): boolean {
       found = true
       return
     }
-    if (ownName !== undefined && node.type === 'Identifier' && node.name === ownName) {
+    if (itsName !== undefined && node.type === 'Identifier' && node.name === itsName) {
       found = true
       return
     }
