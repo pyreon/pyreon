@@ -31,7 +31,6 @@ ${body}
 }`,
     { target: 'swift' },
   )
-
   return { code: r.code, warnings: [...r.warnings] }
 }
 
