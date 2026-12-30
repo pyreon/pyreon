@@ -123,7 +123,8 @@ it('pass inference sees module helpers, component fields and callback-local over
           for (const expression of [
             {
               kind: 'call',
-              callee: { kind: 'identifier', name: 'step' },
+              // By the name that the module has for it: `step` alone is the one of the chart engine.
+              callee: { kind: 'identifier', name: module.helperFns[0]!.name },
               args: [{ kind: 'literal', value: 1 }],
             },
             { kind: 'identifier', name: 'local' },
