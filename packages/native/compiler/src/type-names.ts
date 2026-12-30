@@ -356,7 +356,8 @@ export function typeNamesOfApp(source: string, filename: string | undefined, tar
   const file = fileAt(source, filename)
   const compiled = index.compiledModules
   if (compiled === undefined) return typeNames(filesFrom([file], index), target)
-  const isOfBuild = index.compiles(file.path)
+  // A caller can count a file to the build that only it has the text of.
+  const isOfBuild = index.compiles(file.path) && index.readModule(file.path) !== undefined
 
   return index.memo(`type-names\0${target}${isOfBuild ? '' : `\0${pathKey(file.path)}`}`, () => {
     const roots = compiled.flatMap((path) => {

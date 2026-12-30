@@ -267,8 +267,13 @@ describe('each type of an app has one native name', () => {
 
   it('a file compiled alone, from memory, has its own types', () => {
     for (const target of TARGETS) {
-      const r = transformOrRefusal(APPS['two names of one file that only differ in such a character']!.files['App.tsx']!, { target })
-      expect(typesIn(r.code!).sort()).toEqual(['Book_', 'Book_input'])
+      for (const [build, name] of [
+        [{}, 'input'],
+        [{ filename: '/not/on/disk/App.tsx', compiledModules: ['/not/on/disk/App.tsx'] }, 'App'],
+      ] as const) {
+        const r = transformOrRefusal(APPS['two names of one file that only differ in such a character']!.files['App.tsx']!, { target, ...build })
+        expect(typesIn(r.code!).sort()).toEqual(['Book_', `Book_${name}`].sort())
+      }
     }
   })
 })
