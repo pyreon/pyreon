@@ -242,7 +242,7 @@ Both subscriber channels are tiered, so a one-field presence check misses single
   - Direct channel: `_d1` (inline) then `_d` (Set). Tracking channel: `_s1` (inline), then `_s` holding a second inline subscriber as a function, then a Set in `_s` (with `_s1 === null`) for 3+.
   - Use `_hasSubscribers(sig)` / `_tierCount` from `@pyreon/reactivity`; inside reactivity use `addSubscriber` / `removeSubscriber` from `tracking.ts`. Never call `.size`/`.delete`/iterate on `_s` directly.
   - `addSubscriber` must stay idempotent, and code adding to the tiers must promote inline occupants first, or a subscriber is stranded. `@pyreon/store` wires field detectors on the first `api.subscribe()`, after components already tracked the field (test: `store/src/tests/subscribe-after-tracked-read.test.ts`).
-  - Fixed readers: `solid-compat`'s `sweepUnusedSignals`, the devtools graph, `createSelector`'s sweep.
+  - Fixed readers: `dropUnused` in the store of `solid-compat`, the devtools graph, `createSelector`'s sweep.
 
 ---
 
