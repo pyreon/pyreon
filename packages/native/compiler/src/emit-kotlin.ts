@@ -216,6 +216,7 @@ import {
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
+import { enterSubmit } from './enter-submit'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import {
   enumBranchesAsString,
@@ -7333,51 +7334,16 @@ function emitKotlinTextField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent
       placeholderAttr && placeholderAttr.value.kind === 'literal'
         ? `, placeholder = { Text(${kotlinStr(String(placeholderAttr.value.value))}) }`
         : ''
-    // G2 — pattern-match onKeyDown={(e) => e.key === 'Enter' && action()}
-    // and pair Compose's `keyboardOptions` (so the IME shows "Done") with
-    // `keyboardActions = KeyboardActions(onDone = { action() })`.
-    const submit = extractEnterSubmitAction(e.attrs)
+    // `keyboardOptions` makes the keyboard show "Done", `keyboardActions` says what it does.
+    const submit = enterSubmit(e.attrs)
     const keyboardArgs = submit
-      ? `, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { ${emitKotlinExpr(submit, indent + 2)} })`
+      ? `, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = ${emitKotlinAction(submit, indent + 2)})`
       : ''
 
     return `TextField(value = ${sig}, onValueChange = { ${sig} = it }${keyboardArgs}${placeholder})`
   }
 
   return emitKotlinGeneric(e, indent)
-}
-
-/**
- * G2 — pattern-match the canonical "submit on Enter" shape:
- *
- *   onKeyDown={(e) => e.key === 'Enter' && action()}
- *
- * Same shape as Swift's helper — see emit-swift.ts:extractEnterSubmitAction
- * for the contract.
- */
-function extractEnterSubmitAction(attrs: AttrIR[]): ExprIR | undefined {
-  const onKey = attrs.find(
-    (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'keydown',
-  )
-  if (!onKey || onKey.handler.kind !== 'arrow') return undefined
-  const arrow = onKey.handler
-  if (arrow.params.length !== 1) return undefined
-  const paramName = arrow.params[0]!
-  const body = arrow.body
-  if (body.kind !== 'logical' || body.op !== '&&') return undefined
-  const left = body.left
-  if (left.kind !== 'comparison' || left.op !== '==') return undefined
-  if (
-    left.left.kind !== 'member' ||
-    left.left.object.kind !== 'identifier' ||
-    left.left.object.name !== paramName ||
-    left.left.property !== 'key'
-  ) {
-    return undefined
-  }
-  if (left.right.kind !== 'literal' || left.right.value !== 'Enter') return undefined
-
-  return body.right
 }
 
 function emitKotlinText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {

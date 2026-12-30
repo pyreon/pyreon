@@ -229,6 +229,7 @@ import {
   exprIsFunctionValued,
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
+import { enterSubmit } from './enter-submit'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import type { EnumTyping, InferenceCtx } from './infer-type'
 import {
@@ -8805,63 +8806,16 @@ function emitSwiftTextField(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent:
         ? swiftStr(String(placeholderAttr.value.value))
         : '""'
     let out = `TextField(${placeholder}, text: $${swiftIdent(signalName)})`
-    // G2 — pattern-match onKeyDown={(e) => e.key === 'Enter' && action()}
-    // and append `.onSubmit { action() }`. Other onKeyDown shapes drop
-    // through silently (the parser already records the event for
-    // future emit; we just don't have a SwiftUI equivalent for them).
-    const submit = extractEnterSubmitAction(e.attrs)
+    const submit = enterSubmit(e.attrs)
     if (submit) {
       const pad = ' '.repeat(indent + 2)
-      out += `\n${pad}.onSubmit { ${emitSwiftExpr(submit, indent + 2)} }`
+      out += `\n${pad}.onSubmit ${emitSwiftAction(submit, indent + 2)}`
     }
 
     return out
   }
   // Fall through to generic emit when the pattern doesn't match.
   return emitSwiftGeneric(e, indent)
-}
-
-/**
- * G2 — pattern-match the canonical "submit on Enter" shape:
- *
- *   onKeyDown={(e) => e.key === 'Enter' && action()}
- *
- * Returns the action expression on match (the right side of `&&`),
- * otherwise undefined. Keeps the pattern STRICT — only fires on:
- *   - `event.name === 'keydown'` (`onKeyDown`)
- *   - handler is a single-param arrow
- *   - body is `LogicalExpression(&&)` where left is `e.key === 'Enter'`
- *     (using the same param name the arrow declared)
- *
- * Any non-matching shape (different key, &&-chains, ternaries, switch)
- * silently falls through — SwiftUI's `.onSubmit` covers exactly this
- * shape and nothing else. Future expansions (Escape → .onCancel) can
- * extend this helper.
- */
-function extractEnterSubmitAction(attrs: AttrIR[]): ExprIR | undefined {
-  const onKey = attrs.find(
-    (a): a is Extract<AttrIR, { kind: 'event' }> => a.kind === 'event' && a.name === 'keydown',
-  )
-  if (!onKey || onKey.handler.kind !== 'arrow') return undefined
-  const arrow = onKey.handler
-  if (arrow.params.length !== 1) return undefined
-  const paramName = arrow.params[0]!
-  const body = arrow.body
-  if (body.kind !== 'logical' || body.op !== '&&') return undefined
-  // left: `<paramName>.key === 'Enter'` (comparison with == after coalesce)
-  const left = body.left
-  if (left.kind !== 'comparison' || left.op !== '==') return undefined
-  if (
-    left.left.kind !== 'member' ||
-    left.left.object.kind !== 'identifier' ||
-    left.left.object.name !== paramName ||
-    left.left.property !== 'key'
-  ) {
-    return undefined
-  }
-  if (left.right.kind !== 'literal' || left.right.value !== 'Enter') return undefined
-
-  return body.right
 }
 
 /**

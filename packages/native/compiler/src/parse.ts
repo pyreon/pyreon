@@ -15,6 +15,7 @@ import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoo
 import { collectArrayBindings, collectCollectionBindings, collectFreshCollectionFunctions, collectHandedOnCollections, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
+import { writeOperatorsAsStatements } from './statement-operators'
 import { desugarGlobalTimers } from './global-timers-desugar'
 import { lowerDateNode } from './date-lowering'
 import { refineParamFloatsFromCallSites } from './call-site-param-floats'
@@ -625,6 +626,7 @@ function parsePyreonClassic(
   const statements = ast.program.body as AnyNode[]
   ctx.constStringLists = new Map([...importedConstStringLists(statements, ctx.source, ctx.filename, ctx.resolution), ...collectConstStringLists(statements)])
   ctx.plainAliases = collectPlainAliases(statements)
+  writeOperatorsAsStatements(ast.program as AnyNode)
   collectObjectTypeAliases(ast.program.body as AnyNode[], ctx)
   // Pre-pass: warn on imports of WEB-ONLY @pyreon/* packages. These render
   // via the DOM / a browser-only library (ECharts, CodeMirror, elkjs,
