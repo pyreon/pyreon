@@ -26,7 +26,7 @@ const Shell = import.meta.env.SSR ? () => null : lazy(() => import('../shell'))
  * `nativeCompat`, here and on the pages: in a project with `pyreon({ compat })`
  * the components of the project run on that layer, and those of Atlas do not.
  */
-export const layout = nativeCompat(() => (
+export const layout = /* @__PURE__ */ nativeCompat(() => (
   <div id="atlas-root">
     <Shell />
   </div>

@@ -6,4 +6,4 @@ import { nativeCompat } from '@pyreon/core'
  * and navigates the router there (see `WorkbenchRoute`), so a mangled link
  * lands on a working page instead of a blank one.
  */
-export default nativeCompat(() => null)
+export default /* @__PURE__ */ nativeCompat(() => null)

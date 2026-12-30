@@ -23,7 +23,7 @@ import { installComponentHmr } from './hot'
 import { title } from 'virtual:atlas/shell'
 import { Workbench, type WorkbenchRoute } from '@pyreon/atlas/ui'
 
-export default nativeCompat(function AtlasShell() {
+export default /* @__PURE__ */ nativeCompat(function AtlasShell() {
   const router = useRouter()
   const current = useRoute()
   const route: WorkbenchRoute = {
