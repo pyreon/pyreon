@@ -45,6 +45,36 @@ public func pyreonSliceIndex(_ d: Double) -> Int {
 }
 
 /**
+ * The last number that the counter of `for (let i = a; i < end; i++)` takes, when `end` is a number that may be broken:
+ * `i < 2.5` ends with 2, `i <= 2.5` too. No turn is run up to a number that is none (`0 / 0`), so that is a number no
+ * counter reaches. `down`: the loop counts down, with `>` or `>=`.
+ */
+public func pyreonLastTurn(_ end: Double, inclusive: Bool, down: Bool = false) -> Int {
+    if end.isNaN { return down ? Int.max : Int.min }
+    if down { return pyreonSliceIndex(inclusive ? end.rounded(.up) : end.rounded(.down) + 1) }
+    return pyreonSliceIndex(inclusive ? end.rounded(.down) : end.rounded(.up) - 1)
+}
+
+/** The first number of such a counter: the next whole one in its direction, or for a number that is none one behind every end. */
+public func pyreonFirstTurn(_ start: Double, down: Bool = false) -> Int {
+    if start.isNaN { return down ? Int.min : Int.max }
+    return pyreonSliceIndex(start.rounded(down ? .down : .up))
+}
+
+/**
+ * How many entries `Array.from({ length: n }, …)` has, how often `repeat(n)` repeats, how long `padEnd(n)` makes a text:
+ * the web cuts a fraction off and reads a number that is none as 0. Swift stops for one below zero, and there is no list
+ * of an infinite length; both are 0 here.
+ */
+public func pyreonLength(_ n: Double) -> Int {
+    n.isInfinite ? 0 : pyreonLength(pyreonSliceIndex(n))
+}
+
+public func pyreonLength(_ n: Int) -> Int {
+    max(0, n)
+}
+
+/**
  * JavaScript's `str.substring(start, end?)`: each bound clamped into `0...length` (a negative bound reads as 0), and
  * the two SWAPPED when `start > end`. Counted in UTF-16 units, like `pyreonSlice` and `.length`.
  */

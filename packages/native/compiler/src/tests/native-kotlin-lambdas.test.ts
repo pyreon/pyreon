@@ -119,7 +119,7 @@ describe('P1 — Kotlin lambda/collection lowerings', () => {
   }
   export function P() { return <Text>{String(band(3.0).length)}</Text> }
 `)
-    expect(r.code).toContain('until Math.ceil(n).toInt()')
+    expect(r.code).toContain('..pyreonLastTurn(n, inclusive = false)')
     expect(r.code).toContain('value = (i).toDouble()')
   })
 })

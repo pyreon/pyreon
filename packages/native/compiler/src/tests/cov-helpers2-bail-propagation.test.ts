@@ -192,7 +192,7 @@ describe('exprReferencesIdent — the less-travelled ExprIR kinds', () => {
   ])('walks a %s without finding a free `el`', (_k, body) => {
     expect(
       transform(rangeApp(body), { target: 'swift' }).code,
-    ).toContain('(0..<n).map({ i in')
+    ).toContain('(0..<Swift.max(0, n)).map({ i in')
   })
 
   it('and STILL finds `el` when it is buried inside one of them', () => {

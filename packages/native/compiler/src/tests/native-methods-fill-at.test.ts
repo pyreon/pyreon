@@ -38,7 +38,7 @@ const COMPUTEDS = `  const created = computed(() => Array(n()).fill(0))
 describe('JS .fill / .at → native idiom', () => {
   it('Swift: fill → Array(repeating:count:); at → bounds-checked Optional', () => {
     const out = transform(SRC(COMPUTEDS), { target: 'swift' }).code
-    expect(out).toContain('Array(repeating: 0, count: n)')
+    expect(out).toContain('Array(repeating: 0, count: pyreonLength(n))')
     expect(out).toContain('private var created: [Int]')
     // at: negative index resolves count + i, bounds-checked → nil; typed T?
     expect(out).toContain('ids.indices.contains')
@@ -50,7 +50,7 @@ describe('JS .fill / .at → native idiom', () => {
 
   it('Kotlin: fill → List(n){v}; at → getOrNull with negative-index resolve', () => {
     const out = transform(SRC(COMPUTEDS), { target: 'kotlin' }).code
-    expect(out).toContain('List((n).toInt()) { 0L }')
+    expect(out).toContain('List(pyreonLength(n)) { 0L }')
     expect(out).toContain('ids.getOrNull(if ((0) < 0) ids.size + (0) else (0))')
     expect(out).toContain('ids.size + (-1)')
     expect(out).not.toContain('.fill(')

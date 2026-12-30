@@ -214,10 +214,10 @@ describe('for-range bounds that are FLOAT-typed are coerced to Int', () => {
     for (let k = props.f; k >= 0; k--) { s += k }
     n.set(s)`, 'props: { f: Float; d: Double }')
     // JS `i < n` trips ceil(n) times for a fractional n
-    expect(code).toContain('for i in 0..<Int(ceil(Double(wide))) {')
-    expect(code).toContain('for j in 0..<Int(ceil(Double(high))) {')
+    expect(code).toContain('for i in stride(from: 0, through: pyreonLastTurn(Double(wide), inclusive: false), by: 1) {')
+    expect(code).toContain('for j in stride(from: 0, through: pyreonLastTurn(Double(high), inclusive: false), by: 1) {')
     // descending starts at floor(f)
-    expect(code).toContain('for k in stride(from: Int(floor(Double(f))), through: 0, by: -1) {')
+    expect(code).toContain('for k in stride(from: pyreonFirstTurn(Double(f), down: true), through: 0, by: -1) {')
   })
 
   it('an INT-typed bound is left exactly as written', () => {
@@ -225,6 +225,6 @@ describe('for-range bounds that are FLOAT-typed are coerced to Int', () => {
     for (let i = 0; i < 4; i++) { s += i }
     n.set(s)`)
     expect(code).toContain('for i in 0..<4 {')
-    expect(code).not.toContain('Int(ceil(Double(4)))')
+    expect(code).not.toContain('Double(4)')
   })
 })

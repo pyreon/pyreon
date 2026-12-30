@@ -228,6 +228,8 @@ import {
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import type { EnumTyping, InferenceCtx } from './infer-type'
+import { kotlinCountLoop } from './kotlin-range'
+import type { RangeBound } from './swift-range'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
 import {
   enumBranchesAsString,
@@ -747,6 +749,23 @@ function kotlinIntArg(e: ExprIR, indent: number): string {
   const lit = intLiteralValue(e)
   if (lit !== undefined) return String(lit)
   return `(${emitKotlinExpr(e, indent)}).toInt()`
+}
+
+/** A bound of a count loop, or a length, for kotlin-range.ts. */
+const kotlinRangeBound = (expr: ExprIR, indent: number): RangeBound => {
+  const type = inferType(expr, _kotlinExprInferCtx)
+  const isFraction = (type.kind === 'number' && type.float === true) || (type.kind === 'typeRef' && (type.name === 'Double' || type.name === 'Float'))
+
+  return { expr, text: emitKotlinExpr(expr, indent), isFraction }
+}
+
+/** How many entries, or turns, a length stands for (`Array(n)`, `repeat(n)`): Kotlin throws for one below zero. */
+function kotlinLength(e: ExprIR, indent: number): string {
+  const written = intLiteralValue(e)
+  if (written !== undefined) return String(Math.max(0, written))
+  const isCount = e.kind === 'member' && (e.property === 'length' || e.property === 'size')
+
+  return isCount ? kotlinIntArg(e, indent) : `pyreonLength(${emitKotlinExpr(e, indent)})`
 }
 
 /**
@@ -3884,41 +3903,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // Canonical count-loop. Step 1 → `F until T` / `F..T` (inclusive);
       // a literal step > 1 appends `step K`. Ranges keep break/continue.
       const pad = ' '.repeat(indent)
-      const fromT = inferType(s.from, _kotlinExprInferCtx)
-      const fromRaw = emitKotlinExpr(s.from, indent)
-      const fromIsFloat =
-        (fromT.kind === 'number' && fromT.float === true) ||
-        (fromT.kind === 'typeRef' && (fromT.name === 'Double' || fromT.name === 'Float'))
-      // A float FROM bound cannot seed an IntRange — `Double downTo Int` does
-      // not resolve, and `0.5..n` is a ClosedFloatingPointRange with an
-      // ambiguous iterator. Int walk by contract (identity for
-      // integral-valued Doubles); descending starts at floor(f), ascending
-      // at ceil(f).
-      const from = fromIsFloat
-        ? s.down === true
-          ? `Math.floor(${fromRaw}).toInt()`
-          : `Math.ceil(${fromRaw}).toInt()`
-        : fromRaw
-      const toT = inferType(s.to, _kotlinExprInferCtx)
-      const toRaw = emitKotlinExpr(s.to, indent)
-      // A Double bound cannot form an IntRange. JS `i < n` trips ceil(n)
-      // times for fractional n (identity for integral); the INCLUSIVE
-      // `i <= n` trips floor(n)+1 — both wrap toInt on the right rounding.
-      const toIsFloat =
-        (toT.kind === 'number' && toT.float === true) ||
-        (toT.kind === 'typeRef' && (toT.name === 'Double' || toT.name === 'Float'))
-      // Descending mirror of the rounding: exclusive `i > n` bottoms out at
-      // floor(n)+1 (the `+ 1` is added in the range below), inclusive `i >= n`
-      // reaches down to ceil(n).
-      const to = toIsFloat
-        ? s.down === true
-          ? s.inclusive === true
-            ? `Math.ceil(${toRaw}).toInt()`
-            : `Math.floor(${toRaw}).toInt()`
-          : s.inclusive === true
-            ? `Math.floor(${toRaw}).toInt()`
-            : `Math.ceil(${toRaw}).toInt()`
-        : toRaw
+      // The counter is a whole number, also from or to a Double: JS `i < n / 2` takes whole numbers all the same.
+      const from = kotlinRangeBound(s.from, indent)
+      const to = kotlinRangeBound(s.to, indent)
       // The counter is an Int local in the body's scope — registering it
       // lets type-gated lowerings coerce (`Tick(value = i)` into a Double
       // field, `bh * i` against a Double). Mirror of the Swift count-loop.
@@ -3928,21 +3915,12 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
       if (hadI) _kotlinExprInferCtx.locals.set(s.item, prevI!)
       else _kotlinExprInferCtx.locals.delete(s.item)
-      // Kotlin `downTo` is inclusive-only — an exclusive descending bound
-      // (`i > n`) shifts to `downTo (n + 1)`.
-      const range =
-        s.down === true
-          ? s.inclusive === true
-            ? `${from} downTo ${to}`
-            : `${from} downTo (${to} + 1)`
-          : s.inclusive === true
-            ? `${from}..${to}`
-            : `${from} until ${to}`
-      const stepPart = s.step !== undefined ? ` step ${emitKotlinExpr(s.step, indent)}` : ''
+      const step = s.step === undefined ? undefined : emitKotlinExpr(s.step, indent)
+      const range = kotlinCountLoop({ from, to, inclusive: s.inclusive === true, down: s.down === true, step })
 
       const rangeLabel = s.label !== undefined ? `${kotlinIdent(s.label)}@ ` : ''
 
-      return `${rangeLabel}for (${kotlinIdent(s.item)} in ${range}${stepPart}) {\n${lines}\n${pad}}`
+      return `${rangeLabel}for (${kotlinIdent(s.item)} in ${range}) {\n${lines}\n${pad}}`
     }
     case 'do-while': {
       const pad = ' '.repeat(indent)
@@ -5056,7 +5034,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             const prev = _kotlinExprInferCtx.locals.get(range.indexParam)
             _kotlinExprInferCtx.locals.set(range.indexParam, { kind: 'number' })
             try {
-              return `(0 until ${emitKotlinExpr(range.lenExpr, indent)}).map({ ${kotlinIdent(range.indexParam)} -> ${emitKotlinExpr(range.body, indent)} })`
+              const length = kotlinRangeBound(range.lenExpr, indent)
+
+              return `(${length.isFraction === true ? `0L until pyreonLength(${length.text})` : `0 until ${length.text}`}).map({ ${kotlinIdent(range.indexParam)} -> ${emitKotlinExpr(range.body, indent)} })`
             } finally {
               if (had) _kotlinExprInferCtx.locals.set(range.indexParam, prev!)
               else _kotlinExprInferCtx.locals.delete(range.indexParam)
@@ -5698,7 +5678,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             // single-char-pad restriction).
             const padArg = e.args[1]
             if (e.args.length === 1)
-              return `${obj}${objDot}${prop}(${kotlinIntArg(e.args[0]!, indent)})`
+              return `${obj}${objDot}${prop}(${kotlinLength(e.args[0]!, indent)})`
             if (
               e.args.length >= 2 &&
               padArg !== undefined &&
@@ -5708,7 +5688,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
               padArg.value !== "'" &&
               padArg.value !== '\\'
             ) {
-              return `${obj}${objDot}${prop}(${kotlinIntArg(e.args[0]!, indent)}, '${padArg.value}')`
+              return `${obj}${objDot}${prop}(${kotlinLength(e.args[0]!, indent)}, '${padArg.value}')`
             }
             break
           }
@@ -5747,7 +5727,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
                 objExpr.callee.name === 'Array' &&
                 objExpr.args.length === 1
               ) {
-                const count = kotlinIntArg(objExpr.args[0]!, indent)
+                const count = kotlinLength(objExpr.args[0]!, indent)
                 return `List(${count}) { ${argExprs[0]!} }`
               }
 
@@ -5962,7 +5942,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           }
           case 'repeat':
             if (e.args.length === 1)
-              return `${obj}${objDot}repeat(${kotlinIntArg(e.args[0]!, indent)})`
+              return `${obj}${objDot}repeat(${kotlinLength(e.args[0]!, indent)})`
             break
           case 'substring':
             // Kotlin's `String.substring` throws for a bound past the end, a negative bound and `start > end`,

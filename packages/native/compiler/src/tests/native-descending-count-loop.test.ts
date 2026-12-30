@@ -103,8 +103,8 @@ function walk(hi: number): number {
   return s
 }
 export function App() { return <Stack><Text>{String(walk(10))}</Text></Stack> }`
-    expect(sw(SRC).code).toContain('to: Int(floor(Double(2.5)))')
-    expect(kt(SRC).code).toContain('downTo (Math.floor(2.5).toInt() + 1)')
+    expect(sw(SRC).code).toContain('through: pyreonLastTurn(Double(2.5), inclusive: false, down: true)')
+    expect(kt(SRC).code).toContain('downTo pyreonLastTurn(2.5, inclusive = false, down = true)')
   })
 
   it('the arcPolygon shape emits BOTH walks with zero warnings on both targets', () => {
@@ -179,22 +179,22 @@ describe('float FROM bound wraps to Int (both directions)', () => {
   it('Kotlin: descending Double FROM floors to Int', () => {
     const r = kt(FLOATFROM)
     expect(r.warnings).toHaveLength(0)
-    expect(r.code).toContain('Math.floor(steps).toInt() downTo 0')
+    expect(r.code).toContain('pyreonFirstTurn(steps, down = true) downTo 0')
   })
   it('Swift: descending Double FROM floors inside the stride', () => {
     const r = sw(FLOATFROM)
     expect(r.warnings).toHaveLength(0)
-    expect(r.code).toContain('stride(from: Int(floor(Double(steps))), through: 0, by: -1)')
+    expect(r.code).toContain('stride(from: pyreonFirstTurn(Double(steps), down: true), through: 0, by: -1)')
   })
   it('Kotlin: ascending Double FROM ceils to Int', () => {
     const r = kt(FLOATFROM_ASC)
     expect(r.warnings).toHaveLength(0)
-    expect(r.code).toContain('Math.ceil(f).toInt() until 9')
+    expect(r.code).toContain('pyreonFirstTurn(f) until 9')
   })
   it('Swift: ascending Double FROM ceils to Int', () => {
     const r = sw(FLOATFROM_ASC)
     expect(r.warnings).toHaveLength(0)
-    expect(r.code).toContain('Int(ceil(Double(f)))..<9')
+    expect(r.code).toContain('stride(from: pyreonFirstTurn(Double(f)), to: 9, by: 1)')
   })
   it.skipIf(!isKotlincAvailable())('Android: the float-FROM walks compile via kotlinc', () => {
     for (const src of [FLOATFROM, FLOATFROM_ASC]) {
