@@ -124,15 +124,6 @@ function isFieldsType(type: TypeIR, ctx: InferenceCtx): boolean {
   return type.kind === 'object' || (type.kind === 'typeRef' && ctx.structs.has(type.name))
 }
 
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
-
-/** `x['name']` as `x.name` where nothing says the type of `x`: most often a row that a library gives to a callback. */
-export function plainField(e: IndexRead, ctx: InferenceCtx): FieldRead | undefined {
-  if (e.key === undefined || !IDENTIFIER.test(e.key) || inferType(e.object, ctx).kind !== 'unknown') return undefined
-
-  return { kind: 'member', object: e.object, property: e.key, ...(e.optional === true ? { optional: true } : {}) }
-}
-
 /** Whether something in a node is read by a known key. Asked once for each node: few files have such a read. */
 const holding = new WeakMap<object, boolean>()
 

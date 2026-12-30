@@ -40,7 +40,7 @@ import {
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
-import { nameFields, nameRowFields, plainField, reportUnknownKey } from './known-keys'
+import { nameFields, nameRowFields, reportUnknownKey } from './known-keys'
 import { EMPTY_OBJECT_LITERAL_WARNING, recordTypeAt } from './record-literal'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -7392,8 +7392,6 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         }
       }
       reportUnknownKey(e, _activeInferCtx, _emitWarnings)
-      const plain = plainField(e, _activeInferCtx)
-      if (plain !== undefined) return emitSwiftExpr(plain, indent)
       // `xs[i]` — Swift arrays share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)

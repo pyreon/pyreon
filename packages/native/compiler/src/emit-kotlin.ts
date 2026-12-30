@@ -43,7 +43,7 @@ import {
 import { CANVAS_SHAPES, isCanvasShape, shapeColorLiteral } from './canvas-shapes'
 import type { GestureEventName } from './gesture-events'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
-import { nameFields, nameRowFields, plainField, reportUnknownKey } from './known-keys'
+import { nameFields, nameRowFields, reportUnknownKey } from './known-keys'
 import { EMPTY_OBJECT_LITERAL_WARNING, recordTypeAt } from './record-literal'
 import {
   lowerWebViewBackNavigation,
@@ -6032,8 +6032,6 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         }
       }
       reportUnknownKey(e, _kotlinExprInferCtx, _emitWarnings)
-      const plain = plainField(e, _kotlinExprInferCtx)
-      if (plain !== undefined) return emitKotlinExpr(plain, indent)
       // `xs[i]` — Kotlin lists share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)

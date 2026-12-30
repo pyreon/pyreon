@@ -146,10 +146,12 @@ export function f(r: R): string { return String((r as any)[a]) + String((r as an
     expect(warnings.join('\n')).toContain('with a key that is only known when the app runs (`r[key]`)')
   })
 
-  it('a field of a value whose type nothing says is the field', () => {
-    const { code } = emit("export function f(rows: any): string { return rows['first'] + rows['content-type'] }")
-    expect(code).toContain('rows.first')
-    expect(code).toContain('rows["content-type"]')
+  it.each([
+    ['the arguments of a comparator', "export function f(rows: Record<string, number>[]): number { return rows.slice().sort((x, y) => (x['count'] ?? 0) - (y['count'] ?? 0)).length }", 'x["count"]'],
+    ['an element of a list of objects', "export function f(h: { r: Record<string, number> }[]): number { return h[0]!.r['count'] ?? 0 }", 'r["count"]'],
+    ['a value of no type', "export function f(rows: any): string { return String(rows['count']) }", 'rows["count"]'],
+  ])('a record whose type is not known at the read keeps its key: %s', (_what, source, read) => {
+    expect(emit(source).code).toContain(read)
   })
 
   it('a key that no field has is named', () => {
