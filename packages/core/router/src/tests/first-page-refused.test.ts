@@ -161,12 +161,15 @@ describe('what comes after', () => {
     expect(again.text()).toBe('ORDERS')
   })
 
-  it('a navigation that is refused as well leaves the error state', async () => {
-    const page = open({ beforeEnter: () => false })
+  it('a navigation that is refused as well leaves the error state, and asks nothing of the first page again', async () => {
+    const guard = vi.fn(() => false)
+    const page = open({ beforeEnter: guard })
     page.show()
     await settle()
-    expect(await page.router.push('/admin')).toBe('cancelled')
+    for (let i = 0; i < 3; i++) expect(await page.router.push('/admin')).toBe('cancelled')
+    await settle()
     expect(page.text()).toBe(BUILT_IN)
+    expect(guard).toHaveBeenCalledTimes(1)
   })
 
   it('a guard that goes on by itself (`push()` and `false`) shows the page it went to, and no error state before', async () => {
@@ -252,6 +255,51 @@ describe('a navigation that starts while the first page is undecided, with nothi
     expect(refusals()).toEqual([])
     // Shown, and the page that the loader ran for.
     expect(ran).toEqual(['loader', 'component'])
+  })
+
+  it('is refused because its guards keep adding more, and so is the first page then: that has an end', async () => {
+    let runs = 0
+    const add = (): void =>
+      void page.router.beforeEach(async () => {
+        runs++
+        await Promise.resolve()
+        add()
+      })
+    const page = open({}, { beforeEach: [() => settle(3)] })
+    add()
+    page.show()
+    await settle(1)
+    expect(await page.router.push('/open')).toBe('cancelled')
+    await settle(20)
+    // Ten rounds each: one guard a round for the navigation, and for the first page all that it has left.
+    expect(runs).toBe(10 + 11 * 10)
+    expect(page.onError).toHaveBeenCalledTimes(2)
+    expect(page.text()).not.toBe('')
+    await settle(20)
+    expect(runs).toBe(120)
+  })
+
+  it.each([1, 12])('is refused before there is a view, %i times: the first page is asked for by the view, once', async (times) => {
+    const guard = vi.fn(() => true)
+    const page = open({ beforeEnter: guard })
+    for (let left = times; left > 0; left--) expect(await page.router.push('/admin')).toBe('cancelled')
+    await settle()
+    expect(guard).not.toHaveBeenCalled()
+    page.show()
+    await settle()
+    expect(page.text()).toBe('ORDERS')
+    expect(guard).toHaveBeenCalledTimes(1)
+    expect(refusals()).toEqual([])
+  })
+
+  it('is refused before there is a view: `isReady()` waits for the first page', async () => {
+    const page = open({ beforeEnter: async () => (await settle(3), true) })
+    const ready = page.router.isReady()
+    expect(await page.router.push('/admin')).toBe('cancelled')
+    await ready
+    expect(ran).toEqual(['loader'])
+    page.show()
+    expect(page.text()).toBe('ORDERS')
   })
 
   it('fails for its caller (a `redirect` function that throws): the first page shows, and nothing is reported', async () => {
