@@ -123,7 +123,7 @@ describe('a prop or a key that hides a function of the platform', () => {
     for (const code of [emit(STORE, 'kotlin'), emit(MODEL, 'kotlin')]) expect(code).toContain('println("max")')
   })
 
-  it('stops the build for Android where the member takes the block that the platform's one takes', () => {
+  it('stops the build for Android where the member takes a block, as the function does', () => {
     const source = (run: string, given: string): string => `export function Bar(props: { text: string; run: ${run} }) {
   return <Button onPress={() => { if (props.text.startsWith('b', 1)) console.log('b') }}>{props.text}</Button>
 }
