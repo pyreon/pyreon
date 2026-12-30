@@ -16,14 +16,31 @@ g.window = {
 }
 
 g.document = { documentElement: {}, querySelector: () => null }
-g.getComputedStyle = () => ({ colorScheme: '' })
+let scheme = ''
+g.getComputedStyle = () => ({ colorScheme: scheme })
+let observed: (() => void) | undefined
 
 g.MutationObserver = class {
+  constructor(tell: () => void) {
+    observed = tell
+  }
   observe(): void {}
 }
 
+/** Writes on `<html>`, which its observer hears in a microtask: one for all writes until then. */
+let told = false
+const writeOnHtml = (declared: string): void => {
+  scheme = declared
+  if (told) return
+  told = true
+  queueMicrotask(() => {
+    told = false
+    observed?.()
+  })
+}
+
 const { computed, effect, effectScope, setContextOwner, signal } = await import('@pyreon/reactivity')
-const { _hydratesAsServed, _inBrowserMode, _osColorMode, _serverModeTag, _setServerMode } = await import('../internal')
+const { _hydratesAsServed, _hydratesNow, _osColorMode, _serverModeTag, _setServerMode } = await import('../internal')
 const { _setSuspenseHydrating } = await import('../suspense')
 const { provideColorMode, systemColorMode, useColorMode } = await import('../color-mode')
 
@@ -62,6 +79,8 @@ function below(provider: () => void): () => 'light' | 'dark' {
 
 afterEach(() => {
   changed?.({ matches: true })
+  scheme = ''
+  observed?.()
 })
 
 describe('the mode while a page hydrates, on a dark system', () => {
@@ -134,11 +153,35 @@ describe('the mode while a page hydrates, on a dark system', () => {
     expect(drawn).toEqual(['dark', 'light'])
   })
 
-  test('what is not on the page of the server can ask for the mode of the browser', async () => {
-    const read = _hydratesAsServed(_osColorMode)
-    const shown = walk(() => part(() => _inBrowserMode(read)))
+  test('a write that is not for the page of the server waits for the mode of the browser', async () => {
+    const mode = systemColorMode()
+    const written: string[] = []
+    walk(() => effect(() => {
+      if (!_hydratesNow()) written.push(mode())
+    }))
+    expect(written).toEqual([])
     await Promise.resolve()
-    expect(shown).toEqual(['dark'])
+    expect(written).toEqual(['dark'])
+    changed!({ matches: false })
+    expect(written).toEqual(['dark', 'light'])
+  })
+
+  test('an effect that writes the mode to <html> does not make the one of the server the scheme of the page', async () => {
+    const mode = systemColorMode()
+    const shown = walk(() => {
+      mode()
+      writeOnHtml('')
+
+      return part(() => {
+        writeOnHtml(mode())
+
+        return mode()
+      })
+    })
+    expect(shown).toEqual(['light'])
+    await new Promise((done) => setTimeout(done))
+    expect(shown).toEqual(['light', 'dark'])
+    expect(scheme).toBe('dark')
   })
 
   test('a part that is only mounted has the mode of the browser', async () => {

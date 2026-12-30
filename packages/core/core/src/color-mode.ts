@@ -70,11 +70,6 @@ export function _servedOr(read: () => ColorMode): ColorMode {
   return _view === 'server' ? pageMode() : read()
 }
 
-/** @internal `read()` with the mode of the browser, also while a page hydrates: for what the server did not write. */
-export function _inBrowserMode<T>(read: () => T): T {
-  return inView('browser', read)
-}
-
 let _afterWalk: Signal<boolean> | null = null
 
 /** Runs the reader again when the walk is over, in a microtask: the browser paints nothing in between. */
@@ -88,6 +83,19 @@ function afterWalk(): void {
     })
   }
   _afterWalk()
+}
+
+/**
+ * Whether a page hydrates right now; the reader runs again when that is over.
+ * For a write that has to wait for the mode of the browser.
+ *
+ * @internal
+ */
+export function _hydratesNow(): boolean {
+  if (!_suspenseHydrating()) return false
+  afterWalk()
+
+  return true
 }
 
 /**
@@ -175,8 +183,12 @@ function systemSignal(): Signal<ColorMode> {
     const update = (): void => s.set(pageScheme() ?? os.peek())
     update()
     os.subscribe(update)
+    // An effect of the app can write the mode to `<html>`. While a page hydrates
+    // that is the server's, which must not be taken for the page's own scheme: wait
+    // until the effect has run again.
+    const changed = (): void => (_afterWalk === null ? update() : queueMicrotask(update))
     // Every environment with `matchMedia` has MutationObserver.
-    new MutationObserver(update).observe(document.documentElement, { attributes: true })
+    new MutationObserver(changed).observe(document.documentElement, { attributes: true })
   }
 
   return s

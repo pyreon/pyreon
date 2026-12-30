@@ -342,21 +342,29 @@ The script looks for the mode in this order:
 | `storageKey` | `'zero-theme'` | The `localStorage` key of the saved choice |
 | `fallback` | `'light'` | The mode when nothing is saved and the browser cannot tell the setting of the device |
 
-`PyreonUI` does not save a choice. If your app has a light and dark switch, save it under the same key, and start your `mode` from it. Otherwise `PyreonUI` replaces the attribute when the app starts:
+`PyreonUI` does not save a choice. If your app has a light and dark switch, save it under the same key, and set your `mode` from it in `onMount`. Otherwise `PyreonUI` replaces the attribute when the app starts:
 
 ```ts title="src/mode.ts"
-import type { ColorModeInput } from '@pyreon/core'
-import { isClient, signal } from '@pyreon/reactivity'
+import { type ColorModeInput, onMount } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 
-const saved = isClient ? localStorage.getItem('zero-theme') : null
+export const mode = signal<ColorModeInput>('system')
 
-export const mode = signal<ColorModeInput>(saved === 'light' || saved === 'dark' ? saved : 'system')
+/** Call it once, in the component that renders `<PyreonUI mode={mode}>`. */
+export function useSavedMode() {
+  onMount(() => {
+    const saved = localStorage.getItem('zero-theme')
+    if (saved === 'light' || saved === 'dark') mode.set(saved)
+  })
+}
 
 export function chooseMode(next: 'light' | 'dark') {
   mode.set(next)
   localStorage.setItem('zero-theme', next)
 }
 ```
+
+The server does not know the saved choice, so the signal starts with `'system'`: the components hydrate in the mode of the server, and the saved one is there before the next paint.
 
 A site that is always dark does not need the script. Write `<html data-theme="dark">` in the HTML and use `mode="dark"`.
 

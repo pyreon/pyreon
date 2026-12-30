@@ -1176,7 +1176,7 @@ Call `useColorMode()` once in the component, and the function it returns where y
 
 While a page from a server hydrates, the mode is the one the server used, so the first render in the browser agrees with the HTML. The mode of the browser follows before the next paint, as an ordinary change. The same holds for a part that hydrates later, for example an island.
 
-A component reads the mode where it can follow it: in JSX, an effect or a `computed`. A plain read in the body of the component runs once, so it gets the mode of the browser at once and can differ from the server's HTML: write `const icon = () => (mode() === 'dark' ? 'moon' : 'sun')`, not `const icon = mode() === 'dark' ? 'moon' : 'sun'`.
+A component reads the mode where it can follow it: in JSX, an effect or a `computed`. A plain read in the body of the component runs once, so it gets the mode of the browser at once and can differ from the server's HTML: write `const icon = () => (mode() === 'dark' ? 'moon' : 'sun')`, not `const icon = mode() === 'dark' ? 'moon' : 'sun'`. This holds for `mode()` itself and not for a `computed` over it: such a value has the mode of the server until the page has hydrated. The change to the mode of the browser is one that `watch(mode, …)` reports too, on every load where the two differ.
 
 Since 0.63. In 0.62 the first render in the browser has the mode of the browser.
 

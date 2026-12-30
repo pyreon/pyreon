@@ -1,6 +1,17 @@
 /** @jsxImportSource @pyreon/core */
-import { type ComponentFn, h, lazy, onMount, Suspense, useColorMode, useContext, type VNodeChild } from '@pyreon/core'
-import { effect } from '@pyreon/reactivity'
+import {
+  type ColorModeInput,
+  type ComponentFn,
+  h,
+  lazy,
+  onMount,
+  Suspense,
+  systemColorMode,
+  useColorMode,
+  useContext,
+  type VNodeChild,
+} from '@pyreon/core'
+import { computed, effect, signal } from '@pyreon/reactivity'
 import { hydrateRoot, onHydrationMismatch } from '@pyreon/runtime-dom'
 import '@pyreon/unistyle'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -87,6 +98,8 @@ afterEach(() => {
   mismatches.length = 0
   setSystem('dark')
   root.removeAttribute('data-theme')
+  root.removeAttribute('data-page')
+  root.style.colorScheme = ''
 })
 
 afterAll(() => {
@@ -218,6 +231,65 @@ describe('a page from the server on a dark system', () => {
 
 describe('the mode on the html element', () => {
   afterEach(() => init({ cssVariables: false }))
+
+  /** Hydrates a light page below `<PyreonUI mode>`, with what is written to `data-theme` on the way. */
+  const hydrated = (view: (text: VNodeChild) => VNodeChild) => {
+    init({ cssVariables: true })
+    const set = vi.spyOn(root, 'setAttribute')
+    const Text: ComponentFn = () => h('p', null, useColorMode())
+    const host = page('<p>light</p>', () => view(h(Text, null)))
+
+    return {
+      host,
+      written: () => set.mock.calls.filter(([name]) => name === 'data-theme').map(([, value]) => value),
+      end: () => set.mockRestore(),
+    }
+  }
+
+  it('waits for a mode that the app computes, and the components hydrate as served', async () => {
+    const { host, written, end } = hydrated((text) => {
+      const system = systemColorMode()
+
+      return h(PyreonUI, { theme, mode: computed(() => system()) }, text)
+    })
+    expect(host.textContent).toBe('light')
+    expect(mismatches).toEqual([])
+    await Promise.resolve()
+    expect(host.textContent).toBe('dark')
+    expect(written()).toEqual(['dark'])
+    end()
+  })
+
+  it.each(['light', 'dark'] as const)('is only the saved choice when that is set in onMount (%s)', async (saved) => {
+    setSystem(saved === 'dark' ? 'light' : 'dark')
+    const { host, written, end } = hydrated((text) => {
+      const mode = signal<ColorModeInput>('system')
+      onMount(() => mode.set(saved))
+
+      return h(PyreonUI, { theme, mode }, text)
+    })
+    expect(mismatches).toEqual([])
+    await Promise.resolve()
+    expect(host.textContent).toBe(saved)
+    expect(written()).toEqual([saved])
+    end()
+  })
+
+  it('an effect of the app that writes the mode there ends with the one of the browser', async () => {
+    const Page: ComponentFn = () => {
+      const mode = useColorMode()
+      mode()
+      root.setAttribute('data-page', 'start')
+      effect(() => void (root.style.colorScheme = mode()))
+
+      return h('p', null, mode)
+    }
+    const host = page('<p>light</p>', Page)
+    expect(host.textContent).toBe('light')
+    await new Promise((done) => requestAnimationFrame(done))
+    expect(host.textContent).toBe('dark')
+    expect(root.style.colorScheme).toBe('dark')
+  })
 
   it('is never the one of the server, and no frame shows its colours', async () => {
     init({ cssVariables: true })

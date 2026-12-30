@@ -10,7 +10,7 @@ import {
 } from '@pyreon/core'
 import {
   _hydratesAsServed,
-  _inBrowserMode,
+  _hydratesNow,
   _osColorMode,
   _showsChildren,
   PortalWrapperContext,
@@ -103,7 +103,11 @@ function autoInit(): void {
 function keepPageInStep(attribute: string, mode: () => ColorMode, applyTheme: () => void): void {
   if (!isClient) return applyTheme()
   // pyreon-lint-disable-next-line pyreon/no-imperative-effect-on-create
-  effect(() => document.documentElement.setAttribute(attribute, mode()))
+  effect(() => {
+    // The script in the head has set the browser's mode before the first paint:
+    // the server's must not replace it while the page hydrates.
+    if (!_hydratesNow()) document.documentElement.setAttribute(attribute, mode())
+  })
   effect(applyTheme)
 }
 
@@ -354,13 +358,7 @@ function PyreonUI(props: PyreonUIProps): VNodeChild {
       ownTheme()
       if (hasThemeEngine()) enrichedTheme()
     }
-    // The script in the head has set the browser's mode before the first paint:
-    // the server's must not replace it while the page hydrates.
-    keepPageInStep(
-      cssVars.attribute,
-      computed(() => _inBrowserMode(resolveMode)),
-      applyTheme,
-    )
+    keepPageInStep(cssVars.attribute, currentMode, applyTheme)
 
     return props.children ?? null
   }

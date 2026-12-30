@@ -65,7 +65,7 @@ export { _copyProp, _liveAttr, _mergePropsExcept, _mergePropsOmit, _pickProps, R
 export { _createVNode } from './h'
 export {
   _hydratesAsServed,
-  _inBrowserMode,
+  _hydratesNow,
   _osColorMode,
   _servedOr,
   _serverModeTag,

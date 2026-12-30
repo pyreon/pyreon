@@ -1,6 +1,6 @@
 import type { VNodeChild, ColorModeInput } from '@pyreon/core'
 import { onMount } from '@pyreon/core'
-import { _hydratesAsServed, _servedOr, _setServerMode } from '@pyreon/core/internal'
+import { _hydratesAsServed, _osColorMode, _servedOr, _setServerMode } from '@pyreon/core/internal'
 import { effect, effectScope, isClient, isServer, signal } from '@pyreon/reactivity'
 import { requestScopedSignal } from '@pyreon/reactivity/request-scope'
 import { mediaFor, setInitThemeReset, setThemeReader } from './color-mode-state'
@@ -11,7 +11,7 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 // ─── Theme system ───────────────────────────────────────────────────────────
 //
 // Provides dark/light/system theme support with:
-// - System preference detection via matchMedia
+// - The system preference, from `@pyreon/core`, which the whole framework follows
 // - Persistent preference via localStorage
 // - No flash of wrong theme (inline script in HTML)
 // - Reactive theme signal for components
@@ -27,19 +27,6 @@ const STORAGE_KEY = 'zero-theme'
  */
 export const colorMode = requestScopedSignal(signal<ColorModeInput>('system'))
 setThemeReader(colorMode)
-
-/**
- * Reactive signal tracking the OS color-scheme preference. Updated by the
- * `matchMedia('(prefers-color-scheme: dark)').change` event registered in
- * `initColorMode`. Components reading `resolvedColorMode()` subscribe to BOTH
- * `colorMode` and this signal, so a user toggling dark mode at the OS level
- * re-renders everything reactively — not just the `<html data-theme>`
- * attribute.
- *
- * SSR default is `_ssrDefault` (mutable via `setSSRColorModeDefault`) so the
- * server-rendered theme can differ from the client's OS preference.
- */
-const _osPrefersDark = signal<boolean>(false)
 
 /**
  * SSR fallback when system preference can't be detected. Default: 'light'.
@@ -62,7 +49,7 @@ function resolve(): 'light' | 'dark' {
   if (t !== 'system') return t
   if (isServer) return _ssrDefault()
 
-  return _osPrefersDark() ? 'dark' : 'light'
+  return _osColorMode()
 }
 
 // On the server the whole framework follows the theme of the request, and the
@@ -71,8 +58,8 @@ _setServerMode(resolve)
 
 /**
  * Reactive read of the resolved theme. Subscribes to `colorMode` (explicit
- * user choice) and — when `colorMode === 'system'` — to `_osPrefersDark`
- * (OS color-scheme preference). Components using `resolvedColorMode()`
+ * user choice) and — when `colorMode === 'system'` — to the OS color-scheme
+ * preference. Components using `resolvedColorMode()`
  * inside JSX / effects / computeds re-render when either changes. While a part
  * of the page hydrates, they get the theme the server rendered it in.
  */
@@ -114,16 +101,13 @@ export function setColorMode(t: ColorModeInput) {
 }
 
 // Refcount + shared-teardown for `initColorMode()`. The first mount runs the
-// real setup (localStorage read + matchMedia listener + effect); subsequent
-// mounts (other ColorModeToggles, or an explicit `initColorMode()` call in a
-// layout alongside `<ColorModeToggle>`) only bump the refcount. Each unmount
-// decrements; when the count returns to 0 the shared teardown runs.
+// real setup (localStorage read + effect); subsequent mounts (other
+// ColorModeToggles, or an explicit `initColorMode()` call in a layout alongside
+// `<ColorModeToggle>`) only bump the refcount. Each unmount decrements; when the
+// count returns to 0 the shared teardown runs.
 //
-// Pre-fix every `initColorMode()` call ran its own `onMount(setup)` — N
-// mounted ColorModeToggles → N matchMedia listeners + N effects, all writing
-// the SAME values to the SAME `document.documentElement.dataset.theme`.
-// Class D event-listener pile-up, real production case for any app with
-// header + footer ColorModeToggle widgets.
+// Without it N mounted ColorModeToggles (header + footer) are N effects, all
+// writing the SAME values to the SAME `document.documentElement.dataset.theme`.
 let _initRefCount = 0
 let _disposeShared: (() => void) | null = null
 
@@ -137,9 +121,8 @@ setInitThemeReset(() => {
 
 function _setupShared(): () => void {
   // SSR guard: only ever called from `onMount` (browser-only), but make the
-  // browser-only contract explicit so `localStorage` / `document` /
-  // `window.matchMedia` below can never run server-side. Returns a no-op
-  // disposer on the server.
+  // browser-only contract explicit so `localStorage` / `document` below can
+  // never run server-side. Returns a no-op disposer on the server.
   if (isServer) return () => {}
   // Read persisted preference
   try {
@@ -154,19 +137,7 @@ function _setupShared(): () => void {
   // Apply to document
   applyThemeToDocument(resolvedColorMode())
 
-  // Watch for system preference changes. Seed the signal from the
-  // current media-query state, then update reactively on each OS
-  // preference flip. Components reading `resolvedColorMode()` pick up the
-  // change automatically (they subscribe to `_osPrefersDark` when
-  // `colorMode === 'system'`).
-  const mq = window.matchMedia('(prefers-color-scheme: dark)')
-  _osPrefersDark.set(mq.matches)
-  function onChange(e: MediaQueryListEvent) {
-    _osPrefersDark.set(e.matches)
-  }
-  mq.addEventListener('change', onChange)
-
-  // Re-apply when theme signal changes — updates data-theme + favicons.
+  // Re-apply when the theme or the system changes — updates data-theme + favicons.
   //
   // Created in its OWN scope: `_setupShared` runs inside the first
   // ColorModeToggle's `onMount`, where an effect would be owned by THAT toggle
@@ -189,19 +160,16 @@ function _setupShared(): () => void {
     }
   }))
 
-  return () => {
-    mq.removeEventListener('change', onChange)
-    scope.dispose()
-  }
+  return () => scope.dispose()
 }
 
 /**
  * Initialize the theme system. Safe to call multiple times — uses a
  * mount-based refcount so multiple `<ColorModeToggle>` instances (or
  * `<ColorModeToggle>` plus an explicit `initColorMode()` in your layout) share
- * a SINGLE matchMedia listener + effect.
+ * a SINGLE effect.
  *
- * Reads from localStorage, listens for system preference changes.
+ * Reads the choice from localStorage and keeps `<html>` in the resolved theme.
  */
 export function initColorMode() {
   onMount(() => {
@@ -212,8 +180,8 @@ export function initColorMode() {
     // Leak-class D diagnostic — emit per refcount++. Net (acquire -
     // release) = currently-mounted ColorModeToggle count; should be
     // bounded by the user's UI shape. Steady-state monotonic growth
-    // signals the refcount guard regressed (every mount registers a
-    // fresh listener again).
+    // signals the refcount guard regressed (every mount makes a fresh
+    // effect again).
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('theme.initRefAcquire')
 
     return () => {
