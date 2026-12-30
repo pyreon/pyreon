@@ -1,5 +1,5 @@
 /** What the build writes into the files of an app (`solid-reads.ts` in `@pyreon/vite-plugin`), for `@pyreon/solid-compat/internal`. */
-import { _rp, h, makeReactiveProps, type Props, type VNode, type VNodeChild } from '@pyreon/core'
+import { _child, _rp, h, makeReactiveProps, type Props, type VNode, type VNodeChild } from '@pyreon/core'
 import { computed } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { _liveSpread } from '@pyreon/runtime-dom'
@@ -18,11 +18,24 @@ type Source = Props | (() => Props)
 export interface Spread {
   source: Source
   element: typeof spreadElement
-  props: (props: Props) => Props
+  props: typeof spreadProps
+  /** On a component of Pyreon, see `_place`. */
+  isPlacer?: true
 }
 
 /** What the build makes of `{...props}` and `{...props()}`: `_spread0={_spread(props)}`. */
-export const _spread = (source: Source): Spread => ({ source, element: spreadElement, props: (props) => mergeProps(...sourcesOf(props)) as Props })
+export const _spread = (source: Source): Spread => ({ source, element: spreadElement, props: spreadProps })
+
+/** The same on a component of Pyreon. */
+export const _placed = (source: Source): Spread => ({ ..._spread(source), isPlacer: true })
+
+/** The props of a component. `isPlaced`: live children become a function to place on the page. */
+function spreadProps(named: Props, isPlaced: boolean): Props {
+  const props = mergeProps(...sourcesOf(named)) as Props
+  if (!isPlaced || !Object.getOwnPropertyDescriptor(props, 'children')?.get) return props
+
+  return mergeProps(props, { children: _child(() => props.children) })
+}
 
 /** The attributes in the order they are written: objects for the named ones and for `{...props}`, a function for `{...props()}`. */
 function sourcesOf(props: Props): Source[] {

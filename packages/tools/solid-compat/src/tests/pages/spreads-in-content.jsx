@@ -5,12 +5,14 @@ import { Dynamic } from 'solid-js/web'
 export const log = []
 const [n, setN] = createSignal(1)
 const values = () => ({ title: 't' + n(), ...(n() === 3 ? { class: 'three' } : {}) })
+
 const Field = (props) => {
   onMount(() => log.push('made ' + props.name))
   onCleanup(() => log.push('gone ' + props.name))
 
   return <input name={props.name} title={props.title} class={props.class} data-names={Object.keys(props).join(' ')} data-has={'class' in props} />
 }
+
 const Box = (props) => <p>{props.children}</p>
 const Kids = (props) => { const kids = children(() => props.children); return <p>{kids()}</p> }
 const Handed = (props) => <Field name="handed" {...props.of} />

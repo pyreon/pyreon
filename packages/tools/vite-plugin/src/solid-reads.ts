@@ -18,7 +18,9 @@ type Spread = Extract<JSXAttributeItem, { type: 'JSXSpreadAttribute' }>
 /** What the edits call, from the layer. */
 const HELPERS = {
   live: '_$live',
+  place: '_$place',
   spread: '_$spread',
+  placed: '_$placed',
   cond: '_$cond',
   kids: '_$kids',
   on: '_$on',
@@ -28,7 +30,8 @@ const HELPERS = {
 
 /** The name that a condition gets its tests by. It is a parameter, so one inside another is no conflict. */
 const TEST = '_$test'
-const RUNTIME = '@pyreon/solid-compat/internal'
+const LAYER = '@pyreon/solid-compat'
+const RUNTIME = `${LAYER}/internal`
 
 export interface SolidReads {
   edits: TextEdit[]
@@ -43,12 +46,18 @@ export function solidReads(module: ModuleSyntax, isDev: boolean): SolidReads {
   const found: Jsx[] = []
   const scopeOf = new Map<Node, Scope>()
   const namespaces = new Set<string>()
+  const pyreons = new Set<string>()
   const scopes = trackScopes()
   new Visitor({
     ...scopes.visitor,
     ImportDeclaration(node) {
       scopes.visitor.ImportDeclaration?.(node)
-      for (const sp of node.specifiers) if (sp.type === 'ImportNamespaceSpecifier') namespaces.add(sp.local.name)
+      const from = node.source.value
+      const isPyreon = from.startsWith('@pyreon/') && !from.startsWith(LAYER)
+      for (const { type, local } of node.specifiers) {
+        if (type === 'ImportNamespaceSpecifier') namespaces.add(local.name)
+        if (isPyreon) pyreons.add(local.name)
+      }
     },
     JSXElement(node) {
       found.push(node)
@@ -62,9 +71,9 @@ export function solidReads(module: ModuleSyntax, isDev: boolean): SolidReads {
   const rule = new Rule(namespaces, onceMarks(code))
   const text = new Wraps(code)
   for (const jsx of found) {
-    const isPart = isComponent(jsx)
-    if (jsx.type === 'JSXElement') attributes(jsx, isPart, rule, text, scopeOf.get(jsx) as Scope)
-    children(jsx, isPart, rule, text)
+    const part = isComponent(jsx) ? (pyreons.has(ownerOf(jsx)) ? 'place' : 'live') : undefined
+    if (jsx.type === 'JSXElement') attributes(jsx, part, rule, text, scopeOf.get(jsx) as Scope)
+    children(jsx, part, rule, text)
   }
 
   const edits = text.edits()
@@ -264,25 +273,34 @@ function isComponent(jsx: Jsx): boolean {
   return name.type === 'JSXMemberExpression' || (name.type === 'JSXIdentifier' && !/^[a-z]/.test(name.name))
 }
 
-function attributes(jsx: JSXElement, isPart: boolean, rule: Rule, text: Wraps, scope: Scope): void {
+/** The variable that a tag begins with: `UI` of `<UI.Button>`. */
+function ownerOf(jsx: Jsx): string {
+  if (jsx.type === 'JSXFragment') return ''
+  let { name } = jsx.openingElement
+  while (name.type === 'JSXMemberExpression') name = name.object
+
+  return name.type === 'JSXIdentifier' ? name.name : ''
+}
+
+function attributes(jsx: JSXElement, part: Part | undefined, rule: Rule, text: Wraps, scope: Scope): void {
   let spreads = 0
   let directives = 0
   for (const item of jsx.openingElement.attributes) {
     if (item.type === 'JSXSpreadAttribute') {
-      if (isLiveSpread(item.argument, rule)) spread(item, spreads++, rule, text)
+      if (isLiveSpread(item.argument, rule)) spread(item, spreads++, rule, text, part === 'place' ? 'placed' : 'spread')
       continue
     }
-    const directive = isPart ? undefined : directiveOf(item, text)
+    const directive = part ? undefined : directiveOf(item, text)
     if (directive) use(item, directive, directives++, text)
-    else if (isPart) partAttribute(item, rule, text, scope)
+    else if (part) partAttribute(item, rule, text, scope)
     else elementAttribute(item, rule, text, scope)
   }
 }
 
 /** Read by the runtime, at its place among the attributes. */
-function spread(item: Spread, at: number, rule: Rule, text: Wraps): void {
+function spread(item: Spread, at: number, rule: Rule, text: Wraps, as: 'spread' | 'placed'): void {
   const isCall = rule.isLive(item.argument)
-  text.replace(item.start, text.textOf(item).indexOf('...') + item.start + 3, `_spread${at}={${text.helper('spread')}(${isCall ? '() => ' : ''}(`)
+  text.replace(item.start, text.textOf(item).indexOf('...') + item.start + 3, `_spread${at}={${text.helper(as)}(${isCall ? '() => ' : ''}(`)
   text.after(item.end - 1, '))')
 }
 
@@ -359,16 +377,22 @@ function reference(value: Node, text: Wraps, scope: Scope): void {
   } else text.around(value, '(_$el) => { const _$ref = (', `); ${call} }`)
 }
 
-/** A prop of a component: a getter when it is live. */
-function prop(value: Node, rule: Rule, text: Wraps): void {
-  if (rule.isLive(value)) live(value, rule, text, true)
+/**
+ * What a component gets for something live: a getter, or a function to `place` on the page. That is how Pyreon's compiler writes
+ * the only expression between the tags, so a component of Pyreon may read its children once.
+ */
+type Part = 'live' | 'place'
+
+/** A prop of a component. */
+function prop(value: Node, rule: Rule, text: Wraps, as: Part = 'live'): void {
+  if (rule.isLive(value)) live(value, rule, text, as)
   else if (rule.isMadeWithReads(value)) text.around(value, `${text.helper('live')}(() => (`, '))')
 }
 
-/** What is read at `value` as a function, for a component as a getter. */
-function live(value: Node, rule: Rule, text: Wraps, isGetter: boolean): void {
-  const getter = isGetter ? `${text.helper('live')}(` : ''
-  const end = isGetter ? ')' : ''
+/** What is read at `value` as a function, for a component `as` what it gets. */
+function live(value: Node, rule: Rule, text: Wraps, as?: Part): void {
+  const getter = as ? `${text.helper(as)}(` : ''
+  const end = as ? ')' : ''
   const tests = testsIn(value, rule)
   if (tests.length === 0) {
     text.around(value, `${getter}() => (`, `)${end}`)
@@ -406,20 +430,21 @@ function isShown(child: JSXChild): boolean {
   return child.type !== 'JSXExpressionContainer' || child.expression.type !== 'JSXEmptyExpression'
 }
 
-function children(jsx: Jsx, isPart: boolean, rule: Rule, text: Wraps): void {
+/** `part`: what a component gets for an expression that is alone between its tags. */
+function children(jsx: Jsx, part: Part | undefined, rule: Rule, text: Wraps): void {
   const shown = jsx.children.filter(isShown)
   const [only] = shown
-  if (isPart && only && shown.length === 1) {
-    if (only.type === 'JSXExpressionContainer') prop(only.expression, rule, text)
+  if (part && only && shown.length === 1) {
+    if (only.type === 'JSXExpressionContainer') prop(only.expression, rule, text, part)
     else if (rule.isMadeWithReads(only)) text.around(only, `{${text.helper('live')}(() => (`, '))}')
 
     return
   }
-  if (isPart && jsx.type === 'JSXElement' && jsx.closingElement && rule.hasMadeWithReads(jsx.children)) {
+  if (part && jsx.type === 'JSXElement' && jsx.closingElement && rule.hasMadeWithReads(jsx.children)) {
     // All of it: the component gets one list.
     text.around({ start: jsx.openingElement.end, end: jsx.closingElement.start }, `{${text.helper('kids')}(() => <>`, '</>)}')
   }
   for (const child of shown) {
-    if (child.type === 'JSXExpressionContainer' && rule.isLive(child.expression)) live(child.expression, rule, text, false)
+    if (child.type === 'JSXExpressionContainer' && rule.isLive(child.expression)) live(child.expression, rule, text)
   }
 }

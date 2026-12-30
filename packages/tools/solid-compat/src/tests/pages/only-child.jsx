@@ -6,6 +6,7 @@ export const log = []
 const [n, setN] = createSignal(1)
 const [open, setOpen] = createSignal(true)
 const Ctx = createContext('no context')
+
 const Kid = (props) => {
   log.push('body ' + props.of)
   createEffect(() => log.push(props.of + ' sees ' + n()))
@@ -13,8 +14,10 @@ const Kid = (props) => {
 
   return <b>{props.of} {useContext(Ctx)}<input name={props.of} /></b>
 }
+
 const Around = (props) => <Ctx.Provider value="around">{props.children}</Ctx.Provider>
 const Box = (props) => <em>{props.children}</em>
+
 const Once = (props) => {
   const { children } = props
 

@@ -14,7 +14,7 @@
  * compiler ABI and stay on the main `@pyreon/core` entry.
  */
 export { _isFlowControl } from '@pyreon/reactivity/internal'
-export { _appComponent, _renderAppComponent } from './app-component'
+export { _appComponent, _childrenToPlace, _renderAppComponent } from './app-component'
 export { _resetAsyncWarning } from './async'
 export { WRITTEN_CHECKED } from './checked'
 export { _hostVNode } from './compat-shared'

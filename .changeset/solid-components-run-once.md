@@ -3,6 +3,8 @@
 "@pyreon/vite-plugin": minor
 "@pyreon/lint": patch
 "@pyreon/kinetic": patch
+"@pyreon/styler": patch
+"@pyreon/core": patch
 "@pyreon/create-zero": patch
 "@pyreon/reactivity": patch
 ---

@@ -58,7 +58,7 @@ export const useTheme = () => useContext(ThemeContext)
 
 ## Without `nativeCompat`
 
-In Solid mode a component runs once without it too, and everything of Pyreon works in its body. The rest of this section is about the other layers.
+In Solid mode a component runs once without it too, and everything of Pyreon works in its body. Read `props.children` in the JSX there, as in Solid: with `h('p', null, props.children)` the page keeps the first value of `{count()}`, because a component without the mark gets a live prop. One with the mark, and each component that you import from a `@pyreon/` package, gets a function that it can place. The rest of this section is about the other layers.
 
 The layer treats the component as one of the other framework. Its body runs again when the component around it renders again, and in React and Preact mode also when a signal changes that the body reads:
 

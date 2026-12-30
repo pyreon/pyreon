@@ -2,7 +2,7 @@
 import { type ComponentFn, createContext, For as PyreonFor, h, nativeCompat, onMount as onPyreonMount, onUnmount, provide, Show as PyreonShow, useContext, type VNode, type VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { query, queryAll } from '@pyreon/test-utils'
-import { batch, createEffect, createSignal, onCleanup, onMount, render } from '../index'
+import { batch, createEffect, createSignal, Dynamic, mergeProps, onCleanup, onMount, render, splitProps } from '../index'
 import { jsx } from '../jsx-runtime'
 
 let page: HTMLElement
@@ -71,6 +71,28 @@ describe('a marked component in the JSX of a Solid app', () => {
     expect(text()).toBe('<div>2</div><div><b>a</b></div><div>yes</div>')
     setOn(false)
     expect([text(), log.at(-1)]).toEqual(['<div>2</div><div></div><div>no</div>', 'gone a'])
+  })
+
+  it('shows the children of a spread as they are now, by whatever way they come', () => {
+    const [n, setN] = createSignal(1)
+    const Once = nativeCompat((props: { title?: string; children?: VNodeChild }) => h('p', { title: props.title }, props.children))
+    type Kids = { children?: VNodeChild }
+    const cards = {
+      spread: (props: Kids) => <Once {...props} />,
+      split: (props: Kids) => { const [, rest] = splitProps(props, []); return <Once {...rest} /> },
+      merged: (props: Kids) => { const all = mergeProps({ title: 'all' }, props); return <Once {...all} /> },
+      called: (props: Kids) => <Once {...mergeProps(() => props)} />,
+      dynamic: (props: Kids) => <Dynamic component={Once} {...props} />,
+      'under other children': (props: Kids) => <Once {...props}>{n() * 10}</Once>,
+    }
+    for (const [name, Card] of Object.entries(cards)) {
+      setN(1)
+      stop = render(() => <Card>{n() % 2 ? <Kid name={`odd ${n()}`} /> : n()}</Card>, page)
+      const [first] = [page.textContent, setN(2)]
+      expect([name, first, page.textContent]).toEqual(name === 'under other children' ? [name, '10', '20'] : [name, 'odd 1', '2'])
+      stop()
+    }
+    expect(log.filter((line) => line.startsWith('gone'))).toHaveLength(5)
   })
 
   it('gets several children as a list', () => {

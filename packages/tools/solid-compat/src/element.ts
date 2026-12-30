@@ -143,10 +143,11 @@ export type LiveChildren = (() => VNodeChild) & { [REACTIVE_PROP]?: true; isList
 
 /**
  * `<Rows>{items().map(…)}</Rows>`: a component of Pyreon gets the only expression between its tags in the form that Pyreon's compiler
- * gives it, a function to place on the page. As a live prop it would stay as it is now in one that reads its children once.
+ * gives it, a function to place on the page. As a live prop it would stay as it is now in one that reads its children once. The
+ * build does it by itself for a component that is imported from Pyreon (`_place`), and here it is done for one with the mark.
  */
-function toPlace(type: ComponentFn, children: Given['children']): Given['children'] {
-  if (typeof children !== 'function' || !isNativeCompat(type) || 'isOfLayer' in type) return children
+function toPlace(children: Given['children']): Given['children'] {
+  if (typeof children !== 'function') return children
   const { [REACTIVE_PROP]: isLive, isList } = children as LiveChildren
 
   return isLive && !isList ? (_child(children as LiveChildren) as VNodeChild) : children
@@ -155,20 +156,21 @@ function toPlace(type: ComponentFn, children: Given['children']): Given['childre
 /** `jsx()` without the note for development. */
 export function element(type: string | ComponentFn | symbol, { children, ...rest }: Given, key?: string | number | null): VNode {
   const props = rest as Props
+  if (type === Suspense && isHeld()) return h(Suspense, { ...props, children: h(Awaits, { children }) } as never)
   const spread = props._spread0 as Spread | undefined
+  if (key != null) props.key = key
+  let made: VNode
   if (typeof type === 'function') {
-    if (type === Suspense && isHeld()) return h(Suspense, { ...props, children: h(Awaits, { children }) } as never)
-    if (children !== undefined) props.children = toPlace(type, children)
-    if (key != null) props.key = key
+    const isPlacer = (isNativeCompat(type) && !('isOfLayer' in type)) || !!spread?.isPlacer
+    if (children !== undefined) props.children = isPlacer ? toPlace(children) : children
     // `h()` looks at the names. The expression around it does not follow them: the component does, by what it reads.
-    const made = runUntracked(() => h(toCompatComponent(type), spread ? spread.props(props) : props))
-    // A prop like any other in Solid. The renderer would keep an old component for it.
-    made.key = null
-
-    return made
+    made = runUntracked(() => h(toCompatComponent(type), spread ? spread.props(props, isPlacer && children === undefined) : props))
+  } else {
+    const content = children === undefined ? [] : Array.isArray(children) ? children.map(ownChild) : [ownChild(children)]
+    made = spread && typeof type === 'string' ? spread.element(type, props, content) : h(type, elementProps(type, props), ...content)
   }
-  const content = children === undefined ? [] : Array.isArray(children) ? children.map(ownChild) : [ownChild(children)]
-  if (spread && typeof type === 'string') return spread.element(type, props, content)
+  // `key` is a prop like any other in Solid. The renderer would keep what an old description with the same key has made.
+  made.key = null
 
-  return h(type, elementProps(type, props), ...content)
+  return made
 }

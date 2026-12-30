@@ -14,6 +14,7 @@
  */
 import { isNativeCompat } from './compat-marker'
 import { h } from './h'
+import { REACTIVE_PROP } from './props'
 import type { ComponentFn, Props, VNodeChild } from './types'
 
 type Adapt = (component: never) => unknown
@@ -57,6 +58,17 @@ export function _setAppComponent(name: string, wrap: Adapt | null): void {
   // Here and not above: an app without a layer does not carry the question.
   adapt = wrap && ((component) => (typeof component === 'function' && !isNativeCompat(component) ? wrap(component) : component))
   layer = name
+}
+
+/**
+ * The children in `props`, for a component that hands them on with `h()`. What stands between tags is a function already, or an
+ * element. A layer like the one for Solid gives them as a live prop: a value that is read here would stay as it is now, so what
+ * comes back is a function that reads it on the page.
+ */
+export function _childrenToPlace(props: Props): VNodeChild {
+  const live = adapt && (Object.getOwnPropertyDescriptor(props, 'children')?.get as ((() => VNodeChild) & { [REACTIVE_PROP]?: true }) | undefined)
+
+  return live && live[REACTIVE_PROP] ? () => live() : (props.children as VNodeChild)
 }
 
 /** Dev only: the name the loaded layer gave, for messages. */

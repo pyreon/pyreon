@@ -91,6 +91,17 @@ describe('the edits', () => {
     expect(/ref=\{(.*)\} \/>/.exec(edited(code))?.[1]).toBe(expected)
   })
 
+  it.each([
+    ['import { SkipLink } from "@pyreon/a11y"; const A = () => <SkipLink to={a()}>{a()}</SkipLink>', '<SkipLink to={_$live(() => (a()))}>{_$place(() => (a()))}</SkipLink>'],
+    ['import * as UI from "@pyreon/ui"; const A = () => <UI.Box.Row>{a() ? b : c}</UI.Box.Row>', '<UI.Box.Row>{_$place(() => (a() ? b : c))}</UI.Box.Row>'],
+    ['import { Box } from "@pyreon/ui"; const A = () => <Box><p onClick={a().b} /></Box>', '<Box>{_$live(() => (<p onClick={a().b} />))}</Box>'],
+    ['import { Box } from "@pyreon/ui"; const A = (props) => <Box {...props} />', '<Box _spread0={_$placed((props))} />'],
+    ['import { Dynamic } from "@pyreon/solid-compat/web"; const A = () => <Dynamic>{a()}</Dynamic>', '<Dynamic>{_$live(() => (a()))}</Dynamic>'],
+    ['import { Box } from "./pyreon"; const A = () => <Box>{a()}</Box>', '<Box>{_$live(() => (a()))}</Box>'],
+  ])('a component of Pyreon gets one child as a function: %s', (code, expected) => {
+    expect(/=> (<.*>)$/m.exec(edited(code))?.[1]).toBe(expected)
+  })
+
   it('import what they call at the end, and nothing when they call nothing', () => {
     expect(edited('export const it = <p>{a()}</p>')).toBe('export const it = <p>{() => (a())}</p>')
     expect(edited('export const it = <Kid of={a()} />').split('\n')[1]).toBe("import { _live as _$live } from '@pyreon/solid-compat/internal'")
