@@ -37,7 +37,7 @@
 
 import type { GeneratedFile } from '../emit/writer'
 import { SourceFile } from '../emit/writer'
-import type { IrDocument, IrNote, Reach } from './ir'
+import type { IrDocument, IrNote, OperationReach } from './ir'
 import type { PluginName, ResolvedConfig } from './config'
 import { collectRefNames, operationTypes } from './walk'
 import { modelIdent, operationIdent } from './naming'
@@ -63,7 +63,7 @@ export interface LathePluginEmitContext extends LathePluginSetupContext {
   /** The final document, after every transform. Frozen. */
   readonly doc: IrDocument
   /** Per-operation native reach, keyed by operation id. */
-  readonly reach: ReadonlyMap<string, { reach: Reach; reason?: string | undefined }>
+  readonly reach: ReadonlyMap<string, OperationReach>
   /**
    * What the BUILT-IN emitters produced this run — to import from it, or to
    * avoid its paths. Earlier plugins' files are listed too.

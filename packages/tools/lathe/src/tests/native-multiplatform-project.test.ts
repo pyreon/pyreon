@@ -132,7 +132,7 @@ describe('#4952.2: the native components are valid JSX element types', () => {
     const { errors, result } = typecheckSpec('4952-jsx', TEXT, ISSUE_CONFIG, { native: true, extra: { 'App.tsx': APP } })
     expect(errors).toEqual([])
     expect(result.files.find((f) => f.path === 'items.native.tsx')?.contents).toContain(
-      'export function ListItemsData(props: { children: (data: Items | undefined) => VNodeChild }): VNodeChild {',
+      'export function ListItemsData(props: { children: (data: Items | undefined, error: Error | undefined, refetch: () => void) => VNodeChild }): VNodeChild {',
     )
   }, TYPECHECK_BUDGET.timeout)
 
@@ -180,7 +180,7 @@ export function App() {
     const bare = module
       .replace("import type { VNodeChild } from '@pyreon/core'\n", '')
       .replace('=> VNodeChild }): VNodeChild {', '=> unknown }) {')
-      .replace('return (() => props.children(__q.data())) as VNodeChild', 'return () => props.children(__q.data())')
+      .replace(/return \((\(\) => props\.children\(.*\))\) as VNodeChild/, 'return $1')
     expect(bare).not.toContain('VNodeChild')
     for (const target of ['swift', 'kotlin'] as const) {
       const now = transform(module, { target })

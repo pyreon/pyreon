@@ -25,7 +25,7 @@ import {
   type IrDocument,
   type IrOperation,
   type IrType,
-  type Reach,
+  type OperationReach,
 } from "../core/ir";
 import { hookOf, propKey } from "../core/naming";
 import { bodyArg, byTag, endpointSpec, isMutation, tagFile } from "./client";
@@ -44,7 +44,7 @@ export const DOCS_DIR = "docs";
 export interface DocsOptions {
   /** Per-operation native reach, from the same analysis the CLI reports. */
   reach?:
-    | ReadonlyMap<string, { reach: Reach; reason?: string | undefined }>
+    | ReadonlyMap<string, OperationReach>
     | undefined;
   /** Whether the run emitted hooks, which decides if the usage snippet shows one. */
   hasQueries: boolean;
@@ -249,6 +249,7 @@ function tagPage(
 
     lines.push(`- **Reach** — ${reachLabel(info)}`);
     if (info?.reason) lines.push(`  - ${prose(info.reason)}`);
+    if (info?.leftOut) lines.push(`  - ${prose(leftOutText(info.leftOut))}`);
     if (!isStreamOnly(op))
       lines.push(`- **Response** — ${typeCell(op.response)}`);
     if (op.stream) {
@@ -447,10 +448,15 @@ function sample(type: IrType): string {
 }
 
 function reachLabel(
-  info: { reach: Reach; reason?: string | undefined } | undefined,
+  info: OperationReach | undefined,
 ): string {
   if (!info) return "web";
   return info.reach === "web+native" ? "web · iOS · Android" : "web only";
+}
+
+/** An operation that reaches native, but not with every parameter. */
+function leftOutText(names: readonly string[]): string {
+  return `On iOS and Android its component does not send ${names.map((n) => `\`${n}\``).join(", ")}.`;
 }
 
 function countReach(

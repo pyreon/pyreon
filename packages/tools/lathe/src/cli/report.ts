@@ -291,6 +291,12 @@ function projectLines(
       body.push(...hang(`      ${t.warn(`${t.sym('warn')} web-only`)}  `, `${plural(ids.length, 'operation')}: ${preview(ids)}`, width))
       body.push(...hang('        ', reason, width, t.dim))
     }
+    const partly = [...result.reach].filter(([, r]) => r.leftOut !== undefined)
+    if (partly.length > 0) {
+      const each = partly.map(([id, r]) => `${id} (${plural(r.leftOut!.length, 'parameter')})`)
+      body.push(...hang(`      ${t.warn(`${t.sym('warn')} partly`)}  `, `${plural(partly.length, 'operation')}: ${preview(each)}`, width))
+      body.push(...hang('        ', 'optional parameters the native component does not send; the comment above each component names them and what to use instead.', width, t.dim))
+    }
     sections.push({
       label: 'native reach',
       summary: `${ok} of ${plural(reaches.length, 'operation')}${grouped.size > 0 ? t.dim(`${b}${reaches.length - ok} web-only`) : ''}`,

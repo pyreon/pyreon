@@ -103,7 +103,7 @@ const MODULES = ['notes.native.tsx', 'ops.native.tsx'] as const
 
 describe('a write is a native MUTATION component', () => {
   it('reaches native, and a write it cannot lower says why in spec terms', () => {
-    for (const op of ['listNotes', 'createNote', 'renameNote', 'deleteNote', 'logout']) {
+    for (const op of ['listNotes', 'createNote', 'renameNote', 'deleteNote', 'logout', 'search']) {
       expect(out.reach.get(op), op).toEqual({ reach: 'web+native' })
     }
     const reason = (op: string): string | undefined => {
@@ -112,7 +112,6 @@ describe('a write is a native MUTATION component', () => {
     }
     expect(reason('upload')).toContain('sends a JSON body only')
     expect(reason('exportCsv')).toContain('`text/csv`')
-    expect(reason('search')).toContain('required query parameter `q`')
     expect(reason('dropDoc')).toContain('path parameter `json`')
     expect(reason('noteExists')).toContain('has no native component')
     // The stale claim is gone from every reason.
@@ -140,7 +139,10 @@ describe('a write is a native MUTATION component', () => {
     const ops = mod('ops.native.tsx')
     expect(ops).toContain('useMutation<unknown, Error, {}>(logout.mutation())')
     expect(ops).toContain('props.children(() => __m.mutate({}), __m.isPending(), __m.error())')
-    for (const blocked of ['UploadMutation', 'ExportCsvMutation', 'SearchMutation', 'DropDocMutation', 'NoteExistsMutation']) {
+    // A query parameter is a prop that is read when the trigger fires.
+    expect(ops).toContain('export function SearchMutation(props: { q: string; children:')
+    expect(ops).toContain('__m.mutate({ query: { q: props.q } })')
+    for (const blocked of ['UploadMutation', 'ExportCsvMutation', 'DropDocMutation', 'NoteExistsMutation']) {
       expect(ops).not.toContain(blocked)
     }
   })

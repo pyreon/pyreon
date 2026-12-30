@@ -24,7 +24,7 @@ import {
   noteSeverity,
   type IrNote,
   type IrNoteSeverity,
-  type Reach,
+  type OperationReach,
 } from "../core/ir";
 import { OUTPUT_MANIFEST, orphanedPaths } from "../core/output-manifest";
 import {
@@ -569,7 +569,7 @@ export interface JsonProject {
   removed: string[];
   stale: string[];
   dryRun: boolean;
-  reach: Record<string, { reach: Reach; reason?: string }>;
+  reach: Record<string, OperationReach>;
   notes: Array<IrNote & { severity: IrNoteSeverity }>;
   verify: ReturnType<typeof verifyNative>;
   changes: SurfaceChange[];

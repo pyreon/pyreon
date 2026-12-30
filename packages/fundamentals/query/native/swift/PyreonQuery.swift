@@ -481,6 +481,7 @@ public final class PyreonQuery<T>: PyreonLiveQuery, PyreonShownQuery {
         isPending = false
         queryKey = key
         data = cache.lookup(key, as: T.self)?.value
+        error = nil // the old key's
         cache.rekey(self, key: key)
     }
 
