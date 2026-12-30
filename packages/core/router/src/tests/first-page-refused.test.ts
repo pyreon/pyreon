@@ -1,6 +1,6 @@
 /**
  * The first page is refused, and there is no page to stay on (#5495): the route's error state shows, never a blank
- * page. One rule for every way a first navigation ends with nothing shown (`endFirst` in router.ts).
+ * page. One rule for every way a first navigation ends with nothing shown (`endNavigation` in router.ts).
  */
 import { h } from '@pyreon/core'
 import { resetScope } from '@pyreon/reactivity'
@@ -118,7 +118,7 @@ describe.each([
     page.show()
     start(page.router)
     await settle()
-    expect(page.text()).toBe('ERROR [Pyreon Router] The page was refused')
+    expect(page.text()).toBe('ERROR [Pyreon] The page was refused')
     expect(errorComponent).toHaveBeenCalledTimes(1)
   })
 
@@ -193,6 +193,19 @@ describe('what comes after', () => {
     expect(refusals()).toEqual([])
   })
 
+  it('a redirect of the first page to one whose `redirect` function throws: its error shows, reported once', async () => {
+    const failure = new Error('no such tenant')
+    const page = open(
+      { beforeEnter: () => '/tenant', errorComponent: (props) => `ERROR ${(props.error as Error).message}` },
+      { routes: [{ path: '/tenant', component: () => 'TENANT', redirect: thrower(() => failure) as () => string }] },
+    )
+    page.show()
+    await settle()
+    expect(page.text()).toBe('ERROR no such tenant')
+    expect(page.onError).toHaveBeenCalledTimes(1)
+    expect(refusals()).toEqual([])
+  })
+
   it('a first page after a reset that is refused shows the error state as well', async () => {
     let isOpen = true
     const page = open({ beforeEnter: () => isOpen })
@@ -251,6 +264,68 @@ describe('a navigation that starts while the first page is undecided, with nothi
     await settle(20)
     expect(page.text()).toBe('ERROR stock is down')
     expect(page.onError).toHaveBeenCalledTimes(1)
+  })
+
+  describe('when the app is shown again', () => {
+    /** The visitor is at `/account`, and the last provider has left the page. */
+    async function away() {
+      const first = vi.fn(() => true)
+      const state = { isOpen: true, isFound: true }
+      const guard = vi.fn(async () => (await settle(5), state.isOpen))
+      const loader = async () => state.isFound || notFound()
+      const page = open({ beforeEnter: first }, { routes: [{ path: '/account', component: () => 'ACCOUNT', beforeEnter: guard, loader }] })
+      page.show()
+      await settle()
+
+      return { ...page, state, first, guard, leave: () => cleanups.pop()!() }
+    }
+
+    it.each([
+      ['approves', true, 'ACCOUNT'],
+      ['refuses', false, BUILT_IN],
+    ])('is refused: the page at the address is asked for, and %s', async (_name, isOpen, shown) => {
+      const page = await away()
+      expect(await page.router.push('/account')).toBe('committed')
+      page.leave()
+      page.state.isOpen = isOpen
+      page.first.mockClear()
+      page.guard.mockClear()
+      page.show()
+      await settle(1)
+      expect(await page.router.push('/admin')).toBe('cancelled')
+      await settle(20)
+      expect(page.text()).toBe(shown)
+      expect(page.first).not.toHaveBeenCalled()
+      expect(page.guard).toHaveBeenCalledTimes(2)
+    })
+
+    it('is refused: a page that was not found is looked for again', async () => {
+      const page = await away()
+      page.state.isFound = false
+      await page.router.push('/account')
+      page.leave()
+      page.state.isFound = true
+      page.show()
+      await settle(1)
+      await page.router.push('/admin')
+      await settle(20)
+      expect(page.text()).toBe('ACCOUNT')
+    })
+
+    it('is refused before that: nothing is asked for until then', async () => {
+      const page = await away()
+      await page.router.push('/account')
+      page.leave()
+      page.guard.mockClear()
+      expect(await page.router.push('/admin')).toBe('cancelled')
+      await settle()
+      expect(page.guard).not.toHaveBeenCalled()
+      page.state.isOpen = false
+      page.show()
+      await settle()
+      expect(page.text()).toBe(BUILT_IN)
+      expect(page.guard).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('a redirect of the first page that is over leaves the page alone that shows since', async () => {

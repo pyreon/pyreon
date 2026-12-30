@@ -51,8 +51,8 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
   const isAlive = _lifeOf(router)
   const at = path.peek()
   // Refused (`null`: or a navigation is still on its way, or out of this document), or the data comes after a navigation.
-  const isHeld = (): boolean =>
-    isAlive() && (gate.peek() ? (failure.peek()?.isRefused ?? failure.peek() === null) : !hasData && router._busy() > 0 && lacksData(router))
+  const isHeld = (): boolean | undefined =>
+    isAlive() && (gate.peek() ? failure.peek() === null || failure.peek()?.isRefused : !hasData && router._busy() > 0 && lacksData(router))
   // Nothing is on the screen when the markup is not of a page: a text that says that the app loads.
   // pyreon-lint-disable-next-line pyreon/no-dom-in-setup, pyreon/no-window-in-ssr -- called by a client entry, never during a render
   const isDrawn = document.querySelector('[data-pyreon-router-view]:not(:empty)') !== null
@@ -65,8 +65,8 @@ export async function _beforeHydration(router: RouterInstance, hasData: boolean)
       await new Promise<void>((resolve) => {
         const look = (): void => void (isHeld() || resolve())
         // The signals are the router's own, so this ends with it.
-        gate.subscribe(look)
         failure.subscribe(look)
+        // Every navigation counts itself there when it starts, and last of all when it ends.
         router._loadingSignal.subscribe(look)
       })
     }

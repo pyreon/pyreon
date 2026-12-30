@@ -263,13 +263,13 @@ describe('a navigation of the app goes first', () => {
     expect(loads).toHaveBeenCalledOnce()
   })
 
-  it('it ends in an error: the error page of its target is shown, reported once', async () => {
+  it('it ends in an error: that is reported once, and the page of the router is loaded', async () => {
     const { router, onError } = await left('/other')
     const pushed = router.push('/broken')
     const again = put(view(router))
     await expect(pushed).resolves.toBe('cancelled')
     await settle()
-    expect(again.text()).toBe('the error page of /broken')
+    expect(again.text()).toBe('other')
     expect(onError).toHaveBeenCalledOnce()
     await router.push('/orders')
     expect(again.text()).toBe('orders: three')
