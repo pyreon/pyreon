@@ -354,6 +354,50 @@ describe('a navigation that starts while the first page is undecided, with nothi
       expect(page.text()).toBe('ACCOUNT')
     })
 
+    describe.each([
+      ['was refused', () => false, BUILT_IN],
+      ['had failed', thrower(() => failure), BUILT_IN],
+      ['had sent the document to another site', () => 'https://login.example.com/report.pdf', ''],
+    ])('the first page %s before the provider left', (_first, answer, shown) => {
+      it.each([
+        ['is refused', '/admin', 0],
+        ['fails', '/stock', 1],
+      ])('%s: the page is asked for, and shows', async (_name, address, errors) => {
+        vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+        const guard = vi.fn<() => unknown>(answer)
+        const page = open({ beforeEnter: guard as never }, { routes: further })
+        page.show()
+        await settle()
+        expect(page.text()).toBe(shown)
+        cleanups.pop()!()
+        // One while nobody shows the router, and one that is on its way when the next provider comes.
+        await page.router.push(address)
+        guard.mockReset().mockReturnValue(true)
+        page.onError.mockClear()
+        const pushed = page.router.push(address)
+        page.show()
+        expect(await pushed).toBe('cancelled')
+        await settle()
+        expect(page.text()).toBe('ORDERS')
+        expect(guard).toHaveBeenCalledTimes(1)
+        expect(page.onError).toHaveBeenCalledTimes(errors)
+      })
+    })
+
+    it('is refused beside a page that shows its own error: that stays', async () => {
+      const loader = vi.fn(async () => thrower(() => failure)())
+      const page = open({ beforeEnter: () => true, loader, errorComponent: () => 'ERROR OF ORDERS' })
+      page.show()
+      await settle()
+      cleanups.pop()!()
+      page.show()
+      await settle()
+      expect([page.text(), loader.mock.calls.length]).toEqual(['ERROR OF ORDERS', 2])
+      expect(await page.router.push('/admin')).toBe('cancelled')
+      await settle()
+      expect([page.text(), loader.mock.calls.length]).toEqual(['ERROR OF ORDERS', 2])
+    })
+
     it('is refused before that: nothing is asked for until then', async () => {
       const page = await away()
       await page.router.push('/account')

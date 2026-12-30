@@ -3216,6 +3216,9 @@ export function createRouter<TNames extends string = string>(
       router._destroyed = false
       // A navigation since has shown a page already.
       if (!initialGate.peek()) return
+      // How the page ended when the last provider left is not how it starts now.
+      initialError.set(null)
+      isLeaving = false
       // A reset that waits loads the page itself, and counts how often. One of the app that is on its way (`push()`, then
       // the provider) goes first, too: when nothing is shown at its end, `endNavigation` does this.
       if (!router._onIdle && _navGen === _idleGen) void router._visit()
