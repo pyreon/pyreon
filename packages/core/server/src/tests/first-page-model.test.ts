@@ -124,6 +124,9 @@ it('random first pages end where their answers lead', async () => {
       visit(`/${to}`)
     }
     await later(400)
+    // The client loads the code for a `notFound()` when it needs it, and no clock of a test waits for that.
+    await vi.dynamicImportSettled()
+    await later(40)
     const found = complaints(app, container, drawn, steps.length)
     visit('/e?next=1')
     await later(40)
