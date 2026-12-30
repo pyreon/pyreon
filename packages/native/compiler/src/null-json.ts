@@ -71,8 +71,8 @@ export function typeNullsOfJson(e: ExprIR): void {
   else if (e.kind === 'object' && (e.spreads?.length ?? 0) === 0) {
     e.fields = e.fields.filter((f) => nilOf(f.value) !== 'undefined')
     for (const { value } of e.fields) {
-      if (nilOf(value) === 'null') optionalLiteralCasts.has(value) || optionalLiteralCasts.set(value, { kind: 'union', branches: [{ kind: 'boolean' }, { kind: 'null' }] })
-      else typeNullsOfJson(value)
+      if (nilOf(value) !== 'null') typeNullsOfJson(value)
+      else if (!optionalLiteralCasts.has(value)) optionalLiteralCasts.set(value, { kind: 'union', branches: [{ kind: 'boolean' }, { kind: 'null' }] })
     }
   }
 }
