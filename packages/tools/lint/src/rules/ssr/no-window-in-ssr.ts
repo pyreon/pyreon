@@ -414,6 +414,14 @@ export const noWindowInSsr: Rule = {
 
       return false
     }
+    // What a test for the server leaves to the browser: `b` in `isServer ? a : b`
+    // and `if (isServer) a else b`, and in `isServer || b`.
+    const browserBranches: any[] = []
+    const noteBrowserBranch = (test: any, other: any): void => {
+      if (other && isNegatedTypeofExpr(test)) browserBranches.push(other)
+    }
+    const inBrowserBranch = (node: any): boolean =>
+      browserBranches.some(({ start, end }) => node.start >= start && node.end <= end)
     // Per-function counter of how many typeofGuardDepth bumps were
     // contributed by early-return guards inside this function — popped on
     // function exit to keep the depth balanced.
@@ -626,6 +634,7 @@ export const noWindowInSsr: Rule = {
         // visit (not function enter) so `typeofBoundConsts` is already
         // populated by any `const isBrowser = …` above this if.
         else if (isEarlyReturnTypeofGuard(node)) noteEarlyReturnGuardVisit()
+        else noteBrowserBranch(node.test, node.alternate)
       },
       'IfStatement:exit'(node: any) {
         if (testIsTypeofGuard(node.test)) typeofGuardDepth--
@@ -639,6 +648,7 @@ export const noWindowInSsr: Rule = {
       // code patterns.
       ConditionalExpression(node: any) {
         if (testIsTypeofGuard(node.test)) typeofGuardDepth++
+        else noteBrowserBranch(node.test, node.alternate)
       },
       'ConditionalExpression:exit'(node: any) {
         if (testIsTypeofGuard(node.test)) typeofGuardDepth--
@@ -654,6 +664,7 @@ export const noWindowInSsr: Rule = {
       // both, and bound consts can't change within one `&&` subtree.
       LogicalExpression(node: any) {
         if (node.operator === '&&' && testIsTypeofGuard(node.left)) typeofGuardDepth++
+        else if (node.operator === '||') noteBrowserBranch(node.left, node.right)
       },
       'LogicalExpression:exit'(node: any) {
         if (node.operator === '&&' && testIsTypeofGuard(node.left)) typeofGuardDepth--
@@ -783,7 +794,7 @@ export const noWindowInSsr: Rule = {
       Identifier(node: any) {
         if (safeDepth > 0 || typeofGuardDepth > 0 || inTypeofExpr > 0 || inTsTypePos > 0) return
         if (skipPropertyNodes.has(node)) return
-        if (!BROWSER_GLOBALS.has(node.name)) return
+        if (!BROWSER_GLOBALS.has(node.name) || inBrowserBranch(node)) return
         // Skip identifiers shadowed by a parameter of the same name —
         // `function push(location)` inside: every `location` refers to the
         // parameter, not `window.location`.

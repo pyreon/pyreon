@@ -69,16 +69,6 @@ describe('pyreon/consistent-signal-read — form: called (default)', () => {
       `disabled={busy()}`,
     ],
     [
-      '<Show when>',
-      `const open = signal(false)\nexport const A = () => <Show when={open}><i /></Show>`,
-      `when={open()}`,
-    ],
-    [
-      '<For each>',
-      `const items = signal([1])\nexport const A = () => <For each={items} by={(x) => x}>{(x) => <i>{x}</i>}</For>`,
-      `each={items()}`,
-    ],
-    [
       'class object',
       `const on = signal(false)\nexport const A = () => <div class={{ active: on }} />`,
       `{ active: on() }`,
@@ -139,6 +129,17 @@ describe('pyreon/consistent-signal-read — form: called (default)', () => {
     expect(
       flagged(`const pick = signal(0)\nexport const A = () => <Picker getValue={pick} />`),
     ).toEqual([{ fixable: false, text: 'pick' }])
+  })
+
+  it.each([
+    ['For', 'each', `<For each={items} by={(x) => x}>{(x) => <i>{x}</i>}</For>`],
+    ['Show', 'when', `<Show when={items}><i /></Show>`],
+    ['Match', 'when', `<Switch><Match when={items}><i /></Match></Switch>`],
+  ])('reports <%s %s> without a fix (a package built without the compiler needs the signal)', (_, prop, jsx) => {
+    const [found, ...others] = lint(`${HEAD}const items = signal([1])\nexport const A = () => ${jsx}`)
+    expect(others).toEqual([])
+    expect(found!.fix).toBeUndefined()
+    expect(found!.message).toContain(`\`${prop}={items()}\` is read once`)
   })
 
   // The compiler reads a bare signal inside a function nested in JSX on every
