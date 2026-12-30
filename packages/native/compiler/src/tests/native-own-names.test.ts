@@ -145,7 +145,7 @@ export function App() { const ${name} = newest(0); return <Button onPress={() =>
 function add(key: string): number { ${name}.set(key, 1); return ${name}.size }
 export function App() { return <Text>{add('a')}</Text> }
 `,
-      (name) => `function ${name}(): Map<string, number> { return new Map() }
+      (name) => `function ${name}(): Map<string, number> { return new Map<string, number>() }
 function count(): number { const all = ${name}(); all.set('a', 1); return all.size }
 export function App() { return <Text>{count()}</Text> }
 `,
