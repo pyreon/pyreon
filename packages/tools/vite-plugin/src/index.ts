@@ -76,6 +76,7 @@ import { scriptControls } from './script-controls'
 import { createAppScriptFilter } from './store-hmr'
 import {
   detectPlain,
+  jsStringLiteral,
   type CollapsibleSite,
   scanCollapsibleSites,
   transformDeferInline,
@@ -1771,7 +1772,7 @@ const EXPORT_COMPONENT_RE =
  */
 function hmrFooter(moduleId: string, hasSignals: boolean): string {
   // Build the HMR footer
-  const escapedId = JSON.stringify(moduleId)
+  const escapedId = jsStringLiteral(moduleId)
   const lines: string[] = []
 
   if (hasSignals) {
@@ -2074,8 +2075,7 @@ function renderIslandsRegistry(registry: Map<string, IslandDecl[]>, enabled: boo
     if (hydrate === 'never' || !loaderAbsPath) continue
     if (seen.has(name)) continue
     seen.add(name)
-    // JSON.stringify gives proper escaping for both name (object key) and path.
-    entries.push(`  ${JSON.stringify(name)}: () => import(${JSON.stringify(loaderAbsPath)}),`)
+    entries.push(`  ${jsStringLiteral(name)}: () => import(${jsStringLiteral(loaderAbsPath)}),`)
   }
 
   return [
