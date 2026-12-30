@@ -1,6 +1,6 @@
 import type { Computed, Signal } from '@pyreon/reactivity'
 import { batch, computed, getCurrentScope, setCurrentScope, signal, untrack } from '@pyreon/reactivity'
-import { byId, idSet, listById, withWrites } from './by-id'
+import { atEndOfUpdate, byId, forget, idSet, listById, withWrites } from './by-id'
 import { computeEdgeGeometry } from './edge-geometry'
 import { getEffectiveDimensions } from './edges'
 import { computeLayout } from './layout'
@@ -105,17 +105,24 @@ export function createFlow<TData = Record<string, unknown>>(
   // a drag writes the whole list at every step, and one node of it has moved.
   const absPosCache = new Map<string, Computed<XYPosition>>()
   const edgeGeometryCache = new Map<string, Computed<EdgeGeometry | null>>()
+  const idsLeft = atEndOfUpdate(() => {
+    // What follows others goes first, so nobody follows those any more.
+    forget(edgeGeometryCache, edgeItems.index)
+    forget(absPosCache, nodeItems.index)
+    for (const known of [nodeItems, measured, selectedNodeSet]) known.forget(nodeItems.index)
+    for (const known of [edgeItems, selectedEdgeSet]) known.forget(edgeItems.index)
+  })
   const nodeItems = listById<FlowNode<TData>>(
     [...initialNodes],
     (n) => n.id,
     (a, b) => a.hidden === b.hidden && a.parentId === b.parentId,
-    (live) => sweepCache(absPosCache, live),
+    idsLeft.ask,
   )
   const edgeItems = listById<FlowEdge>(
     edgesWithIds,
     (e) => e.id ?? '',
     () => false,
-    (live) => sweepCache(edgeGeometryCache, live),
+    idsLeft.ask,
   )
   const nodes = nodeItems.list
   const edges = edgeItems.list
@@ -131,10 +138,8 @@ export function createFlow<TData = Record<string, unknown>>(
   // measured size wins over the fallback but NOT over an explicit `node.width` /
   // `node.height`; happy-dom / SSR have no layout so the map stays empty there
   // and the explicit-or-default path is used (unit tests are unaffected).
-  const measurements: Signal<Map<string, NodeMeasurement>> = withWrites(
-    signal(new Map<string, NodeMeasurement>()),
-    () => measured.allChanged(),
-  )
+  const allMeasurements = signal(new Map<string, NodeMeasurement>())
+  const measurements: Signal<Map<string, NodeMeasurement>> = withWrites(allMeasurements, () => measured.allChanged())
   const measured = byId((id) => measurements.peek().get(id))
 
   // The ONE effective-dimensions rule (explicit → measured → 150×40 default),
@@ -151,8 +156,10 @@ export function createFlow<TData = Record<string, unknown>>(
   }
 
   // Track selected state separately for O(1) lookups
-  const { ids: selectedNodeIds, has: isNodeSelected } = idSet()
-  const { ids: selectedEdgeIds, has: isEdgeSelected } = idSet()
+  const selectedNodeSet = idSet()
+  const selectedEdgeSet = idSet()
+  const { ids: selectedNodeIds, has: isNodeSelected } = selectedNodeSet
+  const { ids: selectedEdgeIds, has: isEdgeSelected } = selectedEdgeSet
 
   // ── Computed ─────────────────────────────────────────────────────────────
 
@@ -176,7 +183,7 @@ export function createFlow<TData = Record<string, unknown>>(
   // (`recompute` early-returns on `_disposed`). `mountComponent` restores the
   // PREVIOUS scope after setup (not null), so thunk-time creation inside a
   // parent's mount can see a live scope; the detach makes the instance-owned
-  // lifecycle hold regardless. The instance owns disposal (sweep + `dispose()`).
+  // lifecycle hold regardless. The instance owns disposal (`idsLeft` + `dispose()`).
   function detachedComputed<V>(create: () => Computed<V>): Computed<V> {
     const prev = getCurrentScope()
     setCurrentScope(null)
@@ -184,16 +191,6 @@ export function createFlow<TData = Record<string, unknown>>(
       return create()
     } finally {
       setCurrentScope(prev)
-    }
-  }
-
-  /** Ends the computeds of the ids that have left the graph. `dispose()` ends the others. */
-  function sweepCache<V>(cache: Map<string, Computed<V>>, live: ReadonlyMap<string, unknown>): void {
-    for (const [id, c] of cache) {
-      if (!live.has(id)) {
-        c.dispose()
-        cache.delete(id)
-      }
     }
   }
 
@@ -1896,6 +1893,7 @@ export function createFlow<TData = Record<string, unknown>>(
     for (const u of unsubSelection) u()
     unsubViewport()
     for (const u of unsubVersion) u()
+    idsLeft.stop()
     edgesChangeListeners.clear()
     selectionListeners.clear()
     viewportListeners.clear()
@@ -1980,7 +1978,7 @@ export function createFlow<TData = Record<string, unknown>>(
 
   const tellMeasured = (id: string): void =>
     batch(() => {
-      measurements.trigger()
+      allMeasurements.trigger()
       measured.changed(id)
     })
 

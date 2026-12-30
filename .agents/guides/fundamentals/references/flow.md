@@ -12,11 +12,12 @@
 
 ## Reactivity
 
-- Each node mounts once. What a graph knows by id (nodes, edges, selection, measured sizes) is one signal per id, written by the write itself (`src/by-id.ts`: `nodes` and `edges` are signals whose `set` compares the new list with the last one). So a step of a drag costs the moved node and its edges, however large the graph is, and a read in the middle of a batch is up to date. Never go back to a `computed` per id over the whole list: it asks every id at every write. Locked by `src/tests/by-id.test.tsx`, which counts evaluations for 10 and 100 nodes.
+- Each node mounts once. What a graph knows by id (nodes, edges, selection, measured sizes) is one signal per id, written by the write itself (`src/by-id.ts`: `nodes` and `edges` are signals whose `set` compares the new list with the last one). So a step of a drag writes and evaluates only what belongs to the moved node and its edges (the list itself is still copied), and a read in the middle of a batch is up to date. Never go back to a `computed` per id over the whole list: it asks every id at every write. Locked by `src/tests/by-id.test.tsx`, which counts evaluations for 10 and 100 nodes.
 - `<For>` over the nodes follows `_nodeRows()`: it runs when a node came, went, moved in the list, or changed `hidden` or `parentId`, and not when one was dragged. A new field that decides which rows are shown or their order belongs into the `isSameRow` of `listById` in `src/flow.ts`.
 - Selection: public `isNodeSelected`/`isEdgeSelected`, bulk `selectNodes`. A rubber-band commit is one Set write.
 - Edge geometry is memoized per edge (`_edgeGeometry`; compute fn in `src/edge-geometry.ts`).
-- The computeds per id (edge geometry, absolute position) are cached on the instance, created detached from any scope, disposed when their id leaves the graph and in `instance.dispose()`. Locked by `src/tests/drag-fanout.test.tsx`.
+- The computeds per id (edge geometry, absolute position) are cached on the instance, created detached from any scope, and disposed in `instance.dispose()`. Locked by `src/tests/drag-fanout.test.tsx`.
+- An id that leaves the graph is forgotten at the end of that update (`idsLeft` in `src/flow.ts`), and only while nobody follows it: an id that leaves and comes back in one batch keeps its row, so its signals and computeds must stay the ones the row follows. A new map per id belongs into `idsLeft` too.
 - History snapshots are shallow array copies (`structuredClone` throws on function-valued `data`).
 - MiniMap, Controls, selection box and helper lines mount once and patch in place. Node measurement shares one ResizeObserver.
 

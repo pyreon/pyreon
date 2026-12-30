@@ -1,11 +1,11 @@
 /**
  * Nodes and edges are followed id by id (by-id.ts): a write reaches the readers of
- * the ids it changed, and costs the same number of evaluations in a graph of any size.
+ * the ids it changed, with the same number of evaluations for 10 and for 100 nodes.
  */
 import { h } from '@pyreon/core'
-import { batch, effect } from '@pyreon/reactivity'
+import { batch, effect, type Signal } from '@pyreon/reactivity'
 import { mountReactive } from '@pyreon/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { idSet, listById } from '../by-id'
 import { Flow } from '../components/flow-component'
 import { MiniMap } from '../components/minimap'
@@ -108,6 +108,17 @@ describe('the values of a flow by id', () => {
     expect(flow.getNode('n1')?.position.x).toBe(5)
   })
 
+  it('see a list that the app changed in place and told about with trigger()', () => {
+    const flow = line(2)
+    const xs = heard(() => flow._nodeById('n2')()?.position.x)
+    const rows = heard(() => flow._nodeRows().length)
+    flow.nodes.peek().push(node('n2', 5))
+    ;(flow.nodes as Signal<FlowNode[]>).trigger()
+    expect(xs).toEqual([undefined, 5])
+    expect(rows).toEqual([2, 3])
+    expect(flow.getNode('n2')?.position.x).toBe(5)
+  })
+
   it('of measured sizes also follow a map that is set as a whole', () => {
     const flow = line(2)
     const ends = heard(() => flow._edgeGeometry('e0')()?.sourceX)
@@ -136,6 +147,70 @@ describe('the values of a flow by id', () => {
   })
 })
 
+describe('ids that leave the graph', () => {
+  let cleanups: (() => void)[] = []
+  afterEach(() => {
+    for (const cleanup of cleanups) cleanup()
+    cleanups = []
+    vi.unstubAllGlobals()
+  })
+  const mount = (flow: ReturnType<typeof line>, extra?: ReturnType<typeof h>): HTMLElement => {
+    const mounted = mountReactive(h('div', {}, h(Flow, { instance: flow }, h(MiniMap, {})), extra ?? null))
+    cleanups.push(mounted.cleanup)
+
+    return mounted.container
+  }
+  const lineTo = (container: HTMLElement): string | null => container.querySelector('path[d]')!.getAttribute('d')
+
+  it('and come back in the same click keep a line that follows its nodes', () => {
+    const flow = line(2)
+    const reload = () => {
+      const { nodes, edges } = flow.toJSON()
+      flow.nodes.set([])
+      flow.edges.set([])
+      flow.nodes.set(nodes)
+      flow.edges.set(edges)
+    }
+    const container = mount(flow, h('button', { onClick: reload }, 'Reload'))
+    container.querySelector('button')!.click()
+    flow.updateNodePosition('n0', { x: 40, y: 90 })
+
+    const other = createFlow(flow.toJSON())
+    expect(lineTo(container)).toBe(lineTo(mount(other)))
+  })
+
+  it('leave nothing behind, however many there were', () => {
+    // Every map that this flow makes.
+    const maps: Map<unknown, unknown>[] = []
+    vi.stubGlobal(
+      'Map',
+      class extends Map<unknown, unknown> {
+        constructor(entries?: Iterable<[unknown, unknown]>) {
+          super(entries)
+          maps.push(this)
+        }
+      },
+    )
+    const flow = createFlow({ nodes: [], edges: [] })
+    vi.unstubAllGlobals()
+    mount(flow)
+
+    for (let round = 0; round < 10; round++) {
+      const ids = Array.from({ length: 20 }, (_, i) => `n${round * 20 + i}`)
+      batch(() => {
+        flow.addNodes(ids.map((id, i) => node(id, i * 200, i % 2 ? { parentId: ids[i - 1]! } : {})))
+        flow.addEdges(ids.slice(1).map((id, i) => ({ id: `e-${id}`, source: ids[i]!, target: id })))
+      })
+      flow.selectNodes(ids)
+      for (const id of ids) flow._setNodeMeasurement(id, 90, 30)
+      expect(maps.some((map) => map.size >= 19)).toBe(true)
+      flow.removeNodes(ids)
+    }
+    expect(maps.length).toBeGreaterThan(5)
+    expect(maps.map((map) => map.size)).toEqual(maps.map(() => 0))
+  })
+})
+
 describe('listById', () => {
   const list = (items: { id: string; n: number }[]) => listById(items, (item) => item.id, () => true, () => {})
 
@@ -151,11 +226,16 @@ describe('listById', () => {
     expect(peek('b')?.n).toBe(6)
   })
 
-  it('keeps nothing for an id that has gone and that nobody follows', () => {
-    const { list: items, of } = list([{ id: 'a', n: 1 }])
-    const before = of('a')
+  it('forgets an id that has gone, but not while somebody follows it', () => {
+    const { list: items, of, index, forget } = list([{ id: 'a', n: 1 }, { id: 'b', n: 2 }])
+    const [a, b] = [of('a'), of('b')]
+    const ns = heard(() => b()?.n)
     items.set([])
-    expect(of('a')).not.toBe(before)
+    forget(index)
+    expect(of('a')).not.toBe(a)
+    expect(of('b')).toBe(b)
+    items.set([{ id: 'b', n: 3 }])
+    expect(ns).toEqual([2, undefined, 3])
   })
 })
 

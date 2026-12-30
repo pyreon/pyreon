@@ -1,4 +1,4 @@
-import { batch, type ReadonlySignal, type Signal, signal, wrapSignal } from '@pyreon/reactivity'
+import { batch, type Computed, type ReadonlySignal, type Signal, signal, wrapSignal } from '@pyreon/reactivity'
 import { _hasSubscribers } from '@pyreon/reactivity/internal'
 
 /**
@@ -12,8 +12,23 @@ export interface ById<V> {
   of: (id: string) => ReadonlySignal<V>
   /** The value of this id was written. */
   changed: (id: string) => void
-  /** Any value may be another one, and ids may be gone. */
+  /** Any value may be another one. */
   allChanged: () => void
+  /** Ids have left the graph: see {@link forget}. */
+  forget: (live: ReadonlyMap<string, unknown>) => void
+}
+
+/**
+ * Drops what is known by the ids that are not in the graph and that nobody follows. One
+ * that is followed stays, because its id may come back. The next reader of a dropped one
+ * makes it again.
+ */
+export function forget(known: Map<string, ReadonlySignal<unknown> & Partial<Pick<Computed<unknown>, 'dispose'>>>, live: ReadonlyMap<string, unknown>): void {
+  for (const [id, value] of known) {
+    if (live.has(id) || _hasSubscribers(value)) continue
+    value.dispose?.()
+    known.delete(id)
+  }
 }
 
 export function byId<V>(valueOf: (id: string) => V): ById<V> {
@@ -28,22 +43,19 @@ export function byId<V>(valueOf: (id: string) => V): ById<V> {
     },
     changed: (id) => cells.get(id)?.set(valueOf(id)),
     allChanged() {
-      for (const [id, cell] of cells) {
-        const value = valueOf(id)
-        // Nobody follows it and it has nothing to say: the next reader makes it again.
-        if (!value && !_hasSubscribers(cell)) cells.delete(id)
-        else cell.set(value)
-      }
+      for (const [id, cell] of cells) cell.set(valueOf(id))
     },
+    forget: (live) => forget(cells, live),
   }
 }
 
 /**
- * `source`, with `after` as a part of every write. What `after` brings up to date is
- * so before anybody can read it, also in the middle of a batch.
+ * `source`, with `after` as a part of every write, and of `trigger()` after a change in
+ * place. What `after` brings up to date is so before anybody can read it, also in the
+ * middle of a batch.
  */
 export function withWrites<T>(source: Signal<T>, after: (next: T, prev: T) => void): Signal<T> {
-  return wrapSignal(source, {
+  const written = wrapSignal(source, {
     set(next) {
       const prev = source.peek()
       if (Object.is(next, prev)) return
@@ -53,17 +65,40 @@ export function withWrites<T>(source: Signal<T>, after: (next: T, prev: T) => vo
       })
     },
   })
+  written.trigger = () =>
+    batch(() => {
+      source.trigger()
+      after(source.peek(), source.peek())
+    })
+
+  return written
+}
+
+/**
+ * `ask()` in a write calls `run` once at the end of the update, when everybody has heard
+ * of the write: the rows of an id that left have let go of it.
+ */
+export function atEndOfUpdate(run: () => void): { ask: () => void; stop: () => void } {
+  const asked = signal(0)
+  const heard = signal(0)
+  // Written while the update tells its readers, `heard` waits behind all of them.
+  const stops = [asked.subscribe(() => heard.update((n) => n + 1)), heard.subscribe(run)]
+
+  return {
+    ask: () => asked.update((n) => n + 1),
+    stop: () => stops.forEach((stop) => stop()),
+  }
 }
 
 /** A set of ids that is written as a whole: a write tells the ids that came and the ones that went. */
-export function idSet(): { ids: Signal<Set<string>>; has: (id: string) => boolean } {
+export function idSet(): { ids: Signal<Set<string>>; has: (id: string) => boolean; forget: ById<boolean>['forget'] } {
   const ids: Signal<Set<string>> = withWrites(signal(new Set<string>()), (next, prev) => {
     for (const id of prev) if (!next.has(id)) isIn.changed(id)
     for (const id of next) if (!prev.has(id)) isIn.changed(id)
   })
   const isIn = byId((id) => ids.peek().has(id))
 
-  return { ids, has: (id) => isIn.of(id)() }
+  return { ids, has: (id) => isIn.of(id)(), forget: isIn.forget }
 }
 
 export interface ListById<V> {
@@ -77,18 +112,20 @@ export interface ListById<V> {
    * or is another row (`isSameRow`), and not when one was only replaced in its place.
    */
   rows: () => V[]
+  /** The items by id, as they are now. */
+  index: ReadonlyMap<string, V>
+  forget: ById<V>['forget']
 }
 
 /**
  * A list of items that have an id. `idsGone` runs in the write when items may have
- * left, before the readers of the items are told. `isSameRow` says whether an item
- * that replaces another one shows in the same row.
+ * left. `isSameRow` says whether an item that replaces another one shows in the same row.
  */
 export function listById<V>(
   initial: V[],
   idOf: (item: V) => string,
   isSameRow: (a: V, b: V) => boolean,
-  idsGone: (live: ReadonlyMap<string, V>) => void,
+  idsGone: () => void,
 ): ListById<V> {
   const index = new Map<string, V>()
   const items = byId((id) => index.get(id))
@@ -128,8 +165,8 @@ export function listById<V>(
     const places = placesWritten(next)
     if (!places) {
       build(next)
-      idsGone(index)
       items.allChanged()
+      idsGone()
 
       return true
     }
@@ -159,5 +196,7 @@ export function listById<V>(
 
       return list.peek()
     },
+    index,
+    forget: items.forget,
   }
 }
