@@ -124,8 +124,8 @@ describe('bubbles and horizontal bars', () => {
   })
 
   it('a horizontal bar chart spanning zero anchors its bars at the zero line', () => {
-    // `yDomain.min < 0 && yDomain.max > 0 ? 0 : yDomain.min` — with negatives
-    // present the baseline is zero, so a negative bar grows the other way.
+    // Bars start from zero when it is on the axis (`zeroLine`), so a negative
+    // bar grows the other way.
     const cmds = renderChart(
       base({
         horizontal: true,

@@ -3281,7 +3281,7 @@ export function createRouter<TNames extends string = string>(
           if (componentCache.has(record)) return
           const raw = record.component
           if (!isLazy(raw)) {
-            componentCache.set(record, raw)
+            if (raw) componentCache.set(record, raw)
             return
           }
           // Outside the request on a server (`__PYREON_LOAD_OUTSIDE_REQUEST__`):

@@ -3,7 +3,8 @@
  * a token from `docs/src/site/theme.ts`. Line-based over comment-blanked
  * source, so it reads rocketstyle objects (`gap: 18`, `{ xs: 12, md: 20 }`),
  * CSS in template literals and plain stylesheets alike. Interpolations
- * (`${space[150]}px`) and `var(…)` are tokens, never literals.
+ * (`${space[150]}px`), steps of a scale (`space[150]`) and `var(…)` are
+ * tokens, never literals.
  */
 
 export type LiteralRule =
@@ -55,9 +56,12 @@ const HEX_RE = /(?<![\w&/#-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})
 const COLOR_FN_RE = /(?<![\w-])(?:rgba?|hsla?|hwb|oklch|oklab|lch|lab)\(\s*[\d.]/g
 const MEDIA_RE = /@media[^{`]*/g
 
-/** Drop `${…}` interpolations (one nesting level) and `var(…)` reads: both are tokens. */
+/** Drop `${…}` interpolations (one nesting level), `var(…)` reads and steps of a scale (`space[150]`): all are tokens. */
 export function tokensOut(value: string): string {
-  return value.replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, ' ').replace(/var\([^()]*(?:\([^()]*\)[^()]*)*\)/g, ' ')
+  return value
+    .replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, ' ')
+    .replace(/var\([^()]*(?:\([^()]*\)[^()]*)*\)/g, ' ')
+    .replace(/\b[A-Za-z_$][\w$]*\[\d+\]/g, ' ')
 }
 
 const CLOSER: Record<string, string> = { '{': '}', "'": "'", '"': '"', '`': '`' }
