@@ -12,8 +12,12 @@ export function matchesRouteGlob(glob: string, path: string): boolean {
   return matchWildcards(globSegments(glob), globSegments(path), '**', (wanted, segment) => wanted === '*' || wanted === segment)
 }
 
-/** The segments of a glob or a path: empty ones say nothing. */
-export const globSegments = (path: string): string[] => path.split('/').filter(Boolean)
+/** The segments of a glob or a path: empty ones say nothing, and a `**` behind another one does not either. */
+export function globSegments(path: string): string[] {
+  const segments = path.split('/').filter(Boolean)
+
+  return path.includes('**') ? segments.filter((segment, i) => segment !== '**' || segments[i - 1] !== '**') : segments
+}
 
 /**
  * {@link matchesRouteGlob} for a path a file is served at: a glob that names

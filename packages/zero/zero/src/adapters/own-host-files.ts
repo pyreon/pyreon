@@ -360,16 +360,18 @@ function stopForLostList(plan: SecurityPlan, own: OwnHeaders, kinds: readonly st
   stopForUnclearRules(policies, lists)
   const lost = lists.filter(({ open }) => open.length > 0)
   if (lost.length === 0) return stopForFrameOptions(own, lists)
-  // A rule inside a list's paths needs a line as well, or the list applies to it too.
+  // A rule inside the paths of a printed line needs a line as well, or the wider one is for its pages too.
+  const near = new Set(lost)
   const pasted = scopes.flatMap((scope): PastedPaths[] => {
-    const around = lost.filter(({ glob }) => scope.open.some((url) => isUnder(plan, glob, url)))
-
+    const around = [...near].filter(({ glob }) => scope.open.some((url) => isUnder(plan, glob, url)))
+    if (around.length === 0) return []
+    near.add(scope)
     // Where the file removes a policy and sets another one below, the printed rule for the first would take the second back.
     const setsAgain = policies.some(
       (line, i) => line.value === null && scope.urls.some((url) => line.on.test(url) && policies.slice(i + 1).some((later) => later.value !== null && later.on.test(url))),
     )
 
-    return around.length === 0 ? [] : [{ scope, isWhole: setsAgain || around.some(({ glob }) => glob !== scope.glob) }]
+    return [{ scope, isWhole: setsAgain || around.some(({ glob }) => glob !== scope.glob) }]
   })
   const replaced = pasted.filter(({ isWhole }) => isWhole || file.lastWins === true).flatMap(({ scope }) => scope.urls)
   // A printed policy would come back below a rule that removes it for pages zero cannot tell.

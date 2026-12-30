@@ -1186,7 +1186,7 @@ describe('a build passes only when it is proven that a frame list is on every pa
     for (const text of ['', `/*\n  Content-Security-Policy: ${CSP}\n`]) expect(await cloudflare(text, config)).toMatch(/^\[Pyreon\] routeRules\["\/\*\*\/docs\/\*\*"\]\.frame cannot be written .* Split it into several globs\.$/)
     // Elsewhere the lines have both.
     const message = await cloudflare(`/*\n  Content-Security-Policy: ${CSP}\n`, config, 'portable')
-    for (const path of ['/*/docs/*', '/*/docs', '/docs/*', '/docs']) expect(message).toContain(`\n${path}\n  Content-Security-Policy: ${CSP}; frame-ancestors ${PARTNER}`)
+    for (const path of ['/docs/*', '/docs', '/:s0/docs/*', '/:s0/docs', '/:s0/*/docs/*', '/:s0/*/docs']) expect(message).toContain(`\n${path}\n  Content-Security-Policy: ${CSP}; frame-ancestors ${PARTNER}`)
   })
 
   it('Cloudflare: a policy, and below it `!` for pages that zero cannot tell', async () => {
@@ -1204,6 +1204,12 @@ describe('a build passes only when it is proven that a frame list is on every pa
     expect(await vercel([{ source: '/docs/(.*)', headers: csp(CSP) }], config)).toContain(`${CSP}; frame-ancestors ${PARTNER}`)
     // And only for a policy that is on such a page.
     expect(await cloudflare(`/docs/:page\n  Content-Security-Policy: ${CSP}\n`, config)).toBe('built')
+  })
+
+  it('a key inside the pages of a printed line has a line of its own', async () => {
+    const config: ZeroConfig = { routeRules: { '/*': { frame: [PARTNER] }, '/*/*/**': { frame: 'same-origin' }, '/*/*/embed': { frame: 'deny' } } }
+    const lines = (await vercel([{ source: '/(.*)', headers: csp(CSP) }], config)).split('\n').filter((line) => line.startsWith('{'))
+    expect(lines.map((line) => /frame-ancestors [^"]*/.exec(line)?.[0])).toEqual([`frame-ancestors ${PARTNER}`, "frame-ancestors 'self'", "frame-ancestors 'none'"])
   })
 
   it('a path that cannot be read stops it, unless it starts elsewhere or its policy has the origins', async () => {
@@ -1239,7 +1245,7 @@ describe('a build passes only when it is proven that a frame list is on every pa
         `Add a rule for these pages at the end of \`headers\` in vercel.json, with the whole policy they need and this at its end: \`; frame-ancestors ${PARTNER}\` for the pages of \`security.frame\`. ` +
         'zero does not print it, because it takes the place of the rule for /((?!embed).*), and zero cannot tell which pages that one is for.',
     )
-    expect(await vercel([everywhere, unclear('/(.*)', { has: [{ type: 'header', key: 'x-a' }] })], LIST)).toContain('the policy for /(.*) (for some requests only), and')
+    expect(await vercel([everywhere, unclear('/(.*)', { has: [{ type: 'header', key: 'x-a' }] })], LIST)).toContain('the rule for /(.*) (for some requests only), and')
     // What the message says is enough.
     expect(await vercel([everywhere, unclear('/((?!embed).*)'), { source: '/(.*)', headers: csp(`${CSP}; frame-ancestors ${PARTNER}`) }], LIST)).toBe('built')
     // A later rule takes the place of that policy anyway, or its pages are others.
