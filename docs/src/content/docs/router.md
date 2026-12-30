@@ -321,6 +321,7 @@ type RouteRecord<TPath extends string = string> = {
 | `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches errors of the page, while it renders and in later updates; a server render that shows it answers HTTP 500) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
 | `notFoundMeta` | `RouteMeta` | Route metadata of the page that `notFoundComponent` shows, over that of its layouts |
+| `layout` | `boolean` | Since 0.63: the component is only the frame of the `children`. The route's own address is a page only when a child has it, and else not found. `@pyreon/zero` sets it for a `_layout.tsx`. Without it a route with a component is a page at its own address as well, for example a list with an empty place beside it |
 | `pendingComponent` | `ComponentFn` | Component shown on the first page of an app while its loader is running. See [Pending Components](#pending-components) |
 | `pendingMs` | `number` | Delay in ms before showing `pendingComponent` (default `0`) — prevents flash on fast loaders |
 | `pendingMinMs` | `number` | Minimum display time in ms for `pendingComponent` once shown (default `200`) — prevents flicker |

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { ComponentFn } from '@pyreon/core'
-import type { RouteRecord } from '@pyreon/router'
+import { resolveRoute, type RouteRecord } from '@pyreon/router'
 import type { ClientStartPreload, ClientStyles, Middleware, ServerErrorHandler } from '@pyreon/server'
 import { createHandler } from '@pyreon/server'
 import type { CreateActionMiddlewareOptions } from './actions-core'
@@ -12,7 +12,7 @@ import { normalizedBase, stripBase } from './base-path'
 import { _createISRHandler, _purgesOf, type PagePurges } from './isr'
 import type { PipelineGate } from './isr-gate'
 import { createPipelineGate } from './isr-gate'
-import { createRequestPipeline, matchPattern } from './pipeline'
+import { createRequestPipeline } from './pipeline'
 import { collectRouteModes, resolveRenderModeForPath } from './route-modes'
 import { withRouteOgMeta } from './og-route'
 import { pageWindow } from './route-revalidate'
@@ -443,7 +443,7 @@ function legacyNotFoundMiddleware(options: CreateServerOptions): Middleware | un
 
   return async (ctx) => {
     if (ctx.req.method !== 'GET' && ctx.req.method !== 'HEAD') return undefined
-    if (routePatternsCache(options.routes).some((p) => matchPattern(p, ctx.url.pathname))) return undefined
+    if (resolveRoute(ctx.url.pathname, options.routes).matched.length > 0) return undefined
     const headers = new Headers(ctx.headers)
     headers.set('Content-Type', 'text/html; charset=utf-8')
 
@@ -638,30 +638,4 @@ function routeTreeHasNotFound(routes: RouteRecord[]): boolean {
   }
 
   return false
-}
-
-/** Lazy cache of flattened patterns — only computed if legacy fallback fires. */
-const _routePatternsCache = new WeakMap<RouteRecord[], string[]>()
-
-function routePatternsCache(routes: RouteRecord[]): string[] {
-  const cached = _routePatternsCache.get(routes)
-  if (cached) return cached
-  const out = flattenRoutePatterns(routes)
-  _routePatternsCache.set(routes, out)
-
-  return out
-}
-
-/** Extract all URL patterns from a nested route tree. */
-function flattenRoutePatterns(routes: RouteRecord[], prefix = ''): string[] {
-  const patterns: string[] = []
-  for (const route of routes) {
-    const fullPath = route.path === '/' && prefix ? prefix : `${prefix}${route.path}`
-    patterns.push(fullPath)
-    if (route.children) {
-      patterns.push(...flattenRoutePatterns(route.children as RouteRecord[], fullPath))
-    }
-  }
-
-  return patterns
 }

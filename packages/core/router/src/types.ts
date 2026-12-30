@@ -584,6 +584,13 @@ interface RouteFields<TPath extends string> {
   /** Child routes, rendered inside this route's component via `<RouterView />`, or in its place when it has none. */
   children?: RouteRecord[]
   /**
+   * The component is only the frame of the `children`, as a `_layout.tsx` of
+   * `@pyreon/zero` is: this record's own address is a page only when a child has
+   * it, and else not found. Without it a record with a component is a page at its
+   * own address as well.
+   */
+  layout?: boolean
+  /**
    * Data loader — runs before navigation commits, in parallel with sibling loaders.
    * The result is accessible via `useLoaderData()` inside the route component.
    * Receives an AbortSignal that fires if a newer navigation supersedes this one.

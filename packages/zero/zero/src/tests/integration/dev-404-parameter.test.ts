@@ -47,6 +47,7 @@ describe('the not-found page of a layout with a parameter', { timeout: DEV_SERVE
   it.each([
     ['below the layout', '/de/unknown', 'The site loaded for de Nothing in de'],
     ['below one of its pages', '/fr/team/unknown', 'The site loaded for fr Nothing in fr'],
+    ['at the layout itself, which has no index.tsx', '/de', 'The site loaded for de Nothing in de'],
     ['below a page that is written out: the page of the site', '/shop/unknown', 'The site Nothing on this site'],
   ])('%s', async (_name, path, text) => {
     expect(await get(path)).toEqual([404, text])

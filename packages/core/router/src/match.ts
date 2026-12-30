@@ -431,8 +431,8 @@ function flattenOne(
   chain: RouteRecord[],
   meta: RouteMeta,
 ): void {
-  // A group (`children`, no component) is no page: its address is the one of a child, or of none.
-  const isPage = c.route.component || c.route.redirect || !c.children?.length
+  // A group (`children`, no component) and a `layout` are no page: their address is the one of a child, or of none.
+  const isPage = c.route.redirect || (!c.route.layout && (c.route.component || !c.children?.length))
   if (c.isWildcard) {
     if (isPage) result.push(makeFlatEntry(parentSegments, chain, meta, true))
     if (c.children && c.children.length > 0) {
@@ -543,6 +543,8 @@ interface NotFoundIndex {
   known: ReadonlySet<string>
   /** Of a path, the ones that go on with a parameter: `/shop/` has `/shop/:id/`. */
   open: ReadonlyMap<string, ReadonlySet<string>>
+  /** Development, filled by `reportLayoutAlone`: the layouts at their paths. */
+  layouts?: ReadonlyMap<string, RouteRecord>
 }
 
 /** Built for the first address without a page: most apps never need it. */
@@ -1347,6 +1349,24 @@ function matchRoute(rawPath: string, routes: RouteRecord[]): ResolvedRoute {
   return unmatched(cleanPath, query, hash, routes)
 }
 
+/** The layouts `reportLayoutAlone` has named. Development only. */
+const _toldAlone = new WeakSet<RouteRecord>()
+
+/** Development: somebody asks for the address of a layout that has no page there. Said once for each layout. */
+function reportLayoutAlone(path: string, routes: RouteRecord[]): void {
+  const index = notFoundIndexOf(routes)
+  const layouts = (index.layouts ??= new Map(placed(routes).flatMap(({ chain, prefix }) => (chain.at(-1)!.layout ? [[prefix, chain.at(-1)!]] : []))))
+  const parts = splitPath(path)
+  const place = goDown(index, parts).find((end) => layouts.has(end) && splitPath(end).length === parts.length)
+  const layout = place && layouts.get(place)
+  if (!layout || _toldAlone.has(layout)) return
+  _toldAlone.add(layout)
+  console.warn(
+    `[Pyreon Router] "${path}" is not found: the layout at "${place.slice(0, -1) || '/'}" has no page for its own address. ` +
+      'Give it a child there: with @pyreon/zero an `index.tsx` beside its `_layout.tsx`. An empty one is enough.',
+  )
+}
+
 /**
  * The route of a path no record matches: the deepest parent
  * `notFoundComponent` whose path is a prefix of it, INSIDE its ancestor
@@ -1360,6 +1380,7 @@ function unmatched(
   hash: string,
   routes: RouteRecord[],
 ): ResolvedRoute {
+  if (process.env.NODE_ENV !== 'production') reportLayoutAlone(path, routes)
   const nowhere: ResolvedRoute = { path, params: {}, query, hash, matched: [], meta: {}, search: {} }
   const page = notFoundPage(routes, path)
 

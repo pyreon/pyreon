@@ -155,10 +155,9 @@ export interface RouteModeEntry {
 
 /**
  * Walk the route tree and classify every PAGE route (records that render a
- * leaf — anything with a `path`; layout records cascade their declared mode
- * to descendants but are not themselves entries unless they have no
- * children). Used by the build to decide which patterns join the prerender
- * pass and by `verify-modes`-style assertions.
+ * leaf: anything with a `path`; a layout hands its declared mode down and is
+ * no entry itself). Used by the build to decide which patterns join the
+ * prerender pass and by `verify-modes`-style assertions.
  */
 export function collectRouteModes(
   routes: RouteRecord[],
@@ -170,8 +169,8 @@ export function collectRouteModes(
     for (const record of records) {
       const own = recordRenderMode(record)
       const effective = own ?? inherited
-      const children = (record as { children?: RouteRecord[] }).children
-      if (Array.isArray(children) && children.length > 0) {
+      const { children = [], layout } = record
+      if (layout || children.length > 0) {
         walk(children, effective)
         continue
       }

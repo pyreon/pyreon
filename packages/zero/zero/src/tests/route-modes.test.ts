@@ -98,6 +98,12 @@ describe('collectRouteModes', () => {
     })
     expect(byPattern['/plain']).toEqual({ pattern: '/plain', mode: 'ssr', declared: false })
   })
+
+  it('has no entry for a layout, also not for one without a page', () => {
+    const alone = { path: '/docs', component: C, layout: true, meta: { renderMode: 'ssr' } }
+
+    expect(collectRouteModes([{ ...alone, children: [] }, { ...alone, children: [{ path: '/docs/start', component: C }] }] as RouteRecord[], 'ssg').map((e) => [e.pattern, e.mode])).toEqual([['/docs/start', 'ssr']])
+  })
 })
 
 describe('assertModesSupported', () => {
