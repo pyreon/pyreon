@@ -690,7 +690,7 @@ When no route declares a divergent mode, the pipeline is byte-identical to the a
 
 **Name every route export.** Zero reads the exports of a route file by name. `export * from './auth'` does not say what it exports, so a `middleware`, `guard` or `loader` behind it has no effect in any mode; the build and `zero dev` print the line to write instead, such as `export { middleware } from './auth'`.
 
-**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins. Since 0.63 an exact key wins over every pattern: with `'/'` and `'/**'`, the home page has the rule of `'/'`. Of two patterns the one with more segments wins, and `*` before `**`:
+**Central overrides — `routeRules`.** When you'd rather declare a mode policy in ONE place than touch route files (retrofits, monorepo conventions), `zero({ routeRules })` maps path globs to modes — `*` matches one segment, `**` any depth, most-specific key wins. Since 0.63 an exact key wins over every pattern: with `'/'` and `'/**'`, the home page has the rule of `'/'`. Of two patterns the one with more segments wins, and `*` before `**`. To be sure about a page, write its exact address, which always wins:
 
 ```ts
 zero({
