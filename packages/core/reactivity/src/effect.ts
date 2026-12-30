@@ -248,6 +248,8 @@ export const _errorHandler: (...error: [...Parameters<ErrorListener>, at?: Answe
   _c.o = false
   _c.c = null
   try {
+    // 0. Everything that shows it is on its way out (./rest).
+    if (_b.l?.(part)) return
     // 1. A `resetScope()` that is running: whatever fails then makes it fail.
     const isTaken = (globalThis as WithUsers).__PYREON_USERS__ !== false && _b.h?.(err, part, pass)
     // 2. The error boundary around it, which reports what it takes.
@@ -334,10 +336,6 @@ export function effect(
     }
   }
 
-  // Capture the scope at creation time — remains correct during future re-runs
-  // even after setCurrentScope(null) has been called post-setup.
-  // Not `getCurrentScope()`: that PINS the scope (see scope.ts).
-  const scope = _currentScope()
   // Capture the context owner + hook at SETUP; re-runs restore it before
   // invoking fn (see the module header).
   const snapshot = _c.s ? _c.s.capture() : null
@@ -372,7 +370,7 @@ export function effect(
   // oxlint-disable-next-line complexity -- the body of every effect run: a split would add a call to each run, or a closure to each effect
   const body = () => {
     if (disposed) return
-    if (mode & 1 && _b.f !== 3) {
+    if (mode & 1 && _b.q === null) {
       if (mode & 4) {
         mode |= 8
         return
@@ -447,11 +445,8 @@ export function effect(
       // collected above, so this one check covers them all.
       if (disposed || end) runCleanup()
       if (disposed) cleanupLocalDeps(deps, run)
-      // Notify scope after each reactive re-run (not the initial synchronous run)
-      // so onUpdate hooks fire after the DOM has settled. In the `finally`: the
-      // first run is over too when the app's error handler throws.
-      if (mode & 1) mode &= ~5
-      else scope?.notifyEffectRan()
+      // In the `finally`: the first run is over too when the app's error handler throws.
+      mode &= ~5
     }
   }
   // What the sources call, and the identity they know this effect by.
@@ -840,7 +835,7 @@ export function _bind(fn: () => void): () => void {
   const run: QueuedEffect = _bound((): void => {
     // Not live: a sibling disposed it during the flush that queued it, or its
     // first run is still going on (see `runAgain`).
-    if (state !== BIND.Live && _b.f !== 3) {
+    if (state !== BIND.Live && _b.q === null) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true
@@ -927,7 +922,7 @@ export function _bind(fn: () => void): () => void {
  * Lightweight effect for DOM render bindings.
  *
  * Differences from `effect()`: no error handler (errors propagate naturally),
- * no onUpdate notification, no onCleanup collection, no inner-effect window.
+ * no onCleanup collection, no inner-effect window.
  * Re-runs use the same verify-mode dep reuse but skip that ceremony entirely.
  *
  * It DOES auto-register its disposer with the current `EffectScope`, so
@@ -976,7 +971,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
 
   const body = () => {
     // Not live: see `_bind`.
-    if (state !== BIND.Live && _b.f !== 3) {
+    if (state !== BIND.Live && _b.q === null) {
       if (state === BIND.First) {
         state = BIND.Again
         run._ag = true

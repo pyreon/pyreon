@@ -22,6 +22,10 @@ import type { ChartGradient, ChartPattern, DrawCmd, MeasureText, Pt, Rect } from
  * wants {@link sharedCanvasMeasure} instead, whose memo survives frames.
  */
 export function canvasMeasure(ctx: CanvasRenderingContext2D, fontFamily: string): MeasureText {
+  return measureWith(ctx, fontFamily, true)
+}
+
+function measureWith(ctx: CanvasRenderingContext2D, fontFamily: string, putsFontBack: boolean): MeasureText {
   // Memoized per measurer: a frame measures every tick label, every legend
   // entry and every preset button, and a hover re-measures the same strings.
   // `measureText` is a real layout call in Chromium; the cache turns the
@@ -32,10 +36,10 @@ export function canvasMeasure(ctx: CanvasRenderingContext2D, fontFamily: string)
     const key = fontSize + '|' + text
     const hit = cache.get(key)
     if (hit !== undefined) return hit
-    const prev = ctx.font
+    const prev = putsFontBack ? ctx.font : ''
     ctx.font = `${fontSize}px ${fontFamily}`
     const w = ctx.measureText(text).width
-    ctx.font = prev
+    if (putsFontBack) ctx.font = prev
     if (cache.size >= 4096) cache.clear()
     cache.set(key, w)
 
@@ -50,7 +54,8 @@ export function canvasMeasure(ctx: CanvasRenderingContext2D, fontFamily: string)
  * memo it carries — written for exactly the "hover re-measures the same
  * strings" case — was thrown away before a second frame could hit it: every
  * update, tween frame and hover frame measured every tick label, legend entry
- * and preset button cold, each miss also re-parsing the font string twice.
+ * and preset button cold. The font stays in the context: putting it back costs
+ * as much as the measurement, and `paint` gives every text its own.
  *
  * Keyed WEAKLY on the context, so a measurer (and its ≤4,096-entry memo) is
  * released with its canvas — no registry to clean up, nothing retained past
@@ -71,7 +76,7 @@ export function sharedCanvasMeasure(ctx: CanvasRenderingContext2D, fontFamily: s
   }
   let m = byFamily.get(fontFamily)
   if (m === undefined) {
-    m = canvasMeasure(ctx, fontFamily)
+    m = measureWith(ctx, fontFamily, false)
     byFamily.set(fontFamily, m)
   }
 

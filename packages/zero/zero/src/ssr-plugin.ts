@@ -272,7 +272,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       } catch {
         builtTemplate = undefined
       }
-      clientManifest = await readClientManifest(outputOptions.dir ?? distDir, thisBuild.build.manifest, ofClient.routeChunks)
+      clientManifest = await readClientManifest(outputOptions.dir ?? distDir, thisBuild.build.manifest, ofClient.chunks)
     },
 
     async closeBundle() {
@@ -376,7 +376,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           ? computeClientStartPreload(clientManifest, builtTemplate, address)
           : undefined
       const styles = await serverPageStyles(
-        { root, outDir: distDir, files: ofClient?.files, manifest: clientManifest, address, nonce: thisBuild.html?.cspNonce },
+        { root, outDir: distDir, built: ofClient, manifest: clientManifest, graph: this, address, nonce: thisBuild.html?.cspNonce },
         config,
         mode,
       )
@@ -404,6 +404,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           css: userCss,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
+          env: thisBuild,
           selfContained: adapter.capabilities?.selfContained === true,
           conditions: runtimeConditions(adapter.capabilities),
           warn: logWarn,
@@ -426,6 +427,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
             css: userCss,
             outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
             base: assetBase,
+            env: thisBuild,
             edge: true,
             define,
             plugins: styles.plugins,

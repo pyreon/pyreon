@@ -281,6 +281,7 @@ export function guardCases(): void {
     const log: string[] = []
     const list: NavigationGuard[] = [() => (log.push('once'), void list.shift()), () => (log.push('ask'), false)]
     const router = make({ routes: [{ path: '/', component: Page, beforeLeave: list }, { path: '/a', component: Page }] })
+    await router.push('/')
     expect(await router.push('/a')).toBe('cancelled')
     expect(log).toEqual(['once', 'ask'])
   })

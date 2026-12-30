@@ -87,6 +87,42 @@ describe('a stale guard chunk loads the target as a document (#5103)', () => {
     }
   })
 
+  it('another address is loaded each time', async () => {
+    const onError = vi.fn()
+    const router = await atHome(routesWith({ beforeEnter: stale }), onError)
+    try {
+      await router.push('/g')
+      await router.push('/g')
+      expect(assign.mock.calls).toEqual([[`${window.location.origin}/g`], [`${window.location.origin}/g`]])
+      expect(reload).not.toHaveBeenCalled()
+      expect(onError).not.toHaveBeenCalled()
+    } finally {
+      router.destroy()
+    }
+  })
+
+  it('Back to it, where the browser has the address already: one reload in a minute, then a report', async () => {
+    for (const expected of [
+      [1, 0],
+      [1, 1],
+    ]) {
+      window.history.replaceState(null, '', '/')
+      const onError = vi.fn()
+      const router = await atHome(routesWith({ beforeEnter: stale }), onError)
+      try {
+        window.history.replaceState(null, '', '/g')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+        await vi.waitFor(() => {
+          expect(router._busy()).toBe(0)
+          expect([reload.mock.calls.length, onError.mock.calls.length]).toEqual(expected)
+        })
+        expect(assign).not.toHaveBeenCalled()
+      } finally {
+        router.destroy()
+      }
+    }
+  })
+
   it('a global guard and a beforeLeave guard: same funnel', async () => {
     const router = await atHome(routesWith({}))
     const off = router.beforeEach((to) => (to.path === '/g' ? stale() : true))

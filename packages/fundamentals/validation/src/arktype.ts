@@ -78,10 +78,10 @@ function arkIssuesToGeneric(errors: ArkErrors): FieldIssue[] {
 export function arktypeSchema<S extends ArkTypeCallable & StandardTypedV1<unknown, Record<string, unknown>>>(
   schema: S,
 ): TypedSchemaAdapter<InferSchema<S>>
-export function arktypeSchema<TValues extends Record<string, unknown>>(
+export function arktypeSchema<TValues extends object>(
   schema: ArkTypeCallable,
 ): TypedSchemaAdapter<TValues>
-export function arktypeSchema<TValues extends Record<string, unknown>>(
+export function arktypeSchema<TValues extends object>(
   schema: ArkTypeCallable,
 ): TypedSchemaAdapter<TValues> {
   const validator: SchemaValidateFn<TValues> = (values: TValues) => {

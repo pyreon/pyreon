@@ -2424,17 +2424,23 @@ export function everyPageIslandsOnly(
   routes: readonly FileRoute[],
   rules: import('./route-modes').RouteRules | undefined,
 ): boolean {
-  const resolveHydrate = createHydrateResolver(routes, rules)
-  let pages = 0
-  for (const r of routes) {
-    if (r.isLayout || r.isError || r.isLoading) continue
-    const effective = resolveHydrate(r)
-    if (effective?.value !== 'islands') return false
-    if (r.isNotFound && effective.via === 'rule') return false
-    if (!r.isNotFound) pages++
-  }
+  const pages = routes.filter((r) => !r.isLayout && !r.isError && !r.isLoading)
 
-  return pages > 0
+  return pages.some((r) => !r.isNotFound) && pages.every(islandsOnlyPages(routes, rules))
+}
+
+/** Which pages are islands-only. Rules are matched by URL, so none reaches a not-found page. */
+export function islandsOnlyPages(
+  routes: readonly FileRoute[],
+  rules: import('./route-modes').RouteRules | undefined,
+): (page: FileRoute) => boolean {
+  const resolveHydrate = createHydrateResolver(routes, rules)
+
+  return (page) => {
+    const effective = resolveHydrate(page)
+
+    return effective?.value === 'islands' && !(page.isNotFound && effective.via === 'rule')
+  }
 }
 
 /**

@@ -546,12 +546,14 @@ export default function Members() {
 }
 ```
 
-Since 0.62 a built page links what its layouts and the page itself import, with everything that those import, so it has its styles from the first paint and without JavaScript. That holds for prerendered pages, for server-rendered ones (string, streaming, ISR), for error pages and the not-found page. The stylesheets of other pages are not among them.
+Since 0.62 a built page links what its layouts and the page itself import, with everything that those import, and the stylesheets of the islands that it shows, so it has its styles from the first paint and without JavaScript. That holds for prerendered pages, for server-rendered ones (string, streaming, ISR), for error pages and the not-found page. The stylesheets of other pages are not among them.
 
-- **Order.** The client entry, the layouts, the page. What a file imports comes before its own rules. A click in the app adds the stylesheets of the next page in the same order.
+- **Order.** The client entry, the layouts, the page, its islands. What a file imports comes before its own rules. A click in the app adds the stylesheets of the next page in the same order. When every page is islands-only and a page imports the same stylesheet as one of its islands, those rules come again with the island, after the page's own: import the stylesheet in the page only, or give the page's rule more weight (`main .card`).
 - **Once.** The app in the browser finds the links of the HTML: it asks for no file twice, and the links stay when the page changes.
 - **Layouts.** The layouts, the error pages and the not-found page load with the list of routes, so their styles are one file, on every page.
-- **On demand.** A stylesheet that only an island or a `lazy()` component imports comes with the script of that component.
+- **Islands.** A page links the stylesheets of the islands that are in its HTML, also of one with `hydrate: 'never'`, and of no others that its code only imports. In a stream, the link of an island that renders after the head went out stands in front of the island, and the browser shows the island when its stylesheet has loaded.
+- **`lazy()` components.** A stylesheet that only a `lazy()` component imports comes with the script of that component. Where the script may never load, the HTML links it as well: anywhere on a page with `hydrate = 'islands'`, in its layouts too, and in an island that waits for an interaction or a media query, or never starts.
+- **Loaders.** Write the import into the call, `lazy(() => import('./Map'))` and `island(() => import('./Counter'))`. The build does not follow a loader that a variable holds.
 - **Hints.** `ssg: { earlyHints: true }` names the stylesheets of a page as well.
 - **Your own server entry.** `createServer` links the stylesheets. A `src/entry-server.ts` that answers without it gives [`clientStyles`](/docs/server#stylesheets-of-the-built-client) to its own `createHandler`. When every page is islands-only, no script brings the stylesheets either, and the build says so.
 
@@ -1974,6 +1976,34 @@ registerServiceWorker({
 - `registerServiceWorker()` resolves `null` and registers nothing during SSR, outside production builds (a caching worker in dev fights HMR), and where service workers are unsupported.
 
 ## Environment Variables
+
+### Env files — `process.env` in server code
+
+Put the values your server code needs on your machine into an env file. Loaders, API routes, actions, middleware and prerendered pages read them from `process.env`:
+
+```bash
+# .env.local
+DATABASE_URL=postgres://localhost/app
+```
+
+```ts
+// src/routes/api/health.ts
+export const GET = () => Response.json({ database: process.env.DATABASE_URL !== undefined })
+```
+
+The files are the ones Vite knows: `.env`, `.env.local`, `.env.[mode]` and `.env.[mode].local`, where a later one wins, in the root of the app or in Vite's `envDir`. A variable that is set in your shell wins over all of them. When you change a file, the dev server restarts by itself, and server code has the new values.
+
+| What runs | Which files it reads |
+| --- | --- |
+| `zero dev` or `vite` | those of `development` |
+| `zero build` or `vite build` | those of `production`, or of its `--mode`: a prerendered page can need them |
+| `zero preview` | those of `production` |
+| the built server | none: set the variables on your host, or start it with `node --env-file=.env.production dist/index.js` |
+| a test (Vitest) | none: a test sets what it needs |
+
+A value without a public prefix does not get into the files of a build, unless your code puts it there: what a loader returns is part of the page. `vite.config.ts` runs before the files are read, so call Vite's `loadEnv` when the config itself needs one of the values.
+
+Since 0.62. In 0.61 write `Object.assign(process.env, loadEnv('development', process.cwd(), ''))` at the top of `vite.config.ts` for the dev server, and start it again after a change.
 
 ### Server env — `validateEnv`
 

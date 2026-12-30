@@ -24,7 +24,6 @@ import {
   nativeCompat,
   onMount,
   onUnmount,
-  onUpdate,
   Portal,
   h as pyreonH,
   provide as pyreonProvide,
@@ -618,7 +617,13 @@ export function onUnmounted(fn: () => void): void {
  * Registers a callback to run after each update, but not after the first render.
  */
 export function onUpdated(fn: () => void): void {
-  if (!lifecycle('updated', 'updated', fn)) onUpdate(fn)
+  const isHeard = lifecycle('updated', 'updated', fn)
+  if (!isHeard && process.env.NODE_ENV !== 'production') {
+    console.warn(
+      '[Pyreon] onUpdated() was called outside the setup of a component, so nothing calls it. ' +
+        'Call it in `setup()`, before the first `await`. In a component of Pyreon itself, use an `effect()`.',
+    )
+  }
 }
 
 /**

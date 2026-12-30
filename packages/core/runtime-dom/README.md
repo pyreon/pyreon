@@ -158,6 +158,8 @@ import { Transition } from '@pyreon/runtime-dom'
 
 CSS-class enter/leave animations + JS hooks (`onBeforeEnter`, `onAfterLeave`, etc.). A phase ends when every CSS transition and animation it started, on the element or inside it, has finished. If it started none, it ends in the next frame.
 
+While it leaves, the content rests: nothing in it runs, so `{user().name}` may stand in a `<Transition show={() => user() !== null}>`. The class names are read when a phase starts, so a direction belongs in `name`.
+
 ```tsx
 import { TransitionGroup } from '@pyreon/runtime-dom'
 
@@ -194,7 +196,7 @@ A tree-shake regression test (`src/tests/dev-gate-treeshake.test.ts`) bundles `m
 ## Mount-pipeline optimizations
 
 - **Devtools gated on `__DEV__`** — component-ID generation (`Math.random`), `_mountingStack`, `registerComponent`/`unregisterComponent` all behind `if (__DEV__)`. Zero production cost.
-- **Lazy `LifecycleHooks`** — `mount` / `unmount` / `update` / `error` arrays start as `null`; allocated on first hook. ~80% of components have no hooks → no allocation.
+- **Lazy `LifecycleHooks`** — `mount` / `unmount` arrays start as `null`; allocated on first hook. ~80% of components have no hooks → no allocation.
 - **Lazy `mountCleanups`** — only allocated when an `onMount` callback returns a cleanup.
 - **`makeReactiveProps` scan-first** — checks for `_rp` brands before allocating the result object. Static-only components (60%+) skip the object entirely.
 - **`renderEffect` first-run skip** — empty deps on first run means no cleanup to invoke.

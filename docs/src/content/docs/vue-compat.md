@@ -940,7 +940,7 @@ const WindowSize = defineComponent({
 function onUpdated(fn: () => void): void
 ```
 
-Runs `fn` when the component has rendered again and the page shows it, once for all changes of a tick. Not after the first render.
+Runs `fn` when the component has rendered again and the page shows it, once for all changes of a tick. Not after the first render. Call it in `setup()`.
 
 ```tsx
 const AutoScroll = defineComponent({

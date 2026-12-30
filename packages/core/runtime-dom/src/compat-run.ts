@@ -54,11 +54,6 @@ class BodyScope extends EffectScope {
       _t.n = inner
     }
   }
-
-  /** `onUpdate()` follows the effects that were set up next to it. */
-  takeUpdates(hooks: LifecycleHooks | null): void {
-    for (const fn of hooks?.update ?? []) this.addUpdateHook(fn)
-  }
 }
 
 /** Make a value that outlives the run. What it sets up on the way ends with the scope it comes with. */
@@ -78,7 +73,6 @@ function outlive<T>(x: CompatInstance, make: () => T): { value: T; scope: BodySc
     runUnmountHooks(hooks && hooks.unmount, nameOf(x))
     throw (error as { err: unknown }).err
   }
-  scope.takeUpdates(hooks)
   if (hooks?.mount || hooks?.unmount) startLater(x, scope, hooks)
 
   return { value, scope }
@@ -281,7 +275,6 @@ function tracked(x: CompatInstance, render: () => VNodeChild): Ran {
       ran = true
       try {
         x.out = scope.run(render)
-        scope.takeUpdates(_peekCurrentHooks())
       } catch (err) {
         failed(err)
         runUntracked(() => scope.dispose())

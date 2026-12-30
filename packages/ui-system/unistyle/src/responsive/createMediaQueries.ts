@@ -6,7 +6,8 @@ export type CreateMediaQueries = <
   C extends Css,
 >(props: {
   breakpoints: B
-  rootSize: R
+  /** The font size of the page in px. Default 16. */
+  rootSize?: R | undefined
   css: C
 }) => Record<keyof B, (...args: any[]) => string>
 
@@ -14,10 +15,10 @@ export type CreateMediaQueries = <
 // the generic constraint on CreateMediaQueries ensures callers get the narrower type.
 const createMediaQueries: CreateMediaQueries = ((props: {
   breakpoints: Record<string, number>
-  rootSize: number
+  rootSize?: number | undefined
   css: Css
 }) => {
-  const { breakpoints, rootSize, css } = props
+  const { breakpoints, rootSize = 16, css } = props
 
   // Direct for-in + mutation. The prior `Object.keys.reduce` allocated the
   // keys array and paid reduce-callback overhead per iteration. Hot at
@@ -44,6 +45,7 @@ const createMediaQueries: CreateMediaQueries = ((props: {
       }
     }
   }
+
   return acc
 }) as CreateMediaQueries
 
