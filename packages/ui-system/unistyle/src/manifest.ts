@@ -143,7 +143,7 @@ const responsive = makeItResponsive({ key: '$box', css, styles, normalize: true 
       signature:
         'styles(options: { theme: InnerTheme; css: CssFn; rootSize?: number; globalTheme?: object }): CSSResult',
       summary:
-        'Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Every CSS property has a camelCase key (`scrollMarginTop`, `maskImage`, `strokeWidth`), next to the short forms (`paddingX`, `size`, `borderRadiusTop`). A key with a hyphen is a CSS name already and is written as it is, with the value as given: a CSS variable (`"--gap": "8px"`) or a vendor property (`"-webkit-line-clamp": 3`). A plain number on a length becomes rem (px for the width of a border, an outline or a column rule). Declarations come out in the order of the keys, so the later key wins, as in a stylesheet. Used to produce the declarations that back every styled component. Most consumers do not call this directly.',
+        'Generate the CSS for a flat theme object, resolved from a `{ theme, css }` options bag (NOT a bare theme argument). Returns the `css`-tagged result. Every CSS property has a camelCase key (`scrollMarginTop`, `maskImage`, `strokeWidth`), next to the short forms (`paddingX`, `size`, `borderTopRadius`). A key with a hyphen is a CSS name already and is written as it is, with the value as given: a CSS variable (`"--gap": "8px"`) or a vendor property (`"-webkit-line-clamp": 3`). A plain number on a length becomes rem (px for the width of a border, an outline or a column rule). Declarations come out in the order of the keys, so the later key wins, as in a stylesheet. Among the keys of one box the side wins in any order: `{ borderTopWidth: 0, borderWidth: 1 }` has no line on top, as with `paddingTop` and `padding` (since 0.63). Used to produce the declarations that back every styled component. Most consumers do not call this directly.',
       example: `import { styles } from '@pyreon/unistyle'
 import { config } from '@pyreon/ui-core'
 
@@ -152,7 +152,8 @@ const rules = styles({ theme: { '--gap': '8px', padding: 'var(--gap)', color: '#
 // → padding: var(--gap); color: #222; --gap: 8px;`,
       mistakes: [
         'Giving a CSS variable a plain number and expecting a length — `"--gap": 8` writes `--gap: 8`, because a variable can hold a plain number; write `"8px"`',
-        'Misspelling a key — nothing is written for a key that is no CSS property; the console names it in development, and `ITheme` refuses it',
+        'Misspelling a key — nothing is written for a key that is no CSS property, and `ITheme` refuses it',
+        'Writing the side at the end (`borderWidthTop`, `borderRadiusTopLeft`) — since 0.63 the key is `borderTopWidth` / `borderTopLeftRadius`; the old name draws nothing, is a type error, and is named in the console in development',
       ],
       seeAlso: ['enrichTheme', 'extendCss'],
     },
@@ -342,7 +343,7 @@ const Box = cpseStyled('div')
     {
       label: 'CSS property naming',
       note:
-        'Keys are the CSS names in camel case. The sides of a border, and the corners of a radius, have two names: the group first (`borderWidthTop`, `borderRadiusTopLeft`) or the CSS order (`borderTopWidth`, `borderTopLeftRadius`). Use one of them in a component: where both are set, the CSS name wins.',
+        'Keys are the CSS names in camel case, and the side stands where CSS puts it: `borderTopWidth`, `borderTopLeftRadius`. The short forms follow: `borderXWidth` for left and right, `borderTopRadius` for the two corners on top. Since 0.63; `pyreon upgrade` renames the older `borderWidthTop`, `borderRadiusTopLeft` and `borderWidthX`.',
     },
     {
       label: 'No provider here — use PyreonUI',

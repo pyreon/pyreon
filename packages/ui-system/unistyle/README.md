@@ -74,7 +74,7 @@ theme object
 
 ## `styles` — data-driven CSS processor
 
-Reads a theme object and outputs CSS. Every CSS property has a camelCase key, next to short forms (`paddingX`, `size`, `borderRadiusTop`) and special keys (`fullScreen`, `clearFix`, `hideEmpty`, `extendCss`). Used internally by `makeItResponsive`; callable directly when you have a non-responsive theme.
+Reads a theme object and outputs CSS. Every CSS property has a camelCase key, next to short forms (`paddingX`, `size`, `borderTopRadius`) and special keys (`fullScreen`, `clearFix`, `hideEmpty`, `extendCss`). Used internally by `makeItResponsive`; callable directly when you have a non-responsive theme.
 
 `backgroundImage` wraps only a bare path or URL in `url()` (`'/img/a.png'` → `url(/img/a.png)`). A value that is already a CSS image passes through verbatim: gradients (including `repeating-*` and `conic-gradient`), `url()`, `image-set()`, `cross-fade()`, `element()`, `var()` / `env()`, `none` and the CSS-wide keywords. In a comma-separated layer list each layer is handled on its own (`'linear-gradient(…), /img/a.png'` → `linear-gradient(…), url(/img/a.png)`).
 
@@ -241,7 +241,7 @@ It is an INTERNAL-throughput bench (not a styled-system / theme-ui race): those 
 ## Gotchas
 
 - **Conditional CSS in responsive callbacks needs an explicit else.** When `t.block` is responsive (`[true, false, true]`), a callback like `${t.block && 'align-self: stretch'}` emits `stretch` at the truthy breakpoints AND emits NOTHING at the falsy ones — the optimizer is subtractive and can't synthesize a reset. The cascade leaves `stretch` in place. Fix: always emit a value with an explicit else: `align-self: ${t.block ? 'stretch' : 'auto'}`. The optimizer drops both halves when nothing changes, so the always-emit pattern is free in the steady state.
-- **CSS property naming follows unistyle convention** (`borderWidthTop` / `borderColorLeft`), NOT CSS-spec naming (`borderTopWidth`). Property-first.
+- **Keys are the CSS names in camel case**, and the side stands where CSS puts it: `borderTopWidth`, `borderTopLeftRadius`, and the short forms `borderXWidth` and `borderTopRadius`. The side wins over the whole in any order. Since 0.63; before, `borderWidthTop`.
 - **`extendCss`** accepts string, function, or callback. The function form receives the resolved theme so you can derive from it.
 - **`enrichTheme` merges; it does not replace.** Pass only the keys you want to override — defaults fill in the rest.
 
