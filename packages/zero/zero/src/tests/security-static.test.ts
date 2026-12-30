@@ -290,7 +290,8 @@ describe('names with signs that a URL has encoded', () => {
           // A `:` is the start of a placeholder there, so it is only there as `%3A`, which is how the host has the file. So is a `%`.
           for (const path of /[:%]/.test(name) ? [encoded] : [sent, encoded]) expect([key, path, onCloudflare(texts.cloudflare, path)]).toEqual([key, path, answer])
           for (const path of [written, sent, encoded]) expect([key, path, onVercel(vercelHeaderRoutes(plan, NO_OWN_HEADERS), path)]).toEqual([key, path, answer])
-          for (const path of [written, sent]) expect([key, path, onUnknownHost(texts.any, path)]).toEqual([key, path, answer])
+          // A `%` of the name itself is `%25` in an address.
+          for (const path of [written, name.includes('%') ? encoded : sent]) expect([key, path, onUnknownHost(texts.any, path)]).toEqual([key, path, answer])
         }
         expect(served(config, `${base}/${name}/a`)['content-security-policy']).toContain(PARTNER)
         expect(served(config, `${base}/x/${name}`)['x-frame-options']).toBe('SAMEORIGIN')
@@ -343,9 +344,9 @@ function expectVercelSource(source: string): void {
   expect(path.slice(path.indexOf('(') + 1, -1).replace(/\\./g, '')).not.toMatch(/\((?!\?)/)
 }
 
-/** A `source` as the regular expression it stands for, by the documentation of `path-to-regexp`. */
+/** A `source` as the regular expression it stands for, by the documentation of `path-to-regexp`. A name can have an expression of its own. */
 const sourcePattern = (source: string): RegExp =>
-  new RegExp(`^${source.replace(/\/:\w+\*/g, '(?:/[^/]+)*').replace(/\/:\w+/g, '/[^/]+')}$`)
+  new RegExp(`^${source.replace(/:\w+(?=\()/g, '').replace(/\/:\w+\*/g, '(?:/[^/]+)*').replace(/\/:\w+/g, '/[^/]+')}$`)
 
 /** The value `headers` of a `vercel.json` give a path: the last matching rule's. */
 function inVercelJson(rules: readonly VercelRule[], path: string): Record<string, string> {
