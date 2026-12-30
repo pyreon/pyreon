@@ -942,8 +942,14 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         optimizeDeps: {
           exclude: optimizeDepsExclude,
           include: clientCommonjs(projectRoot),
+          // Before the first request a dev server reads the app for its packages, with a JSX setting of its own: without one
+          // it takes that of `tsconfig.json`, or React's, and stops where React is not installed. The layer has its own
+          // name here, as in a `tsconfig.json`: the redirect of `@pyreon/core` is for the files that are served.
+          rolldownOptions: {
+            transform: { jsx: { runtime: 'automatic', importSource: compat ? `@pyreon/${compat}-compat` : jsxSource } },
+          },
         },
-        // Vite 8 uses oxc for JSX transform (not esbuildOptions or rolldownOptions)
+        // The JSX setting of everything that is served or built.
         oxc: {
           jsx: {
             runtime: 'automatic',
