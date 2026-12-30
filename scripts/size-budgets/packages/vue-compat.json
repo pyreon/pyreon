@@ -2,6 +2,6 @@
   "package": "@pyreon/vue-compat",
   "bundle": 11987,
   "imports": {
-    "createApp": 4406
+    "createApp": 7186
   }
 }
