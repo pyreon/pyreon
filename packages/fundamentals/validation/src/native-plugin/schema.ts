@@ -9,7 +9,6 @@
 import type {
   ExtItemSpec,
   ExtModuleItem,
-  ItemBindings,
   ModuleItemEmitter,
   StructIR,
   StructRefinement,
@@ -19,7 +18,6 @@ import { swiftStr, kotlinStr } from '@pyreon/native-compiler/plugin-api'
 import type { ZodFieldType, ZodSchemaDefnIR } from './ir'
 import { emitKotlinSchemaTree } from './kotlin'
 import { emitSwiftSchemaTree } from './swift'
-import { capName } from './synth-names'
 
 /** The item `type` of a lowered schema. */
 export const SCHEMA_ITEM_TYPE = 'schema'
@@ -36,54 +34,8 @@ export function schemaItemSpec(zs: ZodSchemaDefnIR): ExtItemSpec {
 const auxOf = (defs: readonly ZodSchemaDefnIR[] | undefined): ZodSchemaDefnIR[] =>
   (defs ?? []).flatMap((a) => [a, ...auxOf(a.auxSchemas)])
 
-/** Rewrite every by-name schema link in a payload (field types, array elements, discriminator variants). */
-function renameLinks(node: unknown, renames: ReadonlyMap<string, string>): void {
-  if (node === null || typeof node !== 'object') return
-  if (Array.isArray(node)) {
-    for (const el of node) renameLinks(el, renames)
-    return
-  }
-  const rec = node as Record<string, unknown>
-  if (typeof rec.schemaName === 'string') {
-    const to = renames.get(rec.schemaName)
-    if (to !== undefined) rec.schemaName = to
-  }
-  for (const v of Object.values(rec)) renameLinks(v, renames)
-}
-
 /**
- * A renamed schema's NESTED schemas follow it. `s.object({ author: s.object({…}) })` synthesizes an auxiliary
- * schema named after its parent (`Book_Author`), so without this the parent became `BookValue` while its
- * children kept `Book_…` — consistent, compiling, and needlessly confusing. Only an aux name that still carries
- * the parent's prefix is renamed, and only onto a name nothing else took.
- */
-const bindings: ItemBindings = {
-  names: (item) => [item.name],
-  reserved: (item) => auxOf(schemaOf(item).auxSchemas).map((a) => a.bindingName),
-  rename(item, renames, taken) {
-    const zs = schemaOf(item)
-    const to = renames.get(zs.bindingName)
-    if (to !== undefined) {
-      const prefix = `${zs.bindingName}_`
-      for (const aux of auxOf(zs.auxSchemas)) {
-        if (!aux.bindingName.startsWith(prefix) || renames.has(aux.bindingName)) continue
-        // Re-capped: the aux name was capped under the OLD parent, and a longer parent (`Thing` → `ThingValue`) can push
-        // it past the limit again. The digest is of the full renamed name, so it stays deterministic.
-        const candidate = capName(`${to}_${aux.bindingName.slice(prefix.length)}`)
-        if (taken.has(candidate)) continue
-        taken.add(candidate)
-        renames.set(aux.bindingName, candidate)
-      }
-    }
-    zs.bindingName = renames.get(zs.bindingName) ?? zs.bindingName
-    item.name = zs.bindingName
-    for (const aux of auxOf(zs.auxSchemas)) aux.bindingName = renames.get(aux.bindingName) ?? aux.bindingName
-    renameLinks(zs, renames)
-  },
-}
-
-/**
- * The emitters, hash lane, name handling and form validators of a `schema` item.
+ * The emitters, hash lane and form validators of a `schema` item.
  *
  * `declaredBy` is what the compiler's "no declaration by that name" warning names as the way to declare a
  * schema a form can validate against (`zodSchema/valibotSchema/arktypeSchema`); only the plugin that owns
@@ -92,7 +44,6 @@ const bindings: ItemBindings = {
 export function createSchemaItem(options: { readonly declaredBy?: string } = {}): ModuleItemEmitter {
   return {
     legacyList: 'zodSchemas',
-    bindings,
     fieldValidators: {
       ...(options.declaredBy !== undefined ? { declaredBy: options.declaredBy } : {}),
       // A form Field is a text input, so only STRING fields are validated.

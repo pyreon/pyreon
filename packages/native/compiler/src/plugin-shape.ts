@@ -235,14 +235,11 @@ export function assertPluginExtensions(name: string, plugin: object): void {
       }
       const extensions = entry as typeof entry & {
         iteration?: unknown
-        rename?: unknown
         valueBinding?: unknown
         lifecycle?: { earlyOrder?: unknown; midOrder?: unknown; tailOrder?: unknown }
       }
-      for (const key of ['iteration', 'rename'] as const) {
-        if (extensions[key] !== undefined && typeof extensions[key] !== 'function')
-          throw new Error(`[Pyreon] Plugin "${name}" decl "${type}" ${key} must be a function.`)
-      }
+      if (extensions.iteration !== undefined && typeof extensions.iteration !== 'function')
+        throw new Error(`[Pyreon] Plugin "${name}" decl "${type}" iteration must be a function.`)
       if (extensions.valueBinding !== undefined) {
         const binding = extensions.valueBinding as { swift?: unknown; kotlin?: unknown } | null
         if (
