@@ -261,14 +261,14 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
         ['by a component that follows them', set((p) => coreH('div', null, live(() => p.children))), 1],
         ['by one that also looked at them once', set((p) => coreH('div', { title: typeof p.children }, live(() => p.children))), 3],
         ['in <Show>, by a component that follows them', set((p) => coreH(Show, { when: true }, live(() => p.children))), 1],
-      ])('shown %s', async (_what, Shows, setups) => {
+      ])('shown %s', async (_what, Shows, times) => {
         made = 0
         const seen: (string | null)[] = []
         // Marked, so that it reads them where it is written, whatever its layer does with a component of an app.
         await show([0, 1, 2].map((n) => () => div(h(nativeCompat(Shows), { children: live(() => `now ${n}`) }))), () =>
           seen.push(page.el.textContent))
         expect(seen).toEqual(['now 0', 'now 1', 'now 2'])
-        expect(made).toBe(setups)
+        expect(made).toBe(times)
       })
     })
 

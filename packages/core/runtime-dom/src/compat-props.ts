@@ -7,11 +7,22 @@ import type { Hole } from './compat-instance'
 
 export const EVENT_RE = /^on[A-Z]/
 
+const giveRef = (ref: unknown, el: Node | null): void => {
+  if (typeof ref === 'function') ref(el)
+  else if (ref) (ref as { current: unknown }).current = el
+}
+
 /** A prop as written. A live one (a getter) is its function: it must not be read once. */
 export function raw(props: Props, key: string): unknown {
   const d = Object.getOwnPropertyDescriptor(props, key)
 
   return d && (d.get ?? d.value)
+}
+
+/** The part of a position that a Pyreon component reads: the props of the last render. */
+interface Shown {
+  w: Props | null
+  h: Holes | null
 }
 
 /** The live positions in the props of a Pyreon component, and how it reads its props. */
@@ -24,7 +35,7 @@ export class Holes {
   /** Somebody read the children and does not follow them: the body, the template that it returned, a callback. */
   unfollowed = false
   /** What the component gave to its `ref`. */
-  el: Node | null = null
+  private el: Node | null = null
   /** The props a setup read. A callback reads anew the next time. */
   setup: Set<string> = new Set()
   /** Per prop, who reads it in an effect. */
@@ -33,6 +44,34 @@ export class Holes {
   called: Set<string> = new Set()
   /** Per prop that is a function, the one a setup gets: see {@link newest}. */
   calls: Record<string, unknown> = {}
+
+  /** The prop of the last render, for a component that is set up once. */
+  read(s: Shown, key: string): unknown {
+    const value = s.w?.[key]
+    this.follow(key)
+    if (_peekCurrentHooks()) this.setup.add(key)
+    if (key === 'children' && !_t.e) this.unfollowed = true
+
+    // An effect runs again with the next one. Anybody else gets the same function every time, so a listener can go.
+    return !_t.e && isPlain(key, value) ? (this.calls[key] ??= newest(s, key, value)) : value
+  }
+
+  /** The `ref` for the component, which asks for it once: that of the last render gets the element. */
+  ref(s: Shown): (el: Node | null) => void {
+    return (el) => giveRef(s.w?.ref, (this.el = el))
+  }
+
+  /** The element is for another `ref` now. */
+  moveRef(from: unknown, to: unknown): void {
+    if (!this.el) return
+    giveRef(from, null)
+    giveRef(to, this.el)
+  }
+
+  /** Each function of a render is another value. Who follows the children reads the new one, anybody else has the old one. */
+  hasOldFunction(old: unknown, now: unknown): boolean {
+    return !this.own && this.unfollowed && typeof now === 'function' && now !== old
+  }
 
   /** An effect that runs now follows the prop. */
   follow(key: string): void {
@@ -66,7 +105,7 @@ export const isPlain = (key: string, v: unknown): v is (...args: unknown[]) => u
  * The function for a setup, which reads it once: it calls that of the last render, and an effect that calls it follows.
  * It is not the function itself: `props.fn === fn` is false there. An accessor, `() => props.fn === fn`, compares the own one.
  */
-export const newest = (s: { w: Props | null; h: Holes | null }, key: string, fn: (...args: unknown[]) => unknown): unknown =>
+export const newest = (s: Shown, key: string, fn: (...args: unknown[]) => unknown): unknown =>
   // A proxy, because the function can be a component: the renderer asks for its name.
   new Proxy(fn, {
     apply(_, self, args) {

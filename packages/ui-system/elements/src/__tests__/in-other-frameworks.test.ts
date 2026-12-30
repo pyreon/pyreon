@@ -15,7 +15,7 @@ import { compile, type Scope } from './_compiled-app'
 interface Layer {
   /** Makes an element, as the JSX of the app does. */
   jsx: (type: string, props: Record<string, unknown>) => VNodeChild
-  state: () => string
+  state: () => VNodeChild
   change: (next: string) => void
 }
 
@@ -50,12 +50,13 @@ const LAYERS: Record<string, () => Promise<Layer>> = {
     return withSetter(jsx, () => {
       const [state, set] = createSignal('a')
 
-      return [state(), set]
+      // What the build makes of `{state()}`.
+      return [() => state(), set]
     })
   },
 }
 
-function withSetter(jsx: Layer['jsx'], use: () => readonly [string, (next: string) => unknown]): Layer {
+function withSetter(jsx: Layer['jsx'], use: () => readonly [VNodeChild, (next: string) => unknown]): Layer {
   let last: ((next: string) => unknown) | undefined
 
   return {

@@ -29,7 +29,6 @@ import {
   _isShowingChildren,
   _isVNode,
   _isVNodeLike,
-  _peekCurrentHooks,
   dispatchToErrorBoundary,
 } from '@pyreon/core/internal'
 import {
@@ -46,12 +45,11 @@ import {
   _disposeAll,
   _errorHandler,
   _requestOwner,
-  _t,
 } from '@pyreon/reactivity/internal'
 import { isCapture, startSelect } from './compat-dom'
-import { type Field, keepField, shows, writeProp } from './compat-field'
+import { type Field, keepDefault, keepField, shows, writeProp } from './compat-field'
 import { COMPONENT, EMPTY, FOREIGN, holdsMatch, HOST, kindOf, LIST, listOf, rootKids, TEXT } from './compat-kind'
-import { EVENT_RE, Holes, isPlain, isSame, newest, raw } from './compat-props'
+import { EVENT_RE, Holes, isSame, raw } from './compat-props'
 import { endHooks, endRun, run, startHooks } from './compat-run'
 import { type HydrateWalk, keepsItself, type LiveFragment } from './live-fragment'
 import { componentProps, mountChild, noop } from './mount'
@@ -835,11 +833,6 @@ function returning(s: Slot, type: ComponentFn): ComponentFn {
   })
 }
 
-const giveRef = (ref: Ref, el: Node | null): void => {
-  if (typeof ref === 'function') ref(el)
-  else if (ref) ref.current = el
-}
-
 /** The vnode of a Pyreon component, with props that follow the renders. */
 function foreign(s: Slot, vnode: VNode): VNode {
   const live: Props = {}
@@ -848,8 +841,7 @@ function foreign(s: Slot, vnode: VNode): VNode {
   for (const key in props) {
     const v = raw(props, key)
     if (key === 'ref' && v) {
-      // It asks for its ref once, and the one of the last render gets the element.
-      live.ref = (el: Node | null) => giveRef(s.w?.ref as Ref, (holes.el = el))
+      live.ref = holes.ref(s)
       continue
     }
     Object.defineProperty(live, key, {
@@ -857,17 +849,7 @@ function foreign(s: Slot, vnode: VNode): VNode {
       configurable: true,
       ...(EVENT_RE.test(key) && typeof v === 'function'
         ? { value: wire(s, key, v) }
-        : {
-            get: () => {
-              const value: unknown = s.w?.[key]
-              holes.follow(key)
-              if (_peekCurrentHooks()) holes.setup.add(key)
-              if (key === 'children' && !_t.e) holes.unfollowed = true
-
-              // An effect runs again with the next one. Anybody else gets the same function every time, so a listener can go.
-              return !_t.e && isPlain(key, value) ? (holes.calls[key] ??= newest(s, key, value)) : value
-            },
-          }),
+        : { get: () => holes.read(s, key) }),
     })
   }
 
@@ -898,19 +880,11 @@ function patchForeign(s: Slot, vnode: VNode): boolean {
   const props = componentProps(vnode)
   for (const key in props) if (!(key in was)) return false
   const holes = s.h!
-  const { children } = props
-  // Each function of a render is another value. Who follows the children reads the new one, anybody else has the old one.
-  if (!holes.own && holes.unfollowed && typeof children === 'function' && children !== was.children) return false
+  if (holes.hasOldFunction(was.children, props.children)) return false
   for (const key in was) if (!(holes.own && key === 'children') && needsSetup(holes, key, was, props)) return false
   s.v = vnode
   const now = look(s, type, props)
-  const { el } = holes
-  if (el && now.ref !== was.ref) {
-    layout(() => {
-      giveRef(was.ref as Ref, null)
-      giveRef(now.ref as Ref, el)
-    })
-  }
+  if (now.ref !== was.ref) layout(() => holes.moveRef(was.ref, now.ref))
   for (const key in was) {
     // One that has gone is there without a value, or the component would start again when it comes back.
     if (!(key in now)) now[key] = undefined
@@ -986,12 +960,6 @@ function patch(s: Slot, v: VNodeChild, parent: Node, anchor: Node | null): void 
   }
   remove(s)
   fill(s, v, parent, anchor)
-}
-
-/** A form that is reset shows the last render, as in React. A number that is being typed is left alone. */
-function keepDefault(field: Field, value: unknown): void {
-  if (value == null || !('defaultValue' in field) || field.defaultValue === field.value) return
-  if (field.type !== 'number' || field !== document.activeElement) field.defaultValue = field.value
 }
 
 function patchHost(s: Slot, vnode: VNode): void {

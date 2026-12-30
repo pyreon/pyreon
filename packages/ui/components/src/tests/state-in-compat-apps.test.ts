@@ -44,6 +44,7 @@ const Attrs = attrs({ name: 'Attrs', component: Element as never })
 const Rocket = rocketstyle()({ name: 'Rocket', component: Element as never })
 const RocketList = rocketstyle()({ name: 'RocketList', component: List as never })
 type WithState = { $rocketstate: { pseudo: { hover?: boolean } } }
+
 const Hovered = rocketstyle()({ name: 'Hovered', component: Element as never })
   .config({ provider: true } as never)
   .styles(((css: typeof styler.css) => css`
@@ -51,11 +52,13 @@ const Hovered = rocketstyle()({ name: 'Hovered', component: Element as never })
   `) as never)
 
 const stops: (() => void)[] = []
+
 afterEach(() => {
   for (const stop of stops.splice(0)) stop()
   document.body.innerHTML = ''
   vi.restoreAllMocks()
 })
+
 const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 10))
 
 /** What shows `panel()`, a component of the app, in one of our components. The first word is the name of ours. */
