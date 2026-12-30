@@ -14,7 +14,7 @@ import { ruleKeyProblems } from './rule-keys'
 
 type RuleKey = keyof RouteRule
 
-/** `true`: with the other value a page may be open to somebody who is not meant to have it. */
+/** `true` for a key that protects a page: two rules that do not agree on it stop the build. */
 const PROTECTS: Record<RuleKey, boolean> = { frame: true, renderMode: false, hydrate: false }
 
 /** Whether a rule says something that protects its pages. */

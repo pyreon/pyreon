@@ -10,7 +10,7 @@
  *   rules set one header is not documented, so no URL ever matches two of our
  *   blocks that set the same name. With `routeRules` frames, the framing
  *   headers are written per file. A URL with signs that browsers encode has two
- *   blocks, one for each form a host may compare: see `isHarmedTwice`.
+ *   blocks, one for each of its forms: see `isHarmedTwice`.
  * - Vercel: `routes` of the Build Output API, one matching route per path.
  *
  * HSTS is in none of them: these files cannot tell an https request from an
@@ -60,7 +60,7 @@ const besideOwn = (own: OwnHeaders, frame: FrameHeaders): FrameHeaders =>
 
 /**
  * Our headers for the page at `url`: what the server would add to an answer with the headers of the app's file. A header that
- * the file has for the page in another of its `forms` only has the same value here, whichever of them the host compares.
+ * the file has for another of the `forms` of the page only has the same value here, so the blocks of a page agree.
  */
 function headersAt(plan: SecurityPlan, frame: FrameHeaders, own: OwnHeaders, url: string, forms: readonly string[]): HeaderList {
   const answer = new Headers()

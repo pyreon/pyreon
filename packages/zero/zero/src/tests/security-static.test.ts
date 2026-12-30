@@ -331,7 +331,7 @@ describe('names with signs that a URL has encoded', () => {
     expect(names('/café')).not.toContain('cross-origin-resource-policy')
   })
 
-  it.each([['/caf%C3%A9/*'], ['/café/*']])('a value the file has for %s is the one of the page in both forms, where the host does not say which counts', (path) => {
+  it.each([['/caf%C3%A9/*'], ['/café/*']])('a value the file has for %s is the one of the page in both forms', (path) => {
     const config: ZeroConfig = { security: { frame: 'deny' } }
     const own = `${path}\n  Referrer-Policy: no-referrer\n  Content-Security-Policy: img-src 'self'\n`
     const text = portableHeaders(planOf(config), readOwnHeaders(planOf(config), [headersFile(own, 'portable')]), ['/café/a/index.html', '/x/index.html'])
@@ -1176,7 +1176,7 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
   /** The forms of a name: as it is written, as a browser sends it, and with every sign encoded. */
   const asSent = (name: string): string => new URL(`http://a.example/${name}`).pathname.slice(1)
   const [one, other] = isCloudflare ? [asSent, encodeURIComponent] : [asItIs, asSent]
-  // Vercel reads both forms of a name alike. The others have a page at both, or do not say at which, and a line is for one.
+  // An expression for Vercel is for both forms of a name. For the others a line is for the form it is written in.
   const FORMS = isVercel ? [[one], [other]] : [[one], [other], [one, other]]
   // One path is in one form there. Another spelling of a name is no form of an address at all.
   const isMixed = isCloudflare

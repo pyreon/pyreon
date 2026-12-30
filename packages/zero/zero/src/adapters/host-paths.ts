@@ -28,20 +28,20 @@ const withNames = (path: string, write: (name: string) => string): string =>
 type WritePath = (path: string) => string
 
 /**
- * The two forms in which Cloudflare has the names of a path: as a browser sends it, and, for the file of a page, with every
- * sign encoded: `/@a` is at `/%40a`. A `:` inside a name would be the start of a placeholder.
+ * The two forms of a path in a rule for Cloudflare: as a browser sends it, and with every sign encoded (`/@a` and `/%40a`). A
+ * rule is for the form it is written in. A `:` inside a name would be the start of a placeholder.
  */
 export const CLOUDFLARE_FORMS: readonly WritePath[] = [0, 1].map(
   (form) => (path) => withNames(path, (name) => (encodedNames(name)[form] as string).replaceAll(':', '%3A')),
 )
 
-/** A path of {@link splatPaths} in each form that Cloudflare compares with a rule. */
+/** A path of {@link splatPaths} in each of the {@link CLOUDFLARE_FORMS}. */
 export const cloudflareForms = (path: string): string[] => [...new Set(CLOUDFLARE_FORMS.map((write) => write(path)))]
 
-/** The path of a rule as Cloudflare reads it: as a URL. A name in it is one of the two forms then, or no address of a file. */
+/** The path of a rule as Cloudflare reads it: as a URL. */
 export const cloudflareRulePath = (path: string): string => (path.startsWith('/') ? new URL(`http://host${path}`).pathname : path)
 
-/** A path as it is written and as a browser sends it, for a host that does not say which one it compares. */
+/** The same for any other host: as it is written, and as a browser sends it. */
 export const WRITTEN_FORMS: readonly WritePath[] = [
   (path) => withNames(path, writtenName),
   (path) => withNames(path, (name) => encodedNames(name)[0] as string),

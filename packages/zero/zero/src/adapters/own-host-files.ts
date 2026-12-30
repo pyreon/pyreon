@@ -8,8 +8,8 @@
  * Framing is two headers. Where the file's policy has no `frame-ancestors`, the
  * `X-Frame-Options` of zero stays beside it. A list of origins has no such form,
  * so with an own policy it must stand in that policy: zero cannot write it
- * beside it, and without it the page would be open to all. The build stops and
- * prints the lines. It passes only when the list is there on every path: not for
+ * beside it. The build stops and prints the lines, one for each form of a name
+ * (`addresses`). It passes only when the list is there on every path: not for
  * the files of this build, but for one URL of every kind that the file's rules
  * and ours can tell apart (`urlKinds`).
  */
@@ -105,8 +105,8 @@ export function declaredInVercelJson(text: string): DeclaredHeader[] {
 }
 
 /**
- * The lines for a host that does not say how it compares names. One that is in neither of the two forms, as `/caf%c3%a9`, may
- * be for the pages of both, or for none.
+ * The lines with their paths in the {@link WRITTEN_FORMS}. One in another spelling, as `/caf%c3%a9`, counts in both, as a line
+ * for some requests.
  */
 const inWrittenForms = (declared: readonly DeclaredHeader[]): DeclaredHeader[] =>
   declared.flatMap((line) =>
@@ -127,8 +127,8 @@ export interface OwnHostFile {
   /** What is known of a path with such an expression. */
   startOf: (path: string) => { start: string; parts: readonly Parts[] }
   /**
-   * The forms of an address: a rule is for the one it is written in. A host has a page at each, or does not say at which
-   * one. Vercel says it, so one `source` is for all, and there the names are as a person reads them.
+   * The forms of an address: a rule is for the one it is written in. In `vercel.json` one `source` is for all of them, and
+   * here its names are as a person reads them.
    */
   addresses: readonly ((path: string) => string)[]
   /** Whether a page can have this address. */
