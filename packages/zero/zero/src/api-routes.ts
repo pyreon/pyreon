@@ -4,7 +4,7 @@ import { _readMiddlewareAnswer } from '@pyreon/server/internal'
 import { compareApiRoutePatterns } from './api-route-order'
 import { jsStringLiteral } from './codegen-literal'
 import { _withOnDemandLookup, type OnDemandLookup } from './on-demand-lookup'
-import { readableName } from './route-globs'
+import { ownName, readableName } from './route-globs'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -89,7 +89,7 @@ export function matchApiRoute(pattern: string, path: string): Record<string, str
     }
 
     // Static segment
-    if (readableName(pp) !== readableName(pathParts[i]!)) return null
+    if (ownName(pp) !== readableName(pathParts[i]!)) return null
   }
 
   return patternParts.length === pathParts.length ? params : null

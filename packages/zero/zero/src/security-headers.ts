@@ -24,7 +24,7 @@ import { _markConfigOwned, _takeOver } from './config-owned'
 import type { CspDirectives } from './csp-header'
 import { assertCspDirective, buildCspHeader } from './csp-header'
 import { onResponse } from './response-hooks'
-import { matchesServedPath, pagePath, readablePath, rulesWithKey } from './route-globs'
+import { keySegments, matchesServedPath, pagePath, readablePath, rulesWithKey } from './route-globs'
 import type { RouteRules } from './route-modes'
 import type { HeaderOnlyMiddleware } from './shared-cache-gate'
 import { _headerOnly } from './shared-cache-gate'
@@ -153,7 +153,7 @@ export interface FrameHeaders {
 
 /** The `frame` of a key of `routeRules`. */
 export interface FrameRule {
-  /** The key as {@link pagePath} writes it, for every comparison and for the files of the hosts. */
+  /** The key as {@link keySegments} reads it, for every comparison and for the files of the hosts. */
   glob: string
   /** The key as the app wrote it, for messages. */
   key: string
@@ -211,7 +211,7 @@ export function resolveSecurity(input: SecurityInput): SecurityPlan | null {
     ...resolveCsp(config.csp),
     frame: resolveFrame(config.frame ?? 'deny', 'security.frame'),
     rules: rules.map(({ glob, value }) => ({
-      glob: pagePath(glob),
+      glob: `/${keySegments(glob).join('/')}`,
       key: glob,
       frame: resolveFrame(value, `routeRules[${JSON.stringify(glob)}].frame`),
     })),

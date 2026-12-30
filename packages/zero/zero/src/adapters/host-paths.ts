@@ -92,7 +92,7 @@ const decodedPath = (path: string): string => path.split('/').map(readableName).
 
 /** The same for a path of `vercel.json`, where a sign that was encoded is no part of an expression. */
 const decodedSource = (source: string): string =>
-  source.replace(/(?:%[\da-f]{2})+|%/gi, (encoded) => literal(readableName(encoded))).normalize('NFC')
+  source.replace(/(?:%[\da-f]{2})+|%/gi, (encoded) => literal(readableName(encoded)))
 
 /** A path of `_headers` or `netlify.toml`. */
 export function splatPattern(path: string): RegExp {

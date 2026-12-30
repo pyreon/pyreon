@@ -64,8 +64,6 @@ describe('the path of a request is compared as a person reads it', () => {
     ['東京', '%E6%9D%B1%E4%BA%AC'],
     ['a+b', 'a%2Bb'],
     ['about', '%61bout'],
-    // The same letter as one sign and as two.
-    ['caf\u00e9', 'cafe\u0301', 'cafe%CC%81'],
     ['100%', '100%25'],
     ['a%2Fb', 'a%2fb'],
     ['a%2Bb%2Cc', 'a%2bb%2cc'],
@@ -122,6 +120,17 @@ describe('the path of a request is compared as a person reads it', () => {
         const other = await get('/other/x')
         expect([other.headers.get('x-ratelimit-limit'), other.headers.get('cache-control'), logged]).toEqual([null, expect.not.stringContaining('max-age=7'), ['/other/x']])
       }
+    }
+  })
+
+  it('a letter that is written as two signs, as in the name of a file: what the app wrote has one form, an address is as it came', () => {
+    const [one, two] = ['caf\u00e9', 'cafe\u0301']
+    const sent = [one, two].map((name) => encodeURIComponent(name)) as [string, string]
+    for (const name of [one, two, ...sent]) {
+      const rules: RouteRules = { [`/${name}/*`]: { renderMode: 'spa' } }
+      expect([name, ...sent.map((form) => matchRouteRule(rules, `/${form}/x`, 'renderMode')?.value)]).toEqual([name, 'spa', undefined])
+      expect([name, ...sent.map((form) => matchApiRoute(`/api/${name}`, `/api/${form}`))]).toEqual([name, {}, null])
+      expect([name, ...sent.map((form) => matchPattern(`/${name}/*`, `/${form}/x`))]).toEqual([name, true, false])
     }
   })
 

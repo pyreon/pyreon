@@ -7,7 +7,7 @@
  * They only differ in how far down they go.
  */
 import { common, globOf, globParts, urlKinds } from './adapters/host-paths'
-import { keySegments, matchesRouteGlob, pagePath, rulesWithKey } from './route-globs'
+import { keySegments, matchesRouteGlob, rulesWithKey } from './route-globs'
 import type { RouteRule, RouteRules } from './route-modes'
 import { ruleKeyProblems } from './rule-keys'
 
@@ -28,7 +28,10 @@ interface RuleConflict {
   page: string
 }
 
-const partsOf = (glob: string) => globParts(pagePath(glob), false)[0] ?? []
+/** A key as it is compared. */
+const readKey = (glob: string): string => `/${keySegments(glob).join('/')}`
+
+const partsOf = (glob: string) => globParts(readKey(glob), false)[0] ?? []
 
 /** Whether every address of `inner` is one of `outer`. No, when there are too many kinds of addresses to compare. */
 const isInside = (inner: string, outer: string): boolean =>
@@ -55,7 +58,7 @@ export function ruleConflicts(rules: RouteRules | undefined, key: RuleKey): Rule
 
   return ranked.flatMap((winner, i) =>
     ranked.slice(i + 1).flatMap((other): RuleConflict[] => {
-      if (textOf(winner.value) === textOf(other.value) || isInside(winner.glob, `${pagePath(other.glob)}/**`)) return []
+      if (textOf(winner.value) === textOf(other.value) || isInside(winner.glob, `${readKey(other.glob)}/**`)) return []
       const shared = sharedGlobs(winner.glob, other.glob).filter((glob) => (ranked.find((rule) => isInside(glob, rule.glob)) ?? winner) === winner)
       const pages = shared.flatMap(addressesOf)
       const page = pages.find((path) => ranked.find((rule) => matchesRouteGlob(rule.glob, path)) === winner) ?? pages[0]

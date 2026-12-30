@@ -4,7 +4,7 @@ import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
 import { exemptPathnames, requestPathnames } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
-import { readablePath } from './route-globs'
+import { ownPath, readablePath } from './route-globs'
 
 // ─── Rate limiting middleware ───────────────────────────────────────────────
 
@@ -263,8 +263,8 @@ function makeDefaultKeyFn(trustProxy: boolean | number): (ctx: MiddlewareContext
 /** Simple glob matching for path patterns. Supports trailing `*`. `path` is from {@link readablePath}. */
 function matchSimpleGlob(pattern: string, path: string): boolean {
   if (pattern.endsWith('/*')) {
-    return path.startsWith(readablePath(pattern.slice(0, -1)))
+    return path.startsWith(ownPath(pattern.slice(0, -1)))
   }
 
-  return readablePath(pattern) === path
+  return ownPath(pattern) === path
 }
