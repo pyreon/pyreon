@@ -123,9 +123,10 @@ describe("hydrating a guard's not-found page (real Chromium)", () => {
   it("denied only in the browser: the browser's guard decides, as on a navigation (its not-found page), no document load", async () => {
     denyOnlyInBrowser(true)
     await land('/dash', SERVER.dashBrowserOnly)
+    // The code that picks the page loads with the first denial.
+    await vi.waitFor(() => expect(host.querySelector('#root-nf')).not.toBeNull())
     expect(host.querySelector('#dash')).toBeNull()
     expect(host.querySelector('#group')).toBeNull()
-    expect(host.querySelector('#root-nf')).not.toBeNull()
     expect(window.location.pathname).toBe('/dash')
   })
 
