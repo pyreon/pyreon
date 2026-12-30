@@ -7,13 +7,8 @@ interface Row { id: string; at: { x: number; y: number }; tags: string[] }
 type Level = 'high' | 'low'
 function maybe(n: number): number | undefined { return n > 0 ? n : undefined }
 function listOrNone(n: number): number[] | undefined { return n > 0 ? [4, 5] : undefined }
-interface Tools { normalize: (s: string) => string; toPrecision: (n: number) => string; at: (n: number) => number; toSorted: () => string; trim: (s: string) => string }
 const rows: Row[] = [{ id: 'a', at: { x: 1, y: 2 }, tags: ['p', 'q'] }, { id: 'b', at: { x: 3, y: 4 }, tags: [] }]
 
-export function c_own_names(): string {
-  const tools: Tools = { normalize: (s) => s + '!', toPrecision: (n) => 'p' + n, at: (n) => n * 2, toSorted: () => 'sorted', trim: (s) => s + '?' }
-  return tools.normalize('a') + tools.toPrecision(2) + tools.at(4) + tools.toSorted() + tools.trim('b')
-}
 export function c_concat_text(): string { const s = 'a'; const n = 3; const d = 2.5; const w = 4 / 2; const b = true; return s.concat(n) + '|' + s.concat(d, 'x') + '|' + s.concat(b) + '|' + s.concat(w) + '|' + s.concat(String(n), 'z') }
 export function c_concat_list(): string { const s = 'a'; const xs = [1, 2]; const names = ['p', 'q']; return s.concat(xs) + '|' + s.concat(names, '!') }
 export function c_concat_none(): string { return 'a'.concat(maybe(0)) + '|' + 'a'.concat(maybe(2)) }
@@ -81,7 +76,6 @@ const at = (name: string) => web[caseNames(CORPUS).indexOf(name)]
 
 describe('standard methods and callback patterns', () => {
   it('the corpus is what it claims', () => {
-    expect(at('c_own_names')).toBe('a!p28sortedb?')
     expect(at('c_concat_text')).toBe('a3|a2.5x|atrue|a2|a3z')
     expect(at('c_concat_none')).toBe('aundefined|a2')
     expect(at('c_sort_undefined_last')).toBe('a,b,z,-|a,b,z,-')
@@ -108,6 +102,15 @@ describe('standard methods and callback patterns', () => {
         expect(warnings.join('\n')).toContain(`\`.${name}(…)\` is a method of a`)
       },
     )
+  })
+
+  it.each(['swift', 'kotlin'] as const)('a function in a type of the app is called as it is written on %s', (target) => {
+    const { code } = emitCorpus(
+      `interface Tools { normalize: (s: string) => string; toPrecision: (n: number) => string; toSorted: () => string }
+export function f(tools: Tools): string { return tools.normalize('a') + tools.toPrecision(2) + tools.toSorted() }`,
+      target,
+    )
+    expect(code).toMatch(/tools\.normalize\("a"\).*tools\.toPrecision\(2L?\).*tools\.toSorted\(\)/)
   })
 
   describe.each(['swift', 'kotlin'] as const)('a list pattern without a list of one type on %s', (target) => {

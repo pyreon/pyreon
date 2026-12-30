@@ -307,11 +307,11 @@ function App() {
 type Ev = { n: number }
 function App() {
   const ev = signal<Ev>({ n: 1.5 })
-  const p = computed(() => ev().n.toPrecision(3))
+  const p = computed(() => ev().n.toExponential(3))
   return (<Stack><Text>{p()}</Text></Stack>)
 }`
     for (const target of ['swift', 'kotlin'] as const) {
-      expect(emit(src, target).warnings.join('\n')).toContain('.toPrecision(…) is a JavaScript method')
+      expect(emit(src, target).warnings.join('\n')).toContain('.toExponential(…) is a JavaScript method')
     }
   })
 

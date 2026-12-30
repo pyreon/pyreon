@@ -372,7 +372,6 @@ import {
   concatUnknownArgWarning,
   ignoredTrailingArgs,
   isFold,
-  callsOwnField,
   methodReceiverKind,
   type MethodReceiver,
   uncoveredMethodShapeWarning,
@@ -5424,7 +5423,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // The warning count after the method arms' operands are emitted — an arm
       // that already named its shape suppresses the generic shape warning.
       let warningsBeforeArms = -1
-      if (e.callee.kind === 'member' && !callsOwnField(e, _kotlinExprInferCtx)) {
+      if (e.callee.kind === 'member') {
         const obj = emitKotlinExpr(e.callee.object, indent)
         // A method call whose RECEIVER chain is optional must keep the chain
         // optional: `m?.handles?.filter(…)`. The member emit already
@@ -6066,7 +6065,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             }
             // Swift twin's rationale — any other shape broke out of this case
             // into the verbatim re-emit, silently.
-            _emitWarnings.push(unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape', prop))
+            _emitWarnings.push(unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape', prop === 'toSorted' ? prop : 'sort'))
             break
           }
           case 'repeat':

@@ -182,16 +182,6 @@ export function unknownReceiverWarning(method: string, receiver: MethodReceiver 
   )
 }
 
-/** Whether `call` calls a function that the app keeps in its own type (`type Tools = { normalize: () => string }`), whatever JavaScript calls so. */
-export function callsOwnField(call: ExprIR & { kind: 'call' }, ctx: InferenceCtx): boolean {
-  if (call.callee.kind !== 'member') return false
-  const { object, property } = call.callee
-  const owner = unwrapOptionalType(inferType(object, ctx))
-  const field = owner.kind === 'typeRef' ? ctx.structs.get(owner.name)?.get(property) : owner.kind === 'object' ? owner.fields.find((f) => f.name === property)?.type : undefined
-
-  return field !== undefined && unwrapOptionalType(field).kind === 'function'
-}
-
 /** JS parameter names per mapped method, by receiver — used to NAME an uncovered argument. */
 const JS_METHOD_PARAMS: Readonly<Record<MethodReceiver, Readonly<Record<string, readonly string[]>>>> = {
   array: {

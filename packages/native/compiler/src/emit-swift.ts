@@ -389,7 +389,6 @@ import {
   concatUnknownArgWarning,
   ignoredTrailingArgs,
   isFold,
-  callsOwnField,
   methodReceiverKind,
   type MethodReceiver,
   uncoveredMethodShapeWarning,
@@ -6703,7 +6702,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // Each rewrite preserves the semantic intent. Methods with the
       // same name AND semantics on both targets (`.filter`, `.map`,
       // `.reduce`) pass through unchanged.
-      if (e.callee.kind === 'member' && !callsOwnField(e, _activeInferCtx)) {
+      if (e.callee.kind === 'member') {
         const obj = swiftCallReceiver(e.callee.object, indent)
         // A method call on an OPTIONAL receiver keeps the chain optional:
         // `m.handles?.filter(…)`. The member-READ emit decides this per link,
@@ -7572,7 +7571,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             // Every OTHER shape used to break out silently into the verbatim
             // re-emit. `sort` is MAPPED, so the unmapped-method guard at the
             // fallthrough cannot see it; the warning has to live in its own case.
-            _emitWarnings.push(unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape', prop))
+            _emitWarnings.push(unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape', prop === 'toSorted' ? prop : 'sort'))
             break
           }
           case 'toLocaleString':

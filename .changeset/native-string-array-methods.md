@@ -10,6 +10,6 @@ On iOS and Android, more array and string methods now compile and give the web's
 - `toSpliced`, `with` and `reduceRight`
 - on a string: `at`, `codePointAt`, `substr`, `normalize`, `toLocaleLowerCase` / `toLocaleUpperCase`, and `lastIndexOf` on iOS
 
-A method that is written another way in Swift and Kotlin (`toSorted`, `with`, `normalize`, `toPrecision` and the like) is so only on a value whose type is known. On any other value the call stays as it is and the build names it. A function of your own type with such a name (`tools.normalize('a')`) is called as yours.
+A method that is written another way in Swift and Kotlin (`toSorted`, `with`, `normalize`, `toPrecision` and the like) is so only on a value whose type is known. On any other value, and on an object of your own (`tools.normalize('a')`), the call stays as it is and the build names it.
 
 `'abc'.lastIndexOf('')` on Android now answers 3, as the web does (it answered 2). `xs.with(i, v)` with an index out of range returns an unchanged copy natively, where the web throws a `RangeError`.
