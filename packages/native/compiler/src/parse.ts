@@ -544,6 +544,10 @@ function parsePyreonClassic(
   // TS `enum`s reduce to shapes the recognizers already lower (a string-literal union / `number`, members to their
   // literals) — see ts-enum-desugar.ts. Before any extractor reads the AST, like the canonical names below.
   ctx.warnings.push(...desugarTsEnums(ast.program as AnyNode))
+  // `export default interface Row { … }` declares `Row`, as `export interface Row { … }` does.
+  for (const stmt of ast.program.body as AnyNode[]) {
+    if (stmt.type === 'ExportDefaultDeclaration' && stmt.declaration?.type === 'TSInterfaceDeclaration') Object.assign(stmt, { type: 'ExportNamedDeclaration', specifiers: [], source: null })
+  }
   // `window.setTimeout(…)` / `globalThis.setInterval(…)` are the bare timers (global-timers-desugar.ts).
   desugarGlobalTimers(ast.program as AnyNode)
   ctx.viewFns = collectViewFunctions(ast.program as AnyNode)
