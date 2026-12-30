@@ -166,13 +166,13 @@ const showError: NonNullable<typeof _b.x> = (err, part, read) => {
   /** How many boundaries have taken it. */
   let taken = 0
   let isRead = false
-  const askAt = ([owner, place]: Answer): void => {
+  const askAt = ([owner, place, readAt]: Answer): void => {
     // Up to the scope that lives on its own, if it is in one (`_alone`): what is around that has nothing to do with it.
     while (owner && !owner._at) owner = owner._o
     const handler = (place as EffectScope | null)?.lookupContext(ErrorBoundaryContext.id, owner?._at).value as ErrorBoundaryHandler | undefined
     if (!handler || asked.has(handler)) return
     asked.add(handler)
-    if (handler(err, taken > 0)) taken++
+    if (handler(err, taken > 0, readAt)) taken++
   }
   const ask = (at: PagePart | LazyTarget): void => {
     if (asked.has(at)) return
@@ -231,13 +231,17 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   // take, goes there.
   const outer = useContext(ErrorBoundaryContext)
 
-  // Whether the fallback is what the boundary renders. Between the error and that run the
-  // content is still being built, and more of it can fail: it all goes, so the boundary has
-  // taken those errors too. Only an error of the fallback itself goes outside.
-  let isShown = false
+  // Set while the fallback is what the boundary renders: which one it is of all that were
+  // shown (`_b.k`). Between the error and that run the content is still being built, and more
+  // of it can fail: it all goes, so the boundary has taken those errors too. So it is with an
+  // error of that content which is told later: one update can have several, and the first one
+  // shows the fallback. Only an error of the fallback itself goes outside.
+  let shownAs = 0
 
-  const handler = (err: unknown, isReported?: boolean): boolean => {
-    if ((isShown && error.peek() !== null) || !rules.accepts(err)) return outer ? outer(err, isReported) : false
+  const handler = (err: unknown, isReported?: boolean, readAt?: number): boolean => {
+    const isShown = shownAs > 0 && error.peek() !== null
+    if (isShown && (readAt as number) < shownAs) return true
+    if (isShown || !rules.accepts(err)) return outer ? outer(err, isReported, readAt) : false
     // Synchronous signal write. The handler fires from inside
     // mountComponent's catch, itself inside the boundary's own mountReactive
     // effect run (the run that mounted the throwing child), or later from a
@@ -262,8 +266,8 @@ function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   // does not handle) goes to the boundary outside.
   const render = (): VNodeChildAtom => {
     const err = error()
-    isShown = err !== null
-    if (isShown) {
+    shownAs = err === null ? 0 : ++_b.k
+    if (shownAs > 0) {
       try {
         return props.fallback(err, reset) as VNodeChildAtom
       } catch (fallbackErr) {
