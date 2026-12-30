@@ -199,7 +199,7 @@ Zero decides four things itself, because they depend on the [adapter](#deploymen
 
 - `ssr.target` follows the adapter.
 - The export conditions of its runtime are added to your `ssr.resolve.conditions`.
-- A bundle for an edge runtime holds every package, also one that you name in `ssr.external`.
+- A bundle for a host without `node_modules` (an edge runtime, Vercel) holds every package, also one that you name in `ssr.external`. The build tells you when that happens.
 - `process.env.NODE_ENV` is `'production'`.
 
 ## Build Output

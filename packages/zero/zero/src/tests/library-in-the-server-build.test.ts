@@ -7,8 +7,9 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import pyreon from '@pyreon/vite-plugin'
-import { build, type InlineConfig } from 'vite'
+import { build, createLogger, type InlineConfig } from 'vite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { vercelAdapter } from '../adapters'
 import type { ZeroConfig } from '../types'
 import { zeroPlugin } from '../vite-plugin'
 import { askBuiltServer } from './built-server'
@@ -56,12 +57,12 @@ beforeAll(() => {
 beforeEach(() => rmSync(join(root, 'dist'), { recursive: true, force: true }))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-const run = (zero: ZeroConfig, ssr: InlineConfig['ssr']): Promise<unknown> =>
-  build({ cacheDir: testCacheDir(), configFile: false, root, logLevel: 'silent', ...(ssr && { ssr }), plugins: [pyreon(), zeroPlugin(zero)] })
+const run = (zero: ZeroConfig, ssr: InlineConfig['ssr'], more: InlineConfig = {}): Promise<unknown> =>
+  build({ cacheDir: testCacheDir(), configFile: false, root, logLevel: 'silent', ...(ssr && { ssr }), ...more, plugins: [pyreon(), zeroPlugin(zero)] })
 
 /** The packages that the files of the server load from outside. */
-function outside(): string[] {
-  const dir = join(root, 'dist/server')
+function outside(folder = 'dist/server'): string[] {
+  const dir = join(root, folder)
   const code = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.js')).map((file) => readFileSync(join(dir, file), 'utf8')).join('\n')
 
   return ['demo-ui', 'kept-out', 'no-extension'].filter((name) => new RegExp(`from ?["']${name}["']`).test(code))
@@ -86,5 +87,16 @@ describe('zero build', () => {
     await run({ mode: 'ssr', adapter: 'node' }, { noExternal: true })
     expect(words(askBuiltServer(root))).toMatch(PAGE)
     expect(outside()).toEqual([])
+  }, 120_000)
+
+  it('says that a host without `node_modules` gets every package', async () => {
+    const said: string[] = []
+    const customLogger = { ...createLogger('silent'), warn: (message: string) => void said.push(message) }
+    await run({ mode: 'ssr', adapter: vercelAdapter({ runtime: 'edge' }) }, { external: ['kept-out'], noExternal: ['no-extension'] }, { customLogger })
+    expect(said.filter((message) => message.includes('ssr.external'))).toEqual([
+      '[Pyreon] Your Vite config has "kept-out" in `ssr.external`. The server bundle holds every package, because its host has no node_modules, so it holds "kept-out" too.',
+    ])
+    expect(outside()).toEqual([])
+    expect(outside('dist/server-edge')).toEqual([])
   }, 120_000)
 })

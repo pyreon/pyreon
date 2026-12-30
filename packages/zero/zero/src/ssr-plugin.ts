@@ -89,7 +89,7 @@ import { collectFileRouteModes } from './fs-router'
 import { serverPageStyles } from './page-styles'
 import { formatRouteModeTable } from './route-modes'
 import { writeServiceWorker } from './pwa'
-import { buildSsrBundle, materializeEntry, renderSsrEntrySource, runtimeConditions, syntheticEntryPath } from './ssr-build-shared'
+import { buildSsrBundle, heldAllTheSame, materializeEntry, renderSsrEntrySource, runtimeConditions, syntheticEntryPath } from './ssr-build-shared'
 import { computeClientStartPreload } from './ssg-modulepreload'
 import { listMiddleware } from './server-config'
 import type { ZeroConfig } from './types'
@@ -378,6 +378,9 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
 
       try {
         const settings = settingsForServer(thisBuild)
+        const isAlone = adapter.capabilities?.selfContained === true
+        const held = isAlone || edgeServerEntry !== undefined ? heldAllTheSame(settings.app?.ssr.external, isAlone ? 'server bundle' : 'edge bundle') : undefined
+        if (held) logWarn(held)
         await buildSsrBundle({
           root,
           entryPath,
@@ -387,7 +390,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           userConfig,
           ...settings,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
-          selfContained: adapter.capabilities?.selfContained === true,
+          selfContained: isAlone,
           conditions: runtimeConditions(adapter.capabilities),
           warn: logWarn,
           define,

@@ -638,6 +638,20 @@ export function bundledPackagesPlugin(warn: (message: string) => void): Plugin {
 /** Whether a server bundle holds its npm packages: its host has none, or the app wants it so (`ssr.noExternal: true`). */
 const holdsPackages = ({ selfContained, app }: BuildSsrBundleOptions): boolean => selfContained === true || app?.ssr.noExternal === true
 
+/**
+ * What to say when the app wants a package outside (`ssr.external`), and the
+ * host of the bundle has no `node_modules` to load it from.
+ */
+export function heldAllTheSame(external: true | readonly string[] | undefined, bundle: string): string | undefined {
+  if (!external || (external !== true && external.length === 0)) return undefined
+  const names = external === true ? undefined : [...new Set(external)].map((name) => `"${name}"`).join(', ')
+
+  return (
+    `[Pyreon] Your Vite config has ${names ? `${names} in \`ssr.external\`` : '`ssr.external: true`'}. ` +
+    `The ${bundle} holds every package, because its host has no node_modules, so it holds ${names ?? 'yours'} too.`
+  )
+}
+
 /** How the npm packages get into a server bundle that holds all of them. */
 function packagePlugins(options: BuildSsrBundleOptions): Plugin[] {
   if (options.edge) return [edgeNodeBuiltinsPlugin()]
@@ -659,16 +673,16 @@ export function runtimeConditions({ conditions, edgeRoutes }: AdapterCapabilitie
  * built on it, and which build of them: the one for the place the server runs
  * in. (A package linked from a workspace gives its source, see
  * `linked-source.ts` of the Vite plugin.) What the app says itself is added. But
- * the adapter knows the runtime, so `ssr.target` is not up to the app, and an edge
- * bundle always holds everything.
+ * the adapter knows the runtime, so `ssr.target` is not up to the app, and a
+ * bundle for a host without `node_modules` holds everything (`heldAllTheSame`).
  */
 function packagesOf(options: BuildSsrBundleOptions): NonNullable<UserConfig['ssr']> {
-  const { app, edge, conditions = runtimeConditions() } = options
+  const { app, edge, selfContained, conditions = runtimeConditions() } = options
   const { external = [], noExternal = [], ...ssr } = app?.ssr ?? {}
   const own = ['module', ...(edge ? ['worker', 'browser'] : conditions), 'development|production']
   const resolve = { ...ssr.resolve, conditions: [...new Set([...own, ...(ssr.resolve?.conditions ?? [])])] }
   if (edge) return { ...ssr, target: 'webworker', noExternal: true, resolve }
-  const outside = [...OPTIONAL_NATIVE_PEERS, ...(external === true ? [] : external)]
+  const outside = [...OPTIONAL_NATIVE_PEERS, ...(selfContained || external === true ? [] : external)]
   // `@pyreon/zero/server` names Vite in build code, which a server never runs.
   if (holdsPackages(options)) return { ...ssr, target: 'node', external: [...outside, 'vite'], noExternal: true, resolve }
 
