@@ -55,8 +55,8 @@ export function App() { const Mode = 2; return <Text>{Mode}</Text> }`
     for (const target of ['swift', 'kotlin'] as const) {
       const out = transform(src, { target })
       expect(out.warnings).toEqual([])
-      expect(out.code).toMatch(/private (?:let|val) ModeValue = 1\b/)
-      expect(out.code).toMatch(/^ +(?:let|val) ModeValue = 2\b/m)
+      expect(out.code).toMatch(/private (?:let|val) ModeValue = 1L?$/m)
+      expect(out.code).toMatch(/^ +(?:let|val) ModeValue = 2L?$/m)
     }
   })
 

@@ -62,6 +62,8 @@ export interface TypeNames {
   readonly ofValue: (path: string, name: string) => string | undefined
   /** Text with none of these, and with nothing imported under another name, has its native names already. */
   readonly others: ReadonlySet<string>
+  /** Whether a file exports a type by default. */
+  readonly hasDefault: boolean
 }
 
 /** A file of the app. */
@@ -78,6 +80,9 @@ const DECLARES_VALUE = /\b(?:function\*?|const|let|var|class)\s+([\p{ID_Start}$_
 const IMPORTS = /\b(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g
 /** An import or an export of a name as another one. */
 const RENAMES = /\b(?:import|export)\b[^{;'"]*\{[^{}'"]*\bas\b/
+/** An import of what a file exports by default: the name is the importing file's own. */
+const DEFAULT_IMPORTS = /\bimport\s+(?:type\s+)?[\p{ID_Start}$_][\p{ID_Continue}$]*\s*(?:,|from\b)/u
+const DEFAULT_EXPORTS = /\bexport\s+default\s+(?:interface\s+)?([\p{ID_Start}$_][\p{ID_Continue}$]*)|\b([\p{ID_Start}$_][\p{ID_Continue}$]*)\s+as\s+default\b/gu
 const EXPORT_LISTS = /\bexport\s*(?:type\s*)?\{([^{}'"]*)\}/g
 
 const namesIn = (source: string, declaration: RegExp): string[] => [...source.matchAll(declaration)].map((m) => m[1]!)
@@ -297,6 +302,7 @@ function typeNames(files: readonly AppFile[], target: string): TypeNames {
 
   return {
     others,
+    hasDefault: texts.some(({ file, types }) => [...file.source.matchAll(DEFAULT_EXPORTS)].some(([, name, listed]) => types.has((name ?? listed)!))),
     ofValue: (path, name) => nativeOfValue.get(`${pathKey(path)}#${name}`),
     of: (path, name) => nativeOf.get(`${pathKey(path)}#${name}`) ?? (inTexts.get(pathKey(path))?.has(name) === true ? name : undefined),
   }
@@ -397,6 +403,7 @@ class TypeRenamer extends Renamer {
   constructor(
     private readonly file: FileTypes,
     private readonly exportOf: ExportOf,
+    private readonly source: string,
   ) {
     super(file)
   }
@@ -419,8 +426,24 @@ class TypeRenamer extends Renamer {
 
   protected importDeclaration(n: Node): void {
     const [first] = n.specifiers as Node[]
-    if (first?.type === 'ImportDefaultSpecifier') this.renameIf(first.local, this.b.values.has(first.local.name) ? this.b.values : this.b.types)
+    if (first?.type === 'ImportDefaultSpecifier') this.defaultImport(n, first)
     this.list(n, (sp) => (sp.type === 'ImportSpecifier' ? this.exportOf(n.source.value, nameOf(sp.imported)) : undefined))
+  }
+
+  /** `import Entry from './row'`: a type comes in by its own name, `import type { Row } from './row'`, and a value beside it stays the default. An `enum` is copied in as a type is. */
+  private defaultImport(n: Node, first: Node): void {
+    const { name } = first.local
+    const exported = this.exportOf(n.source.value, 'default')
+    const found = exported && (n.importKind === 'type' ? inTypes(exported, name, this.file.typeofs) : exported)
+    if (found?.type === undefined) return this.renameIf(first.local, this.b.values)
+    const key = `ImportDeclaration ${found.type}`
+    const type = this.listed.has(key) ? '' : `import type { ${found.type} } from ${n.source.raw}`
+    this.listed.add(key)
+    const [next] = (n.specifiers as Node[]).slice(1)
+    if (found.value === undefined && next === undefined) return void this.edits.set(n.start, { end: n.end, text: type })
+    if (type !== '') this.edits.set(n.start, { end: n.start, text: `${type}; ` })
+    if (found.value !== undefined) this.renameIf(first.local, this.b.values)
+    else this.edits.set(first.start, { end: next.type === 'ImportSpecifier' ? this.source.lastIndexOf('{', next.start) : next.start, text: '' })
   }
 
   protected exportList(n: Node): void {
@@ -473,7 +496,7 @@ export interface TypeRename {
 
 /** `source` with the native name of each type of the app; `undefined` when it has them all already. */
 export function withNativeTypeNames(source: string, filename: string | undefined, names: TypeNames, index: ModuleIndex): TypeRename | undefined {
-  if (!RENAMES.test(source) && (names.others.size === 0 || !mentions(source, names.others))) return undefined
+  if (!RENAMES.test(source) && !(names.hasDefault && DEFAULT_IMPORTS.test(source)) && (names.others.size === 0 || !mentions(source, names.others))) return undefined
   const file = fileAt(source, filename)
   const body = statementsOf(file)
   const isOnDisk = index.readModule(file.path) !== undefined
@@ -491,15 +514,22 @@ export function withNativeTypeNames(source: string, filename: string | undefined
     return type === undefined && value === undefined ? undefined : { ...declared, type, value }
   }
   const types = typesOf(file, body, names, exportOf)
-  const renamer = new TypeRenamer(types, exportOf)
+  const renamer = new TypeRenamer(types, exportOf, source)
   renamer.visit(body)
   if (renamer.edits.size === 0) return undefined
 
   return {
     code: applyEdits(source, [...renamer.edits].map(([start, e]) => ({ start, ...e }))),
-    authors: new Map([...types.values, ...types.types].map(([author, native]) => [native, author])),
+    authors: authorsNames(types),
     declared: types.declared,
   }
+}
+
+/** Each native name that code or a message of the file can have, with the author's one: the name in the file, or else the one of the declaration. */
+function authorsNames({ all, types, values }: FileTypes): Map<string, string> {
+  const declared = [...all.values()].flatMap(({ name, value }): [string, string][] => (value === undefined || value === name ? [] : [[value, name]]))
+
+  return new Map([...declared, ...[...values, ...types].map(([author, native]): [string, string] => [native, author])])
 }
 
 const WORDS = /[\p{ID_Start}$_][\p{ID_Continue}$]*/gu

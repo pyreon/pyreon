@@ -91,14 +91,16 @@ export const Mode: Mode = 'dark'
 export type Limits = { max: number }
 const DEFAULTS: Limits = { max: 10 }
 export const Limits = DEFAULTS`,
-      'index.ts': `export { Mode, Limits as Bounds } from './mode'`,
+      'index.ts': `export { Mode, Limits } from './mode'
+export { Limits as Bounds } from './mode'`,
       'Named.tsx': `${HEAD}import { Limits, Mode } from './mode'
 const isOver = (n: number, limits: Limits): boolean => n > limits.max
 export function Named() { const m = signal<Mode>(Mode); return <Text>{m()}{isOver(11, Limits) ? 'over' : 'under'}{Limits.max}</Text> }`,
-      'Barrel.tsx': `${HEAD}import { Bounds, Mode as First } from './index'
+      'Barrel.tsx': `${HEAD}import { type Bounds, Limits, Mode } from './index'
 import type * as All from './mode'
 const twice = (limits: All.Limits): number => limits.max * 2
-export function Barrel() { const m = signal<First>(First); const Limits = 3; return <Text>{m()}{twice(Bounds)}{Limits}</Text> }`,
+const less = (limits: Bounds): number => limits.max - 1
+export function Barrel() { const m = signal<Mode>(Mode); return <Text>{m()}{twice(Limits)}{less(Limits)}</Text> }`,
     },
     types: both({ 'mode.tsx': ['Limits', 'Mode'], 'Named.tsx': [], 'Barrel.tsx': [] }),
   },
@@ -124,6 +126,26 @@ const title = (row: Entry): string => row.title
 export function App() { return <Text>{title({ title: 'x' })}{Gap.width}</Text> }`,
     },
     types: both({ 'size.tsx': ['Gap'], 'row.tsx': ['Row_'], 'App.tsx': [] }),
+  },
+  'a type that is the default of its file': {
+    files: {
+      'row.tsx': `export default interface Row { title: string }
+export const first = 'x'`,
+      'kind.tsx': `enum Kind { New = 'new', Old = 'old' }
+export default Kind`,
+      'cell.tsx': `interface Cell { row: number }
+export { Cell as default }`,
+      'index.ts': `export { default as Slot } from './cell'`,
+      'App.tsx': `${HEAD}import Entry, { first } from './row'
+import type Line from './row'
+import State from './kind'
+import type { Slot } from './index'
+const title = (row: Entry): string => row.title
+const last = (row: Line): string => row.title
+const where = (slot: Slot): number => slot.row
+export function App() { const k = signal<State>(State.New); return <Text>{title({ title: first })}{last({ title: 'y' })}{where({ row: 1 })}{k() === State.Old ? 'old' : 'new'}</Text> }`,
+    },
+    types: both({ 'row.tsx': ['Row'], 'kind.tsx': ['Kind'], 'cell.tsx': ['Cell'], 'App.tsx': [] }),
   },
   'a type under other names, through a barrel and in an import': {
     files: {
@@ -219,17 +241,27 @@ describe('each type of an app has one native name', () => {
     }
   })
 
-  it('a constant that gives way to a type keeps it from no name, and a message has the name in the file', () => {
+  it('a constant that gives way to a type takes no name of another constant', () => {
     const files = {
-      'A.tsx': `${HEAD}type Mode = 'a' | 'b'\nconst ModeValue = 1\nconst Mode: Mode = 'a'\nexport function A() { const m = signal<Mode>(Mode); return <Text>{m()}{ModeValue}{Mode.nothing()}</Text> }`,
+      'A.tsx': `${HEAD}type Mode = 'a' | 'b'\nconst ModeValue = 1\nconst Mode: Mode = 'a'\nexport function A() { const m = signal<Mode>(Mode); return <Text>{m()}{ModeValue}</Text> }`,
     }
     for (const target of TARGETS) {
       const { code, warnings } = compile(files, target)['A.tsx']!
       expect(typesIn(code)).toEqual(['Mode'])
       expect(code).toMatch(/(?:let|val) ModeValue2\b/)
       expect(code).toMatch(/(?:let|val) ModeValue\b/)
-      expect(warnings.join('\n')).toContain('Mode.nothing')
-      expect(warnings.join('\n')).not.toContain('ModeValue2')
+      expect(warnings).toEqual([])
+    }
+  })
+
+  it('a message has the name that a constant has in its file', () => {
+    const files = {
+      'mode.tsx': `export type Mode = 'a' | 'b'\nexport const Mode: Mode = 'a'`,
+      'A.tsx': `${HEAD}import { Mode as First } from './mode'\nexport function A() { return <Text>{First}</Text> }`,
+    }
+    for (const target of TARGETS) {
+      expect(() => compile(files, target)).toThrow('under its declared name `Mode`')
+      expect(() => compile(files, target)).not.toThrow('ModeValue')
     }
   })
 

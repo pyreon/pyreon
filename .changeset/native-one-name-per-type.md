@@ -11,7 +11,7 @@ Each type of an app has one name in Swift and Kotlin, whatever the files call it
 
 - Two files can each have their own `interface Props` or `type Row`.
 - A type can have the name of a component (`interface Card` beside `function Card`).
-- A type can be imported or passed on under another name: `import type { Item as Row } from './models'`, `export { type Item as Row } from './models'`, enums as well.
+- A type can be imported or passed on under another name: `import type { Item as Row } from './models'`, `export { type Item as Row } from './models'`, enums as well. It can be the default of its file: `export default interface Row { … }`, and `import Entry from './row'` elsewhere.
 - A constant can have the name of a type in every file that imports it: after `export const Book = s.object({ … })` beside `export type Book`, another file can call `Book.parse(input)`. The constant is `BookValue` in native code, as before.
 - A type can have a name that Swift or Kotlin cannot: `type Mode$ = 'a' | 'b'`, `interface open`, `type val`.
 
