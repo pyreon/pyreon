@@ -24,6 +24,7 @@ import {
   isCanonicalPrimitive,
   isStyleBasePrimitive,
   resolveThemeToken,
+  writtenTag,
   type ThemeTable,
   type ExprIR,
 } from '@pyreon/native-compiler/plugin-api'
@@ -135,9 +136,10 @@ export function parseAttrsDefn(
   // A component that the file made in this way too stands on an element in the end.
   const isMade = binding?.kind === 'app' && binding.is === 'value' && binding.from === undefined
   if (!isMade && !isCanonicalPrimitive(base) && !isStyleBasePrimitive(base)) {
+    const written = writtenTag(component)
     warnings.push(
-      `attrs(${base}) on '${name}': only a CANONICAL @pyreon/primitives base ` +
-        `(Stack/Text/Button/…), an @pyreon/elements Element or a component that this file makes lowers to native — '${base}' has no native ` +
+      `attrs(${written}) on '${name}': only a CANONICAL @pyreon/primitives base ` +
+        `(Stack/Text/Button/…), an @pyreon/elements Element or a component that this file makes lowers to native — '${written}' has no native ` +
         `primitive, so <${name}> was left unresolved.`,
     )
     return null
