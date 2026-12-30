@@ -4687,7 +4687,7 @@ const staticScopeOf = (ctx: ParseCtx): StaticScope => ({
 
     return binding?.kind === 'import' ? binding : undefined
   },
-  app: ctx.resolution === undefined ? undefined : { path: isAbsolute(ctx.filename) ? ctx.filename : resolve(ctx.filename), index: ctx.resolution.index },
+  app: ctx.resolution === undefined || ctx.filename === undefined ? undefined : { path: isAbsolute(ctx.filename) ? ctx.filename : resolve(ctx.filename), index: ctx.resolution.index },
   read: (name) => ctx.staticReads.add(name),
 })
 
