@@ -8,7 +8,7 @@ description: SolidJS-compatible reactive API that runs on Pyreon's reactive engi
 <PackageBadge name="@pyreon/solid-compat" href="/docs/solid-compat" />
 
 :::note
-This layer follows the API of **Solid 1**. Solid 2 has other names and is not covered. If you install Solid for its types, take version 1: `npm install -D solid-js@1`. The layer is [Experimental](/docs/stability-and-direction#two-tiers-stable-and-experimental), so it can change in a minor release.
+This layer follows the API of **Solid 1**. Solid 2 has other names and rules and is not covered: `compat: 'solid'` stays Solid 1, and a layer for Solid 2 would get a name of its own. If you install Solid for its types, take version 1: `npm install -D solid-js@1`. The layer is [Experimental](/docs/stability-and-direction#two-tiers-stable-and-experimental), so it can change in a minor release.
 :::
 
 ## Installation
@@ -133,12 +133,15 @@ The layer is compared with Solid 1.9 by a set of pages that run in both: the pag
 | `catchError` | Its handler hears of an error after the page is right | At once |
 | `ref` on content that comes with an update | Before the element is in the page | The element is in the page already |
 | A memo in content that the same update takes away | May not run | May run once more |
+| A component in content that one update brings and takes away again | May start and end | Does not start |
 
 **Waiting.** Effects in an inner `<Suspense>` wait until the outer one shows its content, so they always find their elements on the page. In a transition the page stays as it is, and `resource.state` says `refreshing` during it. See [Transitions](#transitions) and [Resources and Suspense](#resources-and-suspense).
 
-**On elements.** `class:name={…}` and `style:color={…}` are not supported: write `classList={{ name: … }}` and `style={{ color: … }}`. An empty text, `0` or `NaN` switches a boolean attribute off, as an expression does in Solid: `disabled={error()}` without an error is a button that works. JSX can't tell `disabled=""` from that, so write `disabled` where the attribute is meant to be there. `key` on a component does nothing, as in Solid.
+**On elements.** `class:name={…}` and `style:color={…}` are not supported: write `classList={{ name: … }}` and `style={{ color: … }}`. An empty text, `0` or `NaN` switches a boolean attribute off, as an expression does in Solid: `disabled={error()}` without an error is a button that works. JSX can't tell `disabled=""` from that, so write `disabled` where the attribute is meant to be there. `value={undefined}` leaves a field empty, where Solid writes the word `undefined` into it. `key` on a component does nothing, as in Solid.
 
 **`onMount`** runs a function that it gets back when the component goes. Solid ignores it.
+
+**Some content stays** that Solid makes anew: the `fallback` of `<For>` and `<Index>` when an empty list comes in the place of another empty one, and the children in a spread such as `<div {...mergeProps({ title: title() }, props)}>` when `title()` changes.
 
 ## Pyreon's own hooks in a component
 

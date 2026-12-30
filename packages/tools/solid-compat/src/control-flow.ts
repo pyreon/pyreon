@@ -13,7 +13,7 @@ import { runUntracked } from '@pyreon/reactivity'
 import { children } from './children'
 import { derived, ownContent, runBody } from './owner'
 import { isHeld, runHeld } from './resource'
-import { type List, matchLiveRows, type Row, trackAll } from './rows'
+import { type List, matchLiveRows, readLive, type Row, trackAll } from './rows'
 
 /** A value, or a function that returns it. Solid has only the value, which its compiler keeps live. */
 type Live<T> = T | (() => T)
@@ -100,7 +100,7 @@ export function For<T>(props: ForProps<T>): VNodeChild {
     return rows
   }
 
-  return rowsOrFallback(props, update, ({ item, live }) => props.children(item, () => live()))
+  return rowsOrFallback(props, update, (row) => props.children(row.item, readLive(row)))
 }
 
 /** Solid's `<Index>`: a place keeps its row while the list is long enough, and `item()` is what is there. */
@@ -113,7 +113,7 @@ export function Index<T>(props: IndexProps<T>): VNodeChild {
     return rows
   }
 
-  return rowsOrFallback(props, update, ({ id, live }) => props.children(() => live(), id))
+  return rowsOrFallback(props, update, (row) => props.children(readLive(row), row.id))
 }
 
 // ─── Show, Switch, Match ─────────────────────────────────────────────────────

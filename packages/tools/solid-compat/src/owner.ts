@@ -1,5 +1,5 @@
 /** Who ends what is made now: the innermost effect, memo, root, component or part of a page, as in Solid. */
-import { h, nativeCompat, onUnmount, type VNodeChild } from '@pyreon/core'
+import { h, nativeCompat, onUnmount, type VNode, type VNodeChild } from '@pyreon/core'
 import {
   batch,
   computed,
@@ -11,9 +11,9 @@ import {
   runWithContextOwner,
   setCurrentScope,
 } from '@pyreon/reactivity'
-import { _disposeAll, _ownerScope, _recordOwned, _requestOwner } from '@pyreon/reactivity/internal'
+import { _currentScope, _disposeAll, _ownerScope, _recordOwned, _requestOwner } from '@pyreon/reactivity/internal'
 import { hasNodes, nodeList } from './nodes'
-import { readCount } from './reads'
+import { counted, readCount } from './reads'
 
 /** Solid's name for it. */
 export type Owner = EffectScope
@@ -156,6 +156,21 @@ export const ownContent = (make: () => VNodeChild): VNodeChild => runContent(mak
 
 const endAfter = (content: VNodeChild, own?: Content): VNodeChild => (own ? h(Ended, { own, content }) : content)
 
+/**
+ * What a `<Show>` in the running expression shows, without the part around it that ends it: `by` does that from now on. The server
+ * has no such part, and both have to send and take the same list.
+ */
+function contentIn(content: VNodeChild, by?: Content): VNodeChild {
+  let shown = content
+  while ((shown as VNode | null)?.type === Ended) {
+    const part = (shown as VNode).props as unknown as { own: Content; content: VNodeChild }
+    by?.add(() => part.own.end())
+    shown = part.content
+  }
+
+  return shown
+}
+
 const Ended = /* @__PURE__ */ nativeCompat(({ own, content }: { own: Content; content: VNodeChild }): VNodeChild => {
   own.endWithComponent()
 
@@ -172,15 +187,24 @@ export function ownExpression(make: () => VNodeChild): () => VNodeChild {
     const before = readCount()
 
     return runContent(make, (content, made) => {
-      if (readCount() === before || !hasNodes(content)) return endAfter(content, made)
-      const own = made ?? new Content()
-      const next = (): VNodeChild => {
-        own.end()
+      if (readCount() === before || !hasNodes(contentIn(content))) return endAfter(content, made)
+      let first: { content: VNodeChild; own: Content | undefined } | undefined = { content, own: made }
+      const shown = nodeList((showList) => {
+        const given = first
+        first = undefined
+        const own = given?.own ?? new Content()
+        const next = (): VNodeChild => {
+          own.end()
 
-        return runOwned(own, make)
-      }
+          return contentIn(runOwned(own, make), own)
+        }
 
-      return (list = nodeList(content, next, (shown) => endAfter(shown, _requestOwner() ? undefined : own)))
+        return endAfter(showList(given && contentIn(given.content, own), next), _requestOwner() ? undefined : own)
+      })
+      // Each place of a page starts to count its rows anew, so a server makes the list again for the next one.
+      if (!_requestOwner()) list = shown
+
+      return shown
     })
   }
 
@@ -270,12 +294,23 @@ export function runAtEnd(end: Cleanup, isCleanup?: boolean): boolean {
   return owner !== null || scope !== null
 }
 
+/** What `make` makes ends with nobody but the owner that is told to. The component that is mounted now may only be the first reader. */
+export function withoutScope<T>(make: () => T): T {
+  const outer = _currentScope()
+  setCurrentScope(null)
+  try {
+    return make()
+  } finally {
+    setCurrentScope(outer)
+  }
+}
+
 /** A value that is computed when somebody reads it, and tells its readers only of another one. It ends with its owner. */
 export function derived<T>(fn: () => T): () => T {
   // Nothing changes during a render on a server.
-  if (_requestOwner()) return () => runUntracked(fn)
-  const made = computed(fn)
+  if (_requestOwner()) return counted(() => runUntracked(fn))
+  const made = withoutScope(() => computed(fn))
   runAtEnd(() => made.dispose())
 
-  return made
+  return counted(made)
 }

@@ -1,4 +1,5 @@
 import { type Signal, signal } from '@pyreon/reactivity'
+import { counted } from './reads'
 
 /** What Solid takes for a list: nothing at all is an empty one. */
 export type List<T> = readonly T[] | undefined | null | false
@@ -37,6 +38,9 @@ export interface Row<L> {
   /** What may change while the row stays: its place, or the item at its place. */
   live: Signal<L>
 }
+
+/** What the app gets for it. */
+export const readLive = <L>({ live }: Row<L>): (() => L) => counted(() => live())
 
 /** The rows for a list, each with what is live in it. */
 export function matchLiveRows<L, R extends Row<L>>(

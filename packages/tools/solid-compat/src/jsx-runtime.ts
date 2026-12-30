@@ -11,9 +11,10 @@ import { _compatProps, _setAppComponent, blanksOff, BOOLEAN_PROP_RE, elementRef,
 import { computed, runUntracked } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
 import { _liveSpread, trackVisitorChanges } from '@pyreon/runtime-dom'
-import { derived, ownExpression, runAtEnd, runBody } from './owner'
+import { derived, ownExpression, runAtEnd, runBody, withoutScope } from './owner'
 import { createRenderEffect } from './primitives'
 import { merge, mergeProps } from './props'
+import { counted } from './reads'
 import { Awaits, isHeld, runHeld } from './resource'
 import { inBody, noteJsx } from './unseen'
 
@@ -159,16 +160,45 @@ function childrenIn(sources: Source[]): VNodeChild {
   return undefined
 }
 
+const LISTENER_RE = /^on[A-Z:]/
+
+/** An attribute that is written by name becomes a getter, as the live props in a spread are. */
+function withGetters(props: Props): Props {
+  const made: Props = {}
+  for (const name of Object.keys(props)) {
+    const value = props[name]
+    const isLive = typeof value === 'function' && name !== 'ref' && !LISTENER_RE.test(name)
+    made[name] = isLive ? _live(() => value()) : value
+  }
+
+  return made
+}
+
+/**
+ * A getter becomes what an element takes for a live attribute, a function. A listener stays one: the event asks it for the
+ * listener of now.
+ */
+function withFunctions(props: Props): Props {
+  for (const name of Object.keys(props)) {
+    const get = Object.getOwnPropertyDescriptor(props, name)?.get
+    if (!get || LISTENER_RE.test(name)) continue
+    const value: unknown = name === 'ref' || name === 'key' ? get() : get
+    Object.defineProperty(props, name, { value, writable: true, enumerable: true, configurable: true })
+  }
+
+  return props
+}
+
 /** A prop that is `undefined` leaves the one before it, as in Solid. A spread may have other names later. */
 function spreadElement(tag: string, props: Props, children: VNodeChild[]): VNode {
-  const sources = sourcesOf(props)
+  const sources = sourcesOf(withGetters(props))
   let hasChildren = false
   const all = (): Props => {
     const now = merge(sources.map(propsOf)) as Props
     hasChildren ||= 'children' in now
     delete now.children
 
-    return elementProps(tag, now)
+    return elementProps(tag, withFunctions(now))
   }
   const made = _requestOwner() ? h(tag, all()) : _liveSpread(h(tag, { _spread0: all }))
   // Children between the tags count, and not those of a spread. The spread may change without them.
@@ -230,14 +260,14 @@ export const _live = _rp
  * inside another counts only while that one leads to it: `user() ? user().isAdmin ? … : … : …` does not ask nobody for a role.
  */
 export function _cond(content: (test: (at: number, fn: () => unknown) => unknown) => unknown): () => unknown {
-  if (_requestOwner()) return () => content((_at, fn) => fn())
+  if (_requestOwner()) return () => content(counted((_at, fn) => fn()))
   const tests: (() => unknown)[] = []
   let isReached: (() => boolean) | undefined
-  const test = (at: number, fn: () => unknown): unknown => {
+  const test = counted((at: number, fn: () => unknown): unknown => {
     let answer = tests[at]
     if (!answer) {
       const isAsked = isReached
-      const made = computed(() => (isAsked && !isAsked() ? undefined : fn()), { equals: Object.is })
+      const made = withoutScope(() => computed(() => (isAsked && !isAsked() ? undefined : fn()), { equals: Object.is }))
       ends.push(() => made.dispose())
       answer = tests[at] = made
     }
@@ -246,7 +276,7 @@ export function _cond(content: (test: (at: number, fn: () => unknown) => unknown
     isReached = () => known() === value
 
     return value
-  }
+  })
   const ends: (() => void)[] = []
   runAtEnd(() => {
     for (const end of ends) end()

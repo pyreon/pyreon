@@ -32,8 +32,8 @@ import type { JSX } from './jsx-types'
 import { createRoot, derived, runAtEnd, runInPart, runOwned } from './owner'
 import { type Accessor, createEffect, createMemo, createSignal, type EffectOptions, onCleanup } from './primitives'
 import { splitProps } from './props'
-import { noteRead } from './reads'
-import { type List, matchLiveRows, type Row, trackAll } from './rows'
+import { counted } from './reads'
+import { type List, matchLiveRows, readLive, type Row, trackAll } from './rows'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -76,12 +76,12 @@ export function createSelector<T, U = T>(
   matches?: (key: U, value: T) => boolean,
 ): (key: U) => boolean {
   const answer = (key: U, value: T): boolean => (matches ? matches(key, value) : (key as unknown) === value)
-  if (_requestOwner()) return (key) => runUntracked(() => answer(key, source()))
+  if (_requestOwner()) return counted((key: U) => runUntracked(() => answer(key, source())))
   const value = computed(source)
   const is = matches ? selectBy(value, matches) : (coreCreateSelector(value) as unknown as (key: U) => boolean)
 
   // Who does not follow the answer gets it from the value, as effects may not have run yet.
-  return (key) => (_t.e ? is(key) : answer(key, value()))
+  return counted((key: U) => (_t.e ? is(key) : answer(key, value())))
 }
 
 function selectBy<T, U>(source: () => T, matches: (key: U, value: T) => boolean): (key: U) => boolean {
@@ -293,7 +293,7 @@ function mapRows<T, L, U>(
     // A new object is a key that no row has.
     const [keys, lives] = none ? [[{}], []] : byPlace ? [places, items] : [items, places]
     const create = (row: Row<L>): MappedRow<L, U> =>
-      createRoot((dispose) => ({ ...row, dispose, value: none ? none() : make(row.key, () => row.live()) }))
+      createRoot((dispose) => ({ ...row, dispose, value: none ? none() : make(row.key, readLive(row)) }))
     rows = matchLiveRows(rows, keys, lives as readonly L[], create, (row) => row.dispose())
 
     return rows.map(({ value }) => value)
@@ -302,18 +302,12 @@ function mapRows<T, L, U>(
     for (const row of rows.splice(0)) row.dispose()
   })
 
-  const mapped = derived(() => {
+  return derived(() => {
     const items = list() || []
     trackAll(items)
 
     return runUntracked(() => update(items))
   })
-
-  return () => {
-    noteRead()
-
-    return mapped()
-  }
 }
 
 /**
@@ -417,7 +411,7 @@ export function ErrorBoundary(props: ParentProps<{ fallback: ErrorFallback }>): 
  * In Pyreon there is no concurrent scheduling, so this behaves the same as `createMemo`.
  */
 export function createDeferred<T>(fn: () => T): () => T {
-  return _requestOwner() ? () => runUntracked(fn) : createMemo(fn)
+  return _requestOwner() ? derived(fn) : createMemo(fn)
 }
 
 // ─── createReaction ─────────────────────────────────────────────────────────
@@ -497,6 +491,12 @@ export type MountableElement = Element
 /** The code is the body of the outermost component, so it runs once. */
 const root = (code: () => VNodeChild): VNode => h(toCompatComponent(code), null)
 
+/** Solid leaves the element empty, also when something else came into it. */
+const emptying = (element: MountableElement, end: () => void) => (): void => {
+  end()
+  element.textContent = ''
+}
+
 /**
  * Solid's `render` of `solid-js/web`: puts what `code` makes into a DOM element. Returns the function that takes it out.
  *
@@ -504,7 +504,7 @@ const root = (code: () => VNodeChild): VNode => h(toCompatComponent(code), null)
  * const dispose = render(() => <Counter />, document.getElementById("app")!)
  */
 export function render(code: () => VNodeChild, element: MountableElement): () => void {
-  return runOwned(null, () => mount(root(code), element))
+  return emptying(element, runOwned(null, () => mount(root(code), element)))
 }
 
 /**
@@ -512,7 +512,7 @@ export function render(code: () => VNodeChild, element: MountableElement): () =>
  * that takes it out.
  */
 export function hydrate(code: () => VNodeChild, element: MountableElement): () => void {
-  return runOwned(null, () => hydrateRoot(element, root(code)))
+  return emptying(element, runOwned(null, () => hydrateRoot(element, root(code))))
 }
 
 // ─── The parts of the layer ─────────────────────────────────────────────────

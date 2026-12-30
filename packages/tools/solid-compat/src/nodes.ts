@@ -5,7 +5,7 @@
  */
 import { For, Fragment, h, type VNode, type VNodeChild } from '@pyreon/core'
 import { _isVNode } from '@pyreon/core/internal'
-import { _frameReads, _replayReads } from '@pyreon/reactivity/internal'
+import { _frameReads, _replayReads, _requestOwner } from '@pyreon/reactivity/internal'
 import { mountChild } from '@pyreon/runtime-dom'
 import type { LiveFragment } from '@pyreon/runtime-dom/compat'
 import { matchRows } from './rows'
@@ -21,34 +21,43 @@ interface NodeRow {
   id: number
 }
 
-/**
- * Shows `first`, and then what `next` gives when something changes that it reads, or that the running expression has read for
- * `first`. The expression has to return this same content from now on, and no more than that.
- */
-export function nodeList(first: VNodeChild, next: () => VNodeChild, around: (list: VNode) => VNodeChild): VNodeChild {
-  let start: { content: VNodeChild; reads: ReturnType<typeof _frameReads> } | undefined = { content: first, reads: _frameReads() }
-  let rows: NodeRow[] = []
-  let made = 0
-  const content = around(
-    For<NodeRow>({
-      each: () => {
-        const given = start ? start.content : next()
-        if (start?.reads) _replayReads(start.reads)
-        start = undefined
-        rows = matchRows(rows, listIn(given), (row, key) => row ?? { key, id: made++ })
+/** Makes the list for one place: its rows, with what `next` gives when something changes that it reads. `first` is there already. */
+type ShowList = (first: VNodeChild, next: () => VNodeChild) => VNodeChild
 
-        return rows
-      },
-      by: ({ id }) => id,
-      // The renderer takes any child for a row, the type of `<For>` only an element.
-      children: ({ key }) => key as VNode,
-    }),
-  )
+/**
+ * An expression that gives a list. `place` is called for each place that shows it: the same JSX may stand in every row. The first
+ * one also follows what the running expression has read. That has to return this same content from now on, and no more than that.
+ */
+export function nodeList(place: (show: ShowList) => VNodeChild): VNodeChild {
+  let reads = _frameReads()
+  const make = (): VNodeChild =>
+    place((first, next) => {
+      let given = first
+      let known = reads
+      reads = null
+      let rows: NodeRow[] = []
+      let made = 0
+
+      return For<NodeRow>({
+        each: () => {
+          const now = given ?? next()
+          if (known) _replayReads(known)
+          given = known = null
+          rows = matchRows(rows, listIn(now), (row, key) => row ?? { key, id: made++ })
+
+          return rows
+        },
+        by: ({ id }) => id,
+        // The renderer takes any child for a row, the type of `<For>` only an element.
+        children: ({ key }) => key as VNode,
+      })
+    })
+  if (_requestOwner()) return make()
   const live: Required<LiveFragment> = {
-    _mount: (parent, anchor) => mountChild(content, parent, anchor),
-    _hydrate: (node, parent, anchor, hydrate) => hydrate(content, node, parent, anchor),
+    _mount: (parent, anchor) => mountChild(make(), parent, anchor),
+    _hydrate: (node, parent, anchor, hydrate) => hydrate(make(), node, parent, anchor),
   }
 
   // The renderer leaves such a fragment in place when it gets the same one again.
-  return Object.assign(h(Fragment, null, content), live)
+  return Object.assign(h(Fragment, null), live)
 }
