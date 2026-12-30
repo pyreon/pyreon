@@ -5,5 +5,8 @@
   "license": "MIT",
   "dependencies": {
     "lighthouse": "13.6.0"
+  },
+  "overrides": {
+    "glob": "^15.0.5"
   }
 }
