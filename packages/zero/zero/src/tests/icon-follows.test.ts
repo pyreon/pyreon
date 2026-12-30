@@ -99,6 +99,18 @@ it.each(icons)('%s: `undefined` is a prop that is not given, and `null` takes th
   expect(style(live)).toBe(FILL)
 })
 
+it('`null` for `fill` and `style` is in the types: the way back to an icon without its own look', () => {
+  const Check = createIcon(glyph('M1'))
+  const Named = createNamedIcon(glyphs)
+  const Mine = (props: { fill?: string; style?: string }) => Check({ fill: props.fill ?? null, style: props.style ?? null })
+  const named: Parameters<typeof Named>[0] = { name: 'up', fill: null, style: null }
+  const direct: IconProps = { as: glyph('M1'), fill: null, style: null }
+  const look = (el: Element) => [el.getAttribute('fill'), el.getAttribute('style') || null]
+  expect(look(drawn(Check, {}))).toEqual(['currentColor', expect.stringContaining('100%')])
+  expect([drawn(Mine, {}), drawn(Icon, direct), drawn(Named, named)].map(look)).toEqual([[null, null], [null, null], [null, null]])
+  expect(look(drawn(Mine, { fill: 'red' }))).toEqual(['red', null])
+})
+
 it('an inline icon has no `alt`, an <img> always has one', () => {
   const inline = createNamedIcon(glyphs)
   const image = createNamedIcon(files, { mode: 'image' })

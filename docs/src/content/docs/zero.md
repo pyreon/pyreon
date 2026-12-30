@@ -1037,7 +1037,7 @@ import { Icon } from './icons.gen'
 
 Use the per-icon bindings for a bounded, statically-named set (they tree-shake); reserve `<Icon name={…}>` for names you only know at runtime. Image-mode sets stay registry-only (`createIcon` renders raw `?raw` markup, not an `<img>`).
 
-Since 0.63, every prop of an icon follows a signal, on each of these components and on an SVG imported with `?component`: `<CheckIcon class={done() ? 'text-green-600' : 'text-gray-400'} />` changes the icon that is on the page. A new `name`, `as` or `svg` shows the other glyph. A prop that is `undefined` counts as not given, so the icon keeps its default `style` and `fill`; `style={null}` leaves the style out.
+Since 0.63, every prop of an icon follows a signal, on each of these components and on an SVG imported with `?component`: `<CheckIcon class={done() ? 'text-green-600' : 'text-gray-400'} />` changes the icon that is on the page. A new `name`, `as` or `svg` shows the other glyph. A prop that is `undefined` counts as not given, so the icon keeps its default `style` and `fill`; `style={null}` and `fill={null}` leave them out.
 
 ### Meta
 
