@@ -23,9 +23,10 @@ afterEach(() => {
 })
 
 /** What a visitor sees at `path` after the first load, and the router. */
-async function open(path: string, routes: RouteRecord[], options: Partial<RouterOptions> = {}): Promise<{ text: () => string; router: RouterInstance }> {
+async function open(path: string, routes: RouteRecord[], options: Partial<RouterOptions> = {}, start?: (router: RouterInstance) => void): Promise<{ text: () => string; router: RouterInstance }> {
   window.history.replaceState(null, '', path)
   const router = createRouter({ routes, mode: 'history', guardNotFound: guardNotFoundPages(), ...options }) as unknown as RouterInstance
+  start?.(router)
   const root = document.body.appendChild(document.createElement('div'))
   stop = mount(h(RouterProvider, { router }, h(RouterView, {})), root)
   await settled()
@@ -89,6 +90,17 @@ describe('the not-found page stands in the layouts that let it', () => {
     const routes = site(group('app', { beforeEnter: () => true, children: [group('team', { notFoundComponent: page('Nothing in the team'), beforeEnter: no })] }))
 
     expect((await open('/unknown', routes)).text()).toBe('site > Nothing here')
+  })
+
+  // zero starts a page like this when it did not come from a server.
+  it.each<[string, NavigationGuard]>([
+    ['notFound()', () => notFound()],
+    ['false', no],
+  ])('also when the first page starts with replace(), and the group says %s', async (_name, guard) => {
+    const { text, router } = await open('/unknown?a=1', site(app(guard)), {}, (its) => void its.replace('/unknown?a=1'))
+
+    expect(text()).toBe('site > Nothing here')
+    expect([router.currentRoute().path, window.location.search]).toEqual(['/unknown', '?a=1'])
   })
 
   it('with the code for it loaded when it is needed', async () => {

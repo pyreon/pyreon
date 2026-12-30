@@ -54,6 +54,7 @@ import {
   type NavigationGuardResult,
   type NavigateOptions,
   type NavigationResult,
+  type Refusal,
   type ResolvedRoute,
   type RouteMiddlewareContext,
   type RouteMeta,
@@ -2825,7 +2826,7 @@ export function createRouter<TNames extends string = string>(
       if (!isClient && gate.action === 'threw' && gate.isMiddleware) throw gate.error
       // A guard's `notFound()`: the not-found page above the record that
       // denied, rendered in place once its guards approve (#5114).
-      if (gate.action === 'threw' && opts.guardNotFound && gen === _navGen) {
+      if (opts.guardNotFound && gen === _navGen && isRefusal(gate, to, coldStart)) {
         gate = refusal(gate, await opts.guardNotFound(pageHost(path, walk), to, from, gate), { gen, href: path, isFirst: coldStart })
       }
       let end = ended(gate)
@@ -2976,13 +2977,23 @@ export function createRouter<TNames extends string = string>(
   }
 
   /**
-   * In the browser a `notFound()` is the answer to the first load already: a
+   * In the browser a refusal is the answer to the first load already: a
    * host that waits for it takes the page the server sent off the screen now,
    * not when the not-found page (or its chunk) is there. The gate stays shut
    * until then.
    */
-  function answerRefused(gate: GuardOutcome): void {
-    if (isClient && (gate.action !== 'threw' || isNotFoundError(gate.error))) _answerInitial?.({ kind: 'cancel' })
+  function answerRefused(gate: Refusal): void {
+    if (isClient && (gate.action === 'cancel' || isNotFoundError(gate.error))) _answerInitial?.({ kind: 'cancel' })
+  }
+
+  /**
+   * Whether the `guardNotFound` option looks for a not-found page above who
+   * refused `to`: when a step threw, and in the browser also when the first
+   * address has no page and a layout around its not-found page says `false`.
+   * There is no page to stay on then. The server says 403, as for any page.
+   */
+  function isRefusal(gate: GuardOutcome, to: ResolvedRoute, isFirst: boolean): gate is Refusal {
+    return gate.action === 'threw' || (gate.action === 'cancel' && isClient && isFirst && to.isNotFound === true)
   }
 
   /**
@@ -3062,10 +3073,8 @@ export function createRouter<TNames extends string = string>(
     let gate: ResolvedRoute | GuardOutcome = await runSteps(route === to ? stepsOf(to, walk) : recordSteps(route, from, true), route, walk)
     // With the `guardNotFound` option, a `notFound()` approves the not-found
     // page above the record that denied (#5114). A navigation that started
-    // while the page (or its chunk) loaded wins. In the browser so does a
-    // `false` of a layout around the not-found page of an address without a
-    // page: there is no page to stay on. The server says 403, as for any page.
-    if ((gate.action === 'threw' || (gate.action === 'cancel' && isClient && to.isNotFound)) && route === to && opts.guardNotFound && gen === _navGen) {
+    // while the page (or its chunk) loaded wins.
+    if (route === to && opts.guardNotFound && gen === _navGen && isRefusal(gate, to, true)) {
       answerRefused(gate)
       gate = refusal(gate, await opts.guardNotFound(pageHost(initialPath, walk), to, from, gate), { gen, href: initialPath, isFirst: true })
       if (isOver(gen, gate)) return { kind: 'superseded' }
