@@ -85,7 +85,6 @@ import {
   inferType,
   moduleConstType,
   type InferenceCtx,
-  unwrapOptionalType,
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
 import { importedBindings, importedItems } from './module-index'
