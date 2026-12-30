@@ -75,6 +75,15 @@ const DB_RECORD: TypeIR = {
 
 const WEBSOCKET_FIELDS: ReadonlySet<string> = new Set(['lastMessage', 'messages', 'isConnected', 'error'])
 const MAP_FIELDS: ReadonlySet<string> = new Set(['camera', 'markers', 'selectedMarkerId'])
+const MARKER: TypeIR = { kind: 'typeRef', name: 'PyreonMapMarker', args: [] }
+
+const MAP_TYPES: ReadonlyMap<string, TypeIR> = new Map([
+  ['camera', { kind: 'typeRef', name: 'PyreonMapCamera', args: [] }],
+  ['markers', { kind: 'array', element: MARKER }],
+  ['selectedMarker', nullable(MARKER)],
+  ['selectedMarkerId', nullable({ kind: 'string' })],
+])
+
 const AUTH_FIELDS: ReadonlySet<string> = new Set(['status', 'user', 'error'])
 const GEOLOCATION_FIELDS: ReadonlySet<string> = new Set(['latitude', 'longitude', 'accuracy', 'isAuthorized', 'error'])
 
@@ -269,7 +278,7 @@ const mapDecls = optionDecls(MAP_TYPE, 'PyreonMapState', {
   legacyKind: 'map',
   kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = remember { PyreonMapState(${optionArguments(d, ctx).join(', ')}) }`,
   // No `error`: `PyreonMapState` holds camera / markers / selection, performs no I/O and cannot fail.
-  typing: { member: (_d, property) => (property === 'selectedMarkerId' ? nullable({ kind: 'string' }) : undefined) },
+  typing: { member: (_d, property) => MAP_TYPES.get(property) },
 })
 
 export const authDecl: DeclEmitter = {

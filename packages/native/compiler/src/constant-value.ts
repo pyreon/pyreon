@@ -7,7 +7,7 @@
  * the component has as well is reported.
  */
 import { frozenLiteral } from './const-type'
-import { unwrapTypeLayers } from './plugin-ast'
+import { staticPropKey, unwrapTypeLayers } from './plugin-ast'
 import { placeOf } from './parsed-binding'
 
 // oxc's ESTree output, read structurally.
@@ -52,6 +52,22 @@ function follow(node: Node, from: ConstantSource): { readonly value: Node; reado
   }
 
   return { value, ofFile }
+}
+
+/**
+ * The name of `{ [NAME]: … }` when `NAME` is a constant with a text, so that the object has the same fields for every
+ * reader. `component` has the constants of the component by the place where they are declared.
+ */
+export function constantKey(prop: Node, component: ReadonlyMap<number, Node> | undefined): string | undefined {
+  const place = placeOf(prop.key)
+  if (place === undefined || 'made' in place) return staticPropKey(prop)
+  const { declaration } = place
+  if (declaration === null || declaration.kind === 'import') return undefined
+  const isTop = declaration.kind === 'top'
+  if (isTop && !declaration.isConst) return undefined
+  const key = isTop ? unwrapTypeLayers(declaration.by.init) : component?.get(declaration.id.start)
+
+  return key === undefined ? undefined : staticPropKey({ type: 'Property', computed: true, key })
 }
 
 /** The value of a plain constant: a string, a number, a boolean, `null`, `undefined`. */

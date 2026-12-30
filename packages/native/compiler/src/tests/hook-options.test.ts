@@ -56,7 +56,7 @@ const TARGETS = ['swift', 'kotlin'] as const
 type Target = (typeof TARGETS)[number]
 
 const component = (body: string, { props = '', module = '', jsx = '<Text>ok</Text>' } = {}): string => `import { signal, computed, effect } from '@pyreon/reactivity'
-import { onMount } from '@pyreon/core'
+import { For, onMount } from '@pyreon/core'
 import { Button, Stack, Text } from '@pyreon/primitives'
 import { useClipboard, useCounter, useDatabase, useFetch, useGeolocation, useKeyboard, useMap, useSecureStorage, useWebSocket } from '@pyreon/hooks'
 ${module}
@@ -207,6 +207,24 @@ const VERB = 'PUT'`
     }
   })
 
+  it.each(TARGETS)('a constant with such a name in it is the one that has the name written out on %s', (target) => {
+    const code = (key: string, where: 'file' | 'component'): string => {
+      const [names, held] = ["const KEY = 'x-a'", `const POST = { method: 'POST', headers: { ${key}: 'v' } }`]
+      const body = `${where === 'component' ? `${names}\n  ${held}\n  ` : ''}const r = useFetch<{ a: string }>('https://example.com/a', POST)`
+      const result = compile(target, body, where === 'file' ? { module: `${names}\n${held}` } : {})
+      expect(result.refused).toBeUndefined()
+      expect(result.warnings).toEqual([])
+
+      return result.code
+    }
+    for (const where of ['file', 'component'] as const) expect(code('[KEY]', where)).toBe(code("'x-a'", where))
+  })
+
+  it.each(TARGETS)('a parameter with the name of a constant is no constant on %s', (target) => {
+    const body = "const key = 'a'; const row = (key: string) => ({ [key]: 1 }); const go = () => { row(key) }"
+    expect(compile(target, body, { jsx: '<Button onPress={go}>Go</Button>' }).warnings.join()).toContain('Computed object keys')
+  })
+
   it.each(TARGETS)('a value that TypeScript is told to be there is a string on %s', (target) => {
     const props = 'props: { token?: string; user: { note?: string } }'
     const sent = (value: string): string =>
@@ -351,6 +369,9 @@ describe('useMap', () => {
     )
     expect(go('map.setCamera({ ...map.camera(), zoom: z })')).toContain(target === 'swift' ? 'zoom: Double(z)' : 'zoom = (z).toDouble()')
     expect(go("map.addMarker({ ...map.markers()[0]!, id: 'b', title: 'Here' })")).toContain(target === 'swift' ? 'id: "b", latitude: pyreonCopied.latitude' : '.copy(id = "b", title = "Here")')
+    const there = target === 'swift' ? '!' : '!!'
+    expect(go("map.addMarker({ ...map.selectedMarker()!, title: 'Here' })")).toContain(`map.selectedMarker)${there}`)
+    expect(go("map.addMarker({ ...map.markers().find((m) => m.id === 'a')!, title: 'Here' })")).toContain(`)${there}`)
   })
 
   it.each(TARGETS)('markers from data stop the %s build and point to addMarker', (target) => {
@@ -454,6 +475,12 @@ describe('the output compiles', () => {
   const note = signal<string | undefined>('a')
   const noted = useFetch<{ a: string }>('https://example.com/b', { ...POST, headers: { 'x-b': note()! }, body: note()! })
   const go = () => { geo.start(); clip.copy('a'); lat.inc(); map.moveTo(lat.count(), 14) }`
+  const COPIES = `const map = useMap()
+  const go = () => {
+    map.addMarker({ ...map.markers()[0]!, id: 'b' })
+    map.addMarker({ ...map.selectedMarker()!, title: 'Here' })
+    map.addMarker({ ...map.markers().find((m) => m.id === 'a')!, title: 'Here' })
+  }`
   const cases = [
     ['from props', EVERY, PROPS],
     ['as literals', LITERALS, ''],
@@ -466,6 +493,16 @@ const LIVE = { maxMessages: 50 }
 const POST = { method: 'POST' } as const
 const PLAIN = { accept: 'text/plain' }
 const KEY = 'x-a'`
+
+  const shown = "<Button onPress={go}>Go</Button><Text>{map.selectedMarker() ? map.selectedMarker()!.title ?? '' : 'none'}</Text><For each={map.markers()} by={(m) => m.id}>{(m) => <Text>{m.id}</Text>}</For>"
+
+  it.skipIf(!isSwiftcAvailable())('Swift, what the map holds', () => {
+    expect(validateSwiftWithStubs(transform(component(COPIES, { jsx: shown }), { target: 'swift' }).code)).toMatchObject({ ok: true })
+  })
+
+  it.skipIf(!isKotlincAvailable())('Kotlin, what the map holds', () => {
+    expect(validateKotlin(transform(component(COPIES, { jsx: shown }), { target: 'kotlin' }).code)).toMatchObject({ ok: true })
+  })
 
   it.skipIf(!isSwiftcAvailable()).each(cases)('Swift, options %s', (_name, body, props) => {
     const res = validateSwiftWithStubs(transform(component(body, { props, jsx, module }), { target: 'swift' }).code)

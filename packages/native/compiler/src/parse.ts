@@ -23,7 +23,7 @@ import { splitAbsenceGuards } from './optional-narrowing'
 import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { collectConstStringLists, constantReadType, frozenLiteral, importedConstStringLists, indexedConstListCases } from './const-type'
-import { constantValue } from './constant-value'
+import { constantKey, constantValue } from './constant-value'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
@@ -156,6 +156,8 @@ interface ParseCtx {
   resolution?: ImportResolution | undefined
   /** Component-local immutable literal bindings available to structural recognizers. */
   staticExprs?: Map<string, AnyNode>
+  /** The same ones by the place of their name: a parameter further in can have the name of a constant. */
+  staticExprsAt?: Map<number, AnyNode>
   /**
    * Every other name the current component binds (its parameters, `let` / `var`, destructured names, local functions):
    * each shadows a module-scope or imported binding of that name, so a request lookup must not reach past it.
@@ -681,6 +683,7 @@ function parsePyreonClassic(
     ctx.hookFieldAliases.clear()
     ctx.hookDestructureCounter = 0
     ctx.staticExprs = new Map()
+    ctx.staticExprsAt = new Map()
     ctx.scopeShadows = new Set()
     ctx.propNames = undefined
     // Loud-warning: surface top-level declaration kinds PMTC silently
@@ -3467,10 +3470,9 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     if (stmt.type === 'VariableDeclaration') {
       for (const declarator of stmt.declarations as AnyNode[]) {
         if (stmt.kind === 'const' && declarator.id?.type === 'Identifier' && declarator.init) {
-          ctx.staticExprs?.set(
-            declarator.id.name as string,
-            unwrapTypeLayers(declarator.init as AnyNode),
-          )
+          const init = unwrapTypeLayers(declarator.init as AnyNode)
+          ctx.staticExprs?.set(declarator.id.name as string, init)
+          ctx.staticExprsAt?.set(declarator.id.start as number, init)
         } else if (ctx.scopeShadows !== undefined) {
           collectPatternNames(declarator.id as AnyNode, ctx.scopeShadows)
         }
@@ -9676,7 +9678,8 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // read misses). A native struct/data-class needs static field names, so
         // a computed key has no faithful lowering → a NAMED warning (never the
         // silent wrong field).
-        if (p.type === 'Property' && p.computed === true) {
+        const constant = p.type === 'Property' && p.computed === true ? constantKey(p, ctx.staticExprsAt) : undefined
+        if (p.type === 'Property' && p.computed === true && constant === undefined) {
           ctx.warnings.push(
             `[${locOf(p, ctx)}] Computed object keys (\`{ [expr]: … }\`) aren't supported in native (PMTC) — a struct/data-class needs static field names. Use static keys, or build a dictionary with \`new Map()\`.`,
           )
@@ -9688,9 +9691,10 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // name check the name themselves (a permission map, for instance, is
         // read as data and never becomes a struct).
         const literalKey =
-          p.type === 'Property' && p.key?.type === 'Literal' && typeof p.key.value === 'string'
+          constant ??
+          (p.type === 'Property' && p.key?.type === 'Literal' && typeof p.key.value === 'string'
             ? (p.key.value as string)
-            : undefined
+            : undefined)
         if (p.type === 'Property' && (p.key?.name || literalKey !== undefined)) {
           _objectLiteralDepth++
           let parsedValue: ExprIR
@@ -9700,7 +9704,7 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
             _objectLiteralDepth--
           }
           fields.push({
-            name: (p.key.name as string | undefined) ?? literalKey!,
+            name: literalKey ?? (p.key.name as string),
             value: parsedValue,
             // Source ORDER against the spreads — the half the IR dropped.
             afterSpreads: spreads.length,
