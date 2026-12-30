@@ -15,6 +15,7 @@ import { SizedMap } from '@pyreon/sized-map'
 import {
   buildNameIndex,
   buildPath,
+  notFoundAt,
   resolveLoaderNotFound,
   resolvePage,
   isInPlaceReplace,
@@ -3031,7 +3032,11 @@ export function createRouter<TNames extends string = string>(
       href,
       // Who goes for the not-found page is asked behind the loaders, as for every page that another one brings.
       runGlobals: (to) => runSteps(globalSteps(to, walk, 0, false), to, walk),
-      page: (to, guard) => resolveLoaderNotFound(to, routes, guard),
+      page: (to, above) => {
+        const at = notFoundAt(above, routes)
+
+        return at === null ? null : resolveLoaderNotFound(to, routes, { path: to.path, at })
+      },
     }
   }
 

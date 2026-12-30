@@ -17,38 +17,6 @@ const NOT_FOUND = Symbol.for('pyreon.notFound')
 const isNotFound = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as Record<symbol, unknown>)[NOT_FOUND] === true
 
-/**
- * The path the not-found page for `to` is looked up for when a step below the
- * layouts `above` denied it, or `null` when there is none. The page is the one
- * a loader's `notFound()` renders (the deepest `notFoundComponent`, inside its
- * layouts; a catch-all route is never chosen): the closest one whose chain runs
- * only through `above`. So nothing of the denier or below renders. A route
- * group has the path of what is around it, so its own page is stepped over.
- */
-function notFoundAt(host: GuardNotFoundHost, to: ResolvedRoute, above: RouteRecord[]): string | null {
-  const paths = ['/']
-  let parent = ''
-  for (const r of above) {
-    parent = r.path.startsWith('/') ? r.path : `${parent}/${r.path}`.replace(/\/+/g, '/')
-    paths.unshift(parent)
-  }
-
-  const found = paths.flatMap((path) => {
-    let last: readonly RouteRecord[] | undefined
-    for (let nth = 0; ; nth++) {
-      const at = nth ? `${path}#${nth}` : path
-      const chain = host.page(to, { path: to.path, at }).matched.at(-1)?._notFoundOf
-      if (!chain || chain === last) return []
-      last = chain
-      // Every layout that the page belongs to is above the denier. fs-router
-      // gives the page of a layout to each page in it too, which has no children.
-      if (chain.every((r) => !r.children || above.includes(r))) return [{ at, nth, depth: chain.length }]
-    }
-  })
-
-  return found.sort((a, b) => b.depth - a.depth || a.nth - b.nth)[0]?.at ?? null
-}
-
 const hasSteps = (r: RouteRecord): boolean => [r.middleware || [], r.beforeEnter || []].flat().length > 0
 
 /** Development: the routes whose bare 404 was explained (weak: gone with the router's records). */
@@ -69,7 +37,8 @@ function explainBare(to: ResolvedRoute, ran: RouteRecord | undefined): void {
 
 /**
  * A guard or route middleware threw `notFound()` for `to`: the
- * not-found page above the record that denied (`notFoundAt`). A denied
+ * closest not-found page whose layouts all stand above the record that denied
+ * (`notFoundAt`), so nothing of the denier or below renders. A denied
  * navigation is ONE run: no step runs twice, and none after the denier.
  *
  * The page's layouts are above the denier, so all their steps have run and
@@ -101,10 +70,9 @@ async function guardNotFoundPage(host: GuardNotFoundHost, to: ResolvedRoute, fro
   if (pos === undefined || (isThrown && !isNotFound(refusal.error))) return refusal
   const before = to.matched.slice(0, pos)
   // All records have run: a global guard that was added meanwhile denies, and it stands above every one of them.
-  const at = notFoundAt(host, to, pos < to.matched.length ? before : [])
-  if (at === null) return refusal
-  // With `to`'s middleware data: what the page's own layouts wrote, and the denier.
-  const page = host.page(to, { path: to.path, at })
+  // The page has `to`'s middleware data: what its own layouts wrote, and the denier.
+  const page = host.page(to, pos < to.matched.length ? before : [])
+  if (page === null) return refusal
   const ran = before.find((r) => hasSteps(r) && !page.matched.includes(r))
   if (isThrown && (ran || refusal.nth)) {
     if (process.env.NODE_ENV !== 'production') explainBare(to, ran)

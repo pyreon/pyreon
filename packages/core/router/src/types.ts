@@ -171,8 +171,8 @@ export interface GuardNotFoundHost {
   readonly href: string
   /** Run the global guards this navigation has not asked yet, for the page as `to`. */
   runGlobals(to: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
-  /** The not-found page for `to`, looked up for `guard.at` (`resolveLoaderNotFound`). */
-  page(to: ResolvedRoute, guard: GuardNotFoundState): ResolvedRoute
+  /** The closest not-found page for `to` that belongs only to layouts among `above`, `null` when there is none (`notFoundAt`). */
+  page(to: ResolvedRoute, above: readonly RouteRecord[]): ResolvedRoute | null
 }
 
 /**
@@ -694,8 +694,6 @@ interface RouteFields<TPath extends string> {
    * layouts, as `meta` of a page is.
    */
   notFoundMeta?: RouteMeta
-  /** @internal On the record that shows a `notFoundComponent`: the record that has it, with its parents, outermost first. */
-  _notFoundOf?: readonly RouteRecord[]
   /**
    * Component rendered while this route's loader is running.
    * Only shown after `pendingMs` (default: 0) to avoid flash on fast loads.

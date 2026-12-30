@@ -1392,20 +1392,20 @@ function unmatched(
 
 /**
  * The not-found state of a route that MATCHED but whose loader threw
- * `notFound()` ("matched route, missing resource"). Same chain an unmatched
- * URL resolves to — the deepest `notFoundComponent` inside its ancestor
- * layouts — keeping the URL's path, params, query and hash. `matched` is
- * empty when no record carries a `notFoundComponent`; `isNotFound` is `true`
- * either way, so SSR answers 404.
+ * `notFound()` ("matched route, missing resource"): the closest not-found page
+ * in the layouts of the route itself (`notFoundAt`), keeping the URL's path,
+ * params, query and hash. `matched` is empty when none of them has one;
+ * `isNotFound` is `true` either way, so SSR answers 404.
  *
- * `guard.at` is the path the not-found page is looked up for (default: the
- * route's own); `guard` is kept as `_guard`. A guard's `notFound()` (#5114)
- * passes the path of a layout above the record that denied, chosen by
- * `guardNotFoundPages()`; any path resolves, so a stale one is still a
- * not-found page, never a throw.
+ * `guard.at` names another page, and `guard` is kept as `_guard`: a guard's
+ * `notFound()` (#5114) asks for the one above the record that denied, a static
+ * `404.html` for the one of its folder. Any path resolves, so a stale one is
+ * still a not-found page, never a throw.
  */
 export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[], guard?: GuardNotFoundState): ResolvedRoute {
-  return shown(notFoundRoute({ ...route, _guard: guard }, notFoundPage(routes, guard?.at ?? route.path)?.matched ?? []), routes)
+  const at = guard ? guard.at : notFoundAt(route.matched, routes)
+
+  return shown(notFoundRoute({ ...route, _guard: guard }, (at !== null && notFoundPage(routes, at)?.matched) || []), routes)
 }
 
 /** `matched` at the address of `at`. Its layouts read the search like on any other page. */
@@ -1441,12 +1441,39 @@ export function unserved({ path, query, hash }: ResolvedRoute, routes: RouteReco
  * a parent `notFoundComponent` is the closest fallback for the URL. */
 const SYNTHETIC_NOT_FOUND_PATH = '__pyreon_not_found_leaf__'
 
-const notFoundLeaf = ({ notFoundComponent, notFoundMeta }: RouteRecord, chain: RouteRecord[]): RouteRecord => ({
+const notFoundLeaf = ({ notFoundComponent, notFoundMeta }: RouteRecord): RouteRecord => ({
   path: SYNTHETIC_NOT_FOUND_PATH,
   component: notFoundComponent as RouteComponent,
-  _notFoundOf: chain,
   ...(notFoundMeta && { meta: notFoundMeta }),
 })
+
+/** The records with a `notFoundComponent` at `path` and above it, the closest one first. */
+const pagesAbove = (index: NotFoundIndex, path: string): PlacedRecord[] =>
+  goDown(index, splitPath(path))
+    .flatMap(startsOf)
+    .flatMap((start) => index.pages.get(start) ?? [])
+    .sort(byRank)
+
+/**
+ * The closest not-found page that belongs only to layouts among `above`, as
+ * the path it is looked up with (`notFoundPage`: `/`, `/admin`, `/#1`), or
+ * `null` when there is none. For a loader's `notFound()` `above` is the page
+ * with its layouts, for a guard's the layouts above the record that denied.
+ *
+ * A route group has the path of what is around it, so a path alone can name the
+ * page of another folder: those are stepped over.
+ */
+export function notFoundAt(above: readonly RouteRecord[], routes: RouteRecord[]): string | null {
+  const index = notFoundIndexOf(routes)
+  let place = '/'
+  const places = [place, ...above.map(({ path }) => (place = path.startsWith('/') ? path : `${place}/${path}`.replace(/\/+/g, '/')))]
+  const found = places
+    .flatMap((at) => pagesAbove(index, at).map((page, nth) => ({ ...page, at: nth ? `${at}#${nth}` : at })))
+    // fs-router gives the page of a layout to each page in it too, which has no children.
+    .filter(({ chain }) => chain.every((r) => !r.children || above.includes(r)))
+
+  return found.sort(byRank)[0]?.at ?? null
+}
 
 /**
  * The chain `[...parents, record, syntheticLeaf]` of the closest record with a
@@ -1463,10 +1490,7 @@ function notFoundPage(routes: RouteRecord[], path: string): { matched: RouteReco
   const index = notFoundIndexOf(routes)
   const [place = '', nth = 0] = path.split('#')
   const parts = splitPath(place)
-  const pages = goDown(index, parts)
-    .flatMap(startsOf)
-    .flatMap((start) => index.pages.get(start) ?? [])
-    .sort(byRank)
+  const pages = pagesAbove(index, place)
   const found = pages[+nth] ?? pages.at(-1)
   if (!found) return null
   const { chain, prefix, isLayout } = found
@@ -1475,7 +1499,7 @@ function notFoundPage(routes: RouteRecord[], path: string): { matched: RouteReco
     const part = parts[i]
     if (isParam && part !== undefined) params[paramName] = isSplat ? captureSplat(parts, i, parts.length) : decodeSafe(part)
   }
-  const leaf = notFoundLeaf(chain.at(-1)!, chain)
+  const leaf = notFoundLeaf(chain.at(-1)!)
   // fs-router gives the component to the layout and to every page under it. In a layout it shows in the layout's `<RouterView />`.
   if (isLayout) return { matched: [...chain, leaf], params }
 
