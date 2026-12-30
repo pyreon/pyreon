@@ -48,7 +48,7 @@ describe('the names of the native runtimes', () => {
     expect(RUNTIME_NAMES.has(name)).toBe(true)
   })
 
-  it('are what a file declares for others: no type, no member, no local and nothing private', () => {
+  it('are what a file declares for others: no type, no member, no local, and nothing private of Kotlin', () => {
     const swift = `import SwiftUI
 // func inComment() {}
 /* let inBlock = 1 */
@@ -70,7 +70,7 @@ fun plainOne(value: Double): Double = value
 @Composable fun drawn() {}
 internal fun <T> generic(value: T): T = value
 val amount: Int = 2
-private val hidden = 3
+private val ofItsFile = 3
 fun String.extended(): String = this
 val Card.member: Int get() = 1
 fun interface Listener { fun heard() }
@@ -83,7 +83,7 @@ val text = "fun inText() {}"
       'packages/fundamentals/one/native/tests/OneTests.swift': 'func inATest() {}',
       'packages/core/two/native/kotlin/com/pyreon/runtime/Two.kt': kotlin,
       'packages/native/router-kotlin/src/test/kotlin/com/pyreon/router/ThreeTest.kt': 'fun inATest() {}',
-    })).toEqual(['amount', 'drawn', 'generic', 'limit', 'open', 'plainOne', 'shown', 'text'])
+    })).toEqual(['amount', 'drawn', 'generic', 'hidden', 'hiddenToo', 'limit', 'open', 'plainOne', 'shown', 'text'])
   })
 
   it('are other ones for what an app declares, and so is each of them with an underscore', () => {

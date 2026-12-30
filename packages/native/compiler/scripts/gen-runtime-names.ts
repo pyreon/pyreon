@@ -52,8 +52,8 @@ const MODIFIERS = String.raw`((?:[a-z]+[ \t]+)*?)`
 /** A declaration that begins a line stands in no type: what is inside one is indented. */
 const SWIFT_DECLARATION = new RegExp(`${ANNOTATIONS}${MODIFIERS}(?:func|var|let)[ \\t]+([a-z_]\\w*)`, 'gm')
 
-const declared = (code: string, declaration: RegExp): string[] =>
-  [...code.matchAll(declaration)].flatMap(([, modifiers, name]) => (/private/.test(modifiers!) ? [] : [name!]))
+/** A private function counts too: beside one of the app with its name and type, Swift reports the second as a redeclaration. */
+const swiftNames = (code: string): string[] => [...code.matchAll(SWIFT_DECLARATION)].map(([, , name]) => name!)
 
 /**
  * What Kotlin code declares at its top level for other files with one of `keywords`, where the name begins with `first`.
@@ -62,14 +62,14 @@ const declared = (code: string, declaration: RegExp): string[] =>
 export const topLevelNames = (keywords: string, first: string): ((code: string) => string[]) => {
   const declaration = new RegExp(`${ANNOTATIONS}${MODIFIERS}(?:${keywords})[ \\t]+(?:<[^(=]*>[ \\t]+)?(?!interface\\b)(${first}\\w*)(?!\\w|[ \\t]*[.?]|[ \\t]*<[^(=\\n]*>\\.)`, 'gm')
 
-  return (code) => declared(code, declaration)
+  return (code) => [...code.matchAll(declaration)].flatMap(([, modifiers, name]) => (/private/.test(modifiers!) ? [] : [name!]))
 }
 
 const kotlinNames = topLevelNames('fun|val|var', '[a-z_]')
 
 /** The names that the runtimes of a repo declare for the code beside them, sorted. */
 export function scanRuntimeNames(repo: string = REPO): string[] {
-  const swift = shippedRuntimeSwift(repo).flatMap((file) => declared(swiftCode(readFileSync(file, 'utf8')), SWIFT_DECLARATION))
+  const swift = shippedRuntimeSwift(repo).flatMap((file) => swiftNames(swiftCode(readFileSync(file, 'utf8'))))
   const kotlin = shippedRuntimeKotlin(repo).flatMap((file) => kotlinNames(kotlinCode(readFileSync(file, 'utf8'))))
 
   return [...new Set([...swift, ...kotlin])].sort()
