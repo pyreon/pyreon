@@ -61,10 +61,10 @@ describe('parse.ts — useStorage', () => {
 describe('parse.ts — computed', () => {
   it('warns when the argument is not an arrow function, and when it is missing', () => {
     expect(swift(body('  const c = computed(function(){ return 1 })')).warnings.join('\n')).toContain(
-      'Declaration c: computed expected an arrow function argument; got FunctionExpression.',
+      'Declaration c: computed() expected an arrow function argument; got FunctionExpression.',
     )
     expect(swift(body('  const c = computed()')).warnings.join('\n')).toContain(
-      'Declaration c: computed expected an arrow function argument; got nothing.',
+      'Declaration c: computed() expected an arrow function argument; got nothing.',
     )
   })
 })

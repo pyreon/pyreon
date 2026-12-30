@@ -55,7 +55,13 @@ Reactive attributes use `attr={() => …}`. If an attr's type in `packages/core/
 
 ### Matching a hook by its bare callee name misclassifies a same-named user function, a foreign import and an aliased import
 
-PMTC compared `callee.name === 'useOnline'` at about sixty sites, so a user's own `useOnline` lowered to the framework container, `import { useOnline } from './my-hooks'` was claimed as `@pyreon/hooks`, and an aliased import matched nothing and dropped the declaration with no warning. Fixed once at the AST seam all sites read: `hook-binding.ts` renames the AST (alias to canonical, non-framework bindings to `<name>_`). A name that is neither imported nor declared still lowers, deliberately, since snippets omit imports. Resolve what a name is bound to before a recognizer keys on it. Reference: `packages/native/compiler/src/hook-binding.ts`; tests `hook-binding.test.ts` and the `check-native-golden` corpus.
+PMTC compared `callee.name === 'useOnline'` at about sixty sites, so a user's own `useOnline` lowered to the framework container, `import { useOnline } from './my-hooks'` was claimed as `@pyreon/hooks`, and an aliased import matched nothing and dropped the declaration with no warning. Fixed once at the AST seam all sites read: `canonical-names.ts` renames the AST (alias to canonical, and what the app declares under such a name to an own name, `own-names.ts`). A name that is neither imported nor declared still lowers, deliberately, since snippets omit imports. Resolve what a name is bound to before a recognizer keys on it. Reference: `packages/native/compiler/src/canonical-names.ts`; tests `canonical-names.test.ts`, `hook-binding.test.ts` and the `check-native-golden` corpus.
+
+---
+
+### Making room for a name by asking about the file, not about the scope
+
+An alias (`announce as say`) was written back to the export's own name, and what the app had under that name gave way only where it was a function that is called somewhere in the file. A local `announce` then called the framework, a prop `effect` that the component called lost its key, and a constant `signal` kept the alias from being lowered. Two things that can have one name need two spellings for every scope: `own-names.ts` gives whatever the app declares under the name of an export a spelling of its own, and takes it back in what the compiler writes. Lock such a rule with the product of the names and the kinds of declarations, against the output for a free name (`native-own-names.test.ts`): a corpus of real files holds almost none of these pairs.
 
 ---
 
@@ -175,7 +181,13 @@ A spec's `title`, `summary`, `description`, `enum`, parameter names, `pattern` a
 
 ### An import guard fed by a hardcoded name list silently disables itself for every name not on it
 
-(the PMTC alias-import guard, 2026-10). `canAliasIntercept` suppresses a claim when the tag was imported from another package, but it can only judge names whose import `parse.ts` RECORDED — and the recorder kept a fixed set (`Element`, `Row`, `Col`, …). An untracked name is deliberately "claimed" (prior behaviour), so a plugin's new tag would have been claimed even from `./mine`, with no error and no test failing. The recorder now asks the element-lowering registry which tags are claimed, and normalises any scoped sub-path import (not only `@pyreon/*`) to its package root. **Rule: a guard and the list that feeds it must share one source; a second list "kept in sync by comment" is the silent hole.** Locked by `tests/element-lowering.test.ts` (third-party claim from `./mine` is left alone; bisect: guard ignored → 7 specs and the `element-lowering-user` golden entries fail).
+(the PMTC alias-import guard, 2026-10). It suppressed a claim when the tag was imported from another package, but it could only judge names whose import `parse.ts` RECORDED — and the recorder kept a fixed set (`Element`, `Row`, `Col`, …). An untracked name was "claimed", so a plugin's new tag would have been claimed even from `./mine`, with no error and no test failing. Every element now carries what its name stands for (`bindingOf`), and a claim asks that (`elementClaims` in `element-lowering.ts`). **Rule: a guard and the list that feeds it must share one source; a second list "kept in sync by comment" is the silent hole.** Locked by `tests/element-lowering.test.ts` (third-party claim from `./mine` is left alone; bisect: guard ignored → 7 specs and the `element-lowering-user` golden entries fail).
+
+---
+
+### An element rewritten to a built-in one, and then looked up by its name again
+
+(PMTC element dispatch). A retag's result went back to the start of the dispatcher, where a plugin or a component of the app could claim it by its tag: `<Element>` beside the app's own `const Stack = attrs({ component: Element })` became that component, and `<Stack>` itself went round without end. The compile then ends with "Maximum call stack size exceeded", or, because the dispatcher calls itself in tail position and JavaScriptCore turns that into a loop, never. A step that replaces a node by something the compiler knows hands it to the step behind the lookup (`emitSwiftUnclaimedElement`), and a lookup that follows names of the app remembers which ones it has passed.
 
 ---
 

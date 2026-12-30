@@ -3,10 +3,8 @@ import { transform } from './first-party-plugins'
 import type { TargetLanguage } from '../types'
 
 /**
- * Hook BINDING resolution (hook-binding.ts). Every recognizer matched a hook
- * by its bare callee name; a same-named user function, a foreign import and an
- * aliased import were all misclassified. The marker of a LOWERED `useOnline`
- * is the runtime container `PyreonNetworkStatus` on both targets.
+ * A hook is the export of its package, whatever a file calls it (canonical-names.ts). The marker of a LOWERED
+ * `useOnline` is the runtime container `PyreonNetworkStatus` on both targets.
  */
 const TARGETS: readonly TargetLanguage[] = ['swift', 'kotlin']
 const LOWERED = 'PyreonNetworkStatus'
@@ -52,10 +50,10 @@ describe.each(TARGETS)('hook binding resolution (%s)', (target) => {
   it('does NOT lower a different export aliased to a hook name', () => {
     const r = compile(`import { useSomethingElse as useOnline } from '@pyreon/hooks'\n${prim}${body}`, target)
     expect(r.code).not.toContain(LOWERED)
-    expect(r.warnings.some((w) => w.includes('not as the `useOnline` hook'))).toBe(true)
+    expect(r.warnings.some((w) => w.includes('useSomethingElse'))).toBe(true)
   })
 
-  it('lowers an ALIASED framework hook (it used to be dropped with no warning)', () => {
+  it('lowers an ALIASED framework hook', () => {
     const r = compile(
       `import { useOnline as useNet } from '@pyreon/hooks'\n${prim}export function App() {\n  const net = useNet()\n  return <Text>{net.isOnline ? 'on' : 'off'}</Text>\n}\n`,
       target,
@@ -83,13 +81,14 @@ describe.each(TARGETS)('hook binding resolution (%s)', (target) => {
     expect(r.code).not.toContain(LOWERED)
   })
 
-  it('keeps a same-named user function that is NOT a hook-shaped body callable under its own (renamed) name', () => {
-    // Not inlinable (a top-level `if`), so the helper path still keeps it callable, renamed away from the framework.
+  it('keeps a same-named user function that is NOT a hook-shaped body callable under its own name', () => {
+    // Not inlinable (a top-level `if`), so the helper path still keeps it callable.
     const r = compile(
       `${prim}function useOnline(n: number): number { if (n > 1) return n\n  return 1 }\nexport function App() {\n  const a = useOnline(2)\n  return <Text>{a}</Text>\n}\n`,
       target,
     )
-    expect(r.code).toContain('useOnline_')
+    expect(r.code).toMatch(/\bfunc? useOnline\(/)
+    expect(r.code).toMatch(/\ba = useOnline\(2L?\)/)
     expect(r.code).not.toContain(LOWERED)
   })
 })
