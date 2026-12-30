@@ -230,10 +230,11 @@ describe.each(Object.entries(swapped))('a class that other code added to %s', (_
   })
 })
 
+// While it leaves, its class rests: the state shows once the leave is cancelled.
 it.each([
   ['enters', false],
   ['leaves', true],
-])('a state change while the component %s keeps the classes of the transition', (_phase, visible) => {
+])('a state change while the component %s keeps the classes of the transition', (phase, visible) => {
   const show = signal(visible)
   const hover = signal(false)
   const word = signal('u1')
@@ -250,9 +251,15 @@ it.each([
   expect(before.split(' ')).toContain('is-moving')
   el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
   expect(hover()).toBe(true)
+  if (phase === 'leaves') {
+    expect(el.getAttribute('class')).toBe(before)
+    show.set(true)
+    expect(root.querySelector('[data-t]')).toBe(el)
+  }
   const after = el.getAttribute('class')!
-  expect(after).not.toBe(before)
-  // Only the generated name is another one.
+  const generated = (value: string) => value.split(' ').filter((token) => token.startsWith('pyr-'))
   const others = (value: string) => value.split(' ').filter((token) => !token.startsWith('pyr-'))
-  expect(others(after)).toEqual(others(before))
+  expect(generated(after)).not.toEqual(generated(before))
+  // Only the generated name is another one, and a cancelled leave is an enter.
+  expect(others(after)).toEqual(phase === 'leaves' ? ['u1', 'is-moving', 'is-from'] : others(before))
 })

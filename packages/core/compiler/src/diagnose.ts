@@ -3305,10 +3305,10 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
-    pattern: /notFound\(\) refused "([^"\n]*)" after (?:a step of the matched route|another global guard)/,
+    pattern: /notFound\(\) refused "([^"\n]*)" after [^\n]* had run, so the answer is a bare 404/,
     diagnose: (m) => ({
-      cause: `A guard refused ${m[1] || 'the route'} with notFound(), but something else had already run: another global guard, or a middleware or beforeEnter of a matched route that is not a layout of the not-found page. What that step loaded could be in the not-found page, so the answer is a bare 404 (in the browser, a cancelled navigation).`,
-      fix: "Load data in the route's loader, which never runs for a refused route. If an approved layout between the not-found page and the refusing route has steps of its own, give that layout its own notFoundComponent, so the page renders inside it. Refuse in the first step that runs: the middleware of all matched routes, then their beforeEnter, then the global guards.",
+      cause: `A guard refused ${m[1] || 'the route'} with notFound(), but something else had already run: an earlier step of the same route, a global guard before the one that refused, or a middleware or beforeEnter of a matched route that is not a layout of the not-found page. What that step loaded could be in the not-found page, so the answer is a bare 404 (in the browser, a cancelled navigation).`,
+      fix: "Load data in the route's loader, which never runs for a refused route. If an approved layout between the not-found page and the refusing route has steps of its own, give that layout its own notFoundComponent, so the page renders inside it. Refuse in the route's first step: its middleware runs before its beforeEnter.",
       fixCode: "{ path: 'doc/:id', component: Doc, beforeEnter: requireOwner, loader: loadDoc }",
     }),
   },

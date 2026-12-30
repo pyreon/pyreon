@@ -73,7 +73,7 @@ import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middle
 import { _callOnError as callOnError, _createMiddlewareFront } from './cache-front'
 import { _pageMiddleware } from './canonical-path'
 import { _canonicalBase } from './canonical-pathname'
-import { type ClientStyles, pageStylesheets, stylesheetLinks } from './client-styles'
+import { type ClientStyles, stylesheetLinks, streamedLinks } from './client-styles'
 import { provideRequestLocals } from './locals'
 import { type NavigationAnswer, navigationAnswer, pageHeaders, pageRenderedWhole, pageStatus } from './page-status'
 import { markGatedPage } from './route-gate'
@@ -206,9 +206,9 @@ export interface HandlerOptions {
   clientPreload?: ClientStartPreload
   /**
    * The stylesheets of the built client that `template` does not link, by
-   * route. Every page then links those of its own layouts and page, at the end
-   * of its `<head>`, so it is styled from the first paint and without
-   * JavaScript. `@pyreon/zero` fills this from the client build manifest.
+   * route and by island. Every page then links those of its own layouts, its
+   * page and the islands that it shows, at the end of its `<head>`, so it is
+   * styled from the first paint and without JavaScript. `@pyreon/zero` fills this from the client build manifest.
    *
    * @example
    * createHandler({ App, routes, clientStyles: { routes: { '/app/src/routes/about.tsx': ['/assets/about-x1.css'] } } })
@@ -502,7 +502,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             isIslandsOnlyMeta(meta),
             storedQuery === undefined ? preload : { ...preload, app: [storedQueryTag(storedQuery), preload.app].filter(Boolean).join('\n') },
             base,
-            () => stylesheetLinks(pageStylesheets(clientStyles, router), clientStyles?.nonce),
+            clientStyles,
           )
         } catch (err) {
           const info = getRedirectInfo(err)
@@ -628,7 +628,7 @@ type StreamRedirect = NonNullable<ReturnType<typeof getRedirectInfo>>
  * the ops-controlled per-boundary limit.
  */
 function streamRenderOptions(
-  hooks: Required<Pick<RenderToStreamOptions, 'shellPrefix' | 'interleave' | 'onFlowControl'>>,
+  hooks: Required<Pick<RenderToStreamOptions, 'shellPrefix' | 'interleave' | 'beforePart' | 'onFlowControl'>>,
   signal: AbortSignal | undefined,
   suspenseTimeoutMs: number | undefined,
   nonce: string | undefined,
@@ -743,6 +743,7 @@ function streamShellHead(
   })
   provide(HeadContext, head.context)
   const renderShell = (): string => {
+    // An error page that rendered by now has its own stylesheets.
     const own = { styles: page.styles() }
     let { p0, p1 } = shellDocumentAttrs(compiled, own)
     const tags = head.shell((htmlAttrs, bodyAttrs) => {
@@ -813,9 +814,7 @@ async function renderStreamResponse(
   preload: PagePreloads = { app: '', islands: '' },
   // The app's base path, for the target of a component's `redirect()`.
   base: string = '',
-  // The links of the page's stylesheets, asked for when the shell goes out: an
-  // error page that rendered by then has its own.
-  styles: () => string = () => '',
+  clientStyles?: ClientStyles,
 ): Promise<Response> {
   const loaderData = islandsOnly ? null : serializeLoaderData(router as never)
   const scripts = islandsOnly
@@ -830,7 +829,8 @@ async function renderStreamResponse(
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
   const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
   const nonceAttr = safeNonce ? ` nonce="${safeNonce}"` : ''
-  const head = streamShellHead(compiled, { preload: islandsOnly ? '' : preload.app, styles }, nonce, nonceAttr, reportStreamError)
+  const links = streamedLinks(clientStyles, router, islandsOnly, nonceAttr)
+  const head = streamShellHead(compiled, { preload: islandsOnly ? '' : preload.app, styles: links.inHead }, nonce, nonceAttr, reportStreamError)
   // Server-to-browser state (store, query) goes out wherever the stream can
   // write a script: after the shell, after each Suspense swap (a store first
   // written inside a late boundary arrives with that boundary's markup), and at
@@ -839,8 +839,7 @@ async function renderStreamResponse(
   // the page rendered whole. The client entry runs after the whole document is
   // parsed, so every write is queued before hydration reads it.
   // A chain the guards refused rendered nothing of the page: nothing is sent.
-  const transfer = routeChainApproved(router)
-  const writeTransfer = transfer ? createTransferWriter(nonceAttr) : null
+  const writeTransfer = routeChainApproved(router) ? createTransferWriter(nonceAttr) : null
   const interleave = (last: boolean): string =>
     head.interleave() +
     (writeTransfer ? writeTransfer({ complete: last && pageRenderedWhole(answer.status), loaderData }) : '')
@@ -852,10 +851,10 @@ async function renderStreamResponse(
   // Before the headers go out it is answered with its 3xx, as in string mode;
   // after that with a client-side redirect (`clientRedirectTail`).
   const thrown = watchStreamRedirect()
-  const options = streamRenderOptions({ shellPrefix: head.renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
+  const options = streamRenderOptions({ shellPrefix: head.renderShell, interleave, beforePart: links.late, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
   // Strings: the shell, the scripts and a redirect are written around them, and
   // `push` below encodes the whole document once.
-  const reader = _renderToTextStream(renderToStream, h(_Page, { islandsOnly }, app), options).getReader()
+  const reader = _renderToTextStream(renderToStream, h(_Page, { islandsOnly, shown: links.shown }, app), options).getReader()
   const { first, answerStatus } = await readFirstChunk(reader, answer.status)
   // The response has not started: the redirect is the answer.
   if (thrown.redirect !== null) return redirectBeforeHeaders(reader, thrown.redirect, base)

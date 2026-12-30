@@ -175,7 +175,7 @@ It is a separate import so that an app that never uses islands-only pages ships 
 
 `createHandler({ clientPreload: { app, islands } })` adds `<link rel="modulepreload">` for what the client entry loads with a dynamic import, per page kind: `app` on a page that starts the app, `islands` on an islands-only page that has an island to hydrate. `@pyreon/zero` fills it from the client build manifest.
 
-`createHandler({ clientStyles: { shared, routes, nonce } })` links the stylesheets of the built client: `shared` on every page, and in `routes`, by the `hmrId` of a route's `lazy()`, those of the layouts and the page that are shown. They stand at the end of the `<head>`. `renderPage` takes the same option and names them in `result.stylesheets`. `@pyreon/zero` fills it from the client build manifest.
+`createHandler({ clientStyles: { shared, routes, islands, nonce } })` links the stylesheets of the built client: `shared` on every page, in `routes`, by the `hmrId` of a route's `lazy()`, those of the layouts and the page that are shown, and in `islands`, by name, those of the islands that the page shows. They stand at the end of the `<head>`. `renderPage` takes the same option and names them in `result.stylesheets`. `@pyreon/zero` fills it from the client build manifest.
 
 The Vite plugin scans every `island(() => import('PATH'), { name })` call at `buildStart` and emits the registry as a virtual module — no manual sync needed. Drop-in replacement for `hydrateIslands({ ... })`.
 

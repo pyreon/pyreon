@@ -19,6 +19,7 @@ import { formUseFormFields } from './form-use-form-fields'
 import { internalExportsSubpath } from './internal-exports-subpath'
 import { linkUnify } from './link-unify'
 import { nativeCompilerValidators } from './native-compiler-validators'
+import { routerGuardOrder } from './router-guard-order'
 import { routerSearch } from './router-search'
 import { oneName } from './one-name'
 import { routerServerLoaderFunctions } from './router-server-loader-functions'
@@ -67,6 +68,7 @@ export const CODEMODS: readonly AnyCodemod[] = [
   nativeCompilerValidators,
   oneName,
   coreUpdateHooks,
+  routerGuardOrder,
 ]
 
 /** The newest version that has a codemod in this CLI. */

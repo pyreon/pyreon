@@ -1,5 +1,6 @@
 import type { Ref } from '@pyreon/core'
 import { computed, signal } from '@pyreon/reactivity'
+import type { Followed } from './follow-show'
 import type { TransitionStage } from './types'
 
 /**
@@ -12,6 +13,7 @@ import type { TransitionStage } from './types'
  */
 export const animatedElement = <T extends HTMLElement>(
   stage: () => TransitionStage,
+  isBuilt: Followed['isBuilt'],
 ): { ref: Ref<T>; stage: () => TransitionStage } => {
   const element = signal<T | null>(null)
 
@@ -21,6 +23,7 @@ export const animatedElement = <T extends HTMLElement>(
         return element.peek()
       },
       set current(node) {
+        if (node) isBuilt()
         element.set(node)
       },
     },

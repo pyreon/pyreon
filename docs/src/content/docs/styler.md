@@ -627,6 +627,10 @@ const Spinner = styled('div')`
 
 `spin.name` is a name such as `pyr-kf-15hwl6b`, made from the content of the keyframes. The `@keyframes` rule is added to the stylesheet right away.
 
+Since 0.62, TypeScript also accepts the result itself, without `.name`: `animation: ${spin} 1s`. That works in `css`, in `styled` and in the `.styles()` of a Rocketstyle component.
+
+Do not write a `@keyframes` rule inside the CSS of a component. It ends up inside the rule of the class, and browsers ignore it there. Since 0.62, the development build shows a warning when that happens. It does the same for other rules that work only at the top level of a stylesheet, such as `@font-face`: those go into [`createGlobalStyle`](#createglobalstyle).
+
 ### Fade In/Out
 
 ```ts

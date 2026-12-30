@@ -41,7 +41,7 @@ const TransitionGroup = (props: TransitionGroupProps): VNode | null => {
 
   return h(For as never, {
     each: entries,
-    by: (entry: PresenceEntry) => entry.key,
+    by: (entry: PresenceEntry) => entry,
     children: (entry: PresenceEntry) =>
       // `h` + `mergeProps`, NOT a JSX spread: a plain object spread READS every
       // key, firing each `_rp` getter `splitProps` preserved and freezing every
