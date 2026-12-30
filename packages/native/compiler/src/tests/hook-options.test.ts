@@ -231,13 +231,11 @@ const VERB = 'PUT'`
 })
 
 describe('a name in a constant of the file means what it means there', () => {
-  const module = `import { setting } from './setting'
-const ms = 7
+  const module = `const ms = 7
 const token = 'abc'
 const FIND = { timeout: ms }
 const POST = { method: 'POST', headers: { authorization: token } }
-const NEAR = { ...FIND, maximumAge: -ms }
-const SET = { timeout: setting }`
+const NEAR = { ...FIND, maximumAge: -ms }`
   const geo = (target: Target, options: string, before = '', props = ''): string => lineOf(target, 'PyreonGeolocation(', `${before}; const geo = useGeolocation(${options})`, { module, props })
   const seven = (target: Target): string => (target === 'swift' ? '@State private var geo = PyreonGeolocation(timeout: 7.0)' : 'val geo = rememberPyreonGeolocation(timeout = 7.0)')
 
@@ -257,6 +255,7 @@ const SET = { timeout: setting }`
 
   it.each(TARGETS)('a value that is no plain constant stops the %s build when the component has the name too', (target) => {
     const says = 'useGeolocation() `geo`: a constant of the file that it uses reads `setting`, and this component has a `setting` as well'
+    const module = "import { setting } from './setting'\nconst SET = { timeout: setting }"
     const body = 'const geo = useGeolocation(SET)'
     expect(compile(target, body, { module }).refused).toBeUndefined()
     expect(stops(target, body, { module, props: 'props: { setting: number }' })).toContain(says)

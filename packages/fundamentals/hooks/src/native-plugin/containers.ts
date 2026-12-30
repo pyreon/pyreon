@@ -14,6 +14,7 @@
 // `.value`). The web reads these fields by calling (`ws.lastMessage()`); `web-accessors.ts` turns that into the property read.
 
 import {
+  bindingOf,
   madeIdentifier,
   kotlinStr,
   swiftStr,
@@ -21,6 +22,7 @@ import {
   type CompilerPlugin,
   type DeclEmitter,
   type DeclIR,
+  type EmitContext,
   type EmitPreparation,
   type ExprIR,
   type ExtDecl,
@@ -427,6 +429,8 @@ const stateFieldsReceiver = (fields: ReadonlySet<string>, labels?: Labels): Rece
 function isOfTheApp(value: ExprIR, ctx: EmitContext): boolean {
   const held = value.kind === 'paren' ? value.inner : value
   if (held.kind === 'object') return (held.spreads ?? []).some((spread) => isOfTheApp(spread, ctx))
+  const constant = held.kind !== 'identifier' ? undefined : bindingOf(held)?.kind === 'app' ? ctx.constExpr(held.name) : ctx.component().valueConsts.get(held.name)
+  if (constant?.kind === 'object') return true
   const type = ctx.inferType(held)
 
   return type.kind === 'object' || (type.kind === 'typeRef' && ctx.rowFields(type).length > 0)
