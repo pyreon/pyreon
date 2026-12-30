@@ -14,6 +14,7 @@ import { seeded } from './random'
 const PARTNER = 'https://partner.example'
 
 const EMBED: RouteRules = { '/embed/*': { frame: [PARTNER] }, '/**/admin/**': { frame: 'deny' } }
+
 const EMBED_PROBLEM =
   '`routeRules["/embed/*"]` and `routeRules["/**/admin/**"]` have a different `frame`, and both are for /embed/admin. ' +
   'Say which one is right for the pages they share: add `"/embed/admin": { frame: … }`.'
