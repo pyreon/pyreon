@@ -6,8 +6,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { isKotlincAvailable, isSwiftcAvailable, validateKotlin, validateSwiftWithStubs } from '../validate'
-import { transform, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
+import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
+import { transform, validateKotlin, validateKotlinFiles, validateSwiftFilesWithStubs, validateSwiftWithStubs } from './first-party-plugins'
 
 const TARGETS = ['swift', 'kotlin'] as const
 type Target = (typeof TARGETS)[number]

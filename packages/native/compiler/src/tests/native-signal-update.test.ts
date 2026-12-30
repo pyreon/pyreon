@@ -73,7 +73,7 @@ describe('`signal.update(fn)`', () => {
     for (const statement of [nested, 'n.update(Math.abs)', 'useCart().store.count.update(Math.abs)', 'odd.update((x) => { if (x) return 1; return 2 })']) {
       for (const target of ['swift', 'kotlin'] as const) {
         const { code, warnings } = transform(app([statement], 'const odd = signal<unknown>(null)'), { target })
-        expect(warnings.join('\n')).toContain('`.update(fn)` lowering supports an arrow written in the call')
+        expect(warnings.join('\n')).toContain('`.update(fn)` lowering supports a single-param arrow written in the call')
         expect(code).toMatch(/\.update\b/)
       }
     }

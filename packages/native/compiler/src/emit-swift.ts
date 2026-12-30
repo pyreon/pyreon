@@ -6287,7 +6287,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             const prev = _exprInferCtx.locals.get(range.indexParam)
             _exprInferCtx.locals.set(range.indexParam, { kind: 'number' })
             try {
-              return `(0..<${emitSwiftExpr(range.lenExpr, indent)}).map({ ${swiftIdent(range.indexParam)} in ${emitSwiftAgainst(range.result, range.body, indent)} })`
+              return `(0..<${emitSwiftExpr(range.lenExpr, indent)}).map({ ${swiftIdent(range.indexParam)}${swiftCaseClause(range.result, [range.body])} in ${emitSwiftAgainst(range.result, range.body, indent)} })`
             } finally {
               if (had) _exprInferCtx.locals.set(range.indexParam, prev!)
               else _exprInferCtx.locals.delete(range.indexParam)
@@ -13778,6 +13778,19 @@ function emitSwiftCalledArrow(arrow: Extract<ExprIR, { kind: 'arrow' }>, result:
   return `${mark}${closure}(${args.map((arg) => emitSwiftExpr(arg, indent)).join(', ')})`
 }
 
+/**
+ * The result written out where it is a union of texts or a list of them: `[1, 2].map({ n in n > 1 ? .grid : .list })`
+ * does not say whose cases they are where nothing takes the list. `given` are the values the closure gives.
+ */
+function swiftCaseClause(result: TypeIR | undefined, given: readonly (ExprIR | undefined)[]): string {
+  const own = result === undefined ? undefined : unwrapOptionalType(result)
+  const name = namedEnum(own?.kind === 'array' ? own.element : own, _enumTyping)
+  if (name === undefined) return ''
+  const isCase = (x: ExprIR | undefined): boolean => x !== undefined && (x.kind === 'array' ? x.elements.some(isCase) : spellsEnumCase(x, name, _activeInferCtx))
+
+  return given.some(isCase) ? ` -> ${swiftType(result!)}` : ''
+}
+
 function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
   return _pluginScope.withBindings(
     e.params.map((name) => ({ name })),
@@ -13804,16 +13817,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
           return `(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})${returnClause()}`
         }
 
-        return `${e.params.map(swiftIdent).join(', ')}${caseClause()}`
-      }
-      // `[1, 2].map({ n in n > 1 ? .grid : .list })` does not say whose cases they are where nothing takes the list.
-      function caseClause(): string {
-        const result = e.returnAnnot === undefined ? undefined : unwrapOptionalType(e.returnAnnot)
-        const name = namedEnum(result?.kind === 'array' ? result.element : result, _enumTyping)
-        const given = e.stmts !== undefined && e.stmts.length > 0 ? returnExprs(e.stmts) : [e.body]
-        const isCase = (x: ExprIR | undefined): boolean => x !== undefined && (x.kind === 'array' ? x.elements.some(isCase) : spellsEnumCase(x, name!, _activeInferCtx))
-
-        return name !== undefined && given.some(isCase) ? ` -> ${swiftType(e.returnAnnot!)}` : ''
+        return `${e.params.map(swiftIdent).join(', ')}${swiftCaseClause(e.returnAnnot, e.stmts !== undefined && e.stmts.length > 0 ? returnExprs(e.stmts) : [e.body])}`
       }
       // A standalone closure's declared return type (`const top = (): It | undefined => pool[0]`) is its type: inferred
       // from the body alone it was `It`, and a later `top() !== undefined` / `top()!` did not build.

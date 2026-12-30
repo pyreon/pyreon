@@ -796,9 +796,9 @@ function kotlinZero(t: TypeIR): string {
   return t.kind === 'number' && t.float === true ? '0.0' : '0L'
 }
 
-/** Widen the `Int` a Kotlin API returns (`size`, `length`, `indexOf`) to the `Long` a TS integer is. */
-function kotlinLongOf(raw: string): string {
-  return `${raw}.toLong()`
+/** Widen the `Int` a Kotlin API returns (`size`, `length`, `indexOf`) to the `Long` a TS integer is. `dot`: the one before the call. */
+function kotlinLongOf(raw: string, dot = '.'): string {
+  return `${raw}${dot}toLong()`
 }
 
 /**
@@ -5700,7 +5700,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             break
           case 'indexOf':
           case 'lastIndexOf':
-            if (e.args.length === 1) return kotlinLongOf(`${obj}${objDot}${prop}(${argExprs[0]!})`)
+            if (e.args.length === 1) return kotlinLongOf(`${obj}${objDot}${prop}(${argExprs[0]!})`, objDot)
             if (prop === 'indexOf' && e.args.length === 2) {
               const lowered = kotlinPositionedSearch(
                 prop,
@@ -5934,7 +5934,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
               }
             }
             if (e.args.length === 1)
-              return kotlinLongOf(`${obj}${objDot}indexOfFirst(${argExprs[0]!})`)
+              return kotlinLongOf(`${obj}${objDot}indexOfFirst(${argExprs[0]!})`, objDot)
             break
           case 'replaceAll':
             // JS `str.replaceAll(a, b)` → Kotlin `String.replace(a, b)`
@@ -10522,6 +10522,8 @@ function emitKotlinTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   const branches = tabs
     .map((t) => `${a2}${tabValue(t.value)} -> {\n${emitKotlinNavPane(t.children, indent + 6)}\n${a2}}`)
     .join('\n')
+  // A `when` over an enum names every entry: a value without a tab shows nothing.
+  const untabbed = enumType !== undefined && [...(_enumCasesKotlin.get(enumType) ?? [])].some((value) => !tabs.some((t) => t.value === value))
 
   return (
     `PyreonTabs(\n` +
@@ -10530,7 +10532,7 @@ function emitKotlinTabs(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
     `${a1}items = listOf(\n${items}\n${a1}),\n` +
     (modifier === '' ? '' : `${a1}modifier = ${modifier},\n`) +
     `${p}) { pyreonTab ->\n` +
-    `${a1}when (pyreonTab) {\n${branches}\n${a1}}\n` +
+    `${a1}when (pyreonTab) {\n${branches}\n${untabbed ? `${a2}else -> {}\n` : ''}${a1}}\n` +
     `${p}}`
   )
 }

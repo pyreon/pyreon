@@ -8236,7 +8236,7 @@ fun renderGeoAligned(layout: GeoLayout, aligned: List<Double>, options: GeoOptio
       val t = if (!has) 0.0 else if (span <= 0.0) 1.0 else ((v - lo) / span) * progress
       val hatched = !has && anyValue && ((options?.hatchColor ?: "")) != ""
       val fill = if (!has) emptyColor else if (visualOutside(v, options?.inRange, options?.outBands)) (options?.outColor ?: "#cccccc") else rampColor(stops, clamp01(t))
-      val hatch: PyreonChartPattern? = if (hatched) PyreonChartPattern(kind = "diagonal", color = (options?.hatchColor ?: "#64748b"), spacing = 5.0, width = 1.0) else null
+      val hatch = if (hatched) PyreonChartPattern(kind = "diagonal", color = (options?.hatchColor ?: "#64748b"), spacing = 5.0, width = 1.0) else null
       for (ring in r.fills) {
         out.add(PyreonDrawCmd(kind = "polygon", fill = fill, pattern = hatch, points = ring))
       }

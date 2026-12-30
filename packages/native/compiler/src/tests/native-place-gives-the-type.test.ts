@@ -7,9 +7,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { isKotlincAvailable, isSwiftcAvailable, validateKotlin, validateSwiftWithStubs } from '../validate'
+import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { canRunKotlin, canRunSwift, caseNames, emitCorpus, mismatches, runKotlin, runSwift, runWeb } from './differential-harness'
-import { transform, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
+import { transform, validateKotlin, validateKotlinFiles, validateSwiftFilesWithStubs, validateSwiftWithStubs } from './first-party-plugins'
 
 const TARGETS = ['swift', 'kotlin'] as const
 type Target = (typeof TARGETS)[number]
@@ -95,7 +95,7 @@ export function List() {
 }`
 
 const OPERATORS = `${HEAD}
-type State = '' | 'done'
+type Stage = '' | 'done'
 type Kind = 'a' | 'b'
 function say(s: string): void { console.log(s) }
 export function Actions(props: { onDone?: () => void; onPick?: (n: number) => void }) {
@@ -104,7 +104,7 @@ export function Actions(props: { onDone?: () => void; onPick?: (n: number) => vo
   const name = signal('')
   const count = signal(0)
   const found = signal<string | undefined>(undefined)
-  const state = signal<State>('')
+  const state = signal<Stage>('')
   const kind = signal<Kind>('a')
   const go = () => {
     on() && name.set('a')
@@ -205,6 +205,7 @@ describe('a component with functions and operators in every place', () => {
     for (const text of [
       'count = if ((v).isNotEmpty()) 1L else 0L', 'PyreonSelect(value = mode.rawValue', 'PyreonSelectOption(value = it.value.rawValue, label = it.label)',
       'onText(newValue.rawValue)', 'save(newValue.rawValue)', 'mine(newValue.rawValue)', 'mode = newValue', 'name = newValue.rawValue', 'if (on) mode.rawValue else "none"',
+      '        Mode.grid -> {\n          Text(text = "a")\n        }\n        else -> {}\n',
     ]) expect(kotlin).toContain(text)
   })
 

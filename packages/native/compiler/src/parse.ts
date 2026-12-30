@@ -935,12 +935,14 @@ function parsePyreonClassic(
   let results = 0
   const liftResults = (): void => {
     structs.splice(resultsAt, results)
-    for (let i = literalReturners.length - 1; i >= 0; i--) {
-      const h = literalReturners[i]!
+    // Asked of all of them each time: while the type of a literal is looked for, its function returns a made-up one.
+    for (const h of literalReturners) h.returnType = { kind: 'unknown' }
+    const returners = literalReturners.filter((h) => {
       const literal = returnedLiteralType(h.params, h.body, buildInferenceCtx([], structs, [], undefined, undefined, moduleConsts))
-      if (literal === undefined) literalReturners.splice(i, 1)
-      else h.returnType = literal
-    }
+      if (literal !== undefined) h.returnType = literal
+
+      return literal !== undefined
+    })
     const taken = new Set([
       ...declaredTypeNames,
       ...enums.map((e) => e.name),
@@ -948,7 +950,7 @@ function parsePyreonClassic(
       ...moduleDecls.map((md) => md.name),
       ...ctx.helperFns.map((h) => h.name),
     ])
-    const lifted = literalReturners.length === 0 ? [] : liftModuleInlineObjectTypes({ moduleDecls: [], helperFns: literalReturners, structs, taken })
+    const lifted = returners.length === 0 ? [] : liftModuleInlineObjectTypes({ moduleDecls: [], helperFns: returners, structs, taken })
     structs.splice(resultsAt, 0, ...lifted)
     results = lifted.length
   }
