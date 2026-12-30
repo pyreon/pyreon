@@ -15,7 +15,7 @@ The layer is compared with Solid 1.9 by pages that run in both. With that, more 
 - `startTransition` and `useTransition` keep the page while a resource asks.
 - `setState` writes into the objects of a store, so a row of a `<For>` stays when one of its fields changes, and `state.users.indexOf(user)` finds it.
 - An element takes `onClick={[select, row]}`, `ref={box}`, `on:`, `oncapture:`, `prop:`, `attr:`, `bool:` and `use:`, also in TypeScript.
-- A small app is about 1.4 KB (gzip) smaller, a larger one 2.7 KB.
+- A small app is about 1 KB (gzip) smaller than with 0.61, a larger one 2 KB.
 
 What stays different is listed in [Key Differences from SolidJS](https://pyreon.dev/docs/solid-compat#key-differences-from-solidjs).
 
