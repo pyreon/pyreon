@@ -46,6 +46,7 @@ import {
   pluginItemFields,
   pluginItemScopes,
   findUnloweredModule,
+  hasPlugin,
   hookClaimsSource,
   pluginCallReadType,
   pluginExprReduce,
@@ -557,6 +558,7 @@ function parsePyreonClassic(
         : CORE_FUNCTIONS.has(name)
           ? module === '@pyreon/reactivity'
           : module.startsWith('@pyreon/') || hookClaimsSource(name, module),
+    isPackage: (module) => module.startsWith('@pyreon/') || hasPlugin(module),
     unloadedOwner: unloadedPluginModule,
   })
   ctx.warnings.push(...canonical.warnings)
