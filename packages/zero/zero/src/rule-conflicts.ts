@@ -3,10 +3,11 @@
  * `/embed/admin`. One of them decides there (`ruleSpecificity`), but the config does not say that this is wanted. So for a
  * setting that protects, the build and the dev server stop and name the key to write; for the others they print a warning.
  *
- * Nothing is unclear where the one that decides names all that the other names, and more: `/embed/admin/**` and `/embed/*`.
- * They only differ in how far down they go.
+ * Nothing is unclear where the one that decides has a name in every place of the address in which the other has one:
+ * `/embed/admin/**` and `/embed/*`. `/docs/*` and `/**\/docs` do not agree so in `/docs/docs`: each names another segment.
  */
-import { common, globOf, globParts, urlKinds } from './adapters/host-paths'
+import type { Parts } from './adapters/host-paths'
+import { ANY_SEGMENT, common, globOf, globParts, isWildcard, urlKinds } from './adapters/host-paths'
 import { keySegments, matchesRouteGlob, rulesWithKey } from './route-globs'
 import type { RouteRule, RouteRules } from './route-modes'
 import { ruleKeyProblems } from './rule-keys'
@@ -22,7 +23,7 @@ interface RuleConflict {
   /** The one that decides on the pages they share. */
   winner: string
   other: string
-  /** Globs for these pages, without the ones that a more specific rule decides. */
+  /** Globs for the pages on which nothing says that this is wanted. */
   shared: readonly string[]
   /** One of them. */
   page: string
@@ -31,11 +32,20 @@ interface RuleConflict {
 /** A key as it is compared. */
 const readKey = (glob: string): string => `/${keySegments(glob).join('/')}`
 
-const partsOf = (glob: string) => globParts(readKey(glob), false)[0] ?? []
+const partsOf = (glob: string): Parts => globParts(readKey(glob), false)[0] ?? []
 
-/** Whether every address of `inner` is one of `outer`. No, when there are too many kinds of addresses to compare. */
-const isInside = (inner: string, outer: string): boolean =>
-  urlKinds([partsOf(inner), partsOf(outer)])?.every((url) => !matchesRouteGlob(inner, url) || matchesRouteGlob(outer, url)) ?? false
+/** An address of `glob` that none of `others` is for. */
+function addressBeside(glob: string, others: readonly string[]): string | undefined {
+  const kinds = urlKinds([glob, ...others].map(partsOf), 1000)
+  // Too many to look at: only one that is for all of `glob` counts then.
+  if (kinds === null) return others.length > 1 && others.some((other) => isInside(glob, other)) ? undefined : glob
+  const urls = [...kinds.map((url) => url.replaceAll(ANY_SEGMENT, 'page')), ...kinds]
+
+  return urls.find((url) => matchesRouteGlob(glob, url) && !others.some((other) => matchesRouteGlob(other, url)))
+}
+
+/** Whether every address of `inner` is one of `outer`. */
+const isInside = (inner: string, outer: string): boolean => addressBeside(inner, [outer]) === undefined
 
 /** The addresses of both globs, as few globs as say it. */
 function sharedGlobs(a: string, b: string): string[] {
@@ -44,13 +54,11 @@ function sharedGlobs(a: string, b: string): string[] {
   return all.filter((glob, i) => !all.some((other, k) => k !== i && isInside(glob, other) && (k < i || !isInside(other, glob))))
 }
 
-const textOf = (value: unknown): string => JSON.stringify([value].flat().sort())
+/** The addresses in which `winner` has a name in every place where `other` has one. */
+const clearGlobs = (winner: string, other: string): string[] =>
+  common(partsOf(winner), partsOf(other), (its, theirs) => its === theirs || isWildcard(theirs)).map(globOf)
 
-/** Addresses of `glob`, with nothing for each `**`, one name, and two. */
-const addressesOf = (glob: string): string[] =>
-  [[], ['page'], ['page', 'page']].map(
-    (rest) => `/${keySegments(glob).flatMap((segment) => (segment === '**' ? rest : segment === '*' ? ['page'] : [segment])).join('/')}`,
-  )
+const textOf = (value: unknown): string => JSON.stringify([value].flat().sort())
 
 /** Exported for the tests. */
 export function ruleConflicts(rules: RouteRules | undefined, key: RuleKey): RuleConflict[] {
@@ -58,12 +66,15 @@ export function ruleConflicts(rules: RouteRules | undefined, key: RuleKey): Rule
 
   return ranked.flatMap((winner, i) =>
     ranked.slice(i + 1).flatMap((other): RuleConflict[] => {
-      if (textOf(winner.value) === textOf(other.value) || isInside(winner.glob, `${readKey(other.glob)}/**`)) return []
-      const shared = sharedGlobs(winner.glob, other.glob).filter((glob) => (ranked.find((rule) => isInside(glob, rule.glob)) ?? winner) === winner)
-      const pages = shared.flatMap(addressesOf)
-      const page = pages.find((path) => ranked.find((rule) => matchesRouteGlob(rule.glob, path)) === winner) ?? pages[0]
+      if (textOf(winner.value) === textOf(other.value)) return []
+      const settled = [...clearGlobs(winner.glob, other.glob), ...ranked.slice(0, i).map((rule) => rule.glob)]
+      const open = sharedGlobs(winner.glob, other.glob).flatMap((glob) => {
+        const page = addressBeside(glob, settled)
 
-      return page === undefined ? [] : [{ key, winner: winner.glob, other: other.glob, shared, page }]
+        return page === undefined ? [] : [{ glob, page }]
+      })
+
+      return open[0] === undefined ? [] : [{ key, winner: winner.glob, other: other.glob, shared: open.map(({ glob }) => glob), page: open[0].page }]
     }),
   )
 }

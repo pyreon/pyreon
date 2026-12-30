@@ -702,7 +702,7 @@ zero({
 })
 ```
 
-Two patterns can share pages while each has some of its own: `'/embed/*'` and `'/**/admin/**'` are both for `/embed/admin`. Since 0.63, when two such keys have a different `frame`, the build and `zero dev` stop and name the key to add for the pages they share. For `renderMode` and `hydrate` they print a warning that names the key that decides. A server that gets `routeRules` in the `config` of `createServer` checks `frame` when it starts, without the warnings.
+Two patterns can share pages while each has some of its own: `'/embed/*'` and `'/**/admin/**'` are both for `/embed/admin`. Since 0.63, when two such keys have a different `frame`, the build and `zero dev` stop and name the key to add for the pages they share. For `renderMode` and `hydrate` they print a warning that names the key that decides. Nothing is printed where that key has a name in every place in which the other one has a name, as `'/embed/admin/**'` beside `'/embed/*'`. A server that gets `routeRules` in the `config` of `createServer` checks `frame` when it starts, without the warnings.
 
 A key is made of names, `*` and `**`. Write a name as you read it, `'/café'` or `'/a b'`: a browser sends it encoded, and zero compares both in one form. Since 0.63, a key with a route parameter, `'/shop/:id'` or `'/shop/[id]'`, or with a `*` inside a name, `'/docs-*'`, stops the build and `zero dev`. They name the key to write, `'/shop/*'`.
 

@@ -32,10 +32,8 @@ function __pyreonGlob(glob, input) {
   return p === glob.length
 }
 function __pyreonFrameRule(path) {
-  const paths = [path]
-  if (path.endsWith(".html")) paths.push(path.slice(0, -5))
-  if (path.endsWith("/index.html")) paths.push(path.slice(0, -11))
-  const inputs = paths.map((p) => p.split("/").filter(Boolean))
+  const page = path.replace(/\\/index\\.html$/, "")
+  const inputs = (page.endsWith(".html") ? [page, page.slice(0, -5)] : [page]).map((p) => p.split("/").filter(Boolean))
   return __PYREON_SECURITY_RULES.find((rule) => inputs.some((input) => __pyreonGlob(rule[0], input))) ?? __PYREON_SECURITY_DEFAULT
 }
 function __pyreonFrameHeaders(pathname) {

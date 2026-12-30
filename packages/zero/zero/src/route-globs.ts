@@ -19,8 +19,11 @@ export const readablePath = (pathname: string): string => _readPath(pathname.rep
 /** `path` for `matchGlob`, in which `*` and `?` of a name are not the ones of a pattern. */
 export const withoutWildcards = (path: string): string => path.replaceAll('*', '%2A').replaceAll('?', '%3F')
 
-/** `path` for the rules of a page: `/a/index.html` is the file that `/a` is served from. */
-export const pagePath = (path: string): string => readablePath(path).replace(/\/index\.html$/, '') || '/'
+/** `/a/index.html` is the file that `/a` is served from, so the keys for `/a` are the ones for it. */
+const withoutIndexFile = (path: string): string => path.replace(/\/index\.html$/, '')
+
+/** `path` for the rules of a page. */
+export const pagePath = (path: string): string => withoutIndexFile(readablePath(path)) || '/'
 
 /** The segments of a key: names as a person reads them, `*` and `**`. */
 export const keySegments = (glob: string): string[] => globSegments(_readPath(pagePath(glob), true))
@@ -33,17 +36,13 @@ export function matchesRouteGlob(glob: string, path: string): boolean {
 }
 
 /**
- * {@link matchesRouteGlob} for a path a file is served at: a glob that names
- * the page names its file (`/a/index.html`, `/a.html`) as well.
+ * {@link matchesRouteGlob} for a path a file is served at. `/a/index.html` is the page `/a`, so it is none of `/a/*`. A name
+ * can have a `.html` of its own: a glob for `/a.html` and one for `/a` are both for that file.
  */
 export function matchesServedPath(glob: string, path: string): boolean {
-  if (matchesRouteGlob(glob, path)) return true
-  if (!path.endsWith('.html')) return false
+  const page = withoutIndexFile(path)
 
-  return (
-    matchesRouteGlob(glob, path.slice(0, -'.html'.length)) ||
-    (path.endsWith('/index.html') && matchesRouteGlob(glob, path.slice(0, -'/index.html'.length)))
-  )
+  return matchesRouteGlob(glob, page) || (page.endsWith('.html') && matchesRouteGlob(glob, page.slice(0, -'.html'.length)))
 }
 
 /** What each segment that is a name or `*` counts, and what a name counts more. Both are more than a path has segments. */
@@ -55,18 +54,20 @@ const EXACT = 1e12
 /**
  * Where a key stands among the ones that match the same path, higher first. Pure.
  *
- * One without wildcards names its page, so it is before every pattern: `/a/*` is for the file `/a/index.html` that `/a` is
- * served from, too. Of two patterns the one with more segments that are a name or `*` is first, then the one with more
+ * One without wildcards names its page, so it is before every pattern. Of two patterns the one with more segments that are a name or `*` is first, then the one with more
  * names. `**` can stand for nothing, so it only counts against its pattern, once between two names.
  *
  * So a pattern whose paths are all paths of another is above it, and two for the same paths are equal. The files of the
  * hosts need that as well: there the narrower rule comes last.
  */
-export function ruleSpecificity(glob: string): number {
+export const ruleSpecificity = (glob: string): number => specificityOf(keySegments(glob))
+
+/** {@link ruleSpecificity} of names, `*` and `**`. */
+export function specificityOf(segments: readonly string[]): number {
   let score = 0
   let isExact = true
   let isOpen = false
-  for (const segment of keySegments(glob)) {
+  for (const segment of segments) {
     if (segment === '**') {
       if (!isOpen) score -= 1
       isOpen = true

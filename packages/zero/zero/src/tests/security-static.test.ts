@@ -16,6 +16,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { _readPath } from '@pyreon/router/internal'
 import type { RawResponse } from './runner-harness'
 import { raw, startRunner, which } from './runner-harness'
+import { seeded } from './random'
 import { bunAdapter } from '../adapters/bun'
 import { cloudflareAdapter } from '../adapters/cloudflare'
 import { denoAdapter } from '../adapters/deno'
@@ -64,6 +65,9 @@ const EXACT: ZeroConfig = {
     '/docs': { frame: 'same-origin' },
   },
 }
+
+/** A key for pages, and one for the pages below them. */
+const BELOW: ZeroConfig = { routeRules: { '/docs/*': { frame: 'deny' }, '/docs/*/*': { frame: [PARTNER] } } }
 
 const FILES = [
   '/index.html', '/404.html', '/robots.txt', '/open.html', '/open/index.html',
@@ -154,7 +158,7 @@ function onVercel(routes: Route[], path: string): Record<string, string> {
 }
 
 describe('globTail is the language of matchesServedPath', () => {
-  it.each(['/', '/**', '/a', '/a/*', '/a/**', '/a/**/b', '/**/b', '/a/*/c', '/a.b', '/*', '/**/a/**', '/**/**'])('%s', (glob) => {
+  it.each(['/', '/**', '/a', '/a/*', '/a/*/*', '/a/*/**', '/a/**', '/a/**/b', '/a/**/*', '/**/b', '/a/*/c', '/a.b', '/*', '/*/**', '/**/a/**', '/**/**'])('%s', (glob) => {
     const pattern = new RegExp(`^/(?:${globTail('', glob)})$`)
     const underBase = new RegExp(`^/(?:${globTail('/app', glob)})$`)
     for (const path of ['/', '/a', '/a/', '/b', '/a/b', '/a/b/', '/a/x/b', '/a/b/c', '/a/x/y/b', '/ab', '/a.b', '/axb', '/x/a/y']) {
@@ -164,7 +168,7 @@ describe('globTail is the language of matchesServedPath', () => {
         expect([served, pattern.test(served)]).toEqual([served, matchesServedPath(glob, served)])
         expect([served, underBase.test(`/app${served}`)]).toEqual([served, matchesServedPath(glob, served)])
       }
-      if (matchesServedPath(glob, path)) expect(matchesServedPath(glob, `${page}/index.html`)).toBe(true)
+      expect([path, matchesServedPath(glob, `${page}/index.html`)]).toEqual([path, matchesServedPath(glob, path)])
     }
   })
 })
@@ -240,6 +244,28 @@ describe('Vercel routes', () => {
   })
 })
 
+describe('the file of a page has the rule of the page', () => {
+  it('beside a key for the pages below it, on the server and on each host that has the file under its name', () => {
+    const keys = ['/', '/docs', '/docs/a', '/docs/*', '/docs/*/*', '/docs/**', '/*', '/*/**', '/**/a']
+    const pages = ['', '/docs', '/docs/a', '/docs/a/b', '/x', '/x/a']
+    for (const one of keys) {
+      for (const other of keys) {
+        const config: ZeroConfig = { base: '/app/', routeRules: { [one]: { frame: 'deny' }, [other]: { frame: [PARTNER] } } }
+        const routes = vercelHeaderRoutes(planOf(config), NO_OWN_HEADERS)
+        const text = portableHeaders(planOf(config), NO_OWN_HEADERS, pages.map((page) => `${page}/index.html`))
+        for (const page of pages) {
+          const [answer, file] = [served(config, `/app${page}/`), `/app${page}/index.html`]
+          expect([one, other, file, served(config, file)]).toEqual([one, other, file, answer])
+          expect([one, other, file, onVercel(routes, file)]).toEqual([one, other, file, answer])
+          expect([one, other, file, onUnknownHost(text, file)]).toEqual([one, other, file, answer])
+        }
+      }
+    }
+    expect(served(BELOW, '/docs/a/index.html')['x-frame-options']).toBe('DENY')
+    expect(served(BELOW, '/docs/a/b/index.html')['content-security-policy']).toContain(PARTNER)
+  })
+})
+
 describe('names with signs that a URL has encoded', () => {
   const NAMES = ['café', 'a b', '@acme', '東京', 'c++', 'Talk:Main', '(old)', '100%', 'plain']
   /** As browsers send it, and with every sign encoded. */
@@ -312,8 +338,9 @@ interface VercelRule {
  * group inside them.
  */
 function expectVercelSource(source: string): void {
-  expect(source).toMatch(/^(?:\/(?:[\w.-]+|:\w+\*?|\((?!\?)[^()]*\)))*\/?(?:\((?!\?).*\))?$/)
-  expect(source.slice(source.indexOf('(') + 1, -1).replace(/\\./g, '')).not.toMatch(/\((?!\?)/)
+  const path = source.replaceAll(String.raw`((?!index\.html$)[^/]+)`, '')
+  expect(path).toMatch(/^(?:\/(?:[\w.-]+|:\w+\*?|\((?!\?)[^()]*\)))*\/?(?:\((?!\?).*\))?$/)
+  expect(path.slice(path.indexOf('(') + 1, -1).replace(/\\./g, '')).not.toMatch(/\((?!\?)/)
 }
 
 /** A `source` as the regular expression it stands for, by the documentation of `path-to-regexp`. */
@@ -853,6 +880,21 @@ describe.each(HOSTS)('a frame policy beside the own headers of the app: $name', 
     expect(wanted.common.length).toBeGreaterThan(0)
   })
 
+  it('the file of a page has the rule of the page, beside a list for the pages below it', async () => {
+    const files = host.name.startsWith('Cloudflare') ? [] : ['/embed/index.html', '/embed/admin/index.html', '/embed/a/b/index.html']
+    for (const frame of ['deny', 'same-origin', ["'self'"]] as const) {
+      const config = { routeRules: { '/embed/*': { frame: frame as FramePolicy }, '/embed/*/*': { frame: [PARTNER] } } } satisfies ZeroConfig
+      await start([own('/*', CSP)])
+      await write({ [host.file]: host.pasted(await read(host.file), await printedBy(config)) })
+      await host.build(config)
+      for (const url of ['/embed', '/embed/admin', '/embed/a/b', ...files]) {
+        const [sent, zero] = [await host.sent(url), served(config, url)]
+        const list = /frame-ancestors [^;,]*/.exec(sent['content-security-policy']?.split(', ').at(-1) ?? '')?.[0]
+        expect([frame, url, list ?? sent['x-frame-options']]).toEqual([frame, url, list === undefined ? zero['x-frame-options'] : /frame-ancestors [^;,]*/.exec(zero['content-security-policy'] ?? '')?.[0]])
+      }
+    }
+  })
+
   it('the printed lines keep every policy the file has', async () => {
     const [A, B, C, D, E] = ["default-src 'self'", "script-src 'self'", "img-src 'none'", "font-src 'self'", "style-src 'self'"] as const
     for (const config of [LISTS[0]?.[1], LISTS[1]?.[1]] as ZeroConfig[]) {
@@ -1036,6 +1078,8 @@ describe.each(HOSTS)('a frame policy beside the own headers of the app: $name', 
   })
 })
 
+type HeaderSet = Record<string, string>
+
 describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (host) => {
   beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
   const isCloudflare = host.name.startsWith('Cloudflare')
@@ -1045,17 +1089,41 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
   const deciding = (csp = ''): string => listsOf(isCloudflare ? csp : csp.split(', ').at(-1)).join()
   const policiesOf = (csp = ''): string[] => [...new Set(csp.split(', ').map((policy) => policy.replace(/;? ?frame-ancestors .*$/, '')).filter(Boolean))].sort()
 
-  it('every URL has the headers of the file, and the ones of zero for what the file leaves out', async () => {
-    // Of its own (mulberry32), so that a failure comes back.
-    let seed = 5510
-    const random = (): number => {
-      seed = (seed + 0x6d2b79f5) | 0
-      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  /** What is wrong with the headers `sent`, for a file that sends `theirs` alone and a server that sends `zero`. */
+  function differences(rules: readonly OwnRule[], url: string, theirs: HeaderSet, sent: HeaderSet, zero: HeaderSet): string[] {
+    const others = Object.keys(zero).filter((name) => name !== 'content-security-policy' && name !== 'x-frame-options')
 
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    return [...others.filter((name) => sent[name] !== (theirs[name] ?? zero[name])), ...policyDifferences(rules, url, theirs, sent, zero)]
+  }
+
+  function policyDifferences(rules: readonly OwnRule[], url: string, theirs: HeaderSet, sent: HeaderSet, zero: HeaderSet): string[] {
+    const [policy, want, has] = [theirs, zero, sent].map((headers) => headers['content-security-policy'])
+    const isRemoved = isCloudflare && rules.some(({ path, name, value }) => value === null && name === 'Content-Security-Policy' && rulePattern(path).test(url))
+    const isSame = policiesOf(has).join() === policiesOf(policy ?? want).join()
+    const isRight = isSame || (policy === undefined && isRemoved && has === undefined)
+    const isFrameLeft = (policy !== undefined || isRemoved) && deciding(has) === deciding(want)
+
+    return [
+      ...(isRight ? [] : [policy === undefined ? 'the policy of zero' : 'the policies']),
+      ...frameDifferences(theirs, sent, { isRule: deciding(has) === deciding(want), isFrameLeft, xfo: zero['x-frame-options'] }),
+    ]
+  }
+
+  function frameDifferences(theirs: HeaderSet, sent: HeaderSet, { isRule, isFrameLeft, xfo }: { isRule: boolean; isFrameLeft: boolean; xfo: string | undefined }): string[] {
+    const [own, lists] = [listsOf(theirs['content-security-policy']), listsOf(sent['content-security-policy'])]
+    const said = (kind: string, isRight: boolean): string[] => (isRight ? [] : [kind])
+    if (own.length > 0) return said('the frame of the file', own.every((list) => lists.includes(list)))
+    // Where the file sets or removes a policy, a printed line says the frame of the rule.
+    if (theirs['x-frame-options'] !== undefined) {
+      return said('the X-Frame-Options of the file', sent['x-frame-options'] === theirs['x-frame-options'] && (lists.length === 0 || isFrameLeft))
     }
-    const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)] as T
+    if (xfo === undefined) return said('the list', isRule && sent['x-frame-options'] === undefined)
+
+    return said('the frame', isRule || (lists.length === 0 && sent['x-frame-options'] === xfo))
+  }
+
+  it('every URL has the headers of the file, and the ones of zero for what the file leaves out', async () => {
+    const { random, pick } = seeded(5510)
     const some = <T>(most: number, make: (i: number) => T): T[] => Array.from({ length: Math.floor(random() * (most + 1)) }, (_, i) => make(i))
     const path = (): string => `/${[pick(['docs', 'embed', ':p0']), ...some(2, (i) => pick(['docs', 'embed', `:p${i + 1}`]))].join('/')}${pick(['', '', '/', '/*'])}`
     const rule = (path: string, i: number): OwnRule => {
@@ -1075,7 +1143,7 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
     }
     const pages = ['docs', 'embed', 'x'].flatMap((a) => [`/${a}`, ...['docs', 'embed', 'x'].map((b) => `/${a}/${b}`)])
     pages.push('/docs/embed/x', '/docs/x/embed', '/x/embed/docs', '/embed/docs/embed', '/x/x/x', '/docs/docs/x')
-    const urls = ['/', ...pages, ...pages.map((page) => `${page}/`)]
+    const urls = ['/', ...pages, ...pages.map((page) => `${page}/`), ...(isCloudflare ? [] : pages.map((page) => `${page}/index.html`))]
     await write(Object.fromEntries(pages.map((page) => [`dist${page}/index.html`, page])))
     const wrong: Record<string, unknown[]> = {}
     let printed = 0
@@ -1101,20 +1169,7 @@ describe.each(HOSTS)('the lines of any own file and any `routeRules`: $name', (h
       const all = await host.answers()
       for (const url of urls) {
         const [theirs, sent, zero] = [alone(url), all(url), served(config, url)]
-        const is = (kind: string, isRight: boolean): void => { if (!isRight) note(kind, { url, theirs, sent, zero, error }) }
-        for (const name of Object.keys(zero)) {
-          if (name !== 'content-security-policy' && name !== 'x-frame-options') is(name, sent[name] === (theirs[name] ?? zero[name]))
-        }
-        const [policy, want, has] = [theirs, zero, sent].map((headers) => headers['content-security-policy']) as [string | undefined, string, string | undefined]
-        const isRemoved = isCloudflare && rules.some(({ path, name, value }) => value === null && name === 'Content-Security-Policy' && rulePattern(path).test(url))
-        if (policy !== undefined) is('the policies', policiesOf(has).join() === policiesOf(policy).join())
-        else is('the policy of zero', policiesOf(has).join() === policiesOf(want).join() || (isRemoved && has === undefined))
-        const [isRule, xfo] = [deciding(has) === deciding(want), zero['x-frame-options']]
-        if (listsOf(policy).length > 0) is('the frame of the file', listsOf(policy).every((own) => listsOf(has).includes(own)))
-        // Where the file sets or removes a policy, a printed line says the frame of the rule.
-        else if (theirs['x-frame-options'] !== undefined) is('the X-Frame-Options of the file', sent['x-frame-options'] === theirs['x-frame-options'] && (listsOf(has).length === 0 || ((policy !== undefined || isRemoved) && isRule)))
-        else if (xfo === undefined) is('the list', isRule && sent['x-frame-options'] === undefined)
-        else is('the frame', isRule || (listsOf(has).length === 0 && sent['x-frame-options'] === xfo))
+        for (const kind of differences(rules, url, theirs, sent, zero)) note(kind, { url, theirs, sent, zero, error })
       }
     }
     expect(Object.fromEntries(Object.entries(wrong).map(([kind, cases]) => [kind, [cases.length, cases[0]]]))).toEqual({})
@@ -1444,7 +1499,7 @@ const evaluate = (config: ZeroConfig): HeadersOf =>
   new Function(`${securityRuntime(config)}\nreturn __pyreonSecurityHeaders`)() as HeadersOf
 
 describe('securityRuntime', () => {
-  const CONFIGS: ZeroConfig[] = [{}, RULES, EXACT, { ...RULES, base: '/app/' }, { ...RULES, base: '/café/' }, { security: { hsts: false, frame: 'same-origin' } }]
+  const CONFIGS: ZeroConfig[] = [{}, RULES, EXACT, BELOW, { ...RULES, base: '/app/' }, { ...RULES, base: '/café/' }, { security: { hsts: false, frame: 'same-origin' } }]
   const PATHS = [
     ...URLS, '/app', '/app/embed/x', '/%65mbed/x', '//embed//x', '/%zz', '/%65mbed/%zz', '/embed/%2561', '/embed/index.html', '/embed.html', '/embed/admin.html',
     '/docs/index.html', '/docs/intro/index.html', '/docs/intro/deep/index.html', '/index.html', '/app/index.html', '/app/embed/admin/index.html', '/embed%2Findex.html',

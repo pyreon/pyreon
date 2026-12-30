@@ -44,6 +44,7 @@ import { setZeroPluginConfig } from './zero-plugin-config'
 import { lastStepsPlugin } from './last-steps'
 import { hostHeadersPlugin } from './host-headers-plugin'
 import { matchesProxyContext } from './proxy-context'
+import { ruleWarnings } from './rule-conflicts'
 import { _missingRequestHeaders, resolveSecurity } from './security-headers'
 import { addConfigHeaders, addWhenAnswered } from './vite-answer-headers'
 
@@ -87,7 +88,6 @@ import {
 	assertRouteFileShapes,
 } from "./fs-router";
 import { validateZeroConfig } from "./config-validation";
-import { ruleWarnings } from "./rule-conflicts";
 import { expandRoutesForLocales } from "./i18n-routing";
 import { writeRouteTypes } from "./route-types-gen";
 import { render404Page } from "./not-found";

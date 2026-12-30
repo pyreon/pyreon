@@ -20,6 +20,7 @@ import type { RenderMode, ZeroConfig } from '../types'
 import { zeroPlugin } from '../vite-plugin'
 
 const page = (() => null) as unknown as CreateServerOptions['routes'][number]['component']
+
 const says = (key: string, needed: string): string =>
   `\`routeRules["${key}"]\` has the name of a parameter or a \`*\` inside a name. A key has names, \`*\` for any one segment and \`**\` for any number. Write "${needed}".`
 
