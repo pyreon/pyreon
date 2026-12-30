@@ -1,5 +1,5 @@
 import { CHARTS_PLUGIN_NAME, CHART_HANDLE_TYPE, chartHandleSeriesKey } from './names'
-import { CHART_ENGINE_DECLARED_NAMES, CHART_ENGINE_STRUCTS } from './engine-structs'
+import { CHART_ENGINE_STRUCTS } from './engine-structs'
 import { forEachExpr, type CompilerModule, type CompilerPlugin, type DeclEmitter, type DeclIR, type ElementLowering, type EmitContext, type ExprIR, type ExtDecl, type MemberCallLowering, type MemberCallSite, type ParseRefinement, type ScopeProvider } from '@pyreon/native-compiler/plugin-api'
 import {
   ACCESSOR_CHART_HOSTS,
@@ -23,7 +23,6 @@ const ENTRYPOINTS = new Set([
   '@pyreon/charts/option',
   '@pyreon/charts/svg',
 ])
-const ENGINE_NAMES = new Set(CHART_ENGINE_DECLARED_NAMES)
 /** The generated engine's STRUCTS — declared by the runtime, so a helper typed against one (`(c: TooltipContent) => string`) resolves on the target. */
 const ENGINE_STRUCT_NAMES: readonly string[] = CHART_ENGINE_STRUCTS.map((s) => s.name)
 
@@ -303,13 +302,6 @@ export const chartsPlugin: CompilerPlugin<never> = Object.freeze({
   }),
   prepareIR(module: CompilerModule) {
     if (!module.imports.some((source) => ENTRYPOINTS.has(source))) return
-    const declared = [...module.structs.map((s) => s.name), ...module.enums.map((e) => e.name)]
-    for (const name of [...new Set(declared.filter((n) => ENGINE_NAMES.has(n)))].sort()) {
-      module.warnings.push(
-        `\`${name}\` is also the name of a type in the generated chart engine, and this file uses \`@pyreon/charts\` — your declaration SHADOWS the engine's, ` +
-          `so the native build fails (\`invalid redeclaration of '${name}'\` in the compile gates; a type mismatch at every engine call in an app). Rename yours.`,
-      )
-    }
     module.structs = [...module.structs, ...CHART_ENGINE_STRUCTS]
   },
 })

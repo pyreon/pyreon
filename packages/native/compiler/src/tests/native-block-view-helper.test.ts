@@ -47,11 +47,11 @@ describe('a block-bodied view helper at file scope', () => {
       expect(r.code).toMatch(/if x > 9 \{\s+Text\("many"\)\s+\} else \{\s+Text\(verbatim: "\\\(label\)"\)/)
       expect(r.code).not.toMatch(/let Row = \{/)
     } else {
-      expect(r.code).toContain('private fun Row(x: Long) {')
+      expect(r.code).toContain('private fun Row_(x: Long) {')
       expect(r.code).toContain('val label = "row " + (x).toString()')
-      expect(r.code).not.toMatch(/val Row = \{/)
+      expect(r.code).not.toMatch(/val Row_? = \{/)
     }
-    expect(r.code).toMatch(/Row\(1L?\)/)
+    expect(r.code).toMatch(/Row_?\(1L?\)/)
   })
 
   it.skipIf(!isSwiftcAvailable())('the Swift emit typechecks', () => {

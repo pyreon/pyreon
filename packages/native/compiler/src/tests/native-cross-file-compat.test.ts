@@ -278,7 +278,7 @@ const SCOPE: Record<string, ScopeRow> = {
   'a destructured FUNCTION prop that is called reaches the prop [main: correct]': {
     files: { 'App.tsx': `import { Text } from '@pyreon/primitives'\n${FMT}export function Row({ fmt }: { fmt: () => string }) {\n  return <Text>{fmt()}</Text>\n}\n` },
     swift: ['let fmt: () -> String', 'Text(verbatim: "\\(fmt())")'],
-    kotlin: ['fun Row(fmt: () -> String)', 'Text(text = "${fmt()}")'],
+    kotlin: ['fun Row_(fmt: () -> String)', 'Text(text = "${fmt()}")'],
     notSwift: ['__pyreonFn_'],
     notKotlin: ['__pyreonFn_'],
   },

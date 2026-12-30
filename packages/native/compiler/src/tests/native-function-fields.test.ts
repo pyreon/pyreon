@@ -86,8 +86,8 @@ export function Row(props: { cfg: { tag: string; cb: () => void } }) {
 }
 `
     const kt = transform(src, { target: 'kotlin' }).code
-    expect(kt).toContain('data class RowCfg(')
-    expect(kt).not.toContain('@Serializable\ndata class RowCfg(')
+    expect(kt).toContain('data class Row_Cfg(')
+    expect(kt).not.toContain('@Serializable\ndata class Row_Cfg(')
     const sw = transform(src, { target: 'swift' }).code
     expect(sw).toContain('struct RowCfg {')
     expect(sw).not.toContain('struct RowCfg: Codable')

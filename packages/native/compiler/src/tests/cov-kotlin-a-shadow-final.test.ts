@@ -236,7 +236,7 @@ export function pick2(s: Shape): boolean {
   return s.side === 'left'
 }`).code
     expect(out).toContain('enum class Side(val rawValue: String) { `left`("left"), `right`("right");')
-    expect(out).toContain('fun pick(s: Shape): Side = (s.side ?: Side.left)')
-    expect(out).toContain('fun pick2(s: Shape): Boolean = s.side == Side.left')
+    expect(out).toContain('fun pick(s: Shape_): Side = (s.side ?: Side.left)')
+    expect(out).toContain('fun pick2(s: Shape_): Boolean = s.side == Side.left')
   })
 })

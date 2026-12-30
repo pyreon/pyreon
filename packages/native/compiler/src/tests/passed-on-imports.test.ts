@@ -76,12 +76,13 @@ describe.each(TARGETS)('%s: an element that a file of the app passes on', (targe
   })
 
   it('an own component with the name of a built-in element is not taken for the passed-on one', () => {
-    const files = {
+    const { code, warnings } = compile({
       'ui.tsx': "import { Text } from '@pyreon/primitives'\nexport * from '@pyreon/primitives'\nexport function Heading(props: { label: string }) { return <Text>{props.label}</Text> }",
       'app.tsx': `import { Heading } from './ui'\nexport function App() { return <Heading label="a" /> }`,
-    }
+    }, target)
 
-    expect(() => compile(files, target)).toThrow('`<Heading>` is a component of this app')
+    expect(warnings).toEqual([])
+    expect(code).toContain(target === 'swift' ? 'Heading_(label: "a")' : 'Heading_(label = "a")')
   })
 
   it("a name of someone else's package stops the build and names the package", () => {

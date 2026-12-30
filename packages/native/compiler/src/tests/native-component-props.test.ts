@@ -80,7 +80,7 @@ export function Row({ label, qty }: RowProps) {
     expect(sw.code).toContain('let label: String')
     expect(sw.code).toContain('let qty: Int')
     const kt = transform(src, { target: 'kotlin' })
-    expect(kt.code).toContain('fun Row(label: String, qty: Long)')
+    expect(kt.code).toContain('fun Row_(label: String, qty: Long)')
   })
 
   it('an UNRESOLVABLE props type warns loudly (imported type)', () => {

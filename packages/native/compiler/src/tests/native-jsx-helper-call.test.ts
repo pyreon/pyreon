@@ -93,7 +93,7 @@ export function App() { return (<Stack><Row x="a" /></Stack>) }`
     expect(sw.code).toContain('Row(x: "a")')
     const kt = transform(CONTROL, { target: 'kotlin' })
     expect(kt.warnings).toEqual([])
-    expect(kt.code).toContain('Row(x = "a")')
+    expect(kt.code).toContain('Row_(x = "a")')
   })
 
   // The SAME shape reaches `<Text>{row("a")}</Text>` through a different
