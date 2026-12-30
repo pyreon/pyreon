@@ -191,6 +191,7 @@ function siblingResolution(reading: Reading, registries: CompilerRegistries, fil
     },
     parse: (source, path) => inAuthorsNames(withImportedItems([], () => parsePyreon(source, path, { resolution }))),
     isSharedItem: (item) => registries.items.emitter(item.plugin, item.type)?.shared === true,
+    isFactoryComponent: (item) => registries.items.emitter(item.plugin, item.type)?.element !== undefined,
   }
 
   return resolution

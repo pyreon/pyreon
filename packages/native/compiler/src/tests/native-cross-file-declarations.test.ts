@@ -489,3 +489,35 @@ export function App() {
     expectModuleCompiles(built)
   }, TOOLCHAIN_TIMEOUT)
 })
+
+describe('a component that another file makes with a factory', () => {
+  const FACTORIES = {
+    '@pyreon/attrs': `import { attrs } from '@pyreon/attrs'\nexport const Panel = attrs({ name: 'Panel', component: Stack }).attrs({ gap: 8 })`,
+    '@pyreon/styler': `import { styled } from '@pyreon/styler'\nexport const Panel = styled(Stack)\`background: #ffffff;\``,
+    '@pyreon/rocketstyle': `import { rocketstyle } from '@pyreon/rocketstyle'\nexport const Panel = rocketstyle()({ name: 'Panel', component: Stack }).theme({ backgroundColor: '#ffffff' })`,
+  }
+  const app = (view: string): string => `import { Stack, Text, Web } from '@pyreon/primitives'\nimport { Panel } from './ui'\nexport function App() { return ${view} }\n`
+
+  it.each(Object.entries(FACTORIES))('%s: the build stops with the place of the import and what to write', (factory, made) => {
+    const ui = `import { Stack } from '@pyreon/primitives'\n${made}\n`
+    const { warnings } = build({ 'ui.tsx': ui, 'App.tsx': app('<Panel><Text>a</Text></Panel>') })
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(warnings['App.tsx']![target]).toEqual([expect.stringContaining(`[2:10] \`Panel\` is imported from './ui', which makes it with ${factory}. Native code has such a component only in that file.`)])
+    }
+  })
+
+  it('builds where the file that makes it exports a component that renders it, or where only the web build reads it', () => {
+    const ui = `import type { VNodeChild } from '@pyreon/core'\nimport { Stack } from '@pyreon/primitives'\n${FACTORIES['@pyreon/attrs']}\nexport function PanelBox(props: { children?: VNodeChild }) { return <Panel>{props.children}</Panel> }\n`
+    const built = build({
+      'ui.tsx': ui,
+      'App.tsx': app('<PanelBox><Text>a</Text></PanelBox>').replace('{ Panel }', '{ PanelBox }'),
+      'OnWeb.tsx': app('<Stack><Text>a</Text><Web><Panel /></Web></Stack>').replace('App()', 'OnWeb()'),
+    })
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(built.code['App.tsx']![target]).toContain('PanelBox')
+      expect(built.warnings['App.tsx']![target]).toEqual([])
+      expect(built.code['OnWeb.tsx']![target]).not.toContain('Panel')
+    }
+    expectModuleCompiles(built)
+  }, TOOLCHAIN_TIMEOUT)
+})

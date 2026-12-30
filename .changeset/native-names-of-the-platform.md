@@ -13,6 +13,8 @@ A component that reads `props.unit` can also read a constant `unit` of its file,
 
 A component made by `attrs` can be built on another one that the same file makes with `attrs`, `rocketstyle` or `styled`, on iOS and Android.
 
+A component that another file makes with `attrs`, `rocketstyle` or `styled` stops the build for iOS and Android, with the line of the import and what to write.
+
 On iOS, a copy of an object can take a value from a variable called `c`: `{ ...task, done: c }`.
 
 Swift or Kotlin that you write by hand and that uses one of these components, types or constants needs the new name. The generated file has it in a comment at its top.
