@@ -4709,7 +4709,7 @@ Raise the versions first, with the command in [How to upgrade](#how-to-upgrade).
 | [An error in an update reaches the `<ErrorBoundary>`](#an-error-in-an-update-reaches-the-errorboundary) | core, runtime-dom | apps with an `<ErrorBoundary>` or an `errorComponent`, where a part of the page fails in an update |
 | [`onUpdate()` and `onErrorCaptured()` leave `@pyreon/core`](#onupdate-and-onerrorcaptured-leave-pyreoncore) | core, reactivity | code that uses one of the two: codemod `core-update-hooks` lists each place |
 | [A lazy page and its data arrive together](#a-lazy-page-and-its-data-arrive-together) | router, zero | apps that show something of their own while the place of a page is empty; routers whose `onError` returns `false` |
-| [Guards and middleware run in one order](#guards-and-middleware-run-in-one-order) | router | apps with a global guard and with `middleware` or `beforeEnter` on routes, with `beforeLeave` on a layout, or with two `<RouterView>` in one component: codemod `router-guard-order` lists each place |
+| [Guards and middleware run in one order](#guards-and-middleware-run-in-one-order) | router | apps with a global guard, with a `beforeEnter` above a route that has `middleware`, with `beforeLeave` on a layout, or with two `<RouterView>` in one component: codemod `router-guard-order` lists each place |
 | [The state groups of a theme give CSS](#the-state-groups-of-a-theme-give-css) | rocketstyle | components with a `hover`, `focus`, `active`, `disabled` or `readOnly` group and no `.styles()` |
 | [Content that leaves with an animation rests](#content-that-leaves-with-an-animation-rests) | runtime-dom, kinetic | content of a `<Transition>`, a `<TransitionGroup>` or `kinetic()` with an `effect()` that has to run while it leaves, or with a reactive class that sets the direction |
 | [`useUrlState` takes what `defineSearch` made](#useurlstate-takes-what-definesearch-made) | url-state | every `useUrlState(…)` with a schema or a function |
@@ -5037,7 +5037,7 @@ t('hello', { nick: user.nick ?? null })
 
 - **Sortable lists:** an item that is picked up with the keyboard goes back to its place when the focus leaves it, as it does with Escape.
 - **A form in a component of a compat layer** (React, Preact, Vue, Solid, Svelte) lasts as long as the component, and keeps its first `initialValues`. Where they come from a state that changes, give the component a `key`, or call `form.reset(values)`. The edit form of a feature does it by itself.
-- **Tests that compare images of charts** need new images. Bars and areas start at zero, a value stands at the free end of its bar, and the names in a chart are not cut and do not overlap.
+- **Tests that compare images of charts** need new images of areas with negative values, of bars with only negative values, of bars with `showValues`, of heatmaps, of charts with slanted names, and of graphs and maps with names.
 - **A rocketstyle component with `provider: true`** follows its own mouse and focus in its `.styles()`. If yours reads `$rocketstate.pseudo.hover`, `focus` or `pressed`, this CSS appears now. `focus` is also on after a click, so write a focus ring with `&:focus-visible`, or in the `focus` group of the theme.
 - **`<Container>`, `<Row>` and `<Col>`:** a layout prop that is `undefined` counts as not set, and the value from above is used. To switch a value off, pass one: `gap={0}`.
 - **`onPress` of a `<Button>` from `@pyreon/primitives`** is called without an argument on the web, as its type says. Use a plain `<button onClick={…}>` where you need the event.
@@ -5071,4 +5071,4 @@ Your app works with these lines, and also without them:
 - A `queueMicrotask()` in `onMount` that waited until the content was in the page.
 - Styles in the layout that are only there for the time in which the code of a `lazy()` part loads. The part of a page from the server keeps its own.
 - A function around a `<Row>`, a `<Col>` or the `<Controls>` of a flow that is only there to make a prop follow a signal. `<Col size={wide() ? 12 : 6}>` follows it.
-- A cast that you needed because a type is an `interface`, as in `useForm<User>()`, or for `mergeProps(defaults, props)` and `ref={box.set}`.
+- A cast that you needed because a type is an `interface`, as in `useForm<User>()`, or for `mergeProps(defaults, props)`, `ref={box.set}` and the result of `keyframes` in `css`.
