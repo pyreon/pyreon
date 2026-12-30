@@ -4,6 +4,7 @@ import { jsx, solidReads } from './vitest.solid'
 export default defineNodeConfig({
   category: 'tools',
   environment: 'happy-dom',
+  excludeBrowserTests: true,
   includeIndexInCoverage: true,
   coverageExclude: ['src/tests/**'],
   coverageThresholds: {

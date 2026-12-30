@@ -278,7 +278,7 @@ describe('kinetic and the user each keep what the other still holds (#5221 revie
     expect(el.style.color).toBe('red')
   })
 
-  it('an element mounted shown keeps its leave classes when its reactive class changes mid-leave', () => {
+  it('an element mounted shown keeps its leave classes, and gets its new reactive class when the leave is cancelled', () => {
     const show = signal(true)
     const wide = signal(false)
     const K = kinetic('div').leaveClass({ active: 'k-leaving', from: 'k-from' })
@@ -289,10 +289,12 @@ describe('kinetic and the user each keep what the other still holds (#5221 revie
     show.set(false)
     expect(classesOf(el)).toEqual(['k-from', 'k-leaving', 'panel'])
     wide.set(true)
-    expect(classesOf(el)).toEqual(['k-from', 'k-leaving', 'panel', 'wide'])
+    expect(classesOf(el)).toEqual(['k-from', 'k-leaving', 'panel'])
+    show.set(true)
+    expect(classesOf(el)).toEqual(['panel', 'wide'])
   })
 
-  it('<Transition> mounted shown keeps its leave class when the child class changes mid-leave', () => {
+  it('<Transition> mounted shown keeps its leave class, and the child gets its new class when the leave is cancelled', () => {
     const show = signal(true)
     const wide = signal(false)
     const root = mountIn(
@@ -305,7 +307,9 @@ describe('kinetic and the user each keep what the other still holds (#5221 revie
     const el = query(root, '[data-id="t"]')
     show.set(false)
     wide.set(true)
-    expect(classesOf(el)).toEqual(['a', 'b', 'k-leaving'])
+    expect(classesOf(el)).toEqual(['a', 'k-leaving'])
+    show.set(true)
+    expect(classesOf(el)).toEqual(['a', 'b'])
   })
 })
 

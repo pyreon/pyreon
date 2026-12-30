@@ -18,14 +18,14 @@ import { renderToStream, renderToString } from '../index'
 
 const SERVER_HELPERS = Object.fromEntries(Object.entries(server).filter(([k]) => k.startsWith('_')))
 
-type Decoratable = { withRootAttrs: (extra: Record<string, unknown>) => unknown }
+type Decoratable = { withRootAttrs: (extra: Record<string, unknown>, ownStay?: boolean) => unknown }
 
 /** A decorating component, as kinetic's stagger item is: duck-typed, no server import. */
-const decorator = (extra: Record<string, unknown>) => (props: { children?: unknown }) => {
+const decorator = (extra: Record<string, unknown>, ownStay?: boolean) => (props: { children?: unknown }) => {
   let child = props.children
   while (typeof child === 'function') child = (child as () => unknown)()
 
-  return (child as Decoratable).withRootAttrs(extra)
+  return (child as Decoratable).withRootAttrs(extra, ownStay)
 }
 
 function compile(src: string, scope: Record<string, unknown>): () => unknown {
@@ -56,9 +56,9 @@ const AsyncC = async () => h('b', null, 'c')
 const v = () => 1
 
 /** Render `<D>{child}</D>` with `extra` as the decoration, on both renderers. */
-async function decorated(child: string, extra: Record<string, unknown>): Promise<{ string: string; stream: string; emit: string }> {
+async function decorated(child: string, extra: Record<string, unknown>, ownStay?: boolean): Promise<{ string: string; stream: string; emit: string }> {
   const src = `const App = () => <D>${child}</D>`
-  const App = compile(src, { D: decorator(extra), C, AsyncC, v })
+  const App = compile(src, { D: decorator(extra, ownStay), C, AsyncC, v })
 
   return {
     string: await renderToString(h(App as never, null) as never),
@@ -90,6 +90,30 @@ describe('withRootAttrs: a compiled child takes a decoration on its root tag (#4
     const r = await decorated('<li id="a" hidden class="">a</li>', { id: 'b', hidden: true, class: 'pre' })
     expect(r.string).toBe('<li id="b" hidden class="pre">a</li>')
     expect(r.stream).toBe(r.string)
+  })
+
+  describe('ownStay: what the root sets itself stays (#5452)', () => {
+    const extra = { id: 'b', title: 'added', class: 'pre', style: { color: 'blue', opacity: 0 } }
+    const own = 'id="a" hidden class="own" style="color: red;"'
+    const wanted = 'id="a" hidden class="own pre" style="color: blue; opacity: 0; color: red;" title="added"'
+
+    it.each([
+      ['a literal', `<li ${own}>a</li>`, '_ssr(', 'a'],
+      ['a component inside', `<li ${own}><C /></li>`, '_ssrDeferred(', '<b>c</b>'],
+      ['an async component inside', `<li ${own}><AsyncC /></li>`, '_ssrDeferred(', '<b>c</b>'],
+    ])('%s', async (_name, child, emit, inside) => {
+      const r = await decorated(child, extra, true)
+      expect(r.emit).toContain(emit)
+      const text = (html: string) => html.replace(/<!--.*?-->/g, '')
+      expect(text(r.string)).toBe(`<li ${wanted}>${inside}</li>`)
+      expect(text(r.stream)).toBe(text(r.string))
+    })
+
+    it('a dynamic attribute, and a root without a class or a style', async () => {
+      const r = await decorated('<li id={v()}>a</li>', extra, true)
+      expect(r.string).toBe('<li id="1" title="added" class="pre" style="color: blue; opacity: 0">a</li>')
+      expect(r.stream).toBe(r.string)
+    })
   })
 
   it('renders nothing for ref, key, children, handlers and absent values, and calls none of them', async () => {

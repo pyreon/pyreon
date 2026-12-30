@@ -62,6 +62,11 @@ describe('preloadRoute runs loaders for the URL of its router only', () => {
     expect(log).toEqual([])
   })
 
+  it('its own URL as it was asked for, with two slashes at its end, is no other one', async () => {
+    const router = createRouter({ routes: routes([]), mode: 'history', url: '/open//' })
+    await expect(preloadRoute(router, '/open//')).resolves.not.toThrow()
+  })
+
   it('its own URL runs, with the hash and the trailing slash aside', async () => {
     for (const path of ['/q?tab=public', '/q/?tab=public', '/q?tab=public#part']) {
       const log: string[] = []

@@ -77,13 +77,9 @@ const args: Record<string, () => unknown[]> = {
 /** These hold nothing between two runs: they ask the platform, or are an effect of their run. A state goes to its own test. */
 const holdsNothing = [
   'useBiometrics',
-  'useCamera',
   'useControllableState',
   'useDatabase',
-  'useDeviceInfo',
-  'useFilePicker',
   'useHaptics',
-  'useImagePicker',
   'useLinking',
   'useMergedRef',
   'useNotifications',

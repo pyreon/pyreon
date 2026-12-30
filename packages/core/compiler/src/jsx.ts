@@ -45,6 +45,7 @@ import {
 } from './ast'
 import { BuiltHere } from './built-here'
 import { BuiltInCalls } from './built-in-calls'
+import { jsStringLiteral } from './code-text'
 import { findControls, hookCall } from './controls'
 import { detectPlain, SIGNAL_OF_MARK, transformPlain, type PlainTransformResult } from './plain'
 import { parseSync } from 'oxc-parser'
@@ -2981,14 +2982,14 @@ export function transformJSX_JS(
    * / aria / camelCase names take `_ssrAttr(tag, name, value)` (renderProp). */
   function emitSsrAttr(buf: SsrBuf, tag: string, name: string, valueText: string): void {
     if (ssrAttrIsGeneric(name)) {
-      ssrEmitHole(buf, `_ssrAttrGen(${JSON.stringify(name)}, ${valueText})`, true)
+      ssrEmitHole(buf, `_ssrAttrGen(${jsStringLiteral(name)}, ${valueText})`, true)
       needsSsrAttrGenImport = true
     } else if (SSR_URL_ATTRS.has(name)) {
       // Lowercase URL attr — lean url-guard helper (byte-identical to renderProp).
-      ssrEmitHole(buf, `_ssrAttrUrl(${JSON.stringify(tag)}, ${JSON.stringify(name)}, ${valueText})`, true)
+      ssrEmitHole(buf, `_ssrAttrUrl(${jsStringLiteral(tag)}, ${jsStringLiteral(name)}, ${valueText})`, true)
       needsSsrAttrUrlImport = true
     } else {
-      ssrEmitHole(buf, `_ssrAttr(${JSON.stringify(tag)}, ${JSON.stringify(name)}, ${valueText})`, true)
+      ssrEmitHole(buf, `_ssrAttr(${jsStringLiteral(tag)}, ${jsStringLiteral(name)}, ${valueText})`, true)
       needsSsrAttrImport = true
     }
   }
@@ -3074,7 +3075,7 @@ export function transformJSX_JS(
       // Bake the lowercase-safe case; URL-unsafe / uppercase → _ssrAttr (which
       // runs the SAME url-guard / name-map renderProp does).
       if (!hasUpper && ssrBakeStringAttr(buf, name, v)) return true
-      emitSsrAttr(buf, tag, name, escapeJsString(v))
+      emitSsrAttr(buf, tag, name, jsStringLiteral(v))
 
       return true
     }
@@ -6797,7 +6798,7 @@ export function transformJSX_JS(
     if (!v) return null
     if (isStringLiteral(v)) {
       const s = v.value as string
-      return s.includes('&') ? null : escapeJsString(s)
+      return s.includes('&') ? null : jsStringLiteral(s)
     }
     if (v.type !== 'JSXExpressionContainer') return null
     const expr = v.expression
@@ -8125,7 +8126,7 @@ export function transformJSX_JS(
         // `<select value="b">` (plain string form, PZ-09): never baked — the
         // value CONTENT attribute is dead on <select> (see staticAttrToHtml).
         // Emit a one-time property set instead; processAttrs defers it past
-        // the element's children lines. `escapeJsString` serializes the
+        // the element's children lines. `jsStringLiteral` serializes the
         // parsed `.value` as a double-quoted JS literal (quote/backslash/
         // control-safe, independent of the JSX quote style) — the same
         // `.value` the bake path reads.
@@ -8135,7 +8136,7 @@ export function transformJSX_JS(
         if (((tag === 'select' || tag === 'textarea') && htmlAttrName === 'value') ||
           (tag === 'input' && htmlAttrName === 'indeterminate') ||
           literalNeedsGuard(htmlAttrName, attr.value.value)) {
-          bindLines.push(attrSetter(htmlAttrName, varName, escapeJsString(attr.value.value), tag, false))
+          bindLines.push(attrSetter(htmlAttrName, varName, jsStringLiteral(attr.value.value), tag, false))
           return ''
         }
 
@@ -9541,7 +9542,7 @@ export function transformJSX_JS(
 /** Elements that hold text and no element, in every namespace: the parser reads a comment in the HTML ones as text. */
 const TEXT_ONLY_ELEMENTS = new Set(['title', 'textarea'])
 
-/** The letters of the path a hole carries (`ssrNsPath`). */
+/** The letters of the path a hole carries (`ssrNsPath`). `c`: nothing that a stream sends later finds a place in there. */
 const SSR_NS_CODES = new Map([
   ['svg', 's'],
   ['math', 'm'],
@@ -9550,6 +9551,8 @@ const SSR_NS_CODES = new Map([
   ['desc', 'd'],
   ['title', 't'],
   ['textarea', 't'],
+  ['template', 'c'],
+  ['iframe', 'c'],
 ])
 
 /**
@@ -10243,18 +10246,6 @@ function escapeAttrLineTerminators(s: string): string {
     .replace(/\r/g, '&#13;')
     .replace(/\u2028/g, '&#8232;')
     .replace(/\u2029/g, '&#8233;')
-}
-
-/**
- * Serialize a string as a double-quoted JS string literal (JSON semantics:
- * `"`/`\` escaped, named C0 escapes for \b \t \n \f \r, other control chars
- * as \u00XX). Used to emit a parsed JSX attribute string `.value` into a
- * bind line independent of the JSX quote style — today only the
- * `<select value="…">` deferred property set (PZ-09). The Rust backend's
- * `escape_js_string` mirrors this byte-for-byte (native-equivalence oracle).
- */
-function escapeJsString(s: string): string {
-  return JSON.stringify(s)
 }
 
 /**

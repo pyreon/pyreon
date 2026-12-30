@@ -16,6 +16,7 @@
 
 import { nativeCompat, onMount } from '@pyreon/core'
 import { isServer } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { type ResolvedRoute, useRouter } from '@pyreon/router'
 import { announce, type A11yPoliteness, type AnnounceOptions } from './announce'
 
@@ -88,10 +89,14 @@ function defaultMessage(to: ResolvedRoute): string {
  * ```
  */
 export function useRouteAnnouncer(options: RouteAnnouncerOptions = {}): void {
+  _lastingWith(useRouteAnnouncer, options, announceRoutes)
+}
+
+function announceRoutes(options: RouteAnnouncerOptions): void {
   const router = useRouter()
   onMount(() => {
-    const { format, politeness = 'polite', clearAfterMs, announceInitial = false } = options
     const fire = (to: ResolvedRoute, from: ResolvedRoute | null): void => {
+      const { format, politeness = 'polite', clearAfterMs } = options
       const msg = format ? format(to, from) : defaultMessage(to)
       if (!msg) return
       // Build options conditionally — under `exactOptionalPropertyTypes` a
@@ -101,7 +106,7 @@ export function useRouteAnnouncer(options: RouteAnnouncerOptions = {}): void {
       announce(msg, opts)
       warnIfRouterAlsoAnnounces()
     }
-    if (announceInitial) fire(router.currentRoute(), null)
+    if (options.announceInitial) fire(router.currentRoute(), null)
     return router.afterEach((to: ResolvedRoute, from: ResolvedRoute) => {
       fire(to, from)
     })

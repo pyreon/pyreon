@@ -49,11 +49,13 @@ import {
   _tpl,
   hydrateRoot,
   mount,
+  trackVisitorChanges,
 } from '../index'
 import { disableHydrationWarnings } from '../hydration-debug'
 import { bindPolymorphicText } from '../mount'
 
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl,
   _cond,
   _bind,

@@ -176,7 +176,7 @@ export { setServerIslandBase } from './fragment-base'
  * element — the per-request content arrives via the fragment endpoint.
  * See the module docstring for the full contract.
  */
-export function serverIsland<P extends Record<string, unknown> = Record<string, unknown>>(
+export function serverIsland<P extends object = Record<string, unknown>>(
   loader: () => Promise<{ default: ComponentFn } | ComponentFn>,
   options: ServerIslandOptions,
 ): ComponentFn<P> {

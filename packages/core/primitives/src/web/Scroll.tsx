@@ -1,10 +1,9 @@
 // Web implementation of `<Scroll>` — scrollable container.
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { ScrollProps } from '../types/layout'
 import { applyBaseLayoutStyle } from './base-style'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw } from './passthrough'
 
 /**
  * `<Scroll>` — overflow container. Vertically scrollable by default;
@@ -22,18 +21,11 @@ import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
  * layout primitives.
  */
 export const Scroll = (props: ScrollProps): VNode => {
-  const horizontal = props.axis === 'horizontal'
-  const style: Record<string, string> = {
-    'overflow-x': horizontal ? 'auto' : 'hidden',
-    'overflow-y': horizontal ? 'hidden' : 'auto',
+  const style = (): Record<string, string> => {
+    const horizontal = props.axis === 'horizontal'
+
+    return applyBaseLayoutStyle({ 'overflow-x': horizontal ? 'auto' : 'hidden', 'overflow-y': horizontal ? 'hidden' : 'auto' }, props)
   }
-  applyBaseLayoutStyle(style, props)
-  return h(
-    'div',
-    {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      style: mergePassthroughStyle(style, props),
-    },
-    props.children,
-  )
+
+  return draw('div', props, { style }, contentOf(props, 'children'))
 }

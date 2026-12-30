@@ -273,7 +273,7 @@ function App() {
 | `position` | `ToastPosition` | `'top-right'` | Corner the stack renders in (see [Positions](#positions)).                  |
 | `max`      | `number`        | `5`           | Maximum number of toasts shown at once — the most recent `max` are visible, none with `0`. |
 | `gap`      | `number`        | `8`           | Gap between stacked toasts, in pixels.                                       |
-| `offset`   | `number`        | `16`          | Distance from the viewport edge, in pixels.                                 |
+| `offset`   | `number`        | `16`          | Smallest distance from the edges of the viewport, in pixels.                |
 | `duration` | `number`        | `4000`        | Default auto-dismiss duration (ms) for toasts that don't set their own. `0` makes toasts persistent by default. |
 | `label`    | `string \| () => string` | `'Notifications'` | Accessible name of the toast region. An accessor follows a locale signal. |
 | `dismissLabel` | `string \| () => string` | `'Dismiss'` | Accessible name of every dismiss button (a toast's own `dismissLabel` wins). |
@@ -298,6 +298,8 @@ Mounting multiple `<Toaster />` instances causes toasts to render in all of them
 ```
 
 Bottom positions stack in reverse (newest nearest the edge) so the freshest toast is always closest to its corner.
+
+Since 0.62, a toast keeps the `offset` on the left and on the right in every position, so on a phone it uses the width of the screen and never leaves it. Where the device needs more room, for a notch or for the bar at the bottom of a phone, the toast keeps that instead (your page needs `viewport-fit=cover` in its `viewport` meta tag for it). A toast is as high as its text. One that is longer than the screen scrolls.
 
 ### The queue cap
 

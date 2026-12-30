@@ -19,7 +19,6 @@ import {
 } from '@pyreon/core'
 import {
   dispatchToErrorBoundary,
-  propagateError,
   _childText,
   _hostVNode,
   _isStructuralChild,
@@ -740,10 +739,6 @@ function mountComponent(
     }
   }
 
-  if (hooks.update) {
-    for (const fn of hooks.update) scope.addUpdateHook(fn)
-  }
-
   // Async component support — parity with `renderToString`, which awaits Promise
   // outputs. Insert a placeholder comment at the mount point, then mount the
   // resolved value once the Promise settles. An outer <Suspense> only recognizes
@@ -804,7 +799,7 @@ function mountComponent(
         )
       })
       .catch((error) => {
-        if (underOwners) asyncFailed({ component: componentName, phase, error, props }, hooks, underOwners)
+        if (underOwners) asyncFailed({ component: componentName, phase, error, props }, underOwners)
       })
 
     if (process.env.NODE_ENV !== 'production') {
@@ -865,7 +860,7 @@ function mountComponent(
     scope.dispose()
     setContextOwner(prevOwner)
     exitPendingOwner(prevPending, prevLate)
-    const handled = propagateError(err, hooks) || dispatchToErrorBoundary(err)
+    const handled = dispatchToErrorBoundary(err)
     if (!handled) {
       report(componentName, 'render', err, vnode.props)
       logFailure(componentName, 'render', err)
@@ -954,13 +949,12 @@ export function logFailure(component: string, phase: 'setup' | 'render', error: 
 /** An async component failed. Like a setup that throws: reported once, by name, whoever takes the error. */
 export function asyncFailed(
   { component, phase, error, props }: { component: string; phase: 'setup' | 'render'; error: unknown; props: unknown },
-  hooks: LifecycleHooks,
   owners: ReturnType<typeof _captureOwners>,
 ): void {
   report(component, phase, error, props)
   // Under the component's owner: the boundary is resolved through the owner
   // chain, and the promise answers outside it.
-  const handled = propagateError(error, hooks) || owners(() => dispatchToErrorBoundary(error, true))
+  const handled = owners(() => dispatchToErrorBoundary(error, true))
   if (!handled) logFailure(component, phase, error)
 }
 
@@ -1383,19 +1377,16 @@ function handOffStructural(
  *
  * - TEXTISH initial (string/number/boolean — the per-cell/per-label shape):
  *   this renderEffect IS the binding — exactly `bindPolymorphicText`'s shape
- *   (same renderEffect discipline: re-run errors propagate, no onUpdate
- *   notify; same swap core; same context-owner capture) → ONE invocation at
+ *   (same renderEffect discipline: re-run errors propagate; same swap core;
+ *   same context-owner capture) → ONE invocation at
  *   mount, and the reads performed by the classification call are byte-for-
  *   byte the reads the old machinery's first run tracked.
  * - KEYED-ARRAY / GENERAL initial: hand off to mountKeyedList /
- *   mountReactive UNCHANGED — they own effect()-grade semantics
- *   (ErrorBoundary routing, onUpdate notify, inner-effect/onCleanup
- *   windows) that a renderEffect-flavored dispatcher cannot replicate — then
- *   dispose this dispatcher so its first-run subscriptions are dropped. The classified VALUE and the sources
- *   its call read are handed over as a `FirstRun`, so the machinery's first
- *   run mounts that value and replays those reads instead of calling the
- *   accessor again: ONE invocation at mount on every branch (a `.map` maps
- *   once, a compat component body runs once).
+ *   mountReactive UNCHANGED, whose `effect()` collects inner effects and
+ *   cleanups, and dispose this dispatcher with its subscriptions. The value and
+ *   the sources its call read go along as a `FirstRun`, so the accessor is not
+ *   called again: ONE invocation at mount on every branch (a `.map` maps once,
+ *   a compat component body runs once).
  *
  * Classification stays PINNED at the first run's value, exactly as the old
  * untracked sample pinned it — a textish-first accessor that later yields a

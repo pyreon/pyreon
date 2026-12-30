@@ -138,7 +138,9 @@ describe('every way from zero to sharp', () => {
 
   it('is a file that draws in turn', () => {
     const src = resolve(import.meta.dirname, '..')
-    const files = readdirSync(src).filter((name) => name.endsWith('.ts') && /^\s*[^/*\s].*await import\('sharp'\)/m.test(readFileSync(join(src, name), 'utf8')))
+    // `sharp.ts` loads it for the others and draws nothing itself.
+    const gets = /^\s*(?![/*\s]).*(?:await import\('sharp'\)|\b(?:loadSharp|drawWithSharp)\()/m
+    const files = readdirSync(src).filter((name) => name.endsWith('.ts') && name !== 'sharp.ts' && gets.test(readFileSync(join(src, name), 'utf8')))
     expect(files.toSorted()).toEqual(['favicon.ts', 'image-processing.ts', 'og-image-render.ts', 'og-route-shared.ts'])
     for (const name of files) expect([name, readFileSync(join(src, name), 'utf8').includes("from './draw-svg'")]).toEqual([name, true])
   })

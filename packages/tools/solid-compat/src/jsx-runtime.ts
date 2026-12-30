@@ -10,7 +10,7 @@ import { _rp, type ComponentFn, Fragment, h, makeReactiveProps, type Props, Susp
 import { _compatProps, _setAppComponent, blanksOff, BOOLEAN_PROP_RE, elementRef, isBlank, isNativeCompat } from '@pyreon/core/compat'
 import { computed, runUntracked } from '@pyreon/reactivity'
 import { _requestOwner } from '@pyreon/reactivity/internal'
-import { _liveSpread } from '@pyreon/runtime-dom'
+import { _liveSpread, trackVisitorChanges } from '@pyreon/runtime-dom'
 import { derived, ownExpression, runAtEnd, runBody } from './owner'
 import { createRenderEffect } from './primitives'
 import { merge, mergeProps } from './props'
@@ -19,6 +19,10 @@ import { inBody, noteJsx } from './unseen'
 
 export { Fragment }
 export type { TagJSX as JSX } from './jsx-types'
+
+// What a visitor typed before the page was hydrated stays. The compiler writes this call for a module with a field, and
+// it does not see an app in Solid mode. Here, because every element comes by: also in a Zero app, an island and a built library.
+trackVisitorChanges()
 
 type Content = VNodeChild | VNodeChild[]
 export type Given = Props & { children?: Content }

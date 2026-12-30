@@ -55,7 +55,7 @@ describe('what an app imports from a `.ts` file does not depend on a generic fun
   })
 
   it('the module index finds the export', () => {
-    const view = { key: 'as written', rewrite: (source: string) => source }
+    const view = { key: 'as written', rewrite: (source: string) => source, written: (name: string) => name }
     const found = createModuleIndex({ readModule: (path) => (path === '/app/lib.ts' ? `${GENERIC}export const load = () => 1` : undefined) }).resolveExport('/app/lib.ts', 'load', view)
     expect(found).toMatchObject({ path: '/app/lib.ts', name: 'load' })
   })

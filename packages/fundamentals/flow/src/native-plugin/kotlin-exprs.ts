@@ -3,7 +3,7 @@
  * (`getBezierPath`, `computeLayout`, …), calls and member reads rooted at a flow binding,
  * and `MarkerType.*`. Moved verbatim from the compiler's Kotlin expression emitter.
  */
-import { type CallExprIR, type ExprIR, type MemberExprIR, kotlinIdent, kotlinStr, substituteIdentifier } from '@pyreon/native-compiler/plugin-api'
+import { madeIdentifier, type CallExprIR, type ExprIR, type MemberExprIR, kotlinIdent, kotlinStr, substituteIdentifier } from '@pyreon/native-compiler/plugin-api'
 import { host } from './kotlin-facade'
 import { isFlowHandlePosition } from './collect'
 import { FLOW_PATH_HELPERS_KOTLIN, FLOW_SET_CENTER_KEYS, kotlinFlowConnectionLiteral, kotlinFlowData, kotlinFlowDurationOption, kotlinFlowEdgeListLiteral, kotlinFlowEdgeLiteral, kotlinFlowExtentLiteral, kotlinFlowGeometryLiteral, kotlinFlowHandlesLiteral, kotlinFlowLayoutOptions, kotlinFlowMarkerLiteral, kotlinFlowNodeExtentArgs, kotlinFlowNodeListLiteral, kotlinFlowNodeLiteral, kotlinFlowPathHelper, kotlinFlowPositionExpr, kotlinFlowPositionLiteral, kotlinFlowPositionsLiteral, kotlinFlowReconnectLiteral, kotlinFlowViewportLiteral, ktChartDouble, resolveKotlinStaticFlowValue, warnDroppedFlowFieldsKt } from './kotlin-literals'
@@ -152,7 +152,7 @@ defineKotlinFunction(["resolveHandleAnchor"], (e: CallExprIR, indent: number): s
 export function lowerKotlinFlowFunction(name: string, args: readonly ExprIR[], indent: number): string | undefined {
   const arm = KOTLIN_FUNCTION_ARMS[name]
   if (arm === undefined) return undefined
-  return arm({ kind: 'call', callee: { kind: 'identifier', name }, args: [...args] }, indent)
+  return arm({ kind: 'call', callee: madeIdentifier(name), args: [...args] }, indent)
 }
 
 /** A call rooted at a flow binding (`flow.addNode({…})`, `flow.nodes.set(x)`, `flow.nodeMap().get(id)`). */
@@ -231,7 +231,7 @@ export function lowerKotlinFlowCall(e: CallExprIR, indent: number): string | und
         if (member === 'updateNodeData' && e.args.length === 2 && flowPatchCallback && flowPatchArg?.kind === 'arrow' && flowPatchBody?.kind === 'object') {
           const callback = flowPatchArg
           const assignments = flowPatchBody.fields.map(({ name, value }) => {
-            const resolved = substituteIdentifier(value, callback.params[0]!, { kind: 'identifier', name: 'node' }) ?? value
+            const resolved = substituteIdentifier(value, callback.params[0]!, madeIdentifier('node')) ?? value
             return `${kotlinIdent(name)} = ${host.expr(resolved, indent)}`
           }).join(', ')
           return `${kotlinIdent(flowName)}.updateNodeDataFromNode(${host.expr(e.args[0]!, indent)}) { node -> node.data.copy(${assignments}) }`

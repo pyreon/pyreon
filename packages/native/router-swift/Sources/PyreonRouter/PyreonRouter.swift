@@ -862,7 +862,7 @@ public final class PyreonRouter {
     /// Phase 2 native-readiness gap fix (2026-06-05): after global
     /// guards pass, ALSO run the matched route's `beforeEnter` (if any).
     /// Per-route gate runs LAST so global short-circuits still apply
-    /// first (the web runs `beforeEnter` first until #5372). The
+    /// first, the order of the web router (#5372). The
     /// matched-route lookup is non-recursive over the route table — same
     /// shape as `resolveCurrentChain`.
     private func allowNavigation(to candidate: String) -> Bool {

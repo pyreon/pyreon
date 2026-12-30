@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { type ViteManifest, fileAddress } from '../client-files'
 import {
-  type ViteManifest,
-  collectStaticChunkClosure,
   computeClientStartPreload,
   computeEntryHrefs,
   computeRoutePreloadHrefs,
   parseExistingModulePreloads,
   renderModulePreloadLinks,
-  resolveManifestKey,
 } from '../ssg-modulepreload'
 
 // A simple posix `relative` stand-in for the tests (the real callers pass
@@ -15,97 +13,10 @@ import {
 const rel = (from: string, to: string): string =>
   to.startsWith(from + '/') ? to.slice(from.length + 1) : to
 
-describe('collectStaticChunkClosure — STATIC imports only (islands gate)', () => {
-  const manifest: ViteManifest = {
-    'src/routes/dashboard.tsx': {
-      file: 'assets/dashboard-AAA.js',
-      src: 'src/routes/dashboard.tsx',
-      isDynamicEntry: true,
-      imports: ['_shared-BBB.js'],
-      // An ISLAND lazy-imported by the route — MUST NOT be preloaded.
-      dynamicImports: ['src/components/HeavyIsland.tsx'],
-    },
-    '_shared-BBB.js': {
-      file: 'assets/shared-BBB.js',
-      imports: ['_vendor-CCC.js'],
-    },
-    '_vendor-CCC.js': { file: 'assets/vendor-CCC.js' },
-    'src/components/HeavyIsland.tsx': {
-      file: 'assets/HeavyIsland-DDD.js',
-      isDynamicEntry: true,
-    },
-  }
-
-  it('follows static imports transitively', () => {
-    const files = collectStaticChunkClosure(manifest, ['src/routes/dashboard.tsx'])
-    expect([...files].sort()).toEqual([
-      'assets/dashboard-AAA.js',
-      'assets/shared-BBB.js',
-      'assets/vendor-CCC.js',
-    ])
-  })
-
-  it('NEVER follows dynamicImports — the island chunk is absent', () => {
-    const files = collectStaticChunkClosure(manifest, ['src/routes/dashboard.tsx'])
-    expect(files.has('assets/HeavyIsland-DDD.js')).toBe(false)
-  })
-
-  it('is cycle-safe (a → b → a)', () => {
-    const cyclic: ViteManifest = {
-      a: { file: 'a.js', imports: ['b'] },
-      b: { file: 'b.js', imports: ['a'] },
-    }
-    const files = collectStaticChunkClosure(cyclic, ['a'])
-    expect([...files].sort()).toEqual(['a.js', 'b.js'])
-  })
-
-  it('skips unknown keys without throwing', () => {
-    expect(collectStaticChunkClosure(manifest, ['does/not/exist.tsx']).size).toBe(0)
-  })
-})
-
-describe('resolveManifestKey', () => {
-  const root = '/abs/project'
-  const manifest: ViteManifest = {
-    'src/routes/about.tsx': { file: 'assets/about-X.js', src: 'src/routes/about.tsx' },
-  }
-
-  it('resolves via root-relative posix path (primary)', () => {
-    const key = resolveManifestKey(manifest, '/abs/project/src/routes/about.tsx', root, rel)
-    expect(key).toBe('src/routes/about.tsx')
-  })
-
-  it('falls back to a longest-suffix match when the key prefix differs', () => {
-    const m: ViteManifest = { 'routes/about.tsx': { file: 'assets/about-X.js' } }
-    const key = resolveManifestKey(m, '/abs/project/src/routes/about.tsx', root, rel)
-    expect(key).toBe('routes/about.tsx')
-  })
-
-  it('returns null when no chunk corresponds (→ graceful no preload)', () => {
-    const key = resolveManifestKey(manifest, '/abs/project/src/routes/ghost.tsx', root, rel)
-    expect(key).toBeNull()
-  })
-
-  it('falls back to a `src`-field match when the key differs from the source path', () => {
-    const m: ViteManifest = {
-      'chunk-XYZ.js': { file: 'assets/about-X.js', src: 'src/routes/about.tsx' },
-    }
-    const key = resolveManifestKey(m, '/abs/project/src/routes/about.tsx', root, rel)
-    expect(key).toBe('chunk-XYZ.js')
-  })
-
-  it('handles a relative path starting with `..` (module outside root) via suffix fallback', () => {
-    const m: ViteManifest = { 'packages/x/Comp.tsx': { file: 'assets/Comp-X.js' } }
-    const dotdotRel = () => '../other/packages/x/Comp.tsx' // exercises the `!rel.startsWith('..')` guard
-    const key = resolveManifestKey(m, '/abs/other/packages/x/Comp.tsx', '/abs/project', dotdotRel)
-    expect(key).toBe('packages/x/Comp.tsx')
-  })
-})
-
 describe('computeEntryHrefs — no entry chunk', () => {
   it('returns an empty set when the manifest has no isEntry chunk', () => {
     const m: ViteManifest = { '_shared.js': { file: 'assets/shared.js' } }
-    expect(computeEntryHrefs(m, '/').size).toBe(0)
+    expect(computeEntryHrefs(m, fileAddress('/')).size).toBe(0)
   })
 })
 
@@ -132,7 +43,7 @@ describe('computeRoutePreloadHrefs — end to end', () => {
       manifest,
       routeModules: ['/abs/project/src/routes/_layout.tsx', '/abs/project/src/routes/posts.tsx'],
       root,
-      base: '/',
+      address: fileAddress('/'),
       alreadyPreloaded: new Set(),
       relativeFn: rel,
     })
@@ -149,7 +60,7 @@ describe('computeRoutePreloadHrefs — end to end', () => {
       manifest,
       routeModules: ['/abs/project/src/routes/posts.tsx'],
       root,
-      base: '/',
+      address: fileAddress('/'),
       alreadyPreloaded: new Set(['/assets/shared-S.js']), // entry already preloads it
       relativeFn: rel,
     })
@@ -161,7 +72,7 @@ describe('computeRoutePreloadHrefs — end to end', () => {
       manifest,
       routeModules: ['/abs/project/src/routes/posts.tsx'],
       root,
-      base: '/blog/',
+      address: fileAddress('/blog/'),
       alreadyPreloaded: new Set(),
       relativeFn: rel,
     })
@@ -174,7 +85,7 @@ describe('computeRoutePreloadHrefs — end to end', () => {
       manifest,
       routeModules: ['/abs/project/src/routes/ghost.tsx'],
       root,
-      base: '/',
+      address: fileAddress('/'),
       alreadyPreloaded: new Set(),
       relativeFn: rel,
     })
@@ -216,14 +127,14 @@ describe('real-manifest-shape — entry delta + islands gate', () => {
     },
   }
 
-  const entryHrefs = computeEntryHrefs(manifest, '/')
+  const entryHrefs = computeEntryHrefs(manifest, fileAddress('/'))
 
   it('entry delta leaves ONLY the route chunk (entry + shared subtracted)', () => {
     const hrefs = computeRoutePreloadHrefs({
       manifest,
       routeModules: ['/app/src/routes/about.ts'],
       root,
-      base: '/',
+      address: fileAddress('/'),
       alreadyPreloaded: entryHrefs,
       relativeFn: (f, t) => (t.startsWith(f + '/') ? t.slice(f.length + 1) : t),
     })
@@ -237,7 +148,7 @@ describe('real-manifest-shape — entry delta + islands gate', () => {
       manifest,
       routeModules: ['/app/src/routes/island-demo.tsx'],
       root,
-      base: '/',
+      address: fileAddress('/'),
       alreadyPreloaded: entryHrefs,
       relativeFn: (f, t) => (t.startsWith(f + '/') ? t.slice(f.length + 1) : t),
     })
@@ -299,7 +210,7 @@ describe('computeClientStartPreload — the sets a server-rendered page preloads
 
   it('app: the lazy entry app chunks; islands: the islands runtime; minus the entry graph and the template preloads', () => {
     const template = '<link rel="modulepreload" crossorigin href="/assets/router-X.js">'
-    expect(computeClientStartPreload(lazyEntryManifest, template, '/')).toEqual({
+    expect(computeClientStartPreload(lazyEntryManifest, template, fileAddress('/'))).toEqual({
       app: ['/assets/client-C.js', '/assets/routes-R.js'],
       islands: ['/assets/client-islands-I.js'],
     })
@@ -310,11 +221,11 @@ describe('computeClientStartPreload — the sets a server-rendered page preloads
       'index.html': { file: 'assets/index-E.js', isEntry: true, dynamicImports: ['_islands-runtime-G1.js'] },
       '_islands-runtime-G1.js': { file: 'assets/islands-runtime-G1.js' },
     }
-    expect(computeClientStartPreload(grouped, '', '/').islands).toEqual(['/assets/islands-runtime-G1.js'])
+    expect(computeClientStartPreload(grouped, '', fileAddress('/')).islands).toEqual(['/assets/islands-runtime-G1.js'])
   })
 
   it('base-prefixed', () => {
-    expect(computeClientStartPreload(lazyEntryManifest, '', '/docs/').app).toContain('/docs/assets/routes-R.js')
+    expect(computeClientStartPreload(lazyEntryManifest, '', fileAddress('/docs/')).app).toContain('/docs/assets/routes-R.js')
   })
 
   it('a non-lazy entry (startClient) has no app set: its app is in the entry graph already', () => {
@@ -322,6 +233,6 @@ describe('computeClientStartPreload — the sets a server-rendered page preloads
       'index.html': { file: 'assets/index-E.js', isEntry: true, imports: ['_router-X.js'] },
       '_router-X.js': { file: 'assets/router-X.js' },
     }
-    expect(computeClientStartPreload(eager, '', '/')).toEqual({ app: [], islands: [] })
+    expect(computeClientStartPreload(eager, '', fileAddress('/'))).toEqual({ app: [], islands: [] })
   })
 })

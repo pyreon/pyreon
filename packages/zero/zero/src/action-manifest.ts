@@ -24,9 +24,8 @@ const SOURCE_RE = /\.[mc]?[jt]sx?$/
 const SKIP_FILE_RE = /\.(?:test|spec|stories)\.[mc]?[jt]sx?$|\.d\.[mc]?ts$/
 const SKIP_DIRS = new Set(['node_modules', 'tests', '__tests__', 'dist', 'lib'])
 
-/** Every `defineAction` id under `<root>/src`, mapped to its module's absolute path. */
-export function scanActionModules(root: string): Map<string, string> {
-  const out = new Map<string, string>()
+/** Every source file under `<root>/src` that belongs to the app: no tests, stories or declarations. */
+export function eachAppSource(root: string, visit: (file: string, code: string) => void): void {
   const walk = (dir: string): void => {
     let entries: Dirent[]
     try {
@@ -48,11 +47,20 @@ export function scanActionModules(root: string): Map<string, string> {
       } catch {
         continue
       }
-      const rel = relative(root, full).split(sep).join('/')
-      for (const id of collectActionIds(code, full, rel)) out.set(id, full)
+      visit(full, code)
     }
   }
   walk(join(root, 'src'))
+}
+
+/** Every `defineAction` id under `<root>/src`, mapped to its module's absolute path. */
+export function scanActionModules(root: string): Map<string, string> {
+  const out = new Map<string, string>()
+  eachAppSource(root, (file, code) => {
+    const rel = relative(root, file).split(sep).join('/')
+    for (const id of collectActionIds(code, file, rel)) out.set(id, file)
+  })
+
   return out
 }
 
@@ -95,5 +103,6 @@ export function generateActionManifest(root: string): {
     entries.join(',\n'),
     `})`,
   ].join('\n')
+
   return { code, files, modules }
 }

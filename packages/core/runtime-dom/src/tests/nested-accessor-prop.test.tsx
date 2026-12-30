@@ -22,10 +22,11 @@ import { Fragment, h, _rp, _rpd, cx, _wrapSpread } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { _applyProps, _liveSpread, _setAttr, _setStyle, _setStyleOnce, bindPolymorphicText, mountChild, trackSelectOptions, _bindProp} from '../index'
+import { _applyProps, _liveSpread, _setAttr, _setStyle, _setStyleOnce, bindPolymorphicText, mountChild, trackSelectOptions, _bindProp, trackVisitorChanges } from '../index'
 import { _bindDirect, _bindText, _mountSlot, _textSlot, _setChild, _setChildAt, _tpl } from '../template'
 
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _tpl,
   _bind,
   renderEffect,

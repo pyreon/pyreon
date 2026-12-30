@@ -95,7 +95,6 @@ export const ALLOWED: Readonly<Record<string, string>> = {
   '@pyreon/charts AverageProps.window': 'how many points one average takes in',
   '@pyreon/auth verifyTotp.window': 'how many steps of the clock, as in RFC 6238',
   '@pyreon/auth verifyTotpWithMigration.window': 'how many steps of the clock, as in RFC 6238',
-  '@pyreon/core LifecycleHooks.error': 'the handlers of the error hook, not an error',
   '@pyreon/table TableState.rowId': 'gives the id of a row, the one that the option computes',
   '@pyreon/table TableStateOptions.rowId': 'the native plugin of the package reads the option by this name: both change together',
   '@pyreon/atlas FakeQueryResult.isPending': 'stands in for a query result, with its names',

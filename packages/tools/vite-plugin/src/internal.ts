@@ -25,6 +25,7 @@ export {
 export { _handleSsrRequest, _requestUrlFromTarget } from './dev-ssr'
 export { _isTruthyEnv } from './env'
 export { installedPyreonPackages } from './installed-packages'
+export { loaderCalls } from './island-calls'
 export { _computeLineStarts, _offsetToLineCol } from './line-col'
 export {
   buildLpihClientScript,
@@ -35,4 +36,6 @@ export {
 export { dependencyMatches, noteDoubts, treeMatches } from './project-files'
 export { isPyreonPackageFile } from './pyreon-package-file'
 export { compileSolid } from './solid-reads'
+export { ModuleSyntax } from './module-syntax'
+export { isTestRunner } from './server-condition'
 export { type KnownUsers, USERS_FLAG } from './users-flag'

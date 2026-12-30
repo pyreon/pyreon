@@ -1,4 +1,6 @@
 import {
+  BOUND,
+  boundElement,
   topLevelDeclarators,
   unwrapTypeLayers,
   type AstNode,
@@ -66,7 +68,8 @@ export const attrsPlugin: CompilerPlugin = {
         const defaults = definition.defaultAttrs
           .filter((attr) => !supplied.has(attr.name))
           .map((attr) => ({ kind: 'attr' as const, ...attr }))
-        return { ...element, tag: definition.tag, attrs: [...element.attrs, ...defaults] }
+
+        return boundElement(definition.tag, definition[BOUND], [...element.attrs, ...defaults], element.children)
       },
     },
   },

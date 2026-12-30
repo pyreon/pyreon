@@ -19,7 +19,7 @@ import type { TextEdit } from './source-map-chain'
  * `import { … } from '<source>'`, or get a line of their own at the top.
  */
 export function createPrimitiveImports(
-  mappings: readonly { source: string; names: string[] }[],
+  mappings: readonly { readonly source: string; readonly names: readonly string[] }[],
 ): (module: ModuleSyntax) => TextEdit[] {
   // The first mapping wins when two of them list a name.
   const sourceOf = new Map<string, string>()

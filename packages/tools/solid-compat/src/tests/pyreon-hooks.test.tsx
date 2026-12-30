@@ -3,7 +3,7 @@
  * Pyreon's own hooks in the components of a Solid app. A body runs once, as one of Pyreon does, so a hook begins once and ends
  * with its component. That is so for hooks that keep a part of their own (`useQuery`, `useForm`) too.
  */
-import { createContext, Dynamic, nativeCompat, onMount, onUnmount, onUpdate, provide, useContext, type VNodeChild } from '@pyreon/core'
+import { createContext, Dynamic, nativeCompat, onMount, onUnmount, provide, useContext, type VNodeChild } from '@pyreon/core'
 import { effect, onScopeDispose, signal } from '@pyreon/reactivity'
 import { _hasSubscribers, _lasting } from '@pyreon/reactivity/internal'
 import { mount } from '@pyreon/runtime-dom'
@@ -117,26 +117,6 @@ describe('in a component', () => {
     }
     const stop = mount(<div><Provides /><Reader /></div>, root)
     expect([...root.querySelectorAll('i')].map((it) => it.textContent)).toEqual(['given', 'none'])
-    stop()
-  })
-
-  it('call onUpdate() after an effect of the component', async () => {
-    const Updates = () => {
-      effect(() => {
-        log.push(`effect ${outside()}`)
-      })
-      onUpdate(() => {
-        log.push('update')
-      })
-
-      return <p />
-    }
-    const stop = mount(<Updates />, root)
-    await wait()
-    log = []
-    outside.set(1)
-    await wait()
-    expect(log).toEqual(['effect 1', 'update'])
     stop()
   })
 })

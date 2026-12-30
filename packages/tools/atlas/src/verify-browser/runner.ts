@@ -44,6 +44,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isPackageMissing } from '@pyreon/ansi/missing-package'
 import type { CheckStatus, VerifyCheck, VerifyVerdict } from '../core'
 import { CHECK_KEYS, finding } from '../core'
 import { skipped } from '../plugins/registry'
@@ -408,9 +409,11 @@ export async function runBrowserVerify(
   try {
     const pw = (await import('playwright-core')) as unknown as { chromium: typeof chromium }
     chromium = pw.chromium
-  } catch {
+  } catch (error) {
+    if (!isPackageMissing(error, 'playwright-core')) throw error
     throw new Error(
       '[Pyreon] atlas verify-browser needs Playwright (with Bun here; npm, pnpm and yarn work too):\n\n    bun add -D playwright-core && bunx playwright-core install chromium\n\n  (`playwright` works too.) `atlas scan` keeps working without it.',
+      { cause: error },
     )
   }
   const { startDevServer } = await import('../dev/server')
