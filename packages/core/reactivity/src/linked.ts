@@ -35,19 +35,13 @@ export interface LinkedOptions<T> {
   equals?: (prev: T, next: T) => boolean
 }
 
-/** A value that was set, and the run of the scope it was set in (`runOfScope`). */
-interface Written<T> {
-  v: T
-  run: number | undefined
-}
-
-/** How often the scope has started again. A previous value counts in its own run only. */
+/** How often the scope has started again. A value counts in its own run only. */
 const runOfScope = (): number | undefined =>
-  (globalThis as WithUsers).__PYREON_USERS__ === false ? undefined : _resetState().users
+  (globalThis as WithUsers).__PYREON_USERS__ === false ? undefined : _resetState().starts
 
 interface LinkedFn<T> extends LinkedSignal<T> {
   _c: Computed<T>
-  _m: Signal<Written<T> | undefined>
+  _m: Signal<{ v: T } | undefined>
   /** The computed that runs the source, when the source is a plain function. */
   _f: Computed<unknown> | undefined
 }
@@ -61,7 +55,9 @@ function set<T>(this: LinkedFn<T>, value: T): void {
   // Settle the source first: a pending source change must not later discard
   // this write, which is the newer of the two.
   runUntracked(this._c)
-  this._m.set({ v: value, run: runOfScope() })
+  this._m.set({ v: value })
+  // At once, so that the write belongs to this source and to this run of the scope.
+  runUntracked(this._c)
 }
 
 function update<T>(this: LinkedFn<T>, fn: (current: T) => T): void {
@@ -115,7 +111,7 @@ export function linked<S, T>(
 ): LinkedSignal<T> {
   const compute = typeof computeOrOptions === 'function' ? computeOrOptions : undefined
   const options = compute ? maybeOptions : (computeOrOptions as LinkedOptions<T> | undefined)
-  const manual = signal<Written<T> | undefined>(undefined)
+  const manual = signal<{ v: T } | undefined>(undefined)
   // A plain function runs in a computed of its own, so that a write does not run
   // it again: a new array each time would look like a changed source. A signal
   // or a computed keeps its value by itself. The box tells a source that is
@@ -126,7 +122,7 @@ export function linked<S, T>(
   // What the last evaluation saw, and `last`: the last value with the source it
   // belongs to. They differ after a `compute` that threw. `run` is that of `last`.
   let state:
-    | { source: S; written: Written<T> | undefined; last: LinkedPrevious<S, T> | undefined; run: number | undefined }
+    | { source: S; written: { v: T } | undefined; last: LinkedPrevious<S, T> | undefined; run: number | undefined }
     | undefined
 
   const evaluate: StatefulFn<T> = () => {
@@ -135,19 +131,16 @@ export function linked<S, T>(
     // The source threw, and that is reported already. It starts from nothing when it has a value.
     if (now === undefined) return (state = undefined) as T
     const s = now.v
-    if (state === undefined) state = { source: s, written, last: undefined, run: undefined }
-    // `set` settles the source before it writes, so a new write belongs to the
-    // source of the last evaluation.
-    else if (written !== state.written) {
-      state.last = { source: state.source, value: written!.v }
-      state.run = written!.run
-    }
+    const run = runOfScope()
+    if (state === undefined) state = { source: s, written, last: undefined, run }
+    // `set` evaluates before and after it writes, so a new write belongs to the
+    // source of the last evaluation, and to this run.
+    else if (written !== state.written) state.last = { source: state.source, value: written!.v }
+    else if (state.run !== run) state.last = undefined
     state.source = s
     state.written = written
+    state.run = run
     if (state.last === undefined || !Object.is(s, state.last.source)) {
-      const run = runOfScope()
-      if (state.run !== run) state.last = undefined
-      state.run = run
       const prev = state.last
       // When this throws, `last` stays as it is: the next evaluation runs it
       // again, unless a write came since.

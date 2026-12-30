@@ -946,6 +946,71 @@ describe('a part of the page that is still broken when the reset is over', () =>
       expect(previous.at(-1)).toBe('written again')
     })
 
+    const kept = (_source: unknown, prev: { value: string } | undefined): string => prev?.value ?? 'computed'
+    const reads: Record<string, (choice: LinkedSignal<string>) => unknown> = {
+      'a call': (choice) => choice(),
+      'peek()': (choice) => choice.peek(),
+      'update()': (choice) => choice.update((value) => value),
+      'a computed over it': (choice) => computed(() => choice())(),
+    }
+
+    it.each(Object.keys(reads))('a read in the reset, by %s', async (how) => {
+      const user = signal<User>({ name: 'start' })
+      const choice = linked(user, kept)
+      let inReset: string | undefined
+      on(registerReset(() => user.set(null)))
+      on(
+        registerReset(() => {
+          reads[how]!(choice)
+          inReset = choice()
+        }),
+      )
+      choice.set('written')
+      await resetScope('user')
+      expect([inReset, choice()]).toEqual(['computed', 'computed'])
+    })
+
+    it.each(Object.keys(sources))('a source that is equal again before anybody reads: %s', async (kind) => {
+      const start = { name: 'start' }
+      const user = signal<User>(start)
+      const choice = linked(sources[kind]!(user), kept)
+      on(registerReset(() => user.set(null)))
+      choice.set('written')
+      expect(choice()).toBe('written')
+      await resetScope('user')
+      user.set(start)
+      expect(choice()).toBe('computed')
+    })
+
+    it.each(['before', 'after'])('a value that is set in the reset counts, %s its source is emptied', async (order) => {
+      const user = signal<User>({ name: 'start' })
+      const [mine, other] = [linked(user, kept), linked(signal('stays'), kept)]
+      const empties = (): void => user.set(null)
+      const sets = (): void => {
+        mine.set('set in the reset')
+        other.set('set in the reset')
+      }
+      for (const run of order === 'before' ? [sets, empties] : [empties, sets]) on(registerReset(run))
+      for (const choice of [mine, other]) choice.set('written')
+      for (let round = 0; round < 2; round++) {
+        await resetScope('user')
+        expect([mine(), other()]).toEqual(['set in the reset', 'set in the reset'])
+        mine.set('written again')
+      }
+    })
+
+    it('a value that is set while the page leaves, or by work that ends, is one of before', async () => {
+      const user = signal<User>({ name: 'start' })
+      const [draft, undone] = [linked(user, kept), linked(user, kept)]
+      on(_holdsUntil(() => draft.set('draft'), 'page'))
+      on(_holdsUntil(() => () => undone.set('undone'), 'work'))
+      on(registerReset(() => user.set(null)))
+      await resetScope('user')
+      expect([draft(), undone()]).toEqual(['computed', 'computed'])
+      user.set({ name: 'next' })
+      expect([draft(), undone()]).toEqual(['computed', 'computed'])
+    })
+
     it('a source that stays keeps the value, and the next compute gets no previous one', async () => {
       const list = signal(['a', 'b'])
       const choice = linked(list, (all, prev: { value: string } | undefined) => (prev && all.includes(prev.value) ? prev.value : all[0]!))

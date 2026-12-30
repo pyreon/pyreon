@@ -259,6 +259,7 @@ async function clearEverything(kit: ResetKit, request: Map<unknown, unknown> | u
     endWork()
     void kit.settle(() => {
       clearWork()
+      if (isClient && !beforeStart) state.starts = (state.starts ?? 0) + 1
       for (const holder of [...state]) kit.attempt(() => holder(kit))
       for (const entry of own) if (!entry[2]) kit.attempt(() => run(entry, kit))
       for (const fn of kit.last) kit.attempt(fn)
