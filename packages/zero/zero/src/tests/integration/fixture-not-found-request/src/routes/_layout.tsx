@@ -18,7 +18,7 @@ export function layout() {
 
   return (
     <div>
-      <p>{`language:${data.language}`}</p>
+      <p>{`language:${data().language}`}</p>
       <p>{`user:${String(user)}`}</p>
       <RouterView />
     </div>
