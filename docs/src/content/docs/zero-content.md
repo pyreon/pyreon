@@ -387,7 +387,7 @@ Referenced by name in any `.md` file without an import — the pipeline auto-imp
 | `<CompatMatrix>`               | Compatibility-matrix grid (browser × feature, framework × API).                  |
 | `<Image>`                      | Responsive image wrapper. Auto-emitted by `![alt](./local.png)`.                 |
 | `<Example>`                    | Real `.tsx` file mounted inline, with optional cross-mount signal sharing.       |
-| `<Playground>`                 | **Deprecated** — use `<Example>`.                                                |
+| `<Playground>`                 | **Deprecated** — use `<Example>`. The preview shows the first texts; an edit does not change it. |
 | `<Sidebar>` / `<Toc>`          | Navigation chrome — grouped sidebar + scroll-spy table of contents.              |
 | `<PrevNext>` / `<Breadcrumbs>` | Navigation widgets.                                                              |
 | `<Search>`                     | Cmd+K search box (see [Search](#search)).                                        |
