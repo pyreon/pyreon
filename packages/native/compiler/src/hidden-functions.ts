@@ -2,7 +2,8 @@
  * Native code calls a function by its bare name: one of a runtime (`compact`), or one of the platform (`max`). What an app
  * declares itself steps aside for them (`own-names.ts`). A prop, and a key of a store or a model, does not: other code
  * knows it by the author's name. Inside the type that has it, it hides the function. In a SwiftUI struct and in a Swift
- * class every bare name is the member's, whatever it is; in Kotlin a member that can be called with as many arguments is.
+ * class every bare name is the member's, whatever it is; in Kotlin a member that can be called with as many arguments is,
+ * and a function that is handed on (`::compact`) is the member's where the member is a function of its class.
  *
  * So while such a type is written, its members have a mark that the finished code does not have. A bare name without it is
  * the function's: Swift calls one of the platform through its module (`Swift.max`), and any other one stops the build.
@@ -29,6 +30,8 @@ interface Member {
   readonly name: string
   /** What a call of it takes, where it can be called. */
   readonly params: readonly TypeIR[] | undefined
+  /** It is a function of a class, not a value that holds one. */
+  readonly isFunction?: boolean
 }
 
 /** The type that has the members, as a message names it. */
@@ -67,7 +70,10 @@ export function scopeInReach<T>(code: T, { name, declarations }: MemberEmitScope
   const members = declarations.flatMap((d): Member[] => {
     if (!('name' in d) || typeof d.name !== 'string') return []
 
-    return [{ name: authorsNames(d.name), params: d.kind === 'function' ? d.params.map(({ type }) => type) : d.kind === 'signal' ? paramsOf(d.type) : undefined }]
+    const name = authorsNames(d.name)
+    if (d.kind === 'function') return [{ name, params: d.params.map(({ type }) => type), isFunction: true }]
+
+    return [{ name, params: d.kind === 'signal' ? paramsOf(d.type) : undefined }]
   })
   const owner: Owner = { kind: 'class', name: name.replace(/^Pyreon[A-Z]\w*?_/, '') }
 
@@ -113,13 +119,13 @@ function inReach(code: string, members: readonly Member[], target: EmitTarget, o
 const usesInSwift = (code: string, name: string): number[] =>
   [...codeOnly(code).matchAll(new RegExp(`(?<![\\w.$\`]|\\b(?:func|let|var) )${escapeRegExp(name)}(?![\\w$:\`])`, 'g'))].map(({ index }) => index)
 
-/** Where Kotlin `code` calls `name` with what the member takes, or hands on the function of that name (`::compact`). */
-function callsTakenInKotlin(code: string, { name, params }: Member): number[] {
+/** Where Kotlin `code` calls `name` with what the member takes, or hands on the member (`::compact`). */
+function callsTakenInKotlin(code: string, { name, params, isFunction }: Member): number[] {
   const text = codeOnly(code)
   const uses = text.matchAll(new RegExp(`(?<![\\w.$\`]|\\bfun )${escapeRegExp(name)}(?![\\w$\`])`, 'g'))
 
   return [...uses].flatMap(({ index }) => {
-    if (text.startsWith('::', index - 2)) return [index]
+    if (text.startsWith('::', index - 2)) return isFunction === true ? [index] : []
     const call = callAt(code, text, index + name.length)
     if (params === undefined || call?.count !== params.length) return []
 
