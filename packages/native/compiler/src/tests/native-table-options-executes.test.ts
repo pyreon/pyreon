@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ts from 'typescript'
-import { signal } from '@pyreon/reactivity'
+import { signal } from '../../../../core/reactivity/src/index'
 import { describe, expect, it } from 'vitest'
 import { createTableState } from '../../../../fundamentals/table/src/state'
 import { KOTLIN_COMPOSE_STUBS } from '../kotlin-stubs'
@@ -48,7 +48,7 @@ const ROWS = `[
   ]`
 
 const SRC = `
-import { signal } from '@pyreon/reactivity'
+import { signal } from '../../../../core/reactivity/src/index'
 import { createTableState } from '@pyreon/table'
 import { Stack, Text, For } from '@pyreon/primitives'
 type Row = { id: number; name: string; code: string; score: number; note: string | null }
@@ -116,7 +116,7 @@ const CELL_OPTIONS = `{
 
 const CELLS: Scenario = {
   src: `
-import { signal } from '@pyreon/reactivity'
+import { signal } from '../../../../core/reactivity/src/index'
 import { createTableState } from '@pyreon/table'
 import { Stack, Text, For } from '@pyreon/primitives'
 type Pt = { x: number }
@@ -375,7 +375,7 @@ const ENUM_OPTIONS = `{
 
 const ENUMS: Scenario = {
   src: `
-import { signal } from '@pyreon/reactivity'
+import { signal } from '../../../../core/reactivity/src/index'
 import { createTableState } from '@pyreon/table'
 import { Stack, Text, For } from '@pyreon/primitives'
 type Level = 'mid' | 'low-1' | 'high-2'
@@ -427,7 +427,7 @@ function scenario(options: string, steps: readonly Step[], more: { pre?: string;
 
   return {
     src: `
-import { signal } from '@pyreon/reactivity'
+import { signal } from '../../../../core/reactivity/src/index'
 import { createTableState, type TableColumn } from '@pyreon/table'
 import { Stack, Text, For } from '@pyreon/primitives'
 type Item = { id: number; name: string; code: string; score: number; at: Date; size: string | number; note?: string }
