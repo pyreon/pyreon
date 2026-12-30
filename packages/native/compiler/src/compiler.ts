@@ -899,10 +899,7 @@ export function createCompiler<Target extends string = never>(
     const emitted = inSourceSpelling(swift, () =>
       withSynthStructSuffix(suffix, () =>
         invoke(backend.owner, 'emit', () => {
-          const result = backend.emit(
-            backend.custom ? cloneIr(module) : module,
-            context(backend.owner),
-          )
+          const result = backend.emit(backend.custom ? cloneIr(module) : module, context(backend.owner))
           assertSync(result)
           assertEmitted(result)
 

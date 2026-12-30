@@ -595,6 +595,19 @@ function castOrScalarLiteralType(value: ExprIR): TypeIR | null {
   return optionalLiteralCasts.get(value) ?? scalarLiteralType(value)
 }
 
+/** The type of an object written out: the one its place names, or a struct of its own. */
+function literalStructType(
+  value: Extract<ExprIR, { kind: 'object' }>,
+  structs: StructIR[],
+  keys: Map<string, string>,
+  inferField?: (e: ExprIR) => TypeIR,
+  isEnum?: (name: string) => boolean,
+): TypeIR | null {
+  const name = placeTypeName(value) ?? synthLiteralStructName(value.fields, structs, keys, inferField, isEnum)
+
+  return name === null ? null : { kind: 'typeRef', name, args: [] }
+}
+
 function synthFieldType(
   value: ExprIR,
   structs: StructIR[],
@@ -614,8 +627,7 @@ function synthFieldType(
   }
   // NESTED object literal → recurse into its own synthesized struct.
   if (value.kind === 'object' && (value.spreads?.length ?? 0) === 0) {
-    const nested = placeTypeName(value) ?? synthLiteralStructName(value.fields, structs, keys, inferField, isEnum)
-    return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
+    return literalStructType(value, structs, keys, inferField, isEnum)
   }
   // Array literal → array of the (homogeneous) element type — nested objects
   // (`[{ sub: {…} }]`) synthesize an element struct; scalar-literal elements
@@ -784,8 +796,7 @@ function synthArrayElementType(
   // require EVERY element to be an object literal).
   if (elements.every((e) => e.kind === 'object')) {
     const first = elements[0] as Extract<ExprIR, { kind: 'object' }>
-    const nested = placeTypeName(first) ?? synthLiteralStructName(first.fields, structs, keys, inferField, isEnum)
-    return nested === null ? null : { kind: 'typeRef', name: nested, args: [] }
+    return literalStructType(first, structs, keys, inferField, isEnum)
   }
   // Array of scalar literals → scalar element (require homogeneous kind).
   const firstScalar = scalarLiteralType(elements[0]!)

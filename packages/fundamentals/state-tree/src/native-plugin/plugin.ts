@@ -4,11 +4,13 @@ import { emitKotlinModel, emitSwiftModel } from './emit'
 import { modelReceivers } from './receivers'
 import { modelOf, modelScope } from './types'
 import { modelStubs } from './stubs'
+
 /** `scope` with `member` as the one function or view that is looked at; the other functions are out of it. */
 const withMember = (scope: MemberEmitScope, member: DeclIR & { name: string }): MemberEmitScope => ({
   ...scope,
   declarations: [...scope.declarations.filter(decl => decl.kind !== 'function' && !('name' in decl && decl.name === member.name)), member],
 })
+
 const modelItem: ModuleItemEmitter = {
   after: 'models', legacyList: 'models', receivers: modelReceivers,
   typing: {
