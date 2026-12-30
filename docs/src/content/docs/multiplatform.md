@@ -1734,18 +1734,21 @@ instead. None is left out.
 What stops the build: a label on something other than a loop, `for await`, a
 generator, `delete` (keep the entries in a `Map`, and write
 `map.delete(key)`), a class or an `enum` inside a function, a `var` of a loop that is
-also used before the loop or in a block around it, an inner function that calls itself, an
+also used before the loop or in a block around it, an inner function that calls itself or
+that has a parameter with a default (`(n = 1) =>`) or a `...rest`, an
 object `...rest` in a pattern, a default in a pattern for a field that can be
-`null` (the web keeps the `null`; write `const a = o.a ?? 1`) or for a pattern
-in a pattern, a `for…of` over pairs, or with a
+`null` or whose type is not known (the web keeps the `null`; write
+`const a = o.a ?? 1`) or for a pattern in a pattern, a `for…of` over pairs, or with a
 pattern, whose body changes what it walks over (`list[i] = …` for the entry of
 this turn is fine), and `Object.is` with `0` or with two unknown numbers, because a whole
 number has no `-0` natively. A function that nothing on a platform calls only
 gives a warning.
 
 At component scope, `const [a, b] = xs()` reads each part where its name is
-used. Holes, rest, defaults and nested patterns warn by name there, and the
-declaration is skipped whole.
+used, with its default where it has one. An object `...rest`, a computed name, and
+a default that has to be worked out or belongs to a nested pattern warn by name
+there, and the declaration is skipped whole. At the top level of a file every
+pattern warns by name.
 (**Object** destructuring `const {a, b} = obj` DOES lower — body-local,
 component-param, and hook-result forms, e.g. `const { data } = useFetch(url)`;
 its non-simple component-scope shapes now warn loudly too, where they

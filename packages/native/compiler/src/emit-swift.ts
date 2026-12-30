@@ -3359,7 +3359,8 @@ function inlineValueConsts(expr: ExprIR): ExprIR {
       // `b * 10` with `b = a + 1` must inline to `(a + 1) * 10`, NOT
       // `a + 1 * 10`. Redundant parens on a bare literal/identifier are
       // harmless and compile fine.
-      const next = substituteIdentifier(cur, name, { kind: 'paren', inner: def })
+      const type = def.kind === 'object' ? _activeInferCtx.valueConsts.get(name) : undefined
+      const next = substituteIdentifier(cur, name, { kind: 'paren', inner: def, ...(type?.kind === 'typeRef' ? { type } : {}) })
       if (next !== null) cur = next
     }
     if (JSON.stringify(cur) === before) break
@@ -8252,7 +8253,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `(${fields})`
     }
     case 'paren':
-      return `(${emitSwiftExpr(e.inner, indent)})`
+      return e.type === undefined ? `(${emitSwiftExpr(e.inner, indent)})` : withExpectedType(e.type, () => `(${emitSwiftExpr(e.inner, indent)})`)
   }
 }
 

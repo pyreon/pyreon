@@ -79,8 +79,16 @@ describe('P1 — Swift optional-chain fix + batch-3 finds', () => {
       expect(r.code).toMatch(/__p\d+\.name/)
     }
   })
-  it('a destructured callback param the lowering does not cover (a default that is worked out) still warns NAMED on both targets', () => {
+  it('a default that is worked out is a variable of the call', () => {
     const src = A(`  const out = computed(() => items().map(({name = String(nums()[0])}: Item) => name).length)`)
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transform(src, { target })
+      expect(r.warnings.filter((w) => w.includes('callback parameter'))).toEqual([])
+      expect(r.code).toMatch(/va[lr] name = |let name = /)
+    }
+  })
+  it('a destructured callback param the lowering does not cover (the rest of the object) still warns NAMED on both targets', () => {
+    const src = A(`  const out = computed(() => items().map(({name, ...others}: Item) => name).length)`)
     expect(transform(src, { target: 'swift' }).warnings.some((w) => w.includes('destructured callback parameter'))).toBe(true)
     expect(transform(src, { target: 'kotlin' }).warnings.some((w) => w.includes('destructured callback parameter'))).toBe(true)
   })
