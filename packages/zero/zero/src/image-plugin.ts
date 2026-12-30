@@ -286,6 +286,7 @@ export function imagePlugin(config: ImagePluginConfig = {}): Plugin {
       const carried = resolved ? `${resolved.id}${query}` : id
 
       if (isSvgComponent) return `\0virtual:zero-svg:${carried}`
+
       return `\0virtual:zero-image:${carried}`
     },
 
@@ -320,20 +321,21 @@ export function imagePlugin(config: ImagePluginConfig = {}): Plugin {
 
         // Export as Pyreon component
         return `
-import { h } from '@pyreon/core'
+import { h, mergeProps } from '@pyreon/core'
 const _svg = ${JSON.stringify(svg)}
+const isLive = (props) =>
+  ['width', 'height', 'style'].some((name) => Object.getOwnPropertyDescriptor(props, name)?.get)
 export default function SvgComponent(props) {
-  const el = h('span', {
-    ...props,
+  const style = () => [
+    'display:inline-flex;align-items:center;justify-content:center',
+    props.width ? 'width:' + props.width + 'px' : '',
+    props.height ? 'height:' + props.height + 'px' : '',
+    props.style || '',
+  ].filter(Boolean).join(';')
+  return h('span', mergeProps(props, {
     dangerouslySetInnerHTML: { __html: _svg },
-    style: [
-      'display:inline-flex;align-items:center;justify-content:center',
-      props.width ? 'width:' + props.width + 'px' : '',
-      props.height ? 'height:' + props.height + 'px' : '',
-      props.style || '',
-    ].filter(Boolean).join(';'),
-  })
-  return el
+    style: isLive(props) ? style : style(),
+  }))
 }
 `
       }
@@ -361,6 +363,7 @@ export default function SvgComponent(props) {
           placeholderStrategy,
           placeholderSize,
         )
+
         return emitDescriptor(result)
       }
 

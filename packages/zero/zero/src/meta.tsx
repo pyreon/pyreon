@@ -10,6 +10,7 @@ import { extractLocaleFromPath } from './i18n-routing'
 import { registeredI18nConfig } from './i18n-routing-state'
 import { appAddress, pathInApp } from './join-base'
 import { ogImagePath } from './og-image-path'
+import { isLive } from './utils/is-live'
 
 // ─── Meta component ────────────────────────────────────────────────────────
 
@@ -140,7 +141,7 @@ export function Meta(props: MetaProps): VNodeChild {
   // context (isolated component tests), where auto-canonical simply
   // degrades to the prior no-canonical behaviour.
   let routeAccessor: (() => { path: string }) | null = null
-  if (props.autoCanonical !== false && props.origin && !props.canonical) {
+  if (props.autoCanonical !== false && props.origin) {
     try {
       routeAccessor = useRoute()
     } catch {
@@ -170,10 +171,15 @@ export function Meta(props: MetaProps): VNodeChild {
     return input
   }
 
-  // A getter runs again when a signal in it changes: a title or description
-  // that is an accessor, or the theme, which a favicon can follow.
-  const isLive = typeof props.title === 'function' || typeof props.description === 'function' || !!props.favicon
-  useHead(isLive ? build : build())
+  // `useHead` runs a function again when a signal in it changes: one that a prop
+  // reads, a title or description that is an accessor, or the theme, which a
+  // favicon can follow.
+  const canChange =
+    Object.keys(props).some((name) => name !== 'children' && isLive(props, name)) ||
+    typeof props.title === 'function' ||
+    typeof props.description === 'function' ||
+    !!props.favicon
+  useHead(canChange ? build : build())
 
   return props.children ?? null
 }
