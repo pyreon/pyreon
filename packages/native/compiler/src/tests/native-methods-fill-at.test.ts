@@ -16,9 +16,8 @@ import { transform } from '../index'
 import {
   isSwiftcAvailable,
   isKotlincAvailable,
-  isSwiftUIAvailable,
   validateSwift,
-  validateSwiftTypecheck,
+  validateSwiftWithStubs,
   validateKotlin,
 } from '../validate'
 
@@ -65,9 +64,10 @@ describe('JS .fill / .at → native idiom', () => {
 
   // Bisect-load-bearing: the OLD `Array(n).fill(0)` / `ids.at(i)` emit are
   // swiftc TYPE errors (no such members) — `-parse` does NOT catch them.
-  it.skipIf(!isSwiftUIAvailable())('emitted Swift TYPECHECKS against real SwiftUI', () => {
+  // The length goes through the runtime (`pyreonLength`), so the runtime's declarations are there too.
+  it.skipIf(!isSwiftcAvailable())('emitted Swift TYPECHECKS with the runtime', () => {
     const out = transform(SRC(COMPUTEDS), { target: 'swift' }).code
-    const r = validateSwiftTypecheck(out)
+    const r = validateSwiftWithStubs(out)
     expect(r.ok, r.error ?? '').toBe(true)
   })
 
