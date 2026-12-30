@@ -8,6 +8,7 @@ import { ErrorBoundary, Fragment, h, Show } from '@pyreon/core'
 import { _serverParts } from '@pyreon/core/internal'
 import { signal } from '@pyreon/reactivity'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHeadContext, HeadProvider, useHead, type UseHeadInput } from '../index'
 import { applyDocumentAttrs, renderWithHead } from '../ssr'
@@ -228,7 +229,7 @@ it('the only tag, removed by something else, takes no attribute of the first hea
 describe('what something else changes on the page', () => {
   const { documentElement: root } = document
   const page = (lang: string) => ({ ...PAGE, style: [{ children: 'p{}', media: 'all' }], htmlAttrs: { lang, class: 'light' } })
-  const style = () => document.head.querySelector('style') as HTMLStyleElement
+  const style = () => query(document.head, 'style')
   const now = () => [document.title, root.lang, [...root.classList].join(' '), style().media]
 
   const change = () => {
