@@ -80,7 +80,7 @@ export function c_includes(): string { return list2(1)?.includes(1) ? 'yes' : 'n
 // A function of the file handed on as a value.
 const h2 = (p: string): void => { seen = seen + p }
 function run3(f: (p: string) => void): void { f('b') }
-export function c_void_as_value(): string { const hs = [h2]; hs[0]!('a'); run3(h2); return seen }
+export function c_void_as_value(): string { seen = ''; const hs = [h2]; hs[0]!('a'); run3(h2); return seen }
 const k = (n: number): string => { switch (n) { case 1: return 'a'; default: return 'b' } }
 export function c_switch_as_value(): string { return [1, 2].map(k).join('') + run(k) }
 export function c_typed_as_value(): string { let f: ((n: number) => string) | undefined = fmt; const a = f ? f(3) : ''; f = undefined; return [1, 2].map(fmt).join(',') + run(fmt) + a + String(f === undefined) }

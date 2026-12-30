@@ -171,7 +171,7 @@ describe('an object has the type its places ask for', () => {
     const swift = emit(STATE, 'swift')
     for (const text of [
       'let t = Team(id: 1, name: name)', 'teams = (teams + [Team(id: 2, name: "two")])', 'mode = (mode == .grid ? .listView : .grid)',
-      'let first = Team(id: 3, name: "three")', 'shared.teams = [first, Team(id: 4, name: "four")]', 'shared.teams + [Team(id: 5, name: "five")])', '.shared.mode = PyreonStore_teams.shared.teams.count > 2 ? .listView : .grid', '.shared.mode = (PyreonStore_teams.shared.mode == .grid ? .listView : .grid)', 'var lead: Team? = Team(id: 1, name: "lead")', 'var best: Team { (Team(id: 1, name: "best")) }', 'var mode: Mode = .grid', '{ n in "n" + String(n) }', '{ n in "m" + String(n) + String(count) }', '{ n in "x" + String(n) + String(count) }',
+      'let first = Team(id: 3, name: "three")', 'shared.teams = [first, Team(id: 4, name: "four")]', 'shared.teams + [Team(id: 5, name: "five")])', '.shared.mode = PyreonStore_teams.shared.teams.count > 2 ? .listView : .grid', '.shared.mode = (PyreonStore_teams.shared.mode == .grid ? .listView : .grid)', 'var lead: Team? = Team(id: 1, name: "lead")', 'var best: Team { (Team(id: 1, name: "best")) }', 'var mode: Mode = .grid', '{ n in "n" + String(n) }', '{ [self] n in "m" + String(n) + String(count) }', '{ [self] n in "x" + String(n) + String(count) }',
     ]) expect(swift).toContain(text)
     const kotlin = emit(STATE, 'kotlin')
     for (const text of [

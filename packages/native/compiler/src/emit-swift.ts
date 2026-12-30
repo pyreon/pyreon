@@ -384,6 +384,7 @@ import { collectionWriteError, collectionWrittenLets, describeAccess, judgedColl
 import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { SWIFTUI_VIEW_MEMBERS } from './swiftui-view-members'
 import { keepsUntypedCall } from './untyped-call'
+import { memberNames, selfCapture } from './closure-self'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -2347,6 +2348,8 @@ let _propSeedInits: Map<string, string> = new Map()
  * never fire on an ordinary component whose prop happens to share a name
  * with one of its signals. */
 let _activeMemberReceiver: string | undefined
+/** The names through which a store or a model reads its members, while its class is written. */
+let _classMemberNames: ReadonlySet<string> = new Set()
 
 /**
  * Emit a Swift `enum X: String { case a, b, c }`. The `: String` raw-
@@ -5776,12 +5779,14 @@ function swiftTimerCall(e: Extract<ExprIR, { kind: 'call' }>, indent: number): s
       `${name}(fn, ms, …args): the extra arguments (which the web passes to the callback) have no native lowering — they are dropped. Close over the values in the callback instead.`,
     )
   }
+  const kept = selfCapture(cb, _classMemberNames, ownerHere)
+  const keptIn = kept === '' ? '' : `${kept}in `
   const closure =
     cb.kind === 'arrow'
       ? emitSwiftExpr(withoutResult(cb), indent)
       : cb.kind === 'identifier'
-        ? `{ ${swiftIdent(cb.name)}() }`
-        : `{ ${emitSwiftExpr(cb, indent)}() }`
+        ? `{ ${keptIn}${swiftIdent(cb.name)}() }`
+        : `{ ${keptIn}${emitSwiftExpr(cb, indent)}() }`
   const ms = e.args[1] === undefined ? '0' : emitSwiftExpr(e.args[1], indent)
 
   return `PyreonTimers.${name}(${ms}, ${closure})`
@@ -8461,6 +8466,8 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   const savedShadow = _moduleStateShadow
   const savedModuleFunctions = _scopeModuleFunctions
   const savedMembers = _activeMemberPropNames
+  const savedClass = _classMemberNames
+  _classMemberNames = memberNames(scope)
   const decls = [...scope.declarations]
   _moduleStateShadow = namesDeclared(scope)
   const inference = buildInferenceCtx(
@@ -8504,6 +8511,7 @@ function swiftMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
     _moduleStateShadow = savedShadow
     _scopeModuleFunctions = savedModuleFunctions
     _activeMemberPropNames = savedMembers
+    _classMemberNames = savedClass
   }
 }
 
@@ -13808,6 +13816,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
       // `let f = { r in … }` cannot infer its param types at all.
       const standaloneClosure = _typedClosureLet
       _typedClosureLet = false
+      const kept = selfCapture(e, _classMemberNames, ownerHere)
       const swiftClosureParams = (): string => {
         const types = e.paramTypes
         if (
@@ -13817,10 +13826,10 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
           types.length === e.params.length &&
           types.every((t) => t !== undefined && t.kind !== 'unknown')
         ) {
-          return `(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})${returnClause()}`
+          return `${kept}(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})${returnClause()}`
         }
 
-        return `${e.params.map(swiftIdent).join(', ')}${swiftCaseClause(e.returnAnnot, e.stmts !== undefined && e.stmts.length > 0 ? returnExprs(e.stmts) : [e.body])}`
+        return `${kept}${e.params.map(swiftIdent).join(', ')}${swiftCaseClause(e.returnAnnot, e.stmts !== undefined && e.stmts.length > 0 ? returnExprs(e.stmts) : [e.body])}`
       }
       // A standalone closure's declared return type (`const top = (): It | undefined => pool[0]`) is its type: inferred
       // from the body alone it was `It`, and a later `top() !== undefined` / `top()!` did not build.
@@ -13828,7 +13837,7 @@ function emitSwiftArrowBody(e: Extract<ExprIR, { kind: 'arrow' }>, indent: numbe
         const r = e.returnAnnot
         return standaloneClosure && r !== undefined && r.kind !== 'unknown' ? ` -> ${swiftType(r)}` : ''
       }
-      const typedNoParams = (): string | undefined => (standaloneClosure && e.params.length === 0 && returnClause() !== '' ? `()${returnClause()} in ` : undefined)
+      const typedNoParams = (): string | undefined => (standaloneClosure && e.params.length === 0 && returnClause() !== '' ? `${kept}()${returnClause()} in ` : kept === '' ? undefined : `${kept}in `)
       if (e.stmts !== undefined && e.stmts.length > 0) {
         const inlined = inlineValueConstsInStmts(e.stmts)
         // Bind ANNOTATED closure params into both ctxs — the body's
@@ -13965,6 +13974,7 @@ function resetSwiftEmitState(): void {
   _propSeededSignals = new Set()
   _propSeedInits = new Map()
   _activeMemberReceiver = undefined
+  _classMemberNames = new Set()
   _activePropsParamName = undefined
   _typedClosureLet = false
   _activeSynth = undefined
