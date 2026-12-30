@@ -8,7 +8,7 @@
  */
 import type { Parts } from './adapters/host-paths'
 import { ANY_SEGMENT, common, globOf, globParts, isWildcard, NAMES, ONE, urlKinds } from './adapters/host-paths'
-import { keySegments, matchesRouteGlob, rulesWithKey } from './route-globs'
+import { keySegments, matchesRouteGlob, ruleSpecificity, rulesWithKey } from './route-globs'
 import type { RouteRule, RouteRules } from './route-modes'
 import { ruleKeyProblems } from './rule-keys'
 
@@ -76,9 +76,31 @@ function unclearPages(winner: Parts, other: Parts): { pages: Pattern[]; clear: P
 
 const textOf = (value: unknown): string => JSON.stringify([value].flat().sort())
 
+/** One key with its value, as text. */
+interface Rule extends Pattern {
+  written: string
+  text: string
+}
+
+/** The keys that say something about `key`, the one that decides first. */
+const rankedRules = (rules: RouteRules | undefined, key: RuleKey): Rule[] =>
+  rulesWithKey(rules, key).map(({ glob, value }) => ({ ...readKey(glob), written: glob, text: textOf(value) }))
+
+/** Two keys for the same pages, as `/docs` and `/docs/` or `/café` and `/caf%C3%A9`, with a different value. Exported for the tests. */
+export function doubledKeys(rules: RouteRules | undefined, key: RuleKey): [first: string, other: string][] {
+  const ranked = rankedRules(rules, key)
+
+  return ranked.flatMap((first, i) =>
+    ranked
+      .slice(i + 1)
+      .filter((other) => first.text !== other.text && ruleSpecificity(first.glob) === ruleSpecificity(other.glob) && isInside(first, other) && isInside(other, first))
+      .map((other): [string, string] => [first.written, other.written]),
+  )
+}
+
 /** Exported for the tests. */
 export function ruleConflicts(rules: RouteRules | undefined, key: RuleKey): RuleConflict[] {
-  const ranked = rulesWithKey(rules, key).map(({ glob, value }) => ({ ...readKey(glob), written: glob, text: textOf(value) }))
+  const ranked = rankedRules(rules, key)
 
   return ranked.flatMap((winner, i) =>
     ranked.slice(i + 1).flatMap((other): RuleConflict[] => {
@@ -95,18 +117,24 @@ export function ruleConflicts(rules: RouteRules | undefined, key: RuleKey): Rule
   )
 }
 
+const named = (glob: string): string => `\`routeRules[${JSON.stringify(glob)}]\``
+
+const doubledSentence = (key: RuleKey, first: string, other: string): string =>
+  `${named(first)} and ${named(other)} are for the same pages and have a different \`${key}\`. ${PROTECTS[key] ? '' : 'The first one decides. '}Keep one of them.`
+
 function sentence({ key, winner, other, shared, page }: RuleConflict): string {
-  const [one, two] = [winner, other].map((glob) => `\`routeRules[${JSON.stringify(glob)}]\``)
   const lines = shared.map((glob) => `\`${JSON.stringify(glob)}: { ${key}: … }\``).join(' and ')
 
   return (
-    `${one} and ${two} have a different \`${key}\`, and both are for ${page}. ` +
+    `${named(winner)} and ${named(other)} have a different \`${key}\`, and both are for ${page}. ` +
     (PROTECTS[key] ? `Say which one is right for the pages they share: add ${lines}.` : `The first one decides there. Add ${lines} to say it yourself.`)
   )
 }
 
 const sentences = (rules: RouteRules | undefined, protects: boolean): string[] =>
-  (Object.keys(PROTECTS) as RuleKey[]).filter((key) => PROTECTS[key] === protects).flatMap((key) => ruleConflicts(rules, key).map(sentence))
+  (Object.keys(PROTECTS) as RuleKey[])
+    .filter((key) => PROTECTS[key] === protects)
+    .flatMap((key) => [...doubledKeys(rules, key).map(([first, other]) => doubledSentence(key, first, other)), ...ruleConflicts(rules, key).map(sentence)])
 
 /** What has to change in the keys before anything is built or served. A key that means nothing yet is not compared. */
 export function ruleProblems(rules: RouteRules | undefined): string[] {
