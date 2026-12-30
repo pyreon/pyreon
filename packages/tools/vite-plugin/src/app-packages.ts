@@ -1,6 +1,7 @@
 /** The packages that an app has: the ones it lists, the `@pyreon/*` ones it finds without that, and all that these bring along. */
 import { readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import type { Environment } from 'vite'
 import { appFolder } from './installed-packages'
 import { bareSpecifierPackage } from './optional-peers'
 import { dependencyNames, findInDependencies, type FoundPackage, packageDir, readPackageJson } from './project-files'
@@ -61,6 +62,13 @@ export function pyreonFolders(packages: readonly FoundPackage[]): Map<string, st
   }
 
   return folders
+}
+
+/** Whether `importer` is a file that Vite bundled ahead, or the library's own file that Vite made it from and asks for. */
+export function isBundledAhead(env: Environment | undefined, importer: string): boolean {
+  const optimizer = env?.mode === 'dev' ? env.depsOptimizer : undefined
+
+  return optimizer !== undefined && (optimizer.isOptimizedDepFile(importer) || optimizer.metadata.depInfoList.some(({ src }) => src === importer))
 }
 
 /**

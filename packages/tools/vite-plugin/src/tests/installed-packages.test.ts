@@ -97,14 +97,31 @@ describe.each([['pnpm', '.pnpm'], ["Bun's isolated install", '.bun']])('with %s'
   it('a file that Vite bundled ahead finds what a library inside it brought', async () => {
     const plugin = pyreon()
     ;(plugin.config as unknown as (user: UserConfig, env: { command: string }) => void)({ root: top }, { command: 'serve' })
-    const context = { resolve: (_id: string, from: string) => ({ id: from }) }
-    const askedFrom = async (importer: string): Promise<string | undefined> =>
-      (await (plugin.resolveId as unknown as (this: object, id: string, from: string, how: object) => Promise<{ id: string } | null | undefined>).call(context, '@pyreon/dnd', importer, {}))?.id
+    const ui = join(home('@acme/ui'), '@acme/ui/index.js')
+    const board = join(home('@acme/board'), '@acme/board/index.js')
+    const shared = join(top, 'node_modules/.vite/deps/shared.js')
+    const app = join(top, 'src/app.tsx')
+    const depsOptimizer = {
+      isOptimizedDepFile: (file: string) => file.startsWith(dirname(shared)),
+      metadata: { depInfoList: [{ file: join(dirname(shared), '@acme_ui.js'), src: ui }, { file: join(dirname(shared), '@acme_board.js'), src: board }, { file: shared }] },
+    }
+    const askedFrom = async (importer: string, environment?: object): Promise<string | undefined> => {
+      const context = { environment, resolve: (_id: string, from: string) => ({ id: from }) }
+      const resolveId = plugin.resolveId as unknown as (this: object, id: string, from: string, how: object) => Promise<{ id: string } | null | undefined>
+
+      return (await resolveId.call(context, '@pyreon/dnd', importer, {}))?.id
+    }
+    const browser = { mode: 'dev', depsOptimizer }
     const inStore = join(home('@pyreon/dnd'), '@pyreon/dnd/package.json')
-    expect(await askedFrom(join(top, 'node_modules/.vite/deps/shared.js'))).toBe(inStore)
-    expect(await askedFrom(join(home('@acme/ui'), '@acme/ui/index.js'))).toBe(inStore)
-    // The library itself sees it, and for a file of the app a build would not find it either.
-    expect(await askedFrom(join(home('@acme/board'), '@acme/board/index.js'))).toBeUndefined()
-    expect(await askedFrom(join(top, 'src/app.tsx'))).toBeUndefined()
+    // What two libraries share, and the file of a library that Vite asks from in place of the bundled one.
+    expect(await askedFrom(shared, browser)).toBe(inStore)
+    expect(await askedFrom(ui, browser)).toBe(inStore)
+    // This library sees it itself.
+    expect(await askedFrom(board, browser)).toBeUndefined()
+    // A build does not find it for these either: a file of the app, and an installed one that is not bundled ahead.
+    expect(await askedFrom(app, browser)).toBeUndefined()
+    expect(await askedFrom(join(dirname(ui), 'server.js'), browser)).toBeUndefined()
+    // The server's environment bundles nothing ahead, and neither does a build.
+    for (const environment of [{ mode: 'dev' }, { mode: 'build' }, undefined]) expect(await askedFrom(ui, environment)).toBeUndefined()
   })
 })

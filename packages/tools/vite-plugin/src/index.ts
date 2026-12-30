@@ -60,9 +60,8 @@ import {
 } from './compat-aliases'
 import { _handleSsrRequest, askedAddress, withoutBase } from './dev-ssr'
 import { _isTruthyEnv } from './env'
-import { appPackages, broughtAlong, installedPyreonPackages, pyreonFolders } from './app-packages'
+import { appPackages, broughtAlong, installedPyreonPackages, isBundledAhead, pyreonFolders } from './app-packages'
 import { clientCommonjs } from './client-commonjs'
-import { isInstalled } from './installed-packages'
 import { linkedSource, linkedSourcePlugin, mayHaveModuleUrl } from './linked-source'
 import { type CompatPackages, compatPackages, requireToImport } from './compat-libraries'
 import { compatAttributeEdits, foldNodeEnvProduction } from './ast-rewrite'
@@ -1118,8 +1117,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         }
 
         const own = await linked.resolve(this, id, importer, how)
-        const ahead = env?.mode === 'dev' && env.depsOptimizer?.isOptimizedDepFile(importer ?? '')
-        if (own || !importer || !(ahead || isInstalled(importer))) return own
+        if (own || !importer || !isBundledAhead(env, importer)) return own
         const dir = broughtAlong(id, importer, installedIn)
 
         return dir ? this.resolve(id, pathJoin(dir, 'package.json'), { ...how, skipSelf: true }) : own
