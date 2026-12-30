@@ -1327,6 +1327,13 @@ async function withPrerenderTimeout<T>(page: string, render: Promise<T>): Promis
   }
 }
 
+/** Only a `_404.tsx` above the file gives it content. An address below another one gets that page when the app starts. */
+function warnIfNotFoundFileIsEmpty(page: string, isEmpty: boolean | undefined): void {
+  if (!isEmpty) return
+  // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- a message of the build
+  console.warn(`[zero:ssg] ${page} has no content: every \`_404.tsx\` stands in a folder below. Put one in the root of the routes, or most missing addresses show an empty page.`)
+}
+
 // `injectIntoTemplate` is imported from `./ssr-build-shared` — single
 // source of truth for the placeholder-or-fallback HTML injection rules,
 // shared with the SSR/ISR plugin so the same head/body/scripts pipeline
@@ -2286,10 +2293,7 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
                 await mkdir(join(distDir, locale), { recursive: true })
               }
               await writeFile(filePath, html, 'utf-8')
-              if (result.isEmpty) {
-                // pyreon-lint-disable-next-line pyreon/dev-guard-warnings -- a message of the build
-                console.warn(`[zero:ssg] ${page} has no content: every \`_404.tsx\` stands in a folder below. Put one in the root of the routes, or most missing addresses show an empty page.`)
-              }
+              warnIfNotFoundFileIsEmpty(page, result.isEmpty)
               emitted404Count++
               // M2.3 — track per-locale 404 emits.
               if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('ssg.404Emit')
