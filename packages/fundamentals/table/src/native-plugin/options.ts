@@ -30,7 +30,7 @@ export interface TableColumnPayload {
 export type ColumnPart =
   | { readonly kind: 'column'; readonly id: ExprIR; readonly accessor?: TableOption }
   /** `isAdmin ? [{ id: 'email' }] : []` */
-  | { readonly kind: 'when'; readonly cond: ExprIR; readonly then: readonly ColumnPart[]; readonly otherwise: readonly ColumnPart[] }
+  | { readonly kind: 'when'; readonly cond: ExprIR; readonly columns: readonly ColumnPart[]; readonly otherwise: readonly ColumnPart[] }
   /** `ids.map((id, index) => ({ id }))` */
   | { readonly kind: 'each'; readonly list: ExprIR; readonly params: readonly string[]; readonly columns: readonly ColumnPart[] }
   /** The parameters of a function of the file, called with values that the source does not give. */
@@ -74,6 +74,7 @@ function pick(options: ExprIR, option: Option): ExprIR | undefined {
   if (JSON.stringify(then) === JSON.stringify(otherwise)) return then
   const nothing: ExprIR = option === 'pageSize' ? { kind: 'literal', value: 0 } : { kind: 'array', elements: [] }
 
+  // oxlint-disable-next-line unicorn/no-thenable -- the compiler's own node of a ternary
   return { kind: 'ternary', cond: options.cond, then: then ?? nothing, otherwise: otherwise ?? nothing }
 }
 
@@ -109,19 +110,24 @@ function columnParts(list: ExprIR, source: Source, bound: readonly string[] = []
   const known = read(list, bound)
   if (isNothing(known)) return []
   if (known.kind === 'array') return known.elements.flatMap((e) => (e.kind === 'spread' ? parts(e.argument) : column(e, source, bound)))
-  if (known.kind === 'ternary') return [{ kind: 'when', cond: known.cond, then: parts(known.then), otherwise: parts(known.otherwise) }]
+  if (known.kind === 'ternary') return [{ kind: 'when', cond: known.cond, columns: parts(known.then), otherwise: parts(known.otherwise) }]
   if (known.kind === 'call' && known.callee.kind === 'arrow') return [{ kind: 'with', names: known.callee.params, values: known.args, columns: parts(known.callee.body, [...bound, ...known.callee.params]) }]
-  if (known.kind === 'call' && known.callee.kind === 'member') {
-    const { object, property } = known.callee
-    const [given] = known.args
-    if (property === 'filter' && given?.kind === 'identifier' && given.name === 'Boolean') return parts(object)
-    if (property === 'concat') return [object, ...known.args].flatMap((e) => parts(e))
-    const each = property === 'map' && given !== undefined ? read(given, bound) : undefined
-    const made = each?.kind === 'arrow' ? (each.stmts === undefined ? each.body : returnedValue(each.stmts)) : undefined
-    if (each?.kind === 'arrow' && made !== undefined) return [{ kind: 'each', list: object, params: each.params, columns: column(made, source, [...bound, ...each.params]) }]
-  }
 
-  return refuse(list, '`columns` is not a list that the source gives: write the columns, or give them with `map` over a list of your own')
+  return methodParts(known, source, bound) ?? refuse(list, '`columns` is not a list that the source gives: write the columns, or give them with `map` over a list of your own')
+}
+
+/** The columns that a method of a list gives (`ids.map((id) => ({ id }))`), as parts. */
+function methodParts(call: ExprIR, source: Source, bound: readonly string[]): readonly ColumnPart[] | undefined {
+  if (call.kind !== 'call' || call.callee.kind !== 'member') return undefined
+  const { object, property } = call.callee
+  const [given] = call.args
+  if (property === 'filter' && given?.kind === 'identifier' && given.name === 'Boolean') return columnParts(object, source, bound)
+  if (property === 'concat') return [object, ...call.args].flatMap((e) => columnParts(e, source, bound))
+  const each = property === 'map' && given !== undefined ? source.read(given, bound) : undefined
+  if (each?.kind !== 'arrow') return undefined
+  const made = each.stmts === undefined ? each.body : returnedValue(each.stmts)
+
+  return made === undefined ? undefined : [{ kind: 'each', list: object, params: each.params, columns: column(made, source, [...bound, ...each.params]) }]
 }
 
 /** One entry of a list of columns. */
@@ -130,8 +136,8 @@ function column(entry: ExprIR, source: Source, bound: readonly string[]): readon
   const known = read(entry, bound)
   // `isAdmin && { id: 'email' }` in a list that ends with `.filter(Boolean)`.
   if (isAbsent(known)) return []
-  if (known.kind === 'logical' && known.op === '&&') return [{ kind: 'when', cond: known.left, then: column(known.right, source, bound), otherwise: [] }]
-  if (known.kind === 'ternary') return [{ kind: 'when', cond: known.cond, then: column(known.then, source, bound), otherwise: column(known.otherwise, source, bound) }]
+  if (known.kind === 'logical' && known.op === '&&') return [{ kind: 'when', cond: known.left, columns: column(known.right, source, bound), otherwise: [] }]
+  if (known.kind === 'ternary') return [{ kind: 'when', cond: known.cond, columns: column(known.then, source, bound), otherwise: column(known.otherwise, source, bound) }]
   if (known.kind === 'call' && known.callee.kind === 'arrow') {
     const { params, body } = known.callee
 

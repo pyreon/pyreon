@@ -119,167 +119,179 @@ export function returnedValue(stmts: readonly StatementIR[]): ExprIR | undefined
   return first.kind !== 'let' || body === undefined ? undefined : given([[first.name, first.expr]], body)
 }
 
-export function writtenValues({ components, helperFns, moduleDecls, others, imported, exported }: WrittenSources): WrittenValues {
+/** One reading of a file: what it asks, and what it has read. */
+interface Reading {
+  readonly file: WrittenSources
   /** The declarations read, with the list that holds each. */
-  const read = new Map<object, object[]>()
-  const everything = (): readonly unknown[] => [...components.flatMap((c) => [c.returnExpr, ...c.decls]), ...helperFns, ...moduleDecls, ...others]
+  readonly read: Map<object, object[]>
+  readonly valueOf: (e: ExprIR, component: ComponentIR, bound?: readonly string[]) => ExprIR
+}
 
-  /** Stops the build when `value`, written outside `component`, reads a name that the component has another one of. */
-  const checkHidden = (at: ExprIR, name: string, value: ExprIR | readonly StatementIR[], component: ComponentIR, own: readonly string[]): void => {
-    const hidden = hiddenName(value, component, own)
-    if (hidden === undefined) return
-    throw thrownIn(at, new Error(`[Pyreon] \`${name}\` reads \`${hidden}\` of the file, and the component \`${component.name}\` has another \`${hidden}\`. Its value is written into the component on iOS and Android, so rename one of the two.`))
+const everythingIn = ({ components, helperFns, moduleDecls, others }: WrittenSources): readonly unknown[] => [
+  ...components.flatMap((c) => [c.returnExpr, ...c.decls]),
+  ...helperFns,
+  ...moduleDecls,
+  ...others,
+]
+
+/** Stops the build when `value`, written outside `component`, reads a name that the component has another one of. */
+function checkHidden(at: ExprIR, name: string, value: ExprIR | readonly StatementIR[], component: ComponentIR, own: readonly string[]): void {
+  const hidden = hiddenName(value, component, own)
+  if (hidden === undefined) return
+  throw thrownIn(at, new Error(`[Pyreon] \`${name}\` reads \`${hidden}\` of the file, and the component \`${component.name}\` has another \`${hidden}\`. Its value is written into the component on iOS and Android, so rename one of the two.`))
+}
+
+/** Stops the build when `value`, written in another file, reads a name that only that file has. */
+function checkImported({ imported }: WrittenSources, at: ExprIR, name: string, value: ExprIR | readonly StatementIR[], own: readonly string[]): void {
+  const here = new Set([...imported.helperFns, ...imported.moduleDecls].map((d) => d.name))
+  walkScoped(value, own, (e, isBound) => {
+    if (e.kind !== 'identifier' || bindingOf(e)?.kind !== 'app' || isBound(e.name) || here.has(e.name)) return false
+    throw thrownIn(at, new Error(`[Pyreon] \`${name}\` is declared in another file and reads \`${e.name}\` of that file. Its value is written into this file on iOS and Android, so import \`${e.name}\` here as well, or declare \`${name}\` in this file.`))
+  })
+}
+
+/** The value of the constant `name`, when the source gives it. */
+function constant({ file, read }: Reading, at: ExprIR, name: string, component: ComponentIR): ExprIR | undefined {
+  if (component.props.some((p) => p.name === name)) return undefined
+  const own = component.decls.find((d) => 'name' in d && d.name === name)
+  if (own !== undefined) {
+    if (own.kind !== 'value' || changes([component.decls, component.returnExpr], name)) return undefined
+    read.set(own, component.decls)
+
+    return cloneIr(own.expr)
   }
+  const { moduleDecls, imported } = file
+  const list = moduleDecls.some((d) => d.name === name) ? moduleDecls : imported.moduleDecls
+  const decl = list.find((d) => d.name === name)
+  if (decl === undefined || decl.mutable || decl.reactive !== undefined || changes(everythingIn(file), name)) return undefined
+  checkHidden(at, name, decl.initial, component, [])
+  if (list === moduleDecls) read.set(decl, moduleDecls)
+  else checkImported(file, at, name, decl.initial, [])
 
-  /** Stops the build when `value`, written in another file, reads a name that only that file has. */
-  const checkImported = (at: ExprIR, name: string, value: ExprIR | readonly StatementIR[], own: readonly string[]): void => {
-    const here = new Set([...imported.helperFns, ...imported.moduleDecls].map((d) => d.name))
-    walkScoped(value, own, (e, isBound) => {
-      if (e.kind !== 'identifier' || bindingOf(e)?.kind !== 'app' || isBound(e.name) || here.has(e.name)) return false
-      throw thrownIn(at, new Error(`[Pyreon] \`${name}\` is declared in another file and reads \`${e.name}\` of that file. Its value is written into this file on iOS and Android, so import \`${e.name}\` here as well, or declare \`${name}\` in this file.`))
-    })
+  return cloneIr(decl.initial)
+}
+
+function withExpressionBody(fn: ArrowExpr): ArrowExpr | undefined {
+  if (fn.async === true) return undefined
+  if (fn.stmts === undefined) return fn
+  const body = returnedValue(fn.stmts)
+
+  return body === undefined ? undefined : { kind: 'arrow', params: fn.params, body }
+}
+
+/** The function that `callee` is, as an arrow whose body is an expression. */
+function functionOf(reading: Reading, callee: ExprIR, component: ComponentIR, bound: readonly string[]): ArrowExpr | undefined {
+  if (callee.kind === 'paren') return functionOf(reading, callee.inner, component, bound)
+  if (callee.kind === 'arrow') return withExpressionBody(callee)
+  if (callee.kind !== 'identifier' || bound.includes(callee.name)) return undefined
+  const { file, read } = reading
+  const own = component.decls.find((d): d is FunctionDecl => d.kind === 'function' && d.name === callee.name)
+  const fn = own ?? [...file.helperFns, ...file.imported.helperFns].find((h) => h.name === callee.name)
+  if (fn === undefined) {
+    const value = constant(reading, callee, callee.name, component)
+
+    return value?.kind === 'arrow' ? withExpressionBody(value) : undefined
   }
+  const body = fn.async === true ? undefined : returnedValue(cloneIr(fn.body))
+  if (body === undefined) return undefined
+  const params = fn.params.map((p) => p.name)
+  if (own === undefined) checkHidden(callee, fn.name, fn.body, component, params)
+  if (own !== undefined || file.helperFns.includes(fn)) read.set(fn, own === undefined ? file.helperFns : component.decls)
+  else checkImported(file, callee, fn.name, fn.body, params)
 
-  /** The value of the constant `name`, when the source gives it. */
-  const constant = (at: ExprIR, name: string, component: ComponentIR): ExprIR | undefined => {
-    if (component.props.some((p) => p.name === name)) return undefined
-    const own = component.decls.find((d) => 'name' in d && d.name === name)
-    if (own !== undefined) {
-      if (own.kind !== 'value' || changes([component.decls, component.returnExpr], name)) return undefined
-      read.set(own, component.decls)
+  return { kind: 'arrow', params, body }
+}
 
-      return cloneIr(own.expr)
+/** `{ ...a, id: 'x' }` as one object, or as a ternary between two of them where a spread depends on a condition. */
+function merged(reading: Reading, e: ObjectExpr, component: ComponentIR, bound: readonly string[]): ExprIR {
+  const spreads = e.spreads ?? []
+  const fields = new Map<string, ExprIR>()
+  const add = (from: number): void => {
+    for (const f of e.fields) if ((f.afterSpreads ?? spreads.length) === from) fields.set(f.name, f.value)
+  }
+  for (const [i, spread] of spreads.entries()) {
+    add(i)
+    const value = reading.valueOf(spread, component, bound)
+    const choice = value.kind === 'logical' && value.op === '&&' ? { cond: value.left, then: value.right, otherwise: NOTHING } : value
+    if ('cond' in choice && 'otherwise' in choice) {
+      const branch = (x: ExprIR): ExprIR => merged(reading, { ...cloneIr(e), spreads: spreads.map((s, at) => (at === i ? x : cloneIr(s))) }, component, bound)
+
+      return { kind: 'ternary', cond: choice.cond, then: branch(choice.then), otherwise: branch(choice.otherwise) }
     }
-    const list = moduleDecls.some((d) => d.name === name) ? moduleDecls : imported.moduleDecls
-    const decl = list.find((d) => d.name === name)
-    if (decl === undefined || decl.mutable || decl.reactive !== undefined || changes(everything(), name)) return undefined
-    checkHidden(at, name, decl.initial, component, [])
-    if (list === moduleDecls) read.set(decl, moduleDecls)
-    else checkImported(at, name, decl.initial, [])
-
-    return cloneIr(decl.initial)
+    if (isNothing(value)) continue
+    if (value.kind !== 'object' || value.spreads !== undefined) return e
+    for (const f of value.fields) fields.set(f.name, f.value)
   }
+  add(spreads.length)
 
-  /** The function that `callee` is, as an arrow whose body is an expression. */
-  const functionOf = (callee: ExprIR, component: ComponentIR, bound: readonly string[]): ArrowExpr | undefined => {
-    if (callee.kind === 'paren') return functionOf(callee.inner, component, bound)
-    if (callee.kind === 'arrow') return withExpressionBody(callee)
-    if (callee.kind !== 'identifier' || bound.includes(callee.name)) return undefined
-    const own = component.decls.find((d): d is FunctionDecl => d.kind === 'function' && d.name === callee.name)
-    const fn = own ?? helperFns.find((h) => h.name === callee.name) ?? imported.helperFns.find((h) => h.name === callee.name)
-    if (fn === undefined) {
-      const value = constant(callee, callee.name, component)
+  return { kind: 'object', fields: [...fields].map(([name, value]) => ({ name, value })) }
+}
 
-      return value?.kind === 'arrow' ? withExpressionBody(value) : undefined
+function valueAt(reading: Reading, e: ExprIR, component: ComponentIR, bound: readonly string[]): ExprIR {
+  const { valueOf } = reading
+  if (e.kind === 'paren') return valueOf(e.inner, component, bound)
+  if (e.kind === 'identifier') {
+    const value = bound.includes(e.name) ? undefined : constant(reading, e, e.name, component)
+
+    return value === undefined ? e : valueOf(value, component)
+  }
+  if (e.kind === 'member') {
+    const object = valueOf(e.object, component, bound)
+    const field = object.kind === 'object' && object.spreads === undefined ? object.fields.findLast((f) => f.name === e.property) : undefined
+
+    return field === undefined ? e : valueOf(field.value, component, bound)
+  }
+  if (e.kind === 'object') {
+    if (partial.has(e)) throw thrownIn(e, new Error('[Pyreon] This object is read when the app is built for iOS and Android, and one of its keys is only known when the app runs, or is a getter or a number. Write a plain key.'))
+
+    return e.spreads === undefined ? e : merged(reading, e, component, bound)
+  }
+  if (e.kind === 'array') return { ...e, elements: e.elements.flatMap((x) => (x.kind === 'spread' ? spreadOf(valueOf(x.argument, component, bound)) : [x])) }
+  if (e.kind !== 'call') return e
+  const fn = functionOf(reading, e.callee, component, bound)
+  if (fn === undefined || e.args.some((a) => a.kind === 'spread')) return e
+  const value = given(
+    fn.params.map((name, i) => [name, valueOf(e.args[i] ?? NOTHING, component, bound)]),
+    fn.body,
+  )
+
+  return value.kind === 'call' && value.callee.kind === 'arrow' ? value : valueOf(value, component, bound)
+}
+
+/** `...value` in a list: the elements, where the source gives them. */
+const spreadOf = (value: ExprIR): ExprIR[] => (value.kind === 'array' ? value.elements : [{ kind: 'spread', argument: value }])
+
+function settle({ file, read }: Reading): void {
+  // One declaration can be read by another only, so a round that leaves one out is followed by another round.
+  for (let isDone = false; !isDone; ) {
+    isDone = true
+    for (const [decl, list] of read) {
+      const { name } = decl as { name: string }
+      const isOfFile = list === file.moduleDecls || list === file.helperFns
+      if ((isOfFile && file.exported.has(name)) || everythingIn(file).some((part) => part !== decl && namedIn(part, name) !== undefined)) continue
+      list.splice(list.indexOf(decl), 1)
+      read.delete(decl)
+      isDone = false
     }
-    const body = fn.async === true ? undefined : returnedValue(cloneIr(fn.body))
-    if (body === undefined) return undefined
-    const params = fn.params.map((p) => p.name)
-    if (own === undefined) checkHidden(callee, fn.name, fn.body, component, params)
-    if (own !== undefined || helperFns.includes(fn)) read.set(fn, own === undefined ? helperFns : component.decls)
-    else checkImported(callee, fn.name, fn.body, params)
-
-    return { kind: 'arrow', params, body }
   }
+}
 
-  const withExpressionBody = (fn: ArrowExpr): ArrowExpr | undefined => {
-    if (fn.async === true) return undefined
-    if (fn.stmts === undefined) return fn
-    const body = returnedValue(fn.stmts)
-
-    return body === undefined ? undefined : { kind: 'arrow', params: fn.params, body }
-  }
-
-  /** `{ ...a, id: 'x' }` as one object, or as a ternary between two of them where a spread depends on a condition. */
-  const merged = (e: ObjectExpr, component: ComponentIR, bound: readonly string[]): ExprIR => {
-    const spreads = e.spreads ?? []
-    const fields = new Map<string, ExprIR>()
-    const add = (from: number): void => {
-      for (const f of e.fields) if ((f.afterSpreads ?? spreads.length) === from) fields.set(f.name, f.value)
-    }
-    for (const [i, spread] of spreads.entries()) {
-      add(i)
-      const value = valueOf(spread, component, bound)
-      const choice = value.kind === 'logical' && value.op === '&&' ? { cond: value.left, then: value.right, otherwise: NOTHING } : value
-      if ('cond' in choice && 'otherwise' in choice) {
-        const branch = (x: ExprIR): ExprIR => merged({ ...cloneIr(e), spreads: spreads.map((s, at) => (at === i ? x : cloneIr(s))) }, component, bound)
-
-        return { kind: 'ternary', cond: choice.cond, then: branch(choice.then), otherwise: branch(choice.otherwise) }
-      }
-      if (isNothing(value)) continue
-      if (value.kind !== 'object' || value.spreads !== undefined) return e
-      for (const f of value.fields) fields.set(f.name, f.value)
-    }
-    add(spreads.length)
-
-    return { kind: 'object', fields: [...fields].map(([name, value]) => ({ name, value })) }
-  }
-
+export function writtenValues(file: WrittenSources): WrittenValues {
   /** How many values deep the current one is read: a function that calls itself has no end. */
   let depth = 0
-  const valueOf = (e: ExprIR, component: ComponentIR, bound: readonly string[] = []): ExprIR => {
-    if (depth > DEEPEST) return e
-    depth++
-    try {
-      return valueAt(e, component, bound)
-    } finally {
-      depth--
-    }
-  }
-
-  const valueAt = (e: ExprIR, component: ComponentIR, bound: readonly string[]): ExprIR => {
-    if (e.kind === 'paren') return valueOf(e.inner, component, bound)
-    if (e.kind === 'identifier') {
-      const value = bound.includes(e.name) ? undefined : constant(e, e.name, component)
-
-      return value === undefined ? e : valueOf(value, component)
-    }
-    if (e.kind === 'member') {
-      const object = valueOf(e.object, component, bound)
-      const field = object.kind === 'object' && object.spreads === undefined ? object.fields.findLast((f) => f.name === e.property) : undefined
-
-      return field === undefined ? e : valueOf(field.value, component, bound)
-    }
-    if (e.kind === 'object') {
-      if (partial.has(e)) throw thrownIn(e, new Error('[Pyreon] This object is read when the app is built for iOS and Android, and one of its keys is only known when the app runs, or is a getter or a number. Write a plain key.'))
-
-      return e.spreads === undefined ? e : merged(e, component, bound)
-    }
-    if (e.kind === 'array') {
-      return {
-        ...e,
-        elements: e.elements.flatMap((x) => {
-          const value = x.kind === 'spread' ? valueOf(x.argument, component, bound) : undefined
-
-          return value === undefined ? [x] : value.kind === 'array' ? value.elements : [{ kind: 'spread' as const, argument: value }]
-        }),
+  const reading: Reading = {
+    file,
+    read: new Map(),
+    valueOf: (e, component, bound = []) => {
+      if (depth > DEEPEST) return e
+      depth++
+      try {
+        return valueAt(reading, e, component, bound)
+      } finally {
+        depth--
       }
-    }
-    if (e.kind !== 'call') return e
-    const fn = functionOf(e.callee, component, bound)
-    if (fn === undefined || e.args.some((a) => a.kind === 'spread')) return e
-    const value = given(
-      fn.params.map((name, i) => [name, valueOf(e.args[i] ?? NOTHING, component, bound)]),
-      fn.body,
-    )
-
-    return value.kind === 'call' && value.callee.kind === 'arrow' ? value : valueOf(value, component, bound)
+    },
   }
 
-  const settle = (): void => {
-    // One declaration can be read by another only, so a round that leaves one out is followed by another round.
-    for (let isDone = false; !isDone; ) {
-      isDone = true
-      for (const [decl, list] of read) {
-        const { name } = decl as { name: string }
-        const isOfFile = list === moduleDecls || list === helperFns
-        if ((isOfFile && exported.has(name)) || everything().some((part) => part !== decl && namedIn(part, name) !== undefined)) continue
-        list.splice(list.indexOf(decl), 1)
-        read.delete(decl)
-        isDone = false
-      }
-    }
-  }
-
-  return { valueOf, settle }
+  return { valueOf: reading.valueOf, settle: () => settle(reading) }
 }

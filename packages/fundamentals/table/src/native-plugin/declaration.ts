@@ -47,7 +47,7 @@ function columnCode(parts: readonly ColumnPart[], bound: readonly string[] = [])
       accessors.push({ ...code, params: [...bound, ...code.params] })
     } else if (part.kind === 'when') {
       reads(part.cond)
-      inside(part.then)
+      inside(part.columns)
       inside(part.otherwise)
     } else if (part.kind === 'each') {
       reads(part.list)
@@ -160,7 +160,7 @@ function added(target: Target, parts: readonly ColumnPart[], element: TypeIR, ct
       return `add(PyreonTableColumn(${id})${accessor === undefined ? '' : ` ${accessor}`})`
     }
     if (part.kind === 'when') {
-      const [then, otherwise] = [added(target, part.then, element, ctx), added(target, part.otherwise, element, ctx)]
+      const [then, otherwise] = [added(target, part.columns, element, ctx), added(target, part.otherwise, element, ctx)]
       const cond = test(part.cond, ctx)
 
       return `if ${swift ? cond : `(${cond})`} { ${then} }${otherwise === '' ? '' : ` else { ${otherwise} }`}`
