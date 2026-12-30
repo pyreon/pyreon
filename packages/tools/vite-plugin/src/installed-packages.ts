@@ -32,11 +32,14 @@ export const isInstalled = (dir: string): boolean => /[\\/]node_modules[\\/]/.te
 
 /**
  * The names of all `@pyreon/*` packages that are installed for `root`. An app in a monorepo can have some of its own and
- * find the others further up, also when only a package of the workspace asks for them. Zero keeps all of these out of
- * Vite's dep optimizer, so `client-commonjs.ts` has to start from the same ones.
+ * find the others further up, also when only a package of the workspace asks for them. This plugin and Zero keep all of
+ * them out of Vite's dep optimizer, so `client-commonjs.ts` has to start from the same ones. An app without a
+ * `node_modules` folder (Yarn Plug'n'Play) has the names in its `package.json` only.
  */
 export function installedPyreonPackages(root: string): string[] {
-  const names = new Set<string>()
+  const { dependencies, devDependencies, peerDependencies } = (appPackage(resolve(root)) ?? {}) as Record<string, Names>
+  const listed = Object.keys({ ...dependencies, ...devDependencies, ...peerDependencies })
+  const names = new Set(listed.filter((name) => name.startsWith('@pyreon/')))
   for (let dir = resolve(root); ; dir = dirname(dir)) {
     try {
       for (const name of readdirSync(join(dir, 'node_modules/@pyreon'))) if (!name.startsWith('.')) names.add(`@pyreon/${name}`)
