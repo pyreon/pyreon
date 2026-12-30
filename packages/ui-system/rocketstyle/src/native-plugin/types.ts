@@ -1,9 +1,11 @@
-import type { ExprIR } from '@pyreon/native-compiler/plugin-api'
+import type { Binding, BOUND, ExprIR } from '@pyreon/native-compiler/plugin-api'
 
 export interface RocketstyleComponentIR {
   name: string
   /** The canonical primitive base tag. */
   tag: string
+  /** What `tag` stands for. */
+  readonly [BOUND]: Binding | undefined
   /** `.theme()` base styles. */
   base: Extract<ExprIR, { kind: 'object' }>
   /** dimension name (`state`/`size`/`variant`) → value name → its style object. */

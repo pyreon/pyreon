@@ -4,7 +4,7 @@
 
 Lightweight CSS-in-JS engine — `styled` / `css` / `keyframes` / theme, ~3.8KB gzipped.
 
-`@pyreon/styler` is the CSS-in-JS layer that powers `@pyreon/rocketstyle`, `@pyreon/elements`, and every other rocketstyle-derived component. Singleton `StyleSheet` with FNV-1a class hashing and dedup cache. **Static templates resolve once at module load** (zero per-render cost); dynamic interpolations re-resolve on theme/prop change with class-cache dedup. `ThemeContext` is a **reactive** Pyreon context — whole-theme swaps (user-preference theme switching) propagate through the resolver effect in `styled()` and re-resolve CSS + swap class names WITHOUT remounting the VNode. SSR-isolated via `createSheet()`. CSS Nesting passes through to the browser unchanged.
+`@pyreon/styler` is the CSS-in-JS layer that powers `@pyreon/rocketstyle`, `@pyreon/elements`, and every other rocketstyle-derived component. Singleton `StyleSheet` with FNV-1a class hashing and dedup cache. **Static templates resolve once at module load** (zero per-render cost); a template with functions resolves when the component mounts, with class-cache dedup. A new theme gives rocketstyle components a new class without a remount; a plain `styled()` component keeps the CSS it mounted with. SSR-isolated via `createSheet()`. CSS Nesting passes through to the browser unchanged.
 
 ## Install
 
@@ -150,7 +150,7 @@ const GlobalStyle = createGlobalStyle`
 
 ### `ThemeContext` / `useTheme` / `useThemeAccessor`
 
-`ThemeContext` is a Pyreon **reactive** context — whole-theme swaps (e.g. user preference dark→light) re-resolve every styled-component's CSS and swap classes in place, no VNode remount.
+`ThemeContext` is a Pyreon **reactive** context: `useThemeAccessor()` follows a new theme, `useTheme()` reads it once. What follows a new theme by itself is in [A new theme](#a-new-theme).
 
 ```tsx
 import { useTheme, useThemeAccessor } from '@pyreon/styler'
@@ -266,9 +266,13 @@ Templates with no function interpolations resolve **once at module evaluation**.
 
 Templates with function interpolations resolve on every render. A class cache keyed by `($rocketstyle, $rocketstate)` (rocketstyle path) or by the theme and the `$element` / `$text` bundle (Element path) skips the resolver pipeline entirely on cache hits. Each key holds up to 16 variants, one per set of values of the OTHER props the styles read on the miss that filled it (recorded through a Proxy: primitives by value, objects by identity, functions by presence, an absent prop as absent), so a template that reads `onClick`, `href` or a custom prop gets its own class per value. Styles that enumerate the props (a rest spread, `Object.keys`) are never cached, so read props by name. A prop the styles read is not reactive after mount: a signal-driven value needs a rocketstyle `.multiple()` modifier or the reactive `css` prop instead. Companion `injectRules(rules, key)` is the idempotent entry point the compile-time-collapse path uses to ship pre-resolved CSS without re-hashing.
 
-### Reactive theme swaps
+### A new theme
 
-`ThemeContext` is a `createReactiveContext`, and `<PyreonUI>` provides it as an accessor — `styled()` reads via the accessor inside a `renderEffect`, so flipping the provided theme re-resolves CSS and patches `className` on the same node. No remount.
+`ThemeContext` is a `createReactiveContext`, and `<PyreonUI>` provides it as an accessor. When the app gives it another theme:
+
+- **Rocketstyle components follow.** They get a new class on the same element, without a remount.
+- **A plain `styled()` component keeps its CSS.** Its functions read the theme once, when it mounts. So do `useCSS()` and `createGlobalStyle`.
+- **CSS variables follow.** Use them for a color that changes, such as light and dark.
 
 ### CSS nesting passes through
 
@@ -336,7 +340,7 @@ browser-uniform and engine-dominated).
 
 ## Gotchas
 
-- **Theme swaps re-resolve CSS but do NOT remount.** A whole-theme swap (`<PyreonUI theme={B}>` → `<PyreonUI theme={C}>`) updates the className in place. Identity preservation: pass a STABLE theme object via signal/computed if you want maximum cache reuse.
+- **A plain `styled()` component does not follow a new theme.** See [A new theme](#a-new-theme). Rocketstyle components do. Keep each theme in a constant: their caches go by the theme object.
 - **`useTheme()` returns a snapshot.** Inside effects/computeds, use `useThemeAccessor()` to subscribe to live updates.
 - **A component that calls `provide(ThemeContext, …)` in a compat-layer app needs `nativeCompat`.** Mark it with `nativeCompat(Component)` so the compat runtime does not wrap it and swallow the `provide()`. `<PyreonUI>` is already marked.
 - **An interpolated value is CSS source.** The sheet keeps a value inside the rule of its component (a declaration that would end the rule is not used, with a warning in development), but a balanced value can still add declarations. Pass a value the app does not control through the `style` prop or a CSS variable.

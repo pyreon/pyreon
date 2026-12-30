@@ -48,7 +48,7 @@ Single provider that replaces the previous trio of theme / mode / config provide
 
 - `mode="system"` — auto-detects OS dark mode via `matchMedia('(prefers-color-scheme: dark)')` and updates reactively when the user changes their OS preference.
 - `inversed` — flips the resolved mode for the subtree (e.g. a dark hero on a light page).
-- `mode` accepts a signal accessor — `<PyreonUI mode={() => userPref()}>` re-renders the entire subtree's CSS on change WITHOUT remounting (the theme is wrapped in `computed()`).
+- `mode` accepts a signal accessor — `<PyreonUI mode={() => userPref()}>` gives the rocketstyle components below it the styles of the new mode, without a remount.
 - `PyreonUI` calls `init()` internally — you don't normally need to call it yourself.
 
 `PyreonUI` is marked `nativeCompat` so it works correctly inside compat-mode apps (`@pyreon/{react,preact,vue,solid,svelte}-compat`) — its `provide()` calls land in Pyreon's setup frame, not inside the compat wrapper.
@@ -86,13 +86,14 @@ transform('  hello  ')  // 'HELLO'
 
 ### `render(value)` — flexible value/element renderer
 
-Handles components, primitives, arrays, null. Useful when authoring helper components that accept a polymorphic content prop.
+Handles components, elements, primitives, arrays, null. Useful when authoring helper components that accept a polymorphic content prop. An element keeps what it sets itself: classes are joined, styles merged, and both refs and both handlers of an event are called.
 
 ```ts
 render('hello')           // 'hello'
 render(0)                 // 0 (numeric zero stays visible in slots)
 render(MyComponent)       // MyComponent({})
 render(null)              // null
+render(<b class="own">x</b>, { class: 'hot' }) // <b class="own hot">x</b>
 ```
 
 ### `isEmpty(value)`

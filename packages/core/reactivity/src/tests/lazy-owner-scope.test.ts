@@ -106,7 +106,7 @@ describe('getCurrentScope pins, _currentScope does not', () => {
     expect(s._isDroppable()).toBe(false)
   })
 
-  it('a registration or an onUpdate hook makes a scope non-droppable', () => {
+  it('a registration makes a scope non-droppable', () => {
     const withEffect = effectScope()
     withEffect.runInScope(() => {
       effect(() => {
@@ -114,8 +114,5 @@ describe('getCurrentScope pins, _currentScope does not', () => {
       })
     })
     expect(withEffect._isDroppable()).toBe(false)
-    const withHook = effectScope()
-    withHook.addUpdateHook(() => {})
-    expect(withHook._isDroppable()).toBe(false)
   })
 })

@@ -90,6 +90,7 @@ const TabExample = () => (
 | [`onHydrationMismatch`](#onhydrationmismatch-function) | function | Register a handler for every hydration mismatch, for telemetry (Sentry, Datadog) without parsing `console.warn`. |
 | [`trackInputLimits`](#trackinputlimits-function) | function | Keep the value of an `<input>` right when its `type`, `min`, `max` or `step` is written after it or changes later. |
 | [`trackSelectOptions`](#trackselectoptions-function) | function | Let a `<select value>` wait for its option. |
+| [`trackVisitorChanges`](#trackvisitorchanges-function) | function | Keep what a visitor typed, ticked or chose before the page was hydrated, and tell the app: the field gets its `input`… |
 | [`__PYREON_DEVTOOLS__`](#__pyreon_devtools__-constant) | constant | Browser devtools hook, installed automatically on the first `mount()` (no-op on the server). |
 
 ## API
@@ -130,7 +131,7 @@ dispose()
 hydrateRoot(container: Element | ShadowRoot, root: VNodeChild): () => void
 ```
 
-Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Where the server HTML differs from what the client renders, hydration corrects it: what fits stays, what is missing is created, what is left over is removed, and dev mode warns. Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`.
+Hydrate server-rendered HTML. Walks the existing DOM and attaches reactive bindings without recreating elements. Where the server HTML differs from what the client renders, hydration corrects it: what fits stays, what is missing is created, what is left over is removed, and dev mode warns. What a visitor typed, ticked or chose in a form field before that is kept, and the app hears of it (`trackVisitorChanges`). Returns an unmount function. NOTE the argument order is `(container, root)` — the CONTAINER comes first, which is the REVERSE of `mount(root, container)`.
 
 **Example**
 
@@ -454,6 +455,40 @@ names.set(["a", "b"]) // selects "b"
 - Expecting it to undo a choice: once the value was applied or the user picked an option, the selection is the user's; set the signal to select something else
 
 **See also:** `trackInputLimits` · `mount`
+
+---
+
+### `trackVisitorChanges` `function`
+
+```ts
+trackVisitorChanges(): void
+```
+
+Keep what a visitor typed, ticked or chose before the page was hydrated, and tell the app: the field gets its `input` and `change` events once the handlers are attached. The compiler emits the call for a module with an `<input>`, a `<textarea>` or a `<select>`, also in `h()`, as `tag="input"`, or for one that makes a component of it: `styled('input')`. A field of `@pyreon/primitives` or of a feature counts too. A compat package turns it on by itself. Call it yourself, once before `hydrateRoot()`, in an app that is not compiled, or whose only fields have a tag that is known when the app runs: `<Dynamic component={kind} />`. A development build warns about such a field. An app that only mounts does not carry the code.
+
+**Example**
+
+```tsx
+import { h } from "@pyreon/core"
+import { signal } from "@pyreon/reactivity"
+import { hydrateRoot, trackVisitorChanges } from "@pyreon/runtime-dom"
+
+const name = signal("")
+
+trackVisitorChanges()
+hydrateRoot(
+  document.getElementById("app")!,
+  h("input", { value: name, onInput: (e: InputEvent) => name.set((e.target as HTMLInputElement).value) }),
+)
+name() // what the visitor had typed by now
+```
+
+**Common mistakes**
+
+- Calling it in an app that writes `<input>` in JSX: the compiler does that already
+- Expecting a `click` handler to run for a box that was ticked before hydration: listen to `change`
+
+**See also:** `hydrateRoot` · `trackSelectOptions`
 
 ---
 

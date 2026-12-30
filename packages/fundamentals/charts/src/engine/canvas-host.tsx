@@ -22,7 +22,7 @@ import { chartRowCount, chartTable, chartTableRow, describeChart, tableCaption }
 import type { A11yInput, A11yTable, ChartMessages } from './a11y'
 import type { Formatter } from './format'
 import { chartMessagesFor, numberFormatter, plainNumberFormatter } from './locale'
-import { canvasSizeAttrs, paint, prepareCanvas, sharedCanvasMeasure, trackChartImages } from './canvas-web'
+import { canvasSizeAttrs, drawWithCanvas, paint, prepareCanvas, sharedCanvasMeasure } from './canvas-web'
 import { cmdsEqual, sameCmdShape, tweenCmds, universalTweenCmds } from './cmd-tween'
 import { placeLegend } from './legend'
 import type { LegendEntry, LegendPosition } from './legend'
@@ -624,7 +624,6 @@ export function canvasHost<L>(rawSpec: CanvasHostSpec<L>): VNode {
   const themeOf = useChartTheme()
   const theme = (): ChartTheme => resolveChartTheme(themeOf(), props.theme)
   let canvas: HTMLCanvasElement | null = null
-  const canvasReady = signal(false)
   let tip: HTMLDivElement | null = null
   // CSS a rich tooltip view last added to the themed box (its colours, border, padding, transition).
   let appliedLook = ''
@@ -661,6 +660,7 @@ export function canvasHost<L>(rawSpec: CanvasHostSpec<L>): VNode {
         format: locale === undefined ? undefined : numberFormatter(locale),
       }
     }
+
     return localeMemo
   }
   // Keyboard focus item (an index into the accessible table's rows); -1 = none.
@@ -895,19 +895,13 @@ export function canvasHost<L>(rawSpec: CanvasHostSpec<L>): VNode {
     paint(ctx, present([...f.chrome, ...family, ...ringCmds(f)], w), w, hgt, FONT)
   }
 
-  effect(() => {
-    // The first draw must run inside this effect, after its ref attaches.
-    // Otherwise draw() returns early and render-only options never become
-    // dependencies until an unrelated data change happens to redraw it.
-    if (!canvasReady()) return
+  const setCanvasThere = drawWithCanvas(() => {
     spec.track()
-    theme() // a provider mode flip repaints (draw() bails before reading it until the ref attaches)
-    trackChartImages() // a pattern image that finishes loading repaints
-    // `peek`, not a read: reading the version here would subscribe this
-    // effect to its own write and re-run it once per batch pass (32 times,
+    draw()
+    // `peek`, not a read: reading the version here would subscribe the
+    // drawing to its own write and re-run it once per batch pass (32 times,
     // cancelling the update tween on every pass) — the intentional
     // loop-prevention use the lint rule cannot tell from a stale read.
-    draw()
     // pyreon-lint-disable-next-line pyreon/no-peek-in-tracked
     a11yVersion.set(a11yVersion.peek() + 1)
   })
@@ -1227,7 +1221,7 @@ export function canvasHost<L>(rawSpec: CanvasHostSpec<L>): VNode {
       sizeObserver?.disconnect()
       sizeObserver = null
       if (el === null) {
-        canvasReady.set(false)
+        setCanvasThere(false)
         // Unmounted mid-animation: the frames must not keep the closure alive.
         cancelFrame(entranceFrame)
         cancelFrame(tweenFrame)
@@ -1240,7 +1234,7 @@ export function canvasHost<L>(rawSpec: CanvasHostSpec<L>): VNode {
         return
       }
       startEntrance()
-      canvasReady.set(true)
+      setCanvasThere(true)
       const box = el.parentElement
       if (box === null || typeof ResizeObserver === 'undefined') return
       sizeObserver = new ResizeObserver(() => {

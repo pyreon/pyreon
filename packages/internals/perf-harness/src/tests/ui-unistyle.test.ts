@@ -27,6 +27,7 @@ const css = (strings: TemplateStringsArray, ...values: unknown[]) => {
   for (let i = 0; i < values.length; i++) {
     out += String(values[i]) + (strings[i + 1] ?? '')
   }
+
   return out
 }
 
@@ -82,14 +83,12 @@ describe('unistyle — responsive + descriptor scaling', () => {
     expect(perCall).toBeLessThan(20)
   })
 
-  it('unknown theme key falls back to full scan — fallback-scan counter fires', async () => {
-    // `xxx` is not a known theme key → full-scan fallback
-    const outcome = await perfHarness.record('fallback', () => {
+  it('a key that is not a CSS property → zero descriptors', async () => {
+    const outcome = await perfHarness.record('own-key', () => {
       styles({ theme: { xxx: 1 } as never, css })
     })
-    expect(outcome.after['unistyle.descriptor.fallback-scan']).toBe(1)
-    // Full scan hits every descriptor
-    expect(outcome.after['unistyle.descriptor']).toBeGreaterThan(100)
+    expect(outcome.after['unistyle.styles']).toBe(1)
+    expect(outcome.after['unistyle.descriptor']).toBeFalsy()
   })
 
   it('empty theme → zero descriptors, zero work', async () => {
@@ -99,6 +98,5 @@ describe('unistyle — responsive + descriptor scaling', () => {
     expect(outcome.after['unistyle.styles']).toBe(1)
     // No theme keys → no descriptors touched
     expect(outcome.after['unistyle.descriptor']).toBeFalsy()
-    expect(outcome.after['unistyle.descriptor.fallback-scan']).toBeFalsy()
   })
 })

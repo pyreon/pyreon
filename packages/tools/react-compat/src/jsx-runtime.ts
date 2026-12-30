@@ -13,11 +13,16 @@
 import type { ComponentFn, Props, VNode, VNodeChild } from '@pyreon/core'
 import { Fragment } from '@pyreon/core'
 import { _setAppComponent, isNativeCompat } from '@pyreon/core/compat'
+import { trackVisitorChanges } from '@pyreon/runtime-dom'
 import { compatElement, type CompatType, elementArgs, tooOften, wrapComponent } from '@pyreon/runtime-dom/compat'
 import { reactHost } from './react-host'
 
 export { Fragment }
 export type { JSX } from './react-jsx'
+
+// What a visitor typed before the page was hydrated stays. The compiler writes this call for a module with a field, and
+// it does not see an app in React mode. Here, because every element comes by: also in a Zero app, an island and a built library.
+trackVisitorChanges()
 
 const wrap = (type: Function): ComponentFn => wrapComponent(type, 25, tooOften)
 

@@ -1,10 +1,9 @@
 // Web implementation of `<Layer>` — z-stack / overlay container.
 
-import { h } from '@pyreon/core'
 import type { VNode } from '@pyreon/core'
 import type { LayerProps } from '../types/layout'
 import { applyBaseLayoutStyle } from './base-style'
-import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
+import { contentOf, draw } from './passthrough'
 
 /**
  * `<Layer>` — overlay container. Children stack on the z-axis (later
@@ -30,18 +29,12 @@ import { collectPassthroughAttrs, mergePassthroughStyle } from './passthrough'
  * children too.
  */
 export const Layer = (props: LayerProps): VNode => {
-  const style: Record<string, string> = {
-    position: 'relative',
-    display: 'grid',
+  const style = (): Record<string, string> => {
+    const own: Record<string, string> = { position: 'relative', display: 'grid' }
+    if (props.align !== undefined) own['place-items'] = props.align
+
+    return applyBaseLayoutStyle(own, props)
   }
-  if (props.align !== undefined) style['place-items'] = props.align
-  applyBaseLayoutStyle(style, props)
-  return h(
-    'div',
-    {
-      ...collectPassthroughAttrs(props as unknown as Record<string, unknown>),
-      style: mergePassthroughStyle(style, props),
-    },
-    props.children,
-  )
+
+  return draw('div', props, { style }, contentOf(props, 'children'))
 }

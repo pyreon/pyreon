@@ -5,7 +5,8 @@
  * inlines ZERO_PUBLIC_* into the CLIENT bundle (fixing the browser-{} bug), and
  * the ZERO_PUBLIC_ security boundary holds end-to-end (a non-public var never
  * reaches the browser). Runs against examples/fixtures/ssr-showcase (5175), whose
- * `.env` carries the fixtures.
+ * `.env.development` has both values: server code reads the other one from
+ * `process.env`.
  */
 import { expect, test } from '@playwright/test'
 
@@ -26,5 +27,10 @@ test.describe('public env inlining (real browser)', () => {
     const html = await page.content()
     expect(html).not.toContain('only-on-server-never-in-browser')
     expect(html).not.toContain('ZERO_PRIVATE_MESSAGE')
+  })
+
+  test('server code has the values of the env files in process.env', async ({ request }) => {
+    const answer = await request.get('/api/env-files')
+    expect(await answer.json()).toEqual({ message: 'only-on-server-never-in-browser' })
   })
 })

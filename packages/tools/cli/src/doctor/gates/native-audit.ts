@@ -14,6 +14,7 @@
  * web-CI failure.
  */
 
+import { isPackageMissing } from '@pyreon/ansi/missing-package'
 import type { NativeAuditResult, NativeFindingCode } from '@pyreon/native-compiler/audit'
 
 import type { Finding, GateResult, Severity } from '../types'
@@ -44,17 +45,7 @@ export const nativeCompilerNotInstalled = async (cwd: string): Promise<string> =
   return `@pyreon/native-compiler is not installed — install it to audit multiplatform sources (\`${install}\`)`
 }
 
-// Only a miss of the PEER ITSELF is "not installed". The message names the
-// missing specifier (node: "Cannot find package '<spec>' imported from ...",
-// bun: "Cannot find module '<spec>' from ..."), so a transitive miss INSIDE the
-// audit (say `oxc-parser`) names a different package and is correctly treated
-// as the defect it is. The error code alone cannot make that distinction.
 const PEER = '@pyreon/native-compiler'
-
-const isPeerMissing = (err: unknown, peer: string): boolean =>
-  new RegExp(`Cannot find (?:module|package) '${peer}(?:/[^']*)?'`).test(
-    String((err as Error | null)?.message),
-  )
 
 /**
  * Dynamic import of the audit subpath; `undefined` when the peer is absent.
@@ -71,7 +62,7 @@ export const loadNativeAudit = async (
         : await import(/* @vite-ignore */ specifier)
     return mod as NativeAuditModule
   } catch (err) {
-    if (isPeerMissing(err, specifier === undefined ? PEER : specifier.split('/').slice(0, 2).join('/'))) {
+    if (isPackageMissing(err, specifier === undefined ? PEER : specifier.split('/').slice(0, 2).join('/'))) {
       return undefined
     }
     throw err

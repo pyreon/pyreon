@@ -53,7 +53,7 @@
   },
   "dependencies": {
     "@pyreon/sized-map": "workspace:*",
-    "@pyreon/ui-core": "workspace:^",
+    "@pyreon/ui-core": "workspace:*",
     "@pyreon/unistyle": "workspace:^"
   },
   "devDependencies": {

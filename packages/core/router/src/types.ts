@@ -295,10 +295,10 @@ export const _pendingSearches = (matched: readonly RouteRecord[]): RouteRecord[]
 
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
-export type NavigationGuardResult = boolean | string | undefined
+export type NavigationGuardResult = boolean | string | undefined | void
 
 /**
- * A route guard (`beforeEnter`, `beforeEach`). Returns `true` / `undefined`
+ * A route guard (`beforeEnter`, `beforeEach`). Returns `true` or nothing
  * to allow, `false` to cancel, or a path to redirect. Any other value (`null`,
  * an object) cancels and is reported through `onError`, with a warning in
  * development. A leave guard (`beforeLeave`, `onBeforeRouteLeave`) decides
@@ -1135,6 +1135,11 @@ export interface RouterInstance extends Router {
   _reportFailure: (error: unknown, path: string) => unknown
   _linkConfig: LinkConfig | undefined
   _maxCacheSize: number
+  /**
+   * What each RouterView shows, by its route: set by a server that asks for it
+   * before it renders (`_shownRoutes`), absent in a browser.
+   */
+  _views?: Map<RouteRecord, { readonly boundaryErrored: boolean }> | undefined
   /** Why the code of a lazy route did not load (all retries failed). The next visit tries again. */
   _erroredChunks: Map<RouteRecord, unknown>
   /** Loader data keyed by route record — populated before each navigation commits */
@@ -1208,10 +1213,11 @@ export interface RouterInstance extends Router {
    */
   _initialGate: Signal<boolean>
   /**
-   * What is on the screen. `page`: a view has shown a page or its error, or a navigation has committed. `drawn`: the page that
-   * the server drew, until the views take it over (`_beforeHydration`). Not set: no page has been shown.
+   * What is on the screen. `page`: a view has shown a page, or a navigation has committed. A record: a view shows the error of
+   * that one, in the place of its page. `drawn`: the page that the server drew, until the views take it over
+   * (`_beforeHydration`). Not set: no page has been shown.
    */
-  _shows?: 'page' | 'drawn' | undefined
+  _shows?: 'page' | 'drawn' | RouteRecord | undefined
   /** End the turn of everything in flight (`destroy()`, `resetScope()`): from here on it writes, commits and reports nothing. */
   _cancel(): void
   /**

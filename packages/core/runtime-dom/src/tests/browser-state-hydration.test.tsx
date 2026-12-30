@@ -27,6 +27,7 @@ const internals = (from: object): Record<string, unknown> =>
 
 const SCOPE: Record<string, unknown> = {
   ...internals(dom),
+  _$trackVisitorChanges: dom.trackVisitorChanges,
   ...internals(core),
   bindPolymorphicText,
   _bind,

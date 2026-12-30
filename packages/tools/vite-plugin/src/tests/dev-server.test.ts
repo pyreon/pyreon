@@ -23,6 +23,7 @@ type ConfigHook = (
 interface MockServer {
   watcher: { on: ReturnType<typeof vi.fn>; emit?: (event: string, file: string) => void }
   middlewares: { use: ReturnType<typeof vi.fn> }
+  config: { base: string }
   ssrFixStacktrace: (e: Error) => void
   ssrLoadModule: ReturnType<typeof vi.fn>
   transformIndexHtml: ReturnType<typeof vi.fn>
@@ -38,6 +39,7 @@ function createMockServer(): MockServer {
       emit: (event: string, file: string) => handlers[event]?.(file),
     },
     middlewares: { use: vi.fn() },
+    config: { base: '/' },
     ssrFixStacktrace: () => {},
     ssrLoadModule: vi.fn(),
     transformIndexHtml: vi.fn(async (_url: string, html: string) => html),
@@ -49,6 +51,7 @@ let root: string
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'pyreon-dev-server-'))
 })
+
 afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })

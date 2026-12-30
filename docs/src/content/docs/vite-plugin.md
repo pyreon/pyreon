@@ -426,7 +426,6 @@ import pyreon from '@pyreon/vite-plugin'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  appType: 'custom',
   plugins: [
     pyreon({
       ssr: { entry: './src/entry-server.ts' },
@@ -435,7 +434,7 @@ export default defineConfig({
 })
 ```
 
-Set `appType: 'custom'` too. Without it, Vite's dev server turns every address into `/index.html`, so your app shows its not-found page everywhere.
+In `vite dev` your server entry then answers every page, also when there is an `index.html` beside it. Since 0.62 you no longer need `appType: 'custom'` for that. The plugin sets it in dev, unless you or another plugin set an `appType`.
 
 ### Server Entry Requirements
 
@@ -458,7 +457,7 @@ The plugin looks for `handler` first, then falls back to `default`:
 const handler = mod.handler ?? mod.default
 ```
 
-If neither is found, the plugin logs an error and passes the request to the next middleware.
+If neither is found, the plugin logs a warning that names the file, and passes the request to the next middleware.
 
 ### SSR Dev Middleware
 
@@ -476,13 +475,13 @@ Here is what happens for each request:
 
 3. **Load the server entry** -- The entry module is loaded through Vite's `ssrLoadModule`, which is HMR-aware. When you edit the server entry or any of its dependencies, changes are reflected immediately without restarting the server.
 
-4. **Construct a Web-standard Request** -- The Node.js `IncomingMessage` is converted to a Web-standard `Request` object, including headers.
+4. **Construct a Web-standard Request** -- The Node.js `IncomingMessage` is converted to a Web-standard `Request` object, including headers. Its URL is the address the browser asked for, with the query and, since 0.62, with Vite's `base`, as on your production server. An app under a `base` gives the same one to its handler: `createHandler({ base: '/app' })`.
 
 5. **Call the handler** -- The exported `handler` function is called with the `Request`.
 
-6. **Transform the HTML** -- The response HTML is passed through `server.transformIndexHtml`, which injects Vite's HMR client script and applies any dev-time HTML transforms.
+6. **Transform the HTML** -- A `text/html` response is passed through `server.transformIndexHtml`, which injects Vite's HMR client script and applies any dev-time HTML transforms. Any other response, such as JSON or an image, is sent as it is.
 
-7. **Return the response** -- The transformed HTML is sent back with the handler's status code and headers.
+7. **Return the response** -- The response is sent back with the handler's status code and headers.
 
 If the handler throws an error, Vite's `ssrFixStacktrace` is called to map the error back to original source locations, the error is logged, and it is passed to the next middleware (which triggers Vite's error overlay in the browser).
 
@@ -509,7 +508,7 @@ ssrLoadModule(entry)
 handler(Request) --> Response
   |
   v
-transformIndexHtml(html)  // Inject HMR client
+transformIndexHtml(html)  // HTML only: inject HMR client
   |
   v
 Send Response to Browser
@@ -818,7 +817,6 @@ import pyreon from '@pyreon/vite-plugin'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  appType: 'custom',
   plugins: [
     pyreon({
       ssr: { entry: './src/entry-server.ts' },
@@ -996,7 +994,7 @@ const isProd = import.meta.env.PROD
 const mode = import.meta.env.MODE
 ```
 
-In SSR mode, the server entry has access to all environment variables (not just `VITE_`-prefixed ones) through `process.env`, since it runs in Node.js:
+In SSR mode, the server entry reads what your shell or host sets from `process.env`, with any name. The `.env` files are not in there: load them with Vite's `loadEnv`, or start the server with `node --env-file`. An app on `@pyreon/zero` [has them there on your machine](/docs/zero#env-files-processenv-in-server-code).
 
 ```ts
 // src/entry-server.ts -- server-only env vars

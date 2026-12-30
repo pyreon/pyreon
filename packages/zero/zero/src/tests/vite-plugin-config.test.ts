@@ -289,7 +289,7 @@ describe('zero vite-plugin config', () => {
   describe('mode → companion plugin wiring', () => {
     it('mode: "spa" returns a single-plugin array (no companion needed)', async () => {
       const { zeroPlugin } = await vitePluginModulePromise
-      const plugins = zeroPlugin({ mode: 'spa', image: false, font: false }) as any
+      const plugins = zeroPlugin({ mode: 'spa', image: false, font: false, favicon: false }) as any
       expect(Array.isArray(plugins)).toBe(true)
       // + the always-on build-summary plugin (after every step that writes;
       // opt-out via buildSummary: false), and the one that runs these steps
@@ -300,7 +300,7 @@ describe('zero vite-plugin config', () => {
 
     it('mode: "ssg" returns main plugin AND ssg plugin AND the preview of a static build', async () => {
       const { zeroPlugin } = await vitePluginModulePromise
-      const plugins = zeroPlugin({ mode: 'ssg', image: false, font: false }) as any
+      const plugins = zeroPlugin({ mode: 'ssg', image: false, font: false, favicon: false }) as any
       expect(Array.isArray(plugins)).toBe(true)
       // + `pyreon-zero:client-flags` (build-time client defines), always 2nd.
       expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero:route-server-exports', 'pyreon-zero-ssg', 'pyreon-zero-static-preview', 'pyreon-zero-host-headers', 'pyreon-zero-build-summary', 'pyreon-zero-last-steps'])
@@ -312,7 +312,7 @@ describe('zero vite-plugin config', () => {
       // types-only — `Adapter.build({ kind: 'ssr' })` was implemented
       // for all 6 adapters but never invoked.
       const { zeroPlugin } = await vitePluginModulePromise
-      const plugins = zeroPlugin({ mode: 'ssr', image: false, font: false }) as any
+      const plugins = zeroPlugin({ mode: 'ssr', image: false, font: false, favicon: false }) as any
       expect(Array.isArray(plugins)).toBe(true)
       // Phase 2 — hybrid rendering: ssgPlugin ALSO joins server-mode builds
       // to prerender renderMode='ssg' routes. ORDER IS LOAD-BEARING: ssg
@@ -327,7 +327,7 @@ describe('zero vite-plugin config', () => {
       // runtime via `wireRenderMode`. Same bundle, different runtime
       // wrapper.
       const { zeroPlugin } = await vitePluginModulePromise
-      const plugins = zeroPlugin({ mode: 'isr', image: false, font: false }) as any
+      const plugins = zeroPlugin({ mode: 'isr', image: false, font: false, favicon: false }) as any
       expect(Array.isArray(plugins)).toBe(true)
       // + `pyreon-zero:client-flags` (build-time client defines), always 2nd.
       expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero:route-server-exports', 'pyreon-zero-ssg', 'pyreon-zero-ssr', 'pyreon-zero-host-headers', 'pyreon-zero-build-summary', 'pyreon-zero-last-steps'])
@@ -337,7 +337,7 @@ describe('zero vite-plugin config', () => {
       // Defaults from `resolveConfig`: `mode: "ssr"`. So the default
       // chain includes the SSR companion.
       const { zeroPlugin } = await vitePluginModulePromise
-      const plugins = zeroPlugin({ image: false, font: false }) as any
+      const plugins = zeroPlugin({ image: false, font: false, favicon: false }) as any
       expect(Array.isArray(plugins)).toBe(true)
       // + `pyreon-zero:client-flags` (build-time client defines), always 2nd.
       expect(plugins.map((p: { name: string }) => p.name)).toEqual(['pyreon-zero', 'pyreon-zero:client-flags', 'pyreon-zero:route-server-exports', 'pyreon-zero-ssg', 'pyreon-zero-ssr', 'pyreon-zero-host-headers', 'pyreon-zero-build-summary', 'pyreon-zero-last-steps'])

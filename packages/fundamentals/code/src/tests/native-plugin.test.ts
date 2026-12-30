@@ -2,7 +2,7 @@
 // retag. End-to-end behaviour (compiled by the real compiler, type-checked with swiftc and kotlinc, run on a device)
 // is locked in `@pyreon/native-compiler`'s `native-code-webview.test.ts` and the native-tasks example.
 
-import type { JsxElementIR, RetagContext } from '@pyreon/native-compiler/plugin-api'
+import { type JsxElementIR, madeElement, type RetagContext } from '@pyreon/native-compiler/plugin-api'
 import { describe, expect, it } from 'vitest'
 import codeDefault, { codePlugin } from '../native-plugin'
 import { codeWebViewLowering } from '../native-plugin/plugin'
@@ -10,7 +10,7 @@ import { CODE_HOST_FILENAME, retagCodeWebView } from '../native-plugin/lowering'
 
 const warnings: string[] = []
 const ctx: RetagContext = { warn: (m) => void warnings.push(m) }
-const element = (attrs: JsxElementIR['attrs']): JsxElementIR => ({ kind: 'jsx-element', tag: 'CodeWebView', attrs, children: [] })
+const element = (attrs: JsxElementIR['attrs']): JsxElementIR => madeElement('CodeWebView', attrs, [])
 
 describe('@pyreon/code native plugin', () => {
   it('is one plugin object under the named and default export', () => {

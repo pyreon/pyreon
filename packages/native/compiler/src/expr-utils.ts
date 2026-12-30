@@ -6,6 +6,7 @@
 // SAME idiomatic native emit the hand-written `.set(x().map(...))`
 // form produces (no IIFE, no closure-invocation noise).
 
+import { madeIdentifier } from './binding'
 import { mentions } from './expr-walk'
 import { swiftIdent } from './identifier-safety'
 import { irSideTable } from './source-location'
@@ -1269,7 +1270,7 @@ function paramRead(key: ExprIR): ExprIR {
   return {
     kind: 'logical',
     op: '??',
-    left: { kind: 'index', object: { kind: 'identifier', name: ROUTE_PARAMS }, index: key },
+    left: { kind: 'index', object: madeIdentifier(ROUTE_PARAMS), index: key },
     right: { kind: 'literal', value: '' },
   }
 }

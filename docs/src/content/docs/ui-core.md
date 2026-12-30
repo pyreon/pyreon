@@ -120,7 +120,7 @@ A value such as `{ xs: 8, md: 16 }` works without `breakpoints` too: it uses the
 
 A `PyreonUI` without a `theme` uses the theme of the nearest `PyreonUI` around it. This is what you want for a section with [`inversed`](#inversed). If there is none at all, every theme value is `undefined`.
 
-When the theme changes while the app runs, pass a signal: `theme={currentTheme()}`. The styles change on the same elements.
+When the theme changes while the app runs, pass a signal: `theme={currentTheme()}`. Components made with [rocketstyle](/docs/rocketstyle) get the new styles on the same elements. A plain `styled()` component keeps the CSS it mounted with; use [CSS variables](/docs/styler#dark-mode-example) there.
 
 ### `mode`
 
@@ -498,7 +498,7 @@ function Field(props: { icon?: VNodeChild; children?: VNodeChild }) {
 ```
 
 - `resolveSlot(value)` accepts text, an element, a component (`icon={StarIcon}`) or a function that returns content. Call it inside `{() => …}`, so that signals in the content are followed.
-- `render(content, attachProps?)` returns text, numbers, lists and elements as they are. It renders a function as a component with `attachProps`. For `null`, `undefined`, `false` and `''` it returns `null`.
+- `render(content, attachProps?)` returns text, numbers and lists as they are. It renders a function as a component with `attachProps`. Since 0.62 an element gets `attachProps` too, and what it sets itself stays: classes are joined, styles are merged with its own value on top, and both refs and both handlers of an event are called, its own first. For `null`, `undefined`, `false` and `''` it returns `null`.
 - `isPyreonComponent(value)` is `true` for a component and `false` for a function that returns content. It goes by a marker of the UI packages, a `displayName`, or a name that starts with a capital letter.
 
 ## HTML Tag Constants

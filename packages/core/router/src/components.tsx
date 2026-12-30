@@ -376,6 +376,8 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
     if (comp) {
       const state = createViewState(router, routeOf, rec, depth, route)
       shown = state
+      router._views?.set(rec, state)
+
       return renderWithLoader(router, rec, comp, liveRouteProps(routeOf, rec, depth, route), state)
     }
 
@@ -392,7 +394,7 @@ function showRoute(router: RouterInstance, props: RouterViewProps): () => VNodeC
 function renderLazyRoute(router: RouterInstance, record: RouteRecord, raw: LazyComponent, route: ResolvedRoute): VNodeChild {
   if (router._erroredChunks.has(record)) {
     const chain = route.matched.slice(0, route.matched.indexOf(record) + 1)
-    router._shows = 'page'
+    router._shows = record
 
     return renderFailure(route, [...chain, raw], router._erroredChunks.get(record), () => raw._show(router, record, route))
   }
@@ -470,6 +472,11 @@ function liveRouteProps(
   }
 }
 
+/** A page is there with its last part, or a layout in the place of its error. */
+function showsPage(router: RouterInstance, record: RouteRecord, state: ViewState): void {
+  if (state.isLeaf || router._shows === record) router._shows = 'page'
+}
+
 function renderWithLoader(
   router: RouterInstance,
   record: RouteRecord,
@@ -481,7 +488,7 @@ function renderWithLoader(
   const loads = (globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ !== false && hasLoader(record)
   const content = (): VNodeChild => {
     if (loads) return renderLoaderContent(router, record, Comp, routeProps, state)
-    if (state.isLeaf) router._shows = 'page'
+    showsPage(router, record, state)
 
     return given(Comp, routeProps)
   }
@@ -538,7 +545,8 @@ function renderLoaderContent(
 ): VNodeChild {
   const show = (view: LoaderView): VNodeChild => {
     state.view = view
-    if (state.isLeaf || view === 'error') router._shows = 'page'
+    if (view === 'error') router._shows = record
+    else showsPage(router, record, state)
 
     return view === 'error'
       ? given(record.errorComponent!, routeProps)

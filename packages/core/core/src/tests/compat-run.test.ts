@@ -21,7 +21,7 @@ import {
 import { _lendParts, _nextParts, _showParts, type Part, type PartsHolder } from '../compat-parts'
 import { popErrorBoundary, pushErrorBoundary, runWithHooks } from '../component'
 import { createContext, provide, useContext } from '../context'
-import { onMount, onUnmount, onUpdate } from '../lifecycle'
+import { onMount, onUnmount } from '../lifecycle'
 import type { ComponentFn, VNode, VNodeChild } from '../types'
 
 const newInstance = () => ({ unmounted: false, unmountCallbacks: [] as (() => void)[] })
@@ -252,23 +252,6 @@ describe('a run of the body', () => {
     second.end()
     source.set(2)
     expect(seen).toEqual(['run 2: 1'])
-  })
-
-  it('tells onUpdate when an effect of the body has run again', async () => {
-    const source = signal(0)
-    const updated = vi.fn()
-    const mounted = mount(
-      _compatRuns(newInstance(), () => {}, () => {
-        onUpdate(updated)
-        effect(() => void source())
-
-        return null
-      })().show(),
-    )
-    source.set(1)
-    await Promise.resolve()
-    expect(updated).toHaveBeenCalledTimes(1)
-    mounted.end()
   })
 
   it('gives its content what the body provides, and nothing to the component around it', () => {
@@ -689,22 +672,20 @@ describe('the warning about onMount in every run', () => {
 })
 
 describe('the hooks of a run in React and Preact', () => {
-  it('are taken from the mount the body runs in, which keeps the others', () => {
+  it('are taken from the mount the body runs in', () => {
     const mounted = () => undefined
     const unmounted = () => {}
-    const captured = vi.fn()
     let own: ReturnType<typeof _takeRunHooks> = null
     const { hooks } = runWithHooks(() => {
       onMount(mounted)
       onUnmount(unmounted)
-      onUpdate(captured)
       own = _takeRunHooks()
 
       return null
     }, {})
 
     expect(own).toMatchObject({ mount: [mounted], unmount: [unmounted] })
-    expect(hooks).toMatchObject({ mount: null, unmount: null, update: [captured] })
+    expect(hooks).toMatchObject({ mount: null, unmount: null })
   })
 
   it('are none when the body registered none, and none outside a body', () => {

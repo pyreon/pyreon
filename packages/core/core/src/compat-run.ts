@@ -108,13 +108,12 @@ function outlive<T>(starts: Start[], make: () => T): { value: T; scope: EffectSc
       failed = { error }
     }
   })
-  const { mount, unmount, update } = hooks ?? EMPTY_HOOKS
+  const { mount, unmount } = hooks ?? EMPTY_HOOKS
   if (unmount) scope.add(() => _disposeAll(unmount))
   if (failed) {
     scope.dispose()
     throw failed.error
   }
-  for (const fn of update ?? []) scope.addUpdateHook(fn)
   for (const fn of mount ?? []) {
     starts.push(() => {
       const end = run(fn)
@@ -167,7 +166,6 @@ function startRun(instance: Instance, component: Function, body: () => VNodeChil
     }, {})
     hooks = _takeHooks()
     owner = getContextOwner()
-    if (hooks.update) for (const fn of hooks.update) scope?.addUpdateHook(fn)
   } finally {
     _runScope = outerRun
     setCurrentScope(outerScope)
@@ -190,8 +188,8 @@ function startRun(instance: Instance, component: Function, body: () => VNodeChil
       const Shown = (): VNodeChild => {
         if (parts?.length || instance.parts?.length) {
           showParts(instance, parts!)
-          setCurrentHooks({ ...hooks, update: null, mount: [() => _showParts(instance), ...starts.splice(0), ...(hooks.mount ?? [])] })
-        } else if (hooks !== EMPTY_HOOKS) setCurrentHooks({ ...hooks, update: null })
+          setCurrentHooks({ ...hooks, mount: [() => _showParts(instance), ...starts.splice(0), ...(hooks.mount ?? [])] })
+        } else if (hooks !== EMPTY_HOOKS) setCurrentHooks({ ...hooks })
         // It has called `provide()`
         if (owner !== outerOwner) setContextOwner(owner)
         if (scope && !scope._isDroppable()) _currentScope()?.add(scope.dispose.bind(scope))

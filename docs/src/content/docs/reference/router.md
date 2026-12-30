@@ -726,7 +726,7 @@ blocker.dispose()
 onBeforeRouteLeave(guard: NavigationGuard): () => void
 ```
 
-Register a per-component navigation guard that fires before the route that the component belongs to is left: another page, or another value of a path param. Since 0.62 it is called in a layout when the layout is left, not for another page inside it: a layout stays as long as its key stays, and with a loader the key holds all params of the address, or what `loaderKey` returns. A new query or hash alone calls it only for a route whose `loaderKey` reads the query. Return `false` to cancel, a string path to redirect, or `undefined` to allow. Must be called during component setup.
+Register a per-component navigation guard that fires before the route that the component belongs to is left: another page, or another value of a path param. Since 0.62 it is called in a layout when the layout is left, not for another page inside it: a layout stays as long as its key stays, and with a loader the key holds all params of the address, or what `loaderKey` returns. A new query or hash alone calls it only for a route whose `loaderKey` reads the query, and another value of the layout's own param calls it even when the key stays. It is called once in a navigation, also when a not-found page or an `errorComponent` comes instead of the new page. Return `false` to cancel, a string path to redirect, or `undefined` to allow. Must be called during component setup.
 
 **Example**
 

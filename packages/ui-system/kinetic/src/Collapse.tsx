@@ -1,5 +1,6 @@
 import type { VNode } from '@pyreon/core'
 import { createRef, Show } from '@pyreon/core'
+import { _keepErrorsIn } from '@pyreon/core/internal'
 import { runUntracked, signal, watch } from '@pyreon/reactivity'
 import { readLive, readLiveValue } from './live-prop'
 import { showAccessorFrom } from './show-accessor'
@@ -51,6 +52,10 @@ const Collapse = (props: CollapseProps): VNode | null => {
     wrapperRef = proxy
   }
 
+  // What is on its way out, or hidden, does not replace the page around it when it fails.
+  let isOut = false
+  _keepErrorsIn(() => isOut)
+
   // State machine transitions
   watch(
     showAcc,
@@ -60,6 +65,7 @@ const Collapse = (props: CollapseProps): VNode | null => {
         // appear case is handled by wrapperRefCallback above
         return
       }
+      isOut = !showVal
 
       // `show` is a computed boolean, so each run after the first is a change
       // of it (see useTransitionState.ts).
