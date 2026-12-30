@@ -76,6 +76,29 @@ fun pyreonToFixed(value: Number, digits: Number): String {
     return (if (x < 0) "-" else "") + body
 }
 
+/**
+ * JavaScript's `Number.prototype.toPrecision(digits)`: [digits] significant digits of the exact value, rounded half up,
+ * with an exponent where the web writes one (`(123.456).toPrecision(2)` is `"1.2e+2"`). The web throws a `RangeError`
+ * for a count outside 1…100; here the nearest one counts.
+ */
+fun pyreonToPrecision(value: Number, digits: Number): String {
+    val x = value.toDouble()
+    if (!x.isFinite()) return pyreonNumberString(x)
+    val p = digits.toInt().coerceIn(1, 100)
+    if (x == 0.0) return if (p == 1) "0" else "0." + "0".repeat(p - 1)
+    val rounded = java.math.BigDecimal(Math.abs(x)).round(java.math.MathContext(p, java.math.RoundingMode.HALF_UP))
+    val e = rounded.precision() - rounded.scale() - 1
+    val text = rounded.unscaledValue().toString().padEnd(p, '0')
+    val sign = if (x < 0) "-" else ""
+    if (e < -6 || e >= p) {
+        val tail = if (p == 1) "" else "." + text.drop(1)
+        return sign + text.take(1) + tail + "e" + (if (e < 0) "-" else "+") + Math.abs(e)
+    }
+    if (e == p - 1) return sign + text
+    if (e >= 0) return sign + text.take(e + 1) + "." + text.drop(e + 1)
+    return sign + "0." + "0".repeat(-e - 1) + text
+}
+
 // ── Parsing text into numbers (ECMAScript `parseInt` / `parseFloat` / `Number`) ─────────────────────────────────
 //
 // Kotlin's `toLongOrNull()` / `toDoubleOrNull()` accept a WHOLE string in Kotlin's own grammar; the web's functions

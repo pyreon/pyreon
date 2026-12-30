@@ -183,10 +183,7 @@ export function App() {
     expect(out).toContain('o.rows?.count')
   })
 
-  it('an optional INDEX link declines the safe-index lowering, LOUDLY', () => {
-    // `o.rows?.[0]` has an optional receiver, which the guarded safe-index
-    // idiom cannot compose on Swift — it emits the unguarded subscript and
-    // says so, rather than dropping the access.
+  it('an optional INDEX link reads inside the optional receiver', () => {
     const r = transform(
       `import { Stack, Text } from '@pyreon/primitives'
 import { signal, computed } from '@pyreon/reactivity'
@@ -198,7 +195,8 @@ export function App() {
 }`,
       { target: 'swift' },
     )
-    expect(r.warnings.join('\n')).toContain('the safe-index lowering needs a non-optional receiver')
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('o.rows.flatMap({ pyreonAt($0, 0) })')
   })
 
   it('a NON-optional chain of the same depth stays plain (the false arm)', () => {

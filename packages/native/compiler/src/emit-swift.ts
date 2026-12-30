@@ -40,6 +40,7 @@ import {
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
+import { defaultSortOf } from './default-sort'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
@@ -378,7 +379,7 @@ import {
   concatAsPlus,
   arrayElementType,
   concatAppendedText,
-  concatNonStringWarning,
+  concatNoTextWarning,
   concatPart,
   concatRefusesText,
   concatTypes,
@@ -1439,18 +1440,21 @@ function swiftCallReceiver(receiver: ExprIR, indent: number): string {
   return type.kind === 'array' && isFloatTypeIR(type.element) ? `(${out} as [Double])` : out
 }
 
-/**
- * The JS text of one element of `receiver`, as a function of the element's emit: what a `sort()` with no comparator
- * compares. `undefined` for an element type whose text is not one of the three scalar forms (the caller warns).
- */
-function swiftDefaultSortKey(receiver: ExprIR): ((x: string) => string) | undefined {
-  const t = inferType(receiver, _activeInferCtx)
-  const el = t.kind === 'array' ? t.element : undefined
-  if (el === undefined) return undefined
-  if (el.kind === 'string') return (x) => x
-  if (el.kind !== 'number' || el.date === true) return undefined
+/** The order of `receiver.sort()` with no comparator (default-sort.ts). `undefined` where it is not known: the caller warns. */
+function swiftDefaultSortOrder(receiver: ExprIR): string | undefined {
+  const sort = defaultSortOf(inferType(receiver, _activeInferCtx), concatTypes(_activeInferCtx))
+  if (sort === undefined) return undefined
+  const text = (x: string): string => (sort.element.kind === 'typeRef' ? enumRawValue(x, false) : swiftElementText(sort.element, x))
+  if (sort.nil === 'undefined') {
+    if (sort.element.kind === 'string') return '{ pyreonTextBefore($0, $1) }'
+    const key = sort.isAlike ? '{ _ in "" }' : `{ ${text('$0')} }`
 
-  return el.float === true ? (x) => `pyreonNumberString(${x})` : (x) => `String(${x})`
+    return `{ pyreonTextBefore($0.map ${key}, $1.map ${key}) }`
+  }
+  if (sort.isAlike) return '{ _, _ in false }'
+  const units = (x: string): string => `${sort.nil === 'null' ? `pyreonOptionalText(${x}, "null")` : text(x)}.utf16`
+
+  return `{ ${units('$0')}.lexicographicallyPrecedes(${units('$1')}) }`
 }
 
 /**
@@ -1461,11 +1465,7 @@ function swiftDefaultSortKey(receiver: ExprIR): ((x: string) => string) | undefi
  */
 function swiftSortOrder(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
   if (e.callee.kind !== 'member') return undefined
-  if (e.args.length === 0) {
-    const key = swiftDefaultSortKey(e.callee.object)
-
-    return key === undefined ? undefined : `{ ${key('$0')}.utf16.lexicographicallyPrecedes(${key('$1')}.utf16) }`
-  }
+  if (e.args.length === 0) return swiftDefaultSortOrder(e.callee.object)
   const cmp = sortComparator(e)
   if (cmp === undefined) return undefined
   const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
@@ -7205,8 +7205,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
               return `${obj}${objDot}concat(${argExprs.join(', ')})`
             }
             if (recvKind === 'string' && plainArgs) {
-              // Another value's text is not this arm's to decide (`concatNonStringWarning`).
-              if (e.args.some((a) => concatRefusesText(types.typeOf(a), types))) return refuse(concatNonStringWarning())
+              if (e.args.some((a) => concatRefusesText(types.typeOf(a), types))) return refuse(concatNoTextWarning())
               if (!swiftReceiverIsOptional(e.callee.object, objDot)) return `(${emitSwiftExpr(concatAsPlus(e.callee.object, e.args), indent)})`
               const text = emitSwiftExpr(concatAppendedText(e.args), indent)
 
@@ -7498,6 +7497,10 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             }
             break
           }
+          case 'toPrecision':
+            if (e.args.length === 0) return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonNumberString(${recv})`)
+            if (e.args.length === 1) return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonToPrecision(${recv}, ${swiftIndexArg(e.args[0]!, argExprs[0]!)})`)
+            break
           case 'toUpperCase':
             if (e.args.length === 0) return `${obj}${objDot}uppercased()`
             break
@@ -7622,9 +7625,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // — is the web's `undefined` out of bounds: the guarded idiom
       // `(xs.indices.contains(i) ? xs[i] : nil)` when receiver and index are
       // RE-READABLE (each is named twice), the runtime's single-evaluation
-      // `pyreonAt(xs, i)` otherwise. An OPTIONAL receiver would need flatMap
-      // plumbing — named warning, unguarded index. Kotlin's `getOrNull` is
-      // single-eval and covers every shape.
+      // `pyreonAt(xs, i)` otherwise, also inside an OPTIONAL receiver's
+      // `flatMap`. Kotlin's `getOrNull` is single-eval and covers every shape.
       {
         const objT = inferType(e.object, _activeInferCtx)
         if (indexReadsOptionally(e, objT)) {
@@ -7643,11 +7645,12 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
             // Receiver or index named once: the runtime's single-evaluation twin (`PyreonSlice.swift`).
             return `pyreonAt(${objStr}, ${idxStr})`
           }
-          _emitWarnings.push(
-            `${objStr}?.[${idxStr}]: the safe-index lowering needs a non-optional receiver — emitting the UNGUARDED native index, which TRAPS out-of-bounds instead of returning nil. Bind the receiver to a const first, or guard the bounds explicitly.`,
-          )
+          // An OPTIONAL receiver: nil gives nil, and nothing else of the read runs.
+          _swiftOptionalResults.add(e)
 
-          return `${objStr}[${idxStr}]`
+          const receiver = exprHasOptionalLink(e.object) ? `(${objStr})` : asReceiver(e.object, objStr)
+
+          return `${receiver}.flatMap({ pyreonAt($0, ${floatIndex ? idxRaw : idxStr}) })`
         }
       }
       // A provably-Double index (Math.floor now returns Double) needs the

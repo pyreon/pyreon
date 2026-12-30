@@ -57,6 +57,14 @@ public func pyreonSubstring(_ s: String, _ start: Int, _ end: Int? = nil) -> Str
     return String(decoding: units[min(a, b)..<max(a, b)], as: UTF16.self)
 }
 
+/// The order of `xs.sort()` with no comparator for elements that may be `undefined`: by the text of each, UTF-16 unit by
+/// UTF-16 unit, and an absent one last.
+public func pyreonTextBefore(_ a: String?, _ b: String?) -> Bool {
+    guard let a else { return false }
+    guard let b else { return true }
+    return a.utf16.lexicographicallyPrecedes(b.utf16)
+}
+
 /// The pad `padStart` / `padEnd` add: `pad` repeated and cut to `length - s.length` UTF-16 units. Nothing when the
 /// string is already that long or the pad is empty. The web throws a `RangeError` past its longest string (2^29
 /// units); here nothing is added.

@@ -101,6 +101,43 @@ public func pyreonToFixed(_ x: Double, _ digits: Int) -> String {
 /// `toFixed` on an integer value: the same digits with `digits` zeros after the point.
 public func pyreonToFixed(_ x: Int, _ digits: Int) -> String { pyreonToFixed(Double(x), digits) }
 
+/// JavaScript's `Number.prototype.toPrecision(digits)`: `digits` significant digits of the exact value, rounded half
+/// up, with an exponent where the web writes one (`(123.456).toPrecision(2)` is `"1.2e+2"`). The web throws a
+/// `RangeError` for a count outside 1…100; here the nearest one counts.
+public func pyreonToPrecision(_ x: Double, _ digits: Int) -> String {
+    if !x.isFinite { return pyreonNumberString(x) }
+    let p = max(1, min(100, digits))
+    if x == 0 { return p == 1 ? "0" : "0." + String(repeating: "0", count: p - 1) }
+    // A double has at most 767 significant digits, so this text is its exact value.
+    let parts = String(format: "%.800e", abs(x)).split(separator: "e")
+    let exact = parts[0].utf8.filter { $0 != 46 }.map { $0 - 48 }
+    var e = Int(parts[1]) ?? 0
+    var kept = Array(exact[0..<p])
+    if exact[p] >= 5 {
+        var i = p - 1
+        while i >= 0 {
+            if kept[i] == 9 { kept[i] = 0; i -= 1 } else { kept[i] += 1; break }
+        }
+        if i < 0 {
+            kept.insert(1, at: 0)
+            kept.removeLast()
+            e += 1
+        }
+    }
+    let text = String(decoding: kept.map { $0 + 48 }, as: UTF8.self)
+    let sign = x < 0 ? "-" : ""
+    if e < -6 || e >= p {
+        let tail = p == 1 ? "" : "." + String(text.dropFirst())
+        return sign + String(text.prefix(1)) + tail + "e" + (e < 0 ? "-" : "+") + String(abs(e))
+    }
+    if e == p - 1 { return sign + text }
+    if e >= 0 { return sign + String(text.prefix(e + 1)) + "." + String(text.dropFirst(e + 1)) }
+    return sign + "0." + String(repeating: "0", count: -e - 1) + text
+}
+
+/// `toPrecision` on an integer value.
+public func pyreonToPrecision(_ x: Int, _ digits: Int) -> String { pyreonToPrecision(Double(x), digits) }
+
 /// The integer overload: `String(Int)` already matches JavaScript.
 public func pyreonNumberString(_ v: Int) -> String { String(v) }
 

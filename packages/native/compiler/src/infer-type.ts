@@ -2728,6 +2728,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
 
         return idxObj.element
       }
+      // `xs?.[i]` on a list that may be absent.
+      const present = expr.optional === true ? unwrapOptionalType(idxObj) : idxObj
+      if (present.kind === 'array') return { kind: 'union', branches: [unwrapOptionalType(present.element), { kind: 'undefined' }] }
       // `r[k]` on a map (`Record<string, V>`) → `V | undefined`: both targets' subscript returns an optional
       // (`[String: V]` / `Map<String, V>`), and a missing key is `undefined` on the web. Typed, an enum value read
       // back from a map reaches the enum String positions (its raw value, the `??` fallback, the comparison) like

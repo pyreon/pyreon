@@ -1924,6 +1924,8 @@ public func pyreonNumIncludes<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ 
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.swift). Mirrors the real signatures.
 public func pyreonToFixed(_ x: Double, _ digits: Int) -> String { "" }
 public func pyreonToFixed(_ x: Int, _ digits: Int) -> String { "" }
+public func pyreonToPrecision(_ x: Double, _ digits: Int) -> String { "" }
+public func pyreonToPrecision(_ x: Int, _ digits: Int) -> String { "" }
 // pyreonInt — a whole-valued Double stored into an Int field, without Int(_:)'s trap
 // on NaN / ±Infinity (PyreonNumber.swift). Mirrors the real signature.
 public func pyreonInt(_ v: Double) -> Int { 0 }
@@ -2037,6 +2039,7 @@ public func pyreonAt<T>(_ xs: [T?], _ i: Int) -> T? { nil }
 public func pyreonAt<T>(_ xs: [T], _ i: Double) -> T? { nil }
 public func pyreonAt<T>(_ xs: [T?], _ i: Double) -> T? { nil }
 public func pyreonIndexOf(_ s: String, _ search: String, _ from: Int = 0) -> Int { 0 }
+public func pyreonTextBefore(_ a: String?, _ b: String?) -> Bool { false }
 public func pyreonPadStart(_ s: String, _ length: Int, _ pad: String = " ") -> String { s }
 public func pyreonPadEnd(_ s: String, _ length: Int, _ pad: String = " ") -> String { s }
 public func pyreonStartsWith(_ s: String, _ search: String, _ position: Int) -> Bool { false }

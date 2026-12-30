@@ -68,6 +68,7 @@ import {
 } from './async-function'
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
+import { defaultSortOf } from './default-sort'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
@@ -361,7 +362,7 @@ import {
   concatAsPlus,
   arrayElementType,
   concatAppendedText,
-  concatNonStringWarning,
+  concatNoTextWarning,
   concatPart,
   concatRefusesText,
   concatTypes,
@@ -831,15 +832,15 @@ function asFloatLiteral(v: ExprIR, t: TypeIR | undefined): ExprIR {
   return { ...v, float: true }
 }
 
-/** The JS text of `it`, an element of `receiver`: what a `sort()` with no comparator compares (see the Swift twin). */
-function kotlinDefaultSortKey(receiver: ExprIR): string | undefined {
-  const t = inferType(receiver, _kotlinExprInferCtx)
-  const el = t.kind === 'array' ? t.element : undefined
-  if (el === undefined) return undefined
-  if (el.kind === 'string') return 'it'
-  if (el.kind !== 'number' || el.date === true) return undefined
+/** The order of `receiver.sort()` with no comparator (default-sort.ts). `undefined` where it is not known: the caller warns. */
+function kotlinDefaultSortOrder(receiver: ExprIR): string | undefined {
+  const sort = defaultSortOf(inferType(receiver, _kotlinExprInferCtx), concatTypes(_kotlinExprInferCtx))
+  if (sort === undefined) return undefined
+  const own = (x: string): string => (sort.element.kind === 'string' ? x : `${x}.toString()`)
+  const text = (x: string): string => (sort.isAlike ? '""' : sort.element.kind === 'typeRef' ? enumRawValue(x, false) : (kotlinElementText(sort.element, x, 0) ?? own(x)))
+  if (sort.nil === 'undefined') return `compareBy(nullsLast<String>()) { ${sort.element.kind === 'string' ? 'it' : `it?.let { item -> ${text('item')} }`} }`
 
-  return el.float === true ? 'pyreonNumberString(it)' : 'it.toString()'
+  return `compareBy { ${sort.nil === 'null' ? 'pyreonOptionalText(it, "null")' : text('it')} }`
 }
 
 /**
@@ -849,11 +850,7 @@ function kotlinDefaultSortKey(receiver: ExprIR): string | undefined {
  */
 function kotlinSortOrder(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
   if (e.callee.kind !== 'member') return undefined
-  if (e.args.length === 0) {
-    const key = kotlinDefaultSortKey(e.callee.object)
-
-    return key === undefined ? undefined : `compareBy { ${key} }`
-  }
+  if (e.args.length === 0) return kotlinDefaultSortOrder(e.callee.object)
   const cmp = sortComparator(e)
 
   return cmp === undefined ? undefined : kotlinSortComparator(e.callee.object, cmp, indent)
@@ -5786,8 +5783,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
               return `${obj}${objDot}concat(${argExprs.join(', ')})`
             }
             if (recvKind === 'string' && plainArgs) {
-              // Another value's text is not this arm's to decide (`concatNonStringWarning`).
-              if (e.args.some((a) => concatRefusesText(types.typeOf(a), types))) return refuse(concatNonStringWarning())
+              if (e.args.some((a) => concatRefusesText(types.typeOf(a), types))) return refuse(concatNoTextWarning())
               if (objDot === '.') return `(${emitKotlinExpr(concatAsPlus(e.callee.object, e.args), indent)})`
               const text = emitKotlinExpr(concatAppendedText(e.args), indent)
 
@@ -5987,6 +5983,10 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
             if (e.args.length === 1) return `pyreonToFixed(${obj}, ${argExprs[0]!})`
             break
           }
+          case 'toPrecision':
+            if (e.args.length === 0) return kotlinAroundReceiver(obj, objDot, (recv) => `pyreonNumberString(${recv})`)
+            if (e.args.length === 1) return kotlinAroundReceiver(obj, objDot, (recv) => `pyreonToPrecision(${recv}, ${argExprs[0]!})`)
+            break
           case 'toString': {
             // `n.toString(radix)` is native Kotlin on an INTEGER (lowercase
             // digits, as JS). A fractional receiver has no `toString(radix)`
@@ -6180,9 +6180,7 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
       // needed, unlike the Swift idiom).
       if (indexReadsOptionally(e, inferType(e.object, _kotlinExprInferCtx))) {
         // An optional-typed object (an upstream `?.` chain — `sel?.tags` is
-        // `List<String>?`) needs the SAFE call: `?.getOrNull`. Kotlin handles
-        // the optional-receiver case fully (nil-propagating + OOB-safe);
-        // Swift's idiom can't and warns there.
+        // `List<String>?`) needs the SAFE call: `?.getOrNull`.
         const dot =
           exprHasOptionalLink(e.object) || typeIsOptional(inferType(e.object, _kotlinExprInferCtx))
             ? '?.'

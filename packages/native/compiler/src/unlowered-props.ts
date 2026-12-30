@@ -263,20 +263,17 @@ export function unmappedMethodWarning(
  * re-emit, so the commonest spelling of all (`xs.sort()`) was a silent
  * mis-emit that the unmapped-METHOD set cannot catch: `sort` is mapped.
  *
- * The no-comparator form also has a semantic trap worth naming in the message:
- * JS `sort()` with no comparator converts elements to STRINGS and compares
- * those, so `[10, 9, 1].sort()` is `[1, 10, 9]`. No native sort does that, so
- * even a "faithful" mapping to `sorted()` would answer differently from the
- * web — which is why this warns rather than lowering.
+ * With no comparator JS compares the elements as STRINGS, which lowers where
+ * the type says what their text is (default-sort.ts).
  */
 export function unloweredSortWarning(reason: 'no-comparator' | 'shape', method: 'sort' | 'toSorted' = 'sort'): string {
   const head =
     reason === 'no-comparator'
-      ? `\`.${method}()\` with no comparator over elements whose type is not known to be string or number does not lower to iOS or Android`
+      ? `\`.${method}()\` with no comparator over elements whose type is not known does not lower to iOS or Android`
       : `\`.${method}(…)\` with this comparator shape does not lower to iOS or Android`
   return (
     `${head} — the emit falls through verbatim and will not compile. Pass a 2-parameter ` +
     `expression comparator (\`.${method}((a, b) => a - b)\`). With no comparator JS compares the elements as ` +
-    `STRINGS (\`[10, 9, 1]\` sorts to \`[1, 10, 9]\`); that order lowers for an array of strings or numbers only.`
+    `STRINGS (\`[10, 9, 1]\` sorts to \`[1, 10, 9]\`); that order needs to know what the elements are.`
   )
 }

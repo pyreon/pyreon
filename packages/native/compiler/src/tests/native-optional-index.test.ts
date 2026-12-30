@@ -9,9 +9,9 @@
 // the guarded native idioms:
 //   Swift  → `(a.indices.contains(i) ? a[i] : nil)` — both operands are
 //            named twice, so both must be RE-READABLE (scalar literals now
-//            count) and the receiver NON-optional; other shapes emit the
-//            nil-propagating/unguarded subscript + a NAMED warning (OOB
-//            traps — the warning says so).
+//            count) and the receiver NON-optional; other shapes read through
+//            the runtime's `pyreonAt`, inside `flatMap` for an optional
+//            receiver.
 //   Kotlin → `getOrNull(i)` (stdlib, single-eval — every shape composes:
 //            chained receivers need no guard; optional-link receivers get
 //            the safe call `?.getOrNull` via the SYNTACTIC
@@ -89,7 +89,7 @@ export function App(){
     expect(rk.code).toContain('sel?.tags?.getOrNull(0)')
     expect(rk.warnings).toHaveLength(0)
   })
-  it('Swift: an optional-link receiver falls back to the nil-propagating subscript + NAMED warning', () => {
+  it('Swift: an optional-link receiver reads through pyreonAt inside its flatMap', () => {
     const rs = transform(
       `import { signal, computed } from '@pyreon/reactivity'
 import { Stack, Text } from '@pyreon/primitives'
@@ -102,8 +102,8 @@ export function App(){
 }`,
       { target: 'swift' },
     )
-    expect(rs.code).toContain('sel?.tags[0]')
-    expect(rs.warnings.some((w) => w.includes('safe-index'))).toBe(true)
+    expect(rs.code).toContain('(sel?.tags).flatMap({ pyreonAt($0, 0) }) ?? "none"')
+    expect(rs.warnings).toEqual([])
   })
   it('a chained (non-re-readable) receiver reads through the single-evaluation pyreonAt on Swift; both clean', () => {
     const src = A(`  const out = computed(() => nums().filter((x: number) => x > 0)?.[0] ?? 0)`)

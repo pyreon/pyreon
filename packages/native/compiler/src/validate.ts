@@ -394,6 +394,7 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'pyreonNumIncludes', file: 'PyreonNumber.swift' },
   // `n.toFixed(d)` lowers to it on both targets (the web's rounding of the exact value).
   { name: 'pyreonToFixed', file: 'PyreonNumber.swift' },
+  { name: 'pyreonToPrecision', file: 'PyreonNumber.swift' },
   // A whole-valued Double stored into an integer struct field (integer-field-coercion.ts).
   { name: 'pyreonInt', file: 'PyreonNumber.swift' },
   // `Math.round` lowers to it on both targets (JavaScript's rule, NaN / ±Infinity propagate).
@@ -454,6 +455,8 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'pyreonEndsWith', file: 'PyreonSlice.swift' },
   { name: 'pyreonSplit', file: 'PyreonSlice.swift' },
   { name: 'pyreonPadStart', file: 'PyreonSlice.swift' },
+  // `xs.sort()` over elements that may be `undefined`.
+  { name: 'pyreonTextBefore', file: 'PyreonSlice.swift' },
   { name: 'pyreonPadEnd', file: 'PyreonSlice.swift' },
   { name: 'pyreonCodePoints', file: 'PyreonSlice.swift' },
   // `Intl.NumberFormat` / `Intl.DateTimeFormat` / `toLocale*String` construct these (intl-plugin.ts).

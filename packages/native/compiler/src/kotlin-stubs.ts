@@ -1528,6 +1528,7 @@ fun pyreonTruthy(value: Double?): Boolean = false
 @Suppress("UNUSED_PARAMETER") fun pyreonNumIncludes(xs: List<Number>, v: Number, from: Number = 0L): Boolean = false
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.kt). Mirrors the real signature.
 fun pyreonToFixed(value: Number, digits: Number): String = ""
+fun pyreonToPrecision(value: Number, digits: Number): String = ""
 // pyreonRound — JS \`Math.round\` (PyreonNumber.kt). Mirrors the real signature.
 fun pyreonRound(x: Double): Double = 0.0
 // pyreonParseInt / pyreonParseFloat / pyreonToNumber — the ECMAScript text→number algorithms

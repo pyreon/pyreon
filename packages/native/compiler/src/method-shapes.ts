@@ -97,27 +97,24 @@ export function concatUnknownArgWarning(): string {
 }
 
 /**
- * Whether `s.concat(arg)` on a string is refused for `arg`'s type: a type KNOWN not to be a string. A type the
- * compiler cannot name is not "not a string" — it is emitted as `+`, as that operator emits it.
+ * Whether `s.concat(arg)` on a string is refused for `arg`'s type: a type KNOWN to have no text that both targets write
+ * as the web does (an object, a function, a date). A type the compiler cannot name is emitted as `+` emits it.
  */
 export function concatRefusesText(t: TypeIR, types: ConcatTypes): boolean {
-  if (t.kind === 'string' || t.kind === 'unknown') return false
+  if (t.kind === 'string' || t.kind === 'unknown' || t.kind === 'boolean') return false
+  if (t.kind === 'number') return t.date === true
+  if (t.kind === 'array') return concatRefusesText(t.element, types)
   if (t.kind === 'typeRef') return types.isDeclared(t.name) && !types.isEnum(t.name)
   if (t.kind === 'union') return t.branches.some((b) => !isNil(b) && concatRefusesText(b, types))
 
   return true
 }
 
-/**
- * `s.concat(x)` on a string with an argument that is statically not a string. JS appends the argument's TEXT
- * (`'a'.concat(2.0)` is `a2`); the one rule for a number's text is not on `main` yet, so the call is named and not
- * lowered, never given a second text path of its own.
- */
-export function concatNonStringWarning(): string {
+/** `s.concat(x)` on a string with an argument that has no text of its own. */
+export function concatNoTextWarning(): string {
   return (
-    '`.concat(…)` on a string with an argument that is not a string is not lowered to iOS or Android yet — JS appends the ' +
-    "argument's text, and the native number-text rule lands with #5253. It is emitted VERBATIM and does not compile. " +
-    'Until then, pass strings (`s.concat(String(n))`).'
+    '`.concat(…)` on a string with an object, a function or a date is not lowered to iOS or Android. It is emitted ' +
+    'VERBATIM and does not compile. Write the text yourself: `s.concat(row.name)`, `s.concat(date.toISOString())`.'
   )
 }
 
@@ -215,6 +212,7 @@ const JS_METHOD_PARAMS: Readonly<Record<MethodReceiver, Readonly<Record<string, 
   number: {
     toFixed: ['digits'],
     toLocaleString: ['locales', 'options'],
+    toPrecision: ['precision'],
     toString: ['radix'],
   },
 }
@@ -339,6 +337,7 @@ const SHAPE_REMEDY: Readonly<Record<string, string>> = {
   toString: 'build the string explicitly (`xs.join(",")` for an array; a radix only lowers on an integer)',
   toLocaleString: 'pass at most (locales, options) — `n.toLocaleString(locale, options)` lowers through the built-in Intl plugin',
   toFixed: 'pass one digit count',
+  toPrecision: 'pass one digit count',
 }
 
 /**
