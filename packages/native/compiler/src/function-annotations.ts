@@ -96,7 +96,7 @@ export function typeFunctionsByTheirVariable(program: AnyNode, types: FileTypes,
     const place = owner === undefined ? 'the type written for it' : `the type of \`${owner}\``
     unread(
       fn,
-      `The parameters of this function have no type natively: ${place} is not one function type. Write the types on the function: \`(${params.map((p) => `${p}: …`).join(', ')}) =>\`.`,
+      `The parameters of this function have no type natively, so the native build fails: ${place} is not one function type. Write the types on the function: \`(${params.map((p) => `${p}: …`).join(', ')}) =>\`.`,
     )
   }
   const walk = (node: unknown): void => {

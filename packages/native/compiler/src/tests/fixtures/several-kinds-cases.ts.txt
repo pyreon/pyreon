@@ -109,3 +109,24 @@ function held(h: Held): string { return `<${h.v}>` }
 export function c_empty_list_anywhere(): string { const v: unknown = []; const vs: unknown[] = [[], 1]; vs.push([]); const r: Record<string, unknown> = { a: [], b: [[], 1] }; return `<${v}>` + show2([]) + show2([1, []]) + show2([['a'], []]) + vs.join('+') + `<${r['a']}><${r['b']}>` + held({ v: [] }) }
 export function c_empty_list_or_value(): string { const pick = (on: boolean): string => { const v: unknown = on ? [] : 1; return `<${v}>` + show2(on ? [] : 2) }; return pick(true) + pick(false) }
 export function c_unknown_later(): string { let z: unknown; const a = `${z}`; z = 1; const b = `${z}`; z = []; const c = `${z}`; z = ['q', 2]; return a + b + c + `${z}` + (z === undefined ? 'none' : 'some') }
+
+// A string union with the case `''`, which is falsy, and a string union beside another type.
+type Order = '' | 'asc' | 'desc'
+type Look = 'grid' | 'list'
+function order(s: Order, n: number, m?: Order): string { return (s || 'none') + (s && 'some') + String(s && n) + String(n && s) + String(s || n) + (s ? 'y' : 'n') + (m || 'none') + (m ? 'y' : 'n') + String(!m) + String(m && n) }
+export function c_empty_case(): string { return order('', 1) + '|' + order('asc', 0, '') + '|' + order('desc', 2, 'asc') }
+function ordered(s: Order, n: number, m?: Order): string { let r = ''; if (s && n) r += 'both '; if (s || n) r += 'one '; if (!s) r += 'no '; if (!m) return r + 'none'; return r + m }
+export function c_empty_case_test(): string { return ordered('', 1) + '|' + ordered('asc', 0, '') + '|' + ordered('desc', 2, 'asc') + '|' + ordered('', 0) }
+function orders(ss: Order[]): string { return ss.filter((s) => s).length + ss.filter(Boolean).join() + ss.map((s) => s || '-').join('') }
+export function c_empty_case_list(): string { return orders(['', 'asc', 'desc']) + orders([]) }
+function wide(v: Look | number): string { return `${v}` + String(v) + ('a' + v) + (v ? 'y' : 'n') + (v === 'grid') + (v === 2) + (v || 'none') }
+export function c_union_beside_number(): string { const l: Look = 'list'; const v: Look | number = l.length > 9 ? 'grid' : 0; return wide('grid') + wide(2) + wide(0) + wide(l) + wide(v) + `${v}` }
+function named(v: Look | 'full'): string { return v + v.length + (v === 'grid') + (v === 'full') }
+export function c_union_beside_text(): string { const l: Look = 'grid'; return named(l) + named('full') + named('list') }
+type Span = Look | number
+function span(vs: Span[]): string { return vs.join() + vs.includes('grid') + vs.map((v) => `${v || 'none'}`).join() }
+export function c_union_in_alias(): string { const l: Look = 'grid'; return span([l, 2]) + span(['list', 0]) }
+
+// `(a && b) || c`: what `a` holds when it is falsy never comes out.
+function few(n: number, on: boolean, s: string): string { return ((n > 1 && 'many') || 'few') + ((n && 'some') || 'none') + ((on && s) || 'x') + ((n && on && 'all') || s) + (n || on || s) + (s || (on && 'on') || 'off') }
+export function c_and_or(): string { return few(0, false, '') + '|' + few(1, true, 's') + '|' + few(2, true, '') + '|' + few(3, false, 't') }

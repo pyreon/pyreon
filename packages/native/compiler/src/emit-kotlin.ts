@@ -76,7 +76,7 @@ import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentParameters, functionParameters, type FunctionParameters, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
 import { anyType, givesFunctions, holdsFunctions, listElementType } from './function-types'
-import { logicalValue, type LogicalValue } from './logical-value'
+import { logicalValue, sidesAsConditions, type LogicalValue } from './logical-value'
 import { mixedValue, type MixedPlace } from './mixed-text'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
@@ -351,6 +351,7 @@ import {
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
+import { ifsApart, shownApart, viewApart, type TestScope } from './several-tests'
 import {
   assignedLets,
   copiedReceiverWarning,
@@ -2980,6 +2981,7 @@ function kotlinBoundSubject(n: Narrowing, indent: number): string {
   if (n.truth === 'string') return `${subj}?.takeIf { it.isNotEmpty() }`
   if (n.truth === 'number') return `${subj}?.takeIf { it.toDouble() != 0.0 }`
   if (n.truth === 'boolean') return `${subj}?.takeIf { it }`
+  if (n.truth === 'case') return `${subj}?.takeIf { it.rawValue.isNotEmpty() }`
   if (n.truth === 'any') return `${subj}?.takeIf { pyreonTruthy(it) }`
 
   return subj
@@ -2991,6 +2993,13 @@ function warnNonPathSubjectKotlin(cond: ExprIR, readers: readonly ExprIR[], inde
   const w = nonPathSubjectWarning(emitKotlinExpr(subj, indent))
   if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
+
+/** What a condition of several tests asks (several-tests.ts). kotlinc sees by itself what a test of a stable value found. */
+const kotlinTestScope = (indent: number): TestScope => ({
+  ctx: _kotlinExprInferCtx,
+  propsParamName: _activePropsParamName,
+  unbound: (n) => kotlinSmartCasts(n) || warnUnnarrowableKotlin(n, indent),
+})
 
 function warnUnnarrowableKotlin(n: Narrowing, indent: number): void {
   const w = unnarrowableWarning(emitKotlinExpr(n.subject, indent), 'kotlin')
@@ -3124,6 +3133,8 @@ function emitKotlinStmtLinesScoped(
   const out: string[] = []
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i]!
+    const split = ifsApart(s, stmts.slice(i + 1), kotlinTestScope(indent))
+    if (split !== null) return [...out, ...emitKotlinStmtLinesScoped([...split, ...stmts.slice(i + 1)], indent, ctx)]
     const g = planGuard(s, stmts.slice(i + 1), _kotlinExprInferCtx, _activePropsParamName)
     if (g?.isRead === false) {
       out.push(`${pad}${emitKotlinStatement(s, indent, ctx)}`, ...emitKotlinStmtLinesScoped(g.rest, indent, ctx))
@@ -3255,6 +3266,8 @@ function emitKotlinViewBlock(b: ViewBlock, indent: number): string[] {
         const head = `${pad}if (${cond}) {${inner(then)}}`
         return other.kind === 'empty' ? head : `${head} else {${inner(other)}}`
       }
+      const split = viewApart(b, kotlinTestScope(indent))
+      if (split !== null) return emitKotlinViewBlock(split, indent)
       const probe = narrowingFor(b.cond, _kotlinExprInferCtx, _activePropsParamName)
       if (probe !== null) {
         const present = probe.presentWhenTrue ? b.then : b.otherwise
@@ -3600,12 +3613,14 @@ function kotlinCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
   const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, true, kotlinStaleSink)
   if (narrowing !== null && kotlinNeedsNarrowingTernary(narrowing)) return emit(narrowing)
+  const sides = sidesAsConditions(e, _kotlinExprInferCtx)
+  if (sides !== null) return emit(sides)
   // JS truthiness on an optional string / number / boolean — see the Swift
   // twin. A stable identifier keeps the explicit `x != null && …` form so the
   // branch still smart-casts it.
   const t = truthinessFor(e, _kotlinExprInferCtx, _activePropsParamName)
   if (t !== null && t.truth !== null) {
-    return kotlinTruthOf(optionalTruthTest(t.subject, t.presentWhenTrue, t.unwrapped), emit)
+    return kotlinTruthOf(optionalTruthTest(t), emit)
   }
   const c = classifyOptionalCondition(e, _kotlinExprInferCtx)
   if (c !== null && e.kind !== 'comparison') noteTruthTest(c.argument ?? e, c.form === 'absent', true)
@@ -3648,8 +3663,11 @@ function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
   const zero = kotlinZero(normalizeNumericAlias(unwrapOptionalType(inferType(x, _kotlinExprInferCtx))))
 
   const emitted = emit(x)
+  const raw = kotlinEnumRaw(x, emitted)
+  // A union that is a text here already (a variable that keeps the string it was written as) is tested as one.
+  const own: TruthTest = test.kind === 'case' && raw === undefined ? { ...test, kind: 'string' } : test
 
-  return kotlinTruth(test, { raw: kotlinEnumRaw(x, emitted) ?? emitted, path, stable, zero })
+  return kotlinTruth(own, { raw: own.kind === 'case' ? emitted : (raw ?? emitted), path, stable, zero })
 }
 
 // Kotlin twin of emit-swift's `_typedClosureLet`: only a let-bound arrow
@@ -12021,6 +12039,8 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
     // `t` is NULLABLE (e.g. a `.find` result) → `if (t != null) { … }` (and `{!t
     // && <X/>}` → `if (t == null) { … }`), not the bare `if (t) { … }` kotlinc
     // rejects as a non-Boolean condition.
+    const split = shownApart(c.expr, kotlinTestScope(indent))
+    if (split !== null) return emitKotlinChild({ kind: 'expr', expr: split }, indent)
     const narrowedAnd = emitKotlinNarrowedAnd(c.expr.left, c.expr.right, indent)
     if (narrowedAnd !== null) return narrowedAnd
     const cond = kotlinCondition(c.expr.left, (x) => emitKotlinExpr(x, indent))
@@ -12037,7 +12057,8 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   // becomes a `Text`), a call with no result (a statement), or a nested conditional. The expression form put the value
   // in a Compose block bare (`if (on) maybe(1L) else "x"`, which shows nothing for "x").
   {
-    const t = unparenExpr(c.expr)
+    const own = unparenExpr(c.expr)
+    const t = narrowingTernary(own, _kotlinExprInferCtx, _activePropsParamName) ?? own
     const plainView = (x: ExprIR): boolean => {
       const u = unparenExpr(x)
       return u.kind !== 'jsx-fragment' && u.kind !== 'ternary' && u.kind !== 'logical' && kotlinExprProducesView(u)

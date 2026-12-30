@@ -170,6 +170,9 @@ export function namedEnum(t: TypeIR | undefined, enums: EnumTyping | undefined):
   return u.kind === 'typeRef' && u.args.length === 0 && enums.cases.has(u.name) ? u.name : undefined
 }
 
+/** Whether `t` names a string union with the case `''`, which is falsy: of every other one all cases are truthy. */
+export const hasEmptyCase = (t: TypeIR, enums: EnumTyping | undefined): boolean => enums?.cases.get(namedEnum(t, enums) ?? '')?.has('') === true
+
 /**
  * The type a binding annotated `declared` has natively where the annotation stands in for an inference that found
  * none (`const m: Mode | undefined = flag ? undefined : 'off'`): an enum annotation is read as `string` (optionality
@@ -695,7 +698,7 @@ export function buildInferenceCtx(
  * infers `Array<Todo>` (then the function-level return type is
  * also `Array<Todo>`).
  */
-function inferComputedReturnType(
+export function inferComputedReturnType(
   d: Extract<DeclIR, { kind: 'computed' }>,
   ctx: InferenceCtx,
 ): TypeIR {
@@ -2083,9 +2086,12 @@ function ternaryNarrowing(
   return { name: subject.name, unwrapped: unwrapOptionalType(t), presentWhenTrue }
 }
 
-/** `ctx` where `cond` holds (`holds`), or where it does not: a local it tests is there. */
+/** `ctx` where `cond` holds (`holds`), or where it does not: a local it tests is there. Both sides of `a && b` hold where it does. */
 export function narrowedWhen(cond: ExprIR, holds: boolean, ctx: InferenceCtx): InferenceCtx {
-  const narrowed = ternaryNarrowing(cond, ctx)
+  const test = cond.kind === 'paren' ? cond.inner : cond
+  if (test.kind === 'paren') return narrowedWhen(test, holds, ctx)
+  if (test.kind === 'logical' && test.op === (holds ? '&&' : '||')) return narrowedWhen(test.right, holds, narrowedWhen(test.left, holds, ctx))
+  const narrowed = ternaryNarrowing(test, ctx)
 
   return narrowed?.presentWhenTrue === holds ? { ...ctx, locals: new Map(ctx.locals).set(narrowed.name, narrowed.unwrapped) } : ctx
 }

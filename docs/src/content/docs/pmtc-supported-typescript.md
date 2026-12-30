@@ -171,6 +171,8 @@ rows.filter((row) => row.name && row.count)
 |---|---|---|
 | `a \|\| 'text'`, `a && b` with two operands of one kind | ✅ Full | A string, a number, a union of words, an optional. `''`, `0`, `NaN`, `false` and a missing value are falsy; an object and a list never are |
 | `v \|\| undefined`, `n \|\| null`, `on && null` | ✅ Full | An optional |
+| `(n > 1 && 'many') \|\| 'few'` | ✅ Full | One string: what is falsy in front of `\|\|` never comes out |
+| A union of words with an empty one (`type Order = '' \| 'asc'`) | ✅ Full | `''` is falsy: `order \|\| 'none'`, `if (order && n)` |
 | Two kinds in a text: `` `${on && 'x'}` ``, `'' + (count \|\| '-')`, `String(n && 'some')` | ✅ Full | Reads like the web, `false` and `0` included |
 | A predicate that returns any value (`xs.filter((x) => x.name)`, `some`, `every`, `find`, `findIndex`) | ✅ Full | Tested as a condition |
 | `open() && close()` as a statement of a handler or a function | ✅ Full | Runs as an `if`. The same for `\|\|`, `??` and a ternary |
@@ -213,7 +215,8 @@ Since 0.63, a union of `string`, `number` and `boolean` is a type of its own: `A
 | `cell + 1`, `cell.length` | ❌ | Needs one kind; TypeScript asks for a `typeof` there |
 | As an element of a `Set`, or as the key of a `Map` | ⚠️ Warns on iOS | Swift needs a key of one kind. Use `String(cell)` |
 | In `JSON.stringify`, and in the state of a service that stores JSON | ⚠️ Warns | Give the field one kind |
-| `null` in a value of type `unknown` | 🟡 | Its text is `undefined`; natively there is one missing value. `string \| null` and `Cell \| null` read `null` |
+| A union of words beside another type (`Mode \| number`, `Mode \| 'none'`) | ✅ Full | The words are strings there: `v === 'grid'` and `` `${v}` `` are those of the web |
+| `null` in a value of type `unknown` | ⚠️ Warns | Natively there is one missing value, and there it reads as `undefined`. `string \| null` and `Cell \| null` read `null`. `v === null` on an `unknown` stops the build; write `v == null` |
 
 ### ✅ Numbers and indexed reads
 
@@ -236,6 +239,7 @@ function spread(values: Double[], n: number, i: number): Double {
 | `xs[i] ?? d`, `xs[i] === undefined`, `xs[i]?.x` | ✅ Full | A **bounds-checked optional read** (`xs.indices.contains(i) ? xs[i] : nil` or `pyreonAt(xs, i)` / `xs.getOrNull(i)`): the web's `undefined` for a missing element, so the guard runs natively. Arrays only; a `Record` read is already optional. A NUMBER index reads `undefined` unless it is whole and in range (`xs[0.5]`, `xs[NaN]`, `xs[Infinity]`), as on the web |
 | `const v = xs[i]` tested for absence later | ✅ / ⚠️ | Optional only when EVERY use of that binding (resolved by scope, so an inner `v` is another binding) is an absence test or sits where TypeScript narrows it: after an early `if (v === undefined) return …` (or `continue` / `break` / `throw`), in the `else` of `if (v === undefined)`, the body of `if (v !== undefined)`, or the matching branch of `v === undefined ? a : b`. `let v = xs[i]; if (v === undefined) v = d` folds to `const v = xs[i] ?? d`. Any other use (a closure, an unguarded `v.length` beside a `v ?? d`, a later reassignment) keeps the plain subscript and is **named by a warning**: natively that read still traps out of range |
 | `if (v === undefined \|\| !ok(v)) return …` | ✅ Full | Narrows `v` for the rest of the block (the guard is split per absence test) |
+| `if (a && b) { … }`, `if (!a \|\| !b) return …`, `{user() && team() && <Row … />}` over optionals | ✅ Full | Since 0.63 the code behind the tests reads all that they found, in statements and in views. Natively they are nested, so a branch that runs when one of them fails is written twice; over a long one (about ten lines) iOS keeps one test, and a warning names the value to put in a `const` |
 | `if (!xs[i])` on a plain indexed read | ⚠️ Subscript | A truthiness test is not read as an absence test (it cannot be told from a `boolean[]` element) — write `xs[i] === undefined` |
 
 Warning-free output is GATED for the generated chart engine (both Swift runtime packages build, and the Kotlin engine compiles, with no warning in Pyreon's own files) and for a corpus of the shapes above (`native-zero-warning-emit.test.ts`); it is not a guarantee for every program. kotlinc's command line does not report unused or never-mutated variables, so on Kotlin "zero warnings" covers what kotlinc reports. See [Multi-Platform (PMTC)](/docs/multiplatform) for the full per-construct table.

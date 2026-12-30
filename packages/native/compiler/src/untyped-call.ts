@@ -11,7 +11,7 @@ import type { IdentifierIR, TypeIR } from './types'
 export function keepsUntypedCall(callee: IdentifierIR, type: TypeIR | undefined, warnings: string[]): boolean {
   if (type !== undefined && type.kind !== 'unknown') return false
   const name = bindingOf(callee)?.written ?? callee.name
-  const warning = `\`${name}()\`: the native build does not know what \`${name}\` is, a function or a value. Give it a type where it is declared (\`(${name}: () => string) => …\`), or give one to the place that its function is written for.`
+  const warning = `\`${name}()\`: \`${name}\` has no type, so the native build fails: it can be a function or a value. Give it a type where it is declared (\`(${name}: () => string) => …\`), or give one to the place that its function is written for.`
   if (!warnings.includes(warning)) warnings.push(warning)
 
   return true

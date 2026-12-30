@@ -19,7 +19,7 @@ import { isUntypedEmptyArray, optionalLiteralCasts } from './expr-utils'
 import { forEachChildExpr } from './expr-walk'
 import { functionTypes, holdsFunctions } from './function-types'
 import { callbackProp } from './handler-call'
-import { inferType, localBindingType, namedEnum, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { inferComputedReturnType, inferType, localBindingType, namedEnum, registerComponentFnReturns, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { isShape, typeByValue, type TypeObserver } from './literal-type'
 import type { ImportedDeclarations } from './module-index'
 import { declaredNames, shadowingNames } from './module-state'
@@ -220,11 +220,8 @@ class Pass {
 
   /** `hidden`: the names of the file that mean something else here; without it the declarations are not called by name. */
   private declarations(decls: readonly DeclIR[], hidden: ReadonlySet<string> | undefined, ctx: InferenceCtx, rest?: () => void): void {
-    for (const d of decls) {
-      if (d.kind === 'signal' && this.isUntold(d)) ctx.signals.set(d.name, this.heldState(d.name, typeOf(d.initial, ctx)))
-      else if (d.kind === 'value' && this.isUntold(d)) ctx.valueConsts.set(d.name, this.held(d.name, typeOf(d.expr, ctx)))
-      else if (d.kind === 'computed' && d.expr !== undefined && !isKnown(ctx.computeds.get(d.name))) ctx.computeds.set(d.name, typeOf(d.expr, ctx))
-    }
+    if (this.places.types !== undefined) readResults(decls, ctx)
+    for (const d of decls) this.untold(d, ctx)
     if (hidden !== undefined) {
       const own = decls.flatMap((d) => (d.kind === 'function' ? [[d.name, d] as const] : []))
       this.functions = new Map([...[...this.fileFunctions].filter(([name]) => !hidden.has(name)), ...own])
@@ -232,6 +229,13 @@ class Pass {
     for (const d of decls) this.declaration(d, ctx)
     rest?.()
     this.functions = this.fileFunctions
+  }
+
+  /** The type of a variable without a written one, from its value. */
+  private untold(d: DeclIR, ctx: InferenceCtx): void {
+    if (d.kind === 'signal' && this.isUntold(d)) ctx.signals.set(d.name, this.heldState(d.name, typeOf(d.initial, ctx)))
+    else if (d.kind === 'value' && this.isUntold(d)) ctx.valueConsts.set(d.name, this.held(d.name, typeOf(d.expr, ctx)))
+    else if (d.kind === 'computed' && d.expr !== undefined && !isKnown(ctx.computeds.get(d.name))) ctx.computeds.set(d.name, typeOf(d.expr, ctx))
   }
 
   /** Whether the type of a variable has to come from its value. A look at the types asks also where only a shape is written. */
@@ -286,8 +290,7 @@ class Pass {
   }
 
   private place(e: ExprIR, expected: TypeIR | undefined, ctx: InferenceCtx, isOfVariable = false): void {
-    if (expected !== undefined && isAny(expected)) holdsAnything(e)
-    if (expected?.kind === 'unknown' && expected.isAny === true && (nilLiteralKind(e) === 'null' || nilKindsOf(typeOf(e, ctx)).null)) this.places.warn(e, NULL_INTO_UNKNOWN)
+    if (expected !== undefined && isAny(expected)) this.anyValue(e, expected, ctx)
     if (!isKnown(expected)) return
     const isShapeOnly = isOfVariable && isShape(expected)
     if (!isShapeOnly) this.meet(e, expected, ctx)
@@ -326,6 +329,12 @@ class Pass {
     }
   }
 
+  /** `e` where a value of any type goes. */
+  private anyValue(e: ExprIR, expected: TypeIR, ctx: InferenceCtx): void {
+    holdsAnything(e)
+    if (expected.kind === 'unknown' && (nilLiteralKind(e) === 'null' || nilKindsOf(typeOf(e, ctx)).null)) this.places.warn(e, NULL_INTO_UNKNOWN)
+  }
+
   /** `{ … }` where a declared record or a map is wanted. Two types can have the same fields: the place says which it is. */
   private literal(e: Extract<ExprIR, { kind: 'object' }>, expected: TypeIR, ctx: InferenceCtx): void {
     if (expected.kind === 'map' || (expected.kind === 'typeRef' && ctx.structs.has(expected.name))) recordPlaceType(e, expected)
@@ -346,7 +355,7 @@ class Pass {
     const isUntyped = e.params.some((_, i) => !isKnown(e.paramTypes?.[i]))
     if (types.length !== 1 || type === undefined) {
       if (types.length > 1 && isUntyped) {
-        this.places.warn(e, `The place this function is written for takes functions of ${types.length} types, so \`${e.params.join('`, `')}\` has no type natively. Write it on the parameter: \`(${e.params.map((p) => `${p}: …`).join(', ')}) =>\`.`)
+        this.places.warn(e, `The place this function is written for takes functions of ${types.length} types, so \`${e.params.join('`, `')}\` has no type natively and the native build fails. Write it on the parameter: \`(${e.params.map((p) => `${p}: …`).join(', ')}) =>\`.`)
       }
 
       return
@@ -576,6 +585,24 @@ class Pass {
         for (const body of [s.body, s.finallyBody]) if (body !== undefined) nested(body)
         if (s.catchBody !== undefined) nested(s.catchBody, (own) => s.catchParam !== undefined && own.locals.set(s.catchParam, { kind: 'unknown' }))
     }
+  }
+}
+
+/** The types of what the functions, computeds and constants of `decls` give, where none is written. Each can read the others, in any order. */
+function readResults(decls: readonly DeclIR[], ctx: InferenceCtx): void {
+  const isOpen = (d: DeclIR): boolean =>
+    (d.kind === 'function' && !isKnown(ctx.helperReturns?.get(d.name))) ||
+    (d.kind === 'computed' && !isKnown(ctx.computeds.get(d.name))) ||
+    (d.kind === 'value' && !isKnown(ctx.valueConsts.get(d.name)))
+  let open = decls.filter(isOpen)
+  for (let before = open.length + 1; open.length > 0 && open.length < before; ) {
+    before = open.length
+    registerComponentFnReturns([...decls], ctx)
+    for (const d of open) {
+      if (d.kind === 'computed') ctx.computeds.set(d.name, inferComputedReturnType(d, inner(ctx)))
+      else if (d.kind === 'value') ctx.valueConsts.set(d.name, typeOf(d.expr, ctx))
+    }
+    open = open.filter(isOpen)
   }
 }
 

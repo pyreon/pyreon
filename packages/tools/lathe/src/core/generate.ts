@@ -453,7 +453,7 @@ function noteInt64Native(doc: IrDocument): void {
 
 /**
  * A free-form JSON value has no native type. The web holds it as `unknown`;
- * PMTC lowers `unknown` to Swift `Any` (not `Codable`) and Kotlin `Any?` (no
+ * PMTC lowers `unknown` to Swift `Any?` (not `Codable`) and Kotlin `Any?` (no
  * kotlinx.serialization serializer), so a model a native module declares with
  * one does not build — and without `swiftc` / `kotlinc` on the machine nothing
  * said which field it was. Reported per model, naming every such field, for

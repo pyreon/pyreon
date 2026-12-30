@@ -192,7 +192,7 @@ describe('an object has the type its places ask for', () => {
 })
 
 describe('an object without one type', () => {
-  const HEAD = `import { computed, signal } from '@pyreon/reactivity'\nimport { Text } from '@pyreon/primitives'\n${TYPES}`
+  const HEAD = `import { computed, signal } from '@pyreon/reactivity'\nimport { Stack, Text } from '@pyreon/primitives'\nimport { defineStore } from '@pyreon/store'\n${TYPES}`
   /** What the build says about `code`, for each target. */
   const refusals = (code: string): string[] =>
     TARGETS.map((target) => {
@@ -229,6 +229,36 @@ describe('an object without one type', () => {
   ])('%s that goes to places of two types ends the build', (_, code, name, advice) => {
     const message = `[Pyreon] ${name} ${advice === 'its type' ? BOTH.replace('the type: ', '') : BOTH}${advice}, and give the places of the other type a value of their own.`
     expect(refusals(code)).toEqual([message, message])
+  })
+
+  // What a signal is read through has no type of its own: it says nothing, and it goes where the signal goes.
+  it.each([
+    ['a computed', 'const t = computed(() => u())', 't()'],
+    ['a computed with a body', 'const t = computed(() => { const x = u(); return x })', 't()'],
+    ['a computed of a computed', 'const v = computed(() => t())\n  const t = computed(() => u())', 'v()'],
+    ['a function', 'const go = () => { const x = u(); return x }', 'go()'],
+    ['a function that calls another', 'const go = () => { const x = take(); return x }\n  const take = () => { const x = u(); return x }', 'go()'],
+    ['a constant', 'const x = u()', 'x'],
+  ])('a signal handed on by %s goes to the places of what hands it on', (_, declared, read) => {
+    const page = (view: string): string => `function Card(props: { user: User }) { return <Text>{props.user.name}</Text> }\nfunction Badge(props: { team: Team }) { return <Text>{props.team.name}</Text> }\nexport function P() {\n  const u = signal({ id: 1, name: 'a' })\n  ${declared}\n  return <Stack>${view}</Stack>\n}`
+    const both = `[Pyreon] \`u\` ${BOTH}\`const u = signal<User>(…)\`, and give the places of the other type a value of their own.`
+    expect(refusals(page(`<Card user={u()} /><Badge team={${read}} />`))).toEqual([both, both])
+    expect(refusals(page(`<Badge team={${read}} />`))).toEqual(['swift builds', 'kotlin builds'])
+    expect(transform(HEAD + page(`<Badge team={${read}} />`), { target: 'swift' }).code).toContain('var u: Team = Team(id: 1, name: "a")')
+  })
+
+  it.each([
+    ['a list of a signal', 'const u = signal([{ id: 1, name: \'a\' }])\n  const some = computed(() => u().filter((x) => x.id > 0))', 'u()[0]!', 'some()[0]!'],
+    ['a field of a signal', 'const u = signal({ lead: { id: 1, name: \'a\' } })\n  const lead = computed(() => u().lead)', 'u().lead', 'lead()'],
+  ])('%s too', (_, declared, first, second) => {
+    const code = `export function P() {\n  ${declared}\n  return <Stack><Text>{show(${first})}</Text><Text>{greet(${second})}</Text></Stack>\n}`
+    for (const refusal of refusals(code)) expect(refusal).toContain(' goes to places of the types ')
+  })
+
+  it('a computed of a signal of the file, and a getter of a store', () => {
+    const file = "const u = signal({ id: 1, name: 'a' })\nconst t = computed(() => u())\nexport function P() { return <Stack><Text>{show(u())}</Text><Text>{greet(t())}</Text></Stack> }"
+    const store = "const useShop = defineStore('shop', () => { const u = signal({ id: 1, name: 'a' }); const t = computed(() => u()); return { u, t } })\nexport function P() { const { store } = useShop(); return <Stack><Text>{show(store.u())}</Text><Text>{greet(store.t())}</Text></Stack> }"
+    for (const code of [file, store]) for (const refusal of refusals(code)) expect(refusal).toContain(' goes to places of the types ')
   })
 
   it('a type that the source has no name for is told by its fields', () => {

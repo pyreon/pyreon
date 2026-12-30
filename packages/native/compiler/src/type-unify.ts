@@ -320,6 +320,7 @@ export function severalKinds(types: readonly TypeIR[]): TypeIR | undefined {
   if (!values.every((v) => SCALARS.has(v.kind) || isAny(v))) return undefined
   const kinds = values.some(isAny) ? [ANY] : [...SCALARS].flatMap((kind) => unifyTypes(values.filter((v) => v.kind === kind)) ?? [])
   const missing = [...new Map(nils.map((n) => [n.kind, n])).values()]
+  const branches = [...kinds.flatMap((t) => (t.kind === 'union' ? t.branches : [t])), ...missing]
 
-  return { kind: 'union', branches: [...kinds.flatMap((t) => (t.kind === 'union' ? t.branches : [t])), ...missing] }
+  return branches.length === 1 ? branches[0] : { kind: 'union', branches }
 }

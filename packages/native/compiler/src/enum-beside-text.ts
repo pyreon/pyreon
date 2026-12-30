@@ -19,6 +19,16 @@ export interface ChoiceSide {
 
 const STRING: TypeIR = { kind: 'string' }
 
+/**
+ * The branches of a written union. Beside another type (`Size | number`, `Mode | 'none'`) a union of texts is the string
+ * it is: its enum holds nothing but its own cases.
+ */
+export function besideOthers(branches: readonly TypeIR[], isUnionOfTexts: (name: string) => boolean): readonly TypeIR[] {
+  const values = new Set(branches.flatMap((b) => (b.kind === 'null' || b.kind === 'undefined' ? [] : [b.kind === 'typeRef' ? b.name : b.kind])))
+
+  return values.size < 2 ? branches : branches.map((b) => (b.kind === 'typeRef' && b.args.length === 0 && isUnionOfTexts(b.name) ? STRING : b))
+}
+
 /** The type of a choice between `a` and `b`, one of them a union of texts and the other a text or another union. Undefined for any other two. */
 export function enumOrText(a: ChoiceSide, b: ChoiceSide, ctx: InferenceCtx): TypeIR | undefined {
   const [first, second] = [namedEnum(a.type, ctx.enums), namedEnum(b.type, ctx.enums)]

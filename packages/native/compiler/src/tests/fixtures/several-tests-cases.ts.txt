@@ -1,0 +1,40 @@
+// One module of pure logic, run three ways by native-several-tests.test.ts: on the web, in Swift, in Kotlin.
+// A case is a function `c_…` that gives a text; its helpers stand above it.
+type Order = '' | 'asc' | 'desc'
+type User = { name: string; age?: number; order?: Order; friend?: User2 | null }
+type User2 = { name: string; nick?: string }
+
+function there(a?: string, b?: string): string { if (a !== undefined && b !== undefined) return a + b; return 'x' }
+export function c_present(): string { return there('a', 'b') + there('a') + there(undefined, 'b') + there('', '') }
+function truthy(a?: string, b?: string): string { if (a && b) return a + b; return 'x' }
+export function c_truthy(): string { return truthy('a', 'b') + truthy('a') + truthy('', 'b') + truthy('a', '') }
+function guard(a?: string, b?: string): string { if (!a || !b) return 'x'; return a + b + a.length }
+export function c_guard(): string { return guard('a', 'b') + guard('a') + guard('', 'b') + guard('a', '') }
+function mixedGuard(a: number | undefined, on: boolean, b: string | null): string { if (a === undefined || !on || b === null) return 'x'; return a * 2 + b }
+export function c_mixed_guard(): string { return mixedGuard(2, true, 'b') + mixedGuard(undefined, true, 'b') + mixedGuard(2, false, 'b') + mixedGuard(2, true, null) }
+function other(a?: string, b?: string): string { if (a && b) { return a + b } else { return 'x' + (a ?? 'none') } }
+export function c_other_branch(): string { return other('a', 'b') + other('a') + other(undefined, 'b') }
+function either(a?: string, b?: string): string { let r = ''; if (!a || !b) { r = 'x' } else { r = a + b.length } return r }
+export function c_either(): string { return either('a', 'bb') + either('a') + either('', 'b') }
+function later(on: boolean, a?: string): number { if (on && a) { return a.length } return 0 }
+export function c_first_test_is_plain(): string { return `${later(true, 'abc')}${later(false, 'abc')}${later(true)}${later(true, '')}` }
+function three(a?: string, n?: number, b?: string): string { if (a && n && b) { return a + n * 2 + b } return 'none' }
+export function c_three(): string { return three('a', 2, 'b') + three('a', 0, 'b') + three('a', 2) + three(undefined, 2, 'b') }
+function numbers(a?: number, b?: number): number { if (a && b) return a + b; if (a || b) return 1; return 0 }
+export function c_numbers(): string { return [numbers(1, 2), numbers(1), numbers(0, 2), numbers(0, 0), numbers()].join() }
+function chain(a?: string, b?: string): string { if (a && b) { return a + b } else if (a) { return a + 1 } else if (b) { return b + 2 } return 'x' }
+export function c_else_if(): string { return [chain('a', 'b'), chain('a'), chain('', 'b'), chain()].join() }
+function lengths(xs: (string | undefined)[]): string { let r = ''; for (const x of xs) { if (!x || x === 'b') continue; r += x.length } return r }
+export function c_in_a_loop(): string { return lengths(['a', undefined, 'b', '', 'ccc']) }
+function user(u: User): string { if (u.age && u.order) return u.order + u.age; if (u.friend && u.friend.nick) return u.friend.nick + u.friend.name; return u.name }
+export function c_fields(): string { return [user({ name: 'a', age: 3, order: 'asc' }), user({ name: 'a', age: 3, order: '' }), user({ name: 'a', friend: { name: 'f', nick: 'n' } }), user({ name: 'a', friend: null }), user({ name: 'a', friend: { name: 'f' } })].join() }
+function twice(a?: string, b?: string): string { let r = 'r'; if (a && b) { r += a; r += b.length } else { r += '-' } return r }
+export function c_writes(): string { return twice('a', 'bb') + twice('a') + twice() }
+let reads = 0
+function read(): boolean { reads += 1; return reads > 1 }
+function order(a?: string, b?: string): string { if (a && read() && b) return a + b; return `${reads}` }
+export function c_tests_in_order(): string { return order('', 'b') + order('a', 'b') + order('a', 'b') + order('a') }
+function choice(a?: string, b?: string): string { return (a && b ? a + b : 'x') + (!a || !b ? 'y' : a + b.length) + (a && b ? 1 : 0) }
+export function c_choice(): string { return choice('a', 'bb') + choice('a') + choice('', 'b') }
+function lateChoice(on: boolean, s: string, a?: string): string { return (on && a ? a + a.length : 'x') + (s && on && a !== undefined ? a + s : 'y') + (!on || !a ? 'z' : a.length) }
+export function c_choice_by_a_later_test(): string { return lateChoice(true, 's', 'ab') + lateChoice(false, 's', 'ab') + lateChoice(true, '', 'ab') + lateChoice(true, 's', '') + lateChoice(true, 's') }

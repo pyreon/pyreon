@@ -54,7 +54,7 @@ const UNION = withField({ oneOf: [ref('Circle'), ref('Square')], discriminator: 
 const multiplatform = (text: string) => generate(text, resolveConfig({ input: 'x', target: 'multiplatform', validator: 'zod' }))
 
 interface StrictReport {
-  projects: { notes: { code: string }[]; verify: { files: { verdict: string; warnings: string[]; compiled?: { ok?: boolean; skipped?: string } }[] } }[]
+  projects: { notes: { code: string }[]; verify: { files: { verdict: string; warnings: string[]; declarations: { name: string; verdict: string }[]; compiled?: { ok?: boolean; skipped?: string } }[] } }[]
 }
 
 /** `lathe generate --dry-run --json --strict-native` over `text`, with or without the toolchain. */
@@ -154,6 +154,22 @@ describe('#4974.1: a field the compiler types `Any` is named; a union it collaps
     }
   }, 300_000)
 
+  // The compiler names a value of several kinds itself. `swiftc` refuses it; `kotlinc` compiles it, and the decode throws.
+  it.each([
+    ['without a toolchain', false],
+    ['with one', true],
+  ])('free-form JSON in a model is `broken` on both targets and `--strict-native` fails, %s', async (_name, toolchain) => {
+    const { code, report } = await strict(withField({}), toolchain)
+    expect(code).toBe(1)
+    const files = report.projects[0]?.verify.files ?? []
+    expect(files.length).toBeGreaterThan(0)
+    for (const f of files) {
+      expect(f.verdict).toBe('broken')
+      expect(f.warnings).toContainEqual(expect.stringMatching(/ carries `Thing` whose `f` can be of several kinds as JSON\./))
+      expect(f.declarations.find((d) => d.name === 'Thing')?.verdict).toBe('broken')
+    }
+  }, 300_000)
+
   it.each<[string, unknown]>([
     ['an `anyOf` of a string and an integer', { anyOf: [{ type: 'string' }, { type: 'integer' }] }],
     ['an integer or a number', { oneOf: [{ type: 'integer' }, { type: 'number' }] }],
@@ -165,7 +181,7 @@ describe('#4974.1: a field the compiler types `Any` is named; a union it collaps
     const report = verifyNative(multiplatform(withField(field)).files, transform)
     for (const f of report.files) {
       expect(f.verdict, f.target).toBe('broken')
-      expect(f.warnings.some((w) => /^lathe: declaration `\w+`: field `\w+` is `[^`]*\bAny\b/.test(w)), f.warnings.join('\n')).toBe(true)
+      expect(f.warnings.some((w) => /^lathe: declaration `\w+`: field `\w+` is `[^`]*\bAny\b| carries `\w+` whose `[\w.]+` can be of several kinds as JSON/.test(w)), f.warnings.join('\n')).toBe(true)
     }
   })
 

@@ -284,7 +284,7 @@ describe('a place without one type', () => {
     const ARGUMENT = "function textFor(f: ((n: number) => string) | ((s: string) => string)): string { return typeof f }\nexport function A() { return <Text>{textFor((n) => 'a' + n)}</Text> }"
     for (const target of TARGETS) {
       expect(warningsOf(VARIABLE, target).join('\n'), target).toContain('the type of `f` is not one function type. Write the types on the function: `(n: …) =>`.')
-      expect(warningsOf(ARGUMENT, target).join('\n'), target).toContain('takes functions of 2 types, so `n` has no type natively. Write it on the parameter: `(n: …) =>`.')
+      expect(warningsOf(ARGUMENT, target).join('\n'), target).toContain('takes functions of 2 types, so `n` has no type natively and the native build fails. Write it on the parameter: `(n: …) =>`.')
       for (const place of [VARIABLE, ARGUMENT]) {
         expect(warningsOf(place.replace('(n) =>', '(n: number) =>'), target).join('\n'), target).not.toMatch(/has no type natively|have no type natively/)
       }
@@ -298,7 +298,7 @@ describe('a place without one type', () => {
       for (const [wrap, call] of [['(make) => make()', 'make()'], ['(make: any) => make()', 'make()'], ['(make) => make?.()', `make${optional}()`]] as const) {
         const { code, warnings } = transform(app(wrap), { target })
         expect(code, target).toContain(`{ make${arrow} ${call} }`)
-        expect(warnings.join('\n'), target).toContain('`make()`: the native build does not know what `make` is, a function or a value. Give it a type where it is declared (`(make: () => string) => …`), or give one to the place that its function is written for.')
+        expect(warnings.join('\n'), target).toContain('`make()`: `make` has no type, so the native build fails: it can be a function or a value. Give it a type where it is declared (`(make: () => string) => …`), or give one to the place that its function is written for.')
       }
       for (const typed of [app('(make: () => string) => make()'), app('(make) => make()').replace('wrap: any', 'wrap: (make: () => string) => string')]) {
         const { code, warnings } = transform(typed, { target })

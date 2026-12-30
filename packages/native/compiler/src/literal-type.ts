@@ -308,14 +308,23 @@ function shapeFields(type: TypeIR, value: ExprIR, structs: readonly StructIR[]):
 /** The type of a variable with the written `type` and the first value `value`: where only a shape is written, the value says more. */
 export const typeByValue = (type: TypeIR, value: ExprIR): TypeIR => (type.kind === 'unknown' || isShape(type) ? settledType(type, value) : type)
 
+/** `type` as one that nothing but a value says, like the shape it stands for. */
+const asShape = (type: TypeIR): TypeIR => (type.kind === 'array' ? { ...type, element: asShape(type.element) } : markShape({ ...type }))
+
+/** A signal of a component, of the file or of a store, with the type of its first value until a place says more. */
+interface State {
+  type: TypeIR
+  readonly initial: ExprIR
+}
+
 /**
  * Settle the type of every literal of `code` that fits several declared types. `look` looks at a copy of the code and
- * reports what it sees; `infer` infers again what the literals gave a type to. `states` are the signals of the file and of
- * its stores: the shapes of their first values are known already.
+ * reports what it sees; `infer` infers again what the literals gave a type to. `states` are the signals of `code`: the
+ * shapes of their first values are known already, and what reads them (a computed, a function) has their type.
  */
 export function settleLiteralTypes<T extends object>(
   code: T,
-  states: readonly { readonly type: TypeIR; readonly initial: ExprIR }[],
+  states: readonly State[],
   structs: StructIR[],
   look: (copy: T, types: TypeObserver) => void,
   infer: () => void,
@@ -325,10 +334,18 @@ export function settleLiteralTypes<T extends object>(
   const groups = new Groups(literals)
   const fields = states.flatMap((s) => shapeFields(s.type, s.initial, structs))
   const settleFields = (): void => fields.forEach(({ field, type, value }) => (field.type = settledType(type, value)))
+  const written = states.map((state) => ({ state, type: state.type }))
+  const settleStates = (change: (settled: TypeIR) => TypeIR): void => {
+    for (const { state, type } of written) {
+      const settled = typeByValue(type, state.initial)
+      state.type = settled === type ? type : change(settled)
+    }
+  }
   do {
     groups.undeclare(structs)
     groups.declare(structs)
     settleFields()
+    settleStates(asShape)
     for (const { field, type, value } of fields) groups.same(field, settledType(type, value))
     infer()
     look(cloneIr(code), groups)
@@ -336,5 +353,6 @@ export function settleLiteralTypes<T extends object>(
   groups.undeclare(structs)
   groups.settle()
   settleFields()
+  settleStates((settled) => settled)
   infer()
 }

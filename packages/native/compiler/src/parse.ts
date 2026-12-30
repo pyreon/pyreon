@@ -27,6 +27,7 @@ import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { collectConstStringLists, constantReadType, frozenLiteral, importedConstStringLists, indexedConstListCases } from './const-type'
 import { typeCallbacksByTheirPlace } from './contextual-callbacks'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
+import { besideOthers } from './enum-beside-text'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
@@ -210,6 +211,8 @@ interface ParseCtx {
    * it was to stop using the enum.
    */
   enumTypeNames: Set<string>
+  /** The string unions that the files this one imports from declare. */
+  importedEnums: ReadonlySet<string>
   objectTypeAliases: Map<string, Extract<TypeIR, { kind: 'object' }>>
   /**
    * Inline object type arguments of a plugin's props types (`NodeProps<{ … }>`),
@@ -531,6 +534,7 @@ function parsePyreonClassic(
     objectTypeAliases: new Map(),
     liftedPropsStructs: new Map(),
     enumTypeNames: new Set(),
+    importedEnums: new Set(reader.imported?.enums.map((e) => e.name)),
     fnTypeAliases: new Map(),
     pluginAliases: new Map(),
     pluginDecls: new WeakMap(),
@@ -996,7 +1000,7 @@ function parsePyreonClassic(
       types,
     })
   // A literal that fits several declared types is of the one its places ask for (literal-type.ts).
-  const states = [...moduleDecls.filter((md) => md.reactive?.kind === 'signal'), ...moduleItems.flatMap(pluginItemFields)]
+  const states = [...components.flatMap((c) => c.decls.filter((d) => d.kind === 'signal')), ...moduleDecls.filter((md) => md.reactive?.kind === 'signal'), ...moduleItems.flatMap(pluginItemFields)]
   settleLiteralTypes(code, states, structs, lookAtPlaces, () => {
     moduleConsts = constsHere()
     for (const helper of ctx.helperFns) if (inferredReturns.has(helper)) helper.returnType = { kind: 'unknown' }
@@ -1005,7 +1009,7 @@ function parsePyreonClassic(
     for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
     moduleConsts = constsHere()
   })
-  for (const state of [...components.flatMap((c) => c.decls.filter((d) => d.kind === 'signal')), ...states]) state.type = typeByValue(state.type, state.initial)
+  for (const state of states) state.type = typeByValue(state.type, state.initial)
   // A callback has the type of the place it is written for (contextual-callbacks.ts).
   lookAtPlaces(code)
   structs.splice(structs.length - importedStructs.length)
@@ -2935,6 +2939,7 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     liftedPropsStructs: new Map(),
     // Shared, not copied — the pre-pass POPULATES this for the main ctx.
     enumTypeNames: ctx.enumTypeNames,
+    importedEnums: ctx.importedEnums,
     fnTypeAliases: new Map(),
     plainAliases: ctx.plainAliases ?? new Map(),
     moduleStaticExprs: ctx.moduleStaticExprs ?? new Map(),
@@ -8721,7 +8726,7 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
       // collapses out of the union entirely.
       const seen = new Set<string>()
       const unique: TypeIR[] = []
-      for (const b of branches) {
+      for (const b of besideOthers(branches, (name) => ctx.enumTypeNames.has(name) || ctx.importedEnums.has(name))) {
         const k = typeShapeKey(b)
         if (seen.has(k)) continue
         seen.add(k)
@@ -8869,7 +8874,7 @@ function isPlainAliasBody(body: AnyNode | undefined): boolean {
     case 'TSUnionType': {
       const present = (body.types as AnyNode[]).filter((t) => t.type !== 'TSNullKeyword' && t.type !== 'TSUndefinedKeyword')
 
-      return present.length === 1 ? isPlainAliasBody(present[0]) : present.every((t) => t.type === 'TSLiteralType' || t.type.endsWith('Keyword'))
+      return present.length === 1 ? isPlainAliasBody(present[0]) : present.every((t) => t.type === 'TSLiteralType' || t.type === 'TSTypeReference' || t.type.endsWith('Keyword'))
     }
     default:
       return false
@@ -8893,6 +8898,13 @@ function collectPlainAliases(body: AnyNode[]): Map<string, AnyNode> {
   return out
 }
 
+/** `Row | string`: a declared type beside another one, which no native type is. */
+function isOfSeveralTypes(type: TypeIR): boolean {
+  const values = type.kind === 'union' ? type.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined') : []
+
+  return values.length > 1 && values.some((b) => b.kind === 'typeRef')
+}
+
 /**
  * The type a reference to the plain alias `name` is read as, or undefined when it keeps its name: an enum, an alias of
  * an object type (it names a struct), one that reads itself (`type Json = string | Json[]`).
@@ -8908,7 +8920,7 @@ function plainAliasType(name: string, ctx: ParseCtx): TypeIR | undefined {
   try {
     const type = parseTypeAnnotation(body, ctx)
 
-    return type.kind === 'object' ? undefined : type
+    return type.kind === 'object' || isOfSeveralTypes(type) ? undefined : type
   } finally {
     ctx.plainAliases = plainAliases!
     ctx.warnings = warnings

@@ -118,9 +118,14 @@ const LEAKS: readonly string[] = [
  * verbatim reproduction as "reproduced VERBATIM — the native build then fails
  * on a symbol", and that is exactly as fatal; it was read as advisory, and a
  * module that could not compile reported `lowers` (audit G1).
+ *
+ * `verifier-reads-the-compiler.test.ts` asks for every sentence of the compiler
+ * and of the library plugins that says a build fails.
  */
 const WARNING_CLASSES: readonly [WarningClass, RegExp][] = [
-  ['fatal', /does NOT compile|reproduced VERBATIM|fails on a symbol|cannot find|unresolved reference|will not (?:build|link)|so the build fails/i],
+  ['fatal', /\b(?:does not|do not|will not|would not|cannot|won't) (?:build|compile|link)\b/i],
+  ['fatal', /\bfails? (?:to (?:build|compile)|(?:at )?the (?:native |gradle )?build)\b|\bbuild (?:then |will |would )?fails?\b/i],
+  ['fatal', /reproduced VERBATIM|fails on a symbol|cannot find|unresolved reference|fails when the line runs/i],
   ['unlowered', /no recognized fields|silent-drop|stays web|call stays web|cannot be lowered|not lowered|is OMITTED/i],
   ['dropped', /\bdropping\b|dropping field|\bdropped\b/i],
 ]
@@ -142,6 +147,7 @@ export function classifyWarning(warning: string): WarningClass {
 function declarationOf(warning: string): string | undefined {
   return (
     /declaration `([^`]+)`/i.exec(warning)?.[1] ??
+    /\bcarries `([A-Za-z_$][\w$]*)`/.exec(warning)?.[1] ??
     /\bDeclaration ([A-Za-z_$][\w$]*)/.exec(warning)?.[1] ??
     /\bendpoint ([A-Za-z_$][\w$]*)/.exec(warning)?.[1]
   )
@@ -414,9 +420,10 @@ function runCompile<T extends string | readonly string[]>(
  * A fatal warning about what the compile that ran does not check. Kotlin is
  * compiled against stubs WITHOUT the kotlinx.serialization plugin, so what that
  * plugin generates (a serializer, the companion) is invisible to it, and PMTC
- * and Lathe say "does NOT compile on the real build" for exactly that.
+ * and Lathe say "does NOT compile on the real build" for exactly that. A type
+ * without a serializer compiles, and "fails when the line runs" that decodes it.
  */
-const BEYOND_STUB_COMPILE = /on the real build/i
+const BEYOND_STUB_COMPILE = /on the real build|when the line runs/i
 
 /**
  * The warnings that count towards a verdict. A compile that RAN and SUCCEEDED
@@ -455,8 +462,10 @@ const UNDECODABLE_WHY =
  * Every stored field the compiler typed `Any` (alone or inside a generic) in a
  * declaration that must decode: a Swift `Codable` struct or class, a Kotlin
  * `@Serializable` class. Swift's `Any` is not `Codable`, and kotlinx.serialization
- * has no serializer for it, so the module does not build, and the compiler says
- * nothing (#4974).
+ * has no serializer for it, so the module does not build (#4974). The compiler
+ * says nothing of a union of objects; a value of several kinds (free-form JSON,
+ * `string | number`) it names itself, and the struct that holds one is neither
+ * `Codable` nor `@Serializable`, so it is not read here.
  *
  * Read off the EMITTED source, so it is exactly the compiler's decision: a union
  * the compiler collapses to one type (`string | uuid`, the same `$ref` twice, two

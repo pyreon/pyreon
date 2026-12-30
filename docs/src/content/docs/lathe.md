@@ -1872,9 +1872,11 @@ never touched. Commit the manifest with the rest of the output.
 - **`faker` does not reach native**, and neither do the preview components.
 - **Free-form JSON does not reach native.** A field with no schema, a bare
   `type: object` or `additionalProperties: true` is `unknown`, which PMTC lowers
-  to Swift `Any` / Kotlin `Any?` — neither decodes — so the model (or the
-  operation's component) holding it does not build; reported as
-  `native-free-form-json`, naming each field.
+  to `Any?` on both platforms. Neither decodes it: what holds it does not build
+  for iOS, and on Android the request fails when it runs. Reported as
+  `native-free-form-json`, naming each field. The native compiler names it too,
+  so the module is `broken` and `--strict-native` fails, whether or not `swiftc`
+  / `kotlinc` are installed. The same goes for `string | number`.
 - **Unions the compiler cannot type do not reach native.** A `oneOf` /
   `anyOf` of different shapes, with or without a `discriminator`, is typed
   Swift `Any` / Kotlin `Any` in a native module, which neither platform

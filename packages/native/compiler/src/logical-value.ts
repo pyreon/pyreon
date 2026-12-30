@@ -11,7 +11,7 @@
  */
 
 import { madeIdentifier } from './binding'
-import { inferType, isLiteralOfStruct, namedEnum, narrowedByTruth, normalizeNumericAlias, spellsEnumCase, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
+import { hasEmptyCase, inferType, isLiteralOfStruct, namedEnum, narrowedByTruth, narrowedWhen, normalizeNumericAlias, spellsEnumCase, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { nilKindsOf, nilLiteralKind, nilOnlyKind } from './nil-only'
 import { isNarrowablePath } from './optional-narrowing'
 import { unparenExpr } from './render-slots'
@@ -29,22 +29,22 @@ export interface LogicalValue {
   readonly bound?: { readonly name: string; readonly value: ExprIR; readonly type: TypeIR } | undefined
 }
 
-/** `(a && b) && c` is `a && (b && c)`: the same value, and each test is of one operand. */
+/** `(a && b) && c` is `a && (b && c)`, and `(a || b) || c` is `a || (b || c)`: the same value, and each test is of one operand. */
 function firstOperandFirst(e: Logical): Logical {
   const left = unparenExpr(e.left)
-  if (e.op !== '&&' || left.kind !== 'logical' || left.op !== '&&') return e
+  if (e.op === '??' || left.kind !== 'logical' || left.op !== e.op) return e
 
   return firstOperandFirst({ ...e, left: left.left, right: { ...e, left: left.right, right: e.right } })
 }
 
 /** The values of `t` that are falsy, by type: a string can be `''` and an object cannot. Undefined for a type nobody knows. */
-function falsyPart(t: TypeIR): readonly TypeIR[] | undefined {
+function falsyPart(t: TypeIR, ctx: InferenceCtx): readonly TypeIR[] | undefined {
   if (isAny(t)) return [t]
   switch (t.kind) {
     case 'unknown':
       return undefined
     case 'union': {
-      const parts = t.branches.map((branch) => falsyPart(normalizeNumericAlias(branch)))
+      const parts = t.branches.map((branch) => falsyPart(normalizeNumericAlias(branch), ctx))
 
       return parts.some((part) => part === undefined) ? undefined : parts.flatMap((part) => part ?? [])
     }
@@ -55,7 +55,7 @@ function falsyPart(t: TypeIR): readonly TypeIR[] | undefined {
     case 'undefined':
       return [t]
     default:
-      return []
+      return hasEmptyCase(t, ctx.enums) ? [t] : []
   }
 }
 
@@ -74,17 +74,35 @@ function literalTruth(left: ExprIR): boolean | undefined {
   return x.kind === 'literal' ? Boolean(x.value) : undefined
 }
 
+/**
+ * `(a && b) || c`: what `a` holds when it is falsy never comes out, so it is a choice between `b` and `c`. `a ? b : c` where
+ * `b` is truthy whatever it holds (`(n > 1 && 'many') || 'few'`), and `a ? b || c : c` where `c` can be written twice.
+ */
+function choiceWithout(e: Logical, ctx: InferenceCtx): LogicalValue | undefined {
+  const left = unparenExpr(e.left)
+  if (e.op !== '||' || left.kind !== 'logical' || left.op !== '&&' || inferType(left, ctx).kind === 'boolean') return undefined
+  const both = firstOperandFirst(left)
+  const isTruthy = literalTruth(both.right) ?? falsyPart(normalizeNumericAlias(inferType(both.right, narrowedByTruth(both.left, ctx))), ctx)?.length === 0
+  if (!isTruthy && unparenExpr(e.right).kind !== 'literal' && !isNarrowablePath(e.right, ctx.propsParamName, ctx)) return undefined
+  const choice: ExprIR = { kind: 'ternary', cond: both.left, then: isTruthy ? both.right : { ...e, left: both.right }, otherwise: e.right }
+  const type = inferType(choice, ctx)
+
+  return type.kind === 'unknown' && !isAny(type) ? undefined : { choice, type }
+}
+
 /** The type of `a && b` or `a || b`, or undefined for two booleans and for operands that no native type holds. */
 export function logicalValueType(logical: Logical, ctx: InferenceCtx): TypeIR | undefined {
   const e = firstOperandFirst(logical)
   if (e.op === '??') return undefined
   const decided = literalTruth(e.left)
   if (decided !== undefined) return inferType(decided === (e.op === '&&') ? e.right : e.left, ctx)
+  const without = choiceWithout(e, ctx)
+  if (without !== undefined) return without.type
   const left = normalizeNumericAlias(inferType(e.left, ctx))
   const nil = nilLiteralKind(unparenExpr(e.right))
   const right: TypeIR = nil === undefined ? normalizeNumericAlias(inferType(e.right, e.op === '&&' ? narrowedByTruth(e.left, ctx) : ctx)) : { kind: nil }
   if (left.kind === 'boolean' && right.kind === 'boolean') return undefined
-  const falsy = falsyPart(left)
+  const falsy = falsyPart(left, ctx)
   if (falsy === undefined) return undefined
   const kept = e.op === '&&' ? falsy : truthyPart(left)
   if (e.op === '||' && falsy.length === 0) return left
@@ -126,27 +144,56 @@ export function logicalValue(logical: Logical, ctx: InferenceCtx): LogicalValue 
   const e = firstOperandFirst(logical)
   const type = logicalValueType(e, ctx)
   if (type === undefined) return null
+  const without = choiceWithout(e, ctx)
+  if (without !== undefined) return without
   const leftType = inferType(e.left, ctx)
   const isBoth = e.op === '&&'
   const isFree = isNarrowablePath(e.left, ctx.propsParamName, ctx)
   const once = { name: LEFT, value: e.left, type: leftType }
   // Never there (`maybe()` that returns only `null` or `undefined`): `&&` gives it, and `||` gives the other operand after it.
   if (nilOnlyKind(leftType) !== undefined) return isBoth ? { choice: e.left, type } : { choice: e.right, type, bound: isFree ? undefined : { ...once, name: '_' } }
-  if (!isBoth && falsyPart(leftType)?.length === 0) return { choice: e.left, type }
+  if (!isBoth && falsyPart(leftType, ctx)?.length === 0) return { choice: e.left, type }
   const test = truthTest(e.left, ctx)
   // The first operand decides by itself, and reading it does nothing: a literal, or the name of an object.
   if (test?.kind === 'constant') return { choice: (test.value === test.truthy) === isBoth ? e.right : e.left, type }
   if (test === null) return null
   const read: ExprIR = isFree ? e.left : madeIdentifier(LEFT)
-  const choice: ExprIR = isBoth ? { kind: 'ternary', cond: read, then: e.right, otherwise: absentOf(leftType) ?? read } : { kind: 'ternary', cond: read, then: read, otherwise: e.right }
+  const choice: ExprIR = isBoth ? { kind: 'ternary', cond: read, then: e.right, otherwise: absentOf(leftType, ctx) ?? read } : { kind: 'ternary', cond: read, then: read, otherwise: e.right }
 
   return { choice, type, bound: isFree ? undefined : once }
 }
 
 /** The one falsy value of a type whose values are all truthy (`Row | undefined`), written out. */
-function absentOf(t: TypeIR): ExprIR | undefined {
-  const falsy = falsyPart(unwrapOptionalType(t))
+function absentOf(t: TypeIR, ctx: InferenceCtx): ExprIR | undefined {
+  const falsy = falsyPart(unwrapOptionalType(t), ctx)
   if (!typeIsOptional(t) || falsy === undefined || falsy.length > 0) return undefined
 
   return { kind: 'literal', value: null, ...(nilKindsOf(t).undefined ? { undefined: true } : {}) }
+}
+
+/**
+ * `a && b` or `a || b` where only its truth is read, with each side as a condition of its own: `!!a && !!b`. Null when both
+ * are conditions already, or when the truth of one is not known natively.
+ */
+export function sidesAsConditions(e: ExprIR, ctx: InferenceCtx): ExprIR | null {
+  const x = unparenExpr(e)
+  if (x.kind !== 'logical' || x.op === '??') return null
+  const left = asCondition(x.left, ctx)
+  const right = asCondition(x.right, narrowedWhen(x.left, x.op === '&&', ctx))
+  if (left === null || right === null || (left === x.left && right === x.right)) return null
+
+  return { ...x, left, right }
+}
+
+/** `e` as a condition: itself when it is one, `!!e` when its truth can be tested. */
+function asCondition(e: ExprIR, ctx: InferenceCtx): ExprIR | null {
+  const x = unparenExpr(e)
+  if (x.kind === 'logical' && x.op !== '??') {
+    const sides = sidesAsConditions(x, ctx)
+    if (sides !== null) return { kind: 'paren', inner: sides }
+  }
+  if (inferType(e, ctx).kind === 'boolean') return e
+  if (truthTest(e, ctx) === null) return null
+
+  return { kind: 'unary', op: '!', argument: { kind: 'unary', op: '!', argument: e } }
 }

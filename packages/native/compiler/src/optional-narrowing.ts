@@ -26,7 +26,7 @@
 import { bindingOf, boundIdentifier, madeIdentifier } from './binding'
 import { exprReferencesIdent, nextFreeName, substituteMatching } from './expr-utils'
 import { forEachExpr } from './expr-walk'
-import { inferType, isNearerName, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { hasEmptyCase, inferType, isNearerName, namedEnum, normalizeNumericAlias, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import { nilComparison } from './nil-only'
 import { cloneIr } from './source-location'
@@ -35,7 +35,7 @@ import { isAny } from './type-unify'
 import type { ExprIR, IdentifierIR, StatementIR, TypeIR } from './types'
 
 /** The extra JS-falsy test a TRUTHINESS check needs beyond `!= nil`. */
-export type TruthExtra = 'any' | 'string' | 'number' | 'boolean' | null
+export type TruthExtra = 'any' | 'case' | 'string' | 'number' | 'boolean' | null
 
 export interface Narrowing {
   /** The optional expression as written (`books`, `sel()`, `b.tags`). */
@@ -46,7 +46,7 @@ export interface Narrowing {
   unwrapped: TypeIR
   /**
    * A truthiness test (`if (s)`, `!s`, `s ? … : …`) on a string / number /
-   * boolean is not a nil test: `''`, `0` and `false` are falsy in JS. The
+   * boolean / string union with the case `''` is not a nil test: `''`, `0` and `false` are falsy in JS. The
    * binding must also check the payload, or an empty string takes the branch
    * the web never takes.
    */
@@ -92,7 +92,8 @@ function isReactiveRead(ref: IdentifierIR, ctx: InferenceCtx): boolean {
   return ctx.signals.has(name) || ctx.computeds.has(name) || ctx.services.has(name)
 }
 
-function truthOf(t: TypeIR): TruthExtra {
+function truthOf(t: TypeIR, ctx: InferenceCtx): TruthExtra {
+  if (hasEmptyCase(t, ctx.enums)) return 'case'
   if (t.kind === 'string') return 'string'
   if (t.kind === 'number') return 'number'
   if (t.kind === 'boolean') return 'boolean'
@@ -242,7 +243,7 @@ function analyzeCond(
     if (!typeIsOptional(t)) return null
     const unwrapped = unwrapOptionalType(t)
 
-    return { subject: s, presentWhenTrue, unwrapped, truth: truthiness ? truthOf(unwrapped) : null }
+    return { subject: s, presentWhenTrue, unwrapped, truth: truthiness ? truthOf(unwrapped, ctx) : null }
   }
   if (c.kind === 'unary' && c.op === '!') return make(c.argument, false, true)
   if (c.kind === 'comparison' && (c.op === '==' || c.op === '!=')) {
@@ -922,28 +923,34 @@ function firstTestFirst(cond: Extract<ExprIR, { kind: 'logical' }>): Extract<Exp
   return firstTestFirst({ ...cond, left: first.left, right: { ...cond, left: first.right, right: cond.right } })
 }
 
+/** Whether a test narrows to `n` for what runs `after` it, the branch last. The tests between are read by `&&` only. */
+function bindsFor(n: Narrowing | null, isBoth: boolean, after: ExprIR[], ctx: InferenceCtx): boolean {
+  if (n === null || n.presentWhenTrue !== isBoth || !(isBoth ? after : after.slice(-1)).some((e) => readsSubject(e, n.subject))) return false
+  const rest: ExprIR = { kind: 'array', elements: after }
+
+  return possibleWriter(rest, n.subject, ctx) === undefined && !closureReadsSubject(rest, n.subject)
+}
+
 /**
  * `(A && B) ? T : E` where `A` narrows an optional that `B` or `T` reads (`a !== undefined && b !== undefined ? a > b :
  * false`): the nested ternary `A ? (B ? T : E) : E`, the same value in the same order (`E` runs once at most), so each
  * test narrows what follows it. `(A || B) ? T : E` where `E` reads it is `A ? T : (B ? T : E)`. `A` is the first test of
- * a longer chain too: `(A || B) || C` is `A || (B || C)`. Null when `A` narrows nothing that is read after it.
+ * a longer chain too: `(A || B) || C` is `A || (B || C)`. The same where only `B` narrows (`on && a ? a.length : 0`).
+ * Null when no test narrows what is read after it.
  */
 export function narrowingTernary(e: ExprIR, ctx: InferenceCtx, propsParamName: string | undefined): ExprIR | null {
   const x = unparen(e)
   if (x.kind !== 'ternary') return null
   const test = unparen(x.cond)
-  if (test.kind !== 'logical' || (test.op !== '&&' && test.op !== '||')) return null
+  if (test.kind !== 'logical' || test.op === '??') return null
   const cond = firstTestFirst(test)
   const isBoth = cond.op === '&&'
-  const n = narrowingFor(cond.left, ctx, propsParamName)
-  if (n === null || n.presentWhenTrue !== isBoth) return null
   const present = isBoth ? x.then : x.otherwise
-  if (!readsSubject(present, n.subject) && !(isBoth && readsSubject(cond.right, n.subject))) return null
-  const branch: ExprIR = { kind: 'array', elements: [cond.right, present] }
-  if (possibleWriter(branch, n.subject, ctx) !== undefined || closureReadsSubject(branch, n.subject)) return null
   const inner: ExprIR = { kind: 'ternary', cond: cond.right, then: x.then, otherwise: x.otherwise }
-
-  const rest = narrowingTernary(inner, ctx, propsParamName) ?? inner
+  const later = narrowingTernary(inner, ctx, propsParamName)
+  const binds = (one: ExprIR, after: ExprIR[]): boolean => bindsFor(narrowingFor(one, ctx, propsParamName), isBoth, after, ctx)
+  if (later === null && !binds(cond.left, [cond.right, present]) && !binds(cond.right, [present])) return null
+  const rest = later ?? inner
 
   return { kind: 'ternary', cond: cond.left, then: isBoth ? rest : x.then, otherwise: isBoth ? x.otherwise : rest }
 }

@@ -48,7 +48,7 @@ import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
 import { callbackProp, calledCallback, calledHandler, componentParameters, functionParameters, type FunctionParameters, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
 import { anyType, holdsFunctions, listElementType } from './function-types'
-import { logicalValue, type LogicalValue } from './logical-value'
+import { logicalValue, sidesAsConditions, type LogicalValue } from './logical-value'
 import { mixedValue, type MixedPlace } from './mixed-text'
 import { componentInReach, memberName, scopeInReach } from './hidden-functions'
 import { resolveFieldShape } from './field-shape'
@@ -368,6 +368,7 @@ import {
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
+import { ifsApart, shownApart, viewApart, type TestScope } from './several-tests'
 import { expressionWrites } from './write-sites'
 import {
   copiedReceiverWarning,
@@ -4040,6 +4041,7 @@ function withSwiftLocals<T>(
 const isTruthy = {
   any: (b: string) => `pyreonTruthy(${b})`,
   boolean: (b: string) => b,
+  case: (b: string) => `!${b}.rawValue.isEmpty`,
   number: (b: string) => `${b} != 0`,
   string: (b: string) => `!${b}.isEmpty`,
 } as const
@@ -4062,6 +4064,9 @@ function warnNonPathSubject(cond: ExprIR, readers: readonly ExprIR[], indent: nu
   if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
+/** What a condition of several tests asks (several-tests.ts). */
+const swiftTestScope = (indent: number): TestScope => ({ ctx: _exprInferCtx, propsParamName: _activePropsParamName, unbound: (n) => warnUnnarrowable(n, indent) })
+
 function warnUnnarrowable(n: Narrowing, indent: number): void {
   const w = unnarrowableWarning(emitSwiftExpr(n.subject, indent), 'swift')
   if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
@@ -4071,6 +4076,7 @@ function warnUnnarrowable(n: Narrowing, indent: number): void {
 const KEEPS_TRUTHY = {
   any: '.flatMap { pyreonTruthy($0) ? $0 : nil }',
   boolean: '.flatMap { $0 ? true : nil }',
+  case: '.flatMap { $0.rawValue.isEmpty ? nil : $0 }',
   number: '.flatMap { $0 == 0 ? nil : $0 }',
   string: '.flatMap { $0.isEmpty ? nil : $0 }',
 } as const
@@ -4226,6 +4232,8 @@ function emitSwiftStmtLinesScoped(stmts: readonly StatementIR[], indent: number)
   const out: string[] = []
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i]!
+    const split = ifsApart(s, stmts.slice(i + 1), swiftTestScope(indent))
+    if (split !== null) return [...out, ...emitSwiftStmtLinesScoped([...split, ...stmts.slice(i + 1)], indent)]
     const g = planGuard(s, stmts.slice(i + 1), _exprInferCtx, _activePropsParamName)
     if (g?.isRead === false) {
       out.push(`${pad}${emitSwiftStatement(s, indent)}`, ...emitSwiftStmtLinesScoped(g.rest, indent))
@@ -4322,6 +4330,8 @@ function emitSwiftViewBlock(b: ViewBlock, indent: number): string[] {
       const inner = (x: ViewBlock): string => emitSwiftViewBlock(x, indent + 2).join('\n')
       const tail = (other: ViewBlock): string =>
         other.kind === 'empty' ? `\n${pad}}` : `\n${pad}} else {\n${inner(other)}\n${pad}}`
+      const split = viewApart(b, swiftTestScope(indent))
+      if (split !== null) return emitSwiftViewBlock(split, indent)
       const n = narrowingFor(b.cond, _exprInferCtx, _activePropsParamName)
       if (n !== null) {
         const present = n.presentWhenTrue ? b.then : b.otherwise
@@ -4698,6 +4708,8 @@ function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
   const narrowing = narrowingLogical(e, _activeInferCtx, _activePropsParamName, true, pushEmitWarning)
   if (narrowing !== null) return emit(narrowing)
+  const sides = sidesAsConditions(e, _activeInferCtx)
+  if (sides !== null) return emit(sides)
   // JS truthiness on an optional string / number / boolean is more than a nil
   // test: '' / 0 / false are falsy too. Without this, `if (s)` took the branch
   // on an empty string, which the web never does.
@@ -4705,7 +4717,7 @@ function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   if (t !== null && t.truth !== null) {
     // A non-path subject (`items().find(…)?.note`) is parenthesized so the
     // appended `?.isEmpty` / `??` binds to the whole expression.
-    return swiftTruthOf(optionalTruthTest(t.subject, t.presentWhenTrue, t.unwrapped), emit)
+    return swiftTruthOf(optionalTruthTest(t), emit)
   }
   const c = classifyOptionalCondition(e, _exprInferCtx)
   if (c !== null && e.kind !== 'comparison') noteTruthTest(c.argument ?? e, c.form === 'absent', true)
@@ -4724,8 +4736,11 @@ function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
   if (test.kind === 'presence') noteTruthTest(test.subject, !test.truthy, true)
 
   const emitted = emit(test.subject)
+  const raw = swiftEnumRaw(test.subject, emitted)
+  // A union that is a text here already (a variable that keeps the string it was written as) is tested as one.
+  const own: TruthTest = test.kind === 'case' && raw === undefined ? { ...test, kind: 'string' } : test
 
-  return swiftTruth(test, { raw: swiftEnumRaw(test.subject, emitted) ?? emitted, path: isNarrowablePath(test.subject, _activePropsParamName) })
+  return swiftTruth(own, { raw: own.kind === 'case' ? emitted : (raw ?? emitted), path: isNarrowablePath(test.subject, _activePropsParamName) })
 }
 
 // A let-bound arrow is a STANDALONE closure — Swift cannot infer its param
@@ -13426,6 +13441,8 @@ function emitSwiftViewTernary(
   t: { cond: ExprIR; then: ExprIR; otherwise: ExprIR },
   indent: number,
 ): string {
+  const nested = narrowingTernary({ kind: 'ternary', ...t }, _exprInferCtx, _activePropsParamName)
+  if (nested?.kind === 'ternary') return emitSwiftViewTernary(nested, indent)
   const narrowed = emitSwiftNarrowedView(t.cond, t.then, t.otherwise, indent)
   if (narrowed !== null) return narrowed
   const cond = swiftCondition(t.cond, (x) => emitSwiftExpr(x, indent))
@@ -13586,6 +13603,8 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
     // `t` is OPTIONAL (e.g. a `.find` result) → `if t != nil { … }` (and `{!t
     // && <X/>}` → `if t == nil { … }`), not the bare `if t { … }` swiftc
     // rejects as a non-Bool condition.
+    const split = shownApart(c.expr, swiftTestScope(indent))
+    if (split !== null) return emitSwiftChild({ kind: 'expr', expr: split }, indent)
     const narrowed = emitSwiftNarrowedView(c.expr.left, c.expr.right, undefined, indent)
     if (narrowed !== null) return narrowed
     const cond = swiftCondition(c.expr.left, (x) => emitSwiftExpr(x, indent))
