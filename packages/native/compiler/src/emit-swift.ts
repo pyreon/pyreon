@@ -40,6 +40,7 @@ import {
 } from './webview-options'
 import { LayoutScopeTracker, lowerWebViewGrow } from './webview-sizing'
 import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
+import { type MapForEach, mapForEach, setForEach } from './collection-for-each'
 import { defaultSortOf } from './default-sort'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -5662,7 +5663,7 @@ function emitSwiftIndexedClosure(
     _exprInferCtx.locals.set(name, t)
   }
   if (recvT !== undefined && recvT.kind === 'array') setLocal(elJs, recvT.element)
-  setLocal(idxJs, { kind: 'number' })
+  if (recvT?.kind !== 'map') setLocal(idxJs, { kind: 'number' })
   try {
     if (cb.stmts !== undefined && cb.stmts.length > 0) {
       const inlinedStmts = inlineValueConstsInStmts(cb.stmts)
@@ -5682,6 +5683,14 @@ function emitSwiftIndexedClosure(
       else _exprInferCtx.locals.delete(name)
     }
   }
+}
+
+/** The closure of `m.forEach((value, key) => …)`: over the pairs of the map, key first. */
+function emitSwiftPairClosure(call: Extract<ExprIR, { kind: 'call' }>, each: MapForEach, indent: number): string {
+  markForEachBodyDiscarded(call, _discardedSwift)
+  const receiver = call.callee.kind === 'member' ? call.callee.object : undefined
+
+  return withSwiftLocals(each.locals, () => emitSwiftIndexedClosure(each.callback, swiftIdent(each.key), swiftIdent(each.value), indent, receiver))
 }
 
 /**
@@ -6706,6 +6715,11 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
           if (!_emitWarnings.includes(ignored.warning)) _emitWarnings.push(ignored.warning)
           return emitSwiftExpr({ ...e, args: e.args.slice(0, ignored.core) }, indent)
         }
+        const receiverType = inferType(e.callee.object, _activeInferCtx)
+        const overPairs = mapForEach(e, receiverType)
+        if (overPairs) return `${obj}${objDot}forEach(${emitSwiftPairClosure(e, overPairs, indent)})`
+        const overValues = setForEach(e, receiverType)
+        if (overValues) return emitSwiftExpr(overValues, indent)
         const argExprs = emitSwiftMemberCallArgs(e, indent)
         const byValue = swiftNumericSearch(e, prop, objDot, obj, argExprs)
         if (byValue !== undefined) return byValue

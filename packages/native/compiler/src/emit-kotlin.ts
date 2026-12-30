@@ -68,6 +68,7 @@ import {
 } from './async-function'
 import { isSignalWrite, withoutResult, withoutReturnedValues } from './callback-body'
 import { isTypedArrow, updatedValue, updateWarning } from './signal-update'
+import { type MapForEach, mapForEach, setForEach } from './collection-for-each'
 import { defaultSortOf } from './default-sort'
 import { kotlinStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
@@ -4428,6 +4429,14 @@ function emitKotlinIndexedBody(
   return ` ${bindIdx === '' ? '' : `${bindIdx}; `}${emitKotlinExpr(cb.body, indent)} `
 }
 
+/** The lambda of `m.forEach((value, key) => …)`: over a list of the pairs, key first. */
+function emitKotlinPairLambda(call: Extract<ExprIR, { kind: 'call' }>, each: MapForEach, indent: number): string {
+  markForEachBodyDiscarded(call, _discardedKotlin)
+  const body = withKotlinLocals(each.locals, () => emitKotlinIndexedBody(each.callback, indent, 'forEach'))
+
+  return `{ (${kotlinIdent(each.key)}, ${kotlinIdent(each.value)}) ->${body}}`
+}
+
 /** The Kotlin lambda parameter an index callback receives (an `Int`), rebound
  *  to the callback's own name as a `Long` by `emitKotlinIndexedBody`. */
 const KOTLIN_INDEX_PARAM = 'pyreonIdx'
@@ -5433,6 +5442,11 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
           if (!_emitWarnings.includes(ignored.warning)) _emitWarnings.push(ignored.warning)
           return emitKotlinExpr({ ...e, args: e.args.slice(0, ignored.core) }, indent)
         }
+        const receiverType = inferType(e.callee.object, _kotlinExprInferCtx)
+        const overPairs = mapForEach(e, receiverType)
+        if (overPairs) return `${obj}${objDot}toList()${objDot}forEach(${emitKotlinPairLambda(e, overPairs, indent)})`
+        const overValues = setForEach(e, receiverType)
+        if (overValues) return emitKotlinExpr(overValues, indent)
         // Labeled-return wiring for MULTI-STATEMENT plain (1-param)
         // callbacks — the call site knows the emitted Kotlin method name
         // (the return label). 2-param INDEX callbacks keep their own

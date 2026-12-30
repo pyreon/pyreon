@@ -67,8 +67,8 @@ describe('array and string methods that were refused by name', () => {
     }
   })
 
-  it('a default sort over elements with no text key is named once, by the method written', () => {
-    const src = `export function c_flags(): string { const xs = [true, false]; return String(xs.toSorted().length) }`
+  it('a default sort over elements of two types is named once, by the method written', () => {
+    const src = `export function c_mixed(xs: (string | number)[]): string { return String(xs.toSorted().length) }`
     for (const target of ['swift', 'kotlin'] as const) {
       const { warnings } = emitCorpus(src, target)
       expect(warnings, target).toHaveLength(1)
@@ -76,11 +76,11 @@ describe('array and string methods that were refused by name', () => {
     }
   })
 
-  it('a string concat with an argument that is not a string is named, not given its own number text', () => {
-    const src = `export function c_text(): string { const d = 0.5 * 4; const n = 1; return 'a'.concat(d, 'x') + 'a'.concat(n) }`
+  it('a string concat with an object or a date is named once', () => {
+    const src = `interface Row { name: string }\nexport function c_text(row: Row, at: Date): string { return 'a'.concat(String(1), row) + 'a'.concat(at) }`
     for (const target of ['swift', 'kotlin'] as const) {
       const { warnings } = emitCorpus(src, target)
-      expect(warnings.filter((w) => w.includes('`.concat(…)` on a string with an argument that is not a string')), target).toHaveLength(1)
+      expect(warnings.filter((w) => w.includes('`.concat(…)` on a string with an object, a function or a date')), target).toHaveLength(1)
       expect(warnings, target).toHaveLength(1)
     }
   })
