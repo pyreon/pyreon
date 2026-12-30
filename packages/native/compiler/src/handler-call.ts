@@ -15,6 +15,7 @@
  * A name that is called without arguments stays as it is: the emitters write `{ save() }` for it.
  */
 import { madeIdentifier } from './binding'
+import { itemTypeOf } from './function-values'
 import { typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import { unparenExpr } from './render-slots'
 import { walkScoped } from './scope-resolve'
@@ -216,4 +217,30 @@ export function readsResult(type: TypeIR | undefined): boolean {
 
   // `void` and `unknown` are one type here.
   return fn.returnType.kind !== 'unknown' && fn.returnType.kind !== 'undefined'
+}
+
+/** The methods of a list that call their argument with an element, its position and the list. */
+const CALLED_WITH_ITEMS = new Set(['every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'some'])
+
+/** `fn` as an arrow of `count` parameters that gives it the first `taken`: neither target has a bare name for every method. */
+export function closureOf(fn: ExprIR, count: number, taken = count, types?: readonly TypeIR[]): Arrow {
+  const params = parameterNames(fn, count, 'item')
+
+  return { kind: 'arrow', params, ...(types === undefined ? {} : { paramTypes: params.map((_, i) => types[i]) }), body: { kind: 'call', callee: fn, args: params.slice(0, taken).map(madeIdentifier) } }
+}
+
+/**
+ * `names.forEach(cart.store.buy)`, and `names.map(label)` where `label` also takes the position: the call with an arrow
+ * that gives the function what the web gives it. The same call where the name alone does.
+ */
+export function calledWithItems(e: Extract<ExprIR, { kind: 'call' }>, scope: HandlerScope): typeof e {
+  if (e.callee.kind !== 'member' || !CALLED_WITH_ITEMS.has(e.callee.property) || e.args.length === 0) return e
+  const fn = plain(e.args[0]!)
+  if (fn.kind !== 'identifier' && fn.kind !== 'member') return e
+  const type = unwrapOptionalType(scope.infer(fn))
+  // A method of a hook names no type; it takes the element.
+  const taken = fn.kind === 'identifier' ? scope.arity(fn) : type.kind === 'function' ? type.params.length : 1
+  if (taken === undefined || (fn.kind === 'identifier' && taken === 1) || itemTypeOf(scope.infer(e.callee.object)) === undefined) return e
+
+  return { ...e, args: [closureOf(fn, Math.max(1, Math.min(taken, 2)), Math.min(taken, 2)), ...e.args.slice(1)] }
 }

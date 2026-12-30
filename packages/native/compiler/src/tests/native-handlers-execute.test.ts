@@ -39,13 +39,20 @@ const useCart = defineStore('cart', () => {
   const outside = () => { top(); const run = make(); run(); console.log(three()); console.log(total()) }
   const say = () => { console.log('store') }
   const pass = () => { runNow(say); const own = say; own() }
-  return { total, add, outside, say, pass }
+  const buy = (name: string) => { console.log('buy-' + name) }
+  return { total, add, outside, say, pass, buy }
 })
 function three(): number { return 3 }
 function say() { console.log('file') }
 function runNow(fn: () => void) { fn() }
 const jobs = [top, say]
 function runAll(all: (() => void)[]) { for (const job of all) job() }
+const save = () => { console.log('save') }
+const close = () => { console.log('close') }
+const arrows = [save, close]
+const fileRows = [{ name: 'one', run: top }, { name: 'two', run: say }]
+function place(name: string, i: number): string { return name + '-' + String(i) }
+function shout(name: string): string { return name + '!' }
 
 export function Named() { return <Button onPress={top}>x</Button> }
 export function StoreCallsTheFile() {
@@ -355,6 +362,66 @@ export function Typed() {
   const text = signal('')
   const keep = (next: string) => { console.log(next) }
   return <Field value={text()} onChangeText={keep} />
+}
+
+export function ListChosenInside() {
+  const on = signal(true)
+  const mine = () => { console.log('mine') }
+  const yours = () => { console.log('yours') }
+  const all = [on() ? mine : yours, yours]
+  return <Button onPress={() => { for (const job of all) job(); all.forEach((job) => { job() }) }}>x</Button>
+}
+export function ListWithGaps() {
+  const on = signal(false)
+  const mine = () => { console.log('mine') }
+  const yours = () => { console.log('yours') }
+  const all = [on() ? mine : null, yours]
+  return <Button onPress={() => { for (const job of all) job?.(); for (const job of all) { if (job) job() } }}>x</Button>
+}
+export function ListInASignal() {
+  const mine = () => { console.log('mine') }
+  const yours = () => { console.log('yours') }
+  const all = signal([mine, yours])
+  return <Button onPress={() => { for (const job of all()) job(); all.set([yours]); for (const job of all()) job() }}>x</Button>
+}
+export function ListInATypedSignal() {
+  const mine = () => { console.log('mine') }
+  const yours = () => { console.log('yours') }
+  const all = signal<(() => void)[]>([mine, yours])
+  return <Button onPress={() => { all().forEach((job) => { job() }); all.set([...all(), () => { console.log('third') }]); for (const job of all()) job() }}>x</Button>
+}
+export function FunctionInASignal() {
+  const mine = () => { console.log('mine') }
+  const yours = () => { console.log('yours') }
+  const next = signal<() => void>(mine)
+  return <Button onPress={() => { next()(); next.set(yours); next()() }}>x</Button>
+}
+export function ListOfFileArrows() { return <Button onPress={() => { for (const job of arrows) job() }}>x</Button> }
+export function RowsOfTheFile() { return <Button onPress={() => { for (const row of fileRows) { console.log(row.name); row.run() } }}>x</Button> }
+export function RowsOfFunctions() {
+  const mine = () => { console.log('mine') }
+  const yours = () => { console.log('yours') }
+  const rows = [{ name: 'one', run: mine }, { name: 'two', run: yours }]
+  return <Button onPress={() => { rows.forEach((row) => { row.run() }); for (const row of rows) { console.log(row.name); row.run() } }}>x</Button>
+}
+export function EachToAStore() {
+  const cart = useCart()
+  const names = ['a', 'b']
+  return <Button onPress={() => { names.forEach(cart.store.buy) }}>x</Button>
+}
+export function EachToAService() {
+  const auth = useAuth<User>()
+  const users: User[] = [{ name: 'ann' }, { name: 'bob' }]
+  return <Button onPress={() => { users.forEach(auth.signInSucceeded); console.log(auth.user()?.name ?? 'nobody') }}>x</Button>
+}
+export function EachWithItsPlace() {
+  const names = ['a', 'b']
+  return <Button onPress={() => { console.log(names.map(place).join('+')); console.log(names.map(shout).join('+')) }}>x</Button>
+}
+export function EachWithoutAParameter() {
+  const names = ['a', 'b']
+  const mine = () => { console.log('mine') }
+  return <Button onPress={() => { names.forEach(mine); names.forEach(top) }}>x</Button>
 }
 `
 

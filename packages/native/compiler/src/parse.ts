@@ -88,6 +88,7 @@ import {
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
 import { importedBindings, importedItems } from './module-index'
+import { namedCallbacks } from './named-callbacks'
 import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
 import { warnFunctionsInJson } from './function-in-json'
 import { declarationsAround, declarationsOf, freeNames, isFunctionNode, referencesOf, walkFree, type Reference } from './request-scope'
@@ -372,6 +373,8 @@ export interface ParseOptions {
    * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
    */
   readonly importedElsewhere?: ReadonlySet<string> | undefined
+  /** The functions that sibling files export and this one imports. */
+  readonly importedFunctions?: readonly Extract<DeclIR, { kind: 'function' }>[] | undefined
   /** This is a compile's own parse: read the build's decodes of its types (`decode-evidence.ts`). */
   readonly collectDecodeEvidence?: boolean | undefined
   /** What a route guard in another file reads from this one: it must lower completely (`guard-reach.ts`). */
@@ -389,7 +392,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'collectDecodeEvidence' | 'guardRoots'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'importedFunctions' | 'collectDecodeEvidence' | 'guardRoots'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -872,8 +875,10 @@ function parsePyreonClassic(
   // before refineHelperReturns, because a helper's return type is inferred over
   // its (possibly widened) parameter; a post-parse `transformIR` pass would see
   // the return already inferred over the Int one.
+  const callbacks = namedCallbacks({ helperFns: ctx.helperFns, components, module: [moduleDecls, moduleItems], imported: reader.importedFunctions ?? [], warnings: ctx.warnings })
   for (const { refine } of activeRegistries().parseRefinements)
-    refine({ components, helperFns: ctx.helperFns })
+    refine({ components, helperFns: ctx.helperFns, arrowOf: callbacks.arrowOf })
+  callbacks.settle()
 
   const defaultCtx = buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts)
   // Before return inference: a parameter a caller feeds a Double must be Double, and the return re-infers over it.

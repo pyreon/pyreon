@@ -189,7 +189,7 @@ function parseWithSiblings(
 ): { module: CompilerModule; imported: ImportedDeclarations } {
   const imported = importedDeclarationsAfterInlining(source, filename, resolution)
   const importedElsewhere = /\buse[A-Z0-9]/.test(source) ? importedByBuild(filename, resolution) : undefined
-  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, collectDecodeEvidence: true, guardRoots }))
+  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, importedFunctions: imported.helperFns, collectDecodeEvidence: true, guardRoots }))
   recordUnreachableImports(module, imported)
   const carried = importedRefusals(imported.bindings, (path) => siblingRefusals(path, resolution), target)
   if (carried.length > 0) (module.refusals ??= []).push(...carried)

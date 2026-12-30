@@ -25,6 +25,7 @@ import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
+import { ANY_FUNCTION, functionsInScope, functionTypeOf } from './function-values'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
@@ -78,8 +79,8 @@ export interface InferenceCtx {
    * other ctx literals don't need to construct it.
    */
   helperReturns?: Map<string, TypeIR> | undefined
-  /** The functions that the component and the file declare, by name. */
-  functions?: ReadonlySet<string> | undefined
+  /** The functions that the component and the file declare, by name (`functionsInScope`). */
+  functions?: ReadonlyMap<string, Extract<TypeIR, { kind: 'function' }>> | undefined
   /**
    * Plugin declaration name → the declaration, so a zero-arg call read on its container
    * (`s.events()`) is typed by the owner's `DeclEmitter.typing`. Optional so the many ctx literals
@@ -241,7 +242,11 @@ export function buildModuleConstTypes(
 ): Map<string, TypeIR> {
   const out = new Map<string, TypeIR>()
   const ctx = buildInferenceCtx([], structDefs, [], undefined, helperReturns, out)
+  const functions = new Map(ctx.functions)
+  ctx.functions = functions
   for (const md of moduleDecls) {
+    const fn = md.reactive === undefined ? functionTypeOf(md.initial, ctx, inferType) : undefined
+    if (fn?.kind === 'function') functions.set(md.name, fn)
     const t = moduleConstType(md, ctx)
     if (t !== undefined) out.set(md.name, t)
   }
@@ -549,18 +554,6 @@ function structTable(structDefs: readonly StructIR[], moduleItems: readonly ExtM
   return table
 }
 
-/** The functions a component can name: its own and the file's, without those that another declaration or a prop hides. */
-function functionNames(decls: readonly DeclIR[], props: readonly { name: string }[], fileFunctions: Map<string, TypeIR> | undefined): ReadonlySet<string> {
-  const names = new Set(fileFunctions?.keys())
-  for (const p of props) names.delete(p.name)
-  for (const d of decls) {
-    if (d.kind === 'function' || (d.kind === 'value' && d.expr.kind === 'arrow')) names.add(d.name)
-    else if ('name' in d && typeof d.name === 'string') names.delete(d.name)
-  }
-
-  return names
-}
-
 export function buildInferenceCtx(
   decls: DeclIR[],
   structDefs: StructIR[] = [],
@@ -599,7 +592,7 @@ export function buildInferenceCtx(
     // iOS than on web and Android. A component-local name SHADOWS a
     // file-scope one, as in JS.
     helperReturns: componentFnReturns(decls, helperReturns),
-    functions: functionNames(decls, props, helperReturns),
+    functions: functionsInScope(decls, props, helperReturns, moduleConsts),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -650,6 +643,12 @@ export function buildInferenceCtx(
     ) {
       ctx.signals.set(d.name, inferType(d.initial, ctx))
     }
+  }
+  // `signal([save, close])`: a list of functions names no type, and its elements are called all the same.
+  for (const d of decls) {
+    if (d.kind !== 'signal' || d.type.kind !== 'unknown') continue
+    const held = heldType(d.initial, ctx)
+    if (functionPathIn(held, []) !== undefined) ctx.signals.set(d.name, held)
   }
   // Pass 2: infer computeds. A computed can reference signals AND
   // other computeds declared above it in source order; we infer
@@ -2132,21 +2131,8 @@ export function inferType(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   return { kind: 'union', branches: [resolved, { kind: 'undefined' }] }
 }
 
-/** A function whose parameters and result are not known. */
-const ANY_FUNCTION: TypeIR = { kind: 'function', params: [], returnType: { kind: 'unknown' } }
-
-/**
- * The type of one element of a list. A function named there (`[save, close]`), or an arrow whose result is not known, is
- * still something to call: without that a loop over the list would read each one (`f`) instead of calling it (`f()`).
- */
-function elementTypeOf(e: ExprIR, ctx: InferenceCtx): TypeIR {
-  const own = inferType(e, ctx)
-  if (own.kind !== 'unknown') return own
-  if (e.kind === 'arrow') return ANY_FUNCTION
-  if (e.kind !== 'identifier' || ctx.functions?.has(e.name) !== true || ctx.locals.has(e.name)) return own
-
-  return { kind: 'function', params: [], returnType: ctx.helperReturns?.get(e.name) ?? { kind: 'unknown' } }
-}
+/** The type of what a list, a field or a signal holds: a function named there is still something to call. */
+export const heldType = (e: ExprIR, ctx: InferenceCtx): TypeIR => functionTypeOf(e, ctx, inferType) ?? inferType(e, ctx)
 
 /** The declared property type before optional-chain short-circuiting. */
 export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
@@ -3191,7 +3177,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           else if (src.kind !== 'array') return { kind: 'unknown' }
           else t = src.element
         } else {
-          t = elementTypeOf(el, ctx)
+          t = heldType(el, ctx)
         }
         // An element that may be a nil (`[on ? maybe(1) : 'x', 'b']`) makes the elements optional, as an only-nil one does.
         const own = nilKindsOf(t)

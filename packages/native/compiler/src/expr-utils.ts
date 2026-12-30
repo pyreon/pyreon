@@ -8,6 +8,7 @@
 
 import { madeIdentifier } from './binding'
 import { mentions } from './expr-walk'
+import { isKnownFunction } from './function-values'
 import { swiftIdent } from './identifier-safety'
 import { irSideTable } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
@@ -580,7 +581,7 @@ export function synthTypedStructName(
  * conditional) is typed by its own rule, which checks every part.
  */
 function inferredFieldType(value: ExprIR, inferred: TypeIR): TypeIR | null {
-  if (isScalarKind(inferred)) return inferred
+  if (isScalarKind(inferred) || isKnownFunction(inferred)) return inferred
   const literalShape = value.kind === 'array' || value.kind === 'object' || value.kind === 'ternary' || value.kind === 'paren'
 
   return !literalShape && (isScalarArray(inferred) || isOptionalScalar(inferred)) ? inferred : null

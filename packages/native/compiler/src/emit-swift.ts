@@ -43,7 +43,8 @@ import { classifyFallback, unconsumedSlotWarning } from './jsx-slot-attrs'
 import { swiftStr } from './string-literals'
 import { resolveDateFieldShape, type DateBound } from './date-field-shape'
 import { functionInJsonWarning } from './function-in-json'
-import { callbackProp, calledCallback, calledHandler, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
+import { holdsOwnFunctions, isCalledLocal, itemTypeOf, refuseFunctionSet, refuseMixedList } from './function-values'
+import { callbackProp, calledCallback, calledHandler, calledWithItems, componentArities, functionArities, type HandlerScope, NO_ARGUMENTS, readsResult } from './handler-call'
 import { resolveFieldShape } from './field-shape'
 import { resolveSelectOptions } from './select-shape'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
@@ -193,6 +194,7 @@ import {
   indexedArrayCallback,
   inferMapFromPairsType,
   inferReturnType,
+  heldType,
   inferType,
   mapFromPairsTypeProblem,
   logicalOrValueKind,
@@ -1938,7 +1940,7 @@ export function emitSwift(
   // File-scope bindings, typed once: a component (or helper) reading
   // `NAMES.indexOf(…)` over a top-level `const NAMES = […]` types its receiver.
   // A const a sibling exports types this file's reads of it exactly as a same-file one does.
-  _moduleConstTypes = buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)
+  _moduleConstTypes = new Map([..._moduleFunctionTypes, ...buildModuleConstTypes([...moduleDecls, ...(crossFile?.moduleDecls ?? [])], structs, _helperReturns)])
   _activeInferCtx = buildInferenceCtx(
     moduleState,
     structs,
@@ -3699,6 +3701,13 @@ function emitSwiftDecl(
         swiftEmitContext(0),
       )
     }
+    // Functions of the component cannot stand in the initializer of a stored property: until the first write they are read.
+    if (holdsOwnFunctions(effInitial, inferCtx, inferType, (ref) => _componentScopes?.resolve(ref.name, ref))) {
+      const [name, stored] = [swiftIdent(d.name), swiftIdent(`__${d.name}`)]
+      _propSeededSignals.delete(d.name)
+
+      return `@State private var ${stored}: (${anno})? = nil\n  private var ${name}: ${anno} {\n    get { ${stored} ?? ${initial} }\n    nonmutating set { ${stored} = newValue }\n  }`
+    }
     // Seeded from a prop: declared without an initializer and seeded in the generated init (see _propSeededSignals).
     if (_propSeededSignals.has(d.name) && anno !== 'Any' && anno !== '[Any]') {
       _propSeedInits.set(d.name, initial)
@@ -4893,7 +4902,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       const itemCtxs =
         _exprInferCtx === _activeInferCtx ? [_activeInferCtx] : [_activeInferCtx, _exprInferCtx]
       const itemSaved = itemCtxs.map((c) => [c.locals.has(s.item), c.locals.get(s.item)] as const)
-      if (iterT.kind === 'array') for (const c of itemCtxs) c.locals.set(s.item, iterT.element)
+      const itemT = itemTypeOf(iterT)
+      if (itemT !== undefined) for (const c of itemCtxs) c.locals.set(s.item, itemT)
       const lines = emitSwiftStmtLines(s.body, indent + 2).join('\n')
       itemCtxs.forEach((c, i) => {
         const [had, prev] = itemSaved[i]!
@@ -5206,7 +5216,7 @@ function resolveSwiftObjectStructName(fields: { name: string; value: ExprIR }[])
     fields,
     _synthExprStructs,
     _synthExprStructKeys,
-    (ex) => inferType(ex, _exprInferCtx),
+    (ex) => heldType(ex, _exprInferCtx),
     (name) => _enumNames.has(name),
   )
 }
@@ -5836,6 +5846,12 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       return `(try! ${decode})`
     }
     case 'call': {
+      const withItems = calledWithItems(e, swiftHandlerScope())
+      if (withItems !== e) {
+        if (_discardedSwift.has(e)) _discardedSwift.add(withItems)
+
+        return emitSwiftExpr(withItems, indent)
+      }
       if (isTypedArrow(e.callee)) return emitSwiftCalledArrow(e.callee, e.callee.returnAnnot, e.args, indent)
       // `xs.map(s => { if (!s) throw new Error('bad'); return s.length })` inside a `throws` helper or a `do` body:
       // the error propagates out of the call, as it does on the web and in Kotlin. Before this, the closure was its
@@ -6517,7 +6533,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       // type-mapper doesn't yet handle) keep the pre-G2 bare-emit so
       // the snapshot doesn't expose lurking gaps prematurely.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
-        if (isFunctionInScope(e.callee.name, e.callee)) {
+        if (isFunctionInScope(e.callee.name, e.callee) || (_discardedSwift.has(e) && isCalledLocal(_componentScopes?.resolve(e.callee.name, e.callee)))) {
           // `cb?.()` on an optional callback is Swift's optional call (`cb?()`), like the general call tail.
           return `${swiftModuleCallableRef(e.callee)}${e.optional === true ? '?' : ''}()`
         }
@@ -7997,6 +8013,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
 
         return `PyreonMap<${swiftType(e.keyType!)}, ${swiftType(e.valueType!)}>()`
       }
+      refuseFunctionSet(e, itemTypeOf(inferType(e, _exprInferCtx)))
       if (e.seed !== undefined) return `PyreonSet(${emitSwiftExpr(e.seed, indent)})`
       return `PyreonSet<${swiftType(e.elementType!)}>()`
     }
@@ -8012,6 +8029,7 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
       if (e.elements.length === 0 && e.elementType !== undefined) {
         return `[${swiftType(e.elementType)}]()`
       }
+      refuseMixedList(e, _exprInferCtx, inferType)
       // Array spread → Swift `+` concat (preserves value-semantics). General
       // form, ANY position / count of spreads: walk the elements, emit each
       // SPREAD's argument bare and group consecutive NON-spread elements into
@@ -8286,7 +8304,7 @@ function warnUntypeableObjectLiteral(fields: { name: string; value: ExprIR }[]):
       f.value,
       _synthExprStructs,
       _synthExprStructKeys,
-      (ex) => inferType(ex, _exprInferCtx),
+      (ex) => heldType(ex, _exprInferCtx),
       (name) => _enumNames.has(name),
     )
     if (why !== null) causes.push(`\`${f.name}\`: ${why}`)
