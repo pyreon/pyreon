@@ -4,6 +4,7 @@
  * in a package that is written for Pyreon.
  */
 import { h, type VNodeChild } from '@pyreon/core'
+import { _childInLayer } from '@pyreon/core/internal'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
@@ -155,6 +156,22 @@ describe.each(Object.entries(LAYERS))('in an app of %s', (name, load) => {
     open.set(true)
     await settled()
     expect(html(root)).toBe(page('b', 'a'))
+    expect(errors).not.toHaveBeenCalled()
+  })
+
+  it('a place goes on after 1,000 other functions, when the layer has let go of its own', async () => {
+    const turn = signal(0)
+    const Panel = (): VNodeChild => layer.jsx('b', { children: [turn(), layer.state()] })
+    const root = await show('<List>{Panel}</List>', { Panel })
+    layer.change('b')
+    await settled()
+    for (let i = 0; i < 1001; i++) _childInLayer(new Function(`return ${i}`) as () => unknown, () => null)
+    turn.set(1)
+    await settled()
+    expect(html(root)).toBe('<b>1b</b>')
+    layer.change('c')
+    await settled()
+    expect(html(root)).toBe('<b>1c</b>')
     expect(errors).not.toHaveBeenCalled()
   })
 

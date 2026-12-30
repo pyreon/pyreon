@@ -79,6 +79,18 @@ describe('_childInLayer', () => {
     expect(typeOf(() => 'a')).not.toBe(typeOf(() => 'b'))
     expect(typeOf(inJsx(1))).toBe(typeOf(inJsx(2)))
   })
+
+  it('keeps the 1,000 functions that were asked for last, in an app that evaluates one text after the other', () => {
+    _setAppComponent('test', (component) => component)
+    const typeOf = (text: string) => (_childInLayer(new Function(`return ${text}`) as () => unknown, show) as VNode).type
+    const [a, b] = [typeOf('"a"'), typeOf('"b"')]
+    for (let i = 0; i < 998; i++) typeOf(String(i))
+    expect(typeOf('"a"')).toBe(a)
+    // One more than 1,000: `b` is the one that nobody has asked for since.
+    typeOf('"new"')
+    expect(typeOf('"a"')).toBe(a)
+    expect(typeOf('"b"')).not.toBe(b)
+  })
 })
 
 describe('_runBody', () => {

@@ -73,8 +73,10 @@ export function _setAppComponent(name: string, wrap: Adapt | null): void {
   layer = name
 }
 
-/** See {@link appChildOf}. One for each text, so there are never more than functions in the source of the app. */
+/** See {@link appChildOf}. The one that was asked for last stands at the end. */
 const appChildren = /* @__PURE__ */ new Map<string, ComponentFn<AppChildProps>>()
+/** Far more than the functions among the children of an app. Only an app that evaluates code, such as a live editor, makes new texts without end. */
+const MAX_APP_CHILDREN = 1000
 const isAppChild = /* @__PURE__ */ new WeakSet<object>()
 
 /**
@@ -89,11 +91,14 @@ const isAppChild = /* @__PURE__ */ new WeakSet<object>()
  */
 function appChildOf(read: AppChildProps['read']): ComponentFn<AppChildProps> {
   const text = String(read)
-  const known = appChildren.get(text)
-  if (known) return known
-  const AppChild: ComponentFn<AppChildProps> = (props) => props.show(props.read())
+  let AppChild = appChildren.get(text)
+  if (AppChild) appChildren.delete(text)
+  else {
+    AppChild = (props) => props.show(props.read())
+    isAppChild.add(AppChild)
+    if (appChildren.size >= MAX_APP_CHILDREN) appChildren.delete(appChildren.keys().next().value!)
+  }
   appChildren.set(text, AppChild)
-  isAppChild.add(AppChild)
 
   return AppChild
 }
