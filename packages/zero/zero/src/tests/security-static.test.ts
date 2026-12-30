@@ -1316,6 +1316,13 @@ describe('a build passes only when it is proven that a frame list is on every pa
     expect(lines.map((line) => /frame-ancestors [^"]*/.exec(line)?.[0])).toEqual([`frame-ancestors ${PARTNER}`, "frame-ancestors 'self'", "frame-ancestors 'none'"])
   })
 
+  it('the file of the page above a printed line has a line of its own', async () => {
+    const message = await cloudflare(`/*\n  Content-Security-Policy: ${CSP}\n`, { routeRules: { '/embed/*': { frame: [PARTNER] } } }, 'portable')
+    // The names of files come last: `:s1` is for `index.html` too.
+    expect(message.split('\n').filter((line) => line.startsWith('/'))).toEqual(['/embed/:s1', '/embed/:s1/', '/embed/index.html', '/embed/:s1/index.html'])
+    expect(message).toContain(`\n/embed/index.html\n  Content-Security-Policy: ${CSP}; frame-ancestors 'self'\n`)
+  })
+
   it('a path that cannot be read stops it, unless it starts elsewhere or its policy has the origins', async () => {
     const at = (source: string, policy = CSP): Promise<string> => vercel([{ source, headers: csp(policy) }], EMBED_LIST)
     for (const source of ['/(docs|embed)/(.*)', '/embed-?(.*)', '/((?!api/).*)', '/embed/:id(\\d+)', '/:lang(en|de)/embed', '^/.+$']) expect([source, await at(source)]).toEqual([source, expect.stringContaining(`cannot tell which pages the rule is for`)])
