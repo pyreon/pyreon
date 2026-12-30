@@ -247,6 +247,17 @@ describe.each(layers)('in a %s app', (_, load) => {
     expect(label()).toBe('2 in 1')
   })
 
+  it('two lists side by side that one function makes have a state each', async () => {
+    const listOf = (text: string) => jsx(List, { children: () => jsx(Panel, { text }) })
+    const again = await show((n) => jsx('div', { children: [n === 1 ? null : listOf('a'), listOf('b')] }))
+    const texts = () => [...document.querySelectorAll('label')].map((label) => label.textContent)
+    expect(texts()).toEqual(['a1 in 0', 'b2 in 0'])
+    await again()
+    expect(texts()).toEqual(['b2 in 1'])
+    await again()
+    expect(texts()).toEqual(['a3 in 2', 'b2 in 2'])
+  })
+
   const sorted = (n: number): string[] => (n % 2 ? ['c', 'a', 'd'] : ['a', 'b', 'c'])
 
   it.each<[string, (keys: string[]) => VNodeChild]>([
