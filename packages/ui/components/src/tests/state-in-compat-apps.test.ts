@@ -85,6 +85,7 @@ const places = (jsx: Make, panel: () => VNodeChild, Panel: unknown): [string, (n
     ['List of data with itemProps', (n) => jsx(List, { data: [{ id: 'a' }], component: Panel, itemProps: () => ({ text: `t${n}` }) })],
     ['Overlay as its trigger', (n) => jsx(Overlay, { trigger: jsx('div', { title: `t${n}`, children: panel() }), children: 'x' })],
     ['Overlay with a function for its trigger', () => jsx(Overlay, { trigger: place('trigger'), children: 'x' })],
+    ['Overlay with a function without parameters for its trigger', () => jsx(Overlay, { trigger: () => jsx('div', { children: panel() }), children: 'x' })],
     ['Overlay when it is open', (n) => jsx(Overlay, { isOpen: true, trigger: button(n), children: jsx('div', { children: panel() }) })],
     ['Overlay with a function, open', (n) => jsx(Overlay, { isOpen: true, trigger: button(n), children: place('content') })],
     ['OverlayProvider', () => jsx(OverlayProvider, { children: panel() })],
@@ -213,6 +214,23 @@ describe.each(layers)('in a %s app', (_, load) => {
     root.dispatchEvent(new Event('mouseleave'))
     await settled()
     expect(root.className).toBe(before)
+  })
+
+  it.each<[string, (made: (p: Props) => VNodeChild, key?: string) => VNodeChild]>([
+    ['trigger', (made, key) => jsx(Overlay, { trigger: made, children: 'x' }, key)],
+    ['trigger without parameters', (made, key) => jsx(Overlay, { trigger: () => made({}), children: 'x' }, key)],
+    ['child of a List', (made, key) => jsx(List, { children: () => made({}) }, key)],
+  ])('two functions with the same source are one component, and a `key` starts it again: %s', async (_name, view) => {
+    const made = (text: string) => (p: Props) => jsx('div', { ref: p.ref, children: jsx(Panel, { text }) })
+    const label = () => query(document.body, 'label').textContent
+    const again = await show((n) => view(made(`t${n}-`)))
+    await again()
+    expect(label()).toBe('t1-1 in 1')
+    stops.splice(0).forEach((stop) => stop())
+    document.body.innerHTML = ''
+    const next = await show((n) => view(made(`t${n}-`), `k${n}`))
+    await next()
+    expect(label()).toBe('t1-3 in 1')
   })
 
   const sorted = (n: number): string[] => (n % 2 ? ['c', 'a', 'd'] : ['a', 'b', 'c'])

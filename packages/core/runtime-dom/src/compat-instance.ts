@@ -841,7 +841,7 @@ function foreign(s: Slot, vnode: VNode): VNode {
   for (const key in props) {
     const v = raw(props, key)
     if (key === 'ref' && v) {
-      live.ref = holes.ref(s)
+      live.ref = holes.ref(s, v)
       continue
     }
     Object.defineProperty(live, key, {
@@ -862,7 +862,7 @@ function foreign(s: Slot, vnode: VNode): VNode {
 function needsSetup(holes: Holes, key: string, was: Props, props: Props): boolean {
   const old = raw(was, key)
   const now = raw(props, key)
-  if (key === 'ref') return !old && !!now
+  if (key === 'ref') return !!now && !holes.hasRef
   if (!(holes.stays(key) || (key === 'children' && holes.once))) return false
   // A live position shows other elements by itself.
   if (old instanceof Hole) return old.v !== now && (old.taken || !(Array.isArray(now) || _isVNodeLike(now)))
@@ -884,7 +884,7 @@ function patchForeign(s: Slot, vnode: VNode): boolean {
   for (const key in was) if (!(holes.own && key === 'children') && needsSetup(holes, key, was, props)) return false
   s.v = vnode
   const now = look(s, type, props)
-  if (now.ref !== was.ref) layout(() => holes.moveRef(was.ref, now.ref))
+  if (now.ref !== was.ref) layout(() => holes.moveRef(now.ref))
   for (const key in was) {
     // One that has gone is there without a value, or the component would start again when it comes back.
     if (!(key in now)) now[key] = undefined

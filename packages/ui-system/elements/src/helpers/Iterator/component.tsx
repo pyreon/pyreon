@@ -16,7 +16,7 @@
 
 import type { VNode, VNodeChild } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
-import { _appComponent, _isVNode } from '@pyreon/core/internal'
+import { _appComponent, _isVNode, _keepsPlaces } from '@pyreon/core/internal'
 import { isEmpty, omit } from '@pyreon/ui-core'
 import { follow, isBare, renderPlain } from '@pyreon/ui-core/internal'
 import { hasGetterProps } from '../../utils'
@@ -151,13 +151,13 @@ const Component = (props: LooseProps) => {
   const reactive = hasGetterProps(props, RESERVED_PROPS)
 
   /**
-   * An item with its key. A React or Preact app runs this body again, and finds by the key which item stays.
+   * An item with its key, in a React or Preact app: that runs this body again, and finds by the key which item stays.
    *
-   * None on the reactive path: a list in which every item has a key goes to `mountKeyedList`, which never renders an item
-   * again whose key stays, and the props of an item here are plain values. So a list that follows its data is replaced.
+   * No key anywhere else: a list in which every item has one goes to `mountKeyedList`, which never renders an item again
+   * whose key stays, and the props of an item here are plain values. So a list that follows its data is replaced.
    */
   const keyed = (item: VNodeChild, key: unknown): VNodeChild => {
-    if (!reactive && _isVNode(item)) item.key = (key ?? null) as VNode['key']
+    if (_keepsPlaces() && !reactive && _isVNode(item)) item.key = (key ?? null) as VNode['key']
 
     return item
   }

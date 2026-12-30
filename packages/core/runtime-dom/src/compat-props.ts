@@ -4,13 +4,9 @@ import { _peekCurrentHooks } from '@pyreon/core/internal'
 import { type Signal, signal } from '@pyreon/reactivity'
 import { _hasSubscribers, _t } from '@pyreon/reactivity/internal'
 import type { Hole } from './compat-instance'
+import { releaseRef } from './teardown'
 
 export const EVENT_RE = /^on[A-Z]/
-
-const giveRef = (ref: unknown, el: Node | null): void => {
-  if (typeof ref === 'function') ref(el)
-  else if (ref) (ref as { current: unknown }).current = el
-}
 
 /** A prop as written. A live one (a getter) is its function: it must not be read once. */
 export function raw(props: Props, key: string): unknown {
@@ -34,8 +30,12 @@ export class Holes {
   once = false
   /** Somebody read the children and does not follow them: the body, the template that it returned, a callback. */
   unfollowed = false
-  /** What the component gave to its `ref`. */
-  private el: Node | null = null
+  /** What the component gave to its `ref`: an element, or a handle of its own. */
+  private given: unknown = null
+  /** Tells the ref that has it that it is gone. */
+  private take: (() => void) | null = null
+  /** The component got a ref when it was set up. */
+  hasRef = false
   /** The props a setup read. A callback reads anew the next time. */
   setup: Set<string> = new Set()
   /** Per prop, who reads it in an effect. */
@@ -56,16 +56,25 @@ export class Holes {
     return !_t.e && isPlain(key, value) ? (this.calls[key] ??= newest(s, key, value)) : value
   }
 
-  /** The `ref` for the component, which asks for it once: that of the last render gets the element. */
-  ref(s: Shown): (el: Node | null) => void {
-    return (el) => giveRef(s.w?.ref, (this.el = el))
+  /** The `ref` for the component, which asks for it once: that of the last render gets what it gives. The same kind as `first`. */
+  ref(s: Shown, first: unknown): unknown {
+    this.hasRef = true
+    const give = (given: unknown): void => {
+      this.given = given
+      this.moveRef(s.w?.ref)
+    }
+
+    return typeof first === 'function' ? give : Object.defineProperty({}, 'current', { get: () => this.given, set: give })
   }
 
-  /** The element is for another `ref` now. */
-  moveRef(from: unknown, to: unknown): void {
-    if (!this.el) return
-    giveRef(from, null)
-    giveRef(to, this.el)
+  /** The element is for this `ref` now. One that gave back a cleanup gets that call instead of `null`, as an element does it. */
+  moveRef(to: unknown): void {
+    const { given, take } = this
+    this.take = null
+    take?.()
+    if (given == null || !to) return
+    const cleanup: unknown = typeof to === 'function' ? to(given) : void ((to as { current: unknown }).current = given)
+    this.take = typeof cleanup === 'function' ? (cleanup as () => void) : () => releaseRef(to)
   }
 
   /** Each function of a render is another value. Who follows the children reads the new one, anybody else has the old one. */

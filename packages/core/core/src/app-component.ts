@@ -81,24 +81,34 @@ export const _childInLayer = (read: AppChildProps['read'], show: AppChildProps['
   adapt && h(adapt(_AppChild as never) as ComponentFn<AppChildProps>, { read, show })
 
 /**
+ * @internal Whether what stands on the page goes on with the elements of the next render, as in React. In a layer like the one
+ * for Solid there is no next render: an element says by itself what changes in it, and a new one is another one.
+ */
+export const _keepsPlaces = (): boolean => !!adapt && '_compat' in (adapt(_AppChild as never) as object)
+
+/**
  * @internal What the app hands to a slot of a component that is set up once, as `trigger` of an `<Overlay>`: `show` puts it
  * on the page, and the layer asks for it again when the app has rendered. Null in an app without a layer.
  *
  * A render function that stands in the JSX, `{(p) => <div ref={p.ref} />}`, is a new one in each render. As long as its code
- * is the same, it is one component for the layer, so what it shows stays.
+ * is the same, it is one component for the layer, so what it shows stays. Nothing else tells it apart: two functions that
+ * another one has made, `make('a')` and `make('b')`, are one component here as well, and the state goes from one to the other.
  */
 export const _slotInLayer = (read: () => unknown, show: (content: unknown) => VNodeChild): VNodeChild => {
   if (!adapt) return null
   let code: string | undefined
-  let now: (props: Props) => VNodeChild
+  let now: ComponentFn
   let one: ComponentFn | undefined
   const lasting = (content: unknown): unknown => {
-    // With more on it than a name and a length it is a component with marks of its own, or a `function` that is not new.
-    if (typeof content !== 'function' || !content.length || Reflect.ownKeys(content).length > 2) return content
-    now = content as typeof now
+    // With more on it than a name and a length it is a component with marks of its own, or a `function` that is not new. A
+    // signal has methods.
+    if (typeof content !== 'function' || Reflect.ownKeys(content).length > 2) return content
+    if (Object.getPrototypeOf(content) !== Function.prototype) return content
+    now = content as ComponentFn
     if (code !== String(content)) {
       code = String(content)
-      one = (props) => now(props)
+      // One without parameters can be a value to follow.
+      one = Object.defineProperty((props: Props) => now(props), 'length', { value: content.length })
     }
 
     return one

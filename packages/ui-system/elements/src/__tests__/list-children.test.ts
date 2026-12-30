@@ -281,6 +281,23 @@ describe.each(BROWSER)('what changes later, %s', (written: Written) => {
     expect(runs).toBe(1)
   })
 
+  it.each([
+    ['List', (rows: string) => `<List wrapComponent="li">${rows}</List>`],
+    ['List, among others', (rows: string) => `<List wrapComponent="li"><i>x</i>${rows}</List>`],
+    ['List with itemProps', (rows: string) => `<List wrapComponent="li" itemProps={{ at: 1 }}>${rows}</List>`],
+    ['Iterator', (rows: string) => `<Iterator wrapComponent="li">${rows}</Iterator>`],
+  ])('rows with keys in wrappers show their new text: %s', async (_name, around) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const rows = signal([{ id: 1, text: 'one' }, { id: 2, text: 'two' }])
+    const Line = (props: Props) => h('b', null, String(props.text))
+    const root = setup(around(child('rows().map((row) => <Line key={row.id} text={row.text} />)')), { Line, rows })
+    const texts = () => [...root.querySelectorAll('b')].map((el) => el.textContent)
+    expect(texts()).toEqual(['one', 'two'])
+    rows.set([{ id: 2, text: 'TWO' }, { id: 1, text: 'ONE' }])
+    await settled()
+    expect(texts()).toEqual(['TWO', 'ONE'])
+  })
+
   it('children win over data, and children that are nothing do not', async () => {
     const some = signal<string | null>(null)
     const root = setup(`<List data={['a']} component="b">${child('some()')}</List>`, { some })

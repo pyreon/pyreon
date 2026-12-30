@@ -313,6 +313,42 @@ export function nativeCases(layer: CompatLayer & PyreonParts): void {
       expect(page.log.filter((text) => text !== '|')).toEqual(['x on', 'x off', 'y on', 'y off'])
     })
 
+    it('stays when its ref goes and comes back', async () => {
+      const Field = nativeCompat(((props: { ref?: unknown; children?: VNodeChild }) =>
+        coreH('b', { ref: props.ref as never }, props.children)) as unknown as ComponentFn)
+      const ref = { current: null as Element | null }
+      const view = (now: unknown) => () => div(h(Field, { ref: now, children: a() }))
+      const seen: unknown[] = []
+      await show([view(ref), view(undefined), view(ref), () => div('gone')], () => seen.push([page.el.textContent, !!ref.current]))
+      expect(seen).toEqual([['a1', true], ['a1', false], ['a1', true], ['gone', false]])
+    })
+
+    it('a ref that gives back its cleanup gets that call, not null', async () => {
+      const Field = nativeCompat(((props: { ref?: unknown }) => coreH('b', { ref: props.ref as never })) as unknown as ComponentFn)
+
+      const say = (name: string) => (el: Element | null) => {
+        page.log.push(`${name} ${el ? 'on' : 'off'}`)
+
+        return () => page.log.push(`${name} cleaned`)
+      }
+      const view = (name: string) => () => div(h(Field, { ref: say(name) }))
+      await show([view('x'), view('y'), () => div('gone')])
+      expect(page.log.filter((text) => text !== '|')).toEqual(['x on', 'x cleaned', 'y on', 'y cleaned'])
+    })
+
+    it('can give a handle of its own to a ref object', async () => {
+      const Player = nativeCompat(((props: { ref?: { current: unknown }; at: string }) => {
+        if (props.ref) props.ref.current = { at: () => props.at }
+
+        return coreH('b', null)
+      }) as unknown as ComponentFn)
+      const [one, two] = [{ current: null as { at: () => string } | null }, { current: null as { at: () => string } | null }]
+      const seen: unknown[] = []
+      await show([one, two].map((ref, i) => () => div(h(Player, { ref, at: `at ${i}` }))), () =>
+        seen.push([one.current?.at(), two.current?.at()]))
+      expect(seen).toEqual([['at 0', undefined], [undefined, 'at 1']])
+    })
+
     it('can read its props and call its handlers while it ends', async () => {
       const Dialog = nativeCompat(((props: { name: string; onClose: () => void }) => {
         onUnmount(() => {

@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect, signal } from '@pyreon/reactivity'
-import { _AppChild, _appComponent, _childInLayer, _renderAppComponent, _runBody, _setAppComponent, _slotInLayer } from '../app-component'
+import {
+  _AppChild,
+  _appComponent,
+  _childInLayer,
+  _keepsPlaces,
+  _renderAppComponent,
+  _runBody,
+  _setAppComponent,
+  _slotInLayer,
+} from '../app-component'
 import { nativeCompat } from '../compat-marker'
 import { h } from '../h'
 import type { VNode } from '../types'
@@ -73,6 +82,16 @@ describe('_childInLayer', () => {
   })
 })
 
+describe('_keepsPlaces', () => {
+  it('is for a layer that patches the page with the elements of the next render', () => {
+    expect(_keepsPlaces()).toBe(false)
+    _setAppComponent('test', wrap)
+    expect(_keepsPlaces()).toBe(false)
+    _setAppComponent('test', () => Object.assign(() => null, { _compat: true }))
+    expect(_keepsPlaces()).toBe(true)
+  })
+})
+
 describe('_slotInLayer', () => {
   /** What the layer gets for each content of the slot, one after the other. */
   const seen = (contents: unknown[]): unknown[] => {
@@ -96,13 +115,19 @@ describe('_slotInLayer', () => {
     expect((two as (props: object) => VNode)({}).children).toEqual(['2'])
   })
 
+  it('one without parameters stays one that can be a value to follow', () => {
+    const at = (n: number) => () => n
+    const [one, two] = seen([at(1), at(2)]) as (() => number)[]
+    expect(one).toBe(two)
+    expect([one!.length, one!()]).toEqual([0, 2])
+  })
+
   it('another one for another code, and everything else as it is', () => {
     const [one, two] = seen([(props: object) => [props, 1], (props: object) => [props, 2]])
     expect(one).not.toBe(two)
     const Marked = Object.assign((_props: object) => null, { displayName: 'Marked' })
-    const element = h('p', null)
-    const bare = () => null
-    expect(seen([Marked, element, bare, null])).toEqual([Marked, element, bare, null])
+    const others = [Marked, h('p', null), signal(0), null]
+    expect(seen(others).map((content, i) => content === others[i])).toEqual([true, true, true, true])
   })
 })
 
