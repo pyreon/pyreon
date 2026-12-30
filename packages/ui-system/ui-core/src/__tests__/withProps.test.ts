@@ -414,7 +414,7 @@ describe('renderChild', () => {
         calls.push('here')
       })
 
-      return yes() ? vnode() : null
+      return yes() ? hNode() : null
     }
     const stop = mount(renderChild(content, each), root)
     expect(root.querySelector('b')!.className).toBe('element')

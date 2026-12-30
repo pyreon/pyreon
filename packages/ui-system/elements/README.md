@@ -144,7 +144,7 @@ const Grid = BaseGrid.multiple({ threeUp: { gridTemplateColumns: { md: 'repeat(3
 
 The callbacks of `itemProps` and `wrapProps` get the position of an item as their second argument: `{ index, first, last, odd, even, position }`.
 
-Without `data` the children are the items. It does not matter if one stands alone, in an array or in a fragment:
+Without `data` the children are the items. Since 0.63 it does not matter if one stands alone, in an array or in a fragment:
 
 - An element or text is shown as it is.
 - A component that is not made yet, `<List itemProps={…}>{Row}</List>`, is made with what `itemProps` gives.
