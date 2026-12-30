@@ -173,6 +173,7 @@ const Spinner = styled("div")`animation: ${spin} 1s linear infinite;`
 **Common mistakes**
 
 - Expecting a CSS class — `keyframes` yields an animation-NAME token, used as the `animation` / `animation-name` value, not a class applied to an element
+- Writing a `@keyframes` rule inside a `css` / `styled` template — it lands inside the rule of the class, where browsers ignore it. Make it with `keyframes` and interpolate the result
 - Defining `keyframes` inside the render body per mount — define once at module scope so the hashed rule is injected once and reused
 - Reading the theme inside a `keyframes` interpolation (`${(p) => p.theme.x}`) — keyframes resolve at call time against `{}`, so there is no `theme`; put theme-dependent values in the `styled` / `css` template that references the animation
 
