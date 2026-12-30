@@ -13,6 +13,6 @@ Long names in a chart no longer lie over each other, and no longer push the bars
 - Names of a boxplot and of `candlestickToSvg` slant as in every other chart.
 - The same holds for the rows and columns of a heatmap.
 - Task names of a Gantt chart end before the bars; they ran over them. A row of `layoutGantt` holds the drawn text in `shortLabel`; `label` is still the whole name.
-- A shortened label of a pie is no longer cut through an emoji.
+- A name is cut between two characters: an accent stays with its letter, also in Hindi or Thai, and an emoji stays whole. This holds for the labels of a pie too, which were cut through an emoji.
 
 Upgrade: nothing to change in your code. If you compare images of charts, take new ones of charts with long names.

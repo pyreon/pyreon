@@ -446,6 +446,8 @@ private val NAMES_SHARE = 0.4
 
 private val WHOLE = 1000000000.0
 
+private val MARKS: List<Double> = listOf(768.0, 880.0, 1155.0, 1162.0, 1425.0, 1480.0, 1552.0, 1563.0, 1611.0, 1632.0, 1648.0, 1649.0, 1750.0, 1774.0, 1840.0, 1867.0, 1958.0, 1969.0, 3457.0, 3460.0, 3530.0, 3552.0, 3633.0, 3643.0, 3655.0, 3663.0, 3761.0, 3773.0, 3784.0, 3791.0, 3953.0, 3976.0, 3981.0, 4029.0, 4141.0, 4159.0, 4448.0, 4608.0, 6068.0, 6100.0, 6155.0, 6160.0, 7616.0, 7680.0, 8204.0, 8206.0, 8400.0, 8433.0, 12330.0, 12336.0, 12441.0, 12443.0, 65024.0, 65040.0, 65056.0, 65072.0, 65438.0, 65440.0)
+
 private val POLYGON_CIRCLE_SIDES = 24L
 
 private val AREA_MARK_OPACITY = 0.3
@@ -2434,11 +2436,21 @@ fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, me
     }
     var line = drawn
     var length = room
+    var last = drawn
+    val alike: MutableList<Long> = mutableListOf()
     for (round in 0L until 8L) {
       val before = shared
       val limit = if (round < 4L) room else room * 1.5
-      val short = drawn.mapIndexed({ pyreonIdx, name -> val i = pyreonIdx.toLong(); (if (widths[(i).toInt()] > limit) shortName(name, limit, before[(i).toInt()], fontSize, measure) else name) })
-      val alike = sharedStarts(drawn, short)
+      val short: MutableList<String> = mutableListOf()
+      for (i in 0L until drawn.length) {
+        if (round % 4L > 0L && alike[(i).toInt()] == 0L) {
+          short.add(last[(i).toInt()])
+        } else {
+          short.add(if (widths[(i).toInt()] > limit) shortName(drawn[(i).toInt()], limit, before[(i).toInt()], fontSize, measure) else drawn[(i).toInt()])
+        }
+      }
+      last = short
+      alike = (sharedStarts(drawn, short)).toMutableList()
       if (round < 4L || alike.length == 0L) {
         line = short
         length = limit
@@ -2446,7 +2458,8 @@ fun fitLine(names: List<String>, every: Long, room: Double, fontSize: Double, me
       if (alike.length == 0L) {
         break
       }
-      shared = (before.mapIndexed({ pyreonIdx, count -> val i = pyreonIdx.toLong(); (if (alike[(i).toInt()] > 0L) alike[(i).toInt()] else count) })).toMutableList()
+      val found = alike
+      shared = (before.mapIndexed({ pyreonIdx, count -> val i = pyreonIdx.toLong(); (if (found[(i).toInt()] > 0L) found[(i).toInt()] else count) })).toMutableList()
     }
     val fitted = line
     return NameLine(names = if (every == 1L) fitted else names.mapIndexed({ pyreonIdx, name -> val i = pyreonIdx.toLong(); (if (pyreonRem(i, every) == 0L) fitted[(floorRatio((i).toDouble(), (every).toDouble())).toInt()] else name) }), widths = widths, room = length)
@@ -2483,9 +2496,61 @@ fun sharedStarts(names: List<String>, short: List<String>): List<Long> {
     return if (some) short.map({ text -> shared[((first[text] ?: 0L)).toInt()] }) else listOf()
   }
 
+fun indicPlace(code: Double): Double = if (code >= 2304.0 && code < 3456.0) code - (floorRatio(code, 128.0)).toDouble() * 128.0 else -1.0
+
+fun isMark(code: Double): Boolean {
+    if (code < 768.0) {
+      return false
+    }
+    val place = indicPlace(code)
+    if (place >= 0.0) {
+      return place < 4.0 || (place >= 58.0 && place < 96.0) || place == 98.0 || place == 99.0 || (place >= 112.0 && place < 118.0)
+    }
+    var borders = 0L
+    while (borders < MARKS.length && MARKS[(borders).toInt()] <= code) {
+      borders = pyreonAdd(borders, 1L)
+    }
+    return borders % 2L == 1L
+  }
+
+fun joinsEmoji(text: String, at: Long): Boolean {
+    val half = text[(pyreonAdd(at, 1L)).toInt()].code.toDouble()
+    if (half < 56806.0 || half > 56831.0) {
+      return half >= 57339.0
+    }
+    var letters = 0L
+    var before = pyreonSub(at, 2L)
+    while (before >= 0L && text[(before).toInt()].code.toDouble() == 55356.0 && text[(pyreonAdd(before, 1L)).toInt()].code.toDouble() >= 56806.0 && text[(pyreonAdd(before, 1L)).toInt()].code.toDouble() <= 56831.0) {
+      letters = pyreonAdd(letters, 1L)
+      before = pyreonSub(before, 2L)
+    }
+    return letters % 2L == 1L
+  }
+
+fun insideCharacter(text: String, at: Long): Boolean {
+    val next = text[(at).toInt()].code.toDouble()
+    val before = text[(pyreonSub(at, 1L)).toInt()].code.toDouble()
+    if (next < 768.0 && before < 768.0) {
+      return false
+    }
+    if (next >= 56320.0 && next < 57344.0) {
+      return true
+    }
+    if (before == 8205.0 || before == 4153.0 || before == 6098.0 || indicPlace(before) == 77.0) {
+      return true
+    }
+    if (next == 55356.0 && pyreonAdd(at, 1L) < text.length.toLong()) {
+      return joinsEmoji(text, at)
+    }
+    return next == 56128.0 || isMark(next)
+  }
+
 fun startOf(text: String, count: Long): String {
-    val cut = count > 0L && text[(pyreonSub(count, 1L)).toInt()].code.toDouble() >= 55296.0 && text[(pyreonSub(count, 1L)).toInt()].code.toDouble() < 56320.0
-    return pyreonSlice(text, 0L, if (cut) pyreonSub(count, 1L) else count)
+    var end = Math.min(count, text.length.toLong())
+    while (end > 0L && end < text.length.toLong() && insideCharacter(text, end)) {
+      end = pyreonSub(end, 1L)
+    }
+    return pyreonSlice(text, 0L, end)
   }
 
 fun cutName(name: String, count: Long, shared: Long): String {

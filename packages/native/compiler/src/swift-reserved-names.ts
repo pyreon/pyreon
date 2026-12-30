@@ -49,7 +49,7 @@ InMemorySecureBackend IndexingIterator Int Int16 Int32 Int64 Int8 IntRatio JSOND
 Key KeyEquivalent KeyPath KeyPress KeychainSecureBackend KeyedDecodingContainer KeyedEncodingContainer
 KeyedEncodingContainerProtocol LABEL_GAP LAContext LC_UUID LR Label LayerBackedView Layered LayoutConfig LazyVStack
 LegendEntry LegendLayout LegendOptions LegendPager LegendPlacement LegendPlan LegendPosition Live
-LocalAuthentication Locale LocalizedError LongPressGesture MAX_LOADER_ENTRIES MH_EXECUTE MINUTE MIN_SPAN
+LocalAuthentication Locale LocalizedError LongPressGesture MARKS MAX_LOADER_ENTRIES MH_EXECUTE MINUTE MIN_SPAN
 MKCoordinateRegion MKCoordinateSpan MONTH_NAMES MOVE_HANDLE MachO MagnificationGesture MagnifyGesture MainActor Map
 MapCameraPosition MapKit Marker MemoryLayout Mirror MotionSource NAMES_SHARE NAV_INSET NAV_MIN_SPAN NAV_PAD_Y
 NAV_STRIP_HEIGHT NO_GRADIENT NSAlert NSApplication NSAttributedString NSDecimalNumber NSDecimalRound NSError

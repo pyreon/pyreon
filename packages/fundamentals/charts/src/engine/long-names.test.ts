@@ -9,7 +9,7 @@ import { candlestickToSvg } from './family-svg'
 import { layoutGantt, renderGantt } from './gantt'
 import { HEAT_RAMP } from './heat'
 import { heatGridFrom, heatPlotFor, renderHeatChart } from './heat-chart'
-import { computeLayout, fitNames, shortName } from './layout'
+import { computeLayout, fitLine, fitNames, shortName, startOf } from './layout'
 import { bars, line, resolveCategories, resolveMarks } from './marks'
 import { defaultTheme, layoutChart, renderChart } from './render'
 import { measureApprox, renderSvg } from './svg'
@@ -352,4 +352,50 @@ it('a shortened name takes its room, and is not cut through an emoji', () => {
       if (uneven(name) > 100) expect(uneven(shortName(name, 100, shared, 11, uneven))).toBeGreaterThanOrEqual(shared === 0 ? 90 : 75)
     }
   }
+})
+
+describe('a name is cut between two characters', () => {
+  const texts: [string, string][] = [
+    ['accents as letters of their own', 'Prodejna ne\u0301vyra\u0301be\u0301ni\u0301 zboz\u030ci\u0301'],
+    ['Vietnamese', 'Cửa hàng ở miền Bắc'.normalize('NFD')],
+    ['Hindi', 'उत्तरी क्षेत्र की बिक्री और सेवाएँ'],
+    ['Bengali', 'উত্তর অঞ্চলের বিক্রয় এবং পরিষেবা'],
+    ['Tamil', 'வடக்கு பகுதி விற்பனை மற்றும் சேவைகள்'],
+    ['Telugu', 'ఉత్తర ప్రాంత అమ్మకాలు మరియు సేవలు'],
+    ['Sinhala', 'උතුරු කලාපයේ අලෙවිය සහ සේවා'],
+    ['Thai', 'ยอดขายของภาคเหนือและบริการทั้งหมดที่ร้าน'],
+    ['Lao', 'ຍອດຂາຍຂອງພາກເໜືອ ແລະ ການບໍລິການທັງໝົດ'],
+    ['Burmese', 'မြောက်ပိုင်းဒေသ အရောင်းနှင့် ဝန်ဆောင်မှု'],
+    ['Khmer', 'ការលក់នៅតំបន់ភាគខាងជើង និងសេវាកម្ម'],
+    ['Arabic with vowels', 'مَبِيعَاتُ المِنطَقَةِ الشَّمَالِيَّةِ'],
+    ['Hebrew with vowels', 'מְכִירוֹת בָּאֵזוֹר הַצְּפוֹנִי'],
+    ['Korean in its parts', '북부 지역 매출과 서비스'.normalize('NFD')],
+    ['Japanese in its parts', 'ダイガク ガッコウ パン屋'.normalize('NFD')],
+    ['flags', 'Shops 🇨🇿🇨🇦🇩🇪🇨🇭 and 🇵🇱'],
+    ['the flags of England and Wales', 'Fans 🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}🏴\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}!'],
+    ['families', 'Visitors 👨‍👩‍👧‍👦👨‍👩‍👧 all'],
+    ['colors of skin', 'Votes 👍🏽👍🏿👍🏽'],
+    ['emoji with a joiner and a selector', 'Love ❤️‍🔥 and 1️⃣2️⃣'],
+  ]
+  const characters = new Intl.Segmenter('en', { granularity: 'grapheme' })
+
+  it.each(texts)('%s', (_name, text) => {
+    const ends = new Set([0, text.length, ...[...characters.segment(text)].map((c) => c.index)])
+    let given = 0
+    for (let count = 0; count <= text.length; count++) {
+      const end = startOf(text, count).length
+      expect(ends.has(end), JSON.stringify(startOf(text, count))).toBe(true)
+      expect(end).toBeLessThanOrEqual(count)
+      // It goes on: a cut gives up two characters at most.
+      given = Math.max(given, [...ends].filter((e) => e > end && e <= count).length)
+    }
+    expect(given).toBeLessThanOrEqual(1)
+  })
+
+  it('also where another name differs in the accent alone', () => {
+    const [one, other] = ['e\u0301', 'e\u0300'].map((e) => `Installation in the production hall n${e}`)
+    const { names } = fitLine([one!, other!], 1, 90, size, measure)
+    expect(new Set(names).size).toBe(2)
+    expect(names.map((n) => n.slice(-3))).toEqual(['ne\u0301', 'ne\u0300'])
+  })
 })

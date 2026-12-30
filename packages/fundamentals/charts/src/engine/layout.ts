@@ -331,18 +331,27 @@ export function fitLine(names: string[], every: number, room: Double, fontSize: 
   if (widest <= room) return { names, widths, room: widest }
   let line = drawn
   let length = room
+  let last = drawn
+  let alike: number[] = []
   // Names in groups, and groups in these, take a round each.
   for (let round = 0; round < 8; round++) {
     const before = shared
     const limit = round < 4 ? room : room * 1.5
-    const short = drawn.map((name, i) => (widths[i]! > limit ? shortName(name, limit, before[i]!, fontSize, measure) : name))
-    const alike = sharedStarts(drawn, short)
+    const short: string[] = []
+    for (let i = 0; i < drawn.length; i++) {
+      // A name that looked like no other one keeps its text while the lines have the same length.
+      if (round % 4 > 0 && alike[i]! === 0) short.push(last[i]!)
+      else short.push(widths[i]! > limit ? shortName(drawn[i]!, limit, before[i]!, fontSize, measure) : drawn[i]!)
+    }
+    last = short
+    alike = sharedStarts(drawn, short)
     if (round < 4 || alike.length === 0) {
       line = short
       length = limit
     }
     if (alike.length === 0) break
-    shared = before.map((count, i) => (alike[i]! > 0 ? alike[i]! : count))
+    const found = alike
+    shared = before.map((count, i) => (found[i]! > 0 ? found[i]! : count))
   }
   const fitted = line
 
@@ -376,11 +385,62 @@ function sharedStarts(names: string[], short: string[]): number[] {
   return some ? short.map((text) => shared[first.get(text) ?? 0]!) : []
 }
 
-/** The first `count` code units of a text, or one less: an emoji takes two, and the first of them alone is not a character. */
-export function startOf(text: string, count: number): string {
-  const cut = count > 0 && text.charCodeAt(count - 1) >= 55296.0 && text.charCodeAt(count - 1) < 56320.0
+/**
+ * Characters that stand on the one before them: accents, vowel signs and tone marks, the parts of a Korean syllable,
+ * joiners. In pairs, where a range begins and where it has ended. A letter that is taken for one costs its place, no more.
+ */
+const MARKS: Double[] = [768.0, 880.0, 1155.0, 1162.0, 1425.0, 1480.0, 1552.0, 1563.0, 1611.0, 1632.0, 1648.0, 1649.0, 1750.0, 1774.0, 1840.0, 1867.0, 1958.0, 1969.0, 3457.0, 3460.0, 3530.0, 3552.0, 3633.0, 3643.0, 3655.0, 3663.0, 3761.0, 3773.0, 3784.0, 3791.0, 3953.0, 3976.0, 3981.0, 4029.0, 4141.0, 4159.0, 4448.0, 4608.0, 6068.0, 6100.0, 6155.0, 6160.0, 7616.0, 7680.0, 8204.0, 8206.0, 8400.0, 8433.0, 12330.0, 12336.0, 12441.0, 12443.0, 65024.0, 65040.0, 65056.0, 65072.0, 65438.0, 65440.0]
 
-  return text.slice(0, cut ? count - 1 : count)
+/** The place of a sign in its script: the scripts of India have the same ones, in blocks of 128. Anywhere else it is -1. */
+function indicPlace(code: Double): Double {
+  return code >= 2304.0 && code < 3456.0 ? code - Number(floorRatio(code, 128.0)) * 128.0 : -1.0
+}
+
+function isMark(code: Double): boolean {
+  if (code < 768.0) return false
+  const place = indicPlace(code)
+  if (place >= 0.0) return place < 4.0 || (place >= 58.0 && place < 96.0) || place === 98.0 || place === 99.0 || (place >= 112.0 && place < 118.0)
+  let borders = 0
+  while (borders < MARKS.length && MARKS[borders]! <= code) borders = borders + 1
+
+  return borders % 2 === 1
+}
+
+/** Whether the emoji at `at` belongs to what is before it: the color of a skin, or the second letter of a flag. */
+function joinsEmoji(text: string, at: number): boolean {
+  const half = text.charCodeAt(at + 1)
+  if (half < 56806.0 || half > 56831.0) return half >= 57339.0
+  let letters = 0
+  let before = at - 2
+  while (before >= 0 && text.charCodeAt(before) === 55356.0 && text.charCodeAt(before + 1) >= 56806.0 && text.charCodeAt(before + 1) <= 56831.0) {
+    letters = letters + 1
+    before = before - 2
+  }
+
+  return letters % 2 === 1
+}
+
+/** Whether a cut at `at` goes through what a reader sees as one character. */
+function insideCharacter(text: string, at: number): boolean {
+  const next = text.charCodeAt(at)
+  const before = text.charCodeAt(at - 1)
+  if (next < 768.0 && before < 768.0) return false
+  // The second half of an emoji or of another rare character.
+  if (next >= 56320.0 && next < 57344.0) return true
+  // After a joiner, and after a sign that ties two consonants of India, Burma or Cambodia.
+  if (before === 8205.0 || before === 4153.0 || before === 6098.0 || indicPlace(before) === 77.0) return true
+  if (next === 55356.0 && at + 1 < text.length) return joinsEmoji(text, at)
+
+  // 56128 begins the letters in the flags of England, Scotland and Wales.
+  return next === 56128.0 || isMark(next)
+}
+
+/** The start of a text, at most `count` code units: an accent stays with its letter, and an emoji of several parts stays whole. */
+export function startOf(text: string, count: number): string {
+  let end = Math.min(count, text.length)
+  while (end > 0 && end < text.length && insideCharacter(text, end)) end = end - 1
+
+  return text.slice(0, end)
 }
 
 /**

@@ -269,6 +269,12 @@ export function c_long_names(): string {
   return [show(mixed, true), show(mixed, false), show(ends, true), show(ends, false), show(inside, true), show(inside, false)].join('|')
 }
 
+/** The starts of a text of 0, 1, 2 and more code units: accents, Hindi, Thai, a flag, a family, a color of skin and the flag of Wales stay whole. */
+export function c_start_of(): string {
+  const texts = ['ne\u{301}m', '\u{915}\u{94d}\u{937}\u{947}\u{924}', '\u{e17}\u{e35}\u{e48}\u{e23}', '\u{1F1E8}\u{1F1FF}\u{1F1E8}\u{1F1E6}', '\u{1F468}\u{200D}\u{1F467}a', '\u{1F44D}\u{1F3FD}\u{1F44D}', '\u{1F3F4}\u{E0067}\u{E007F}b']
+  return texts.map((text) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => String(startOf(text, n).length)).join('')).join(',')
+}
+
 export function c_fit_rows(): string {
   return [fitRows(5, 100.0, 11.0), fitRows(24, 177.0, 11.0), fitRows(200, 177.0, 11.0), fitRows(0, 177.0, 11.0), fitRows(5, 0.0, 11.0)].map((k) => String(k)).join(',')
 }

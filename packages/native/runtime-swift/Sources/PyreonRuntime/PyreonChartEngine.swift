@@ -3488,6 +3488,8 @@ private let NAMES_SHARE = 0.4
 
 private let WHOLE = 1000000000.0
 
+private let MARKS: [Double] = [768.0, 880.0, 1155.0, 1162.0, 1425.0, 1480.0, 1552.0, 1563.0, 1611.0, 1632.0, 1648.0, 1649.0, 1750.0, 1774.0, 1840.0, 1867.0, 1958.0, 1969.0, 3457.0, 3460.0, 3530.0, 3552.0, 3633.0, 3643.0, 3655.0, 3663.0, 3761.0, 3773.0, 3784.0, 3791.0, 3953.0, 3976.0, 3981.0, 4029.0, 4141.0, 4159.0, 4448.0, 4608.0, 6068.0, 6100.0, 6155.0, 6160.0, 7616.0, 7680.0, 8204.0, 8206.0, 8400.0, 8433.0, 12330.0, 12336.0, 12441.0, 12443.0, 65024.0, 65040.0, 65056.0, 65072.0, 65438.0, 65440.0]
+
 private let POLYGON_CIRCLE_SIDES = 24
 
 private let AREA_MARK_OPACITY = 0.3
@@ -5476,11 +5478,21 @@ public func fitLine(_ names: [String], _ every: Int, _ room: Double, _ fontSize:
     }
     var line = drawn
     var length = room
+    var last = drawn
+    var alike: [Int] = []
     for round in 0..<8 {
       let before = shared
       let limit = round < 4 ? room : room * 1.5
-      let short = drawn.enumerated().map({ (i, name) in (widths[i] > limit ? shortName(name, limit, before[i], fontSize, measure) : name) })
-      let alike = sharedStarts(drawn, short)
+      var short: [String] = []
+      for i in 0..<drawn.count {
+        if round % 4 > 0 && alike[i] == 0 {
+          short.append(last[i])
+        } else {
+          short.append(widths[i] > limit ? shortName(drawn[i], limit, before[i], fontSize, measure) : drawn[i])
+        }
+      }
+      last = short
+      alike = sharedStarts(drawn, short)
       if round < 4 || alike.count == 0 {
         line = short
         length = limit
@@ -5488,7 +5500,8 @@ public func fitLine(_ names: [String], _ every: Int, _ room: Double, _ fontSize:
       if alike.count == 0 {
         break
       }
-      shared = before.enumerated().map({ (i, count) in (alike[i] > 0 ? alike[i] : count) })
+      let found = alike
+      shared = before.enumerated().map({ (i, count) in (found[i] > 0 ? found[i] : count) })
     }
     let fitted = line
     return NameLine(names: every == 1 ? fitted : names.enumerated().map({ (i, name) in (i % every == 0 ? fitted[floorRatio((Double(i) ?? 0), Double(every))] : name) }), widths: widths, room: length)
@@ -5525,9 +5538,61 @@ public func sharedStarts(_ names: [String], _ short: [String]) -> [Int] {
     return some ? short.map({ text in shared[(first[text] ?? 0)] }) : []
   }
 
+public func indicPlace(_ code: Double) -> Double { code >= 2304.0 && code < 3456.0 ? code - Double(floorRatio(code, 128.0)) * 128.0 : -1.0 }
+
+public func isMark(_ code: Double) -> Bool {
+    if code < 768.0 {
+      return false
+    }
+    let place = indicPlace(code)
+    if place >= 0.0 {
+      return place < 4.0 || (place >= 58.0 && place < 96.0) || place == 98.0 || place == 99.0 || (place >= 112.0 && place < 118.0)
+    }
+    var borders = 0
+    while borders < MARKS.count && MARKS[borders] <= code {
+      borders = pyreonAdd(borders, 1)
+    }
+    return borders % 2 == 1
+  }
+
+public func joinsEmoji(_ text: String, _ at: Int) -> Bool {
+    let half = Double(Array(text.utf16)[Int(pyreonAdd(at, 1))])
+    if half < 56806.0 || half > 56831.0 {
+      return half >= 57339.0
+    }
+    var letters = 0
+    var before = pyreonSub(at, 2)
+    while before >= 0 && Double(Array(text.utf16)[Int(before)]) == 55356.0 && Double(Array(text.utf16)[Int(pyreonAdd(before, 1))]) >= 56806.0 && Double(Array(text.utf16)[Int(pyreonAdd(before, 1))]) <= 56831.0 {
+      letters = pyreonAdd(letters, 1)
+      before = pyreonSub(before, 2)
+    }
+    return letters % 2 == 1
+  }
+
+public func insideCharacter(_ text: String, _ at: Int) -> Bool {
+    let next = Double(Array(text.utf16)[Int(at)])
+    let before = Double(Array(text.utf16)[Int(pyreonSub(at, 1))])
+    if next < 768.0 && before < 768.0 {
+      return false
+    }
+    if next >= 56320.0 && next < 57344.0 {
+      return true
+    }
+    if before == 8205.0 || before == 4153.0 || before == 6098.0 || indicPlace(before) == 77.0 {
+      return true
+    }
+    if next == 55356.0 && pyreonAdd(at, 1) < text.utf16.count {
+      return joinsEmoji(text, at)
+    }
+    return next == 56128.0 || isMark(next)
+  }
+
 public func startOf(_ text: String, _ count: Int) -> String {
-    let cut = count > 0 && Double(Array(text.utf16)[Int(pyreonSub(count, 1))]) >= 55296.0 && Double(Array(text.utf16)[Int(pyreonSub(count, 1))]) < 56320.0
-    return pyreonSlice(text, 0, cut ? pyreonSub(count, 1) : count)
+    var end = min(count, text.utf16.count)
+    while end > 0 && end < text.utf16.count && insideCharacter(text, end) {
+      end = pyreonSub(end, 1)
+    }
+    return pyreonSlice(text, 0, end)
   }
 
 public func cutName(_ name: String, _ count: Int, _ shared: Int) -> String {
