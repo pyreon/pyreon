@@ -87,10 +87,9 @@ const isStringLiteral = (node: AnyNode): boolean =>
   (node?.type === 'Literal' || node?.type === 'StringLiteral') && typeof node.value === 'string'
 
 /**
- * `const x = useFetch<T>('/url', { method, headers, body })`. The decoded type comes from the generic argument. The init is read
- * LOUDLY: every field used to be discarded in silence, so an author writing `method: 'POST'` got a GET on both targets with no
- * diagnostic — a request that silently uses the wrong verb is a data-corrupting no-op, not a missing feature. Literals are
- * baked; anything non-literal WARNS rather than being quietly ignored.
+ * `const x = useFetch<T>('/url', { method, headers, body })`. The decoded type comes from the generic argument. A request that
+ * goes out with another verb, or without a header or its body, does something else than the author wrote, so whatever of these
+ * cannot be sent stops the build. Only what a browser alone has (`credentials`, `cache`) is named in a warning and left out.
  */
 export const recognizeFetch: CallRecognizer = (_call, ctx) => {
   const type = ctx.typeArg()
@@ -171,27 +170,21 @@ export const recognizeFetch: CallRecognizer = (_call, ctx) => {
   if (resolvedEndpoint?.middleware !== undefined) req.middleware = resolvedEndpoint.middleware
   if (resolvedEndpoint?.timeoutMs !== undefined) req.timeoutMs = resolvedEndpoint.timeoutMs
   if (resolvedEndpoint?.bodyExpr !== undefined) req.bodyExpr = resolvedEndpoint.bodyExpr
-  if (initArg) {
+  if (!isNullishLiteral(initArg)) {
     if (initArg.type !== 'ObjectExpression') {
-      ctx.warn(`useFetch init must be an object literal to lower to native; got ${initArg.type}. The request will be a plain GET on iOS and Android.`)
+      ctx.fail(`${where}: write its options as an object, in the call or as a constant of this file. iOS and Android must know at build time what they send.`)
     } else {
       for (const prop of writtenProperties(initArg, where, 'option', ctx) as AnyNode[]) {
-        if (hasDynamicKey(prop)) {
-          ctx.warnDynamicKey(prop, `Declaration ${ctx.declName}: useFetch init`)
-          continue
-        }
+        if (hasDynamicKey(prop)) ctx.fail(`${where}: write each option by name. The name \`${ctx.dynamicKeyText(prop)}\` is only known while the app runs.`)
         const key = staticPropKey(prop)
         if (!key) continue
         const value = ctx.unwrap(prop.value) as AnyNode
-        // As on the web: an option that is `undefined` was not passed.
-        if (isNullishLiteral(value)) continue
         const written = writtenValue(value, ctx) as AnyNode
+        // As on the web: an option that is `undefined` was not passed.
+        if (isNullishLiteral(value) || isNullishLiteral(written)) continue
         if (key === 'method') {
           if (!isStringLiteral(written)) {
-            ctx.warn(
-              `useFetch method must be a string literal to lower to native; got ${value?.type ?? 'nothing'}. The request will be a plain GET on iOS and Android.`,
-            )
-            continue
+            ctx.fail(`${where}: the \`method\` must be a string, in the call or as a constant of this file. For a method that changes, call \`useFetch\` once for each, or use \`useMutation\` of \`@pyreon/query\`.`)
           }
           req.method = String(written.value).toUpperCase()
         } else if (key === 'body') {
@@ -207,19 +200,13 @@ export const recognizeFetch: CallRecognizer = (_call, ctx) => {
           }
         } else if (key === 'headers') {
           if (written?.type !== 'ObjectExpression') {
-            ctx.warn(
-              `useFetch headers must be an object literal of string literals to lower to native; got ${value?.type ?? 'nothing'}. The request will be sent with NO headers on iOS and Android.`,
-            )
-            continue
+            ctx.fail(`${where}: write the \`headers\` as an object, in the call or as a constant of this file. A value in it can be a prop or a signal: \`headers: { authorization: props.token }\`.`)
           }
           // An endpoint's literal headers are the defaults; an explicit header of the same name wins.
           const headers: Record<string, string> = { ...req.headers }
           const headerExprs: Record<string, ExprIR> = { ...req.headerExprs }
           for (const h of writtenProperties(written, where, 'header', ctx) as AnyNode[]) {
-            if (hasDynamicKey(h)) {
-              ctx.warnDynamicKey(h, `Declaration ${ctx.declName}: useFetch headers`)
-              continue
-            }
+            if (hasDynamicKey(h)) ctx.fail(`${where}: write each header by name. The name \`${ctx.dynamicKeyText(h)}\` is only known while the app runs.`)
             const hk = staticPropKey(h)
             if (!hk) continue
             const hv = h.value as AnyNode | undefined
@@ -265,6 +252,18 @@ function harnessMiddleware(p: FetchPayload, ctx: EmitContext, swift: boolean): s
     : `listOf<PyreonHttpMiddleware>(PyreonHttpMiddleware.Reject { it.fetchError(${url}) })`
 }
 
+/** What writes the request: a part of it that cannot be sent stops the build. */
+const requestCtx = (ctx: EmitContext) => ({
+  expr: (e: ExprIR, at?: number) => ctx.expr(e, at),
+  rowFields: (t: TypeIR) => ctx.rowFields(t),
+  stringLiteral: (value: string) => ctx.stringLiteral(value),
+  inferType: (e: ExprIR) => ctx.inferType(e),
+  warn: (message: string) => ctx.warn(message),
+  refuse: (message: string): never => {
+    throw new Error(`[Pyreon] ${message}`)
+  },
+})
+
 /** `.task { await x.run { … } }` on the stable-identity host: registers the request (so `refetch()` re-runs it) and fetches it. Lines are relative to the modifier's own indentation. */
 function swiftHarness(d: ExtDecl, ctx: EmitContext): readonly string[] {
   const p = payloadOf(d)
@@ -272,11 +271,11 @@ function swiftHarness(d: ExtDecl, ctx: EmitContext): readonly string[] {
   const lines: string[] = [`.task {`, `  await ${name}.${p.emptyAsUndefined === true ? 'runAllowingEmpty' : 'run'} {`]
   // Every request goes through PyreonHttp, so a non-2xx REJECTS with the web's error (see `harnessMiddleware`) rather
   // than handing an error page to the decoder — the bare-URLSession path this replaced read any status as data.
-  const where = `Declaration ${d.name}: useFetch`
+  const where = `${call('useFetch', d.name)}:`
   // Header and body expressions are evaluated as the request is built, inside the harness.
   const args = swiftHttpRequestArgs(
     { method: p.method, url: p.urlExpr !== undefined ? ctx.expr(p.urlExpr, 0) : swiftStr(p.url), headers: p.headers, headerExprs: p.headerExprs, body: p.body, bodyExpr: p.bodyExpr, upload: p.upload, timeoutMs: p.timeoutMs },
-    ctx,
+    requestCtx(ctx),
     where,
   )
   for (const line of swiftSendLines(args, harnessMiddleware(p, ctx, true))) lines.push(`    ${line}`)
@@ -296,10 +295,10 @@ function kotlinHarness(d: ExtDecl, ctx: KotlinEmitContext): readonly string[] {
   const run = p.emptyAsUndefined === true ? 'runAllowingEmpty' : 'run'
   const lines: string[] = [`LaunchedEffect(Unit) {`, `  ${name}.${run}(launch = { __refetch -> ${ctx.coroutineScope()}.launch { __refetch() } }) {`]
   // Mirrors the Swift harness one-for-one: every request through PyreonHttp, a non-2xx rejected with the web's error.
-  const where = `Declaration ${d.name}: useFetch`
+  const where = `${call('useFetch', d.name)}:`
   const args = kotlinHttpRequestArgs(
     { method: p.method, url: p.urlExpr !== undefined ? ctx.expr(p.urlExpr, 0) : kotlinStr(p.url), headers: p.headers, headerExprs: p.headerExprs, body: p.body, bodyExpr: p.bodyExpr, upload: p.upload, timeoutMs: p.timeoutMs },
-    ctx,
+    requestCtx(ctx),
     where,
   )
   for (const line of kotlinSendLines(args, harnessMiddleware(p, ctx, false))) lines.push(`    ${line}`)

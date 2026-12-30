@@ -199,9 +199,80 @@ const VERB = 'PUT'`
     expect(request(target, '{ ...POST, method: VERB, headers: PLAIN, body: undefined }')).toBe(request(target, "{ method: 'PUT', headers: { a: '1', b: '2' } }"))
   })
 
-  it.each(TARGETS)('headers that only exist while the app runs stop the %s build', (target) => {
-    const text = stops(target, call('{ headers: { ...props.headers } }'), { props: 'props: { headers: Record<string, string> }' })
-    expect(text).toContain('useFetch() `r`: write each header by name. A spread can only be a constant object of this file')
+  // The request would go out without it: a POST as a GET, or without its token.
+  it.each([
+    ['an init from a prop', 'props.init', 'write its options as an object'],
+    ['a method from a prop', "{ method: props.verb, body: 'x' }", 'the `method` must be a string, in the call or as a constant of this file'],
+    ['a method of a constant that changes', '{ method: changing }', 'the `method` must be a string'],
+    ['a method that the platforms do not have', "{ method: 'HEAD' }", 'method "HEAD" is not one the native HTTP runtime supports'],
+    ['headers from a prop', '{ headers: props.headers }', 'write the `headers` as an object'],
+    ['a spread of headers from a prop', '{ headers: { ...props.headers } }', 'write each header by name. A spread can only be a constant object of this file'],
+    ['a header with a name from a prop', "{ headers: { [props.verb]: 'x' } }", 'write each header by name. The name `[props.verb]` is only known while the app runs.'],
+    ['a header that may be missing', '{ headers: { authorization: props.token } }', 'header "authorization" may be null or undefined'],
+    ['a body that may be missing', "{ method: 'POST', body: props.token }", 'body may be null or undefined — give it a fallback'],
+    ['a body that is no string', "{ method: 'POST', body: props.n }", 'body must be a string'],
+  ])('%s stops the build', (_what, init, says) => {
+    const props = 'props: { init: { method?: string }; verb: string; headers: Record<string, string>; token?: string; n: number }'
+    for (const target of TARGETS) expect(stops(target, call(init), { props, module: "let changing = 'PUT'" })).toContain(`useFetch() \`r\`: ${says}`)
+  })
+
+  it.each(TARGETS)('an init that is undefined, and a frozen constant, are what they are on the web on %s', (target) => {
+    const plain = lineOf(target, 'PyreonHttpRequest(', "const r = useFetch<{ a: string }>('https://example.com/a')")
+    expect(lineOf(target, 'PyreonHttpRequest(', call('undefined'))).toBe(plain)
+    expect(lineOf(target, 'PyreonHttpRequest(', call('{ method: NOTHING }'), { module: 'const NOTHING = undefined' })).toBe(plain)
+    expect(lineOf(target, 'PyreonHttpRequest(', call('{ headers: FROZEN }'), { module: "const FROZEN = Object.freeze({ a: '1' })" })).toContain('"1"')
+  })
+
+  it('what only a browser has is named, and the request goes out', () => {
+    const result = compile('swift', call("{ method: 'POST', credentials: 'include' as never }"))
+    expect(result.warnings.join('\n')).toContain('useFetch init option "credentials" has no native equivalent')
+    expect(result.code).toContain('method: .post')
+  })
+})
+
+describe('a name in a constant of the file means what it means there', () => {
+  const module = `import { setting } from './setting'
+const ms = 7
+const token = 'abc'
+const FIND = { timeout: ms }
+const POST = { method: 'POST', headers: { authorization: token } }
+const NEAR = { ...FIND, maximumAge: -ms }
+const SET = { timeout: setting }`
+  const geo = (target: Target, options: string, before = '', props = ''): string => lineOf(target, 'PyreonGeolocation(', `${before}; const geo = useGeolocation(${options})`, { module, props })
+  const seven = (target: Target): string => (target === 'swift' ? '@State private var geo = PyreonGeolocation(timeout: 7.0)' : 'val geo = rememberPyreonGeolocation(timeout = 7.0)')
+
+  it.each(TARGETS)('also when the component has that name on %s', (target) => {
+    expect(geo(target, 'FIND')).toBe(seven(target))
+    expect(geo(target, '{ ...FIND }', 'const ms = props.n', 'props: { n: number }')).toBe(seven(target))
+    expect(geo(target, 'FIND', 'const { ms } = props', 'props: { ms: number }')).toBe(seven(target))
+    expect(geo(target, 'FIND', '', 'props: { ms: number }')).toBe(seven(target))
+    expect(geo(target, '{ ...{ ...FIND } }', 'let ms = 9; const more = () => { ms = 10 }')).toBe(seven(target))
+  })
+
+  it.each(TARGETS)('in a header on %s', (target) => {
+    const sent = (props: string): string => lineOf(target, 'PyreonHttpRequest(', "const r = useFetch<{ a: string }>('https://example.com/a', { ...POST })", { module, props })
+    expect(sent('props: { token: string }')).toBe(sent(''))
+    expect(sent('')).toContain('"abc"')
+  })
+
+  it.each(TARGETS)('a value that is no plain constant stops the %s build when the component has the name too', (target) => {
+    const says = 'useGeolocation() `geo`: a constant of the file that it uses reads `setting`, and this component has a `setting` as well'
+    const body = 'const geo = useGeolocation(SET)'
+    expect(compile(target, body, { module }).refused).toBeUndefined()
+    expect(stops(target, body, { module, props: 'props: { setting: number }' })).toContain(says)
+    expect(stops(target, `const setting = 3; ${body}`, { module })).toContain(says)
+  })
+
+  it.each(TARGETS)('a name of the component hides a constant of the file on %s', (target) => {
+    const says = 'write each option by name. A spread can only be a constant object of this file'
+    expect(stops(target, 'let FIND = { timeout: 1 }; const geo = useGeolocation({ ...FIND })', { module })).toContain(says)
+    expect(geo(target, '{ ...FIND }', 'const FIND = { timeout: 7 }')).toBe(seven(target))
+  })
+
+  it.each(TARGETS)('a constant that holds null or undefined on %s', (target) => {
+    const line = (value: string): string => lineOf(target, 'PyreonGeolocation(', 'const geo = useGeolocation({ timeout: NONE as never })', { module: `const NONE = ${value}` })
+    expect(line('null')).toMatch(target === 'swift' ? /timeout: nil\)/ : /timeout = null\)/)
+    expect(line('undefined')).toMatch(/PyreonGeolocation\(\)/)
   })
 })
 
@@ -216,6 +287,20 @@ describe('useMap', () => {
     expect(lineOf('kotlin', 'PyreonMapState(', body, rest)).toBe(
       'val map = remember { PyreonMapState(camera = PyreonMapCamera(latitude = 50.0, longitude = 14.4, zoom = 12.0), markers = listOf(PyreonMapMarker(id = "a", latitude = (lat).toDouble(), longitude = -14.0, title = "Here"))) }',
     )
+  })
+
+  it.each(TARGETS)('a copy of a constant with one field changed is a camera or a marker of the runtime on %s', (target) => {
+    const module = "const PRAGUE = { latitude: 50, longitude: 14.4, zoom: 12 }\nconst PLACE = { latitude: 50, longitude: 14 }"
+    const map = (options: string): string => lineOf(target, 'PyreonMapState(', `const map = useMap(${options})`, { module })
+    expect(map('{ camera: { ...PRAGUE, zoom: 9 } }')).toBe(map('{ camera: { latitude: 50, longitude: 14.4, zoom: 9 } }'))
+    expect(map("{ markers: [{ ...PLACE, id: 'a' }] }")).toBe(map("{ markers: [{ id: 'a', latitude: 50, longitude: 14 }] }"))
+  })
+
+  it.each(TARGETS)('setCamera with an object of the app stops the %s build', (target) => {
+    const module = 'const PRAGUE = { latitude: 50, longitude: 14.4, zoom: 12 }'
+    for (const camera of ['PRAGUE', '{ ...PRAGUE, zoom: 9 }']) {
+      expect(stops(target, `const map = useMap(); const go = () => { map.setCamera(${camera}) }`, { module })).toContain('map.setCamera(): write `latitude`, `longitude` and `zoom` in the call.')
+    }
   })
 
   it.each(TARGETS)('markers from data stop the %s build and point to addMarker', (target) => {

@@ -29,7 +29,7 @@ import type { UseDatabaseOptions } from '../useDatabase'
 import type { UseGeolocationOptions } from '../useGeolocation'
 import type { UseMapOptions } from '../useMap'
 import type { UseWebSocketOptions } from '../useWebSocket'
-import { writtenProperties, writtenValue } from './written-object'
+import { writtenOut, writtenProperties, writtenValue } from './written-object'
 
 type RecognizerCtx = Parameters<CallRecognizer>[1]
 type AstNode = Parameters<RecognizerCtx['expr']>[0]
@@ -78,7 +78,9 @@ export function readOptions(hook: HookWithOptions, arg: AstNode | undefined, ctx
       return ctx.fail(`${where}: there is no option \`${key}\`. It takes ${Object.keys(kinds).map((k) => `\`${k}\``).join(', ')}.`)
     }
     const value = ctx.unwrap(prop.value as AstNode)
-    if (value !== undefined && !isUndefined(value)) options[key] = value
+    const held = writtenValue(value, ctx)
+    // A constant that holds `null` is no number to convert, and one that holds `undefined` passes nothing.
+    if (value !== undefined && held !== undefined && !isUndefined(held)) options[key] = held.type === 'Literal' && held.value === null ? held : value
   }
 
   return options
@@ -92,7 +94,7 @@ export function constructorOptions(hook: HookWithOptions, options: Readonly<Reco
     const kind = kinds[name]
     if (kind === 'recognizer') continue
     // A camera or a marker list is built field by field, so a constant holding one is read here.
-    passed[name] = ctx.expr(kind === 'camera' || kind === 'markers' ? (writtenValue(node, ctx) ?? node) : node)
+    passed[name] = ctx.expr(kind === 'camera' || kind === 'markers' ? writtenOut(node, `${call(hook, ctx.declName)}: the option \`${name}\``, 'field', ctx) : node)
   }
 
   return passed

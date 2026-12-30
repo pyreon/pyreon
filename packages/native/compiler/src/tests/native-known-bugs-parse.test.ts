@@ -141,10 +141,9 @@ export function S() {
   })
 
   it('useFetch init: a computed header key is named', () => {
-    const r = swift(
-      app(`import { useFetch } from '@pyreon/query'`, `  const h = 'x-a'\n  const q = useFetch<{ ok: boolean }>('https://x', { headers: { [h]: 'b' } })`),
-    )
-    expect(warn(r)).toContain(`useFetch headers: the computed key \`[h]\` ${DYN}`)
+    expect(() =>
+      swift(app(`import { useFetch } from '@pyreon/query'`, `  const h = 'x-a'\n  const q = useFetch<{ ok: boolean }>('https://x', { headers: { [h]: 'b' } })`)),
+    ).toThrow('write each header by name. The name `[h]` is only known while the app runs.')
   })
 
   it('createFlow defaultEdgeOptions: a computed key rejects the object (it used to pass the unhandled-key check)', () => {

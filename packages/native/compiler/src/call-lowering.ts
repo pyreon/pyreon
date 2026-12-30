@@ -77,6 +77,12 @@ export interface ParseContext {
    * initializers (`const nodes = [...]` → the array literal), else `node`.
    */
   resolveStatic(node: AstNode | undefined): AstNode | undefined
+  /**
+   * Like {@link ParseContext.resolveStatic}, with the names in a value from the top of the file as they are meant there: a
+   * plain constant is put in its place, and the build stops at a name that the component has as well. For an object whose
+   * values become code of the component (the options of a hook).
+   */
+  constantValue(node: AstNode | undefined): AstNode | undefined
   /** `node` with parentheses and TypeScript-only layers (`as`, `satisfies`, `!`) removed. */
   unwrap(node: AstNode | undefined): AstNode | undefined
   /** An object property's static key (`a`, `'a'`, `` `a` ``), or `undefined` for a computed one. */

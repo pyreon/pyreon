@@ -6,8 +6,8 @@ import type { CallRecognizer } from '@pyreon/native-compiler/plugin-api'
 type RecognizerCtx = Parameters<CallRecognizer>[1]
 type AstNode = Parameters<RecognizerCtx['expr']>[0]
 
-/** `node`, or what the constant of the file holds that `node` names. */
-export const writtenValue = (node: unknown, ctx: RecognizerCtx): AstNode | undefined => ctx.unwrap(ctx.resolveStatic(ctx.unwrap(node as AstNode | undefined)))
+/** `node`, or what the constant holds that `node` names, with each name in it as it is meant where the constant is written. */
+export const writtenValue = (node: unknown, ctx: RecognizerCtx): AstNode | undefined => ctx.unwrap(ctx.constantValue(ctx.unwrap(node as AstNode | undefined)))
 
 /**
  * The properties of an object literal, as JavaScript puts it together: a spread of a constant object of the file stands for
@@ -21,6 +21,16 @@ export function writtenProperties(object: AstNode, where: string, what: string, 
   }
 
   return [...properties.values()]
+}
+
+/** `node` with every object in it, or in the list it is, written out: no spread is left, and no constant to look up. */
+export function writtenOut(node: AstNode, where: string, what: string, ctx: RecognizerCtx): AstNode {
+  const written = writtenValue(node, ctx) ?? node
+  if (written.type === 'ArrayExpression') {
+    return { ...written, elements: (written.elements as (AstNode | null)[]).map((one) => (one === null || one.type === 'SpreadElement' ? one : writtenOut(one, where, what, ctx))) }
+  }
+
+  return written.type === 'ObjectExpression' ? { ...written, properties: writtenProperties(written, where, what, ctx) } : written
 }
 
 function spreadProperties(spread: AstNode, where: string, what: string, ctx: RecognizerCtx): AstNode[] {

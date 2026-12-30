@@ -23,6 +23,7 @@ import { splitAbsenceGuards } from './optional-narrowing'
 import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { collectConstStringLists, constantReadType, frozenLiteral, importedConstStringLists, indexedConstListCases } from './const-type'
+import { constantValue } from './constant-value'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
 import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
@@ -160,6 +161,8 @@ interface ParseCtx {
    * each shadows a module-scope or imported binding of that name, so a request lookup must not reach past it.
    */
   scopeShadows?: Set<string>
+  /** The props of the component that is being read. */
+  propNames?: ReadonlySet<string> | undefined
   /** What each name of the file stands for (`binding.ts`). */
   names: ParsedNames
   /** The file's program, and where each name a request lookup asked about is bound in it (`request-scope.ts`). */
@@ -679,6 +682,7 @@ function parsePyreonClassic(
     ctx.hookDestructureCounter = 0
     ctx.staticExprs = new Map()
     ctx.scopeShadows = new Set()
+    ctx.propNames = undefined
     // Loud-warning: surface top-level declaration kinds PMTC silently
     // DROPS (no emit → the body references an undefined symbol on the
     // target — a confusing real-compiler error the parse-only gate can't
@@ -3394,6 +3398,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     ((fn.params as AnyNode[] | undefined)?.length ?? 0) > 0
   const propsWarnMark = ctx.warnings.length
   const { props, propsParamName } = parseProps(fn.params as AnyNode[] | undefined, ctx)
+  ctx.propNames = new Set(props.map((prop) => prop.name))
   for (const param of (fn.params as AnyNode[] | undefined) ?? []) collectPatternNames(param, ctx.scopeShadows ?? new Set())
 
   // Round-3 audit fix: an untyped `props` parameter (no `: { … }`
@@ -4707,6 +4712,16 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
 
       return expr as AstNode | undefined
     },
+    constantValue: (node) =>
+      constantValue(node, {
+        component: ctx.staticExprs,
+        file: ctx.moduleStaticExprs,
+        ownNames: () => new Set([...(ctx.programAst === undefined ? [] : declarationsAround(ctx.programAst, call).keys()), ...(ctx.propNames ?? [])]),
+        refuse: (name) =>
+          facade.fail(
+            `${String(call.callee?.name)}()${declName === '' ? '' : ` \`${declName}\``}: a constant of the file that it uses reads \`${name}\`, and this component has a \`${name}\` as well, which iOS and Android would read instead. Give one of them another name.`,
+          ),
+      }) as AstNode | undefined,
     unwrap: (node) => unwrapTypeLayers(node as AnyNode | undefined) as AstNode | undefined,
     propKey: (prop) => staticPropKey(prop as AnyNode | undefined),
     hasDynamicKey: (prop) => hasDynamicKey(prop as AnyNode | undefined),

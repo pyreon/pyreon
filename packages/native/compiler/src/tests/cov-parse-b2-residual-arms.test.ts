@@ -109,10 +109,10 @@ describe('parse.ts — non-Identifier object keys through every options walker',
     expect(swift(body(`  const q = useFetch<Resp>('https://x', { 'method': 'POST' })`)).code).toContain('method: .post')
   })
 
-  it('names a RUNTIME computed header key, reads a NUMERIC key as its string, sends a runtime string value and names a non-string one', () => {
-    const computed = swift(body(`  declare const k: string\n  const q = useFetch<Resp>('https://x', { headers: { [k]: 'v', A: 'b' } })`))
-    expect(computed.code).toContain('headers: ["A": "b"]')
-    expect(computed.warnings.join('\n')).toContain('useFetch headers: the computed key `[k]` is only known at runtime')
+  it('stops at a RUNTIME computed header key, reads a NUMERIC key as its string, sends a runtime string value and stops at a non-string one', () => {
+    expect(() => swift(body(`  declare const k: string\n  const q = useFetch<Resp>('https://x', { headers: { [k]: 'v', A: 'b' } })`))).toThrow(
+      'useFetch() `q`: write each header by name. The name `[k]` is only known while the app runs.',
+    )
     // `{ 1: 'v' }` has the runtime key "1" — JS object-key semantics.
     const numeric = swift(body(`  const q = useFetch<Resp>('https://x', { headers: { 1: 'v', A: 'b' } })`))
     expect(numeric.code).toContain('headers: ["1": "v", "A": "b"]')
@@ -120,10 +120,8 @@ describe('parse.ts — non-Identifier object keys through every options walker',
     const both = swift(body(`  declare const v: string\n  const q = useFetch<Resp>('https://x', { headers: { 1: v, A: 'b' } })`))
     expect(both.code).toContain('headers: ["A": "b", "1": v]')
     expect(both.warnings).toEqual([])
-    // A value that cannot cross is still NAMED, never dropped in silence.
-    const nonString = swift(body(`  declare const n: number\n  const q = useFetch<Resp>('https://x', { headers: { 1: n, A: 'b' } })`))
-    expect(nonString.code).toContain('headers: ["A": "b"]')
-    expect(nonString.warnings.join('\n')).toContain('useFetch header "1" must be a string')
+    // A value that cannot cross stops the build, by name.
+    expect(() => swift(body(`  declare const n: number\n  const q = useFetch<Resp>('https://x', { headers: { 1: n, A: 'b' } })`))).toThrow('useFetch() `q`: header "1" must be a string')
   })
 
   it('ignores an unknown useQuery option key', () => {

@@ -106,14 +106,12 @@ export function C() {
     expect(kotlin.code).toContain('"content-type" to "text/plain;charset=UTF-8"')
   })
 
-  it('a non-string body is refused by name rather than sent as text', () => {
-    const { swift } = both(`
+  it('a non-string body stops the build', () => {
+    expect(() => both(`
 export function C() {
   const r = useFetch<Reply>('https://x.test/a', { method: 'POST', body: 42 })
   return <Text>{r.data()?.id ?? ''}</Text>
-}`)
-    expect(swift.warnings.some((w) => w.includes('body must be a string'))).toBe(true)
-    expect(swift.code).not.toContain('body: Data')
+}`)).toThrow('useFetch() `r`: body must be a string')
   })
 })
 

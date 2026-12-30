@@ -7,9 +7,9 @@ import { onHookCleanup } from './lifecycle'
  *
  * A deliberately SMALL subset of the web `RequestInit`, because every field
  * here must lower to both native targets. PMTC reads `method` / `headers` /
- * `body` off this object literal and builds a `PyreonHttpRequest`; anything
- * else has no native analogue and the compiler warns rather than dropping it
- * silently. `body` is a STRING (serialize before calling) — a `FormData` or
+ * `body` off this object literal and builds a `PyreonHttpRequest`, and stops
+ * the build at one it cannot send. Anything else has no native analogue and is
+ * named in a warning. `body` is a STRING (serialize before calling) — a `FormData` or
  * `Blob` body has no shared-source meaning across three targets.
  */
 export interface UseFetchInit {
@@ -64,9 +64,9 @@ export interface UseFetchResult<T> {
  * (PMTC bakes it into the emitted request), and so must an object that is
  * spread into `init` or its headers; the body and a header value may be any string expression
  * (`JSON.stringify(draft)`), evaluated as the request is built — once, at
- * mount, the moment this hook reads `init`. Anything that cannot cross is named in
- * a compiler warning, because a request that silently falls back to GET is
- * worse than one that fails to build.
+ * mount, the moment this hook reads `init`. A method, a header or a body that
+ * cannot cross stops the native build: a `POST` that goes out as a `GET` is
+ * worse than a build that stops.
  *
  * @example
  * ```tsx

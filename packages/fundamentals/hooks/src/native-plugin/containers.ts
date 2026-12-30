@@ -144,19 +144,15 @@ function readAccessibility(arg: unknown, ctx: RecognizerCtx): string | undefined
 
 /**
  * `useSecureStorage({ accessibility? })`: the class must be one of the string literals, so it can be written into the
- * native constructor. Anything the compiler cannot read is named and the runtime default
- * (`afterFirstUnlockThisDeviceOnly`) is kept — never a class that lets the secret leave the device. A spread of anything but
- * a constant of the file stops the build, as in every hook.
+ * native constructor. A class that the compiler cannot read stops the build: the secret would be stored with another one than its
+ * author asked for.
  */
 export const recognizeSecureStorage: CallRecognizer = (_call, ctx) => {
   const accessibility = readAccessibility(ctx.args[0], ctx)
   if (accessibility === null) {
-    ctx.warn(
-      `useSecureStorage options: write \`{ accessibility: '<class>' }\` with a string literal, one of ${[...SECURE_ACCESSIBILITY].map((a) => `'${a}'`).join(', ')}, ` +
-        "for the native store to use it; this one is not, so secrets are stored with the default 'afterFirstUnlockThisDeviceOnly'.",
+    return ctx.fail(
+      `${call('useSecureStorage', ctx.declName)}: write \`{ accessibility: '<class>' }\` in the call or as a constant of this file, with one of ${[...SECURE_ACCESSIBILITY].map((a) => `'${a}'`).join(', ')}. iOS and Android must know at build time how a secret is stored.`,
     )
-
-    return { type: SECURE_STORAGE_TYPE }
   }
 
   return accessibility === undefined ? { type: SECURE_STORAGE_TYPE } : { type: SECURE_STORAGE_TYPE, payload: { accessibility } }
@@ -427,6 +423,15 @@ const stateFieldsReceiver = (fields: ReadonlySet<string>, labels?: Labels): Rece
   },
 })
 
+/** Whether `value` has a type that the app declares, or is a copy of such a value (`{ ...PRAGUE, zoom: 9 }`): never one of the runtime's. */
+function isOfTheApp(value: ExprIR, ctx: EmitContext): boolean {
+  const held = value.kind === 'paren' ? value.inner : value
+  if (held.kind === 'object') return (held.spreads ?? []).some((spread) => isOfTheApp(spread, ctx))
+  const type = ctx.inferType(held)
+
+  return type.kind === 'object' || (type.kind === 'typeRef' && ctx.rowFields(type).length > 0)
+}
+
 /**
  * `map.setCamera({ … })`, `map.addMarker({ … })`, `map.setMarkers([{ … }])` and `map.moveTo(lat, lng, zoom)`. The object
  * literals used to go down the generic path, which synthesizes an anonymous struct — never the runtime's nominal
@@ -441,7 +446,12 @@ function mapCall(site: ReceiverSite, ctx: SwiftEmitContext | KotlinEmitContext, 
   const args = site.expr.args
   const name = ctx.ident(site.receiver.name)
   if ((method === 'setCamera' || method === 'addMarker') && args.length === 1) {
-    const value = mapValue(method === 'setCamera' ? 'camera' : 'marker', args[0]!, ctx, unknown)
+    const shape = method === 'setCamera' ? 'camera' : 'marker'
+    const value = mapValue(shape, args[0]!, ctx, unknown)
+    if (value === undefined && isOfTheApp(args[0]!, ctx)) {
+      const fields = shape === 'camera' ? '`latitude`, `longitude` and `zoom`' : '`id`, `latitude`, `longitude` and `title`'
+      throw new Error(`[Pyreon] ${site.receiver.name}.${method}(): write ${fields} in the call. An object of the app, or a copy of one, is no ${shape} on iOS and Android.`)
+    }
 
     return value === undefined ? undefined : `${name}.${method}(${value})`
   }

@@ -207,10 +207,11 @@ A Zero app lets its own pages use the camera, the microphone and the location, s
 Since 0.63, `useClipboard`, `useDatabase`, `useGeolocation`, `useMap` and `useWebSocket` take the same options in a native app as in a browser. The native build has to know a value before the screen exists:
 
 - Write the options in the call: `useWebSocket(url, { maxMessages: 200 })`. A value can be a constant of the file or a prop.
-- The options can also be a constant of the file, and you can spread one: `useFetch(url, { ...POST, body })`. This is the same for every hook that takes options in a native app. A spread of anything else stops the build.
+- The options can also be a constant of the file, and you can spread one: `useFetch(url, { ...POST, body })`. This is the same for every hook of this package that takes options in a native app. A spread of anything else stops the build.
+- A name in such a constant means what it means at the top of the file. If the component has the same name for something else, the build stops and names it.
 - A signal cannot be an option. Pass a prop, or change the value later: `map.setCamera(…)`.
 - The `camera` and the `markers` of `useMap` are written out in the call, or are a constant of the file. Add markers from your data with `addMarker` in `onMount`.
-- If the build cannot keep an option, it stops and names the option.
+- If the build cannot keep an option, it stops and names the option. That is also the rule for `useFetch`: a `method` or `headers` from a prop stops the build. A header value and the `body` can be any string.
 
 ## Pass an element to a hook
 
