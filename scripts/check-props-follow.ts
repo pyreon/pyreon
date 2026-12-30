@@ -129,7 +129,7 @@ function carriersOf(component: Node): Set<string> {
   // `(props: P = {})` is `props`.
   const first = param?.type === 'AssignmentPattern' ? (param.left as Node) : param
   const own = nameOf(first)
-  if (own === undefined || !(/props$/i.test(own) || /Props$/.test(typeNameOf(first)))) return names
+  if (own === undefined || !(/props$/i.test(own) || typeNameOf(first).endsWith('Props'))) return names
   names.add(own)
   for (const node of runsWith(component)) {
     if (node.type !== 'VariableDeclarator') continue
@@ -147,10 +147,10 @@ function carriersOf(component: Node): Set<string> {
   return names
 }
 
-const isObjectAssign = (callee: unknown): boolean => {
-  const at = bare(callee)
+const isObjectAssign = (node: Node): boolean => {
+  const callee = node.type === 'CallExpression' ? bare(node.callee) : null
 
-  return at?.type === 'MemberExpression' && nameOf(at.object) === 'Object' && nameOf(at.property) === 'assign'
+  return callee?.type === 'MemberExpression' && nameOf(callee.object) === 'Object' && nameOf(callee.property) === 'assign'
 }
 
 const keyOf = (property: Node): string => {
@@ -195,55 +195,59 @@ function propsObjects(component: Node): Set<Node> {
   return all
 }
 
+type Read = Pick<Finding, 'kind' | 'prop'> & { readonly at: Node }
+
+/** The prop that `value` reads, without what an `h()` inside it does: that one is looked at on its own. */
+function readIn(value: Node, carriers: ReadonlySet<string>): string | undefined {
+  if (isFunction(value) || (value.type === 'CallExpression' && nameOf(value.callee) === 'h')) return undefined
+  if (value.type === 'MemberExpression' && carriers.has(nameOf(value.object) ?? '')) {
+    return nameOf(value.property) ?? String((value.property as Node).value)
+  }
+  for (const child of childrenOf(value)) {
+    const prop = readIn(child, carriers)
+    if (prop !== undefined) return prop
+  }
+
+  return undefined
+}
+
+/** `{ ...props }` and `Object.assign({}, props)`, and the children of an `h()`. */
+function readsOfNode(node: Node, carriers: ReadonlySet<string>): Read[] {
+  const copied = node.type === 'SpreadElement' ? [node.argument as Node] : isObjectAssign(node) ? (node.arguments as Node[]).slice(1) : []
+  const spreads = copied.filter((from) => carriers.has(nameOf(from) ?? '')).map((at): Read => ({ at, kind: 'spread', prop: `...${nameOf(at)}` }))
+  if (node.type !== 'CallExpression' || nameOf(node.callee) !== 'h') return spreads
+
+  return (node.arguments as Node[]).slice(2).flatMap((at): Read[] => {
+    const prop = readIn(at, carriers)
+
+    return prop === undefined || prop === 'children' ? [] : [{ at, kind: 'child', prop }]
+  })
+}
+
+/** An attribute in the props of an element, or `{ ...props.attrs }` in them. A spread of the props themselves is found above. */
+function readsOfProperty(property: Node, carriers: ReadonlySet<string>): Read[] {
+  if (property.type === 'SpreadElement') {
+    const from = bare(property.argument)
+    const prop = from?.type === 'MemberExpression' ? readIn(from, carriers) : undefined
+
+    return prop === undefined ? [] : [{ at: property, kind: 'spread', prop: `...props.${prop}` }]
+  }
+  const value = bare(property.value)
+  // An object in the props (`style: { width: props.width }`) is looked at on its own.
+  if (property.kind === 'get' || value === null || value.type === 'ObjectExpression') return []
+  const prop = keyOf(property)
+
+  return NOT_BOUND.test(prop) || readIn(value, carriers) === undefined ? [] : [{ at: property, kind: 'read', prop }]
+}
+
 /** The places in one component that read a prop once. */
-function readsOnce(component: Node): { at: Node; kind: Finding['kind']; prop: string }[] {
+function readsOnce(component: Node): Read[] {
   const carriers = carriersOf(component)
-  const found: { at: Node; kind: Finding['kind']; prop: string }[] = []
-  if (carriers.size === 0) return found
-  /** The prop that `value` reads, without what an `h()` inside it does: that one is looked at on its own. */
-  const readIn = (value: Node): string | undefined => {
-    if (isFunction(value) || (value.type === 'CallExpression' && nameOf(value.callee) === 'h')) return undefined
-    if (value.type === 'MemberExpression' && carriers.has(nameOf(value.object) ?? '')) {
-      return nameOf(value.property) ?? String((value.property as Node).value)
-    }
-    for (const child of childrenOf(value)) {
-      const prop = readIn(child)
-      if (prop !== undefined) return prop
-    }
+  if (carriers.size === 0) return []
+  const nodes = [...runsWith(component)].flatMap((node) => readsOfNode(node, carriers))
+  const properties = [...propsObjects(component)].flatMap((object) => (object.properties as Node[]).flatMap((property) => readsOfProperty(property, carriers)))
 
-    return undefined
-  }
-  for (const node of runsWith(component)) {
-    if (node.type === 'SpreadElement') {
-      const name = nameOf(node.argument)
-      if (name !== undefined && carriers.has(name)) found.push({ at: node, kind: 'spread', prop: `...${name}` })
-    }
-    if (node.type === 'CallExpression' && isObjectAssign(node.callee)) {
-      for (const from of (node.arguments as Node[]).slice(1)) {
-        const name = nameOf(from)
-        if (name !== undefined && carriers.has(name)) found.push({ at: from, kind: 'spread', prop: `...${name}` })
-      }
-    }
-    if (node.type !== 'CallExpression' || nameOf(node.callee) !== 'h') continue
-    for (const child of (node.arguments as Node[]).slice(2)) {
-      const prop = readIn(child)
-      if (prop !== undefined && prop !== 'children') found.push({ at: child, kind: 'child', prop })
-    }
-  }
-  for (const object of propsObjects(component)) {
-    for (const property of object.properties as Node[]) {
-      const spread = property.type === 'SpreadElement' ? bare(property.argument) : null
-      // `{ ...props.attrs }`. A spread of the props themselves is found above.
-      if (spread?.type === 'MemberExpression' && readIn(spread) !== undefined) found.push({ at: property, kind: 'spread', prop: `...props.${readIn(spread)}` })
-      // An object in the props (`style: { width: props.width }`) is looked at on its own.
-      if (property.type !== 'Property' || property.kind === 'get' || bare(property.value)?.type === 'ObjectExpression') continue
-      const name = keyOf(property)
-      const value = bare(property.value)
-      if (value !== null && !NOT_BOUND.test(name) && readIn(value) !== undefined) found.push({ at: property, kind: 'read', prop: name })
-    }
-  }
-
-  return found.sort((a, b) => a.at.start - b.at.start)
+  return [...nodes, ...properties].sort((a, b) => a.at.start - b.at.start)
 }
 
 /** Pure: unit-tested. */
@@ -286,13 +290,15 @@ export function componentsOf(file: string, text: string): string[] {
   })
 }
 
-/** The text of the follow tests of a package. */
-const followTests = (folder: string): string =>
-  ['src/tests', 'src/__tests__']
+/** The names in the follow tests of a package. */
+const namesInFollowTests = (folder: string): Set<string> => {
+  const texts = ['src/tests', 'src/__tests__']
     .map((dir) => join(folder, dir))
     .filter((dir) => existsSync(dir))
     .flatMap((dir) => readdirSync(dir).filter((name) => /follow.*\.test\.tsx?$/.test(name)).map((name) => readFileSync(join(dir, name), 'utf8')))
-    .join('\n')
+
+  return new Set(texts.join('\n').match(/\w+/g))
+}
 
 function walk(dir: string, out: string[]): void {
   for (const name of readdirSync(dir)) {
@@ -329,47 +335,53 @@ export interface Report {
   readonly problems: string[]
 }
 
+/** What is wrong with the entry of a package in JSX_WITHOUT_COMPILER. */
+function problemsOfEntry(repo: string, folder: string, isNeeded: boolean): string[] {
+  const entry = JSX_WITHOUT_COMPILER[folder]
+  if (!entry) return []
+  const missing = entry.tests.filter((test) => !existsSync(join(repo, folder, test)))
+
+  return [
+    ...(isNeeded ? [] : [`JSX_WITHOUT_COMPILER lists ${folder}, which needs no entry. Remove it.`]),
+    ...missing.map((test) => `JSX_WITHOUT_COMPILER names ${test} of ${folder}, which is not there.`),
+  ]
+}
+
 export function report(repo = REPO): Report {
-  const reads: Finding[] = []
+  const all: Finding[] = []
   const notCompiled: string[] = []
-  const notSwept: string[] = []
+  const unnamed: string[] = []
   const problems: string[] = []
-  const used = new Set<string>()
   let files = 0
   for (const folder of scannedPackages(repo)) {
-    const all: string[] = []
-    walk(join(repo, folder, 'src'), all)
-    let jsx = false
-    const isCompiled = usesOwnJsx(join(repo, folder))
-    const tests = isCompiled ? followTests(join(repo, folder)) : ''
-    for (const path of all) {
-      const file = relative(repo, path).split(sep).join('/')
-      const text = readFileSync(path, 'utf8')
-      files++
-      jsx ||= hasJsx(file, text)
-      for (const finding of findReadsOnce(file, text)) {
-        const id = `${file}#${finding.prop}`
-        if (id in READ_ONCE) used.add(id)
-        else reads.push(finding)
-      }
-      for (const name of isCompiled ? componentsOf(file, text) : []) {
-        const id = `${folder}#${name}`
-        if (new RegExp(`\\b${name}\\b`).test(tests)) continue
-        if (id in NOT_SWEPT) used.add(id)
-        else notSwept.push(id)
-      }
-    }
-    const known = JSX_WITHOUT_COMPILER[folder]
-    if (jsx && !isCompiled && !known) notCompiled.push(folder)
-    if (known && (!jsx || isCompiled)) problems.push(`JSX_WITHOUT_COMPILER lists ${folder}, which needs no entry. Remove it.`)
-    for (const test of known?.tests ?? []) {
-      if (!existsSync(join(repo, folder, test))) problems.push(`JSX_WITHOUT_COMPILER names ${test} of ${folder}, which is not there.`)
+    const paths: string[] = []
+    walk(join(repo, folder, 'src'), paths)
+    const sources = paths.map((path) => ({ file: relative(repo, path).split(sep).join('/'), text: readFileSync(path, 'utf8') }))
+    files += sources.length
+    all.push(...sources.flatMap(({ file, text }) => findReadsOnce(file, text)))
+    if (usesOwnJsx(join(repo, folder))) {
+      const swept = namesInFollowTests(join(repo, folder))
+      const components = sources.flatMap(({ file, text }) => componentsOf(file, text))
+      unnamed.push(...components.filter((name) => !swept.has(name)).map((name) => `${folder}#${name}`))
+      problems.push(...problemsOfEntry(repo, folder, false))
+    } else {
+      const jsx = sources.some(({ file, text }) => hasJsx(file, text))
+      if (jsx && !(folder in JSX_WITHOUT_COMPILER)) notCompiled.push(folder)
+      problems.push(...problemsOfEntry(repo, folder, jsx))
     }
   }
-  for (const id of Object.keys(READ_ONCE)) if (!used.has(id)) problems.push(`READ_ONCE lists ${id}, which reads nothing once. Remove the entry.`)
-  for (const id of Object.keys(NOT_SWEPT)) if (!used.has(id)) problems.push(`NOT_SWEPT lists ${id}, which needs no entry. Remove it.`)
+  const idOf = ({ file, prop }: Finding): string => `${file}#${prop}`
+  const used = new Set([...all.map(idOf), ...unnamed])
+  const unused = (name: string, list: object): string[] => Object.keys(list).filter((id) => !used.has(id)).map((id) => `${name} lists ${id}, which needs no entry. Remove it.`)
+  problems.push(...unused('READ_ONCE', READ_ONCE), ...unused('NOT_SWEPT', NOT_SWEPT))
 
-  return { files, reads, notCompiled, notSwept, problems }
+  return {
+    files,
+    reads: all.filter((finding) => !(idOf(finding) in READ_ONCE)),
+    notCompiled,
+    notSwept: unnamed.filter((id) => !(id in NOT_SWEPT)),
+    problems,
+  }
 }
 
 function main(): void {
