@@ -930,6 +930,9 @@ name read it.
 Each interaction is opt-in, and so is its code: a static chart in a report pays
 for none of it.
 
+What a chart has is decided when it mounts: its interactions, `keyboard` and
+`accessibleTable`. A signal that switches one of them on later changes nothing.
+
 - `<Tooltip crosshair? />` — the hover tooltip, and the crosshair line.
 - `<Zoom />` — wheel-zoom and drag-pan (ECharts' inside dataZoom). Its props add the rest: `navigator` (a strip under the plot with the first series over ALL rows and the window as a draggable band with resize handles), `presets={[{ label: '1m', count: 30 }, { label: 'All', count: 0 }]}` (the Highcharts range selector), `brush={(range) => …}` (shift-drag a band) and `link`.
 - `<Toolbox saveAsImage? restore? magicType? dataZoom? dataView? brush? />` — the tool strip.

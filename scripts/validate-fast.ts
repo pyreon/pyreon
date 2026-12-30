@@ -21,6 +21,7 @@
  *   - check-esm-only        (no CJS-enabling export condition)
  *   - check-one-name        (a public type calls something by another name than the other packages do)
  *   - check-vnode-shape-tests (a package decides by an object's keys, not by the mark, that it is a VNode)
+ *   - check-props-follow    (a component of a package reads a prop once, so a signal behind it does nothing)
  *   - check-lasting-hooks   (a `use…` makes something that a body which runs again would make anew)
  *   - check-shipped-src-imports (no shipped file imports a src/ the publish strips)
  *   - check-export-entries  (subpath export has a build entry — release-build guard)
@@ -225,6 +226,8 @@ const GATES: Gate[] = [
   { name: 'check-one-name', cmd: 'bun scripts/check-one-name.ts' },
   // A plain object is text whatever its keys are, which holds only while every package asks core's shared VNode tests.
   { name: 'check-vnode-shape-tests', cmd: 'bun scripts/check-vnode-shape-tests.ts' },
+  // `class={wide() ? 'wide' : ''}` follows its signal in every component that we publish.
+  { name: 'check-props-follow', cmd: 'bun scripts/check-props-follow.ts' },
   // What a hook makes lasts as long as its component, also in an app from React, whose bodies run again.
   { name: 'check-lasting-hooks', cmd: 'bun scripts/check-lasting-hooks.ts' },
   { name: 'check-shipped-src-imports', cmd: 'bun scripts/check-shipped-src-imports.ts' },

@@ -511,7 +511,7 @@ The kind of input comes from the schema: a checkbox for `z.boolean()`, a select 
 | `form`        | The form from `useForm()`, required                           |
 | `name`        | The field of the schema, required                             |
 | `label`       | Another label                                                 |
-| `type`        | Another `type` for the input                                  |
+| `type`        | Another `type` for the input. How the value is stored (as text, a number or a date) follows from the first one |
 | `options`     | Other values for a select                                     |
 | `placeholder` | Text in an empty input                                        |
 | `class`       | Class of the `<div>` around the field. Without it, `field`    |

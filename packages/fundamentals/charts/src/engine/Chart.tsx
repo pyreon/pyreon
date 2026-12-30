@@ -2144,7 +2144,7 @@ export function plotCore<T>(props: PlotChartProps<T>, features: PlotFeatures): V
 
   const labelReady = signal(isServer)
   const canvasNode = h('canvas', {
-    class: props.class,
+    class: () => props.class,
     // `img` + a label is what makes the canvas announce as a single described
     // thing rather than being skipped over entirely.
     role: 'img',

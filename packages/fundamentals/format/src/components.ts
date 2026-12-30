@@ -55,7 +55,7 @@ export interface NumProps extends Props {
   locale?: string | undefined
   /** Rendered for nullish or invalid values. Default `''`. */
   fallback?: string | undefined
-  /** Render in a `<span>` with `font-variant-numeric: tabular-nums` (set once, not per update), so numbers in columns and live values do not jitter. */
+  /** Render in a `<span>` with `font-variant-numeric: tabular-nums`, so numbers in columns and live values do not jitter. */
   tabular?: boolean | undefined
   /** Render in a `<span>` with `unicode-bidi: isolate`, so a number inside text of another direction (Arabic around a Latin number, or the reverse) keeps its own order. */
   isolate?: boolean | undefined
@@ -63,7 +63,8 @@ export interface NumProps extends Props {
 
 /**
  * A formatted number as reactive text. With no extra props it renders no element: the text node
- * updates in place. `class`, `id` and any other prop (or `tabular` / `isolate`) render a `<span>`.
+ * updates in place. `class`, `id` and any other prop (or `tabular` / `isolate`) render a `<span>`:
+ * that is decided when the number appears.
  *
  * @example
  * <Num value={total()} kind="currency" currency="EUR" />
@@ -101,21 +102,22 @@ export function Num(props: NumProps): VNodeChild {
   }
   if (own.tabular !== true && own.isolate !== true && Object.keys(rest).length === 0) return text
 
-  return h('span', mergeProps(rest, { style: wrapperStyle(rest.style, own.tabular === true, own.isolate === true) }), text)
+  return h('span', mergeProps(rest, { style: () => wrapperStyle(rest.style, own.tabular === true, own.isolate === true) }), text)
 }
 
 /**
- * The element's `style`, set once: the flags added to the caller's `style` (a string or an object).
- * No per-update work: the value does not depend on the number.
+ * The element's `style`: the flags added to the caller's `style` (a string or an object).
+ * It does not depend on the number, so an update of the number does no work here.
  */
 function wrapperStyle(given: unknown, tabular: boolean, isolate: boolean): unknown {
+  if (!tabular && !isolate) return given
   if (typeof given === 'object' && given !== null) {
     return { ...given, ...(tabular ? { fontVariantNumeric: 'tabular-nums' } : {}), ...(isolate ? { unicodeBidi: 'isolate' } : {}) }
   }
   const flags = [tabular ? 'font-variant-numeric: tabular-nums;' : '', isolate ? 'unicode-bidi: isolate;' : ''].filter(Boolean).join(' ')
   if (typeof given === 'string' && given !== '') return `${given}${given.endsWith(';') ? '' : ';'} ${flags}`
 
-  return flags === '' ? undefined : flags
+  return flags
 }
 
 export interface DateTimeProps extends Props {
@@ -188,7 +190,7 @@ export function DateTime(props: DateTimeProps) {
   const extra = {
     datetime: () => machineValue(own.value),
     title: () => (rest.title as string | undefined) ?? exactTitle(own.value, own.format, own.locale ?? own.options?.locale, own.timeZone ?? own.options?.timeZone),
-    ...(own.isolate === false ? {} : { style: wrapperStyle(rest.style, false, true) }),
+    style: () => wrapperStyle(rest.style, false, own.isolate !== false),
   }
 
   return h('time', mergeProps(rest, extra), text)
@@ -239,7 +241,7 @@ export function RelativeTime(props: RelativeTimeProps) {
   const extra = {
     datetime: () => machineValue(own.value),
     title: () => (rest.title as string | undefined) ?? exactTitle(own.value, undefined, own.locale ?? own.options?.locale, own.timeZone ?? own.options?.timeZone),
-    ...(own.isolate === false ? {} : { style: wrapperStyle(rest.style, false, true) }),
+    style: () => wrapperStyle(rest.style, false, own.isolate !== false),
   }
 
   return h('time', mergeProps(rest, extra), text)

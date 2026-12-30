@@ -133,7 +133,7 @@ export function createTableComponent<TValues extends object>(): (
 
     return h(
       'table',
-      { ...(props.class !== undefined ? { class: props.class } : {}) },
+      { class: () => props.class },
       h('thead', null, head),
       h('tbody', null, body),
     )

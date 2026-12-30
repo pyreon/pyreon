@@ -573,7 +573,7 @@ import { Num, DateTime, RelativeTime } from '@pyreon/format/components'
 
 `<RelativeTime>` is [`useRelativeTime`](#relative-time-that-updates-itself) in a `<time>`: `datetime`, an exact `title` and bidi isolation as for `<DateTime>`, and the text keeps itself current.
 
-`<Num tabular>` renders a `<span>` with `font-variant-numeric: tabular-nums`, set once and never per update, so numbers in columns and live-updating values do not jitter. `class`, `id`, `style` and any other prop are forwarded to the element (`<Num>` with none of them stays a bare text node). For right-to-left locales, `<DateTime>` isolates its content by default (`unicode-bidi: isolate`; `isolate={false}` turns it off) and `<Num isolate>` does the same, so a number or date inside text of the other direction keeps its own order.
+`<Num tabular>` renders a `<span>` with `font-variant-numeric: tabular-nums`, so numbers in columns and live-updating values do not jitter. `class`, `id`, `style` and any other prop are forwarded to the element (`<Num>` with none of them stays a bare text node). For right-to-left locales, `<DateTime>` isolates its content by default (`unicode-bidi: isolate`; `isolate={false}` turns it off) and `<Num isolate>` does the same, so a number or date inside text of the other direction keeps its own order.
 
 ## Relative time that updates itself
 

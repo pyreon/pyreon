@@ -102,7 +102,11 @@ export function createFieldComponent<TValues extends object>(
     // the actionable unknown-field error first.
     const state = form.fields[info.name]!
     const name = info.name
+    // Everything that an app can change is read in an accessor, so it follows a
+    // signal. Only the binding below is chosen once, with the first `type`.
     const inputType = props.type ?? inputTypeFor(info)
+    const inputClass = () => props.inputClass
+    const options = () => props.options ?? info.enumValues ?? []
     // Required is conveyed PROGRAMMATICALLY, not only by the visual " *" (which
     // a screen reader reads as "star", if at all). `aria-required` rather than
     // native `required`: the native attribute makes the BROWSER block the
@@ -136,40 +140,47 @@ export function createFieldComponent<TValues extends object>(
       return form.register(name)
     }
 
+    const selectBinding = (): Record<string, unknown> => {
+      const base = form.register(name)
+      return {
+        ...base,
+        // Asks for the options too: when they change, the browser selects one of
+        // its own choice, and the value of the form has to be set again.
+        value: () => {
+          options()
+          return state.value()
+        },
+      }
+    }
+
     const control =
       info.type === 'boolean'
         ? h('input', {
             type: 'checkbox',
             ...form.register(name, { type: 'checkbox' }),
-            ...(props.inputClass !== undefined ? { class: props.inputClass } : {}),
+            class: inputClass,
           })
         : info.type === 'enum'
           ? h(
               'select',
-              {
-                ...form.register(name),
-                ...a11y,
-                ...(props.inputClass !== undefined ? { class: props.inputClass } : {}),
-              },
-              (props.options ?? info.enumValues ?? []).map((v) =>
-                h('option', { value: String(v) }, String(v)),
-              ),
+              { ...selectBinding(), ...a11y, class: inputClass },
+              () => options().map((v) => h('option', { value: String(v) }, String(v))),
             )
           : h('input', {
-              type: inputType,
+              type: () => props.type ?? inputType,
               ...textBinding(),
               ...a11y,
-              ...(props.placeholder !== undefined ? { placeholder: props.placeholder } : {}),
-              ...(props.inputClass !== undefined ? { class: props.inputClass } : {}),
+              placeholder: () => props.placeholder,
+              class: inputClass,
             })
 
     return h(
       'div',
-      { class: props.class ?? 'field', 'data-field': name },
+      { class: () => props.class ?? 'field', 'data-field': name },
       h(
         'label',
         { ...form.labelProps(name) },
-        `${props.label ?? info.label}${info.optional ? '' : ' *'}`,
+        () => `${props.label ?? info.label}${info.optional ? '' : ' *'}`,
       ),
       control,
       h(
