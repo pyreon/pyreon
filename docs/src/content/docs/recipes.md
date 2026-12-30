@@ -7,7 +7,7 @@ Short, copy-paste solutions to the tasks that come up in every app. Each compose
 
 ## Auth-gated route
 
-Redirect anonymous users **before** the page renders, with a server loader (never an `onMount` push, which shows the page for a moment):
+Redirect anonymous users **before** the page renders, with a server loader (never an `onMount` push, which shows the page for a moment). The file stands next to the page, `account.tsx`:
 
 ```ts title="src/routes/account.server.ts"
 import { redirect } from '@pyreon/router'
@@ -16,11 +16,11 @@ export const serverLoader = async ({ request }: { request?: Request }) => {
   const user = await getUser(request) // your own function: reads the session cookie
   if (!user) redirect('/login')
 
-  return { user }
+  return { name: user.name } // only what the page shows: the browser gets it
 }
 ```
 
-It runs on the server, for the first page and for a click. `redirect()` is an HTTP redirect for the first page and a client navigation for a click.
+It runs on the server, for the first page and for a click. This needs a server: a prerendered page is the same for everybody. `redirect()` is an HTTP redirect for the first page and a client navigation for a click.
 
 - **For a whole section,** export `middleware` from its `_layout.tsx`: [signed cookie sessions](/docs/zero#signed-cookie-sessions-pyreonzerosession).
 - **Without zero,** see [who is signed in](/docs/router#who-is-signed-in).

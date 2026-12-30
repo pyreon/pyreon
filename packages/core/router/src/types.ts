@@ -478,8 +478,8 @@ export interface LoaderContextBase {
    * replaces it; reading it back still marks.
    *
    * @example
-   * // A `loader` also runs in the browser, where `request` is undefined.
-   * serverLoader: ({ request }) => {
+   * // src/routes/account.server.ts, with zero. A `loader` also runs in the browser, where `request` is undefined.
+   * export const serverLoader = ({ request }: LoaderContext) => {
    *   const cookie = request?.headers.get('cookie') ?? ''
    *   const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
    *   if (!sid) redirect('/login')

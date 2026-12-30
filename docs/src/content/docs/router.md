@@ -1879,8 +1879,10 @@ The `signal` is crucial for cancellation: if the user navigates away before the 
 
 `request` is populated when the loader runs **during SSR** (via `preloadRoute(router, path, request)` or `prefetchLoaderData(router, path, request)`) AND for **serverLoaders run by the data endpoint** on client-side navigations — it is `undefined` for an isomorphic `loader` running in the browser. This lets a server loader read cookies and headers, and decide on a `redirect('/login')` *before* the layout renders:
 
-```ts
-serverLoader: ({ request }) => {
+```ts title="src/routes/account.server.ts"
+import { type LoaderContext, redirect } from '@pyreon/router'
+
+export const serverLoader = ({ request }: LoaderContext) => {
   const cookie = request?.headers.get('cookie') ?? ''
   const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
   if (!sid) redirect('/login')
@@ -1889,7 +1891,7 @@ serverLoader: ({ request }) => {
 }
 ```
 
-A plain `loader` with this check would send every visitor to `/login` on a click. [Who is signed in](#who-is-signed-in) shows one that works on both sides.
+Such a file belongs to [zero](/docs/zero), which runs it on the server for a click, too. On a route record that you write yourself, use `loader`: in the browser the router does not run a `serverLoader`. A `loader` runs there without a `request`, so this check would send every visitor to `/login` on a click. [Who is signed in](#who-is-signed-in) shows a `loader` that works on both sides.
 
 **Reading `request` makes the page per-visitor.** `request` is an accessor: reading it (destructuring `{ request }` or spreading the context included) counts as reading `currentRequest()` from `@pyreon/server`. During a page render that marks the request per-visitor: the response gets `Cache-Control: private` and `x-pyreon-per-visitor: locals`, and ISR neither stores nor serves the page, whatever its `cacheKey`, because the loader's data can depend on what this visitor sent. Even `new URL(request.url)` counts, so read `params` and `query` for the URL. A loader that never reads `request` leaves its page cacheable. To gate an ISR page on the visitor and keep it cached, decide in route middleware (zero runs it in front of the cache, for every request). Code that copies a loader context must copy its property descriptors (`Object.defineProperties({}, Object.getOwnPropertyDescriptors(ctx))`), not spread it.
 
@@ -3033,7 +3035,7 @@ A route can define `middleware`, one function or a list. It runs after the globa
 **Middleware and guards decide. What the page shows comes from a loader:**
 
 ```tsx
-import { type RouteMiddleware, RouterView, useLoaderData } from '@pyreon/router'
+import { type RouteMiddleware, type RouteRecord, RouterView, useLoaderData } from '@pyreon/router'
 
 // Decides: the archive starts in 2019.
 const inArchive: RouteMiddleware = ({ to }) => {
@@ -3052,7 +3054,7 @@ function YearLayout() {
   )
 }
 
-const routes = [
+const routes: RouteRecord[] = [
   { path: '/archive', component: Archive },
   {
     path: '/archive/:year',
@@ -3066,7 +3068,7 @@ const routes = [
 
 ### Who is signed in
 
-`ctx` has no request, so on the server this middleware does not see who asks. Check the visitor where the request is.
+`ctx` has no request, so on the server this middleware does not see who asks. Check the visitor where the request is. This needs a server: a prerendered page is the same for everybody.
 
 **With zero,** in the `middleware` export of a route file. It runs on the server only, for the first page and for a click:
 
@@ -3087,7 +3089,7 @@ It needs `sessionMiddleware` in the server entry: see [signed cookie sessions](/
 
 ```ts
 import { isServer } from '@pyreon/reactivity'
-import { redirect } from '@pyreon/router'
+import { redirect, type RouteRecord } from '@pyreon/router'
 
 const api = isServer ? 'http://localhost:4000' : '' // where your API is
 
@@ -3100,7 +3102,7 @@ async function getUser(request?: Request): Promise<User | null> {
   return answer.json()
 }
 
-const routes = [
+const routes: RouteRecord[] = [
   { path: '/login', component: Login },
   {
     path: '/members',
