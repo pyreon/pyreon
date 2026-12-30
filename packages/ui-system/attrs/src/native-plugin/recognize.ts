@@ -137,7 +137,7 @@ export function parseAttrsDefn(
   if (!isMade && !isCanonicalPrimitive(base) && !isStyleBasePrimitive(base)) {
     warnings.push(
       `attrs(${base}) on '${name}': only a CANONICAL @pyreon/primitives base ` +
-        `(Stack/Text/Button/…) or @pyreon/elements Element lowers to native — '${base}' has no native ` +
+        `(Stack/Text/Button/…), an @pyreon/elements Element or a component that this file makes lowers to native — '${base}' has no native ` +
         `primitive, so <${name}> was left unresolved.`,
     )
     return null
