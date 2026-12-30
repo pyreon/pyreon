@@ -16,6 +16,7 @@ import { kotlinElvisOperand } from './coalesce-operand'
 import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, kotlinDateSerializer } from './date-json'
+import { eitherNilWarning, kotlinNullField } from './null-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
 import { looseNilComparison, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDependentRead, strictNilComparison } from './nil-only'
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
@@ -1887,7 +1888,7 @@ function emitKotlinStruct(s: StructIR): string {
       const key = serializable ? kotlinSerialName(f.name) : undefined
       const serialName = key === undefined ? '' : `@SerialName(${kotlinStr(key)}) `
 
-      return `${serialName}${kotlinDateField(s.name, f, serializable)}var ${kotlinMember(f.name)}: ${kotlinType(f.type, undefined, f.name)}${suffix}`
+      return `${serialName}${kotlinJsonField(s.name, f, serializable)}var ${kotlinMember(f.name)}: ${kotlinType(f.type, undefined, f.name)}${suffix}`
     })
     .join(', ')
   // A FUNCTION-typed property can't be @Serializable — the kotlinx
@@ -1902,15 +1903,15 @@ function emitKotlinStruct(s: StructIR): string {
 }
 
 /**
- * The kotlinx serializer annotation of a `Date` property, which reads and writes the web's ISO string (date-json.ts;
- * its value is still the `Double`), or `''`. A date with no codec is warned about.
+ * The kotlinx annotations of a property: a `null` is written (null-json.ts), and a `Date` reads and writes the web's ISO
+ * string (date-json.ts; its value is still the `Double`). A date with no codec is warned about.
  */
-function kotlinDateField(struct: string, f: { name: string; type: TypeIR }, serializable: boolean): string {
+function kotlinJsonField(struct: string, f: { name: string; type: TypeIR }, serializable: boolean): string {
   if (!serializable) return ''
   const warning = dateFieldWarning(struct, f.name, f.type)
   if (warning !== undefined && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
 
-  return kotlinDateSerializer(f.type)
+  return `${kotlinNullField(f.type)}${kotlinDateSerializer(f.type)}`
 }
 
 /**
@@ -2412,7 +2413,7 @@ function emitKotlinDataClass(synth: {
     // declarations of one shape.
     .map(
       (f) =>
-        `${kotlinDateField(synth.name, f, serializable)}val ${kotlinMember(f.name)}: ${kotlinType(f.type)}${typeIsOptional(f.type) ? ' = null' : ''}`,
+        `${kotlinJsonField(synth.name, f, serializable)}val ${kotlinMember(f.name)}: ${kotlinType(f.type)}${typeIsOptional(f.type) ? ' = null' : ''}`,
     )
     .join(', ')
   // `@Serializable` for consistency with emitKotlinStruct (named `type X
@@ -7660,8 +7661,11 @@ function kotlinEnabledArg(e: Extract<ExprIR, { kind: 'jsx-element' }>): string {
 
 /** A value written as JSON by the runtime. A type that holds a function cannot be, and is named (function-in-json.ts). */
 function kotlinJson(fn: 'encode' | 'stringify', use: string, value: ExprIR, indent: number): string {
-  const warning = functionInJsonWarning(use, inferType(value, _kotlinExprInferCtx), _declaredStructs)
-  if (warning !== undefined && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
+  const type = inferType(value, _kotlinExprInferCtx)
+  const eitherNil = fn === 'stringify' ? eitherNilWarning(type, (name) => _declaredStructs.find((s) => s.name === name)?.fields) : undefined
+  for (const warning of [functionInJsonWarning(use, type, _declaredStructs), eitherNil]) {
+    if (warning !== undefined && !_emitWarnings.includes(warning)) _emitWarnings.push(warning)
+  }
 
   return `PyreonJson.${fn}(${emitKotlinExpr(value, indent)})`
 }

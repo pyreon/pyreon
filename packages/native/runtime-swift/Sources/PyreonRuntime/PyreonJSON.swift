@@ -20,11 +20,12 @@
 // derives from the source literal — and every leaf is written the way
 // ECMAScript's `JSON.stringify` writes it.
 //
-// Two deliberate limits, stated rather than papered over: a `nil` optional is
-// OMITTED (synthesized `Codable` uses `encodeIfPresent`; that is JS's
-// `undefined`, whereas a JS `null` writes `"k":null`), and a plain `Dictionary`
-// keeps Swift's unordered iteration. Emitted code never hands it one: a `Map` /
-// `Record` is a `PyreonMap`, which encodes its keys in insertion order.
+// A `nil` optional is OMITTED (synthesized `Codable` uses `encodeIfPresent`),
+// which is JS's `undefined`. A field typed `T | null` is a `@PyreonNullable`
+// one, and its `nil` is written as `null`. One deliberate limit: a plain
+// `Dictionary` keeps Swift's unordered iteration. Emitted code never hands it
+// one: a `Map` / `Record` is a `PyreonMap`, which encodes its keys in insertion
+// order.
 
 import Foundation
 
@@ -538,5 +539,39 @@ final class PyreonJSONKeyOrder {
             i += 1
         }
         return nil
+    }
+}
+
+/// A struct field that may be `null` (`note: string | null`). JSON has the key with a `null` in it, as the web writes it,
+/// where a plain optional leaves the key out. A JSON without the key reads as `nil`. The property itself is a plain
+/// optional, so reading, writing and constructing the struct are unchanged.
+@propertyWrapper
+public struct PyreonNullable<Value: Codable>: Codable {
+    public var wrappedValue: Value?
+    public init(wrappedValue: Value?) { self.wrappedValue = wrappedValue }
+
+    public init(from decoder: Decoder) throws {
+        let isNull = (try? decoder.singleValueContainer())?.decodeNil() ?? false
+        wrappedValue = isNull ? nil : try Value(from: decoder)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        if let value = wrappedValue {
+            try value.encode(to: encoder)
+        } else {
+            var container = encoder.singleValueContainer()
+            try container.encodeNil()
+        }
+    }
+}
+
+extension PyreonNullable: Equatable where Value: Equatable {}
+extension PyreonNullable: Hashable where Value: Hashable {}
+extension PyreonNullable: Sendable where Value: Sendable {}
+
+extension KeyedDecodingContainer {
+    /// The synthesized `Codable` asks for the wrapper, which would require the key.
+    public func decode<Value>(_ type: PyreonNullable<Value>.Type, forKey key: Key) throws -> PyreonNullable<Value> {
+        PyreonNullable(wrappedValue: try decodeIfPresent(Value.self, forKey: key))
     }
 }

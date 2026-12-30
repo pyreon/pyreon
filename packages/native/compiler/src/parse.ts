@@ -127,6 +127,7 @@ import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
 import { rootReceiverName } from './expr-lowering'
 import { optionalLiteralCasts, propertyWrittenLocals, typeShapeKey, lowerRouteParams } from './expr-utils'
+import { typeNullsOfJson } from './null-json'
 import { bodyReturnsValue } from './async-function'
 import { type Binding, BOUND, bindingOf, boundIdentifier, madeIdentifier } from './binding'
 import { ParsedNames, tagBinding } from './binding-resolve'
@@ -9170,7 +9171,10 @@ function parseExprBody(node: AnyNode, ctx: ParseCtx): ExprIR {
         // (`JSON.stringify(x, null, 2)`) is ignored in v1 (compact only).
         const argNodes = node.arguments as AnyNode[] | undefined
         if (node.callee.property?.name === 'stringify' && argNodes && argNodes.length >= 1) {
-          return { kind: 'json-stringify', arg: parseExpr(argNodes[0], ctx) }
+          const arg = parseExpr(argNodes[0], ctx)
+          typeNullsOfJson(arg)
+
+          return { kind: 'json-stringify', arg }
         }
         // `JSON.parse(text)` decodes into the type the source names (see `json-parse` in types.ts). The type is
         // attached by the position that names it — the `as T` cast, a `const x: T` annotation, a typed helper's

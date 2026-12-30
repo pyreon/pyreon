@@ -250,8 +250,8 @@ public struct PyreonISODate: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws { try pyreonDateEncode(wrappedValue, encoder) }
 }
 
-/// An optional `Date` field (`at?: Date`, `at: Date | null`): a missing key reads as `nil` and `nil` is not written,
-/// as for every other optional field.
+/// An optional `Date` field (`at?: Date`): a missing key reads as `nil` and `nil` is not written, as for every other
+/// optional field.
 @propertyWrapper
 public struct PyreonOptionalISODate: Codable, Hashable, Sendable {
     public var wrappedValue: Double?
@@ -266,6 +266,15 @@ public struct PyreonOptionalISODate: Codable, Hashable, Sendable {
             try c.encodeNil()
         }
     }
+}
+
+/// A `Date` field that may be `null` (`at: Date | null`): `nil` is written as `null` (see `PyreonNullable`).
+@propertyWrapper
+public struct PyreonNullableISODate: Codable, Hashable, Sendable {
+    public var wrappedValue: Double?
+    public init(wrappedValue: Double?) { self.wrappedValue = wrappedValue }
+    public init(from decoder: Decoder) throws { wrappedValue = try PyreonOptionalISODate(from: decoder).wrappedValue }
+    public func encode(to encoder: Encoder) throws { try PyreonOptionalISODate(wrappedValue: wrappedValue).encode(to: encoder) }
 }
 
 /// A `Date[]` field: each element as one date.
@@ -291,6 +300,10 @@ public struct PyreonISODates: Codable, Hashable, Sendable {
 extension KeyedDecodingContainer {
     public func decode(_ type: PyreonOptionalISODate.Type, forKey key: Key) throws -> PyreonOptionalISODate {
         try decodeIfPresent(type, forKey: key) ?? PyreonOptionalISODate(wrappedValue: nil)
+    }
+
+    public func decode(_ type: PyreonNullableISODate.Type, forKey key: Key) throws -> PyreonNullableISODate {
+        try decodeIfPresent(type, forKey: key) ?? PyreonNullableISODate(wrappedValue: nil)
     }
 }
 

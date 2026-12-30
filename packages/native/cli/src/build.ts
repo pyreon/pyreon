@@ -232,6 +232,8 @@ export function conditionalKotlinImports(emitted: string): string {
   // CoroutineScope, outside any star-import — same class as withContext.
   if (emitted.includes('.launch {')) imports.push('import kotlinx.coroutines.launch')
   if (emitted.includes('Json.')) imports.push('import kotlinx.serialization.json.Json')
+  // A field that may be `null` is written while it is one (null-json.ts).
+  if (emitted.includes('@EncodeDefault ')) imports.push('import kotlinx.serialization.EncodeDefault')
   // An enum entry 0.55 stored under a mangled name still reads it (`@JsonNames`, emitKotlinEnum): -json artifact, opt-in.
   if (emitted.includes('@JsonNames(')) {
     imports.push('import kotlinx.serialization.ExperimentalSerializationApi', 'import kotlinx.serialization.json.JsonNames')
