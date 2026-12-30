@@ -2115,12 +2115,30 @@ export function mapFromPairsTypeProblem(t: TypeIR): string | null {
   return null
 }
 
+/**
+ * The type a method is looked up on. In a chain (`text()?.trim()`, `a?.b.slice(0)`) the method runs on a value that is
+ * there: the `undefined` of the receiver ends the chain, and `inferType` adds it to the result.
+ */
+function methodReceiverType(callee: Extract<ExprIR, { kind: 'member' }>, ctx: InferenceCtx): TypeIR {
+  const type = inferType(callee.object, ctx)
+
+  return callee.optional === true || exprHasOptionalLink(callee.object) ? unwrapOptionalType(type) : type
+}
+
+/** Whether `expr` can end early as `undefined`: a property read after an optional link, or a method of a value that may be missing. */
+function shortCircuits(expr: ExprIR, ctx: InferenceCtx): boolean {
+  if (expr.kind === 'member') return expr.optional === true || exprHasOptionalLink(expr.object)
+  if (expr.kind !== 'call' || expr.callee.kind !== 'member') return false
+  const { object, optional } = expr.callee
+
+  return (optional === true || exprHasOptionalLink(object)) && typeIsOptional(inferType(object, ctx))
+}
+
 export function inferType(expr: ExprIR, ctx: InferenceCtx): TypeIR {
   const resolved = inferTypeValue(expr, ctx)
   // Every property read after an optional link can short-circuit to undefined.
   // Preserve that after resolving the property off its non-nullish receiver.
-  if (expr.kind !== 'member' || (!expr.optional && !exprHasOptionalLink(expr.object)))
-    return resolved
+  if (!shortCircuits(expr, ctx)) return resolved
   if (resolved.kind === 'unknown' || resolved.kind === 'null' || resolved.kind === 'undefined')
     return resolved
   if (resolved.kind === 'union') {
@@ -2441,7 +2459,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       }
       // Map/Set method results — typed off the receiver's inferred kind.
       if (expr.callee.kind === 'member') {
-        const msT = inferType(expr.callee.object, ctx)
+        const msT = methodReceiverType(expr.callee, ctx)
         if (msT.kind === 'map') {
           if (expr.callee.property === 'get') {
             return { kind: 'union', branches: [msT.value, { kind: 'undefined' }] }
@@ -2489,7 +2507,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // by making `private var remaining: Int { ... }` instead of
       // `private var remaining: Any { ... }`.
       if (expr.callee.kind === 'member') {
-        const objType = inferType(expr.callee.object, ctx)
+        const objType = methodReceiverType(expr.callee, ctx)
         const method = expr.callee.property
         // `.fill(v)` → Array<typeof v>. Handled BEFORE the array-type gate
         // because the canonical `Array(n).fill(v)` shape has `Array(n)` as
