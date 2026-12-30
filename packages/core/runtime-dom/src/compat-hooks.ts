@@ -444,6 +444,8 @@ export function memo<P extends object>(
     hooks[i] = last
     const shown = body(props)
     hooks[i] = { props, shown }
+    // The parent asks before it runs this one again. One that waits, or that something else has asked to render, runs with the new props.
+    if (x && i === 0) x.skip = (given) => !x.waits && !x.asked.length && areEqual(props, given as P)
 
     return shown
   }
