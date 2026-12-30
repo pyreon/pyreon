@@ -188,7 +188,7 @@ describe('real Vite build — the engine leaves the bundle', () => {
   // Markers minification cannot rename: `?path=` is the single-fetch query,
   // which exists only in the router's loader engine; `pendingMinMs` is read
   // only by PendingLoader, on the component side's loader render path.
-  async function bundle(value: string | undefined, also?: 'serverData' | 'defineSearch' | 'lazySearch'): Promise<string> {
+  async function bundle(value: string | undefined, also?: 'serverData' | 'defineSearch' | 'lazySearch' | 'hydrateLoaderData'): Promise<string> {
     const { build } = await import('vite')
     const dir = mkdtempSync(join(PKG, '.loaders-flag-'))
     dirs.push(dir)
@@ -245,6 +245,21 @@ describe('real Vite build — the engine leaves the bundle', () => {
     expect(code).toContain('strip')
     expect(code).not.toContain('?path=')
     expect(code).not.toContain('pendingMinMs')
+  }, 60_000)
+
+  // What takes over the data of the server, and what tells one page's data from
+  // another's: a call of a route's `loaderKey`, and the blob's list of loaders
+  // that returned nothing. A guard's `notFound()` page needs no loader, so the
+  // name it has in the blob stays.
+  it('drops the keys and the take-over of loader data when the flag is false', async () => {
+    const without = await bundle('false', 'hydrateLoaderData')
+    expect(without).not.toMatch(/\.loaderKey\(/)
+    expect(without).not.toContain('__pyreonEmpty')
+    expect(without).toContain('__pyreonNotFound')
+
+    const kept = await bundle('true', 'hydrateLoaderData')
+    expect(kept).toMatch(/\.loaderKey\(/)
+    expect(kept).toContain('__pyreonEmpty')
   }, 60_000)
 
   // The value of a route's `search` brings the code that reads an address.

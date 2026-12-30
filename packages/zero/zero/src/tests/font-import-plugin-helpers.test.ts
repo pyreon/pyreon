@@ -1,7 +1,7 @@
 /**
  * Pure-function unit tests for the `?font` import plugin's helpers.
- * Server-side; no DOM, no Vite, no sharp. Plugin lifecycle tested
- * separately in `font-import-plugin.test.ts`.
+ * Server-side; no DOM, no Vite, no sharp. The import itself is tested in real
+ * builds and in a dev server: `integration/font-import-build.test.ts`.
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -9,7 +9,6 @@ import {
   emitFontDescriptorModule,
   fontFormat,
   fontMimeType,
-  hashFontFilename,
   inferFontMeta,
   parseFontQueryOverrides,
 } from '../internal-server'
@@ -199,122 +198,45 @@ describe('parseFontQueryOverrides', () => {
   })
 })
 
-describe('hashFontFilename', () => {
-  it('produces a deterministic hashed name', () => {
-    const content = Buffer.from('hello-font-content')
-    const a = hashFontFilename(content, '/abs/inter.woff2')
-    const b = hashFontFilename(content, '/abs/inter.woff2')
-    expect(a).toBe(b)
-    expect(a).toMatch(/^inter-[0-9a-f]{8}\.woff2$/)
-  })
-
-  it('different content → different hash', () => {
-    const a = hashFontFilename(Buffer.from('a'), 'x.woff2')
-    const b = hashFontFilename(Buffer.from('b'), 'x.woff2')
-    expect(a).not.toBe(b)
-  })
-
-  it('same content + different name → identical hash, different stem', () => {
-    // Same file at two paths dedups by hash but keeps the source stem.
-    const content = Buffer.from('shared-binary')
-    const a = hashFontFilename(content, '/a/inter.woff2')
-    const b = hashFontFilename(content, '/b/inter.woff2')
-    expect(a).toBe(b)
-    expect(a).toMatch(/^inter-/)
-  })
-
-  it('preserves the file extension', () => {
-    expect(hashFontFilename(Buffer.from('x'), 'a.ttf')).toMatch(/\.ttf$/)
-    expect(hashFontFilename(Buffer.from('x'), 'a.otf')).toMatch(/\.otf$/)
-  })
-})
+const INTER = { family: 'inter', weight: 700, style: 'normal', display: 'swap', type: 'font/woff2', format: 'woff2' } as const
 
 describe('buildFontFace', () => {
   it('builds a complete @font-face rule', () => {
-    const css = buildFontFace({
-      family: 'inter',
-      src: '/assets/fonts/inter-abc123.woff2',
-      weight: 700,
-      style: 'normal',
-      display: 'swap',
-      format: 'woff2',
-    })
-    expect(css).toContain("font-family: 'inter';")
-    expect(css).toContain("src: url('/assets/fonts/inter-abc123.woff2') format('woff2');")
-    expect(css).toContain('font-weight: 700;')
-    expect(css).toContain('font-style: normal;')
-    expect(css).toContain('font-display: swap;')
+    expect(buildFontFace('/assets/inter-abc123.woff2', INTER)).toBe(`@font-face {
+  font-family: 'inter';
+  src: url("/assets/inter-abc123.woff2") format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}`)
   })
 
-  it('emits all five descriptor declarations (no missing fields)', () => {
-    const css = buildFontFace({
-      family: 'x',
-      src: '/x.woff2',
-      weight: 400,
-      style: 'italic',
-      display: 'optional',
-      format: 'woff2',
-    })
-    expect(css.match(/font-family:/g)).toHaveLength(1)
-    expect(css.match(/font-weight:/g)).toHaveLength(1)
-    expect(css.match(/font-style:/g)).toHaveLength(1)
-    expect(css.match(/font-display:/g)).toHaveLength(1)
-    expect(css.match(/src:/g)).toHaveLength(1)
-  })
-
-  it('wraps with { } block', () => {
-    const css = buildFontFace({
-      family: 'a',
-      src: '/a.woff2',
-      weight: 400,
-      style: 'normal',
-      display: 'swap',
-      format: 'woff2',
-    })
-    expect(css.startsWith('@font-face {')).toBe(true)
-    expect(css.trim().endsWith('}')).toBe(true)
+  it('keeps a family name with a quote or a backslash inside its string', () => {
+    expect(buildFontFace('/x.woff2', { ...INTER, family: "It's \\ here" })).toContain("font-family: 'It\\'s \\\\ here';")
   })
 })
 
 describe('emitFontDescriptorModule', () => {
-  it('emits a side-effect CSS import + frozen descriptor with toString', () => {
-    const js = emitFontDescriptorModule('\0virtual:zero-font-face:/abs.woff2', {
-      family: 'inter',
-      src: '/assets/fonts/inter-abc.woff2',
-      weight: 700,
-      style: 'normal',
-      display: 'swap',
-      type: 'font/woff2',
-      fontFace: '@font-face { ... }',
-    })
-    // Side-effect CSS import
-    expect(js).toContain('import "\\u0000virtual:zero-font-face:/abs.woff2"')
-    // Descriptor data
-    expect(js).toContain('"family":"inter"')
-    expect(js).toContain('"weight":700')
-    // toString chain
-    expect(js).toContain('toString')
-    expect(js).toContain('valueOf')
-    expect(js).toContain('Symbol.toPrimitive')
-    // Frozen
-    expect(js).toContain('Object.freeze')
-    // Single default export
-    expect(js).toContain('export default Object.freeze(_d)')
+  /** Runs the module with the address that Vite would give for its `?url` import. */
+  const descriptorOf = (code: string, src: string) =>
+    new Function('src', code.replace(/^import .*$/gm, '').replace('export default', 'return'))(src) as Record<string, unknown>
+
+  it('exports a frozen descriptor that reads as its family name', () => {
+    const font = descriptorOf(emitFontDescriptorModule('/app/src/inter-700.woff2', false, INTER), '/assets/inter-abc.woff2')
+    const { format: _format, ...described } = INTER
+
+    expect({ ...font }).toEqual({ ...described, src: '/assets/inter-abc.woff2', fontFace: buildFontFace('/assets/inter-abc.woff2', INTER) })
+    expect(`${font} ${String(font)}`).toBe('inter inter')
+    expect(Object.isFrozen(font)).toBe(true)
   })
 
-  it('escapes css virtual id correctly for JSON', () => {
-    const js = emitFontDescriptorModule('\0odd "id"', {
-      family: 'x',
-      src: '/x.woff2',
-      weight: 400,
-      style: 'normal',
-      display: 'swap',
-      type: 'font/woff2',
-      fontFace: '',
-    })
-    // JSON.stringify handles escapes; the import statement should be
-    // syntactically valid JS.
-    expect(js).toContain('import "\\u0000odd \\"id\\""')
+  it('imports the stylesheet and the address, and tells Vite to write a file of the app', () => {
+    const imports = (isPublic: boolean) =>
+      [...emitFontDescriptorModule('/fonts/a "b".woff2', isPublic, INTER).matchAll(/^import (?:src from )?(".*")$/gm)].map(([, id]) => JSON.parse(id!))
+    const stylesheet = '/fonts/a "b".woff2?font-face&family=inter&weight=700&style=normal&display=swap&lang.css'
+
+    expect(imports(false)).toEqual([stylesheet, '/fonts/a "b".woff2?url&no-inline'])
+    expect(imports(true)).toEqual([stylesheet, '/fonts/a "b".woff2?url'])
   })
 })
 

@@ -1,6 +1,7 @@
 // pyreon-lint-disable-file pyreon/prefer-isserver -- the drag end listeners live on window and are removed when the drag ends; `typeof window` keeps the code testable with a bare window
 // pyreon-lint-disable-file pyreon/no-raw-addeventlistener -- the drag end listeners live on window and are removed when the drag ends; `typeof window` keeps the code testable with a bare window
 import { getCurrentScope, signal } from '@pyreon/reactivity'
+import { _lastingWith } from '@pyreon/reactivity/internal'
 import { matchesAccept } from './accept'
 import { collectDropped, collectPasted } from './collect'
 import type { FileRejection } from './types'
@@ -43,6 +44,25 @@ function judge(data: DataTransfer, options: FileDropOptions): boolean {
   return items.every((i) => i.type === '' || matchesAccept({ type: i.type }, options.accept!.filter((p) => !p.startsWith('.')).length > 0 ? options.accept!.filter((p) => !p.startsWith('.')) : ['*/*']))
 }
 
+/** Hand the files on: those that fit to `onDrop`, the others with a reason to `onReject`. */
+function take(files: File[], options: FileDropOptions): void {
+  if (options.filter === false) {
+    if (files.length > 0) options.onDrop?.(files)
+
+    return
+  }
+  const rejected: { file: File; rejection: FileRejection }[] = []
+  const accepted: File[] = []
+
+  for (const file of files) {
+    if (options.accept !== undefined && !matchesAccept(file, options.accept)) rejected.push({ file, rejection: { code: 'type', message: 'Files of this type are not accepted.', params: { type: file.type, accept: options.accept, name: file.name } } })
+    else if (options.multiple === false && accepted.length >= 1) rejected.push({ file, rejection: { code: 'too-many', message: 'Only one file is allowed.', params: { max: 1 } } })
+    else accepted.push(file)
+  }
+  if (rejected.length > 0) options.onReject?.(rejected)
+  if (accepted.length > 0) options.onDrop?.(accepted)
+}
+
 /**
  * State and handlers for a file drop zone. Drag enter and leave are followed, so moving over the zone's children does not make it
  * flicker; the dragged files are judged against `accept` while dragging (`isValid`); folders are read when the browser allows;
@@ -52,6 +72,10 @@ function judge(data: DataTransfer, options: FileDropOptions): boolean {
  * @example typeof useFileDrop({ accept: ['image/*'] }).dropProps.onDrop // => 'function'
  */
 export function useFileDrop(options: FileDropOptions = {}): FileDrop {
+  return _lastingWith(useFileDrop, options, makeFileDrop)
+}
+
+function makeFileDrop(options: FileDropOptions): FileDrop {
   const over = signal(false)
   const valid = signal<boolean | null>(null)
   // The element the pointer entered last. Not a count: when the content changes under the pointer, the element that
@@ -90,24 +114,6 @@ export function useFileDrop(options: FileDropOptions = {}): FileDrop {
     window.removeEventListener('dragend', onWindowEnd, true)
   }
 
-  function take(files: File[]): void {
-    if (options.filter === false) {
-      if (files.length > 0) options.onDrop?.(files)
-
-      return
-    }
-    const rejected: { file: File; rejection: FileRejection }[] = []
-    const accepted: File[] = []
-
-    for (const file of files) {
-      if (options.accept !== undefined && !matchesAccept(file, options.accept)) rejected.push({ file, rejection: { code: 'type', message: 'Files of this type are not accepted.', params: { type: file.type, accept: options.accept, name: file.name } } })
-      else if (options.multiple === false && accepted.length >= 1) rejected.push({ file, rejection: { code: 'too-many', message: 'Only one file is allowed.', params: { max: 1 } } })
-      else accepted.push(file)
-    }
-    if (rejected.length > 0) options.onReject?.(rejected)
-    if (accepted.length > 0) options.onDrop?.(accepted)
-  }
-
   const dropProps: Record<string, unknown> = {
     onDragEnter(e: DragEvent) {
       if (options.disabled === true || !hasFiles(e)) return
@@ -134,7 +140,7 @@ export function useFileDrop(options: FileDropOptions = {}): FileDrop {
       if (options.disabled === true || !hasFiles(e)) return
       e.preventDefault()
       reset()
-      collectDropped(e.dataTransfer, { directories: options.directories !== false }).then(take, (error: unknown) => {
+      collectDropped(e.dataTransfer, { directories: options.directories !== false }).then((files) => take(files, options), (error: unknown) => {
         if (process.env.NODE_ENV !== 'production') {
           // oxlint-disable-next-line no-console
           console.error('[Pyreon] useFileDrop: the dropped files could not be read', error)
@@ -147,21 +153,27 @@ export function useFileDrop(options: FileDropOptions = {}): FileDrop {
     get 'data-drop-valid'() {
       return valid() === null ? undefined : String(valid())
     },
-    ...(options.paste === true
-      ? {
-          onPaste(e: ClipboardEvent) {
-            if (options.disabled === true) return
-            const files = collectPasted(e.clipboardData)
+  }
+  const onPaste = (e: ClipboardEvent): void => {
+    if (options.disabled === true) return
+    const files = collectPasted(e.clipboardData)
 
-            if (files.length === 0) return
-            e.preventDefault()
-            take(files)
-          },
-        }
-      : {}),
+    if (files.length === 0) return
+    e.preventDefault()
+    take(files, options)
   }
 
   getCurrentScope()?.add(reset)
 
-  return { isOver: () => over(), isValid: () => valid(), dropProps, dispose: reset }
+  return {
+    isOver: () => over(),
+    isValid: () => valid(),
+    get dropProps() {
+      if (options.paste === true) dropProps.onPaste = onPaste
+      else delete dropProps.onPaste
+
+      return dropProps
+    },
+    dispose: reset,
+  }
 }

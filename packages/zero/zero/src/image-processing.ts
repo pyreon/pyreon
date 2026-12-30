@@ -12,18 +12,11 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { drawPicture } from './draw-svg'
 import type { ImageFormat, ImageQuality, PlaceholderStrategy, ProcessedImage } from './image-plugin'
+import { drawWithSharp, loadSharp, type Sharp } from './sharp'
 import { writeFileAtomic } from './ssr-build-shared'
 
-let sharpWarned = false
-
-function warnSharpMissing() {
-  if (sharpWarned) return
-  sharpWarned = true
-  // oxlint-disable-next-line no-console
-  console.warn(
-    '\n[Pyreon] sharp not installed — images will not be optimized. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
-  )
-}
+/** What a project without a working sharp goes without. */
+const NOT_OPTIMIZED = 'images will not be optimized'
 
 /**
  * Validate the configured {@link PlaceholderStrategy}. An untyped (JS) config
@@ -133,7 +126,7 @@ export async function processImage(
   const input = await readFile(absPath)
   const metadata = imageMetadataFromBuffer(input, extname(absPath))
   const name = basename(absPath, extname(absPath))
-  const sharp = await loadSharp()
+  const sharp = await loadSharp(NOT_OPTIMIZED)
   const encoderId = sharp ? `vips-${sharp.versions.vips}` : 'copy'
   const inputHash = createHash('sha256').update(input).digest('hex')
 
@@ -236,18 +229,6 @@ async function cachedEncode(
   }
 
   return bytes
-}
-
-type Sharp = (typeof import('sharp'))['default']
-
-async function loadSharp(): Promise<Sharp | null> {
-  try {
-    const m = await import('sharp')
-    return (m.default ?? m) as Sharp
-  } catch {
-    warnSharpMissing()
-    return null
-  }
 }
 
 export interface ImageMetadata {
@@ -371,20 +352,18 @@ async function encodeVariant(
  * Generate a tiny blur placeholder as a base64 data URI.
  */
 async function generateBlurPlaceholder(input: string, size: number): Promise<string> {
-  try {
-    const sharp = await import('sharp').then((m) => m.default ?? m)
+  const placeholder = await drawWithSharp(NOT_OPTIMIZED, `the placeholder of ${input}`, async (sharp) => {
     const buffer = await drawPicture(sharp, input, () =>
       sharp(input).resize(size, size, { fit: 'inside' }).blur(2).webp({ quality: 20 }).toBuffer(),
     )
 
     return `data:image/webp;base64,${buffer.toString('base64')}`
-  } catch {
-    // sharp not available — return a transparent placeholder
-    return TRANSPARENT_PLACEHOLDER
-  }
+  })
+
+  return placeholder ?? TRANSPARENT_PLACEHOLDER
 }
 
-/** 1×1 transparent SVG — the no-sharp fallback for every strategy. */
+/** 1×1 transparent SVG — what every strategy falls back to. */
 const TRANSPARENT_PLACEHOLDER =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'%3E%3C/svg%3E"
 
@@ -439,8 +418,7 @@ export async function generatePlaceholder(
  * colour instead of a blurry preview of the content.
  */
 async function generateColorPlaceholder(input: string): Promise<string> {
-  try {
-    const sharp = await import('sharp').then((m) => m.default ?? m)
+  const placeholder = await drawWithSharp(NOT_OPTIMIZED, `the placeholder of ${input}`, async (sharp) => {
     const { dominant } = await drawPicture(sharp, input, () => sharp(input).stats())
     const hex =
       '#' +
@@ -455,8 +433,7 @@ async function generateColorPlaceholder(input: string): Promise<string> {
       `<rect width='1' height='1' fill='${hex}'/></svg>`
 
     return `data:image/svg+xml,${encodeURIComponent(svg)}`
-  } catch {
-    // sharp not available — transparent fallback (same as the blur path).
-    return TRANSPARENT_PLACEHOLDER
-  }
+  })
+
+  return placeholder ?? TRANSPARENT_PLACEHOLDER
 }

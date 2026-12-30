@@ -928,6 +928,18 @@ export class StyleSheet {
         "'content-visibility: auto' without 'contain-intrinsic-size' — the browser estimates the off-screen box height then corrects it on render, shifting content below (CLS). Add 'contain-intrinsic-size: auto <height>'",
       )
     }
+    // At-rules that count only at the top level of a stylesheet, at the start of a statement.
+    const ignored =
+      /(?:^|[;{}])\s*@((?:-\w+-)?keyframes|font-face|property|counter-style|font-feature-values|font-palette-values|position-try|view-transition|page|import|namespace)(?![\w-])/i.exec(
+        cssText,
+      )?.[1]
+    if (ignored) {
+      found.push(
+        ignored.endsWith('keyframes')
+          ? `'@${ignored}', which browsers ignore inside the rule of a component — make the animation with keyframes\`…\` and write its result into 'animation'`
+          : `'@${ignored}', which browsers ignore inside the rule of a component — write it in createGlobalStyle\`…\``,
+      )
+    }
     if (found.length === 0) return
     const key = `${found.join('|')}::${cssText.slice(0, 120)}`
     if (this.warnedInvalidCss.has(key)) return

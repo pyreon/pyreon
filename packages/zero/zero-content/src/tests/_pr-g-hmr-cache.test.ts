@@ -79,6 +79,13 @@ describe('PR-G — C3 — per-component virtual sub-modules', () => {
     )
   })
 
+  it('the module of the <Playground>, which has text fields, asks in the browser to keep what a visitor typed', () => {
+    const call = "import { trackVisitorChanges } from '@pyreon/runtime-dom'\ntrackVisitorChanges()"
+    expect(renderPerComponentVirtual('Playground')).toContain(call)
+    expect(renderPerComponentVirtual('Playground', true)).not.toContain('trackVisitorChanges')
+    expect(renderPerComponentVirtual('Callout')).not.toContain('trackVisitorChanges')
+  })
+
   it('renderPerComponentVirtual emits a thin re-export of the barrel binding', () => {
     const body = renderPerComponentVirtual('Callout')
     // Source-of-identity is the barrel — preserves the scanner's

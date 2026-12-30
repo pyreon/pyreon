@@ -30,6 +30,8 @@
 // ============================================================================
 
 import {
+  madeIdentifier,
+  namedTag,
   isCanonicalPrimitive,
   isStyleBasePrimitive,
   DEFAULT_THEME,
@@ -143,8 +145,9 @@ export function parseRocketstyleDefn(
   }
 
   // Head must be the CURRIED `rocketstyle(cfg)({ name, component: Prim })`.
-  const prim = readCurriedPrimitive(cur, factory)
-  if (prim === null) return null // not a rocketstyle-over-anything chain
+  const component = readCurriedPrimitive(cur, factory)
+  if (component === undefined) return null // not a rocketstyle-over-anything chain
+  const prim = component.tag
   if (!isCanonicalPrimitive(prim) && !isStyleBasePrimitive(prim)) {
     warnings.push(
       `rocketstyle(...)({ component: ${prim} }) on '${name}': only a CANONICAL @pyreon/primitives ` +
@@ -174,27 +177,29 @@ export function parseRocketstyleDefn(
     )
   }
   const extra = unlowered.length > 0 ? { unlowered: unlowered.flatMap((u) => u.props) } : {}
-  if (Object.keys(pressed).length === 0) return { name, tag: prim, base, dims, ...extra }
+  if (Object.keys(pressed).length === 0) return { name, ...component, base, dims, ...extra }
   if (!PRESSABLE_BASES.has(prim)) {
     warnings.push(
       `rocketstyle(...) '${name}': an active/pressed style only lowers on a pressable base (Button or Press) — ` +
         `'${prim}' never receives a press on native, so the pressed style was dropped. On the web a non-interactive ` +
         `element only matches :active while the pointer is held on it.`,
     )
-    return { name, tag: prim, base, dims, ...extra }
+
+    return { name, ...component, base, dims, ...extra }
   }
-  return { name, tag: prim, base, dims, pressed, ...extra }
+
+  return { name, ...component, base, dims, pressed, ...extra }
 }
 
 /**
  * The chain head is `rocketstyle(cfg)({ name, component: Prim })` — a call whose
  * callee is ITSELF a `rocketstyle(...)` call (the curry). Read the canonical
  * primitive identifier from the inner config object's `component` field.
- * Returns null if the head isn't a rocketstyle curry.
+ * Returns undefined if the head isn't a rocketstyle curry.
  */
-function readCurriedPrimitive(head: AnyNode | undefined, factory: string): string | null {
+function readCurriedPrimitive(head: AnyNode | undefined, factory: string): ReturnType<typeof namedTag> {
   const h = unwrap(head)
-  if (!h || h.type !== 'CallExpression') return null
+  if (!h || h.type !== 'CallExpression') return undefined
   const innerCall = unwrap(h.callee)
   if (
     !innerCall ||
@@ -202,20 +207,20 @@ function readCurriedPrimitive(head: AnyNode | undefined, factory: string): strin
     unwrap(innerCall.callee)?.type !== 'Identifier' ||
     unwrap(innerCall.callee)?.name !== factory
   ) {
-    return null
+    return undefined
   }
   const cfg = unwrap((h.arguments as AnyNode[])?.[0])
-  if (!cfg || cfg.type !== 'ObjectExpression') return null
+  if (!cfg || cfg.type !== 'ObjectExpression') return undefined
   for (const p of (cfg.properties as AnyNode[]) ?? []) {
     if (p.type !== 'Property' && p.type !== 'ObjectProperty') continue
     // A COMPUTED key (`{ [component]: X }`) names whatever `component` holds at runtime, not "component".
     if ((!p.computed && p.key?.name === 'component') || p.key?.value === 'component') {
-      const v = unwrap(p.value)
-      if (v?.type === 'Identifier') return v.name as string
-      if (v?.type === 'Literal' && typeof v.value === 'string') return v.value as string
+      const named = namedTag(unwrap(p.value))
+      if (named !== undefined) return named
     }
   }
-  return null
+
+  return undefined
 }
 
 /** A dimension arg — `{ primary: {…}, danger: {…} }` or `(t) => ({ … })` —
@@ -498,7 +503,7 @@ export function resolveRocketstyleUseSite(
     }
     return {
       kind: 'ternary',
-      cond: { kind: 'identifier', name: PRESSED_STATE_IDENT },
+      cond: madeIdentifier(PRESSED_STATE_IDENT),
       // `then` is the shared ternary IR branch, not a Promise method.
       // oxlint-disable-next-line unicorn/no-thenable
       then: toStyleObject(pressedFields),

@@ -3,9 +3,10 @@
  * Class components. The expected texts are what React 19.3.1 and Preact 11.3 do
  * with the same code: the cases ran against both.
  */
-import { type ComponentFn, nativeCompat, provide, registerErrorHandler, type VNodeChild } from '@pyreon/core'
+import { type ComponentFn, h as pyreonH, nativeCompat, provide, registerErrorHandler, type VNodeChild } from '@pyreon/core'
 import { ErrorBoundaryContext } from '@pyreon/core/internal'
-import { _markFlowControl } from '@pyreon/reactivity/internal'
+import { signal } from '@pyreon/reactivity'
+import { _b, _markFlowControl } from '@pyreon/reactivity/internal'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spyOnErrors } from '../reported-errors'
 import type { CompatLayer } from './layer'
@@ -413,6 +414,19 @@ export function classCases(layer: CompatLayer): void {
 
       await act(() => near.setState({ error: null }))
       expect(html()).toBe('<u>stays</u><i>fine</i>')
+    })
+
+    it('of an update in a component of Pyreon, on a page without an <ErrorBoundary>', async () => {
+      // As on a page just loaded: no boundary of an earlier case has asked for it.
+      _b.x = null
+      const bad = signal(false)
+      const text = () => (bad() ? broken('no') : 'fine')
+      const Native = nativeCompat(() => pyreonH('i', null, text))
+      await show([() => h(Takes, { name: 'near', children: h(Native) })])
+      expect(html()).toBe('<i>fine</i>')
+      await act(() => bad.set(true))
+      expect(html()).toBe('<b>near: no</b>')
+      expect(page.log).toEqual(['near caught no'])
     })
 
     it('of the cleanup of a component that goes', async () => {

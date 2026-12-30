@@ -43,12 +43,14 @@ import {
   _tpl,
   hydrateRoot,
   mount,
+  trackVisitorChanges,
 } from '../index'
 import { disableHydrationWarnings } from '../hydration-debug'
 import { bindPolymorphicText } from '../mount'
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 const RUNTIME_DEPS = {
+  _$trackVisitorChanges: trackVisitorChanges,
   _dispose2,
   _dispose3,
   _dispose4,

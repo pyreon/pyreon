@@ -19,6 +19,7 @@
 //   - when the block returns a value and no JSX (a view-returning block is a view builder, lowered by `planViewBlock`).
 // Everything else keeps the arrow, and the emitters' accessor unwrap names it (`blockAccessorWarning`) instead of
 // emitting the sentinel in silence.
+import { madeIdentifier } from './binding'
 import { isCanonicalPrimitive } from './canonical-primitives'
 import type { ChildIR, DeclIR, ExprIR, StatementIR, TypeIR } from './types'
 
@@ -181,7 +182,7 @@ export function liftBlockAccessors(decls: DeclIR[], returnExpr: ExprIR): ExprIR 
     taken.add(name)
     lifted.push({ kind: 'computed', name, body: stmts })
 
-    return { kind: 'call', callee: { kind: 'identifier', name }, args: [] }
+    return { kind: 'call', callee: madeIdentifier(name), args: [] }
   }
   const liftValue = (e: ExprIR): ExprIR | undefined => {
     const block = valueBlockOf(e) ?? invokedValueBlockOf(e)

@@ -1,4 +1,5 @@
 import { createPluginScope } from '../plugin-scope'
+import { madeElement, madeIdentifier } from '../binding'
 import { describe, expect, it } from 'vitest'
 import { chartsPlugin, transform } from './charts-plugin'
 import { coolgridPlugin, elementsPlugin } from './first-party-plugins'
@@ -168,7 +169,7 @@ export function App() { return (<Panel><Text>Hi</Text></Panel>) }`,
 })
 
 describe('EmitContext', () => {
-  const el: JsxElementIR = { kind: 'jsx-element', tag: 'X', attrs: [], children: [] }
+  const el: JsxElementIR = madeElement('X', [], [])
   const calls: string[] = []
   const backend: EmitContextBackend = {
     emit: (e, indent) => {
@@ -212,8 +213,8 @@ describe('EmitContext', () => {
     expect(ctx.stringAttr(el, 's', 8)).toBe('s@8')
     expect(ctx.stringAttr(el, 'none')).toBeUndefined()
     expect(ctx.layoutModifiers(el)).toBe('.m()')
-    expect(ctx.action({ kind: 'identifier', name: 'h' })).toBe('act@4')
-    expect(ctx.action({ kind: 'identifier', name: 'h' }, 2)).toBe('act@2')
+    expect(ctx.action(madeIdentifier('h'))).toBe('act@4')
+    expect(ctx.action(madeIdentifier('h'), 2)).toBe('act@2')
     expect(ctx.constExpr('K')).toEqual({ kind: 'literal', value: 1 })
     expect(ctx.constExpr('nope')).toBeUndefined()
     expect(ctx.colorScope<{ mode: string }>()?.mode).toBe('dark')

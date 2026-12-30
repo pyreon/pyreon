@@ -2,7 +2,8 @@
  * The doc-claims gate rejects a message about a missing package that only fits
  * Bun: `-d` means "development dependency" in Bun alone (npm and yarn 1 wrote
  * the package to `dependencies`), a remark behind a command that is pasted
- * breaks it, and "Install it: bun add x" is no help in an npm project.
+ * breaks it, and "Install it: bun add x" is no help in an npm project. Nor does
+ * it pass one that calls every failure to load a package "not installed".
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -44,6 +45,11 @@ describe('install hints in published source', () => {
     ['a remark behind a pasted command', "const m = 'needs Vite:\\n  bun add -D vite (or npm/pnpm/yarn)'", ['not-pasteable']],
     ['the same with the command on its own source line', "const m = 'needs Vite:\\n' +\n  '  bun add -D vite (or npm)\\n'", ['not-pasteable']],
     ['a template', 'const m = `Install it: bun add ${name}`', ['bun-only']],
+    [
+      'a catch that does not look at the error',
+      "try {\n  await import('sharp')\n} catch {\n  throw new Error('sharp is not installed: bun add sharp (or npm/pnpm/yarn)')\n}",
+      ['hides-error'],
+    ],
   ])('reports %s', (_name, body, codes) => {
     expect(found(body)).toEqual(codes)
   })
@@ -52,6 +58,10 @@ describe('install hints in published source', () => {
     ['one line that names the others', "const m = 'Install it: bun add -D sharp (or npm/pnpm/yarn)'"],
     ['a sentence before the command', "const m = 'needs Vite (with Bun here; npm, pnpm and yarn work too):\\n' +\n  '    bun add -D vite\\n\\n' +\n  '  (`scan` works without it.)'"],
     ['a remark on the next line of the same string', "const m = 'npm works too:\\n\\n    bun add -D playwright-core\\n\\n  (`playwright` works too.)'"],
+    [
+      'a catch that asks what failed',
+      "try {\n  await import('sharp')\n} catch (error) {\n  if (!isPackageMissing(error, 'sharp')) throw error\n  throw new Error('Install it: bun add sharp (or npm/pnpm/yarn)', { cause: error })\n}",
+    ],
     ['a comment', '// bun add -d vite\nexport const a = 1'],
     ['a package whose name has a -d in it', "const m = 'Install it: bun add x-d y (or npm/pnpm/yarn)'"],
     ['the flag of another command', "const m = 'run npm install, then docker run -d x && npm install y; tar -d'"],

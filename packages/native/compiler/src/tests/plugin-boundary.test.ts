@@ -32,6 +32,16 @@ it('loads every published first-party native plugin in the shared corpus catalog
   )
 })
 
+/** A call of the platform's own copy: it leaves out what a node keeps under a symbol key, so a name loses what it stands for. */
+const PLAIN_COPY = /(?<![\w$.])(?:globalThis\.)?structuredClone\s*\(/
+
+it('the compiler copies IR with `cloneIr` alone', () => {
+  const src = resolve(import.meta.dirname, '..')
+  const files = sources(src).filter((file) => !file.startsWith(join(src, 'tests')))
+  expect(files.length).toBeGreaterThan(100)
+  expect(files.filter((file) => PLAIN_COPY.test(readFileSync(file, 'utf8'))).map((file) => file.slice(src.length + 1))).toEqual(['source-location.ts'])
+})
+
 describe.each(owners)('$name package-owned tooling boundary', ({ root, manifest, name }) => {
   const entry = join(root, 'src/native-plugin.ts')
   const directory = join(root, 'src/native-plugin')
@@ -51,6 +61,7 @@ describe.each(owners)('$name package-owned tooling boundary', ({ root, manifest,
       /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"]@pyreon\/native-compiler(?:\/([^'"]*))?['"]/g,
     ))
       expect(match[1], `${file}: ${match[0]}`).toBe('plugin-api')
+    expect(source, file).not.toMatch(PLAIN_COPY)
     expect(source, file).not.toMatch(
       /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"](?:\.\.\/)+native\/compiler\//,
     )

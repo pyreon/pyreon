@@ -317,7 +317,7 @@ type RouteRecord<TPath extends string = string> = {
 | `staleWhileRevalidate` | `boolean` | When true, show cached loader data immediately and revalidate in the background |
 | `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: path + params + the checked `search`; on a route without one, path + params + the whole query; with `createRouter({ loaderKeys: queryReadKeys() })`, path + params + the raw values of the query parameters the loader READ on its last run |
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
-| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches render errors; a server render that shows it answers HTTP 500) |
+| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches errors of the page, while it renders and in later updates; a server render that shows it answers HTTP 500) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
 | `pendingComponent` | `ComponentFn` | Component shown on the first page of an app while its loader is running. See [Pending Components](#pending-components) |
 | `pendingMs` | `number` | Delay in ms before showing `pendingComponent` (default `0`) — prevents flash on fast loaders |
@@ -1125,7 +1125,7 @@ const CardLink = (props: LinkProps) => {
 | `isInternal()`, `isActive()`, `isExactActive()` | does the router handle the link, and is the current page at or below it / exactly it |
 | `navigate(e)` | click handler: runs `props.onClick`, then navigates unless the browser should |
 | `prefetch()` | prefetches now; does nothing with `prefetch="none"` |
-| `ref` | put it on the root element: `prefetch="viewport"` watches that element |
+| `ref` | put it on the root element: `prefetch="viewport"` watches that element, and `props.ref` gets it (since 0.62) |
 
 Pass `props` itself, not a copy: a reactive `to` is read on every use.
 
@@ -1436,6 +1436,8 @@ function EditorPage() {
 
 Returns an unregister function. Automatically cleaned up on component unmount.
 
+A navigation asks every call of `onBeforeRouteLeave` on the page once. Since 0.62 that also holds in a component of a compat layer (React, Preact, Vue, Solid, Svelte) whose body runs again meanwhile: the guard stays registered, and the function of the last run is asked. A call that is new in that run is asked, too.
+
 ### onBeforeRouteUpdate
 
 In-component guard called when the route changes but the component is reused (e.g., `/user/1` to `/user/2`):
@@ -1696,11 +1698,13 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
 
 #### A first page that is refused
 
-`false` means "stay where you are". On the first page there is no such place, so return where to go: `'/login'`. When a guard or route middleware refuses it all the same (Since 0.62):
+`false` means "stay where you are". On the first page there is no such place, so return where to go: `'/login'`. When a guard or route middleware refuses it all the same (Since 0.63):
 
 - **Nothing is on the page yet** (a client-only app): `<RouterView>` shows the route's `errorComponent`, or a short message, inside the rest of your app.
 - **The server's HTML is on the page** (the guard refuses in the browser only): `@pyreon/zero` and `startClient` of `@pyreon/server` leave it as the server sent it. Its links and forms work as in any document. No component, effect or loader of the app runs, until a navigation has a page to show.
 - **The server refused it as well** (a 403 with your app around an empty place): the app starts and shows the `errorComponent` or the message in that place.
+
+A navigation that starts before the app has taken over the server's page, and is refused or fails, leaves that page as it is. The guards of the page are asked again, and the app starts on it as usual.
 
 It is the same when a redirect leads to a page that is refused. Development names the page in the console. `onError` is not called: a refusal is no error.
 
@@ -1828,7 +1832,7 @@ router.beforeEach(async (to, from) => {
 #### Navigation Guard Types
 
 ```ts
-type NavigationGuardResult = boolean | string | undefined
+type NavigationGuardResult = boolean | string | undefined | void
 
 type NavigationGuard = (
   to: ResolvedRoute,
@@ -2109,7 +2113,7 @@ A chain with a `hasServerMiddleware` record and no server loader makes the same 
 
 ### Compiling loaders out
 
-Defining `globalThis.__PYREON_ROUTER_LOADERS__` as `false` at build time removes the loader engine (cache, in-flight dedup, stale-while-revalidate, server-loader single-fetch) and the loader render path (pending components, link prefetch) from the bundle, about 0.9–1 KB gz. Leave it undefined and nothing changes. [@pyreon/zero](/docs/zero#router-loaders-are-compiled-out-when-unused) sets it automatically in production builds; any other Vite app can set it in `define` when none of its routes has a loader. With the flag `false`, loaders are skipped — define it only when you have none.
+Defining `globalThis.__PYREON_ROUTER_LOADERS__` as `false` at build time removes the loader engine (cache, in-flight dedup, stale-while-revalidate, server-loader single-fetch) and the loader render path (pending components, link prefetch) from the bundle, about 3.2 KB gz. Leave it undefined and nothing changes. [@pyreon/zero](/docs/zero#router-loaders-are-compiled-out-when-unused) sets it automatically in production builds; any other Vite app can set it in `define` when none of its routes has a loader. With the flag `false`, loaders are skipped — define it only when you have none.
 
 ### redirect() — control-flow from inside a loader
 
@@ -3045,7 +3049,7 @@ When navigating to a URL with a hash fragment (e.g., `/docs#installation`), the 
 
 ## Route Error Boundaries
 
-The `errorComponent` on a route record catches render errors (not just loader errors). When a route component throws during rendering, the error component is shown instead:
+The `errorComponent` on a route record catches errors of the page (not just loader errors). When a route component throws, or something on the page fails in a later update, the error component is shown instead:
 
 ```tsx
 {
@@ -3227,7 +3231,7 @@ router.push({ name: 'user', params: { id: '42' } })
 
 <APICard name="NavigationGuard" type="type" signature={"type NavigationGuard = (to: ResolvedRoute, from: ResolvedRoute) => NavigationGuardResult | Promise<NavigationGuardResult>"} description="Guard function called before navigation commits." />
 
-<APICard name="NavigationGuardResult" type="type" signature="type NavigationGuardResult = boolean | string | undefined" description="Guard return type: true/undefined to allow, false to cancel, string to redirect." />
+<APICard name="NavigationGuardResult" type="type" signature="type NavigationGuardResult = boolean | string | undefined | void" description="Guard return type: true or nothing to allow, false to cancel, string to redirect." />
 
 <APICard name="RoutePath / ExternalHref / LinkKind" type="type" signature={"type RoutePath; type ExternalHref; type LinkKind = 'internal' | 'external' | 'hash' | 'protocol' | 'unsafe'"} description="RoutePath is the union of registered route paths (string when RegisteredRoutes is not augmented); ExternalHref is the template-literal type of hrefs Link treats as external (scheme://…, mailto:, tel:, …); LinkKind is the result of classifyHref." />
 

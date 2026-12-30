@@ -1,10 +1,11 @@
 import type { VNode } from '@pyreon/core'
 import { createRef, Show } from '@pyreon/core'
-import { runUntracked, signal, watch } from '@pyreon/reactivity'
+import { computed, signal, watch } from '@pyreon/reactivity'
 import { readLive, readLiveValue } from './live-prop'
 import { showAccessorFrom } from './show-accessor'
 import type { CollapseProps, TransitionCallbacks, TransitionStage } from './types'
 import { animatedElement } from './animated-element'
+import { followShow } from './follow-show'
 import useAnimationEnd from './useAnimationEnd'
 import { useReducedMotion } from './useReducedMotion'
 
@@ -26,9 +27,9 @@ const Collapse = (props: CollapseProps): VNode | null => {
   // When appear=true and show starts true, mount but defer animation until ref is wired
   const needsAppear = appear && initialShow
   const stage = signal<TransitionStage>(initialShow ? 'entered' : 'hidden')
-  const shown = animatedElement<HTMLDivElement>(stage)
+  const { isBuilt, hide } = followShow(showAcc, stage)
+  const shown = animatedElement<HTMLDivElement>(stage, isBuilt)
   const contentRef = shown.ref
-  let isInitialMount = true
   let appearTriggered = false
 
   // Intercept ref assignment to detect when element connects and trigger appear.
@@ -51,28 +52,6 @@ const Collapse = (props: CollapseProps): VNode | null => {
     wrapperRef = proxy
   }
 
-  // State machine transitions
-  watch(
-    showAcc,
-    (showVal) => {
-      if (isInitialMount) {
-        isInitialMount = false
-        // appear case is handled by wrapperRefCallback above
-        return
-      }
-
-      // `show` is a computed boolean, so each run after the first is a change
-      // of it (see useTransitionState.ts).
-      const currentStage = runUntracked(() => stage())
-      if (showVal && (currentStage === 'hidden' || currentStage === 'leaving')) {
-        stage.set('entering')
-      } else {
-        stage.set('leaving')
-      }
-    },
-    { immediate: true },
-  )
-
   // Animate height
   watch(
     shown.stage,
@@ -94,7 +73,7 @@ const Collapse = (props: CollapseProps): VNode | null => {
           wrapper.style.height = '0px'
           wrapper.style.overflow = 'hidden'
           readLive<TransitionCallbacks['onAfterLeave']>(props, 'onAfterLeave')?.()
-          stage.set('hidden')
+          hide()
         }
 
         return
@@ -149,12 +128,13 @@ const Collapse = (props: CollapseProps): VNode | null => {
         stage.set('entered')
       } else {
         readLive<TransitionCallbacks['onAfterLeave']>(props, 'onAfterLeave')?.()
-        stage.set('hidden')
+        hide()
       }
     },
   })
 
-  const shouldRender = () => stage() !== 'hidden'
+  // A computed: the content is not built again when only the stage changes.
+  const shouldRender = computed(() => stage() !== 'hidden')
 
   return (
     <div

@@ -78,7 +78,7 @@ const InvertedSection = () => (
 | [`compose`](#compose-function) | function | Right-to-left function composition — `compose(f, g, h)(x)` is `f(g(h(x)))`. |
 | [`resolveSlot`](#resolveslot-function) | function | Resolves a slot prop (`beforeContent`, `afterContent`, `content` — the pattern `@pyreon/elements`' Element/Text/List use… |
 | [`isPyreonComponent`](#ispyreoncomponent-function) | function | Detects whether a function value is a Pyreon COMPONENT (framework-marked via `IS_ROCKETSTYLE`/`PYREON__COMPONENT`, or… |
-| [`render`](#render-function) | function | A flexible one-shot renderer used internally by the ui-system's content/slot props: primitives (string/number/boolean)… |
+| [`render`](#render-function) | function | A flexible one-shot renderer for content props: text, numbers, arrays and fragments pass through unchanged, a component… |
 | [`HTML_TAGS / HTML_TEXT_TAGS`](#html_tags-html_text_tags-constant) | constant | The two tag allowlists `@pyreon/elements`' Element/Text bases dispatch on: `HTML_TAGS` is every recognized host tag… |
 | [`resolveCssVariables`](#resolvecssvariables-function) | function | The single defaulted view of `config.cssVariables` — every CSS-variables-mode consumer (`<PyreonUI>`, rocketstyle's… |
 | [`hoistNonReactStatics`](#hoistnonreactstatics-function) | function | Copies non-framework static properties (walking the prototype chain) from `source` onto `target` — the Pyreon equivalent… |
@@ -91,7 +91,7 @@ const InvertedSection = () => (
 (props: { theme?: Theme; mode?: 'light' | 'dark' | 'system'; inversed?: boolean; children: VNodeChild }) => VNodeChild
 ```
 
-Unified provider replacing the previous theme / mode / config split (3 nested providers became 1). Accepts an enriched `theme` object (merge with defaults via `enrichTheme()`), a `mode` of `'light' | 'dark' | 'system'`, and an optional `inversed` flip. When `mode='system'`, the provider subscribes to `matchMedia('(prefers-color-scheme: dark)')` and re-resolves the mode reactively. Calls `init()` internally so consumers don\'t need to wire it up themselves. Whole-theme swaps (user-preference themes) propagate through the styler resolver and re-resolve CSS without remounting the VNode. Under `init({ cssVariables: true })` the provider additionally autogenerates CSS custom properties from the theme (unistyle\'s `themeToCssVars`), writes the `:root` block into the sheet's one root-variables slot (replaced on every theme swap, so A -&gt; B -&gt; A shows A), provides a var-leaf theme tree and writes the mode attribute to `<html>` — a dark/light flip becomes ONE attribute write (zero re-resolution, zero className churn). A NESTED provider renders a layout-neutral `display: contents` wrapper with its mode and the values of its own theme, so both hold only in its part of the page, on the server and the client; portals opened from inside it get the same wrapper.
+Unified provider replacing the previous theme / mode / config split (3 nested providers became 1). Accepts an enriched `theme` object (merge with defaults via `enrichTheme()`), a `mode` of `'light' | 'dark' | 'system'`, and an optional `inversed` flip. When `mode='system'`, the provider subscribes to `matchMedia('(prefers-color-scheme: dark)')` and re-resolves the mode reactively. Calls `init()` internally so consumers don\'t need to wire it up themselves. A new theme gives rocketstyle components new styles without a remount; a plain `styled()` component keeps the CSS it mounted with. Under `init({ cssVariables: true })` the provider additionally autogenerates CSS custom properties from the theme (unistyle\'s `themeToCssVars`), writes the `:root` block into the sheet's one root-variables slot (replaced on every theme swap, so A -&gt; B -&gt; A shows A), provides a var-leaf theme tree and writes the mode attribute to `<html>` — a dark/light flip becomes ONE attribute write (zero re-resolution, zero className churn). A NESTED provider renders a layout-neutral `display: contents` wrapper with its mode and the values of its own theme, so both hold only in its part of the page, on the server and the client; portals opened from inside it get the same wrapper.
 
 **Example**
 
@@ -382,7 +382,7 @@ isPyreonComponent(rocketstyle(Element))  // true — IS_ROCKETSTYLE marker
 render(content?: ComponentFn | string | VNodeChild | VNodeChild[] | ((props) => VNodeChild), attachProps?): VNodeChild
 ```
 
-A flexible one-shot renderer used internally by the ui-system's content/slot props: primitives (string/number/boolean) and arrays pass through unchanged, a component function is mounted via `h(content, attachProps)`, a render-prop function is called with `attachProps`, and an already-built VNode passes through. `key` is stripped out of `attachProps` before mounting (it's a VNode reconciliation concept, not a component prop, and passing it through triggers a JSX runtime warning).
+A flexible one-shot renderer for content props: text, numbers, arrays and fragments pass through unchanged, a component function is mounted via `h(content, attachProps)`, a render-prop function is called with `attachProps`, and an element gets `attachProps` as well. What the element sets itself stays: the classes are joined, the styles are merged with its own value on top, and both refs and both handlers of an event are called, its own first. That holds for an element of `h()`, for a compiled one, and on the server. `null`, `undefined`, `false` and `''` give `null`. `key` is stripped out of `attachProps` before mounting (it's a VNode reconciliation concept, not a component prop, and passing it through triggers a JSX runtime warning).
 
 **Example**
 
@@ -393,6 +393,7 @@ const SaveIcon = (props: { size: number }) => <svg width={props.size} />
 
 render('Save') // text and arrays pass through
 render(SaveIcon, { size: 16 }) // a component gets the props
+render(<b class="own">x</b>, { class: 'hot' }) // <b class="own hot">x</b>
 ```
 
 **Common mistakes**

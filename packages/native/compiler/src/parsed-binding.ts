@@ -1,0 +1,54 @@
+/**
+ * What a name of the parsed file stands for, read off its node. The parser and the plugins ask here. `ParsedNames`
+ * (`binding-resolve.ts`) left the place of each name, and it knows the other files; this module loads none of that, because
+ * the entry for plugins (`plugin-api.ts`) works without Node.
+ */
+import { type Binding, BOUND, bindingOf, madeIdentifier } from './binding'
+import type { ParsedNames } from './binding-resolve'
+import type { Declaration } from './name-table'
+
+// oxc's ESTree output, read structurally.
+// oxlint-disable-next-line typescript/no-explicit-any
+type Node = any
+
+/** What the parser is told about one name of the file. */
+export interface NamePlace {
+  readonly names: ParsedNames
+  /** As the parsed text spells it: later steps rename the node itself. */
+  readonly name: string
+  readonly offset: number
+  readonly declaration: Declaration | null
+}
+
+/** A name that a step of the compiler put into the parsed file has a binding and no place. */
+export type Place = NamePlace | { readonly made: Binding }
+
+/** The key of a parsed name's place. A copy of the node has it too. */
+export const PLACE: unique symbol = Symbol.for('pyreon.native.place')
+
+export const placeOf = (node: object | undefined): Place | undefined => (node as { [PLACE]?: Place } | undefined)?.[PLACE]
+
+/** What the parsed name `node` stands for. It is `undefined` when a step of the compiler left a name without saying what it is. */
+export function parsedBinding(node: object | undefined): Binding | undefined {
+  const place = placeOf(node)
+  if (place === undefined) return undefined
+
+  return 'made' in place ? place.made : place.names.bindingAt(place)
+}
+
+/** The component that `component: Stack` or `styled(Stack)` names, as the tag of the elements made for it. A string names an element of the compiler. */
+export function namedTag(node: Node): { readonly tag: string; readonly [BOUND]: Binding | undefined } | undefined {
+  if (node?.type === 'Identifier') return { tag: node.name, [BOUND]: parsedBinding(node) }
+
+  return node?.type === 'Literal' && typeof node.value === 'string' ? { tag: node.value, [BOUND]: bindingOf(madeIdentifier(node.value)) } : undefined
+}
+
+/** Give `node`, which a step of the compiler puts in the place of the name `from`, what that one stands for. */
+export function inPlaceOf<T extends object>(node: T, from: object, name: string): T {
+  const place = placeOf(from)
+
+  return place === undefined ? node : { ...node, [PLACE]: 'made' in place ? place : { ...place, name } }
+}
+
+/** A name that a step of the compiler puts into the parsed file, for the parser to read. */
+export const madeName = (name: string): Node => ({ type: 'Identifier', name, [PLACE]: { made: bindingOf(madeIdentifier(name)) } })

@@ -77,7 +77,7 @@
   "peerDependencies": {
     "@pyreon/core": "workspace:*",
     "@pyreon/native-compiler": "workspace:^",
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/runtime-dom": "workspace:*"
   },
   "peerDependenciesMeta": {

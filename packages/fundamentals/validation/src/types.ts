@@ -86,7 +86,7 @@ export interface FieldIssue {
  * form.register('invalid') // ❌ Type error!
  * ```
  */
-export interface TypedSchemaAdapter<TValues extends Record<string, unknown>> {
+export interface TypedSchemaAdapter<TValues extends object> {
   /** Brand type for type extraction — not used at runtime. */
   readonly _infer: TValues
   /** The actual schema validator function. */
@@ -132,7 +132,7 @@ export type ParseResult<T> =
  * A generic schema adapter transforms library-specific parse results
  * into a flat record of field → error message.
  */
-export type SchemaAdapter<TSchema> = <TValues extends Record<string, unknown>>(
+export type SchemaAdapter<TSchema> = <TValues extends object>(
   schema: TSchema,
 ) => SchemaValidateFn<TValues>
 

@@ -8,18 +8,8 @@
 import { join } from 'node:path'
 import { inTurn } from './draw-svg'
 import type { OgImageLayer, OgImageTemplate } from './og-image'
+import { drawWithSharp } from './sharp'
 import { escapeXml } from './xml'
-
-let sharpWarned = false
-
-function warnSharpMissing() {
-  if (sharpWarned) return
-  sharpWarned = true
-  // oxlint-disable-next-line no-console
-  console.warn(
-    '\n[Pyreon] sharp not installed — OG images will not be generated. Install for full support: bun add -D sharp (or npm/pnpm/yarn)\n',
-  )
-}
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -116,41 +106,24 @@ export async function renderOgImage(
   locale: string,
   rootDir: string,
 ): Promise<Uint8Array | null> {
-  try {
-    const sharp = await import('sharp').then((m) => m.default ?? m)
+  return await drawWithSharp('OG images will not be generated', `the OG image "${template.name}"`, async (sharp) => {
     const width = template.width ?? 1200
     const height = template.height ?? 630
+    const { background } = template
 
-    let pipeline: any
-    if (typeof template.background === 'string') {
-      const bgPath = join(rootDir, template.background)
-      pipeline = sharp(bgPath).resize(width, height, { fit: 'cover' })
-    } else {
-      pipeline = (sharp as any)({
-        create: {
-          width,
-          height,
-          channels: 4,
-          background: template.background.color,
-        },
-      })
-    }
+    let pipeline =
+      typeof background === 'string'
+        ? sharp(join(rootDir, background)).resize(width, height, { fit: 'cover' })
+        : sharp({ create: { width, height, channels: 4, background: background.color } })
 
     // Overlay text layers if any
     if (template.layers && template.layers.length > 0) {
       const svgOverlay = buildTextOverlaySvg(template.layers, width, height, locale)
-      pipeline = pipeline.composite([{
-        input: Buffer.from(svgOverlay),
-        top: 0,
-        left: 0,
-      }])
+      pipeline = pipeline.composite([{ input: Buffer.from(svgOverlay), top: 0, left: 0 }])
     }
     pipeline = template.format === 'jpeg' ? pipeline.jpeg({ quality: template.quality ?? 90 }) : pipeline.png()
 
     // The text is an SVG, and the background may be one.
     return await inTurn(() => pipeline.toBuffer())
-  } catch {
-    warnSharpMissing()
-    return null
-  }
+  })
 }

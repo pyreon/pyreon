@@ -1,6 +1,7 @@
 import { sanitizeHref, sanitizeImageSrc, sanitizeXmlColor } from '../sanitize'
 import type { DocNode, DocumentRenderer, RenderOptions, DocTableColumn } from '../types'
 import { getTextContent, imagePlaceholderText, warnUnknownNodeType } from '../nodes'
+import { loadLibrary } from './library'
 
 /** `{ hyperlink }` for an allowed href, nothing for a rejected one (see the link case). */
 function hyperlinkFor(href: unknown): { hyperlink?: { url: string } } {
@@ -350,14 +351,7 @@ function processSlide(pageNode: DocNode, pptx: PptxGen): void {
 
 export const pptxRenderer: DocumentRenderer = {
   async render(node: DocNode, _options?: RenderOptions): Promise<Uint8Array> {
-    let PptxGenJS: any
-    try {
-      PptxGenJS = await import('pptxgenjs')
-    } catch {
-      throw new Error(
-        '[@pyreon/document] PPTX renderer requires "pptxgenjs" package. Install it: bun add pptxgenjs (or npm/pnpm/yarn)',
-      )
-    }
+    const PptxGenJS: any = await loadLibrary('PPTX', 'pptxgenjs', () => import('pptxgenjs'))
     // pptxgenjs always ships a `.default` ESM interop export, so the
     // `?? PptxGenJS` right side is defensive for a hypothetical
     // CJS-without-default build — unreachable with the real dependency.

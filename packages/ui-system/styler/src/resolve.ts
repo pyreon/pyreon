@@ -4,6 +4,7 @@
  * primitive values.
  */
 
+import type { KeyframesResult } from './keyframes'
 import type { DefaultTheme } from './theme-context'
 
 // Dev-time counter sink — populated by `@pyreon/perf-harness` on install().
@@ -31,6 +32,7 @@ export type Interpolation<P extends object = Record<string, unknown>> =
   | null
   | undefined
   | CSSResult
+  | KeyframesResult
   | Interpolation<P>[]
   | ((props: StyledProps<P>) => Interpolation<P>)
 

@@ -13,6 +13,7 @@
 // an info toast.
 
 import {
+  madeName,
   hasDynamicKey,
   staticPropKey,
   type CallExprRecognizer,
@@ -157,7 +158,7 @@ const recognizeToast: CallExprRecognizer = (site, ctx) => {
           description = ctx.expr(val)
         }
       } else if (key === 'action') {
-        action = readAction(val, ctx, c?.type === 'Identifier' ? (c.name as string) : (c.object.name as string))
+        action = readAction(val, ctx, c?.type === 'Identifier' ? c : c.object)
       } else if (key === 'onDismiss') {
         onDismiss = readOnDismiss(prop, ctx)
       } else if (key !== undefined && Object.hasOwn(UNLOWERED_OPTIONS, key)) {
@@ -201,7 +202,7 @@ const recognizeToast: CallExprRecognizer = (site, ctx) => {
 function readAction(
   val: AnyNode | undefined,
   ctx: Parameters<CallExprRecognizer>[1],
-  toastName: string,
+  toast: AnyNode,
 ): { label: ReturnType<typeof ctx.expr>; handler: ReturnType<typeof ctx.expr>; context: boolean } | undefined {
   const drop = (why: string): undefined => {
     ctx.report(`toast() \`action\` ${why} — the action button is DROPPED on iOS/Android (the toast itself still shows).`)
@@ -223,7 +224,7 @@ function readAction(
   const fn = onClick.type === 'Property' ? onClick.value : onClick
   const params = fn?.params as AnyNode[] | undefined
   if ((params?.length ?? 0) === 0) return { label: ctx.expr(label), handler: ctx.expr(fn), context: false }
-  const withContext = contextHandler(fn, toastName)
+  const withContext = contextHandler(fn, toast)
   if (typeof withContext === 'string') return drop(withContext)
 
   return { label: ctx.expr(label), handler: ctx.expr(withContext), context: true }
@@ -238,13 +239,13 @@ const CONTEXT_ID = '__pyToastId'
  * lowers through the ordinary expression path — `toast.dismiss` included.
  * Only the AST is rewritten.
  */
-function contextHandler(fn: AnyNode, toastName: string): AnyNode | string {
+function contextHandler(fn: AnyNode, toast: AnyNode): AnyNode | string {
   const params = fn.params as AnyNode[]
   if (params.length > 1) return '`onClick` takes one `{ id, dismiss }` context, not several parameters'
   const param = params[0]
-  const at = (node: AnyNode, extra: AnyNode): AnyNode => ({ start: node.start, end: node.end, ...extra })
-  const ident = (node: AnyNode, name: string): AnyNode => at(node, { type: 'Identifier', name })
-  // `<toast>.dismiss(<idName>)`
+  const at = (node: AnyNode, made: AnyNode): AnyNode => ({ ...made, start: node.start, end: node.end })
+  const ident = (node: AnyNode, name: string): AnyNode => at(node, madeName(name))
+  // `<toast>.dismiss(<idName>)`: `toast` is the name in the call that shows it.
   const dismissCall = (node: AnyNode, idName: string): AnyNode =>
     at(node, {
       type: 'CallExpression',
@@ -254,7 +255,7 @@ function contextHandler(fn: AnyNode, toastName: string): AnyNode | string {
         type: 'MemberExpression',
         computed: false,
         optional: false,
-        object: ident(node, toastName),
+        object: at(node, toast),
         property: ident(node, 'dismiss'),
       }),
     })
@@ -278,7 +279,7 @@ function contextHandler(fn: AnyNode, toastName: string): AnyNode | string {
       }
       if (isId(node)) return ident(node, idName)
       if (node.type === 'Identifier' && names.has(node.name as string)) leaked = node.name as string
-      const out: AnyNode = {}
+      const out: AnyNode = { ...node }
       for (const [k, v] of Object.entries(node)) out[k] = k === 'parent' ? v : walk(v)
 
       return out

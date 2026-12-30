@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test'
+import { waitForHydration } from './hydration-barrier'
 import { portalPageSpecs } from './portal-page.shared'
 
 /**
  * SSG subpath / base-path runtime gate (PR E).
  *
  * Targets `examples/fixtures/ssr-showcase` BUILT under `vite.config.subpath.ts`
- * (with `zero({ base: '/blog/' })`) and SERVED via `vite preview` at
+ * (with Vite's `base: '/blog/'`) and SERVED via `vite preview` at
  * `http://localhost:5198` — config in `e2e-configs/ssg-subpath.config.ts`.
  *
  * Companion to the build-artifact gate `verify-modes ssr-showcase ×
@@ -37,8 +38,8 @@ import { portalPageSpecs } from './portal-page.shared'
  *      the prerendered about page, and an unknown path is the 404 page
  *      with status 404, as on a static host (`static-preview.ts`).
  *
- * Bisect targets: removing the `base: config.base` line from
- * `vite-plugin.ts:config()` breaks asset URL prefixing → spec #2 fails.
+ * Bisect targets: writing `__ZERO_BASE__` only into the config's own `define`
+ * (`define-constants.ts`) leaves the browser without the base → #1, #3 fail.
  * Removing the `base: __ssgBase` forward in `ssg-plugin.ts`'s
  * SSR_ENTRY_SOURCE breaks Link href prefixing → spec #3 fails on
  * the URL assertion.
@@ -141,7 +142,12 @@ test.describe('SSG subpath / base-path runtime', () => {
     expect(about.status()).toBe(200)
     expect(await about.text()).toContain('data-testid="about-page"')
 
+    // The page stays when the app has started, and after a reload.
     await page.goto('/blog/about')
+    await waitForHydration(page)
+    await expect(page.getByTestId('about-page')).toBeVisible()
+    await page.reload()
+    await waitForHydration(page)
     await expect(page.getByTestId('about-page')).toBeVisible()
     expect(errors).toEqual([])
 

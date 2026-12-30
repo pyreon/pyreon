@@ -23,7 +23,8 @@ import {
   Portal,
   splitProps,
 } from '@pyreon/core'
-import { render } from '@pyreon/ui-core'
+import { signal } from '@pyreon/reactivity'
+import { renderChild, renderPlain, withAttributes } from '@pyreon/ui-core/internal'
 import { PKG_NAME } from '../constants'
 import type { Content, PyreonComponent } from '../types'
 import { hasGetterProps } from '../utils'
@@ -40,26 +41,34 @@ type AlignY = 'bottom' | 'top' | 'center'
 // renderer prop types omitted `ref`, forcing consumers to `any`-cast it).
 type OverlayRef = (node: HTMLElement | null) => void
 
-type TriggerRenderer = (
-  props: Partial<{
-    ref: OverlayRef
-    active: boolean
-    showContent: () => void
-    hideContent: () => void
-  }>,
-) => VNodeChild
+/** What `trigger` gets. `active` and `aria-expanded` change while it is on the page: read them in a function. */
+export type TriggerProps = Partial<{
+  ref: OverlayRef
+  active: boolean
+  showContent: () => void
+  hideContent: () => void
+  'aria-expanded': boolean
+  'aria-haspopup': 'dialog' | 'menu'
+  'aria-describedby': string
+}>
 
-type ContentRenderer = (
-  props: Partial<{
-    ref: OverlayRef
-    active: boolean
-    showContent: () => void
-    hideContent: () => void
-    align: Align
-    alignX: AlignX
-    alignY: AlignY
-  }>,
-) => VNodeChild
+/** What the layer gets. `active` and the `align` props change while it is on the page: read them in a function. */
+export type ContentProps = Partial<{
+  ref: OverlayRef
+  active: boolean
+  showContent: () => void
+  hideContent: () => void
+  align: Align
+  alignX: AlignX
+  alignY: AlignY
+  role: 'dialog' | 'tooltip'
+  id: string
+  'aria-modal': 'true'
+}>
+
+type TriggerRenderer = (props: TriggerProps) => VNodeChild
+
+type ContentRenderer = (props: ContentProps) => VNodeChild
 
 // `Content` (the `render()` input) is a union carrying SEVERAL function types —
 // `ComponentFn`, the generic `RenderProps<T>` and `VNodeChild`'s `() => …`
@@ -79,6 +88,81 @@ export type Props = {
   triggerRefName?: string
   contentRefName?: string
 } & UseOverlayProps
+
+/** What the trigger and the content say to a screen reader about each other. */
+const useRoles = (
+  overlayProps: Partial<UseOverlayProps>,
+  active: () => boolean,
+  contentRef: (node: HTMLElement | null) => void,
+) => {
+  const readType = () => overlayProps.type
+
+  const ariaHasPopup = () => {
+    // Mirror useOverlay's documented default (`props.type ?? 'dropdown'`) so
+    // an Overlay with no explicit `type` advertises the dropdown semantics it
+    // actually gets.
+    switch (readType() ?? 'dropdown') {
+      case 'modal':
+        return 'dialog' as const
+      case 'tooltip':
+        // A tooltip is a DESCRIPTION, not an interactive popup — the trigger
+        // associates with it via aria-describedby (below), NOT aria-haspopup
+        // (which is for menu/listbox/tree/grid/dialog popups). Omit it per the
+        // WAI-ARIA Tooltip pattern; emitting both would be contradictory.
+        return undefined
+      case 'popover':
+        // A popover is a NON-MODAL DIALOG popup (APG disclosure/popover
+        // convention, same mapping Radix uses) — claiming 'menu' here told AT
+        // to expect menuitem semantics that never exist.
+        return 'dialog' as const
+      case 'dropdown':
+        return 'menu' as const
+      default:
+        // 'custom' — the hook can't know the popup's semantics; claiming any
+        // value would be a guess. The consumer sets aria-haspopup themselves.
+        return undefined
+    }
+  }
+
+  // WAI-ARIA Tooltip pattern: the tooltip container has role="tooltip" and the
+  // trigger references it via aria-describedby, so a screen reader reads the
+  // tip when the trigger is focused. One stable id shared by both (SSR-safe).
+  const tooltipId = signal(createUniqueId())
+
+  // A `type` that can change changes what the trigger says about its popup.
+  const byType = hasGetterProps(overlayProps, ['type'])
+    ? <T,>(read: () => T) => _reactiveProp(read) as unknown as T
+    : <T,>(read: () => T) => read()
+
+  // An `id` of the content's own stays, and the trigger then names that one.
+  const describedBy = () => (readType() === 'tooltip' ? tooltipId() : undefined)
+  const contentIsHere = (el: HTMLElement | null) => {
+    contentRef(el)
+    if (el?.id) tooltipId.set(el.id)
+  }
+
+  const triggerAttributes = {
+    'aria-expanded': _reactiveProp(() => active()),
+    'aria-haspopup': byType(ariaHasPopup),
+    'aria-describedby': readType() === 'tooltip' ? _reactiveProp(describedBy) : byType(describedBy),
+  }
+
+  const contentAttributes = () => ({
+    // Structural (drive the DOM shape) so they may re-run the accessor if a
+    // getter-shaped `type` flips — acceptable, that is a genuine structure
+    // change (dialog↔tooltip↔menu).
+    role: readType() === 'modal' ? 'dialog' : readType() === 'tooltip' ? 'tooltip' : undefined,
+    id: readType() === 'tooltip' ? tooltipId.peek() : undefined,
+    // ARIA STATE attr — the literal STRING, never a boolean (a boolean `true`
+    // renders presence-only `aria-modal=""`, which assistive tech does NOT read
+    // as "true"; see anti-patterns "Boolean ARIA-STATE attributes"). The runtime
+    // now special-cases boolean aria, but passing the string is the defensive
+    // contract and matches SSR serialization.
+    'aria-modal': readType() === 'modal' ? 'true' : undefined,
+  })
+
+  return { triggerAttributes, contentAttributes, contentIsHere }
+}
 
 const Component: PyreonComponent<Props> = (props) => {
   const [own, overlayProps] = splitProps(props, [
@@ -115,48 +199,60 @@ const Component: PyreonComponent<Props> = (props) => {
   // once at mount: it gets live ARIA props, but whether it gets showContent /
   // hideContent is decided there. They cannot always be passed: a trigger that
   // spreads its props on an element would have them called as accessors.
-  const readType = () => overlayProps.type
   const passHandlers = () =>
     overlayProps.openOn === 'manual' ||
     overlayProps.closeOn === 'manual' ||
     overlayProps.closeOn === 'clickOutsideContent'
 
-  const ariaHasPopup = () => {
-    // Mirror useOverlay's documented default (`props.type ?? 'dropdown'`) so
-    // an Overlay with no explicit `type` advertises the dropdown semantics it
-    // actually gets.
-    switch (readType() ?? 'dropdown') {
-      case 'modal':
-        return 'dialog' as const
-      case 'tooltip':
-        // A tooltip is a DESCRIPTION, not an interactive popup — the trigger
-        // associates with it via aria-describedby (below), NOT aria-haspopup
-        // (which is for menu/listbox/tree/grid/dialog popups). Omit it per the
-        // WAI-ARIA Tooltip pattern; emitting both would be contradictory.
-        return undefined
-      case 'popover':
-        // A popover is a NON-MODAL DIALOG popup (APG disclosure/popover
-        // convention, same mapping Radix uses) — claiming 'menu' here told AT
-        // to expect menuitem semantics that never exist.
-        return 'dialog' as const
-      case 'dropdown':
-        return 'menu' as const
-      default:
-        // 'custom' — the hook can't know the popup's semantics; claiming any
-        // value would be a guess. The consumer sets aria-haspopup themselves.
-        return undefined
-    }
+  const { triggerAttributes, contentAttributes, contentIsHere } = useRoles(overlayProps, active, contentRef)
+  const triggerProps = {
+    [triggerRefName]: triggerRef,
+    active: _reactiveProp(() => active()),
+    ...triggerAttributes,
+    ...(passHandlers() ? { showContent, hideContent } : {}),
   }
 
-  // WAI-ARIA Tooltip pattern: the tooltip container has role="tooltip" and the
-  // trigger references it via aria-describedby, so a screen reader reads the
-  // tip when the trigger is focused. One stable id shared by both (SSR-safe).
-  const tooltipId = createUniqueId()
+  const getContent = () => {
+    // Inside the accessor this re-reads `overlayProps` per open/close cycle:
+    // live for getter-shaped config props.
+    const attributes = contentAttributes()
 
-  // A `type` that can change changes what the trigger says about its popup.
-  const byType = hasGetterProps(overlayProps, ['type'])
-    ? <T,>(read: () => T) => _reactiveProp(read) as unknown as T
-    : <T,>(read: () => T) => read()
+    return renderChild(own.children, {
+      attach: withAttributes,
+      component: {
+        [contentRefName]: contentIsHere,
+        ...attributes,
+        // `active` / `align` / `alignX` / `alignY` are `_rp()`-branded
+        // accessors — the EXACT shape the compiler emits for
+        // `prop={signal()}` and the same shape the trigger's
+        // `aria-expanded` uses above. `makeReactiveProps` (mount
+        // pipeline) converts them to live getters, so a content
+        // renderer forwarding them (directly or through
+        // Element/rocketstyle, both descriptor-preserving) gets a
+        // reactive binding.
+        //
+        // Load-bearing WHY the accessor form (not a plain
+        // `alignX()` value read): reading these signals INSIDE this
+        // mount accessor subscribes it to them, so a viewport-edge
+        // FLIP (`innerAlignY` 'bottom'→'top', written by the position
+        // pass) re-ran the accessor → the whole Portal/content
+        // subtree REMOUNTED. That double-fired the content's onMount
+        // and dropped any internal state (an input the user was
+        // typing in a popover). Passing them as `_rp()` thunks keeps
+        // the align values LIVE for the content without the mount
+        // accessor ever reading them — so a flip re-styles in place,
+        // no remount. `active` stays gated by the outer `active()`
+        // read (the mount/unmount decision), so its accessor form is
+        // for consumer parity, not a remount fix.
+        active: _reactiveProp(() => active()),
+        align: _reactiveProp(() => align()),
+        alignX: _reactiveProp(() => alignX()),
+        alignY: _reactiveProp(() => alignY()),
+        ...(passHandlers() ? { showContent, hideContent } : {}),
+      },
+      element: { ref: contentIsHere, ...attributes },
+    })
+  }
 
   return (
     <>
@@ -174,69 +270,23 @@ const Component: PyreonComponent<Props> = (props) => {
         // flips "false" → "true" on open with NO trigger remount. Pre-fix,
         // `active: active()` read the signal at setup and froze both forever
         // (screen readers were told the popup never opens).
-        render(own.trigger as Content, {
-          [triggerRefName]: triggerRef,
-          active: _reactiveProp(() => active()),
-          'aria-expanded': _reactiveProp(() => active()),
-          'aria-haspopup': byType(ariaHasPopup),
-          'aria-describedby': byType(() => (readType() === 'tooltip' ? tooltipId : undefined)),
-          ...(passHandlers() ? { showContent, hideContent } : {}),
-        })
+        //
+        // An element takes the ref and the attributes; the other props are for
+        // a component or a function.
+        typeof own.trigger === 'function'
+          ? renderPlain(own.trigger, triggerProps)
+          : renderChild(own.trigger, {
+              attach: withAttributes,
+              component: triggerProps,
+              element: { ref: triggerRef, ...triggerAttributes },
+            })
       }
 
       {() =>
         isClient && active() ? (
           <Portal target={own.DOMLocation ?? document.body}>
             <Provider {...ctx}>
-              {render(own.children as Content, {
-                [contentRefName]: contentRef,
-                // Inside the accessor these re-read `overlayProps` per
-                // open/close cycle — live for getter-shaped config props.
-                // Structural (drive the DOM shape) so they may re-run the
-                // accessor if a getter-shaped `type` flips — acceptable, that
-                // is a genuine structure change (dialog↔tooltip↔menu).
-                role:
-                  readType() === 'modal'
-                    ? 'dialog'
-                    : readType() === 'tooltip'
-                      ? 'tooltip'
-                      : undefined,
-                id: readType() === 'tooltip' ? tooltipId : undefined,
-                // ARIA STATE attr — the literal STRING, never a boolean
-                // (a boolean `true` renders presence-only `aria-modal=""`,
-                // which assistive tech does NOT read as "true"; see
-                // anti-patterns "Boolean ARIA-STATE attributes"). The runtime
-                // now special-cases boolean aria, but passing the string is
-                // the defensive contract and matches SSR serialization.
-                'aria-modal': readType() === 'modal' ? 'true' : undefined,
-                // `active` / `align` / `alignX` / `alignY` are `_rp()`-branded
-                // accessors — the EXACT shape the compiler emits for
-                // `prop={signal()}` and the same shape the trigger's
-                // `aria-expanded` uses above. `makeReactiveProps` (mount
-                // pipeline) converts them to live getters, so a content
-                // renderer forwarding them (directly or through
-                // Element/rocketstyle, both descriptor-preserving) gets a
-                // reactive binding.
-                //
-                // Load-bearing WHY the accessor form (not a plain
-                // `alignX()` value read): reading these signals INSIDE this
-                // mount accessor subscribes it to them, so a viewport-edge
-                // FLIP (`innerAlignY` 'bottom'→'top', written by the position
-                // pass) re-ran the accessor → the whole Portal/content
-                // subtree REMOUNTED. That double-fired the content's onMount
-                // and dropped any internal state (an input the user was
-                // typing in a popover). Passing them as `_rp()` thunks keeps
-                // the align values LIVE for the content without the mount
-                // accessor ever reading them — so a flip re-styles in place,
-                // no remount. `active` stays gated by the outer `active()`
-                // read (the mount/unmount decision), so its accessor form is
-                // for consumer parity, not a remount fix.
-                active: _reactiveProp(() => active()),
-                align: _reactiveProp(() => align()),
-                alignX: _reactiveProp(() => alignX()),
-                alignY: _reactiveProp(() => alignY()),
-                ...(passHandlers() ? { showContent, hideContent } : {}),
-              })}
+              {getContent()}
             </Provider>
           </Portal>
         ) : null

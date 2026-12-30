@@ -1,4 +1,5 @@
 import type { Signal } from '@pyreon/reactivity'
+import { _lastingOn } from '@pyreon/reactivity/internal'
 import {
   elementScroll,
   observeElementOffset,
@@ -68,9 +69,11 @@ export interface UseVirtualizerResult<
 export function useVirtualizer<TScrollElement extends Element, TItemElement extends Element>(
   options: UseVirtualizerOptions<TScrollElement, TItemElement>,
 ): UseVirtualizerResult<TScrollElement, TItemElement> {
-  return createReactiveVirtualizer<TScrollElement, TItemElement>(
-    { observeElementRect, observeElementOffset, scrollToFn: elementScroll },
-    options,
-    'useVirtualizer',
+  return _lastingOn(useVirtualizer, options, (follow) =>
+    createReactiveVirtualizer<TScrollElement, TItemElement>(
+      { observeElementRect, observeElementOffset, scrollToFn: elementScroll },
+      follow,
+      'useVirtualizer',
+    ),
   )
 }

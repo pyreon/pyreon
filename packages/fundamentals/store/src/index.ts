@@ -191,7 +191,7 @@ export type SignalsOf<T> = {
  * Context object passed to the schema-mode `setup` function. Provides
  * the per-field signals + validated mutation methods + reset.
  */
-export interface SchemaStoreContext<T extends Record<string, unknown>> {
+export interface SchemaStoreContext<T extends object> {
   /** Per-field signals — `state.fieldName` is `Signal<FieldType>`. */
   readonly state: SignalsOf<T>
   /** Replace the whole state. Validates the input via schema; throws on failure. */
@@ -207,7 +207,7 @@ export interface SchemaStoreContext<T extends Record<string, unknown>> {
  * (from `@pyreon/validation`), or a Standard Schema-compliant schema, or
  * a user-authored adapter conforming to either shape.
  */
-export interface SchemaStoreConfig<S, U extends Record<string, unknown> = Record<string, unknown>> {
+export interface SchemaStoreConfig<S, U extends object = Record<string, unknown>> {
   /** The schema. Pyreon adapter or Standard Schema instance. */
   readonly schema: S
   /** Initial state. Validated once at `defineSchemaStore`-time (fail-fast). */
@@ -257,8 +257,8 @@ export type DeepPartial<T> =
  * `StoreApi` types them loosely as `Record<string, unknown>`.
  */
 export interface SchemaStoreApi<
-  TRaw extends Record<string, unknown>,
-  TStore extends Record<string, unknown> = SignalsOf<TRaw>,
+  TRaw extends object,
+  TStore extends object = SignalsOf<TRaw>,
 > extends Omit<StoreApi<TStore>, 'state' | 'patch'> {
   /** Read-only snapshot of the validated field VALUES (schema-typed). */
   readonly state: TRaw
@@ -440,7 +440,7 @@ function deepMerge(target: unknown, source: unknown): unknown {
  * Schema-validated stores use {@link defineSchemaStore}: keeping them out of
  * `defineStore` lets a plain store's bundle leave the validation bridge out.
  */
-export function defineStore<T extends Record<string, unknown>>(
+export function defineStore<T extends object>(
   id: string,
   setup: () => T,
   options?: StoreOptions,
@@ -486,7 +486,7 @@ export function defineStore<T extends Record<string, unknown>>(
  * u.patch({ age: 31 })   // validates merged + writes only changed
  * ```
  */
-export function defineSchemaStore<S, U extends Record<string, unknown> = Record<string, unknown>>(
+export function defineSchemaStore<S, U extends object = Record<string, unknown>>(
   id: string,
   config: SchemaStoreConfig<S, U>,
 ): () => SchemaStoreApi<InferSchema<S>, SignalsOf<InferSchema<S>> & U>
@@ -719,7 +719,7 @@ const _warnedRedefinedIds = new Set<string>()
  * plugin infrastructure handles per-field signals + user actions
  * uniformly.
  */
-function defineSetupStore<T extends Record<string, unknown>>(
+function defineSetupStore<T extends object>(
   id: string,
   setup: () => T,
   { ssr = true, perUser }: StoreOptions = {},
@@ -831,7 +831,7 @@ Object.defineProperty(Mutation.prototype, 'state', { enumerable: true })
  * `state` is a prototype getter, so a spread no longer copies a `state`
  * snapshot — read `api.state` (it was a one-time snapshot even before).
  */
-class SetupStore<T extends Record<string, unknown>> {
+class SetupStore<T extends object> {
   store: T
   id: string
 
@@ -945,7 +945,7 @@ class SetupStore<T extends Record<string, unknown>> {
     // Classify + build the user store in ONE pass.
     const userStore: Record<string, unknown> = {}
     for (const key of Object.keys(raw)) {
-      const val = raw[key]
+      const val = (raw as Record<string, unknown>)[key]
       if (isSignalLike(val)) {
         this._fields.push(key, val, val.peek())
         userStore[key] = val
@@ -1181,7 +1181,7 @@ class SetupStore<T extends Record<string, unknown>> {
         const f = this._fields
         for (let i = 0; i < f.length; i += 3) {
           const key = f[i] as string
-          signalMap[key] = this._raw[key]
+          signalMap[key] = (this._raw as Record<string, unknown>)[key]
         }
         this._signalMap = signalMap
       }
