@@ -22,7 +22,7 @@ import { looseNilComparison, nilOnlyKind, refuseNilIntoUntyped, refuseNilKindDep
 import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
 import { absentSpelling, asReceiver, childTextCall, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { callableNames, functionNames, membersBehindReceiver, namesDeclared, isModuleState, moduleConstsByName, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
-import { bindingAt, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
+import { bindingAt, isWritten, markFunction, nearestOwner, ownerOfName, resolveComponentScopes, resolveModuleScopes, type ComponentScopes, writtenOwnNames } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
 import { effectTriggerPaths, effectUse, unseenCallWarning, type EffectRead } from './effect-deps'
 import { NO_FILE, type EffectFile } from './effect-names'
@@ -1139,11 +1139,11 @@ function isNestedName(ref: IdentifierIR): boolean {
 /** Whether `ref` is the parameter that holds the component's props: a nearer binding may have its name. */
 const isPropsRef = (ref: ExprIR): boolean => ref.kind === 'identifier' && _activePropsParamName !== undefined && ref.name === _activePropsParamName && ownerHere(ref.name, ref) !== 'nested'
 
-/**
- * The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value,
- * and a model reads its own through `self`.
- */
-const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && _activeMemberReceiverKotlin === undefined && !isNestedName(ref)
+/** Whether `ref` is a bare name that the code of a model has: none of the model's own, which are read through `self`. */
+const isBareInModel = (ref: IdentifierIR | undefined): boolean => _activeMemberReceiverKotlin !== undefined && ref !== undefined && isWritten(ref)
+
+/** The signal or computed that `ref` names where it is written: a nearer parameter or local of its name is another value. */
+const isStateRef = (ref: IdentifierIR): boolean => _signalNames.has(ref.name) && !isBareInModel(ref) && !isNestedName(ref)
 
 /** The parameter types of the file's function that `callee` names where it is written. */
 const helperParamTypes = (callee: IdentifierIR): readonly TypeIR[] | undefined => (ownerHere(callee.name, callee) === 'module' ? _helperParamTypesKotlin.get(callee.name) : undefined)
@@ -1198,7 +1198,7 @@ let _kotlinEarlyAliases: Set<string> = new Set()
  * parameter or a loop variable that is not itself callable.
  */
 function isFunctionInScope(name: string, ref?: IdentifierIR): boolean {
-  if (!_functionNames.has(name)) return isCallableLocal(name)
+  if (!_functionNames.has(name) || (isBareInModel(ref) && !_scopeModuleFunctions.has(name))) return isCallableLocal(name)
   const binding = bindingAt(_componentScopes ?? _moduleScopes, name, ref, isLocalHere)
 
   return binding.kind === 'module' || binding.callable || isCallableLocal(name)
@@ -1242,13 +1242,14 @@ function kotlinModuleCallableRef(ref: IdentifierIR): string {
 
 /**
  * Whether Kotlin reads the parameter `prop` where `ref` names what the module declares. A function is looked up among
- * what can be called: a parameter hides it only if it takes as many arguments. A constant is hidden by any parameter.
+ * what can be called: a parameter hides it only if it takes as many arguments. Handed on (`::fmt`) it is hidden by any
+ * parameter, and so is a constant.
  */
 function propHides(prop: TypeIR, ref: IdentifierIR): boolean {
   const arity = (_componentScopes ?? _moduleScopes)?.arity(ref)
   if (_moduleConsts.has(ref.name) && !(arity !== undefined && _scopeModuleFunctions.has(ref.name))) return true
 
-  return _scopeModuleFunctions.has(ref.name) && prop.kind === 'function' && (arity === undefined || arity === prop.params.length)
+  return _scopeModuleFunctions.has(ref.name) && (arity === undefined || (prop.kind === 'function' && arity === prop.params.length))
 }
 
 /**
@@ -6973,16 +6974,9 @@ function kotlinMemberScope<T>(scope: MemberEmitScope, run: () => T): T {
   _functionNames = callableNames(scope, moduleFunctionNamesKotlin())
   _activeMemberProps = membersBehindReceiver(scope)
   _kotlinExprInferCtx = inference
-  if (scope.receiver === undefined) {
-    _helperParamTypesKotlin = new Map([
-      ...savedParams,
-      ...decls.flatMap((d) =>
-        d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : [],
-      ),
-    ])
-  } else {
-    _scopeModuleFunctions = _functionNames
-  }
+  const ownParams = decls.flatMap((d) => (d.kind === 'function' ? [[d.name, d.params.map((p) => p.type)] as const] : []))
+  _helperParamTypesKotlin = new Map(scope.receiver === undefined ? [...savedParams, ...ownParams] : [...ownParams, ...savedParams])
+  if (scope.receiver !== undefined) _scopeModuleFunctions = moduleFunctionNamesKotlin()
   _activePropsParamName = scope.receiver
   _activeMemberReceiverKotlin = scope.receiver
   _activeKotlinCtx = { componentName: scope.name, synthesizedDataClasses: [] }

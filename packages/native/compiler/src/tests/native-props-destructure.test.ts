@@ -137,7 +137,7 @@ describe('the rewrite itself', () => {
     ['a `catch`', `try { log(a) } catch (a) { log(a) } return <Text>{b}</Text>`, `try { log((props.a ?? 'x')) } catch (a) { log(a) } return <Text>{props.b}</Text>`],
   ])('leaves a name that %s declares again', (_where, body, rewritten) => {
     const component = (params: string, inside: string): string => `function Card(${params}: { a?: string; b: string }) { ${inside} }`
-    expect(rewritePropsDestructuring(component(`{ a = 'x', b }`, body), 'c.tsx')).toEqual({ code: component('props', rewritten), warnings: [] })
+    expect(rewritePropsDestructuring(component(`{ a = 'x', b }`, body), 'c.tsx')).toEqual({ code: component('props', rewritten), warnings: [], takenApart: new Set(['Card']) })
   })
 
   it('leaves the plain `{ a, b }` parameter alone — the parser already lowers it', () => {

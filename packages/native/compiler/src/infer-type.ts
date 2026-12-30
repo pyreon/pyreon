@@ -31,6 +31,7 @@ import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, IdentifierIR, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
+import { isWritten } from './scope-resolve'
 import { rootReceiver } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
@@ -578,8 +579,6 @@ export function buildInferenceCtx(
   enums?: EnumTyping | undefined,
   isNested?: InferenceCtx['isNested'],
 ): InferenceCtx {
-  // Behind a receiver (`self.total`) a bare name is the file's.
-  const bare = signalReceiver === undefined ? decls : []
   const ctx: InferenceCtx = {
     isNested,
     signalReceiver,
@@ -607,8 +606,9 @@ export function buildInferenceCtx(
     // 3 vs 4), so a nested helper made the same source answer differently on
     // iOS than on web and Android. A component-local name SHADOWS a
     // file-scope one, as in JS.
-    helperReturns: componentFnReturns(bare, helperReturns),
-    functions: functionNames(bare, props, helperReturns),
+    // Behind a receiver (`self.total`) a bare name is the file's.
+    helperReturns: signalReceiver === undefined ? componentFnReturns(decls, helperReturns) : new Map([...(componentFnReturns(decls, undefined) ?? []), ...(helperReturns ?? [])]),
+    functions: functionNames(signalReceiver === undefined ? decls : [], props, helperReturns),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
     structs: structTable(structDefs, moduleItems),
@@ -1616,9 +1616,11 @@ export function isNearerName(ref: IdentifierIR, ctx: InferenceCtx): boolean {
   return ctx.locals.has(ref.name) || ctx.isNested?.(ref) === true
 }
 
-/** The type of the signal or computed that a bare `name` reads. A model reads its own through its receiver only. */
-function bareStateType(name: string, ctx: InferenceCtx): TypeIR | undefined {
-  return ctx.signalReceiver === undefined ? (ctx.signals.get(name) ?? ctx.computeds.get(name)) : undefined
+/** The type of the signal or computed that the bare name `ref` reads. The code of a model reads its own through `self`. */
+function bareStateType(ref: IdentifierIR, ctx: InferenceCtx): TypeIR | undefined {
+  if (ctx.signalReceiver !== undefined && isWritten(ref)) return undefined
+
+  return ctx.signals.get(ref.name) ?? ctx.computeds.get(ref.name)
 }
 
 /** `ctx` inside the callback of an array's method: its first parameter is an element, its second the index. */
@@ -2323,7 +2325,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       if (loc === undefined && isNumberGlobal(expr.name)) return { kind: 'number', float: true }
       if (loc) return loc
       if (isNearerName(expr, ctx)) return { kind: 'unknown' }
-      const state = bareStateType(expr.name, ctx)
+      const state = bareStateType(expr, ctx)
       if (state) return state
       const vc = ctx.valueConsts.get(expr.name)
       if (vc) return vc
@@ -2404,7 +2406,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // computed read shape: `count()` reads signal `count`. Walk the
       // callee identifier and look up the type.
       if (expr.callee.kind === 'identifier' && expr.args.length === 0 && !isNearerName(expr.callee, ctx)) {
-        const state = bareStateType(expr.callee.name, ctx)
+        const state = bareStateType(expr.callee, ctx)
         if (state) return state
         // …and the bare call of a CALLABLE plugin declaration (`tags()` on a `useUrlState`), typed by its owner.
         const ext = ctx.extDecls?.get(expr.callee.name)

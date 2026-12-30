@@ -61,6 +61,7 @@ struct ForEach<Item, Key>: View { let items: [Item]; let content: (Item) -> Leaf
 const COMPOSE = `
 import kotlin.reflect.KProperty
 interface PyreonModelProtocol
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.TYPE, AnnotationTarget.PROPERTY_GETTER)
 annotation class Composable
 annotation class Serializable
 object Screen {

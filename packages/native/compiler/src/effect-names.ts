@@ -278,7 +278,7 @@ export class EffectNames {
       case 'identifier':
         return names.find(e.name) ?? (this.own.has(e.name) || e.name === this.c.propsParamName ? UNKNOWN : this.place({ expr: e }))
       case 'member':
-        return this.each(this.boundOf(e.object, names), (held) => this.memberOfHeld(held, e))
+        return this.isTakenApart(e) ? UNKNOWN : this.each(this.boundOf(e.object, names), (held) => this.memberOfHeld(held, e))
       case 'index':
         return this.each(this.boundOf(e.object, names), (held) => (held.kind === 'holder' ? this.partsOf(held, keyIn(e)) : UNKNOWN))
       case 'call':
@@ -377,6 +377,11 @@ export class EffectNames {
 
   readonly isProp = (at: Place): boolean =>
     at.item === undefined && at.expr.kind === 'member' && at.expr.object.kind === 'identifier' && at.expr.object.name === this.c.propsParamName
+
+  /** `props.run`, where the author took `run` out of the props in the parameter. */
+  isTakenApart(e: Extract<ExprIR, { kind: 'member' }>): boolean {
+    return this.c.propsTakenApart === true && e.object.kind === 'identifier' && e.object.name === this.c.propsParamName
+  }
 
   /** A signal or computed itself, and no value that was read from one. */
   isSignal(at: Place): boolean {
