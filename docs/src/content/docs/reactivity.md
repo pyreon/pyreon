@@ -621,7 +621,7 @@ const message = computed(() => (id() in users ? '' : `No user ${id()}`))
 
 ### renderEffect
 
-A lightweight effect variant designed for DOM render bindings. It skips `EffectScope` registration and `onUpdate` notification. An error in a later run goes to the error handler, as in `effect()`. Returns a dispose function directly (not an Effect object, saving one allocation):
+A lightweight effect variant designed for DOM render bindings. It skips `EffectScope` registration. An error in a later run goes to the error handler, as in `effect()`. Returns a dispose function directly (not an Effect object, saving one allocation):
 
 ```ts
 import { renderEffect } from '@pyreon/reactivity'
@@ -1479,11 +1479,7 @@ class EffectScope {
   add(e: { dispose(): void }): void
   /** Run a function within this scope (effects auto-tracked). */
   runInScope<T>(fn: () => T): T
-  /** Register a callback to run after any reactive update in this scope. */
-  addUpdateHook(fn: () => void): void
-  /** Called by effects after non-initial re-runs to schedule update hooks. */
-  notifyEffectRan(): void
-  /** Dispose all tracked effects and hooks. */
+  /** Dispose all tracked effects. */
   dispose(): void
 }
 ```
@@ -1568,26 +1564,6 @@ function startTracking() {
 function stopTracking() {
   scope.dispose() // all effects disposed + listeners removed via onCleanup
 }
-```
-
-### Update Hooks
-
-Scopes can notify registered update hooks after reactive effects re-run. The notification happens via microtask so all synchronous effects settle first:
-
-```ts
-const scope = effectScope()
-
-scope.addUpdateHook(() => {
-  console.log('A reactive update occurred in this scope')
-})
-
-scope.runInScope(() => {
-  const count = signal(0)
-  effect(() => void count()) // reads count
-
-  count.set(1) // triggers the effect, which triggers notifyEffectRan,
-  // which schedules the update hook via microtask
-})
 ```
 
 ## runUntracked / untrack

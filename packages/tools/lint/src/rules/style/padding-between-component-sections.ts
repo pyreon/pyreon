@@ -9,7 +9,7 @@ import { createPadding, unwrapExpression } from '../../utils/padding'
  * | Section       | Statements |
  * | ------------- | ---------- |
  * | **setup**     | `splitProps` / `mergeProps`, `useContext` and other `use*` hooks, `signal` / `state` / `createStore` / `useControllableState`, `computed` |
- * | **behaviour** | handlers (`const x = () => …`, function declarations), `effect` / `watch` / `renderEffect`, `onMount` / `onUnmount` / `onCleanup` / `onUpdate`, `provide` |
+ * | **behaviour** | handlers (`const x = () => …`, function declarations), `effect` / `watch` / `renderEffect`, `onMount` / `onUnmount` / `onCleanup`, `provide` |
  * | **render**    | early-return guards (`if (…) return …`) and the final `return` |
  *
  * Handlers and effects share ONE section, in any order, on purpose. React style
@@ -44,7 +44,6 @@ const BEHAVIOUR_CALLS = new Set([
   'onMount',
   'onUnmount',
   'onCleanup',
-  'onUpdate',
   'provide',
 ])
 

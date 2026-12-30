@@ -410,12 +410,11 @@ describe('the fallback', () => {
   })
 
   it('reset() builds the content again, and the boundary takes the next error too', async () => {
-    let reset = (): void => {}
     const page = `<ErrorBoundary fallback={(error, again) => { keep(again); return <Failed error={error} /> }}><p>{user().name}</p></ErrorBoundary>`
     const w = world('compiled', page, 'const keep = (again) => { log.push(again) }')
     stop = mount(Core.h(w.App, null), host)
     w.user.set(null)
-    reset = w.log.at(-1) as unknown as () => void
+    const reset = w.log.at(-1) as unknown as () => void
     reset()
     expect(hasFailed(), 'nothing is repaired').toBe(NO_USER)
     w.user.set({ name: 'Bob' })
@@ -635,19 +634,20 @@ describe('an onMount hook that throws', () => {
 describe('content that is out of view does not replace the page', () => {
   const LEAVES = '<Transition show={() => user() !== null}><div>{() => <p>{user().name}</p>}</div></Transition>'
 
-  it('a <Transition> that leaves keeps its last content until the animation ends', async () => {
+  it('a <Transition> that leaves keeps its last content until the animation ends: nothing in it runs', async () => {
     const w = await start('mounted', 'compiled', `<Bounded>${LEAVES}</Bounded>`)
     w.user.set(null)
     expect(hasFailed()).toBeUndefined()
     expect(host.querySelector('p')?.textContent).toBe('Ann')
-    expect(told).toHaveLength(1)
+    expect(told).toEqual([])
   })
 
-  it('a boundary inside it shows the error there', async () => {
+  it('nor does a boundary inside it show anything', async () => {
     const page = `<Bounded><section><Transition show={() => user() !== null}><div><Bounded>{() => <p>{user().name}</p>}</Bounded></div></Transition></section></Bounded>`
     const w = await start('mounted', 'compiled', page)
     w.user.set(null)
-    expect(hasFailed(host.querySelector('section div'))).toBe(NO_USER)
+    expect(hasFailed()).toBeUndefined()
+    expect(host.querySelector('section p')?.textContent).toBe('Ann')
   })
 
   it('a <Transition> that is shown is like any other content', async () => {

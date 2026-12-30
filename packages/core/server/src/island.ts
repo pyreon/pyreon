@@ -241,7 +241,7 @@ export function island<P extends Props = Props>(
     // The island's ids live in a namespace of their own (`pyreon-iK-…`): its subtree is hydrated later as a
     // SEPARATE root, so it cannot share the page's counter and still agree with the client. The ordinal is taken
     // NOW, before the loader awaits, so it follows document order rather than the order the chunks resolve in.
-    const idPrefix = _nextIslandIdPrefix()
+    const idPrefix = _nextIslandIdPrefix(name)
     attrs['data-id-prefix'] = idPrefix
 
     return loader().then((mod) => {

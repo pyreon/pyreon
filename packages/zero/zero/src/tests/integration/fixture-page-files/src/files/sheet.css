@@ -1,0 +1,4 @@
+.sheet {
+  --from-sheet: 1;
+  background: url('./of-background.svg');
+}

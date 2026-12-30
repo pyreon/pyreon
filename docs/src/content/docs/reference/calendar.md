@@ -941,7 +941,7 @@ const none: EventOccurrence[] = []
 ### `TimedBlock` `type` — **experimental**
 
 ```ts
-interface TimedBlock { key; occurrenceKey; top; height; column; columns; span; left; width; startMinute; endMinute; continuesBefore; continuesAfter }
+interface TimedBlock { key; occurrenceKey; top; height; column; columns; span; left; width; room; startMinute; endMinute; continuesBefore; continuesAfter }
 ```
 
 A block of a time-grid column; `top`, `height`, `left` and `width` are fractions.

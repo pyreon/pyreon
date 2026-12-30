@@ -14,6 +14,8 @@ export interface TimelineBlock {
   resourceId: string
   left: number
   width: number
+  /** From `left` to where the next block of its lane starts, or to the end of the axis: a block with a least width in pixels must end there. */
+  room: number
   lane: number
   continuesBefore: boolean
   continuesAfter: boolean
@@ -116,11 +118,17 @@ export function layoutTimelineRow(occurrences: readonly EventOccurrence[], resou
   const spans = occurrences.map((o) => spanOf(o, axis)).filter((x): x is Span => x !== null)
   spans.sort((x, y) => x.start - y.start || y.end - x.end || (x.o.key < y.o.key ? -1 : Number(x.o.key > y.o.key)))
   const ends: number[] = []
+  const last: TimelineBlock[] = []
   for (const s of spans) {
     let lane = ends.findIndex((e) => e <= s.start)
     if (lane === -1) lane = ends.length
     ends[lane] = s.end
-    row.blocks.push({ key: `${s.o.key}@${resource.id}`, occurrenceKey: s.o.key, resourceId: resource.id, left: s.start / total, width: (s.end - s.start) / total, lane, continuesBefore: s.before, continuesAfter: s.after })
+    const left = s.start / total
+    const before = last[lane]
+    if (before) before.room = left - before.left
+    const block: TimelineBlock = { key: `${s.o.key}@${resource.id}`, occurrenceKey: s.o.key, resourceId: resource.id, left, width: (s.end - s.start) / total, room: 1 - left, lane, continuesBefore: s.before, continuesAfter: s.after }
+    last[lane] = block
+    row.blocks.push(block)
   }
   row.lanes = Math.max(1, ends.length)
 

@@ -741,15 +741,10 @@ Pseudo-states are `hover` / `focus` / `active` / `disabled` **theme keys** (the
 bases render them under the real selector *and* when the Pseudo-state addon
 forces the flag) — never `&:hover { … }` inside a string.
 
-Two things to know before touching this:
-
-- **unistyle silently DROPS an unmapped key** (`styles/index.ts` does
-  `if (!indices) continue`, and the full-scan fallback only runs when *nothing*
-  matched). Check a new key against `propertyMap.ts` before using it.
-- **Key-existence is not enough — some keys diverge semantically.**
-  `backgroundImage` wraps its value in `url()` (it is for image URLs, so a
-  gradient silently becomes invalid) and `animation` is a `keyframe`+`animation`
-  combo, not the CSS shorthand. Both stay raw in an `extendCss` residual.
+Before touching this: `animation` in a theme is written after `keyframe`
+(`keyframe` + `animation`), so the CSS shorthand with a name of its own stays in
+an `extendCss` residual. A key that is no CSS property writes nothing; the
+console names it in development.
 
 `.attrs({ css })` and `.theme()` are **not** duplicates — they style different
 nodes of Element's structure. Removing the `css` blobs changes 405 computed

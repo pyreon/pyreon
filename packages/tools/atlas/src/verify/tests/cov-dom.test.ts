@@ -100,7 +100,7 @@ describe('ensureDom — when happy-dom cannot be had', () => {
     // The optional peer is not installed. The caller turns this into a skip,
     // and the reason is the whole of what a reader gets.
     vi.doMock('happy-dom', () => {
-      throw new Error('Cannot find package')
+      throw new Error("Cannot find package 'happy-dom' imported from /app/a.js")
     })
 
     const ensureDom = await freshEnsureDom()
@@ -110,6 +110,17 @@ describe('ensureDom — when happy-dom cannot be had', () => {
     if (result.ok) return
     expect(result.reason).toContain('no DOM available')
     expect(result.reason, 'and name what to install').toContain('happy-dom')
+  })
+
+  it('gives the real error of a happy-dom that is installed and does not load', async () => {
+    vi.doMock('happy-dom', () => {
+      throw new Error("Cannot find package 'whatwg-mimetype' imported from /app/node_modules/happy-dom/lib/index.js")
+    })
+    const result = await (await freshEnsureDom())()
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.reason).toContain('happy-dom did not load')
+    expect(result.reason).not.toContain('install `happy-dom`')
   })
 
   it('reports a module that resolved WITHOUT a `Window` export', async () => {

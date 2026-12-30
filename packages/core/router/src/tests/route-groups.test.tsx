@@ -2,13 +2,12 @@
  * A route with `children` and no `component` is a group: the child stands in its
  * place, and what the group declares (guards, loader, error page) counts for it.
  */
-import { type ComponentFn, h, onUnmount, provide } from '@pyreon/core'
+import { type ComponentFn, h, onUnmount } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { guardNotFoundPages } from '../guard-not-found'
 import { createRouter, defineSearch, lazy, notFound, RouterProvider, RouterView, routerTabs, useLoaderData, useParams, useSearch } from '../index'
 import { setActiveRouter } from '../router'
-import { RouterTabContext } from '../tab-context'
 import type { RouteRecord, Router, RouterOptions } from '../types'
 
 const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -107,11 +106,7 @@ describe('a route without a component gives its place to its child', () => {
       tabs: routerTabs([{ name: 'home', root: '/' }, { name: 'admin', root: '/admin/users' }]),
       routes: [{ path: '/', component: heading('Home') }, { path: '/admin', children: [{ path: 'users', component: Users }, { path: 'users/new', component: heading('New') }] }],
     })
-    const Tab: ComponentFn = () => {
-      provide(RouterTabContext, { tab: 'admin', depth: 0 })
-
-      return h(RouterView, null)
-    }
+    const Tab: ComponentFn = () => router.withTab('admin', () => h(RouterView, null))
     el = document.body.appendChild(document.createElement('div'))
     unmount = mount(h(RouterProvider, { router }, h(Tab, null)), el)
     expect(await visit('/admin/users')).toBe(view('<h1>Users</h1>'))

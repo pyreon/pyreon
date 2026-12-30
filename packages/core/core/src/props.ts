@@ -221,16 +221,64 @@ export function _mergePropsExcept<T extends Record<string, unknown>>(
   return result
 }
 
+/** A list that is written in the call (`['a']`) is `readonly` in the inferred type. It has to fit where a list is asked for. */
+type Writable<T> = T extends readonly unknown[]
+  ? number extends T['length']
+    ? T
+    : { -readonly [I in keyof T]: Writable<T[I]> }
+  : T
+
+/** The props that are always there. */
+type RequiredKeys<A> = { [K in keyof A]-?: {} extends Pick<A, K> ? never : K }[keyof A]
+
+/** A prop `V` that can be left out, over a default `D`. */
+type WithDefault<D, V> = [D] extends [V] ? V : D | V
+
+type Filled<A, B, K extends keyof B> = K extends keyof A
+  ? undefined extends B[K]
+    ? WithDefault<Writable<A[K]>, Exclude<B[K], undefined>>
+    : Writable<B[K]>
+  : Writable<B[K]>
+
+type Flat<T> = { [K in keyof T]: T[K] }
+
+type IsSame<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+
+/** The props of `B` over the ones of `A`: where `B` leaves one `undefined`, that of `A` stays. */
+export type PropsOver<A extends object, B extends object> =
+  IsSame<A, B> extends true
+    ? B
+    : // Not `A & B`: with `'a'` in one and `'b'` in the other, TypeScript makes `never` of the whole.
+      Flat<
+        { [K in keyof A as Exclude<K, keyof B>]: Writable<A[K]> } & {
+          [K in keyof B as Exclude<K, RequiredKeys<A>>]: Filled<A, B, K>
+        } & { [K in keyof B as Extract<K, RequiredKeys<A>>]-?: Filled<A, B, K> }
+      >
+
+/** What `mergeProps(...sources)` returns: the props of all sources, a later one over an earlier one. */
+export type MergedProps<S extends readonly object[]> = S extends readonly [
+  infer A extends object,
+  infer B extends object,
+  ...infer Rest extends readonly object[],
+]
+  ? MergedProps<[PropsOver<A, B>, ...Rest]>
+  : S[number]
+
 /**
  * Merge default values with component props. Defaults are used when
  * the prop is `undefined`. Preserves getter reactivity.
+ *
+ * With a type of its own (`mergeProps<TagProps>(…)`) the last source has all
+ * props of it, and the ones before it as many as they like.
  *
  * @example
  * const merged = mergeProps({ size: "md", variant: "primary" }, props)
  * // merged.size is reactive — falls back to "md" when props.size is undefined
  */
-export function mergeProps<T extends Record<string, unknown>>(...sources: T[]): T {
-  const result = {} as T
+export function mergeProps<const S extends readonly object[]>(...sources: S): MergedProps<S>
+export function mergeProps<T extends object>(...sources: T[] | [...Partial<T>[], T]): T
+export function mergeProps(...sources: object[]): object {
+  const result: Record<string, unknown> = {}
   for (const source of sources) {
     // See splitProps for why this uses Reflect.ownKeys instead of Object.keys.
     for (const key of Reflect.ownKeys(source)) {

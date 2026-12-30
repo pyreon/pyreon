@@ -23,7 +23,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Overlay + useOverlay — positioned layer (dropdown/modal/tooltip) with viewport flip, ESC, click-outside, scroll tracking, hover delay, and focus management (restore-to-opener on close; for type:"modal" a focus-in on open + Tab/Shift+Tab focus trap — the WAI-ARIA dialog pattern, out of the box)
 - Portal — renders children into a per-instance wrapper inside a DOMLocation (default document.body)
 - Iterator — Simple / Object / Children / Loose overloads keep primitive-vs-object iteration modes type-safe
-- Util — stamps className / style onto its child without adding a DOM node
+- Util — adds className / style to its child without adding a DOM node
 - Simple-path fast path: non-compound Elements skip a component invocation + splitProps + mountChild
 
 ## Exports
@@ -38,7 +38,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 | [`OverlayProvider`](#overlayprovider-component) | component | Context provider that lets nested overlays coordinate (a child overlay blocks its parent from closing while it is open). |
 | [`Portal`](#portal-component) | component | Renders children OUTSIDE the parent DOM hierarchy — into a PER-INSTANCE wrapper element (default `<div>`, configurable… |
 | [`Iterator`](#iterator-component) | component | The data-iteration helper backing `List`, exported as `Iterator` from the package root. |
-| [`Util`](#util-component) | component | Injects a `className` and/or inline `style` into its CHILD, adding NO DOM node of its own — it CLONES the child (via… |
+| [`Util`](#util-component) | component | Adds a `className` and an inline `style` to its child, with NO DOM node of its own. |
 
 ## API
 
@@ -136,6 +136,7 @@ const items = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
 - Mixing primitive and object entries in `data` (`[1, {id:1}, null]`) — primitive arrays and object arrays are mutually exclusive iteration modes; the typed overloads reject the mix for direct callers
 - Passing `valueName` with an object-array `data` — `valueName` is a Simple-mode (primitive) prop only
 - Passing `children` AND `data`/`component` — Children mode and Object mode are distinct overloads; pick one
+- Passing `itemProps` with children that are written out (`<List itemProps={…}><li>…</li></List>`) — such a child is made before the list sees it and gets none of them; development builds warn. Pass the items as `data` with a `component`, or write the props on the child
 - Setting `tag="ul"` (or layout props) without `rootElement` — List then renders a fragment and drops them silently; add `rootElement` to get the container
 
 **See also:** `Iterator` · `Element`
@@ -175,7 +176,7 @@ import { Overlay } from "@pyreon/elements"
 - Forgetting to attach the `ref` the trigger / content render props receive — without it the hook cannot measure, position, wire click-outside, or restore focus (the layer renders at the document origin)
 - Reading the rendered overlay as `document.body.firstChild` — it renders through `Portal` into a per-instance wrapper; traverse the wrapper, not body’s direct child
 - Calling `t.showContent()` from the trigger with the default `openOn="click"` — the handlers are only passed in manual / `clickOutsideContent` configurations; the default click/hover wiring is automatic
-- Dropping the ARIA props the render props carry — a trigger that renders only `ref` loses `aria-expanded` / `aria-haspopup`, so assistive tech never hears the popup open
+- Dropping the ARIA props the render props carry — a trigger that renders only `ref` loses `aria-expanded` / `aria-haspopup`, so assistive tech never hears the popup open. A trigger or content that is a plain element (`trigger={<button>Open</button>}`) gets the `ref` and the ARIA attributes by itself
 
 **See also:** `useOverlay` · `OverlayProvider` · `Portal`
 
@@ -299,22 +300,23 @@ const users = [{ id: 1, name: "Ada" }, { id: 2, name: "Linus" }]
 Util(props: { children: VNodeChild; className?: ClassValue | (() => ClassValue); style?: object }): VNodeChild
 ```
 
-Injects a `className` and/or inline `style` into its CHILD, adding NO DOM node of its own — it CLONES the child (via core `render`) with the merged props. Use it to stamp a class or inline style onto a child you do not otherwise control (a component that forwards to a single DOM node) without introducing an extra wrapper element. Reactive: `className={cls()}` and `style={css()}` follow; the child itself is read once. It is NOT an Element-family layout node — it has no `tag` / `direction` / `alignX` / `alignY` / `gap`.
+Adds a `className` and an inline `style` to its child, with NO DOM node of its own. The child is an element or a component, also one that a condition shows; in a list or a fragment each child gets them. What the child sets itself stays: the classes are joined, and where both set the same CSS property, the value of the child wins. A component gets `className` and `style` as props and has to put them on its element. Reactive: `className={cls()}` and `style={css()}` follow. An element keeps its state when they change; a component is made again with the new values, and so is what stands beside it. It is NOT an Element-family layout node — it has no `tag` / `direction` / `alignX` / `alignY` / `gap`.
 
 **Example**
 
 ```tsx
 import { Util } from "@pyreon/elements"
 
-// No wrapper div — the child gets the class/style merged in:
+// <p class="note highlight" style="opacity: 0.5">, no element around it
 <Util className="highlight" style={{ opacity: 0.5 }}>
-  <SomeChild />
+  <p class="note">Saved</p>
 </Util>
 ```
 
 **Common mistakes**
 
-- Expecting Util to render its own wrapper element (a `<div>`) — it adds NO DOM node; it CLONES its child and merges `className`/`style` onto it. There is no `tag`.
+- Expecting Util to render its own wrapper element (a `<div>`) — it adds NO DOM node; the child gets the class and the style. There is no `tag`.
+- Putting `<Show>` or `<For>` directly into Util — it is a component that takes no class. Write a condition, `{open() ? <A /> : <B />}`, or put Util inside
 - Passing layout props (`direction` / `alignX` / `gap`) — Util only accepts `children` / `className` / `style`; layout props are ignored. Use `Element` for layout.
 
 **See also:** `Element`

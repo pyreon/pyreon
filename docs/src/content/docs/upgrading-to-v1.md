@@ -146,7 +146,7 @@ import { shallowEqualProps } from '@pyreon/core/compat'
 
 **By hand:** internals without a `_` prefix moved too, and no codemod rewrites them. Import each from the package's `./internal` (or `./internal-server`) subpath:
 
-- `@pyreon/core/internal`: `dispatchToErrorBoundary`, `propagateError`, `runWithHooks`, `setContextStackProvider`, `getContextStackLength`, `removeContextFrame`, `REACTIVE_PROP`, `isSafeImageDataUri`. (`pushContext` / `popContext` stay public.)
+- `@pyreon/core/internal`: `dispatchToErrorBoundary`, `runWithHooks`, `setContextStackProvider`, `getContextStackLength`, `removeContextFrame`, `REACTIVE_PROP`, `isSafeImageDataUri`. (`pushContext` / `popContext` stay public.)
 - `@pyreon/zero/internal`: the action plumbing (`ACTION_QUERY_PARAM`, `ENHANCED_ACTION_HEADER`, `ACTION_REDIRECT_HEADER`, `formActionSearch`, `resolveActionOptions`, `checkActionOrigin`, `readActionPayload`, `runActionHandler`), `toRfc822`, `matchLocale`, `validateLocale`, `islandsOnlyNavigation`, `buildHydrationReport`. `@pyreon/zero/internal-server`: the image, font, favicon, OG-image, SEO, cache-glob and API-route helpers the build uses. `LocaleCtx` is removed from `@pyreon/zero/i18n-routing` (nothing provided or read it).
 - `@pyreon/zero-content/internal` and `/internal-server`: the registry, search, breadcrumb, blog-frontmatter and plugin helpers, `joinUrl` among them.
 - `@pyreon/lint/internal`: `formatRuleList`, `parseRuleOptionsOverride`, `formatInitResult`, `parsePresetList`, `lintSlice`. `@pyreon/storybook/internal`: `previewPathFor`. `@pyreon/styler/internal`: `setStyleExtraction`. `@pyreon/ui-core/internal`: `getThemeEngine`, `setThemeEngine`. `@pyreon/validate/internal`: `installServerCheck`, `getServerCheck` (`uninstallServerCheck` stays on `@pyreon/validate/server`). `@pyreon/vite-plugin/internal`: the LPIH helpers, `isPyreonPackageFile`, `plainMarkerLocalNames`.
@@ -2307,7 +2307,7 @@ With email:
 2. Set `APP_URL` in production to the public address of the app.
 3. If your production app called `/api/email/welcome`, call `sendEmail()` from your server code instead.
 
-With either integration, copy the `loadEnv` import and the block below the imports from `vite.config.ts`. The dev server then gives server code the values in `.env.local`. Only the dev server loads that file.
+With either integration, copy the `loadEnv` import and the block below the imports from `vite.config.ts`. The dev server then gives server code the values in `.env.local`. Only the dev server loads that file. Since 0.62 the block is not needed any more: server code [has the values of the `.env` files](/docs/zero#env-files-processenv-in-server-code) without it.
 
 In every project, add these lines to `.gitignore`. If a file with keys is already in git, run `git rm --cached` on it and replace the keys it holds.
 

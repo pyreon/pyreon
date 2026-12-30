@@ -36,6 +36,7 @@
   --pyreon-calendar-radius: var(--pyreon-radius, 8px);
   --pyreon-calendar-event-radius: 5px;
   --pyreon-calendar-lane-size: 22px;
+  --pyreon-calendar-more-size: var(--pyreon-calendar-lane-size);
   --pyreon-calendar-day-head: 28px;
   --pyreon-calendar-slot-n: 28;
   --pyreon-calendar-slot: calc(var(--pyreon-calendar-slot-n) * 1px);
@@ -195,7 +196,7 @@
 
 /* every row is as tall as the lanes the month shows (the capacity) and a "+N more" line: rows do not jump */
 .pcal-week {
-  block-size: calc(var(--pyreon-calendar-day-head) + (var(--pyreon-calendar-capacity, 3) + 1) * var(--pyreon-calendar-lane-size) + 6px);
+  block-size: calc(var(--pyreon-calendar-day-head) + var(--pyreon-calendar-capacity, 3) * var(--pyreon-calendar-lane-size) + var(--pyreon-calendar-more-size) + 6px);
 }
 
 .pcal-weekday {
@@ -307,9 +308,7 @@
 }
 
 .pcal-month .pcal-event,
-.pcal-month /* the "+8" count is its own piece of text: its sign and digits keep their order inside right-to-left lines */
-.pcal-more {
-  unicode-bidi: isolate;
+.pcal-month .pcal-more {
   position: absolute;
   z-index: 1;
   inset-inline-start: 2px;
@@ -318,7 +317,13 @@
   inset-block-start: calc(var(--pyreon-calendar-day-head) + var(--pyreon-calendar-lane, 0) * var(--pyreon-calendar-lane-size));
 }
 
+.pcal-month .pcal-more {
+  block-size: calc(var(--pyreon-calendar-more-size) - 2px);
+}
+
 .pcal-more {
+  /* the "+8" count is its own piece of text: its sign and digits keep their order inside right-to-left lines */
+  unicode-bidi: isolate;
   padding-inline: 6px;
   border: 0;
   border-radius: var(--pyreon-calendar-event-radius);
@@ -425,6 +430,11 @@
   inset-block-start: -0.7em;
 }
 
+/* the first hour stands under its line: the all-day row is above it */
+.pcal-row:first-child .pcal-gutter-cell[data-hour] span {
+  inset-block-start: 0;
+}
+
 .pcal-gutter-cell:not([data-hour]) span {
   position: absolute;
   inline-size: 1px;
@@ -445,6 +455,11 @@
   border-block-start: 1px solid var(--pyreon-calendar-border);
 }
 
+/* the line above the first row is the one of the all-day row */
+.pcal-row:first-child .pcal-slot {
+  border-block-start: 0;
+}
+
 .pcal-slot[data-business='closed'] {
   background: var(--pyreon-calendar-closed);
 }
@@ -458,7 +473,7 @@
   position: absolute;
   z-index: 1;
   display: block;
-  min-block-size: 20px;
+  min-block-size: min(20px, var(--pyreon-calendar-room, 20px)); /* a short event ends where the next one starts */
   padding: 2px 5px;
   font-size: 0.85em;
   line-height: 1.25;
@@ -582,6 +597,7 @@
 @container (max-width: 560px) {
   .pcal-month {
     --pyreon-calendar-lane-size: 10px;
+    --pyreon-calendar-more-size: 26px;
     --pyreon-calendar-day-head: 26px;
   }
 
@@ -1008,6 +1024,14 @@
 .pcal-tl-block {
   position: absolute;
   z-index: 1;
+  /* a short event ends where the next one starts, so its padding shrinks with it */
+  min-inline-size: min(52px, var(--pyreon-calendar-room, 52px));
+  padding-inline: min(6px, calc(var(--pyreon-calendar-room, 40px) * 0.15));
+}
+
+.pcal-tl-block:hover,
+.pcal-tl-block:focus-visible {
+  z-index: 5;
   min-inline-size: 52px;
 }
 
@@ -1080,6 +1104,22 @@
 .pcal-popover-event {
   inline-size: 100%;
   block-size: 28px;
+}
+
+/* a finger needs larger targets than a mouse */
+@media (pointer: coarse) {
+  .pcal-btn {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+
+  .pcal-popover-event {
+    block-size: 44px;
+  }
+
+  .pcal-month {
+    --pyreon-calendar-more-size: 26px;
+  }
 }
 
 @container (max-width: 560px) {

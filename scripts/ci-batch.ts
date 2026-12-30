@@ -63,16 +63,18 @@ const WEIGHTS: Record<BatchProfile, Record<string, number>> = {
     examples: 64,
   },
   test: {
-    core: 129,
-    fundamentals: 164,
-    internals: 59,
-    'native-rest': 48,
-    tools: 302,
-    ui: 29,
-    'ui-system': 41,
-    zero: 126,
-    // Not yet measured in CI: 19.5s locally for all example suites (2026-11-08).
-    examples: 30,
+    // Medians of five complete PR runs (2026-12-29: #5768, #5787, #5788,
+    // #5798, #5805), the seconds between the category log groups. The slowest
+    // machine needed 1.6 times the fastest for the same work.
+    core: 283,
+    fundamentals: 356,
+    internals: 103,
+    'native-rest': 111,
+    tools: 568,
+    ui: 30,
+    'ui-system': 75,
+    zero: 404,
+    examples: 8,
   },
   e2e: {
     // Every suite measured on PR run 50930480503 (2026-12-22, all suites
@@ -124,6 +126,8 @@ const WEIGHTS: Record<BatchProfile, Record<string, number>> = {
     'zero-hmr': 7,
     'zero-islands': 7,
     'zero-islands-only': 14,
+    // Measured locally; not yet measured in CI.
+    'zero-page-styles': 9,
   },
   scaffold: {
     'cpa-smoke-app-vercel': 8,

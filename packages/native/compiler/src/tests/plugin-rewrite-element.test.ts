@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { madeElement, madeIdentifier } from '../binding'
 import { assertPluginShape } from '../plugin-shape'
 import { createCompiler, type CompilerPlugin } from '../index'
 
@@ -23,9 +24,10 @@ const toy: CompilerPlugin = {
     const name = `tinted${asked++}`
     ctx.requestComponentDecls('tint', {
       head: [{ kind: 'signal', name, type: { kind: 'boolean' }, initial: { kind: 'literal', value: false } }],
-      tail: [{ kind: 'on-mount', body: [{ kind: 'assign', target: { kind: 'identifier', name }, op: '=', value: { kind: 'literal', value: true } }] }],
+      tail: [{ kind: 'on-mount', body: [{ kind: 'assign', target: madeIdentifier(name), op: '=', value: { kind: 'literal', value: true } }] }],
     })
-    return { kind: 'jsx-element', tag: 'Stack', attrs: [{ kind: 'attr', name: 'data-tint', value: { kind: 'literal', value: 'on' } }, ...el.attrs], children: el.children }
+
+    return madeElement('Stack', [{ kind: 'attr', name: 'data-tint', value: { kind: 'literal', value: 'on' } }, ...el.attrs], el.children, el)
   },
 }
 
@@ -88,7 +90,7 @@ export function App() { return <Stack><Label>a</Label></Stack> }`
       name: '@acme/marked',
       apiVersion: 2,
       modules: ['@acme/marked'],
-      rewriteElement: (el) => (el.tag === 'Box' ? { kind: 'jsx-element', tag: 'Stack', attrs: el.attrs, children: el.children } : undefined),
+      rewriteElement: (el) => (el.tag === 'Box' ? madeElement('Stack', el.attrs, el.children, el) : undefined),
     }
     const source = `import { Text } from '@pyreon/primitives'
 import { Box } from '@acme/marked'

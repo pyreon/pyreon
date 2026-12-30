@@ -16,6 +16,7 @@
 // there too (`fatalError` / `try!`): the two native targets then agree with each other, and the compiler names the
 // position in a warning so the author can add the `try`/`catch` that makes all three agree.
 
+import { madeIdentifier } from './binding'
 import { syncThrowingPluginExpr } from './registry-lookup'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
@@ -235,41 +236,24 @@ export function rewriteCaughtMessage(stmts: StatementIR[], param: string): State
     }
     if (node.kind === 'arrow' && node.params?.includes(param)) return n
     // `(e as Error).message` — the cast TypeScript requires on an `unknown` binding parses to a paren layer.
-    if (node.kind === 'member' && node.property === 'message' && isParam(node.object)) {
-      const call: ExprIR = {
-        kind: 'call',
-        callee: { kind: 'identifier', name: ERROR_MESSAGE_FN },
-        args: [{ kind: 'identifier', name: param }],
-      }
-
-      return call
-    }
+    const caught = node.kind === 'member' && node.property === 'message' ? caughtIn(node.object) : undefined
+    if (caught !== undefined) return { kind: 'call', callee: madeIdentifier(ERROR_MESSAGE_FN), args: [caught] } satisfies ExprIR
     // `String(e)` — Swift has no `String(_:)` for an `Error`; both targets describe it as JavaScript does.
     const call = n as { kind?: string; callee?: { kind?: string; name?: string }; args?: unknown[] }
-    if (
-      call.kind === 'call' &&
-      call.callee?.kind === 'identifier' &&
-      call.callee.name === 'String' &&
-      call.args?.length === 1 &&
-      isParam(call.args[0])
-    ) {
-      const described: ExprIR = {
-        kind: 'call',
-        callee: { kind: 'identifier', name: ERROR_STRING_FN },
-        args: [{ kind: 'identifier', name: param }],
-      }
-
-      return described
-    }
-    const out: Record<string, unknown> = {}
+    const described =
+      call.kind === 'call' && call.callee?.kind === 'identifier' && call.callee.name === 'String' && call.args?.length === 1 ? caughtIn(call.args[0]) : undefined
+    if (described !== undefined) return { kind: 'call', callee: madeIdentifier(ERROR_STRING_FN), args: [described] } satisfies ExprIR
+    const out: Record<string, unknown> = { ...n }
     for (const [k, v] of Object.entries(n)) out[k] = map(v)
 
     return out
   }
-  const isParam = (n: unknown): boolean => {
-    let cur = n as { kind?: string; name?: string; inner?: unknown } | null
-    while (cur?.kind === 'paren') cur = cur.inner as typeof cur
-    return cur?.kind === 'identifier' && cur.name === param
+  /** The caught error itself, where `n` reads it. */
+  const caughtIn = (n: unknown): ExprIR | undefined => {
+    let cur = n as ExprIR | undefined
+    while (cur?.kind === 'paren') cur = cur.inner
+
+    return cur?.kind === 'identifier' && cur.name === param ? cur : undefined
   }
 
   return map(stmts) as StatementIR[]

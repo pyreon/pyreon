@@ -14,6 +14,7 @@
 // send a request the web never sends (no refresh on a 401, no de-duplication), which is a behaviour change, not a gap.
 
 import {
+  cloneIr,
   literalScalar,
   propName,
   readObjectProp,
@@ -201,7 +202,7 @@ export function respelledTokens(mw: ClientMiddleware): ClientMiddleware {
     if (e.tokenNode === undefined || e.tokenNames === undefined) return e
     const to = new Map([...e.tokenNames].flatMap(([local, bound]) => (bound === undefined || bound.name === local ? [] : [[local, bound.name] as const])))
     if (to.size === 0) return e
-    const tokenNode = structuredClone(e.tokenNode) as AnyNode
+    const tokenNode = cloneIr(e.tokenNode) as AnyNode
     const visit = (n: AnyNode, parent: AnyNode | undefined, key: string): void => {
       if (n === null || typeof n !== 'object') return
       if (Array.isArray(n)) {
