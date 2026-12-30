@@ -1592,8 +1592,8 @@ function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm 
  * changes. The web sorts a copy and writes it back, so that is what a comparator gets that may read the list
  * (`readsOnlyItsValues`).
  */
-function swiftSort(list: ExprIR, cmp: Extract<ExprIR, { kind: 'arrow' }>, place: string, by: string): string {
-  if (readsOnlyItsValues(cmp)) return `${place}.sort${by}`
+function swiftSort(list: ExprIR, cmp: Extract<ExprIR, { kind: 'arrow' }> | undefined, place: string, by: string): string {
+  if (cmp !== undefined && readsOnlyItsValues(cmp)) return `${place}.sort${by}`
 
   return isOptionalChain(list) ? `if let pyreonSorted = ${place}.sorted${by} { ${place} = pyreonSorted }` : `${place} = ${place}.sorted${by}`
 }
@@ -4861,9 +4861,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         const obj = emitSwiftExpr(s.expr.callee.object, indent)
         const out = emitSwiftExpr(s.expr, indent)
         const copying = `${obj}.sorted`
-        const cmp = sortComparator(s.expr)
 
-        return cmp !== undefined && out.startsWith(`${copying}(by: `) ? swiftSort(s.expr.callee.object, cmp, obj, out.slice(copying.length)) : out
+        return out.startsWith(`${copying}(by: `) ? swiftSort(s.expr.callee.object, sortComparator(s.expr), obj, out.slice(copying.length)) : out
       }
 
       return emitSwiftExpr(s.expr, indent)
