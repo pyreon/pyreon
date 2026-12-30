@@ -1,13 +1,13 @@
 /**
- * `<WeekView>` and `<DayView>` are the time grid under another name: what an app gives them reaches the grid as it
- * would directly, also a value that changes later.
+ * `<WeekView>` and `<DayView>` are the time grid under another name, and `<Calendar>` hands its render props to the view
+ * it shows: what an app gives them reaches the view as it would directly, also a value that changes later.
  */
 import { setLocale, setTimeZone } from '@pyreon/ambient'
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { beforeEach, expect, it } from 'vitest'
-import { DayView, TimeGridView, WeekView } from '../components'
+import { beforeEach, expect, it, onTestFinished } from 'vitest'
+import { Calendar, DayView, TimeGridView, WeekView } from '../components'
 import { createCalendar } from '../index'
 import type { CalendarEvent } from '../index'
 
@@ -44,4 +44,53 @@ it.each([
   expect(new Set(shown())).toEqual(new Set(['two']))
   end()
   root.remove()
+})
+
+/** `<Calendar>` with props of which each follows a signal, and its element. */
+const show = (calendar: unknown, live: Record<string, () => unknown>) => {
+  const props = Object.defineProperties({ calendar }, Object.fromEntries(Object.entries(live).map(([name, get]) => [name, { get, enumerable: true }])))
+  const root = document.body.appendChild(document.createElement('div'))
+  const end = mount(h(Calendar, props as never), root)
+  onTestFinished(() => {
+    end()
+    root.remove()
+  })
+
+  return root
+}
+
+it.each(['month', 'week', 'agenda', 'timeline'] as const)('<Calendar>, %s: what is on the page is drawn again with the new render props', async (view) => {
+  const events = ['a', 'b', 'c', 'd'].map((id) => ({ ...event(id, '2026-11-18'), resourceId: 'room' }))
+  const calendar = createCalendar({ events: () => events, resources: () => [{ id: 'room', title: 'Room' }], date: '2026-11-18', view, monthCapacity: 2 })
+  const word = signal('one')
+  const says = () => {
+    const now = word()
+
+    return () => now
+  }
+  const root = show(calendar, { renderEvent: says, renderDay: says, renderMore: says })
+  const shown = () => [...root.querySelectorAll('.pcal-event, .pcal-month .pcal-day-head, .pcal-more')].map((el) => el.textContent?.trim())
+  const count = shown().length
+  expect(count).toBeGreaterThan(1)
+  expect(new Set(shown())).toEqual(new Set(['one']))
+  const first = root.querySelector('.pcal-event')
+  word.set('two')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(shown()).toEqual(Array(count).fill('two'))
+  expect(root.querySelector('.pcal-event')).toBe(first)
+})
+
+it('<Calendar> draws all the rows of a timeline when `windowed` says so, in the same grid', async () => {
+  const resources = Array.from({ length: 40 }, (_, i) => ({ id: `r${i}`, title: `Room ${i}` }))
+  const calendar = createCalendar({ events: () => [], resources: () => resources, date: '2026-11-18', view: 'timeline' })
+  const windowed = signal<boolean | undefined>(true)
+  const root = show(calendar, { windowed })
+  const rows = () => root.querySelectorAll('.pcal-tl-row').length
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(rows()).toBeLessThan(40)
+  const grid = root.querySelector('[role=grid]')
+  windowed.set(undefined)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(rows()).toBe(40)
+  expect(root.querySelector('[role=grid]')).toBe(grid)
 })
