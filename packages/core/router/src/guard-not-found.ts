@@ -42,7 +42,7 @@ function notFoundAt(host: GuardNotFoundHost, to: ResolvedRoute, above: RouteReco
       last = chain
       // Every layout that the page belongs to is above the denier. fs-router
       // gives the page of a layout to each page in it too, which has no children.
-      if (chain.every((r) => !r.children || above.includes(r))) return [{ at, nth, depth: chain.length }]
+      if (chain.every((r) => !(r.layout || r.children) || above.includes(r))) return [{ at, nth, depth: chain.length }]
     }
   })
 
