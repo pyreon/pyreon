@@ -94,6 +94,28 @@ describe('the not-found page stands in the layouts that let it', () => {
     expect((await open('/unknown', routes)).text()).toBe('site > Nothing here')
   })
 
+  // A folder with a `_layout.tsx` and a `_404.tsx` and nothing else.
+  it.each<[string, Partial<RouteRecord>]>([
+    ['with an empty list of children', { children: [] }],
+    ['without one', {}],
+  ])('a layout that has only a not-found page is one of them, too, %s', async (_name, rest) => {
+    const at = async (address: string, path: string, beforeEnter: NavigationGuard): Promise<string> => {
+      const { text } = await open(address, site({ path, component: layout('empty'), layout: true, notFoundComponent: page('Nothing in empty'), beforeEnter, ...rest }))
+      const seen = text()
+      stop?.()
+      stop = undefined
+
+      return seen
+    }
+
+    // The last one is a route group.
+    for (const [address, path] of [['/empty', '/empty'], ['/empty/unknown', '/empty'], ['/unknown', '/']] as const) {
+      expect(await at(address, path, () => true), address).toBe('site > empty > Nothing in empty')
+      expect(await at(address, path, () => notFound()), address).toBe('site > Nothing here')
+      expect(await at(address, path, no), address).toBe('site > Nothing here')
+    }
+  })
+
   // zero starts a page like this when it did not come from a server.
   it.each<[string, NavigationGuard]>([
     ['notFound()', () => notFound()],

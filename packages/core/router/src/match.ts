@@ -500,7 +500,7 @@ interface PlacedRecord {
   chain: RouteRecord[]
   /** Its path as the routes write it (`/:lang/`), with a slash at both ends, so `/de/` is no start of `/desk/`. */
   prefix: string
-  /** It has children, so its component can hold the not-found page. */
+  /** It is a layout or has children, so its component can hold the not-found page. */
   isLayout: boolean
 }
 
@@ -509,16 +509,17 @@ const withSlashes = (path: string): string => `/${path}/`.replace(/\/+/g, '/')
 /** Every record at its path and at each `alias`, in the order of `routes`. */
 function placed(records: RouteRecord[], parents: RouteRecord[] = [], parentPath = ''): PlacedRecord[] {
   return records.flatMap((record) => {
-    const { path = '', alias = [], children } = record
+    const { path = '', alias = [] } = record
+    const children = record.children ?? []
     const chain = [...parents, record]
-    const isLayout = Array.isArray(children) && children.length > 0
+    const isLayout = record.layout === true || children.length > 0
     // As in `flattenOne`: the path decides for the aliases too whether the parent's comes before them.
     const start = path.startsWith('/') ? '' : parentPath
 
     return [path, alias].flat().flatMap((at) => {
       const prefix = withSlashes(`${start}/${at}`)
 
-      return [{ chain, prefix, isLayout }, ...(isLayout ? placed(children, chain, prefix) : [])]
+      return [{ chain, prefix, isLayout }, ...placed(children, chain, prefix)]
     })
   })
 }
@@ -1469,8 +1470,8 @@ export function notFoundAt(above: readonly RouteRecord[], routes: RouteRecord[])
   const places = [place, ...above.map(({ path }) => (place = path.startsWith('/') ? path : `${place}/${path}`.replace(/\/+/g, '/')))]
   const found = places
     .flatMap((at) => pagesAbove(index, at).map((page, nth) => ({ ...page, at: nth ? `${at}#${nth}` : at })))
-    // fs-router gives the page of a layout to each page in it too, which has no children.
-    .filter(({ chain }) => chain.every((r) => !r.children || above.includes(r)))
+    // fs-router gives the page of a layout to each page in it too, which is no layout and has no children.
+    .filter(({ chain }) => chain.every((r) => !(r.layout || r.children) || above.includes(r)))
 
   return found.sort(byRank)[0]?.at ?? null
 }
