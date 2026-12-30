@@ -1,8 +1,10 @@
 /** The order of effects, computations and cleanups. */
 import { createSignal, createEffect, createRenderEffect, createComputed, onMount, onCleanup, Show, For } from 'solid-js'
+
 export const log = []
 const [n, setN] = createSignal(1), [on, setOn] = createSignal(true), [rows, setRows] = createSignal(['a', 'b'])
 const Kid = (p) => { onCleanup(() => log.push('cleanup ' + p.id)); onMount(() => log.push('mount ' + p.id)); createEffect(() => { log.push('effect ' + p.id + n()); onCleanup(() => log.push('end ' + p.id)) }); return <i>{p.id}</i> }
+
 export default function App() {
   let box
   createEffect(() => { log.push('effect sees ' + (box ? box.tagName + ' connected ' + box.isConnected : 'no element') + ' ' + n()) })
@@ -12,9 +14,12 @@ export default function App() {
   const [text, setText] = createSignal('')
   createEffect(() => { setText('n is ' + n()); log.push('text says ' + document.querySelector('p')?.textContent) })
   onCleanup(() => log.push('app cleanup'))
+
   return <div ref={box}><p>{text()}</p><Show when={on()}><Kid id="x" /><Kid id="y" /></Show><For each={rows()}>{(r) => <Kid id={r} />}</For></div>
 }
+
 export const steps = [['n', () => setN(2)], ['twice', () => { setN(3); setN(4) }], ['hide', () => setOn(false)], ['rows', () => setRows(['b', 'c'])], ['show', () => setOn(true)]]
+
 export const differs = [
   {
     step: 'n',

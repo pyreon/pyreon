@@ -12,6 +12,8 @@ import { declarationOf, type Scope, trackScopes } from './scopes'
 import { SourceMapChain, type SourceMapLike, type TextEdit } from './source-map-chain'
 
 type Jsx = JSXElement | JSXFragment
+type Attribute = Extract<JSXAttributeItem, { type: 'JSXAttribute' }>
+type Spread = Extract<JSXAttributeItem, { type: 'JSXSpreadAttribute' }>
 
 /** What the edits call, from the JSX runtime of the layer. */
 const HELPERS = {
@@ -23,6 +25,7 @@ const HELPERS = {
   prop: '_$prop',
   bound: '_$bound',
 }
+
 /** The name that a condition gets its tests by. It is a parameter, so one inside another is no conflict. */
 const TEST = '_$test'
 const RUNTIME = '@pyreon/solid-compat/jsx-runtime'
@@ -247,7 +250,7 @@ class Wraps {
   }
 }
 
-function nameOf({ name }: Extract<JSXAttributeItem, { type: 'JSXAttribute' }>): string {
+function nameOf({ name }: Attribute): string {
   return name.type === 'JSXNamespacedName' ? `${name.namespace.name}:${name.name.name}` : name.name
 }
 
@@ -267,43 +270,63 @@ function attributes(jsx: JSXElement, isPart: boolean, rule: Rule, text: Wraps, s
   let directives = 0
   for (const item of jsx.openingElement.attributes) {
     if (item.type === 'JSXSpreadAttribute') {
-      // Read by the runtime, at its place among the attributes.
-      if (isLiveSpread(item.argument, rule)) {
-        text.replace(item.start, text.textOf(item).indexOf('...') + item.start + 3, `_spread${spreads++}={${text.helper('spread')}(${rule.isLive(item.argument) ? '() => ' : ''}(`)
-        text.after(item.end - 1, '))')
-      }
+      if (isLiveSpread(item.argument, rule)) spread(item, spreads++, rule, text)
       continue
     }
-    const name = nameOf(item)
-    if (isPart && item.value && isJsx(item.value) && rule.isMadeWithReads(item.value)) {
-      text.around(item.value, `{${text.helper('live')}(() => (`, '))}')
-      continue
-    }
-    const value = item.value?.type === 'JSXExpressionContainer' ? item.value.expression : undefined
     const directive = isPart ? undefined : directiveOf(item, text)
-    if (directive) {
-      const open = `_use${directives++}={[${directive}, () => (`
-      if (value) {
-        text.replace(item.start, value.start, open)
-        text.after(value.end, ')]')
-      } else text.replace(item.start, item.end, `${open}${item.value ? text.textOf(item.value) : true})]}`)
-      continue
-    }
-    const kind = !isPart && item.name.type === 'JSXNamespacedName' ? item.name.namespace.name : ''
-    if (item.name.type === 'JSXNamespacedName' && (kind === 'attr' || kind === 'bool')) {
-      text.replace(item.name.start, item.name.end, item.name.name.name)
-    }
-    if (!value || value.type === 'JSXEmptyExpression') continue
-    if (kind === 'bool') text.around(value, `${rule.isLive(value) ? '() => ' : ''}!!(`, ')')
-    else if (!isPart && isHandler(name) && bareValue(value).type === 'ArrayExpression') text.around(value, `${text.helper('bound')}(`, ')')
-    else if (name === 'ref') reference(value, text, scope)
-    else if (isPart) prop(value, rule, text)
-    else if (!isHandler(name) && rule.isLive(value)) text.around(value, '() => (', ')')
+    if (directive) use(item, directive, directives++, text)
+    else if (isPart) partAttribute(item, rule, text, scope)
+    else elementAttribute(item, rule, text, scope)
   }
 }
 
+/** Read by the runtime, at its place among the attributes. */
+function spread(item: Spread, at: number, rule: Rule, text: Wraps): void {
+  const isCall = rule.isLive(item.argument)
+  text.replace(item.start, text.textOf(item).indexOf('...') + item.start + 3, `_spread${at}={${text.helper('spread')}(${isCall ? '() => ' : ''}(`)
+  text.after(item.end - 1, '))')
+}
+
+function use(item: Attribute, directive: string, at: number, text: Wraps): void {
+  const value = expressionOf(item)
+  const open = `_use${at}={[${directive}, () => (`
+  if (value) {
+    text.replace(item.start, value.start, open)
+    text.after(value.end, ')]')
+  } else text.replace(item.start, item.end, `${open}${item.value ? text.textOf(item.value) : true})]}`)
+}
+
+function expressionOf(item: Attribute): Node | undefined {
+  const value = item.value?.type === 'JSXExpressionContainer' ? item.value.expression : undefined
+
+  return value?.type === 'JSXEmptyExpression' ? undefined : value
+}
+
+function partAttribute(item: Attribute, rule: Rule, text: Wraps, scope: Scope): void {
+  const value = expressionOf(item)
+  if (item.value && isJsx(item.value) && rule.isMadeWithReads(item.value)) {
+    text.around(item.value, `{${text.helper('live')}(() => (`, '))}')
+  } else if (value && nameOf(item) === 'ref') reference(value, text, scope)
+  else if (value) prop(value, rule, text)
+}
+
+function elementAttribute(item: Attribute, rule: Rule, text: Wraps, scope: Scope): void {
+  const name = nameOf(item)
+  const value = expressionOf(item)
+  const kind = item.name.type === 'JSXNamespacedName' ? item.name.namespace.name : ''
+  if (item.name.type === 'JSXNamespacedName' && (kind === 'attr' || kind === 'bool')) {
+    text.replace(item.name.start, item.name.end, item.name.name.name)
+  }
+  if (!value) return
+  if (kind === 'bool') text.around(value, `${rule.isLive(value) ? '() => ' : ''}!!(`, ')')
+  else if (isHandler(name)) {
+    if (bareValue(value).type === 'ArrayExpression') text.around(value, `${text.helper('bound')}(`, ')')
+  } else if (name === 'ref') reference(value, text, scope)
+  else if (rule.isLive(value)) text.around(value, '() => (', ')')
+}
+
 /** What is done with the element itself: `use:`, a listener that no other element gets first, and a property. */
-function directiveOf({ name }: Extract<JSXAttributeItem, { type: 'JSXAttribute' }>, text: Wraps): string | undefined {
+function directiveOf({ name }: Attribute, text: Wraps): string | undefined {
   if (name.type !== 'JSXNamespacedName') return undefined
   const of = name.name.name
   switch (name.namespace.name) {

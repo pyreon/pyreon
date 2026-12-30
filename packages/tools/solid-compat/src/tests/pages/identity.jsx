@@ -1,26 +1,32 @@
 /** When a component keeps its state, and when it starts from the beginning. */
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
+
 export const log = []
 const [n, setN] = createSignal(0)
 const [tab, setTab] = createSignal('a')
+
 const counted = (name, start) => (props) => {
   const [count, setCount] = createSignal(start)
   log.push('body ' + name)
   onMount(() => { log.push('mount ' + name) })
   onCleanup(() => log.push('gone ' + name))
   createEffect(() => log.push(name + ' sees ' + props.of))
+
   return <button name={name} onClick={() => setCount(count() + 1)}>{name} {count()} {props.of}</button>
 }
+
 const A = counted('a', 10), B = counted('b', 20), C = counted('c', 30)
 const withFrame = (Inner) => (props) => <fieldset><Inner {...props} /></fieldset>
 const Panel = (props) => { onCleanup(() => log.push('panel gone ' + props.of)); return <section>{props.children}</section> }
+
 export default function App() {
   const Inside = (props) => { const [text, setText] = createSignal('mine'); return <input value={text()} onInput={(event) => setText(event.target.value)} title={props.of} /> }
   const Framed = withFrame(C)
   const [steps, setSteps] = createSignal(0)
   const Child = () => { onMount(() => setSteps((it) => it + 1)); onCleanup(() => setSteps((it) => it + 100)); return <u>child</u> }
   const chosen = createMemo(() => (tab() === 'a' ? A : B))
+
   return <div>
     <p>{tab() === 'a' ? <A of={n()} /> : <B of={n()} />}</p>
     <p>{n() % 2 ? <Inside of="odd" /> : <Inside of="even" />}</p>
@@ -32,8 +38,10 @@ export default function App() {
     <output>{steps()}</output>
   </div>
 }
+
 const press = (name) => (page) => page.querySelectorAll(`button[name="${name}"]`).forEach((it) => it.click())
 const type = (page) => { for (const it of page.querySelectorAll('input[title]')) { it.value = 'typed'; it.dispatchEvent(new Event('input', { bubbles: true })) } }
+
 export const steps = [
   ['count', press('a')],
   ['count c', press('c')],
@@ -46,7 +54,9 @@ export const steps = [
   ['hidden', () => setN(3)],
   ['shown', () => setN(2)],
 ]
+
 const ORDER = 'Parts side by side run and end in the order in which they stand, in Solid sometimes the last one first.'
+
 export const differs = [
   {
     step: 'another component',

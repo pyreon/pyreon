@@ -13,11 +13,13 @@ beforeEach(() => {
   page = document.body.appendChild(document.createElement('main'))
   log = []
 })
+
 afterEach(() => {
   stop?.()
   stop = undefined
   page.remove()
 })
+
 const text = (): string => page.innerHTML.replaceAll(/<!--.*?-->/g, '')
 
 /** A component of the app that tells what happens to it. */

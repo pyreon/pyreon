@@ -1,5 +1,6 @@
 /** Who gets an error, and what is on the page after it. */
 import { catchError, createEffect, createMemo, createRenderEffect, createSignal, ErrorBoundary, onCleanup, onMount, Show } from 'solid-js'
+
 export const log = []
 const [n, setN] = createSignal(1)
 const fail = (at, value) => { if (n() === at) throw new Error(value + ' at ' + at); return value + n() }
@@ -11,11 +12,13 @@ const InBody = () => { if (n() === 1) throw new Error('body'); return <Kid of="b
 const Mounted = () => { onMount(() => { throw new Error('mount') }); return <Kid of="mount" /> }
 const Shown = (props) => <ErrorBoundary fallback={(error, reset) => <button name={props.of} onClick={reset}>{error.message}</button>}>{props.children}</ErrorBoundary>
 const [shown] = createSignal(true)
+
 export default function App() {
   catchError(() => { createMemo(() => fail(6, 'memo')); createEffect(() => fail(6, 'effect')) }, (error) => log.push('caught ' + error.message))
   const half = catchError(() => createMemo(() => fail(7, 'half')), (error) => log.push('caught ' + error.message))
   log.push('value ' + catchError(() => 'fine', () => {}))
   log.push('value ' + catchError(() => { throw 'text' }, (error) => log.push('caught ' + (error instanceof Error) + ' ' + error.message)))
+
   return <div>
     <Shown of="memo"><InMemo /></Shown>
     <Shown of="effect"><InEffect /></Shown>
@@ -29,7 +32,9 @@ export default function App() {
     <ErrorBoundary fallback="outer"><Shown of="inner"><Show when={n() !== 7} fallback={<s>{fail(7, 'fallback')}</s>}>fine</Show></Shown></ErrorBoundary>
   </div>
 }
+
 const press = (name) => (page) => page.querySelector(`button[name="${name}"]`)?.click()
+
 export const steps = [
   ['memo fails', () => setN(2)],
   ['effect fails', () => setN(3)],
@@ -44,8 +49,10 @@ export const steps = [
   ['fallback fails', () => setN(7)],
   ['attribute again', press('text')],
 ]
+
 const NOW = '`catchError` tells of an error at once, in Solid after the page is right.'
 const ORDER = 'Components side by side end in the order in which they stand, in Solid sometimes the last one first.'
+
 export const differs = [
   {
     step: 'start',

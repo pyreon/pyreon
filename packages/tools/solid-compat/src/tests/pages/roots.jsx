@@ -1,5 +1,6 @@
 /** Signals, effects and memos without a page: in a root, and at the top of a module. */
 import { batch, createComputed, createDeferred, createEffect, createMemo, createReaction, createRenderEffect, createRoot, createSelector, createSignal, from, getListener, getOwner, indexArray, mapArray, observable, on, onCleanup, onMount, runWithOwner, untrack } from 'solid-js'
+
 export const log = []
 const [a, setA] = createSignal(1), [b, setB] = createSignal(10)
 const [list, setList] = createSignal(['x', 'y'])
@@ -43,19 +44,24 @@ const end = createRoot((dispose) => {
 
   return dispose
 })
+
 let owner
+
 const drop = createRoot((dispose) => {
   owner = getOwner()
   createRoot((inner) => { createEffect(() => say('own root', a())); onCleanup(() => say('own root ends')); log.push('inner ' + typeof inner) })
 
   return dispose
 })
+
 // An effect that writes what it reads comes to rest.
 const [up, setUp] = createSignal(0)
 createRoot(() => createEffect(() => { if (up() < 3) setUp(up() + 1); say('up', up()) }))
+
 export default function App() {
   return <p>{a()} {createMemo(() => a() + b())()} {String(getOwner() !== null)}</p>
 }
+
 export const steps = [
   ['a', () => setA(2)],
   ['same a', () => setA(2)],
@@ -71,9 +77,12 @@ export const steps = [
   ['drop', () => drop()],
   ['end roots', () => { end(); setA(7); setB(14) }],
 ]
+
 const ORDER =
   'Solid takes a reader out of the list of a signal by putting the last one in its place, so its order changes with every update. Here it stays, and computations run in the order in which they were made.'
+
 const MAP = 'A map that an effect reads is made again before that effect, here as soon as the list changes.'
+
 export const differs = [
   {
     step: 'a',

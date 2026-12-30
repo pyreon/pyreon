@@ -1,10 +1,12 @@
 /** Lists over a store. */
 import { For, Index, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
+
 export const log = []
 const [state, set] = createStore({ rows: [{ id: 1, name: 'a', tags: ['x'] }, { id: 2, name: 'b', tags: [] }], picked: null, user: { name: 'Ann', address: { city: 'Brno' } } })
 const Row = (props) => { log.push('row ' + props.row.id); onCleanup(() => log.push('row gone')); return <li class={state.picked === props.row ? 'on' : ''}>{props.row.name} {props.at} <For each={props.row.tags}>{(t) => <b>{t}</b>}</For></li> }
 const User = (props) => <p>{props.user.name} {props.user.address.city} {props.rest?.length}</p>
+
 export default function App() {
   log.push('body')
   return <div>
@@ -15,6 +17,7 @@ export default function App() {
     <i>{state.picked?.name}</i>
   </div>
 }
+
 export const steps = [
   ['pick', () => set('picked', state.rows[1])],
   ['same row', () => log.push(String(state.picked === state.rows[1]))],

@@ -2,10 +2,10 @@
 "@pyreon/runtime-dom": patch
 ---
 
-An element that you keep in a variable stays on the page when the expression that shows it runs again, also where a text stood before it:
+An element with content that you keep in a variable stays on the page when the expression that shows it runs again, also where a text stood before it:
 
 ```tsx
-const field = <input name="note" />
+const field = <label>Note <input name="note" /></label>
 
 return <p>{count() > 0 ? field : 'Nothing yet'}</p>
 ```

@@ -1,5 +1,6 @@
 /** JSX that a list has again keeps its nodes, with what is typed into them. */
 import { children, createEffect, createMemo, createSignal, indexArray, mapArray, Match, onCleanup, Switch } from 'solid-js'
+
 export const log = []
 const [names, setNames] = createSignal(['a', 'b', 'c'])
 const [isLoading, setLoading] = createSignal(true)
@@ -7,6 +8,7 @@ const [last, setLast] = createSignal('z')
 const Field = (props) => <input name={props.of} />
 const Kids = (props) => { const shown = children(() => props.children); return <ol title={shown.toArray().length}>{shown()}</ol> }
 const Wrap = (props) => <section>{props.children}</section>
+
 export default function App() {
   const mapped = mapArray(names, (name, at) => <Field of={name + at()} />)
   const places = indexArray(names, (name, at) => <li>{at}:{name()}</li>)
@@ -15,6 +17,7 @@ export default function App() {
   const one = <Field of="one" />, two = <Field of="two" />
   const [isTurned, setTurned] = createSignal(false)
   createEffect(() => setTurned(last() === 'y'))
+
   return <div>
     <p>{mapped()}</p>
     <p>{isLoading() ? 'loading' : mapArray(names, (name) => <i>{name}</i>)()}</p>
@@ -29,6 +32,7 @@ export default function App() {
     <p>{[names().length, [' of ', [<q>{last()}</q>]]]}</p>
   </div>
 }
+
 export const steps = [
   ['turn round', () => setNames(['c', 'b', 'a'])],
   ['one more', () => setNames(['c', 'x', 'b', 'a'])],

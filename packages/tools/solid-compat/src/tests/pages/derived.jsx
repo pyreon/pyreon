@@ -1,9 +1,11 @@
 /** What a component makes of its props follows them, and runs only for those it reads. */
 import { children, createEffect, createMemo, createReaction, createResource, createSelector, createSignal, Index, mapArray, mergeProps, onMount, splitProps } from 'solid-js'
+
 export const log = []
 const [n, setN] = createSignal(1)
 const [other, setOther] = createSignal('a')
 const [more, setMore] = createSignal({ title: 'first' })
+
 const Kid = (props) => {
   const ten = createMemo(() => { log.push('ten'); return props.n * 10 })
   const next = createMemo(() => ten() + 1)
@@ -20,8 +22,10 @@ const Kid = (props) => {
   createEffect(() => log.push('big ' + isBig()))
   createEffect(() => { setCopy(props.n) })
   createReaction(() => log.push('changed'))(() => props.n)
+
   onMount(() => log.push('mount ' + props.n))
   log.push([Object.keys(props).join(), 'n' in props, 'x' in props, Object.keys(rest).join(), Object.keys(all).sort().join()].join(' '))
+
   return <section>
     <p>{next()} {is(1) ? 'one' : 'another'} {own.n} {rest.other} {all.n} {all.size} {all.title} {rows().join('+')} {data()} {copy()}</p>
     <p>{content()}</p>
@@ -30,10 +34,13 @@ const Kid = (props) => {
     <Leaf {...all} />
   </section>
 }
+
 const Leaf = (props) => { log.push('leaf'); return <i title={props.title}>{props.n} {props.other}</i> }
+
 export default function App() {
   return <main><Kid n={n()} other={other()} {...more()}><i>{n()}</i>{other()}</Kid></main>
 }
+
 export const steps = [
   ['n', () => setN(2)],
   ['same', () => setN(2)],
@@ -41,6 +48,7 @@ export const steps = [
   ['another spread', () => setMore({ title: 'second', other: 'c' })],
   ['a smaller spread', () => setMore({})],
 ]
+
 export const differs = [
   {
     step: 'n',

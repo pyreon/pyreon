@@ -1,5 +1,6 @@
 /** Attributes, classes, styles, refs, events and directives of elements. */
 import { createEffect, createSignal, onMount } from 'solid-js'
+
 export const log = []
 const [n, setN] = createSignal(1)
 const [on, setOn] = createSignal(true)
@@ -10,10 +11,12 @@ const model = (el, value) => { const [get, set] = value(); el.addEventListener('
 // oxlint-disable-next-line no-unused-vars
 const mark = (el, value) => { log.push('mark ' + el.tagName + ' ' + String(value())); el.setAttribute('marked', '') }
 const Field = (props) => <input name="field" ref={props.ref} value={props.value} />
+
 export default function App() {
   let box, field, late
   const [found, setFound] = createSignal('')
   onMount(() => log.push('refs ' + [box?.tagName, field?.name, late?.tagName, box?.isConnected]))
+
   return <div ref={box}>
     <p class="a b" classList={{ on: on(), 'x y': n() > 1, [`n${n()}`]: true }}>classes</p>
     <p class={on() ? 'on' : undefined}>class</p>
@@ -39,7 +42,9 @@ export default function App() {
     <svg viewBox="0 0 10 10"><circle r={n()} class={on() ? 'on' : 'off'} /></svg>
   </div>
 }
+
 const press = (what) => (page) => page.querySelector(what).click()
+
 export const steps = [
   ['press', press('button')],
   ['native', press('[name=native]')],

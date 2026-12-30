@@ -1,9 +1,11 @@
 /** Memos: when they are computed, and who hears of it. */
 import { batch, createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+
 export const log = []
 const [n, setN] = createSignal(3)
 const [m, setM] = createSignal(1)
 const noted = (name, value) => { log.push(name + ' ' + JSON.stringify(value)); return value }
+
 export default function App() {
   const isBig = createMemo(() => noted('big', n() > 2))
   const box = createMemo(() => noted('box', { big: isBig() }))
@@ -16,11 +18,13 @@ export default function App() {
   createEffect(() => log.push('effect ' + box().big + ' ' + sum()))
   createEffect(() => { always(); log.push('always again') })
   const late = createMemo(() => { if (m() === 9) throw new Error('nine'); return 'fine ' + m() })
+
   return <div>
     <p>{String(box().big)} {sum()} {steps()} {near()} {inner()()}</p>
     <Show when={m() < 5}><b>{late()}</b></Show>
   </div>
 }
+
 export const steps = [
   ['still big', () => setN(5)],
   ['small', () => setN(1)],
@@ -30,8 +34,10 @@ export const steps = [
   ['m', () => setM(3)],
   ['hidden', () => setM(6)],
 ]
+
 const ORDER = 'What reads a value runs in the order in which it was made. In Solid the order changes when a reader is taken out of the list of a signal.'
 const TWICE = 'A memo inside another one may be computed once before that takes it away.'
+
 export const differs = [
   {
     step: 'both',

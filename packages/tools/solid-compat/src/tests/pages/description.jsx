@@ -1,14 +1,17 @@
 /** JSX is a node in Solid, and here the description of one: what follows from that. */
 import { createSignal, onMount } from 'solid-js'
+
 export const log = []
 const [n, setN] = createSignal(1)
 const Made = (props) => { log.push('made ' + props.of); return <i>{props.of}</i> }
+
 export default function App() {
   const unused = <Made of="never shown" />
   const once = <b>once</b>
   const kept = <Made of="kept" />
   log.push('body')
   onMount(() => () => log.push('returned'))
+
   return <div>
     <p>{once}</p>
     <p>{once}</p>
@@ -16,10 +19,12 @@ export default function App() {
     <ul><li key="a">{unused === once}</li></ul>
   </div>
 }
+
 export const steps = [['away', () => setN(2)], ['back', () => setN(3)]]
 const component = 'A component is made when it is shown, and not where the JSX for it stands.'
 const page = 'One piece of JSX in two places is shown in both, and in Solid in the last one. `key` is no attribute.'
 const again = page + ' JSX that comes back is made again, and in Solid it is the same node.'
+
 export const differs = [
   { step: 'start', why: component, what: 'log', solid: 'made never shown, made kept, body', layer: 'body, made kept' },
   { step: 'back', why: component, what: 'log', solid: '', layer: 'made kept' },

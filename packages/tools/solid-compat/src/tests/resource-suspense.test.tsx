@@ -61,6 +61,7 @@ const fails = (): Resource<User> =>
 
 const Wait: ParentComponent = (props) => <Suspense fallback={<i>wait</i>}>{props.children}</Suspense>
 const Caught: ParentComponent = (props) => <ErrorBoundary fallback={(err: unknown) => <b>{(err as Error).message}</b>}>{props.children}</ErrorBoundary>
+
 const below =
   (Page: Component): Component =>
   () => <Wait><Page /></Wait>
@@ -282,7 +283,7 @@ describe.each(serverRenderers(jsx))('a resource below <Suspense>, %s', (name, re
     const mounts: unknown[] = []
     const App = below(() => {
       const who = user()
-      let el: HTMLElement | undefined
+      let el: HTMLParagraphElement | undefined
       onMount(() => void mounts.push(el?.isConnected))
 
       return <p ref={el}>{who()?.name}</p>

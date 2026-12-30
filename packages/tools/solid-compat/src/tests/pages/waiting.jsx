@@ -1,5 +1,6 @@
 /** What a `<Suspense>` shows while something in it is asked for again, moves, or is not read any more. */
 import { createEffect, createMemo, createRenderEffect, createResource, createSignal, lazy, onCleanup, onMount, Show, startTransition, Suspense, useTransition } from 'solid-js'
+
 export const log = []
 /** The steps say when an answer is there. */
 const open = []
@@ -14,14 +15,18 @@ const [part, setPart] = createSignal('memo')
 const [on, setOn] = createSignal(true)
 const [first, setFirst] = createSignal(false)
 let refetch, start
+
 const Kid = (props) => {
   let box
   onMount(() => log.push('mount ' + props.name + ' ' + box?.isConnected))
   createEffect(() => log.push('effect ' + props.name + ' ' + String(props.value)))
   onCleanup(() => log.push('gone ' + props.name))
+
   return <b ref={box}>{props.name} {props.value}</b>
 }
+
 const Later = lazy(() => ask('chunk').then(() => ({ default: (props) => <Kid name="lazy" value={props.of} /> })))
+
 const Main = () => {
   const [data, actions] = createResource(id, (it) => ask(it))
   const [isPending, startOwn] = useTransition()
@@ -29,24 +34,29 @@ const Main = () => {
   start = startOwn
   const name = createMemo(() => (reads() ? data() : 'not read'))
   createRenderEffect(() => log.push('state ' + data.state))
+
   return <section>
     <Kid name="main" value={data()} />
     <i title={data.latest}>{String(isPending())}</i>
     <Suspense fallback="inner waits"><Show when={part() === 'memo'} fallback={<Later of={id()} />}><p>{name()}</p></Show></Suspense>
   </section>
 }
+
 const OnlyMemo = () => {
   const [data] = createResource(() => ask('memo'))
   const name = createMemo(() => (reads() ? data() : 'not read'))
   return <u>{name()}</u>
 }
+
 const First = () => { const [data] = createResource(first, () => ask('first')); return <s>{data()}</s> }
+
 /** The memo belongs to the component around the boundary, and what shows it stands inside. */
 const Around = () => {
   const [data] = createResource(() => ask('around'))
   const name = createMemo(() => data())
   return <Suspense fallback="inner waits"><q>{name()}</q></Suspense>
 }
+
 export default function App() {
   return <main>
     <Suspense fallback="waits"><Show when={on()} fallback="off"><Main /></Show></Suspense>
@@ -55,6 +65,7 @@ export default function App() {
     <Suspense fallback="around waits"><Around /></Suspense>
   </main>
 }
+
 export const steps = [
   ['not read any more', () => { isSent = false; setReads(false) }],
   ['answers', answer()],
@@ -76,9 +87,11 @@ export const steps = [
   ['on', () => setOn(true)],
   ['answers 9', answer()],
 ]
+
 const FORK = 'In a transition Solid keeps the old state of a resource next to the new one. Here there is one state, which says `refreshing`; the page stays as it is, too.'
 const OUTER = 'Effects in an inner `<Suspense>` run in Solid while an outer one still shows its fallback, with elements that are not in the page. Here they wait for the outer one.'
 const ORDER = 'Components side by side and in each other are taken away in the order in which they were made.'
+
 export const differs = [
   {
     step: 'in a transition',

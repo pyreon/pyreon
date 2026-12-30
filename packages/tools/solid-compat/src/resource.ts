@@ -146,6 +146,7 @@ function asInBrowser<T>(get: () => T): () => T {
   return () => (isAhead() ? first : get())
 }
 
+// oxlint-disable-next-line max-lines-per-function -- a request, its answer and who waits share one state, and nobody else sees it
 function makeResource<T, S, R>(
   source: ResourceSource<S>,
   fetcher: ResourceFetcher<S, T, R>,
@@ -177,8 +178,9 @@ function makeResource<T, S, R>(
 
   const finish = (request: number, answer?: { value: T } | { error: unknown }): void => {
     if (request !== last) {
-      if (process.env.NODE_ENV !== 'production')
+      if (process.env.NODE_ENV !== 'production') {
         _countSink.__pyreon_count__?.('solid-compat.createResource.staleDiscarded')
+      }
 
       return
     }

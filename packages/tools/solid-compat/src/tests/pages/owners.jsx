@@ -1,14 +1,18 @@
 /** What an update takes away does not run in it any more, so it never sees a value that it is not made for. */
 import { createComputed, createEffect, createMemo, createRenderEffect, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+
 export const log = []
 const [user, setUser] = createSignal({ name: 'Ann', tags: ['x', 'y'] })
+
 const Named = (props) => {
   const upper = createMemo(() => { log.push('memo'); return user().name.toUpperCase() })
   createRenderEffect(() => { log.push('render effect ' + props.of + ' ' + user().name) })
   createComputed(() => { log.push('computed ' + props.of + ' ' + user().name) })
   createEffect(() => { log.push('effect ' + props.of + ' ' + user().name); onCleanup(() => log.push('end ' + props.of)) })
+
   return <i title={user().name}>{user().name}{upper()}</i>
 }
+
 export default function App() {
   createEffect(() => {
     const now = user()
@@ -24,13 +28,16 @@ export default function App() {
     <For each={user()?.tags}>{(tag) => <u>{tag} {user().tags.indexOf(tag)} {user().name}</u>}</For>
   </div>
 }
+
 export const steps = [
   ['nobody', () => setUser(null)],
   ['Bob', () => setUser({ name: 'Bob', tags: ['y'] })],
   ['nobody again', () => setUser(undefined)],
 ]
+
 const ORDER = 'Components side by side start and end in the order in which they stand, in Solid sometimes the last one first.'
 const MEMO = 'A memo is computed before the effects, also when what it is in is taken away then. Nobody reads it any more.'
+
 export const differs = [
   {
     step: 'nobody',

@@ -1,10 +1,12 @@
 /** What `<For>`, `<Index>`, `<Show>` and `<Switch>` give to their functions, and which rows stay. */
 import { createEffect, createSignal, For, Index, Match, onCleanup, Show, Switch } from 'solid-js'
+
 export const log = []
 const [items, setItems] = createSignal(['a', 'b', 'a'])
 const [user, setUser] = createSignal({ name: 'Ann', age: 1 })
 const [open, setOpen] = createSignal(1)
 const typed = (name) => <input name={name} />
+
 export default function App() {
   return <div>
     <ul><For each={items()} fallback={<li>none</li>}>{(item, at) => { log.push('row ' + item); onCleanup(() => log.push('row gone ' + item)); return <li>{at()} {item} {typed(item)}</li> }}</For></ul>
@@ -25,6 +27,7 @@ export default function App() {
     </Switch>
   </div>
 }
+
 export const steps = [
   ['turned', () => setItems(['b', 'a', 'a'])],
   ['less', () => setItems(['b'])],
@@ -40,7 +43,9 @@ export const steps = [
   ['open 3', () => setOpen(3)],
   ['closed', () => setOpen(0)],
 ]
+
 const ORDER = 'Parts side by side run and end in the order in which they stand, in Solid sometimes the last one first.'
+
 export const differs = [
   {
     step: 'more',
