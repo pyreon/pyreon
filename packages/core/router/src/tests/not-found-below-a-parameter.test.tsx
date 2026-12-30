@@ -12,10 +12,12 @@ import { guardNotFoundPages } from '../guard-not-found'
 import { notFound, RouterProvider, RouterView, useParams } from '../index'
 import { resolveRoute } from '../match'
 import { createRouter, setActiveRouter } from '../router'
+import { defineSearch } from '../search'
 import { preloadRoute } from '../server-loaders'
 import type { RouteRecord, RouterInstance } from '../types'
 
 const names = new Map<unknown, string>()
+
 /** A component with a name to look for in the chain. */
 const named = (name: string): ComponentFn => {
   const component: ComponentFn = () => null
@@ -23,8 +25,10 @@ const named = (name: string): ComponentFn => {
 
   return component
 }
+
 const PAGE = named('page')
 const page = (path: string): RouteRecord => ({ path, component: PAGE })
+
 /** A layout with a not-found page of its own: `Lang` has `Lang404`. */
 const layout = (path: string, name: string, children: RouteRecord[]): RouteRecord => ({
   path,
@@ -34,6 +38,7 @@ const layout = (path: string, name: string, children: RouteRecord[]): RouteRecor
 })
 
 const chainOf = (route: { matched: RouteRecord[] }): string => route.matched.map(({ component }) => names.get(component) ?? '?').join(' > ')
+
 /** The chain and the parameters of an address that has no page. */
 function at(url: string, routes: RouteRecord[]): [chain: string, params: Record<string, string>] {
   const route = resolveRoute(url, routes)
@@ -61,6 +66,22 @@ describe('the not-found page of a layout with a parameter', () => {
 
   it('is shown for an optional one', () => {
     expect(at('/fr/unknown', [layout('/:lang?', 'Lang', [page('about')])])).toEqual(['Lang > Lang404', { lang: 'fr' }])
+  })
+
+  it('is shown for an optional one that is missing, in a group without a component of its own', () => {
+    const group: RouteRecord = { path: '/:lang?', notFoundComponent: named('Group404'), children: [page('about')] }
+
+    expect(at('/', [group])).toEqual(['? > Group404', {}])
+    expect(at('/fr/unknown', [group])).toEqual(['? > Group404', { lang: 'fr' }])
+  })
+
+  it('is shown below an alias of its layout, in the list and in another layout', () => {
+    const lang: RouteRecord = { ...LANG, alias: ['/in/:lang', '/language/:lang'] }
+    expect(at('/in/fr/unknown', [lang])).toEqual(['Lang > Lang404', { lang: 'fr' }])
+    expect(at('/language/fr/unknown', [lang])).toEqual(['Lang > Lang404', { lang: 'fr' }])
+
+    const docs: RouteRecord = { ...layout('docs/:part', 'Docs', [page('list')]), alias: 'help/:part' }
+    expect(at('/fr/help/api/unknown', [layout('/:lang', 'Lang', [docs])])).toEqual(['Lang > Docs > Docs404', { lang: 'fr', part: 'api' }])
   })
 
   it('stands inside the layouts above it, before the page of the root', () => {
@@ -118,6 +139,28 @@ describe('which of two', () => {
   })
 })
 
+describe('in a router', () => {
+  afterEach(() => setActiveRouter(null))
+
+  it('is shown below a base', () => {
+    const { params, matched, path } = createRouter({ routes: [LANG], mode: 'history', base: '/app', url: '/app/fr/unknown' }).currentRoute()
+
+    expect([chainOf({ matched }), params, path]).toEqual(['Lang > Lang404', { lang: 'fr' }, '/fr/unknown'])
+  })
+
+  it('is shown for a page in it whose search is refused', () => {
+    const search = defineSearch((raw) => {
+      if (raw.token === undefined) throw new Error('no token')
+
+      return { token: raw.token }
+    })
+    const open = (url: string) => createRouter({ routes: [layout('/:lang', 'Lang', [{ ...page('reset'), search }])], url }).currentRoute()
+
+    expect(chainOf(open('/fr/reset?token=1'))).toBe('Lang > page')
+    expect([chainOf(open('/fr/reset')), open('/fr/reset').isNotFound, open('/fr/reset').params]).toEqual(['Lang > Lang404', true, { lang: 'fr' }])
+  })
+})
+
 describe('a layout with a parameter runs as for a page that is there', () => {
   let stop: (() => void) | undefined
 
@@ -156,6 +199,16 @@ describe('a layout with a parameter runs as for a page that is there', () => {
 
     const route = router.currentRoute()
     expect([chainOf(route), route.isNotFound, route.params]).toEqual(['Root > Lang > Lang404', true, { lang: 'fr', id: '9' }])
+  })
+
+  it('and the page above it is shown when its guard knows no such value', async () => {
+    const lang: RouteRecord = { ...layout(':lang', 'Lang', [page('about')]), beforeEnter: ({ params }) => params.lang === 'fr' || notFound() }
+    const router = createRouter({ routes: [layout('/', 'Root', [page('start'), lang])], mode: 'memory', guardNotFound: guardNotFoundPages() })
+    await router.push('/fr/unknown')
+    expect(chainOf(router.currentRoute())).toBe('Root > Lang > Lang404')
+
+    await router.push('/unknown')
+    expect([chainOf(router.currentRoute()), router.currentRoute().path]).toEqual(['Root > Root404', '/unknown'])
   })
 
   it('and has its parameter, in useParams and in its props', async () => {

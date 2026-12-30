@@ -506,15 +506,20 @@ interface PlacedRecord {
 
 const withSlashes = (path: string): string => `/${path}/`.replace(/\/+/g, '/')
 
-/** Every record, in the order of `routes`. */
+/** Every record at its path and at each `alias`, in the order of `routes`. */
 function placed(records: RouteRecord[], parents: RouteRecord[] = [], parentPath = ''): PlacedRecord[] {
   return records.flatMap((record) => {
-    const { path, children } = record
+    const { path = '', alias = [], children } = record
     const chain = [...parents, record]
-    const prefix = withSlashes(path?.startsWith('/') ? path : `${parentPath}/${path ?? ''}`)
     const isLayout = Array.isArray(children) && children.length > 0
+    // As in `flattenOne`: the path decides for the aliases too whether the parent's comes before them.
+    const start = path.startsWith('/') ? '' : parentPath
 
-    return [{ chain, prefix, isLayout }, ...(isLayout ? placed(children, chain, prefix) : [])]
+    return [path, alias].flat().flatMap((at) => {
+      const prefix = withSlashes(`${start}/${at}`)
+
+      return [{ chain, prefix, isLayout }, ...(isLayout ? placed(children, chain, prefix) : [])]
+    })
   })
 }
 
