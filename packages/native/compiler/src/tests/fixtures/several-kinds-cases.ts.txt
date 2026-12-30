@@ -99,3 +99,5 @@ export function c_choice_condition(): string { return [cond(0), cond(1), cond(1,
 export function c_choice_list(): string { return [2, 0, 5].map((n) => n && 'q').join('-') + '|' + [2, 0].map((n) => (n > 1 ? n : 'few')).join('-') }
 function show2(v: unknown): string { return `<${v}>` }
 export function c_choice_argument(): string { return show2(1 > 0 && 'x') + show2(0 || 2) + show2(null ?? 'n') + show2([1].length && 'len') }
+function said(v: string | number, w?: string | number): string { return v.toString() + '!' + (w?.toString() ?? 'none') }
+export function c_to_string(): string { return said(1) + said('a', 2) + said(2.5, 'b') + [1, 'a', true].map((v) => v.toString()).join() }

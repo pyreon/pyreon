@@ -285,6 +285,7 @@ import {
   styleToNativeModifiers,
   styleUsesPressedState,
 } from './style-to-native'
+import { receiverText } from './receiver-text'
 import { recordEmptyValue } from './record-dot-read'
 import { keyOfRowIsAny } from './row-key'
 import {
@@ -2888,6 +2889,15 @@ function emitKotlinLogicalValue({ choice, type, bound }: LogicalValue, indent: n
   return `(${emitKotlinExpr(bound.value, indent)}).let { ${bound.name} -> ${value} }`
 }
 
+/** `price?.toString()`, `cell.toString()` (receiver-text.ts); `obj` is the emitted receiver. Undefined for another call. */
+function kotlinReceiverText(e: Extract<ExprIR, { kind: 'call' }>, obj: string, indent: number): string | undefined {
+  const written = receiverText(e, (x) => inferType(x, _kotlinExprInferCtx))
+  if (written?.bound === undefined) return written && emitKotlinExpr(written.text, indent)
+  const { name, type } = written.bound
+
+  return `${obj}?.let { ${name} -> ${withKotlinLocals([[name, type]], () => emitKotlinExpr(written.text, indent))} }`
+}
+
 /**
  * Run `fn` with the given names typed in the inference context, restoring
  * them after — see emit-swift's `withSwiftLocals`.
@@ -5465,6 +5475,8 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         // `?[`, so an optional receiver there needs `?.get(i)`, which is a
         // different rewrite and is left as a named gap rather than half-done.
         const objDot = e.callee.optional === true || chainHasOptional(e.callee.object) ? '?.' : '.'
+        const text = kotlinReceiverText(e, obj, indent)
+        if (text !== undefined) return text
         const prop = e.callee.property
         // Arguments JS itself ignores (a `thisArg`, any argument to
         // `toUpperCase()` / `trim()` / `reverse()`) — lower the core arity,

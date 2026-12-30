@@ -21,7 +21,7 @@
 import { nilComparison, nilKindsOf, nilOnlyKind, withNils } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
-import { ANY, fits, fullyKnown, isAny, sameType, typesClash, unifyTypes } from './type-unify'
+import { ANY, fits, fullyKnown, hasWebText, isAny, sameType, typesClash, unifyTypes } from './type-unify'
 import { functionTypes, holdsFunctions } from './function-types'
 import { choiceOfKinds, logicalValueType } from './logical-value'
 import { isMixed, listOfSeveralKinds } from './mixed-text'
@@ -2727,6 +2727,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
             }
           }
         }
+        if (method === 'toString' && hasWebText(objType)) return { kind: 'string' }
         if (objType.kind === 'string') {
           switch (method) {
             case 'trim':

@@ -161,3 +161,9 @@ function gives(on: boolean): () => Mode { return on ? () => 'grid' : () => 'list
 type Held = { mode: () => Mode; text?: () => string }
 export function c_no_parameters(): string { const g: () => Mode = () => 'grid'; const all: (() => Mode)[] = [() => 'grid', g]; const by: Record<string, () => Mode> = { a: () => 'list-view' }; const o: Held = { mode: () => 'grid', text: () => g() }; return none(() => 'grid') + '|' + none(g) + '|' + noneText(() => g()) + '|' + gives(true)() + gives(false)() + '|' + all.map((f) => f()).join('+') + '|' + by['a']!() + '|' + o.mode() + (o.text?.() ?? '') }
 export function c_held_in_a_variable(): string { const f: (m: Mode) => string = (m) => m; const g: (s: string) => Mode = (s) => (s === 'x' ? 'grid' : 'list-view'); return f('grid') + '|' + g('x') + '|' + g('y') + '|' + f(g('x')) }
+
+// The text of a value that may be missing.
+type Priced = { price: number; count?: number; tag?: string; marks?: number[]; on?: boolean }
+function priced(p?: Priced): string { return (p?.price.toString() ?? 'n') + '|' + (p?.count?.toString() ?? 'n') + '|' + (p?.count?.toFixed(1) ?? 'n') + '|' + (p?.count?.toString(2) ?? 'n') + '|' + (p?.tag?.toString() ?? 'n') + '|' + (p?.marks?.toString() ?? 'n') + '|' + (p?.on?.toString() ?? 'n') }
+function countOf(p: Priced): string | undefined { return p.count?.toString() }
+export function c_text_after_optional(): string { return priced({ price: 1, count: 3, tag: 't', marks: [1, 2], on: false }) + ' ' + priced({ price: 2 }) + ' ' + priced() + ' ' + (countOf({ price: 1, count: 2 }) ?? 'none') + (countOf({ price: 1 }) ?? 'none') }

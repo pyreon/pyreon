@@ -10,7 +10,7 @@ Native: the place that a value or a function is written for gives it its type, a
 - `&&` and `||` give one of their operands: `props.name || 'Untitled'`, `v || undefined`, `` `${on() && 'open'}` ``, `rows.filter((row) => row.name && row.count)`. They lowered for booleans only.
 - `open() && close()` as a statement of a handler or a function runs. So do `||`, `??` and a ternary there.
 - A value of several kinds is a type: `type Cell = string | number`, `unknown`, `[1, 'a', true]`, `count() && 'some'`, `n > 2 ? n : 'few'`. It is `Any?` in Swift and in Kotlin, and its text, its truth and `===` are those of the web. It can be the key of a `<For>`.
-- A method after `?.` has the type of what it is called on: `names()?.map((name) => name.length)`.
+- A method after `?.` has the type of what it is called on: `names()?.map((name) => name.length)`. So `price?.toString()` and `price?.toFixed(2)` build.
 - `const label = function (n: number) { … }` is the function that the arrow is.
 
 Upgrade: none for most apps. Swift or Kotlin that you wrote by hand and that reads a generated type sees `Any?` where the source has a union such as `string | number`, or `unknown`. A generated Swift `struct` with such a field is not `Codable`, and a service that stores it as JSON is named by a warning; give the field one kind.

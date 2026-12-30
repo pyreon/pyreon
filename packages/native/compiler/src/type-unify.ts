@@ -302,6 +302,13 @@ export function isAny(t: TypeIR): boolean {
   return values.some(isAny) || (values.every((b) => SCALARS.has(b.kind)) && new Set(values.map((b) => b.kind)).size > 1)
 }
 
+const TEXT_KINDS: ReadonlySet<TypeIR['kind']> = new Set(['array', 'boolean', 'number', 'string'])
+
+/** Whether `x.toString()` is the text `String(x)` on both platforms. A struct and a function have none that is the web's. */
+export function hasWebText(t: TypeIR): boolean {
+  return isAny(t) || TEXT_KINDS.has(t.kind)
+}
+
 /**
  * The type of a value that is one of `types` when they have no common native type: `string | number | null` for a text,
  * a number and a `null`. Undefined when one of them is more than a text, a number, a boolean or a nil.

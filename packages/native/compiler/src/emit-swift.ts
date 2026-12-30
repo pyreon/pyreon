@@ -299,6 +299,7 @@ import {
   styleUsesPressedState,
   swiftTextTypographyModifiers,
 } from './style-to-native'
+import { receiverText } from './receiver-text'
 import { recordEmptyValue } from './record-dot-read'
 import { keyOfRowIsAny } from './row-key'
 import {
@@ -3972,6 +3973,15 @@ function withBodyLocals<T>(stmts: StatementIR[], write: () => T): T {
   }
 }
 
+/** `price?.toString()`, `cell.toString()` (receiver-text.ts); `obj` is the emitted receiver. Undefined for another call. */
+function swiftReceiverText(e: Extract<ExprIR, { kind: 'call' }>, obj: string, indent: number): string | undefined {
+  const written = receiverText(e, (x) => inferType(x, _activeInferCtx))
+  if (written?.bound === undefined) return written && emitSwiftExpr(written.text, indent)
+  const { name, type } = written.bound
+
+  return `(${obj}).map({ ${name} in ${withSwiftLocals([[name, type]], () => emitSwiftExpr(written.text, indent))} })`
+}
+
 /**
  * Run `fn` with the given names typed in BOTH inference contexts (they alias
  * inside a component and differ at file scope), restoring them after. Every
@@ -6662,6 +6672,8 @@ function emitSwiftExprIn(e: ExprIR, indent: number): string {
         // `find()?.name?.length` regression the member-read comment records).
         // The INDEX form (`${obj}[i]`) is untouched — an optional receiver
         // there needs a different rewrite, left as a named gap.
+        const text = swiftReceiverText(e, obj, indent)
+        if (text !== undefined) return text
         const objDot = e.callee.optional === true ? '?.' : '.'
         const prop = e.callee.property
         // Arguments JS itself ignores (a `thisArg`, any argument to
