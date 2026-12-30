@@ -108,10 +108,8 @@ function withoutMarks(init: Node): Node {
   return value
 }
 
-function declaredBy(body: readonly Node[]): FileNames {
-  const types = new Map<string, boolean>()
-  const enums = new Set<string>()
-  const values = new Map<string, DeclaredValue>()
+/** What the imports and the exports of a file pass on, and the names of its own that it exports in a list or by default (`listed`). */
+function passedOnBy(body: readonly Node[]) {
   const imports = new Map<string, PassedOn>()
   const exports = new Map<string, PassedOn>()
   const everythingOf: string[] = []
@@ -120,21 +118,30 @@ function declaredBy(body: readonly Node[]): FileNames {
     const from = stmt.source?.value as string | undefined
     if (stmt.type === 'ImportDeclaration') {
       for (const sp of stmt.specifiers as Node[]) if (sp.type !== 'ImportNamespaceSpecifier') imports.set(sp.local.name, { name: importedName(sp), from })
-      continue
-    }
-    if (stmt.type === 'ExportAllDeclaration' && !stmt.exported) everythingOf.push(from!)
-    if (stmt.type === 'ExportNamedDeclaration') {
+    } else if (stmt.type === 'ExportAllDeclaration' && !stmt.exported) everythingOf.push(from!)
+    else if (stmt.type === 'ExportNamedDeclaration') {
       for (const sp of stmt.specifiers as Node[]) {
         exports.set(nameOf(sp.exported), { name: nameOf(sp.local), from })
         if (from === undefined) listed.push({ name: nameOf(sp.local), isType: stmt.exportKind === 'type' || sp.exportKind === 'type' })
       }
+    } else if (stmt.type === 'ExportDefaultDeclaration') {
+      const name = (stmt.declaration.id ?? stmt.declaration).name as string | undefined
+      if (name === undefined) continue
+      exports.set('default', { name, from })
+      listed.push({ name, isType: false })
     }
+  }
+
+  return { imports, exports, everythingOf, listed }
+}
+
+function declaredBy(body: readonly Node[]): FileNames {
+  const { listed, ...passedOn } = passedOnBy(body)
+  const types = new Map<string, boolean>()
+  const enums = new Set<string>()
+  const values = new Map<string, DeclaredValue>()
+  for (const stmt of body) {
     const d = stmt.declaration ?? stmt
-    const byDefault = stmt.type === 'ExportDefaultDeclaration' ? ((d.id ?? d).name as string | undefined) : undefined
-    if (byDefault !== undefined) {
-      exports.set('default', { name: byDefault, from })
-      listed.push({ name: byDefault, isType: false })
-    }
     const isExported = stmt.type === 'ExportNamedDeclaration' && Boolean(stmt.declaration)
     const own: string[] = []
     if (TYPE_DECLARATIONS.has(d.type)) {
@@ -148,14 +155,14 @@ function declaredBy(body: readonly Node[]): FileNames {
         values.set(id.name, { isConstant: d.type === 'VariableDeclaration' && !FUNCTIONS.has(withoutMarks(init)?.type), isExported })
       }
     }
-    if (isExported) for (const name of own) exports.set(name, { name, from })
+    if (isExported) for (const name of own) passedOn.exports.set(name, { name, from: undefined })
   }
   for (const { name, isType } of listed) {
     if (types.has(name)) types.set(name, true)
     if (values.has(name) && !isType) values.set(name, { ...values.get(name)!, isExported: true })
   }
 
-  return { types, enums, values, imports, exports, everythingOf }
+  return { types, enums, values, ...passedOn }
 }
 
 /** One declaration of the app. */
