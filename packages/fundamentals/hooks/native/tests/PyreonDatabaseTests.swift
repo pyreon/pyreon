@@ -25,6 +25,8 @@ enum PyreonDatabaseTests {
         screensDoNotDropEachOthersRecords()
         aFileThatIsGoneIsAnEmptyCollection()
         aFileThatHasComeBackIsReadAgain()
+        eachCollectionHasAFileOfItsOwn()
+        theFileOfAnEarlierVersionGoesToOneCollection()
         onDiskFormatMatchesKotlinBytes()
         print("[PyreonDatabaseTests] all assertions passed")
     }
@@ -335,6 +337,41 @@ enum PyreonDatabaseTests {
             expect(ids(db) == ["1", "2", "3"], "what was inserted meanwhile goes on top")
             expect(db.delete("notes", id: "1"), "saved")
             expect(ids(FileDatabaseBackend(directory: place)) == ["2", "3"], "all of it is saved")
+        }
+    }
+
+    // PyreonDatabaseTest.kt has the same steps. The first three had one file before 0.63, `%0D.json`.
+    static func eachCollectionHasAFileOfItsOwn() {
+        withDirectory { dir in
+            let names = ["\u{540D}", "\u{010D}", "\r", "\u{1F600}", "\u{1F601}", "my list", "my=0020list", "my%20list", "my\u{0420}list", "list", "../list", "a/b", "a.b"]
+            let db = FileDatabaseBackend(directory: dir)
+            for (i, name) in names.enumerated() { expect(db.insert(name, PyreonRecord(id: "\(i)")), "\(name) is saved") }
+            let relaunched = FileDatabaseBackend(directory: dir)
+            for (i, name) in names.enumerated() { expect(relaunched.all(name).map(\.id) == ["\(i)"], "\(name) has its own record") }
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            expect(files.count == names.count, "one file each: \(files)")
+            expect(files.contains("list.json") && files.contains("my=0020list.json"), "they can be read by their names")
+        }
+    }
+
+    static func theFileOfAnEarlierVersionGoesToOneCollection() {
+        withDirectory { dir in
+            let long = String(repeating: "\u{540D}", count: 60)
+            for name in ["%0D", "my%20list", String(repeating: "%0D", count: 60)] {
+                try? #"[{"fields":{},"id":"before"}]"#.write(to: dir.appendingPathComponent(name + ".json"), atomically: true, encoding: .utf8)
+            }
+            let db = FileDatabaseBackend(directory: dir)
+            expect(db.insert("\u{540D}", PyreonRecord(id: "new")), "saved")
+            expect(db.all("\u{010D}").isEmpty, "the other one does not get it as well")
+            expect(db.insert("\u{010D}", PyreonRecord(id: "other")), "saved")
+            expect(db.get("my list", id: "before") != nil, "a read takes it over too")
+            expect(db.insert(long, PyreonRecord(id: "new")), "a name that is too long now goes on with its file")
+            expect((try? FileManager.default.removeItem(at: dir.appendingPathComponent("my=0020list.json"))) != nil, "it has moved")
+            expect(db.all("my list").isEmpty, "a file that is gone is an empty collection")
+            let relaunched = FileDatabaseBackend(directory: dir)
+            for name in ["\u{540D}", long] { expect(relaunched.all(name).map(\.id) == ["before", "new"], "nothing is lost") }
+            expect(relaunched.all("\u{010D}").map(\.id) == ["other"], "each has its own")
+            expect(relaunched.all("my list").isEmpty, "it does not come back")
         }
     }
 

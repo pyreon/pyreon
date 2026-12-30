@@ -434,6 +434,45 @@ fun testAFileThatHasComeBackIsReadAgain() {
     }
 }
 
+fun testEachCollectionHasAFileOfItsOwn() {
+    // PyreonDatabaseTests.swift has the same steps. The first three had one file before 0.63, `%0D.json`.
+    val dir = tempDbDir("names")
+    try {
+        val names = listOf("\u540D", "\u010D", "\r", "\uD83D\uDE00", "\uD83D\uDE01", "my list", "my=0020list", "my%20list", "my\u0420list", "list", "a/b", "a.b")
+        val db = FileDatabaseBackend(dir)
+        for ((i, name) in names.withIndex()) check(db.insert(name, PyreonRecord("$i"))) { "$name is saved" }
+        val relaunched = FileDatabaseBackend(dir)
+        for ((i, name) in names.withIndex()) check(relaunched.all(name).map { it.id } == listOf("$i")) { "$name has its own record" }
+        check(dir.list()!!.size == names.size) { "one file each: ${dir.list()!!.toList()}" }
+        check(File(dir, "list.json").exists() && File(dir, "my=0020list.json").exists()) { "they can be read by their names" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
+fun testTheFileOfAnEarlierVersionGoesToOneCollection() {
+    val dir = tempDbDir("names-before")
+    try {
+        val long = "\u540D".repeat(60)
+        val before = PyreonRecordJson.encode(listOf(PyreonRecord("before")))
+        for (name in listOf("%0D", "my%20list", "%0D".repeat(60))) File(dir, "$name.json").writeText(before)
+        val db = FileDatabaseBackend(dir)
+        check(db.insert("\u540D", PyreonRecord("new"))) { "saved" }
+        check(db.all("\u010D").isEmpty()) { "the other one does not get it as well" }
+        check(db.insert("\u010D", PyreonRecord("other"))) { "saved" }
+        check(db.get("my list", "before") != null) { "a read takes it over too" }
+        check(db.insert(long, PyreonRecord("new"))) { "a name that is too long now goes on with its file" }
+        check(File(dir, "my=0020list.json").delete()) { "it has moved" }
+        check(db.all("my list").isEmpty()) { "a file that is gone is an empty collection" }
+        val relaunched = FileDatabaseBackend(dir)
+        for (name in listOf("\u540D", long)) check(relaunched.all(name).map { it.id } == listOf("before", "new")) { "nothing is lost" }
+        check(relaunched.all("\u010D").map { it.id } == listOf("other")) { "each has its own" }
+        check(relaunched.all("my list").isEmpty()) { "it does not come back" }
+    } finally {
+        dir.deleteRecursively()
+    }
+}
+
 fun testFileBackendRejectsPathTraversal() {
     // A collection name is app data. "../escape" must land inside the
     // backend's own directory, not walk out of it.
@@ -528,6 +567,8 @@ fun main() {
     testScreensOfAnAppDoNotDropEachOthersRecords()
     testAFileThatIsGoneIsAnEmptyCollection()
     testAFileThatHasComeBackIsReadAgain()
+    testEachCollectionHasAFileOfItsOwn()
+    testTheFileOfAnEarlierVersionGoesToOneCollection()
     testFileBackendRejectsPathTraversal()
     testFileBackendSurvivesCorruptFile()
     testOnDiskFormatMatchesSwiftBytes()

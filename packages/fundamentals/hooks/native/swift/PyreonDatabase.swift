@@ -225,22 +225,33 @@ public final class FileDatabaseBackend: PyreonDatabaseBackend {
         return base.appendingPathComponent("PyreonDatabase", isDirectory: true)
     }
 
+    /// The file of a collection: no other name has it. Mirrors Kotlin.
+    private func fileURL(_ collection: String) -> URL {
+        let url = fileNamed(collection.utf16.map(UInt32.init)) { String(format: "=%04X", $0) }
+        // Before 0.63 two names could have one file, because only the last two digits of a code were in it. It goes to
+        // the one that asks first.
+        let old = fileNamed(collection.unicodeScalars.map(\.value)) { String(format: "%%%02X", $0 & 0xFF) }
+        guard old != url, !fileManager.fileExists(atPath: url.path), fileManager.fileExists(atPath: old.path) else { return url }
+        do {
+            try fileManager.moveItem(at: old, to: url)
+            return url
+        } catch {
+            return old
+        }
+    }
+
     // A collection name is app-supplied, so it can contain "/" or ".." and
-    // must never be pasted into a path. Percent-encoding every byte outside a
+    // must never be pasted into a path. Escaping everything outside a
     // conservative allowlist makes traversal structurally impossible while
     // keeping ordinary names ("todos") readable on disk.
-    private func fileURL(_ collection: String) -> URL {
-        var safe = ""
-        for scalar in collection.unicodeScalars {
-            let c = Character(scalar)
-            if c.isLetter && c.isASCII || c.isNumber && c.isASCII || c == "-" || c == "_" {
-                safe.append(c)
-            } else {
-                safe += String(format: "%%%02X", scalar.value & 0xFF)
+    private func fileNamed(_ codes: [UInt32], _ escape: (UInt32) -> String) -> URL {
+        let name = codes.map { code in
+            switch code {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2D, 0x5F: return String(UnicodeScalar(UInt8(code)))
+            default: return escape(code)
             }
-        }
-        if safe.isEmpty { safe = "_" }
-        return directory.appendingPathComponent(safe + ".json", isDirectory: false)
+        }.joined()
+        return directory.appendingPathComponent((name.isEmpty ? "_" : name) + ".json", isDirectory: false)
     }
 
     /// Read the collection from the disk unless it is known. Returns false when

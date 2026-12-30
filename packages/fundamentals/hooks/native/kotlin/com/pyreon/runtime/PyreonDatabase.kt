@@ -331,18 +331,25 @@ public class FileDatabaseBackend private constructor(
     /** Where this backend stores its collection files. */
     public val directoryFile: File get() = directory
 
-    // A collection name is app data, so it can contain "/" or ".." and must
-    // never be pasted into a path. Percent-encoding everything outside a
-    // conservative allowlist makes traversal structurally impossible while
-    // keeping ordinary names ("todos") readable on disk. Mirrors Swift.
+    /** The file of a collection: no other name has it. Mirrors Swift. */
     private fun fileFor(collection: String): File {
-        val sb = StringBuilder()
-        for (c in collection) {
-            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '_') sb.append(c)
-            else sb.append('%').append(String.format("%02X", c.code and 0xFF))
+        val file = fileNamed(collection) { String.format("=%04X", it.code) }
+        // Before 0.63 two names could have one file, because only the last two digits of a code were in it. It goes to
+        // the one that asks first.
+        val old = fileNamed(collection) { String.format("%%%02X", it.code and 0xFF) }
+        val isMoved = old == file || file.exists() || old.renameTo(file) || !old.exists()
+        return if (isMoved) file else old
+    }
+
+    // A collection name is app data, so it can contain "/" or ".." and must
+    // never be pasted into a path. Escaping everything outside a conservative
+    // allowlist makes traversal structurally impossible while keeping ordinary
+    // names ("todos") readable on disk.
+    private fun fileNamed(collection: String, escape: (Char) -> String): File {
+        val name = collection.map { c ->
+            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '_') c.toString() else escape(c)
         }
-        if (sb.isEmpty()) sb.append('_')
-        return File(directory, "$sb.json")
+        return File(directory, name.joinToString("").ifEmpty { "_" } + ".json")
     }
 
     /** Read the collection from the disk unless it is known. Returns false when
