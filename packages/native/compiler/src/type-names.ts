@@ -90,6 +90,9 @@ function statementsOf({ path, source }: AppFile): readonly Node[] {
 
 const nameOf = (id: Node): string => (id.name ?? id.value) as string
 
+/** What an import takes from its module. */
+const importedName = (sp: Node): string => (sp.type === 'ImportDefaultSpecifier' ? 'default' : nameOf(sp.imported))
+
 const FUNCTIONS: ReadonlySet<string> = new Set(['ArrowFunctionExpression', 'FunctionExpression'])
 
 /** What a declaration sets a name to, without the marks that only TypeScript reads. */
@@ -111,7 +114,7 @@ function declaredBy(body: readonly Node[]): FileNames {
   for (const stmt of body) {
     const from = stmt.source?.value as string | undefined
     if (stmt.type === 'ImportDeclaration') {
-      for (const sp of stmt.specifiers as Node[]) if (sp.type !== 'ImportNamespaceSpecifier') imports.set(sp.local.name, { name: sp.type === 'ImportSpecifier' ? nameOf(sp.imported) : 'default', from })
+      for (const sp of stmt.specifiers as Node[]) if (sp.type !== 'ImportNamespaceSpecifier') imports.set(sp.local.name, { name: importedName(sp), from })
       continue
     }
     if (stmt.type === 'ExportAllDeclaration' && !stmt.exported) everythingOf.push(from!)
@@ -123,7 +126,10 @@ function declaredBy(body: readonly Node[]): FileNames {
     }
     const d = stmt.declaration ?? stmt
     const byDefault = stmt.type === 'ExportDefaultDeclaration' ? ((d.id ?? d).name as string | undefined) : undefined
-    if (byDefault !== undefined) exports.set('default', { name: byDefault, from })
+    if (byDefault !== undefined) {
+      exports.set('default', { name: byDefault, from })
+      listed.push({ name: byDefault, isType: false })
+    }
     const isExported = stmt.type === 'ExportNamedDeclaration' && Boolean(stmt.declaration)
     const own: string[] = []
     if (TYPE_DECLARATIONS.has(d.type)) {
@@ -368,7 +374,7 @@ function typesOf({ path, source }: AppFile, body: readonly Node[], names: TypeNa
     if (stmt.type !== 'ImportDeclaration') continue
     for (const sp of stmt.specifiers as Node[]) {
       if (sp.type === 'ImportNamespaceSpecifier') spaces.set(sp.local.name, stmt.source.value)
-      const found = sp.type === 'ImportSpecifier' ? exportOf(stmt.source.value, nameOf(sp.imported)) : undefined
+      const found = sp.type === 'ImportNamespaceSpecifier' ? undefined : exportOf(stmt.source.value, importedName(sp))
       if (found !== undefined) add(sp.local.name, stmt.importKind === 'type' || sp.importKind === 'type' ? inTypes(found, sp.local.name, typeofs) : found)
     }
   }
@@ -412,6 +418,8 @@ class TypeRenamer extends Renamer {
   }
 
   protected importDeclaration(n: Node): void {
+    const [first] = n.specifiers as Node[]
+    if (first?.type === 'ImportDefaultSpecifier') this.renameIf(first.local, this.b.values.has(first.local.name) ? this.b.values : this.b.types)
     this.list(n, (sp) => (sp.type === 'ImportSpecifier' ? this.exportOf(n.source.value, nameOf(sp.imported)) : undefined))
   }
 
