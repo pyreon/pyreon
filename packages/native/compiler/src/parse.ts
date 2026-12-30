@@ -7331,7 +7331,7 @@ function parseStatements(block: AnyNode, ctx: ParseCtx, scope: AnyNode = block):
     }
     if (form !== undefined) {
       const written = { type: 'BlockStatement', body: form.statements }
-      const names = form.statements.flatMap((s) => (s.type === 'VariableDeclaration' ? (s.declarations as AnyNode[]).map((d) => d.id as AnyNode) : []))
+      const names = form.statements.flatMap((s: AnyNode): AnyNode[] => (s.type === 'VariableDeclaration' ? (s.declarations as AnyNode[]).map((d) => d.id as AnyNode) : []))
       const place = { type: 'BlockStatement', body: [...around.filter((other) => other !== stmt), ...form.statements] }
       out.push(...withoutAliases(names, ctx, () => parseStatements(written, ctx, place)))
       continue

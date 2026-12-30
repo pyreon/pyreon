@@ -23,7 +23,7 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   forEver: ['let i = 0; for (;;) { i += 1; if (i > 3) break } return String(i)', '4'],
   forLimitMoves: ['const xs = [1, 2]; let s = 0; for (let i = 0; i < xs.length; i++) { if (xs.length < 5) xs.push(i); s += xs[i] } return String(s)', '6'],
   forLimitMovesInAFunction: ['const xs = [1]; const grow = (): void => { if (xs.length < 4) xs.push(xs.length) }; let n = 0; for (let i = 0; i < xs.length; i++) { grow(); n += 1 } return String(n)', '4'],
-  forLimitIsRemoved: ["const xs = ['a', 'b', 'c', 'd']; let s = ''; for (let i = 0; i < xs.length; i++) { s += xs[i]; xs.splice(i, 1) } return s + String(xs.length)", 'ac2'],
+  forLimitIsRemoved: ["const xs = ['a', 'b', 'c', 'd']; let s = ''; for (let i = 0; i < xs.length; i++) { s += xs[i]; xs.pop() } return s + String(xs.length)", 'ab2'],
   forLimitIsWritten: ['let n = 3; let turns = 0; for (let i = 0; i < n; i++) { if (i === 0) n = 5; turns += 1 } return String(turns)', '5'],
   forLimitStays: ['const xs = [1, 2, 3]; const out: number[] = []; for (let i = 0; i < xs.length; i++) { out.push(xs[i] * 2) } return out.join()', '2,4,6'],
   forListIsWritten: ['const xs = [1, 2, 3]; for (let i = 0; i < xs.length; i++) { xs[i] = xs[i] * 2 } return xs.join()', '2,4,6'],
@@ -83,7 +83,7 @@ const CASES: Readonly<Record<string, readonly [body: string, web: string]>> = {
   patternRestOfList: ['const [first, ...others] = [1, 2, 3]; return String(first) + others.join()', '12,3'],
   // Object.is
   isText: ["const a = 'x'; return String(Object.is(a, 'x')) + String(Object.is(a, 'y'))", 'truefalse'],
-  isNaN: ['const a = 0; return String(Object.is(a / a, NaN)) + String(Object.is(1, Number.NaN))', 'truefalse'],
+  isNaN: ['const a = 0; return String(Object.is(a / a, NaN)) + String(Object.is(0.5, Number.NaN))', 'truefalse'],
   isNumber: ['const a = 2; return String(Object.is(a, 2)) + String(Object.is(a, -2))', 'truefalse'],
 }
 
@@ -109,7 +109,7 @@ describe('what no platform can say stops the build, with the line and what to wr
     ['a map that grows while it is walked', "for (const [k] of m) { m.set(k + '!', 1) }", /changes `m` while it walks over it.*make them after the loop/],
     ['a list that grows while its entries are walked', 'for (const [i] of xs.entries()) { if (i < 3) xs.push(i) }', /changes `xs` while it walks over it/],
     ['a list whose next entry is written while it is walked', 'for (const [i, x] of xs.entries()) { xs[i + 1] = x }', /changes `xs` while it walks over it/],
-    ['a list that shrinks while its entries are walked by one name', 'for (const pair of xs.entries()) { xs.splice(pair[0], 1) }', /changes `xs` while it walks over it/],
+    ['a list that shrinks while its entries are walked by one name', 'for (const pair of xs.entries()) { if (pair[0] > 1) xs.pop() }', /changes `xs` while it walks over it/],
     ['a record that grows while for…in walks it', "const r: Record<string, number> = { a: 1 }; for (const k in r) { r[k + '!'] = 1 }", /changes entries of `r`/],
     ['delete', 'const r: Record<string, number> = { a: 1 }; delete r.a', /`delete` has no form there.*`Map`.*`map\.delete\(key\)`/],
     ['for await', 'const g = async (): Promise<void> => { for await (const x of xs) { xs.at(x) } }; g()', /Wait for the whole list first/],

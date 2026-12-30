@@ -299,15 +299,15 @@ describe('what a guard returns', () => {
 })
 
 describe('what a guard runs is lowered completely, or the compile stops', () => {
-  /** A statement neither target can express: the build stops where a guard reaches it, and says so in a warning elsewhere. */
-  const LOST = 'outer: { if (!authed()) break outer }'
-  const PARTLY = /a label \(`outer`\) on something other than a loop/
+  /** Something neither target can express, for which the parser leaves a warning. */
+  const LOST = 'const word = /a/;'
+  const PARTLY = /does not lower completely\. .*Regex literals/
 
   it.each(TARGETS)('a function, a computed and a constant it reaches (%s)', (target) => {
     const reached: Record<string, [string, string]> = {
       'a function': ['ok()', `function ok(): boolean { ${LOST} return true }`],
       'a function that function calls': ['first()', `function ok(): boolean { ${LOST} return true }\nfunction first(): boolean { return ok() }`],
-      'a computed': ['ok()', `const ok = computed(() => { ${LOST} return true })`],
+      'a computed': ['ok()', 'const ok = computed(() => authed() || /a/ === undefined)'],
       'a store method': ['useAuth().store.ok()', `const useAuth = defineStore('auth', () => { const on = signal(false); const ok = (): boolean => { ${LOST} return true }; return { on, ok } })`],
       'a class instance': ['rules.ok()', 'class Rules { ok() { return true } }\nconst rules = new Rules()'],
     }
@@ -346,7 +346,7 @@ describe('what a guard runs is lowered completely, or the compile stops', () => 
       ),
       { target },
     )
-    expect(out.warnings.join('\n')).toContain('a label (`outer`)')
+    expect(out.warnings.join('\n')).toContain('Regex literals')
     expect(gate(out.code, '/admin', target)).toBe('auth.on')
   })
 })
@@ -356,7 +356,7 @@ describe('what a guard reads from another file is held to the same rule there', 
 export const authed = signal(false)
 export function canEnter(): boolean { return authed() }
 export function check(path: string): boolean { return path !== '/admin' || authed() }
-export function partly(): boolean { outer: { if (!authed()) break outer } return true }
+export function partly(): boolean { const word = /a/; return true }
 export const RULES = ['/admin']
 `
   const STORE = `import { defineStore } from '@pyreon/store'
@@ -364,7 +364,7 @@ import { signal } from '@pyreon/reactivity'
 export const useAuth = defineStore('auth', () => {
   const on = signal(false)
   const canEnter = (): boolean => on()
-  const partly = (): boolean => { outer: { if (!on()) break outer } return true }
+  const partly = (): boolean => { const word = /a/; return true }
   return { on, canEnter, partly }
 })
 `
@@ -403,7 +403,7 @@ export const useAuth = defineStore('auth', () => {
   })
 
   const REFUSED: Record<string, [string, string, RegExp]> = {
-    'a function that lowers in part': ["import { partly } from './auth'", '() => partly()', /^\[Pyreon\] \/app\/auth\.tsx: `partly`, which a route guard reads, cannot be lowered .*a label \(`outer`\)/],
+    'a function that lowers in part': ["import { partly } from './auth'", '() => partly()', /^\[Pyreon\] \/app\/auth\.tsx: `partly`, which a route guard reads, cannot be lowered .*Regex literals/],
     'a function reached through a third file': ["import { through } from './between'", '() => through()', /^\[Pyreon\] \/app\/auth\.tsx: `partly`/],
     'a store method that lowers in part': ["import { useAuth } from './store'", '() => useAuth().store.partly()', /^\[Pyreon\] \/app\/store\.tsx: `useAuth`.*`partly`, which it runs/],
     'state, which only its own file can read': ["import { authed as on } from './auth'", '() => on()', /a route guard cannot be lowered/],

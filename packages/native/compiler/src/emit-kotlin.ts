@@ -6045,9 +6045,9 @@ function emitKotlinExprIn(e: ExprIR, indent: number): string {
         } finally {
           _activeEnumType = prevEnum
         }
+      }
       const half = pairRead(e, _kotlinExprInferCtx)
       if (half !== undefined) return emitKotlinExpr(half, indent)
-      }
       // `xs[i]` — Kotlin lists share the subscript syntax verbatim. An
       // OPTIONAL read — the source's `xs?.[i]`, or a read it tests for
       // absence (`xs[i] ?? d`, `xs[i] === undefined`; destructure-absence.ts)

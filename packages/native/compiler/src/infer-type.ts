@@ -3360,8 +3360,7 @@ export function rewriteObjectKeys(expr: ExprIR, ctx: InferenceCtx): ExprIR | nul
   // known struct shape (`Object.keys(cfg())`). This path activates once
   // object-literal *type* inference (signal → struct type) is in place;
   // until then such a signal infers as `Any` and the call degrade-warns.
-  const argType = inferType(arg, ctx)
-  const fields = objectFieldsOf(argType, ctx)
+  const fields = objectFieldsOf(arg, ctx)
   if (fields === null) return null
 
   return {
@@ -3371,17 +3370,19 @@ export function rewriteObjectKeys(expr: ExprIR, ctx: InferenceCtx): ExprIR | nul
 }
 
 /**
- * Resolve an object-shaped type to its FIELD list — an inline `object` type
+ * The FIELD list of an object-shaped value: an inline `object` type
  * carries them directly; a `typeRef` (the dominant declared-struct shape,
- * `signal<P>`) resolves through the module's struct registry. Null for
- * anything else. Shared by the `Object.keys` / `Object.values` rewrites —
+ * `signal<P>`) resolves through the module's struct registry; a local of a
+ * function body without a named type has the ones of the literal it was made
+ * from (`const p = { x: 1 }`). Null for anything else. Shared by the `Object.keys` / `Object.values` rewrites —
  * pre-fix, keys() only handled the inline shape, so `Object.keys(p())` on a
  * DECLARED type silently degrade-warned.
  */
 function objectFieldsOf(
-  t: TypeIR,
+  e: ExprIR,
   ctx: InferenceCtx,
 ): { name: string; type: TypeIR }[] | null {
+  const t = inferType(e, ctx)
   if (t.kind === 'object') return t.fields
   if (t.kind === 'typeRef') {
     const m = ctx.structs.get(t.name)
@@ -3389,8 +3390,9 @@ function objectFieldsOf(
       return [...m.entries()].map(([name, type]) => ({ name, type }))
     }
   }
+  const written = t.kind === 'unknown' ? literalSource(e, ctx) : undefined
 
-  return null
+  return written?.kind === 'object' && (written.spreads?.length ?? 0) === 0 ? written.fields.map(({ name, value }) => ({ name, type: inferType(value, ctx) })) : null
 }
 
 /**
@@ -3430,7 +3432,7 @@ export function rewriteObjectValues(expr: ExprIR, ctx: InferenceCtx): ExprIR | n
     if (!homogeneous(valueTypes)) return null
     return { kind: 'array', elements: arg.fields.map((f) => f.value) }
   }
-  const fields = objectFieldsOf(inferType(arg, ctx), ctx)
+  const fields = objectFieldsOf(arg, ctx)
   if (fields === null || !homogeneous(fields.map((f) => f.type))) return null
   if (!isReReadableExpr(arg)) return null
 
@@ -3522,7 +3524,7 @@ export function rewriteObjectIs(e: ExprIR, ctx: InferenceCtx): ExprIR | 'numbers
   const [left, right] = [called.args[0]!, called.args[1]!]
   const isNaNName = (x: ExprIR): boolean => (x.kind === 'identifier' && x.name === 'NaN') || (x.kind === 'member' && x.property === 'NaN' && x.object.kind === 'identifier' && x.object.name === 'Number')
   if (isNaNName(left) || isNaNName(right)) {
-    return { kind: 'call', callee: { kind: 'member', object: madeIdentifier('Number'), property: 'isNaN' }, args: [isNaNName(left) ? right : left] }
+    return { kind: 'call', callee: madeIdentifier('isNaN'), args: [isNaNName(left) ? right : left] }
   }
   const known = (x: ExprIR): boolean => {
     if (x.kind === 'unary' && x.op === '-') return known(x.argument) && x.argument.kind === 'literal'

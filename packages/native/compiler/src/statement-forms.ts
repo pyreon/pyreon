@@ -4,7 +4,7 @@
 //
 // The rule: the value of the web, or the build stops and says what to write instead. Nothing is left out.
 
-import { madeName } from './parsed-binding'
+import { madeName, parsedBinding } from './parsed-binding'
 import { COLLECTION_METHODS, MUTATING_METHODS } from './write-sites'
 
 // oxlint-disable-next-line typescript/no-explicit-any -- ESTree nodes are read structurally, as in the parser.
@@ -281,6 +281,12 @@ function namesThatMove(limit: AnyNode, place: StatementPlace): Set<string> {
   return new Set(names.filter((name) => asks || insideOf(name) || place.assigned(name)))
 }
 
+const isSignal = (made: AnyNode): boolean => {
+  const binding = parsedBinding(made.callee)
+
+  return binding?.kind === 'package' && (binding.name === 'signal' || binding.name === 'computed')
+}
+
 /** Can a turn of the loop change what `limit` gives? The web asks it again before each one. What nobody can tell counts as yes. */
 function limitMoves(limit: AnyNode, item: string, body: AnyNode, place: StatementPlace): boolean {
   const names = namesThatMove(limit, place)
@@ -302,7 +308,10 @@ function limitMoves(limit: AnyNode, item: string, body: AnyNode, place: Statemen
     const declared = place.declared(root, at)
     if (declared === undefined) return reachable && !PURE_GLOBALS.has(root)
     const f = declared.node.type === 'VariableDeclarator' ? declared.node.init : declared.node
-    if (declared.parameter || !FUNCTIONS.has(f?.type as string)) return true
+    if (declared.parameter) return true
+    // `count()` of a signal changes nothing. What another call has given can only change a local that it was handed.
+    if (f?.type === 'CallExpression') return !isSignal(f) && (reachable || identifiersRead(f).some((name) => names.has(name)))
+    if (!FUNCTIONS.has(f?.type as string)) return true
     if (asked.has(f)) return false
     asked.add(f)
 
@@ -426,6 +435,8 @@ function walkedInPlace(of: AnyNode): string | undefined {
 /** `for (const { a, b } of xs)`, `for (const [k, v] of m)`, `for (x of xs)`: one name for the item, then what the author wrote. */
 function patternOf(loop: AnyNode, label: string | undefined, place: StatementPlace): StatementForm | undefined {
   if (loop.await === true) return { stop: '`for await` has no form there. Wait for the whole list first, then walk over it.', at: loop }
+  // Written below: the author's loop was judged, and its body is in this one.
+  if (loop.judged === true) return undefined
   const { left, right } = loop
   const pattern = left.type === 'VariableDeclaration' ? left.declarations[0].id : left
   const isName = pattern.type === 'Identifier'
@@ -443,7 +454,7 @@ function patternOf(loop: AnyNode, label: string | undefined, place: StatementPla
     left.type === 'VariableDeclaration'
       ? declare(left, left.kind as string, pattern, nameNode(left, item))
       : statement(left, node(left, 'AssignmentExpression', { operator: '=', left: pattern, right: nameNode(left, item) }))
-  const of = node(loop, 'ForOfStatement', { left: declare(left, 'const', nameNode(left, item), null), right, body: block(loop.body, [first, ...statementsOf(loop.body)]) })
+  const of = node(loop, 'ForOfStatement', { judged: true, left: declare(left, 'const', nameNode(left, item), null), right, body: block(loop.body, [first, ...statementsOf(loop.body)]) })
 
   return { statements: [labelled(of, label)] }
 }
