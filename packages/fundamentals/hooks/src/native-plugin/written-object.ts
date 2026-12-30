@@ -9,18 +9,36 @@ type AstNode = Parameters<RecognizerCtx['expr']>[0]
 /** `node`, or what the constant holds that `node` names, with each name in it as it is meant where the constant is written. */
 export const writtenValue = (node: unknown, ctx: RecognizerCtx): AstNode | undefined => ctx.unwrap(ctx.constantValue(ctx.unwrap(node as AstNode | undefined)))
 
+const isUndefined = (node: AstNode): boolean => node.type === 'Identifier' && node.name === 'undefined'
+
+/** `writtenValue` of something that can be left out. A written `undefined` was not passed, as on the web. */
+export function passedValue(node: unknown, ctx: RecognizerCtx): AstNode | undefined {
+  const value = writtenValue(node, ctx)
+
+  return value !== undefined && isUndefined(value) ? undefined : value
+}
+
 /**
  * The properties of an object literal, as JavaScript puts it together: a spread of a constant object of the file stands for
- * its properties, and of two with the same name the later one counts. Any other spread stops the build: the app would do
- * something else than its author wrote. `where` and `what` name the call and the thing that is hidden (`option`, `header`).
+ * its properties, a constant in `[…]` for a name, and of two with the same name the later one counts. Any other spread
+ * stops the build: the app would do something else than its author wrote. `where` and `what` name the call and the thing
+ * that is hidden (`option`, `header`).
  */
 export function writtenProperties(object: AstNode, where: string, what: string, ctx: RecognizerCtx): AstNode[] {
   const properties = new Map<unknown, AstNode>()
   for (const prop of (object.properties ?? []) as AstNode[]) {
-    for (const own of prop.type === 'SpreadElement' ? spreadProperties(prop, where, what, ctx) : [prop]) properties.set(ctx.propKey(own) ?? own, own)
+    for (const own of prop.type === 'SpreadElement' ? spreadProperties(prop, where, what, ctx) : [named(prop, ctx)]) properties.set(ctx.propKey(own) ?? own, own)
   }
 
   return [...properties.values()]
+}
+
+/** `{ [NAME]: … }` under the name that the constant holds. A name that is only known later stays as it is. */
+function named(prop: AstNode, ctx: RecognizerCtx): AstNode {
+  if (!ctx.hasDynamicKey(prop)) return prop
+  const known = { ...prop, key: writtenValue(prop.key, ctx) }
+
+  return ctx.hasDynamicKey(known) ? prop : known
 }
 
 /** `node` with every object in it, or in the list it is, written out: no spread is left, and no constant to look up. */

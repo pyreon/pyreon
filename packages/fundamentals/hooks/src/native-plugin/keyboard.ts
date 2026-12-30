@@ -6,7 +6,7 @@ import {
   type ExtPayload,
   type StatementIR,
 } from '@pyreon/native-compiler/plugin-api'
-import { writtenProperties, writtenValue } from './written-object'
+import { passedValue, writtenProperties } from './written-object'
 
 /**
  * `useKeyboard(key, handler, options?)` — a hardware-keyboard binding. It lowers to exactly what `useHotkey` does
@@ -69,7 +69,7 @@ export const recognizeKeyboard: CallRecognizer = (_call, ctx) => {
 
     return null
   }
-  const optionsNode = writtenValue(ctx.args[2], ctx) as AnyNode | undefined
+  const optionsNode = passedValue(ctx.args[2], ctx) as AnyNode | undefined
   if (optionsNode !== undefined) {
     if (optionsNode.type !== 'ObjectExpression') {
       ctx.report(`${where} ('${keyValue}') needs its options as an object literal to lower, so it was DROPPED.`)
@@ -81,6 +81,7 @@ export const recognizeKeyboard: CallRecognizer = (_call, ctx) => {
         ctx.report(`${where} ('${keyValue}') has an option that is not event, target or ignoreInputs, so it was DROPPED.`)
         return null
       }
+      if (passedValue(prop.value, ctx) === undefined) continue
       if (name === 'target') {
         ctx.report(
           `${where} ('${keyValue}') — the \`target\` option has no native meaning (a native shortcut is app-wide), so it was DROPPED on iOS/Android.`,

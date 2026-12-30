@@ -37,6 +37,7 @@ import {
   bothTypes,
   call,
   constructorOptions,
+  mapCopy,
   mapValue,
   optionArguments,
   optionDecls,
@@ -45,7 +46,7 @@ import {
   readOptions,
   recognizeOptions,
 } from './hook-options'
-import { writtenProperties, writtenValue } from './written-object'
+import { passedValue, writtenProperties, writtenValue } from './written-object'
 
 export const WEBSOCKET_TYPE = 'websocket'
 export const DATABASE_TYPE = 'database'
@@ -131,14 +132,14 @@ type RecognizerCtx = Parameters<CallRecognizer>[1]
 
 /** The `accessibility` literal of a `useSecureStorage` options argument: the class, `undefined` for the default, or `null` when it cannot be read. */
 function readAccessibility(arg: unknown, ctx: RecognizerCtx): string | undefined | null {
-  const opts = writtenValue(arg, ctx)
+  const opts = passedValue(arg, ctx)
   if (opts === undefined) return undefined
   if (opts.type !== 'ObjectExpression') return null
   const props = writtenProperties(opts, call('useSecureStorage', ctx.declName), 'option', ctx)
   if (props.some((p) => ctx.propKey(p) !== 'accessibility')) return null
-  const value = props[0] === undefined ? undefined : writtenValue(props[0].value, ctx)
+  const value = passedValue(props[0]?.value, ctx)
   // Absent, or `{ accessibility: undefined }`: the default, as on the web.
-  if (value === undefined || (value.type === 'Identifier' && value.name === 'undefined')) return undefined
+  if (value === undefined) return undefined
   const literal = value.type === 'Literal' && typeof value.value === 'string' ? value.value : undefined
 
   return literal !== undefined && SECURE_ACCESSIBILITY.has(literal) ? literal : null
@@ -451,16 +452,18 @@ function mapCall(site: ReceiverSite, ctx: SwiftEmitContext | KotlinEmitContext, 
   const name = ctx.ident(site.receiver.name)
   if ((method === 'setCamera' || method === 'addMarker') && args.length === 1) {
     const shape = method === 'setCamera' ? 'camera' : 'marker'
-    const value = mapValue(shape, args[0]!, ctx, unknown)
-    if (value === undefined && isOfTheApp(args[0]!, ctx)) {
+    const written = mapValue(shape, args[0]!, ctx, unknown)
+    if (written === undefined && isOfTheApp(args[0]!, ctx)) {
       const fields = shape === 'camera' ? '`latitude`, `longitude` and `zoom`' : '`id`, `latitude`, `longitude` and `title`'
       throw new Error(`[Pyreon] ${site.receiver.name}.${method}(): write ${fields} in the call. An object of the app, or a copy of one, is no ${shape} on iOS and Android.`)
     }
 
+    const value = written ?? mapCopy(shape, args[0]!, ctx)
+
     return value === undefined ? undefined : `${name}.${method}(${value})`
   }
   if (method === 'setMarkers' && args.length === 1 && args[0]!.kind === 'array') {
-    const items = (args[0] as Extract<ExprIR, { kind: 'array' }>).elements.map((el) => mapValue('marker', el, ctx, unknown))
+    const items = (args[0] as Extract<ExprIR, { kind: 'array' }>).elements.map((el) => mapValue('marker', el, ctx, unknown) ?? (isOfTheApp(el, ctx) ? undefined : mapCopy('marker', el, ctx)))
     if (items.some((i) => i === undefined)) return undefined
 
     return swift ? `${name}.setMarkers([${items.join(', ')}])` : `${name}.setMarkers(listOf(${items.join(', ')}))`

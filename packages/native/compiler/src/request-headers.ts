@@ -51,6 +51,13 @@ function describe(t: TypeIR): string {
   return t.kind
 }
 
+/** Why `props.token || 'none'` cannot be sent: `||` picks a value on the web, and gives a boolean on iOS and Android. */
+const picksWithOr = (value: ExprIR): string | undefined => {
+  if (value.kind === 'paren') return picksWithOr(value.inner)
+
+  return value.kind === 'logical' && value.op === '||' ? 'takes its value with `||`, which gives a boolean on iOS and Android — write `??`, or a condition (`token ? token : …`)' : undefined
+}
+
 /** Who hears of a part of a request that cannot be sent. */
 interface Reports {
   warn(message: string): void
@@ -72,7 +79,7 @@ export function sendableHeaderExprs(
 ): (readonly [string, ExprIR])[] {
   const out: (readonly [string, ExprIR])[] = []
   for (const [name, expr] of Object.entries(exprs ?? {})) {
-    const problem = headerValueProblem(ctx.inferType(expr))
+    const problem = picksWithOr(expr) ?? headerValueProblem(ctx.inferType(expr))
     if (problem === undefined) out.push([name, expr])
     else report(ctx, `${where} header "${name}" ${problem}.`, 'It is OMITTED on iOS and Android.')
   }
@@ -213,8 +220,9 @@ function withDefaultContentType(p: HttpRequestParts): HttpRequestParts {
 function sendableBodyExpr(expr: ExprIR | undefined, ctx: RequestEmitCtx, where: string): ExprIR | undefined {
   if (expr === undefined) return undefined
   const t = ctx.inferType(expr)
-  if (t.kind === 'string' || t.kind === 'unknown') return expr
-  const problem = isOptionalString(t) ? 'may be null or undefined — give it a fallback (`… ?? \'\'`)' : 'must be a string — serialize it first (`JSON.stringify(value)`), as the web requires'
+  const picked = picksWithOr(expr)
+  if (picked === undefined && (t.kind === 'string' || t.kind === 'unknown')) return expr
+  const problem = picked ?? (isOptionalString(t) ? 'may be null or undefined — give it a fallback (`… ?? \'\'`)' : 'must be a string — serialize it first (`JSON.stringify(value)`), as the web requires')
   report(ctx, `${where} body ${problem}.`, 'The request is sent with NO body on iOS and Android.')
   return undefined
 }

@@ -29,7 +29,7 @@ import type { UseDatabaseOptions } from '../useDatabase'
 import type { UseGeolocationOptions } from '../useGeolocation'
 import type { UseMapOptions } from '../useMap'
 import type { UseWebSocketOptions } from '../useWebSocket'
-import { writtenOut, writtenProperties, writtenValue } from './written-object'
+import { passedValue, writtenOut, writtenProperties } from './written-object'
 
 type RecognizerCtx = Parameters<CallRecognizer>[1]
 type AstNode = Parameters<RecognizerCtx['expr']>[0]
@@ -59,13 +59,11 @@ const kindsOf = (hook: HookWithOptions): Readonly<Record<string, OptionKind>> =>
 /** The hook and the binding a message is about. */
 export const call = (hook: string, name: string): string => `${hook}() \`${name}\``
 
-const isUndefined = (node: { type?: string; name?: unknown }): boolean => node.type === 'Identifier' && node.name === 'undefined'
-
 /** Every option written at the call, `undefined` values left out as on the web; anything unreadable stops the build. */
 export function readOptions(hook: HookWithOptions, arg: AstNode | undefined, ctx: RecognizerCtx): Record<string, AstNode> {
-  const written = writtenValue(arg, ctx)
+  const written = passedValue(arg, ctx)
   const options: Record<string, AstNode> = {}
-  if (written === undefined || isUndefined(written)) return options
+  if (written === undefined) return options
   const where = call(hook, ctx.declName)
   if (written.type !== 'ObjectExpression') {
     return ctx.fail(`${where}: write its options as an object, in the call or as a constant of this file. iOS and Android must know at build time which options are set.`)
@@ -78,9 +76,9 @@ export function readOptions(hook: HookWithOptions, arg: AstNode | undefined, ctx
       return ctx.fail(`${where}: there is no option \`${key}\`. It takes ${Object.keys(kinds).map((k) => `\`${k}\``).join(', ')}.`)
     }
     const value = ctx.unwrap(prop.value as AstNode)
-    const held = writtenValue(value, ctx)
+    const held = passedValue(value, ctx)
     // A constant that holds `null` is no number to convert, and one that holds `undefined` passes nothing.
-    if (value !== undefined && held !== undefined && !isUndefined(held)) options[key] = held.type === 'Literal' && held.value === null ? held : value
+    if (value !== undefined && held !== undefined) options[key] = held.type === 'Literal' && held.value === null ? held : value
   }
 
   return options
@@ -169,15 +167,40 @@ export function mapValue(shape: 'camera' | 'marker', lit: ExprIR, ctx: EmitConte
 
     return undefined
   }
-  const colon = ctx.target === 'swift' ? ':' : ' ='
   const args = Object.entries(fields).flatMap(([name, kind]) => {
     const f = lit.fields.find((x) => x.name === name)
-    if (f === undefined) return kind === 'optional-string' ? [] : [`${name}${colon} ${kind === 'double' ? '0.0' : '""'}`]
+    if (f === undefined) return kind === 'optional-string' ? [] : [argument(name, kind === 'double' ? '0.0' : '""', ctx)]
 
-    return [`${name}${colon} ${kind === 'double' ? asDouble(f.value, ctx) : ctx.expr(f.value)}`]
+    return [argument(name, kind === 'double' ? asDouble(f.value, ctx) : ctx.expr(f.value), ctx)]
   })
 
   return `${type}(${args.join(', ')})`
+}
+
+const argument = (name: string, value: string, ctx: EmitContext): string => (ctx.target === 'swift' ? `${name}: ${value}` : `${name} = ${value}`)
+
+/**
+ * A copy of a camera or marker of the runtime with other values, `{ ...map.camera(), zoom: 3 }`; `undefined` when it is
+ * anything else. The fields of the Swift types are constants, so the copy is built like a new one.
+ */
+export function mapCopy(shape: 'camera' | 'marker', copy: ExprIR, ctx: EmitContext): string | undefined {
+  if (copy.kind !== 'object' || copy.spreads?.length !== 1) return undefined
+  const { type } = MAP_SHAPES[shape]
+  const fields: Readonly<Record<string, string>> = MAP_SHAPES[shape].fields
+  // A field written before the spread is overwritten by it.
+  const changed = copy.fields.filter((f) => (f.afterSpreads ?? 1) > 0)
+  if (changed.some((f) => !Object.hasOwn(fields, f.name))) return undefined
+  const valueOf = (name: string): string | undefined => {
+    const field = changed.findLast((f) => f.name === name)
+    if (field === undefined) return undefined
+
+    return fields[name] === 'double' ? asDouble(field.value, ctx) : ctx.expr(field.value)
+  }
+  const source = ctx.expr(copy.spreads[0]!)
+  const values = Object.keys(fields).map((name) => [name, valueOf(name)] as const)
+  if (ctx.target === 'kotlin') return `${source}.copy(${values.flatMap(([name, value]) => (value === undefined ? [] : [argument(name, value, ctx)])).join(', ')})`
+
+  return `{ let pyreonCopied = ${source}; return ${type}(${values.map(([name, value]) => argument(name, value ?? `pyreonCopied.${name}`, ctx)).join(', ')}) }()`
 }
 
 /** The text of one option's value; a value that cannot be written as the runtime's type stops the build. */

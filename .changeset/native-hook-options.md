@@ -11,7 +11,7 @@ const map = useMap({ camera: { latitude: 50, longitude: 14, zoom: 9 } })
 const { copy, copied } = useClipboard({ timeoutMs: 800 })
 ```
 
-A value is written in the call, is a constant of the file, or is a prop. `autoConnect` of `useWebSocket` can be a prop too.
+A value is written in the call, is a constant of the file, or is a prop. `autoConnect` of `useWebSocket` can be a prop too. Later, `map.setCamera({ ...map.camera(), zoom: 3 })` changes one value of the camera.
 
 The options of these hooks and of `useFetch`, `useCounter`, `useKeyboard` and `useSecureStorage` can also be a constant of the file, and you can spread one: `useFetch(url, { ...POST, body })`.
 

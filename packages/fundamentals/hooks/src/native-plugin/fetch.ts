@@ -195,8 +195,8 @@ export const recognizeFetch: CallRecognizer = (_call, ctx) => {
           } else if (value !== undefined) {
             // A runtime body — `JSON.stringify(draft)` (the web-identical serializer), or any string expression. The
             // web reads `init.body` ONCE, at setup; the harness builds the request once, on mount — the same moment.
-            // Its type is judged at emit, where inference can see it.
-            req.bodyExpr = ctx.expr(value)
+            // Its type is judged at emit, where inference can see it, so it is taken as written: `draft()!` is a string.
+            req.bodyExpr = ctx.expr(prop.value)
           }
         } else if (key === 'headers') {
           if (written?.type !== 'ObjectExpression') {

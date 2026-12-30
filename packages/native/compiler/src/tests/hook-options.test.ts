@@ -199,6 +199,44 @@ const VERB = 'PUT'`
     expect(request(target, '{ ...POST, method: VERB, headers: PLAIN, body: undefined }')).toBe(request(target, "{ method: 'PUT', headers: { a: '1', b: '2' } }"))
   })
 
+  it.each(TARGETS)('a name in brackets is the constant that it holds on %s', (target) => {
+    const names = "const KEY = 'x-a'\nconst METHOD = 'method'"
+    const plain = lineOf(target, 'PyreonHttpRequest(', call("{ method: 'POST', headers: { 'x-a': 'v' } }"))
+    for (const init of ["{ method: 'POST', headers: { [KEY]: 'v' } }", "{ [METHOD]: 'POST', headers: { ...{ [KEY]: 'v' } } }"]) {
+      expect(lineOf(target, 'PyreonHttpRequest(', call(init), { module: names })).toBe(plain)
+    }
+  })
+
+  it.each(TARGETS)('a value that TypeScript is told to be there is a string on %s', (target) => {
+    const props = 'props: { token?: string; user: { note?: string } }'
+    const sent = (value: string): string =>
+      lineOf(target, 'PyreonHttpRequest(', `const draft = signal<string | undefined>('a'); ${call(`{ method: 'POST', headers: { a: ${value} }, body: ${value} }`)}`, { props })
+    for (const [value, native] of [['props.token!', '(token)'], ['props.user.note!', '(user.note)'], ['draft()!', '(draft)']] as const) {
+      const there = `${native}${target === 'swift' ? '!' : '!!'}`
+      expect(sent(value)).toContain(target === 'swift' ? `"a": ${there}], body: Data((${there}).utf8)` : `"a" to ${there}), body = ${there})`)
+    }
+  })
+
+  it.each(TARGETS)('an `undefined` in the place of options was not passed on %s', (target) => {
+    expect(lineOf(target, 'PyreonSecureStorage(', 'const secrets = useSecureStorage(undefined)')).toBe(lineOf(target, 'PyreonSecureStorage(', 'const secrets = useSecureStorage()'))
+    const clamped = (options: string): string => {
+      const result = compile(target, `const n = useCounter(1${options}); const up = () => { n.inc() }`, { jsx: '<Button onPress={up}>Up</Button>' })
+      expect(result.warnings).toEqual([])
+
+      return result.code
+    }
+    expect(clamped(', undefined')).toBe(clamped(''))
+    expect(clamped(', { min: undefined, max: 3 }')).toBe(clamped(', { max: 3 }'))
+    const shortcut = (options: string): string => {
+      const result = compile(target, `useKeyboard('s', () => {}${options})`)
+      expect(result.warnings).toEqual([])
+
+      return result.code
+    }
+    expect(shortcut(', undefined')).toBe(shortcut(''))
+    expect(shortcut(", { event: undefined, target: undefined }")).toBe(shortcut(''))
+  })
+
   // The request would go out without it: a POST as a GET, or without its token.
   it.each([
     ['an init from a prop', 'props.init', 'write its options as an object'],
@@ -211,6 +249,8 @@ const VERB = 'PUT'`
     ['a header that may be missing', '{ headers: { authorization: props.token } }', 'header "authorization" may be null or undefined'],
     ['a body that may be missing', "{ method: 'POST', body: props.token }", 'body may be null or undefined — give it a fallback'],
     ['a body that is no string', "{ method: 'POST', body: props.n }", 'body must be a string'],
+    ['a header that picks its value with ||', "{ headers: { a: props.token || 'none' } }", 'header "a" takes its value with `||`, which gives a boolean on iOS and Android — write `??`'],
+    ['a body that picks its value with ||', "{ method: 'POST', body: props.token || 'none' }", 'body takes its value with `||`'],
   ])('%s stops the build', (_what, init, says) => {
     const props = 'props: { init: { method?: string }; verb: string; headers: Record<string, string>; token?: string; n: number }'
     for (const target of TARGETS) expect(stops(target, call(init), { props, module: "let changing = 'PUT'" })).toContain(`useFetch() \`r\`: ${says}`)
@@ -302,6 +342,17 @@ describe('useMap', () => {
     }
   })
 
+  it.each(TARGETS)('a copy of what the map holds, with other values, is one of the runtime on %s', (target) => {
+    const go = (call: string): string => lineOf(target, call.split('(')[0]!, `const map = useMap(); const go = (z: number) => { ${call} }`)
+    expect(go('map.setCamera({ zoom: 1, ...map.camera(), zoom: 3 })')).toBe(
+      target === 'swift'
+        ? 'map.setCamera({ let pyreonCopied = map.camera; return PyreonMapCamera(latitude: pyreonCopied.latitude, longitude: pyreonCopied.longitude, zoom: 3.0) }())'
+        : 'map.setCamera(map.camera.value.copy(zoom = 3.0))',
+    )
+    expect(go('map.setCamera({ ...map.camera(), zoom: z })')).toContain(target === 'swift' ? 'zoom: Double(z)' : 'zoom = (z).toDouble()')
+    expect(go("map.addMarker({ ...map.markers()[0]!, id: 'b', title: 'Here' })")).toContain(target === 'swift' ? 'id: "b", latitude: pyreonCopied.latitude' : '.copy(id = "b", title = "Here")')
+  })
+
   it.each(TARGETS)('markers from data stop the %s build and point to addMarker', (target) => {
     const text = stops(target, 'const map = useMap({ markers: props.places })', { props: 'props: { places: { id: string; latitude: number; longitude: number }[] }' })
     expect(text).toContain('useMap() `map`: the option `markers` must be a list of markers written out')
@@ -386,19 +437,22 @@ describe('the output compiles', () => {
   const clip = useClipboard({ timeoutMs: props.ms })
   const map = useMap({ camera: { latitude: props.lat, longitude: 14.4, zoom: 12 }, markers: [{ id: 'a', latitude: 50, longitude: 14 }] })
   const ws = useWebSocket('wss://example.com', { autoConnect: props.on, maxMessages: props.ms })
-  const go = () => { geo.start(); clip.copy('a'); map.moveTo(props.lat, 14) }`
+  const go = () => { geo.start(); clip.copy('a'); map.moveTo(props.lat, 14); map.setCamera({ ...map.camera(), zoom: props.ms ?? 3 }) }`
   const LITERALS = `const geo = useGeolocation({ timeout: 5000 })
   const clip = useClipboard({ timeoutMs: 500 })
   const map = useMap({ markers: [] })
   const ws = useWebSocket('wss://example.com', { maxMessages: 50 })
-  const go = () => { geo.start(); clip.copy('a') }`
+  const go = () => { geo.start(); clip.copy('a'); map.setCamera({ ...map.camera(), zoom: 3 }) }`
   const jsx = "<Button onPress={go}>Go</Button><Text>{geo.latitude}{clip.text()}{ws.lastMessage()}</Text><Text>{clip.copied() ? 'copied' : ''}</Text>"
   const CONSTANTS = `const geo = useGeolocation({ ...FIND, timeout: 2000 })
   const clip = useClipboard(COPY)
   const lat = useCounter(50, { ...EARTH, max: 80 })
   const map = useMap()
   const ws = useWebSocket('wss://example.com', { ...LIVE })
-  const sent = useFetch<{ a: string }>('https://example.com/a', { ...POST, headers: { ...PLAIN, 'x-a': 'b' }, body: 'text' })
+  const sent = useFetch<{ a: string }>('https://example.com/a', { ...POST, headers: { ...PLAIN, [KEY]: 'b' }, body: 'text' })
+  const secrets = useSecureStorage(undefined)
+  const note = signal<string | undefined>('a')
+  const noted = useFetch<{ a: string }>('https://example.com/b', { ...POST, headers: { 'x-b': note()! }, body: note()! })
   const go = () => { geo.start(); clip.copy('a'); lat.inc(); map.moveTo(lat.count(), 14) }`
   const cases = [
     ['from props', EVERY, PROPS],
@@ -410,7 +464,8 @@ const COPY = { timeoutMs: 500 }
 const EARTH = { min: 0, max: 90 }
 const LIVE = { maxMessages: 50 }
 const POST = { method: 'POST' } as const
-const PLAIN = { accept: 'text/plain' }`
+const PLAIN = { accept: 'text/plain' }
+const KEY = 'x-a'`
 
   it.skipIf(!isSwiftcAvailable()).each(cases)('Swift, options %s', (_name, body, props) => {
     const res = validateSwiftWithStubs(transform(component(body, { props, jsx, module }), { target: 'swift' }).code)
