@@ -31,7 +31,9 @@ async function open(path: string, routes: RouteRecord[], options: Partial<Router
   stop = mount(h(RouterProvider, { router }, h(RouterView, {})), root)
   await settled()
 
-  return { text: () => [...root.querySelectorAll('section, h1')].map((el) => (el.tagName === 'H1' ? el.textContent : `${el.className} >`)).join(' '), router }
+  const seen = (el: Element): string | null => (el.matches('[role=alert]') ? 'refused' : el.matches('h1') ? el.textContent : `${el.className} >`)
+
+  return { text: () => [...root.querySelectorAll('section, h1, [role=alert]')].map(seen).join(' '), router }
 }
 
 const settled = (): Promise<void> => new Promise((done) => setTimeout(done, 20))
@@ -109,18 +111,20 @@ describe('the not-found page stands in the layouts that let it', () => {
     expect((await open('/unknown', site(app(no)), { guardNotFound })).text()).toBe('site > Nothing here')
   })
 
-  it('none is left: nothing shows, as in an app without a not-found page', async () => {
+  it('none is left: the page is refused, as in an app without a not-found page', async () => {
     const component = page('Nothing in the app')
     // As fs-router writes it: each page of the group has the not-found page of its layout.
     const alone = group('app', { notFoundComponent: component, beforeEnter: no, children: [{ path: '/', component: page('Start'), notFoundComponent: component }, board] })
 
-    expect((await open('/unknown', [alone])).text()).toBe('')
+    expect((await open('/unknown', [alone])).text()).toBe('refused')
   })
 })
 
 describe('a `false` stays what it is', () => {
+  beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
+
   it('for a page that is there', async () => {
-    expect((await open('/board', site(app(no)))).text()).toBe('')
+    expect((await open('/board', site(app(no)))).text()).toBe('refused')
   })
 
   it('from a guard that goes for every page', async () => {

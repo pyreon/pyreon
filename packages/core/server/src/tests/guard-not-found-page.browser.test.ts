@@ -3,7 +3,7 @@ import { createRouter, hydrateLoaderData, RouterProvider } from '@pyreon/router'
 import { hydrateRoot, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startClient } from '../client'
-import { App, appRouter, denyOnlyInBrowser, ran, routes, SERVER, teamRoutes } from './guard-not-found-page.fixture'
+import { App, appRouter, denyOnlyInBrowser, ran, routes, SERVER, teamAlone, teamInBrowser, teamRoutes } from './guard-not-found-page.fixture'
 
 /**
  * #5114, real Chromium: the page the server answered for a guard's
@@ -118,6 +118,27 @@ describe("hydrating a guard's not-found page (real Chromium)", () => {
     expect([input?.isConnected, input?.value]).toEqual([true, 'typed'])
     expect(ran).not.toContain('team')
     expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  // A `false` leaves the page of the server where it is, until there is another one (#5495).
+  it("a group says false to an address without a page, only in the browser: the page above it takes the place of the server's", async () => {
+    const mismatches: unknown[] = []
+    const off = onHydrationMismatch((ctx) => mismatches.push(ctx))
+    await land('/unknown', SERVER.unknown, undefined, teamInBrowser)
+    await vi.waitFor(() => expect(host.querySelector('#root-nf')).not.toBeNull())
+    off()
+    expect(markup(host)).toBe(asParsed(SERVER.board.html))
+    expect(ran).not.toContain('team')
+    expect(mismatches).toEqual([])
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  it("the same without a page above it: the server's stays, and nothing of the app runs", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await land('/unknown', SERVER.unknown, undefined, teamAlone)
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('"/unknown" was refused')))
+    expect(markup(host)).toBe(asParsed(SERVER.unknown.html))
+    expect(ran).toEqual([])
   })
 
   it("denied only in the browser: the browser's guard decides, as on a navigation (its not-found page), no document load", async () => {

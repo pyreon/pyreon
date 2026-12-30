@@ -6,7 +6,7 @@ import type { RouteRecord } from '@pyreon/router'
 import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
 import { renderPage } from '../render-page'
 import { createHandler } from '../handler'
-import { App, denyOnlyInBrowser, ran, routes, SERVER, teamRoutes } from './guard-not-found-page.fixture'
+import { App, denyOnlyInBrowser, ran, routes, SERVER, teamAlone, teamInBrowser, teamRoutes } from './guard-not-found-page.fixture'
 
 // #5114: a guard's `notFound()` renders the app's not-found page inside the
 // layouts above the denier, through the real handler. The HTML and blob
@@ -42,6 +42,13 @@ describe("createHandler: a guard's notFound() page (#5114)", () => {
     expect(a.html).toBe(SERVER.board.html)
     expect(a.blob).toEqual(SERVER.board.blob)
     expect(ran).toEqual(['root-loader', 'root'])
+  })
+
+  test('a group that lets the visitor on the server: its own page, as pinned', async () => {
+    for (const of of [teamInBrowser, teamAlone]) {
+      const a = await answer('/unknown', 'string', of)
+      expect([a.status, a.html, a.blob]).toEqual([404, SERVER.unknown.html, SERVER.unknown.blob])
+    }
   })
 
   test('a group that says false: 403, also for an address without a page', async () => {
