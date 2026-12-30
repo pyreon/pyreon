@@ -225,7 +225,7 @@ Two more deliberate behaviours:
 
 Atlas reads `resolve.alias` out of your project's **own vite config** — so a component importing through `~/components/…` resolves without any Atlas configuration.
 
-Only `resolve.alias` is taken, never your plugins: Atlas already runs the real `@pyreon/vite-plugin`, and a second copy would compile every component's JSX twice. `resolve.conditions` is deliberately not inherited either — Atlas resolves workspace packages through the `bun` condition on purpose.
+Atlas takes `resolve.alias` and the `compat` option of `pyreon()` ([below](#a-project-with-a-compat-layer)), never your plugins: it already runs the real `@pyreon/vite-plugin`, and a second copy would compile every component's JSX twice. `resolve.conditions` is deliberately not inherited either — Atlas resolves workspace packages through the `bun` condition on purpose.
 
 If your vite config can't be loaded (it imports a plugin this command doesn't install, or reads env the workbench doesn't set), Atlas says so and you can declare aliases explicitly:
 
@@ -235,6 +235,20 @@ export const alias = { '~': './src' }
 ```
 
 Explicit entries win — Vite matches in order, and these are placed first.
+
+### A project with a compat layer
+
+Since 0.63, Atlas reads the `compat` option out of your vite config and shows React, Preact, Vue, Solid and Svelte style components on that layer, as your app does:
+
+```ts
+// vite.config.ts
+export default defineConfig({ plugins: [pyreon({ compat: 'react' })] })
+```
+
+`scan`, `verify`, `dev`, `build` and `verify-browser` all follow it, so `useState` and its relatives have their component, and a click in a play script updates the page. There is nothing to set in `atlas.config.ts`.
+
+- A vite config that can't be loaded has no `compat` option to read. Atlas prints a warning, and the components run without the layer.
+- `scan` and `verify` run in Node. A library that imports `react` itself, and that only your own `resolve.alias` sends to the layer, gets the real React there, so its components fail in the scan. `verify-browser` and the workbench follow the alias.
 
 **A component that fails to load no longer takes down the workbench.** Each component is imported individually and non-fatally, so a broken import degrades that component's canvas to an error card naming the real cause (`Cannot find module '~/shared/tokens'`) while every other component still renders.
 

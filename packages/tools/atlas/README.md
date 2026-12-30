@@ -168,6 +168,14 @@ Even `init` is optional. With no config at all, a monorepo whose root has no
 components has its packages detected automatically — and the scan says so,
 rather than producing a catalog from nowhere.
 
+### A project with a compat layer
+
+`pyreon({ compat: 'react' })` in your vite config (or `preact`, `vue`, `solid`,
+`svelte`) is read by Atlas too, since 0.63: `scan`, `verify`, `dev`, `build` and
+`verify-browser` show the components on that layer. There is nothing to set in
+the Atlas config. A vite config that cannot be loaded is reported as a warning,
+and the components then run without the layer.
+
 ### Render extensions — what a scenario needs to render like your app
 
 A single `wrapper` holds one provider. Extensions COMPOSE, so packages can ship
