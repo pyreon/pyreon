@@ -743,8 +743,7 @@ forces the flag) — never `&:hover { … }` inside a string.
 
 Before touching this: `animation` in a theme is written after `keyframe`
 (`keyframe` + `animation`), so the CSS shorthand with a name of its own stays in
-an `extendCss` residual. A key that is no CSS property writes nothing; the
-console names it in development.
+an `extendCss` residual. A key that is no CSS property writes nothing.
 
 `.attrs({ css })` and `.theme()` are **not** duplicates — they style different
 nodes of Element's structure. Removing the `css` blobs changes 405 computed
