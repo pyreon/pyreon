@@ -5028,7 +5028,7 @@ public func truncateLabel(_ text: String, _ width: Double, _ size: Double, _ mea
           }
         }
       }
-      line = pyreonSlice(line, 0, sub)
+      line = startOf(line, sub)
       lineW = measure(line, size)
     }
     return line
@@ -5453,6 +5453,11 @@ public func slantNames(_ row: NameRow, _ widest: Double, _ measure: (String, Dou
 
 public func namesWidth(_ widest: Double, _ chart: Double) -> Double { min(widest, chart * NAMES_SHARE) }
 
+public func startOf(_ text: String, _ count: Int) -> String {
+    let cut = count > 0 && Double(Array(text.utf16)[Int(pyreonSub(count, 1))]) >= 55296.0 && Double(Array(text.utf16)[Int(pyreonSub(count, 1))]) < 56320.0
+    return pyreonSlice(text, 0, cut ? pyreonSub(count, 1) : count)
+  }
+
 public func shortName(_ name: String, _ room: Double, _ fontSize: Double, _ measure: (String, Double) -> Double) -> String {
     var fits = 0
     var over = name.utf16.count
@@ -5464,22 +5469,14 @@ public func shortName(_ name: String, _ room: Double, _ fontSize: Double, _ meas
         over = half
       }
     }
-    if fits > 0 && Double(Array(name.utf16)[Int(pyreonSub(fits, 1))]) >= 55296.0 && Double(Array(name.utf16)[Int(pyreonSub(fits, 1))]) < 56320.0 {
-      fits = pyreonSub(fits, 1)
-    }
-    return "\(pyreonSlice(name, 0, fits))..."
+    return "\(startOf(name, fits))..."
   }
 
 public func shortNames(_ names: [String], _ every: Int, _ longest: Double, _ fontSize: Double, _ measure: @escaping (String, Double) -> Double) -> [String] {
     if longest <= 0.0 {
       return names
     }
-    var out: [String] = []
-    for i in 0..<names.count {
-      let name = names[i]
-      out.append(pyreonRem(i, every) == 0 && measure(name, fontSize) > longest ? shortName(name, longest, fontSize, measure) : name)
-    }
-    return out
+    return names.enumerated().map({ (i, name) in (i % every == 0 && measure(name, fontSize) > longest ? shortName(name, longest, fontSize, measure) : name) })
   }
 
 public func labelsBelow(_ ticks: [Tick], _ every: Int, _ rotate: Double, _ y: Double, _ theme: ChartTheme) -> [PyreonDrawCmd] {
@@ -12433,6 +12430,7 @@ public func layoutGantt(_ tasks: [GanttTask], _ box: PyreonChartRect, _ options:
     }
     let cap = box.w * ((options?.labelFraction ?? 0.35))
     let labelCol = labelW + 16.0 < cap ? labelW + 16.0 : cap
+    let nameW = min(labelW, cap - 16.0)
     let axisH = fontSize + 12.0
     let axisW = box.w - labelCol
     let axis = PyreonChartRect(x: box.x + labelCol, y: box.y, w: axisW < 0.0 ? 0.0 : axisW, h: axisH)
@@ -12474,7 +12472,7 @@ public func layoutGantt(_ tasks: [GanttTask], _ box: PyreonChartRect, _ options:
       let isMilestone = task.milestone == true || eDay[i] == sDay[i]
       let bw = x1 - x0 < 1.0 ? 1.0 : x1 - x0
       let rect = isMilestone ? PyreonChartRect(x: x0 - barH / 2.0, y: y + (rowHeight - barH) / 2.0, w: barH, h: barH) : PyreonChartRect(x: x0, y: y + (rowHeight - barH) / 2.0, w: bw, h: barH)
-      rows.append(GanttRow(task: task, index: i, rect: rect, band: PyreonChartRect(x: box.x, y: y, w: box.w, h: rowHeight), startDay: sDay[i], endDay: eDay[i], color: (task.color ?? palette[pyreonRem(i, palette.count)]), label: task.name, labelAt: PyreonChartPt(x: labelX, y: y + rowHeight / 2.0)))
+      rows.append(GanttRow(task: task, index: i, rect: rect, band: PyreonChartRect(x: box.x, y: y, w: box.w, h: rowHeight), startDay: sDay[i], endDay: eDay[i], color: (task.color ?? palette[pyreonRem(i, palette.count)]), label: m(task.name, fontSize) > nameW ? shortName(task.name, nameW, fontSize, m) : task.name, labelAt: PyreonChartPt(x: labelX, y: y + rowHeight / 2.0)))
       y = y + rowHeight
     }
     var dependencies: [GanttDependency] = []

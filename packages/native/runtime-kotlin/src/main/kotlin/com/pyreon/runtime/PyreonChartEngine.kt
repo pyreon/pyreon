@@ -1992,7 +1992,7 @@ fun truncateLabel(text: String, width: Double, size: Double, measure: (String, D
           }
         }
       }
-      line = pyreonSlice(line, 0L, sub)
+      line = startOf(line, sub)
       lineW = measure(line, size)
     }
     return line
@@ -2417,6 +2417,11 @@ fun slantNames(row: NameRow, widest: Double, measure: (String, Double) -> Double
 
 fun namesWidth(widest: Double, chart: Double): Double = Math.min(widest, chart * NAMES_SHARE)
 
+fun startOf(text: String, count: Long): String {
+    val cut = count > 0L && text[(pyreonSub(count, 1L)).toInt()].code.toDouble() >= 55296.0 && text[(pyreonSub(count, 1L)).toInt()].code.toDouble() < 56320.0
+    return pyreonSlice(text, 0L, if (cut) pyreonSub(count, 1L) else count)
+  }
+
 fun shortName(name: String, room: Double, fontSize: Double, measure: (String, Double) -> Double): String {
     var fits = 0L
     var over = name.length.toLong()
@@ -2428,22 +2433,14 @@ fun shortName(name: String, room: Double, fontSize: Double, measure: (String, Do
         over = half
       }
     }
-    if (fits > 0L && name[(pyreonSub(fits, 1L)).toInt()].code.toDouble() >= 55296.0 && name[(pyreonSub(fits, 1L)).toInt()].code.toDouble() < 56320.0) {
-      fits = pyreonSub(fits, 1L)
-    }
-    return "${pyreonSlice(name, 0L, fits)}..."
+    return "${startOf(name, fits)}..."
   }
 
 fun shortNames(names: List<String>, every: Long, longest: Double, fontSize: Double, measure: (String, Double) -> Double): List<String> {
     if (longest <= 0.0) {
       return names
     }
-    val out: MutableList<String> = mutableListOf()
-    for (i in 0L until names.length) {
-      val name = names[(i).toInt()]
-      out.add(if (pyreonRem(i, every) == 0L && measure(name, fontSize) > longest) shortName(name, longest, fontSize, measure) else name)
-    }
-    return out
+    return names.mapIndexed({ pyreonIdx, name -> val i = pyreonIdx.toLong(); (if (pyreonRem(i, every) == 0L && measure(name, fontSize) > longest) shortName(name, longest, fontSize, measure) else name) })
   }
 
 fun labelsBelow(ticks: List<Tick>, every: Long, rotate: Double, y: Double, theme: ChartTheme): List<PyreonDrawCmd> {
@@ -9401,6 +9398,7 @@ fun layoutGantt(tasks: List<GanttTask>, box: PyreonChartRect, options: GanttOpti
     }
     val cap = box.w * ((options?.labelFraction ?: 0.35))
     val labelCol = if (labelW + 16.0 < cap) labelW + 16.0 else cap
+    val nameW = Math.min(labelW, cap - 16.0)
     val axisH = fontSize + 12.0
     val axisW = box.w - labelCol
     val axis = PyreonChartRect(x = box.x + labelCol, y = box.y, w = if (axisW < 0.0) 0.0 else axisW, h = axisH)
@@ -9442,7 +9440,7 @@ fun layoutGantt(tasks: List<GanttTask>, box: PyreonChartRect, options: GanttOpti
       val isMilestone = task.milestone == true || eDay[(i).toInt()] == sDay[(i).toInt()]
       val bw = if (x1 - x0 < 1.0) 1.0 else x1 - x0
       val rect = if (isMilestone) PyreonChartRect(x = x0 - barH / 2.0, y = y + (rowHeight - barH) / 2.0, w = barH, h = barH) else PyreonChartRect(x = x0, y = y + (rowHeight - barH) / 2.0, w = bw, h = barH)
-      rows.add(GanttRow(task = task, index = i, rect = rect, band = PyreonChartRect(x = box.x, y = y, w = box.w, h = rowHeight), startDay = sDay[(i).toInt()], endDay = eDay[(i).toInt()], color = (task.color ?: palette[(pyreonRem(i, palette.length)).toInt()]), label = task.name, labelAt = PyreonChartPt(x = labelX, y = y + rowHeight / 2.0)))
+      rows.add(GanttRow(task = task, index = i, rect = rect, band = PyreonChartRect(x = box.x, y = y, w = box.w, h = rowHeight), startDay = sDay[(i).toInt()], endDay = eDay[(i).toInt()], color = (task.color ?: palette[(pyreonRem(i, palette.length)).toInt()]), label = if (m(task.name, fontSize) > nameW) shortName(task.name, nameW, fontSize, m) else task.name, labelAt = PyreonChartPt(x = labelX, y = y + rowHeight / 2.0)))
       y = y + rowHeight
     }
     val dependencies: MutableList<GanttDependency> = mutableListOf()

@@ -293,6 +293,13 @@ export function namesWidth(widest: Double, chart: Double): Double {
   return Math.min(widest, chart * NAMES_SHARE)
 }
 
+/** The first `count` code units of a text, or one less: an emoji takes two, and the first of them alone is not a character. */
+export function startOf(text: string, count: number): string {
+  const cut = count > 0 && text.charCodeAt(count - 1) >= 55296.0 && text.charCodeAt(count - 1) < 56320.0
+
+  return text.slice(0, cut ? count - 1 : count)
+}
+
 /** As much of a name as fits into `room` with an ellipsis behind it. */
 export function shortName(name: string, room: Double, fontSize: Double, measure: MeasureText): string {
   let fits = 0
@@ -302,22 +309,14 @@ export function shortName(name: string, room: Double, fontSize: Double, measure:
     if (measure(`${name.slice(0, half)}...`, fontSize) <= room) fits = half
     else over = half
   }
-  // An emoji takes two code units, and the first of them alone is not a character.
-  if (fits > 0 && name.charCodeAt(fits - 1) >= 55296.0 && name.charCodeAt(fits - 1) < 56320.0) fits = fits - 1
 
-  return `${name.slice(0, fits)}...`
+  return `${startOf(name, fits)}...`
 }
 
 /** The names as they are drawn: where `longest` is set, every k-th one is shortened to it. The others are not measured. */
 export function shortNames(names: string[], every: number, longest: Double, fontSize: Double, measure: MeasureText): string[] {
   if (longest <= 0.0) return names
-  const out: string[] = []
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i]!
-    out.push(i % every === 0 && measure(name, fontSize) > longest ? shortName(name, longest, fontSize, measure) : name)
-  }
-
-  return out
+  return names.map((name, i) => (i % every === 0 && measure(name, fontSize) > longest ? shortName(name, longest, fontSize, measure) : name))
 }
 
 /**

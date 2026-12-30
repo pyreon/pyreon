@@ -8,6 +8,7 @@
 // and the svg half in family-svg.ts.
 
 import { civilFromDays, daysFromCivil, parseIsoDays, weekdayOfDays } from './calendar'
+import { shortName } from './layout'
 import { DEFAULT_PALETTE } from './palette'
 import { approxTextWidth } from './treemap'
 import type { Domain, Double, DrawCmd, MeasureText, Pt, Rect } from './types'
@@ -63,7 +64,7 @@ export interface GanttRow {
   startDay: Double
   endDay: Double
   color: string
-  /** The row's name label and where it sits in the label column. */
+  /** The task's name as it is drawn, shortened to the label column, and where it sits there. */
   label: string
   labelAt: Pt
 }
@@ -106,7 +107,7 @@ export interface GanttRange {
 
 export interface GanttOptions {
   rowHeight?: Double | undefined
-  /** Max label column width as a fraction of the box; default 0.35. */
+  /** Max label column width as a fraction of the box; default 0.35. A longer task name ends in an ellipsis. */
   labelFraction?: Double | undefined
   fontSize?: Double | undefined
   labelColor?: string | undefined
@@ -289,6 +290,7 @@ export function layoutGantt(tasks: readonly GanttTask[], box: Rect, options?: Ga
   }
   const cap = box.w * (options?.labelFraction ?? 0.35)
   const labelCol = labelW + 16.0 < cap ? labelW + 16.0 : cap
+  const nameW = Math.min(labelW, cap - 16.0)
   const axisH = fontSize + 12.0
   const axisW = box.w - labelCol
   const axis: Rect = { x: box.x + labelCol, y: box.y, w: axisW < 0.0 ? 0.0 : axisW, h: axisH }
@@ -339,7 +341,7 @@ export function layoutGantt(tasks: readonly GanttTask[], box: Rect, options?: Ga
       startDay: sDay[i]!,
       endDay: eDay[i]!,
       color: task.color ?? palette[i % palette.length]!,
-      label: task.name,
+      label: m(task.name, fontSize) > nameW ? shortName(task.name, nameW, fontSize, m) : task.name,
       labelAt: { x: labelX, y: y + rowHeight / 2.0 },
     })
     y = y + rowHeight

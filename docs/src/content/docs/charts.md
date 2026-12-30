@@ -443,7 +443,7 @@ iOS and Android as a literal.
   Since 0.62 the plot moves to the right where the first slanted names would begin
   outside the chart, and the names of a heatmap do what `auto` does. The horizontal
   frame thins its category rows the same way.
-  Since 1.0, `auto` and `thin` look at each two neighbours: a short label no longer
+  Since 0.63, `auto` and `thin` look at each two neighbours: a short label no longer
   counts as room for a long one. Names take 40 percent of the chart at most, of its
   height when they are slanted and of its width beside the plot, and a longer name
   ends in `...`. The tooltip and the accessible table keep the whole name.
@@ -1005,7 +1005,7 @@ On native the events/actions props warn by name and the chart renders without th
 
 ## Gantt
 
-`<GanttChart tasks>` lays one row per task on a calendar-aligned time axis — the tick unit (day / week / month / quarter / year) is picked from the span — with lane headers per `group`, darker `progress` insets, milestone diamonds, dependency elbows and a dashed `today` marker. `layoutGantt` / `renderGantt` / `hitGanttIndex` (from `@pyreon/charts/engine`) and `ganttToSvg` (from `@pyreon/charts/svg`) are the pure halves.
+`<GanttChart tasks>` lays one row per task on a calendar-aligned time axis — the tick unit (day / week / month / quarter / year) is picked from the span — with lane headers per `group`, darker `progress` insets, milestone diamonds, dependency elbows and a dashed `today` marker. Since 0.63, a task name longer than its column (35 percent of the width, `gantt={{ labelFraction }}`) ends in `...`; the tooltip and the accessible table keep it whole. `layoutGantt` / `renderGantt` / `hitGanttIndex` (from `@pyreon/charts/engine`) and `ganttToSvg` (from `@pyreon/charts/svg`) are the pure halves.
 
 ```tsx
 <GanttChart
