@@ -3449,7 +3449,8 @@ function swiftElementText(t: TypeIR, v: string): string {
   if (n.kind === 'number' && n.float === true) return `pyreonNumberString(${v})`
   if (n.kind === 'array') return swiftArrayText(n, v)
 
-  return `String(${v})`
+  // `String(…)` has no form for a struct, an interpolation takes every value.
+  return n.kind === 'number' || n.kind === 'boolean' ? `String(${v})` : `"\\(${v})"`
 }
 
 /** The web's text of an array (`String(xs)`, `${xs}`, `'a' + xs`, `xs.toString()`, `xs.join(sep)`). */

@@ -374,6 +374,17 @@ describe('useMap', () => {
     expect(go("map.addMarker({ ...map.markers().find((m) => m.id === 'a')!, title: 'Here' })")).toContain(`)${there}`)
   })
 
+  it.each(TARGETS)('prints what the map holds as in a browser on %s', (target) => {
+    const shown = (value: string): string => lineOf(target, 'Text(', 'const map = useMap()', { jsx: `<Text>{${value}}</Text>` })
+    // 37, not 37.0.
+    for (const value of ['map.camera().zoom', 'map.markers()[0]!.latitude', 'map.markers().map((m) => m.latitude).join()', '`${map.selectedMarker()!.longitude}`']) {
+      expect(shown(value), value).toMatch(/[nN]umberString|jsNum/)
+    }
+    expect(shown('map.markers().map((m) => m.id).join()')).not.toMatch(/\bString\(|toString/)
+    expect(shown('map.markers().map((m) => m.title).join()')).toMatch(/pyreonOptionalText\((?:\$0|it), ""\)/)
+    if (target === 'swift') expect(shown('String(map.markers())')).toContain('map.markers.map { "\\($0)" }')
+  })
+
   it.each(TARGETS)('markers from data stop the %s build and point to addMarker', (target) => {
     const text = stops(target, 'const map = useMap({ markers: props.places })', { props: 'props: { places: { id: string; latitude: number; longitude: number }[] }' })
     expect(text).toContain('useMap() `map`: the option `markers` must be a list of markers written out')
@@ -495,6 +506,19 @@ const PLAIN = { accept: 'text/plain' }
 const KEY = 'x-a'`
 
   const shown = "<Button onPress={go}>Go</Button><Text>{map.selectedMarker() ? map.selectedMarker()!.title ?? '' : 'none'}</Text><For each={map.markers()} by={(m) => m.id}>{(m) => <Text>{m.id}</Text>}</For>"
+
+  const READS = ['map.camera()', 'map.camera().zoom', 'map.markers()', 'map.markers().map((m) => m.latitude).join()', 'map.markers().map((m) => m.title).join()', 'map.markers().map((m) => m.id).join()']
+  const printed = READS.flatMap((value) => [`<Text>{${value}}</Text>`, `<Text>{String(${value})}</Text>`, `<Text>{\`a \${${value}}\`}</Text>`]).join('')
+
+  it.skipIf(!isSwiftcAvailable())('Swift, the text of what the map holds', () => {
+    const res = validateSwiftWithStubs(transform(component('const map = useMap()', { jsx: printed }), { target: 'swift' }).code)
+    expect(res.ok, res.error ?? '').toBe(true)
+  })
+
+  it.skipIf(!isKotlincAvailable())('Kotlin, the text of what the map holds', () => {
+    const res = validateKotlin(transform(component('const map = useMap()', { jsx: printed }), { target: 'kotlin' }).code)
+    expect(res.ok, res.error ?? '').toBe(true)
+  })
 
   it.skipIf(!isSwiftcAvailable())('Swift, what the map holds', () => {
     expect(validateSwiftWithStubs(transform(component(COPIES, { jsx: shown }), { target: 'swift' }).code)).toMatchObject({ ok: true })

@@ -288,6 +288,17 @@ export interface DeclTyping {
    * lowering (`if (token) { … }`) instead of emitting a bare optional as a condition.
    */
   methodReturn?(decl: ExtDecl, method: string): TypeIR | undefined
+  /**
+   * The runtime types that this container hands out (`typeRef`s named `name`, a marker of a map) and how a member of a value
+   * of one is typed, wherever the value is by then: a local, the parameter of a callback.
+   */
+  resultTypes?: readonly RuntimeValueType[]
+}
+
+/** How the members of a value of the runtime type `name` are typed, from its type arguments. */
+export interface RuntimeValueType {
+  readonly name: string
+  member(args: readonly TypeIR[], property: string): TypeIR | undefined
 }
 
 /** The conditions `<Suspense>` / `<ErrorBoundary>` OR over, as target text. */

@@ -77,6 +77,13 @@ const WEBSOCKET_FIELDS: ReadonlySet<string> = new Set(['lastMessage', 'messages'
 const MAP_FIELDS: ReadonlySet<string> = new Set(['camera', 'markers', 'selectedMarkerId'])
 const MARKER: TypeIR = { kind: 'typeRef', name: 'PyreonMapMarker', args: [] }
 
+const DOUBLE: TypeIR = { kind: 'number', float: true }
+/** The fields of the runtimes' camera and marker, for a value that is read somewhere else than on the map. */
+const MAP_VALUES: Readonly<Record<string, Readonly<Record<string, TypeIR>>>> = {
+  PyreonMapCamera: { latitude: DOUBLE, longitude: DOUBLE, zoom: DOUBLE },
+  PyreonMapMarker: { id: { kind: 'string' }, latitude: DOUBLE, longitude: DOUBLE, title: { kind: 'union', branches: [{ kind: 'string' }, { kind: 'undefined' }] } },
+}
+
 const MAP_TYPES: ReadonlyMap<string, TypeIR> = new Map([
   ['camera', { kind: 'typeRef', name: 'PyreonMapCamera', args: [] }],
   ['markers', { kind: 'array', element: MARKER }],
@@ -278,7 +285,10 @@ const mapDecls = optionDecls(MAP_TYPE, 'PyreonMapState', {
   legacyKind: 'map',
   kotlin: (d, ctx) => `val ${ctx.ident(d.name)} = remember { PyreonMapState(${optionArguments(d, ctx).join(', ')}) }`,
   // No `error`: `PyreonMapState` holds camera / markers / selection, performs no I/O and cannot fail.
-  typing: { member: (_d, property) => MAP_TYPES.get(property) },
+  typing: {
+    member: (_d, property) => MAP_TYPES.get(property),
+    resultTypes: Object.entries(MAP_VALUES).map(([name, fields]) => ({ name, member: (_args, property) => (Object.hasOwn(fields, property) ? fields[property] : undefined) })),
+  },
 })
 
 export const authDecl: DeclEmitter = {
