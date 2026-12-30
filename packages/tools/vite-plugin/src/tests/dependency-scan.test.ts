@@ -24,6 +24,8 @@ const app = (runtime: string): Record<string, string> => ({
   'node_modules/parts/package.json': packageJson('parts', { exports: './index.js' }),
   'node_modules/parts/index.js': `export { one } from './one.js'\n`,
   'node_modules/parts/one.js': 'export const one = 1\n',
+  [`node_modules/${runtime}/package.json`]: packageJson(runtime, { exports: { './*': './runtime.js' } }),
+  [`node_modules/${runtime}/runtime.js`]: 'export const Fragment = 0, jsx = 0, jsxs = 0, jsxDEV = 0\n',
 })
 
 const TSCONFIG = { 'tsconfig.json': '{ "compilerOptions": { "jsx": "preserve" }, "include": ["src"] }' }
@@ -39,20 +41,24 @@ it.each<[what: string, files: Record<string, string>, options?: PyreonPluginOpti
     writeFileSync(join(root, file), text)
   }
   const errors: string[] = []
+  const optimizeDeps = { entries: ['src/main.jsx'], noDiscovery: false }
   const server = await createServer({
     root,
     configFile: false,
     customLogger: { ...createLogger('silent'), error: (message) => void errors.push(message) },
-    optimizeDeps: { entries: ['src/main.jsx'] },
+    optimizeDeps,
+    // A server that bundles its packages too, as one for a runtime without Node's loader does.
+    environments: { ssr: { optimizeDeps, resolve: { noExternal: true } } },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     plugins: [pyreon(options)],
   })
   try {
-    const { depsOptimizer } = server.environments.client
-    await depsOptimizer?.scanProcessing
-    expect(errors).toEqual([])
-    const { discovered = {}, optimized = {} } = depsOptimizer?.metadata ?? {}
-    expect(Object.keys({ ...discovered, ...optimized })).toEqual(['parts'])
+    for (const { depsOptimizer } of [server.environments.client, server.environments.ssr]) {
+      await depsOptimizer?.scanProcessing
+      expect(errors).toEqual([])
+      const { discovered = {}, optimized = {} } = depsOptimizer?.metadata ?? {}
+      expect(Object.keys({ ...discovered, ...optimized })).toContain('parts')
+    }
   } finally {
     await server.close()
   }

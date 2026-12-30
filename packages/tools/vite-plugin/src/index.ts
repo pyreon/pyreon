@@ -799,7 +799,11 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       const server = serverConditionFor(name, config, env)
       if (isBuild) return server
       const prebundle = linked.prebundle(() => _devServer?.environments[name])
-      if (name !== 'ssr' || !compatServer) return { ...server, optimizeDeps: { rolldownOptions: { plugins: [prebundle] } } }
+      // Before the first request a dev server reads the app for its packages, with a JSX setting of its own: without one it
+      // takes that of `tsconfig.json`, or React's, and stops where React is not installed. The layer has its own name here,
+      // as in a `tsconfig.json`: the redirect of `@pyreon/core` is for the files that are served.
+      const transform = { jsx: { runtime: 'automatic' as const, importSource: compat ? `@pyreon/${compat}-compat` : '@pyreon/core' } }
+      if (name !== 'ssr' || !compatServer) return { ...server, optimizeDeps: { rolldownOptions: { transform, plugins: [prebundle] } } }
       // Here the export conditions are known, the app's own ones too.
       const conditions = [...(config.resolve?.conditions ?? []), ...(server?.resolve?.conditions ?? [])]
 
@@ -808,7 +812,7 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         optimizeDeps: {
           include: compatServer.commonjs(conditions),
           exclude: Object.keys(COMPAT_ALIASES[compat!]),
-          rolldownOptions: { plugins: [prebundle, requireToImport(compat!)] },
+          rolldownOptions: { transform, plugins: [prebundle, requireToImport(compat!)] },
         },
       }
     },
@@ -942,12 +946,6 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
         optimizeDeps: {
           exclude: optimizeDepsExclude,
           include: clientCommonjs(projectRoot),
-          // Before the first request a dev server reads the app for its packages, with a JSX setting of its own: without one
-          // it takes that of `tsconfig.json`, or React's, and stops where React is not installed. The layer has its own
-          // name here, as in a `tsconfig.json`: the redirect of `@pyreon/core` is for the files that are served.
-          rolldownOptions: {
-            transform: { jsx: { runtime: 'automatic', importSource: compat ? `@pyreon/${compat}-compat` : jsxSource } },
-          },
         },
         // The JSX setting of everything that is served or built.
         oxc: {
