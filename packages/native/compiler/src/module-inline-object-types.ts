@@ -19,6 +19,7 @@
  * suffix (`ConfigType2`); unlike the struct-field lifter this pass runs once, so no other pass has to predict it.
  */
 import { exprContainsJsx, structShapeKey } from './expr-utils'
+import { shapeName } from './inline-object-structs'
 import { authorsNames } from './own-names'
 import type { DeclIR, ExprIR, ModuleDeclIR, StructIR, TypeIR } from './types'
 
@@ -137,8 +138,9 @@ function typeLifter(taken: Set<string>, byShape: Map<string, string>, lifted: St
     const key = structShapeKey(fields)
     const known = byShape.get(key)
     if (known !== undefined) return { kind: 'typeRef', name: known, args: [] }
-    let unique = name
-    for (let i = 2; taken.has(unique); i++) unique = `${name}${i}`
+    const native = shapeName(name)
+    let unique = native
+    for (let i = 2; taken.has(unique); i++) unique = `${native}${i}`
     taken.add(unique)
     byShape.set(key, unique)
     lifted.push({ name: unique, fields })

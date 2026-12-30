@@ -6,8 +6,8 @@ import { CANONICAL_PRIMITIVES } from '../canonical-primitives'
 import { transform } from './first-party-plugins'
 
 /**
- * `<Text>` where the app declares its own `Text` is that component, or the build stops and names it. It is never the
- * built-in element of the same name (#5303).
+ * `<Text>` where the app declares its own `Text` is that component. It is never the built-in element of the same name
+ * (#5303).
  */
 
 const CONTROL_TAGS = [
@@ -34,25 +34,25 @@ function result(source: string, target: 'swift' | 'kotlin'): string {
 }
 
 describe.each(TARGETS)('%s: a component of the app with the name of a built-in element', (target) => {
-  it.each(NAMES)('%s is called, or the build names it', (name) => {
+  it.each(NAMES)('%s is called, and has the built-in Text in it', (name) => {
     const out = result(own(name), target)
-    const called = new RegExp(`\\b${name}_?\\(label(?: =|:) "a"\\)`).test(out)
 
-    // Or it names the `<T>` inside it, whose call the component would take.
-    const isNamed = out.includes(`\`<${name}>\` is a component of this app with the name of a built-in element`) || out.includes(`a component of this app is named \`${name}\` too`)
-
-    expect(called || isNamed, out).toBe(true)
+    expect(out).toMatch(new RegExp(`\\b${name}_?\\(label(?: =|:) "a"\\)`))
+    expect(out).toMatch(/\bText\((?:text = |verbatim: )?(?:"\$\{|"\\\(|props\.|self\.)?label/)
   })
 
-  it('stops for a component of another file', () => {
+  it('calls a component of another file, next to the built-in one', () => {
     const files = {
       'heading.tsx': `import { Text } from '@pyreon/primitives'\nexport function Heading(props: { label: string }) { return <Text>{props.label}</Text> }`,
-      'app.tsx': `import { Heading } from './heading'\nexport function App() { return <Heading label="a" /> }`,
+      'app.tsx': `import { Heading as Title } from '@pyreon/primitives'\nimport { Heading } from './heading'\nexport function App() { return <Title><Heading label="a" /></Title> }`,
     }
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
     const compiledModules = Object.keys(files).map((name) => join(dir, name))
 
-    expect(() => transform(files['app.tsx'], { target, filename: join(dir, 'app.tsx'), compiledModules })).toThrow('`<Heading>` is a component of this app')
+    const [heading, app] = ['heading.tsx', 'app.tsx'].map((name) => transform(files[name as keyof typeof files], { target, filename: join(dir, name), compiledModules }).code)
+
+    expect(heading).toMatch(/(?:struct|fun) Heading_\b/)
+    expect(app).toMatch(/\bHeading_\(label(?: =|:) "a"\)/)
   })
 
   it('builds a built-in element that a file of the app passes on, beside an own component of another name', () => {
@@ -80,14 +80,9 @@ export function App() { const on = signal(true); return <Stack><Show when={() =>
   })
 })
 
-it('the message names both platforms where both have the built-in element', () => {
-  for (const target of TARGETS) expect(result(own('Heading'), target)).toContain('a native build for iOS or Android would show the built-in one in its place')
-})
-
-it('a component named Text is called on iOS and stops the build for Android', () => {
+it('a component named Text is called on both platforms', () => {
   expect(result(own('Text'), 'swift')).toContain('Text_(label: "a")')
-  const besides = own('Text').replace("import { Text as T }", 'import { Heading as T }')
-  expect(result(besides, 'kotlin')).toBe('[Pyreon] input.tsx:3:32: Native compiler backend "kotlin" failed in emit: [Pyreon] `<Text>` is a component of this app with the name of a built-in element, and a native build for Android would show the built-in one in its place. Give the component another name, for example `AppText`.')
+  expect(result(own('Text'), 'kotlin')).toContain('Text_(label = "a")')
 })
 
 const FACTORIES = {

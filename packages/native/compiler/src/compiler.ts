@@ -47,7 +47,7 @@ import type { EffectFile } from './effect-names'
 import { moduleStateClassName, moduleStateDecls } from './module-state'
 import type { TargetLanguage, TransformResult, CrossFileFacts, ExprIR, ComponentIR, ShapeScope, TypeIR } from './types'
 import { mentions } from './expr-walk'
-import { type TypeNames, typeNamesNote, typeNamesOfApp, type TypeRename, withAuthorsTypeNames, withNativeTypeNames } from './type-names'
+import { nativeExport, type TypeNames, typeNamesNote, typeNamesOfApp, type TypeRename, withAuthorsTypeNames, withNativeTypeNames } from './type-names'
 import { cloneIr, errorLocation } from './source-location'
 import { inWrittenNames, withSourceTrace, writtenAs } from './source-trace'
 import { parseModule } from './module-language'
@@ -177,8 +177,16 @@ function siblingResolution(reading: Reading, registries: CompilerRegistries, fil
     view: {
       key: `${target}${runtimeSource === true ? ':runtime' : ''}${only}`,
       rewrite: (source, path) => namesOfFile(source, path, reading).source,
-      written: renamesReserved(target, runtimeSource) ? swiftWritten : (name) => name,
-      spelled: (name) => (renamesReserved(target, runtimeSource) && isSwiftReservedName(name) ? swiftRenamed(name) : name),
+      written: (name) => {
+        const own = renamesReserved(target, runtimeSource) ? swiftWritten(name) : name
+
+        return types?.author(own) ?? own
+      },
+      spelled: (name, path) => {
+        const own = types === undefined ? name : nativeExport(path, name, types, index)
+
+        return renamesReserved(target, runtimeSource) && isSwiftReservedName(own) ? swiftRenamed(own) : own
+      },
       isRuntime: runtimeSource === true,
     },
     parse: (source, path) => inAuthorsNames(withImportedItems([], () => parsePyreon(source, path, { resolution }))),

@@ -102,20 +102,14 @@ export function isCanonicalPrimitive(tag: string): boolean {
   return CANONICAL_PRIMITIVES.has(tag)
 }
 
-/** The tags each emitter writes itself, also where the app declares a component of that name (`own-component-names.test.ts`). */
-const WRITTEN_ON_BOTH = [
-  'Stack', 'Inline', 'Layer', 'Scroll', 'Heading', 'Press', 'Select', 'Tabs', 'Split', 'CanvasRect',
-  'For', 'Show', 'Suspense', 'ErrorBoundary', 'KeepAlive', 'Transition', 'TransitionGroup',
-  'Web', 'WebView', 'NativeIOS', 'NativeAndroid',
-]
-
-export const WRITTEN_BY_EMITTER: Readonly<Record<'swift' | 'kotlin', ReadonlySet<string>>> = {
-  swift: new Set(WRITTEN_ON_BOTH),
-  kotlin: new Set([...WRITTEN_ON_BOTH, 'Text', 'Button', 'Spacer', 'Gesture', 'Canvas', 'RouterView']),
-}
+/** The tags besides the primitives that the emitters write themselves. */
+const WRITTEN_BY_EMITTER: ReadonlySet<string> = new Set([
+  'CanvasRect', 'For', 'Show', 'Suspense', 'ErrorBoundary', 'KeepAlive', 'Transition', 'TransitionGroup',
+  'Web', 'WebView', 'NativeIOS', 'NativeAndroid', 'RouterView',
+])
 
 /** Whether an element that the compiler makes with this tag is a built-in one. */
-export const isBuiltInTag = (tag: string): boolean => CANONICAL_PRIMITIVES.has(tag) || WRITTEN_BY_EMITTER.kotlin.has(tag)
+export const isBuiltInTag = (tag: string): boolean => CANONICAL_PRIMITIVES.has(tag) || WRITTEN_BY_EMITTER.has(tag)
 
 /** Whether `e` can be a component of the app. An export of a package is none, and neither is a built-in element that the compiler makes. */
 export function isOfApp(e: JsxElementIR): boolean {

@@ -12,7 +12,7 @@
  * never declare the same type.
  */
 import { synthStructSuffix } from './expr-utils'
-import type { DeclIR, ModuleDeclIR } from './types'
+import type { ComponentIR, DeclIR, ModuleDeclIR } from './types'
 
 /** Whether a module declaration is reactive module state rather than a plain binding. */
 export function isModuleState(md: ModuleDeclIR): boolean {
@@ -53,8 +53,10 @@ export function functionNames(decls: readonly DeclIR[]): string[] {
   return decls.flatMap((d) => (d.kind === 'function' ? [d.name] : []))
 }
 
-/** The names a component (or helper) binds itself, which shadow module state of the same name. */
-export function shadowingNames(decls: readonly DeclIR[], props: readonly { name: string }[]): Set<string> {
+/** The names a component binds itself, which shadow module state of the same name. `props.open` binds nothing, a parameter `{ open }` does. */
+export const namesBoundIn = (c: ComponentIR): Set<string> => shadowingNames(c.decls, c.propsParamName === undefined ? c.props : [])
+
+function shadowingNames(decls: readonly DeclIR[], props: readonly { name: string }[]): Set<string> {
   const out = new Set<string>()
   for (const d of decls) {
     const name = (d as { name?: unknown }).name

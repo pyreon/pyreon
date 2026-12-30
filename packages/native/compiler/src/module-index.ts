@@ -81,8 +81,8 @@ export interface SourceView {
   readonly rewrite: (source: string, path: string) => string
   /** What the author calls the top-level declaration that `rewrite` spells `name`. */
   readonly written: (name: string) => string
-  /** What `rewrite` calls the top-level declaration that the author calls `name`. */
-  readonly spelled: (name: string) => string
+  /** What `rewrite` calls the export that the file at `path` has as `name`. */
+  readonly spelled: (name: string, path: string) => string
   /** Whether these are sources of a native runtime, which declare the names that an app steps aside for (`own-names.ts`). */
   readonly isRuntime: boolean
 }
@@ -791,7 +791,7 @@ function namespaceWarning(local: string, spec: string, used: readonly string[]):
 /** What the member `name` of everything that the module at `path` exports binds. A member is as the author wrote it, and a declaration as `view` spells it. */
 export function resolveMember(index: ModuleIndex, path: string, name: string, view: SourceView): ResolvedExport | UnresolvedExport {
   const found = index.resolveExport(path, name, view)
-  const spelled = view.spelled(name)
+  const spelled = view.spelled(name, path)
 
   return 'reason' in found && found.standsFor === undefined && spelled !== name ? index.resolveExport(path, spelled, view) : found
 }
